@@ -86,6 +86,8 @@ struct HomeFreeformCanvasView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { canvasWidth = $0 }
+        // 先声明成容器再挂标识：直接挂会把里面「添加区块」、卡片各自的标识都盖成画布的。
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.freeform.canvas")
     }
 
@@ -528,6 +530,8 @@ private struct HomeFreeformBlockSectionView: View {
                             }
                         )
                     }
+                    // 先声明成容器再给标识：直接挂在 VStack 上会盖掉里面每张卡片自己的标识。
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("home.freeform.section.\(block.id)")
                 }
             } else {
@@ -631,6 +635,7 @@ private struct HomeFreeformBlockSectionView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("home.freeform.viewAll.\(block.id)")
                 } else {
                     Text(resolved.headerTitle)
                         .font(.title3.weight(.bold))

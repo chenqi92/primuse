@@ -62,22 +62,32 @@ final class HomeFreeformUITests: XCTestCase {
         let arrangeDone = app.buttons["home.arrange.done"]
         XCTAssertTrue(arrangeDone.waitForExistence(timeout: 8), "调整顺序面板必须弹出")
         attach(app, "01b-classic-arrange-sheet")
-        arrangeDone.tap()
-        XCTAssertTrue(arrangeDone.waitForNonExistence(timeout: 8))
+        tapOnceWhenSettled(arrangeDone, "调整顺序面板的完成按钮")
+        XCTAssertTrue(arrangeDone.waitForNonExistence(timeout: 8), "点完成后调整顺序面板必须关闭")
 
         // 2. 在「自定义」里按曲库生成示例方案（区块来自曲库里真实有的语种、流派、年代）
-        customize.tap()
+        // 面板收起时右上角还在归位，两颗按钮又挨着：等停稳再点，免得点到旁边的「调整顺序」。
+        tapOnceWhenSettled(customize, "自定义按钮")
+        XCTAssertTrue(app.buttons["home.scheme.done"].waitForExistence(timeout: 8), "自定义面板必须弹出")
+        XCTAssertFalse(arrangeDone.exists, "点自定义不得打开调整顺序面板")
         let newStarter = app.buttons["home.scheme.newStarter"]
-        XCTAssertTrue(newStarter.waitForExistence(timeout: 8), "自定义面板中必须提供按曲库生成方案的入口")
-        newStarter.tap()
+        // 面板先停在半屏，「新建方案」在折叠线以下，列表还没建出这一行。
+        if !scrollDown(to: newStarter, in: app) {
+            attach(app, "02-customize-sheet-missing")
+            XCTFail("自定义面板中必须提供按曲库生成方案的入口: 调整顺序面板\(arrangeDone.exists ? "还开着" : "已关闭"), "
+                + "customize=\(customize.exists ? "\(customize.frame)" : "missing"), arrange=\(arrange.exists ? "\(arrange.frame)" : "missing")")
+        }
+        tapOnceWhenSettled(newStarter, "按曲库生成方案的入口")
         let schemeName = app.textFields["home.scheme.name"]
-        XCTAssertTrue(schemeName.waitForExistence(timeout: 15), "生成方案后自定义面板应切到该方案的设置")
+        XCTAssertTrue(scrollToTop(revealing: schemeName, in: app, timeout: 15), "生成方案后自定义面板应切到该方案的设置")
         let createdName = (schemeName.value as? String) ?? ""
+        XCTAssertFalse(createdName.isEmpty, "新方案必须带默认名字")
         if !createdName.isEmpty {
             createdSchemeNames.append(createdName)
         }
         attach(app, "02a-customize-sheet-new-scheme")
-        app.buttons["home.scheme.done"].tap()
+        tapOnceWhenSettled(app.buttons["home.scheme.done"], "自定义面板的完成按钮")
+        XCTAssertTrue(app.buttons["home.scheme.done"].waitForNonExistence(timeout: 8), "点完成后自定义面板必须关闭")
 
         let addBlock = app.buttons["home.freeform.addBlock"]
         XCTAssertTrue(addBlock.waitForExistence(timeout: 10), "切换到自由排版后编辑页顶部应显示添加区块按钮")
@@ -99,28 +109,28 @@ final class HomeFreeformUITests: XCTestCase {
             XCTAssertTrue(styleBtn.waitForExistence(timeout: 5), "缺少展示样式直选按钮: \(styleID)")
         }
 
-        let firstSuggestion = app.buttons["home.freeform.editorSheet.suggestion.0"]
-        if firstSuggestion.waitForExistence(timeout: 5) && firstSuggestion.isHittable {
-            firstSuggestion.tap()
-        }
-        app.buttons["home.freeform.editorSheet.style.collageCard"].tap()
+        // 推荐分类由曲库决定，名字从面板上读，不写死；曲库只有一类时两个分类区块都用它。
+        let suggestionTiles = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "home.freeform.editorSheet.suggestion.")
+        )
+        require(suggestionTiles.firstMatch.waitForExistence(timeout: 20), "曲库里有歌时必须给出至少一个推荐分类", in: app)
+        let secondSuggestionID = app.buttons["home.freeform.editorSheet.suggestion.1"].exists ? "suggestion.1" : "suggestion.0"
+        let category = selectSourceTile("suggestion.0", in: app)
+        var addedCategories = [category]
+        selectStyle("collageCard", in: app)
         attach(app, "03-block-editor-sheet-8-styles")
         saveSheetButton.tap()
         XCTAssertTrue(saveSheetButton.waitForNonExistence(timeout: 8))
 
-        // 再添加「无损高解析 -> 焦点大卡」与曲库第二类 -> 封面网格，让 8 种卡片形态同屏齐聚
-        for (tileID, styleID) in [("preset.lossless", "heroBanner"), ("suggestion.1", "coverGrid")] {
+        // 再补焦点大卡和封面网格。「无损高解析」照样添加，但曲库里没有无损时它在首页不显示，
+        // 所以焦点大卡另用真实分类加一块，保证首页上有真实卡片可查。
+        for (tileID, styleID) in [("preset.lossless", "heroBanner"), ("suggestion.0", "heroBanner"), (secondSuggestionID, "coverGrid")] {
             addBlock.tap()
             XCTAssertTrue(saveSheetButton.waitForExistence(timeout: 8))
-            let presetBtn = app.buttons["home.freeform.editorSheet.\(tileID)"]
-            if presetBtn.waitForExistence(timeout: 5) {
-                if !presetBtn.isHittable { app.swipeUp() }
-                if presetBtn.isHittable { presetBtn.tap() }
-            }
-            let styleBtn = app.buttons["home.freeform.editorSheet.style.\(styleID)"]
-            if !styleBtn.isHittable { app.swipeDown() }
-            XCTAssertTrue(styleBtn.waitForExistence(timeout: 5))
-            styleBtn.tap()
+            require(suggestionTiles.firstMatch.waitForExistence(timeout: 20), "再次打开面板后推荐分类不见了", in: app)
+            let title = selectSourceTile(tileID, in: app)
+            if tileID.hasPrefix("suggestion.") { addedCategories.append(title) }
+            selectStyle(styleID, in: app)
             saveSheetButton.tap()
             XCTAssertTrue(saveSheetButton.waitForNonExistence(timeout: 8))
         }
@@ -133,41 +143,58 @@ final class HomeFreeformUITests: XCTestCase {
         let launchStart = Date()
         app.launch()
 
-        let homeCanvas = app.descendants(matching: .any)["home.freeform.canvas"].firstMatch
-        XCTAssertTrue(homeCanvas.waitForExistence(timeout: 45), "真实首页必须渲染自由排版画布")
-        XCTAssertFalse(app.buttons["interfaceEditor.home.customize"].exists, "当前应处于真实首页而非设置编辑器")
-
+        // 以真实卡片为准：只有自由首页的区块解析出内容才会有这些标识。首页这一层何时出现只用来计时。
         let cardItems = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.freeform.item."))
-        let resolveStart = Date()
-        XCTAssertTrue(cardItems.firstMatch.waitForExistence(timeout: 15), "自由首页区块必须在实机曲库中解析出真实卡片")
-        let resolveElapsed = Date().timeIntervalSince(resolveStart)
-        let totalHomeReady = Date().timeIntervalSince(launchStart)
+        let homePage = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["home.page.overview", "home.freeform.canvas"])
+        ).firstMatch
+        let cardsDeadline = launchStart.addingTimeInterval(45)
+        var pageSeen: Date?
+        var cardsSeen: Date?
+        while cardsSeen == nil, Date.now < cardsDeadline {
+            if pageSeen == nil, homePage.exists { pageSeen = .now }
+            if cardItems.firstMatch.exists { cardsSeen = .now } else { RunLoop.current.run(until: .now.addingTimeInterval(0.2)) }
+        }
+        require(cardsSeen != nil, "自由首页区块必须在 45 秒内解析出真实卡片（首页\(pageSeen == nil ? "没出现" : "已出现")）", in: app)
+        XCTAssertFalse(app.buttons["interfaceEditor.home.customize"].exists, "当前应处于真实首页而非设置编辑器")
+        let cardsAt = cardsSeen ?? .now
+        let resolveElapsed = cardsAt.timeIntervalSince(pageSeen ?? launchStart)
+        let totalHomeReady = cardsAt.timeIntervalSince(launchStart)
         XCTContext.runActivity(
             named: String(format: "FreeformHomeTiming resolve=%.3fs launchToCards=%.3fs visibleItems=%d", resolveElapsed, totalHomeReady, cardItems.count)
         ) { _ in }
-        XCTAssertLessThan(resolveElapsed, 10.0, "大曲库自由首页首屏数据解析耗时过长: \(resolveElapsed)s")
+        require(resolveElapsed < 10, "大曲库自由首页首屏数据解析耗时过长: \(resolveElapsed)s，启动到出卡片 \(totalHomeReady)s", in: app)
         attach(app, "05-real-home-freeform-top")
 
-        // 先测顶部华语分类组磁贴点击下钻分类详情页（测试 ruleSlice 快速 SQL 列表）
-        let firstTile = cardItems.firstMatch
-        if firstTile.exists && firstTile.isHittable {
-            firstTile.tap()
-            let sliceDetail = app.descendants(matching: .any)["home.freeform.sliceDetail"].firstMatch
-            XCTAssertTrue(sliceDetail.waitForExistence(timeout: 10), "点击分类块必须平滑下钻到分类详情页且不卡死")
-            attach(app, "06-slice-detail-drilldown")
-            let backBtn = app.navigationBars.buttons.element(boundBy: 0)
-            if backBtn.exists && backBtn.isHittable {
-                backBtn.tap()
-                XCTAssertTrue(homeCanvas.waitForExistence(timeout: 10))
-            }
+        // 刚加的每个分类区块都要在首页上有自己的标题入口。歌曲卡片点了是播放，进分类要点标题。
+        for name in Set(addedCategories) {
+            let expected = addedCategories.filter { $0 == name }.count
+            let entries = categoryEntries(name, in: app)
+            let deadline = Date.now.addingTimeInterval(15)
+            while entries.count < expected, Date.now < deadline { RunLoop.current.run(until: .now.addingTimeInterval(0.3)) }
+            require(entries.count >= expected, "分类「\(name)」加了 \(expected) 块，首页只有 \(entries.count) 块", in: app)
         }
+
+        let categoryEntry = categoryEntries(category, in: app).firstMatch
+        require(scrollDown(to: categoryEntry, in: app) || scrollDown(to: categoryEntry, in: app), "首页上滚不到分类「\(category)」的入口", in: app)
+        attach(app, "06a-category-entry")
+        tapOnceWhenSettled(categoryEntry, "分类「\(category)」的入口")
+        let sliceDetail = app.descendants(matching: .any)["home.freeform.sliceDetail"].firstMatch
+        require(sliceDetail.waitForExistence(timeout: 10), "点分类「\(category)」必须进入分类详情页", in: app)
+        require(app.staticTexts[category].firstMatch.waitForExistence(timeout: 5), "详情页标题必须是「\(category)」", in: app)
+        // 随机播放只在这一类查到歌之后才出现。
+        require(app.buttons["随机播放"].firstMatch.waitForExistence(timeout: 15), "分类「\(category)」的详情页必须列出歌曲", in: app)
+        attach(app, "06-slice-detail-drilldown")
+        tapOnceWhenSettled(app.navigationBars.buttons.element(boundBy: 0), "详情页的返回按钮")
+        require(sliceDetail.waitForNonExistence(timeout: 10), "点返回后必须离开分类详情页", in: app)
+        require(categoryEntry.waitForExistence(timeout: 10), "返回后必须回到自由首页", in: app)
 
         // 连续滚动整张自由首页画布，检视其余展示样式（横向列表/纵向列表/横向封面/封面拼贴/焦点大卡/封面网格）无崩溃或掉帧卡死
         for step in 1...4 {
             app.swipeUp()
             attach(app, "07-real-home-scroll-\(step)")
         }
-        XCTAssertTrue(homeCanvas.exists, "全程滚动后自由首页画布必须保持存活")
+        require(categoryEntry.exists && cardItems.firstMatch.exists, "全程滚动后自由首页的区块和卡片必须还在", in: app)
 
         // 5. 回到「设置 › 外观 › 首页」删除本次自检方案并恢复为「默认首页」
         app.terminate()
@@ -186,6 +213,140 @@ final class HomeFreeformUITests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// 不满足时先留下当时的画面和界面元素树再报失败：`continueAfterFailure` 关着，失败之后就附不上了。
+    private func require(
+        _ condition: Bool, _ message: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        guard !condition else { return }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "failure-screen"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "failure-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+        XCTFail(message, file: file, line: line)
+    }
+
+    /// 在添加区块面板里选一个来源，返回它显示的名字。
+    private func selectSourceTile(_ tileID: String, in app: XCUIApplication) -> String {
+        let tile = app.buttons["home.freeform.editorSheet.\(tileID)"]
+        // 面板刚打开时停在顶上，还没建出来的来源只会在下面。
+        require(revealInSheet(tile, ifMissing: .below, in: app), "添加区块面板里滚不到来源 \(tileID): \(sheetPosition(of: tile, in: app))", in: app)
+        // 按钮的读法是「图标, 名字」，名字在最后一段。
+        let title = tile.label.components(separatedBy: CharacterSet(charactersIn: ",，")).last?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        require(!title.isEmpty, "来源 \(tileID) 没有名字: \(tile.label)", in: app)
+        // 这一行只有一块时，按钮的外框是整行宽，正中间是空的：点靠左的图标和名字那一段。
+        let frame = tile.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.minX + min(60, frame.width * 0.3), dy: frame.midY))
+            .tap()
+        // 选中后名字会填进下面的标题栏，据此确认点到的就是这一块。
+        let titleField = app.textFields.matching(NSPredicate(format: "value == %@", title)).firstMatch
+        for _ in 0..<8 where !titleField.waitForExistence(timeout: 0.5) {
+            guard let viewport = sheetViewport(in: app) else { break }
+            dragSheet(by: -viewport.height * 0.35, viewport: viewport, in: app)
+        }
+        require(titleField.exists, "点了来源「\(title)」，标题栏没有跟着变", in: app)
+        return title
+    }
+
+    private enum MissingRowSide { case above, below }
+
+    /// 面板里内容真正露出来的那一块：标题栏以下、屏幕底边以上。面板不在时返回 nil。
+    private func sheetViewport(in app: XCUIApplication) -> CGRect? {
+        let save = app.buttons["home.freeform.editorSheet.save"]
+        guard save.exists else { return nil }
+        let bar = app.navigationBars.containing(.button, identifier: "home.freeform.editorSheet.save").firstMatch
+        let barFrame = bar.exists ? bar.frame : save.frame.insetBy(dx: 0, dy: -8)
+        var bottom = app.frame.maxY - 40
+        // iPad 上面板不一定到屏幕底边，以里面的列表为准。
+        let form = app.collectionViews.containing(
+            NSPredicate(format: "identifier BEGINSWITH %@", "home.freeform.editorSheet.")
+        ).firstMatch
+        if form.exists { bottom = min(bottom, form.frame.maxY) }
+        guard bottom - barFrame.maxY > 120 else { return nil }
+        return CGRect(x: bar.exists ? barFrame.minX : app.frame.minX, y: barFrame.maxY,
+                      width: bar.exists ? barFrame.width : app.frame.width, height: bottom - barFrame.maxY)
+    }
+
+    private func sheetPosition(of element: XCUIElement, in app: XCUIApplication) -> String {
+        "frame=\(element.exists ? "\(element.frame)" : "missing"), viewport=\(sheetViewport(in: app).map { "\($0)" } ?? "missing")"
+    }
+
+    /// 等位置连续几次不变，返回停稳后的外框；不存在或一直在动时返回 nil。
+    private func settledFrame(of element: XCUIElement) -> CGRect? {
+        let deadline = Date.now.addingTimeInterval(4)
+        var previous = CGRect.null
+        var stableSamples = 0
+        while Date.now < deadline {
+            guard element.exists else { return nil }
+            let frame = element.frame
+            stableSamples = !frame.isEmpty && frame == previous ? stableSamples + 1 : 0
+            if stableSamples >= 2 { return frame }
+            previous = frame
+            RunLoop.current.run(until: .now.addingTimeInterval(0.1))
+        }
+        return nil
+    }
+
+    /// 按位置把一行滚进面板的可见区：在上面就往下拖，在下面就往上拖，只拖差的那一段，不会越过去。
+    /// 拖了却没动说明已经到头，马上停手，免得在顶上继续往下拖把面板关掉。
+    private func revealInSheet(_ element: XCUIElement, ifMissing side: MissingRowSide, in app: XCUIApplication) -> Bool {
+        var draggedFrom: CGRect?
+        for _ in 0..<12 {
+            _ = element.waitForExistence(timeout: 0.5)
+            let frame = settledFrame(of: element)
+            guard let viewport = sheetViewport(in: app) else { return false }
+            guard let frame else {
+                // 还在动就再等一轮；列表没建出这一行时才朝它那一侧找。
+                if !element.exists {
+                    dragSheet(by: viewport.height * (side == .above ? 0.35 : -0.35), viewport: viewport, in: app)
+                }
+                draggedFrom = nil
+                continue
+            }
+            if frame.minY >= viewport.minY, frame.maxY <= viewport.maxY { return true }
+            if frame == draggedFrom { return false }
+            draggedFrom = frame
+            // 多拖 34：露出边缘 24，再补上手势起步时不计入滚动的约 10。
+            let distance = frame.minY < viewport.minY
+                ? viewport.minY - frame.minY + 34
+                : viewport.maxY - frame.maxY - 34
+            dragSheet(by: distance, viewport: viewport, in: app)
+        }
+        return false
+    }
+
+    /// 在面板内容上拖一段，正数往下。落点都在可见区里，一次最多四成高，停住再松手不带惯性。
+    private func dragSheet(by distance: CGFloat, viewport: CGRect, in app: XCUIApplication) {
+        let limit = viewport.height * 0.4
+        let clamped = min(max(distance, -limit), limit)
+        let startY = viewport.minY + viewport.height * (clamped > 0 ? 0.3 : 0.7)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: viewport.midX, dy: startY))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: viewport.midX, dy: startY + clamped)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    /// 展示样式在面板最上面，选过来源后可能滚出去了：按位置滚回来再点。
+    private func selectStyle(_ styleID: String, in app: XCUIApplication) {
+        let button = app.buttons["home.freeform.editorSheet.style.\(styleID)"]
+        let revealed = revealInSheet(button, ifMissing: .above, in: app)
+        require(revealed && button.isHittable, "添加区块面板里点不到展示样式 \(styleID): \(sheetPosition(of: button, in: app))", in: app)
+        tapOnceWhenSettled(button, "展示样式 \(styleID)")
+    }
+
+    /// 首页上某个分类的区块标题入口（按钮读法是「名字, 图标」）。
+    private func categoryEntries(_ name: String, in app: XCUIApplication) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND (label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@)",
+            "home.freeform.viewAll.", name, name + ",", name + "，"
+        ))
+    }
+
     private func configuredApp() -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
         app.launchEnvironment["PRIMUSE_DIAGNOSTIC_LOGGING"] = "off"
@@ -201,6 +362,52 @@ final class HomeFreeformUITests: XCTestCase {
             "-primuse.navigation.mode.v1", "standard"
         ]
         return app
+    }
+
+    /// 等按钮能点且连续几次位置不变后只点一次。点了没反应由调用处的断言报出来，不补点。
+    private func tapOnceWhenSettled(_ element: XCUIElement, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date.now.addingTimeInterval(8)
+        var previous = CGRect.null
+        var stableSamples = 0
+        while stableSamples < 3, Date.now < deadline {
+            let frame = element.exists ? element.frame : .null
+            let ready = !frame.isEmpty && frame == previous && element.isEnabled && element.isHittable
+            stableSamples = ready ? stableSamples + 1 : 0
+            previous = frame
+            if stableSamples < 3 { RunLoop.current.run(until: .now.addingTimeInterval(0.1)) }
+        }
+        XCTAssertEqual(stableSamples, 3, "\(name)一直没有停稳: \(previous)", file: file, line: line)
+        element.tap()
+    }
+
+    /// 在打开的面板里往下找一行，找到能点为止。每次只拖一小段，不会一下越过去；到底还没有就返回 false。
+    private func scrollDown(to element: XCUIElement, in app: XCUIApplication) -> Bool {
+        for _ in 0..<10 {
+            if element.waitForExistence(timeout: 0.5), element.isHittable { return true }
+            drag(app, from: 0.80, to: 0.55)
+        }
+        return element.exists && element.isHittable
+    }
+
+    /// 回到面板顶上等 `element` 出现。看得到「当前方案」就是到顶了，之后只等不拖，免得把面板拉下去关掉。
+    private func scrollToTop(revealing element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let top = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "当前方案")).firstMatch
+        let deadline = Date.now.addingTimeInterval(timeout)
+        while Date.now < deadline {
+            if element.exists, element.isHittable { return true }
+            if top.exists, top.isHittable {
+                RunLoop.current.run(until: .now.addingTimeInterval(0.2))
+            } else {
+                drag(app, from: 0.55, to: 0.80)
+            }
+        }
+        return element.exists && element.isHittable
+    }
+
+    private func drag(_ app: XCUIApplication, from start: CGFloat, to end: CGFloat) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: start))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: end)),
+                   withVelocity: .slow, thenHoldForDuration: 0.1)
     }
 
     private func firstExistingButton(
@@ -229,8 +436,8 @@ final class HomeFreeformUITests: XCTestCase {
         guard customize.waitForExistence(timeout: 5) else { return }
         customize.tap()
         let deleteButton = app.buttons["home.scheme.deleteActive"]
-        if deleteButton.waitForExistence(timeout: 5) {
-            if !deleteButton.isHittable { app.swipeUp() }
+        _ = app.buttons["home.scheme.done"].waitForExistence(timeout: 5)
+        if scrollDown(to: deleteButton, in: app) {
             deleteButton.tap()
             let confirmDelete = firstExistingButton(in: app, identifiers: ["home.scheme.confirmDelete", "删除"], timeout: 5)
             if confirmDelete.exists {
