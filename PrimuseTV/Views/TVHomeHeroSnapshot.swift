@@ -165,7 +165,7 @@ struct TVHomeHeroSnapshot {
     @MainActor
     func facts(store: TVStore) -> [String] {
         var facts: [String] = []
-        if hero.year > 0 { facts.append("\(hero.year)") }
+        if let date = hero.releaseDateText { facts.append(date) }
         facts.append(PMString("ext.tv.songsCount", displayedSongCount))
         let duration: Double
         switch content {

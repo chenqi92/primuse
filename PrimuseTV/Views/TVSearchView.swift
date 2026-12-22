@@ -607,7 +607,9 @@ struct TVSearchView: View {
                 Label("search_behavior", systemImage: "slider.horizontal.3")
             }
             .padding(.bottom, 24)
-            let suggestions = store.searchSuggestions(query)
+            let suggestions = trimmed.isEmpty
+                ? RecentArtistSuggestions.names(from: PlayHistoryStore.shared.musicEntries.lazy.map(\.artistName))
+                : (isSearching ? [] : artistResults.prefix(5).map(\.name))
             if !suggestions.isEmpty {
                 TVEyebrow(text: PMString("ext.tv.search.suggestions")).padding(.bottom, 16)
                 VStack(spacing: 4) {

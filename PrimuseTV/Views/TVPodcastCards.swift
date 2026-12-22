@@ -90,7 +90,7 @@ struct TVPodcastEpisodeCard: View {
                     .foregroundStyle(TVColor.textFaint)
                     .lineLimit(1)
             }
-            .padding(.top, TVPodcastCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
+            .padding(.top, TVArtworkCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
         .frame(width: width, alignment: .leading)
@@ -156,7 +156,7 @@ struct TVLocalPodcastEpisodeCard: View {
                     .foregroundStyle(TVColor.textFaint)
                     .lineLimit(1)
             }
-            .padding(.top, TVPodcastCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
+            .padding(.top, TVArtworkCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
         .frame(width: width, alignment: .leading)
@@ -203,7 +203,7 @@ struct TVPodcastShowCard: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.top, TVPodcastCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
+            .padding(.top, TVArtworkCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
         .frame(width: width, alignment: .leading)
@@ -252,18 +252,11 @@ struct TVPodcastDirectoryCard: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.top, TVPodcastCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
+            .padding(.top, TVArtworkCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
         .frame(width: width, alignment: .leading)
         .accessibilityElement(children: .combine)
-    }
-}
-
-enum TVPodcastCardLayout {
-    /// 系统 `.card` 聚焦时会向下放大并产生视差倾角，按卡片宽度预留足够间距以免盖住标题。
-    static func captionTopPadding(forArtworkWidth width: CGFloat) -> CGFloat {
-        max(24, (width * 0.085).rounded(.up))
     }
 }
 #endif

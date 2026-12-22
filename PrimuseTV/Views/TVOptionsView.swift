@@ -327,6 +327,13 @@ struct TVOptionsView: View {
                                 .lineLimit(1)
                                 .padding(.top, 4)
                         }
+                        if let song = store.library.song(id: np.songID),
+                           let name = song.displayAlbumArtistName(configuration: store.library.artistNameConfiguration) {
+                            Text(verbatim: String(localized: "album_metadata_album_artist") + " · " + name)
+                                .tvFont(.meta).foregroundStyle(TVColor.textMuted)
+                                .lineLimit(2)
+                                .padding(.top, 4)
+                        }
                     }
                     .frame(width: 300, alignment: .leading)
 

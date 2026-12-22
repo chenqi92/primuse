@@ -480,7 +480,7 @@ struct TVAlbumWall: View {
         let style: TVAlbumCardCaptionStyle = paged && titles == .always ? .pageOverlay : .init(wallMode: titles)
         return TVAlbumCard(
             album: album, width: width,
-            subtitleOverride: style == .onFocus && album.year > 0 ? "\(album.artist) · \(album.year)" : album.artist,
+            subtitleOverride: style == .onFocus ? album.artistAndReleaseDate : album.artist,
             action: play,
             onFocusChanged: { focused in
                 if focused {

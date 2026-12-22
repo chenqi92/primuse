@@ -84,7 +84,8 @@ struct TVPlaylistsView: View {
                         }
                         .modifier(TVHomeStageTopTracking(tab: .playlists))
 
-                        LazyVStack(alignment: .leading, spacing: 40) {
+                        // 纵向最多四排。先确定各排高度，避免首次下移焦点时滚动偏移被重新估算，按钮落到顶栏后面。
+                        VStack(alignment: .leading, spacing: 40) {
                             if let progress = feature?.inProgress, !progress.isEmpty {
                                 inProgressRow(progress)
                             }

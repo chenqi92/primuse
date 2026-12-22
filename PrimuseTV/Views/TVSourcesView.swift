@@ -106,7 +106,7 @@ struct TVSourcesView: View {
                             }
                             .padding(.top, 24)
                         } else {
-                            VStack(spacing: 12) {
+                            LazyVStack(spacing: 12) {
                                 ForEach(sources) { s in
                                     TVSourceRow(source: s,
                                                 testing: testingSourceIDs.contains(s.id),

@@ -775,8 +775,8 @@ final class TVHomeStyleTests: XCTestCase {
 
     @MainActor
     func testPodcastCardFocusSpacingClearsTitleBelowArtwork() async throws {
-        XCTAssertGreaterThanOrEqual(TVPodcastCardLayout.captionTopPadding(forArtworkWidth: 280), 24)
-        XCTAssertGreaterThanOrEqual(TVPodcastCardLayout.captionTopPadding(forArtworkWidth: 323), 28)
+        XCTAssertGreaterThanOrEqual(TVArtworkCardLayout.captionTopPadding(forArtworkWidth: 280), 24)
+        XCTAssertGreaterThanOrEqual(TVArtworkCardLayout.captionTopPadding(forArtworkWidth: 323), 28)
 
         let env = try await makeTestEnvironment()
         let show = PodcastShow(
@@ -812,102 +812,61 @@ final class TVHomeStyleTests: XCTestCase {
     }
 
     @MainActor
-    func testPlaylistsDownFocusFromLikedBannerLandsOnFirstRatingColumn() async throws {
+    func testPlaylistStageAndFirstShelfKeepFocusBelowTabBar() async throws {
         let env = try await makeTestEnvironment()
-        env.defaults.set(true, forKey: LibraryReviewPreferences.enabledKey)
-        let songs = (0..<3).map { i in
-            Song(id: "pl-\(i)", title: "Song \(i)", albumTitle: "Album \(i)", artistName: "Artist \(i)",
-                 duration: 200, fileFormat: .flac, filePath: "/p\(i).flac", sourceID: "local")
-        }
-        env.library.addSongs(songs)
+        let song = Song(id: "poster", title: "On the road", albumTitle: "Coast", artistName: "Bay",
+                        duration: 200, fileFormat: .flac, filePath: "/poster.flac", sourceID: "local")
+        env.library.addSongs([song])
         await env.library.waitForPendingIndex()
-        env.library.toggleLiked(songID: songs[0].id)
-        for i in 0..<3 {
-            env.library.updateLibraryReview(for: .song(songs[i].id), rating: 5 - i, comment: "")
+        for n in 1...12 {
+            _ = env.library.createPlaylist(name: "Playlist \(n)", songIDs: [song.id])
         }
-
-        final class RedirectTestContainerVC: UIViewController {
-            var nextPreferred: [any UIFocusEnvironment] = []
-            override var preferredFocusEnvironments: [any UIFocusEnvironment] {
-                nextPreferred.isEmpty ? super.preferredFocusEnvironments : nextPreferred
-            }
-        }
-
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let previous = scene.keyWindow
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let rootVC = RedirectTestContainerVC()
-        let playlistsHost = UIHostingController(
-            rootView: TVPlaylistsView(focusRequest: 1)
-                .defaultAppStorage(env.defaults)
-                .environment(env.store)
-                .environment(TVThemeState.shared)
-                .environment(TVAppearanceState())
-                .environment(MusicIntelligenceService())
-                .preferredColorScheme(.dark)
+        let hosted = try await hostInWindow(
+            TVPlaylistsView(focusRequest: 1).modifier(TVTabBarClearance(item: .playlists)),
+            store: env.store, defaults: env.defaults, waitMilliseconds: 750
         )
-        rootVC.addChild(playlistsHost)
-        playlistsHost.view.frame = window.bounds
-        playlistsHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        rootVC.view.addSubview(playlistsHost.view)
-        playlistsHost.didMove(toParent: rootVC)
-        window.rootViewController = rootVC
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-            previous?.makeKeyAndVisible()
+        defer { hosted.teardown() }
+        let initial = try XCTUnwrap(hosted.focusSystem.focusedItem)
+        let targets = focusTargets(in: hosted.window)
+        let open = try XCTUnwrap(targets.first { $0.item === initial })
+        XCTAssertLessThan(open.rect.midY, TVPlaylistsStage.height + TVTabBar.height)
+        let actions = targets.filter {
+            $0.rect.minY > open.rect.maxY && $0.rect.height < 100 && $0.rect.minX > hosted.window.bounds.midX
+        }.sorted { $0.rect.minX < $1.rect.minX }
+        XCTAssertEqual(actions.count, 2)
+        let create = try XCTUnwrap(actions.first)
+        func move(to target: (item: any UIFocusItem, rect: CGRect)) async throws {
+            hosted.host.target = target.item
+            hosted.host.setNeedsFocusUpdate()
+            hosted.focusSystem.requestFocusUpdate(to: hosted.host)
+            hosted.focusSystem.updateFocusIfNeeded()
+            try await Task.sleep(for: .milliseconds(650))
+            let focused = try XCTUnwrap(hosted.focusSystem.focusedItem)
+            let current = try XCTUnwrap(focusTargets(in: hosted.window).first { $0.item === focused })
+            XCTAssertEqual(current.rect.midX, target.rect.midX, accuracy: 2)
+            XCTAssertEqual(current.rect.height, target.rect.height, accuracy: 2)
+            XCTAssertGreaterThanOrEqual(current.rect.minY, TVTabBar.height, "Covered by tab bar: \(current.rect)")
+            XCTAssertTrue(hosted.window.bounds.contains(current.rect), "Clipped focus: \(current.rect)")
         }
-        try await Task.sleep(for: .milliseconds(700))
-        playlistsHost.view.layoutIfNeeded()
-        window.layoutIfNeeded()
-        let focusSystem = try XCTUnwrap(UIFocusSystem.focusSystem(for: window))
-        focusSystem.updateFocusIfNeeded()
-
-        let initialItem = try XCTUnwrap(focusSystem.focusedItem)
-        XCTAssertGreaterThan(initialItem.frame.width, 1200, "Initial focus should stay on full-width Liked banner: \(initialItem.frame)")
-
-        func collectFocusGuides(in view: UIView) -> [UIFocusGuide] {
-            let own = view.layoutGuides.compactMap { $0 as? UIFocusGuide }
-            return own + view.subviews.flatMap(collectFocusGuides(in:))
+        try await move(to: create)
+        // 横排滚进视口后才创建海报的焦点项。
+        let posters = focusTargets(in: hosted.window).filter {
+            $0.rect.height > TVPlaylistShelfMetrics.cardWidth && $0.rect.minY < hosted.window.bounds.maxY
         }
+        try await move(to: XCTUnwrap(posters.min { $0.rect.minX < $1.rect.minX }))
+        let header = try XCTUnwrap(focusTargets(in: hosted.window).first { abs($0.rect.midX - create.rect.midX) < 2 })
+        try await move(to: header)
+    }
 
-        let guides = collectFocusGuides(in: window).filter(\.isEnabled)
-        let downRedirectGuide = try XCTUnwrap(guides.first { guide in
-            let rect = guide.owningView?.convert(guide.layoutFrame, to: window) ?? .zero
-            return rect.width > 1200 && rect.height <= 20
-        }, "Missing active full-width UIFocusGuide below Liked banner; all=\(guides.map(\.layoutFrame))")
-
-        let guideTarget = try XCTUnwrap(downRedirectGuide.preferredFocusEnvironments.first)
-        let targetItem = try XCTUnwrap(guideTarget as? any UIFocusItem)
-        XCTAssertLessThan(targetItem.frame.minX, 250, "UIFocusGuide preferred target must be column 1 (`5 星`), got \(targetItem.frame)")
-        XCTAssertGreaterThan(targetItem.frame.minY, 250, "UIFocusGuide preferred target must NOT be Liked banner itself: \(targetItem.frame)")
-
-        // Move focus through the root UIFocusEnvironment into the guide's target (`5 星`) and verify guide auto-disables.
-        rootVC.nextPreferred = [guideTarget]
-        rootVC.setNeedsFocusUpdate()
-        focusSystem.requestFocusUpdate(to: rootVC)
-        focusSystem.updateFocusIfNeeded()
-        try await Task.sleep(for: .milliseconds(250))
-
-        let landed = try XCTUnwrap(focusSystem.focusedItem)
-        let guideViewRect = downRedirectGuide.owningView?.convert(downRedirectGuide.layoutFrame, to: window) ?? .zero
-        XCTAssertGreaterThan(landed.frame.minY, 250, "Expected move down to column 1 (`5 星`), landed=\(landed.frame) target=\(targetItem.frame)")
-        XCTAssertLessThan(landed.frame.minX, 250, "Expected column 1 (`5 星`) focus, got \(landed.frame)")
-        XCTAssertFalse(
-            downRedirectGuide.isEnabled,
-            "Guide stayed enabled after leaving Liked banner: landed=\(landed.frame) guideRect=\(guideViewRect)"
-        )
-
-        // Returning focus back up to Liked banner re-enables the downward redirect guide.
-        rootVC.nextPreferred = [initialItem]
-        rootVC.setNeedsFocusUpdate()
-        focusSystem.requestFocusUpdate(to: rootVC)
-        focusSystem.updateFocusIfNeeded()
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertGreaterThan(focusSystem.focusedItem?.frame.width ?? 0, 1200)
-        XCTAssertTrue(downRedirectGuide.isEnabled)
+    func testReleaseDateShownOnAlbumCardsKeepsTagPrecision() {
+        func album(_ tag: Int) -> TVAlbum {
+            TVAlbum(id: "coast", title: "Coast", artist: "Bay", year: tag, tint: .red, tint2: .blue, glyph: "")
+        }
+        XCTAssertEqual(album(20241125).artistAndReleaseDate, "Bay · 2024-11-25")
+        XCTAssertEqual(album(202405).artistAndReleaseDate, "Bay · 2024-05")
+        XCTAssertEqual(album(2024).artistAndReleaseDate, "Bay · 2024")
+        XCTAssertEqual(album(0).artistAndReleaseDate, "Bay")
+        XCTAssertEqual(album(20240231).artistAndReleaseDate, "Bay")
     }
 
     @MainActor

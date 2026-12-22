@@ -848,30 +848,31 @@ struct TVAmbientBackdrop: View {
 /// 一团柔和的色光:样子同「实心圆再加半径 `softness` 的高斯模糊」,用径向渐变画——中心实色,圆的边缘
 /// 按高斯模糊的形状淡出。以前是真模糊(半径 220、240,比屏幕还大的两层),平时不动不费事,可系统侧栏的玻璃
 /// 一展开、收起就要逐帧把后面的内容重画再模糊,4K 下首页每次连掉十几帧;渐变不用离屏模糊,也不多占显存。
-private struct TVAmbientGlow: View {
+struct TVAmbientGlow: View {
     let color: Color
     let diameter: CGFloat
     let softness: CGFloat
 
+    private var radius: CGFloat { diameter / 2 }
+    private var outer: CGFloat { radius + softness }
+
+    var stops: [Gradient.Stop] {
+        // 播放页刚呈现时可能先按零宽排版，圆心以内的负半径不能作为渐变位置。
+        let inner = min(radius, softness)
+        return [
+            .init(color: color, location: 0),
+            .init(color: color.opacity(0.98), location: (radius - inner) / outer),
+            .init(color: color.opacity(0.84), location: (radius - inner / 2) / outer),
+            .init(color: color.opacity(0.5), location: radius / outer),
+            .init(color: color.opacity(0.16), location: (radius + softness / 2) / outer),
+            .init(color: color.opacity(0), location: 1),
+        ]
+    }
+
     var body: some View {
-        let radius = diameter / 2
-        let outer = radius + softness
-        // 边缘离圆周 ±softness 的范围里,按正态分布的累积曲线取几档(σ 约为 softness 的一半)。
-        RadialGradient(
-            stops: [
-                .init(color: color, location: 0),
-                .init(color: color.opacity(0.98), location: (radius - softness) / outer),
-                .init(color: color.opacity(0.84), location: (radius - softness / 2) / outer),
-                .init(color: color.opacity(0.5), location: radius / outer),
-                .init(color: color.opacity(0.16), location: (radius + softness / 2) / outer),
-                .init(color: color.opacity(0), location: 1),
-            ],
-            center: .center,
-            startRadius: 0,
-            endRadius: outer
-        )
-        .frame(width: outer * 2, height: outer * 2)
-        .allowsHitTesting(false)
+        RadialGradient(stops: stops, center: .center, startRadius: 0, endRadius: outer)
+            .frame(width: outer * 2, height: outer * 2)
+            .allowsHitTesting(false)
     }
 }
 

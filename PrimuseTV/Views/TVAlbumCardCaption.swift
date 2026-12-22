@@ -2,6 +2,21 @@
 import SwiftUI
 import PrimuseKit
 
+extension TVAlbum {
+    var releaseDateText: String? { ArtistReleaseDate(tag: year)?.text }
+
+    var artistAndReleaseDate: String {
+        [artist, releaseDateText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+enum TVArtworkCardLayout {
+    /// 系统 .card 聚焦后，放大和视差会让封面下沿越过原本的边界。
+    static func captionTopPadding(forArtworkWidth width: CGFloat) -> CGFloat {
+        max(24, (width * 0.085).rounded(.up))
+    }
+}
+
 /// 专辑卡片(`TVAlbumCard`)上的专辑名与艺人怎么摆。
 enum TVAlbumCardCaptionStyle {
     /// 封面下两行标题(留足两行的高度)加一行艺人:首页、搜索、艺人页这些横排照旧用它。
@@ -104,7 +119,7 @@ struct TVAlbumCardCaption: View {
                     .tvFont(.caption)
                     .foregroundStyle(TVColor.textFaint).lineLimit(1)
             }
-            .padding(.top, 12).padding(.horizontal, 2)
+            .padding(.top, TVArtworkCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
     }

@@ -175,7 +175,7 @@ struct TVSpokenWordView: View {
                             .frame(maxWidth: .infinity, minHeight: 520)
                         } else {
                             if !listening.isEmpty {
-                                TVRow(label: String(localized: "tv_spoken_word_listening")) {
+                                TVRow(label: String(localized: "tv_spoken_word_listening"), loadsLazily: true) {
                                     ForEach(listening) { book in
                                         let cardID = Self.cardID(book, section: "listening")
                                         TVSpokenWordListeningCard(

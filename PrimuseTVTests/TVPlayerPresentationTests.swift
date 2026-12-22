@@ -84,6 +84,22 @@ final class TVPlayerCoverHostTests: XCTestCase {
         }
     }
 
+    func testAmbientGlowStopsStayOrderedDuringPlayerPresentation() {
+        for width: CGFloat in [0, 1, 120, 400, 505, 1920, 3840] {
+            for (diameter, softness) in [(width * 1.1, CGFloat(220)), (width * 0.95, CGFloat(240))] {
+                let glow = TVAmbientGlow(color: .blue, diameter: diameter, softness: softness)
+                let positions = glow.stops.map(\.location)
+                XCTAssertEqual(positions.first, 0)
+                XCTAssertEqual(positions.last, 1)
+                XCTAssertEqual(positions, positions.sorted())
+                XCTAssertTrue(positions.allSatisfy { (0...1).contains($0) })
+                if width >= 1920 {
+                    XCTAssertEqual(positions[1], (diameter / 2 - softness) / (diameter / 2 + softness))
+                }
+            }
+        }
+    }
+
     func testPlayerCoversTheTopmostPageAndClosingReturnsToIt() async throws {
         let store = try await makeStore()
         let probe = Probe()

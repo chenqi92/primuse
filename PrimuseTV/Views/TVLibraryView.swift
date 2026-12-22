@@ -1115,17 +1115,16 @@ struct TVArtistDetailView: View {
     private func albumShelf(_ shelf: TVArtistAlbumShelves.Shelf) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             TVEyebrow(text: NSLocalizedString(shelf.kind.titleKey, comment: ""))
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 18) {
-                    ForEach(shelf.albums) { album in
-                        albumCard(album, in: shelf.kind)
+            ArtistReleaseSelection(section: shelf.kind, albums: shelf.albums, library: store.library) { visible in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 18) {
+                        ForEach(visible) { album in albumCard(album, in: shelf.kind) }
                     }
+                    // 给首尾卡片的焦点放大和描边留出地方。
+                    .padding(24)
                 }
-                // 给首尾卡片的焦点放大和描边留出地方。
-                .padding(.horizontal, 14)
-                .padding(.vertical, 20)
+                .focusSection()
             }
-            .focusSection()
         }
     }
 
@@ -1154,18 +1153,14 @@ struct TVArtistDetailView: View {
         "artistAlbum:\(kind.rawValue):\(albumID)"
     }
 
-    /// 发行的写年份(没写年份时写首数,同 iPhone);参与的是别人署名的,先写是谁的再写年份。
+    /// 发行展示已有的日期精度，缺日期时写首数。参与的专辑先写署名。
     private static func albumCardSubtitle(
         _ album: Album,
         card: TVAlbum,
         in kind: TVArtistAlbumShelves.Kind
     ) -> String {
-        let year = album.year.flatMap { $0 > 0 ? String($0) : nil }
-        if kind == .appearsOn {
-            let parts: [String?] = [card.artist, year]
-            return parts.compactMap { $0 }.joined(separator: " · ")
-        }
-        return year ?? PMString("ext.tv.songsCount", album.songCount)
+        if kind == .appearsOn { return card.artistAndReleaseDate }
+        return card.releaseDateText ?? PMString("ext.tv.songsCount", album.songCount)
     }
 
     /// 「12 首 · 4 张专辑」;专辑数同 Mac 艺人页的口径(发行与参与合计)。
@@ -1909,10 +1904,10 @@ struct TVAlbumDetailView: View {
         .accessibilityIdentifier("tv.album.track.\(track.id)")
     }
 
-    /// 年份 · 首数 · 总时长。
+    /// 发行日期 · 首数 · 总时长。
     private static func summary(album: TVAlbum, songs: [TVSong]) -> String {
         var parts: [String] = []
-        if album.year > 0 { parts.append("\(album.year)") }
+        if let date = album.releaseDateText { parts.append(date) }
         parts.append(PMString("ext.tv.songsCount", songs.count))
         let total = songs.reduce(0) { $0 + TimeInterval.sanitized($1.duration) }
         if total > 0 { parts.append(total.formattedDuration) }

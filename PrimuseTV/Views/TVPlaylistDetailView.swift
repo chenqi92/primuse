@@ -23,12 +23,13 @@ struct TVPlaylistDetailView: View {
 
     private var revision: String {
         let history = playlist.kind == .smart ? store.playHistoryRevision : 0
-        return "\(request).\(store.libraryContentRevision).\(store.library.playlistCollectionRevision).\(store.library.libraryReviewRevision).\(history)"
+        return "\(request).\(store.library.playlistPendingRevision).\(store.libraryContentRevision).\(store.library.playlistCollectionRevision).\(store.library.libraryReviewRevision).\(history)"
     }
 
     var body: some View {
         let description = store.library.playlist(id: playlist.id)?.descriptionText ?? ""
         let ids = content?.songIDs ?? []
+        let rows = content?.rows ?? []
         let excluded = playlist.kind == .disliked ? [] : store.library.dislikedSongIDs
         let (tint, tint2) = store.playlistTints(playlist)
         let resume = offer.flatMap { offer in
@@ -41,7 +42,7 @@ struct TVPlaylistDetailView: View {
         let covers = PlaylistCoverWallPolicy.promoting(resumeCover, in: content?.wall.covers ?? [])
         TVPlaylistDetailLayout(
             kicker: playlist.stageEyebrow.title, title: playlist.name, subtitle: description,
-            count: content == nil ? nil : ids.count, duration: content?.wall.duration ?? 0,
+            count: content?.rows.count, canPlay: !ids.isEmpty, duration: content?.wall.duration ?? 0,
             albumCount: content?.wall.albumCount, tint: tint, tint2: tint2,
             covers: covers, litResume: resumeCover != nil && offer != nil,
             resume: resume, revealIndex: offer?.index,
@@ -53,14 +54,29 @@ struct TVPlaylistDetailView: View {
         } accessory: {
             TVMedleyButton(songIDs: ids, onStarted: openPlayer)
         } rows: {
-            TVPlaylistRows(count: ids.count, revealing: offer?.index) { index, onFocus in
-                if let song = store.song(ids[index]) {
+            TVPlaylistRows(count: rows.count, revealing: offer?.index) { index, onFocus in
+                if let entry = content?.pending[rows[index]] {
+                    HStack(spacing: 24) {
+                        Text("\(index + 1)").monospacedDigit()
+                        Text(entry.title.isEmpty ? entry.externalID ?? String(localized: "unknown_title") : entry.title)
+                        if !entry.artistLine.isEmpty { Text(entry.artistLine) }
+                        Spacer()
+                    }
+                    .tvFont(.body).lineLimit(1).padding(20).foregroundStyle(TVColor.textMuted)
+                    .background(focusedTrack == "\(index)" ? TVColor.surfaceStrong : TVColor.bg.opacity(0.62),
+                                in: RoundedRectangle(cornerRadius: TVRadius.card, style: .continuous))
+                    .focusable().focused($focusedTrack, equals: "\(index)")
+                    .onChange(of: focusedTrack == "\(index)") { _, focused in
+                        if focused { enteredTracks = true }
+                        onFocus(focused)
+                    }
+                } else if let song = store.song(rows[index]) {
                     let isResume = index == offer?.index
                     VStack(alignment: .leading, spacing: 10) {
                         if isResume {
                             TVPlaylistResumeMarker(tint: tint)
                         }
-                        TVSongRow(song: song, ordinal: index + 1, largestOrdinal: ids.count, playInList: { selected in
+                        TVSongRow(song: song, ordinal: index + 1, largestOrdinal: rows.count, playInList: { selected in
                             offer = nil
                             return store.playResolvedQueue(songIDs: ids.skippingDisliked(excluded, keeping: selected.id),
                                                            shuffled: store.shuffleEnabled, startingAt: selected.id, playlistID: playlist.id)
@@ -92,7 +108,10 @@ struct TVPlaylistDetailView: View {
             // 打开时问一次；放着这张歌单时智能歌单会跟着听歌记录变，不再回头重问。
             if let result, !offerEvaluated {
                 offerEvaluated = true
-                offer = store.playlistResumeOffer(playlist.id, songIDs: result.songIDs)
+                offer = store.playlistResumeOffer(playlist.id, songIDs: result.rows)
+            }
+            if let current = offer {
+                offer = result?.visibleOffer(current)
                 resumeCover = offer.flatMap { store.playlistWallCover(songID: $0.songID) }
             }
         }
@@ -106,11 +125,28 @@ struct TVPlaylistDetailView: View {
     }
 }
 
-/// 详情页要的东西：可见曲目（保留成员顺序和重复项）和封面墙（封面、专辑数、总时长）。
+/// 置灰条目占用行号，不进入播放队列、封面墙或总时长。
 struct TVPlaylistDetailContent: Equatable {
+    let rows: [String]
+    let pending: [String: PlaylistPendingEntry]
     // crash-pattern: allow song-id-collection-property 单张歌单详情页的可见曲目，上界为单张歌单
     let songIDs: [String]
     let wall: TVPlaylistWallScan
+
+    init(rows: [String], pending: [String: PlaylistPendingEntry] = [:], wall: TVPlaylistWallScan) {
+        self.rows = rows
+        self.pending = pending
+        songIDs = pending.isEmpty ? rows : rows.filter { pending[$0] == nil }
+        self.wall = wall
+    }
+
+    /// 匹配结果变化时只移动原来的标记，不能把续播目标换成占位或另一首歌。
+    func visibleOffer(_ offer: PlaylistResumePolicy.Offer) -> PlaylistResumePolicy.Offer? {
+        guard pending[offer.songID] == nil else { return nil }
+        if rows.indices.contains(offer.index), rows[offer.index] == offer.songID { return offer }
+        guard let index = rows.firstIndex(of: offer.songID) else { return nil }
+        return .init(songID: offer.songID, index: index, position: offer.position, prompts: offer.prompts)
+    }
 }
 
 extension TVStore {
@@ -138,17 +174,30 @@ extension TVStore {
             // 匹配结果本来就只有可见的歌，顺序照匹配的；封面墙只读前面一段（`playlistWallScan`）。
             let wall = await playlistWallScan(members)
             guard !Task.isCancelled else { return nil }
-            return TVPlaylistDetailContent(songIDs: members, wall: wall)
+            return TVPlaylistDetailContent(rows: members, wall: wall)
         }
         // 自己的歌单本来就要一批批读出可见的歌：顺手取封面、数专辑、加时长，不另读一遍。
-        var result: [String] = []
+        let waiting = library.pendingCloudEntries(forPlaylist: playlist.id)
+        var rows: [String] = []
+        var pending: [String: PlaylistPendingEntry] = [:]
         var wall = TVPlaylistWallScan(albumCount: 0, duration: 0)
         var albums = Set<String>()
         let page = LibraryScale.maxMaterializedRows
         for start in stride(from: 0, to: members.count, by: page) {
             let batch = Array(members[start..<min(start + page, members.count)])
             guard !Task.isCancelled, let visible = await library.visibleSongsOffTheMain(ids: batch) else { return nil }
-            result.append(contentsOf: visible.map(\.id))
+            if visible.count == batch.count {
+                rows.append(contentsOf: batch)
+            } else {
+                let playable = Set(visible.map(\.id))
+                for id in batch {
+                    if !playable.contains(id) {
+                        guard let entry = library.pendingEntry(id: id) ?? waiting[id] else { continue }
+                        pending[id] = entry
+                    }
+                    rows.append(id)
+                }
+            }
             for song in visible {
                 let cover = PlaylistWallCover(song: song)
                 if albums.insert(cover.id).inserted, wall.covers.count < PlaylistCoverWallPolicy.coverLimit {
@@ -158,7 +207,7 @@ extension TVStore {
             }
         }
         wall.albumCount = albums.count
-        return TVPlaylistDetailContent(songIDs: result, wall: wall)
+        return TVPlaylistDetailContent(rows: rows, pending: pending, wall: wall)
     }
 }
 
@@ -283,6 +332,7 @@ private struct TVPlaylistDetailLayout<Fallback: View, Accessory: View, Rows: Vie
     var title: String
     var subtitle: String
     var count: Int?
+    var canPlay = true
     var duration: TimeInterval
     var albumCount: Int?
     var tint: Color
@@ -323,7 +373,7 @@ private struct TVPlaylistDetailLayout<Fallback: View, Accessory: View, Rows: Vie
             .foregroundStyle(TVColor.text)
             .padding(.leading, 10).padding(.vertical, 6)
             // 只有放得了时才有那颗按钮：空歌单、读取失败时不指定，焦点交给右边的「返回」「重试」。
-            .defaultFocus($focusedButton, (count ?? 0) > 0 && retry == nil ? TVPlaylistDetailFocus.primary : nil)
+            .defaultFocus($focusedButton, canPlay && (count ?? 0) > 0 && retry == nil ? TVPlaylistDetailFocus.primary : nil)
         }
         .onExitCommand { dismiss() }
     }
@@ -391,7 +441,7 @@ private struct TVPlaylistDetailLayout<Fallback: View, Accessory: View, Rows: Vie
                     .padding(.top, 6)
             }
 
-            if let count, count > 0 {
+            if let count, count > 0, canPlay {
                 buttons(resume: resume)
                     .padding(.top, 12)
             }

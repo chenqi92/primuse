@@ -653,7 +653,7 @@ struct TVSongCard: View {
                 Text(song.artist).tvFont(.caption)
                     .foregroundStyle(TVColor.textFaint).lineLimit(1)
             }
-            .padding(.top, 12).padding(.horizontal, 2)
+            .padding(.top, TVArtworkCardLayout.captionTopPadding(forArtworkWidth: width)).padding(.horizontal, 2)
             .frame(width: width, alignment: .leading)
         }
         .frame(width: width, alignment: .leading)

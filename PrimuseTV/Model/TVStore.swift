@@ -1333,8 +1333,6 @@ final class TVStore {
 
     @ObservationIgnored var searchCache = LibrarySearchCache()
 
-    @ObservationIgnored var searchSuggestionsCache: (query: String, revision: Int, names: [String])?
-
     // MARK: 深链(主屏 Top Shelf 点击 → 播放)
 
     /// 曲库未就绪时暂存的深链,reload/bootstrap 完成后再执行。

@@ -3475,12 +3475,12 @@ final class TVPlaybackCoordinator {
     }
 
     /// Shows loaded lyrics and starts the offline translation for them.
-    private func applyLoadedLyrics(
-        _ lines: [LyricLine],
-        duration: TimeInterval,
+    func applyLoadedLyrics(
+        _ lines: [LyricLine], duration: TimeInterval,
         forSongID songID: String,
         store: TVStore
     ) {
+        guard !Task.isCancelled, store.currentSongID == songID else { return }
         let presentation = TVLyricsTranslationController.presentation(lines, songID: songID)
         store.applyLyrics(
             Self.toTVLyrics(presentation.lines, duration: duration),

@@ -212,7 +212,7 @@ struct TVPodcastsView: View {
     private var continueListening: some View {
         let items = podcasts.inProgressEpisodes(limit: 12)
         if !items.isEmpty {
-            TVRow(label: String(localized: "podcast_continue_listening")) {
+            TVRow(label: String(localized: "podcast_continue_listening"), loadsLazily: true) {
                 ForEach(items, id: \.episode.id) { item in
                     let cardID = "continue:" + item.episode.id
                     TVPodcastContinueCard(
@@ -377,7 +377,7 @@ struct TVPodcastsView: View {
         current: PodcastShowFilter.FolderScope
     ) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
+            LazyHStack(spacing: 14) {
                 folderChip(
                     PMString("ext.tv.library.filter.all") + " · \(total)",
                     icon: "antenna.radiowaves.left.and.right",

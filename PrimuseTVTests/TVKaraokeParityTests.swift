@@ -185,6 +185,24 @@ final class TVKaraokeParityTests: XCTestCase {
         await f.cleanup()
     }
 
+    func testLateLyricsCannotReplaceCurrentTranslationAndRomanization() async throws {
+        let f = try await Fixture()
+        try await f.begin(backingTrack: true)
+        let coordinator = f.store.coordinator
+        let current = [LyricLine(timestamp: 2, text: "纸船绕过第七盏灯", isSynchronized: true)]
+        let late = [LyricLine(timestamp: 3, text: "昨日的雨落在纸上", isSynchronized: true)]
+        coordinator.applyLoadedLyrics(current, duration: f.original.duration, forSongID: f.backing.id, store: f.store)
+        coordinator.applyLoadedLyrics(late, duration: f.other.duration, forSongID: f.other.id, store: f.store)
+        XCTAssertEqual(f.store.lyrics.map(\.text), current.map(\.text))
+        XCTAssertTrue(TVLyricsTranslationController.shared.hasLyrics(forSongID: f.backing.id))
+        XCTAssertFalse(TVLyricsTranslationController.shared.hasLyrics(forSongID: f.other.id))
+        XCTAssertEqual(TVLyricsRomanizationController.shared.songID, f.backing.id)
+        f.store.lyrics = []
+        TVLyricsTranslationController.shared.retranslateCurrentLyrics()
+        XCTAssertEqual(f.store.lyrics.map(\.text), current.map(\.text))
+        await f.cleanup()
+    }
+
     func testPracticeRateClampsInvalidValuesWithoutRecursion() async throws {
         let f = try await Fixture()
         try await f.begin()

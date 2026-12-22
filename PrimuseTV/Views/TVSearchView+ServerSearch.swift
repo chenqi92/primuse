@@ -134,7 +134,7 @@ extension TVSearchView {
 
     var serverSearchAlbumCarousel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 18) {
+            LazyHStack(spacing: 18) {
                 ForEach(serverSearchAlbumResults) { album in
                     TVServerSearchAlbumCard(
                         album: album,
@@ -151,8 +151,8 @@ extension TVSearchView {
 
     var serverSearchList: some View {
         let hits = serverSearchResults
-        return VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
+        return LazyVStack(alignment: .leading, spacing: 6) {
+            ForEach(EnumeratedRows(hits), id: \.element.id) { index, hit in
                 TVServerSearchRow(
                     hit: hit,
                     allHits: hits,

@@ -894,7 +894,7 @@ struct TVRadioLibrarySection: View {
     private var chips: some View {
         let current = effectiveSelection
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
+            LazyHStack(spacing: 14) {
                 chip(
                     PMString("ext.tv.library.filter.all") + " · \(store.radioStations.count)",
                     icon: "radio",

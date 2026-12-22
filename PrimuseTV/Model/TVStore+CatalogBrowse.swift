@@ -848,22 +848,6 @@ extension TVStore {
         return (primary.top, primary.songs + supplement)
     }
 
-    /// 没输入时是最近听过的艺人(内存里的播放记录,不查目录);输入了是名字对得上的艺人,对不上就不给。
-    func searchSuggestions(_ query: String) -> [String] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else {
-            return RecentArtistSuggestions.names(from: PlayHistoryStore.shared.musicEntries.lazy.map(\.artistName))
-        }
-        let revision = libraryContentRevision
-        if let cached = searchSuggestionsCache, cached.query == q, cached.revision == revision {
-            return cached.names
-        }
-        guard let catalog = caughtUpCatalog else { return [] }
-        let names = Self.matchingVisibleArtists(in: catalog, query: q, limit: 5).map(\.name)
-        searchSuggestionsCache = (q, revision, names)
-        return names
-    }
-
     nonisolated private static func computeCatalogSearch(
         query: String,
         catalog: LibraryCatalog,
@@ -936,13 +920,15 @@ extension TVStore {
     }
 
     nonisolated private static func matchingVisibleArtists(in catalog: LibraryCatalog, query: String, limit: Int) -> [Artist] {
-        guard limit > 0, let keys = try? catalog.artistKeys(visibleOnly: true).keys, !keys.isEmpty else { return [] }
+        let compact = query.filter { !$0.isWhitespace }
+        guard limit > 0, !compact.isEmpty else { return [] }
         var matched: [Artist] = []
-        for start in stride(from: 0, to: keys.count, by: 512) {
-            if Task.isCancelled || matched.count >= limit { break }
-            let chunk = Array(keys[start..<min(keys.count, start + 512)])
-            guard let batch = try? catalog.artists(keys: chunk, visibleCounts: true) else { continue }
-            for artist in batch where artist.name.localizedCaseInsensitiveContains(query) {
+        var reference: Int64 = 0
+        while !Task.isCancelled, matched.count < limit,
+              let page = try? catalog.searchArtistNames(after: reference, limit: 512), let last = page.last {
+            reference = last.reference
+            for entry in page where entry.name.filter({ !$0.isWhitespace }).localizedCaseInsensitiveContains(compact) {
+                guard let artist = try? catalog.visibleArtist(id: entry.id) ?? catalog.visibleAlbumArtist(id: entry.id) else { continue }
                 matched.append(artist)
                 if matched.count >= limit { break }
             }

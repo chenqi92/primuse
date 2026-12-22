@@ -375,7 +375,7 @@ struct TVHomeSpotlight: View {
 
     private func recommendationSpecs(album: TVAlbum, selection: Album?) -> [String] {
         var tokens = album.artist.isEmpty ? [] : [album.artist]
-        if album.year > 0 { tokens.append(String(album.year)) }
+        if let date = album.releaseDateText { tokens.append(date) }
         let count = selection?.songCount
             ?? (album.id == snapshot.hero.id ? snapshot.displayedSongCount : (store.library.visibleAlbum(id: album.id)?.songCount ?? 0))
         if count > 0 { tokens.append(PMString("ext.tv.songsCount", count)) }
