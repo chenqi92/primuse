@@ -151,4 +151,77 @@ struct FrameDeliveryTests {
         #expect(abs(summary.worstFrame - 4 * frame120) < 1e-9)
         #expect(abs(summary.hitchMillisecondsPerSecond - 5 * frame120 * 1000) < 0.01)
     }
+
+    @Test("A shared stall loses fifty refreshes only once even if probe reports arrive first",
+          arguments: [true, false])
+    func sharedStall(probeFirst: Bool) {
+        var ledger = FrameDeliveryLedger()
+        ledger.reset(at: 0)
+        for cause in (probeFirst ? [FrameDeliveryLedger.Cause.render, .mainThread] : [.mainThread, .render]) {
+            ledger.record(.init(time: 0.75, missed: 50, interval: frame120, cause: cause))
+        }
+        let summary = ledger.summary(over: 1, now: 1)
+        #expect(summary.mainThreadMissed == 50)
+        #expect(summary.renderMissed == 50)
+        #expect(summary.missedRefreshes == 50)
+        #expect(summary.hitches == 1)
+        #expect(abs(summary.framesPerSecond - 70) < 0.001)
+        #expect(abs(summary.hitchMillisecondsPerSecond - 50 * frame120 * 1000) < 0.001)
+        #expect(abs(summary.worstFrame - 51 * frame120) < 1e-9)
+    }
+
+    @Test("Late probe batches can partly overlap, sit inside or be separate from main stalls")
+    func partialOverlap() {
+        var ledger = FrameDeliveryLedger()
+        ledger.reset(at: 0)
+        ledger.record(.init(time: 0.6, missed: 24, interval: frame120, cause: .mainThread))
+        ledger.record(.init(time: 0.9, missed: 12, interval: frame120, cause: .render))
+        ledger.record(.init(time: 0.55, missed: 3, interval: frame120, cause: .render))
+        ledger.record(.init(time: 0.5, missed: 12, interval: frame120 * 2, cause: .render))
+        let summary = ledger.summary(over: 1, now: 1)
+        #expect(summary.hitches == 2)
+        #expect(summary.missedRefreshes == 48)
+        #expect(abs(summary.framesPerSecond - 72) < 0.001)
+        #expect(abs(summary.hitchMillisecondsPerSecond - 400) < 0.001)
+    }
+
+    @Test("Sliding windows charge only the time still inside them without truncating the worst frame")
+    func windowEdges() {
+        var ledger = FrameDeliveryLedger()
+        ledger.reset(at: 0)
+        ledger.record(.init(time: 1.1, missed: 48, interval: frame120, cause: .mainThread))
+        ledger.record(.init(time: 1.1, missed: 12, interval: frame120, cause: .render))
+        ledger.record(.init(time: 2.01, missed: 3, interval: frame120, cause: .mainThread))
+        let summary = ledger.summary(over: 1, now: 2)
+        #expect(summary.missedRefreshes == 12)
+        #expect(abs(summary.framesPerSecond - 108) < 0.001)
+        #expect(abs(summary.worstFrame - 49 * frame120) < 1e-9)
+        #expect(ledger.recent(over: 1, now: 2).count == 2)
+        ledger.reset(at: 3)
+        ledger.record(.init(time: 3.1, missed: 48, interval: frame120, cause: .render))
+        #expect(abs(ledger.summary(over: 1, now: 3.2).framesPerSecond - 60) < 0.001)
+    }
+
+    @Test("Estimated presentation aligns a late commit with a probe stall, including sub-frame jitter")
+    func lateCommitMatchesProbe() throws {
+        var cadence = UIUpdateCadence()
+        _ = cadence.record(presentation: 1, deadline: 0.98, committed: 0.97, interval: frame120)
+        let missed = cadence.record(presentation: 1 + frame120, deadline: 0.99, committed: 1.02, interval: frame120)
+        let shown = try #require(cadence.lastShown)
+        var ledger = FrameDeliveryLedger()
+        ledger.reset(at: 0.5)
+        ledger.record(.init(time: shown, missed: missed, interval: frame120, cause: .mainThread))
+        ledger.record(.init(time: 1 + 5 * frame120 + 0.0002, missed: 4, interval: frame120, cause: .render))
+        #expect(ledger.summary(over: 1, now: 1.5).missedRefreshes == 4)
+        cadence.reset()
+        #expect(cadence.lastShown == nil)
+    }
+
+    @Test("Out-of-order probe callbacks do not rewind the previous presentation")
+    func lateProbeCallback() {
+        var cadence = OnGlassCadence()
+        _ = cadence.record(presented: 1, interval: frame120, ownSkips: 0)
+        _ = cadence.record(presented: 1 - 3 * frame120, interval: frame120, ownSkips: 0)
+        #expect(cadence.record(presented: 1 + frame120, interval: frame120, ownSkips: 0) == 0)
+    }
 }
