@@ -15,6 +15,8 @@ struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
     /// 和 iPhone、Mac 同一个键,经 iCloud 键值同步(启动时在 App 里登记)。
     @AppStorage(PlayerAppearancePreferences.simulatesWordLyricsKey)
     private var simulatesWordLyrics = PlayerAppearancePreferences.simulatesWordLyricsByDefault
+    @AppStorage(PlayerAppearancePreferences.showsLyricsSourceKey)
+    private var showsLyricsSource = PlayerAppearancePreferences.showsLyricsSourceByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeKey)
     private var showsLyricsInterlude = PlayerAppearancePreferences.showsLyricsInterludeByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeAlwaysKey)
@@ -110,6 +112,19 @@ struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
                     settingDivider
                     wordAlignmentModelRow
                 }
+                settingDivider
+                toggleRow(
+                    "tag",
+                    String(localized: "player_lyrics_source_badge"),
+                    detail: String(localized: "player_lyrics_source_badge_description"),
+                    isOn: Binding(
+                        get: { showsLyricsSource },
+                        set: { shows in
+                            showsLyricsSource = shows
+                            CloudKVSSync.shared.markChanged(key: PlayerAppearancePreferences.showsLyricsSourceKey)
+                        }
+                    )
+                )
                 settingDivider
                 toggleRow(
                     "ellipsis",

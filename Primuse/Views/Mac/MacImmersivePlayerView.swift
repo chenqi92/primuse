@@ -685,17 +685,13 @@ struct MacImmersivePlayerView: View {
                     .help(Text(verbatim: PMString("immersive_flow_style_menu")))
                     .accessibilityLabel(Text(verbatim: PMString("immersive_flow_style_menu")))
                 }
-                if showsSimulatedWordTiming {
-                    // 是说明不是按钮:跟这排控件一起出现、一起收起,不漂在各种全屏效果的画面上。
-                    LyricsInfoBadges(
-                        showsWordLevel: false,
-                        showsSimulatedWordTiming: true,
-                        source: nil,
-                        foreground: presentationEffect.prefersLightContent ? chromeInk.opacity(0.8) : .white.opacity(0.8),
-                        fill: presentationEffect.prefersLightContent ? .white.opacity(0.45) : .black.opacity(0.25)
-                    )
-                    .allowsHitTesting(false)
-                }
+                LyricsImmersiveInfoBadges(
+                    lyrics: lyrics,
+                    showsSimulatedWordTiming: showsSimulatedWordTiming,
+                    isSpokenWord: player.currentItemIsSpokenWord,
+                    foreground: presentationEffect.prefersLightContent ? chromeInk.opacity(0.78) : .white.opacity(0.78),
+                    showsLegibilityShadow: !presentationEffect.prefersLightContent
+                )
                 Spacer()
                 Button(action: beginExitFullScreen) {
                     HStack(spacing: 7) {

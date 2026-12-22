@@ -18,6 +18,8 @@ final class TVLyricsTranslationController {
     private(set) var activitySongID: String?
     private(set) var sourceCompanionTracks: LyricBundledTranslationPolicy.Tracks = []
     private(set) var sourceTrackCatalog: LyricTrackCatalog = .empty
+    private(set) var sourceBadge: LyricsSourceBadge?
+    private(set) var sourceHasWordLevel = false
 
     /// Set by the app at launch; smart translation needs it.
     @ObservationIgnored weak var intelligence: MusicIntelligenceService?
@@ -95,6 +97,16 @@ extension TVLyricsTranslationController {
         let readings = TVLyricsRomanizationController.shared
         let hasGenerated = readings.songID == songID && !readings.generated.isEmpty
         return sourceTrackCatalog.withGeneratedTransliteration(hasGenerated)
+    }
+
+    func lyricsSourceBadge(for songID: String?) -> LyricsSourceBadge? {
+        guard let songID, activitySongID == songID else { return nil }
+        return sourceBadge
+    }
+
+    func hasWordLevelLyrics(for songID: String?) -> Bool {
+        guard let songID, activitySongID == songID else { return false }
+        return sourceHasWordLevel
     }
 
     /// One provider request takes up to 80 lines; ten rounds cover any lyrics
@@ -204,6 +216,8 @@ extension TVLyricsTranslationController {
         activitySongID = lastLoaded?.songID
         sourceCompanionTracks = document.tracks
         sourceTrackCatalog = document.catalog
+        sourceBadge = lastLoaded.flatMap { LyricsSourceBadge.resolve($0.lines) }
+        sourceHasWordLevel = document.lines.contains(where: \.containsWordLevelContent)
         let settings = LyricsTranslationSettingsStore.shared
         guard settings.isEnabled, let store, let loaded = lastLoaded, !loaded.lines.isEmpty else { return }
         if LyricTrackSelectionPolicy.pinnedSubtitleLanguageCode(in: document.lines) != nil {

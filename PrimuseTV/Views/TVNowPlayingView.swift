@@ -91,6 +91,7 @@ struct TVNowPlayingView: View {
     /// 最近一次遥控操作的时间戳。播放中静置一段时间自动进入沉浸展示。
     /// 只有底部浏览提示订阅时间变化，播放页其余部分按需读取。
     @State private var interactionClock = TVInteractionClock()
+    @State private var lyricsHeaderActivity = LyricsTransientHeaderActivity()
     @Namespace private var playerFocus
     @FocusState private var focusedTransport: TVNowPlayingFocusTarget?
     @FocusState private var scrubberFocused: Bool
@@ -1446,25 +1447,13 @@ struct TVNowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         } else {
             lyricsList
-                .overlay(alignment: .top) {
-                    VStack(spacing: 8) {
-                        HStack(spacing: 12) {
-                            if showsSimulatedWordTiming {
-                                Text("lyrics_simulated_word_badge")
-                                    .tvFont(.meta)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(.white.opacity(0.1), in: Capsule())
-                                    .accessibilityIdentifier("simulatedWordLyricsBadge")
-                            }
-                            if !store.currentItemIsSpokenWord {
-                                let catalog = TVLyricsTranslationController.shared.availableTrackCatalog(for: store.currentSongID)
-                                LyricsCompanionTrackButtons(
-                                    tracks: catalog.tracks, catalog: catalog, songID: store.currentSongID,
-                                    foreground: .white, fill: .white.opacity(0.1), onInteraction: registerInteraction
-                                )
-                            }
-                        }
+                .overlay(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TVLyricsTopHeader(
+                            songID: store.currentSongID, isSpokenWord: store.currentItemIsSpokenWord,
+                            showsSimulatedWordTiming: showsSimulatedWordTiming, isSceneActive: !isPlaybackContentCovered,
+                            clock: interactionClock, activity: lyricsHeaderActivity, onInteraction: registerInteraction
+                        )
                         TVLyricsTranslationStatusLine(songID: store.currentSongID)
                     }
                 }
@@ -1514,12 +1503,10 @@ struct TVNowPlayingView: View {
         }
         .id(store.lyricsRevision)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0), .init(color: .black, location: 0.16),
-                .init(color: .black, location: 0.84), .init(color: .clear, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
-        )
+        .mask(TVLyricsViewportMask(
+            songID: store.currentSongID, isSpokenWord: store.currentItemIsSpokenWord,
+            showsSimulatedWordTiming: showsSimulatedWordTiming, activity: lyricsHeaderActivity
+        ))
     }
 
     /// 逐字扫光的时钟。被全屏效果盖住时停在盖上那一刻，不读 store，避免随进度回调重算。

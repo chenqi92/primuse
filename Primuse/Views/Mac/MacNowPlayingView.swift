@@ -122,6 +122,7 @@ struct MacNowPlayingView: View {
     @State var floatingControlsBottom: CGFloat = 0
     @State private var spokenWordPaneTop: CGFloat = 0
     @State private var lyricsPaneTop: CGFloat = 0
+    @State private var lyricsHeaderActivity = LyricsTransientHeaderActivity()
     /// 按钮排自己多宽(拖窗口宽度时不变),用来算封面那一栏左边让多少。
     @State var floatingControlsWidth: CGFloat = 0
     /// 放不下两栏时(`MacNowPlayingControlsPolicy.columnLayout`)这一屏摆的是右栏而不是封面。拉宽回两栏后记着,下次收窄照旧。
@@ -1131,23 +1132,11 @@ struct MacNowPlayingView: View {
         .frame(width: width, alignment: frameAlignment)
     }
 
-    /// 歌词最上面的「逐字」「模拟逐字」与来源标签,和手机播放页同一套(#357)。来源看读到的原文档:
-    /// 显示用的那份按设置去过译文、换过罗马音。文字稿不标来源。
-    @ViewBuilder
-    private var lyricsInfoBadges: some View {
-        let showsWordLevel = romanizedLyrics.contains(where: \.containsWordLevelContent) && !usesSimulatedWordTiming
-        let source = showsLyricsSource && !isSpokenWord ? LyricsSourceBadge.resolve(loadedLyrics) : nil
-        if showsWordLevel || usesSimulatedWordTiming || source != nil {
-            LyricsInfoBadges(
-                showsWordLevel: showsWordLevel,
-                showsSimulatedWordTiming: usesSimulatedWordTiming,
-                source: source,
-                foreground: playerSecondaryColor,
-                fill: playerGlassFill
-            )
-            .padding(.top, lyricsRowSpacing)
-            .padding(.bottom, 4)
-        }
+    private var macLyricsBadgeState: LyricsInfoBadgeState {
+        LyricsInfoBadgeState.resolve(
+            lines: loadedLyrics, hasWordLevelLyrics: romanizedLyrics.contains(where: \.containsWordLevelContent),
+            usesSimulatedWordTiming: usesSimulatedWordTiming, showsLyricsSource: showsLyricsSource, isSpokenWord: isSpokenWord
+        )
     }
 
     private var lyricsPane: some View {
@@ -1228,7 +1217,6 @@ struct MacNowPlayingView: View {
                             .padding(.top, lyricsRowSpacing)
                         }
                     } else {
-                        lyricsInfoBadges
                         let isDuet = lyricsDocument.isDuet
                         // 提示点各占一行、和歌词行同在一个 ForEach 里:惰性堆栈里还没建出来的行
                         // 也能按这个身份滚过去。没轮到的提示点收起,不显示也不占位置。
@@ -1265,10 +1253,13 @@ struct MacNowPlayingView: View {
                 }
                 .padding(.horizontal, isWindowFullScreen ? 0 : PMSpace.l24)
             }
-            .pmVerticalFadeMask(
-                startStop: isWindowFullScreen ? 0.18 : 0.12,
-                endStop: isWindowFullScreen ? 0.82 : 0.88
-            )
+            .mask {
+                LyricsAdaptiveTopClearMask(
+                    activity: lyricsHeaderActivity, badgeState: macLyricsBadgeState,
+                    hasPersistentTopControls: !availableCompanionTracks.isEmpty || availableTrackCatalog.hasReplacementTracks || showsLyricsTranslationStatus,
+                    reservedTopHeight: 36, topFadeRatio: isWindowFullScreen ? 0.16 : 0.12, bottomFadeRatio: isWindowFullScreen ? 0.18 : 0.12
+                )
+            }
             .onChange(of: lyricsScrollAnchor) { _, new in
                 guard Date().timeIntervalSince(lastManualLyricsScroll) >= Self.manualLyricsScrollGracePeriod else { return }
                 scrollLyrics(to: new, proxy: proxy, animated: true)
@@ -1306,25 +1297,29 @@ struct MacNowPlayingView: View {
             }
             .onDisappear {
                 lyricsAutoFollowTask?.cancel()
+                lyricsHeaderActivity.setHoldingInteraction(false)
+            }
+        }
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let location): lyricsHeaderActivity.recordPointerHover(location: location)
+            case .ended: lyricsHeaderActivity.recordPointerHover(location: nil)
             }
         }
         .overlay(alignment: .top) {
-            // 钉在顶上的只有译文 / 音译开关和翻译进度；「逐字」「模拟逐字」和来源在歌词开头那一排。
-            if !availableCompanionTracks.isEmpty {
-                HStack(alignment: .top, spacing: 8) {
-                    LyricsCompanionTrackButtons(
-                        tracks: availableCompanionTracks, catalog: availableTrackCatalog, songID: player.currentSong?.id,
-                        foreground: playerSecondaryColor, fill: playerGlassFill
-                    )
-                    Spacer(minLength: 8)
-                    lyricsTranslationStatus
-                }
-                .padding(.top, 12)
-                .padding(.horizontal, 12)
-            } else {
+            HStack(alignment: .center, spacing: 8) {
+                LyricsTopLeadingHeader(
+                    activity: lyricsHeaderActivity, badgeState: macLyricsBadgeState,
+                    companionTracks: availableCompanionTracks, trackCatalog: availableTrackCatalog,
+                    songID: player.currentSong?.id, isSceneActive: !isImmersiveStageActive && !isMusicVideoStageActive,
+                    externalWakeValue: lastManualLyricsScroll, buttonForeground: playerSecondaryColor,
+                    buttonFill: playerGlassFill, badgeForeground: playerSecondaryColor
+                )
+                Spacer(minLength: 8)
                 lyricsTranslationStatus
-                    .padding(.top, 12)
             }
+            .padding(.top, 10)
+            .padding(.horizontal, isWindowFullScreen ? 0 : PMSpace.l24)
         }
         .overlay(alignment: .bottomTrailing) {
             LyricCommentsListButton(songID: player.currentSong?.id) { commentPresentation = $0 }
@@ -1423,12 +1418,14 @@ struct MacNowPlayingView: View {
             try? await Task.sleep(for: .seconds(Self.manualLyricsScrollGracePeriod))
             guard !Task.isCancelled,
                   Date().timeIntervalSince(lastManualLyricsScroll) >= Self.manualLyricsScrollGracePeriod else { return }
+            lyricsHeaderActivity.setHoldingInteraction(false)
             scrollLyrics(to: lyricsScrollAnchor, proxy: proxy, animated: true)
         }
     }
 
     private func beginManualLyricsBrowsing() {
         lyricsAutoFollowTask?.cancel()
+        lyricsHeaderActivity.setHoldingInteraction(true)
         lastManualLyricsScroll = Date()
     }
 

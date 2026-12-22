@@ -411,19 +411,6 @@ struct TVImmersivePlayerView: View {
                 VStack(spacing: 8) {
                     if !isLowPower && !showsModePicker && !isKaraokeActive {
                         HStack(spacing: 12) {
-                            // 和这排键一起出现、一起收起：控件收起后不再单独挂在画面上。
-                            if showsSimulatedWordTiming && showsChrome {
-                                Text("lyrics_simulated_word_badge")
-                                    .tvFont(.meta)
-                                    .foregroundStyle(presentationEffect.prefersLightContent ? ImmersiveWatercolorInk.ink : Color.primary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        presentationEffect.prefersLightContent ? Color.white.opacity(0.45) : Color.black.opacity(0.25),
-                                        in: Capsule()
-                                    )
-                                    .allowsHitTesting(false)
-                            }
                             if showsChrome && !chromeYieldsFocus && !showsDiscPosition && !showsQueue && !store.currentItemIsSpokenWord {
                                 let catalog = TVLyricsTranslationController.shared.availableTrackCatalog(for: store.currentSongID)
                                 LyricsCompanionTrackButtons(
@@ -431,6 +418,17 @@ struct TVImmersivePlayerView: View {
                                     foreground: presentationEffect.prefersLightContent ? ImmersiveWatercolorInk.ink : .white,
                                     fill: presentationEffect.prefersLightContent ? .white.opacity(0.45) : .black.opacity(0.25),
                                     onInteraction: { scheduleChromeHide(); scheduleLowPower() }
+                                )
+                            }
+                            if showsChrome {
+                                let controller = TVLyricsTranslationController.shared
+                                LyricsImmersiveInfoBadges(
+                                    hasWordLevelLyrics: controller.hasWordLevelLyrics(for: store.currentSongID),
+                                    showsSimulatedWordTiming: showsSimulatedWordTiming,
+                                    rawSource: controller.lyricsSourceBadge(for: store.currentSongID),
+                                    isSpokenWord: store.currentItemIsSpokenWord,
+                                    foreground: presentationEffect.prefersLightContent ? ImmersiveWatercolorInk.ink.opacity(0.8) : .white.opacity(0.78),
+                                    showsLegibilityShadow: !presentationEffect.prefersLightContent
                                 )
                             }
                         }

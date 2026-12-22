@@ -17298,29 +17298,22 @@ private extension EnvironmentValues {
 /// 歌词列表上下的渐隐。默认按栏高的 12% 渐隐;手机横屏全屏歌词给了定高渐隐时按它画:圆钮排在时
 /// 顶上躲开它,藏起来后只留一小段。渐隐经环境值传进来、只有这一层读,圆钮显隐不会让整份歌词重算。
 private struct LyricsViewportFadeMask: View {
+    let activity: LyricsTransientHeaderActivity
+    let badgeState: LyricsInfoBadgeState
+    let hasCompanionControls: Bool
     @Environment(\.lyricsViewportFade) private var fade
 
     var body: some View {
         if let fade {
-            VStack(spacing: 0) {
-                Color.clear
-                    .frame(height: CGFloat(fade.topClear))
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: CGFloat(fade.top))
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: CGFloat(fade.bottom))
-            }
+            LyricsAdaptiveTopClearMask(
+                activity: activity, badgeState: badgeState, hasPersistentTopControls: hasCompanionControls,
+                reservedTopHeight: 28, baseTopClear: CGFloat(fade.topClear),
+                fixedTopFade: CGFloat(fade.top), fixedBottomFade: CGFloat(fade.bottom)
+            )
         } else {
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .black, location: 0.12),
-                    .init(color: .black, location: 0.88),
-                    .init(color: .clear, location: 1.0),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+            LyricsAdaptiveTopClearMask(
+                activity: activity, badgeState: badgeState, hasPersistentTopControls: hasCompanionControls,
+                reservedTopHeight: 34
             )
         }
     }
@@ -17498,6 +17491,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
         nonmutating set { visualPositionRestoration.isRestoring = newValue }
     }
     @State private var isManuallyBrowsingLyrics = false
+    @State private var headerActivity = LyricsTransientHeaderActivity()
     /// Row taps and the surface tap are simultaneous gestures. Remember the
     /// row event briefly so tapping lyrics seeks only, while tapping unused
     /// space can switch the normal Now Playing surface back to artwork.
@@ -17566,6 +17560,18 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private var hasWordLevelLyrics: Bool { document.summary.isWordLevel }
+
+    private var lyricsInfoBadgeState: LyricsInfoBadgeState {
+        LyricsInfoBadgeState.resolve(
+            lines: lyrics, hasWordLevelLyrics: hasWordLevelLyrics && highlightsWords,
+            usesSimulatedWordTiming: showsSimulatedWordTiming, showsLyricsSource: showsLyricsSource,
+            isSpokenWord: isSpokenWordTranscript
+        )
+    }
+
+    private var hasCompanionTopControls: Bool {
+        !companionTracks.isEmpty || trackCatalog.hasReplacementTracks
+    }
 
     /// 带逐字时间的行要不要一个字一个字地亮。文字稿在设置里关掉了逐字高亮时整句亮:
     /// 外层换成按句的列表还不够,行里也得画成整句,不然正在念的那一句照样逐字扫过去。
@@ -17708,6 +17714,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             onPressingChanged: { pressing in
                 let now = Date()
                 if pressing {
+                    headerActivity.wake()
                     surfacePressStartedAt = now
                     lastSurfaceLongPressAt = .distantPast
                 } else {
@@ -17743,15 +17750,19 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 }
         )
         .overlay(alignment: .top) {
-            HStack(alignment: .top, spacing: 8) {
-                // 钉在顶上的只有随时要点得到的：译文 / 音译开关、评论、翻译进度。「逐字」「模拟逐字」
-                // 和来源这些说明都在歌词开头那一排（`lyricsInfoBadges`），跟着歌词滚走。
-                LyricsCompanionTrackButtons(
-                    tracks: companionTracks,
-                    catalog: trackCatalog,
+            HStack(alignment: .center, spacing: 8) {
+                LyricsTopLeadingHeader(
+                    activity: headerActivity,
+                    badgeState: lyricsInfoBadgeState,
+                    companionTracks: companionTracks,
+                    trackCatalog: trackCatalog,
                     songID: songID,
-                    foreground: appearance.secondary,
-                    fill: appearance.primary.opacity(0.10),
+                    isSceneActive: isLyricsSceneActive,
+                    externalWakeValue: lastLyricRowTapAt,
+                    buttonForeground: appearance.secondary,
+                    buttonFill: appearance.primary.opacity(0.10),
+                    badgeForeground: appearance.secondary,
+                    leadingPaddingWhenButtonsAbsent: 12,
                     onInteraction: { lastLyricRowTapAt = Date() }
                 )
                 Spacer(minLength: 8)
@@ -17867,8 +17878,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
                         // reach the same visual anchor as every middle row.
                         Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
 
-                        lyricsInfoBadges(showsWordLevel: false)
-
                         lyricRowCells(pass: pass, isDuet: isDuet, textWidth: textWidth) { index in
                             lineLevelRowVisualActivity(index: index)
                         }
@@ -17883,6 +17892,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     MagnifyGesture()
                         .onChanged { value in
                             isPinchingLyrics = true
+                            headerActivity.setHoldingInteraction(true)
                             lyricsPinchScale = value.magnification
                         }
                         .onEnded { value in
@@ -17890,6 +17900,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                             lyricsFontScale = min(max(next, Self.lyricsMinScale), Self.lyricsMaxScale)
                             lyricsPinchScale = 1.0
                             isPinchingLyrics = false
+                            headerActivity.setHoldingInteraction(isManuallyBrowsingLyrics)
                         }
                 )
                 // 监听任意拖动手势 → 刷新 lastUserScrollTime, 让 onChange 里的 auto
@@ -17993,7 +18004,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             }
         }
         .clipped()
-        .mask(LyricsViewportFadeMask())
+        .mask(LyricsViewportFadeMask(activity: headerActivity, badgeState: lyricsInfoBadgeState, hasCompanionControls: hasCompanionTopControls))
     }
 
     private var smoothWordLyricsView: some View {
@@ -18007,8 +18018,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 ScrollView(showsIndicators: false) {
                     LyricsRowStack(isLazy: usesLazyRows, spacing: Self.lyricsRowSpacing) {
                         Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
-
-                        lyricsInfoBadges(showsWordLevel: true)
 
                         lyricRowCells(pass: pass, isDuet: isDuet, textWidth: textWidth) { index in
                             rowVisualActivity(index: index)
@@ -18105,7 +18114,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             }
         }
         .clipped()
-        .mask(LyricsViewportFadeMask())
+        .mask(LyricsViewportFadeMask(activity: headerActivity, badgeState: lyricsInfoBadgeState, hasCompanionControls: hasCompanionTopControls))
         .simultaneousGesture(
             MagnifyGesture()
                 .onChanged { value in
@@ -18399,6 +18408,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             lineAutoFollowResumeTask = nil
         }
         if isManuallyBrowsingLyrics { isManuallyBrowsingLyrics = false }
+        headerActivity.setHoldingInteraction(false)
         if browsedLineIndex != nil { browsedLineIndex = nil }
         if lastUserScrollTime != .distantPast { lastUserScrollTime = .distantPast }
         if lyricsPinchScale != 1 { lyricsPinchScale = 1 }
@@ -18408,6 +18418,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
 
     private func beginLineManualBrowsing() {
         onUserScrollActivity?()
+        headerActivity.setHoldingInteraction(true)
         scrollRestoreState.invalidate()
         // 拖动可能一路拖到下限以上,整个放开。
         if lazyRowFloor != nil { lowerLazyRowFloor(toCover: 0) }
@@ -18468,6 +18479,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                     isManuallyBrowsingLyrics = false
                     browsedLineIndex = nil
                 }
+                headerActivity.setHoldingInteraction(false)
             }
             .padding(.horizontal, Self.lyricsHorizontalPadding - 12)
             .frame(height: 44)
@@ -18507,6 +18519,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 isManuallyBrowsingLyrics = false
                 browsedLineIndex = nil
             }
+            headerActivity.setHoldingInteraction(false)
             guard let target = playbackScrollTarget else { return }
             scroll(to: target, proxy: proxy, animated: true)
         }
@@ -18858,24 +18871,6 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 .animation(cascadeAnimation(forRow: 0), value: cascadeGeneration)
             }
             .id(LyricsScrollTarget.intro)
-        }
-    }
-
-    /// 歌词最上面那一排小标签:逐字歌词标「逐字」,按原文模拟出来的标「模拟逐字」,知道这份歌词从哪儿来时
-    /// 再标来源(#357)。文字稿不标来源:它来自节目源或本机转写,不是歌词源。
-    @ViewBuilder
-    private func lyricsInfoBadges(showsWordLevel: Bool) -> some View {
-        let source = showsLyricsSource && !isSpokenWordTranscript ? LyricsSourceBadge.resolve(lyrics) : nil
-        let showsRealWordLevel = showsWordLevel && !showsSimulatedWordTiming
-        if showsRealWordLevel || showsSimulatedWordTiming || source != nil {
-            LyricsInfoBadges(
-                showsWordLevel: showsRealWordLevel,
-                showsSimulatedWordTiming: showsSimulatedWordTiming,
-                source: source,
-                foreground: appearance.secondary,
-                fill: appearance.primary.opacity(0.10)
-            )
-            .padding(.bottom, 4)
         }
     }
 
