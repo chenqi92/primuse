@@ -49,7 +49,9 @@ final class PlayerBackdropResolver {
     @ObservationIgnored private(set) var displayedFrameID: String?
     /// 新图淡入时垫在下面的上一张，换图时不会先闪出底色。
     private(set) var previousFrame: Frame?
-    private(set) var rotation = PlayerBackdropRotationState()
+    // 记下歌曲是为了判断下一次是否跨曲。只有实际换图才需要重算背景请求。
+    @ObservationIgnored private var rotation = PlayerBackdropRotationState()
+    private(set) var rotationStep = 0
 
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var previousFrameReleaseTask: Task<Void, Never>?
@@ -83,11 +85,7 @@ final class PlayerBackdropResolver {
     // MARK: - Rotation
 
     func observeSong(_ songID: String?, rotation mode: PlayerBackdropRotation) {
-        // 播放页每次展开都会带着同一首歌再报一次。在 `rotation` 上原地改，什么都没变也会通知
-        // 观察者，展开那一帧背景这一层要白白重算一轮；变了才写回。
-        var next = rotation
-        _ = next.observeSong(songID, rotation: mode)
-        if next != rotation { rotation = next }
+        if rotation.observeSong(songID, rotation: mode) { rotationStep = rotation.step }
     }
 
     /// 定时轮播到点。下一张还在准备（列封底目录、读原图）就先不换：换了会把正在取的那张作废，
@@ -95,7 +93,7 @@ final class PlayerBackdropResolver {
     func advanceTimer(rotation mode: PlayerBackdropRotation) {
         let preparing = loadingSince.map { ProcessInfo.processInfo.systemUptime - $0 }
         guard PlayerBackdropTimerPolicy.shouldAdvance(preparingFor: preparing) else { return }
-        _ = rotation.timerFired(rotation: mode)
+        if rotation.timerFired(rotation: mode) { rotationStep = rotation.step }
     }
 
     // MARK: - Resolution

@@ -2889,7 +2889,7 @@
 "playlist_import_merge_nothing_new" = "เพลงทั้งหมดในรายการนี้อยู่ในเพลย์ลิสต์นั้นแล้ว (นับรวมสำเนาจากแหล่งอื่นด้วย) จึงไม่มีอะไรให้รวม";
 "playlist_import_merge_summary_format" = "จะเพิ่มเพลงเท่านั้น เพลงเดิมและลำดับจะไม่เปลี่ยน จะเพิ่ม %1$d เพลง และ %2$d เพลงที่มีอยู่แล้ว (รวมสำเนาจากแหล่งอื่น) จะไม่ถูกเพิ่มซ้ำ";
 "playlist_import_merge_resolved_format" = "ในจำนวนนี้มี %d เพลงที่เคยเป็นสีเทา จะใช้งานได้ในตำแหน่งเดิม";
-"playlist_import_merge_pending_format" = "เพลงที่จับคู่ไม่ได้ %d เพลงจะต่อท้ายเป็นสีเทา";
+"playlist_import_merge_pending_format" = "เพลงที่จับคู่ไม่ได้ %d เพลงจะเพิ่มเป็นสีเทา";
 "playlist_import_merge_confirm_format" = "รวม (ใหม่ %d เพลง)";
 "playlist_import_merge_confirm_with_pending_format" = "รวม (ใหม่ %1$d เพลง, สีเทา %2$d เพลง)";
 "playlist_import_same_name_synced_format" = "เพลย์ลิสต์ “%@” ที่ชื่อเดียวกันซิงค์มาจากแหล่งเพลง เนื้อหาเป็นไปตามแหล่งนั้น จึงรวมเข้าไปไม่ได้";
@@ -2978,6 +2978,7 @@
 "queue_clear_played" = "ล้างเพลงที่เล่นแล้ว";
 "queue_keep_order" = "คงลำดับคิว";
 "queue_keep_order_footer" = "เมื่อเปิด คิวจะแสดงตามลำดับเดิม เพลงที่กำลังเล่นจะถูกไฮไลต์ และเพลงจะไม่ย้ายตำแหน่งระหว่างเล่น เมื่อเล่นแบบสุ่มจะแสดงตามลำดับที่สุ่มไว้";
+"queue_record_rack" = "ชั้นวางแผ่นเสียง";
 "queue_title" = "คิว";
 "quit_app" = "ออก Primuse";
 "radio_add" = "เพิ่มสถานี";
@@ -3180,6 +3181,24 @@
 "rg_info_peak_limited" = "เปิดการป้องกันพีกแล้ว";
 "rg_show_badge" = "แสดงตัวบอกความดัง";
 "rg_analysis_pending_detail" = "การวิเคราะห์ความดังยังไม่เสร็จสิ้น การเล่นครั้งนี้จะคงระดับเสียงเดิม ผลลัพธ์จะถูกแคชและใช้ตั้งแต่เริ่มเล่นในครั้งถัดไป";
+
+"inspection_title" = "วิเคราะห์เพลง";
+"inspection_local" = "ต้องมีไฟล์เสียงที่สมบูรณ์บนอุปกรณ์หรือในแคช";
+"inspection_length" = "รองรับเพลงที่ยาวไม่เกินสองชั่วโมง";
+"inspection_unavailable" = "ไม่สามารถวิเคราะห์รูปแบบเสียงหรือการจัดช่องสัญญาณนี้ได้";
+"inspection_analyzing" = "กำลังวิเคราะห์เพลง…";
+"inspection_sample" = "พีคตัวอย่าง";
+"inspection_true" = "ทรูพีคโดยประมาณ";
+"inspection_clips" = "อาจมีคลิปปิง";
+"inspection_loudness" = "ความดังรวม";
+"inspection_range" = "ช่วงความดัง";
+"inspection_plr" = "พีคต่อความดัง";
+"inspection_attack" = "หัวเสียง";
+"inspection_rise" = "เวลาไต่ระดับ 10–90%";
+"inspection_previous" = "หัวเสียงก่อนหน้า";
+"inspection_next" = "หัวเสียงถัดไป";
+"inspection_no_attack" = "ไม่พบหัวเสียงที่ชัดเจน";
+"inspection_copy" = "สำเนาที่แปลงรหัส";
 "rg_analysis_cached_detail" = "เพื่อหลีกเลี่ยงการเปลี่ยนระดับเสียงอย่างกะทันหัน การเล่นครั้งนี้จะคงระดับเสียงเดิม เกนที่แคชไว้จะถูกใช้ตั้งแต่เริ่มเล่นเพลงนี้ในครั้งถัดไป";
 "library_liked_albums_title" = "อัลบั้มโปรด";
 "library_liked_artists_title" = "ศิลปินโปรด";
@@ -4540,6 +4559,15 @@
 "carplay_style_cards" = "การ์ดหลายบรรทัด";
 "carplay_direct_play" = "แตะเพลย์ลิสต์หรืออัลบั้มเพื่อเล่น";
 "carplay_home_sections" = "โมดูลหน้าแรก";
+"carplay_resume_music" = "ฟังเพลงต่อ";
+"carplay_resume_podcast" = "ฟังพ็อดคาสท์ต่อ";
+"carplay_resume_radio" = "ฟังวิทยุ";
+"carplay_restart" = "เล่นตั้งแต่ต้น";
+"carplay_restart_chapter" = "กลับไปต้นบท";
+"carplay_skip_episode" = "ข้ามตอน";
+"carplay_favorite_station" = "เพิ่มสถานีในรายการโปรด";
+"carplay_station_list" = "รายการสถานี";
+"carplay_last_station" = "สถานีที่ฟังล่าสุด";
 "carplay_section_shortcuts" = "เล่นด่วน";
 "carplay_section_playlists" = "เพลย์ลิสต์";
 "carplay_section_albums" = "อัลบั้ม";
@@ -6711,7 +6739,7 @@
 "player_menu_items_footer" = "รายการที่ปิดไว้จะไม่แสดงในเมนูเพิ่มเติมของหน้าเล่น ปุ่มที่อยู่บนหน้าจะไม่แสดงซ้ำในเมนู";
 "player_menu_items_show_all" = "แสดงทั้งหมด";
 "player_menu_group_order" = "ลำดับกลุ่ม";
-"player_menu_group_order_footer" = "ลากเพื่อเปลี่ยนลำดับกลุ่มในเมนูเพิ่มเติม รายการในโหมด เพลงนี้ และไปที่ ก็จัดลำดับได้เช่นกัน แถวบนสุดอยู่ที่เดิม";
+"player_menu_group_order_footer" = "ลากเพื่อจัดลำดับกลุ่มและรายการภายในแต่ละกลุ่มในเมนูเพิ่มเติม แถวบนสุดจะอยู่ที่เดิม";
 "player_menu_group_quick" = "แถวบนสุด";
 "player_menu_group_modes" = "โหมด";
 "player_menu_group_song" = "เพลงนี้";
@@ -7766,6 +7794,7 @@
 "player_carousel_effect_hint" = "เปิดเต็มหน้าจอด้วยเอฟเฟ็กต์นี้โดยไม่เปลี่ยนเอฟเฟ็กต์ที่เลือกไว้";
 
 "mini_player_show_lyrics" = "เนื้อเพลงย่อ";
+"mini_player_show_artist_in_gaps" = "แสดงศิลปินระหว่างบรรทัด";
 
 "player_vivid_mesh" = "Mesh สีสด";
 
@@ -9157,6 +9186,16 @@
 
 "about_versions" = "เวอร์ชันและการอัปเดต";
 "about_feedback" = "ข้อเสนอแนะและการวินิจฉัย";
+"developer_tips" = "สนับสนุนนักพัฒนา";
+"developer_tips_keyword" = "ทิป";
+"developer_tips_note" = "การให้ทิปเป็นไปตามความสมัครใจและจ่ายครั้งเดียว ทุกฟีเจอร์ยังคงเหมือนเดิม";
+"developer_tips_thanks_small" = "ขอบคุณสำหรับทิป!";
+"developer_tips_thanks_medium" = "ขอบคุณที่สนับสนุน!";
+"developer_tips_thanks_large" = "ขอบคุณสำหรับน้ำใจของคุณ!";
+"developer_tips_pending" = "ทิปของคุณกำลังรอการอนุมัติ";
+"developer_tips_unverified" = "ไม่สามารถยืนยันการชำระเงินได้ โปรดตรวจสอบประวัติการซื้อใน App Store ก่อน";
+"developer_tips_failed" = "ชำระเงินไม่สำเร็จ โปรดลองอีกครั้งภายหลัง";
+"developer_tips_unavailable" = "ยังไม่สามารถให้ทิปได้ในขณะนี้";
 "about_rate" = "ให้คะแนน Primuse";
 "about_new_version" = "เวอร์ชันใหม่ %@";
 "about_installed" = "ติดตั้งแล้ว";

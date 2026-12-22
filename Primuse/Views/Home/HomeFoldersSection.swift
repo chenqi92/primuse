@@ -512,12 +512,10 @@ struct HomeFolderBrowser: View {
         pinsRawValue.isEmpty ? [] : model.pins(from: pinsRawValue)
     }
     private var children: [LibraryFolderNode] {
-        if let currentNodeID, let index = model.index {
-            return LibraryFolderBrowsePolicy.sortedNodes(
-                LibraryFolderBrowsePolicy.displayedChildren(in: index, of: currentNodeID), order: songOrder
-            )
-        }
-        return model.index?.sourceNodes ?? []
+        guard let index = model.index else { return [] }
+        guard let currentNodeID else { return index.sourceNodes }
+        let nodes = LibraryFolderBrowsePolicy.displayedChildren(in: index, of: currentNodeID)
+        return LibraryFolderBrowsePolicy.sortedNodes(nodes, order: songOrder)
     }
 
     /// 打开的文件夹自己的歌(先后在主线程外排,模型不在内存里时从曲库目录排、行按页取):`HomeFolderSongList`。
@@ -660,7 +658,7 @@ struct HomeFolderBrowser: View {
         if let nodeID {
             HomeFolderDetailScrollView(
                 nodeID: nodeID,
-                children: children,
+                order: songOrder,
                 songList: songList,
                 songLocation: songLocation,
                 childContextMenu: { child in
@@ -760,9 +758,10 @@ struct HomeFolderBrowser: View {
     private var folderList: some View {
         folderBody
         .overlay {
-            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (children.isEmpty && songList.isPending(nodeID)) {
+            let empty = nodeID == nil ? children.isEmpty : (node?.displayedChildCount(in: model.index) ?? 0) == 0
+            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (empty && songList.isPending(nodeID)) {
                 ProgressView()
-            } else if children.isEmpty && (node?.descendantSongCount ?? 0) == 0 {
+            } else if empty && (node?.descendantSongCount ?? 0) == 0 {
                 ContentUnavailableView(
                     HomeDiscoveryText.string(nodeID == nil ? "no_folders" : "folder_unavailable"),
                     systemImage: "folder",

@@ -82,14 +82,14 @@ extension CarPlayEditorCatalog {
         }
 
         func blocks(for configuration: CarPlayLayoutConfiguration, folders: LibraryFolderIndex? = nil,
-                    nowPlaying: CarPlayHomeItem? = nil) -> [CarPlayHomeBlock] {
-            blocks(configuration.blocks, in: configuration, folders: folders, nowPlaying: nowPlaying)
+                    nowPlaying: CarPlayHomeItem? = nil, shortcuts: [CarPlayHomeItem] = []) -> [CarPlayHomeBlock] {
+            blocks(configuration.blocks, in: configuration, folders: folders, nowPlaying: nowPlaying, shortcuts: shortcuts)
         }
 
         /// 同一套取法，块由调用方给（不经过布局的规整，个数不封顶）：首页每块多取一个判断后面还有没有，
         /// 「查看全部」只受车机列表上限。返回的块与传入的一一对应、顺序不变。
         func blocks(_ blocks: [CarPlayLayoutBlock], in configuration: CarPlayLayoutConfiguration,
-                    folders: LibraryFolderIndex? = nil, nowPlaying: CarPlayHomeItem? = nil) -> [CarPlayHomeBlock] {
+                    folders: LibraryFolderIndex? = nil, nowPlaying: CarPlayHomeItem? = nil, shortcuts: [CarPlayHomeItem] = []) -> [CarPlayHomeBlock] {
             blocks.map { block in
                 var items: [CarPlayHomeItem]
                 if (block.usesCustomContent && !block.kind.keepsLiveContent) || block.kind == .custom {
@@ -110,7 +110,7 @@ extension CarPlayEditorCatalog {
                     case .startListening: items = Array(startListening.prefix(block.itemLimit))
                     case .recentlyPlayed: items = Array(recentlyPlayed.prefix(block.itemLimit))
                     case .shortcuts:
-                        items = nowPlaying.map { [$0] } ?? []
+                        items = []
                         let pinned = [MusicLibrary.likedSongsPlaylistID] + configuration.pinnedPlaylistIDs.filter { $0 != MusicLibrary.likedSongsPlaylistID }
                         items += pinned.compactMap { lookup[.playlist]?[$0] }
                         items += configuration.folderIDs.compactMap { folders?.node(withID: $0).map(Self.folder) }
@@ -123,6 +123,9 @@ extension CarPlayEditorCatalog {
                     case .custom: items = []
                     }
                     items = items.prefix(block.itemLimit).map { $0.configured(directly: block.playsImmediately) }
+                }
+                if block.kind == .shortcuts && !shortcuts.isEmpty {
+                    items = Array((shortcuts + items).prefix(block.itemLimit))
                 }
                 return CarPlayHomeBlock(configuration: block, items: items)
             }
@@ -634,7 +637,7 @@ extension CarPlayHomeItem {
         let browsable: Bool
         switch target { case .album, .playlist, .folder: browsable = true; default: browsable = false }
         return Self(id: id ?? self.id, title: title, subtitle: subtitle, symbol: symbol, artwork: artwork,
-                    enabled: enabled || (!directly && browsable), target: target)
+                    enabled: enabled || (!directly && browsable), playing: playing, target: target)
     }
 
     var layoutItem: CarPlayLayoutItem? {
@@ -647,7 +650,7 @@ extension CarPlayHomeItem {
         case .album(let id, _): kind = .album; targetID = id
         case .folder(let id, _): kind = .folder; targetID = HomeFolderPinStorage.encode([id])
         case .radio(let id): kind = .radio; targetID = id
-        case .listeningIntent, .unavailable: return nil
+        case .listeningSpace, .listeningIntent, .unavailable: return nil
         }
         return CarPlayLayoutItem(id: id, kind: kind, targetID: targetID, title: title)
     }

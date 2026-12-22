@@ -522,6 +522,7 @@
 "icon_theme_15" = "Gefaltete Note";
 "icon_theme_22" = "Kai";
 "icon_theme_23" = "Schleifennote";
+"queue_record_rack" = "Plattenregal";
 "queue_title" = "Warteschlange";
 "queue_empty" = "Warteschlange leer";
 "queue_empty_desc" = "Füge Titel zur Warteschlange hinzu";
@@ -842,6 +843,24 @@
 "rg_info_peak_limited" = "Spitzenpegelschutz aktiv";
 "rg_show_badge" = "Lautheitsanzeige zeigen";
 "rg_analysis_pending_detail" = "Die Lautheitsanalyse ist noch nicht abgeschlossen. Diese Wiedergabe behält den Originalpegel. Das Ergebnis wird gespeichert und bei der nächsten Wiedergabe von Anfang an angewendet.";
+
+"inspection_title" = "Titelanalyse";
+"inspection_local" = "Eine vollständige lokale oder zwischengespeicherte Audiodatei ist erforderlich.";
+"inspection_length" = "Titel mit bis zu zwei Stunden Länge werden unterstützt.";
+"inspection_unavailable" = "Dieses Audioformat oder Kanallayout lässt sich nicht analysieren.";
+"inspection_analyzing" = "Titel wird analysiert…";
+"inspection_sample" = "Sample-Peak";
+"inspection_true" = "True Peak (ca.)";
+"inspection_clips" = "Mögl. Clipping";
+"inspection_loudness" = "Gesamtlautheit";
+"inspection_range" = "Lautheitsbereich";
+"inspection_plr" = "Peak/Lautheit";
+"inspection_attack" = "Anschlag";
+"inspection_rise" = "Anstiegszeit 10–90%";
+"inspection_previous" = "Voriger Anschlag";
+"inspection_next" = "Nächster Anschlag";
+"inspection_no_attack" = "Keine deutlichen Anschläge erkannt";
+"inspection_copy" = "Transkodierte Kopie";
 "rg_analysis_cached_detail" = "Um einen plötzlichen Lautstärkewechsel zu vermeiden, bleibt der Originalpegel bei dieser Wiedergabe erhalten. Die gespeicherte Verstärkung wird beim nächsten Abspielen dieses Titels von Anfang an angewendet.";
 "spatial_audio" = "3D-Audio";
 "spatial_audio_desc" = "Platziert die Wiedergabe über Apples Spatial-Audio-Renderer auf einer virtuellen Bühne vor dir.";
@@ -1337,7 +1356,7 @@
 "playlist_import_merge_nothing_new" = "Alle Titel dieser Liste sind bereits in dieser Playlist (Kopien aus anderen Quellen zählen mit). Es gibt nichts zusammenzuführen.";
 "playlist_import_merge_summary_format" = "Es werden nur Titel hinzugefügt; vorhandene Titel und ihre Reihenfolge bleiben unverändert. %1$d werden hinzugefügt, %2$d sind bereits enthalten (auch als Kopie aus einer anderen Quelle) und werden nicht erneut hinzugefügt.";
 "playlist_import_merge_resolved_format" = "Davon waren %d ausgegraut und werden an ihrer Stelle aktiviert.";
-"playlist_import_merge_pending_format" = "%d nicht gefundene Titel werden ausgegraut angehängt.";
+"playlist_import_merge_pending_format" = "%d nicht gefundene Titel werden ausgegraut hinzugefügt.";
 "playlist_import_merge_confirm_format" = "Zusammenführen (%d neu)";
 "playlist_import_merge_confirm_with_pending_format" = "Zusammenführen (%1$d neu, %2$d ausgegraut)";
 "playlist_import_same_name_synced_format" = "Die gleichnamige Playlist „%@“ wird aus einer Musikquelle synchronisiert. Ihr Inhalt folgt der Quelle, daher kann nichts hineingeführt werden.";
@@ -4634,6 +4653,15 @@
 "carplay_style_cards" = "Mehrzeilige Karten";
 "carplay_direct_play" = "Playlists oder Alben durch Antippen abspielen";
 "carplay_home_sections" = "Module auf der Startseite";
+"carplay_resume_music" = "Musik fortsetzen";
+"carplay_resume_podcast" = "Podcast fortsetzen";
+"carplay_resume_radio" = "Radio hören";
+"carplay_restart" = "Von vorn abspielen";
+"carplay_restart_chapter" = "Kapitel neu starten";
+"carplay_skip_episode" = "Folge überspringen";
+"carplay_favorite_station" = "Sender als Favorit sichern";
+"carplay_station_list" = "Senderliste";
+"carplay_last_station" = "Zuletzt gehörter Sender";
 "carplay_section_shortcuts" = "Schnellwiedergabe";
 "carplay_section_playlists" = "Wiedergabelisten";
 "carplay_section_albums" = "Alben";
@@ -6805,7 +6833,7 @@
 "player_menu_items_footer" = "Ausgeschaltete Einträge erscheinen nicht mehr im Menü „Mehr“ des Players. Tasten auf der Seite werden im Menü nicht wiederholt.";
 "player_menu_items_show_all" = "Alle anzeigen";
 "player_menu_group_order" = "Reihenfolge der Gruppen";
-"player_menu_group_order_footer" = "Ziehen, um die Gruppen im Menü „Mehr“ neu anzuordnen. Auch die Einträge in Modi, Dieser Titel und Gehe zu lassen sich verschieben. Die obere Reihe bleibt, wo sie ist.";
+"player_menu_group_order_footer" = "Ziehe Gruppen oder einzelne Einträge innerhalb einer Gruppe, um sie im Menü „Mehr“ neu anzuordnen. Die oberste Reihe bleibt unverändert.";
 "player_menu_group_quick" = "Obere Reihe";
 "player_menu_group_modes" = "Modi";
 "player_menu_group_song" = "Dieser Titel";
@@ -7860,6 +7888,7 @@
 "player_carousel_effect_hint" = "Öffnet das Vollbild mit diesem Effekt, ohne den gewählten Effekt zu ändern";
 
 "mini_player_show_lyrics" = "Mini-Songtext";
+"mini_player_show_artist_in_gaps" = "Zwischen den Zeilen Interpret anzeigen";
 
 "player_vivid_mesh" = "Kräftiges Mesh";
 
@@ -9251,6 +9280,16 @@
 
 "about_versions" = "Version und Updates";
 "about_feedback" = "Feedback und Diagnose";
+"developer_tips" = "Entwickler unterstützen";
+"developer_tips_keyword" = "Trinkgeld";
+"developer_tips_note" = "Trinkgeld ist freiwillig und einmalig. Alle Funktionen bleiben gleich.";
+"developer_tips_thanks_small" = "Danke für das Trinkgeld!";
+"developer_tips_thanks_medium" = "Danke für deine Unterstützung!";
+"developer_tips_thanks_large" = "Danke für deine Großzügigkeit!";
+"developer_tips_pending" = "Dein Trinkgeld wartet auf Genehmigung";
+"developer_tips_unverified" = "Zahlung nicht bestätigt. Prüfe zuerst deine Kaufhistorie im App Store.";
+"developer_tips_failed" = "Zahlung nicht abgeschlossen. Versuche es später erneut.";
+"developer_tips_unavailable" = "Trinkgeld ist derzeit nicht verfügbar";
 "about_rate" = "Primuse bewerten";
 "about_new_version" = "Neu %@";
 "about_installed" = "Installiert";

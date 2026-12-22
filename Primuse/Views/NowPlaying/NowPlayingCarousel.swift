@@ -212,10 +212,8 @@ extension NowPlayingCarouselCard {
 @MainActor
 @Observable
 final class NowPlayingCarouselState {
-    private(set) var settledPage: NowPlayingCarouselPage = .player
-    /// 整条相对停着那一页挪开了多少页(拖动、转到位途中),停稳时为 0;正数是往后一页那边去
-    /// (书写方向从左往右时是手指往左拖)。
-    private(set) var offset: Double = 0
+    private var selection = (page: NowPlayingCarouselPage.player, origin: 0.0)
+    private var position = 0.0
     private(set) var isDragging = false
     /// 手指最近一次在转轮上挪动、横拖翻页起手或松手的时刻。转盘上的格子是按钮:横滑从它上面起手时，
     /// 松手那一下按钮也会触发、跳到那一面。拖过的这一下不算点。不参与界面刷新。
@@ -277,12 +275,19 @@ final class NowPlayingCarouselState {
 }
 
 extension NowPlayingCarouselState {
+    var settledPage: NowPlayingCarouselPage { selection.page }
+    // 换页时只换槽位和原点。逐帧位置不动，旧槽位就不会先收到一次新页的偏移。
+    private(set) var offset: Double {
+        get { position - selection.origin }
+        set { position = selection.origin + newValue }
+    }
     var isAwayFromPlayer: Bool { settledPage != .player }
+    func progress(slot: Int) -> Double {
+        NowPlayingCarouselPagingPolicy.progress(slot: slot, offset: offset, pageCount: pages.count)
+    }
 
     /// 停着的那一面;转轮暂时不能转时是它停着的那一面。
-    var currentOrSuspendedPage: NowPlayingCarouselPage {
-        settledPage != .player ? settledPage : (suspendedPage ?? .player)
-    }
+    var currentOrSuspendedPage: NowPlayingCarouselPage { settledPage != .player ? settledPage : (suspendedPage ?? .player) }
 
     /// 松手后的那一段:不回弹,接着手指的速度转到位(`releaseVelocity`)。点转盘、点返回也用它。
     static let releaseSpring = Spring(duration: 0.42, bounce: 0)
@@ -296,13 +301,12 @@ extension NowPlayingCarouselState {
 
     // MARK: 拖动
 
-    /// 认定是横拖的那一下。上一次还没转到位就又按住:停在原地,从这里接着拖;跳过好几页的那一段被按住时
-    /// 直接落到目标页(中间几页没挂,不能从半路接着拖)。
+    /// 相邻页的动画可以接着拖。跨页跳转只挂了两端，先落到目标页。
     func beginDrag() {
         UserScrollActivityMonitor.shared.recordInteraction()
         lastDragActivityAt = Date()
         lastPageDragAt = lastDragActivityAt
-        let isJump = departingIndex.map { abs($0 - (settledIndex ?? $0)) > 1 } ?? false
+        let isJump = departingIndex.map { abs(distance(from: $0, to: settledIndex ?? $0)) > 1 } ?? false
         stopRun()
         withoutAnimation {
             if isJump { offset = 0 }
@@ -319,21 +323,17 @@ extension NowPlayingCarouselState {
         #endif
     }
 
-    /// 拖动中。`translation` 是手指的横向位移(已换成「往右为正」),两端外有阻尼。
+    /// 拖动中。`translation` 是手指的横向位移(已换成「往右为正」),首尾衔接。
     func drag(translation: Double, pageWidth: Double) {
         guard isDragging, pageWidth > 0, let index = settledIndex else { return }
-        let position = NowPlayingCarouselPolicy.position(
-            current: index,
-            translation: translation - gestureBaseOffset * pageWidth,
-            pageWidth: pageWidth,
-            pageCount: pages.count
+        let dragged = NowPlayingCarouselPolicy.dragOffset(
+            translation: translation - gestureBaseOffset * pageWidth, pageWidth: pageWidth, pageCount: pages.count
         )
-        let dragged = position - Double(index)
         guard dragged != offset else { return }
         // 预热没赶上时只补手指正要露出的那一面，折返越过原点时再补另一面。
         if dragged != 0, offset == 0 || offset.sign != dragged.sign {
-            let adjacent = index + (dragged > 0 ? 1 : -1)
-            if pages.indices.contains(adjacent), let panel = pages[adjacent].panel { warm(panel) }
+            let adjacent = NowPlayingCarouselPolicy.wrapped(index + (dragged > 0 ? 1 : -1), pageCount: pages.count)
+            if let panel = pages[adjacent].panel { warm(panel) }
         }
         offset = dragged
         #if DEBUG
@@ -365,24 +365,22 @@ extension NowPlayingCarouselState {
             return
         }
         let base = gestureBaseOffset * pageWidth
-        let target = NowPlayingCarouselPolicy.settledIndex(
+        let landing = NowPlayingCarouselPolicy.landing(
             current: index,
             translation: translation - base,
             predictedEndTranslation: predictedEndTranslation - base,
             pageWidth: pageWidth,
             pageCount: pages.count
         )
-        let position = Double(index) + offset
         let relative = reducesMotion ? 0 : NowPlayingCarouselPolicy.releaseVelocity(
-            position: position,
-            target: target,
+            position: offset, target: landing.step,
             velocity: velocity,
             pageWidth: pageWidth
         )
         // 弹簧的速度按偏移每秒走多少页算:相对速度乘上还剩的距离。
         move(
-            to: pages[target],
-            initialVelocity: relative * (Double(target) - position),
+            to: pages[landing.index], step: landing.step,
+            initialVelocity: relative * (Double(landing.step) - offset),
             spring: reducesMotion ? Self.reducedMotionSpring : Self.releaseSpring
         )
     }
@@ -402,9 +400,12 @@ extension NowPlayingCarouselState {
         settle(on: .player, animated: animated)
     }
 
-    /// 转轮暂时不能转:记下停着的那一面,先回到播放器。预先挂上的面也卸下(能转了停稳一会儿再挂)。
-    func suspend() {
-        if settledPage != .player { suspendedPage = settledPage }
+    /// 内屏接手精简歌词后，由横屏决定回竖屏时是否仍看歌词。其他面保留原来的落点。
+    func suspend(transferringLyricsTo destination: NowPlayingLyricsPresentation? = nil) {
+        if let destination, currentOrSuspendedPage == .panel(.lyrics) {
+            suspendedPage = nil
+            destination.isVisible = true
+        } else if settledPage != .player { suspendedPage = settledPage }
         returnToPlayer(animated: false)
         if !warmPanels.isEmpty { warmPanels = [] }
     }
@@ -413,8 +414,7 @@ extension NowPlayingCarouselState {
     func resume(in pages: [NowPlayingCarouselPage]) {
         guard let page = suspendedPage else { return }
         suspendedPage = nil
-        guard settledPage == .player, pages.contains(page) else { return }
-        settle(on: page, animated: false)
+        if settledPage == .player, pages.contains(page) { settle(on: page, animated: false) }
     }
 
     /// 收进休眠:转回播放器,忘掉暂停时停着的那一面和临时的全屏去向,预先挂上的面也卸下。
@@ -439,8 +439,12 @@ extension NowPlayingCarouselState {
 
     /// 页序变了(设置里改了排布、这首歌某一面没卡片了):预先挂的面只留还相邻的。
     func pagesDidChange(_ newPages: [NowPlayingCarouselPage]) {
+        guard pages != newPages else { return }
         pages = newPages
-        trimWarmPanels()
+        if isDragging || isSettling {
+            resetGesture()
+            snap(to: pages.contains(settledPage) ? settledPage : .player)
+        } else { trimWarmPanels() }
     }
 
     func trimWarmPanels() {
@@ -463,7 +467,6 @@ extension NowPlayingCarouselState {
     // MARK: 内部
 
     private var settledIndex: Int? { pages.firstIndex(of: settledPage) }
-
     private var departingIndex: Int? { departingPage.flatMap { pages.firstIndex(of: $0) } }
 
     private func neighborPanels(of page: NowPlayingCarouselPage) -> Set<NowPlayingCarouselPanel> {
@@ -477,32 +480,32 @@ extension NowPlayingCarouselState {
         withTransaction(transaction, body)
     }
 
-    /// 转到 `page`:是别的页就换页(偏移按换页前的位置接上),然后整条转到位。
-    private func move(to page: NowPlayingCarouselPage, initialVelocity: Double?, spring: Spring) {
+    private func distance(from: Int, to: Int) -> Int {
+        NowPlayingCarouselPagingPolicy.distance(from: from, to: to, pageCount: pages.count)
+    }
+
+    private func move(to page: NowPlayingCarouselPage, step: Int? = nil, initialVelocity: Double?, spring: Spring) {
         guard let from = settledIndex, let to = pages.firstIndex(of: page) else {
             snap(to: page)
             return
         }
-        let isJump = abs(to - from) > 1
-        // 接着正在走的那一段的速度;跳页时整条只走一页宽,速度的意思不一样了,从静止起步。
-        let velocity = initialVelocity ?? (isJump ? 0 : currentVelocity)
+        let travel = step ?? distance(from: from, to: to)
+        let velocity = initialVelocity ?? (abs(travel) > 1 ? 0 : currentVelocity)
         withoutAnimation {
             if to != from {
-                offset = NowPlayingCarouselPagingPolicy.offset(changingFrom: from, to: to, currentOffset: offset)
                 departingPage = settledPage
-                settledPage = page
+                selection = (page, selection.origin + Double(travel.signum()))
             }
             isDragging = false
         }
         animateOffset(to: 0, initialVelocity: velocity, spring: spring)
     }
 
-    /// 不动画,直接停到 `page`。
     private func snap(to page: NowPlayingCarouselPage) {
         stopRun()
         withoutAnimation {
-            settledPage = page
-            offset = 0
+            selection = (page, 0)
+            position = 0
             isDragging = false
             isSettling = false
             departingPage = nil
@@ -539,9 +542,9 @@ extension NowPlayingCarouselState {
         var warm = warmPanels
         if let panel = departingPage?.panel { warm.insert(panel) }
         var keep = neighborPanels(of: settledPage)
-        if departingPage == .player, let from = departingIndex, let to = settledIndex, abs(from - to) == 1 {
-            let opposite = from - (to - from)
-            if pages.indices.contains(opposite), let panel = pages[opposite].panel { keep.insert(panel) }
+        if departingPage == .player, let from = departingIndex, let to = settledIndex, abs(distance(from: from, to: to)) == 1 {
+            let opposite = NowPlayingCarouselPolicy.wrapped(from - distance(from: from, to: to), pageCount: pages.count)
+            if opposite != to, let panel = pages[opposite].panel { keep.insert(panel) }
         }
         warm.formIntersection(keep)
         if warm != warmPanels { warmPanels = warm }
@@ -810,9 +813,9 @@ struct NowPlayingCarouselContainer<Center: View>: View {
         let settledIndex = pages.firstIndex(of: state.settledPage) ?? playerIndex
         let departingIndex = state.departingPage.flatMap { pages.firstIndex(of: $0) }
         let mounted = isActive ? mountedPanels(pages: pages, settledIndex: settledIndex, departingIndex: departingIndex) : []
-        let playerSlot = isActive
-            ? NowPlayingCarouselPagingPolicy.slot(pageIndex: playerIndex, settledIndex: settledIndex, departingIndex: departingIndex)
-            : 0
+        let slot = { NowPlayingCarouselPagingPolicy.slot(pageIndex: $0, settledIndex: settledIndex,
+                                                        departingIndex: departingIndex, pageCount: pages.count) }
+        let playerSlot = isActive ? slot(playerIndex) : 0
         let width = size.width
 
         ZStack {
@@ -844,7 +847,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
                     cards: cardSettings.visibleCards(on: kind, in: cardContext)
                 )
                 NowPlayingCarouselPanelSlot(
-                    key: .init(panel: kind, context: context, isLight: appearance.isLight),
+                    key: .init(panel: kind, context: context, isLight: appearance.isLight, insets: safeInsets),
                     make: { panel(kind, context) }
                 )
                 .equatable()
@@ -852,16 +855,11 @@ struct NowPlayingCarouselContainer<Center: View>: View {
                     if showsDial && !(minimalLyrics && kind == .lyrics) {
                         NowPlayingCarouselDial(page: .panel(kind), pages: pages, state: state,
                             lyricsPresentation: lyricsPresentation, appearance: appearance, safeInsets: safeInsets, width: width,
-                            usesDarkStage: kind == .stage && context.cards.contains(.karaoke))
+                            cards: context.cards)
                     }
                 }
                 .modifier(NowPlayingCarouselPageMotion(
-                    state: state,
-                    slot: NowPlayingCarouselPagingPolicy.slot(
-                        pageIndex: index,
-                        settledIndex: settledIndex,
-                        departingIndex: departingIndex
-                    ),
+                    state: state, slot: slot(index),
                     width: width, direction: Double(direction), reducesMotion: reduceMotion, isActive: true,
                     freezesScrollingWhileDragging: index == settledIndex
                 ))
@@ -957,7 +955,9 @@ struct NowPlayingCarouselContainer<Center: View>: View {
                 if state.gestureStart != value.startLocation {
                     state.gestureStart = value.startLocation
                     state.gestureAxis = nil
-                    state.gestureAllowed = !(lyricsPresentation?.isVisible ?? false)
+                    let x = direction > 0 ? value.startLocation.x : size.width - value.startLocation.x
+                    state.gestureAllowed = isActive && state.pages.count > 1 && !(lyricsPresentation?.isVisible ?? false)
+                        && x >= safeInsets.leading && x <= size.width - safeInsets.trailing
                         && (settledIndex != playerIndex || playerSwipeRegion(value.startLocation))
                         && !state.gestureRegions.contains(value.startLocation)
                 }
@@ -1093,7 +1093,7 @@ private struct NowPlayingCarouselPageMotion: ViewModifier {
     var freezesScrollingWhileDragging = false
 
     func body(content: Content) -> some View {
-        let progress = isActive ? NowPlayingCarouselPagingPolicy.progress(slot: slot, offset: state.offset) : 0
+        let progress = isActive ? state.progress(slot: slot) : 0
         let isOnScreen = NowPlayingCarouselPagingPolicy.isOnScreen(progress: progress)
         // 减弱动态效果时露着的页留在原处交叉淡入淡出;看不见的页照样挪到屏幕外,
         // 它们记下的横向内容区(滑杆、横向滚动条)才不会挡住停着那一页上的横滑。
@@ -1118,7 +1118,7 @@ private struct NowPlayingCarouselFaceBackdrop: View {
 
     var body: some View {
         let amount = NowPlayingCarouselPagingPolicy.backdropAmount(
-            playerProgress: NowPlayingCarouselPagingPolicy.progress(slot: playerSlot, offset: state.offset)
+            playerProgress: state.progress(slot: playerSlot)
         )
         NowPlayingCarouselFaceBackground(appearance: appearance, amount: amount)
             .opacity(amount > 0.001 ? 1 : 0)
@@ -1136,8 +1136,8 @@ private struct NowPlayingCarouselPanelSlot: View, Equatable {
         let panel: NowPlayingCarouselPanel
         let context: NowPlayingCarouselFaceContext
         let isLight: Bool
+        let insets: EdgeInsets
     }
-
     let key: Key
     let make: () -> AnyView
 

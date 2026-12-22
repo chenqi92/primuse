@@ -17,27 +17,6 @@ extension CarPlaySceneDelegate {
             && NowPlayingRadioControlLayout.isVoiceBoostControlShown(in: defaults)
     }
 
-    /// 直播电台正在播放时的 CarPlay 一键人声增强按钮（仅在用户启用电台人声增强控件且当前流支持时显示）。
-    func liveRadioNowPlayingButtons(minimal: Bool) -> [CPNowPlayingButton] {
-        let player = AppServices.shared.playerService
-        guard Self.shouldShowLiveRadioVoiceBoostButton(
-            minimal: minimal,
-            isLiveRadio: player.isLiveRadio,
-            canToggleVoiceEnhancement: player.canToggleCurrentRadioVoiceEnhancement
-        ) else { return [] }
-        let active = player.currentEffectiveVoiceBoostEnabled
-        let button = CPNowPlayingImageButton(image: Self.symbolImage(active ? "waveform.circle.fill" : "waveform")) { [weak self] _ in
-            Task { @MainActor in
-                AppServices.shared.playerService.toggleVoiceBoostForCurrentItem()
-                self?.refreshNowPlayingButtons()
-            }
-        }
-        button.isSelected = active
-        button.accessibilityLabel = String(localized: "spoken_word_voice_boost") + ", "
-            + String(localized: active ? "a11y_value_on" : "a11y_value_off")
-        return [button]
-    }
-
     func observeRadioControlLayoutChanges() {
         if let observer = radioControlLayoutObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -61,14 +40,17 @@ extension CarPlaySceneDelegate {
         let player = AppServices.shared.playerService
         // 服务端目录(Audio Station 的 SHOUTcast)能镜像几千个台,列表只放得下车机允许的条数;
         // 按优先级顺序截,用户自己排在前面的台总在。切台仍按完整顺序走。
-        let listed = stations.prefix(CPListTemplate.maximumItemCount)
+        let favorites = CarPlaySettingsStore.shared.favoriteStationIDs
+        let limit = CPListTemplate.maximumItemCount
+        let first = Array(stations.lazy.filter { favorites.contains($0.id) }.prefix(limit))
+        let listed = first + stations.lazy.filter { !favorites.contains($0.id) }.prefix(limit - first.count)
         let items = listed.enumerated().map { index, station -> CPListItem in
             let isCurrent = player.isLiveRadio && player.currentRadioStation?.id == station.id
             let detail = isCurrent
                 ? (player.radioMetadataTitle ?? station.playbackSubtitle)
                 : station.playbackSubtitle
             let item = CPListItem(
-                text: station.name,
+                text: favorites.contains(station.id) ? "★ " + station.name : station.name,
                 detailText: detail,
                 image: CarPlayTemplateImages.placeholder("radio")
             )

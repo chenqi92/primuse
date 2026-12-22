@@ -3,10 +3,13 @@ import PrimuseKit
 import SwiftUI
 import UIKit
 
+/// SwiftUI 替换播放页时，新旧宿主可能同时挂在同一个父控制器上，且泛型内容不同。
+private protocol PlayerStatusBarHost: AnyObject {}
+
 /// 播放页的宿主控制器。SwiftUI 的根控制器自己没定状态栏时，交给最后加进来的子控制器，播放页第一次
 /// 展开后就是这一个；下层导航栏在状态栏显隐链上始终保持归属，需要白字时仅在主窗口内由本控制器声明
 /// `.lightContent`（见 `PlayerStatusBarOwnershipPolicy`），不再新建抢占状态栏归属的独立窗口（留言 #19）。
-final class PlayerRenderHostController<Content: View>: UIViewController {
+final class PlayerRenderHostController<Content: View>: UIViewController, PlayerStatusBarHost {
     private let hostingController: UIHostingController<Content>
     let stageView = PlayerOverlayMorphStageView()
     private(set) var isShowing = false
@@ -133,9 +136,9 @@ final class PlayerRenderHostController<Content: View>: UIViewController {
 
     /// 和播放页并排挂在根控制器下的可见页面（标签页、极简外壳、平板分栏），跳过透明预热子控制器。
     private var underlyingContent: UIViewController? {
-        parent?.children.last {
-            $0 !== self && $0.isViewLoaded && $0.view.window != nil
-                && PlayerUnderlyingLayoutProbe.isHierarchyShown($0.view)
+        parent?.children.last { candidate in
+            // 两个播放页都把对方当作下层会让 UIKit 在查询安全区时无限递归。
+            !(candidate is PlayerStatusBarHost) && PlayerUnderlyingLayoutProbe.isHierarchyShown(candidate.viewIfLoaded)
         }
     }
 
@@ -428,10 +431,13 @@ private final class StatusBarStyleController: UIViewController {
         child: (UIViewController) -> UIViewController?
     ) -> UIViewController? {
         var current = start
-        while let controller = current, let next = child(controller), next !== controller {
+        var visited = Set<ObjectIdentifier>()
+        while let controller = current {
+            guard visited.insert(ObjectIdentifier(controller)).inserted else { return nil }
+            guard let next = child(controller) else { return controller }
             current = next
         }
-        return current
+        return nil
     }
 
     /// 主窗口里全屏弹出的那一页:它自己定样式和藏不藏。

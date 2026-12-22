@@ -1811,9 +1811,9 @@ struct MacNowPlayingView: View {
                 if let original = nowPlayingOriginalFileLine {
                     Text(verbatim: original).font(.caption).foregroundStyle(.tertiary)
                 }
+                if let song = player.currentSong { TrackInspectionButton(song: song) { _ in showsAudioDetails = false } }
                 ReplayGainDetailsSection(info: player.replayGainPlaybackInfo, song: player.currentSong)
-            }
-            .padding(18).frame(width: 320)
+            }.padding(18).frame(width: 320)
         }
     }
 

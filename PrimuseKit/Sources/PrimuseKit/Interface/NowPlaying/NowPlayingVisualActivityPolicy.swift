@@ -315,6 +315,91 @@ public enum LyricSyllableSweepPolicy {
     }
 }
 
+/// 封面下逐字预览的单行排版与时间表。按正文分段以保留原空格，时钟只读预先算好的起止时间。
+public struct NowPlayingLyricPreviewWordTiming: Equatable, Sendable {
+    public static let lookahead: TimeInterval = 0.10
+    public static let minimumWait: TimeInterval = 0.02
+
+    public struct Word: Equatable, Sendable {
+        public let text: String
+        fileprivate let start: TimeInterval
+        fileprivate let end: TimeInterval
+        /// 重叠时，前一个长音可能比后一个短音更晚结束。
+        fileprivate let latestEnd: TimeInterval
+
+        public func progress(at time: TimeInterval) -> Double {
+            LyricSyllableSweepPolicy.progress(
+                from: start, to: end, at: time, lookahead: NowPlayingLyricPreviewWordTiming.lookahead
+            )
+        }
+    }
+
+    public let words: [Word]
+    public let cjkLanguage: LyricsFontLanguage
+
+    public init?(line: LyricLine) {
+        guard let original = line.syllables, !original.isEmpty,
+              line.text.contains(where: { !$0.isWhitespace }),
+              original.allSatisfy({ $0.start.isFinite && $0.end.isFinite }) else { return nil }
+        let syllables = LyricSyllableLayoutPolicy.layoutSyllables(original)
+        let text = line.text
+        var words: [Word] = []
+        words.reserveCapacity(syllables.count)
+        var cursor = text.startIndex
+        for (index, syllable) in syllables.enumerated() {
+            let first = cursor
+            for character in syllable.text where !character.isWhitespace {
+                while cursor < text.endIndex, text[cursor].isWhitespace { text.formIndex(after: &cursor) }
+                guard cursor < text.endIndex, text[cursor] == character else { return nil }
+                text.formIndex(after: &cursor)
+            }
+            while cursor < text.endIndex, text[cursor].isWhitespace { text.formIndex(after: &cursor) }
+            guard cursor > first else { continue }
+            let next = syllables.indices.contains(index + 1) ? syllables[index + 1].start : nil
+            let start = max(words.last?.start ?? syllable.start, syllable.start)
+            let end = start + LyricSyllablePlaybackTimingPolicy.effectiveDuration(for: syllable, nextSyllableStart: next)
+            guard start.isFinite, end.isFinite else { return nil }
+            words.append(Word(
+                text: String(text[first..<cursor]), start: start, end: end,
+                latestEnd: max(words.last?.latestEnd ?? end, end)
+            ))
+        }
+        guard cursor == text.endIndex, !words.isEmpty else { return nil }
+        self.words = words
+        cjkLanguage = LyricsFontLanguage.cjkLanguage(in: text)
+    }
+
+    /// 只在有字正在扫光时运行绘制时钟。拖动以后直接二分查找，不追赶旧进度。
+    public func isSweeping(at time: TimeInterval) -> Bool {
+        let count = startedCount(at: time)
+        return count > 0 && time < words[count - 1].latestEnd
+    }
+
+    public func startedCount(at time: TimeInterval) -> Int {
+        var lower = 0
+        var upper = words.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if words[middle].start - Self.lookahead <= time {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        return lower
+    }
+
+    /// 最迟在下一次开唱或整段扫光结束时切换时钟，长间隔仍能跟随跳转和倍速。
+    public func wait(at time: TimeInterval, maximum: TimeInterval) -> TimeInterval {
+        guard time.isFinite else { return maximum }
+        let count = startedCount(at: time)
+        let next = count < words.count ? words[count].start - Self.lookahead : .infinity
+        let end = count > 0 ? words[count - 1].latestEnd : -.infinity
+        let change = end > time ? min(end, next) : next
+        return min(max(change - time, Self.minimumWait), maximum)
+    }
+}
+
 public enum KaraokeTimelineInvalidationScope: Equatable, Sendable {
     case none
     case progressMask

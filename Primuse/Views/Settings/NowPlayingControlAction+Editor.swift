@@ -1,7 +1,7 @@
-#if os(iOS)
 import PrimuseKit
 import SwiftUI
 
+#if os(iOS)
 /// 播放页按钮在「播放页样式与按钮」编辑页和样式预览里的图标与名字。
 extension NowPlayingControlAction {
     /// 编辑页里的图标,不随播放状态变。
@@ -63,3 +63,69 @@ extension NowPlayingControlAction {
     }
 }
 #endif
+
+private extension PlaybackOrderMode {
+    var editorTitleKey: LocalizedStringKey {
+        switch self {
+        case .sequential: "play_mode_sequential"
+        case .repeatAll: "play_mode_repeat_all"
+        case .repeatOne: "play_mode_repeat_one"
+        case .shuffle: "play_mode_shuffle"
+        }
+    }
+}
+
+struct PlaybackModeCycleEditor: View {
+    @Binding var cycle: PlaybackModeCycle
+
+    var body: some View {
+        Menu {
+            ForEach(PlaybackOrderMode.allCases, id: \.self) { mode in
+                Toggle(isOn: Binding(
+                    get: { cycle.modes.contains(mode) },
+                    set: { cycle.setEnabled($0, for: mode) }
+                )) {
+                    Label(mode.editorTitleKey, systemImage: mode.symbolName)
+                }
+                .disabled(!cycle.canToggle(mode))
+                #if os(iOS)
+                .menuActionDismissBehavior(.disabled)
+                #endif
+            }
+        } label: {
+            Label("Custom", systemImage: "checklist")
+        }
+    }
+}
+
+struct PlaybackModeCyclePicker: View {
+    let cycle: PlaybackModeCycle
+    let player: AudioPlayerService
+
+    var body: some View {
+        Picker("queue_play_mode", selection: Binding(
+            get: { PlaybackOrderMode(shuffleEnabled: player.shuffleEnabled, repeatMode: player.repeatMode) },
+            set: { mode in
+                PMHaptics.playbackModeToggled()
+                player.applyPlaybackOrderMode(mode)
+            }
+        )) {
+            ForEach(cycle.modes, id: \.self) { mode in
+                if mode != .shuffle || player.queueCount >= 2 {
+                    Label(mode.editorTitleKey, systemImage: mode.symbolName).tag(mode)
+                }
+            }
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+extension PlaybackModeCycle.Menu {
+    var accessibilityHint: LocalizedStringKey {
+        switch self {
+        case .shufflePreferences: "shuffle_preference_long_press_hint"
+        case .selectedModes: "queue_play_mode_hint"
+        case .allModes: "play_mode_long_press_hint"
+        }
+    }
+}

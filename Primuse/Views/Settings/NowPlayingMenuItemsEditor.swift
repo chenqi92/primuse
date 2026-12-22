@@ -138,15 +138,9 @@ private struct NowPlayingMenuItemsForm: View {
     /// 给了就能拖动排序：`groups` 第一组是快捷按钮，之后依次是 `ordering.groups`。
     var ordering: NowPlayingMenuOrdering? = nil
 
-    /// 表单第 `offset` 组对应的可排序分组;快捷按钮那一组和不排序的组为 nil。
-    private func orderedGroup(at offset: Int) -> NowPlayingMenuGroup? {
-        guard let ordering, offset > 0, ordering.groups.indices.contains(offset - 1) else { return nil }
-        let group = ordering.groups[offset - 1]
-        return group.ordersItems ? group : nil
-    }
-
     private func moveAction(at offset: Int, shown: [NowPlayingMenuItem]) -> ((IndexSet, Int) -> Void)? {
-        guard let ordering, let group = orderedGroup(at: offset) else { return nil }
+        guard let ordering, ordering.groups.indices.contains(offset - 1) else { return nil }
+        let group = ordering.groups[offset - 1]
         return { source, destination in ordering.moveItems(group, shown, source, destination) }
     }
 
@@ -254,6 +248,8 @@ extension NowPlayingMenuItem {
         case .lyricsMotion: "text.line.first.and.arrowtriangle.forward"
         case .sleepTimer: "moon.zzz"
         case .equalizer: "slider.vertical.3"
+        case .audioEffects: "waveform.badge.plus"
+        case .mixWithOthers: "speaker.wave.2"
         case .musicHaptics: "iphone.radiowaves.left.and.right"
         case .playbackRate: "speedometer"
         case .goToBook: "books.vertical"
@@ -336,6 +332,8 @@ extension NowPlayingMenuItem {
         case .lyricsMotion: "immersive_lyrics_motion_title"
         case .sleepTimer: "sleep_timer"
         case .equalizer: "equalizer"
+        case .audioEffects: "audio_effects"
+        case .mixWithOthers: "playback_mix_with_others"
         case .musicHaptics: "music_haptics_title"
         case .playbackRate: "playback_rate"
         case .goToBook: "spoken_word_go_to_book"

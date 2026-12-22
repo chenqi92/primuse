@@ -48,8 +48,8 @@ struct PlayerBackdropImageHost: View {
             let request = PlayerBackdropResolver.Request(
                 source: source,
                 rotation: settings.rotation,
-                step: resolver.rotation.step,
-                song: song,
+                step: source.supportsRotation && settings.rotation != .fixed ? resolver.rotationStep : 0,
+                song: source.showsImage ? song : nil,
                 customImageIDs: store.customImageIDs,
                 maxPixel: PlayerBackdropPixelPolicy.storagePixel(forDisplayLongSide: longSide),
                 allowsLoading: allowsLoading

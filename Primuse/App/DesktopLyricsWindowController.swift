@@ -749,12 +749,17 @@ final class MacPlaybackBarDragHandleView: NSView {
         }
     }
 
+    func handlesDragCancellation(_ event: NSEvent) -> Bool {
+        start != nil && event.keyCode == 53
+            && event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+    }
+
     override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 53 where start != nil: cancelDrag()
-        case 36, 49: showMenu()
-        default: super.keyDown(with: event)
+        guard handlesDragCancellation(event) else {
+            super.keyDown(with: event)
+            return
         }
+        cancelDrag()
     }
 
     override func viewDidMoveToWindow() {

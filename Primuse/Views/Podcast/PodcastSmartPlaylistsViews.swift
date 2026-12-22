@@ -187,7 +187,7 @@ struct PodcastSmartPlaylistDetailView: View {
                             .padding(.vertical, 30)
                             .listRowSeparator(.hidden)
                     }
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(EnumeratedRows(entries), id: \.element.id) { index, entry in
                         let continuing = Array(entries.dropFirst(index + 1).prefix(50).map(\.episode))
                         PodcastEpisodeRow(
                             episode: entry.episode,

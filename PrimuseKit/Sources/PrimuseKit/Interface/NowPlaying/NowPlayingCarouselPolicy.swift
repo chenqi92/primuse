@@ -365,17 +365,17 @@ public enum NowPlayingCarouselPolicy {
         return dx > dy * horizontalDominance ? .horizontal : .rejected
     }
 
-    /// 松手后停在哪一页:一次最多翻一页。`translation` 为正表示手指往右(去左边那页)。
-    public static func settledIndex(
+    /// 先保留松手的方向，再取实际页号。只有两页时两个方向的目标相同。`translation` 为正表示手指往右(去左边那页)。
+    public static func landing(
         current: Int,
         translation: Double,
         predictedEndTranslation: Double,
         pageWidth: Double,
         pageCount: Int
-    ) -> Int {
-        guard pageCount > 0 else { return 0 }
+    ) -> (index: Int, step: Int) {
+        guard pageCount > 1 else { return (0, 0) }
         let current = min(max(current, 0), pageCount - 1)
-        guard pageWidth > 0 else { return current }
+        guard pageWidth > 0 else { return (current, 0) }
         let moved = -translation / pageWidth
         let predicted = -predictedEndTranslation / pageWidth
         var step = 0
@@ -387,10 +387,15 @@ public enum NowPlayingCarouselPolicy {
         // 往一边拖、又往回甩时以松手那一下的方向为准。
         if step == 1, predicted < -predictedCommitFraction * 0.5 { step = 0 }
         if step == -1, predicted > predictedCommitFraction * 0.5 { step = 0 }
-        return min(max(current + step, 0), pageCount - 1)
+        return (wrapped(current + step, pageCount: pageCount), step)
     }
 
-    /// 拖动中整轮的位置(以页为单位,可以是小数)。两端再往外拖有阻尼,最多露出小半页。
+    public static func wrapped(_ index: Int, pageCount: Int) -> Int {
+        guard pageCount > 1 else { return 0 }
+        let remainder = index % pageCount
+        return remainder < 0 ? remainder + pageCount : remainder
+    }
+
     /// 松手时弹簧的起始速度(相对值:1 是一秒走完剩下这段):接着手指的速度走,不从静止重新起步。
     /// 手指正往反方向甩(回弹到原处)或几乎停住时为 0;封顶,免得一甩就冲过头。
     ///
@@ -413,38 +418,10 @@ public enum NowPlayingCarouselPolicy {
 
     public static let maximumReleaseVelocity = 8.0
 
-    public static func position(
-        current: Int,
-        translation: Double,
-        pageWidth: Double,
-        pageCount: Int
-    ) -> Double {
-        guard pageCount > 0 else { return 0 }
-        let current = Double(min(max(current, 0), pageCount - 1))
-        guard pageWidth > 0 else { return current }
-        let raw = current - translation / pageWidth
-        let upper = Double(pageCount - 1)
-        if raw < 0 { return -rubberBand(-raw) }
-        if raw > upper { return upper + rubberBand(raw - upper) }
-        return raw
-    }
-
-    private static func rubberBand(_ overshoot: Double) -> Double {
-        let limit = 0.22
-        return limit * (1 - 1 / (overshoot * 0.55 / limit + 1))
-    }
-
-    /// 某一页相对当前位置的偏移(-1…1 之间时露在屏幕上)。
-    public static func relativeOffset(pageIndex: Int, position: Double) -> Double {
-        Double(pageIndex) - position
-    }
-
-    /// 当前位置下要画出来的页:停稳时只有一页,拖动 / 转动途中是相邻两页。
-    public static func visiblePageIndices(position: Double, pageCount: Int) -> ClosedRange<Int> {
-        guard pageCount > 0 else { return 0...0 }
-        let lower = min(max(Int(position.rounded(.down)), 0), pageCount - 1)
-        let upper = min(max(Int(position.rounded(.up)), 0), pageCount - 1)
-        return min(lower, upper)...max(lower, upper)
+    /// 位移相对起始页连续变化。首尾交界也只移动一页，打断上一次动画时不露出第三页。
+    public static func dragOffset(translation: Double, pageWidth: Double, pageCount: Int) -> Double {
+        guard pageCount > 1, pageWidth > 0, translation.isFinite else { return 0 }
+        return max(-1, min(1, -translation / pageWidth))
     }
 }
 
@@ -472,28 +449,27 @@ public enum NowPlayingCarouselTapPolicy {
 /// 位置分两半记:停着的那一页(换页那一刻就换)和整条相对它挪开的「偏移」(以页宽为单位,正数是往后一页那边去)。
 /// 逐帧只有偏移在变;某一页画在 `槽位 - 偏移` 处,0 正对着人,±1 刚好整页移出去。
 public enum NowPlayingCarouselPagingPolicy {
-    /// 换页那一刻的偏移:从 `from` 换到 `to`,画面不跳。一次跳过好几页(点转盘、从远处的一面点返回)时
-    /// 只走一页宽:刚离开的那一页画在目标页旁边,中间几页不出来、也不用挂上。
-    public static func offset(changingFrom from: Int, to: Int, currentOffset: Double) -> Double {
+    /// 首尾是相邻页。点转盘跳过中间几页时保留原方向，只让起点和终点入画。
+    public static func distance(from: Int, to: Int, pageCount: Int) -> Int {
         let distance = to - from
-        guard abs(distance) > 1 else { return currentOffset - Double(distance) }
-        return currentOffset + (distance > 0 ? -1 : 1)
-    }
-
-    /// 某一页相对停着的那一页排在第几格:紧挨着的是 ±1。跳页途中刚离开的那一页按紧挨着算。
-    public static func slot(pageIndex: Int, settledIndex: Int, departingIndex: Int?) -> Int {
-        let distance = pageIndex - settledIndex
-        if let departingIndex, abs(departingIndex - settledIndex) > 1 {
-            if pageIndex == departingIndex { return distance > 0 ? 1 : -1 }
-            // 播放器常驻。跨过它跳页时不能让它与离开的面挤在同一格。
-            if abs(distance) == 1 { return distance * 2 }
-        }
+        if pageCount > 2, abs(distance) == pageCount - 1 { return -distance.signum() }
         return distance
     }
 
-    /// 一页此刻在哪儿(以页宽为单位)。
-    public static func progress(slot: Int, offset: Double) -> Double {
-        Double(slot) - offset
+    public static func slot(pageIndex: Int, settledIndex: Int, departingIndex: Int?, pageCount: Int) -> Int {
+        let slot = distance(from: settledIndex, to: pageIndex, pageCount: pageCount)
+        if let departingIndex, abs(distance(from: settledIndex, to: departingIndex, pageCount: pageCount)) > 1 {
+            if pageIndex == departingIndex { return slot.signum() }
+            // 跨过常驻播放器跳页时，播放器不能与离开页挤在同一格。
+            if abs(slot) == 1 { return slot * 2 }
+        }
+        return slot
+    }
+
+    /// 只有两页时复用同一个相邻面，经过原点（恰好不可见）才换边。
+    public static func progress(slot: Int, offset: Double, pageCount: Int) -> Double {
+        if pageCount == 2, slot != 0 { return (offset < 0 ? -1.0 : 1.0) - offset }
+        return Double(slot) - offset
     }
 
     /// 整页移出去以后就不画了。
@@ -514,7 +490,9 @@ public enum NowPlayingCarouselPagingPolicy {
 
     /// 停在 `settledIndex` 时预先挂上的相邻页,先右后左。
     public static func neighborIndices(of settledIndex: Int, pageCount: Int) -> [Int] {
-        [settledIndex + 1, settledIndex - 1].filter { $0 >= 0 && $0 < pageCount }
+        guard pageCount > 1, (0..<pageCount).contains(settledIndex) else { return [] }
+        let next = NowPlayingCarouselPolicy.wrapped(settledIndex + 1, pageCount: pageCount)
+        return pageCount == 2 ? [next] : [next, NowPlayingCarouselPolicy.wrapped(settledIndex - 1, pageCount: pageCount)]
     }
 
     /// 停着的页、刚离开的页和已经预热或拖出来的页。冷启动时不为尚未拖向的另一侧建页。
@@ -530,7 +508,7 @@ public enum NowPlayingCarouselPagingPolicy {
         var result: Set<Int> = [settledIndex]
         if let departingIndex, departingIndex >= 0, departingIndex < pageCount {
             result.insert(departingIndex)
-            if abs(departingIndex - settledIndex) > 1 { return result.sorted() }
+            if abs(distance(from: settledIndex, to: departingIndex, pageCount: pageCount)) > 1 { return result.sorted() }
         }
         result.formUnion(warmIndices.filter { $0 >= 0 && $0 < pageCount })
         return result.sorted()

@@ -37,11 +37,77 @@ import Testing
         #expect(moved.menuOrder.items(in: .go) == [.goToArtist, .showInLibrary, .songInfo, .goToAlbum, .openInAppleMusic])
         #expect(moved.menuOrder.items(in: .song) == NowPlayingMenuGroup.song.defaultItems)
         #expect(Layout.decode(moved.encoded()).menuOrder == moved.menuOrder)
+    }
 
-        let playback = Layout.default.movingMenuItems(
-            in: .playback, displayed: NowPlayingMenuGroup.playback.defaultItems, fromOffsets: [0], toOffset: 3
-        )
-        #expect(playback == .default, "The playback group keeps its fixed order")
+    @Test func playbackOrderIncludesShortcutsAndPreservesVisibilityOnReset() throws {
+        let layout = Layout.default.settingMenuItem(.equalizer, visible: false)
+        let initial = layout.menuOrder
+        let items = initial.items(in: .playback)
+        let effects = try #require(items.firstIndex(of: .audioEffects))
+        #expect(items.prefix(effects).last == .equalizer)
+        #expect(initial.keepsPlaybackShortcutsAtTop)
+        #expect(!initial.playbackSections.joined().contains(.miniPlayerLyrics))
+        #expect(initial.playbackSections.joined().contains(.audioEffects))
+
+        // 不支持音乐触感的设备也能把音效拖到所有歌词选项前面。
+        let shown = items.filter { $0 != .musicHaptics && $0 != .orientation }
+        let source = try #require(shown.firstIndex(of: .audioEffects))
+        let moved = layout.movingMenuItems(in: .playback, displayed: shown, fromOffsets: [source], toOffset: 0)
+        let restored = Layout.decode(moved.encoded())
+        let order = restored.menuOrder
+        let rows = Array(order.playbackSections.joined())
+        #expect(!order.keepsPlaybackShortcutsAtTop)
+        #expect(rows == order.items(in: .playback))
+        #expect(rows.filter(shown.contains) == [.audioEffects] + shown.filter { $0 != .audioEffects })
+        #expect(rows.firstIndex(of: .orientation) == items.firstIndex(of: .orientation))
+        #expect(rows.firstIndex(of: .musicHaptics) == items.firstIndex(of: .musicHaptics))
+        #expect(!restored.showsMenuItem(.equalizer))
+        #expect(restored.showsMenuItem(.audioEffects))
+        #expect(restored.resettingMenuOrder() == layout)
+    }
+
+    @Test func movingPlaybackGroupIncludesAllItsShortcutsOnce() {
+        let moved = Layout.default.movingMenuGroups(fromOffsets: [3], toOffset: 0)
+        let order = Layout.decode(moved.encoded()).menuOrder
+        #expect(order.groups.first == .playback)
+        #expect(!order.keepsPlaybackShortcutsAtTop)
+        let rows = Array(order.playbackSections.joined())
+        #expect(rows == NowPlayingMenuGroup.playback.defaultItems)
+        #expect(rows.contains(.floatingLyrics))
+        #expect(rows.contains(.lockControls))
+        #expect(Set(rows).count == rows.count)
+    }
+
+    @Test func addingEffectsToAnOlderOrderKeepsTheOtherItemsInOrder() throws {
+        var previous = NowPlayingMenuGroup.playback.defaultItems.filter { $0 != .audioEffects }
+        previous.swapAt(0, try #require(previous.firstIndex(of: .equalizer)))
+        let data = try JSONEncoder().encode(["menuItemOrder": ["playback": previous.map(\.rawValue)]])
+        let order = Layout.decode(String(decoding: data, as: UTF8.self)).menuOrder
+        let rows = order.items(in: .playback)
+        #expect(Array(rows.prefix(2)) == [.equalizer, .audioEffects])
+        #expect(rows.filter { $0 != .audioEffects } == previous)
+    }
+
+    @Test func mixWithOthersUpgradesCustomPlaybackOrderAndMovesIndependently() throws {
+        let previous = NowPlayingMenuGroup.playback.defaultItems.filter { $0 != .mixWithOthers }
+        let custom = [.audioEffects] + previous.filter { $0 != .audioEffects }
+        let data = try JSONEncoder().encode(["menuItemOrder": ["playback": custom.map(\.rawValue)]])
+        let layout = Layout.decode(String(decoding: data, as: UTF8.self)).settingMenuItem(.audioEffects, visible: false)
+        let rows = Array(layout.menuOrder.playbackSections.joined())
+        #expect(Array(rows.prefix(2)) == [.audioEffects, .mixWithOthers])
+        #expect(rows.filter { $0 != .mixWithOthers } == custom)
+        #expect(layout.showsMenuItem(.mixWithOthers))
+
+        let source = try #require(rows.firstIndex(of: .mixWithOthers))
+        let moved = layout.movingMenuItems(in: .playback, displayed: rows, fromOffsets: [source], toOffset: 0)
+        let restored = Layout.decode(moved.encoded())
+        #expect(restored.menuOrder.items(in: .playback) == [.mixWithOthers] + custom)
+        #expect(!restored.showsMenuItem(.audioEffects))
+        let hidden = restored.settingMenuItem(.mixWithOthers, visible: false).resettingMenuOrder()
+        let reset = Layout.decode(hidden.encoded())
+        #expect(!reset.showsMenuItem(.mixWithOthers))
+        #expect(reset.menuOrder.keepsPlaybackShortcutsAtTop)
+        #expect(reset.menuOrder.playbackSections.joined().filter { $0 == .mixWithOthers }.count == 1)
     }
 
     @Test func otherEditsKeepTheMenuOrder() {

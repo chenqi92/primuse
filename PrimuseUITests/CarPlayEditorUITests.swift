@@ -2,6 +2,120 @@ import XCTest
 
 @MainActor
 final class CarPlayEditorUITests: XCTestCase {
+    func testPlaybackSideButtonsPreviewAndPersistSeparatelyForMusicAndBooks() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+        app.launchEnvironment = ["PRIMUSE_CARPLAY_UI_TESTS": "1", "PRIMUSE_CARPLAY_RESET": "1",
+                                 "PRIMUSE_DIAGNOSTIC_LOGGING": "off", "PRIMUSE_NO_NOTIFICATION_PROMPT": "1"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        defer { app.terminate() }
+        func openPlayback() {
+            app.launch()
+            XCTAssertTrue(app.buttons["carplay.actions"].waitForExistence(timeout: 20))
+            app.buttons["carplay.actions"].tap()
+            app.buttons["carplay.playbackSettings"].tap()
+            XCTAssertTrue(app.segmentedControls["carplay.transport.content"].waitForExistence(timeout: 5))
+        }
+        func choose(_ side: String, _ title: String) {
+            app.descendants(matching: .any)["carplay.transport." + side].firstMatch.tap()
+            let choice = app.buttons[title].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 3))
+            choice.tap()
+            checkPreview(side, title)
+        }
+        func checkPreview(_ side: String, _ title: String) {
+            let image = app.images["carplay.preview." + side]
+            XCTAssertTrue(image.wait(for: \.label, toEqual: title, timeout: 3))
+        }
+
+        openPlayback()
+        choose("backward", "上一首")
+        choose("forward", "快进 45 秒")
+        app.segmentedControls["carplay.transport.content"].buttons["有声书"].tap()
+        choose("backward", "快退 30 秒")
+        choose("forward", "下一章")
+        attach(app, "CarPlay-book-transport")
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["carplay.actions"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchEnvironment["PRIMUSE_CARPLAY_RESET"] = nil
+        openPlayback()
+        checkPreview("backward", "上一首")
+        checkPreview("forward", "快进 45 秒")
+        app.segmentedControls["carplay.transport.content"].buttons["有声书"].tap()
+        checkPreview("backward", "快退 30 秒")
+        checkPreview("forward", "下一章")
+        choose("backward", "上一集")
+        checkPreview("forward", "下一章")
+        app.buttons["完成"].firstMatch.tap()
+    }
+
+    func testPodcastRadioAndHomeShortcutPreferencesSurviveRelaunch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+        app.launchEnvironment = ["PRIMUSE_CARPLAY_UI_TESTS": "1", "PRIMUSE_CARPLAY_RESET": "1",
+                                 "PRIMUSE_DIAGNOSTIC_LOGGING": "off", "PRIMUSE_NO_NOTIFICATION_PROMPT": "1"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        defer { app.terminate() }
+        let kinds = app.segmentedControls["carplay.transport.content"]
+        let next = app.descendants(matching: .any)["carplay.transport.forward"].firstMatch
+        let radio = app.switches["carplay.shortcut.radio"].firstMatch
+        let book = app.switches["carplay.shortcut.spokenWord"].firstMatch
+        let music = app.switches["carplay.shortcut.music"].firstMatch
+        func shortcuts() {
+            app.launch()
+            let home = app.buttons["carplay.previewTab.tab.home"]
+            XCTAssertTrue(home.waitForExistence(timeout: 20))
+            home.tap()
+            let module = app.buttons["carplay.module.legacy.shortcuts"]
+            XCTAssertTrue(module.waitForExistence(timeout: 5))
+            module.tap()
+            XCTAssertTrue(radio.waitForExistence(timeout: 5))
+        }
+        func openButtons() {
+            app.buttons["完成"].firstMatch.tap()
+            app.buttons["carplay.actions"].tap()
+            app.buttons["carplay.playbackSettings"].tap()
+            XCTAssertTrue(kinds.waitForExistence(timeout: 5))
+            kinds.buttons["播客"].tap()
+        }
+        shortcuts()
+        XCTAssertEqual(radio.value as? String, "1")
+        radio.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(radio.value as? String, "0")
+        app.buttons["carplay.moveShortcut.spokenWord"].tap()
+        app.buttons["上移"].firstMatch.tap()
+        XCTAssertLessThan(book.frame.midY, music.frame.midY)
+        attach(app, "CarPlay-home-spaces")
+        openButtons()
+        XCTAssertTrue(app.images["carplay.preview.forward"].wait(for: \.label, toEqual: "快进 30 秒", timeout: 3))
+        next.tap()
+        app.buttons["下一集"].firstMatch.tap()
+        XCTAssertTrue(app.images["carplay.preview.forward"].wait(for: \.label, toEqual: "下一集", timeout: 3))
+        attach(app, "CarPlay-podcast")
+        kinds.buttons["电台"].tap()
+        XCTAssertFalse(next.exists)
+        XCTAssertTrue(app.images["carplay.preview.forward"].wait(for: \.label, toEqual: "下一个电台", timeout: 3))
+        XCTAssertTrue(app.buttons["carplay.button.favoriteStation"].waitForExistence(timeout: 3))
+        app.buttons["carplay.button.favoriteStation"].tap()
+        app.buttons["删除"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["carplay.button.favoriteStation"].exists)
+        attach(app, "CarPlay-radio")
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["carplay.actions"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchEnvironment["PRIMUSE_CARPLAY_RESET"] = nil
+        shortcuts()
+        XCTAssertLessThan(book.frame.midY, music.frame.midY)
+        XCTAssertEqual(radio.value as? String, "0")
+        openButtons()
+        XCTAssertTrue(app.images["carplay.preview.forward"].wait(for: \.label, toEqual: "下一集", timeout: 3))
+        kinds.buttons["电台"].tap()
+        XCTAssertFalse(app.buttons["carplay.button.favoriteStation"].exists)
+        XCTAssertTrue(app.buttons["carplay.button.stationList"].exists)
+        app.buttons["完成"].firstMatch.tap()
+    }
+
     func testPlaybackDisplayChoicesPersistAndPreviewSpecs() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
@@ -14,7 +128,9 @@ final class CarPlayEditorUITests: XCTestCase {
             XCTAssertTrue(app.buttons["carplay.actions"].waitForExistence(timeout: 20))
             app.buttons["carplay.actions"].tap()
             app.buttons["carplay.playbackSettings"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["carplay.playbackOptions"].firstMatch.waitForExistence(timeout: 5))
+            let list = app.descendants(matching: .any)["carplay.playbackOptions"].firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 5))
+            reveal(app.descendants(matching: .any)["carplay.lyricsPosition"].firstMatch, in: list)
         }
         func choose(_ identifier: String, _ title: String) {
             let picker = app.descendants(matching: .any)[identifier].firstMatch

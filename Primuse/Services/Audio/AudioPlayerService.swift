@@ -663,10 +663,9 @@ final class AudioPlayerService {
     @ObservationIgnored var appleMusicStartFailureSkips = AppleMusicStartFailureSkipPolicy()
     var pendingAppleMusicRestoredPosition: (songID: String, time: TimeInterval)?
     private var appleMusicMirrorTask: Task<Void, Never>?
-    /// Invalidates suspended observation tasks when playback changes owner.
-    /// Cancellation alone is insufficient because a checked continuation can
-    /// still resume once after `stopAppleMusic()` mutates the observed state.
+    /// 停止后旧的观察任务仍可能被最后一次状态变化唤醒，按代次丢弃。
     private var appleMusicMirrorGeneration: UInt64 = 0
+    @ObservationIgnored var carPlayMusicClock: CarPlayMusicClock?
     private var rescuedAppleMusicLyricsAliases: Set<String> = []
     /// 托管队列下 MusicKit 当前 entry 查不到对应队列行时记一次。镜像因此
     /// 两条分支都不收养, currentSong 会停在上一首 —— 每次跃迁只打一行。
@@ -1113,7 +1112,7 @@ final class AudioPlayerService {
         observeAudioSessionMixingSetting()
         applyApplicationVolumeSetting()
         observeApplicationVolumeSetting()
-        observeLockScreenLyricsSetting()
+        observeNowPlayingPresentationSettings()
         observeLockScreenLyricsChanges()
         observeWidgetLyricsDemand()
         #endif
@@ -1145,7 +1144,7 @@ final class AudioPlayerService {
             self?.applyAudioSessionMixing()
             #endif
             AudioSessionManager.shared.prepareForPlayback()
-            self?.setupRemoteCommands()
+            self?.installRemoteCommandsIfNeeded()
             self?.setupAudioSessionCallbacks()
         }
 
@@ -1258,12 +1257,12 @@ final class AudioPlayerService {
     }
 
     private var systemNowPlayingLyricsEnabled: Bool {
-        shouldForceAudioOnly
+        isCarPlayConnected
             ? CarPlaySettingsStore.shared.configuration.lyricsPosition.isEnabled(phoneEnabled: playbackSettings.lockScreenLyricsEnabled)
             : playbackSettings.lockScreenLyricsEnabled
     }
 
-    private func refreshSystemLyricsPresentation() {
+    private func refreshSystemNowPlayingPresentation() {
         if !shouldLoadLyricsForSystemSurfaces { resetSystemLyricsState() }
         updateNowPlayingInfo()
         if systemLyricsSongID != currentSong?.id {
@@ -1271,15 +1270,15 @@ final class AudioPlayerService {
         }
     }
 
-    private func observeLockScreenLyricsSetting() {
+    private func observeNowPlayingPresentationSettings() {
         withObservationTracking {
             _ = playbackSettings.lockScreenLyricsEnabled
-            _ = CarPlaySettingsStore.shared.configuration.lyricsPosition
+            _ = CarPlaySettingsStore.shared.configuration
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.refreshSystemLyricsPresentation()
-                self.observeLockScreenLyricsSetting()
+                self.refreshSystemNowPlayingPresentation()
+                self.observeNowPlayingPresentationSettings()
             }
         }
     }
@@ -1535,7 +1534,7 @@ final class AudioPlayerService {
             playbackTime: playbackTime ?? systemLyricsPlaybackTime(),
             isEnabled: systemNowPlayingLyricsEnabled,
             isLiveStream: isLiveRadio,
-            prefersStableTitle: shouldForceAudioOnly && CarPlaySettingsStore.shared.configuration.lyricsPosition != .title,
+            prefersStableTitle: isCarPlayConnected && CarPlaySettingsStore.shared.configuration.lyricsPosition != .title,
             lookahead: carTitle ? carTitleLyricsLookahead : 0,
             carTitle: carTitle ? CarTitleLyricsPresentationPolicy.Context(previous: lastPublishedLockScreenLyricsPresentation) : nil
         )
@@ -1544,7 +1543,7 @@ final class AudioPlayerService {
     /// CarPlay 或车载线路用主标题显示歌词。这种模式逐行立即发布, 按下一行时间
     /// 精确定时, 并提前一点发布抵消车机的显示延迟。
     var publishesCarTitleLyrics: Bool {
-        shouldForceAudioOnly && CarPlaySettingsStore.shared.configuration.lyricsPosition == .title
+        isCarPlayConnected && CarPlaySettingsStore.shared.configuration.lyricsPosition == .title
     }
 
     /// 系统播放信息里的时间按这个倍速走; 系统音频播放器不变速。
@@ -1743,7 +1742,7 @@ final class AudioPlayerService {
     }
 
     private func refreshSmallLyricsWidgetOnLineChange() {
-        guard hasInstalledSmallLyricsWidget, shouldForceAudioOnly, isPlaying, !isLoading,
+        guard hasInstalledSmallLyricsWidget, isCarPlayConnected, isPlaying, !isLoading,
               !systemSynchronizedLyrics.isEmpty, let window = publishedWidgetLyricsRange else { return }
         let index = LyricPlaybackPositionPolicy.activeLineIndex(in: systemLyrics, at: currentTime, lookahead: 0)
         guard index != lastSmallWidgetLyricIndex else { return }
@@ -1906,8 +1905,8 @@ final class AudioPlayerService {
     /// token, 任意 bump 都能强制三个封面位重新走 loadImage。
     var coverRevision: Int = 0
 
-    @ObservationIgnored var lastWrittenRemoteCommandAvailability:
-        RemoteCommandAvailability?
+    @ObservationIgnored var hasInstalledRemoteCommands = false
+    @ObservationIgnored var lastWrittenRemoteCommandAvailability: RemoteCommandAvailability?
 
     /// 同一首歌的封面内容和裁切方式都没变时复用已有文件。
     var lastWidgetCoverKey: String?
@@ -2143,10 +2142,10 @@ extension AudioPlayerService {
               song.mvPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
             return false
         }
-        return !isLiveRadio && !isAppleMusicMode && !isCastingMode && !shouldForceAudioOnly
+        return !isLiveRadio && !isAppleMusicMode && !isCastingMode && !isCarPlayConnected
     }
 
-    private var shouldForceAudioOnly: Bool {
+    var isCarPlayConnected: Bool {
         #if os(iOS)
         return isCarPlaySceneActive || isCarAudioRouteConnected
         #else
@@ -2172,7 +2171,7 @@ extension AudioPlayerService {
             isSpokenWord: SpokenWordStore.shared.isSpokenWord(song),
             showsSpokenWordVideo: showsSpokenWordVideo,
             musicVideoModeEnabled: isMusicVideoModeEnabled,
-            forcesAudioOnly: shouldForceAudioOnly,
+            forcesAudioOnly: isCarPlayConnected,
             supportsAudioOnly: spokenWordVideoSupportsAudioOnly(song),
             videoFailed: spokenWordVideoFailedSongID == song.id
         )
@@ -2185,7 +2184,7 @@ extension AudioPlayerService {
             isStandaloneVideo: song.isStandaloneMusicVideo || PodcastPlaybackSong.isVideoEpisode(song),
             isSpokenWord: true,
             supportsAudioOnly: spokenWordVideoSupportsAudioOnly(song),
-            forcesAudioOnly: shouldForceAudioOnly,
+            forcesAudioOnly: isCarPlayConnected,
             isCasting: isCastingMode
         )
     }
@@ -2244,7 +2243,7 @@ extension AudioPlayerService {
         guard wasConnected != isCarAudioRouteConnected else { return }
         plog("🚗 car audio route resampled reason=\(reason) carAudio=\(isCarAudioRouteConnected) scene=\(isCarPlaySceneActive) outputs=[\(Self.currentOutputPortTypes())]")
         refreshAudioSessionOutputDelay()
-        refreshSystemLyricsPresentation()
+        refreshSystemNowPlayingPresentation()
     }
     #endif
 
@@ -3414,8 +3413,7 @@ extension AudioPlayerService {
 
     private func observeCarAudioRouteState() {
         guard carPlayConnectObserver == nil else { return }
-        // A restored player may publish metadata before didConnect reaches its
-        // observer. Give CarPlay a stable title in that first snapshot as well.
+        // 还没收到连接通知时，恢复的第一份快照也要按当前车机场景生成。
         isCarPlaySceneActive = UIApplication.shared.connectedScenes.contains {
             $0 is CPTemplateApplicationScene && $0.activationState != .unattached
         }
@@ -3432,12 +3430,15 @@ extension AudioPlayerService {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            // 车机紧接着就会取首屏控制项，不能等到下一轮主队列才切换。
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isCarPlaySceneActive = true
+                self.installRemoteCommandsIfNeeded(publish: false)
+                self.lastWrittenRemoteCommandAvailability = nil
                 self.refreshAudioSessionOutputDelay()
                 self.applyAudioSessionMixing()
-                self.refreshSystemLyricsPresentation()
+                self.refreshSystemNowPlayingPresentation()
                 self.forceAudioOnlyIfNeeded()
             }
         }
@@ -3447,11 +3448,12 @@ extension AudioPlayerService {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isCarPlaySceneActive = false
+                self.carPlayMusicClock = nil
                 self.applyAudioSessionMixing()
-                self.refreshSystemLyricsPresentation()
+                self.refreshSystemNowPlayingPresentation()
             }
         }
 
@@ -3489,7 +3491,7 @@ extension AudioPlayerService {
                 self.refreshAudioSessionOutputDelay()
                 if wasCarAudioConnected != self.isCarAudioRouteConnected {
                     plog("🚗 car audio route changed carAudio=\(self.isCarAudioRouteConnected) scene=\(self.isCarPlaySceneActive)")
-                    self.refreshSystemLyricsPresentation()
+                    self.refreshSystemNowPlayingPresentation()
                 }
                 let handlingOutputTypes = handlingOutputs
                     .map { $0.portType.rawValue }
@@ -3628,7 +3630,7 @@ extension AudioPlayerService {
     }
 
     private func forceAudioOnlyIfNeeded() {
-        guard shouldForceAudioOnly,
+        guard isCarPlayConnected,
               isMusicVideoPlaybackActive,
               isPlaying || isLoading else { return }
         Task { await replayCurrentSongAsAudio(restoreMusicVideoModeAfterPlay: true) }
@@ -6033,9 +6035,7 @@ extension AudioPlayerService {
      }
 
      func stopAppleMusicMirror() {
-         // Bump before cancellation. `stopAppleMusic()` immediately changes
-         // observed values and may wake the old checked continuation before
-         // its cancelled task has otherwise had a chance to exit.
+         carPlayMusicClock = nil
          appleMusicMirrorGeneration &+= 1
          appleMusicQueueUpdateTask?.cancel()
          appleMusicQueueUpdateTask = nil
@@ -6196,9 +6196,7 @@ extension AudioPlayerService {
              clearPendingPlaybackRecovery()
          }
          recordAppleMusicListening(requestID: requestID)
-         // MusicKit 自己换的歌只经过上面的镜像写入。不在这里补发的话, 锁屏 /
-         // 灵动岛 / CarPlay 会一直停在上一首, 直到别的事件(暂停、歌词载入完)
-         // 顺手发布一次 —— 表现就是系统侧显示与真正在放的那首对不上。
+         // MusicKit 自己换歌时也要向系统发布新歌和封面。
          if didAdoptNativeSong {
              updateNowPlayingInfo()
              updateNowPlayingArtworkIfNeeded()
@@ -6207,6 +6205,8 @@ extension AudioPlayerService {
              updateNowPlayingInfo()
              updatePlaybackState()
          }
+         synchronizeCarPlayMusicClock(requestID: requestID, entryID: am.nowPlayingQueueEntryID,
+             snapshotPublished: didPublishNowPlayingSnapshot || didAdoptNativeSong || transportStateChanged)
          // MusicKit 的纯音乐库队列不能覆盖 Primuse 的混合队列。
          // 停止或切歌时的瞬时空快照也不应清空队列，清空由播放器显式处理。
          if AppleMusicQueueMirrorPolicy.shouldApplySnapshot(

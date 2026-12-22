@@ -9,14 +9,14 @@ import PrimuseKit
 /// 换成跳两下的三个点。几种状态占同一个定高的格子, 换来换去下面的进度条不挪。
 /// 多行时正在唱的那句(或这几种提示)停在固定一格, 上下是唱过的和接下来的, 换句时整列上移。
 ///
-/// 打开 `highlightsWords`(封面下的歌词)时, 正在唱的那句带可用的逐字时间就唱到的字亮、
+/// 打开 `highlightsWords`(封面下的歌词)时, 正在唱的那句带可用的逐字时间就按字内进度逐渐扫亮、
 /// 还没唱到的暗(`NowPlayingLyricPreviewWordTiming`); 没有可用的逐字时间、唱过的和接下来的
 /// 几句、前奏提示与间奏都和原来一样。
 ///
 /// 当前行得跟着播放位置走, 但 `NowPlayingView.body` 是七千行规模的大 body,
 /// 不能让它跟着时间每几百毫秒重算一遍。所以照 `LyricsScrollView` 的办法把
 /// 时间读取整个关在这棵小子树里: 外面只传进不随播放进度变化的入参, 显示状态
-/// 是本 view 自己的 `@State`。亮到第几个字又单独关在那一句自己的子视图里, 换字时只重画那一句。
+/// 是本 view 自己的 `@State`。逐帧变化的只有正在唱的那一句的高亮层。
 struct NowPlayingLyricPreview: View {
     let lyrics: [LyricLine]
     let player: AudioPlayerService
@@ -37,7 +37,7 @@ struct NowPlayingLyricPreview: View {
     var rowCount = 1
     var pastOpacity = 0.32
     var upcomingOpacity = 0.46
-    /// 正在唱的那句带逐字时间时一个字一个字地亮;关着时整句亮。
+    /// 正在唱的那句带逐字时间时按字内进度扫亮;关着时整句亮。
     var highlightsWords = false
     /// 逐字亮时还没唱到的字的浓淡,和歌词页逐字歌词里还没唱到的字一样。
     var unsungOpacity = 0.42
@@ -335,13 +335,6 @@ struct NowPlayingLyricPreview: View {
 
 // MARK: - 逐字
 
-/// 预览里一句歌词的字。带 `timing` 时(正在唱、有可用逐字时间的那句)唱到的字用外面给的
-/// 当前歌词颜色, 还没唱到的用 `unsungColor`; 整句唱完, 以及不带 `timing` 时, 整句一个颜色,
-/// 和原来一模一样。
-///
-/// 亮到第几个字是这一层自己的 `@State`: 只在下一个字开唱那一刻醒来换一次, 最长隔
-/// `maximumPollInterval` 看一眼播放位置(拖动进度条后跟得上), 每次只在这一句的字里二分查找,
-/// 不扫整份歌词。暂停、播放页不在前台时不轮询; 暂停时拖动进度条靠 `LyricsPausedTimeObserver` 补上。
 private struct NowPlayingLyricPreviewLine: View {
     let text: String
     let timing: NowPlayingLyricPreviewWordTiming?
@@ -350,159 +343,138 @@ private struct NowPlayingLyricPreviewLine: View {
     let unsungColor: Color
     let makeText: (String, LyricsFontLanguage?) -> Text
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sungCount = 0
+    var body: some View {
+        if let timing {
+            // 两层共用同一份带时间标记的排版，扫光时不切字符串，也不改变截断位置。
+            let marked = LyricPreviewWord.markedText(for: timing, makeText: makeText)
+            marked.foregroundStyle(unsungColor)
+                .overlay(alignment: .leading) {
+                    NowPlayingLyricPreviewFill(
+                        text: marked, timing: timing, player: player, isSceneActive: isSceneActive
+                    )
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                }
+        } else {
+            makeText(text, nil)
+        }
+    }
+}
 
-    private static let maximumPollInterval: TimeInterval = 0.25
+/// 字与字之间停掉绘制时钟，只在需要切换时钟或跟随拖动时更新静态画面。
+private struct NowPlayingLyricPreviewFill: View {
+    let text: Text
+    let timing: NowPlayingLyricPreviewWordTiming
+    let player: AudioPlayerService
+    let isSceneActive: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var snapshot: TimeInterval?
 
     private struct FollowIdentity: Equatable {
-        let timing: NowPlayingLyricPreviewWordTiming?
-        let isPlaying: Bool
+        let timing: NowPlayingLyricPreviewWordTiming
+        let playing: Bool
         let isSceneActive: Bool
     }
 
     var body: some View {
-        rendered
-            // 减弱动态效果时字直接换亮度, 不渐变。
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: sungCount)
-            .onAppear { refresh() }
-            .onChange(of: timing) { _, _ in refresh() }
-            .task(id: FollowIdentity(timing: timing, isPlaying: player.isPlaying, isSceneActive: isSceneActive)) {
-                refresh()
-                let activity = NowPlayingVisualActivityPolicy(
-                    isSceneActive: isSceneActive,
-                    isPlaying: player.isPlaying,
-                    usesRealtimeSpectrum: false,
-                    reduceMotion: reduceMotion
-                )
-                guard let timing, activity.shouldPollLyrics else { return }
-                while !Task.isCancelled {
-                    let wait = timing.wait(at: player.interpolatedTime(), maximum: Self.maximumPollInterval)
-                    do {
-                        try await Task.sleep(for: .seconds(wait))
-                    } catch {
-                        return
-                    }
-                    guard !Task.isCancelled else { return }
-                    refresh()
+        let playing = isSceneActive && player.isPlaying && !player.isLoading
+        let plan = KaraokeTimelineUpdatePolicy.plan(
+            isLineActive: true, isPlaybackActive: playing,
+            hasFixedPlaybackTime: snapshot != nil, reduceMotion: reduceMotion
+        )
+        Group {
+            if plan.runsTimeline {
+                TimelineView(.animation(minimumInterval: plan.minimumInterval ?? 1.0 / 60)) { context in
+                    text.textRenderer(LyricPreviewSweepRenderer(timing: timing, time: player.interpolatedTime(at: context.date)))
+                }
+            } else {
+                text.textRenderer(LyricPreviewSweepRenderer(timing: timing, time: snapshot ?? player.interpolatedTime()))
+            }
+        }
+        .task(id: FollowIdentity(timing: timing, playing: playing, isSceneActive: isSceneActive)) {
+            guard playing else {
+                snapshot = player.interpolatedTime()
+                return
+            }
+            var lastIdleCount: Int?
+            while !Task.isCancelled {
+                let now = player.interpolatedTime()
+                if timing.isSweeping(at: now) {
+                    if snapshot != nil { snapshot = nil }
+                    lastIdleCount = nil
+                } else {
+                    let count = timing.startedCount(at: now)
+                    if count != lastIdleCount { snapshot = now }
+                    lastIdleCount = count
+                }
+                do {
+                    try await Task.sleep(for: .seconds(timing.wait(at: now, maximum: 0.25)))
+                } catch {
+                    return
                 }
             }
-            .background {
-                if timing != nil {
-                    LyricsPausedTimeObserver(player: player, isEnabled: isSceneActive) {
-                        refresh()
-                    }
+        }
+        .background {
+            if isSceneActive && !player.isPlaying {
+                LyricsPausedTimeObserver(player: player, isEnabled: true) {
+                    snapshot = player.interpolatedTime()
                 }
             }
-    }
-
-    private var rendered: Text {
-        guard let timing else { return makeText(text, nil) }
-        let parts = timing.segments(sungCount: sungCount)
-        // 整句唱完: 和不带逐字时间时一样整句亮。
-        guard !parts.unsung.isEmpty else { return makeText(text, nil) }
-        let unsung = makeText(parts.unsung, timing.cjkLanguage).foregroundStyle(unsungColor)
-        guard !parts.sung.isEmpty else { return unsung }
-        return Text("\(makeText(parts.sung, timing.cjkLanguage))\(unsung)")
-    }
-
-    private func refresh() {
-        guard let timing else { return }
-        let next = timing.sungCount(at: player.interpolatedTime())
-        if next != sungCount { sungCount = next }
+        }
     }
 }
 
-/// 封面下那句歌词逐字亮要用的东西: 每个字从哪一刻起算唱到, 唱到第几个字时正文从哪儿切开。
-/// 一句只建一次, 之后跟着播放位置只做二分查找。
-///
-/// 时间就是这一句自带的逐字时间(歌词文件里的, 或打开「模拟逐字歌词」时估出来的), 和歌词页
-/// 是同一份; 字的开始时间提前 `lookahead` 算唱到, 和歌词页扫光提前的量一样。逐字时间的字
-/// 和正文对不上(只差空白不算)、只盖住正文的一部分或时间不是有限值时建不出来, 照旧整句亮。
-struct NowPlayingLyricPreviewWordTiming: Equatable {
-    /// 和 `KaraokeLineView` 扫光提前进入的量一致: 字真正唱出来时已经亮了。
-    static let lookahead: TimeInterval = 0.10
-    /// 两次醒来至少隔这么久(和预览换句的轮询一样), 一串同时开唱的字不会让它空转。
-    static let minimumWait: TimeInterval = 0.02
+struct LyricPreviewWord: TextAttribute {
+    let index: Int
 
-    let text: String
-    /// 整句的中日韩字体判断, 切开的两段都按它画。
-    let cjkLanguage: LyricsFontLanguage
-    /// 第 i 个字从这一刻起算唱到: 开始时间减去提前量, 不早于前一个字(先后颠倒时跟着前一个字)。
-    let litTimes: [TimeInterval]
-    /// 前 i + 1 个字唱到时亮的那段在正文里结束的位置, 连同字后面的空白。
-    let boundaries: [String.Index]
+    static func markedText(
+        for timing: NowPlayingLyricPreviewWordTiming,
+        makeText: (String, LyricsFontLanguage?) -> Text
+    ) -> Text {
+        timing.words.indices.reduce(Text(verbatim: "")) { line, index in
+            let part = makeText(timing.words[index].text, timing.cjkLanguage)
+                .customAttribute(Self(index: index))
+            return Text("\(line)\(part)")
+        }
+    }
+}
 
-    init?(line: LyricLine) {
-        guard let syllables = line.syllables, !syllables.isEmpty else { return nil }
-        let text = line.text
-        guard text.contains(where: { !$0.isWhitespace }) else { return nil }
-        var litTimes: [TimeInterval] = []
-        var boundaries: [String.Index] = []
-        litTimes.reserveCapacity(syllables.count)
-        boundaries.reserveCapacity(syllables.count)
-        var cursor = text.startIndex
-        var latest = -TimeInterval.infinity
-        for syllable in syllables {
-            guard syllable.start.isFinite else { return nil }
-            for character in syllable.text where !character.isWhitespace {
-                while cursor < text.endIndex, text[cursor].isWhitespace {
-                    cursor = text.index(after: cursor)
+struct LyricPreviewSweepRenderer: TextRenderer {
+    let timing: NowPlayingLyricPreviewWordTiming
+    let time: TimeInterval
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            for run in line {
+                guard let index = run[LyricPreviewWord.self]?.index,
+                      timing.words.indices.contains(index) else { continue }
+                let progress = timing.words[index].progress(at: time)
+                guard progress > 0 else { continue }
+                guard progress < 1 else {
+                    context.draw(run)
+                    continue
                 }
-                guard cursor < text.endIndex, text[cursor] == character else { return nil }
-                cursor = text.index(after: cursor)
-            }
-            while cursor < text.endIndex, text[cursor].isWhitespace {
-                cursor = text.index(after: cursor)
-            }
-            latest = max(latest, syllable.start - Self.lookahead)
-            litTimes.append(latest)
-            boundaries.append(cursor)
-        }
-        // 逐字时间只盖住了正文的一部分。
-        guard cursor == text.endIndex else { return nil }
-        self.text = text
-        self.cjkLanguage = LyricsFontLanguage.cjkLanguage(in: text)
-        self.litTimes = litTimes
-        self.boundaries = boundaries
-    }
-
-    var wordCount: Int { litTimes.count }
-
-    /// 到 `time` 为止唱到了几个字。只看时间, 往前、往后拖都直接得出。
-    func sungCount(at time: TimeInterval) -> Int {
-        guard !time.isNaN else { return 0 }
-        var lower = 0
-        var upper = litTimes.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if litTimes[middle] <= time {
-                lower = middle + 1
-            } else {
-                upper = middle
+                let bounds = run.typographicBounds.rect
+                let feather = min(bounds.height * 0.25, max(bounds.width * 0.5, 1))
+                let edge = CGFloat(progress) * (bounds.width + feather)
+                let rtl = run.layoutDirection == .rightToLeft
+                let clear = rtl ? bounds.maxX - edge : bounds.minX + edge
+                let opaque = rtl ? clear + feather : clear - feather
+                var lit = context
+                lit.clipToLayer { mask in
+                    mask.fill(
+                        Path(bounds.insetBy(dx: -feather, dy: -bounds.height)),
+                        with: .linearGradient(
+                            Gradient(colors: [.white, .clear]),
+                            startPoint: CGPoint(x: opaque, y: bounds.midY),
+                            endPoint: CGPoint(x: clear, y: bounds.midY)
+                        )
+                    )
+                }
+                lit.draw(run)
             }
         }
-        return lower
-    }
-
-    /// 下一个字算唱到的时刻; 都唱到了是 nil。
-    func nextChange(at time: TimeInterval) -> TimeInterval? {
-        let count = sungCount(at: time)
-        return count < litTimes.count ? litTimes[count] : nil
-    }
-
-    /// 从 `time` 起睡多久再看: 睡到下一个字算唱到那一刻, 最长 `maximum`(拖动、倍速之后靠它跟上)。
-    func wait(at time: TimeInterval, maximum: TimeInterval) -> TimeInterval {
-        guard time.isFinite, let next = nextChange(at: time) else { return maximum }
-        return min(max(next - time, Self.minimumWait), maximum)
-    }
-
-    /// 唱到 `sungCount` 个字时亮的一段和暗的一段, 两段接起来就是整句正文。
-    func segments(sungCount: Int) -> (sung: String, unsung: String) {
-        let count = min(max(sungCount, 0), boundaries.count)
-        guard count > 0 else { return ("", text) }
-        let boundary = boundaries[count - 1]
-        return (String(text[..<boundary]), String(text[boundary...]))
     }
 }
 

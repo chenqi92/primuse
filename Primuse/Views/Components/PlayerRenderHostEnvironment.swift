@@ -38,6 +38,131 @@ enum PlayerCoveredSettlePolicy {
     }
 }
 
+#if DEBUG
+/// 取证用:惰性歌词列表一共建过几行(`lyricsToggle` 每次开关记一次增量)。
+@MainActor
+enum DebugLyricRowBuildCounter {
+    static var count = 0
+    /// 播放页整页那一层(GeometryReader 闭包)重算了几次。
+    static var pageBodies = 0
+    static var portraitBodies = 0
+
+    static func noteDeferredBody(_ label: String) {
+        if label == "portrait" {
+            portraitBodies += 1
+        }
+    }
+}
+#endif
+
+/// 歌词各行的竖排容器:行数多时惰性排版,只建屏幕附近的行(见 `LyricsScrollView.usesLazyRows`)。
+struct LyricsRowStack<Content: View>: View {
+    let isLazy: Bool
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if isLazy {
+            LazyVStack(alignment: .leading, spacing: spacing) { content }
+        } else {
+            VStack(alignment: .leading, spacing: spacing) { content }
+        }
+    }
+}
+
+/// 卡片变换时 SwiftUI 仍可能重新生成行闭包。列表内容由 LyricsScrollView 比较，
+/// 设置与句子状态要在生成闭包时取值，不能事后从两份共享的状态里读。逐字时钟仍由活动行单独观察。
+@MainActor
+final class LyricRowRenderPass: @MainActor Equatable {
+    struct Inputs: Equatable {
+        let line: Int
+        let concurrent: LyricActiveRows?
+        let interlude: LyricsScrollView.ActiveInterludeMarker?
+        let browsing: Bool
+        let browsedLine: Int?
+        let pinching: Bool
+        let restoring: Bool
+        let scale: Double
+        let companionScale: Double
+        let typeface: LyricsTypeface
+        let alignment: PlayerLyricsAlignment
+        let direction: LayoutDirection
+        let motion: PlayerLyricsMotion
+        let scheme: ColorScheme
+        let contrast: ColorSchemeContrast
+        let reduceMotion: Bool
+        let transparency: Bool
+        let blur: Bool
+        let seek: Bool
+        let interludes: Bool
+        let alwaysShowInterludes: Bool
+        let words: Bool
+        let glow: Bool
+        let waves: Bool
+        let colorMode: PlayerLyricsColorMode
+        let custom: String
+        let gradientStart: String
+        let gradientEnd: String
+        let artwork: PlayerLyricsArtworkTint?
+    }
+
+    private let source: LyricsScrollView
+    private let inputs: Inputs
+
+    init(source: LyricsScrollView, inputs: Inputs) {
+        self.source = source
+        self.inputs = inputs
+    }
+
+    static func == (lhs: LyricRowRenderPass, rhs: LyricRowRenderPass) -> Bool {
+        lhs === rhs || (lhs.inputs == rhs.inputs && lhs.source == rhs.source)
+    }
+}
+
+#if DEBUG
+/// 同一进程里可能还有主窗口的常驻歌词，只统计挂在指定视图下的行。
+@MainActor final class LyricRowBuildProbe {
+    var count = 0
+    var onBuild: ((Int, ObjectIdentifier) -> Void)?
+}
+
+extension EnvironmentValues {
+    @Entry var lyricRowBuildProbe: LyricRowBuildProbe? = nil
+}
+#endif
+
+struct DeferredLyricRowCell<Content: View>: View, @MainActor Equatable {
+    #if DEBUG
+    @Environment(\.lyricRowBuildProbe) var buildProbe
+    #endif
+    let pass: LyricRowRenderPass
+    let index: Int
+    let textWidth: CGFloat
+    let isLive: Bool
+    let placeholderHeight: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.pass == rhs.pass && lhs.index == rhs.index && lhs.textWidth == rhs.textWidth
+            && lhs.isLive == rhs.isLive && lhs.placeholderHeight == rhs.placeholderHeight
+    }
+
+    var body: some View {
+        if isLive {
+            #if DEBUG
+            let _ = {
+                DebugLyricRowBuildCounter.count += 1
+                buildProbe?.count += 1
+                buildProbe?.onBuild?(index, ObjectIdentifier(pass))
+            }()
+            #endif
+            content()
+        } else {
+            Color.clear.frame(height: placeholderHeight)
+        }
+    }
+}
+
 extension NowPlayingLyricsPresentation {
     func rowCount(for total: Int) -> Int {
         guard let hiddenRowLimit, !isVisible else { return total }
@@ -45,8 +170,15 @@ extension NowPlayingLyricsPresentation {
     }
 
     // 逐字行首次创建还要加载字体并测量换行。先单独建立第一行，后续小批排版，全部就绪后才定位。
-    func prepareHiddenRows(count: Int) async {
+    func prepareHiddenRows(count: Int, usesLazyRows: Bool = false) async {
         guard var prepared = hiddenRowLimit else { return }
+        // 惰性列表只需放行一次。切歌时若直接给出全部行，首屏逐字排版仍会和封面动画抢主线程。
+        if usesLazyRows, !isVisible, count > 0 {
+            await PlayerCoveredSettlePolicy.waitForHiddenLyrics()
+            guard !Task.isCancelled else { return }
+            hiddenRowLimit = nil
+            return
+        }
         while prepared < count && !isVisible {
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
             await PlayerCoveredSettlePolicy.waitForHiddenLyrics()
@@ -223,6 +355,13 @@ struct PlayerOverlayMount: View {
         }
         .onChange(of: isResident) { _, resident in
             if !resident { preparation = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MiniPlayerView.willTraverse)) { note in
+            // 换歌会连续发布曲目、封面、主题和播放状态。让收起的旧页先退出观察，
+            // 连划停稳后再为最后一首分段预备。点开时仍由 isPresented 直接接管。
+            guard note.object as? AudioPlayerService === player, isResident, !isPresented else { return }
+            isResident = false
+            canPrepare = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             canPrepare = false

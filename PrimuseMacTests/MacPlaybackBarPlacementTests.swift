@@ -93,6 +93,66 @@ final class MacPlaybackBarPlacementTests: XCTestCase {
         XCTAssertTrue(placement.mode.isInWindow)
     }
 
+    func testHandleForwardsPlaybackShortcutsAndCancelsOnlyAnActiveDrag() throws {
+        final class KeyReceiver: NSResponder {
+            var keys: [UInt16] = []
+            override func keyDown(with event: NSEvent) { keys.append(event.keyCode) }
+        }
+
+        let placement = MacPlaybackBarPlacement.shared
+        let originalMode = placement.mode
+        let window = NSWindow(
+            contentRect: NSRect(x: 180, y: 160, width: 840, height: 560),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let handle = MacPlaybackBarDragHandleView(frame: NSRect(x: 395, y: 63, width: 48, height: 12))
+        try XCTUnwrap(window.contentView).addSubview(handle)
+        let receiver = KeyReceiver()
+        handle.nextResponder = receiver
+        defer { handle.nextResponder = nil }
+        XCTAssertEqual(handle.accessibilityRole(), .button)
+
+        func key(_ code: UInt16, _ text: String, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code
+            ))
+        }
+        func mouse(_ type: NSEvent.EventType, y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: 420, y: y), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+
+        let space = try key(49, " ")
+        let enter = try key(36, "\r")
+        let escape = try key(53, "\u{1b}")
+        for event in [space, enter, escape] {
+            XCTAssertFalse(handle.handlesDragCancellation(event))
+            handle.keyDown(with: event)
+        }
+        XCTAssertEqual(receiver.keys, [49, 36, 53])
+        var preview: MacPlaybackBarDrop.Preview?
+        handle.onPreview = { preview = $0 }
+        handle.mouseDown(with: try mouse(.leftMouseDown, y: 69))
+        handle.mouseDragged(with: try mouse(.leftMouseDragged, y: 110))
+        XCTAssertNotNil(preview)
+        XCTAssertFalse(handle.handlesDragCancellation(space))
+        XCTAssertFalse(handle.handlesDragCancellation(enter))
+        XCTAssertFalse(handle.handlesDragCancellation(try key(53, "\u{1b}", modifiers: .command)))
+        XCTAssertTrue(handle.handlesDragCancellation(escape))
+        handle.keyDown(with: escape)
+        XCTAssertNil(preview)
+        XCTAssertFalse(handle.handlesDragCancellation(escape))
+        handle.mouseUp(with: try mouse(.leftMouseUp, y: 110))
+        XCTAssertEqual(placement.mode, originalMode)
+        XCTAssertEqual(receiver.keys, [49, 36, 53])
+    }
+
     func testNowPlayingControlsVisibilityFollowsPlaybackBarMode() {
         let docked = MacNowPlayingControlsPolicy.visibility(
             isWindowFullScreen: false,

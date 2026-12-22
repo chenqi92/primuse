@@ -643,17 +643,11 @@ final class SettingsInfoButtonUITests: XCTestCase {
         let app = settingsApp("storage.offlineDownloads")
         app.launch()
         defer { app.terminate() }
-        let infos = infoButtons(app)
-        XCTAssertTrue(infos.firstMatch.waitForExistence(timeout: 25))
+        let button = app.buttons.matching(NSPredicate(format: "label == %@", "离线下载, 说明")).firstMatch
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 25))
         attach(app, "storage-page")
-        let header = app.staticTexts.matching(NSPredicate(format: "label == '离线下载'"))
-            .allElementsBoundByIndex
-        let button = infos.allElementsBoundByIndex.first { info in
-            header.contains { abs($0.frame.midY - info.frame.midY) < 14 }
-        }
-        XCTAssertNotNil(button)
-        button?.tap()
-        let bubble = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '离线下载单独存放'")).firstMatch
+        button.tap()
+        let bubble = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Downloads' AND label CONTAINS '清除缓存不会删除'")).firstMatch
         XCTAssertTrue(bubble.waitForExistence(timeout: 5))
         attach(app, "storage-offline-bubble")
         dismissBubble(app)

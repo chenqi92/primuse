@@ -199,12 +199,16 @@ extension CarPlayEditorModel {
     }
 
     func reset(_ block: CarPlayLayoutBlock) {
-        update(block.id) {
-            let items = $0.items
-            let custom = $0.usesCustomContent
-            $0 = CarPlayLayoutBlock(id: block.id, kind: block.kind, style: configuration.browseStyle)
-            $0.items = items
-            $0.usesCustomContent = custom
+        change { config in
+            guard let i = config.blocks.firstIndex(where: { $0.id == block.id }) else { return }
+            var replacement = CarPlayLayoutBlock(id: block.id, kind: block.kind, style: config.browseStyle)
+            replacement.items = block.items
+            replacement.usesCustomContent = block.usesCustomContent
+            config.blocks[i] = replacement
+            if block.kind == .shortcuts {
+                config.shortcutOrder = CarPlayLayoutConfiguration.shortcutSpaces
+                config.hiddenShortcutSpaces = []
+            }
         }
     }
 

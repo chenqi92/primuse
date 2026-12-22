@@ -7,12 +7,11 @@ import UIKit
 
 /// 具体来源或子目录页(`nodeID != nil`)在 iOS / iPadOS 上的无缝分窗滚动内容。
 ///
-/// 取代原先 `SwiftUI.List` 截断前 300 首再靠底部「查看全部」推入二级页面的做法:
-/// 上方展示子目录,下方通过 `SongListScrollWindow` 只挂载当前视口附近的歌曲行,
-/// 避免 `LazyVStack` 在数千至数十万首目录中累积离屏视图引发 `LibraryListModel` 分页缓存抖动。
+/// 子目录与歌曲共用一个滚动视图,各自只挂载视口附近的行。
+/// 子目录区的总高度包含离屏行,以便定位歌曲时直接计算整页偏移。
 struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
     let nodeID: LibraryFolderNodeID
-    let children: [LibraryFolderNode]
+    let order: HomeFolderSongOrder
     let songList: HomeFolderSongList
     let songLocation: SongListLocation
     @ViewBuilder let childContextMenu: (LibraryFolderNode) -> ChildMenu
@@ -28,6 +27,9 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
 
     @State private var scrollPosition = ScrollPosition()
     @State private var firstVisibleRow = 0
+    @State private var firstVisibleFolder = 0
+    @State private var sortedFolders: SortedFolders?
+    @ScaledMetric(relativeTo: .body) private var folderTextHeight: CGFloat = 60
     @State private var headerHeight: CGFloat = 0
     @State private var usableViewportHeight: CGFloat = 0
 
@@ -45,7 +47,19 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
 
     private struct ScrollMetrics: Equatable {
         let firstVisibleRow: Int
+        let firstVisibleFolder: Int
         let usableViewportHeight: Int
+    }
+
+    private struct FolderSortKey: Equatable {
+        let nodeID: LibraryFolderNodeID
+        let index: ObjectIdentifier
+        let order: HomeFolderSongOrder
+    }
+
+    private struct SortedFolders {
+        let key: FolderSortKey
+        let ids: [LibraryFolderNodeID]
     }
 
     private struct LocationTrigger: Equatable {
@@ -56,6 +70,16 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
     }
 
     var body: some View {
+        let index = model.index
+        let sortKey = order.sortsFolderNames ? index.map {
+            FolderSortKey(nodeID: nodeID, index: ObjectIdentifier($0), order: order)
+        } : nil
+        let folderIDs = childIDs(in: index, sortKey: sortKey)
+        let folderHeight = max(60, folderTextHeight + 20)
+        let folders = HomeFolderRowWindow(
+            count: folderIDs.count, firstVisible: firstVisibleFolder,
+            viewportHeight: usableViewportHeight, rowHeight: folderHeight
+        )
         let ids = songList.ids(for: nodeID)
         let currentRowHeight = rowHeight
         let window = SongListScrollWindow.range(
@@ -67,7 +91,7 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                headerContent(hasSongs: !ids.isEmpty)
+                headerContent(folderIDs, window: folders, hasSongs: !ids.isEmpty)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
                     } action: { height in
@@ -120,9 +144,11 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
             let topOffset = max(0, scroll.contentOffset.y + scroll.contentInsets.top)
             let songsOffset = max(0, topOffset - headerHeight)
             let row = Int(songsOffset / max(1, currentRowHeight))
+            let folder = min(folderIDs.count, Int(topOffset / folderHeight))
             let usable = max(0, scroll.containerSize.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
             return ScrollMetrics(
                 firstVisibleRow: row / SongListScrollWindow.rowStride * SongListScrollWindow.rowStride,
+                firstVisibleFolder: folder / SongListScrollWindow.rowStride * SongListScrollWindow.rowStride,
                 usableViewportHeight: Int(usable.rounded())
             )
         } action: { _, metrics in
@@ -131,6 +157,9 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
             withTransaction(transaction) {
                 if firstVisibleRow != metrics.firstVisibleRow {
                     firstVisibleRow = metrics.firstVisibleRow
+                }
+                if firstVisibleFolder != metrics.firstVisibleFolder {
+                    firstVisibleFolder = metrics.firstVisibleFolder
                 }
                 let nextViewport = CGFloat(metrics.usableViewportHeight)
                 if usableViewportHeight != nextViewport {
@@ -141,6 +170,19 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
         .onChange(of: window, initial: true) { _, activeWindow in
             guard !activeWindow.isEmpty else { return }
             songList.rows?.prefetch(visibleRange: activeWindow)
+        }
+        .task(id: sortKey) {
+            guard let index, let sortKey, folderIDs.count > 1 else {
+                sortedFolders = nil
+                return
+            }
+            guard sortedFolders?.key != sortKey else { return }
+            let result = await Task.detached(priority: .userInitiated) {
+                let nodes = LibraryFolderBrowsePolicy.displayedChildren(in: index, of: sortKey.nodeID)
+                return LibraryFolderBrowsePolicy.sortedNodes(nodes, order: sortKey.order).map(\.id)
+            }.value
+            guard !Task.isCancelled, model.index === index else { return }
+            sortedFolders = SortedFolders(key: sortKey, ids: result)
         }
         .task(id: LocationTrigger(
             request: songLocation.request,
@@ -175,17 +217,29 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
         #endif
     }
 
-    @ViewBuilder
-    private func headerContent(hasSongs: Bool) -> some View {
+    private func childIDs(in index: LibraryFolderIndex?, sortKey: FolderSortKey?) -> [LibraryFolderNodeID] {
+        guard let index else { return [] }
+        if let sortedFolders, sortedFolders.key == sortKey { return sortedFolders.ids }
+        return LibraryFolderBrowsePolicy.displayedChildIDs(in: index, of: nodeID)
+    }
+
+    private func headerContent(
+        _ ids: [LibraryFolderNodeID], window: HomeFolderRowWindow, hasSongs: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !children.isEmpty {
+            if !ids.isEmpty {
                 sectionHeader(Text(verbatim: HomeDiscoveryText.string("folders")), isFirst: true)
-                ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
-                    childFolderRow(child, index: index, count: children.count)
+                Color.clear.frame(height: window.leadingHeight).accessibilityHidden(true)
+                ForEach(Array(ids[window.range].enumerated()), id: \.element) { offset, id in
+                    if let child = model.index?.node(withID: id) {
+                        childFolderRow(child, index: window.range.lowerBound + offset, count: ids.count)
+                            .frame(height: window.fixedHeight)
+                    }
                 }
+                Color.clear.frame(height: window.trailingHeight).accessibilityHidden(true)
             }
             if hasSongs {
-                sectionHeader(Text("tab_songs"), isFirst: children.isEmpty)
+                sectionHeader(Text("tab_songs"), isFirst: ids.isEmpty)
             }
         }
         .padding(.top, 8)
@@ -203,33 +257,33 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
     }
 
     private func childFolderRow(_ child: LibraryFolderNode, index: Int, count: Int) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                NavigationLink {
-                    HomeFolderBrowser(nodeID: child.id)
-                        .environment(model)
-                } label: {
-                    HStack(spacing: 12) {
-                        HomeFolderChildLabel(node: child)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            NavigationLink {
+                HomeFolderBrowser(nodeID: child.id)
+                    .environment(model)
+            } label: {
+                HStack(spacing: 12) {
+                    HomeFolderChildLabel(node: child)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    childContextMenu(child)
-                }
-
-                pinButton(child.id)
-
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                .padding(.vertical, 8)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
+            .buttonStyle(.plain)
+            .contextMenu {
+                childContextMenu(child)
+            }
 
+            pinButton(child.id)
+
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .overlay(alignment: .bottom) {
             if index < count - 1 {
                 Divider()
                     .padding(.leading, 72)
@@ -238,6 +292,25 @@ struct HomeFolderDetailScrollView<ChildMenu: View, PinButton: View>: View {
         .background {
             HomeFolderGroupedRowBackground(index: index, count: count)
         }
+    }
+}
+
+/// 小目录随标题换行自适应。大目录为离屏行预留相同高度，换窗时下方歌曲的起点保持不动。
+struct HomeFolderRowWindow {
+    let range: Range<Int>
+    let fixedHeight: CGFloat?
+    let leadingHeight: CGFloat
+    let trailingHeight: CGFloat
+
+    init(count: Int, firstVisible: Int, viewportHeight: CGFloat, rowHeight: CGFloat) {
+        let window = SongListScrollWindow.range(
+            totalCount: count, firstVisibleRow: firstVisible,
+            viewportHeight: Double(viewportHeight), rowHeight: Double(rowHeight)
+        )
+        range = window
+        fixedHeight = window.count < count ? rowHeight : nil
+        leadingHeight = CGFloat(window.lowerBound) * rowHeight
+        trailingHeight = CGFloat(count - window.upperBound) * rowHeight
     }
 }
 

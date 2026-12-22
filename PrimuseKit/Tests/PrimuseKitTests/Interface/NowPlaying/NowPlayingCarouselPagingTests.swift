@@ -6,45 +6,53 @@ import Testing
 struct NowPlayingCarouselPagingTests {
     private typealias Paging = NowPlayingCarouselPagingPolicy
 
-    @Test("换到相邻一页的那一刻画面不跳")
+    @Test("从每一页向两边反复滑动，包括只有两页与首尾交界，换页前后两张画面连续")
     func adjacentChangeKeepsPosition() {
-        // 停在 2、往右挪开了 0.4 页时松手换到 3:位置仍是 2.4。
-        let offset = Paging.offset(changingFrom: 2, to: 3, currentOffset: 0.4)
-        #expect(abs(offset - -0.6) < 1e-9)
-        #expect(abs((3 + offset) - 2.4) < 1e-9)
-        // 往左同理。
-        #expect(abs(Paging.offset(changingFrom: 2, to: 1, currentOffset: -0.3) - 0.7) < 1e-9)
-        // 拖回原处不换页:偏移不变。
-        #expect(Paging.offset(changingFrom: 2, to: 2, currentOffset: 0.2) == 0.2)
+        for count in 2...7 {
+            for step in [-1, 1] {
+                var from = 0
+                for _ in 0..<(3 * count) {
+                    let dx = -Double(step) * 160
+                    let landing = NowPlayingCarouselPolicy.landing(current: from, translation: dx,
+                        predictedEndTranslation: dx, pageWidth: 400, pageCount: count)
+                    let to = (from + step + count) % count
+                    #expect(landing.index == to)
+                    #expect(landing.step == step)
+                    #expect(Paging.neighborIndices(of: from, pageCount: count).contains(to))
+                    let drag = Double(step) * 0.4
+                    let release = drag - Double(landing.step)
+                    for index in 0..<count {
+                        let before = Paging.slot(pageIndex: index, settledIndex: from, departingIndex: nil, pageCount: count)
+                        let after = Paging.slot(pageIndex: index, settledIndex: to, departingIndex: from, pageCount: count)
+                        let x = Paging.progress(slot: before, offset: drag, pageCount: count)
+                        let y = Paging.progress(slot: after, offset: release, pageCount: count)
+                        if index == from || index == to {
+                            #expect(abs(x - y) < 1e-9)
+                            #expect(Paging.isOnScreen(progress: x))
+                        } else {
+                            #expect(!Paging.isOnScreen(progress: x))
+                            #expect(!Paging.isOnScreen(progress: y))
+                        }
+                    }
+                    from = to
+                }
+                #expect(from == 0)
+            }
+        }
     }
 
-    @Test("一次跳好几页只走一页宽,刚离开的那一页画在目标页旁边")
-    func jumpTravelsOnePage() {
-        // 从播放器(2)点转盘去 4:偏移从 -1 走到 0。
-        let offset = Paging.offset(changingFrom: 2, to: 4, currentOffset: 0)
-        #expect(offset == -1)
-        // 刚离开的 2 排在 4 的左边一格,换页那一刻还正对着人。
-        let slot = Paging.slot(pageIndex: 2, settledIndex: 4, departingIndex: 2)
-        #expect(slot == -1)
-        #expect(Paging.progress(slot: slot, offset: offset) == 0)
-        // 目标页从右边一整页外进来。
-        #expect(Paging.progress(slot: 0, offset: offset) == 1)
-        // 往左跳同理。
-        #expect(Paging.offset(changingFrom: 3, to: 0, currentOffset: 0) == 1)
-        #expect(Paging.slot(pageIndex: 3, settledIndex: 0, departingIndex: 3) == 1)
-        // 不是刚离开的那一页照实际距离排。
-        #expect(Paging.slot(pageIndex: 1, settledIndex: 4, departingIndex: 2) == -3)
-    }
-
-    @Test("跨过常驻播放器跳页时，播放器和把手全程留在屏外")
+    @Test("跳到非相邻页只走一页宽，常驻播放器全程留在屏外")
     func playerStaysHiddenDuringJump() {
-        for (from, to) in [(0, 2), (2, 0)] {
-            let slot = Paging.slot(pageIndex: 1, settledIndex: to, departingIndex: from)
-            let start = Paging.offset(changingFrom: from, to: to, currentOffset: 0)
-            for step in 0...10 {
-                let progress = Paging.progress(slot: slot, offset: start * Double(step) / 10)
-                #expect(!Paging.isOnScreen(progress: progress))
-                #expect(Paging.crossfadeOpacity(progress: progress) == 0)
+        for (from, to) in [(0, 2), (2, 0), (1, 4), (4, 1)] {
+            let start = -Double(Paging.distance(from: from, to: to, pageCount: 5).signum())
+            let leaving = Paging.slot(pageIndex: from, settledIndex: to, departingIndex: from, pageCount: 5)
+            #expect(Paging.progress(slot: leaving, offset: start, pageCount: 5) == 0)
+            for index in 0..<5 where index != from && index != to {
+                let slot = Paging.slot(pageIndex: index, settledIndex: to, departingIndex: from, pageCount: 5)
+                for step in 0...10 {
+                    let progress = Paging.progress(slot: slot, offset: start * Double(step) / 10, pageCount: 5)
+                    #expect(!Paging.isOnScreen(progress: progress))
+                }
             }
         }
     }
@@ -81,9 +89,9 @@ struct NowPlayingCarouselPagingTests {
         #expect(Paging.mountedIndices(settledIndex: 3, departingIndex: 2, warmIndices: [1, 3], pageCount: 5) == [1, 2, 3])
         // 跳页途中只挂两头,预挂的相邻页先不挂。
         #expect(Paging.mountedIndices(settledIndex: 4, departingIndex: 2, warmIndices: [3], pageCount: 5) == [2, 4])
-        // 两端只有一边。
-        #expect(Paging.neighborIndices(of: 0, pageCount: 5) == [1])
-        #expect(Paging.neighborIndices(of: 4, pageCount: 5) == [3])
+        #expect(Paging.neighborIndices(of: 1, pageCount: 2) == [0])
+        #expect(Paging.neighborIndices(of: 0, pageCount: 5) == [1, 4])
+        #expect(Paging.neighborIndices(of: 4, pageCount: 5) == [0, 3])
         #expect(Paging.neighborIndices(of: 0, pageCount: 1).isEmpty)
         // 越界不挂。
         #expect(Paging.mountedIndices(settledIndex: 7, departingIndex: nil, warmIndices: [], pageCount: 5).isEmpty)

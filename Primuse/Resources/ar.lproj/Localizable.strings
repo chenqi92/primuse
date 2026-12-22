@@ -2889,7 +2889,7 @@
 "playlist_import_merge_nothing_new" = "كل أغاني هذه القائمة موجودة بالفعل في تلك القائمة (تُحتسب النسخ الموجودة في مصادر أخرى أيضًا)، فلا يوجد ما يُدمج.";
 "playlist_import_merge_summary_format" = "تُضاف الأغاني فقط، وتبقى الأغاني الموجودة وترتيبها كما هي. ستُضاف %1$d أغنية، ولن تُكرر %2$d أغنية موجودة بالفعل (بما فيها النسخ في مصادر أخرى).";
 "playlist_import_merge_resolved_format" = "منها %d أغنية كانت رمادية وستُفعَّل في مكانها.";
-"playlist_import_merge_pending_format" = "ستُضاف %d أغنية غير مطابقة في النهاية باللون الرمادي.";
+"playlist_import_merge_pending_format" = "ستُضاف %d أغنية غير مطابقة باللون الرمادي.";
 "playlist_import_merge_confirm_format" = "دمج (%d جديدة)";
 "playlist_import_merge_confirm_with_pending_format" = "دمج (%1$d جديدة، %2$d رمادية)";
 "playlist_import_same_name_synced_format" = "قائمة التشغيل «%@» التي تحمل الاسم نفسه متزامنة من مصدر موسيقى، ومحتواها يتبع المصدر، لذا لا يمكن الدمج فيها.";
@@ -2978,6 +2978,7 @@
 "queue_clear_played" = "مسح ما تم تشغيله";
 "queue_keep_order" = "الحفاظ على ترتيب قائمة الانتظار";
 "queue_keep_order_footer" = "عند التشغيل، تظهر قائمة الانتظار بترتيبها الأصلي مع تمييز الأغنية الجارية، ولا تتغير مواضع الأغاني أثناء التشغيل. وفي التشغيل العشوائي تظهر بالترتيب العشوائي.";
+"queue_record_rack" = "رف الأسطوانات";
 "queue_title" = "قائمة الانتظار";
 "quit_app" = "ترك Primuse";
 "radio_add" = "إضافة محطة";
@@ -3180,6 +3181,24 @@
 "rg_info_peak_limited" = "حماية القمم مفعّلة";
 "rg_show_badge" = "إظهار مؤشر مستوى الصوت";
 "rg_analysis_pending_detail" = "لم يكتمل تحليل مستوى الصوت بعد. سيُحافظ على مستوى الصوت الأصلي في هذا التشغيل. ستُحفظ النتيجة مؤقتًا وتُطبّق من بداية التشغيل التالي.";
+
+"inspection_title" = "تحليل المقطع";
+"inspection_local" = "يلزم ملف صوتي كامل على الجهاز أو في ذاكرة التخزين المؤقت.";
+"inspection_length" = "تُدعم المقاطع التي لا تتجاوز مدتها ساعتين.";
+"inspection_unavailable" = "يتعذر تحليل تنسيق الصوت أو توزيع القنوات هذا.";
+"inspection_analyzing" = "جارٍ تحليل المقطع…";
+"inspection_sample" = "ذروة العينة";
+"inspection_true" = "الذروة الحقيقية المقدّرة";
+"inspection_clips" = "قصّ محتمل";
+"inspection_loudness" = "الجهارة المتكاملة";
+"inspection_range" = "نطاق الجهارة";
+"inspection_plr" = "الذروة إلى الجهارة";
+"inspection_attack" = "بداية الصوت";
+"inspection_rise" = "زمن الصعود 10–90%";
+"inspection_previous" = "البداية السابقة";
+"inspection_next" = "البداية التالية";
+"inspection_no_attack" = "لم تُكتشف بدايات واضحة";
+"inspection_copy" = "نسخة محوّلة";
 "rg_analysis_cached_detail" = "لتجنب تغير مفاجئ في مستوى الصوت، سيُحافظ على المستوى الأصلي في هذا التشغيل. سيُطبّق الكسب المحفوظ مؤقتًا من البداية عند تشغيل هذه الأغنية مرة أخرى.";
 "library_liked_albums_title" = "الألبومات المفضلة";
 "library_liked_artists_title" = "الفنانون المفضلون";
@@ -4540,6 +4559,15 @@
 "carplay_style_cards" = "بطاقات متعددة الأسطر";
 "carplay_direct_play" = "اضغط على قائمة تشغيل أو ألبوم للتشغيل";
 "carplay_home_sections" = "وحدات الصفحة الرئيسية";
+"carplay_resume_music" = "متابعة الموسيقى";
+"carplay_resume_podcast" = "متابعة البودكاست";
+"carplay_resume_radio" = "الاستماع إلى الراديو";
+"carplay_restart" = "تشغيل من البداية";
+"carplay_restart_chapter" = "إعادة الفصل من البداية";
+"carplay_skip_episode" = "تخطي الحلقة";
+"carplay_favorite_station" = "إضافة المحطة إلى المفضلة";
+"carplay_station_list" = "المحطات";
+"carplay_last_station" = "المحطة السابقة";
 "carplay_section_shortcuts" = "تشغيل سريع";
 "carplay_section_playlists" = "قوائم التشغيل";
 "carplay_section_albums" = "الالبومات";
@@ -6711,7 +6739,7 @@
 "player_menu_items_footer" = "العناصر التي توقفها لا تظهر في قائمة «المزيد» في المشغّل. الأزرار الموجودة في الصفحة لا تتكرر في القائمة.";
 "player_menu_items_show_all" = "إظهار الكل";
 "player_menu_group_order" = "ترتيب المجموعات";
-"player_menu_group_order_footer" = "اسحب لتغيير ترتيب المجموعات في قائمة «المزيد». يمكن أيضًا إعادة ترتيب عناصر الأوضاع وهذه الأغنية وانتقال إلى. يبقى الصف العلوي في مكانه.";
+"player_menu_group_order_footer" = "اسحب لتغيير ترتيب المجموعات والعناصر داخل كل مجموعة في قائمة «المزيد». يبقى الصف العلوي ثابتًا.";
 "player_menu_group_quick" = "الصف العلوي";
 "player_menu_group_modes" = "الأوضاع";
 "player_menu_group_song" = "هذه الأغنية";
@@ -7766,6 +7794,7 @@
 "player_carousel_effect_hint" = "يفتح ملء الشاشة بهذا التأثير دون تغيير التأثير المختار";
 
 "mini_player_show_lyrics" = "كلمات المشغّل المصغّر";
+"mini_player_show_artist_in_gaps" = "إظهار الفنان بين السطور";
 
 "player_vivid_mesh" = "Mesh زاهٍ";
 
@@ -9157,6 +9186,16 @@
 
 "about_versions" = "الإصدار والتحديثات";
 "about_feedback" = "الملاحظات والتشخيصات";
+"developer_tips" = "دعم المطوّر";
+"developer_tips_keyword" = "إكرامية";
+"developer_tips_note" = "الإكرامية اختيارية وتُدفع مرة واحدة. تظل الميزات كما هي.";
+"developer_tips_thanks_small" = "شكرًا على الإكرامية!";
+"developer_tips_thanks_medium" = "شكرًا على دعمك!";
+"developer_tips_thanks_large" = "شكرًا على كرمك!";
+"developer_tips_pending" = "الإكرامية بانتظار الموافقة";
+"developer_tips_unverified" = "تعذّر التحقق من الدفع. راجع أولًا سجل مشترياتك في App Store.";
+"developer_tips_failed" = "لم تكتمل عملية الدفع. حاول لاحقًا.";
+"developer_tips_unavailable" = "الإكراميات غير متاحة حاليًا";
 "about_rate" = "تقييم Primuse";
 "about_new_version" = "إصدار جديد %@";
 "about_installed" = "مثبّت";

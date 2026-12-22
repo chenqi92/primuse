@@ -9,6 +9,49 @@ import XCTest
 
 @MainActor
 final class TrackSwitchAndTabStartupTests: XCTestCase {
+    func testBackdropOnlyInvalidatesWhenRotationAdvances() {
+        let resolver = PlayerBackdropResolver()
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = resolver.rotationStep
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        resolver.observeSong("one", rotation: .fixed)
+        resolver.observeSong("two", rotation: .fixed)
+        resolver.observeSong("two", rotation: .perSong)
+        resolver.advanceTimer(rotation: .perSong)
+        XCTAssertFalse(changed.withLock { $0 })
+        resolver.observeSong("three", rotation: .perSong)
+        XCTAssertTrue(changed.withLock { $0 })
+        resolver.observeSong("three", rotation: .perSong)
+        resolver.observeSong("four", rotation: .timed)
+        XCTAssertEqual(resolver.rotationStep, 1)
+        resolver.advanceTimer(rotation: .timed)
+        XCTAssertEqual(resolver.rotationStep, 2)
+    }
+
+    func testCarouselReleaseReversalAndJumpKeepTheOutgoingPageInPlace() {
+        let state = NowPlayingCarouselState()
+        defer { state.reset() }
+        state.pagesDidChange([.panel(.explore), .player, .panel(.upNext), .panel(.stage)])
+        state.beginDrag()
+        state.drag(translation: -200, pageWidth: 400)
+        XCTAssertEqual(state.offset, 0.5, accuracy: 0.001)
+        state.endDrag(translation: -200, predictedEndTranslation: -320, velocity: -200, pageWidth: 400)
+        XCTAssertEqual(state.settledPage, .panel(.upNext))
+        XCTAssertEqual(state.offset, -0.5, accuracy: 0.001)
+        state.beginDrag()
+        state.drag(translation: 80, pageWidth: 400)
+        state.endDrag(translation: 80, predictedEndTranslation: 180, velocity: 250, pageWidth: 400)
+        XCTAssertEqual(state.settledPage, .player)
+        XCTAssertEqual(state.offset, 0.3, accuracy: 0.001)
+        state.settle(on: .panel(.stage))
+        XCTAssertEqual(state.offset, -0.7, accuracy: 0.001)
+        state.beginDrag()
+        XCTAssertEqual(state.offset, 0)
+    }
+
     func testRapidArtworkChangesOnlyLookUpNeighboursOfLastSong() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -338,6 +381,7 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
         .background(Color.black)
 
         let host = UIHostingController(rootView: coverAndLyricsHeaders)
+        host.safeAreaRegions = []
         host.view.frame = window.bounds
         host.view.backgroundColor = .black
         window.rootViewController = host
@@ -372,6 +416,7 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
             .frame(width: 390, height: 48, alignment: .leading)
             .background(Color.black)
         )
+        previewHost.safeAreaRegions = []
         previewHost.view.frame = CGRect(x: 0, y: 0, width: 390, height: 48)
         previewHost.view.backgroundColor = .black
         window.frame = previewHost.view.frame
@@ -404,6 +449,7 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
                 .frame(width: 360, height: 36, alignment: .leading)
                 .background(Color.black)
         )
+        host.safeAreaRegions = []
         host.view.frame = CGRect(x: 0, y: 0, width: 360, height: 36)
         host.view.backgroundColor = .black
         window.rootViewController = host
@@ -484,7 +530,7 @@ final class MiniPlayerSwipeFrameCostTests: XCTestCase {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: directory)
         }
-        let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults, startsPreparing: true)
+        let library = makePlaylistFixtureLibrary(at: directory, startsPreparing: true, searchIndexDefaults: defaults)
         let settings = PlaybackSettingsStore(defaults: defaults)
         settings.lockScreenLyricsEnabled = false
         let player = AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in })
@@ -605,13 +651,12 @@ final class MiniPlayerSwipeFrameCostTests: XCTestCase {
         let suite = "mini.a11y.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.set(false, forKey: PlayerAppearancePreferences.miniPlayerLyricsKey)
-        defer {
+        addTeardownBlock {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: dir)
         }
 
-        let library = MusicLibrary(storageDirectory: dir.appendingPathComponent("library"))
-        await library.whenReady()
+        let library = makePlaylistFixtureLibrary(at: dir, startsPreparing: true, searchIndexDefaults: defaults)
         let player = AudioPlayerService()
         let music = Song(
             id: "mini-a11y-music", title: "Harbor Echo", artistName: "Glass Trio",
@@ -865,8 +910,8 @@ extension TrackSwitchAndTabStartupTests {
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("home-cover-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let library = MusicLibrary(storageDirectory: dir)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let library = makePlaylistFixtureLibrary(at: dir)
         await library.whenReady()
         let coverSong = Song(
             id: songID, title: "A Bar Song (Tipsy)", albumTitle: "Where I've Been",

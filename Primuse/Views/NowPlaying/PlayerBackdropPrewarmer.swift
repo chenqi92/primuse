@@ -50,8 +50,8 @@ struct PlayerBackdropPrewarmer: View {
             let request = PlayerBackdropResolver.Request(
                 source: source,
                 rotation: settings.rotation,
-                step: resolver.rotation.step,
-                song: song,
+                step: source.supportsRotation && settings.rotation != .fixed ? resolver.rotationStep : 0,
+                song: source.showsImage ? song : nil,
                 customImageIDs: store.customImageIDs,
                 maxPixel: PlayerBackdropPixelPolicy.storagePixel(forDisplayLongSide: longSide),
                 allowsLoading: source != .albumBack
@@ -70,6 +70,24 @@ struct PlayerBackdropPrewarmer: View {
         // 按歌轮播要先记下换了歌，备好的才是展开后宿主要的那一张。
         .onChange(of: song?.id, initial: true) { _, songID in
             resolver.observeSong(songID, rotation: settings.rotation)
+        }
+        .task(id: isActive && scenePhase == .active ? song?.id : nil, priority: .utility) {
+            guard isActive, scenePhase == .active, let id = song?.id else { return }
+            do { try await Task.sleep(for: .seconds(PMMotion.trackSwap.settleDuration)) } catch { return }
+            guard !Task.isCancelled, player.currentSong?.id == id, !player.currentItemIsSpokenWord,
+                  !player.isLiveRadio, !player.isMusicVideoPlaybackActive else { return }
+            let neighbours = MiniPlayerArtworkPrewarm.neighbours(
+                entries: player.queueEntries, current: player.currentIndex, songID: id,
+                order: player.shuffleEnabled ? player.shuffledIndices : nil,
+                position: player.shufflePosition, wraps: player.repeatMode == .all
+            )
+            let style = PlayerAppearancePreferences.artworkStyle(rawValue: artworkStyleRawValue)
+            for target in neighbours {
+                guard !Task.isCancelled else { return }
+                await MiniPlayerArtworkPrewarm.prepare(
+                    target, revision: player.coverRevision, scale: displayScale, widgetPixels: style.bleeds ? 600 : 300
+                )
+            }
         }
         .task(id: extensionKey(song: song, source: source)) {
             guard let song, extensionKey(song: song, source: source).isSceneActive else { return }
@@ -147,6 +165,46 @@ struct PlayerBackdropPrewarmer: View {
 
     private func isPodcast(_ song: Song?) -> Bool {
         song.map { PodcastPlaybackSong.isEpisode($0) || SpokenWordStore.shared.isPodcast($0) } ?? false
+    }
+}
+
+/// 迷你条只猜相邻两格。遇到不可用曲目或随机轮次的边界，让实际切歌决定去向，
+/// 不为一张小图扫描队列、查询可播性或提前生成随机顺序。
+enum MiniPlayerArtworkPrewarm {
+    static func neighbours(
+        entries: [QueueEntry], current: Int, songID: String, order: [Int]?, position: Int, wraps: Bool
+    ) -> [Song] {
+        guard entries.indices.contains(current), entries[current].song.id == songID else { return [] }
+        let forward: Int?
+        let backward: Int?
+        if let order {
+            guard order.indices.contains(position), order[position] == current else { return [] }
+            forward = position + 1 < order.count ? order[position + 1] : nil
+            backward = position > 0 ? order[position - 1] : nil
+        } else {
+            forward = current + 1 == entries.count && wraps ? 0 : current + 1
+            backward = current - 1
+        }
+        var targets: [Song] = []
+        for case let index? in [forward, backward] where entries.indices.contains(index) {
+            let song = entries[index].song
+            guard song.id != songID, song.id != targets.first?.id,
+                  song.sourceID != AppleMusicLibraryService.systemSourceID else { continue }
+            targets.append(song)
+        }
+        return targets
+    }
+
+    @concurrent
+    static func prepare(_ song: Song, revision: Int, scale: CGFloat, widgetPixels: Int) async {
+        guard !Task.isCancelled else { return }
+        _ = await CachedArtworkView.prewarm(
+            songID: song.id, coverRef: song.coverArtFileName, sourceID: song.sourceID,
+            filePath: song.filePath, fileFormat: song.fileFormat, revisionToken: revision,
+            size: 32, displayScale: scale
+        )
+        guard !Task.isCancelled else { return }
+        await WidgetPlaybackCoverCache.shared.prewarm(song: song, pixelSize: widgetPixels)
     }
 }
 #endif

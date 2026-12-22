@@ -16,7 +16,6 @@ Primuse/Services/Audio/AudioPlayerService+ListeningSpaces.swift	QueueBookmarkSto
 Primuse/Services/Audio/AudioPlayerService.swift	AudioPlayerService	32
 Primuse/Services/Audio/MusicVideoCompatibilityConverter.swift	MusicVideoPreparationStatus	5
 Primuse/Services/CarPlaySettingsStore.swift	CarPlayFolderLibrary	9
-Primuse/Services/CarPlaySettingsStore.swift	CarPlaySettingsStore	4
 Primuse/Services/Comments/CommentAPIServerSettings.swift	CommentAPIServerStore	12
 Primuse/Services/Comments/CommentAPIServerSettings.swift	SongCommentModerationStore	13
 Primuse/Services/FullscreenPlayerEffectSettings.swift	ImmersiveDeviceConditions	3

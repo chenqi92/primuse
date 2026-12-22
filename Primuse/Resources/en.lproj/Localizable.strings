@@ -230,6 +230,7 @@
 "icon_theme_15" = "Folded Note";
 "icon_theme_22" = "Kai";
 "icon_theme_23" = "Ribbon Note";
+"queue_record_rack" = "Record Rack";
 "queue_title" = "Queue";
 "queue_empty" = "Queue Empty";
 "queue_empty_desc" = "Add songs to the queue";
@@ -561,6 +562,24 @@
 "rg_info_peak_limited" = "Peak protection active";
 "rg_show_badge" = "Show loudness badge";
 "rg_analysis_pending_detail" = "Loudness analysis is not finished. This playback keeps the original volume. The result will be cached and applied from the start of the next playback.";
+
+"inspection_title" = "Track Analysis";
+"inspection_local" = "A complete local or cached audio file is required.";
+"inspection_length" = "Tracks up to two hours long are supported.";
+"inspection_unavailable" = "Unable to analyze this audio format or channel layout.";
+"inspection_analyzing" = "Analyzing track…";
+"inspection_sample" = "Sample peak";
+"inspection_true" = "Est. true peak";
+"inspection_clips" = "Possible clips";
+"inspection_loudness" = "Integrated loudness";
+"inspection_range" = "Loudness range";
+"inspection_plr" = "Peak to loudness";
+"inspection_attack" = "Attack";
+"inspection_rise" = "Rise time 10–90%";
+"inspection_previous" = "Previous attack";
+"inspection_next" = "Next attack";
+"inspection_no_attack" = "No distinct attacks detected";
+"inspection_copy" = "Transcoded copy";
 "rg_analysis_cached_detail" = "To avoid a sudden volume change, this playback keeps the original volume. The cached gain will be applied from the start the next time you play this song.";
 "spatial_audio" = "Spatial Audio";
 "spatial_audio_desc" = "Places playback in a virtual front soundstage through Apple's spatial audio renderer.";
@@ -1087,7 +1106,7 @@
 "playlist_import_merge_nothing_new" = "Every song in this list is already in that playlist (copies on other sources count too), so there is nothing to merge.";
 "playlist_import_merge_summary_format" = "Songs are only added; existing songs and their order stay as they are. %1$d will be added, %2$d already in the playlist (including copies on other sources) will not be added again.";
 "playlist_import_merge_resolved_format" = "%d of them were grayed out and will light up where they are.";
-"playlist_import_merge_pending_format" = "%d unmatched songs will be appended in gray.";
+"playlist_import_merge_pending_format" = "%d unmatched songs will be added in gray.";
 "playlist_import_merge_confirm_format" = "Merge (%d New)";
 "playlist_import_merge_confirm_with_pending_format" = "Merge (%1$d New, %2$d in Gray)";
 "playlist_import_same_name_synced_format" = "The playlist “%@” with the same name is synced from a music source. Its contents follow the source, so nothing can be merged into it.";
@@ -4416,6 +4435,15 @@
 "carplay_style_cards" = "Multiline Cards";
 "carplay_direct_play" = "Tap Playlists or Albums to Play";
 "carplay_home_sections" = "Home Sections";
+"carplay_resume_music" = "Resume Music";
+"carplay_resume_podcast" = "Resume Podcasts";
+"carplay_resume_radio" = "Listen to Radio";
+"carplay_restart" = "Play from Start";
+"carplay_restart_chapter" = "Restart Chapter";
+"carplay_skip_episode" = "Skip Episode";
+"carplay_favorite_station" = "Favorite Station";
+"carplay_station_list" = "Stations";
+"carplay_last_station" = "Last Station";
 "carplay_section_shortcuts" = "Quick Play";
 "carplay_section_playlists" = "Playlists";
 "carplay_section_albums" = "Albums";
@@ -6573,7 +6601,7 @@
 "player_menu_items_footer" = "Items you turn off no longer appear in the player’s More menu. Buttons already on the page are not repeated in the menu.";
 "player_menu_items_show_all" = "Show All";
 "player_menu_group_order" = "Group Order";
-"player_menu_group_order_footer" = "Drag to change the order of the groups in the More menu. Items in Modes, This Song and Go To can be reordered too. The top row stays where it is.";
+"player_menu_group_order_footer" = "Drag to reorder groups and the items within each group in the More menu. The top row stays fixed.";
 "player_menu_group_quick" = "Top Row";
 "player_menu_group_modes" = "Modes";
 "player_menu_group_song" = "This Song";
@@ -7628,6 +7656,7 @@
 "player_carousel_effect_hint" = "Opens full screen with this effect without changing your chosen effect";
 
 "mini_player_show_lyrics" = "Mini Lyrics";
+"mini_player_show_artist_in_gaps" = "Show Artist Between Lines";
 
 "player_vivid_mesh" = "Vivid Mesh";
 
@@ -9019,6 +9048,16 @@
 
 "about_versions" = "Version & Updates";
 "about_feedback" = "Feedback & Diagnostics";
+"developer_tips" = "Support the Developer";
+"developer_tips_keyword" = "Tip";
+"developer_tips_note" = "Tips are optional, one-time payments. All features stay the same.";
+"developer_tips_thanks_small" = "Thanks for the tip!";
+"developer_tips_thanks_medium" = "Thanks for your support!";
+"developer_tips_thanks_large" = "Thank you for your generosity!";
+"developer_tips_pending" = "Your tip is awaiting approval";
+"developer_tips_unverified" = "We couldn’t verify the payment. Please check your App Store purchase history first.";
+"developer_tips_failed" = "Payment didn’t go through. Please try again later.";
+"developer_tips_unavailable" = "Tips are currently unavailable";
 "about_rate" = "Rate Primuse";
 "about_new_version" = "New %@";
 "about_installed" = "Installed";

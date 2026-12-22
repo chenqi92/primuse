@@ -92,7 +92,7 @@ struct RadioStationFilterBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                LazyHStack(spacing: 8) {
                     RadioFilterChip(
                         title: String(localized: "radio_folder_all"), systemImage: "square.grid.2x2",
                         count: store.stations.count, isSelected: folderScope == .all && activeTags.isEmpty
@@ -119,7 +119,7 @@ struct RadioStationFilterBar: View {
             }
             if !store.tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    LazyHStack(spacing: 8) {
                         ForEach(store.tags) { tag in
                             RadioFilterChip(
                                 title: tag.name, systemImage: "tag", count: tag.stationCount,

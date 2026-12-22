@@ -77,7 +77,13 @@ extension AudioPlayerService {
 extension AudioPlayerService {
     // MARK: - Remote Commands
 
-    func setupRemoteCommands() {
+    // 车机场景可能先于手机的延迟注册任务连接。不要在首屏已显示后再拆掉重装。
+    func installRemoteCommandsIfNeeded(publish: Bool = true) {
+        if !hasInstalledRemoteCommands { setupRemoteCommands(publish: publish) }
+    }
+
+    func setupRemoteCommands(publish: Bool = true) {
+        hasInstalledRemoteCommands = true
         mediaRemote.removeAllTargets()
         mediaRemote.registerPlayTarget { [weak self] in
             guard let self else { return .noActionableNowPlayingItem }
@@ -128,15 +134,31 @@ extension AudioPlayerService {
         }
         setupSpokenWordRemoteCommands()
         lastWrittenRemoteCommandAvailability = nil
+        if publish { updateNowPlayingInfo() }
+    }
+
+    #if os(iOS)
+    // 暂停时重连，车机可能沿用手机的换曲指令。进入播放页时重新发布，过渡中的旧指令按当前左右键处理。
+    func refreshCarPlayNowPlayingInfo() {
+        lastWrittenRemoteCommandAvailability = nil
         updateNowPlayingInfo()
     }
+    #endif
 
     func handleRemoteNextTrackCommand() -> MPRemoteCommandHandlerStatus {
         guard currentSong != nil else { return .noActionableNowPlayingItem }
         logRemoteCommand("nextTrackCommand")
-        if currentItemIsAudiobook {
-            guard canGoToNextSpokenWordPart else { return .noSuchContent }
-            goToNextSpokenWordPart()
+        let action = remoteTransportActions.forward
+        if isCarPlayConnected, let seconds = action.skipSeconds {
+            skipSpokenWord(by: TimeInterval(seconds))
+        } else if currentItemIsAudiobook || (currentListeningSpace == .podcast && action == .track) {
+            if action == .track {
+                guard hasNextBookItem else { return .noSuchContent }
+                skipToNextBookItem()
+            } else {
+                guard canGoToNextSpokenWordPart else { return .noSuchContent }
+                goToNextSpokenWordPart()
+            }
         } else {
             Task { [weak self] in await self?.next() }
         }
@@ -146,8 +168,16 @@ extension AudioPlayerService {
     func handleRemotePreviousTrackCommand() -> MPRemoteCommandHandlerStatus {
         guard currentSong != nil else { return .noActionableNowPlayingItem }
         logRemoteCommand("previousTrackCommand")
-        if currentItemIsAudiobook {
-            goToPreviousSpokenWordPart()
+        let action = remoteTransportActions.backward
+        if isCarPlayConnected, let seconds = action.skipSeconds {
+            skipSpokenWord(by: -TimeInterval(seconds))
+        } else if currentItemIsAudiobook || (currentListeningSpace == .podcast && action == .track) {
+            if action == .track {
+                guard hasPreviousBookItem else { return .noSuchContent }
+                skipToPreviousBookItem()
+            } else {
+                goToPreviousSpokenWordPart()
+            }
         } else {
             Task { [weak self] in await self?.previous() }
         }

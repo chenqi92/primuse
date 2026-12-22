@@ -9,6 +9,90 @@ import XCTest
 /// 与模型在内存里时相同;歌曲页多选按目录修剪的结果与按内存修剪的相同。都不装模型、不读整库数组。目录答不了时什么都不做。
 @MainActor
 final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
+    func testLargeFolderOnlyBuildsNearbyChildRowsAndCanScrollToTheLastFolder() async throws {
+        let source = LibraryFolderSourceDescriptor(
+            sourceID: "wide", displayName: "Music", scanRoots: ["/Music"], pathSemantics: .hierarchical
+        )
+        let songs = (0..<640).map { number in
+            Song(id: "song-\(number)", title: "Track", fileFormat: .flac,
+                 filePath: "/Music/Folder \(number)/track.flac", sourceID: "wide")
+        }
+        let index = LibraryFolderIndexBuilder.build(sources: [source], songs: songs)
+        let root = try XCTUnwrap(index.sourceNode(for: "wide"))
+        let children = LibraryFolderBrowsePolicy.displayedChildIDs(in: index, of: root.id)
+        XCTAssertEqual(children.count, songs.count)
+        let first = try XCTUnwrap(children.first)
+        let last = try XCTUnwrap(children.last)
+        let model = HomeDiscoveryModel()
+        model.publish(
+            index: index, songs: [:], covers: [:],
+            request: .init(collection: 0, playlists: 0, hierarchy: 0, names: 0, sources: [source]),
+            metadataToken: UUID(), directoryNames: [:]
+        )
+        let constructed = Box(Set<LibraryFolderNodeID>())
+        func pin(_ id: LibraryFolderNodeID) -> some View {
+            constructed.value.insert(id)
+            return Image(systemName: "heart")
+        }
+        let services = AppServices.shared
+        let window = try host(
+            NavigationStack {
+                HomeFolderDetailScrollView(
+                    nodeID: root.id, order: .trackOrder, songList: HomeFolderSongList(),
+                    songLocation: SongListLocation(), childContextMenu: { _ in EmptyView() }, pinButton: pin
+                )
+            }
+            .environment(model).environment(services.musicLibrary).environment(services.playerService)
+        )
+        defer { unhost(window) }
+        try await waitUntil("first folder is mounted") { constructed.value.contains(first) }
+        XCTAssertLessThan(constructed.value.count, 100)
+        XCTAssertFalse(constructed.value.contains(last))
+
+        func folderScroll(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > 30_000 { return scroll }
+            for child in view.subviews {
+                if let found = folderScroll(child) { return found }
+            }
+            return nil
+        }
+        try await waitUntil("offscreen folder heights are reserved") { folderScroll(window) != nil }
+        let scroll = try XCTUnwrap(folderScroll(window))
+        let height = scroll.contentSize.height
+        let middle = children[children.count / 2]
+        scroll.setContentOffset(CGPoint(x: 0, y: (height - scroll.bounds.height) / 2), animated: false)
+        try await waitUntil("middle folder is reachable") { constructed.value.contains(middle) }
+        XCTAssertFalse(constructed.value.contains(last))
+        XCTAssertEqual(scroll.contentSize.height, height, accuracy: 1)
+        scroll.setContentOffset(CGPoint(x: 0, y: height - scroll.bounds.height), animated: false)
+        try await waitUntil("last folder is reachable") { constructed.value.contains(last) }
+        XCTAssertEqual(scroll.contentSize.height, height, accuracy: 1)
+        XCTAssertLessThan(constructed.value.count, 200)
+    }
+
+    func testFolderWindowsKeepSongOriginStableThroughFastScrollAndShrink() throws {
+        let count = 29_369
+        for rowHeight: CGFloat in [60, 80, 144] {
+            for row in [0, 15, 16, 14_701, count - 1, count + 500] {
+                let window = HomeFolderRowWindow(
+                    count: count, firstVisible: row, viewportHeight: 850, rowHeight: rowHeight
+                )
+                XCTAssertLessThan(window.range.count, 64)
+                let start = min(row, count - 1)
+                let end = min(count - 1, start + Int(ceil(850 / rowHeight)))
+                XCTAssertTrue(window.range.contains(start) && window.range.contains(end))
+                let rendered = CGFloat(window.range.count) * (try XCTUnwrap(window.fixedHeight))
+                XCTAssertEqual(window.leadingHeight + rendered + window.trailingHeight, CGFloat(count) * rowHeight)
+            }
+        }
+        for remaining in [0, 3] {
+            let window = HomeFolderRowWindow(count: remaining, firstVisible: count, viewportHeight: 850, rowHeight: 80)
+            XCTAssertEqual(window.range, 0..<remaining)
+            XCTAssertNil(window.fixedHeight)
+            XCTAssertEqual(window.leadingHeight + window.trailingHeight, 0)
+        }
+    }
+
     func testBrowserRecoversMissingIndexWhenPlayerClosesWithoutReturningHome() async throws {
         let (library, _) = try makeLaunchedTwin("folder-return", songs: Self.fixture(prefix: "return"))
         await assertShadowMatches(library, "folder return")

@@ -115,6 +115,13 @@ final class SongRowPreferences {
 extension SongRowPreferences {
     static let shared = SongRowPreferences()
 
+    func showsPlayerStatusItem(_ item: NowPlayingStatusItem, in layout: NowPlayingControlLayout) -> Bool {
+        #if os(iOS)
+        if item == .source && !showsSourceBadge { return false }
+        #endif
+        return layout.showsStatusItem(item)
+    }
+
     nonisolated static let showsSourceBadgeKey = "primuse.library.songRow.showsSource"
     nonisolated static let showsDislikeMarkerKey = "primuse.library.songRow.showsDislikeIcon"
     nonisolated static let playlistActionButtonKey = "primuse.library.songRow.playlistMoreButton"

@@ -121,7 +121,7 @@ extension AudioPlayerService {
             info[MPMediaItemPropertyTitle] = lyricsPresentation.title
             info[MPMediaItemPropertyArtist] = lyricsPresentation.artist
             info[MPNowPlayingInfoPropertyPlaybackRate] = projection.playbackRate
-            if !isLiveRadio { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime }
+            if !isLiveRadio { setPlaybackPosition(&info, elapsed: elapsedTime, duration: publishedDuration) }
             mediaRemote.nowPlayingInfo = info
             logCarPlayNowPlayingSnapshot(info, event: "publish.lyrics")
             cachedNowPlayingInfo = info
@@ -159,7 +159,7 @@ extension AudioPlayerService {
         } else {
             info[MPMediaItemPropertyAlbumTitle] = systemNowPlayingAlbumTitle
             info[MPMediaItemPropertyPlaybackDuration] = publishedDuration
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime
+            setPlaybackPosition(&info, elapsed: elapsedTime, duration: publishedDuration)
         }
         if !isLiveRadio, queueEntries.indices.contains(currentIndex) {
             info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queueEntries.count
@@ -254,9 +254,67 @@ extension AudioPlayerService {
         return resolution
     }
 
+    private func setPlaybackPosition(_ info: inout [String: Any], elapsed: TimeInterval, duration: TimeInterval) {
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+        // 方向盘直接控制 MusicKit 时，车机可能保留旧的推算时钟。同步提供实际播放比例。
+        if isCarPlayConnected, isAppleMusicMode, !isCastingMode, duration.isFinite, duration > 0, elapsed.isFinite {
+            info[MPNowPlayingInfoPropertyPlaybackProgress] = Float(min(1, max(0, elapsed / duration)))
+        } else {
+            info.removeValue(forKey: MPNowPlayingInfoPropertyPlaybackProgress)
+        }
+    }
+
+    struct CarPlayMusicClock {
+        let requestID: UUID
+        let entryID: UUID?
+        let songID: String
+        let elapsed: TimeInterval
+        let uptime: TimeInterval
+        let playing: Bool
+        let waitingForProgress: Bool
+    }
+
+    /// MusicKit 可直接处理车机指令，原生会话切换后车机未必继续按速率推算。
+    /// 复用已有的播放采样，同曲连续播放时每秒至多校准一次，不重建封面和命令。
+    func synchronizeCarPlayMusicClock(
+        requestID: UUID, entryID: UUID?, snapshotPublished: Bool,
+        uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
+        guard activeAppleMusicRequestID == requestID else { return }
+        guard isCarPlayConnected, isAppleMusicMode, !isCastingMode, !isLoading,
+              let songID = currentSong?.id, currentTime.isFinite, currentTime >= 0 else {
+            carPlayMusicClock = nil
+            return
+        }
+        let previous = carPlayMusicClock
+        let transition = previous?.requestID != requestID || previous?.entryID != entryID
+            || previous?.songID != songID || previous?.playing != isPlaying
+        if let previous, !transition {
+            let delta = currentTime - previous.elapsed
+            let expected = previous.playing ? uptime - previous.uptime : 0
+            let started = previous.waitingForProgress && delta > 0.05
+            let seek = abs(delta - expected) > (isPlaying ? 1.5 : 0.25)
+            guard started || seek || (isPlaying && expected >= 1 && delta > 0.05) else { return }
+        }
+        carPlayMusicClock = CarPlayMusicClock(
+            requestID: requestID, entryID: entryID, songID: songID, elapsed: currentTime,
+            uptime: uptime, playing: isPlaying, waitingForProgress: transition && isPlaying
+        )
+        guard !snapshotPublished else { return }
+        if !transition, let key = cachedNowPlayingInfoKey,
+           key == currentNowPlayingInfoSnapshotKey(), var info = cachedNowPlayingInfo {
+            setPlaybackPosition(&info, elapsed: currentTime, duration: key.duration)
+            info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+            mediaRemote.nowPlayingInfo = info
+            cachedNowPlayingInfo = info
+            logCarPlayNowPlayingSnapshot(info, event: "publish.musicClock")
+        } else {
+            updateNowPlayingInfo()
+        }
+    }
+
     private func synchronizeSystemPlaybackState(_ state: MPNowPlayingPlaybackState) {
         #if os(iOS) && targetEnvironment(simulator)
-        // Duo 模拟器的 Core Audio 输出运行时，MediaRemote 仍可能把播放会话记为暂停。
         guard #available(iOS 27, *) else { return }
         let mixesWithOthers = AVAudioSession.sharedInstance().categoryOptions.contains(.mixWithOthers)
         let desired: MPNowPlayingPlaybackState = mixesWithOthers ? .stopped : state
@@ -332,10 +390,10 @@ extension AudioPlayerService {
         let changePlaybackPosition: Bool
         let nextTrack: Bool
         let previousTrack: Bool
-        /// Both command pairs share the same two system control slots, so
-        /// only the selected pair may be enabled.
         let skipForward: Bool
         let skipBackward: Bool
+        let skipForwardSeconds: Int
+        let skipBackwardSeconds: Int
         let like: Bool
         let likeIsActive: Bool
         let changeShuffleMode: Bool
@@ -352,7 +410,7 @@ extension AudioPlayerService {
         let actualPlaybackIsActive = isPlaybackActuallyActive
         // 原生播客流由 AVPlayer 自己变速(`applyPlaybackRate`),照实发布;其余系统播放器
         // 只放 1×,要变速会先退回 PCM 引擎。
-        let preferredRate = !isSystemAudioPlaybackActive || systemAudioUsesNativePodcastStream
+        let preferredRate = !isAppleMusicMode && (!isSystemAudioPlaybackActive || systemAudioUsesNativePodcastStream)
             ? Double(requestedPlaybackRate)
             : 1
         let projection = NowPlayingPlaybackProjectionPolicy.projection(
@@ -367,6 +425,42 @@ extension AudioPlayerService {
     func syncRemoteTransportModesIfNeeded() {
         let (projection, _) = currentNowPlayingProjection()
         synchronizeRemoteCommandAvailability(projection)
+    }
+
+    typealias TransportActions = (backward: NowPlayingSkipControlsPolicy.Action, forward: NowPlayingSkipControlsPolicy.Action)
+
+    func transportActions(
+        for content: NowPlayingSkipControlsPolicy.Content, carPlay: CarPlayLayoutConfiguration?
+    ) -> TransportActions {
+        #if os(iOS)
+        let musicUsesSkip = playbackSettings.musicLockScreenUsesSkip
+        #else
+        // 手机的锁屏偏好会经 iCloud 同步，Mac 的音乐媒体键始终切歌。
+        let musicUsesSkip = false
+        #endif
+        return NowPlayingSkipControlsPolicy.actions(
+            content: content, audiobookUsesChapters: playbackSettings.spokenWordLockScreenUsesChapters,
+            musicUsesSkip: musicUsesSkip, backwardSeconds: spokenWordSkipBackwardSeconds,
+            forwardSeconds: spokenWordSkipForwardSeconds, carPlay: carPlay
+        )
+    }
+
+    var remoteTransportActions: TransportActions {
+        let content: NowPlayingSkipControlsPolicy.Content
+        if isLiveRadio { content = .liveRadio }
+        else {
+            switch currentListeningSpace {
+            case .music: content = .music
+            case .spokenWord: content = .audiobook
+            case .podcast: content = .podcast
+            default: content = .other
+            }
+        }
+        #if os(iOS)
+        return transportActions(for: content, carPlay: isCarPlayConnected ? CarPlaySettingsStore.shared.configuration : nil)
+        #else
+        return transportActions(for: content, carPlay: nil)
+        #endif
     }
 
     private func synchronizeRemoteCommandAvailability(
@@ -385,35 +479,27 @@ extension AudioPlayerService {
                     ? PodcastStore.shared.isLiked(episodeID: $0.id)
                     : likeRowID.map { library?.isLiked(songID: $0) ?? false } ?? false
             } ?? false)
-        let skipContent: NowPlayingSkipControlsPolicy.Content = isLiveRadio ? .liveRadio
-            : currentListeningSpace == .podcast ? .podcast
-            : currentItemIsAudiobook ? .audiobook
-            : currentListeningSpace == .music ? .music
-            : .other
         #if os(iOS)
-        // 设置随 iCloud 同步，Mac 的媒体键不跟着手机的锁屏选择变。
-        let musicUsesSkip = playbackSettings.musicLockScreenUsesSkip
         let likeVisible = playbackSettings.lockScreenShowsLike
         #else
-        let musicUsesSkip = false
         let likeVisible = true
         #endif
-        let offersSkipIntervals = NowPlayingSkipControlsPolicy.offersSkipIntervals(
-            content: skipContent,
-            audiobookUsesChapters: playbackSettings.spokenWordLockScreenUsesChapters,
-            musicUsesSkip: musicUsesSkip
-        )
-        let offersTrackNavigation = currentSong != nil
-            && (!isLiveRadio || radioStationOrder.count > 1) && !offersSkipIntervals
+        let actions = remoteTransportActions
+        let canNavigate = currentSong != nil && (!isLiveRadio || radioStationOrder.count > 1)
+        let inSpokenQueue = currentItemIsAudiobook || currentListeningSpace == .podcast
         let availability = RemoteCommandAvailability(
             play: projection.playCommandEnabled,
             pause: projection.pauseCommandEnabled,
             togglePlayPause: currentSong != nil,
             changePlaybackPosition: playbackCapabilities.canSeek,
-            nextTrack: offersTrackNavigation && (!currentItemIsAudiobook || canGoToNextSpokenWordPart),
-            previousTrack: offersTrackNavigation,
-            skipForward: offersSkipIntervals,
-            skipBackward: offersSkipIntervals,
+            nextTrack: canNavigate && actions.forward.skipSeconds == nil
+                && (!inSpokenQueue || (actions.forward == .track ? hasNextBookItem : canGoToNextSpokenWordPart)),
+            previousTrack: canNavigate && actions.backward.skipSeconds == nil
+                && (!inSpokenQueue || actions.backward != .track || hasPreviousBookItem),
+            skipForward: actions.forward.skipSeconds != nil,
+            skipBackward: actions.backward.skipSeconds != nil,
+            skipForwardSeconds: actions.forward.skipSeconds ?? spokenWordSkipForwardSeconds,
+            skipBackwardSeconds: actions.backward.skipSeconds ?? spokenWordSkipBackwardSeconds,
             like: NowPlayingSkipControlsPolicy.showsLike(
                 canLike: canLikeCurrentSong,
                 likeVisible: likeVisible
@@ -435,6 +521,10 @@ extension AudioPlayerService {
         // 本进程是这些属性的唯一写者, 缓存值因此就是系统当前状态。切歌、
         // 队列变化、喜欢状态变化都会让投影变化并立刻写下去。
         guard availability != lastWrittenRemoteCommandAvailability else { return }
+        if availability.skipForwardSeconds != lastWrittenRemoteCommandAvailability?.skipForwardSeconds
+            || availability.skipBackwardSeconds != lastWrittenRemoteCommandAvailability?.skipBackwardSeconds {
+            mediaRemote.setSkipIntervals(forward: availability.skipForwardSeconds, backward: availability.skipBackwardSeconds)
+        }
         lastWrittenRemoteCommandAvailability = availability
         mediaRemote.applyCommandAvailability(availability)
     }

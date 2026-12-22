@@ -1,12 +1,18 @@
 import SwiftUI
 import PrimuseKit
 
-/// 首页顶部换了一面（全部、音乐、电台……）后那一面整块重建时，首屏以下的区块先放同高度的空白，
-/// 换场停稳、滚动停下后再从上到下逐块补建，滚到占位跟前时当场建（规则见 `HomeFaceStagingPolicy`）。
-///
-/// 依据是上次显示这一面时各区块在滚动内容里的位置（`HomeFaceStagingMemory`）。没量过（冷启动第一次、画布宽度变了、
-/// 新打开的区块）就照旧一次建完；编辑版面时不分批。占位只是同高度的空白，滚动记忆照旧落在原处。
+/// 首页切换时用上次量到的高度给屏幕外的区块占位。普通 iPhone 和 iPad 首次展示也能用加载骨架估高，
+/// 接近视口再构造，滑出后保留，防止高度变化反复触发卸载。折叠屏开合会改变栏数，保留完整排版。
 enum HomeFaceStaging {
+    @MainActor static var loadsOnApproach: Bool {
+        #if os(iOS)
+        let idiom = UIDevice.current.userInterfaceIdiom
+        return idiom == .pad || (idiom == .phone && !PMFoldableDevice.isFoldable)
+        #else
+        false
+        #endif
+    }
+
     /// 首页滚动内容的坐标系名字，见 `HomeScrollContentSpace`。
     static let contentSpace = "home.scrollContent"
 
@@ -26,6 +32,8 @@ enum HomeFaceStaging {
         var viewportHeight: CGFloat
         var canvasWidth: CGFloat
         var isEnabled: Bool
+        var estimatedHeight: (@MainActor (HomeSectionKind) -> CGFloat?)? = nil
+        var tabOwner: HomeRefreshCoordinator? = nil
     }
 
     /// 占位离视口下沿还有多远（点，负数是已经露出来了）。不在滚动视图里时当作已经露出来。
@@ -86,28 +94,48 @@ final class HomeFaceStagingSession {
     let isEnabled: Bool
     /// 先占位的区块，按补建先后排。
     let deferredOrder: [HomeSectionKind]
-    private let placeholderHeights: [HomeSectionKind: CGFloat]
-    @ObservationIgnored fileprivate var isPastTransition = false
+    @ObservationIgnored private var placeholderHeights: [HomeSectionKind: CGFloat]
+    @ObservationIgnored private var measured: [HomeSectionKind: CGRect] = [:]
+    private let loadsOnApproach: Bool
+    fileprivate var isPastTransition = false
 
-    init(context: HomeFaceStaging.Context, sections: [HomeSectionKind], memory: HomeFaceStagingMemory = .shared) {
+    init(
+        context: HomeFaceStaging.Context, sections: [HomeSectionKind],
+        memory: HomeFaceStagingMemory = .shared, preserving previous: HomeFaceStagingSession? = nil
+    ) {
         face = context.face
         canvasWidth = context.canvasWidth
-        viewportHeight = context.viewportHeight
+        let estimate = context.isEnabled ? context.estimatedHeight : nil
+        loadsOnApproach = estimate != nil
+        let viewport = context.viewportHeight > 0 || estimate == nil
+            ? context.viewportHeight : CGFloat(HomeLoadingSkeletonPolicy.unmeasuredViewportHeight)
+        viewportHeight = viewport
         isEnabled = context.isEnabled
-        let frames = context.isEnabled && context.viewportHeight > 0
+        let frames = context.isEnabled && viewport > 0
             ? memory.frames(face: context.face, canvasWidth: context.canvasWidth) : [:]
-        let plan = HomeFaceStagingPolicy.plan(
-            tops: sections.map { section in
-                HomeFaceStaging.alwaysBuilt.contains(section) ? nil : frames[section].map { Double($0.minY) }
-            },
-            viewportBottom: Double(context.scrollOffset + context.viewportHeight)
-        )
-        let deferred = plan.deferred.map { sections[$0] }
-        deferredOrder = deferred
-        placeholderHeights = Dictionary(
-            deferred.compactMap { section in frames[section].map { (section, $0.height) } },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let bottom = Double(context.scrollOffset + viewport)
+        var heights: [HomeSectionKind: CGFloat] = [:]
+        var visibleCount = 0
+        let tops = sections.map { section -> Double? in
+            guard !HomeFaceStaging.alwaysBuilt.contains(section) else { return nil }
+            if let estimate {
+                guard let height = estimate(section), height.isFinite, height > 0 else { return nil }
+                visibleCount += 1
+                // 宽画布第一排最多两块。恢复到中途、原尺寸记录又已失效时，不能用估高挪动眼前的内容。
+                guard visibleCount > 2, context.scrollOffset <= 0 || !frames.isEmpty else { return nil }
+                heights[section] = height
+            }
+            if let frame = frames[section], frame.height > 0 {
+                heights[section] = frame.height
+                return Double(frame.minY)
+            }
+            return heights[section] == nil ? nil : bottom
+        }
+        let plan = HomeFaceStagingPolicy.plan(tops: tops, viewportBottom: bottom)
+        deferredOrder = plan.deferred.map { sections[$0] }.filter {
+            previous?.isBuilt($0) != true || $0.isCrossSpace
+        }
+        placeholderHeights = heights
     }
 }
 
@@ -124,7 +152,23 @@ extension HomeFaceStagingSession {
 
     func record(_ section: HomeSectionKind, frame: CGRect, memory: HomeFaceStagingMemory = .shared) {
         guard isEnabled else { return }
+        if loadsOnApproach, deferredOrder.contains(section) { measured[section] = frame }
         memory.record(face: face, canvasWidth: canvasWidth, section: section, frame: frame)
+    }
+
+    /// 仅在切走底栏标签时收回已经浏览过的远端区块。滚动期间保持挂载，
+    /// 并保留当前页及其上方的所有内容，返回时滚动锚点和已量好的总高度不变。
+    func leaveTab(scrollY: CGFloat) {
+        guard loadsOnApproach, !released.isEmpty, viewportHeight > 0, scrollY.isFinite else { return }
+        let bottom = max(0, scrollY) + viewportHeight * (1 + CGFloat(HomeFaceStagingPolicy.approachFraction))
+        var remaining = released
+        for section in released {
+            guard let frame = measured[section], frame.minY.isFinite, frame.minY > bottom,
+                  frame.height.isFinite, frame.height > 0 else { continue }
+            placeholderHeights[section] = frame.height
+            remaining.remove(section)
+        }
+        if remaining.count != released.count { released = remaining }
     }
 
     /// 这一面还是不是眼下选中的那一面。换到别的面之后，滚动位置跳到那一面记着的地方，正在退场的这一面的占位
@@ -134,13 +178,9 @@ extension HomeFaceStagingSession {
         return (stored.isEmpty ? "overview" : stored) == face
     }
 
-    func approach(_ section: HomeSectionKind, distanceBelowViewport: CGFloat) {
-        guard isCurrentFace, HomeFaceStagingPolicy.buildsOnApproach(
-            distanceBelowViewport: Double(distanceBelowViewport),
-            viewportHeight: Double(viewportHeight),
-            isPastTransition: isPastTransition
-        ) else { return }
-        release(section)
+    func approach(_ section: HomeSectionKind) {
+        // 系统筛选可能已不可用而回落到「全部」，此时存档值不代表当前页面。
+        if loadsOnApproach || isCurrentFace { release(section) }
     }
 
     func release(_ section: HomeSectionKind) {
@@ -156,6 +196,7 @@ extension HomeFaceStagingSession {
         try? await Task.sleep(for: .seconds(HomeFaceStaging.transitionDuration))
         guard !Task.isCancelled else { return }
         isPastTransition = true
+        guard !loadsOnApproach else { return }
         let builtEarly = released.count
         for section in deferredOrder where !released.contains(section) {
             await UserScrollActivityMonitor.shared.waitUntilSettled()
@@ -177,9 +218,10 @@ extension HomeFaceStagingSession {
 struct HomeStagedSections<Row: View>: View {
     let layout: AnyLayout
     let sections: [HomeSectionKind]
+    private let staging: HomeFaceStaging.Context
     let wideSpan: (HomeSectionKind) -> Bool?
     @ViewBuilder let row: (HomeSectionKind) -> Row
-    @State private var session: HomeFaceStagingSession
+    @State private var session: HomeFaceStagingSession?
 
     init(
         layout: AnyLayout,
@@ -190,22 +232,32 @@ struct HomeStagedSections<Row: View>: View {
     ) {
         self.layout = layout
         self.sections = sections
+        self.staging = staging
         self.wideSpan = wideSpan
         self.row = row
-        // 只在这一面第一次建出来时用到；之后首页重画传进来的新值被 SwiftUI 丢掉，这一面一直用最初那一份。
-        _session = State(initialValue: HomeFaceStagingSession(context: staging, sections: sections))
     }
 
     var body: some View {
-        layout {
+        // 页面身份保留时也要从首帧起按新筛选记位置，两个筛选各自恢复滚动高度。
+        let current: HomeFaceStagingSession
+        if let session, session.face == staging.face {
+            current = session
+        } else {
+            current = HomeFaceStagingSession(context: staging, sections: sections, preserving: session)
+        }
+        return layout {
             ForEach(sections) { section in
-                HomeStagedSectionSlot(section: section, session: session) {
+                HomeStagedSectionSlot(section: section, session: current) {
                     row(section)
                 }
                 .layoutValue(key: HomeWideSpanLayoutKey.self, value: wideSpan(section))
             }
         }
-        .task { await session.buildDeferredSections() }
+        .onChange(of: staging.face, initial: true) { _, _ in
+            session = current
+            staging.tabOwner?.tabSections = current
+        }
+        .task(id: current.face) { await current.buildDeferredSections() }
     }
 }
 
@@ -223,14 +275,20 @@ private struct HomeStagedSectionSlot<Content: View>: View {
                     session.record(section, frame: frame)
                 }
         } else {
+            let viewport = Double(session.viewportHeight)
+            let settled = session.isPastTransition
             Color.clear
                 .frame(height: session.placeholderHeight(section))
                 .accessibilityHidden(true)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    HomeFaceStaging.distanceBelowViewport(proxy)
-                } action: { distance in
-                    session.approach(section, distanceBelowViewport: distance)
+                .onGeometryChange(for: Bool.self) { proxy in
+                    HomeFaceStagingPolicy.buildsOnApproach(
+                        distanceBelowViewport: Double(HomeFaceStaging.distanceBelowViewport(proxy)),
+                        viewportHeight: viewport, isPastTransition: settled
+                    )
+                } action: { near in
+                    if near { session.approach(section) }
                 }
+                .id(ObjectIdentifier(session))
         }
     }
 }

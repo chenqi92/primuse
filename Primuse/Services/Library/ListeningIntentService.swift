@@ -4,6 +4,7 @@ import SwiftUI
 import PrimuseKit
 
 enum HomeRecommendationPause: Hashable {
+    case tabSwitch
     case player(UUID)
     case applicationBackground
 }
@@ -256,8 +257,9 @@ extension ListeningIntentService {
         let releaseGeneration = profileReleaseGeneration
         let startedAt = ProcessInfo.processInfo.systemUptime
         refreshTask = Task { @MainActor [weak self, weak library] in
-            // 播放记录按内容判定要一批读歌,在主线程外做(冷启动时在主线程上要卡两三百毫秒)。
-            let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
+            #if os(iOS)
+            await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
+            #endif
             let cancelled = OSAllocatedUnfairLock(initialState: false)
             let isCancelled: @Sendable () -> Bool = { cancelled.withLock { $0 } }
             var outcome: LightingResult??
@@ -267,10 +269,11 @@ extension ListeningIntentService {
             } else {
                 resolvedReader = await library?.catalogReaderCaughtUp()
             }
-            if let resolvedReader {
+            if !Task.isCancelled, let resolvedReader {
+                let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
                 do {
                     let fromCatalog = try await withTaskCancellationHandler {
-                        try await resolvedReader.read { catalog -> LightingResult? in
+                        try await resolvedReader.read(qos: .utility) { catalog -> LightingResult? in
                             let job = HeavyJobLedger.begin("intents.lighting")
                             defer { HeavyJobLedger.end(job) }
                             return try Self.lighting(
@@ -292,6 +295,9 @@ extension ListeningIntentService {
                 }
             }
             let computed = outcome ?? nil
+            #if os(iOS)
+            await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
+            #endif
             guard let self else { return }
             self.refreshTask = nil
             let result = Task.isCancelled || !self.refreshPauses.isEmpty ? nil : computed

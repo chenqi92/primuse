@@ -5,6 +5,19 @@ import XCTest
 /// 首页几份设置的解码缓存：给的与直接解的一样，存档一变就换成新解出来的。
 @MainActor
 final class HomeConfigurationDecodeCacheTests: XCTestCase {
+    func testSchemeFollowsEditsAndSwitchingBackToClassic() {
+        let scheme = HomeFreeformScheme(id: "custom", name: "Home", showsSpaceFilterBar: true)
+        var workspace = HomeFreeformWorkspace(activeMode: .freeform(schemeID: scheme.id), schemes: [scheme])
+        let original = workspace.encoded()
+        XCTAssertEqual(HomeConfigurationDecodeCache.activeScheme(original), scheme)
+        workspace.schemes[0].showsSpaceFilterBar = false
+        XCTAssertEqual(HomeConfigurationDecodeCache.activeScheme(workspace.encoded())?.showsSpaceFilterBar, false)
+        workspace.activeMode = .classic
+        XCTAssertNil(HomeConfigurationDecodeCache.activeScheme(workspace.encoded()))
+        XCTAssertNil(HomeConfigurationDecodeCache.activeScheme("{"))
+        XCTAssertEqual(HomeConfigurationDecodeCache.activeScheme(original), scheme)
+    }
+
     func testFilterBarMatchesDirectDecodingAndFollowsChanges() {
         let reordered = HomeFilterBarConfiguration(order: [.radio, .music, .spokenWord, .podcast, .ambient], hidden: [.podcast])
             .encoded()

@@ -5,6 +5,12 @@ import SwiftUI
 /// 转轮的「发现」一面:从这首歌出发。这张专辑(点曲目直接放)、这位艺人在曲库里的其他专辑和歌、相似歌曲
 /// (本机算法加 Last.fm 命中的曲库内歌曲),有简介时各露几行。
 struct NowPlayingCarouselExploreFace: View {
+    /// 本地曲目和缓存先显示。离开这一面会取消对应的视图任务，连划时不反复启动补全和相似检索。
+    static func canStartLookup() async -> Bool {
+        await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 1.25)
+        return !Task.isCancelled
+    }
+
     let context: NowPlayingCarouselFaceContext
     let appearance: NowPlayingAppearance
     let state: NowPlayingCarouselState
@@ -185,6 +191,7 @@ private struct NowPlayingCarouselAlbumCard: View {
                 if album == nil { remoteCompletion = nil }
                 return
             }
+            guard await NowPlayingCarouselExploreFace.canStartLookup() else { return }
             let outcome = await ServerAlbumCompletionService.loadAlbumCompletion(
                 album: album,
                 librarySongs: localTracks,
@@ -196,7 +203,8 @@ private struct NowPlayingCarouselAlbumCard: View {
             if !Task.isCancelled { remoteCompletion = outcome.completion }
         }
         .task(id: importKey) {
-            guard isSettled, let subject, LibraryInsightStore.isIntroducible(subject) else { return }
+            guard isSettled, let subject, LibraryInsightStore.isIntroducible(subject),
+                  await NowPlayingCarouselExploreFace.canStartLookup() else { return }
             await LibraryInsightWriteback.importIfAvailable(
                 subject: subject,
                 songs: tracks,
@@ -392,7 +400,8 @@ private struct NowPlayingCarouselArtistCard: View {
             }
         }
         .task(id: importKey) {
-            guard isSettled, let subject, LibraryInsightStore.isIntroducible(subject) else { return }
+            guard isSettled, let subject, LibraryInsightStore.isIntroducible(subject),
+                  await NowPlayingCarouselExploreFace.canStartLookup() else { return }
             await LibraryInsightWriteback.importIfAvailable(
                 subject: subject,
                 songs: songs,
@@ -659,11 +668,7 @@ private struct NowPlayingCarouselSimilarCard: View {
             localResults = cached
             return
         }
-        // 整库扫描在主线程上,只在停稳后才算,转动途中不卡。歌曲模型放掉了:在曲库目录建的特征表上、主线程外算(R1);
-        // 目录答不了时不占用模型、不记成「没有相似的歌」,这一面留在加载中。
-        guard isSettled else { return }
-        await Task.yield()
-        guard !Task.isCancelled else { return }
+        guard isSettled, await NowPlayingCarouselExploreFace.canStartLookup() else { return }
         guard let computed = await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .unanswered),
               !Task.isCancelled else { return }
         state.similarResults[seed.id] = computed
@@ -676,7 +681,8 @@ private struct NowPlayingCarouselSimilarCard: View {
             lastFmSongs = cached
             return
         }
-        guard isSettled, !LastFmCredentialsStore.effectiveAPIKey().isEmpty else { return }
+        guard isSettled, !LastFmCredentialsStore.effectiveAPIKey().isEmpty,
+              await NowPlayingCarouselExploreFace.canStartLookup() else { return }
         isLoadingLastFm = true
         defer { isLoadingLastFm = false }
         // 歌曲模型放掉了:在曲库目录里对(R1);目录答不了时不对,也不记成「没有」。

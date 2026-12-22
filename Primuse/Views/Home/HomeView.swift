@@ -17,11 +17,13 @@ extension EnvironmentValues {
     }
 }
 
-/// Task handles are operational state, not rendering state. Keeping them in
-/// `@State` made every debounce cancellation/replacement invalidate HomeView,
-/// defeating the debounce while background metadata batches were arriving.
+/// 调度和滚动位置不参与渲染，避免每次去抖或滚动都重画首页。
 @MainActor
 final class HomeRefreshCoordinator {
+    weak var tabSections: HomeFaceStagingSession?
+    var scrollY: CGFloat = 0
+    var scrollOffsets: [String: CGFloat] = [:]
+    private var presentation = 0
     var debounceTask: Task<Void, Never>?
     /// 歌单变化的刷新。和资料库版本的去抖分开: 那边每次都会取消重来。
     var playlistRefreshTask: Task<Void, Never>?
@@ -34,13 +36,21 @@ final class HomeRefreshCoordinator {
     /// 曲库没变时沿用上次的，不为这个把整库再走两遍；只重排跟听歌记录有关的顶部封面和最近播放。
     var highlightsBase: HomeHighlightsBase?
 
+    /// 已有内容时先让连续切页结束。场景和筛选回调启动的任务不一定随视图取消，
+    /// 离开后即使很快回到同一页，也不能让前一次等待中的刷新落到这一次。
+    func waitForRefresh(after delay: Duration) async -> Bool {
+        let current = presentation
+        do { try await Task.sleep(for: delay) } catch { return false }
+        guard current == presentation else { return false }
+        await UserScrollActivityMonitor.shared.waitUntilSettled()
+        return !Task.isCancelled && current == presentation
+    }
+
     func cancelAll() {
-        debounceTask?.cancel()
-        playlistRefreshTask?.cancel()
+        presentation &+= 1
+        cancelPendingRefreshes()
         recommendationTask?.cancel()
         libraryHighlightsTask?.cancel()
-        debounceTask = nil
-        playlistRefreshTask = nil
         recommendationTask = nil
         libraryHighlightsTask = nil
         pendingSignature = nil
@@ -63,12 +73,6 @@ struct HomeHighlightsBase {
     let key: LibraryKey
     let latestAdded: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs cached for Home highlights
     let albumTiles: [HomeView.HomeAlbumTile]
-}
-
-@MainActor
-private final class HomeScrollMemory {
-    var currentY: CGFloat = 0
-    var offsets: [String: CGFloat] = [:]
 }
 
 /// Small, disposable projection of the last complete home page. The library
@@ -1503,7 +1507,7 @@ struct HomeView: View {
 
     private var activeFreeformScheme: HomeFreeformScheme? {
         guard !editorMode else { return nil }
-        return HomeFreeformWorkspace.decode(homeFreeformRawValue).activeFreeformScheme
+        return HomeConfigurationDecodeCache.activeScheme(homeFreeformRawValue)
     }
 
     /// 筛选胶囊的顺序与显隐,在首页编辑的「顶部切换」里调。
@@ -1689,7 +1693,7 @@ struct HomeView: View {
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("home.page." + (activeHomeFilter?.rawValue ?? "overview"))
                                 .modifier(HomeFaceSwitchEntry(motion: homeFaceSwitchMotion, face: activeHomeFilter?.rawValue ?? "overview"))
-                                .id(activeHomeFilter?.rawValue ?? "overview")
+                                .id(homeFaceSwitchMotion.pageID(for: activeHomeFilter, isPhone: isPhoneIdiom))
                                 .transition(homeFaceTransition)
                         }
                     }
@@ -1709,13 +1713,13 @@ struct HomeView: View {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 max(0, geometry.contentOffset.y + geometry.contentInsets.top)
             } action: { _, value in
-                homeScrollMemory.currentY = value
+                refreshCoordinator.scrollY = value
             }
             .onChange(of: activeHomeFilter) { _, filter in
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
-                    homeScrollPosition.scrollTo(y: homeScrollMemory.offsets[filter?.rawValue ?? "overview"] ?? 0)
+                    homeScrollPosition.scrollTo(y: refreshCoordinator.scrollOffsets[filter?.rawValue ?? "overview"] ?? 0)
                 }
             }
         }
@@ -1776,6 +1780,7 @@ struct HomeView: View {
     private var observedHomeContent: some View {
         homeSettingsObservedContent
         .onAppear {
+            if !editorMode { model.visibleRefresh = refreshCoordinator }
             isHomeVisible = true
             isSceneActive = scenePhase == .active
             startupPlayback.setContext(isVisible: true, isActive: isSceneActive)
@@ -1818,6 +1823,7 @@ struct HomeView: View {
         }
         .onDisappear {
             isHomeVisible = false
+            if model.visibleRefresh === refreshCoordinator { model.visibleRefresh = nil }
             startupPlayback.setContext(isVisible: false, isActive: false)
             refreshCoordinator.cancelAll()
         }
@@ -1965,18 +1971,13 @@ struct HomeView: View {
     @State private var homeSwipeMotion = HomeFilterSwipeMotion()
     @State private var homeFaceSwitchMotion = HomeFaceSwitchMotion()
     @State private var homeScrollPosition = ScrollPosition(edge: .top)
-    @State private var homeScrollMemory = HomeScrollMemory()
     @State private var homeOverviewPull = HomePullToOverviewState()
     /// 书架分好的组。顶部切到电台、有声书时「全部」那一面整块卸下,分组结果放在这一层才留得住,
     /// 切回来书相关的区块不再先空着再弹出来;「有声书」那一面也用同一份(#283)。
     @State private var spokenWordBooks = SpokenWordBooksModel()
     /// 有源在扫描。扫描期间资料库版本驱动的重算放宽到更长的最小间隔。
     @State private var isLibraryScanning = false
-    // Debounce for `searchRevision`-driven refreshes. MusicLibrary bumps
-    // `searchRevision` on *every* upsert batch during a scan, so a large
-    // library scan would otherwise fire refreshHomeSnapshot() dozens
-    // of times — each one a full main-thread resort/regroup/recommend.
-    // Coalesce the storm and only recompute once it settles.
+    // 扫描的每个批次都会更新 searchRevision，合并后再算首页快照。
     @State private var refreshCoordinator = HomeRefreshCoordinator()
 
     // Owned by ContentView so navigation can discard the page without losing
@@ -1985,6 +1986,7 @@ struct HomeView: View {
     @Observable
     final class Model: ObservableObject {
         var snapshot = HomeSnapshot()
+        @ObservationIgnored weak var visibleRefresh: HomeRefreshCoordinator?
         @ObservationIgnored fileprivate var startupScope: StartupScope?
         @ObservationIgnored fileprivate var startupPrewarm: Task<Void, Never>?
         var isPrepared = false
@@ -2177,10 +2179,7 @@ struct HomeView: View {
         }
     }
 
-    /// 首页各区块。宽画布(Duo 内屏横握)上排成两栏:按高度分进左右两栏、底部尽量齐平,各栏按紧凑宽度(手机)排版。
-    ///
-    /// 单栏与两栏用 `AnyLayout` 互换而不是换一棵视图树:开合、转屏时区块保持原来的身份,
-    /// 从原位置滑到新位置,横滑区块滚到的位置、长按菜单的宿主都留着。
+    /// 用 AnyLayout 在单栏与宽画布间切换，保留每块的横滑位置和长按菜单宿主。
     private func homeSections(_ books: SpokenWordLibrarySnapshot) -> some View {
         let twoColumns = usesTwoColumnHome
         let sectionLayout = homeLayout
@@ -2194,20 +2193,25 @@ struct HomeView: View {
         let layout = !editorMode && wideSpans != nil
             ? AnyLayout(HomeWideBandsLayout(spacing: 24))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
-        // 换到这一面时首屏以下的区块先占位、停稳后再补建,见 `HomeFaceStaging`。
         let face = activeHomeFilter?.rawValue ?? "overview"
-        return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder, staging: .init(
-            face: face, scrollOffset: homeScrollMemory.offsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
-            canvasWidth: homeCanvas.width, isEnabled: !editorMode
-        ), wideSpan: { editorMode ? nil : span($0) }) { section in
+        func estimate(_ section: HomeSectionKind) -> CGFloat? {
+            guard showsSectionInLoadingSkeleton(section) else { return nil }
+            let width = max(120, homeCanvas.width / (span(section) == false ? 2 : 1) - 40)
+            return loadingSkeletonBlock(for: section, contentWidth: width).estimatedHeight(contentWidth: width)
+        }
+        let staging = HomeFaceStaging.Context(
+            face: face, scrollOffset: refreshCoordinator.scrollOffsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
+            canvasWidth: homeCanvas.width, isEnabled: !editorMode, estimatedHeight: HomeFaceStaging.loadsOnApproach ? estimate : nil,
+            tabOwner: isPhoneIdiom && !editorMode ? refreshCoordinator : nil
+        )
+        return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder,
+                                  staging: staging, wideSpan: { editorMode ? nil : span($0) }) { section in
             homeSectionRow(section, books: books, previewSpan: editorMode && showStartListening ? span(section) : nil)
                 // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
                 .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
                 // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
                 .pmEntrance(
-                    delay: HomeColdStartEntrance.delay(
-                        forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1
-                    ),
+                    delay: HomeColdStartEntrance.delay(forStep: (sectionOrder.firstIndex(of: section) ?? 0) + 1),
                     rise: HomeColdStartEntrance.rise,
                     isActive: revealsEntrance
                 )
@@ -2220,7 +2224,6 @@ struct HomeView: View {
         .transformEnvironment(\.pmVerticalBarOverlap) { overlap in
             if twoColumns { overlap = 0 }
         }
-        // iPhone Duo 开合、转屏时单栏 ⇄ 宽画布:各区块从原位置滑到新位置。
         .pmLayoutSwitchAnimation(!editorMode && wideSpans != nil)
     }
 
@@ -3017,7 +3020,7 @@ struct HomeView: View {
         homeFaceSwitchMotion.begin(from: activeHomeFilter, to: space, spaces: homeFilterSpaces, swipeDirection: swipeDirection,
                                    isRightToLeft: layoutDirection == .rightToLeft, reduceMotion: reduceMotion)
         homeFaceSwipeDirection = swipeDirection
-        homeScrollMemory.offsets[activeHomeFilter?.rawValue ?? "overview"] = homeScrollMemory.currentY
+        refreshCoordinator.scrollOffsets[activeHomeFilter?.rawValue ?? "overview"] = refreshCoordinator.scrollY
         if reduceMotion {
             homeFilter = space
             homeSwipeMotion.target = nil
@@ -3176,8 +3179,7 @@ struct HomeView: View {
         )
         refreshCoordinator.debounceTask?.cancel()
         refreshCoordinator.debounceTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
+            guard await refreshCoordinator.waitForRefresh(after: .seconds(delay)) else { return }
             refreshHomeSnapshot()
         }
     }
@@ -3191,11 +3193,7 @@ struct HomeView: View {
         }
     }
 
-    /// Playlist mutations don't go through the scan debounce, otherwise a batch
-    /// add leaves the home card stale. They are not rare during a sync though:
-    /// server playlists land one at a time at the end of a scan, and refreshing
-    /// the whole page for each of them meant dozens of full recomputes in a few
-    /// seconds. Throttle to one short trailing refresh that reads the latest state.
+    /// 歌单有独立的短延时，批量添加不用等扫描；多个服务端歌单依次落地时合并刷新。
     private func refreshHomeSnapshotForPlaylistChange() {
         guard model.isPrepared else { return }
         guard isSceneActive, isHomeVisible, !playerCoversContent else {
@@ -3208,8 +3206,7 @@ struct HomeView: View {
         let elapsed = refreshCoordinator.lastRefreshAt.map { Date().timeIntervalSince($0) }
         let delay = LibraryDerivedRefreshPolicy.playlistDelay(sinceLastRefresh: elapsed)
         refreshCoordinator.playlistRefreshTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
+            guard await refreshCoordinator.waitForRefresh(after: .seconds(delay)) else { return }
             refreshCoordinator.playlistRefreshTask = nil
             refreshHomeSnapshot()
         }
@@ -3238,14 +3235,14 @@ struct HomeView: View {
         )
     }
 
-    /// 先把已有快照交给 SwiftUI 画出首帧，再检查资料库是否需要刷新。
-    /// `.task` 在 tab 切入时会先同步执行到第一个 suspension point；旧实现
-    /// 直接在这里做全库计算，导致导航动画必须等计算结束才显示首页。
+    /// 切回时先画缓存。歌单排序、收藏和启动快照转正式内容都可能读目录，不能抢第一帧。
     private func refreshHomeSnapshotAfterPresentationIfNeeded() async {
         isHomeVisible = true
         guard showsMusicHomeSnapshot else { return }
-        if model.isPrepared, model.snapshot.playlistSection.needsRefresh(library, order: playlistOrder) {
-            updateHomeFavorites()
+        if model.isPrepared {
+            let delay: Duration = model.signature == nil ? .zero : .milliseconds(180)
+            guard await refreshCoordinator.waitForRefresh(after: delay), showsMusicHomeSnapshot else { return }
+            if model.snapshot.playlistSection.needsRefresh(library, order: playlistOrder) { updateHomeFavorites() }
         }
         // 6c: 歌曲模型放掉之后(目录读得到)与装着时一样刷新,只是改从曲库目录读;只有第一次发布之前走启动快照。
         let refreshesFully = library.isReady || Self.refreshesFromTheCatalog(library)
@@ -3267,10 +3264,6 @@ struct HomeView: View {
             return
         }
 
-        try? await Task.sleep(for: .milliseconds(180))
-        // 刚收起播放页、切页转场还在走、正在滑时先等停稳（最多几秒），首页露出来之后再重算。
-        await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 5)
-        guard !Task.isCancelled else { return }
         refreshHomeSnapshot()
     }
 
@@ -3949,6 +3942,7 @@ struct HomeView: View {
                         highlights.latestAdded
                     )
                 } catch {
+                    if error is CancellationError { return nil }
                     plog("🏠 library highlights catalog read failed (\(error))")
                     return nil
                 }

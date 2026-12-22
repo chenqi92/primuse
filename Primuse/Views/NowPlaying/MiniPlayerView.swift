@@ -15,6 +15,7 @@ struct MiniPlayerView: View {
     static let artworkSize: CGFloat = 30
     static let artworkCornerRadius: CGFloat = 6
     static let horizontalPadding: CGFloat = 16
+    static let willTraverse = Notification.Name("Primuse.miniPlayerWillTraverse")
 
     /// 全宽迷你条（贴着标签栏的那一条）里缩略图的位置：靠行首、上下居中。播放页的大封面从这里飞出去、收起时落回来。
     static func artworkFrame(inBar bar: CGRect, isRightToLeft: Bool) -> CGRect {
@@ -170,6 +171,7 @@ private struct MiniPlayerLandingPop: ViewModifier {
 
 struct MiniPlayerSwipeContent: View {
     @AppStorage(PlayerAppearancePreferences.miniPlayerLyricsKey) private var miniPlayerLyrics = false
+    @AppStorage(PlayerAppearancePreferences.miniPlayerArtistInGapsKey) private var showsArtistInGaps = false
     var onTap: () -> Void
     var artworkSize: CGFloat
     var artworkCornerRadius: CGFloat
@@ -291,7 +293,13 @@ struct MiniPlayerSwipeContent: View {
                         if miniPlayerLyrics,
                            FloatingLyricsService.shared.songID == song.id,
                            FloatingLyricsService.shared.hasTimedLyrics {
-                            MiniPlayerLyricsSubtitle(artist: artist)
+                            // 没有歌手名时也保留前奏的行高，第一句出现时歌名不会跳动。
+                            Text(verbatim: miniPlayerLyric ?? artist)
+                                .font(.caption2)
+                                .lineLimit(1)
+                                .foregroundStyle(.secondary)
+                                .contentTransition(.opacity)
+                                .accessibilityIdentifier("miniPlayerLyricLine")
                         } else if !artist.isEmpty {
                             MarqueeText(text: artist, font: .caption2, isPaused: scenePhase != .active)
                                 .foregroundStyle(.secondary)
@@ -340,6 +348,11 @@ struct MiniPlayerSwipeContent: View {
         }
     }
 
+    private var miniPlayerLyric: String? {
+        let lyrics = FloatingLyricsService.shared
+        return showsArtistInGaps ? lyrics.presentation.current : lyrics.miniPlayerLine
+    }
+
     private var accessibilityLabel: String {
         var parts = [
             String(localized: "now_playing"),
@@ -357,7 +370,7 @@ struct MiniPlayerSwipeContent: View {
         }
         if miniPlayerLyrics, !isSpokenWord, !player.isLiveRadio,
            FloatingLyricsService.shared.songID == player.currentSong?.id,
-           let line = FloatingLyricsService.shared.presentation.current {
+           let line = miniPlayerLyric {
             parts.append(line)
         } else if let song = player.currentSong,
                   let artist = library.artistDisplayName(for: song),
@@ -423,6 +436,7 @@ struct MiniPlayerSwipeContent: View {
         #if DEBUG
         PlayerUIUpdateDiagnostics.begin(action == .next ? "miniSwipeNext" : "miniSwipePrevious")
         #endif
+        NotificationCenter.default.post(name: MiniPlayerView.willTraverse, object: player)
         Task { @MainActor in
             let didAdvance = switch action {
             case .previous:
@@ -934,6 +948,7 @@ struct MiniPlayerTransportControls: View {
             } else if showsNextButton && (!player.isLiveRadio || player.canSwitchRadioStation) {
                 Button {
                     PMHaptics.transportTapped()
+                    NotificationCenter.default.post(name: MiniPlayerView.willTraverse, object: player)
                     Task { await player.next() }
                 } label: {
                     Image(systemName: "forward.fill")

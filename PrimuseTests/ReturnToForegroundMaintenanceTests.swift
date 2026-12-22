@@ -184,6 +184,62 @@ final class ReturnToForegroundMaintenanceTests: LibraryReleasedTwinTestCase {
 
     // MARK: Real work
 
+    func testUnrelatedScanBatchesBackOffButTheExactIDBypassesTheWait() async throws {
+        let (directory, identities) = try await pendingIdentityFixture("dl5-burst", arrive: false)
+        let library = try await catalogLaunch(directory, "dl5-burst-catalog")
+        defer { library.suspendPendingIdentityResolution() }
+        let original = outcome(library)
+        library.schedulePendingIdentityFlush(after: .zero)
+        try await waitFor { library.pendingIdentityCatalogMiss != nil }
+        let deadline = try XCTUnwrap(library.pendingIdentityCatalogMiss?.retryAt)
+        for i in 0..<2 {
+            let unrelated = Song(id: "unrelated-\(i)", title: "Unrelated \(i)", fileFormat: .flac,
+                                 filePath: "/else/\(i).flac", sourceID: Self.sourceA)
+            library.addSongs([unrelated], affectedSourceIDs: [Self.sourceA], pruneMissingSongs: false)
+            await library.waitForPendingIndex()
+            await library.waitForCatalogMirror()
+            MusicLibrary.launchMaintenanceEventsForTesting = []
+            library.schedulePendingIdentityFlush(after: .zero)
+            try await waitFor { self.events(.pendingIdentities).contains("waiting") }
+            XCTAssertTrue(events(.pendingIdentities).contains("waiting"))
+            XCTAssertFalse(events(.pendingIdentities).contains("without the song model"))
+            XCTAssertEqual(library.pendingIdentityCatalogMiss?.retryAt, deadline, "a later batch cannot postpone the retry")
+            XCTAssertEqual(outcome(library), original)
+        }
+        let arriving = identities.arriving[0]
+        library.addSongs([arriving], affectedSourceIDs: [Self.sourceA], pruneMissingSongs: false)
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        library.schedulePendingIdentityFlush(after: .zero)
+        try await waitFor { library.recentPlaybackSongIDsForSync.first == arriving.id }
+        XCTAssertEqual(library.pendingHistoryIdentitiesForTesting.count, 2)
+        XCTAssertTrue(library.rawSongIDs(forPlaylist: Self.playlistID).contains(arriving.id))
+        XCTAssertNil(library.pendingIdentityCatalogMiss)
+    }
+
+    func testLastScanBatchStillRetriesTitleMatchWithoutAnotherCatalogChange() async throws {
+        let (directory, identities) = try await pendingIdentityFixture("dl5-trailing", arrive: false)
+        let library = try await catalogLaunch(directory, "dl5-trailing-catalog")
+        defer { library.suspendPendingIdentityResolution() }
+        library.schedulePendingIdentityFlush(after: .zero)
+        try await waitFor { library.pendingIdentityCatalogMiss != nil }
+        let miss = try XCTUnwrap(library.pendingIdentityCatalogMiss)
+        let arriving = identities.arriving[1]
+        library.addSongs([arriving], affectedSourceIDs: [Self.sourceA], pruneMissingSongs: false)
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        library.pendingIdentityCatalogMiss = .init(identities: miss.identities, exactIDOnly: miss.exactIDOnly,
+            catalog: miss.catalog, attempts: miss.attempts, retryAt: .now + .seconds(1))
+        MusicLibrary.launchMaintenanceEventsForTesting = []
+        library.schedulePendingIdentityFlush(after: .zero)
+        try await waitFor { library.recentPlaybackSongIDsForSync.first == arriving.id }
+        XCTAssertTrue(events(.pendingIdentities).contains("waiting"))
+        XCTAssertEqual(events(.pendingIdentities).filter { $0 == "without the song model" }.count, 1)
+        XCTAssertEqual(library.pendingHistoryIdentitiesForTesting.count, 2)
+        XCTAssertTrue(library.rawSongIDs(forPlaylist: Self.playlistID).contains(arriving.id))
+        XCTAssertFalse(library.rawSongIDs(forPlaylist: Self.playlistID).contains("remote-arrive-2"))
+    }
+
     func testIdentitiesThatNowResolveAreResolvedFromTheCatalogAndPersistAcrossRelaunch() async throws {
         let (directory, identities) = try await pendingIdentityFixture("dl5-arrive", arrive: true)
         let candidate = try await catalogLaunch(directory, "dl5-arrive-never")

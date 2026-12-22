@@ -196,6 +196,8 @@ public enum NowPlayingMenuItem: String, CaseIterable, Codable, Hashable, Identif
     case lyricsMotion
     case sleepTimer
     case equalizer
+    case audioEffects
+    case mixWithOthers
     case musicHaptics
     case playbackRate
     case pitch

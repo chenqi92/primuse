@@ -105,6 +105,7 @@ struct NowPlayingAudioTagRow: View {
     @State private var showsDetails = false
     #if os(iOS)
     @State private var pendingDestination: (() -> Void)?
+    @State private var inspection: TrackInspectionRequest?
     #endif
 
     /// 来源名与均衡器名最宽到这里,再长就截断。
@@ -207,6 +208,9 @@ struct NowPlayingAudioTagRow: View {
             }
         }
         #if os(iOS)
+        .sheet(item: $inspection) { item in
+            TrackInspectionScreen(request: item) { inspection = nil }
+        }
         .onChange(of: song.id) { showsDetails = false }
         .onChange(of: song.sourceID) { showsDetails = false }
         #endif
@@ -423,6 +427,12 @@ struct NowPlayingAudioTagRow: View {
                 .foregroundStyle(.secondary)
             }
             #if os(iOS)
+            TrackInspectionButton(song: song) { request in
+                pendingDestination = { inspection = request }
+                showsDetails = false
+            }
+            .font(.subheadline.weight(.medium))
+            .buttonStyle(.borderless)
             if let actions = quickActions?(), actions.isCurrent {
                 NowPlayingAudioActionButtons(actions: actions) { destination in
                     pendingDestination = destination

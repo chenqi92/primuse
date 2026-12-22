@@ -77,18 +77,20 @@ extension DebugAutoplayLookup {
             let lyrics: String
         }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AlbumEvidence")
-        let data = try? Data(contentsOf: directory.appendingPathComponent("metadata.json"))
+        let longQueue = ProcessInfo.processInfo.environment["PRIMUSE_EVIDENCE_LONG_QUEUE"] == "1"
+        let data = longQueue ? nil : try? Data(contentsOf: directory.appendingPathComponent("metadata.json"))
         let album = data.flatMap { try? JSONDecoder().decode(Album.self, from: $0) }
         let titles = Array((album?.titles ?? []).prefix(16))
         let lyrics = album?.lyrics ?? "[00:00.00]A paper lantern follows the quiet river"
-        let tracks = titles.isEmpty ? (1...8).map { "Track \($0)" } : titles
+        let tracks = titles.isEmpty ? (1...(longQueue ? 16 : 8)).map { "Track \($0)" } : titles
+        let sharedCover = longQueue ? geometryCover().pngData() : nil
         var songs: [Song] = []
         let first = tracks.indices.contains(track) ? track : 0
         for index in [first] + tracks.indices.filter({ $0 != first }) {
-            let id = "album-evidence-\(index)"
+            let id = longQueue ? "queue-evidence-\(index)" : "album-evidence-\(index)"
             let url = directory.appendingPathComponent(String(index))
             var cover: String?
-            if let data = try? Data(contentsOf: url.appendingPathExtension("png")) {
+            if let data = sharedCover ?? (try? Data(contentsOf: url.appendingPathExtension("png"))) {
                 cover = await MetadataAssetStore.shared.storeCover(data, for: id)
             }
             _ = await MetadataAssetStore.shared.cacheLyrics(LyricsParser.parse(lyrics), forSongID: id, force: true)

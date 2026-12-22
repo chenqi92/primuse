@@ -60,7 +60,7 @@ extension AudioPlayerService {
             pendingSpokenWordSeekOverride = nil
             pendingSpokenWordChapterRepeat = nil
             spokenWordChapterRepeat = nil
-            updateSpokenWordRemoteCommands()
+            updateNowPlayingInfo()
             return
         }
         let kind = SpokenWordStore.shared.kind(for: song)
@@ -73,11 +73,6 @@ extension AudioPlayerService {
         let incomingStartTime = pendingSpokenWordSeekOverride.flatMap { $0.songID == song.id ? $0.position : nil }
             ?? spokenWordResumeTarget(for: song) ?? 0
         reconcileSpokenWordChapterRepeat(startTime: incomingStartTime)
-        // The transport publishes the incoming item once its clock and duration are ready.
-        mediaRemote.setSkipIntervals(
-            forward: spokenWordSkipForwardSeconds,
-            backward: spokenWordSkipBackwardSeconds
-        )
         guard currentItemIsSpokenWord else {
             pendingSpokenWordSeekOverride = nil
             return
@@ -160,7 +155,7 @@ extension AudioPlayerService {
         pendingSpokenWordSeekOverride = nil
         applyPlaybackRate()
         applySpokenWordVoiceBoost()
-        updateSpokenWordRemoteCommands()
+        updateNowPlayingInfo()
         updatePlaybackState()
         plog("🎧 Spoken word: '\(song.title)' now plays as \(isSpokenWord ? "spoken word" : "music")")
         // The book continues from here, not from the next autosave.
@@ -1418,39 +1413,23 @@ extension AudioPlayerService {
 
     // MARK: - Remote commands
 
-    /// Republishes the selected controls for books, skip intervals for
-    /// podcasts and track controls for music on system playback surfaces.
-    /// Which pair is live is decided in one place — the Now Playing
-    /// availability projection — because iOS gives both the same two slots.
-    func updateSpokenWordRemoteCommands() {
-        mediaRemote.setSkipIntervals(
-            forward: spokenWordSkipForwardSeconds,
-            backward: spokenWordSkipBackwardSeconds
-        )
-        updateNowPlayingInfo()
-    }
-
     func setupSpokenWordRemoteCommands() {
-        mediaRemote.setSkipIntervals(
-            forward: spokenWordSkipForwardSeconds,
-            backward: spokenWordSkipBackwardSeconds
-        )
         mediaRemote.registerSkipForwardTarget { [weak self] interval in
-            guard let self, self.currentSong != nil else {
-                return .noActionableNowPlayingItem
-            }
-            self.skipSpokenWord(by: interval ?? TimeInterval(self.spokenWordSkipForwardSeconds))
-            return .success
+            self?.handleRemoteSkip(forward: true, interval: interval) ?? .noActionableNowPlayingItem
         }
         mediaRemote.registerSkipBackwardTarget { [weak self] interval in
-            guard let self, self.currentSong != nil else {
-                return .noActionableNowPlayingItem
-            }
-            self.skipSpokenWord(by: -(interval ?? TimeInterval(self.spokenWordSkipBackwardSeconds)))
-            return .success
+            self?.handleRemoteSkip(forward: false, interval: interval) ?? .noActionableNowPlayingItem
         }
-        mediaRemote.setSkipCommandsEnabled(forward: false, backward: false)
         observeSpokenWordRemoteSettings()
+    }
+
+    private func handleRemoteSkip(forward: Bool, interval: TimeInterval?) -> MPRemoteCommandHandlerStatus {
+        guard currentSong != nil, !isLiveRadio else { return .noActionableNowPlayingItem }
+        let action = forward ? remoteTransportActions.forward : remoteTransportActions.backward
+        guard let seconds = action.skipSeconds else { return .commandFailed }
+        let offset = interval.flatMap { !isCarPlayConnected && $0.isFinite && $0 > 0 ? $0 : nil } ?? TimeInterval(seconds)
+        skipSpokenWord(by: forward ? offset : -offset)
+        return .success
     }
 
     private func observeSpokenWordRemoteSettings() {
@@ -1463,7 +1442,7 @@ extension AudioPlayerService {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.updateSpokenWordRemoteCommands()
+                self.updateNowPlayingInfo()
                 self.observeSpokenWordRemoteSettings()
             }
         }

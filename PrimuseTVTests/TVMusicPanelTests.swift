@@ -79,6 +79,19 @@ final class TVMusicPanelTests: XCTestCase {
         XCTAssertTrue(unknown.specs().isEmpty)
     }
 
+    private struct AudioDetailsPresentation: View {
+        @Environment(TVStore.self) private var store
+        @State private var showingDetails = false
+
+        var body: some View {
+            Color.black
+                .tvCardFullScreenCover(isPresented: $showingDetails) {
+                    TVAudioDetailsView().environment(store)
+                }
+                .onAppear { showingDetails = true }
+        }
+    }
+
     func testAudioBadgePlayerDetailsAndFullSpecsHaveFocus() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -114,7 +127,7 @@ final class TVMusicPanelTests: XCTestCase {
             let key = song.fileFormat.rawValue
             try await checkPage(TVNowPlayingView(), named: "Badge-" + key, store: store, defaults: defaults)
             if index < 2 {
-                try await checkPage(TVAudioDetailsView(), named: "AudioDetails-" + key, store: store, defaults: defaults)
+                try await checkPage(AudioDetailsPresentation(), named: "AudioDetails-" + key, store: store, defaults: defaults)
             }
             if index == 1 {
                 try await checkPage(TVImmersivePlayerView(), named: "ImmersiveBadge", store: store, defaults: defaults)
@@ -127,7 +140,7 @@ final class TVMusicPanelTests: XCTestCase {
         store.nowPlaying.title = "从暮色苍茫的河岸出发，去看冰川尽头第一次升起的太阳"
         store.nowPlaying.album = "远岸来信 · 录音室特别版 · 附加现场录音与未收录曲目（全长混音版）"
         try await checkPage(TVNowPlayingView(), named: "FullSpecs", store: store, defaults: defaults)
-        try await checkPage(TVAudioDetailsView(), named: "PinnedDetails", store: store, defaults: defaults)
+        try await checkPage(AudioDetailsPresentation(), named: "PinnedDetails", store: store, defaults: defaults)
         let sound = TVSoundSettings(defaults: defaults, control: TVDSPControl())
         sound.selectSpeaker(try XCTUnwrap(TVSpeakerCatalog.search("天龙 AVR X3800H").first))
         sound.profile.select(.jazz)
@@ -144,7 +157,7 @@ final class TVMusicPanelTests: XCTestCase {
         store.engine.pause()
         XCTAssertTrue(try XCTUnwrap(store.engine.decodedAudioInfo?.channels).contains("5.1"))
         XCTAssertEqual(TVPlaybackAudioInfo(playing: store.nowPlaying, store: store).tier, .dts)
-        try await checkPage(TVAudioDetailsView(), named: "DTSDetails", store: store, defaults: defaults)
+        try await checkPage(AudioDetailsPresentation(), named: "DTSDetails", store: store, defaults: defaults)
         store.engine.stop()
         XCTAssertNil(store.engine.decodedAudioInfo)
         XCTAssertEqual(TVPlaybackAudioInfo(playing: store.nowPlaying, store: store).tier, .cd)
@@ -546,21 +559,24 @@ final class TVMusicPanelTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer {
+            host.dismiss(animated: false)
             window.isHidden = true
             window.rootViewController = nil
             previous?.makeKeyAndVisible()
         }
         try await Task.sleep(for: .milliseconds(550))
-        host.view.layoutIfNeeded()
+        let rendered = page is AudioDetailsPresentation ? try XCTUnwrap(host.presentedViewController, name) : host
+        let view = try XCTUnwrap(rendered.viewIfLoaded, name)
+        view.layoutIfNeeded()
         for _ in 0..<20 {
-            if UIFocusSystem.focusSystem(for: host.view)?.focusedItem != nil { break }
+            if UIFocusSystem.focusSystem(for: view)?.focusedItem != nil { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertNotNil(UIFocusSystem.focusSystem(for: host.view)?.focusedItem, name)
+        XCTAssertNotNil(UIFocusSystem.focusSystem(for: view)?.focusedItem, name)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 0.65
-        let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
-            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
         }
         let attachment = XCTAttachment(image: image)
         attachment.name = name

@@ -7,12 +7,13 @@ import XCTest
 
 final class LifecycleRegressionTests: XCTestCase {
     @MainActor
-    func testAppStoreDoesNotCreateOrExposeSystemReports() throws {
+    func testAppStoreDoesNotCreateOrExposeSystemReports() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory, channel: .appStore)
-        service.persistData(Data("{}".utf8))
-        service.persistData(Data("{}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
+        service.enqueueReports([Data("{}".utf8)])
+        service.enqueueReports([Data("{}".utf8)], prefix: CrashDiagnosticsService.metricFilePrefix)
+        await service.waitForPendingReports()
         XCTAssertFalse(service.collectsSystemReports)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
 
@@ -25,12 +26,13 @@ final class LifecycleRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testTestFlightKeepsSystemReports() throws {
+    func testTestFlightKeepsSystemReports() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory, channel: .testFlight)
-        service.persistData(Data("{}".utf8))
-        service.persistData(Data("{}".utf8), prefix: CrashDiagnosticsService.metricFilePrefix)
+        service.enqueueReports([Data("{}".utf8)])
+        service.enqueueReports([Data("{}".utf8)], prefix: CrashDiagnosticsService.metricFilePrefix)
+        await service.waitForPendingReports()
         XCTAssertEqual(service.reports().count, 1)
         XCTAssertEqual(service.metricReports().count, 1)
     }
@@ -55,16 +57,15 @@ final class LifecycleRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testDiagnosticReportsPreserveBothJSONFormatsWithoutOverwriting() throws {
+    func testDiagnosticReportsPreserveBothJSONFormatsWithoutOverwriting() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
         let legacy = Data(#"{"crashDiagnostics":[{"exceptionType":1}]}"#.utf8)
         let modern = Data(#"{"result":{"crash":{}},"timeRange":{"start":1,"duration":2}}"#.utf8)
 
-        service.persistData(legacy)
-        service.persistData(modern)
-        service.persistData(modern)
+        service.enqueueReports([legacy, modern, modern])
+        await service.waitForPendingReports()
 
         let reports = service.reports()
         XCTAssertEqual(reports.count, 3)
@@ -76,7 +77,7 @@ final class LifecycleRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testDiagnosticRetentionRemovesOnlyTheOldestReport() throws {
+    func testDiagnosticRetentionRemovesOnlyTheOldestReport() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -90,7 +91,8 @@ final class LifecycleRegressionTests: XCTestCase {
         }
         let service = CrashDiagnosticsService(directory: directory)
         let newest = Data(#"{"result":{"hang":{}}}"#.utf8)
-        service.persistData(newest)
+        service.enqueueReports([newest])
+        await service.waitForPendingReports()
 
         XCTAssertEqual(service.reports().count, CrashDiagnosticsService.maxReports)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("legacy-0.json").path))
@@ -103,15 +105,16 @@ final class LifecycleRegressionTests: XCTestCase {
     /// 报告"的空状态永远不出现, 而发给开发者时又必须带上 —— 没有崩溃报告的
     /// "闪退"(内存上限终止 / watchdog)只能从它里面认出来。
     @MainActor
-    func testMetricPayloadsAreKeptApartFromCrashReports() throws {
+    func testMetricPayloadsAreKeptApartFromCrashReports() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
         let crash = Data(#"{"crashDiagnostics":[{"exceptionType":1}]}"#.utf8)
         let metric = Data(#"{"applicationExitMetrics":{"foregroundExitData":{}}}"#.utf8)
 
-        service.persistData(crash)
-        service.persistData(metric, prefix: CrashDiagnosticsService.metricFilePrefix)
+        service.enqueueReports([crash])
+        service.enqueueReports([metric], prefix: CrashDiagnosticsService.metricFilePrefix)
+        await service.waitForPendingReports()
 
         XCTAssertEqual(service.reports().count, 1)
         XCTAssertEqual(service.metricReports().count, 1)
@@ -122,19 +125,15 @@ final class LifecycleRegressionTests: XCTestCase {
     /// 指标载荷有自己的上限。共用崩溃报告那一份上限的话, 两周的日常指标就会
     /// 把真正的崩溃报告挤掉。
     @MainActor
-    func testMetricPayloadRetentionDoesNotEvictCrashReports() throws {
+    func testMetricPayloadRetentionDoesNotEvictCrashReports() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let service = CrashDiagnosticsService(directory: directory)
         let crash = Data(#"{"crashDiagnostics":[{"exceptionType":1}]}"#.utf8)
-        service.persistData(crash)
-
-        for index in 0...CrashDiagnosticsService.maxMetricReports {
-            service.persistData(
-                Data("{\"index\":\(index)}".utf8),
-                prefix: CrashDiagnosticsService.metricFilePrefix
-            )
-        }
+        service.enqueueReports([crash])
+        let metrics = (0...CrashDiagnosticsService.maxMetricReports).map { Data("{\"index\":\($0)}".utf8) }
+        service.enqueueReports(metrics, prefix: CrashDiagnosticsService.metricFilePrefix)
+        await service.waitForPendingReports()
 
         XCTAssertEqual(service.metricReports().count, CrashDiagnosticsService.maxMetricReports)
         XCTAssertEqual(service.reports().count, 1)

@@ -231,6 +231,7 @@
 "icon_theme_15" = "折页音符";
 "icon_theme_22" = "Kai";
 "icon_theme_23" = "绸带音符";
+"queue_record_rack" = "唱片架";
 "queue_title" = "播放队列";
 "queue_empty" = "队列为空";
 "queue_empty_desc" = "添加歌曲到队列";
@@ -561,6 +562,24 @@
 "rg_info_peak_limited" = "峰值保护已生效";
 "rg_show_badge" = "显示响度标识";
 "rg_analysis_pending_detail" = "响度分析尚未完成。本次保持原音量，结果会缓存，在下次播放时从开头应用。";
+
+"inspection_title" = "单曲分析";
+"inspection_local" = "需要完整的本机音频文件或缓存。";
+"inspection_length" = "仅支持两小时以内的曲目。";
+"inspection_unavailable" = "无法分析这首歌的音频格式或声道布局。";
+"inspection_analyzing" = "正在分析这首歌…";
+"inspection_sample" = "采样峰值";
+"inspection_true" = "真峰值（估算）";
+"inspection_clips" = "疑似削波";
+"inspection_loudness" = "综合响度";
+"inspection_range" = "响度范围";
+"inspection_plr" = "峰响比";
+"inspection_attack" = "起音";
+"inspection_rise" = "上升时间 10–90%";
+"inspection_previous" = "上一个起音";
+"inspection_next" = "下一个起音";
+"inspection_no_attack" = "未检测到明显起音";
+"inspection_copy" = "转码副本";
 "rg_analysis_cached_detail" = "为避免音量突变，本次仍保持原音量。下次播放这首歌时会从开头应用缓存的增益。";
 "spatial_audio" = "空间音频";
 "spatial_audio_desc" = "通过 Apple 的空间音频渲染器，把播放声场放在前方的虚拟舞台中。";
@@ -1102,7 +1121,7 @@
 "playlist_import_merge_nothing_new" = "这份歌单里的歌都已经在这个歌单里了（其他音乐源里的同一首也算），没有可以合并的。";
 "playlist_import_merge_summary_format" = "只往里加歌，原有的歌和顺序不动：将新增 %1$d 首，%2$d 首已经在歌单里（其他音乐源里的同一首也算），不会重复添加。";
 "playlist_import_merge_resolved_format" = "其中 %d 首是原来置灰的歌，会在原来的位置点亮。";
-"playlist_import_merge_pending_format" = "另有 %d 首未匹配的以灰色接在末尾。";
+"playlist_import_merge_pending_format" = "另有 %d 首未匹配的歌曲会置灰保留。";
 "playlist_import_merge_confirm_format" = "合并（新增 %d 首）";
 "playlist_import_merge_confirm_with_pending_format" = "合并（新增 %1$d 首，%2$d 首置灰）";
 "playlist_import_same_name_synced_format" = "同名的「%@」是音乐源同步来的歌单，内容以那边为准，不能合并进去。";
@@ -4740,6 +4759,15 @@
 "carplay_style_cards" = "多行卡片";
 "carplay_direct_play" = "点按歌单或专辑直接播放";
 "carplay_home_sections" = "首页模块";
+"carplay_resume_music" = "继续听歌";
+"carplay_resume_podcast" = "继续听播客";
+"carplay_resume_radio" = "收听电台";
+"carplay_restart" = "从头播放";
+"carplay_restart_chapter" = "回到本章开头";
+"carplay_skip_episode" = "跳过本集";
+"carplay_favorite_station" = "收藏电台";
+"carplay_station_list" = "电台列表";
+"carplay_last_station" = "上次收听的电台";
 "carplay_section_shortcuts" = "快捷播放";
 "carplay_section_playlists" = "歌单";
 "carplay_section_albums" = "专辑";
@@ -6898,7 +6926,7 @@
 "player_menu_items_footer" = "关掉的项不再出现在播放页的「更多」里，已在页面上的按钮不会重复。";
 "player_menu_items_show_all" = "全部显示";
 "player_menu_group_order" = "分组顺序";
-"player_menu_group_order_footer" = "拖动调整「更多」里各组的先后；「玩法」「这首歌」「前往」里的项也能拖动排序。最上面一排的位置不变。";
+"player_menu_group_order_footer" = "拖动可调整「更多」菜单的分组顺序，也能调整每组内的项目顺序。最上面一排固定。";
 "player_menu_group_quick" = "最上面一排";
 "player_menu_group_modes" = "玩法";
 "player_menu_group_song" = "这首歌";
@@ -7953,6 +7981,7 @@
 "player_carousel_effect_hint" = "以这种效果进入全屏，不改变已选的全屏效果";
 
 "mini_player_show_lyrics" = "迷你歌词";
+"mini_player_show_artist_in_gaps" = "歌词间隙显示歌手";
 
 "player_vivid_mesh" = "鲜明 Mesh";
 
@@ -9344,6 +9373,16 @@
 
 "about_versions" = "版本与更新";
 "about_feedback" = "反馈与诊断";
+"developer_tips" = "支持开发者";
+"developer_tips_keyword" = "打赏";
+"developer_tips_note" = "打赏完全自愿，单次付款，不影响任何功能。";
+"developer_tips_thanks_small" = "谢谢打赏！";
+"developer_tips_thanks_medium" = "感谢老板！";
+"developer_tips_thanks_large" = "感谢老板的大力支持！";
+"developer_tips_pending" = "打赏正在等待批准";
+"developer_tips_unverified" = "暂时无法验证付款，请先查看 App Store 购买记录。";
+"developer_tips_failed" = "付款未完成，请稍后再试。";
+"developer_tips_unavailable" = "暂时无法获取打赏选项";
 "about_rate" = "给 Primuse 评分";
 "about_new_version" = "新版 %@";
 "about_installed" = "已安装";

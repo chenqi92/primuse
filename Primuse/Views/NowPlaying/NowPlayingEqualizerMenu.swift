@@ -1,6 +1,39 @@
 import PrimuseKit
 import SwiftUI
 
+enum NowPlayingAudioPanel: Identifiable {
+    case equalizer, effects
+
+    var id: Self { self }
+}
+
+#if os(iOS)
+struct NowPlayingAudioSheet: View {
+    let panel: NowPlayingAudioPanel
+    let player: AudioPlayerService
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch panel {
+                case .equalizer: EqualizerView().environment(player.equalizerService)
+                case .effects: AudioEffectsView().environment(player.audioEffectsService)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .playerPresentationColorScheme()
+    }
+}
+#endif
+
 /// 「更多」里的均衡器子菜单:第一项「关闭」,往下是预设(与均衡器页的卡片同序),
 /// 最后一项打开完整的均衡器页。自己读 `EqualizerService`,开关、换预设只重画这一小块,
 /// 不经过外层那份菜单快照。

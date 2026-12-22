@@ -37,6 +37,11 @@ PRIMUSE_MAC_APP_STORE_ID =
 // Substituted into `aps-environment` in entitlements at sign time.
 APS_ENVIRONMENT = production
 
+// TestFlight 默认不开放打赏。仅在正式送审归档时传入 PRIMUSE_ENABLE_TIPS=YES。
+PRIMUSE_ENABLE_TIPS = NO
+PRIMUSE_TIPS_FLAG_YES = PRIMUSE_ENABLE_TIPS
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(PRIMUSE_TIPS_FLAG_$(PRIMUSE_ENABLE_TIPS))
+
 SWIFT_OPTIMIZATION_LEVEL[sdk=iphone*] = -Osize
 ASSETCATALOG_COMPILER_OPTIMIZATION[sdk=iphone*] = space
 SWIFT_OPTIMIZATION_LEVEL[sdk=macosx*] = -Osize

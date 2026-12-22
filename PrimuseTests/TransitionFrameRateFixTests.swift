@@ -33,8 +33,9 @@ private final class PlayerMountDriver {
 extension XCTestCase {
     /// 同一目录可能还会重开一次验证落盘结果。按打开的逆序停写、关闭连接，再由最先登记的清理删除目录。
     @MainActor
-    func makePlaylistFixtureLibrary(at folder: URL) -> MusicLibrary {
-        let library = MusicLibrary(storageDirectory: folder)
+    func makePlaylistFixtureLibrary(at folder: URL, startsPreparing: Bool = false,
+                                    searchIndexDefaults: UserDefaults = LibrarySearchIndex.maintenanceDefaults) -> MusicLibrary {
+        let library = MusicLibrary(storageDirectory: folder, searchIndexDefaults: searchIndexDefaults, startsPreparing: startsPreparing)
         addTeardownBlock { @MainActor in
             await library.waitForPendingIndex()
             #if DEBUG
@@ -51,6 +52,95 @@ extension XCTestCase {
 
 @MainActor
 final class TransitionFrameRateFixTests: XCTestCase {
+    func testMiniArtworkFollowsOnlyAdjacentQueueSlotsAndRejectsStaleShuffleState() {
+        let songs = (0..<5).map {
+            Song(id: "card-\($0)", title: "City Lights \($0)", fileFormat: .aac,
+                 filePath: "\($0)", sourceID: $0 == 4 ? AppleMusicLibraryService.systemSourceID : "local")
+        }
+        let entries = [0, 1, 2, 1, 3, 4, 2].map { QueueEntry(song: songs[$0]) }
+        func targets(_ index: Int, order: [Int]? = nil, at position: Int = 0, wraps: Bool = false) -> [String] {
+            MiniPlayerArtworkPrewarm.neighbours(
+                entries: entries, current: index, songID: entries[index].song.id,
+                order: order, position: position, wraps: wraps
+            ).map(\.id)
+        }
+        XCTAssertEqual(targets(1), ["card-2", "card-0"])
+        XCTAssertEqual(targets(2), ["card-1"])
+        XCTAssertEqual(targets(6), [])
+        XCTAssertEqual(targets(6, wraps: true), ["card-0"])
+        let shuffled = [2, 1, 4, 0, 3, 5, 6]
+        XCTAssertEqual(targets(1, order: shuffled, at: 1), ["card-3", "card-2"])
+        XCTAssertEqual(targets(1, order: shuffled, at: 2), [])
+        XCTAssertEqual(targets(6, order: shuffled, at: 6, wraps: true), [])
+        XCTAssertEqual(targets(1, order: [-1, 1, 999], at: 1), [])
+    }
+
+    func testWidgetCoverReusesEncodedBytesAcrossSkipsAndSeparatesStylesAndReplacements() throws {
+        let cache = WidgetPlaybackCoverCache()
+        var renders = 0
+        func cover(_ content: UInt8, _ pixels: Int = 300, whole: Bool = false) throws -> Data {
+            try XCTUnwrap(cache.jpeg(from: Data([content]), pixelSize: pixels, keepsWholeCover: whole) { _, _, _ in
+                renders += 1
+                return Data([UInt8(renders)])
+            })
+        }
+        let first = try cover(1)
+        XCTAssertNotEqual(try cover(2), first)
+        XCTAssertEqual(try cover(1), first)
+        XCTAssertEqual(renders, 2)
+        XCTAssertNotEqual(try cover(1, 600), first)
+        XCTAssertNotEqual(try cover(1, whole: true), first)
+        XCTAssertEqual(try cover(1), first)
+        for content in UInt8(3)...5 { _ = try cover(content) }
+        XCTAssertNotEqual(try cover(1), first)
+        XCTAssertNil(cache.jpeg(from: Data([6]), pixelSize: 300, keepsWholeCover: false) { _, _, _ in nil })
+        XCTAssertNotNil(try cover(6))
+    }
+
+    func testChangingSongsUpdatesLyricsWithoutWritingColorToTheRootEnvironment() async throws {
+        struct Probe: View {
+            @PlayerLyricsTint private var color
+            @Environment(\.playerLyricsArtworkTint) private var explicitTint
+            let update: (PlayerLyricsArtworkTint?, PlayerLyricsArtworkTint?) -> Void
+
+            var body: some View {
+                Color.clear.onChange(of: color, initial: true) { _, tint in update(tint, explicitTint) }
+            }
+        }
+        let theme = ThemeService()
+        let first = PlayerLyricsArtworkTint(red: 0.9, green: 0.1, blue: 0.1)
+        let second = PlayerLyricsArtworkTint(red: 0.1, green: 0.2, blue: 0.8)
+        theme.debugSetLyricsArtworkTint(first)
+        var seen: [PlayerLyricsArtworkTint?] = []
+        let root = Probe { color, explicit in
+            XCTAssertNil(explicit)
+            seen.append(color)
+        }.modifier(PlayerLyricsArtworkTintProvider(theme: theme))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<40 where seen.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        theme.debugSetLyricsArtworkTint(second)
+        for _ in 0..<40 where seen.count < 2 { try await Task.sleep(for: .milliseconds(25)) }
+        theme.debugSetLyricsArtworkTint(nil)
+        for _ in 0..<40 where seen.count < 3 { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(seen, [first, second, nil])
+    }
+
+    func testLeavingExploreDuringCarouselMovementCancelsSupplementaryLookup() async throws {
+        UserScrollActivityMonitor.shared.recordInteraction(lasting: 0.3)
+        let lookup = Task { await NowPlayingCarouselExploreFace.canStartLookup() }
+        try await Task.sleep(for: .milliseconds(50))
+        lookup.cancel()
+        let started = await lookup.value
+        XCTAssertFalse(started)
+        let settled = await NowPlayingCarouselExploreFace.canStartLookup()
+        XCTAssertTrue(settled)
+    }
+
     func testOpeningDuringPreparationDoesNotWaitForAnIdleScrollWindow() async {
         let preparation = PlayerOverlayPreparation()
         UserScrollActivityMonitor.shared.recordInteraction()
@@ -176,6 +266,24 @@ final class TransitionFrameRateFixTests: XCTestCase {
         await presentation.prepareHiddenRows(count: 24)
         presentation.isVisible = false
         XCTAssertEqual(presentation.rowCount(for: 24), 24)
+    }
+
+    func testLazyLyricsStayEmptyDuringSwipesAndOpeningBypassesTheWait() async throws {
+        let presentation = NowPlayingLyricsPresentation()
+        presentation.hiddenRowLimit = 0
+        UserScrollActivityMonitor.shared.recordInteraction(lasting: 0.3)
+        let preparing = Task { await presentation.prepareHiddenRows(count: 300, usesLazyRows: true) }
+        defer { preparing.cancel() }
+        try await Task.sleep(for: .milliseconds(90))
+        XCTAssertEqual(presentation.rowCount(for: 300), 0)
+        preparing.cancel()
+        await preparing.value
+        XCTAssertEqual(presentation.rowCount(for: 300), 0)
+        presentation.isVisible = true
+        XCTAssertEqual(presentation.rowCount(for: 300), 300)
+        await presentation.prepareHiddenRows(count: 300, usesLazyRows: true)
+        presentation.isVisible = false
+        XCTAssertEqual(presentation.rowCount(for: 300), 300)
     }
 
     func testHiddenLyricsWaitForCoolingAndCancelWithoutPublishingRows() async throws {
@@ -314,6 +422,19 @@ final class TransitionFrameRateFixTests: XCTestCase {
         for _ in 0..<30 where driver.covering { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertFalse(driver.covering)
         XCTAssertTrue(stage() === prepared)
+        if !isPlaying && !interruptFirstExpansion {
+            NotificationCenter.default.post(name: MiniPlayerView.willTraverse, object: player)
+            for _ in 0..<40 where stage() != nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertNil(stage(), "A hidden stage must stop receiving intermediate songs")
+            player.currentSong = Song(id: "spring", title: "Spring", fileFormat: .flac, filePath: "", sourceID: "fixture")
+            driver.request = UUID()
+            driver.presented = true
+            for _ in 0..<80 where !driver.covering { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertTrue(driver.covering && stage()?.isUserInteractionEnabled == true)
+            XCTAssertFalse(player.isPlaying)
+            driver.presented = false
+            for _ in 0..<40 where driver.covering { try await Task.sleep(for: .milliseconds(25)) }
+        }
         player.currentSong = nil
         for _ in 0..<30 where stage() != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(stage())
@@ -606,10 +727,16 @@ final class TransitionFrameRateFixTests: XCTestCase {
             onTranscribeAudio: {}, onBackgroundTap: {}, onShareLyricLine: { _ in },
             translatedTextByLineID: [:], translationActivity: .idle
         )
+        #if DEBUG
+        let probe = LyricRowBuildProbe()
+        #endif
         let surface = PlayerLyricsViewportSlot()
             .modifier(PlayerLyricsViewportOverlay(isActive: true, presentation: presentation) { _ in
                 lyrics.equatable()
             })
+            #if DEBUG
+            .environment(\.lyricRowBuildProbe, probe)
+            #endif
             .defaultAppStorage(defaults)
         let host = PlayerRenderHostController(rootView: surface)
         let window = UIWindow(windowScene: scene)
@@ -636,11 +763,30 @@ final class TransitionFrameRateFixTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         let scroll = try XCTUnwrap(scrollView(host.view))
-        try await Task.sleep(for: .milliseconds(200))
+        // 惰性列表定位时先用占位高度，等实际行高和滚动位置都稳定再开始测缩放。
+        var stableSamples = 0
+        var previousSize = scroll.contentSize
+        var previousOffset = scroll.contentOffset
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(50))
+            if scroll.contentSize == previousSize && scroll.contentOffset == previousOffset {
+                stableSamples += 1
+                if stableSamples == 4 { break }
+            } else {
+                stableSamples = 0
+                previousSize = scroll.contentSize
+                previousOffset = scroll.contentOffset
+            }
+        }
+        XCTAssertEqual(stableSamples, 4)
         let firstOffset = scroll.contentOffset.y
         XCTAssertGreaterThan(firstOffset, 500)
         #if DEBUG
-        let before = DebugLyricRowBuildCounter.count
+        let before = probe.count
+        let totalBefore = DebugLyricRowBuildCounter.count
+        var byPass: [ObjectIdentifier: [Int]] = [:]
+        var sampleCounts = [Int]()
+        probe.onBuild = { index, pass in byPass[pass, default: []].append(index) }
         XCTAssertGreaterThan(before, 0)
         #endif
         let localSize = scroll.bounds.size
@@ -650,14 +796,19 @@ final class TransitionFrameRateFixTests: XCTestCase {
             applyCard(progress)
             try await Task.sleep(for: .milliseconds(32))
             XCTAssertEqual(scroll.bounds.size, localSize)
+            #if DEBUG
+            sampleCounts.append(probe.count - before)
+            #endif
             narrowest = min(narrowest, scroll.convert(scroll.bounds, to: window).width)
         }
         XCTAssertLessThan(narrowest, fullWidth - 1)
         XCTAssertTrue(scrollView(host.view) === scroll)
         XCTAssertEqual(scroll.contentOffset.y, firstOffset, accuracy: 2)
         #if DEBUG
-        let afterTransform = DebugLyricRowBuildCounter.count
-        XCTAssertLessThanOrEqual(afterTransform - before, 6)
+        let afterTransform = probe.count
+        probe.onBuild = nil
+        print("Lyric rows rebuilt during six card transforms: \(afterTransform - before), process total: \(DebugLyricRowBuildCounter.count - totalBefore)")
+        XCTAssertLessThanOrEqual(afterTransform - before, 6, "Cumulative counts \(sampleCounts), row indices per render \(Array(byPass.values))")
         #endif
         // Paused scrubbing changes the highlight within one line without rebuilding its neighbors.
         for time in [152.0, 153.5, 154.0] {
@@ -665,7 +816,7 @@ final class TransitionFrameRateFixTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(80))
         }
         #if DEBUG
-        XCTAssertLessThanOrEqual(DebugLyricRowBuildCounter.count - afterTransform, 6)
+        XCTAssertLessThanOrEqual(probe.count - afterTransform, 6)
         #endif
         presentation.isSurfaceAwake = false
         try await Task.sleep(for: .milliseconds(120))
@@ -681,6 +832,14 @@ final class TransitionFrameRateFixTests: XCTestCase {
         player.currentTime = 151
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertEqual(scroll.contentOffset.y, firstOffset, accuracy: 2)
+        // 同一行、同一窗口宽度下，修改字号仍需重新排版。
+        let previousHeight = scroll.contentSize.height
+        defaults.set(1.6, forKey: "lyricsFontScale")
+        for _ in 0..<40 where scroll.contentSize.height <= previousHeight + 100 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(scrollView(host.view) === scroll)
+        XCTAssertGreaterThan(scroll.contentSize.height, previousHeight + 100)
     }
 
     func testSourcesStoreCachesDerivedCollectionsAndInvalidatesOnMutations() throws {

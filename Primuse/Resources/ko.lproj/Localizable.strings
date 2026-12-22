@@ -522,6 +522,7 @@
 "icon_theme_15" = "접힌 음표";
 "icon_theme_22" = "Kai";
 "icon_theme_23" = "리본 음표";
+"queue_record_rack" = "레코드 선반";
 "queue_title" = "재생 대기열";
 "queue_empty" = "대기열 비어 있음";
 "queue_empty_desc" = "대기열에 곡을 추가하세요";
@@ -842,6 +843,24 @@
 "rg_info_peak_limited" = "피크 보호 적용 중";
 "rg_show_badge" = "음량 상태 표시";
 "rg_analysis_pending_detail" = "음량 분석이 아직 완료되지 않았습니다. 이번 재생은 원래 음량을 유지합니다. 결과를 캐시하여 다음 재생 시 처음부터 적용합니다.";
+
+"inspection_title" = "곡 분석";
+"inspection_local" = "기기 또는 캐시에 전체 오디오 파일이 필요합니다.";
+"inspection_length" = "최대 2시간 길이의 곡을 지원합니다.";
+"inspection_unavailable" = "이 오디오 포맷 또는 채널 구성을 분석할 수 없습니다.";
+"inspection_analyzing" = "곡 분석 중…";
+"inspection_sample" = "샘플 피크";
+"inspection_true" = "추정 트루 피크";
+"inspection_clips" = "클리핑 의심";
+"inspection_loudness" = "통합 라우드니스";
+"inspection_range" = "라우드니스 범위";
+"inspection_plr" = "피크 대 라우드니스";
+"inspection_attack" = "어택";
+"inspection_rise" = "상승 시간 10–90%";
+"inspection_previous" = "이전 어택";
+"inspection_next" = "다음 어택";
+"inspection_no_attack" = "뚜렷한 어택이 감지되지 않음";
+"inspection_copy" = "변환된 복사본";
 "rg_analysis_cached_detail" = "갑작스러운 음량 변화를 방지하기 위해 이번 재생은 원래 음량을 유지합니다. 다음에 이 곡을 재생할 때 캐시된 게인을 처음부터 적용합니다.";
 "spatial_audio" = "공간 음향";
 "spatial_audio_desc" = "Apple의 공간 음향 렌더러를 통해 재생 음향을 전방의 가상 무대에 배치합니다.";
@@ -1337,7 +1356,7 @@
 "playlist_import_merge_nothing_new" = "이 목록의 곡은 모두 해당 플레이리스트에 이미 있습니다(다른 소스의 같은 곡 포함). 병합할 곡이 없습니다.";
 "playlist_import_merge_summary_format" = "곡은 추가만 되며 기존 곡과 순서는 그대로 유지됩니다. %1$d곡이 추가되고, 이미 있는 %2$d곡(다른 소스의 같은 곡 포함)은 다시 추가되지 않습니다.";
 "playlist_import_merge_resolved_format" = "그중 %d곡은 회색으로 표시되던 곡으로, 원래 위치에서 활성화됩니다.";
-"playlist_import_merge_pending_format" = "일치하지 않은 %d곡은 회색으로 끝에 추가됩니다.";
+"playlist_import_merge_pending_format" = "일치하지 않은 %d곡은 회색으로 추가됩니다.";
 "playlist_import_merge_confirm_format" = "병합(새 곡 %d개)";
 "playlist_import_merge_confirm_with_pending_format" = "병합(새 곡 %1$d개, 회색 %2$d개)";
 "playlist_import_same_name_synced_format" = "같은 이름의 “%@”은(는) 음악 소스에서 동기화된 플레이리스트라 내용이 소스를 따르므로 병합할 수 없습니다.";
@@ -4634,6 +4653,15 @@
 "carplay_style_cards" = "여러 줄 카드";
 "carplay_direct_play" = "플레이리스트 또는 앨범을 탭하여 재생";
 "carplay_home_sections" = "홈 모듈";
+"carplay_resume_music" = "음악 이어 듣기";
+"carplay_resume_podcast" = "팟캐스트 이어 듣기";
+"carplay_resume_radio" = "라디오 듣기";
+"carplay_restart" = "처음부터 재생";
+"carplay_restart_chapter" = "챕터 처음으로";
+"carplay_skip_episode" = "에피소드 건너뛰기";
+"carplay_favorite_station" = "방송국 즐겨찾기";
+"carplay_station_list" = "방송국 목록";
+"carplay_last_station" = "최근 청취한 방송국";
 "carplay_section_shortcuts" = "빠른 재생";
 "carplay_section_playlists" = "재생 목록";
 "carplay_section_albums" = "앨범";
@@ -6805,7 +6833,7 @@
 "player_menu_items_footer" = "끈 항목은 재생 화면의 더 보기 메뉴에 나타나지 않습니다. 화면에 있는 버튼은 메뉴에 중복되지 않습니다.";
 "player_menu_items_show_all" = "모두 표시";
 "player_menu_group_order" = "그룹 순서";
-"player_menu_group_order_footer" = "끌어서 더 보기 메뉴의 그룹 순서를 바꿉니다. 모드, 이 곡, 이동의 항목도 순서를 바꿀 수 있습니다. 맨 위 줄은 그대로입니다.";
+"player_menu_group_order_footer" = "드래그하여 더 보기 메뉴의 그룹 순서와 각 그룹 안의 항목 순서를 바꿀 수 있습니다. 맨 위 줄은 고정됩니다.";
 "player_menu_group_quick" = "맨 위 줄";
 "player_menu_group_modes" = "모드";
 "player_menu_group_song" = "이 곡";
@@ -7860,6 +7888,7 @@
 "player_carousel_effect_hint" = "선택한 효과를 바꾸지 않고 이 효과로 전체 화면에 들어갑니다";
 
 "mini_player_show_lyrics" = "미니 가사";
+"mini_player_show_artist_in_gaps" = "가사 사이에 아티스트 표시";
 
 "player_vivid_mesh" = "선명한 Mesh";
 
@@ -9251,6 +9280,16 @@
 
 "about_versions" = "버전 및 업데이트";
 "about_feedback" = "피드백 및 진단";
+"developer_tips" = "개발자 후원";
+"developer_tips_keyword" = "후원";
+"developer_tips_note" = "후원은 선택 사항이며 한 번만 결제됩니다. 모든 기능은 그대로 이용할 수 있습니다.";
+"developer_tips_thanks_small" = "후원해 주셔서 감사합니다!";
+"developer_tips_thanks_medium" = "응원해 주셔서 감사합니다!";
+"developer_tips_thanks_large" = "아낌없는 후원에 감사드립니다!";
+"developer_tips_pending" = "후원 승인 대기 중";
+"developer_tips_unverified" = "결제를 확인할 수 없습니다. 먼저 App Store 구입 내역을 확인해 주세요.";
+"developer_tips_failed" = "결제가 완료되지 않았습니다. 나중에 다시 시도해 주세요.";
+"developer_tips_unavailable" = "현재 후원할 수 없습니다";
 "about_rate" = "Primuse 평가하기";
 "about_new_version" = "새 버전 %@";
 "about_installed" = "설치됨";

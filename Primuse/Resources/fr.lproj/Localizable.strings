@@ -522,6 +522,7 @@
 "icon_theme_15" = "Note pliée";
 "icon_theme_22" = "Kai";
 "icon_theme_23" = "Note en ruban";
+"queue_record_rack" = "Bac à disques";
 "queue_title" = "File de lecture";
 "queue_empty" = "File vide";
 "queue_empty_desc" = "Ajoutez des morceaux à la file de lecture";
@@ -842,6 +843,24 @@
 "rg_info_peak_limited" = "Protection des crêtes active";
 "rg_show_badge" = "Afficher l’indicateur de volume";
 "rg_analysis_pending_detail" = "L’analyse du volume n’est pas terminée. Cette lecture conserve le volume original. Le résultat sera mis en cache et appliqué dès le début de la prochaine lecture.";
+
+"inspection_title" = "Analyse du morceau";
+"inspection_local" = "Un fichier audio complet sur l’appareil ou en cache est requis.";
+"inspection_length" = "Les morceaux peuvent durer jusqu’à deux heures.";
+"inspection_unavailable" = "Impossible d’analyser ce format audio ou cette disposition des canaux.";
+"inspection_analyzing" = "Analyse du morceau…";
+"inspection_sample" = "Crête échantillon";
+"inspection_true" = "Crête vraie estimée";
+"inspection_clips" = "Écrêtages possibles";
+"inspection_loudness" = "Sonie intégrée";
+"inspection_range" = "Plage de sonie";
+"inspection_plr" = "Crête/sonie";
+"inspection_attack" = "Attaque";
+"inspection_rise" = "Temps de montée 10–90%";
+"inspection_previous" = "Attaque précédente";
+"inspection_next" = "Attaque suivante";
+"inspection_no_attack" = "Aucune attaque nette détectée";
+"inspection_copy" = "Copie transcodée";
 "rg_analysis_cached_detail" = "Pour éviter un changement brusque de volume, cette lecture conserve le volume original. Le gain en cache sera appliqué dès le début de la prochaine lecture de ce morceau.";
 "spatial_audio" = "Audio spatialisé";
 "spatial_audio_desc" = "Positionne la lecture sur une scène sonore frontale virtuelle grâce au moteur d'audio spatialisé d'Apple.";
@@ -1337,7 +1356,7 @@
 "playlist_import_merge_nothing_new" = "Tous les morceaux de cette liste sont déjà dans cette playlist (les copies sur d’autres sources comptent aussi). Il n’y a rien à fusionner.";
 "playlist_import_merge_summary_format" = "Les morceaux sont uniquement ajoutés ; ceux déjà présents et leur ordre restent inchangés. %1$d seront ajoutés, %2$d déjà présents (copies sur d’autres sources comprises) ne seront pas ajoutés de nouveau.";
 "playlist_import_merge_resolved_format" = "Parmi eux, %d étaient grisés et s’activeront à leur place.";
-"playlist_import_merge_pending_format" = "%d morceaux sans correspondance seront ajoutés à la fin, grisés.";
+"playlist_import_merge_pending_format" = "%d morceaux sans correspondance seront ajoutés, grisés.";
 "playlist_import_merge_confirm_format" = "Fusionner (%d nouveaux)";
 "playlist_import_merge_confirm_with_pending_format" = "Fusionner (%1$d nouveaux, %2$d grisés)";
 "playlist_import_same_name_synced_format" = "La playlist « %@ » du même nom est synchronisée depuis une source musicale. Son contenu suit la source, rien ne peut donc y être fusionné.";
@@ -4634,6 +4653,15 @@
 "carplay_style_cards" = "Cartes sur plusieurs lignes";
 "carplay_direct_play" = "Toucher une playlist ou un album pour lancer la lecture";
 "carplay_home_sections" = "Modules de l’accueil";
+"carplay_resume_music" = "Reprendre la musique";
+"carplay_resume_podcast" = "Reprendre le podcast";
+"carplay_resume_radio" = "Écouter la radio";
+"carplay_restart" = "Lire depuis le début";
+"carplay_restart_chapter" = "Recommencer le chapitre";
+"carplay_skip_episode" = "Passer l’épisode";
+"carplay_favorite_station" = "Ajouter la station aux favoris";
+"carplay_station_list" = "Liste des stations";
+"carplay_last_station" = "Dernière station écoutée";
 "carplay_section_shortcuts" = "Lecture rapide";
 "carplay_section_playlists" = "Listes de lecture";
 "carplay_section_albums" = "Albums";
@@ -6805,7 +6833,7 @@
 "player_menu_items_footer" = "Les éléments désactivés n’apparaissent plus dans le menu Plus du lecteur. Les boutons déjà sur la page ne sont pas répétés dans le menu.";
 "player_menu_items_show_all" = "Tout afficher";
 "player_menu_group_order" = "Ordre des groupes";
-"player_menu_group_order_footer" = "Faites glisser pour changer l’ordre des groupes du menu Plus. Les éléments de Modes, Ce morceau et Aller à peuvent aussi être réordonnés. La rangée du haut reste en place.";
+"player_menu_group_order_footer" = "Faites glisser les groupes et les éléments de chaque groupe pour les réorganiser dans le menu Plus. La rangée du haut reste fixe.";
 "player_menu_group_quick" = "Rangée du haut";
 "player_menu_group_modes" = "Modes";
 "player_menu_group_song" = "Ce morceau";
@@ -7860,6 +7888,7 @@
 "player_carousel_effect_hint" = "Ouvre le plein écran avec cet effet sans changer l’effet choisi";
 
 "mini_player_show_lyrics" = "Mini-paroles";
+"mini_player_show_artist_in_gaps" = "Afficher l’artiste entre les lignes";
 
 "player_vivid_mesh" = "Mesh éclatant";
 
@@ -9251,6 +9280,16 @@
 
 "about_versions" = "Version et mises à jour";
 "about_feedback" = "Avis et diagnostics";
+"developer_tips" = "Soutenir le développeur";
+"developer_tips_keyword" = "Pourboire";
+"developer_tips_note" = "Le pourboire est facultatif et ponctuel. Les fonctionnalités restent les mêmes.";
+"developer_tips_thanks_small" = "Merci pour le pourboire !";
+"developer_tips_thanks_medium" = "Merci pour votre soutien !";
+"developer_tips_thanks_large" = "Merci pour votre générosité !";
+"developer_tips_pending" = "Pourboire en attente d’approbation";
+"developer_tips_unverified" = "Impossible de vérifier le paiement. Consultez d’abord votre historique d’achats sur l’App Store.";
+"developer_tips_failed" = "Le paiement n’a pas abouti. Réessayez plus tard.";
+"developer_tips_unavailable" = "Les pourboires sont indisponibles pour le moment";
 "about_rate" = "Noter Primuse";
 "about_new_version" = "Nouveauté %@";
 "about_installed" = "Installée";

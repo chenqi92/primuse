@@ -4,11 +4,31 @@ import PrimuseKit
 import UIKit
 
 extension CarPlaySceneDelegate {
+    /// 车机单独冷启动时，播放页可能比手机恢复队列更早出现。
+    func restoreCarPlayNowPlayingIfNeeded(generation: Int) {
+        guard AppServices.shared.playerService.currentSong == nil else { return }
+        Task { @MainActor [weak self] in
+            guard await AppServices.shared.awaitPlaybackSessionRestore(timeout: nil),
+                  let self, self.isConnected(generation: generation) else { return }
+            self.synchronizeCarPlayNowPlaying()
+        }
+    }
+
+    func synchronizeCarPlayNowPlaying() {
+        guard interfaceController != nil else { return }
+        let player = AppServices.shared.playerService
+        guard player.currentSong != nil else { return }
+        player.refreshCarPlayNowPlayingInfo()
+        refreshNowPlayingButtonsIfNeeded()
+    }
+
     struct NowPlayingButtonSignature: Equatable {
         let topAction: CarPlayTopRightAction
         let topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle
         let minimal: Bool
         let actions: [CarPlayNowPlayingAction]
+        let enabledActions: [Bool]
+        let selectedActions: [Bool]
         let songID: String?
         let isLiveRadio: Bool
         let isSpokenWord: Bool

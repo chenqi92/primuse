@@ -17,10 +17,21 @@ final class LaunchPersistedSessionCache {
     }
 }
 
+/// 系统底部附件和全宽条各自托管内容。只在迷你条内部切换读屏可见性，保留收起时的落点和触摸路径。
+private struct MiniPlayerAccessibility: ViewModifier {
+    @Binding var isCovered: Bool
+    var isLive = true
+
+    func body(content: Content) -> some View {
+        content.accessibilityHidden(!isLive || isCovered)
+    }
+}
+
 @available(iOS 26.0, *)
 struct NowPlayingAccessory: View {
     var onTap: () -> Void
     var accessoryState: TabBarStartupPolicy.SystemBottomAccessoryState = .live
+    var isPlayerCovering: Binding<Bool> = .constant(false)
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     private var isInline: Bool { placement == .inline }
@@ -54,7 +65,7 @@ struct NowPlayingAccessory: View {
         .padding(.vertical, isInline ? 2 : 4)
         .background(NowPlayingCapsuleProbe())
         .allowsHitTesting(accessoryState.isInteractive)
-        .accessibilityHidden(!isLive)
+        .modifier(MiniPlayerAccessibility(isCovered: isPlayerCovering, isLive: isLive))
         .pmAnimation(.contentAppear, value: isLive)
     }
 
@@ -93,6 +104,7 @@ struct NowPlayingAccessory: View {
 struct LegacyNowPlayingAccessory: View {
     var onTap: () -> Void
     var forcesLegacyStrip = LegacyBottomChromeDebug.isForced
+    var isPlayerCovering: Binding<Bool> = .constant(false)
     @Environment(\.pmHeightClass) private var heightClass
     @ScaledMetric(relativeTo: .subheadline) private var contentHeight: CGFloat = 44
 
@@ -129,6 +141,7 @@ struct LegacyNowPlayingAccessory: View {
         .frame(maxWidth: heightClass.value(620, compact: 420))
         .glassEffect(.regular.interactive(), in: Capsule())
         .contentShape(Capsule())
+        .modifier(MiniPlayerAccessibility(isCovered: isPlayerCovering))
         .background(NowPlayingCapsuleProbe())
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
@@ -137,7 +150,8 @@ struct LegacyNowPlayingAccessory: View {
     }
 
     private var legacyStrip: some View {
-        LegacyMiniPlayerStrip(content: MiniPlayerView(onTap: onTap))
+        LegacyMiniPlayerStrip(content: MiniPlayerView(onTap: onTap)
+            .modifier(MiniPlayerAccessibility(isCovered: isPlayerCovering)))
             .frame(maxWidth: .infinity)
             .frame(height: contentHeight + heightClass.value(12, compact: 6))
             // 探针留在静止位置，条被播放页带着走的时候再次点开，仍从同一个底栏起步。

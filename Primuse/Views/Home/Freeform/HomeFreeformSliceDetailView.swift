@@ -217,7 +217,7 @@ struct HomeFreeformSliceDetailView: View {
 
     private var songsList: some View {
         LazyVStack(spacing: 0) {
-            ForEach(Array(filteredSongs.enumerated()), id: \.element.id) { index, song in
+            ForEach(EnumeratedRows(filteredSongs), id: \.element.id) { index, song in
                 let isPlaying = player.currentSong?.id == song.id
                 Button {
                     let queue = filteredSongs.map(\.id)

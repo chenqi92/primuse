@@ -1386,8 +1386,8 @@ struct LyricsEditorView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(EnumeratedRows(document.lines), id: \.element.id) { index, line in
                             HStack(alignment: .firstTextBaseline, spacing: 11) {
                                 Text(line.timestamp.map(timeLabel) ?? "—")
                                     .font(.system(size: 10.5, design: .monospaced))
@@ -2097,7 +2097,7 @@ struct LyricsEditorView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(document.lines.enumerated()), id: \.element.id) { index, line in
+                    ForEach(EnumeratedRows(document.lines), id: \.element.id) { index, line in
                         lineRow(line: line, index: index)
                             .id(line.id)
                             .dropDestination(for: String.self) { items, _ in
@@ -3560,7 +3560,7 @@ struct LyricsEditorView: View {
             .padding()
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     Text(String(localized: "lyrics_editor_repair_timing_hint"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

@@ -778,14 +778,15 @@ struct HomeDiscoveryObserver: View {
             },
             uniquingKeysWith: { first, _ in first }
         )
-        guard model.needsRebuild(
-            for: request,
-            metadataToken: library.songReplacementToken,
-            directoryNames: directoryNames
-        ) else {
+        guard model.needsRebuild(for: request, metadataToken: library.songReplacementToken, directoryNames: directoryNames) else {
             model.refreshHistory()
             return
         }
+        #if os(iOS)
+        // 首页已有预览，等切页停稳后再建完整目录；直接进入目录时照常加载。
+        if !requiresIndex { await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3) }
+        guard !Task.isCancelled else { return }
+        #endif
         let canUseCachedIndex = directoryNames.values.allSatisfy(\.isEmpty)
         if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) {
             return

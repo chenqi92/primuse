@@ -38,6 +38,16 @@ struct CarPlayModuleInspector: View {
                     }
                 }
             } else {
+                if block.kind == .shortcuts {
+                    Section("carplay_play_entries") {
+                        ForEach(model.configuration.shortcutOrder, id: \.self) { space in
+                            shortcutRow(space)
+                        }
+                        .onMove { offsets, destination in
+                            model.change { $0.shortcutOrder.move(fromOffsets: offsets, toOffset: destination) }
+                        }
+                    }
+                }
                 if block.kind == .recentlyAdded && !block.usesCustomContent {
                     Section("songs_display_mode") {
                         CarPlaySegment(values: CarPlayRecentlyAddedGrouping.allCases.map { ($0, $0.titleKey) },
@@ -176,6 +186,43 @@ struct CarPlayModuleInspector: View {
         .contentMargins(.top, 4)
         .onChange(of: editingTitle) { _, value in model.continuousChange(value) }
         .accessibilityIdentifier("carplay.inspector")
+    }
+
+    private func shortcutRow(_ space: ListeningSpace) -> some View {
+        HStack(spacing: 12) {
+            Menu {
+                Button("carplay_move_up", systemImage: "arrow.up") { moveShortcut(space, by: -1) }
+                    .disabled(model.configuration.shortcutOrder.first == space)
+                Button("carplay_move_down", systemImage: "arrow.down") { moveShortcut(space, by: 1) }
+                    .disabled(model.configuration.shortcutOrder.last == space)
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .frame(width: 32, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("carplay_move_module")
+            .accessibilityIdentifier("carplay.moveShortcut." + space.rawValue)
+            Toggle(isOn: Binding(
+                get: { !model.configuration.hiddenShortcutSpaces.contains(space) },
+                set: { visible in
+                    model.change {
+                        if visible { $0.hiddenShortcutSpaces.remove(space) }
+                        else { $0.hiddenShortcutSpaces.insert(space) }
+                    }
+                }
+            )) {
+                Label(space.titleKey, systemImage: space.systemImage)
+            }
+            .accessibilityIdentifier("carplay.shortcut." + space.rawValue)
+        }
+    }
+
+    private func moveShortcut(_ space: ListeningSpace, by delta: Int) {
+        model.change {
+            guard let index = $0.shortcutOrder.firstIndex(of: space), $0.shortcutOrder.indices.contains(index + delta) else { return }
+            $0.shortcutOrder.swapAt(index, index + delta)
+        }
     }
 
     private var pageEstimate: Int {

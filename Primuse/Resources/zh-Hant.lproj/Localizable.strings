@@ -222,6 +222,7 @@
 "icon_theme_15" = "折頁音符";
 "icon_theme_22" = "Kai";
 "icon_theme_23" = "緞帶音符";
+"queue_record_rack" = "唱片架";
 "queue_title" = "播放佇列";
 "queue_empty" = "佇列為空";
 "queue_empty_desc" = "加入歌曲到佇列";
@@ -549,6 +550,24 @@
 "rg_info_peak_limited" = "峰值保護已生效";
 "rg_show_badge" = "顯示響度標示";
 "rg_analysis_pending_detail" = "響度分析尚未完成。本次維持原音量，結果會快取，在下次播放時從開頭套用。";
+
+"inspection_title" = "單曲分析";
+"inspection_local" = "需要完整的本機音訊檔案或快取。";
+"inspection_length" = "僅支援兩小時以內的曲目。";
+"inspection_unavailable" = "無法分析這首歌的音訊格式或聲道配置。";
+"inspection_analyzing" = "正在分析這首歌…";
+"inspection_sample" = "取樣峰值";
+"inspection_true" = "真峰值（估算）";
+"inspection_clips" = "疑似削波";
+"inspection_loudness" = "整體響度";
+"inspection_range" = "響度範圍";
+"inspection_plr" = "峰響比";
+"inspection_attack" = "起音";
+"inspection_rise" = "上升時間 10–90%";
+"inspection_previous" = "上一個起音";
+"inspection_next" = "下一個起音";
+"inspection_no_attack" = "未偵測到明顯起音";
+"inspection_copy" = "轉碼副本";
 "rg_analysis_cached_detail" = "為避免音量突然變化，本次仍維持原音量。下次播放這首歌時會從開頭套用快取的增益。";
 "spatial_audio" = "空間音訊";
 "spatial_audio_desc" = "透過 Apple 的空間音訊算繪器，把播放聲場放在前方的虛擬舞台中。";
@@ -1051,7 +1070,7 @@
 "playlist_import_merge_nothing_new" = "這份歌單裡的歌都已經在這個歌單裡了（其他音樂來源裡的同一首也算），沒有可以合併的。";
 "playlist_import_merge_summary_format" = "只往裡加歌，原有的歌和順序不動：將新增 %1$d 首，%2$d 首已經在歌單裡（其他音樂來源裡的同一首也算），不會重複加入。";
 "playlist_import_merge_resolved_format" = "其中 %d 首是原本置灰的歌，會在原來的位置點亮。";
-"playlist_import_merge_pending_format" = "另有 %d 首未比對到的以灰色接在末尾。";
+"playlist_import_merge_pending_format" = "另有 %d 首未比對到的歌曲會以灰色保留。";
 "playlist_import_merge_confirm_format" = "合併（新增 %d 首）";
 "playlist_import_merge_confirm_with_pending_format" = "合併（新增 %1$d 首，%2$d 首置灰）";
 "playlist_import_same_name_synced_format" = "同名的「%@」是音樂來源同步來的歌單，內容以那邊為準，無法合併進去。";
@@ -4624,6 +4643,15 @@
 "carplay_style_cards" = "多行卡片";
 "carplay_direct_play" = "點按歌單或專輯直接播放";
 "carplay_home_sections" = "首頁模組";
+"carplay_resume_music" = "繼續聽歌";
+"carplay_resume_podcast" = "繼續聽 Podcast";
+"carplay_resume_radio" = "收聽電台";
+"carplay_restart" = "從頭播放";
+"carplay_restart_chapter" = "回到本章開頭";
+"carplay_skip_episode" = "略過本集";
+"carplay_favorite_station" = "收藏電台";
+"carplay_station_list" = "電台列表";
+"carplay_last_station" = "上次收聽的電台";
 "carplay_section_shortcuts" = "快捷播放";
 "carplay_section_playlists" = "歌單";
 "carplay_section_albums" = "專輯";
@@ -6782,7 +6810,7 @@
 "player_menu_items_footer" = "關掉的項目不再出現在播放頁的「更多」裡，已在頁面上的按鈕不會重複。";
 "player_menu_items_show_all" = "全部顯示";
 "player_menu_group_order" = "分組順序";
-"player_menu_group_order_footer" = "拖動調整「更多」裡各組的先後；「玩法」「這首歌」「前往」裡的項目也能拖動排序。最上面一排的位置不變。";
+"player_menu_group_order_footer" = "拖移可調整「更多」選單的群組順序，也能調整各群組內的項目順序。最上面一排固定。";
 "player_menu_group_quick" = "最上面一排";
 "player_menu_group_modes" = "玩法";
 "player_menu_group_song" = "這首歌";
@@ -7837,6 +7865,7 @@
 "player_carousel_effect_hint" = "以這種效果進入全螢幕，不改變已選的全螢幕效果";
 
 "mini_player_show_lyrics" = "迷你歌詞";
+"mini_player_show_artist_in_gaps" = "歌詞間隙顯示歌手";
 
 "player_vivid_mesh" = "鮮明 Mesh";
 
@@ -9228,6 +9257,16 @@
 
 "about_versions" = "版本與更新";
 "about_feedback" = "意見回饋與診斷";
+"developer_tips" = "支持開發者";
+"developer_tips_keyword" = "贊助";
+"developer_tips_note" = "贊助完全自願，單次付款，不影響任何功能。";
+"developer_tips_thanks_small" = "謝謝贊助！";
+"developer_tips_thanks_medium" = "感謝老闆！";
+"developer_tips_thanks_large" = "感謝老闆的大力支持！";
+"developer_tips_pending" = "贊助正在等待核准";
+"developer_tips_unverified" = "暫時無法驗證付款，請先查看 App Store 購買記錄。";
+"developer_tips_failed" = "付款未完成，請稍後再試。";
+"developer_tips_unavailable" = "暫時無法取得贊助選項";
 "about_rate" = "為 Primuse 評分";
 "about_new_version" = "新版 %@";
 "about_installed" = "已安裝";

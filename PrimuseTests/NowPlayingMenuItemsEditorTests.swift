@@ -1,4 +1,6 @@
 #if os(iOS)
+import Observation
+import os
 import PrimuseKit
 import SwiftUI
 import XCTest
@@ -45,6 +47,64 @@ final class NowPlayingMenuItemsEditorTests: XCTestCase {
             XCTAssertNotEqual(value, key)
             XCTAssertFalse(value.isEmpty)
         }
+    }
+
+    func testMixWithOthersUsesPlaybackSettingTitleAndOnlyAppearsInMusicPlaybackGroup() throws {
+        let item = NowPlayingMenuItem.mixWithOthers
+        let setting = try XCTUnwrap(SettingsCatalog.byID["playback.mixWithOthers"])
+        XCTAssertEqual(item.editorTitleKey, LocalizedStringKey(setting.titleKey))
+        XCTAssertTrue(item.isOfferedInEditor)
+        let groups = NowPlayingMenuItemsEditor.groups.filter { $0.1.contains(item) }
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups.first?.0, NowPlayingMenuGroup.playback.titleKey)
+        XCTAssertFalse(SpokenWordMenuItemsEditor.audiobookGroups.flatMap(\.1).contains(item))
+        XCTAssertFalse(SpokenWordMenuItemsEditor.podcastGroups.flatMap(\.1).contains(item))
+        let hidden = NowPlayingControlLayout.default.settingMenuItem(item, visible: false)
+        XCTAssertTrue(hidden.showsMenuItem(.audioEffects))
+        XCTAssertTrue(hidden.showingAllMenuItems().showsMenuItem(item))
+    }
+
+    func testShowInLibraryIgnoresTagUpdatesButTracksMembershipAndVisibility() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MenuLibrary-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        tempDirectory = directory
+        let library = MusicLibrary(storageDirectory: directory)
+        testLibrary = library
+        let song = Song(id: "now", title: "Now", fileFormat: .flac, filePath: "/now.flac", sourceID: "music")
+        library.addSongs([song])
+        let revisions = try XCTUnwrap(library.catalogHost?.revisions)
+        func target() -> String? {
+            ShowCurrentSongInLibraryButton.visibleSongID(for: song, library: library)
+        }
+
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        func observeTarget() -> String? {
+            changed.withLock { $0 = false }
+            return withObservationTracking {
+                target()
+            } onChange: {
+                changed.withLock { $0 = true }
+            }
+        }
+        XCTAssertEqual(observeTarget(), song.id)
+        revisions.apply(LibraryCatalogChange(
+            insertedRowids: [], updatedRowids: [1], deletedRowids: [], touchedSourceIDs: [song.sourceID],
+            invalidatesEverything: false, catalogRevision: revisions.catalogRevision + 1
+        ))
+        XCTAssertFalse(changed.withLock { $0 }, "A metadata-only write must not invalidate an open menu action")
+        revisions.apply(LibraryCatalogChange(
+            insertedRowids: [2], updatedRowids: [], deletedRowids: [], touchedSourceIDs: [song.sourceID],
+            invalidatesEverything: false, catalogRevision: revisions.catalogRevision + 1
+        ))
+        XCTAssertTrue(changed.withLock { $0 })
+        XCTAssertEqual(observeTarget(), song.id)
+        library.updateDisabledSourceIDs([song.sourceID])
+        XCTAssertTrue(changed.withLock { $0 })
+        XCTAssertNil(target())
+        library.updateDisabledSourceIDs([])
+        XCTAssertEqual(target(), song.id)
+        _ = library.deleteSong(song)
+        XCTAssertNil(target())
     }
 
     func testMusicHapticsVisibilityPersistsIndependentlyOfOtherPlaybackActions() {

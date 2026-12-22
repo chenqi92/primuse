@@ -339,38 +339,29 @@ struct NowPlayingCarouselPolicyTests {
         #expect(Policy.recognizedAxis(translationX: 20, translationY: 18) == .rejected)
     }
 
-    @Test("拖过一段或甩一下翻一页,一次最多一页,两端不越界")
+    @Test("拖过一段或甩一下翻一页,一次最多一页，首尾相接")
     func settle() {
         // 手指往左拖过三成:去右边那页。
-        #expect(Policy.settledIndex(current: 2, translation: -120, predictedEndTranslation: -150, pageWidth: 390, pageCount: 5) == 3)
+        #expect(Policy.landing(current: 2, translation: -120, predictedEndTranslation: -150, pageWidth: 390, pageCount: 5).index == 3)
         // 拖得不够、也没甩:留在原地。
-        #expect(Policy.settledIndex(current: 2, translation: -60, predictedEndTranslation: -80, pageWidth: 390, pageCount: 5) == 2)
+        #expect(Policy.landing(current: 2, translation: -60, predictedEndTranslation: -80, pageWidth: 390, pageCount: 5).index == 2)
         // 轻轻一甩也算。
-        #expect(Policy.settledIndex(current: 2, translation: 40, predictedEndTranslation: 260, pageWidth: 390, pageCount: 5) == 1)
+        #expect(Policy.landing(current: 2, translation: 40, predictedEndTranslation: 260, pageWidth: 390, pageCount: 5).index == 1)
         // 甩得再远也只翻一页。
-        #expect(Policy.settledIndex(current: 2, translation: -380, predictedEndTranslation: -2000, pageWidth: 390, pageCount: 5) == 3)
+        #expect(Policy.landing(current: 2, translation: -380, predictedEndTranslation: -2000, pageWidth: 390, pageCount: 5).index == 3)
         // 拖过去又往回甩:以松手那一下为准。
-        #expect(Policy.settledIndex(current: 2, translation: -130, predictedEndTranslation: 200, pageWidth: 390, pageCount: 5) == 2)
-        // 两端。
-        #expect(Policy.settledIndex(current: 0, translation: 300, predictedEndTranslation: 900, pageWidth: 390, pageCount: 5) == 0)
-        #expect(Policy.settledIndex(current: 4, translation: -300, predictedEndTranslation: -900, pageWidth: 390, pageCount: 5) == 4)
+        #expect(Policy.landing(current: 2, translation: -130, predictedEndTranslation: 200, pageWidth: 390, pageCount: 5).index == 2)
+        #expect(Policy.landing(current: 0, translation: 300, predictedEndTranslation: 900, pageWidth: 390, pageCount: 5).index == 4)
+        #expect(Policy.landing(current: 4, translation: -300, predictedEndTranslation: -900, pageWidth: 390, pageCount: 5).index == 0)
     }
 
-    @Test("拖动中跟手,两端外有阻尼且露出不到半页")
+    @Test("拖动方向不受页序首尾影响，连续接管未结束的动画也只露出一页")
     func position() {
-        #expect(Policy.position(current: 1, translation: -195, pageWidth: 390, pageCount: 3) == 1.5)
-        let beyondStart = Policy.position(current: 0, translation: 2000, pageWidth: 390, pageCount: 3)
-        #expect(beyondStart < 0 && beyondStart > -0.5)
-        let beyondEnd = Policy.position(current: 2, translation: -2000, pageWidth: 390, pageCount: 3)
-        #expect(beyondEnd > 2 && beyondEnd < 2.5)
-    }
-
-    @Test("停稳只画一页,转动途中画相邻两页")
-    func visiblePages() {
-        #expect(Policy.visiblePageIndices(position: 2, pageCount: 5) == 2...2)
-        #expect(Policy.visiblePageIndices(position: 2.4, pageCount: 5) == 2...3)
-        #expect(Policy.visiblePageIndices(position: -0.2, pageCount: 5) == 0...0)
-        #expect(Policy.visiblePageIndices(position: 4.2, pageCount: 5) == 4...4)
+        #expect(Policy.dragOffset(translation: -195, pageWidth: 390, pageCount: 3) == 0.5)
+        #expect(Policy.dragOffset(translation: 2000, pageWidth: 390, pageCount: 3) == -1)
+        #expect(Policy.dragOffset(translation: -2000, pageWidth: 390, pageCount: 3) == 1)
+        #expect(Policy.dragOffset(translation: 180, pageWidth: 390, pageCount: 1) == 0)
+        #expect(Policy.dragOffset(translation: 180, pageWidth: 0, pageCount: 2) == 0)
     }
 
     @Test("速度、音调按档位一档一档走,不在档上时先落到相邻的档,到头不动")

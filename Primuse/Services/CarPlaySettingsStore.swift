@@ -6,9 +6,6 @@ import PrimuseKit
 @MainActor
 @Observable
 final class CarPlaySettingsStore {
-    static let shared = CarPlaySettingsStore()
-    private static let savedLayoutsKey = "primuse.carplay.savedLayouts.v1"
-
     var savedLayouts: [CarPlaySavedLayout] {
         didSet {
             guard savedLayouts != oldValue, let data = try? JSONEncoder().encode(savedLayouts) else { return }
@@ -16,6 +13,7 @@ final class CarPlaySettingsStore {
         }
     }
 
+    private(set) var favoriteStationIDs: Set<String>
     var configuration: CarPlayLayoutConfiguration {
         didSet {
             guard configuration != oldValue else { return }
@@ -27,14 +25,11 @@ final class CarPlaySettingsStore {
 
     private(set) var liveKinds: Set<CarPlayLayoutBlockKind>
 
-    private static func liveKinds(in configuration: CarPlayLayoutConfiguration) -> Set<CarPlayLayoutBlockKind> {
-        Set(configuration.blocks.filter(\.isVisible).map(\.kind).filter(\.keepsLiveContent))
-    }
-
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        favoriteStationIDs = Set(defaults.stringArray(forKey: Self.favoriteStationsKey) ?? [])
         #if DEBUG
         var configuration = CarPlayLayoutConfiguration.load(from: defaults)
         CarTitleDebugLab.overrideLayout(&configuration)
@@ -47,10 +42,28 @@ final class CarPlaySettingsStore {
             .flatMap { try? JSONDecoder().decode([CarPlaySavedLayout].self, from: $0) } ?? []
     }
 
+}
+
+extension CarPlaySettingsStore {
+    static let shared = CarPlaySettingsStore()
+    private static let savedLayoutsKey = "primuse.carplay.savedLayouts.v1"
+
+    private static let favoriteStationsKey = "primuse.carplay.favoriteStations"
+
+    func toggleFavoriteStation(_ id: String) {
+        if !favoriteStationIDs.insert(id).inserted { favoriteStationIDs.remove(id) }
+        defaults.set(favoriteStationIDs.sorted(), forKey: Self.favoriteStationsKey)
+    }
+
+    private static func liveKinds(in configuration: CarPlayLayoutConfiguration) -> Set<CarPlayLayoutBlockKind> {
+        Set(configuration.blocks.filter(\.isVisible).map(\.kind).filter(\.keepsLiveContent))
+    }
+
     func reloadAfterOfflineImport() {
         let loaded = CarPlaySettingsStore(defaults: defaults)
         configuration = loaded.configuration
         savedLayouts = loaded.savedLayouts
+        favoriteStationIDs = loaded.favoriteStationIDs
     }
 }
 

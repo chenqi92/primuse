@@ -189,7 +189,12 @@ struct NowPlayingCarouselDial: View {
     let appearance: NowPlayingAppearance
     let safeInsets: EdgeInsets
     let width: CGFloat
-    var usesDarkStage = false
+    var cards: [NowPlayingCarouselCard] = []
+    @AppStorage(QueueStyleButton.key) private var rack = false
+    @Environment(AudioPlayerService.self) private var player
+    private var darkBackdrop: Bool {
+        cards.contains(.karaoke) || (cards.contains(.queue) && rack && !player.queueEntries.isEmpty)
+    }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
@@ -200,7 +205,7 @@ struct NowPlayingCarouselDial: View {
     static let rowHeight: CGFloat = 34
     static let buttonSpacing: CGFloat = 8
 
-    private var tint: Color { usesDarkStage ? .white : appearance.primary }
+    private var tint: Color { darkBackdrop ? .white : appearance.primary }
 
     var body: some View {
         let stage = state.settledPage == page ? state.topBarStage : .visible
@@ -229,7 +234,7 @@ struct NowPlayingCarouselDial: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .environment(\.colorScheme, usesDarkStage ? .dark : colorScheme)
+        .environment(\.colorScheme, darkBackdrop ? .dark : colorScheme)
         .opacity(hidden ? 0 : 1)
         .allowsHitTesting(!lyricsVisible && stage.allowsDirectBarHitTesting && !state.isDragging)
         .accessibilityHidden(hidden)

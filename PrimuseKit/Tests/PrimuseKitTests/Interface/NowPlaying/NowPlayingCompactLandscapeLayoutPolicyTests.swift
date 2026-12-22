@@ -658,6 +658,45 @@ struct NowPlayingCompactLandscapeLayoutPolicyTests {
         )
     }
 
+    @Test("Duo 精简歌词接替右边的播放区，封面不挪动，竖栏开启时让出整行高度")
+    func collapsedLyricsReplaceTransportWithoutMovingArtwork() {
+        for (width, height) in [(951.0, 669.0), (890.0, 626.0)] {
+            for scale in [0.6, 1.0, 1.1] {
+                let cover = Policy.metrics(
+                    viewportWidth: width, viewportHeight: height, safeAreaTop: 0, safeAreaBottom: 34,
+                    safeAreaLeading: 84, safeAreaTrailing: 84, prefersVolumeBar: true,
+                    isExpandedCanvas: true, artworkCardScale: scale
+                )
+                for column in [false, true] {
+                    let lyrics = Policy.lyricsMetrics(
+                        viewportWidth: width, viewportHeight: height, safeAreaTop: 0, safeAreaBottom: 34,
+                        safeAreaLeading: 84, safeAreaTrailing: 84, prefersVolumeBar: true,
+                        isExpandedCanvas: true, reservesChromeRow: !column, retainedArtworkWidth: cover.artworkColumnWidth
+                    )
+                    #expect(lyrics.detailColumnWidth == cover.artworkColumnWidth)
+                    #expect(abs(lyrics.lyricsPaneWidth - cover.detailColumnWidth) < 0.001)
+                    #expect(lyrics.lyricsPaneTopOffset == (column ? 0 : cover.chromeRowHeight + cover.chromeBottomSpacing))
+                    #expect(cover.topInset + lyrics.lyricsPaneTopOffset + lyrics.lyricsPaneHeight + cover.bottomInset == height)
+                }
+            }
+        }
+    }
+
+    @Test("普通横屏和全屏歌词不沿用 Duo 封面宽度")
+    func retainingArtworkDoesNotChangeCompactOrImmersiveLyrics() {
+        for expanded in [false, true] {
+            func layout(_ width: Double?) -> LyricsMetrics {
+                Policy.lyricsMetrics(
+                    viewportWidth: expanded ? 951 : 852, viewportHeight: expanded ? 669 : 393,
+                    safeAreaTop: 0, safeAreaBottom: 21, safeAreaLeading: 0, safeAreaTrailing: 0,
+                    prefersVolumeBar: false, isExpandedCanvas: expanded,
+                    spansChromeRow: expanded, retainedArtworkWidth: width
+                )
+            }
+            #expect(layout(190) == layout(nil))
+        }
+    }
+
     @Test("Duo 内屏横握的歌词模式换成大封面，控件栏照样放得下，歌词栏占满整栏高度")
     func expandedCanvasLyricsUseALargeCover() {
         for (width, height) in [(951.0, 669.0), (890.0, 626.0)] {

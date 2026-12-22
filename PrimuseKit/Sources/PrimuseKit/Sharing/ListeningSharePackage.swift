@@ -318,6 +318,7 @@ public enum ListeningShareSettingsPolicy {
         "eq.presetId",
         "eq.customBands",
         "primuse.player.miniPlayerLyrics",
+        "primuse.player.miniPlayerArtistInGaps",
         "primuse.player.vividMesh",
         "primuse.player.pinsMiniPlayer",
         "primuse.player.immersiveShowsArtwork",

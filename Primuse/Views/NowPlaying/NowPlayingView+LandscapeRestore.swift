@@ -1,6 +1,29 @@
 import PrimuseKit
 import SwiftUI
 
+/// 播放控件和封面可能占用不同的列宽。按歌词实际占用的区域避让遮挡、设置渐隐和字号。
+struct CompactLandscapeLyricsPaneStyle {
+    typealias Policy = NowPlayingCompactLandscapeLayoutPolicy
+    let insets: EdgeInsets
+    let fade: Policy.LyricsViewportFade?
+    let fontScale: Double
+
+    init(
+        metrics: Policy.Metrics, lyrics: Policy.LyricsMetrics,
+        occlusions: [OcclusionAvoidancePolicy.Region], isRightToLeft: Bool,
+        chromeOverlap: CGFloat?, isExpandedCanvas: Bool
+    ) {
+        let pane = Policy.lyricsPaneInsets(
+            metrics: metrics, lyricsMetrics: lyrics, occlusions: occlusions, isRightToLeft: isRightToLeft
+        )
+        insets = EdgeInsets(top: CGFloat(pane.top), leading: CGFloat(pane.leading), bottom: 0, trailing: CGFloat(pane.trailing))
+        fade = chromeOverlap.map { Policy.immersiveLyricsFade(chromeOverlap: max(0, Double($0) - pane.top)) }
+        fontScale = Policy.lyricsCanvasFontScale(
+            paneHeight: lyrics.lyricsPaneHeight - pane.top, isExpandedCanvas: isExpandedCanvas
+        )
+    }
+}
+
 /// 播放页背景最底下那层纯色。转屏的前半程，系统转的窗口还是旧方向的大小，新版面没铺到的那一大块只露出这一层
 /// （色场、封面和按钮都不在那里），中性的浅灰或近黑看着像一侧黑了一会。横竖一翻就换成背景的大致颜色，转完再
 /// 淡回去；平时它压在背景下面，换了看不出来。得是这一层本身换色：在它上面另盖一层同样大小的颜色，转屏时露出来的

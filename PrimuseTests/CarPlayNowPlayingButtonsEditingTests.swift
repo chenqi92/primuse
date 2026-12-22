@@ -57,6 +57,135 @@ final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
         XCTAssertNotEqual(png(CPNowPlayingTemplate.shared.nowPlayingButtons.last), bitRateImage)
     }
 
+    func testQuickPlayKeepsSpaceOrderAndPinsSeparateAndShowsActivePlayback() throws {
+        let suite = "CarPlayShortcuts.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = CarPlaySettingsStore(defaults: defaults)
+        let model = CarPlayEditorModel(settings: settings)
+        model.change {
+            $0.shortcutOrder = [.spokenWord, .radio, .music, .podcast]
+            $0.hiddenShortcutSpaces = [.radio]
+            $0.pinnedPlaylistIDs = ["daily"]
+        }
+        model.flush()
+        let config = CarPlaySettingsStore(defaults: defaults).configuration
+        let rows = CarPlayListeningShortcuts.items(config) { space in
+            switch space {
+            case .music: return .init(space: space, destination: .current, detail: "Northbound", playing: true)
+            case .podcast, .ambient: return nil
+            case .spokenWord, .radio: return .init(space: space, destination: .browse)
+            }
+        }
+        var snapshot = CarPlayEditorCatalog.Snapshot()
+        snapshot.lookup[.playlist] = ["daily": .init(id: "daily", title: "Daily", target: .playlist("daily", directly: true))]
+        let shortcut = try XCTUnwrap(snapshot.blocks(for: config, shortcuts: rows).first)
+        XCTAssertEqual(shortcut.items.map(\.id), ["resume.spokenWord", "resume.music", "daily"])
+        XCTAssertEqual(shortcut.items.first?.title, ListeningSpace.spokenWord.title)
+        XCTAssertEqual(shortcut.items[1].subtitle, "Northbound")
+        XCTAssertTrue(shortcut.items[1].playing)
+        XCTAssertNil(shortcut.items[1].layoutItem)
+        let delegate = CarPlaySceneDelegate()
+        let sections = delegate.collectionSections(delegate.homeEntries(shortcut.items), style: .list)
+        let template = CPListTemplate(title: shortcut.title, sections: sections)
+        let nativeRows = try XCTUnwrap(template.sections.first).items.compactMap { $0 as? CPListItem }
+        XCTAssertEqual(nativeRows.compactMap(\.text), [ListeningSpace.spokenWord.title, String(localized: "carplay_resume_music"), "Daily"])
+        XCTAssertEqual(nativeRows.map(\.isPlaying), [false, true, false])
+        XCTAssertEqual(nativeRows[1].detailText, "Northbound")
+        XCTAssertNotNil(nativeRows[1].handler)
+        var hidden = config
+        hidden.hiddenShortcutSpaces = Set(CarPlayLayoutConfiguration.shortcutSpaces)
+        let playing = CarPlayHomeItem(id: "nowPlaying", title: "Northbound", target: .nowPlaying)
+        let hiddenRows = CarPlayListeningShortcuts.items(hidden) { _ in XCTFail("Hidden shortcut was queried"); return nil }
+        let onlyPins = try XCTUnwrap(snapshot.blocks(for: hidden, nowPlaying: playing, shortcuts: hiddenRows).first)
+        XCTAssertEqual(onlyPins.items.map(\.id), ["daily"])
+        model.undo()
+        XCTAssertEqual(model.configuration.shortcutOrder, [.music, .spokenWord, .podcast, .radio])
+        XCTAssertEqual(model.configuration.hiddenShortcutSpaces, [])
+    }
+
+    func testRadioSelectionSkipsCurrentStationAndFavoritesSurviveLayoutChange() throws {
+        let suite = "CarPlayStation.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = CarPlaySettingsStore(defaults: defaults)
+        let stations = (0...2).map { index in
+            RadioStation(id: "\(index)", name: "FM \(index)", streamURL: "https://example.invalid/\(index)",
+                         lastPlayedAt: index == 0 ? nil : Date(timeIntervalSince1970: Double(index)))
+        }
+        XCTAssertEqual(CarPlayListeningShortcuts.lastStation(in: stations)?.id, "2")
+        XCTAssertEqual(CarPlayListeningShortcuts.lastStation(in: stations, excluding: "2")?.id, "1")
+        XCTAssertNil(CarPlayListeningShortcuts.lastStation(in: Array(stations.prefix(1))))
+        settings.toggleFavoriteStation("2")
+        settings.configuration.apply(.focus)
+        let reopened = CarPlaySettingsStore(defaults: defaults)
+        XCTAssertEqual(reopened.favoriteStationIDs, ["2"])
+        reopened.toggleFavoriteStation("2")
+        XCTAssertTrue(CarPlaySettingsStore(defaults: defaults).favoriteStationIDs.isEmpty)
+    }
+
+    func testNativePlayerButtonsChangeWithBookPodcastAndLiveStreamAndRunBookActions() throws {
+        let player = AppServices.shared.playerService
+        let settings = CarPlaySettingsStore.shared
+        let delegate = CarPlaySceneDelegate()
+        let original = settings.configuration
+        let old = (player.currentSong, player.playbackKind, player.currentRadioStation, player.currentItemIsSpokenWord)
+        let timing = (player.currentTime, player.duration, player.spokenWordChapters, player.currentChapterIndex)
+        let book = Song(id: UUID().uuidString, title: "West Gate", duration: 200,
+                        fileFormat: .m4a, filePath: "west.m4a", sourceID: "fixture", genre: "Audiobook")
+        let store = SpokenWordStore.shared
+        defer {
+            player.seekTask?.cancel()
+            player.cancelSleep()
+            for mark in store.bookmarks(forSongID: book.id) { store.removeBookmark(id: mark.id, songID: book.id) }
+            store.clearPosition(forSongID: book.id)
+            (player.currentSong, player.playbackKind, player.currentRadioStation, player.currentItemIsSpokenWord) = old
+            (player.currentTime, player.duration, player.spokenWordChapters, player.currentChapterIndex) = timing
+            settings.configuration = original
+            delegate.refreshNowPlayingButtons()
+        }
+        var layout = CarPlayLayoutConfiguration()
+        layout.customSpokenWordButtons = [.bookmark, .chapters, .restartChapter, .sleepAfterChapter, .resumeMusic]
+        layout.customPodcastButtons = [.markPlayed, .skipEpisode, .like, .podcastShows]
+        layout.customRadioButtons = [.favoriteStation, .stationList, .lastStation]
+        settings.configuration = layout
+        player.currentSong = book
+        player.currentItemIsSpokenWord = true
+        player.currentTime = 80
+        player.duration = 200
+        player.spokenWordChapters = [MediaChapter(startTime: 0, title: "A"), MediaChapter(startTime: 60, title: "B")]
+        player.currentChapterIndex = 1
+        delegate.refreshNowPlayingButtons()
+        let template = CPNowPlayingTemplate.shared
+        XCTAssertEqual(template.nowPlayingButtons.count, 5)
+        delegate.performNowPlayingAction(.bookmark)
+        XCTAssertEqual(store.bookmarks(forSongID: book.id).first?.position, 80)
+        delegate.performNowPlayingAction(.sleepAfterChapter)
+        XCTAssertEqual(player.sleepStopAfterSongID, book.id)
+        delegate.performNowPlayingAction(.sleepAfterChapter)
+        XCTAssertNil(player.sleepStopAfterSongID)
+        delegate.performNowPlayingAction(.restartChapter)
+        XCTAssertEqual(player.currentTime, 60)
+        player.seekTask?.cancel()
+        player.currentSong = Song(id: UUID().uuidString, title: "North", fileFormat: .mp3,
+                                  filePath: "/Podcasts/North/1.mp3", sourceID: "fixture", genre: "Podcast")
+        delegate.refreshNowPlayingButtons()
+        XCTAssertEqual(template.nowPlayingButtons.count, 4)
+        XCTAssertEqual(template.nowPlayingButtons.first?.accessibilityLabel, String(localized: "podcast_mark_played"))
+        XCTAssertFalse(try XCTUnwrap(template.nowPlayingButtons.dropFirst().first).isEnabled)
+        let station = RadioStation(id: UUID().uuidString, name: "FM", streamURL: "https://example.invalid")
+        player.playbackKind = .liveRadio
+        player.currentRadioStation = station
+        player.currentSong = station.playbackSong
+        delegate.refreshNowPlayingButtons()
+        XCTAssertEqual(template.nowPlayingButtons.count, 3)
+        XCTAssertFalse(template.isUpNextButtonEnabled)
+        delegate.performNowPlayingAction(.favoriteStation)
+        XCTAssertEqual(template.nowPlayingButtons.first?.isSelected, true)
+        delegate.performNowPlayingAction(.favoriteStation)
+        XCTAssertEqual(template.nowPlayingButtons.first?.isSelected, false)
+    }
+
     func testFocusedStyleKeepsEditsAndOneTapBringsTheRowBack() async throws {
         let suite = "CarPlayButtonsEditingFocus.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -80,7 +209,7 @@ final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
     func testButtonsAreFoundBySettingsSearch() {
         let id = "carplay.buttons"
         XCTAssertEqual(SettingsCatalog.byID[id]?.page, .carplay)
-        for query in ["车机按钮", "CarPlay 按钮", "bottom row"] {
+        for query in ["车机按钮", "CarPlay 按钮", "bottom row", "CarPlay 快退", "车机 上一首", "CarPlay skip"] {
             XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
         }
     }
@@ -128,7 +257,7 @@ final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
     private func render(_ model: CarPlayEditorModel, name: String) async throws {
         let size = CGSize(width: 390, height: 640)
         let view = NavigationStack {
-            List { CarPlayNowPlayingButtonsEditor(model: model, isSpokenWord: .constant(false)) }
+            List { CarPlayNowPlayingButtonsEditor(model: model, space: .constant(.music)) }
                 .environment(\.editMode, .constant(.active))
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

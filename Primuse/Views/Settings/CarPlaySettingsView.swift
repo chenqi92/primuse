@@ -13,7 +13,7 @@ struct CarPlaySettingsView: View {
     @State private var addingTabContent = false
     @State private var fullScreen = false
     @State private var playbackOptions = false
-    @State private var editingSpokenWordButtons = false
+    @State private var editingSpace: ListeningSpace = .music
     @State private var savingPreset = false
     @State private var presetName = ""
     @State private var owner = UUID()
@@ -128,7 +128,11 @@ struct CarPlaySettingsView: View {
         .sheet(isPresented: $playbackOptions) { playbackSettings }
         .onChange(of: playbackOptions) { _, shown in
             // 打开时先给正在放的那一种:听着书改音乐那一排,车上看不出变化。
-            if shown { editingSpokenWordButtons = AppServices.shared.playerService.currentItemIsSpokenWord }
+            if shown {
+                let current = AppServices.shared.playerService.currentListeningSpace ?? .music
+                editingSpace = current == .ambient ? .music : current
+            }
+            else { model.flush() }
         }
         .alert("carplay_save_preset", isPresented: $savingPreset) {
             TextField("carplay_preset_name", text: $presetName)
@@ -258,19 +262,26 @@ struct CarPlaySettingsView: View {
 
     // MARK: - Now Playing options
 
+    private var playbackPreview: CarPlayHomeItem? {
+        if let previewItem, case .listeningSpace(let space) = previewItem.target, space == editingSpace { return previewItem }
+        if editingSpace == .music, let previewItem, case .song = previewItem.target { return previewItem }
+        if let entry = CarPlayListeningShortcuts.entry(editingSpace) { return entry.item }
+        return CarPlayHomeItem(id: editingSpace.rawValue, title: editingSpace.title, symbol: editingSpace.systemImage,
+                               target: .listeningSpace(editingSpace))
+    }
+
     private var playbackSettings: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 CarPlayEditorCanvas(blocks: [], configuration: model.configuration, selectedID: nil,
-                    editing: false, playerPage: true, wide: false, previewItem: previewItem ?? nowPlaying,
+                    editing: false, playerPage: true, wide: false, previewItem: playbackPreview,
                     select: { _ in }, activate: { _ in }, drop: { _, _, _ in false }, addContent: { _ in },
-                    spokenWordPlaybackPreview: editingSpokenWordButtons)
+                    playbackSpace: editingSpace)
                     .frame(maxWidth: 600)
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                 List {
-                    // 预览下面先放这一排按钮:改了什么,上面的预览立刻照着变。
-                    CarPlayNowPlayingButtonsEditor(model: model, isSpokenWord: $editingSpokenWordButtons)
+                    CarPlayNowPlayingButtonsEditor(model: model, space: $editingSpace)
                     Section {
                         Picker("carplay_top_action", selection: configurationBinding(\.topRightAction)) {
                             ForEach(CarPlayTopRightAction.allCases) { action in
@@ -354,7 +365,10 @@ struct CarPlaySettingsView: View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 CarPlayEditorTheme.canvas.ignoresSafeArea()
-                CarPlayEditorCanvas(blocks: blocks, configuration: model.configuration, selectedID: nil,
+                let configuration = model.configuration
+                let expanded = catalog.snapshot.blocks(for: configuration, folders: folders.index, nowPlaying: nowPlaying,
+                                                       shortcuts: CarPlayListeningShortcuts.items(configuration))
+                CarPlayEditorCanvas(blocks: expanded, configuration: configuration, selectedID: nil,
                     editing: false, playerPage: false, wide: geometry.size.width > 700,
                     previewItem: previewItem ?? nowPlaying, select: { _ in }, activate: { previewItem = $0 },
                     drop: { _, _, _ in false }, addContent: { _ in }, catalog: catalog.snapshot,
@@ -393,7 +407,8 @@ private struct CarPlaySettingsPreview: View {
 
     var body: some View {
         let configuration = model.previewConfiguration
-        let blocks = catalog.snapshot.blocks(for: configuration, folders: folders.index, nowPlaying: nowPlaying)
+        let blocks = catalog.snapshot.blocks(for: configuration, folders: folders.index, nowPlaying: nowPlaying,
+                                             shortcuts: CarPlayListeningShortcuts.items(configuration))
         CarPlayEditorCanvas(blocks: blocks, configuration: configuration, selectedID: model.selectedID,
             editing: model.homeEditorVisible, playerPage: false, wide: false, previewItem: previewItem ?? nowPlaying,
             select: model.select, activate: { previewItem = $0 },
@@ -418,21 +433,51 @@ private struct CarPlaySettingsPreview: View {
 
 struct CarPlayNowPlayingButtonsEditor: View {
     let model: CarPlayEditorModel
-    @Binding var isSpokenWord: Bool
+    @Binding var space: ListeningSpace
 
     private var actions: [CarPlayNowPlayingAction] {
-        model.configuration.editableNowPlayingButtons(isSpokenWord: isSpokenWord)
+        model.configuration.editableNowPlayingButtons(for: space)
+    }
+
+    private var transport: Binding<CarPlayTransportButtons> {
+        let path: WritableKeyPath<CarPlayLayoutConfiguration, CarPlayTransportButtons> =
+            space == .podcast ? \.podcastTransport : (space == .spokenWord ? \.audiobookTransport : \.musicTransport)
+        return Binding(get: { model.configuration[keyPath: path] },
+                       set: { value in model.change { $0[keyPath: path] = value } })
     }
 
     var body: some View {
         let focused = model.configuration.minimalNowPlaying
         Section {
-            Picker("player_controls_title", selection: $isSpokenWord) {
-                Text("listening_space_music").tag(false)
-                Text("listening_space_spoken_word").tag(true)
+            Picker("player_controls_title", selection: $space) {
+                ForEach(CarPlayLayoutConfiguration.shortcutSpaces, id: \.self) { kind in
+                    Text(kind.titleKey).tag(kind)
+                }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("carplay.transport.content")
             .settingsAnchor("carplay.buttons")
+            if space != .radio {
+                transportPicker(transport.backward, forward: false)
+                transportPicker(transport.forward, forward: true)
+            }
+            if actions.contains(.addToPlaylist) {
+                let playlists = CarPlayPlaylistTarget.choices(in: AppServices.shared.musicLibrary)
+                let selection = model.configuration.quickPlaylistID
+                Picker("add_to_playlist", selection: Binding(
+                    get: { selection },
+                    set: { id in model.change { $0.quickPlaylistID = id } }
+                )) {
+                    if let selection, !playlists.contains(where: { $0.id == selection }) {
+                        Text("carplay_unavailable_playlist").tag(Optional(selection))
+                    }
+                    Text("smart_value_playlist").tag(String?.none)
+                    ForEach(playlists) { playlist in Text(playlist.name).tag(Optional(playlist.id)) }
+                }
+                .accessibilityIdentifier("carplay.playlistTarget")
+            }
+        }
+        Section {
             if focused {
                 // 专注播放时车上不摆这一排:照样能改,说清楚为什么看不到,并给一键换回标准。
                 Button { model.change { $0.minimalNowPlaying = false } } label: {
@@ -443,7 +488,7 @@ struct CarPlayNowPlayingButtonsEditor: View {
             ForEach(actions) { action in
                 // 点一颗就能换成别的:五颗摆满时不必先删一颗再加。
                 Menu {
-                    ForEach(model.configuration.nowPlayingButtonReplacements(for: action, isSpokenWord: isSpokenWord)) { choice in
+                    ForEach(model.configuration.nowPlayingButtonReplacements(for: action, in: space)) { choice in
                         Button { replace(action, with: choice) } label: {
                             Label(CarPlayAudioInfoExampleText.title(choice), systemImage: choice == action ? "checkmark" : (choice == .like ? LikeSymbolStyle.current.outline : choice.symbol))
                         }
@@ -490,9 +535,10 @@ struct CarPlayNowPlayingButtonsEditor: View {
                 updated.move(fromOffsets: offsets, toOffset: destination)
                 update(updated)
             }
-            if actions.count < CarPlayLayoutConfiguration.maximumNowPlayingButtonCount {
+            if actions.count < CarPlayLayoutConfiguration.maximumNowPlayingButtonCount,
+               !model.configuration.addableNowPlayingButtons(for: space).isEmpty {
                 Menu {
-                    ForEach(model.configuration.addableNowPlayingButtons(isSpokenWord: isSpokenWord)) { action in
+                    ForEach(model.configuration.addableNowPlayingButtons(for: space)) { action in
                         Button { update(actions + [action]) } label: {
                             Label(CarPlayAudioInfoExampleText.title(action), systemImage: action == .like ? LikeSymbolStyle.current.outline : action.symbol)
                         }
@@ -513,12 +559,55 @@ struct CarPlayNowPlayingButtonsEditor: View {
         }
     }
 
+    private func transportPicker(_ selection: Binding<NowPlayingSkipControlsPolicy.Action?>, forward: Bool) -> some View {
+        typealias Action = NowPlayingSkipControlsPolicy.Action
+        let navigation: [Action] = space == .spokenWord ? [.chapter, .track] : [.track]
+        let choices = navigation + SpokenWordSkipPolicy.allowedIntervals.map(Action.skip)
+        let title: LocalizedStringKey = forward ? "player_controls_slot_trailing_edge" : "player_controls_slot_leading_edge"
+        return Picker(title, selection: selection) {
+            Label("carplay_lyrics_followPhone", systemImage: "iphone").tag(Action?.none)
+            ForEach(choices, id: \.self) { action in
+                Label(action.carPlayTitle(forward: forward, space: space),
+                      systemImage: action.carPlaySymbol(forward: forward))
+                    .tag(Optional(action))
+            }
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier(forward ? "carplay.transport.forward" : "carplay.transport.backward")
+    }
+
     private func update(_ actions: [CarPlayNowPlayingAction]) {
-        model.change { $0.setNowPlayingButtons(actions, isSpokenWord: isSpokenWord) }
+        model.change { $0.setNowPlayingButtons(actions, for: space) }
     }
 
     private func replace(_ action: CarPlayNowPlayingAction, with replacement: CarPlayNowPlayingAction) {
-        model.change { $0.replaceNowPlayingButton(action, with: replacement, isSpokenWord: isSpokenWord) }
+        model.change { $0.replaceNowPlayingButton(action, with: replacement, in: space) }
+    }
+}
+
+extension NowPlayingSkipControlsPolicy.Action {
+    func carPlayTitle(forward: Bool, space: ListeningSpace) -> String {
+        switch self {
+        case .track where space == .radio:
+            return String(localized: forward ? "radio_next_station" : "radio_previous_station")
+        case .track where space == .spokenWord || space == .podcast:
+            return String(localized: forward ? "spoken_word_next_item" : "spoken_word_previous_item")
+        case .track:
+            return String(localized: forward ? "next_song" : "previous_song")
+        case .chapter:
+            return String(localized: forward ? "spoken_word_next_chapter" : "spoken_word_previous_chapter")
+        case .skip(let seconds):
+            let label = String(localized: forward ? "spoken_word_skip_forward" : "spoken_word_skip_backward")
+            return label + " " + String(format: String(localized: "seconds_value_format"), seconds)
+        }
+    }
+
+    func carPlaySymbol(forward: Bool) -> String {
+        switch self {
+        case .track: forward ? "forward.fill" : "backward.fill"
+        case .chapter: forward ? "forward.end.fill" : "backward.end.fill"
+        case .skip(let seconds): SpokenWordSkipPolicy.symbolName(forward: forward, interval: seconds)
+        }
     }
 }
 

@@ -8,7 +8,7 @@ import XCTest
 @testable import Primuse
 
 @MainActor
-private final class TestMediaRemoteClient: MediaRemoteControlling {
+final class TestMediaRemoteClient: MediaRemoteControlling {
     var nowPlayingInfo: [String: Any]? {
         didSet {
             if nowPlayingInfo != nil {
@@ -23,12 +23,12 @@ private final class TestMediaRemoteClient: MediaRemoteControlling {
     private(set) var supportedPlaybackRates: [Float] = []
     private(set) var skipForwardInterval: Int?
     private(set) var skipBackwardInterval: Int?
-    private(set) var skipForwardEnabled = false
-    private(set) var skipBackwardEnabled = false
     private(set) var registeredTargetCount = 0
     private(set) var removeAllTargetsCallCount = 0
 
     var pauseHandler: (@MainActor () -> MPRemoteCommandHandlerStatus)?
+    var skipBackwardHandler: (@MainActor (TimeInterval?) -> MPRemoteCommandHandlerStatus)?
+    var skipForwardHandler: (@MainActor (TimeInterval?) -> MPRemoteCommandHandlerStatus)?
     var shuffleHandler: (@MainActor (MPShuffleType) -> MPRemoteCommandHandlerStatus)?
     var repeatHandler: (@MainActor (MPRepeatType) -> MPRemoteCommandHandlerStatus)?
     var playbackRateHandler: (@MainActor (Float) -> MPRemoteCommandHandlerStatus)?
@@ -41,11 +41,6 @@ private final class TestMediaRemoteClient: MediaRemoteControlling {
     func setSkipIntervals(forward: Int, backward: Int) {
         skipForwardInterval = forward
         skipBackwardInterval = backward
-    }
-
-    func setSkipCommandsEnabled(forward: Bool, backward: Bool) {
-        skipForwardEnabled = forward
-        skipBackwardEnabled = backward
     }
 
     func applyCommandAvailability(_ availability: AudioPlayerService.RemoteCommandAvailability) {
@@ -102,10 +97,12 @@ private final class TestMediaRemoteClient: MediaRemoteControlling {
     }
 
     func registerSkipForwardTarget(_ handler: @escaping @MainActor (TimeInterval?) -> MPRemoteCommandHandlerStatus) {
+        skipForwardHandler = handler
         registeredTargetCount += 1
     }
 
     func registerSkipBackwardTarget(_ handler: @escaping @MainActor (TimeInterval?) -> MPRemoteCommandHandlerStatus) {
+        skipBackwardHandler = handler
         registeredTargetCount += 1
     }
 
@@ -113,6 +110,8 @@ private final class TestMediaRemoteClient: MediaRemoteControlling {
         removeAllTargetsCallCount += 1
         registeredTargetCount = 0
         pauseHandler = nil
+        skipForwardHandler = nil
+        skipBackwardHandler = nil
         shuffleHandler = nil
         repeatHandler = nil
         playbackRateHandler = nil
@@ -247,6 +246,251 @@ final class MediaRemoteCommandTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testCarPlayMusicKitClockTracksNativePlaybackAndStopsOnPause() throws {
+        let (player, remote) = try makePlayer()
+        let request = UUID(), entry = UUID()
+        var song = makeSong()
+        song.sourceID = AppleMusicLibraryService.systemSourceID
+        player.currentSong = song
+        player.duration = song.duration
+        player.activeAppleMusicRequestID = request
+        defer { player.activeAppleMusicRequestID = nil }
+        func sample(_ time: Double, at uptime: Double, published: Bool = false, entryID: UUID? = nil) {
+            player.currentTime = time
+            if published { player.updateNowPlayingInfo() }
+            player.synchronizeCarPlayMusicClock(
+                requestID: request, entryID: entryID ?? entry, snapshotPublished: published, uptime: uptime
+            )
+        }
+        func elapsed() -> Double? {
+            (remote.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? NSNumber)?.doubleValue
+        }
+        func progress() -> Float? {
+            remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackProgress] as? Float
+        }
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidConnect, object: nil)
+        defer { NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil) }
+        sample(31, at: 0, published: true)
+        sample(46, at: 1)
+        XCTAssertEqual(elapsed(), 46)
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        XCTAssertEqual(progress(), Float(46.0 / 240.0))
+
+        player.isPlaying = true
+        sample(46, at: 2, published: true)
+        // 原生播放器接管时最后送到车机的仍是暂停快照。
+        remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] = 0.0
+        remote.playbackState = .paused
+        sample(46.5, at: 2.5)
+        XCTAssertEqual(elapsed(), 46.5)
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1)
+        XCTAssertEqual(progress(), Float(46.5 / 240.0))
+        XCTAssertEqual(remote.availability?.togglePlayPause, true)
+        let count = remote.nowPlayingInfoPublishCount
+        let commands = remote.availabilityApplyCount
+        for tick in 1...40 {
+            sample(46.5 + Double(tick) / 2, at: 2.5 + Double(tick) / 2)
+        }
+        XCTAssertEqual(elapsed(), 66.5)
+        XCTAssertEqual(progress(), Float(66.5 / 240.0))
+        XCTAssertEqual(remote.nowPlayingInfoPublishCount, count + 20)
+        XCTAssertEqual(remote.availabilityApplyCount, commands)
+        sample(36.5, at: 23)
+        XCTAssertEqual(elapsed(), 36.5)
+        player.isPlaying = false
+        sample(36.7, at: 23.2, published: true)
+        XCTAssertEqual(progress(), Float(36.7 / 240.0))
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        let paused = remote.nowPlayingInfoPublishCount
+        sample(36.7, at: 43.2)
+        player.synchronizeCarPlayMusicClock(requestID: UUID(), entryID: UUID(), snapshotPublished: false, uptime: 44)
+        XCTAssertEqual(remote.nowPlayingInfoPublishCount, paused)
+        XCTAssertEqual(elapsed(), 36.7)
+        sample(0, at: 45, entryID: UUID())
+        XCTAssertEqual(elapsed(), 0)
+        XCTAssertEqual(progress(), 0)
+
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+        XCTAssertNil(progress())
+        XCTAssertEqual(remote.availability?.play, true)
+        XCTAssertEqual(remote.availability?.pause, true)
+        let detachedCount = remote.nowPlayingInfoPublishCount
+        sample(44, at: 50)
+        XCTAssertEqual(remote.nowPlayingInfoPublishCount, detachedCount)
+    }
+
+    func testCarPlayFirstSnapshotUsesVehicleCommandsAndRestoredClockBeforeReturningToTheScene() async throws {
+        let (player, remote) = try makePlayer()
+        let settings = CarPlaySettingsStore.shared
+        let original = settings.configuration
+        defer {
+            NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+            settings.configuration = original
+        }
+        player.playbackSettings.musicLockScreenUsesSkip = false
+        settings.configuration.musicTransport.backward = .track
+        settings.configuration.musicTransport.forward = .skip(15)
+        player.stagePausedHandoff(song: makeSong(), at: 56)
+        XCTAssertEqual(remote.availability?.nextTrack, true)
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidConnect, object: nil)
+        XCTAssertTrue(player.isCarPlayConnected)
+        XCTAssertEqual(remote.registeredTargetCount, 12)
+        let initialRegistrations = remote.removeAllTargetsCallCount
+        XCTAssertEqual(remote.availability?.previousTrack, true)
+        XCTAssertEqual(remote.availability?.nextTrack, false)
+        XCTAssertEqual(remote.availability?.skipForward, true)
+        XCTAssertEqual(remote.skipForwardInterval, 15)
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, 56)
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        await Task.yield()
+        XCTAssertEqual(remote.removeAllTargetsCallCount, initialRegistrations)
+        XCTAssertEqual(remote.availability?.skipForward, true)
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+        XCTAssertFalse(player.isCarPlayConnected)
+        XCTAssertEqual(remote.availability?.nextTrack, true)
+        XCTAssertEqual(remote.availability?.skipForward, false)
+    }
+
+    func testCarPlaySideButtonsUpdateWhilePausedAndRestorePhoneCommandsOnDisconnect() async throws {
+        let (player, remote) = try makePlayer()
+        let settings = CarPlaySettingsStore.shared
+        let original = settings.configuration
+        let book = makeSong(genre: "Audiobook")
+        defer {
+            player.seekTask?.cancel()
+            settings.configuration = original
+            if player.isCarPlayConnected {
+                NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+            }
+            SpokenWordStore.shared.clearPosition(forSongID: book.id)
+        }
+        func waitForUpdate(_ condition: () -> Bool) async throws {
+            for _ in 0..<100 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Timed out waiting for remote controls")
+        }
+
+        var layout = CarPlayLayoutConfiguration()
+        layout.musicTransport.forward = .skip(45)
+        layout.audiobookTransport.backward = .skip(15)
+        layout.audiobookTransport.forward = .chapter
+        settings.configuration = layout
+        player.playbackSettings.musicLockScreenUsesSkip = false
+        player.playbackSettings.spokenWordLockScreenUsesChapters = false
+        player.playbackSettings.spokenWordSkipBackwardSeconds = 10
+        player.playbackSettings.spokenWordSkipForwardSeconds = 15
+        player.currentSong = makeSong()
+        player.duration = 240
+        player.updateNowPlayingInfo()
+        try await waitForUpdate { remote.registeredTargetCount > 0 }
+        XCTAssertEqual(remote.availability?.nextTrack, true)
+        XCTAssertEqual(remote.availability?.skipForward, false)
+
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidConnect, object: nil)
+        try await waitForUpdate { remote.skipForwardInterval == 45 }
+        XCTAssertEqual(remote.availability?.previousTrack, true)
+        XCTAssertEqual(remote.availability?.skipBackward, false)
+        XCTAssertEqual(remote.availability?.nextTrack, false)
+        XCTAssertEqual(remote.availability?.skipForward, true)
+        XCTAssertEqual(remote.availability?.togglePlayPause, true)
+        player.currentTime = 20
+        XCTAssertEqual(remote.skipForwardHandler?(nil), .success)
+        player.seekTask?.cancel()
+        XCTAssertEqual(player.currentTime, 65)
+
+        let applied = remote.availabilityApplyCount
+        player.refreshCarPlayNowPlayingInfo()
+        XCTAssertEqual(remote.availabilityApplyCount, applied + 1)
+        XCTAssertEqual(player.handleRemoteNextTrackCommand(), .success)
+        player.seekTask?.cancel()
+        XCTAssertEqual(player.currentTime, 110)
+
+        player.currentSong = book
+        player.duration = 240
+        player.spokenWordChapters = [MediaChapter(startTime: 0, title: "A"), MediaChapter(startTime: 120, title: "B")]
+        player.currentTime = 90
+        player.refreshCurrentChapter()
+        player.updateNowPlayingInfo()
+        XCTAssertEqual(remote.availability?.previousTrack, false)
+        XCTAssertEqual(remote.availability?.skipBackward, true)
+        XCTAssertEqual(remote.availability?.nextTrack, true)
+        XCTAssertEqual(remote.availability?.skipForward, false)
+        XCTAssertEqual(remote.skipBackwardInterval, 15)
+        settings.configuration.audiobookTransport.backward = .skip(30)
+        try await waitForUpdate { remote.skipBackwardInterval == 30 }
+        XCTAssertEqual(remote.skipBackwardHandler?(15), .success)
+        player.seekTask?.cancel()
+        XCTAssertEqual(player.currentTime, 60)
+        XCTAssertEqual(player.handleRemotePreviousTrackCommand(), .success)
+        player.seekTask?.cancel()
+        XCTAssertEqual(player.currentTime, 30)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.handleRemoteNextTrackCommand(), .success)
+        player.seekTask?.cancel()
+        XCTAssertEqual(player.currentTime, 120)
+        XCTAssertEqual(remote.availability?.nextTrack, false)
+
+        // 同一文件里还有上一章，但没有上一集。
+        settings.configuration.audiobookTransport.backward = .track
+        try await waitForUpdate { remote.availability?.skipBackward == false }
+        XCTAssertEqual(remote.availability?.previousTrack, false)
+        XCTAssertEqual(player.handleRemotePreviousTrackCommand(), .noSuchContent)
+        settings.configuration.audiobookTransport.backward = .chapter
+        try await waitForUpdate { remote.availability?.previousTrack == true }
+        XCTAssertEqual(player.handleRemotePreviousTrackCommand(), .success)
+        player.seekTask?.cancel()
+        XCTAssertEqual(player.currentTime, 0)
+
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+        try await waitForUpdate { !player.isCarPlayConnected }
+        XCTAssertEqual(remote.availability?.skipForward, true)
+        XCTAssertEqual(remote.availability?.skipBackward, true)
+        XCTAssertEqual(remote.availability?.previousTrack, false)
+        XCTAssertEqual(remote.availability?.nextTrack, false)
+        XCTAssertEqual(remote.skipBackwardInterval, 10)
+        XCTAssertEqual(remote.skipForwardInterval, 15)
+    }
+
+    func testCarPlayPodcastControlsRespectQueueBoundariesAndRestorePhoneIntervals() async throws {
+        let (player, remote) = try makePlayer()
+        let settings = CarPlaySettingsStore.shared
+        let old = settings.configuration
+        defer {
+            settings.configuration = old
+            NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+        }
+        var layout = CarPlayLayoutConfiguration()
+        layout.podcastTransport.backward = .track
+        layout.podcastTransport.forward = .skip(45)
+        settings.configuration = layout
+        let episodes = [makeSong(genre: "Podcast"), makeSong(genre: "Podcast"), makeSong()]
+        player.setQueue(episodes, startAt: 0)
+        player.currentSong = episodes[0]
+        player.currentItemIsSpokenWord = true
+        player.playbackSettings.spokenWordSkipBackwardSeconds = 10
+        player.playbackSettings.spokenWordSkipForwardSeconds = 15
+        player.updateNowPlayingInfo()
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidConnect, object: nil)
+        for _ in 0..<100 where remote.skipForwardInterval != 45 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(remote.skipForwardInterval, 45)
+        XCTAssertEqual(remote.availability?.skipBackward, false)
+        XCTAssertEqual(remote.availability?.previousTrack, false)
+        XCTAssertEqual(player.handleRemotePreviousTrackCommand(), .noSuchContent)
+        player.currentIndex = 1
+        player.currentSong = episodes[1]
+        settings.configuration.podcastTransport.forward = .track
+        player.updateNowPlayingInfo()
+        XCTAssertEqual(remote.availability?.previousTrack, true)
+        XCTAssertEqual(remote.availability?.nextTrack, false)
+        XCTAssertEqual(player.handleRemoteNextTrackCommand(), .noSuchContent)
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+        for _ in 0..<100 where player.isCarPlayConnected { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(remote.skipBackwardInterval, 10)
+        XCTAssertEqual(remote.skipForwardInterval, 15)
+    }
+
     func testSceneChangesReplaceTrackMetadataAndKeepRadioFreeOfSeekTimes() async throws {
         let (player, remote) = try makePlayer()
         let tracks = [makeSong("first"), makeSong("second")]

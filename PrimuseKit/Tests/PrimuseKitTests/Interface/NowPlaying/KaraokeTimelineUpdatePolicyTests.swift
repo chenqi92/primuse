@@ -51,6 +51,67 @@ struct LyricSyllableSweepPolicyTests {
     }
 }
 
+@Suite("Cover lyric preview sweep")
+struct LyricPreviewSweepTests {
+    @Test("Short words, sustained notes and seeks use the lyric page's exact fill curve")
+    func followsLyricPage() throws {
+        let words = [
+            LyricSyllable(text: "云", start: 1, end: 1.25),
+            LyricSyllable(text: "帆", start: 2, end: 6),
+            LyricSyllable(text: "灯", start: 7, end: 11, endTiming: .inferred)
+        ]
+        let preview = try #require(NowPlayingLyricPreviewWordTiming(
+            line: LyricLine(timestamp: 1, text: "云帆灯", syllables: words)
+        ))
+        try #require(preview.words.count == words.count)
+        for time in [0.85, 1.05, 1.2, 1.4, 1.95, 2, 3, 4, 5.8, 6, 7.1, 8, 12, 3.5, 0] {
+            for index in words.indices {
+                let next = words.indices.contains(index + 1) ? words[index + 1].start : nil
+                let expected = LyricSyllableSweepPolicy.progress(for: words[index], nextSyllableStart: next, at: time)
+                #expect(abs(preview.words[index].progress(at: time) - expected) < 1e-10)
+            }
+        }
+        #expect(preview.words[1].progress(at: 3) == 0.25)
+        #expect(preview.words[1].progress(at: 4) == 0.5)
+        #expect(preview.words[1].progress(at: 5) == 0.75)
+        #expect(!preview.isSweeping(at: 1.6))
+        #expect(!preview.isSweeping(at: 8))
+        #expect(preview.words[2].progress(at: 8) == 1)
+    }
+
+    @Test("A shorter overlapping cue cannot freeze the tail, and gaps do not run the display clock")
+    func overlappingCuesAndSilence() throws {
+        let line = LyricLine(timestamp: 4, text: "  Soft   echoes return", syllables: [
+            .init(text: "Soft", start: 4, end: 7),
+            .init(text: "echoes", start: 5, end: 5.5),
+            .init(text: "return", start: 10, end: 10.4)
+        ])
+        let preview = try #require(NowPlayingLyricPreviewWordTiming(line: line))
+        #expect(preview.words.map(\.text) == ["  Soft   ", "echoes ", "return"])
+        #expect(!preview.isSweeping(at: 3))
+        #expect(preview.isSweeping(at: 6))
+        #expect(abs(preview.wait(at: 6.95, maximum: 0.25) - 0.05) < 1e-9)
+        #expect(!preview.isSweeping(at: 7))
+        #expect(preview.wait(at: 8, maximum: 0.25) == 0.25)
+        #expect(preview.isSweeping(at: 10))
+        #expect(!preview.isSweeping(at: 11))
+        #expect(!preview.isSweeping(at: .nan))
+        #expect(preview.isSweeping(at: 4.5))
+    }
+
+    @Test("Partial, mismatched or nonfinite words fall back to plain text")
+    func invalidTiming() {
+        for word in [
+            LyricSyllable(text: "cloud", start: 0, end: 1),
+            LyricSyllable(text: "clocks", start: 0, end: 1),
+            LyricSyllable(text: "clouds", start: 0, end: .infinity),
+            LyricSyllable(text: "clouds", start: .nan, end: 1)
+        ] {
+            #expect(NowPlayingLyricPreviewWordTiming(line: LyricLine(timestamp: 0, text: "clouds", syllables: [word])) == nil)
+        }
+    }
+}
+
 @Suite("Karaoke timeline update policy")
 struct KaraokeTimelineUpdatePolicyTests {
     @Test("Live lyrics update only the progress mask")

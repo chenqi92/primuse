@@ -67,6 +67,7 @@ final class TVSettingsPageState {
     var showsHiddenAppIcons = false
     var showsAISettings = false
     var showsBuildNotes = false
+    var showsDeveloperTips = false
     var showsDiagnostics: Bool
     var showsMetadata = false
     var showsScraperSettings: Bool
@@ -108,7 +109,7 @@ extension TVSettingsPageState {
     var hasOpenSubpage: Bool {
         showsHiddenAppIcons || showsAppIconPicker || showsTabBarSettings || showsHomeStyle || showsHomeSectionsSettings
             || showsMetadata || showsScraperSettings || showsScrobbleSettings || showsCommentSettings
-            || showsTranslationPanel || showsAISettings || showsDiagnostics || showsBuildNotes || showsThemePicker
+            || showsTranslationPanel || showsAISettings || showsDiagnostics || showsBuildNotes || showsDeveloperTips || showsThemePicker
             || showsEffectPicker || showsMedleySettings || showsBackdropSettings || showsBackdropCache
     }
 
@@ -138,6 +139,8 @@ extension TVSettingsPageState {
             showsAISettings = false
         } else if showsBuildNotes {
             showsBuildNotes = false
+        } else if showsDeveloperTips {
+            showsDeveloperTips = false
         } else if showsDiagnostics {
             showsDiagnostics = false
         } else if showsThemePicker {

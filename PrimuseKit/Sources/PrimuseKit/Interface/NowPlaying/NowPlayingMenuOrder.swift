@@ -24,16 +24,20 @@ public enum NowPlayingMenuGroup: String, CaseIterable, Identifiable, Hashable, S
         case .go:
             [.showInLibrary, .songInfo, .goToAlbum, .goToArtist, .openInAppleMusic]
         case .playback:
-            [
-                .lyrics, .queue, .cast, .miniPlayerLyrics, .floatingLyrics, .lyricsFontSize, .lyricsFont, .lyricsWeight,
-                .lyricsScrollMotion, .translationFontSize, .lyricsTranslation, .lyricsTiming, .lyricsMotion, .fullScreenEffect,
-                .lockControls, .orientation, .sleepTimer, .equalizer, .musicHaptics, .playbackRate, .pitch,
-            ]
+            Self.playbackShortcuts + Self.playbackSections.flatMap { $0 }
         }
     }
 
-    /// 组里的项能不能排序。「播放」这一组多是选择器、子菜单，又分成好几小节，保持原来的顺序。
-    public var ordersItems: Bool { self != .playback }
+    /// 默认布局把这些快捷操作放在四组前面。调整播放组后，按编辑器里的位置一起排列。
+    private static let playbackShortcuts: [NowPlayingMenuItem] = [
+        .miniPlayerLyrics, .floatingLyrics, .fullScreenEffect, .lockControls, .lyrics, .queue, .orientation,
+    ]
+    fileprivate static let playbackSections: [[NowPlayingMenuItem]] = [
+        [.cast],
+        [.lyricsWeight],
+        [.lyricsFontSize, .lyricsFont, .lyricsScrollMotion, .translationFontSize, .lyricsTiming, .lyricsTranslation],
+        [.lyricsMotion, .sleepTimer, .equalizer, .audioEffects, .mixWithOthers, .musicHaptics, .playbackRate, .pitch],
+    ]
 }
 
 /// 播放页画「更多」菜单时用的顺序：已经去掉认不出的名字、补齐了新加的项。
@@ -47,15 +51,23 @@ public struct NowPlayingMenuOrder: Equatable, Sendable {
         groups = Self.resolve(stored.groups, defaults: NowPlayingMenuGroup.allCases, from: NowPlayingMenuGroup.init(rawValue:))
         var items: [NowPlayingMenuGroup: [NowPlayingMenuItem]] = [:]
         for group in NowPlayingMenuGroup.allCases {
-            items[group] = group.ordersItems
-                ? Self.resolve(stored.items?[group.rawValue], defaults: group.defaultItems, from: NowPlayingMenuItem.init(rawValue:))
-                : group.defaultItems
+            items[group] = Self.resolve(
+                stored.items?[group.rawValue], defaults: group.defaultItems, from: NowPlayingMenuItem.init(rawValue:)
+            )
         }
         itemsByGroup = items
     }
 
     public func items(in group: NowPlayingMenuGroup) -> [NowPlayingMenuItem] {
         itemsByGroup[group] ?? group.defaultItems
+    }
+
+    public var keepsPlaybackShortcutsAtTop: Bool {
+        groups.last == .playback && items(in: .playback) == NowPlayingMenuGroup.playback.defaultItems
+    }
+
+    public var playbackSections: [[NowPlayingMenuItem]] {
+        keepsPlaybackShortcutsAtTop ? NowPlayingMenuGroup.playbackSections : [items(in: .playback)]
     }
 
     /// 存下来的顺序里认得的按存的排；存的时候还没有的项插在它默认的前一项后面，
@@ -114,7 +126,6 @@ extension NowPlayingControlLayout {
         fromOffsets source: IndexSet,
         toOffset destination: Int
     ) -> NowPlayingControlLayout {
-        guard group.ordersItems else { return self }
         let current = menuOrder.items(in: group)
         let shown = displayed.filter(current.contains)
         let reordered = Self.moving(shown, fromOffsets: source, toOffset: destination)

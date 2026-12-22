@@ -78,8 +78,8 @@ struct SavedTransitionsList: View {
                     if records.isEmpty {
                         emptyNote
                     } else {
-                        MacSTGroup {
-                            ForEach(Array(records.enumerated()), id: \.element.pair) { index, record in
+                        MacSTGroup(lazyRows: true) {
+                            ForEach(EnumeratedRows(records), id: \.element.pair) { index, record in
                                 MacSTRow(Self.title(of: record), hint: Self.detail(of: record), divider: index > 0) {
                                     MacSTButton(title: String(localized: "delete"), destructive: true) { store.delete(record) }
                                 }

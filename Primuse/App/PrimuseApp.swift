@@ -639,9 +639,8 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             let output: MacKeyboardEventBox? = MainActor.assumeIsolated {
                 let event = input.event
                 let window = event.window ?? NSApp.keyWindow
-                if window?.firstResponder is MacPlaybackBarDragHandleView,
-                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-                   [36, 49, 53].contains(event.keyCode) { return input }
+                if let handle = window?.firstResponder as? MacPlaybackBarDragHandleView,
+                   handle.handlesDragCancellation(event) { return input }
                 if let songTable = window?.firstResponder as? MacSongNativeTableNSView,
                    songTable.isSelectionActive?() == true,
                    event.keyCode == 49,
@@ -1742,12 +1741,12 @@ struct PrimuseApp: App {
     @State private var mediaRelayImportRequest: MediaRelayImportRequest?
     @State private var listeningShareCodeImportRequest: ListeningShareCodeImportRequest?
     @State private var listeningShare = ListeningShareCoordinator.shared
-
     init() {
         // libsmb2 往套接字写用的是 writev,没设 SO_NOSIGPIPE。NAS 断开空闲连接、
         // 或者设备睡眠后连接失效,再往上面写(读文件、登出)默认的 SIGPIPE 会直接
         // 结束进程。忽略它之后写入只返回 EPIPE,按断线处理。
         signal(SIGPIPE, SIG_IGN)
+        DeveloperTipStore.shared.start()
         // 资料库分类有了默认收起的几类:升级前的显隐存档先在这里写实,界面读到的就是对的。
         LibraryDisplayConfiguration.migrateDefaultHiddenSectionsIfNeeded()
         let services = AppServices.shared
@@ -3551,7 +3550,7 @@ private struct NowPlayingTransitionEvidenceHost: View {
             if let fixturePlayer, let fixtureLibrary {
                 Group {
                     if ProcessInfo.processInfo.environment["PRIMUSE_EVIDENCE_MINI_PLAYER"] == "1" { IOSAppRootContent() }
-                    else { NowPlayingView() }
+                    else { NowPlayingView().ignoresSafeArea() }
                 }
                 .environment(fixturePlayer).environment(fixtureLibrary)
             } else { Color.black }

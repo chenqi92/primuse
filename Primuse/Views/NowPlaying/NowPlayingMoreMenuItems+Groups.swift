@@ -1,8 +1,7 @@
 import PrimuseKit
 import SwiftUI
 
-/// 「更多」菜单里可以排序的四组(#611):玩法、这首歌、前往、播放与歌词。组的先后和「玩法」「这首歌」「前往」
-/// 组里各项的先后按「播放页按钮 › 『更多』菜单」里的设置;有声内容一律按默认。
+/// 音乐菜单按用户指定的分组和组内顺序排列，有声内容保留独立布局。
 extension NowPlayingMoreMenuItems {
     @ViewBuilder
     func menuGroupSection(_ group: NowPlayingMenuGroup) -> some View {
@@ -304,164 +303,65 @@ extension NowPlayingMoreMenuItems {
     // MARK: 播放与歌词
 
     @ViewBuilder
-    var lyricsPreferenceSections: some View {
-        if snapshot.showsLyricsWeight {
+    private var playbackSections: some View {
+        if snapshot.isSpokenWord {
+            if snapshot.showsCastAction { Section { castButton } }
+            lyricsPreferenceSections
             Section {
-                LyricsWeightPicker().pickerStyle(.menu)
+                if snapshot.showsRepeatChapter {
+                    Toggle(isOn: Binding(
+                        get: { snapshot.isRepeatingChapter },
+                        set: { _ in onToggleRepeatChapter() }
+                    )) {
+                        Label(String(localized: "spoken_word_repeat_chapter"), systemImage: "repeat.1")
+                    }
+                    .disabled(!snapshot.hasSong)
+                }
+                playbackItem(.sleepTimer)
+                playbackItem(.equalizer)
+                playbackItem(.playbackRate)
+                playbackItem(.pitch)
             }
-        }
-
-        if snapshot.offersTextPreferences {
-            Section {
-                if snapshot.shows(.lyricsFontSize) {
-                    Picker(selection: $lyricsFontScale) {
-                        Text("lyrics_font_small").tag(0.85)
-                        Text("lyrics_font_medium").tag(1.0)
-                        Text("lyrics_font_large").tag(1.2)
-                        Text("lyrics_font_xlarge").tag(1.5)
-                    } label: {
-                        Label(String(localized: "lyrics_font_size"), systemImage: "textformat.size")
-                    }
-                    .pickerStyle(.menu)
-                }
-
-                if snapshot.shows(.lyricsFont) {
-                    LyricsLanguageFontMenu()
-                }
-
-                if snapshot.shows(.lyricsScrollMotion) {
-                    Picker(selection: $lyricsScrollMotionRawValue) {
-                        ForEach(PlayerLyricsMotion.allCases) { motion in
-                            Text(motion.localizedTitle).tag(motion.rawValue)
-                        }
-                    } label: {
-                        Label(String(localized: "player_lyrics_motion"), systemImage: "arrow.up.and.down.text.horizontal")
-                    }
-                    .pickerStyle(.menu)
-                }
-
-                if snapshot.showsCompanionFontSize, snapshot.shows(.translationFontSize) {
-                    Picker(selection: $lyricsTranslationFontScale) {
-                        Text("lyrics_translation_font_follow").tag(0.0)
-                        Text("lyrics_font_small").tag(0.85)
-                        Text("lyrics_font_medium").tag(1.0)
-                        Text("lyrics_font_large").tag(1.2)
-                        Text("lyrics_font_xlarge").tag(1.5)
-                    } label: {
-                        Label(String(localized: "lyrics_translation_font_size"), systemImage: "character.textbox")
-                    }
-                    .pickerStyle(.menu)
-                }
-
-                #if os(iOS)
-                if snapshot.transcriptOffsetItemKey != nil, snapshot.shows(.transcriptOffset) {
-                    // 打开底部那块「文字稿时间」(#423):一下 0.1 秒,也能直接输入。
-                    Button { onAdjustLyricsTiming() } label: {
-                        Label {
-                            Text("transcript_offset_title")
-                            Text(verbatim: SpokenWordTranscriptOffsetRow.valueText(snapshot.transcriptOffsetItemDelay))
-                        } icon: {
-                            Image(systemName: "arrow.left.arrow.right")
-                        }
-                    }
-                }
-                #else
-                if let offsetKey = snapshot.transcriptOffsetItemKey, snapshot.shows(.transcriptOffset) {
-                    transcriptOffsetMenu(key: offsetKey, delay: snapshot.transcriptOffsetItemDelay)
-                }
-                #endif
-
-                #if os(iOS)
-                if let delay = snapshot.lyricsTimingDelay, snapshot.shows(.lyricsTiming) {
-                    Button { onAdjustLyricsTiming() } label: {
-                        Label {
-                            Text("lyrics_timing_title")
-                            if delay != 0 {
-                                Text(verbatim: SpokenWordTranscriptOffsetRow.valueText(delay))
-                            }
-                        } icon: {
-                            Image(systemName: "ruler")
-                        }
-                    }
-                }
-                #endif
-
-                if snapshot.shows(.lyricsTranslation) {
-                    // 关闭 / 系统翻译 / 智能翻译直接在这里选,不用先去设置里找翻译方式。
-                    Menu {
-                        Picker(selection: Binding<LyricsTranslationMode?>(
-                            get: {
-                                guard snapshot.isLyricsTranslationEnabled else { return nil }
-                                return snapshot.lyricsTranslationMode == .intelligentWithSystemFallback
-                                    && !snapshot.offersSmartLyricsTranslation
-                                    ? .system : snapshot.lyricsTranslationMode
-                            },
-                            set: { onSelectLyricsTranslation($0) }
-                        )) {
-                            Text("lyrics_translation_mode_off").tag(LyricsTranslationMode?.none)
-                            Text("lyrics_translation_mode_system")
-                                .tag(LyricsTranslationMode?.some(.system))
-                            if snapshot.offersSmartLyricsTranslation {
-                                Text("lyrics_translation_mode_smart")
-                                    .tag(LyricsTranslationMode?.some(.intelligentWithSystemFallback))
-                            }
-                            if snapshot.offersBaiduLyricsTranslation {
-                                Text("lyrics_translation_mode_baidu")
-                                    .tag(LyricsTranslationMode?.some(.baidu))
-                            }
-                        } label: {
-                            EmptyView()
-                        }
-                        .pickerStyle(.inline)
-
-                        if snapshot.lyricsHaveBundledTranslations {
-                            Section {
-                                Toggle(isOn: Binding(
-                                    get: { snapshot.showsBundledLyricsTranslations },
-                                    set: { onSetBundledLyricsTranslationsShown($0) }
-                                )) {
-                                    Text("lyrics_bundled_translation_shown")
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(
-                            String(localized: "lyrics_translation_title"),
-                            systemImage: snapshot.isLyricsTranslationEnabled
-                                ? "character.bubble.fill"
-                                : "character.bubble"
-                        )
+        } else {
+            ForEach(snapshot.menuOrder.playbackSections, id: \.self) { items in
+                Section {
+                    ForEach(items) { item in
+                        playbackItem(item)
                     }
                 }
             }
         }
     }
 
-    /// 投放、字重、字号与翻译、动效与定时这几小节，组内顺序固定。
     @ViewBuilder
-    private var playbackSections: some View {
-        if snapshot.showsCastAction {
-            Section {
-                Button(action: onShowCastPicker) {
-                    if let rendererName = snapshot.castingRendererName {
-                        Label(
-                            String(
-                                format: String(localized: "cast_casting_to_format"),
-                                rendererName
-                            ),
-                            systemImage: "airplayaudio"
-                        )
-                    } else {
-                        Label(String(localized: "cast_to_device"), systemImage: "airplayaudio")
-                    }
+    func playbackItem(_ item: NowPlayingMenuItem) -> some View {
+        switch item {
+        case .lyrics, .queue, .orientation:
+            if snapshot.fallbackActions.contains(item) { fallbackItem(item) }
+        #if os(iOS)
+        case .miniPlayerLyrics, .floatingLyrics:
+            FloatingLyricsMenuItems(item: item)
+        #endif
+        case .fullScreenEffect:
+            if snapshot.columnOverflow.effect {
+                Button(action: onShowEffectPicker) {
+                    Label(String(localized: "fullscreen_effect_settings_title"), systemImage: "viewfinder.rectangular")
                 }
-                .disabled(!snapshot.hasSong || snapshot.isAppleMusicMode)
             }
-        }
-
-        lyricsPreferenceSections
-
-        Section {
+        case .lockControls:
+            if snapshot.columnOverflow.lock {
+                Button(action: onLockControls) {
+                    Label(String(localized: "immersive_lock_controls"), systemImage: "lock")
+                }
+            }
+        case .cast:
+            if snapshot.showsCastAction { castButton }
+        case .lyricsWeight, .lyricsFontSize, .lyricsFont, .lyricsScrollMotion,
+             .translationFontSize, .lyricsTiming, .lyricsTranslation:
+            if snapshot.offersTextPreferences && snapshot.shows(item) {
+                lyricsPreferenceItem(item)
+            }
+        case .lyricsMotion:
             if !snapshot.isSpokenWord, snapshot.showsLyricsMotion {
                 // 系统菜单里置灰的项点不动；原生全屏下照样能拨（换了效果就生效），副标题写明现在不起作用。
                 Toggle(isOn: $lyricsMotionEnabled) {
@@ -475,17 +375,7 @@ extension NowPlayingMoreMenuItems {
                     }
                 }
             }
-
-            if snapshot.showsRepeatChapter {
-                Toggle(isOn: Binding(
-                    get: { snapshot.isRepeatingChapter },
-                    set: { _ in onToggleRepeatChapter() }
-                )) {
-                    Label(String(localized: "spoken_word_repeat_chapter"), systemImage: "repeat.1")
-                }
-                .disabled(!snapshot.hasSong)
-            }
-
+        case .sleepTimer:
             if snapshot.showsSleepTimer {
                 Button(action: onShowSleepTimer) {
                     Label {
@@ -498,24 +388,34 @@ extension NowPlayingMoreMenuItems {
                     }
                 }
             }
-
+        case .equalizer:
             if snapshot.showsEqualizer {
                 NowPlayingEqualizerMenu(
                     eq: equalizer,
                     bypassTitle: snapshot.equalizerBypassTitle,
-                    onAdjust: onAdjustEqualizer,
+                    onAdjust: { onOpenAudioPanel(.equalizer) },
                     onShowBypassNotice: onShowEqualizerBypassNotice
                 )
             }
-
-            #if os(iOS)
+        case .audioEffects:
+            if snapshot.showsAudioEffects {
+                Button { onOpenAudioPanel(.effects) } label: {
+                    Label("audio_effects", systemImage: "waveform.badge.plus")
+                }
+            }
+        #if os(iOS)
+        case .mixWithOthers:
+            if snapshot.hasSong, !snapshot.isSpokenWord, !snapshot.isPodcastEpisode, snapshot.shows(item) {
+                NowPlayingMixWithOthersToggle()
+            }
+        case .musicHaptics:
             if snapshot.hasSong, !snapshot.isSpokenWord, !snapshot.isPodcastEpisode,
                !snapshot.isAppleMusicMode, snapshot.castingRendererName == nil,
                snapshot.shows(.musicHaptics), MusicHapticsEngine.isHardwareSupported {
                 NowPlayingMusicHapticsToggle()
             }
-            #endif
-
+        #endif
+        case .playbackRate:
             if snapshot.offersPlaybackRateControls, snapshot.shows(.playbackRate) {
                 Picker(selection: $playbackRate) {
                     Text("0.5×").tag(Float(0.5))
@@ -540,7 +440,7 @@ extension NowPlayingMoreMenuItems {
                 .pickerStyle(.menu)
                 .disabled(!snapshot.canChangePlaybackRate)
             }
-
+        case .pitch:
             if snapshot.offersPlaybackRateControls, snapshot.shows(.pitch) {
                 NowPlayingPitchMenuItem(
                     semitones: $pitchSemitones,
@@ -548,11 +448,190 @@ extension NowPlayingMoreMenuItems {
                     onShowUnavailableNotice: onShowPitchNotice
                 )
             }
+        default:
+            EmptyView()
+        }
+    }
+
+    private var castButton: some View {
+        Button(action: onShowCastPicker) {
+            if let rendererName = snapshot.castingRendererName {
+                Label(
+                    String(
+                        format: String(localized: "cast_casting_to_format"),
+                        rendererName
+                    ),
+                    systemImage: "airplayaudio"
+                )
+            } else {
+                Label(String(localized: "cast_to_device"), systemImage: "airplayaudio")
+            }
+        }
+        .disabled(!snapshot.hasSong || snapshot.isAppleMusicMode)
+    }
+
+    /// 精简歌词页和有声内容的文字设置保留独立布局。
+    @ViewBuilder
+    var lyricsPreferenceSections: some View {
+        if snapshot.showsLyricsWeight {
+            Section { lyricsPreferenceItem(.lyricsWeight) }
+        }
+        if snapshot.offersTextPreferences {
+            Section {
+                let items: [NowPlayingMenuItem] = [
+                    .lyricsFontSize, .lyricsFont, .lyricsScrollMotion, .translationFontSize,
+                    .transcriptOffset, .lyricsTiming, .lyricsTranslation,
+                ]
+                ForEach(items) { item in
+                    if snapshot.shows(item) { lyricsPreferenceItem(item) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func lyricsPreferenceItem(_ item: NowPlayingMenuItem) -> some View {
+        switch item {
+        case .lyricsWeight:
+            LyricsWeightPicker().pickerStyle(.menu)
+        case .lyricsFontSize:
+            Picker(selection: $lyricsFontScale) {
+                Text("lyrics_font_small").tag(0.85)
+                Text("lyrics_font_medium").tag(1.0)
+                Text("lyrics_font_large").tag(1.2)
+                Text("lyrics_font_xlarge").tag(1.5)
+            } label: {
+                Label(String(localized: "lyrics_font_size"), systemImage: "textformat.size")
+            }
+            .pickerStyle(.menu)
+        case .lyricsFont:
+            LyricsLanguageFontMenu()
+        case .lyricsScrollMotion:
+            Picker(selection: $lyricsScrollMotionRawValue) {
+                ForEach(PlayerLyricsMotion.allCases) { motion in
+                    Text(motion.localizedTitle).tag(motion.rawValue)
+                }
+            } label: {
+                Label(String(localized: "player_lyrics_motion"), systemImage: "arrow.up.and.down.text.horizontal")
+            }
+            .pickerStyle(.menu)
+        case .translationFontSize:
+            if snapshot.showsCompanionFontSize {
+                Picker(selection: $lyricsTranslationFontScale) {
+                    Text("lyrics_translation_font_follow").tag(0.0)
+                    Text("lyrics_font_small").tag(0.85)
+                    Text("lyrics_font_medium").tag(1.0)
+                    Text("lyrics_font_large").tag(1.2)
+                    Text("lyrics_font_xlarge").tag(1.5)
+                } label: {
+                    Label(String(localized: "lyrics_translation_font_size"), systemImage: "character.textbox")
+                }
+                .pickerStyle(.menu)
+            }
+        case .transcriptOffset:
+            #if os(iOS)
+            if snapshot.transcriptOffsetItemKey != nil {
+                // 打开底部那块「文字稿时间」(#423):一下 0.1 秒,也能直接输入。
+                Button { onAdjustLyricsTiming() } label: {
+                    Label {
+                        Text("transcript_offset_title")
+                        Text(verbatim: SpokenWordTranscriptOffsetRow.valueText(snapshot.transcriptOffsetItemDelay))
+                    } icon: {
+                        Image(systemName: "arrow.left.arrow.right")
+                    }
+                }
+            }
+            #else
+            if let offsetKey = snapshot.transcriptOffsetItemKey {
+                transcriptOffsetMenu(key: offsetKey, delay: snapshot.transcriptOffsetItemDelay)
+            }
+            #endif
+        #if os(iOS)
+        case .lyricsTiming:
+            if let delay = snapshot.lyricsTimingDelay {
+                Button { onAdjustLyricsTiming() } label: {
+                    Label {
+                        Text("lyrics_timing_title")
+                        if delay != 0 {
+                            Text(verbatim: SpokenWordTranscriptOffsetRow.valueText(delay))
+                        }
+                    } icon: {
+                        Image(systemName: "ruler")
+                    }
+                }
+            }
+        #endif
+        case .lyricsTranslation:
+            translationMenu
+        default:
+            EmptyView()
+        }
+    }
+
+    private var translationMenu: some View {
+        Menu {
+            Picker(selection: Binding<LyricsTranslationMode?>(
+                get: {
+                    guard snapshot.isLyricsTranslationEnabled else { return nil }
+                    return snapshot.lyricsTranslationMode == .intelligentWithSystemFallback
+                        && !snapshot.offersSmartLyricsTranslation
+                        ? .system : snapshot.lyricsTranslationMode
+                },
+                set: { onSelectLyricsTranslation($0) }
+            )) {
+                Text("lyrics_translation_mode_off").tag(LyricsTranslationMode?.none)
+                Text("lyrics_translation_mode_system")
+                    .tag(LyricsTranslationMode?.some(.system))
+                if snapshot.offersSmartLyricsTranslation {
+                    Text("lyrics_translation_mode_smart")
+                        .tag(LyricsTranslationMode?.some(.intelligentWithSystemFallback))
+                }
+                if snapshot.offersBaiduLyricsTranslation {
+                    Text("lyrics_translation_mode_baidu")
+                        .tag(LyricsTranslationMode?.some(.baidu))
+                }
+            } label: {
+                EmptyView()
+            }
+            .pickerStyle(.inline)
+
+            if snapshot.lyricsHaveBundledTranslations {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { snapshot.showsBundledLyricsTranslations },
+                        set: { onSetBundledLyricsTranslationsShown($0) }
+                    )) {
+                        Text("lyrics_bundled_translation_shown")
+                    }
+                }
+            }
+        } label: {
+            Label(
+                String(localized: "lyrics_translation_title"),
+                systemImage: snapshot.isLyricsTranslationEnabled
+                    ? "character.bubble.fill"
+                    : "character.bubble"
+            )
         }
     }
 }
 
 #if os(iOS)
+private struct NowPlayingMixWithOthersToggle: View {
+    @Environment(AudioPlayerService.self) private var player
+
+    var body: some View {
+        if !player.isLiveRadio, !player.isAppleMusicMode, !player.isCastingMode {
+            @Bindable var settings = player.playbackSettings
+            let item = NowPlayingMenuItem.mixWithOthers
+            Toggle(isOn: $settings.mixesWithOtherAudio) {
+                Label(item.editorTitleKey, systemImage: item.editorSymbol)
+            }
+            .menuActionDismissBehavior(.disabled)
+        }
+    }
+}
+
 private struct NowPlayingMusicHapticsToggle: View {
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
 

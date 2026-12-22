@@ -545,6 +545,7 @@ private final class SongLocationEvidenceFixture {
             }
             songs[0].filePath = url.path
             songs[0].fileFormat = .wav
+            songs[0].serverPlayCount = 1
         }
         library.addSongs(songs, affectedSourceIDs: ["location-fixture"])
         await library.waitForPendingIndex()

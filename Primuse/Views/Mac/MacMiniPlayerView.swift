@@ -978,7 +978,7 @@ private struct MacMiniQueueList: View {
                 }
             }
         } rows: {
-            ForEach(Array(played.enumerated()), id: \.element.id) { index, presentation in
+            ForEach(EnumeratedRows(played), id: \.element.id) { index, presentation in
                 row(presentation.entry, ordinal: layout.historyOrdinal(visibleOffset: index), totalCount: layout.totalCount)
                     .opacity(order.dimsRowsBeforeCurrent ? 0.55 : 1)
             }
@@ -997,7 +997,7 @@ private struct MacMiniQueueList: View {
             QueueSectionStack(spacing: 8) {
                 if order.showsSectionHeaders { sectionTitle("up_next").padding(.top, 6) }
             } rows: {
-                ForEach(Array(upNext.queued.enumerated()), id: \.element.id) { index, presentation in
+                ForEach(EnumeratedRows(upNext.queued), id: \.element.id) { index, presentation in
                     row(presentation.entry, ordinal: layout.upcomingOrdinal(offset: index), totalCount: layout.totalCount)
                 }
             }
@@ -1007,7 +1007,7 @@ private struct MacMiniQueueList: View {
                 sectionTitle("queue_autoplay_section")
                     .padding(.top, 6)
             } rows: {
-                ForEach(Array(upNext.autoplay.enumerated()), id: \.element.id) { index, presentation in
+                ForEach(EnumeratedRows(upNext.autoplay), id: \.element.id) { index, presentation in
                     row(presentation.entry, ordinal: layout.upcomingOrdinal(offset: upNext.queued.count + index), totalCount: layout.totalCount)
                 }
             }

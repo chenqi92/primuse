@@ -7,6 +7,50 @@ struct PlayerOverlayMorphGeometryTests {
     private let container = CGSize(width: 390, height: 844)
     private let capsule = CGRect(x: 16, y: 694, width: 358, height: 56)
 
+    @Test("Duo 横握时底部留白的回弹不改变整页高度，拖动仍然跟手")
+    func expandedPhoneKeepsPlayerAtWindowHeight() {
+        let window = CGSize(width: 951, height: 669)
+        let bar = CGRect(x: 868, y: 410, width: 60, height: 150)
+        for height: CGFloat in [669, 661, 650, 655.5, 668, 670, 669] {
+            let size = PlayerOverlayMorphGeometry.canvasSize(
+                proposed: CGSize(width: window.width, height: height),
+                window: window, bottomInset: 34, isExpandedPhone: true
+            )
+            #expect(size == window)
+            let page = PlayerOverlayMorphGeometry(progress: 1, offset: .zero, capsule: bar, container: size)
+            #expect(page.clipHeight == window.height)
+            #expect(page.transform == .identity)
+            let drag = PlayerOverlayMorphGeometry(
+                progress: 1, offset: CGSize(width: 0, height: 62), capsule: bar, container: size
+            )
+            #expect(drag.transform.ty == 62)
+            #expect(!drag.coversContainerOpaque)
+        }
+    }
+
+    @Test("窗口真实变化跟随新高度，旋转、非全窗和其他设备保留自己的尺寸")
+    func canvasTracksWindowChangesWithoutStretchingOtherLayouts() {
+        let proposed = CGSize(width: 951, height: 650)
+        let landscape = CGSize(width: 951, height: 669)
+        let portrait = CGSize(width: 669, height: 951)
+        func canvas(_ size: CGSize, in window: CGSize, expanded: Bool = true, inset: CGFloat = 34) -> CGSize {
+            PlayerOverlayMorphGeometry.canvasSize(
+                proposed: size, window: window, bottomInset: inset, isExpandedPhone: expanded
+            )
+        }
+        let resized = CGSize(width: 951, height: 660)
+        #expect(canvas(proposed, in: resized) == resized)
+        #expect(canvas(proposed, in: landscape, expanded: false) == proposed)
+        #expect(canvas(proposed, in: landscape, inset: 0) == proposed)
+        #expect(canvas(proposed, in: portrait) == proposed)
+        let narrow = CGSize(width: 810, height: 650)
+        #expect(canvas(narrow, in: landscape) == narrow)
+        let shorter = CGSize(width: 951, height: 520)
+        #expect(canvas(shorter, in: landscape) == shorter)
+        let upright = CGSize(width: 669, height: 932)
+        #expect(canvas(upright, in: portrait) == upright)
+    }
+
     @Test("An exposed edge rounds during downward and leading-edge drags", arguments: [
         CGSize(width: 0, height: 60),
         CGSize(width: 60, height: 0),

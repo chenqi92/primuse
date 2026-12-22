@@ -395,6 +395,7 @@ enum CarPlayRenderedArtwork {
 struct CarPlayHomeItem: Identifiable, Sendable {
     enum Target: Sendable {
         case nowPlaying
+        case listeningSpace(ListeningSpace)
         case song(String, queue: [String])
         case playlist(String, directly: Bool)
         case album(String, directly: Bool)
@@ -410,6 +411,7 @@ struct CarPlayHomeItem: Identifiable, Sendable {
     var symbol = "music.note"
     var artwork: CarPlayContentArtwork? = nil
     var enabled = true
+    var playing = false
     let target: Target
 }
 
@@ -437,7 +439,8 @@ enum CarPlayHomeContent {
             return probe
         }
         let resolved = CarPlayEditorCatalog.shared.snapshot.blocks(probes, in: configuration,
-            folders: CarPlayFolderLibrary.shared.index, nowPlaying: nowPlayingItem())
+            folders: CarPlayFolderLibrary.shared.index, nowPlaying: nowPlayingItem(),
+            shortcuts: CarPlayListeningShortcuts.items(configuration))
         var remainingRows = max(1, CPListTemplate.maximumItemCount - 4)
         var remainingSections = max(1, CPListTemplate.maximumSectionCount - 1)
         return zip(configured, resolved)
@@ -466,7 +469,8 @@ enum CarPlayHomeContent {
         guard var block = configuration.blocks.first(where: { $0.id == id }) else { return nil }
         block.itemLimit = max(block.itemLimit, CPListTemplate.maximumItemCount)
         return CarPlayEditorCatalog.shared.snapshot.blocks([block], in: configuration,
-            folders: CarPlayFolderLibrary.shared.index, nowPlaying: nowPlayingItem()).first
+            folders: CarPlayFolderLibrary.shared.index, nowPlaying: nowPlayingItem(),
+            shortcuts: CarPlayListeningShortcuts.items(configuration)).first
     }
 
     private static func nowPlayingItem() -> CarPlayHomeItem? {
@@ -526,7 +530,7 @@ enum CarPlayHomeContent {
             return library.albumSongs(id)
         case .folder(let id, _): return CarPlayFolderLibrary.shared.songs(in: id)
         case .nowPlaying: return AppServices.shared.playerService.currentSong.map { [$0] } ?? []
-        case .radio, .listeningIntent, .unavailable: return []
+        case .radio, .listeningIntent, .listeningSpace, .unavailable: return []
         }
     }
 
@@ -790,7 +794,7 @@ enum CarPlayHomeContent {
         let summary = AppServices.shared.musicLibrary.songSummary(forPlaylist: playlist.id)
         return CarPlayHomeItem(id: playlist.id, title: playlist.name, subtitle: count(summary.count),
                                symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled : "music.note.list",
-                               artwork: .playlist(playlist), enabled: summary.count > 0 || !directly,
+                               artwork: .playlist(playlist), enabled: !directly || AppServices.shared.musicLibrary.playableSongCount(forPlaylist: playlist.id) > 0,
                                target: .playlist(playlist.id, directly: directly))
     }
 

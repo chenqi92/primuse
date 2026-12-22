@@ -78,6 +78,95 @@ struct TabSelectionHost<Content: View>: View {
     var body: some View { content() }
 }
 
+/// 没有触摸时，首屏布局和资料库恢复也可能占满主线程。连续几次按时醒来才开始一段预排。
+struct SettingsTabIdleWindow {
+    static let interval = Duration.milliseconds(60)
+    private var samples = 0
+
+    mutating func record(elapsed: Duration, settled: Bool) -> Bool {
+        // 多等了一帧以上，或者中间有过交互，从头观察。
+        if !settled || elapsed > Self.interval + .milliseconds(16) {
+            samples = 0
+            return false
+        }
+        samples += 1
+        return samples >= 5
+    }
+
+    @MainActor static func wait(until deadline: ContinuousClock.Instant) async -> Bool {
+        var idle = Self()
+        while !Task.isCancelled {
+            let start = ContinuousClock.now
+            guard start < deadline else { return false }
+            do { try await Task.sleep(for: interval, tolerance: .milliseconds(3)) }
+            catch { return false }
+            let end = ContinuousClock.now
+            guard end < deadline, !Task.isCancelled else { return false }
+            let now = Date()
+            let activity = UserScrollActivityMonitor.shared.activity(now: now)
+            let settled = LibraryPublishTimingPolicy.isSettled(activity, now: now)
+            if idle.record(elapsed: end - start, settled: settled) { return true }
+        }
+        return false
+    }
+}
+
+/// 在当前窗口里预排设置标签，避免第一次切换时才创建导航栏、搜索框和列表。
+struct SettingsTabPrewarmer: View {
+    @Binding var isPlayerPresented: Bool
+    let isEnabled: Bool
+    let selection: AppTabSelection
+    let stored: Int
+    @State private var target = Target()
+    @State private var finished = false
+
+    private final class Target {
+        weak var anchor: UIView?
+    }
+
+    var body: some View {
+        if !finished {
+            let selected = selection.value(stored: stored) == AppNavigationTab.settings.rawValue
+            let eligible = isEnabled && !selected && !isPlayerPresented
+            PageSwitchAnchor { target.anchor = $0 }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .onChange(of: selected, initial: true) { _, showing in
+                    if showing { finished = true }
+                }
+                .task(id: eligible) {
+                    guard eligible else { return }
+                    do { try await Task.sleep(for: .seconds(3)) }
+                    catch { return }
+                    guard let window = target.anchor?.window else { return }
+                    let deadline = ContinuousClock.now + .seconds(LibraryPublishTimingPolicy.maximumScrollHold)
+                    _ = await TabSwitchFadeThrough.prepareSettings(in: window) {
+                        guard await SettingsTabIdleWindow.wait(until: deadline) else { return false }
+                        return target.anchor?.window === window && !finished && !isPlayerPresented
+                            && selection.value(stored: stored) != AppNavigationTab.settings.rawValue
+                    }
+                    if !Task.isCancelled { finished = true }
+                }
+        }
+    }
+}
+
+/// 预排也会触发 SwiftUI 的出现回调。首次真正选中前不接导航请求、不请求商店。
+struct SettingsTabActivation: ViewModifier {
+    let selection: AppTabSelection
+    let stored: Int
+    @State private var opened = false
+
+    func body(content: Content) -> some View {
+        let active = opened || selection.value(stored: stored) == AppNavigationTab.settings.rawValue
+        content.environment(\.isSettingsPrewarm, !active)
+            .onChange(of: active, initial: true) { _, active in
+                if active { opened = true }
+            }
+    }
+}
+
 /// 标签换页会让旧页的缩略图一起消失。短时间切回时保留原图层，普通列表滚出仍立即释放。
 @MainActor
 final class TabThumbnailRelease {
@@ -145,6 +234,33 @@ final class TabThumbnailRelease {
     }
 }
 
+/// 从第一次切页起停下已开始的整库推荐计算。播放页和应用后台各有自己的暂停原因。
+@MainActor
+final class TabRecommendationPause {
+    static let shared = TabRecommendationPause(intents: .shared, albums: .shared)
+
+    private let intents: ListeningIntentService
+    private let albums: AlbumRecommendationService
+    private var resuming: Task<Void, Never>?
+
+    init(intents: ListeningIntentService, albums: AlbumRecommendationService) {
+        self.intents = intents
+        self.albums = albums
+    }
+
+    func begin() {
+        guard resuming == nil else { return }
+        intents.setRefreshSuspended(true, for: .tabSwitch)
+        albums.setRefreshSuspended(true, for: .tabSwitch)
+        resuming = Task { @MainActor in
+            await UserScrollActivityMonitor.shared.waitUntilSettled()
+            resuming = nil
+            intents.setRefreshSuspended(false, for: .tabSwitch)
+            albums.setRefreshSuspended(false, for: .tabSwitch)
+        }
+    }
+}
+
 /// 底部标签换页的「淡出淡入」（规则见 `TabSwitchTransitionPolicy`）：换之前截下旧页盖住内容区，换完旧页先淡出，
 /// 新页随后淡入并从略小一点放大到原大。系统的标签页（`TabView`）本身换页没有过渡。
 ///
@@ -155,29 +271,117 @@ enum TabSwitchFadeThrough {
     /// 各窗口里标签页根上的锚点（iPad 多窗口时各有一个），从它找到窗口和标签控制器。
     private static let anchors = NSHashTable<UIView>.weakObjects()
     private static weak var pendingCover: UIView?
+    private static weak var lastTabs: UITabBarController?
+    private static var lastSwitch: (from: Int, to: Int, until: ContinuousClock.Instant)?
+    private static weak var enteringView: UIView?
+    private static let scaleKey = "primuse.tab.entry"
+    private static let opacityKey = "primuse.tab.opacity"
 
     static func attach(_ anchor: UIView) {
         anchors.add(anchor)
     }
 
+    private static func settingsTarget(in window: UIWindow) -> (page: UIViewController, visible: UIView)? {
+        guard window.isKeyWindow, !window.isHidden, window.rootViewController?.presentedViewController == nil,
+              let tabs = tabBarController(in: window.rootViewController), tabs.presentedViewController == nil,
+              let visible = tabs.selectedViewController?.viewIfLoaded, visible.window === window,
+              !visible.bounds.isEmpty, tabs.transitionCoordinator == nil else { return nil }
+        let title = String(localized: "settings_title")
+        guard let tab = tabs.tabs.first(where: { !$0.isHidden && $0.title == title }),
+              tab !== tabs.selectedTab, let page = tab.viewController,
+              page !== tabs.selectedViewController, page.viewIfLoaded?.superview == nil else { return nil }
+        return (page, visible)
+    }
+
+    /// 加载和排版分开让出主线程。等待时不挂载隐藏视图，系统可随时接手真正的切页。
+    static func prepareSettings(in window: UIWindow, whenIdle: @MainActor () async -> Bool) async -> Bool {
+        guard await whenIdle(), !Task.isCancelled else { return false }
+        let start = CACurrentMediaTime()
+        guard let target = settingsTarget(in: window) else { return false }
+        target.page.loadViewIfNeeded()
+        let load = (CACurrentMediaTime() - start) * 1000
+        guard await whenIdle(), !Task.isCancelled else { return false }
+        let layoutStart = CACurrentMediaTime()
+        guard let current = settingsTarget(in: window), current.page === target.page,
+              current.visible === target.visible, let view = current.page.viewIfLoaded, view.window == nil else { return false }
+        let prepared = layoutSettings(view, matching: current.visible, in: window)
+        if FrameRateMonitor.shared.isRunning {
+            let layout = (CACurrentMediaTime() - layoutStart) * 1000
+            plog(String(format: "🎞️ settings tab prepare %@ %.1fms load %.1fms layout %.1fms",
+                        prepared ? "ready" : "skipped", load + layout, load, layout))
+        }
+        return prepared
+    }
+
+    private static func layoutSettings(_ view: UIView, matching visible: UIView, in window: UIWindow) -> Bool {
+        // 脱离窗口时，SwiftUI 即使做了 layout 也不会创建导航栈和列表。只在这一轮同步布局中挂载。
+        let host = UIView(frame: visible.convert(visible.bounds, to: window))
+        host.isHidden = true
+        host.accessibilityElementsHidden = true
+        host.isUserInteractionEnabled = false
+        window.insertSubview(host, at: 0)
+        defer {
+            if view.superview === host { view.removeFromSuperview() }
+            host.removeFromSuperview()
+        }
+        UIView.performWithoutAnimation {
+            view.frame = host.bounds
+            host.addSubview(view)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+        return !view.subviews.isEmpty
+    }
+
     /// 用户点了另一个标签、真的换页之前调用。
-    static func begin(from: Int, to: Int) {
+    static func begin(from: Int, to: Int, now: ContinuousClock.Instant = .now,
+                      recommendations: TabRecommendationPause = .shared, home: HomeRefreshCoordinator? = nil) {
+        let started = CACurrentMediaTime()
+        defer {
+            if from != to { FrameRateMonitor.shared.measureTabSwitch(destination: to, started: started) }
+        }
         pendingCover?.removeFromSuperview()
         pendingCover = nil
+        enteringView?.layer.removeAnimation(forKey: scaleKey)
+        enteringView?.layer.removeAnimation(forKey: opacityKey)
+        enteringView = nil
+        let duration = TabSwitchTransitionPolicy.fadeOutDuration + TabSwitchTransitionPolicy.fadeInDuration
         if from != to {
             TabThumbnailRelease.shared.begin()
+            UserScrollActivityMonitor.shared.recordInteraction(lasting: duration)
+            // 旧页的 onDisappear 要等转场结束才执行，提前让这扇窗口里的整库遍历退出。
+            if from == AppNavigationTab.home.rawValue, let home {
+                home.cancelAll()
+                home.tabSections?.leaveTab(scrollY: home.scrollY)
+            }
+            recommendations.begin()
         }
-        guard TabSwitchTransitionPolicy.animates(from: from, to: to) else { return }
+        guard TabSwitchTransitionPolicy.animates(from: from, to: to) else {
+            lastSwitch = nil
+            return
+        }
         let windows = anchors.allObjects.compactMap(\.window)
         guard let window = windows.first(where: \.isKeyWindow) ?? windows.first,
               let tabs = tabBarController(in: window.rootViewController),
               let outgoing = tabs.selectedViewController?.view else { return }
-        let frame = outgoing.convert(outgoing.bounds, to: window)
-        let content = CGRect(x: frame.minX, y: frame.minY, width: frame.width,
-                             height: frame.height - outgoing.safeAreaInsets.bottom)
-        UserScrollActivityMonitor.shared.recordInteraction(
-            lasting: TabSwitchTransitionPolicy.fadeOutDuration + TabSwitchTransitionPolicy.fadeInDuration
-        )
+        // 同一对标签还在来回切时，保留系统标签栏的跟手反馈，避免每次折返都合成一张整页快照和半透明的新页。
+        let continuous = lastTabs === tabs && lastSwitch.map { $0.to == from && now < $0.until } == true
+        let returning = continuous && lastSwitch?.from == to
+        lastTabs = tabs
+        lastSwitch = (from, to, now + .seconds(duration + LibraryPublishTimingPolicy.scrollSettleDelay))
+        guard !returning else { return }
+        // 系统横滑已完成选中时，截到的是新页本身。它既不需要旧页遮罩，也不会再换一次控制器。
+        if let destination = AppNavigationTab(rawValue: to), let selected = tabs.selectedTab,
+           selected.title == String(localized: String.LocalizationValue(destination.titleKey)) { return }
+        var insets = UIEdgeInsets.zero
+        insets.bottom = outgoing.safeAreaInsets.bottom
+        let bar = tabs.tabBar
+        if bar.window === window, !bar.isHidden, bar.bounds.height > bar.bounds.width {
+            // Duo 竖栏与迷你条位于侧边，随界面方向切换左右。
+            insets.left = outgoing.safeAreaInsets.left
+            insets.right = outgoing.safeAreaInsets.right
+        }
+        let content = outgoing.convert(outgoing.bounds.inset(by: insets), to: window)
         guard let cover = PageSwitchCover.cover(content, from: outgoing, in: window) else { return }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         // SwiftUI 可能到下一次布局才把选中页交给 UIKit。等到换页再揭开，取消选择时也要撤掉截图。
@@ -189,24 +393,32 @@ enum TabSwitchFadeThrough {
                 try? await Task.sleep(for: .milliseconds(8))
             }
             guard let cover, cover === pendingCover else { return }
-            pendingCover = nil
             PageSwitchCover.fade(cover, duration: TabSwitchTransitionPolicy.fadeOutDuration)
             guard let incoming = tabs?.selectedViewController?.viewIfLoaded, incoming !== outgoing,
                   incoming.window != nil else { return }
-            let scale = CGFloat(TabSwitchTransitionPolicy.startScale(reduceMotion: reduceMotion))
-            incoming.alpha = 0
-            incoming.transform = CGAffineTransform(scaleX: scale, y: scale)
-            UIView.animate(
-                withDuration: TabSwitchTransitionPolicy.fadeInDuration,
-                delay: TabSwitchTransitionPolicy.fadeOutDuration,
-                options: [.curveEaseOut, .allowUserInteraction]
-            ) {
-                incoming.alpha = 1
-                incoming.transform = .identity
-            } completion: { _ in
-                incoming.alpha = 1
-                incoming.transform = .identity
-            }
+            animateEntry(incoming, reduceMotion: reduceMotion)
+        }
+    }
+
+    static func animateEntry(_ incoming: UIView, reduceMotion: Bool) {
+        let delay = TabSwitchTransitionPolicy.fadeOutDuration
+        let duration = TabSwitchTransitionPolicy.fadeInDuration
+        // 不修改页面本身的透明度与坐标。折返时只撤掉本次动画，页面立即可见且不打断系统转场。
+        incoming.layer.removeAnimation(forKey: scaleKey)
+        incoming.layer.removeAnimation(forKey: opacityKey)
+        guard UIView.areAnimationsEnabled else { return }
+        enteringView = incoming
+        func animate(_ path: String, from: Double, key: String) {
+            let animation = CAKeyframeAnimation(keyPath: path)
+            animation.values = [from, from, 1]
+            animation.keyTimes = [0, NSNumber(value: delay / (delay + duration)), 1]
+            animation.duration = delay + duration
+            animation.timingFunctions = [.init(name: .linear), .init(name: .easeOut)]
+            incoming.layer.add(animation, forKey: key)
+        }
+        animate("opacity", from: 0, key: opacityKey)
+        if !reduceMotion {
+            animate("transform.scale", from: TabSwitchTransitionPolicy.startScale(reduceMotion: false), key: scaleKey)
         }
     }
 

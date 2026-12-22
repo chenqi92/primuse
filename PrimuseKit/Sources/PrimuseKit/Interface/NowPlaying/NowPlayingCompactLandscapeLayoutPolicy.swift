@@ -380,6 +380,7 @@ public enum NowPlayingCompactLandscapeLayoutPolicy {
     ///   - isExpandedCanvas: iPhone Duo 内屏横握。控件栏高度富余时小封面换成大封面。
     ///   - reservesChromeRow: 顶部圆钮排在这副骨架里占一行。排进 iPhone Duo 竖栏那一列时为 false，两栏都从上沿排起。
     ///   - spansChromeRow: 全屏歌词：歌词栏从内容区上沿画起，圆钮排浮在它上面（显隐时只换渐隐）；控件栏仍排在圆钮排下面。
+    ///   - retainedArtworkWidth: Duo 收起右栏后的精简歌词沿用封面列宽，歌词占原播放控件的位置。
     public static func lyricsMetrics(
         viewportWidth: Double,
         viewportHeight: Double,
@@ -391,7 +392,8 @@ public enum NowPlayingCompactLandscapeLayoutPolicy {
         textScale: Double = 1,
         isExpandedCanvas: Bool = false,
         reservesChromeRow: Bool = true,
-        spansChromeRow: Bool = false
+        spansChromeRow: Bool = false,
+        retainedArtworkWidth: Double? = nil
     ) -> LyricsMetrics {
         let scale = normalizedTextScale(textScale)
 
@@ -420,6 +422,10 @@ public enum NowPlayingCompactLandscapeLayoutPolicy {
            toggleWidth <= maximumLyricsDetailWidth,
            splittable - toggleWidth >= contentWidth * minimumLyricsPaneWidthFraction {
             detailColumnWidth = toggleWidth
+        }
+        if isExpandedCanvas, !spansChromeRow, let retainedArtworkWidth,
+           retainedArtworkWidth > 0, retainedArtworkWidth < splittable {
+            detailColumnWidth = retainedArtworkWidth
         }
         detailColumnWidth = min(detailColumnWidth, splittable)
         let lyricsPaneWidth = max(0, splittable - detailColumnWidth)

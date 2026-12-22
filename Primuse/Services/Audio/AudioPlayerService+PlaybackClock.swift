@@ -50,6 +50,14 @@ extension AudioPlayerService {
                         self.currentTime > $0 + 0.01
                     } ?? true
                     self.lastEngineProgressSample = self.currentTime
+                    #if os(iOS)
+                    // 冷启恢复时播放页可能只拿到加载中的暂停位置。用首次有效的渲染时钟重新锚定进度。
+                    if (previousSample == nil || !self.lastPublishedPlaybackWasActive),
+                       self.isCarPlayConnected, !transitionWasActive, !self.isLoading,
+                       madeProgress, self.isPlaybackActuallyActive {
+                        self.refreshCarPlayNowPlayingInfo()
+                    }
+                    #endif
 
                     // AVAudioPlayerNode normally calls the final-buffer
                     // completion, but it can be lost across route/engine

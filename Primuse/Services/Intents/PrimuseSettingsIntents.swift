@@ -26,7 +26,7 @@ struct PrimuseSettingQuery: EntityStringQuery {
     /// saved radio stations without their phrases. Every row stays reachable
     /// through search here and in Shortcuts.
     func suggestedEntities() async throws -> [PrimuseSettingEntity] {
-        SettingsCatalog.available.filter(\.isPage).map { .init(id: $0.id) }
+        SettingsCatalog.available.filter { $0.isPage && $0.iosPage != .developerTips }.map { .init(id: $0.id) }
     }
 }
 

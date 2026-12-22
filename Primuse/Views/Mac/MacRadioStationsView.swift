@@ -353,7 +353,7 @@ struct MacRadioStationsView: View {
                     .padding(.vertical, 6)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(folders) { folder in
                             railRow(
                                 title: folder.name,
@@ -426,7 +426,7 @@ struct MacRadioStationsView: View {
         VStack(alignment: .leading, spacing: 0) {
             if !tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    LazyHStack(spacing: 8) {
                         ForEach(tags) { tag in
                             RadioFilterChip(
                                 title: tag.name,

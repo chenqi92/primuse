@@ -11,6 +11,9 @@ final class MusicSessionMemoryStore {
     private(set) var memory: Memory? {
         didSet { prepareStartupWindow() }
     }
+    #if os(iOS)
+    private(set) var carPlaySingle: Memory?
+    #endif
     private(set) var startupPlayableCounts: [String: Int]?
     @ObservationIgnored private weak var startupLibrary: MusicLibrary?
     @ObservationIgnored private(set) var startupRead: Task<[String: Song]?, Never>?
@@ -30,6 +33,9 @@ final class MusicSessionMemoryStore {
 
     init(defaults: UserDefaults = .standard, url: URL? = nil) {
         self.defaults = defaults
+        #if os(iOS)
+        carPlaySingle = defaults.data(forKey: Self.carPlaySingleKey).flatMap { try? JSONDecoder().decode(Memory.self, from: $0) }
+        #endif
         let url = url ?? PlaybackSessionStore().url.deletingLastPathComponent()
             .appendingPathComponent("recent-music-queue.json")
         self.url = url
@@ -89,7 +95,19 @@ extension MusicSessionMemoryStore {
     static let shared = MusicSessionMemoryStore()
     private static let key = "primuse.listeningSpaces.musicMemory.v1"
 
+    #if os(iOS)
+    private static let carPlaySingleKey = "primuse.carplay.lastSingle"
+
+    func saveCarPlaySingle(_ value: Memory?) {
+        carPlaySingle = value
+        defaults.set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.carPlaySingleKey)
+    }
+    #endif
+
     func save(_ memory: Memory) {
+        #if os(iOS)
+        if let saved = carPlaySingle, saved.savedAt <= memory.savedAt { saveCarPlaySingle(nil) }
+        #endif
         revision &+= 1
         self.memory = memory
         enqueueWrite(memory)
@@ -157,6 +175,9 @@ extension MusicSessionMemoryStore {
     /// Removes deleted songs from the remembered music queue (including its continuation).
     /// Clears the saved memory if no surviving songs remain.
     func removeSongs(withIDs songIDs: Set<String>, resolveSong: (String) -> Song? = { _ in nil }) {
+        #if os(iOS)
+        if let saved = carPlaySingle, songIDs.contains(saved.songID) { saveCarPlaySingle(nil) }
+        #endif
         guard !songIDs.isEmpty, var current = memory else { return }
         let previousContinuation = current.continuation
         if var continuation = current.continuation {
@@ -449,6 +470,9 @@ extension AudioPlayerService {
 
     func prepareQueueMemoryForReplacement(with incomingSong: Song?, request: QueueRequestedSongs) {
         let incomingSpace = incomingSong.map { listeningSpace(of: $0) }
+        #if os(iOS)
+        if let incomingSpace, incomingSpace != .music { rememberSingleSongForCarPlay() }
+        #endif
         if incomingSpace != .podcast {
             rememberCurrentPodcastQueue()
         }
@@ -568,7 +592,8 @@ extension AudioPlayerService {
     }
 
     @discardableResult
-    func restoreMusicQueueMemory(_ memory: MusicSessionMemoryStore.Memory, startPlayback: Bool) async -> Bool {
+    func restoreMusicQueueMemory(_ memory: MusicSessionMemoryStore.Memory, startPlayback: Bool,
+                                 preservingSavedQueue: Bool = false) async -> Bool {
         guard let library else { return false }
         let started = ContinuousClock.now
         registerPlayIntent()
@@ -651,7 +676,8 @@ extension AudioPlayerService {
             return false
         }
         isRestoringPlaybackSession = true
-        musicSessionMemoryStore.clear()
+        if !preservingSavedQueue { musicSessionMemoryStore.clear() }
+        if currentListeningSpace == .podcast { rememberCurrentPodcastQueue() }
         stop()
         setQueue(songs, startAt: plan.currentIndex, keepsContinuation: true, songRadio: plan.songRadio)
         setQueueContinuation(continuation)

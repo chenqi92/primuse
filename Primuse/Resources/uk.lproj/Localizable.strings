@@ -71,6 +71,7 @@
 "scrape_no_changes" = "Нові дані не знайдені";
 "home_radio_wall_manage %lld" = "Керувати · %lld";
 "home_radio_wall_stream_info" = "Показувати формат і бітрейт";
+"queue_record_rack" = "Полиця платівок";
 "queue_title" = "Черга";
 "source_diag_run_again" = "Біжи знову";
 "theme_color_custom" = "Нестандартний колір";
@@ -345,7 +346,7 @@
 "playlist_import_merge_nothing_new" = "Усі треки цього списку вже є в цьому плейлисті (копії з інших джерел теж враховуються). Об’єднувати нічого.";
 "playlist_import_merge_summary_format" = "Треки лише додаються; наявні треки та їхній порядок не змінюються. Буде додано: %1$d; вже є в плейлисті (включно з копіями з інших джерел) і не будуть додані повторно: %2$d.";
 "playlist_import_merge_resolved_format" = "З них сірих треків, які стануть активними на своїх місцях: %d.";
-"playlist_import_merge_pending_format" = "Треків без відповідності, які буде додано в кінець сірими: %d.";
+"playlist_import_merge_pending_format" = "Треків без відповідності, які буде додано сірими: %d.";
 "playlist_import_merge_confirm_format" = "Об’єднати (нових: %d)";
 "playlist_import_merge_confirm_with_pending_format" = "Об’єднати (нових: %1$d, сірих: %2$d)";
 "playlist_import_same_name_synced_format" = "Плейлист «%@» з такою ж назвою синхронізується з музичного джерела. Його вміст визначає джерело, тому об’єднати з ним не можна.";
@@ -1230,6 +1231,24 @@
 "rg_info_peak_limited" = "Захист піків увімкнено";
 "rg_show_badge" = "Показувати індикатор гучності";
 "rg_analysis_pending_detail" = "Аналіз гучності ще не завершено. Поточне відтворення зберігає початкову гучність. Результат буде збережено й застосовано від початку наступного відтворення.";
+
+"inspection_title" = "Аналіз треку";
+"inspection_local" = "Потрібен повний аудіофайл на пристрої або в кеші.";
+"inspection_length" = "Підтримуються треки тривалістю до двох годин.";
+"inspection_unavailable" = "Не вдалося проаналізувати цей аудіоформат або конфігурацію каналів.";
+"inspection_analyzing" = "Аналіз треку…";
+"inspection_sample" = "Пік відліків";
+"inspection_true" = "Істинний пік ≈";
+"inspection_clips" = "Можливий кліпінг";
+"inspection_loudness" = "Загальна гучність";
+"inspection_range" = "Діапазон гучності";
+"inspection_plr" = "Пік/гучність";
+"inspection_attack" = "Атака";
+"inspection_rise" = "Час наростання 10–90%";
+"inspection_previous" = "Попередня атака";
+"inspection_next" = "Наступна атака";
+"inspection_no_attack" = "Чітких атак не виявлено";
+"inspection_copy" = "Перекодована копія";
 "rg_analysis_cached_detail" = "Щоб уникнути різкої зміни гучності, поточне відтворення зберігає початкову гучність. Збережене підсилення буде застосовано від початку наступного відтворення цієї композиції.";
 "lyrics_editor_stamp" = "Поставити мітку";
 "theme_color_hex" = "Значення";
@@ -4540,6 +4559,15 @@
 "carplay_style_cards" = "Багаторядкові картки";
 "carplay_direct_play" = "Торкніться плейлиста або альбому, щоб відтворити";
 "carplay_home_sections" = "Модулі головної сторінки";
+"carplay_resume_music" = "Продовжити музику";
+"carplay_resume_podcast" = "Продовжити подкаст";
+"carplay_resume_radio" = "Слухати радіо";
+"carplay_restart" = "Відтворити спочатку";
+"carplay_restart_chapter" = "На початок розділу";
+"carplay_skip_episode" = "Пропустити епізод";
+"carplay_favorite_station" = "Додати станцію до улюблених";
+"carplay_station_list" = "Радіостанції";
+"carplay_last_station" = "Остання станція";
 "carplay_section_shortcuts" = "Швидке відтворення";
 "carplay_section_playlists" = "Плейлісти";
 "carplay_section_albums" = "Альбоми";
@@ -6711,7 +6739,7 @@
 "player_menu_items_footer" = "Вимкнені пункти не з’являються в меню «Більше» програвача. Кнопки на сторінці не дублюються в меню.";
 "player_menu_items_show_all" = "Показати все";
 "player_menu_group_order" = "Порядок груп";
-"player_menu_group_order_footer" = "Перетягуйте, щоб змінити порядок груп у меню «Більше». Пункти в групах «Режими», «Ця пісня» і «Перейти» теж можна переставляти. Верхній ряд лишається на місці.";
+"player_menu_group_order_footer" = "Перетягуйте групи й пункти в межах кожної групи, щоб змінити їхній порядок у меню «Більше». Верхній рядок залишається на місці.";
 "player_menu_group_quick" = "Верхній ряд";
 "player_menu_group_modes" = "Режими";
 "player_menu_group_song" = "Ця пісня";
@@ -7766,6 +7794,7 @@
 "player_carousel_effect_hint" = "Відкриває повний екран із цим ефектом, не змінюючи вибраний ефект";
 
 "mini_player_show_lyrics" = "Мінітекст";
+"mini_player_show_artist_in_gaps" = "Показувати виконавця між рядками";
 
 "player_vivid_mesh" = "Насичений Mesh";
 
@@ -9157,6 +9186,16 @@
 
 "about_versions" = "Версія й оновлення";
 "about_feedback" = "Відгуки й діагностика";
+"developer_tips" = "Підтримати розробника";
+"developer_tips_keyword" = "Чайові";
+"developer_tips_note" = "Чайові — разовий добровільний платіж. Усі функції залишаються без змін.";
+"developer_tips_thanks_small" = "Дякую за чайові!";
+"developer_tips_thanks_medium" = "Дякую за підтримку!";
+"developer_tips_thanks_large" = "Дякую за вашу щедрість!";
+"developer_tips_pending" = "Чайові очікують на схвалення";
+"developer_tips_unverified" = "Не вдалося підтвердити платіж. Спершу перевірте історію покупок в App Store.";
+"developer_tips_failed" = "Платіж не завершено. Спробуйте пізніше.";
+"developer_tips_unavailable" = "Чайові тимчасово недоступні";
 "about_rate" = "Оцінити Primuse";
 "about_new_version" = "Нова версія %@";
 "about_installed" = "Установлено";

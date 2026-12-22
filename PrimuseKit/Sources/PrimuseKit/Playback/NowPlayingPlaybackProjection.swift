@@ -480,11 +480,41 @@ public enum RemotePlayCommandPolicy {
     }
 }
 
-/// 锁屏、控制中心两侧的按钮：「上一首 / 下一首」和「快退 / 快进」系统只给同两个位置，只能放一对。
-/// 播客固定快退快进；有声书和音乐按各自的设置；直播电台没法快进快退。
+/// 锁屏、控制中心与 CarPlay 共用系统命令。每一侧只启用切换或按秒跳转中的一种。
 public enum NowPlayingSkipControlsPolicy {
     public enum Content: Sendable, Equatable {
         case music, podcast, audiobook, liveRadio, other
+    }
+
+    public enum Action: Codable, Hashable, Sendable {
+        case track
+        case chapter
+        case skip(Int)
+
+        public var skipSeconds: Int? {
+            if case .skip(let seconds) = self { return seconds }
+            return nil
+        }
+    }
+
+    public static func actions(
+        content: Content, audiobookUsesChapters: Bool, musicUsesSkip: Bool,
+        backwardSeconds: Int, forwardSeconds: Int, carPlay: CarPlayLayoutConfiguration?
+    ) -> (backward: Action, forward: Action) {
+        let buttons: CarPlayTransportButtons? = switch content {
+        case .music: carPlay?.musicTransport
+        case .audiobook: carPlay?.audiobookTransport
+        case .podcast: carPlay?.podcastTransport
+        case .liveRadio, .other: nil
+        }
+        let usesSkip = offersSkipIntervals(content: content, audiobookUsesChapters: audiobookUsesChapters,
+                                          musicUsesSkip: musicUsesSkip)
+        let navigation: Action = content == .audiobook ? .chapter : .track
+        func resolve(_ choice: Action?, seconds: Int) -> Action {
+            if let choice, choice != .chapter || content == .audiobook { return choice }
+            return usesSkip ? .skip(seconds) : navigation
+        }
+        return (resolve(buttons?.backward, seconds: backwardSeconds), resolve(buttons?.forward, seconds: forwardSeconds))
     }
 
     public static func offersSkipIntervals(

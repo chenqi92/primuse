@@ -2889,7 +2889,7 @@
 "playlist_import_merge_nothing_new" = "Todas las canciones de esta lista ya están en esa playlist (las copias en otras fuentes también cuentan). No hay nada que combinar.";
 "playlist_import_merge_summary_format" = "Solo se agregan canciones; las existentes y su orden no cambian. Se agregarán %1$d y %2$d que ya están (incluidas copias en otras fuentes) no se repetirán.";
 "playlist_import_merge_resolved_format" = "De ellas, %d estaban atenuadas y se activarán en su lugar.";
-"playlist_import_merge_pending_format" = "%d canciones sin coincidencia se agregarán al final, atenuadas.";
+"playlist_import_merge_pending_format" = "%d canciones sin coincidencia se agregarán, atenuadas.";
 "playlist_import_merge_confirm_format" = "Combinar (%d nuevas)";
 "playlist_import_merge_confirm_with_pending_format" = "Combinar (%1$d nuevas, %2$d atenuadas)";
 "playlist_import_same_name_synced_format" = "La playlist “%@” con el mismo nombre se sincroniza desde una fuente de música. Su contenido sigue a la fuente, así que no se puede combinar en ella.";
@@ -2978,6 +2978,7 @@
 "queue_clear_played" = "Borrar reproducidas";
 "queue_keep_order" = "Mantener el orden de la cola";
 "queue_keep_order_footer" = "Al activarlo, la cola se muestra en su orden original, la canción en reproducción se resalta y las canciones no cambian de lugar mientras se reproducen. En modo aleatorio, sigue el orden aleatorio.";
+"queue_record_rack" = "Estante de discos";
 "queue_title" = "Cola de reproducción";
 "quit_app" = "Salir de Primuse";
 "radio_add" = "Agregar estación";
@@ -3180,6 +3181,24 @@
 "rg_info_peak_limited" = "Protección de picos activa";
 "rg_show_badge" = "Mostrar indicador de sonoridad";
 "rg_analysis_pending_detail" = "El análisis de sonoridad aún no termina. Esta reproducción mantiene el volumen original. El resultado se guardará en caché y se aplicará desde el inicio de la próxima reproducción.";
+
+"inspection_title" = "Análisis de pista";
+"inspection_local" = "Se necesita el archivo de audio completo en el dispositivo o en caché.";
+"inspection_length" = "Se admiten pistas de hasta dos horas.";
+"inspection_unavailable" = "No se puede analizar este formato de audio o distribución de canales.";
+"inspection_analyzing" = "Analizando pista…";
+"inspection_sample" = "Pico de muestra";
+"inspection_true" = "Pico real aprox.";
+"inspection_clips" = "Posibles recortes";
+"inspection_loudness" = "Sonoridad integrada";
+"inspection_range" = "Rango de sonoridad";
+"inspection_plr" = "Pico/sonoridad";
+"inspection_attack" = "Ataque";
+"inspection_rise" = "Tiempo de subida 10–90%";
+"inspection_previous" = "Ataque anterior";
+"inspection_next" = "Ataque siguiente";
+"inspection_no_attack" = "No se detectaron ataques claros";
+"inspection_copy" = "Copia transcodificada";
 "rg_analysis_cached_detail" = "Para evitar un cambio brusco de volumen, esta reproducción mantiene el volumen original. La ganancia en caché se aplicará desde el inicio la próxima vez que reproduzcas esta canción.";
 "library_liked_albums_title" = "Álbumes favoritos";
 "library_liked_artists_title" = "Artistas favoritos";
@@ -4540,6 +4559,15 @@
 "carplay_style_cards" = "Tarjetas de varias líneas";
 "carplay_direct_play" = "Toca una playlist o un álbum para reproducir";
 "carplay_home_sections" = "Módulos de inicio";
+"carplay_resume_music" = "Reanudar música";
+"carplay_resume_podcast" = "Reanudar podcast";
+"carplay_resume_radio" = "Escuchar radio";
+"carplay_restart" = "Reproducir desde el inicio";
+"carplay_restart_chapter" = "Reiniciar capítulo";
+"carplay_skip_episode" = "Omitir episodio";
+"carplay_favorite_station" = "Añadir estación a favoritos";
+"carplay_station_list" = "Estaciones";
+"carplay_last_station" = "Última estación";
 "carplay_section_shortcuts" = "Reproducción rápida";
 "carplay_section_playlists" = "Listas de reproducción";
 "carplay_section_albums" = "Álbumes";
@@ -6711,7 +6739,7 @@
 "player_menu_items_footer" = "Los elementos que desactives ya no aparecerán en el menú Más del reproductor. Los botones que ya están en la página no se repiten en el menú.";
 "player_menu_items_show_all" = "Mostrar todo";
 "player_menu_group_order" = "Orden de los grupos";
-"player_menu_group_order_footer" = "Arrastra para cambiar el orden de los grupos del menú Más. También puedes reordenar los elementos de Modos, Esta canción e Ir a. La fila superior no se mueve.";
+"player_menu_group_order_footer" = "Arrastra los grupos y los elementos de cada grupo para reordenarlos en el menú Más. La fila superior permanece fija.";
 "player_menu_group_quick" = "Fila superior";
 "player_menu_group_modes" = "Modos";
 "player_menu_group_song" = "Esta canción";
@@ -7766,6 +7794,7 @@
 "player_carousel_effect_hint" = "Abre la pantalla completa con este efecto sin cambiar el efecto elegido";
 
 "mini_player_show_lyrics" = "Miniletras";
+"mini_player_show_artist_in_gaps" = "Mostrar artista entre versos";
 
 "player_vivid_mesh" = "Mesh intenso";
 
@@ -9157,6 +9186,16 @@
 
 "about_versions" = "Versión y actualizaciones";
 "about_feedback" = "Comentarios y diagnóstico";
+"developer_tips" = "Apoya al desarrollador";
+"developer_tips_keyword" = "Propina";
+"developer_tips_note" = "La propina es opcional y se paga una sola vez. Las funciones no cambian.";
+"developer_tips_thanks_small" = "¡Gracias por la propina!";
+"developer_tips_thanks_medium" = "¡Gracias por tu apoyo!";
+"developer_tips_thanks_large" = "¡Gracias por tu generosidad!";
+"developer_tips_pending" = "Tu propina está pendiente de aprobación";
+"developer_tips_unverified" = "No se pudo verificar el pago. Primero revisa tu historial de compras en App Store.";
+"developer_tips_failed" = "El pago no se completó. Inténtalo más tarde.";
+"developer_tips_unavailable" = "Las propinas no están disponibles por ahora";
 "about_rate" = "Calificar Primuse";
 "about_new_version" = "Nueva versión %@";
 "about_installed" = "Instalada";

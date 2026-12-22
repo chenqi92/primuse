@@ -65,6 +65,9 @@ final class SongScriptWorkBudget: @unchecked Sendable {
         defer { lock.unlock() }
         while !cancelled, thermalState().rawValue >= ProcessInfo.ThermalState.serious.rawValue {
             _ = lock.wait(until: Date(timeIntervalSinceNow: Self.thermalPoll))
+            // The thermal pause already yielded the CPU. Charging it as work
+            // would turn a two-second wait into a minute at the 3% playback limit.
+            workStarted = ProcessInfo.processInfo.systemUptime
         }
         if cancelled { throw CancellationError() }
         let work = ProcessInfo.processInfo.systemUptime - workStarted

@@ -96,11 +96,25 @@ final class PlayerOverlayMorphStageView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         refreshScreen()
+        setNeedsLayout()
     }
 
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         refreshScreen()
+        if canvasSize(for: bounds.size) != lastLaidOutSize { setNeedsLayout() }
+    }
+
+    private func canvasSize(for proposed: CGSize) -> CGSize {
+        guard proposed.width > proposed.height, let window, proposed.height != window.bounds.height else {
+            return proposed
+        }
+        let traits = window.traitCollection
+        return PlayerOverlayMorphGeometry.canvasSize(
+            proposed: proposed, window: window.bounds.size, bottomInset: window.safeAreaInsets.bottom,
+            isExpandedPhone: traits.userInterfaceIdiom == .phone
+                && traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular
+        )
     }
 
     private func refreshScreen() {
@@ -136,7 +150,7 @@ final class PlayerOverlayMorphStageView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let size = bounds.size
+        let size = canvasSize(for: bounds.size)
         guard size.width > 0, size.height > 0 else { return }
         if size != lastLaidOutSize {
             lastLaidOutSize = size
@@ -165,7 +179,7 @@ final class PlayerOverlayMorphStageView: UIView {
         lastOffset = offset
         lastCapsule = capsule
         lastIsIdle = isIdle
-        let resolvedSize = container.width > 0 && container.height > 0 ? container : bounds.size
+        let resolvedSize = canvasSize(for: container.width > 0 && container.height > 0 ? container : bounds.size)
         guard resolvedSize.width > 0, resolvedSize.height > 0 else { return }
 
         let geometry = PlayerOverlayMorphGeometry(

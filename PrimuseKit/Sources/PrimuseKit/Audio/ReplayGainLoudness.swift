@@ -69,6 +69,17 @@ public struct ReplayGainLoudnessAnalyzer: Sendable {
         self.sampleRate = sampleRate
         weights = channelWeights
         hopFrames = Int((sampleRate / 10).rounded())
+        let (shelf, highpass) = Self.filters(sampleRate: sampleRate)
+        shelves = Array(repeating: shelf, count: channelWeights.count)
+        highpasses = Array(repeating: highpass, count: channelWeights.count)
+    }
+
+    static func kWeightingCoefficients(sampleRate: Double) -> [Double] {
+        let (shelf, highpass) = filters(sampleRate: sampleRate)
+        return [shelf, highpass].flatMap { [$0.b0, $0.b1, $0.b2, $0.a1, $0.a2] }
+    }
+
+    private static func filters(sampleRate: Double) -> (Biquad, Biquad) {
         // Bilinear-transform form of the BS.1770 pre-filter, valid at the
         // decoder's sample rate (the published 48 kHz coefficients alone
         // would measure 44.1 / 96 kHz material incorrectly).
@@ -88,8 +99,7 @@ public struct ReplayGainLoudnessAnalyzer: Sendable {
         let highpass = Biquad(b0: 1, b1: -2, b2: 1,
                              a1: 2 * (h * h - 1) / hd,
                              a2: (1 - h / hq + h * h) / hd)
-        shelves = Array(repeating: shelf, count: channelWeights.count)
-        highpasses = Array(repeating: highpass, count: channelWeights.count)
+        return (shelf, highpass)
     }
 
     public mutating func append(planarSamples: [[Float]]) {

@@ -970,8 +970,8 @@ struct PodcastShowsGrid: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             } else if showsBar, !filter.isNarrowed, !folders.isEmpty {
-                // 没筛选时按文件夹分段,未分组的在最后。分段只有文件夹那么几段,每段自己的网格是惰性的。
-                VStack(alignment: .leading, spacing: 22) {
+                // 没筛选时按文件夹分段,未分组的在最后。
+                LazyVStack(alignment: .leading, spacing: 22) {
                     ForEach(PodcastShowOrganization.grouped(visible)) { group in
                         VStack(alignment: .leading, spacing: 10) {
                             folderHeader(group)
@@ -1626,7 +1626,7 @@ private struct PodcastShowOrganizeBar: View {
 
     private func chipRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            LazyHStack(spacing: 8) {
                 content()
             }
             .padding(.horizontal, 16)

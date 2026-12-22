@@ -43,7 +43,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
     case sources, scraping, artists, duplicates, deleted, storage
     case cacheSync, cloud, family, appleTV, relay, dlna
     case intelligence, appleMusic, scrobble, comments, siri, carplay
-    case domains, about, versionUpdates, feedback, notifications, diagnostics, licenses, keyboard, widgets
+    case domains, about, versionUpdates, feedback, developerTips, notifications, diagnostics, licenses, keyboard, widgets
 
     var id: String { "page." + rawValue }
     var category: SettingsCategory {
@@ -60,7 +60,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         // Apple TV 与投放本就是对外连接的一种，不值得单开一个只有两项的分类。
         case .intelligence, .appleMusic, .scrobble, .dlna, .appleTV, .relay, .notifications: .integrations
         case .domains: .security
-        case .about, .versionUpdates, .feedback, .diagnostics, .licenses: .about
+        case .about, .versionUpdates, .feedback, .developerTips, .diagnostics, .licenses: .about
         }
     }
     var titleKey: String {
@@ -100,6 +100,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .about: "about"
         case .versionUpdates: "about_versions"
         case .feedback: "about_feedback"
+        case .developerTips: "developer_tips"
         case .notifications: "notifications_section"
         case .diagnostics: "diagnostics_title"
         case .licenses: "licenses"
@@ -147,6 +148,7 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .about: "info.circle"
         case .versionUpdates: "arrow.triangle.2.circlepath"
         case .feedback: "bubble.left.and.bubble.right"
+        case .developerTips: "heart"
         case .notifications: "bell.badge"
         case .diagnostics: "stethoscope"
         case .licenses: "doc.text"
@@ -262,13 +264,14 @@ enum SettingsCatalog {
             id: page.id, titleKey: page.titleKey,
             table: page == .cacheSync ? "CacheSync" : (page == .siri ? "SettingsSearch" : nil),
             iosPage: page, macPage: page.category == .about ? .about : page,
-            keywords: [page.rawValue],
+            keywords: page == .developerTips ? ["tip", "tip jar", "developer_tips_keyword"] : [page.rawValue],
             anchor: page == .about ? "about.version" : nil
         )
     } + SettingsCatalogData.items
 
     static let available: [SettingDefinition] = definitions.filter {
         guard $0.page?.available == true else { return false }
+        if $0.iosPage == .developerTips, !DeveloperTipStore.enabledForBuild { return false }
         if $0.requiresAnimatedNowPlayingArtwork, !LockScreenMotionArtworkPublisher.isSupportedBySystem { return false }
         if $0.requiresFullScreenLockScreenArtwork, !LockScreenMotionArtworkPublisher.supportsFullScreenArtwork { return false }
         guard $0.requiresDiagnosticBuild else { return true }
@@ -295,8 +298,10 @@ enum SettingsCatalog {
         Task.detached(priority: .utility) { _ = index }
     }
 
-    static func search(_ text: String, showsIntelligence: Bool = true) -> [SettingDefinition] {
-        index.search(text).compactMap { byID[$0] }.filter { showsIntelligence || $0.page != .intelligence }
+    static func search(_ text: String, showsIntelligence: Bool = true, showsTips: Bool = false) -> [SettingDefinition] {
+        index.search(text).compactMap { byID[$0] }.filter {
+            (showsIntelligence || $0.page != .intelligence) && (showsTips || $0.iosPage != .developerTips)
+        }
     }
 
 }

@@ -20,7 +20,7 @@ struct CarPlayEditorCanvas: View {
     var selectTab: (String) -> Void = { _ in }
     var moveTab: ([String], String?) -> Bool = { _, _ in false }
     var editingMenu = false
-    var spokenWordPlaybackPreview = false
+    var playbackSpace: ListeningSpace = .music
     @State private var localTabID: String?
     @State private var browseKind: CarPlayMainTab.Kind?
     @State private var artist: Artist?
@@ -468,7 +468,7 @@ struct CarPlayEditorCanvas: View {
                             if let subtitle = item.subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(CarPlayEditorTheme.secondary).lineLimit(1) }
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: block.configuration.playsImmediately ? "play.fill" : "chevron.right")
+                        Image(systemName: item.playing ? "waveform" : (block.configuration.playsImmediately ? "play.fill" : "chevron.right"))
                             .font(.system(size: 11)).foregroundStyle(CarPlayEditorTheme.secondary)
                     }.padding(7).background(CarPlayEditorTheme.row, in: RoundedRectangle(cornerRadius: 6))
                 } else if block.configuration.style == .capsules {
@@ -497,6 +497,13 @@ struct CarPlayEditorCanvas: View {
 
     private func open(_ item: CarPlayHomeItem) {
         switch item.target {
+        case .listeningSpace(let space):
+            if case .browse = CarPlayListeningShortcuts.entry(space)?.destination {
+                browseKind = space == .music ? .songs : (space == .radio ? .radio : (space == .podcast ? .podcast : .spokenWord))
+            } else {
+                localPlayer = item
+                activate(item)
+            }
         case .playlist(_, false), .album(_, false), .folder(_, false): detail = item
         default: localPlayer = item; activate(item)
         }
@@ -574,12 +581,17 @@ struct CarPlayEditorCanvas: View {
     private func player(_ source: CarPlayHomeItem?) -> some View {
         let item = displayedItem(source)
         let quality = previewAudioQuality(for: item)
+        let player = AppServices.shared.playerService
+        let space: ListeningSpace
+        if !playerPage, case .listeningSpace(let target) = item.target { space = target }
+        else { space = playbackSpace }
+        let transport = player.transportActions(for: space.carPlayTransportContent, carPlay: configuration)
         let lyrics = NowPlayingLyricsMetadataPolicy.presentation(
             canonicalTitle: item.title, artistName: item.subtitle,
             lyrics: [LyricLine(id: "preview", timestamp: 0, text: String(localized: "carplay_lyrics_preview"), isSynchronized: true)],
             playbackTime: 0,
-            isEnabled: configuration.lyricsPosition.isEnabled(phoneEnabled: AppServices.shared.playerService.playbackSettings.lockScreenLyricsEnabled),
-            isLiveStream: false, prefersStableTitle: configuration.lyricsPosition != .title
+            isEnabled: space == .music && configuration.lyricsPosition.isEnabled(phoneEnabled: player.playbackSettings.lockScreenLyricsEnabled),
+            isLiveStream: space == .radio, prefersStableTitle: configuration.lyricsPosition != .title
         )
         return VStack(spacing: 12) {
             HStack {
@@ -589,7 +601,7 @@ struct CarPlayEditorCanvas: View {
                 }
                 Text("carplay_now_playing").font(.system(size: 16, weight: .semibold))
                 Spacer()
-                if configuration.topRightAction != .hidden {
+                if space != .radio && configuration.topRightAction != .hidden {
                     topActionPreview(quality: quality)
                 }
             }.padding(.horizontal, 20).padding(.top, 18)
@@ -598,17 +610,17 @@ struct CarPlayEditorCanvas: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(lyrics.title).font(.system(size: 23, weight: .semibold)).lineLimit(2)
                     if !lyrics.artist.isEmpty { Text(lyrics.artist).font(.system(size: 15)).foregroundStyle(CarPlayEditorTheme.secondary).lineLimit(1) }
-                    Capsule().fill(CarPlayEditorTheme.border).frame(height: 4)
+                    if space != .radio { Capsule().fill(CarPlayEditorTheme.border).frame(height: 4) }
                     HStack(spacing: 30) {
-                        Image(systemName: "backward.fill")
+                        transportPreview(transport.backward, forward: false, space: space)
                         Image(systemName: "play.fill").font(.system(size: 30))
-                        Image(systemName: "forward.fill")
+                        transportPreview(transport.forward, forward: true, space: space)
                     }.font(.system(size: 20)).frame(maxWidth: .infinity).padding(.top, 6)
                 }
             }.padding(.horizontal, 24)
             if !configuration.minimalNowPlaying {
                 HStack(spacing: 0) {
-                    ForEach(configuration.visibleNowPlayingButtons(isSpokenWord: spokenWordPlaybackPreview, isLiveRadio: false, supportsPlaybackRate: true)) { action in
+                    ForEach(configuration.visibleNowPlayingButtons(for: space, supportsPlaybackRate: true)) { action in
                         Group {
                             if action.isAudioInfo {
                                 Image(uiImage: quality.symbol(for: action).map(CarPlaySceneDelegate.symbolImage)
@@ -617,8 +629,11 @@ struct CarPlayEditorCanvas: View {
                             } else if action == .playbackRate {
                                 // 车上这颗键写的是当前速度,不是图标。
                                 Image(uiImage: CarPlaySceneDelegate.playbackRateButtonImage(
-                                    AppServices.shared.playerService.currentSpokenWordRate, scale: 2))
+                                    player.currentSpokenWordRate, scale: 2))
                                     .renderingMode(.template)
+                            } else if action == .skipBackward || action == .skipForward {
+                                Image(systemName: action == .skipBackward ? player.spokenWordSkipBackwardSymbol : player.spokenWordSkipForwardSymbol)
+                                    .font(.system(size: 18))
                             } else {
                                 Image(systemName: action == .like ? LikeSymbolStyle.current.outline : action.symbol).font(.system(size: 18))
                             }
@@ -631,6 +646,12 @@ struct CarPlayEditorCanvas: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func transportPreview(_ action: NowPlayingSkipControlsPolicy.Action, forward: Bool, space: ListeningSpace) -> some View {
+        Image(systemName: action.carPlaySymbol(forward: forward))
+            .accessibilityLabel(Text(verbatim: action.carPlayTitle(forward: forward, space: space)))
+            .accessibilityIdentifier(forward ? "carplay.preview.forward" : "carplay.preview.backward")
     }
 
     /// 右上角那颗键:「即将播放」在车上是系统的列表图标(#423),其余写字。

@@ -3,11 +3,78 @@ import Testing
 @testable import PrimuseKit
 
 struct CarPlayLayoutConfigurationTests {
+    @Test func transportChoicesFollowPhonePerSideAndSurvivePresetChanges() throws {
+        typealias Policy = NowPlayingSkipControlsPolicy
+        var layout = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: Data("{}".utf8))
+        func actions(_ content: Policy.Content, chapters: Bool = false, skipMusic: Bool = false) -> [Policy.Action] {
+            let pair = Policy.actions(content: content, audiobookUsesChapters: chapters, musicUsesSkip: skipMusic,
+                                      backwardSeconds: 15, forwardSeconds: 10, carPlay: layout)
+            return [pair.backward, pair.forward]
+        }
+        #expect(actions(.music) == [.track, .track])
+        #expect(actions(.audiobook) == [.skip(15), .skip(10)])
+        #expect(actions(.audiobook, chapters: true) == [.chapter, .chapter])
+
+        layout.musicTransport.backward = .track
+        layout.musicTransport.forward = .skip(45)
+        layout.audiobookTransport.backward = .skip(30)
+        layout.apply(.focus)
+        layout = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(layout))
+        #expect(layout.matchingPreset == .focus)
+        #expect(actions(.music, skipMusic: true) == [.track, .skip(45)])
+        #expect(actions(.audiobook) == [.skip(30), .skip(10)])
+        #expect(actions(.audiobook, chapters: true) == [.skip(30), .chapter])
+        layout.audiobookTransport.backward = .track
+        #expect(actions(.audiobook) == [.track, .skip(10)])
+        #expect(actions(.podcast) == [.skip(15), .skip(30)])
+        #expect(actions(.liveRadio, skipMusic: true) == [.track, .track])
+        #expect(actions(.other, skipMusic: true) == [.track, .track])
+    }
+
+    @Test func independentPodcastRadioAndShortcutsPreserveExplicitEmptyAndLegacyChoices() throws {
+        let legacy = Data(#"{"customSpokenWordButtons":["like","playbackRate"]}"#.utf8)
+        var layout = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: legacy)
+        #expect(layout.nowPlayingButtons(for: .podcast) == [.like, .playbackRate])
+        layout.setNowPlayingButtons([.slowerPlaybackRate, .resumeMusic, .bookmark], for: .spokenWord)
+        layout.setNowPlayingButtons([.lastStation, .favoriteStation, .lastStation, .skipForward], for: .radio)
+        layout.quickPlaylistID = "road"
+        layout.podcastTransport.backward = .track
+        layout.shortcutOrder = [.podcast, .radio, .music, .spokenWord]
+        layout.hiddenShortcutSpaces = [.radio]
+        layout.apply(.artwork)
+        let copy = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(layout))
+        #expect(copy == layout)
+        #expect(copy.visibleNowPlayingButtons(for: .radio, supportsPlaybackRate: false) == [.lastStation, .favoriteStation])
+        #expect(copy.visibleNowPlayingButtons(for: .spokenWord, supportsPlaybackRate: false) == [.resumeMusic, .bookmark])
+        #expect(copy.nowPlayingButtons(for: .podcast) == [.like, .playbackRate])
+        let controls = NowPlayingSkipControlsPolicy.actions(content: .podcast, audiobookUsesChapters: true,
+            musicUsesSkip: true, backwardSeconds: 5, forwardSeconds: 10, carPlay: copy)
+        #expect(controls.backward == .track && controls.forward == .skip(30))
+        layout.setNowPlayingButtons([], for: .podcast)
+        #expect(try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(layout))
+            .nowPlayingButtons(for: .podcast).isEmpty)
+        let malformed = Data(#"{"shortcutOrder":["radio","radio","future","ambient"],"hiddenShortcutSpaces":["music","future"]}"#.utf8)
+        let recovered = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: malformed)
+        #expect(recovered.shortcutOrder == [.radio, .music, .spokenWord, .podcast])
+        #expect(recovered.hiddenShortcutSpaces == [.music])
+    }
+
+    @Test func invalidTransportChoicesOnlyResetTheAffectedSide() throws {
+        let data = Data("""
+        {"musicTransport":{"backward":{"chapter":{}},"forward":{"skip":{"_0":30}}},
+         "audiobookTransport":{"backward":{"future":{}},"forward":{"skip":{"_0":-10}}}}
+        """.utf8)
+        let config = try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: data)
+        #expect(config.musicTransport.backward == nil)
+        #expect(config.musicTransport.forward == .skip(30))
+        #expect(config.audiobookTransport == CarPlayTransportButtons())
+    }
+
     @Test func recommendedLayoutHasCompactShortcutsAndBoundedArtworkRows() throws {
         let configuration = CarPlayLayoutConfiguration.recommended
         #expect(configuration.blocks.map(\.kind) == [.shortcuts, .recentlyPlayed, .forYou, .playlists])
         #expect(configuration.blocks.first?.style == .list)
-        #expect(configuration.blocks.first?.itemLimit == 4)
+        #expect(configuration.blocks.first?.itemLimit == 5)
         #expect(configuration.blocks.dropFirst().allSatisfy { $0.style == .covers && $0.columns == 2 && $0.itemLimit == 6 })
         #expect(configuration.visibleTabs(maximumCount: 4).count == 4)
         #expect(try JSONDecoder().decode(CarPlayLayoutConfiguration.self, from: JSONEncoder().encode(configuration)) == configuration)
@@ -35,7 +102,8 @@ struct CarPlayLayoutConfigurationTests {
         config.customSpokenWordButtons = [.queue, .playbackRate, .shuffle, .repeatMode, .audioQuality, .like]
         #expect(config.visibleNowPlayingButtons(isSpokenWord: true, isLiveRadio: false, supportsPlaybackRate: false) == [.audioQuality, .like])
         #expect(config.visibleNowPlayingButtons(isSpokenWord: true, isLiveRadio: false, supportsPlaybackRate: true) == [.playbackRate, .audioQuality, .like])
-        #expect(config.visibleNowPlayingButtons(isSpokenWord: false, isLiveRadio: true, supportsPlaybackRate: true).isEmpty)
+        #expect(config.visibleNowPlayingButtons(isSpokenWord: false, isLiveRadio: true, supportsPlaybackRate: true)
+            == [.favoriteStation, .stationList, .lastStation, .voiceBoost])
     }
 
     /// #423:听书默认「快退 − 速度 + 快进」,三颗调速键跟着能不能变速一起出现、一起收起;
@@ -196,7 +264,10 @@ struct CarPlayLayoutConfigurationTests {
         }
         #expect(config.editableNowPlayingButtons(isSpokenWord: false) == [.shuffle, .repeatMode, .like, .audioQuality, .audioBitRate])
         // 右上角默认是「即将播放」:队列键不在可选里。
-        #expect(config.addableNowPlayingButtons(isSpokenWord: false) == [.audioBadge, .songActions, .album, .artist, .audioFormat, .audioResolution])
+        #expect(config.addableNowPlayingButtons(isSpokenWord: false) == [
+            .resumeBook, .restart, .songRadio, .addToPlaylist, .suggestLess,
+            .audioBadge, .songActions, .album, .artist, .audioFormat, .audioResolution
+        ])
         #expect(config.nowPlayingButtonReplacements(for: .audioBitRate, isSpokenWord: false).first == .audioBitRate)
         #expect(config.nowPlayingButtonReplacements(for: .audioBitRate, isSpokenWord: false).dropFirst()
             == config.addableNowPlayingButtons(isSpokenWord: false)[...])

@@ -129,19 +129,26 @@ struct ShowCurrentSongInLibraryButton: View {
     @Environment(MusicLibrary.self) private var library
     @Environment(\.openLibraryDestination) private var openLibraryDestination
 
+    static func visibleSongID(for song: Song, library: MusicLibrary) -> String? {
+        // 这个子视图在菜单快照内单独观察曲库。普通歌曲只关心入库、移除与来源显隐，
+        // 避免后台给别的歌更新标签也刷新已展开的菜单。Apple Music 仍需解析目录歌对应的资料库行。
+        let id = song.sourceID == AppleMusicLibraryService.systemSourceID
+            ? NowPlayingLibraryActions.locationSongID(for: song, library: library) : song.id
+        _ = library.catalogHost?.revisions.membership
+        return library.containsVisibleSong(id: id) ? id : nil
+    }
+
     var body: some View {
         if !player.isLiveRadio, !player.currentItemIsSpokenWord,
            let song = player.currentSong,
-           let openLibraryDestination {
-            let songID = NowPlayingLibraryActions.locationSongID(for: song, library: library)
-            if library.visibleSong(id: songID) != nil {
-                Button {
-                    openLibraryDestination(.song(songID))
-                } label: {
-                    Label("show_in_library", systemImage: "music.note.list")
-                }
-                .accessibilityIdentifier("nowPlaying.showInLibrary")
+           let openLibraryDestination,
+           let songID = Self.visibleSongID(for: song, library: library) {
+            Button {
+                openLibraryDestination(.song(songID))
+            } label: {
+                Label("show_in_library", systemImage: "music.note.list")
             }
+            .accessibilityIdentifier("nowPlaying.showInLibrary")
         }
     }
 }

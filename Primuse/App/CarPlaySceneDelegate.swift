@@ -103,17 +103,13 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             // Install the player's observers before announcing the connection.
             _ = AppServices.shared.playerService
             NotificationCenter.default.post(name: .primuseCarPlaySceneDidConnect, object: nil)
-            // 只在车机上启动时手机主界面不出现, 上次的队列不会自己恢复: 正在
-            // 播放是空的, 系统也拿不到可以继续播放的歌。这里自己恢复(暂停态)。
-            Task { @MainActor in
-                await AppServices.shared.awaitPlaybackSessionRestore(timeout: nil)
-            }
             self.interfaceController = interfaceController
             self.navigationTransitionInFlight = false
             self.isNowPlayingTransitionInFlight = false
             self.connectionGeneration &+= 1
             let generation = self.connectionGeneration
             interfaceController.delegate = self
+            self.restoreCarPlayNowPlayingIfNeeded(generation: generation)
             CarPlayFolderLibrary.shared.acquire(self.folderLibraryOwner)
             CarPlayEditorCatalog.shared.acquire(self.folderLibraryOwner)
             let library = AppServices.shared.musicLibrary
@@ -200,7 +196,7 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
         didDisconnectInterfaceController interfaceController: CPInterfaceController
     ) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.interfaceController === interfaceController else { return }
             carplayLog.notice("📱 CarPlay scene didDisconnect")
             NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
             CPNowPlayingTemplate.shared.remove(self)
@@ -265,9 +261,7 @@ extension CarPlaySceneDelegate: CPInterfaceControllerDelegate {
                     self.markRootTemplatesStale()
                     self.markDrillDownTemplatesStale()
                 }
-                let player = AppServices.shared.playerService
-                guard player.currentSong != nil else { return }
-                player.updateNowPlayingInfo()
+                self.synchronizeCarPlayNowPlaying()
                 return
             }
             self.refreshVisibleRootTemplateIfStale(aTemplate)
@@ -675,6 +669,7 @@ extension CarPlaySceneDelegate {
         var symbol = "music.note"
         var artwork: CollectionArtwork? = nil
         var enabled = true
+        var playing = false
         let action: @MainActor @Sendable () -> Void
     }
 
@@ -804,7 +799,7 @@ extension CarPlaySceneDelegate {
         return collectionSections(entries + liked + spokenWord + podcasts + ambient + trailing, style: .list)
     }
 
-    private func pushBrowse(_ context: BrowseContext, title: String) {
+    func pushBrowse(_ context: BrowseContext, title: String) {
         let template = CPListTemplate(title: title, sections: browseSections(context))
         template.userInfo = DetailContext.browse(context)
         template.emptyViewTitleVariants = [String(localized: "carplay_empty_library_title")]
@@ -883,7 +878,7 @@ extension CarPlaySceneDelegate {
     }
 
     /// 首页一块的条目：歌按在这块里的先后编号。
-    private func homeEntries(_ items: [CarPlayHomeItem]) -> [CollectionEntry] {
+    func homeEntries(_ items: [CarPlayHomeItem]) -> [CollectionEntry] {
         var songOrdinal = 0
         return items.map { item in
             let ordinal: Int?
@@ -914,7 +909,7 @@ extension CarPlaySceneDelegate {
     private func homeEntry(_ item: CarPlayHomeItem, ordinal: Int?) -> CollectionEntry {
         CollectionEntry(title: ordinal.map { "\($0.formatted()). \(item.title)" } ?? item.title,
                         subtitle: item.subtitle, symbol: item.symbol,
-                        artwork: item.artwork, enabled: item.enabled) { [weak self] in
+                        artwork: item.artwork, enabled: item.enabled, playing: item.playing) { [weak self] in
             self?.activateHomeItem(item)
         }
     }
@@ -924,6 +919,8 @@ extension CarPlaySceneDelegate {
         switch item.target {
         case .nowPlaying:
             showExistingNowPlaying()
+        case .listeningSpace(let space):
+            activateListeningSpace(space)
         case .song(let id, _):
             let songs = CarPlayHomeContent.songs(for: item.target)
             guard let index = songs.firstIndex(where: { $0.id == id }) else {
@@ -999,7 +996,7 @@ extension CarPlaySceneDelegate {
         return CollectionEntry(title: playlist.name, subtitle: songCountText(count),
                                symbol: playlist.id == MusicLibrary.likedSongsPlaylistID ? LikeSymbolStyle.current.filled
                                    : playlist.id == MusicLibrary.dislikedSongsPlaylistID ? "hand.thumbsdown" : "music.note.list",
-                               artwork: .playlist(playlist), enabled: count > 0 || !alwaysPlay) { [weak self] in
+                               artwork: .playlist(playlist), enabled: !alwaysPlay || AppServices.shared.musicLibrary.playableSongCount(forPlaylist: playlist.id) > 0) { [weak self] in
             guard let self else { return }
             if alwaysPlay || (!browseOnly && self.layout.playsCollectionsDirectly) {
                 guard AppServices.shared.musicLibrary.playlists.contains(where: { $0.id == playlist.id })
@@ -1077,6 +1074,7 @@ extension CarPlaySceneDelegate {
             image: initial ?? CarPlayTemplateImages.placeholder(entry.symbol, scale: artworkScale, artwork: entry.artwork != nil)
         )
         item.isEnabled = entry.enabled
+        item.isPlaying = entry.playing
         item.handler = { _, completion in
             let completion = CarPlaySendableBox(value: completion)
             Task { @MainActor in
@@ -1676,22 +1674,7 @@ extension CarPlaySceneDelegate {
         if let cover { loadArtwork(for: cover, into: item, skipInitialLoad: cached != nil) }
         item.handler = { [weak self] _, completion in
             Task { @MainActor in
-                // 列表只带书不带章节:点了再按书 id 读这一本(或这一档)的全部章节。
-                let found = await SpokenWordCatalogShelf.resolveBookSongs(
-                    id: book.id, preferred: isLocalPodcast ? .localPodcasts : .books, in: AppServices.shared.musicLibrary
-                )
-                if let found, isLocalPodcast {
-                    // 本地节目照手机上为这档节目选的排法:从该听的那集起,接着放没听完的。
-                    let queue = LocalPodcastPlayback.queue(
-                        for: found.book,
-                        songs: found.songs,
-                        settings: LocalPodcastShowSettingsStore.shared.settings(for: book.id)
-                    )
-                    if !queue.isEmpty { self?.play(queue: queue, startAt: 0) }
-                } else if let found,
-                          let index = SpokenWordBookSupport.prepareStart(of: found.book, songs: found.songs, from: nil) {
-                    self?.play(queue: found.songs, startAt: index)
-                }
+                await self?.playShelfEntry(book.id, podcast: isLocalPodcast, title: book.title)
                 completion()
             }
         }
@@ -1705,7 +1688,7 @@ extension CarPlaySceneDelegate {
     /// 从资料库推进来的播客列表,订阅或收听进度变了要认得出来就地重建。
     fileprivate static let podcastListUserInfo = "carplay.podcasts"
 
-    fileprivate func pushPodcasts() {
+    func pushPodcasts() {
         let template = CPListTemplate(title: String(localized: "listening_space_podcast"), sections: podcastSections())
         template.userInfo = Self.podcastListUserInfo
         template.emptyViewTitleVariants = [String(localized: "podcast_invite_title")]
@@ -1888,7 +1871,7 @@ extension CarPlaySceneDelegate {
         return item
     }
 
-    private func play(queue: [Song], startAt index: Int) {
+    func play(queue: [Song], startAt index: Int) {
         // Validate BEFORE mutating the player. setQueue() with a stale or
         // bogus index would otherwise replace the player's queue and leave
         // currentSong unset — the user would see a blank Now Playing screen
@@ -1922,6 +1905,7 @@ extension CarPlaySceneDelegate {
     func pushNowPlayingIfNeeded() {
         guard let ic = interfaceController else { return }
         let nowPlaying = CPNowPlayingTemplate.shared
+        synchronizeCarPlayNowPlaying()
         if ic.topTemplate === nowPlaying {
             isNowPlayingTransitionInFlight = false
             navigationTransitionInFlight = false
@@ -2049,10 +2033,7 @@ extension CarPlaySceneDelegate {
     private func currentNowPlayingSignature() -> NowPlayingButtonSignature {
         let player = AppServices.shared.playerService
         let song = player.currentSong
-        let actions = layout.visibleNowPlayingButtons(
-            isSpokenWord: player.currentItemIsSpokenWord, isLiveRadio: player.isLiveRadio,
-            supportsPlaybackRate: offersPlaybackRateControls
-        )
+        let actions = visiblePlaybackActions()
         let nav = nowPlayingNavigationCache.availability(for: song, in: AppServices.shared.musicLibrary) { [weak self] in
             self?.refreshNowPlayingButtonsIfNeeded()
         }
@@ -2061,6 +2042,8 @@ extension CarPlaySceneDelegate {
             topRightAudioInfoStyle: layout.topRightAudioInfoStyle,
             minimal: layout.minimalNowPlaying,
             actions: actions,
+            enabledActions: actions.map(isNowPlayingActionEnabled),
+            selectedActions: actions.map(isPlaybackActionSelected),
             songID: song?.id,
             isLiveRadio: player.isLiveRadio,
             isSpokenWord: player.currentItemIsSpokenWord,
@@ -2107,10 +2090,7 @@ extension CarPlaySceneDelegate {
             && (topAction != .album || signature.hasAlbum)
         template.isAlbumArtistButtonEnabled = !player.isLiveRadio && !signature.minimal
             && (signature.hasAlbum || signature.hasArtist)
-        let nowPlayingButtons = player.isLiveRadio
-            ? liveRadioNowPlayingButtons(minimal: signature.minimal)
-            : signature.actions.map { makeNowPlayingButton($0, quality: signature.quality) }
-        template.updateNowPlayingButtons(nowPlayingButtons)
+        template.updateNowPlayingButtons(signature.actions.map { makeNowPlayingButton($0, quality: signature.quality) })
         if let controller = interfaceController, let sheet = controller.presentedTemplate as? CPActionSheetTemplate,
            let songID = sheet.userInfo as? String,
            songID != player.currentSong?.id || player.isLiveRadio || player.currentItemIsSpokenWord {
@@ -2120,7 +2100,7 @@ extension CarPlaySceneDelegate {
         openNowPlayingMoreTemplate?.updateSections(nowPlayingMoreSections())
     }
 
-    private var offersPlaybackRateControls: Bool {
+    var offersPlaybackRateControls: Bool {
         let player = AppServices.shared.playerService
         return player.currentItemIsSpokenWord
             || (player.playbackSettings.outputMode == .effects && !player.isSystemAudioPlaybackActive)
@@ -2157,7 +2137,7 @@ extension CarPlaySceneDelegate {
             ) != nil
         case .album:
             return nav.hasAlbum || nav.hasLinkedArtists
-        default: return true
+        default: return canPerformPlaybackAction(action, song: song)
         }
     }
 
@@ -2191,10 +2171,15 @@ extension CarPlaySceneDelegate {
         } else {
             image = Self.symbolImage(symbol)
         }
+        let songID = player.currentSong?.id
         let button = CPNowPlayingImageButton(image: image) { [weak self] _ in
-            Task { @MainActor in self?.performNowPlayingAction(action) }
+            Task { @MainActor in
+                guard songID == AppServices.shared.playerService.currentSong?.id else { return }
+                self?.performNowPlayingAction(action)
+            }
         }
         button.isEnabled = isNowPlayingActionEnabled(action)
+        button.isSelected = isPlaybackActionSelected(action)
         switch action {
         case .shuffle:
             button.isSelected = player.shuffleEnabled
@@ -2220,7 +2205,7 @@ extension CarPlaySceneDelegate {
             button.accessibilityLabel = NSLocalizedString(action.titleKey, comment: "") + " " + interval
         default:
             let detail = action.isAudioInfo ? quality?.details : nil
-            button.accessibilityLabel = detail ?? NSLocalizedString(action.titleKey, comment: "")
+            button.accessibilityLabel = detail ?? playbackActionTitle(action)
         }
         return button
     }
@@ -2259,9 +2244,10 @@ extension CarPlaySceneDelegate {
         }.withRenderingMode(.alwaysTemplate)
     }
 
-    private func performNowPlayingAction(_ action: CarPlayNowPlayingAction) {
+    func performNowPlayingAction(_ action: CarPlayNowPlayingAction) {
         let player = AppServices.shared.playerService
-        guard !player.isLiveRadio, let song = player.currentSong else { return }
+        guard let song = player.currentSong, isNowPlayingActionEnabled(action),
+              CarPlayNowPlayingAction.available(for: playbackSpace).contains(action) else { return }
         switch action {
         case .shuffle: toggleShuffle()
         case .repeatMode: cycleRepeat()
@@ -2279,13 +2265,13 @@ extension CarPlaySceneDelegate {
         case .fasterPlaybackRate: stepSpokenWordRate(faster: true)
         case .skipBackward: player.skipSpokenWordBackward()
         case .skipForward: player.skipSpokenWordForward()
+        default: performListeningAction(action, song: song)
         }
     }
 
     func songActionsTemplate(for song: Song, library: MusicLibrary = AppServices.shared.musicLibrary,
                              recommendationsOnly: Bool = false) -> CPActionSheetTemplate {
         let player = AppServices.shared.playerService
-        let appleMusic = AppServices.shared.appleMusicLibrary
         let rowID = NowPlayingLibraryActions.libraryRowID(for: song, library: library)
         let isCatalogSong = song.sourceID == AppleMusicLibraryService.systemSourceID
             && AppleMusicLibraryService.isCatalogItemID(song.filePath)
@@ -2320,7 +2306,7 @@ extension CarPlaySceneDelegate {
                 guard let self else { return }
                 let generation = self.connectionGeneration
                 do {
-                    _ = try await appleMusic.resolveLibraryActionSong(song)
+                    _ = try await AppServices.shared.appleMusicLibrary.resolveLibraryActionSong(song)
                 } catch {
                     if self.connectionGeneration == generation { self.presentMessage(error.localizedDescription) }
                 }
@@ -2336,22 +2322,15 @@ extension CarPlaySceneDelegate {
             self?.startSongRadio(from: song)
         })
         if rowID != nil || isCatalogSong {
-            let disliked = rowID.map(library.isDisliked(songID:)) == true
-                || (isCatalogSong && appleMusic.dislikedCatalogIDs.contains(song.filePath))
-            actions.append(action(String(localized: disliked ? "carplay_restore_recommendations" : "carplay_suggest_less")) {
-                if let currentRow = NowPlayingLibraryActions.libraryRowID(for: song, library: library) {
-                    library.setDisliked(songID: currentRow, isDisliked: !disliked)
-                    if isCatalogSong { appleMusic.setCatalogDisliked(false, itemID: song.filePath) }
-                } else if isCatalogSong {
-                    appleMusic.setCatalogDisliked(!disliked, itemID: song.filePath)
-                } else { return }
-                if !disliked { await player.next() }
+            let disliked = recommendationsReduced(for: song, library: library)
+            actions.append(action(String(localized: disliked ? "carplay_restore_recommendations" : "carplay_suggest_less")) { [weak self] in
+                await self?.toggleRecommendations(for: song, library: library)
             })
         }
         return sheet(actions)
     }
 
-    private func startSongRadio(from song: Song) {
+    func startSongRadio(from song: Song) {
         songRadioTask?.cancel()
         let services = AppServices.shared
         let player = services.playerService
@@ -2404,12 +2383,13 @@ extension CarPlaySceneDelegate {
     private func nowPlayingMoreSections() -> [CPListSection] {
         let player = AppServices.shared.playerService
         guard player.currentSong != nil else { return [] }
-        let actions = CarPlayNowPlayingAction.available(isSpokenWord: player.currentItemIsSpokenWord)
+        let actions = CarPlayNowPlayingAction.available(for: playbackSpace)
+            .filter { $0 != .smartSpeed && $0 != .voiceBoost }
             .filter { !$0.isAudioInfo || $0 == .audioQuality }
             .filter { !$0.isPlaybackRateControl || offersPlaybackRateControls }
         let items = actions.map { action in
             let item = CPListItem(
-                text: NSLocalizedString(action.titleKey, comment: ""),
+                text: playbackActionTitle(action),
                 detailText: nowPlayingActionDetail(action),
                 image: Self.symbolImage(nowPlayingActionSymbol(action))
             )
@@ -2493,7 +2473,7 @@ extension CarPlaySceneDelegate {
 // MARK: - Up Next (queue) template
 
 extension CarPlaySceneDelegate {
-    private func pushQueueTemplate() {
+    func pushQueueTemplate() {
         guard !AppServices.shared.playerService.isLiveRadio else { return }
         let template = CPListTemplate(
             title: String(localized: "carplay_up_next"),
@@ -2586,6 +2566,7 @@ extension CarPlaySceneDelegate {
             Task { @MainActor [weak self] in
                 guard let self, self.interfaceController != nil, self.connectionGeneration == generation else { return }
                 self.refreshSpokenWordListsIfVisible()
+                self.scheduleRootTemplateRefresh()
                 // 播客单集的收听进度也记在有声那边。
                 self.refreshPodcastListsIfVisible()
             }
@@ -2602,6 +2583,7 @@ extension CarPlaySceneDelegate {
             Task { @MainActor [weak self] in
                 guard let self, self.interfaceController != nil, self.connectionGeneration == generation else { return }
                 self.refreshPodcastListsIfVisible()
+                self.scheduleRootTemplateRefresh()
             }
         }
         smartPlaylistChangesObserver = makeSmartPlaylistChangesObserver(generation: generation)
@@ -2666,12 +2648,15 @@ extension CarPlaySceneDelegate {
             _ = (library.playlistCollectionRevision, PlaylistHiddenState.shared.revision)  // 后者:歌单页藏起来的歌单(#589)
             _ = library.artworkOverrideRevision
             _ = radioStore.stations
+            _ = CarPlaySettingsStore.shared.favoriteStationIDs
             _ = CarPlayFolderLibrary.shared.index
             _ = CarPlayEditorCatalog.shared.revision
             _ = LibraryFavoritesStore.shared.revision
             _ = CarPlayArtistLists.shared.revision  // 模型不在内存里时从目录取的两份艺人列表到了(C1)
             _ = CarPlayCatalogLists.shared.revision  // 其余从目录取的列表到了(C2)
             _ = PodcastQueueMemoryStore.shared.memory
+            let music = AppServices.shared.playerService.musicSessionMemoryStore
+            _ = (music.memory, music.carPlaySingle, LibraryCountsModel.musicSongCount(in: library))
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.interfaceController != nil, self.connectionGeneration == generation else { return }
@@ -2726,6 +2711,10 @@ extension CarPlaySceneDelegate {
             _ = player.carPlayAudioQuality
             _ = player.audioEngine.observedOutputSampleRate
             _ = player.currentItemIsSpokenWord
+            _ = player.currentChapterIndex
+            _ = player.sleepStopAfterChapter
+            _ = player.sleepStopAfterSongID
+            _ = CarPlaySettingsStore.shared.favoriteStationIDs
             _ = player.playbackSettings.outputMode
             _ = player.isSystemAudioPlaybackActive
             // 速度键上写着这本书现在的速度:手机上改了这本书的速度或全局听书速度,车上跟着变。

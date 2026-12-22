@@ -2889,7 +2889,7 @@
 "playlist_import_merge_nothing_new" = "इस सूची के सभी गाने उस प्लेलिस्ट में पहले से हैं (अन्य स्रोतों की प्रतियाँ भी गिनी जाती हैं), इसलिए मर्ज करने को कुछ नहीं है।";
 "playlist_import_merge_summary_format" = "गाने केवल जोड़े जाते हैं; मौजूदा गाने और उनका क्रम नहीं बदलता। %1$d गाने जोड़े जाएँगे, और पहले से मौजूद %2$d गाने (अन्य स्रोतों की प्रतियों सहित) दोबारा नहीं जोड़े जाएँगे।";
 "playlist_import_merge_resolved_format" = "इनमें से %d गाने पहले धूसर थे और अपनी जगह पर सक्रिय हो जाएँगे।";
-"playlist_import_merge_pending_format" = "बिना मिलान वाले %d गाने धूसर रूप में अंत में जोड़े जाएँगे।";
+"playlist_import_merge_pending_format" = "बिना मिलान वाले %d गाने धूसर रूप में जोड़े जाएँगे।";
 "playlist_import_merge_confirm_format" = "मर्ज करें (%d नए)";
 "playlist_import_merge_confirm_with_pending_format" = "मर्ज करें (%1$d नए, %2$d धूसर)";
 "playlist_import_same_name_synced_format" = "इसी नाम की “%@” प्लेलिस्ट किसी संगीत स्रोत से सिंक होती है। इसकी सामग्री स्रोत पर निर्भर है, इसलिए इसमें मर्ज नहीं किया जा सकता।";
@@ -2978,6 +2978,7 @@
 "queue_clear_played" = "सुने गए गाने हटाएँ";
 "queue_keep_order" = "कतार का क्रम बनाए रखें";
 "queue_keep_order_footer" = "चालू करने पर कतार अपने मूल क्रम में दिखती है, चल रहा गाना हाइलाइट रहता है और गाने चलने के साथ अपनी जगह नहीं बदलते। शफ़ल चालू होने पर शफ़ल किए गए क्रम में दिखती है।";
+"queue_record_rack" = "रिकॉर्ड रैक";
 "queue_title" = "कतार";
 "quit_app" = "छोड़ें Primuse";
 "radio_add" = "स्टेशन जोड़ें";
@@ -3180,6 +3181,24 @@
 "rg_info_peak_limited" = "पीक सुरक्षा सक्रिय";
 "rg_show_badge" = "ध्वनि स्तर संकेतक दिखाएँ";
 "rg_analysis_pending_detail" = "ध्वनि स्तर का विश्लेषण अभी पूरा नहीं हुआ है। इस बार मूल आवाज़ बनी रहेगी। परिणाम कैश होगा और अगली बार चलाने पर शुरुआत से लागू होगा।";
+
+"inspection_title" = "ट्रैक विश्लेषण";
+"inspection_local" = "डिवाइस या कैश में पूरी ऑडियो फ़ाइल चाहिए।";
+"inspection_length" = "दो घंटे तक के ट्रैक का विश्लेषण किया जा सकता है।";
+"inspection_unavailable" = "इस ऑडियो फ़ॉर्मैट या चैनल लेआउट का विश्लेषण नहीं हो सका।";
+"inspection_analyzing" = "ट्रैक का विश्लेषण हो रहा है…";
+"inspection_sample" = "सैंपल पीक";
+"inspection_true" = "अनुमानित ट्रू पीक";
+"inspection_clips" = "संभावित क्लिपिंग";
+"inspection_loudness" = "समग्र लाउडनेस";
+"inspection_range" = "लाउडनेस रेंज";
+"inspection_plr" = "पीक/लाउडनेस";
+"inspection_attack" = "अटैक";
+"inspection_rise" = "बढ़ने का समय 10–90%";
+"inspection_previous" = "पिछला अटैक";
+"inspection_next" = "अगला अटैक";
+"inspection_no_attack" = "कोई स्पष्ट अटैक नहीं मिला";
+"inspection_copy" = "ट्रांसकोड की गई कॉपी";
 "rg_analysis_cached_detail" = "आवाज़ में अचानक बदलाव से बचने के लिए इस बार मूल आवाज़ बनी रहेगी। अगली बार यह गाना चलाने पर कैश किया गया गेन शुरुआत से लागू होगा।";
 "library_liked_albums_title" = "पसंदीदा एल्बम";
 "library_liked_artists_title" = "पसंदीदा कलाकार";
@@ -4540,6 +4559,15 @@
 "carplay_style_cards" = "कई पंक्तियों वाले कार्ड";
 "carplay_direct_play" = "चलाने के लिए प्लेलिस्ट या एल्बम पर टैप करें";
 "carplay_home_sections" = "होम के मॉड्यूल";
+"carplay_resume_music" = "संगीत जारी रखें";
+"carplay_resume_podcast" = "पॉडकास्ट जारी रखें";
+"carplay_resume_radio" = "रेडियो सुनें";
+"carplay_restart" = "शुरुआत से चलाएँ";
+"carplay_restart_chapter" = "अध्याय फिर से चलाएँ";
+"carplay_skip_episode" = "एपिसोड छोड़ें";
+"carplay_favorite_station" = "स्टेशन को पसंदीदा में जोड़ें";
+"carplay_station_list" = "स्टेशन की सूची";
+"carplay_last_station" = "पिछला स्टेशन";
 "carplay_section_shortcuts" = "तुरंत चलाएँ";
 "carplay_section_playlists" = "प्लेलिस्ट";
 "carplay_section_albums" = "एल्बम";
@@ -6711,7 +6739,7 @@
 "player_menu_items_footer" = "बंद किए गए आइटम प्लेयर के “और” मेनू में नहीं दिखते। पेज पर मौजूद बटन मेनू में दोबारा नहीं आते।";
 "player_menu_items_show_all" = "सब दिखाएँ";
 "player_menu_group_order" = "समूहों का क्रम";
-"player_menu_group_order_footer" = "“और” मेनू में समूहों का क्रम बदलने के लिए खींचें। मोड, यह गाना और यहाँ जाएँ के आइटम भी आगे-पीछे किए जा सकते हैं। सबसे ऊपर की पंक्ति अपनी जगह रहती है।";
+"player_menu_group_order_footer" = "“और” मेनू में समूहों और हर समूह के आइटम का क्रम बदलने के लिए उन्हें खींचें। सबसे ऊपर की पंक्ति अपनी जगह रहती है।";
 "player_menu_group_quick" = "सबसे ऊपर की पंक्ति";
 "player_menu_group_modes" = "मोड";
 "player_menu_group_song" = "यह गाना";
@@ -7766,6 +7794,7 @@
 "player_carousel_effect_hint" = "चुना हुआ प्रभाव बदले बिना इस प्रभाव के साथ फ़ुल स्क्रीन खोलता है";
 
 "mini_player_show_lyrics" = "मिनी गीत-बोल";
+"mini_player_show_artist_in_gaps" = "पंक्तियों के बीच कलाकार दिखाएँ";
 
 "player_vivid_mesh" = "जीवंत Mesh";
 
@@ -9157,6 +9186,16 @@
 
 "about_versions" = "संस्करण और अपडेट";
 "about_feedback" = "फ़ीडबैक और डायग्नॉस्टिक्स";
+"developer_tips" = "डेवलपर का समर्थन करें";
+"developer_tips_keyword" = "टिप";
+"developer_tips_note" = "टिप देना आपकी इच्छा है। यह एक बार का भुगतान है और सुविधाएँ नहीं बदलतीं।";
+"developer_tips_thanks_small" = "टिप के लिए धन्यवाद!";
+"developer_tips_thanks_medium" = "आपके सहयोग के लिए धन्यवाद!";
+"developer_tips_thanks_large" = "आपकी उदारता के लिए धन्यवाद!";
+"developer_tips_pending" = "टिप की मंज़ूरी का इंतज़ार है";
+"developer_tips_unverified" = "भुगतान सत्यापित नहीं हो सका। पहले App Store में अपनी ख़रीदारी देखें।";
+"developer_tips_failed" = "भुगतान पूरा नहीं हुआ। बाद में फिर कोशिश करें।";
+"developer_tips_unavailable" = "अभी टिप देना उपलब्ध नहीं है";
 "about_rate" = "Primuse को रेट करें";
 "about_new_version" = "नया %@";
 "about_installed" = "इंस्टॉल है";

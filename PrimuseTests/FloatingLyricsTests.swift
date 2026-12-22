@@ -45,7 +45,62 @@ final class FloatingLyricsTests: XCTestCase {
         XCTAssertEqual(loads, 1)
         service.setConsumer(consumer, active: false, player: player)
         XCTAssertNil(service.presentation.current)
+        XCTAssertNil(service.miniPlayerLine)
         XCTAssertNil(service.songID)
+    }
+
+    func testMiniPlayerHoldsLastSungLineAcrossGapsSeeksAndOutro() async throws {
+        let player = try player()
+        let service = FloatingLyricsService { song in
+            guard song.id == "a" else { return [LyricLine(timestamp: 0, text: "   ")] }
+            return [
+                LyricLine(timestamp: 0, text: ""),
+                LyricLine(timestamp: 3, text: "星灯照着纸帆", endTimestamp: 6),
+                LyricLine(timestamp: 3, text: "A paper sail in starlight"),
+                LyricLine(timestamp: 8, text: "  "),
+                LyricLine(timestamp: 12, text: "云朵停在窗台", endTimestamp: 15),
+                LyricLine(timestamp: 17, text: "")
+            ]
+        }
+        let consumer = UUID()
+        defer { service.setConsumer(consumer, active: false, player: player) }
+        player.currentSong = song("a")
+        player.currentTime = 9
+        service.setConsumer(consumer, active: true, player: player)
+        try await eventually { service.miniPlayerLine == "星灯照着纸帆" }
+        XCTAssertNil(service.presentation.current)
+        XCTAssertEqual(service.presentation.next, "云朵停在窗台")
+
+        player.currentTime = 12
+        try await eventually { service.miniPlayerLine == "云朵停在窗台" }
+        player.currentTime = 20
+        try await eventually { service.presentation.current == nil }
+        XCTAssertEqual(service.miniPlayerLine, "云朵停在窗台")
+        player.currentTime = 6
+        try await eventually { service.miniPlayerLine == "星灯照着纸帆" }
+        XCTAssertNil(service.presentation.current)
+        player.currentTime = 2
+        try await eventually { service.miniPlayerLine == nil }
+        player.currentTime = 3
+        try await eventually { service.miniPlayerLine == "星灯照着纸帆" }
+        player.currentSong = song("b")
+        try await eventually { service.songID == "b" && !service.isLoading }
+        XCTAssertFalse(service.hasTimedLyrics)
+        XCTAssertNil(service.miniPlayerLine)
+    }
+
+    func testMiniPlayerGapSettingLeadsToLyricsToggleAndTravelsWithSettings() throws {
+        let title = String(localized: "mini_player_show_artist_in_gaps")
+        let setting = try XCTUnwrap(SettingsCatalog.search(title).first { $0.id == "player.miniPlayerArtistInGaps" })
+        XCTAssertEqual(setting.page, .player)
+        XCTAssertEqual(setting.anchorID, "player.miniPlayerLyrics")
+        let key = PlayerAppearancePreferences.miniPlayerArtistInGapsKey
+        XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key))
+        for enabled in [true, false] {
+            let data = try ListeningShareSettingsPolicy.encode(enabled)
+            try ListeningShareSettingsPolicy.validate(data, key: key)
+            XCTAssertEqual(try ListeningShareSettingsPolicy.decode(data) as? Bool, enabled)
+        }
     }
 
     func testOldSongLoadCannotOverwriteNewSongAndSeekWorksWhilePaused() async throws {
@@ -468,7 +523,8 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
         let settings = PlaybackSettingsStore(defaults: defaults)
         settings.lockScreenLyricsEnabled = false
         let player = AudioPlayerService(playbackSettings: settings, activateAudioSession: { _ in })
-        let song = Song(id: suite, title: "天狐 (Live)", duration: 120, fileFormat: .flac,
+        let artist = lateLyrics && !cachedLyrics ? "Harbor" : nil
+        let song = Song(id: suite, title: "天狐 (Live)", artistName: artist, duration: 120, fileFormat: .flac,
                         filePath: "", sourceID: "mini-lyrics-rendering-fixture")
         if cachedLyrics {
             addTeardownBlock { _ = await MetadataAssetStore.shared.invalidateLyricsCache(forSongID: song.id) }
@@ -479,7 +535,7 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
         let consumer = UUID()
         service.setConsumer(consumer, active: true, player: player)
         defer { service.setConsumer(consumer, active: false, player: player) }
-        let lines = [LyricLine(timestamp: 1, text: cachedLyrics ? "晚风点亮窗边灯" : "Moonlight"),
+        let lines = [LyricLine(timestamp: 1, text: cachedLyrics ? "晚风点亮窗边灯" : "Moonlight", endTimestamp: 6),
                      LyricLine(timestamp: 10, text: cachedLyrics ? "纸船载着星光回航" : "Starlight")]
         func publishLyrics() async throws {
             if cachedLyrics {
@@ -517,7 +573,9 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
             case "standard":
                 content = AnyView(VStack { Spacer(); LegacyNowPlayingAccessory(onTap: {}) })
             case "minimal-settings":
-                content = AnyView(Form { Text("Settings") }.minimalSafeAreaBar(edge: .bottom) { dock })
+                content = AnyView(Form {
+                    Section { MiniPlayerLyricsToggles(inMenu: false).labelStyle(.titleOnly) }
+                }.minimalSafeAreaBar(edge: .bottom) { dock })
             case "minimal-inset", "minimal-inset-cache":
                 content = AnyView(Form { Text("Settings") }.safeAreaInset(edge: .bottom) { dock.background(.bar) })
             default:
@@ -538,6 +596,15 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
             if lateLyrics { try await publishLyrics() }
             try assertVisible(lines[0].text, in: host, name: name)
             if lateLyrics {
+                player.currentTime = 7
+                try await Task.sleep(for: .milliseconds(250))
+                XCTAssertNil(service.presentation.current)
+                try assertVisible(lines[0].text, in: host, name: name + "-gap")
+                if let artist {
+                    defaults.set(true, forKey: PlayerAppearancePreferences.miniPlayerArtistInGapsKey)
+                    try await Task.sleep(for: .milliseconds(250))
+                    try assertVisible(artist, in: host, name: name + "-gap-artist")
+                }
                 player.currentTime = 12
                 try await Task.sleep(for: .milliseconds(250))
                 XCTAssertEqual(service.presentation.current, lines[1].text)
@@ -545,6 +612,15 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
                 defaults.set(false, forKey: PlayerAppearancePreferences.miniPlayerLyricsKey)
                 try await Task.sleep(for: .milliseconds(250))
                 try assertVisible(lines[1].text, in: host, name: name + "-disabled", expected: false)
+                if let artist {
+                    player.currentTime = 7
+                    defaults.set(true, forKey: PlayerAppearancePreferences.miniPlayerLyricsKey)
+                    try await Task.sleep(for: .milliseconds(250))
+                    try assertVisible(artist, in: host, name: name + "-gap-restored")
+                    defaults.set(false, forKey: PlayerAppearancePreferences.miniPlayerArtistInGapsKey)
+                    try await Task.sleep(for: .milliseconds(250))
+                    try assertVisible(lines[0].text, in: host, name: name + "-gap-lyric")
+                }
             }
         }
     }

@@ -64,4 +64,5 @@ struct NowPlayingControlNotice: Equatable {
     var title: String
     var message: String
     var offersEffectsOutput = false
+    var panelAfterSwitch: NowPlayingAudioPanel?
 }

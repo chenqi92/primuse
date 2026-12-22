@@ -614,14 +614,39 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(try shown(CGPoint(x: bar.midX, y: bar.maxY - 4)), [0, 255, 0])
     }
 
+    func testReplacingPlayerHostsCannotDelegateStatusBarBackToEachOther() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let content = UIViewController()
+        let outgoing = PlayerRenderHostController(rootView: Text("Outgoing"))
+        let incoming = PlayerRenderHostController(rootView: Color.clear)
+        for child: UIViewController in [content, outgoing, incoming] {
+            root.addChild(child)
+            root.view.addSubview(child.view)
+            child.didMove(toParent: root)
+        }
+        for host: UIViewController in [outgoing, incoming] {
+            XCTAssertTrue(host.childForStatusBarHidden === content)
+            XCTAssertTrue(host.childForStatusBarStyle === content)
+        }
+        content.view.isHidden = true
+        XCTAssertFalse(incoming.childForStatusBarHidden === outgoing)
+        XCTAssertFalse(outgoing.childForStatusBarHidden === incoming)
+        XCTAssertFalse(incoming.childForStatusBarStyle === outgoing)
+        XCTAssertFalse(outgoing.childForStatusBarStyle === incoming)
+    }
+
     func testMiniPlayerStripStaysOutOfTheStatusBarChain() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.screen.bounds
         let host = UIHostingController(rootView: ZStack(alignment: .bottom) {
             TabView { NavigationStack { Text("Library").navigationTitle("Library") } }
             LegacyMiniPlayerStrip(content: Text("Now Playing")).frame(height: 56).padding(.bottom, 49)
-        })
+        }.ignoresSafeArea())
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
@@ -629,8 +654,9 @@ final class PlayerQueuePresentationTests: XCTestCase {
         host.view.layoutIfNeeded()
         // The strip is on screen, yet the root still has the tab page as its only child: the system keeps asking
         // the pages below (and the player, once mounted) about the status bar.
-        let bar = CGRect(x: 0, y: window.bounds.maxY - window.safeAreaInsets.bottom - 49 - 56, width: window.bounds.width, height: 56)
-        XCTAssertNotNil(LegacyStripSurface.resting(in: window, at: bar))
+        let bar = CGRect(x: 0, y: window.bounds.maxY - 49 - 56, width: window.bounds.width, height: 56)
+        let strip = try XCTUnwrap(LegacyStripSurface.resting(in: window, at: window.convert(bar, to: nil)))
+        XCTAssertTrue(PlayerUnderlyingLayoutProbe.isHierarchyShown(strip))
         XCTAssertEqual(host.children.count, 1)
         XCTAssertFalse(host.childForStatusBarStyle.map { String(describing: type(of: $0)).contains("Strip") } ?? false)
     }

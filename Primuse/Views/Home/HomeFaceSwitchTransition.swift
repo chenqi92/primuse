@@ -16,6 +16,23 @@ final class HomeFaceSwitchMotion {
     private var pendingEntry: (face: String, offset: CGFloat)?
     /// 这一次是点选、旧的一面已经截图盖住：两面都不再做 SwiftUI 的过渡（见 `HomeFaceSwitchTransition.transition`）。
     private(set) var isCovering = false
+    private var musicPageGeneration: UInt = 0
+
+    enum PageID: Hashable {
+        case face(ListeningSpace?)
+        case sharedMusic(UInt)
+    }
+
+    /// iPad 的「全部」和「音乐」共用主视觉和音乐区块。点选时旧画面已有截图，保留宽布局里这些区块的视图身份。
+    /// 横滑需要同时摆出新旧两面，仍然分开建。
+    func pageID(for selection: ListeningSpace?, isPhone: Bool) -> PageID {
+        #if os(iOS)
+        if !isPhone, selection == nil || selection == .music {
+            return .sharedMusic(musicPageGeneration)
+        }
+        #endif
+        return .face(selection)
+    }
 
     /// 换面之前调用。横滑（`swipeDirection` 不为空）不盖，照旧走整页横滑。
     func begin(from: ListeningSpace?, to: ListeningSpace?, spaces: [ListeningSpace], swipeDirection: CGFloat?,
@@ -23,6 +40,9 @@ final class HomeFaceSwitchMotion {
         pendingEntry = nil
         isCovering = false
         #if os(iOS)
+        defer {
+            if !isCovering { musicPageGeneration &+= 1 }
+        }
         guard swipeDirection == nil else { return }
         let side = reduceMotion ? nil : HomeFaceSwitchTransitionPolicy.entrySide(
             from: from, to: to, in: spaces, isRightToLeft: isRightToLeft
@@ -96,6 +116,7 @@ struct HomeFaceSwitchEntry: ViewModifier {
             .background { PageSwitchAnchor { [motion] in motion.attach($0) } }
             #endif
             .onAppear(perform: enter)
+            .onChange(of: face) { _, _ in enter() }
     }
 
     private func enter() {

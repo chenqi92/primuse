@@ -280,6 +280,22 @@ final class SongRowPreferencesTests: XCTestCase {
         XCTAssertEqual(synced.count, InterfaceLayoutSync.keys.count)
     }
 
+    func testPlayerSourceRespectsBothVisibilitySwitchesWithoutChangingOtherStatusItems() throws {
+        let preferences = SongRowPreferences(defaults: try makeDefaults())
+        let visible = NowPlayingControlLayout.default
+        let hidden = visible.settingStatusItem(.source, visible: false)
+        XCTAssertTrue(preferences.showsPlayerStatusItem(.source, in: visible))
+        XCTAssertFalse(preferences.showsPlayerStatusItem(.source, in: hidden))
+        preferences.showsSourceBadge = false
+        XCTAssertFalse(preferences.showsPlayerStatusItem(.source, in: visible))
+        XCTAssertFalse(preferences.showsPlayerStatusItem(.source, in: hidden))
+        XCTAssertTrue(preferences.showsPlayerStatusItem(.output, in: visible))
+        XCTAssertTrue(preferences.showsPlayerStatusItem(.sleepTimer, in: visible))
+        preferences.showsSourceBadge = true
+        XCTAssertTrue(preferences.showsPlayerStatusItem(.source, in: visible))
+        XCTAssertFalse(preferences.showsPlayerStatusItem(.source, in: hidden))
+    }
+
     /// iCloud 拉下来、恢复备份时值直接写进 UserDefaults,不经过这一份:已经在用的这一份跟上,只动变了的那几项,
     /// 不顺手写别的键;跟上之后在设置里改照样存下来。
     func testValuesWrittenElsewhereTakeEffectWithoutRestart() async throws {

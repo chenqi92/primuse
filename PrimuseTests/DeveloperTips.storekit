@@ -1,0 +1,75 @@
+{
+  "identifier": "25D7CF79-3936-4ED3-8E7D-CF7B784DAE42",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "6",
+      "familyShareable": false,
+      "internalID": "1",
+      "localizations": [
+        {
+          "description": "Xcode 本地测试商品",
+          "displayName": "小小心意",
+          "locale": "zh_CN"
+        },
+        {
+          "description": "Xcode local test product",
+          "displayName": "Small Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.welape.yuanyin.tip.small",
+      "referenceName": "Primuse Tip - Small",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "18",
+      "familyShareable": false,
+      "internalID": "2",
+      "localizations": [
+        {
+          "description": "自愿打赏 Primuse 开发者。一次性付款，不解锁额外功能。",
+          "displayName": "暖心支持",
+          "locale": "zh_CN"
+        },
+        {
+          "description": "One-time tip for Primuse. No extra features.",
+          "displayName": "Medium Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.welape.yuanyin.tip.medium",
+      "referenceName": "Primuse Tip - Medium",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "30",
+      "familyShareable": false,
+      "internalID": "3",
+      "localizations": [
+        {
+          "description": "自愿打赏 Primuse 开发者。一次性付款，不解锁额外功能。",
+          "displayName": "特别支持",
+          "locale": "zh_CN"
+        },
+        {
+          "description": "One-time tip for Primuse. No extra features.",
+          "displayName": "Large Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.welape.yuanyin.tip.large",
+      "referenceName": "Primuse Tip - Large",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {
+    "_locale": "zh_CN",
+    "_storefront": "CHN"
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

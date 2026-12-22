@@ -98,6 +98,11 @@ struct SongInfoSheet: View {
                     infoRow(String(localized: "album_label"), album)
                         .textSelection(.enabled)
                 }
+                if let name = current.displayAlbumArtistName(configuration: library.artistNameConfiguration) {
+                    infoRow(String(localized: "album_metadata_album_artist"), name, multiline: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("songInfo.row.albumArtist")
+                }
                 if let genre = current.genre { infoRow(String(localized: "genre_label"), genre) }
                 if let year = current.year { infoRow(String(localized: "year_label"), "\(year)") }
                 if let disc = current.discNumber { infoRow(String(localized: "disc_label"), "\(disc)") }
@@ -141,6 +146,7 @@ struct SongInfoSheet: View {
                 }
 
                 Section(String(localized: "technical_info")) {
+                    TrackInspectionButton(song: current)
                     infoRow(String(localized: "format_label"), current.detailedFormatName)
                     if let sampleRate = current.formattedSampleRate {
                         infoRow(String(localized: "sample_rate_label"), sampleRate)
@@ -309,6 +315,8 @@ struct SongInfoSheet: View {
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
 
             HStack {
+                TrackInspectionButton(song: current)
+                    .buttonStyle(.borderless)
                 Spacer()
 
                 Button(String(localized: "done")) { dismiss() }
@@ -373,6 +381,9 @@ struct SongInfoSheet: View {
             rows.append(.init(id: "artist", label: String(localized: "artist_label"), value: artist, monospace: false))
         }
         if let album = current.albumDisplayTitle { rows.append(.init(id: "album", label: String(localized: "album_label"), value: album, monospace: false)) }
+        if let name = current.displayAlbumArtistName(configuration: library.artistNameConfiguration) {
+            rows.append(.init(id: "albumArtist", label: String(localized: "album_metadata_album_artist"), value: name, monospace: false))
+        }
         if let genre = current.genre { rows.append(.init(id: "genre", label: String(localized: "genre_label"), value: genre, monospace: false)) }
         if let year = current.year { rows.append(.init(id: "year", label: String(localized: "year_label"), value: "\(year)", monospace: false)) }
         if let disc = current.discNumber { rows.append(.init(id: "disc", label: String(localized: "disc_label"), value: "\(disc)", monospace: false)) }

@@ -503,6 +503,16 @@ final class SettingsDiscoveryTests: XCTestCase {
         XCTAssertEqual(SettingsCatalog.search("锁屏没歌词").first?.id, "lyrics.lockScreen")
     }
 
+    func testTipSearchFollowsStoreAvailability() {
+        let id = SettingsPage.developerTips.id
+        XCTAssertEqual(SettingsCatalog.byID[id] != nil, DeveloperTipStore.enabledForBuild)
+        for term in [String(localized: "developer_tips_keyword"), "tip jar"] {
+            XCTAssertFalse(SettingsCatalog.search(term).contains { $0.iosPage == .developerTips })
+            let match = SettingsCatalog.search(term, showsTips: true).first { $0.iosPage == .developerTips }
+            XCTAssertEqual(match?.macPage, DeveloperTipStore.enabledForBuild ? .about : nil)
+        }
+    }
+
     func testAboutAndDiagnosticSearchFollowMovedEntries() {
         XCTAssertEqual(SettingsCatalog.byID["about.build"]?.anchorID, "about.version")
         XCTAssertNil(SettingsCatalog.byID["about.contact"])

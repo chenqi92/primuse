@@ -100,14 +100,14 @@ struct MacQueuePanel: View {
 
                         if !upNext.queued.isEmpty {
                             queueSection(title: order.showsSectionHeaders ? "up_next" : nil) {
-                                ForEach(Array(upNext.queued.enumerated()), id: \.element.id) { index, entry in
+                                ForEach(EnumeratedRows(upNext.queued), id: \.element.id) { index, entry in
                                     upcomingRow(entry, currentEntryID: currentEntry.id, ordinal: layout.upcomingOrdinal(offset: index), totalCount: layout.totalCount)
                                 }
                             }
                         }
                         if !upNext.autoplay.isEmpty {
                             queueSection(title: "queue_autoplay_section") {
-                                ForEach(Array(upNext.autoplay.enumerated()), id: \.element.id) { index, entry in
+                                ForEach(EnumeratedRows(upNext.autoplay), id: \.element.id) { index, entry in
                                     upcomingRow(entry, currentEntryID: currentEntry.id, ordinal: layout.upcomingOrdinal(offset: upNext.queued.count + index), totalCount: layout.totalCount)
                                 }
                             }
@@ -157,7 +157,7 @@ struct MacQueuePanel: View {
                 }
             }
         } rows: {
-            ForEach(Array(played.enumerated()), id: \.element.id) { index, entry in
+            ForEach(EnumeratedRows(played), id: \.element.id) { index, entry in
                 queueRow(entry: entry.entry, ordinal: layout.historyOrdinal(visibleOffset: index), totalCount: layout.totalCount, dimmed: order.dimsRowsBeforeCurrent)
             }
         }

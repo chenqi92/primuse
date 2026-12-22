@@ -20,6 +20,7 @@ final class FrameRateMonitor {
     @ObservationIgnored private var ledger = FrameDeliveryLedger(span: 10)
     @ObservationIgnored private var cadence = UIUpdateCadence()
     @ObservationIgnored private var pendingUpdate: (presentation: Double, deadline: Double)?
+    @ObservationIgnored private var tabSwitch: TabSwitch?
     @ObservationIgnored private var interval: Double = 0
     @ObservationIgnored private var startedAt: CFTimeInterval = 0
     @ObservationIgnored private var updatesSeen = 0
@@ -55,6 +56,26 @@ struct FrameRateSnapshot: Equatable {
 }
 
 extension FrameRateMonitor {
+    private struct TabSwitch {
+        let start: CFTimeInterval
+        let prepared: CFTimeInterval
+        let destination: Int
+    }
+
+    /// 从选择回调到下一次 CA 提交。系统横滑可能在回调前已换好控制器，不能等待它再换一次。
+    func measureTabSwitch(destination: Int, started: CFTimeInterval) {
+        guard isRunning, !usesDisplayLinkGaps else { return }
+        tabSwitch = TabSwitch(start: started, prepared: CACurrentMediaTime(), destination: destination)
+    }
+
+    private func tabCommitted(at time: CFTimeInterval) {
+        guard let change = tabSwitch else { return }
+        tabSwitch = nil
+        guard time - change.start < UIUpdateCadence.longestGap else { return }
+        plog(String(format: "🎞️ tab switch to %d prepare %.1fms commit %.1fms",
+                    change.destination, (change.prepared - change.start) * 1000, (time - change.start) * 1000))
+    }
+
     static let shared = FrameRateMonitor()
     /// 设置里的开关（按设备存，不同步）。
     static let enabledKey = "primuse.diagnostics.frameRateHUD"
@@ -135,6 +156,7 @@ extension FrameRateMonitor {
         #endif
         ledger.reset(at: CACurrentMediaTime())
         cadence.reset()
+        tabSwitch = nil
         pendingUpdate = nil
         lastTimestamp = nil
     }
@@ -188,13 +210,17 @@ extension FrameRateMonitor {
         pendingUpdate = nil
         updatesSeen += 1
         guard !usesDisplayLinkGaps, UIApplication.shared.applicationState == .active else { return }
+        if tabSwitch != nil { tabCommitted(at: committed) }
+        let previous = cadence.lastShown
         let missed = cadence.record(
             presentation: pending.presentation,
             deadline: pending.deadline,
             committed: committed,
             interval: interval
         )
-        record(.init(time: committed, missed: missed, interval: interval, cause: .mainThread))
+        // 和 Metal 探针按同一上屏时刻对齐。同一次刷新前补交的更新不能再算一帧。
+        guard let shown = cadence.lastShown, shown != previous else { return }
+        record(.init(time: shown, missed: missed, interval: interval, cause: .mainThread))
     }
 
     private func record(_ event: FrameDeliveryLedger.Event) {

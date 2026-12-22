@@ -523,6 +523,7 @@
 "icon_theme_15" = "折り返し音符";
 "icon_theme_22" = "Kai";
 "icon_theme_23" = "リボンの音符";
+"queue_record_rack" = "レコードラック";
 "queue_title" = "再生キュー";
 "queue_empty" = "キューが空です";
 "queue_empty_desc" = "キューに曲を追加してください";
@@ -843,6 +844,24 @@
 "rg_info_peak_limited" = "ピーク保護が有効";
 "rg_show_badge" = "ラウドネス表示";
 "rg_analysis_pending_detail" = "ラウドネス解析はまだ完了していません。今回は元の音量で再生し、解析結果をキャッシュして次回の再生開始時から適用します。";
+
+"inspection_title" = "楽曲解析";
+"inspection_local" = "端末内またはキャッシュに完全な音声ファイルが必要です。";
+"inspection_length" = "2時間以内の曲に対応しています。";
+"inspection_unavailable" = "この音声形式またはチャンネル構成は解析できません。";
+"inspection_analyzing" = "楽曲を解析中…";
+"inspection_sample" = "サンプルピーク";
+"inspection_true" = "推定トゥルーピーク";
+"inspection_clips" = "クリップの疑い";
+"inspection_loudness" = "統合ラウドネス";
+"inspection_range" = "ラウドネス範囲";
+"inspection_plr" = "ピーク対ラウドネス";
+"inspection_attack" = "アタック";
+"inspection_rise" = "立ち上がり時間 10–90%";
+"inspection_previous" = "前のアタック";
+"inspection_next" = "次のアタック";
+"inspection_no_attack" = "明確なアタックは検出されませんでした";
+"inspection_copy" = "変換済みコピー";
 "rg_analysis_cached_detail" = "急な音量変化を避けるため、今回は元の音量を維持します。次回この曲を再生するとき、キャッシュ済みのゲインを最初から適用します。";
 "spatial_audio" = "空間オーディオ";
 "spatial_audio_desc" = "Apple の空間オーディオレンダラーにより、再生音を前方の仮想サウンドステージに配置します。";
@@ -1338,7 +1357,7 @@
 "playlist_import_merge_nothing_new" = "このリストの曲はすべてそのプレイリストに入っています（他のソースにある同じ曲も含む）。統合するものはありません。";
 "playlist_import_merge_summary_format" = "曲は追加のみで、既存の曲と順番は変わりません。%1$d 曲を追加し、すでにある %2$d 曲（他のソースにある同じ曲を含む）は重複して追加しません。";
 "playlist_import_merge_resolved_format" = "そのうち %d 曲はグレー表示だった曲で、元の位置で有効になります。";
-"playlist_import_merge_pending_format" = "一致しなかった %d 曲はグレー表示で末尾に追加します。";
+"playlist_import_merge_pending_format" = "一致しなかった %d 曲はグレー表示で追加します。";
 "playlist_import_merge_confirm_format" = "統合（新規 %d 曲）";
 "playlist_import_merge_confirm_with_pending_format" = "統合（新規 %1$d 曲、グレー %2$d 曲）";
 "playlist_import_same_name_synced_format" = "同じ名前の「%@」は音楽ソースから同期されたプレイリストで、内容はソースに従うため統合できません。";
@@ -4635,6 +4654,15 @@
 "carplay_style_cards" = "複数行のカード";
 "carplay_direct_play" = "プレイリストやアルバムをタップして再生";
 "carplay_home_sections" = "ホームのモジュール";
+"carplay_resume_music" = "音楽を再開";
+"carplay_resume_podcast" = "ポッドキャストを再開";
+"carplay_resume_radio" = "ラジオを聴く";
+"carplay_restart" = "最初から再生";
+"carplay_restart_chapter" = "チャプタの先頭に戻る";
+"carplay_skip_episode" = "エピソードをスキップ";
+"carplay_favorite_station" = "放送局をお気に入りに追加";
+"carplay_station_list" = "放送局一覧";
+"carplay_last_station" = "前回聴いた放送局";
 "carplay_section_shortcuts" = "クイック再生";
 "carplay_section_playlists" = "プレイリスト";
 "carplay_section_albums" = "アルバム";
@@ -6806,7 +6834,7 @@
 "player_menu_items_footer" = "オフにした項目は再生画面の「その他」に表示されなくなります。画面上のボタンはメニューに重複しません。";
 "player_menu_items_show_all" = "すべて表示";
 "player_menu_group_order" = "グループの順序";
-"player_menu_group_order_footer" = "ドラッグして「その他」のグループの順序を変えられます。「モード」「この曲」「移動」の項目も並べ替えられます。上段の位置は変わりません。";
+"player_menu_group_order_footer" = "ドラッグして「その他」のグループと各グループ内の項目を並べ替えられます。最上段は固定です。";
 "player_menu_group_quick" = "上段";
 "player_menu_group_modes" = "モード";
 "player_menu_group_song" = "この曲";
@@ -7861,6 +7889,7 @@
 "player_carousel_effect_hint" = "選択中のエフェクトを変えずに、このエフェクトで全画面に入ります";
 
 "mini_player_show_lyrics" = "ミニ歌詞";
+"mini_player_show_artist_in_gaps" = "歌詞の合間にアーティストを表示";
 
 "player_vivid_mesh" = "鮮やかな Mesh";
 
@@ -9252,6 +9281,16 @@
 
 "about_versions" = "バージョンとアップデート";
 "about_feedback" = "フィードバックと診断";
+"developer_tips" = "開発者を応援";
+"developer_tips_keyword" = "チップ";
+"developer_tips_note" = "チップは任意で、1回限りのお支払いです。利用できる機能は変わりません。";
+"developer_tips_thanks_small" = "チップありがとうございます！";
+"developer_tips_thanks_medium" = "応援ありがとうございます！";
+"developer_tips_thanks_large" = "温かいご支援に感謝します！";
+"developer_tips_pending" = "チップの承認を待っています";
+"developer_tips_unverified" = "お支払いを確認できません。まずはApp Storeの購入履歴をご確認ください。";
+"developer_tips_failed" = "お支払いが完了しませんでした。後ほどお試しください。";
+"developer_tips_unavailable" = "現在チップを利用できません";
 "about_rate" = "Primuse を評価";
 "about_new_version" = "新着 %@";
 "about_installed" = "インストール済み";

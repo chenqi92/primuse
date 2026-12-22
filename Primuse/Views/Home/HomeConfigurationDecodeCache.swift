@@ -6,9 +6,17 @@ import PrimuseKit
 /// 原来每次都重新解。字符串没变就给上次那一份，变了才重解；结果与直接解完全一样。各只记一份，主线程上用。
 @MainActor
 enum HomeConfigurationDecodeCache {
+    private static var lastScheme: (raw: String, value: HomeFreeformScheme?)?
     private static var lastFilterBar: (raw: String, value: HomeFilterBarConfiguration)?
     private static var lastSectionLayout: (raw: String, value: HomeSectionLayoutConfiguration)?
     private static var lastSectionOrder: (raw: String, value: [HomeSectionKind])?
+
+    static func activeScheme(_ raw: String) -> HomeFreeformScheme? {
+        if let last = lastScheme, last.raw == raw { return last.value }
+        let scheme = HomeFreeformWorkspace.decode(raw).activeFreeformScheme
+        lastScheme = (raw, scheme)
+        return scheme
+    }
 
     static func filterBar(_ raw: String) -> HomeFilterBarConfiguration {
         if let last = lastFilterBar, last.raw == raw { return last.value }

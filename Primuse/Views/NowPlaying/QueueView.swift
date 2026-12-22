@@ -26,9 +26,10 @@ extension SongRadioOrigin {
 
 struct QueueView: View {
     let player: AudioPlayerService
-    /// 嵌在播放页分栏的右栏里(iPhone Duo 内屏):不套导航栈、不带导航栏按钮 ——
-    /// 分栏容器里不放导航容器,随机与循环就在旁边的播放器上。
+    /// 分栏和转轮有自己的工具栏，不嵌套导航栈。
     var isEmbedded = false
+    var hasExternalStyleButton = false
+    @AppStorage(QueueView.recordRackKey) var prefersRack = false
     @Environment(MusicLibrary.self) private var library
     // 拖拽预览宿主要用: 行里的 CachedArtworkView 同时读 MusicLibrary 与
     // SourceManager, 两个都得显式带过去。见 queueRow 里的说明。
@@ -46,22 +47,26 @@ struct QueueView: View {
 
     var body: some View {
         if isEmbedded {
-            content
+            presentation { content }
         } else {
             // 在这里取值再传给工具栏:导航栏条目由独立宿主渲染,不在那里读环境。
             let close = dismiss
             NavigationStack {
-                content
-                    .navigationTitle("queue_title")
+                presentation { content }
+                    .navigationTitle(showsRack && verticalBarEdge != nil ? Text("") : Text("queue_title"))
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
                     #endif
                     .toolbar {
                         closeToolbarItem(close)
+                        #if os(iOS)
+                        if supportsRack { ToolbarItem(placement: .primaryAction) { QueueStyleButton() } }
+                        #endif
                         playbackModeToolbarContent(titled: verticalBarEdge != nil)
                         queueMoreToolbarItem(titled: verticalBarEdge != nil)
                     }
             }
+            .queueSheetChrome(showsRack)
         }
     }
 
@@ -352,7 +357,7 @@ struct QueueView: View {
                             QueueSectionStack {
                                 if order.showsSectionHeaders { sectionHeader("up_next") }
                             } rows: {
-                                ForEach(Array(upcoming.queued.enumerated()), id: \.element.id) { @Sendable index, presentation in
+                                ForEach(EnumeratedRows(upcoming.queued), id: \.element.id) { @Sendable index, presentation in
                                     LazyItemCell {
                                         upcomingRow(presentation, currentEntry: currentEntry, ordinal: layout.upcomingOrdinal(offset: index), totalCount: layout.totalCount)
                                     }
@@ -364,7 +369,7 @@ struct QueueView: View {
                             QueueSectionStack {
                                 sectionHeader("queue_autoplay_section")
                             } rows: {
-                                ForEach(Array(upcoming.autoplay.enumerated()), id: \.element.id) { @Sendable index, presentation in
+                                ForEach(EnumeratedRows(upcoming.autoplay), id: \.element.id) { @Sendable index, presentation in
                                     LazyItemCell {
                                         upcomingRow(presentation, currentEntry: currentEntry, ordinal: layout.upcomingOrdinal(offset: upcoming.queued.count + index), totalCount: layout.totalCount)
                                     }
@@ -419,7 +424,7 @@ struct QueueView: View {
                 showEarlierButton(layout)
             }
         } rows: {
-            ForEach(Array(played.enumerated()), id: \.element.id) { @Sendable index, presentation in
+            ForEach(EnumeratedRows(played), id: \.element.id) { @Sendable index, presentation in
                 LazyItemCell {
                     queueRow(
                         entry: presentation.entry,

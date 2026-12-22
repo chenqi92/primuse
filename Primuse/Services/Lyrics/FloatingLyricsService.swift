@@ -10,7 +10,8 @@ final class FloatingLyricsService {
     private(set) var presentation = FloatingLyricsPresentation(lines: [], time: 0)
     private(set) var title = ""
     private(set) var isLoading = false
-    private(set) var hasTimedLyrics = false
+    private(set) var miniPlayerLine: String?
+    private var miniPlayerLineIndices: [Int] = []
     private(set) var isPlaying = false
     private(set) var isAvailable = false
     private(set) var songID: String?
@@ -109,6 +110,7 @@ extension FloatingLyricsService {
     }
 
     private var hasDemand: Bool { !consumers.isEmpty || pictureInPictureDemand }
+    var hasTimedLyrics: Bool { !miniPlayerLineIndices.isEmpty }
 
     private func updateDemand() {
         if hasDemand, !observing {
@@ -122,9 +124,9 @@ extension FloatingLyricsService {
             identity = nil
             songID = nil
             cancelLoad()
-            lines = []
+            setLines([])
+            miniPlayerLine = nil
             presentation = FloatingLyricsPresentation(lines: [], time: 0)
-            hasTimedLyrics = false
         }
     }
 
@@ -162,8 +164,7 @@ extension FloatingLyricsService {
         if identity != nextIdentity {
             cancelLoad()
             identity = nextIdentity
-            lines = []
-            hasTimedLyrics = false
+            setLines([])
             if let song { load(song) }
         }
         updatePresentation()
@@ -216,14 +217,32 @@ extension FloatingLyricsService {
     }
 
     private func accept(_ result: [LyricLine]) {
-        lines = FloatingLyricsPresentation.synchronizedLines(result)
-        hasTimedLyrics = lines.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        setLines(result)
         isLoading = false
         updatePresentation()
     }
 
+    private func setLines(_ result: [LyricLine]) {
+        lines = FloatingLyricsPresentation.synchronizedLines(result)
+        // 画中画用空行标记间奏。迷你播放条只在下一句开唱时换行，拖动进度时也按非空行的起点定位。
+        miniPlayerLineIndices = lines.indices.filter {
+            !lines[$0].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private func heldMiniPlayerLine(at time: TimeInterval) -> String? {
+        guard isAvailable, time.isFinite, time >= 0,
+              let index = LyricPlaybackPositionPolicy.activeLineIndex(
+                in: miniPlayerLineIndices, at: time, timestamp: { lines[$0].timestamp }
+              ) else { return nil }
+        return lines[miniPlayerLineIndices[index]].text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func updatePresentation() {
-        let next = FloatingLyricsPresentation(lines: isAvailable ? lines : [], time: player?.currentTime ?? 0)
+        let time = player?.currentTime ?? 0
+        let next = FloatingLyricsPresentation(lines: isAvailable ? lines : [], time: time)
+        let miniLine = next.current ?? heldMiniPlayerLine(at: time)
+        if miniPlayerLine != miniLine { miniPlayerLine = miniLine }
         if presentation != next {
             presentation = next
             onPresentationChange?()

@@ -169,12 +169,12 @@ struct PodcastEpisodeDetailView: View {
         isCurrent: Bool,
         continuing: [PodcastEpisode]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             Text("podcast_chapters")
                 .font(.title3.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 6)
-            ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+            ForEach(EnumeratedRows(chapters), id: \.offset) { index, chapter in
                 let isActive = isCurrent && player.currentChapterIndex == index
                 HStack(spacing: 10) {
                     Button {
@@ -403,7 +403,7 @@ struct PodcastEpisodeFeedView: View {
                     .padding(.vertical, 30)
                     .listRowSeparator(.hidden)
             }
-            ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
+            ForEach(EnumeratedRows(episodes), id: \.element.id) { index, episode in
                 let continuing = Array(episodes.dropFirst(index + 1).prefix(30))
                 PodcastEpisodeRow(
                     episode: episode,

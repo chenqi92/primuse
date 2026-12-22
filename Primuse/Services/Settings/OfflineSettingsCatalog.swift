@@ -141,7 +141,8 @@ enum OfflineSettingsCatalog {
         "primuse.player.lyricsColorMode",
         "primuse.player.lyricsFont",
         "primuse.player.lyricsMotion",
-        "primuse.player.miniPlayerLyrics",
+        PlayerAppearancePreferences.miniPlayerLyricsKey,
+        PlayerAppearancePreferences.miniPlayerArtistInGapsKey,
         "primuse.player.motionArtworkEndpoints.v1",
         "primuse.player.motionArtworkServiceEnabled",
         // 旧版的单个动态封面服务地址, 现在只在升级时读一次; 留在这里是为了旧备份文件还能通过校验。

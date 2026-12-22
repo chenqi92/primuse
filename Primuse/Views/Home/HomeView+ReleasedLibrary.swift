@@ -74,7 +74,7 @@ extension HomeView {
         albumLimit: Int,
         includingExternalSongs: Bool
     ) async throws -> CatalogLibraryHighlights {
-        try await reader.readCancellable { catalog, cancellation in
+        try await reader.readCancellable(qos: .utility) { catalog, cancellation in
             let job = HeavyJobLedger.begin("home.highlights")
             defer { HeavyJobLedger.end(job) }
             let latestLimit = 60

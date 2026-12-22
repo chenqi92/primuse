@@ -5,6 +5,44 @@ import XCTest
 
 @MainActor
 final class NowPlayingWideLyricsTests: XCTestCase {
+    #if os(iOS)
+    func testCollapsedLandscapeTakesLyricsBeforeOrAfterCarouselSuspension() {
+        let pages: [NowPlayingCarouselPage] = [.panel(.lyrics), .player]
+        for suspendedFirst in [false, true] {
+            let state = NowPlayingCarouselState()
+            let lyrics = NowPlayingLyricsPresentation()
+            state.pagesDidChange(pages)
+            state.settle(on: .panel(.lyrics), animated: false)
+            if suspendedFirst { state.suspend() }
+            state.suspend(transferringLyricsTo: lyrics)
+            if !suspendedFirst { state.suspend() }
+            XCTAssertTrue(lyrics.isVisible)
+            XCTAssertEqual(state.settledPage, .player)
+            // 横屏已经点了回封面，转回来不能再从旧的转轮页把歌词翻出来。
+            lyrics.isVisible = false
+            state.resume(in: pages)
+            XCTAssertEqual(state.settledPage, .player)
+        }
+    }
+
+    func testLandscapePreservesOtherFacesAndOrdinaryLyricsUntilDormancy() {
+        let pages: [NowPlayingCarouselPage] = [.panel(.lyrics), .player, .panel(.upNext)]
+        for page in [NowPlayingCarouselPage.panel(.upNext), .panel(.lyrics)] {
+            let state = NowPlayingCarouselState()
+            let lyrics = NowPlayingLyricsPresentation()
+            state.pagesDidChange(pages)
+            state.settle(on: page, animated: false)
+            state.suspend(transferringLyricsTo: page == .panel(.lyrics) ? nil : lyrics)
+            XCTAssertFalse(lyrics.isVisible)
+            state.resume(in: pages)
+            XCTAssertEqual(state.settledPage, page)
+            state.reset()
+            state.resume(in: pages)
+            XCTAssertEqual(state.settledPage, .player)
+        }
+    }
+    #endif
+
     func testOnlyWideMusicSharesTheLyricsPaneWhenExpandingAndCollapsing() {
         for mode in [NowPlayingLandscapeMode.none, .standardLyrics] {
             XCTAssertTrue(NowPlayingView.retainsWideLyricsTree(mode, layout: .wideLandscape, spokenWord: false))

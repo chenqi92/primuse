@@ -1032,16 +1032,16 @@ final class QueueWindowPlayerTests: XCTestCase {
         player.setQueue(request, startAt: 5)
         player.shuffleEnabled = false
         player.shuffleEnabled = true
-
         XCTAssertEqual(player.shuffledIndices.first, 5, "the playing song stays first")
         XCTAssertEqual(player.shufflePosition, 0)
         XCTAssertNil(player.pendingNextShuffleIndices)
         XCTAssertEqual(player.shuffledIndices.count, 40)
         XCTAssertEqual(Set(player.shuffledIndices), Set(0..<40))
-        // 权重 1 对 1/51: 接下来的 19 首几乎都是没播过的那一半。
-        let upcoming = player.shuffledIndices.dropFirst().prefix(19)
-        XCTAssertGreaterThanOrEqual(upcoming.filter { $0 >= 20 }.count, 15)
-
+        let unplayed = (0..<32).reduce(0) { total, _ in
+            let order = player.shuffledQueueIndices(request.indices, leading: 5)
+            return total + order.dropFirst().prefix(19).filter { $0 >= 20 }.count
+        }
+        XCTAssertTrue((0.60...0.82).contains(Double(unplayed) / (32 * 19)))
         let order = player.shufflePlayOrder(request)
         XCTAssertEqual(Set(order.map(\.id)), Set(request.map(\.id)))
         XCTAssertEqual(order.count, request.count)

@@ -1634,7 +1634,7 @@ struct ContentView: View {
         }
         .hidden(!tabConfiguration.isVisible(.search))
         Tab(String(localized: "settings_title"), systemImage: "gearshape", value: 3) {
-            visibleTabPage(.settings)
+            visibleTabPage(.settings).modifier(SettingsTabActivation(selection: tabSelection, stored: storedTab))
         }
         .hidden(!tabConfiguration.isVisible(.settings))
     }
@@ -1797,7 +1797,8 @@ struct ContentView: View {
                 .tabViewSearchActivation(searchTabActivation)
                 .tabBarMinimizeBehavior(minimizesOnScroll ? .onScrollDown : .never)
                 .tabViewBottomAccessory(isEnabled: accessoryState.isEnabled) {
-                    NowPlayingAccessory(onTap: { if miniPlayerActive { presentNowPlaying() } }, accessoryState: accessoryState)
+                    NowPlayingAccessory(onTap: { if miniPlayerActive { presentNowPlaying() } },
+                                        accessoryState: accessoryState, isPlayerCovering: $isPlayerCoveringContent)
                 }
         } else if #available(iOS 26.0, *) {
             // 26.0 has no `isEnabled:` overload and an empty system accessory
@@ -2132,7 +2133,7 @@ struct ContentView: View {
                 // 跟着键盘的安全区走，键盘一弹，条子就悬在键盘上方一个标签栏高的地方压着列表。
                 ZStack(alignment: .bottom) {
                     if legacyBottomChromeOverlayActive {
-                        LegacyNowPlayingAccessory(onTap: presentNowPlaying)
+                        LegacyNowPlayingAccessory(onTap: presentNowPlaying, isPlayerCovering: $isPlayerCoveringContent)
                             .onGeometryChange(for: CGFloat.self) { proxy in
                                 proxy.size.height
                             } action: { height in
@@ -2470,7 +2471,7 @@ struct ContentView: View {
                    !searchTabHostsSearchField {
                     searchFieldActivationRequested = true
                 }
-                TabSwitchFadeThrough.begin(from: selectedTab, to: AppTabSelectionPolicy.resolve(tab))
+                TabSwitchFadeThrough.begin(from: selectedTab, to: AppTabSelectionPolicy.resolve(tab), home: homeModel.visibleRefresh)
                 selectTab(tab, afterTransition: true)
             }
         )
@@ -2759,51 +2760,6 @@ struct PlayerCoveredContentLayout: ViewModifier {
     }
 }
 
-/// 第一次切到「设置」标签时，设置页的列表、导航栏里的系统搜索框和工具栏菜单都是在点下去的那一刻才第一次建出来，
-/// 主线程要卡一阵（模拟器上 0.5–0.9 秒，搜索与其他标签连在一起时更久），标签栏的选中水滴就停在半空，
-/// 等页面出来才落下去。这份成本绝大部分是整个进程只付一次的（类型、系统控件第一次创建），所以启动稳定后
-/// 在看不见的地方建一份设置页再拆掉，之后第一次切过去就和其他标签一样一次到位。每个进程只做一次；
-/// 真设置页已经打开过（比如启动就停在设置）就不用再做。
-private struct SettingsTabPrewarmer: View {
-    @Binding var isPlayerPresented: Bool
-    let isEnabled: Bool
-    let selection: AppTabSelection
-    let stored: Int
-    private var isShowingSettings: Bool { selection.value(stored: stored) == AppNavigationTab.settings.rawValue }
-    @State private var mounted = false
-    @MainActor private static var finished = false
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .overlay(alignment: .topLeading) {
-                if mounted {
-                    SettingsView()
-                        .environment(\.isSettingsPrewarm, true)
-                        .frame(width: 390, height: 844)
-                        .opacity(0)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .onChange(of: isShowingSettings, initial: true) { _, showing in
-                if showing { Self.finished = true }
-            }
-            .task(id: isEnabled && !isShowingSettings && !isPlayerPresented) {
-                guard isEnabled, !isShowingSettings, !isPlayerPresented, !Self.finished else { return }
-                // 等启动这一阵（曲库装载、首页首屏）过去再做，不跟它们抢主线程。
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, !Self.finished else { return }
-                Self.finished = true
-                mounted = true
-                try? await Task.sleep(for: .seconds(1))
-                mounted = false
-            }
-    }
-}
-
 /// 播放页没展开时预备背景图与大封面。常驻挂载只停内部任务,不在开合第一拍拆装 `.ignoresSafeArea()` 几何层。
 private struct NowPlayingPrewarmers: View {
     @Binding var isPlayerPresented: Bool
@@ -2848,7 +2804,18 @@ struct PlayerOverlay: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @AppStorage(PlayerAppearancePreferences.alwaysDarkKey)
     private var playerAlwaysDark = PlayerAppearancePreferences.alwaysDarkByDefault
-    private var usesDarkPlayer: Bool {
+    @AppStorage(DuoMusicStyle.storageKey) private var duoMusicStyle = DuoMusicStyle.defaultStyle.rawValue
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private func needsDarkPlayer(in size: CGSize) -> Bool {
+        // 内屏分栏从迷你条恢复时会重新装入队列，宿主和播放页要按同一种外观解析系统文字颜色。
+        if size.width > size.height, horizontalSizeClass == .regular, verticalSizeClass != .compact,
+           UIDevice.current.userInterfaceIdiom == .phone {
+            let isMusic = !player.currentItemIsSpokenWord && !player.isLiveRadio
+                && !player.isMusicVideoPlaybackActive && !player.currentItemIsAmbient
+            if DuoMusicStyle.resolve(duoMusicStyle, isDuo: true, isMusic: isMusic).scheme(.light) == .dark { return true }
+        }
         let backdrop = PlayerBackdropSettingsStore.shared
         let mode = PlayerBackdropSettingsStore.mode(for: player.currentSong, isLiveRadio: player.isLiveRadio)
         let settings = backdrop.settings(for: mode)
@@ -2874,6 +2841,7 @@ struct PlayerOverlay: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let usesDarkPlayer = needsDarkPlayer(in: geometry.size)
             PlayerRenderHost(content: PlayerOverlayContent(
                 activity: activity,
                 surfaceMotion: surfaceMotion,

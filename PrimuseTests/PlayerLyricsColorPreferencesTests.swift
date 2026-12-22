@@ -1088,13 +1088,19 @@ final class NowPlayingStylePresetTests: XCTestCase {
 
 @MainActor
 final class SystemVolumeSliderTests: XCTestCase {
-    func testVerticalSwipeDoesNotChangeNativeVolumeOrLeakIntoNextDrag() {
+    private func control(_ value: Float = 0.25, style: PlayerVolumeTrackStyle = .matching(.standard),
+                         reduceMotion: Bool = true) -> (VolumeView, UISlider, SystemVolumeSlider.Coordinator) {
         let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
-        let slider = view.installSlider(value: 0.65)
+        let slider = view.installSlider(value: value)
         let coordinator = SystemVolumeSlider.Coordinator()
-        defer { coordinator.detach() }
-        coordinator.configure(in: view, styleKey: key())
+        addTeardownBlock { @MainActor in coordinator.detach() }
+        coordinator.configure(in: view, styleKey: key(style: style, reduceMotion: reduceMotion))
         view.layoutIfNeeded()
+        return (view, slider, coordinator)
+    }
+
+    func testVerticalSwipeDoesNotChangeNativeVolumeOrLeakIntoNextDrag() {
+        let (view, slider, _) = control(0.65)
         XCTAssertTrue(view.hitTest(CGPoint(x: 150, y: 12), with: nil) === view.touchView)
 
         view.touchView.beginTracking(at: CGPoint(x: 150, y: 300))
@@ -1113,11 +1119,7 @@ final class SystemVolumeSliderTests: XCTestCase {
     }
 
     func testTapAndCancelledTouchDoNotSetVolumeAtTouchLocation() {
-        let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
-        let slider = view.installSlider(value: 0.7)
-        let coordinator = SystemVolumeSlider.Coordinator()
-        defer { coordinator.detach() }
-        coordinator.configure(in: view, styleKey: key())
+        let (view, slider, _) = control(0.7)
         for cancelled in [false, true] {
             view.touchView.beginTracking(at: .zero)
             view.touchView.endTracking(cancelled: cancelled)
@@ -1144,13 +1146,9 @@ final class SystemVolumeSliderTests: XCTestCase {
         }
     }
 
-    private func key(
-        style: PlayerVolumeTrackStyle = .matching(.standard), reduceMotion: Bool = true
-    ) -> SystemVolumeSlider.StyleKey {
-        SystemVolumeSlider.StyleKey(
-            isLight: false, usesIncreasedContrast: false, trackStyle: style,
-            fillTint: .white, fillGradient: [], reduceMotion: reduceMotion
-        )
+    private func key(style: PlayerVolumeTrackStyle = .matching(.standard), reduceMotion: Bool = true) -> SystemVolumeSlider.StyleKey {
+        .init(isLight: false, usesIncreasedContrast: false, trackStyle: style,
+              fillTint: .white, fillGradient: [], reduceMotion: reduceMotion)
     }
 
     func testRealSystemVolumeViewKeepsItsNativeSliderAndTransparentImages() async throws {
@@ -1216,12 +1214,7 @@ final class SystemVolumeSliderTests: XCTestCase {
     }
 
     func testReplacingSliderMovesInteractionToTheNewControlWithoutAStyleChange() {
-        let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
-        let oldSlider = view.installSlider()
-        let coordinator = SystemVolumeSlider.Coordinator()
-        defer { coordinator.detach() }
-        coordinator.configure(in: view, styleKey: key())
-        view.layoutIfNeeded()
+        let (view, oldSlider, coordinator) = control()
 
         let replacement = view.installSlider(value: 0.7)
         view.layoutIfNeeded()
@@ -1235,12 +1228,7 @@ final class SystemVolumeSliderTests: XCTestCase {
     }
 
     func testEmptyTrackSurvivesNativeTrackResetAndPressReleaseCycles() throws {
-        let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
-        let slider = view.installSlider()
-        let coordinator = SystemVolumeSlider.Coordinator()
-        defer { coordinator.detach() }
-        coordinator.configure(in: view, styleKey: key())
-        view.layoutIfNeeded()
+        let (view, slider, _) = control()
         let nativeTrack = slider.trackRect(forBounds: slider.bounds)
         let maximum = slider.thumbRect(forBounds: slider.bounds, trackRect: nativeTrack, value: 1)
         let sampleX = Int(maximum.midX - 30)
@@ -1252,22 +1240,42 @@ final class SystemVolumeSliderTests: XCTestCase {
             slider.maximumTrackTintColor = .clear
             for event: UIControl.Event in [.touchDown, .touchUpInside, .touchDown, .touchCancel] {
                 slider.sendActions(for: event)
-                let image = render(view.trackView)
-                let bytes = try pixels(of: image)
+                let bytes = try pixels(of: render(view.trackView))
                 XCTAssertGreaterThan(bytes[(sampleY * 300 + sampleX) * 4 + 3], 30)
             }
         }
     }
 
+    func testThinVolumeTrackShrinksWithoutFadingTheOldTrackOrKnob() throws {
+        let style = PlayerVolumeTrackStyle.matching(.forProgressStyle(.dot)).applyingThickness(.thin)
+        let (view, slider, coordinator) = control(0.5, style: style, reduceMotion: false)
+        let layer = try XCTUnwrap(view.trackView.layer as? SystemVolumeTrackLayer)
+        for end: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel] {
+            slider.sendActions(for: .touchDown)
+            layer.removeAllAnimations() // 按住至放大完成，再从稳定的粗轨开始缩回。
+            slider.sendActions(for: end)
+            coordinator.synchronizeSlider()
+            let animations = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) }
+            XCTAssertFalse(animations.contains { $0 is CATransition })
+            let spring = try XCTUnwrap(animations.compactMap { $0 as? CASpringAnimation }.first)
+            XCTAssertTrue(SystemVolumeTrackLayer.needsDisplay(forKey: try XCTUnwrap(spring.keyPath)))
+            XCTAssertEqual((spring.toValue as? NSNumber)?.doubleValue, 0)
+        }
+        layer.expansion = 0.5
+        layer.removeAllAnimations()
+        let rgba = try pixels(of: render(view.trackView, scale: 3))
+        func paintedHeight(at x: Int) -> Int {
+            stride(from: x * 4 + 3, to: rgba.count, by: 900 * 4).filter { rgba[$0] > 10 }.count
+        }
+        // 3 倍图中，轨道从 4.2 点缩到 2.1 点，圆钮从 13 点缩到 9 点。
+        XCTAssertTrue((9...10).contains(paintedHeight(at: 225)))
+        XCTAssertTrue((32...34).contains(paintedHeight(at: 450)))
+    }
+
     func testVolumeCapsulesMatchProgressRenderingAtZeroLowMiddleAndFullValues() throws {
-        let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
-        let slider = view.installSlider()
-        let coordinator = SystemVolumeSlider.Coordinator()
-        defer { coordinator.detach() }
         var style = PlayerVolumeTrackStyle.matching(.standard)
         style.trackColor = .blue.opacity(0.3)
-        coordinator.configure(in: view, styleKey: key(style: style))
-        view.layoutIfNeeded()
+        let (view, slider, coordinator) = control(style: style)
         let nativeTrack = slider.trackRect(forBounds: slider.bounds)
         let minimum = slider.thumbRect(forBounds: slider.bounds, trackRect: nativeTrack, value: 0)
         let maximum = slider.thumbRect(forBounds: slider.bounds, trackRect: nativeTrack, value: 1)
@@ -1317,10 +1325,7 @@ final class SystemVolumeSliderTests: XCTestCase {
     }
 
     func testAllStylesKeepTheirEmptyTrackWhenResizedAndReturnFromCancelledDrag() throws {
-        let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
-        let slider = view.installSlider(value: 0.2)
-        let coordinator = SystemVolumeSlider.Coordinator()
-        defer { coordinator.detach() }
+        let (view, slider, coordinator) = control(0.2)
         let styles: [PlayerVolumeTrackStyle] = [
             .system, .matching(.standard), .matching(.forProgressStyle(.dot, glows: true)),
             .matching(.forProgressStyle(.wave, glows: true))
@@ -1344,12 +1349,7 @@ final class SystemVolumeSliderTests: XCTestCase {
     }
 
     func testTrackAndKnobStayCenteredWhenNativeSliderLayoutChanges() throws {
-        let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
-        let slider = view.installSlider(value: 0.5)
-        let coordinator = SystemVolumeSlider.Coordinator()
-        defer { coordinator.detach() }
-        coordinator.configure(in: view, styleKey: key(style: .system))
-        view.layoutIfNeeded()
+        let (view, slider, _) = control(0.5, style: .system)
 
         for width: CGFloat in [180, 300, 420] {
             view.frame.size.width = width

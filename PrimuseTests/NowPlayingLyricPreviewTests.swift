@@ -1,8 +1,9 @@
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
-/// 封面下那句歌词逐字亮(`NowPlayingLyricPreviewWordTiming`):第几个字在哪一刻亮、拖动进度条之后、
+/// 封面下那句歌词逐字亮(`NowPlayingLyricPreviewWordTiming`):字内扫光、拖动进度条之后、
 /// 只有正在唱的那句逐字亮,以及逐字时间用不上时照旧整句亮。歌词都是编的。
 @MainActor
 final class NowPlayingLyricPreviewTests: XCTestCase {
@@ -38,35 +39,96 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
     private static let plain = LyricLine(id: "plain", timestamp: 18, text: "Gulls trace the evening tide")
     private static let lyrics = [harbor, lantern, plain]
 
-    func testEachWordLightsExactlyAtItsStartMinusTheLookahead() throws {
+    func testShortWordsStartSweepingAtTheirLookahead() throws {
         let timing = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: Self.harbor))
-        XCTAssertEqual(timing.wordCount, 4)
+        XCTAssertEqual(timing.words.count, 4)
         for (index, start) in Self.harborStarts.enumerated() {
             let lit = start - lookahead
-            XCTAssertEqual(timing.sungCount(at: lit.nextDown), index, "word \(index) lit too early")
-            XCTAssertEqual(timing.sungCount(at: lit), index + 1, "word \(index) not lit on time")
+            XCTAssertEqual(timing.startedCount(at: lit.nextDown), index, "word \(index) lit too early")
+            XCTAssertEqual(timing.startedCount(at: lit), index + 1, "word \(index) not lit on time")
         }
-        XCTAssertEqual(timing.sungCount(at: 0), 0)
-        XCTAssertEqual(timing.sungCount(at: 30), 4)
+        XCTAssertEqual(timing.startedCount(at: 0), 0)
+        XCTAssertEqual(timing.startedCount(at: 30), 4)
 
-        XCTAssertEqual(timing.segments(sungCount: 0).sung, "")
-        XCTAssertEqual(timing.segments(sungCount: 0).unsung, "Paper boats drift home")
-        XCTAssertEqual(timing.segments(sungCount: 2).sung, "Paper boats ")
-        XCTAssertEqual(timing.segments(sungCount: 2).unsung, "drift home")
-        XCTAssertEqual(timing.segments(sungCount: 4).sung, "Paper boats drift home")
-        XCTAssertEqual(timing.segments(sungCount: 4).unsung, "")
-        XCTAssertEqual(timing.segments(sungCount: 9).unsung, "")
-        XCTAssertEqual(timing.segments(sungCount: -1).sung, "")
+        XCTAssertEqual(timing.words.map(\.text), ["Paper ", "boats ", "drift ", "home"])
+        let paper = timing.words[0]
+        XCTAssertEqual(paper.progress(at: 9.8), 0)
+        XCTAssertGreaterThan(paper.progress(at: 10), 0)
+        XCTAssertLessThan(paper.progress(at: 10), paper.progress(at: 10.2))
+        XCTAssertLessThan(paper.progress(at: 10.2), 1)
+        XCTAssertEqual(paper.progress(at: 10.4), 1)
+        XCTAssertTrue(timing.words.dropFirst().allSatisfy { $0.progress(at: 10.4) == 0 })
     }
 
-    /// 跟着播放走时只在字开唱那一刻和每 0.25 秒醒一次,不按屏幕刷新率重画。
-    func testFollowingPlaybackWakesAtWordBoundariesNotEveryFrame() throws {
+    func testHeldWordFillsGraduallyWithoutMovingTheText() throws {
+        let timing = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: LyricLine(
+            timestamp: 1, text: "田", syllables: [LyricSyllable(text: "田", start: 1, end: 5)]
+        )))
+        let frames = try [1.0, 2, 3, 4, 5, 2].map { try render(timing, at: $0) }
+        let counts = frames.map { $0.left + $0.right }
+        XCTAssertEqual(counts[0], 0)
+        for index in 1...4 { XCTAssertGreaterThan(counts[index], counts[index - 1]) }
+        XCTAssertEqual(counts[5], counts[1])
+        XCTAssertTrue(frames.allSatisfy { $0.size == frames[0].size })
+    }
+
+    func testTheNextGlyphStaysDimUntilItsOwnSweep() throws {
+        let timing = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: LyricLine(
+            timestamp: 1, text: "云帆", syllables: [
+                .init(text: "云", start: 1, end: 2), .init(text: "帆", start: 3, end: 4)
+            ]
+        )))
+        let gap = try render(timing, at: 2.5)
+        let second = try render(timing, at: 3.5)
+        let end = try render(timing, at: 4)
+        XCTAssertGreaterThan(gap.left, 0)
+        XCTAssertEqual(gap.right, 0)
+        XCTAssertEqual(second.left, gap.left)
+        XCTAssertGreaterThan(second.right, 0)
+        XCTAssertLessThan(second.right, end.right)
+        XCTAssertEqual(gap.size, end.size)
+    }
+
+    private func render(
+        _ timing: NowPlayingLyricPreviewWordTiming,
+        at time: TimeInterval
+    ) throws -> (size: CGSize, left: Int, right: Int) {
+        let text = LyricPreviewWord.markedText(for: timing) { string, _ in
+            Text(verbatim: string).font(.system(size: 72, weight: .bold))
+        }
+        let preview = text.foregroundStyle(.gray.opacity(0.4))
+            .overlay(alignment: .leading) { text.textRenderer(LyricPreviewSweepRenderer(timing: timing, time: time)) }
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .background(.black)
+        let image = try XCTUnwrap(ImageRenderer(content: preview).cgImage)
+        let width = image.width
+        let height = image.height
+        let size = CGSize(width: width, height: height)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return withExtendedLifetime(context) {
+            var left = 0
+            var right = 0
+            for pixel in 0..<(width * height) where bytes[pixel] > 150 {
+                if pixel % width < width / 2 { left += 1 } else { right += 1 }
+            }
+            return (size, left, right)
+        }
+    }
+
+    /// 调度器按字的边界切换绘制时钟，不在每一帧重建整句。
+    func testClockSchedulingFollowsWordBoundaries() throws {
         let timing = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: Self.harbor))
         let maximum: TimeInterval = 0.25
         let appearsAt = 10 - previewLookahead
         let stopAt: TimeInterval = 13
         var now = appearsAt
-        var count = timing.sungCount(at: now)
+        var count = timing.startedCount(at: now)
         XCTAssertEqual(count, 0, "the line appears before its first word, all words dim")
         var wakes = 0
         var litAt: [Int: TimeInterval] = [:]
@@ -76,7 +138,7 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
             XCTAssertLessThanOrEqual(wait, maximum)
             now += wait
             wakes += 1
-            let next = timing.sungCount(at: now)
+            let next = timing.startedCount(at: now)
             if next != count {
                 XCTAssertEqual(next, count + 1)
                 litAt[next] = now
@@ -95,20 +157,20 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
 
     func testSeekingRecomputesFromThePlaybackTimeAlone() throws {
         let timing = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: Self.harbor))
-        XCTAssertEqual(timing.sungCount(at: 11.6), 4)
+        XCTAssertEqual(timing.startedCount(at: 11.6), 4)
 
-        // 往回拖到第一个字和第二个字之间。
-        XCTAssertEqual(timing.sungCount(at: 10.2), 1)
-        XCTAssertEqual(timing.segments(sungCount: timing.sungCount(at: 10.2)).unsung, "boats drift home")
-        XCTAssertEqual(timing.nextChange(at: 10.2), 10.5 - lookahead)
+        // 往回拖到第一个字中间。
+        XCTAssertEqual(timing.startedCount(at: 10.2), 1)
+        XCTAssertTrue(timing.isSweeping(at: 10.2))
+        XCTAssertTrue(timing.words.dropFirst().allSatisfy { $0.progress(at: 10.2) == 0 })
         XCTAssertEqual(timing.wait(at: 10.2, maximum: 0.25), 10.5 - lookahead - 10.2, accuracy: 1e-9)
 
         // 往前拖过两个字、拖回这一句之前。
-        XCTAssertEqual(timing.sungCount(at: 11.05), 3)
-        XCTAssertEqual(timing.sungCount(at: 9), 0)
+        XCTAssertEqual(timing.startedCount(at: 11.05), 3)
+        XCTAssertEqual(timing.startedCount(at: 9), 0)
 
         // 唱完以后照样隔 0.25 秒看一眼,唱完再往回拖也跟得上。
-        XCTAssertNil(timing.nextChange(at: 12.5))
+        XCTAssertFalse(timing.isSweeping(at: 12.5))
         XCTAssertEqual(timing.wait(at: 12.5, maximum: 0.25), 0.25)
 
         // 一个字拖得很长时也不会一觉睡到下一个字。
@@ -123,7 +185,7 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
         )))
         XCTAssertEqual(held.wait(at: 20.5, maximum: 0.25), 0.25)
 
-        XCTAssertEqual(timing.sungCount(at: .nan), 0)
+        XCTAssertEqual(timing.startedCount(at: .nan), 0)
         XCTAssertEqual(timing.wait(at: .nan, maximum: 0.25), 0.25)
     }
 
@@ -142,12 +204,12 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
         let leadIn = display(at: 9.8)
         XCTAssertEqual(leadIn, .line(0))
         let leadInTiming = try XCTUnwrap(NowPlayingLyricPreviewWordTiming.forDisplay(leadIn, in: lyrics, isEnabled: true))
-        XCTAssertEqual(leadInTiming.segments(sungCount: leadInTiming.sungCount(at: 9.8)).sung, "")
+        XCTAssertTrue(leadInTiming.words.allSatisfy { $0.progress(at: 9.8) == 0 })
 
         // 一行:正在唱的那句逐字;关着时(横屏那一行)照旧整句。
         let singing = display(at: 10.6)
         XCTAssertEqual(singing, .line(0))
-        XCTAssertEqual(NowPlayingLyricPreviewWordTiming.forDisplay(singing, in: lyrics, isEnabled: true)?.text,
+        XCTAssertEqual(NowPlayingLyricPreviewWordTiming.forDisplay(singing, in: lyrics, isEnabled: true)?.words.map(\.text).joined(),
                        Self.harbor.text)
         XCTAssertNil(NowPlayingLyricPreviewWordTiming.forDisplay(singing, in: lyrics, isEnabled: false))
 
@@ -155,7 +217,7 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
         let gap = display(at: 13)
         XCTAssertEqual(gap, .line(0))
         let gapTiming = try XCTUnwrap(NowPlayingLyricPreviewWordTiming.forDisplay(gap, in: lyrics, isEnabled: true))
-        XCTAssertEqual(gapTiming.segments(sungCount: gapTiming.sungCount(at: 13)).unsung, "")
+        XCTAssertTrue(gapTiming.words.allSatisfy { $0.progress(at: 13) == 1 })
 
         // 多行:只有正在唱的那格,唱过的和接下来的照旧整句。
         let rows = NowPlayingLyricPreviewPolicy.rows(
@@ -168,7 +230,7 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
         XCTAssertEqual(rows, [.line(0, .past), .line(1, .current), .line(2, .upcoming)])
         let timings = rows.map { NowPlayingLyricPreviewWordTiming.forRow($0, in: lyrics, isEnabled: true) }
         XCTAssertNil(timings[0])
-        XCTAssertEqual(timings[1]?.text, Self.lantern.text)
+        XCTAssertEqual(timings[1]?.words.map(\.text).joined(), Self.lantern.text)
         XCTAssertNil(timings[2])
         XCTAssertNil(NowPlayingLyricPreviewWordTiming.forRow(.line(1, .current), in: lyrics, isEnabled: false))
         XCTAssertNil(NowPlayingLyricPreviewWordTiming.forRow(.status, in: lyrics, isEnabled: true))
@@ -197,15 +259,13 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
 
     func testSpacingAndOrderDifferencesStillLineUpWithTheText() throws {
         let spaced = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: line(" Quiet  rooftops ", [("Quiet", 3), ("rooftops", 3.5)])))
-        XCTAssertEqual(spaced.segments(sungCount: 1).sung, " Quiet  ")
-        XCTAssertEqual(spaced.segments(sungCount: 1).unsung, "rooftops ")
-        XCTAssertEqual(spaced.segments(sungCount: 2).sung, " Quiet  rooftops ")
+        XCTAssertEqual(spaced.words.map(\.text), [" Quiet  ", "rooftops "])
 
         // 后一个字的时间比前一个早:跟着前一个字一起亮,不会先亮后面的字。
         let shuffled = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: line("one two three", [("one ", 1.0), ("two ", 0.8), ("three", 1.2)])))
-        XCTAssertEqual(shuffled.sungCount(at: (1.0 - lookahead).nextDown), 0)
-        XCTAssertEqual(shuffled.sungCount(at: 1.0 - lookahead), 2)
-        XCTAssertEqual(shuffled.sungCount(at: 1.2 - lookahead), 3)
+        XCTAssertEqual(shuffled.startedCount(at: (1.0 - lookahead).nextDown), 0)
+        XCTAssertEqual(shuffled.startedCount(at: 1.0 - lookahead), 2)
+        XCTAssertEqual(shuffled.startedCount(at: 1.2 - lookahead), 3)
     }
 
     /// 切开的片段按整句判断中日韩字体:单看第一个字会当成中文,整句有假名是日文。
@@ -214,8 +274,7 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
             "青い鍵の箱",
             [("青", 7), ("い", 7.2), ("鍵", 7.4), ("の", 7.6), ("箱", 7.8)]
         )))
-        XCTAssertEqual(timing.segments(sungCount: 1).sung, "青")
-        XCTAssertEqual(timing.segments(sungCount: 1).unsung, "い鍵の箱")
+        XCTAssertEqual(timing.words.map(\.text).joined(), "青い鍵の箱")
         XCTAssertEqual(LyricsFontLanguage.cjkLanguage(in: "青"), .chinese)
         XCTAssertEqual(timing.cjkLanguage, .japanese)
     }

@@ -169,6 +169,9 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
     case audioBadge, audioFormat, audioBitRate, audioResolution, songActions, artist
     /// 有声内容的减一档、加一档(#423),和中间那颗速度键排成 Apple Books 那样的「− 1.25× +」。
     case slowerPlaybackRate, fasterPlaybackRate
+    case resumeMusic, resumeBook, restart, songRadio, addToPlaylist, suggestLess
+    case bookmark, chapters, restartChapter, sleepAfterChapter, voiceBoost, smartSpeed
+    case markPlayed, skipEpisode, podcastShows, favoriteStation, stationList, lastStation
 
     public var isAudioInfo: Bool {
         [.audioQuality, .audioBadge, .audioFormat, .audioBitRate, .audioResolution].contains(self)
@@ -182,6 +185,24 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
     public var id: String { rawValue }
     public var titleKey: String {
         switch self {
+        case .resumeMusic: "carplay_resume_music"
+        case .resumeBook: "intent_continue_book_title"
+        case .restart: "carplay_restart"
+        case .songRadio: "start_song_radio"
+        case .addToPlaylist: "add_to_playlist"
+        case .suggestLess: "carplay_suggest_less"
+        case .bookmark: "spoken_word_add_bookmark"
+        case .chapters: "chapters_title"
+        case .restartChapter: "carplay_restart_chapter"
+        case .sleepAfterChapter: "sleep_at_chapter_end"
+        case .voiceBoost: "spoken_word_voice_boost"
+        case .smartSpeed: "spoken_word_smart_speed"
+        case .markPlayed: "podcast_mark_played"
+        case .skipEpisode: "carplay_skip_episode"
+        case .podcastShows: "home_section_podcasts"
+        case .favoriteStation: "carplay_favorite_station"
+        case .stationList: "carplay_station_list"
+        case .lastStation: "carplay_last_station"
         case .shuffle: "shuffle"
         case .repeatMode: "repeat"
         case .like: "player_controls_action_like"
@@ -203,6 +224,24 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
     }
     public var symbol: String {
         switch self {
+        case .resumeMusic: "music.note"
+        case .resumeBook: "books.vertical"
+        case .restart: "backward.end"
+        case .songRadio: "dot.radiowaves.left.and.right"
+        case .addToPlaylist: "text.badge.plus"
+        case .suggestLess: "hand.thumbsdown"
+        case .bookmark: "bookmark"
+        case .chapters: "list.number"
+        case .restartChapter: "backward.end"
+        case .sleepAfterChapter: "moon"
+        case .voiceBoost: "waveform"
+        case .smartSpeed: "gauge.with.dots.needle.67percent"
+        case .markPlayed: "checkmark.circle"
+        case .skipEpisode: "forward.end"
+        case .podcastShows: "antenna.radiowaves.left.and.right"
+        case .favoriteStation: "star"
+        case .stationList: "list.bullet"
+        case .lastStation: "arrow.uturn.backward.circle"
         case .shuffle: "shuffle"
         case .repeatMode: "repeat"
         case .like: "heart"
@@ -223,14 +262,49 @@ public enum CarPlayNowPlayingAction: String, Codable, CaseIterable, Identifiable
     /// 前五个就是默认按钮。有声内容默认「快退 − 速度 + 快进」(#423):听书时系统那两个切换键
     /// 默认是上一章、下一章,车上最常用的快退快进和调速度都放在这一排;喜欢、音质留在可选列表里。
     public static func available(isSpokenWord: Bool) -> [Self] {
-        isSpokenWord
-            ? [.skipBackward, .slowerPlaybackRate, .playbackRate, .fasterPlaybackRate, .skipForward,
-               .like, .audioQuality, .audioBadge, .queue, .audioFormat, .audioBitRate, .audioResolution]
-            : [.shuffle, .repeatMode, .like, .audioQuality, .audioBitRate, .audioBadge, .queue, .songActions, .album, .artist, .audioFormat, .audioResolution]
+        available(for: isSpokenWord ? .spokenWord : .music)
+    }
+
+    public static func available(for space: ListeningSpace) -> [Self] {
+        let spoken: [Self] = [.skipBackward, .slowerPlaybackRate, .playbackRate, .fasterPlaybackRate, .skipForward]
+        let info: [Self] = [.audioQuality, .audioBadge, .queue, .audioFormat, .audioBitRate, .audioResolution]
+        switch space {
+        case .music, .ambient:
+            return [.shuffle, .repeatMode, .like, .audioQuality, .audioBitRate, .resumeBook, .restart,
+                    .songRadio, .addToPlaylist, .suggestLess, .audioBadge, .queue, .songActions, .album, .artist,
+                    .audioFormat, .audioResolution]
+        case .spokenWord:
+            return spoken + [.resumeMusic, .bookmark, .chapters, .restartChapter, .sleepAfterChapter,
+                              .voiceBoost, .smartSpeed, .like] + info
+        case .podcast:
+            return [.markPlayed, .slowerPlaybackRate, .playbackRate, .fasterPlaybackRate, .skipEpisode,
+                    .like, .podcastShows, .voiceBoost, .smartSpeed, .skipBackward, .skipForward] + info
+        case .radio:
+            return [.favoriteStation, .stationList, .lastStation, .voiceBoost]
+        }
     }
 
     public static func defaults(isSpokenWord: Bool) -> [Self] {
         Array(available(isSpokenWord: isSpokenWord).prefix(CarPlayLayoutConfiguration.maximumNowPlayingButtonCount))
+    }
+}
+
+/// 每一侧未指定时跟随手机锁屏，包括之后在手机上改的跳转秒数。
+public struct CarPlayTransportButtons: Codable, Equatable, Sendable {
+    public var backward: NowPlayingSkipControlsPolicy.Action?
+    public var forward: NowPlayingSkipControlsPolicy.Action?
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func button(_ key: CodingKeys) -> NowPlayingSkipControlsPolicy.Action? {
+            guard let action = try? values.decode(NowPlayingSkipControlsPolicy.Action.self, forKey: key) else { return nil }
+            if let seconds = action.skipSeconds, !SpokenWordSkipPolicy.allowedIntervals.contains(seconds) { return nil }
+            return action
+        }
+        backward = button(.backward)
+        forward = button(.forward)
     }
 }
 
@@ -255,6 +329,20 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
     public var topRightAudioInfoStyle: CarPlayTopRightAudioInfoStyle = .badgeAndSpecs
     public var customNowPlayingButtons: [CarPlayNowPlayingAction]?
     public var customSpokenWordButtons: [CarPlayNowPlayingAction]?
+    public var customPodcastButtons: [CarPlayNowPlayingAction]?
+    public var customRadioButtons: [CarPlayNowPlayingAction]?
+    public var quickPlaylistID: String?
+    public var shortcutOrder = Self.shortcutSpaces
+    public var hiddenShortcutSpaces = Set<ListeningSpace>()
+    public static let shortcutSpaces: [ListeningSpace] = [.music, .spokenWord, .podcast, .radio]
+    public var podcastTransport: CarPlayTransportButtons = {
+        var pair = CarPlayTransportButtons()
+        pair.backward = .skip(15)
+        pair.forward = .skip(30)
+        return pair
+    }()
+    public var musicTransport = CarPlayTransportButtons()
+    public var audiobookTransport = CarPlayTransportButtons()
     public var pinnedPlaylistIDs: [String] = []
     public var pinnedFolders = "[]"
     public var customBlocks: [CarPlayLayoutBlock]?
@@ -272,29 +360,49 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
             var block = CarPlayLayoutBlock(id: "recommended." + kind.rawValue, kind: kind,
                                           style: kind == .shortcuts ? .list : .covers)
             block.columns = 2
-            block.itemLimit = kind == .shortcuts ? 4 : 6
+            block.itemLimit = kind == .shortcuts ? 5 : 6
             return block
         }
         return configuration
     }
 
     public func nowPlayingButtons(isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
-        let saved = isSpokenWord ? customSpokenWordButtons : customNowPlayingButtons
-        let available = CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord)
-        return Array(Self.unique(saved ?? CarPlayNowPlayingAction.defaults(isSpokenWord: isSpokenWord))
-            .filter { available.contains($0) }.prefix(Self.maximumNowPlayingButtonCount))
+        nowPlayingButtons(for: isSpokenWord ? .spokenWord : .music)
+    }
+
+    public func nowPlayingButtons(for space: ListeningSpace) -> [CarPlayNowPlayingAction] {
+        let saved: [CarPlayNowPlayingAction]?
+        switch space {
+        case .music, .ambient: saved = customNowPlayingButtons
+        case .spokenWord: saved = customSpokenWordButtons
+        case .podcast: saved = customPodcastButtons
+        case .radio: saved = customRadioButtons
+        }
+        let available = CarPlayNowPlayingAction.available(for: space)
+        return Array(Self.unique(saved ?? available).filter(available.contains).prefix(Self.maximumNowPlayingButtonCount))
     }
 
     public mutating func setNowPlayingButtons(_ buttons: [CarPlayNowPlayingAction], isSpokenWord: Bool) {
-        if isSpokenWord { customSpokenWordButtons = buttons }
-        else { customNowPlayingButtons = buttons }
+        setNowPlayingButtons(buttons, for: isSpokenWord ? .spokenWord : .music)
+    }
+
+    public mutating func setNowPlayingButtons(_ buttons: [CarPlayNowPlayingAction], for space: ListeningSpace) {
+        switch space {
+        case .music, .ambient: customNowPlayingButtons = buttons
+        case .spokenWord: customSpokenWordButtons = buttons
+        case .podcast: customPodcastButtons = buttons
+        case .radio: customRadioButtons = buttons
+        }
     }
 
     public func visibleNowPlayingButtons(isSpokenWord: Bool, isLiveRadio: Bool, supportsPlaybackRate: Bool) -> [CarPlayNowPlayingAction] {
-        guard !minimalNowPlaying, !isLiveRadio else { return [] }
-        return nowPlayingButtons(isSpokenWord: isSpokenWord).filter {
-            (!$0.isPlaybackRateControl || supportsPlaybackRate) && ($0 != .queue || topRightAction != .queue)
-        }
+        let space: ListeningSpace = isLiveRadio ? .radio : (isSpokenWord ? .spokenWord : .music)
+        return visibleNowPlayingButtons(for: space, supportsPlaybackRate: supportsPlaybackRate)
+    }
+
+    public func visibleNowPlayingButtons(for space: ListeningSpace, supportsPlaybackRate: Bool) -> [CarPlayNowPlayingAction] {
+        guard !minimalNowPlaying else { return [] }
+        return editableNowPlayingButtons(for: space).filter { !$0.isPlaybackRateControl || supportsPlaybackRate }
     }
 
     public var folderIDs: [LibraryFolderNodeID] {
@@ -408,11 +516,15 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         let siri = siriPresentation
         let musicButtons = customNowPlayingButtons
         let spokenButtons = customSpokenWordButtons
+        let transport = (musicTransport, audiobookTransport, podcastTransport)
+        let extra = (customPodcastButtons, customRadioButtons, quickPlaylistID, shortcutOrder, hiddenShortcutSpaces)
         self = Self()
         customTabs = tabs
         siriPresentation = siri
         customNowPlayingButtons = musicButtons
         customSpokenWordButtons = spokenButtons
+        (musicTransport, audiobookTransport, podcastTransport) = transport
+        (customPodcastButtons, customRadioButtons, quickPlaylistID, shortcutOrder, hiddenShortcutSpaces) = extra
         pinnedPlaylistIDs = playlists
         pinnedFolders = folders
         switch preset {
@@ -457,6 +569,14 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         presentation.siriPresentation = .button
         presentation.customNowPlayingButtons = nil
         presentation.customSpokenWordButtons = nil
+        presentation.customPodcastButtons = nil
+        presentation.customRadioButtons = nil
+        presentation.quickPlaylistID = nil
+        presentation.shortcutOrder = Self.shortcutSpaces
+        presentation.hiddenShortcutSpaces = []
+        presentation.podcastTransport = Self().podcastTransport
+        presentation.musicTransport = CarPlayTransportButtons()
+        presentation.audiobookTransport = CarPlayTransportButtons()
         return CarPlayLayoutPreset.allCases.first { preset in
             var candidate = Self()
             candidate.apply(preset)
@@ -479,6 +599,8 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         case browseStyle, sectionOrder, hiddenSections, playsCollectionsDirectly
         case opensNowPlayingOnConnect, opensNowPlayingAfterSelection, minimalNowPlaying
         case customNowPlayingButtons, customSpokenWordButtons
+        case musicTransport, audiobookTransport, podcastTransport
+        case customPodcastButtons, customRadioButtons, quickPlaylistID, shortcutOrder, hiddenShortcutSpaces
         case lyricsPosition, topRightAction
         case topRightAudioInfoStyle = "topRightAudioInfoDisplay"
         case pinnedPlaylistIDs, pinnedFolders, customBlocks, visualStyle, customTabs, siriPresentation
@@ -528,6 +650,27 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
         if let actions = try? values.decode([String].self, forKey: .customSpokenWordButtons) {
             customSpokenWordButtons = actions.compactMap(CarPlayNowPlayingAction.init(rawValue:))
         }
+        for (key, space) in [(CodingKeys.customPodcastButtons, ListeningSpace.podcast), (.customRadioButtons, .radio)] {
+            if let saved = try? values.decode([String].self, forKey: key) {
+                setNowPlayingButtons(saved.compactMap(CarPlayNowPlayingAction.init(rawValue:)), for: space)
+            }
+        }
+        // 旧版播客与书共用一排，迁移时复制一次，此后独立调整。
+        if !values.contains(.podcastTransport), customPodcastButtons == nil { customPodcastButtons = customSpokenWordButtons }
+        quickPlaylistID = try? values.decode(String.self, forKey: .quickPlaylistID)
+        func spaces(_ key: CodingKeys) -> [ListeningSpace] {
+            ((try? values.decode([String].self, forKey: key)) ?? []).compactMap(ListeningSpace.init(rawValue:))
+                .filter(Self.shortcutSpaces.contains)
+        }
+        shortcutOrder = Self.unique(spaces(.shortcutOrder) + Self.shortcutSpaces)
+        hiddenShortcutSpaces = Set(spaces(.hiddenShortcutSpaces))
+        podcastTransport = (try? values.decode(CarPlayTransportButtons.self, forKey: .podcastTransport)) ?? podcastTransport
+        if podcastTransport.backward == .chapter { podcastTransport.backward = nil }
+        if podcastTransport.forward == .chapter { podcastTransport.forward = nil }
+        musicTransport = (try? values.decode(CarPlayTransportButtons.self, forKey: .musicTransport)) ?? musicTransport
+        if musicTransport.backward == .chapter { musicTransport.backward = nil }
+        if musicTransport.forward == .chapter { musicTransport.forward = nil }
+        audiobookTransport = (try? values.decode(CarPlayTransportButtons.self, forKey: .audiobookTransport)) ?? audiobookTransport
         pinnedPlaylistIDs = Self.unique((try? values.decode([String].self, forKey: .pinnedPlaylistIDs)) ?? [])
         pinnedFolders = (try? values.decode(String.self, forKey: .pinnedFolders)) ?? pinnedFolders
         if let records = try? values.decode([BlockRecord].self, forKey: .customBlocks) {
@@ -556,20 +699,32 @@ public struct CarPlayLayoutConfiguration: Codable, Equatable, Sendable {
 extension CarPlayLayoutConfiguration {
     /// 编辑器里列的那一排:存下的(没存过就是默认那五个);右上角已经是「即将播放」时不列队列键,车上也不摆它。
     public func editableNowPlayingButtons(isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
-        nowPlayingButtons(isSpokenWord: isSpokenWord).filter { $0 != .queue || topRightAction != .queue }
+        editableNowPlayingButtons(for: isSpokenWord ? .spokenWord : .music)
+    }
+
+    public func editableNowPlayingButtons(for space: ListeningSpace) -> [CarPlayNowPlayingAction] {
+        nowPlayingButtons(for: space).filter { $0 != .queue || topRightAction != .queue }
     }
 
     /// 还能放进这一排的:同一份可选清单里没摆上的,右上角占着的队列键除外。
     public func addableNowPlayingButtons(isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
-        let current = editableNowPlayingButtons(isSpokenWord: isSpokenWord)
-        return CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord).filter {
+        addableNowPlayingButtons(for: isSpokenWord ? .spokenWord : .music)
+    }
+
+    public func addableNowPlayingButtons(for space: ListeningSpace) -> [CarPlayNowPlayingAction] {
+        let current = editableNowPlayingButtons(for: space)
+        return CarPlayNowPlayingAction.available(for: space).filter {
             !current.contains($0) && ($0 != .queue || topRightAction != .queue)
         }
     }
 
     /// 点一颗键时列出的选择:它自己在最前(打勾),后面是还能放进来的。五颗都摆满时也能直接换,不必先删一颗。
     public func nowPlayingButtonReplacements(for action: CarPlayNowPlayingAction, isSpokenWord: Bool) -> [CarPlayNowPlayingAction] {
-        [action] + addableNowPlayingButtons(isSpokenWord: isSpokenWord)
+        nowPlayingButtonReplacements(for: action, in: isSpokenWord ? .spokenWord : .music)
+    }
+
+    public func nowPlayingButtonReplacements(for action: CarPlayNowPlayingAction, in space: ListeningSpace) -> [CarPlayNowPlayingAction] {
+        [action] + addableNowPlayingButtons(for: space)
     }
 
     /// 把一颗键原地换成另一颗,位置不变;新键已经在这一排里时两颗对调。换不了(同一颗、不在这一排、
@@ -578,16 +733,23 @@ extension CarPlayLayoutConfiguration {
     public mutating func replaceNowPlayingButton(
         _ action: CarPlayNowPlayingAction, with replacement: CarPlayNowPlayingAction, isSpokenWord: Bool
     ) -> Bool {
-        var buttons = editableNowPlayingButtons(isSpokenWord: isSpokenWord)
+        replaceNowPlayingButton(action, with: replacement, in: isSpokenWord ? .spokenWord : .music)
+    }
+
+    @discardableResult
+    public mutating func replaceNowPlayingButton(
+        _ action: CarPlayNowPlayingAction, with replacement: CarPlayNowPlayingAction, in space: ListeningSpace
+    ) -> Bool {
+        var buttons = editableNowPlayingButtons(for: space)
         guard action != replacement, let index = buttons.firstIndex(of: action),
-              CarPlayNowPlayingAction.available(isSpokenWord: isSpokenWord).contains(replacement),
+              CarPlayNowPlayingAction.available(for: space).contains(replacement),
               replacement != .queue || topRightAction != .queue else { return false }
         if let other = buttons.firstIndex(of: replacement) {
             buttons.swapAt(index, other)
         } else {
             buttons[index] = replacement
         }
-        setNowPlayingButtons(buttons, isSpokenWord: isSpokenWord)
+        setNowPlayingButtons(buttons, for: space)
         return true
     }
 }

@@ -220,6 +220,7 @@ struct MacSettingsView: View {
         .onChange(of: navigation.revision) { _, _ in showingSearchResults = false }
         // 第一次在侧栏搜索前在后台把索引建好。
         .task { SettingsCatalog.prewarmSearchIndex() }
+        .loadDeveloperTips()
         .sheet(isPresented: Binding(
             get: { navigation.showsCacheSync },
             set: { navigation.showsCacheSync = $0 }
@@ -346,7 +347,8 @@ struct MacSettingsView: View {
     private var contentPane: some View {
         VStack(spacing: 0) {
             if showingSearchResults {
-                let results = SettingsCatalog.search(sidebarFilter, showsIntelligence: intelligence.shouldExposeRemoteConfiguration)
+                let results = SettingsCatalog.search(sidebarFilter, showsIntelligence: intelligence.shouldExposeRemoteConfiguration,
+                                                     showsTips: DeveloperTipStore.shared.isAvailable)
                 if results.isEmpty {
                     ContentUnavailableView.search(text: sidebarFilter)
                         .pmAppearFade()
@@ -826,15 +828,13 @@ struct MacSTSection<Content: View>: View {
 }
 
 struct MacSTGroup<Content: View>: View {
-    private let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
+    var lazyRows = false
+    @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(spacing: 0) {
-            content
+        Group {
+            if lazyRows { LazyVStack(spacing: 0) { content } }
+            else { VStack(spacing: 0) { content } }
         }
         .background(PMColor.bgElev, in: .rect(cornerRadius: 10))
         .overlay {
@@ -8825,8 +8825,8 @@ private struct MacSTDeletedView: View {
             if !playlists.isEmpty {
                 MacSTSection("recently_deleted_playlists",
                              help: Lz("ST-09 · Recoverable Within 7 Days")) {
-                    MacSTGroup {
-                        ForEach(Array(playlists.enumerated()), id: \.element.id) { index, p in
+                    MacSTGroup(lazyRows: true) {
+                        ForEach(EnumeratedRows(playlists), id: \.element.id) { index, p in
                             MacDeletedRealRow(
                                 title: p.name,
                                 sub: deletedAtText(p.deletedAt),
@@ -8848,8 +8848,8 @@ private struct MacSTDeletedView: View {
             let smartPlaylists = library.recentlyDeletedSmartPlaylists
             if !smartPlaylists.isEmpty {
                 MacSTSection("recently_deleted_smart_playlists") {
-                    MacSTGroup {
-                        ForEach(Array(smartPlaylists.enumerated()), id: \.element.id) { index, p in
+                    MacSTGroup(lazyRows: true) {
+                        ForEach(EnumeratedRows(smartPlaylists), id: \.element.id) { index, p in
                             MacDeletedRealRow(
                                 title: p.name,
                                 sub: deletedAtText(p.deletedAt),
@@ -8876,8 +8876,8 @@ private struct MacSTDeletedView: View {
             if !hiddenMirrors.isEmpty {
                 MacSTSection("hidden_source_playlists",
                              help: String(localized: "hidden_source_playlists_desc")) {
-                    MacSTGroup {
-                        ForEach(Array(hiddenMirrors.enumerated()), id: \.element.id) { index, suppression in
+                    MacSTGroup(lazyRows: true) {
+                        ForEach(EnumeratedRows(hiddenMirrors), id: \.element.id) { index, suppression in
                             MacDeletedRealRow(
                                 title: suppression.displayName,
                                 sub: String(localized: "restore_hidden_playlist"),
@@ -8904,8 +8904,8 @@ private struct MacSTDeletedView: View {
                 }
                 MacSTSection("local_removals_title",
                              help: String(localized: "local_removals_footer")) {
-                    MacSTGroup {
-                        ForEach(Array(affected.enumerated()), id: \.element.id) { index, source in
+                    MacSTGroup(lazyRows: true) {
+                        ForEach(EnumeratedRows(affected), id: \.element.id) { index, source in
                             MacDeletedRealRow(
                                 title: source.name,
                                 sub: String(
@@ -8931,8 +8931,8 @@ private struct MacSTDeletedView: View {
             if !sources.isEmpty {
                 MacSTSection("recently_deleted_sources",
                              help: Lz("ST-09 · Includes Connection Credentials")) {
-                    MacSTGroup {
-                        ForEach(Array(sources.enumerated()), id: \.element.id) { index, s in
+                    MacSTGroup(lazyRows: true) {
+                        ForEach(EnumeratedRows(sources), id: \.element.id) { index, s in
                             let isDeleting = sourcesStore.permanentDeletionInProgressIDs.contains(s.id)
                             MacDeletedRealRow(
                                 title: s.name,
@@ -8958,8 +8958,8 @@ private struct MacSTDeletedView: View {
             if !configs.isEmpty {
                 MacSTSection("recently_deleted_scraper_configs",
                              help: Lz("ST-09 · Custom Metadata Scraping Sources")) {
-                    MacSTGroup {
-                        ForEach(Array(configs.enumerated()), id: \.element.id) { index, c in
+                    MacSTGroup(lazyRows: true) {
+                        ForEach(EnumeratedRows(configs), id: \.element.id) { index, c in
                             MacDeletedRealRow(
                                 title: c.name,
                                 sub: deletedAtText(c.deletedAt),
@@ -9902,32 +9902,21 @@ private struct MacLogRow {
 }
 
 private struct MacSTAboutView: View {
-    enum Panel: String, Identifiable {
-        case feedback, licenses
-        var id: String { rawValue }
-    }
-
     let settingID: String?
-    @State private var panel: Panel?
+    @State private var panel: SettingsPage?
     @State private var showsHiddenAppIcons = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VersionUpdateView(checkOnOpen: settingID == "about.update", openHiddenIcons: { showsHiddenAppIcons = true })
-            VStack(spacing: 0) {
-                link("about_feedback", icon: "bubble.left.and.bubble.right", to: .feedback)
-                    .settingsAnchor("page.feedback")
-                Divider().padding(.leading, 46)
-                link("licenses", icon: "doc.text", to: .licenses)
-                    .settingsAnchor("about.licenses")
-            }
-            .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
+            MacSettingsAboutLinks { panel = $0 }
             Text(verbatim: "© 2026 Primuse Project")
                 .font(.caption).foregroundStyle(PMColor.textFaint).padding(.leading, 4)
         }
-        .onAppear {
+        .onChange(of: settingID, initial: true) { _, settingID in
             switch settingID.flatMap({ SettingsCatalog.byID[$0]?.iosPage }) {
             case .feedback: panel = .feedback
+            case .developerTips: panel = .developerTips
             case .licenses: panel = .licenses
             case .diagnostics: MacDiagnosticsWindowController.shared.show()
             default: break
@@ -9949,6 +9938,11 @@ private struct MacSTAboutView: View {
                     LicensesView(onClose: { panel = nil })
                 }
                 .frame(width: 520, height: 580)
+            case .developerTips:
+                DeveloperTipView()
+                    .macSheetPage(title: Text("developer_tips"), systemImage: "heart", onClose: { panel = nil })
+                    .frame(width: 480, height: 440)
+            default: EmptyView()
             }
         }
         .sheet(isPresented: $showsHiddenAppIcons) {
@@ -9970,20 +9964,6 @@ private struct MacSTAboutView: View {
         }
     }
 
-    private func link(_ title: LocalizedStringKey, icon: String, to destination: Panel) -> some View {
-        Button { panel = destination } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon).foregroundStyle(PMColor.brand).frame(width: 20)
-                Text(title)
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 15)
-            .frame(minHeight: 46)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 /// Playback suggestions, in the Mac settings' own row style.

@@ -2,41 +2,91 @@
 import PrimuseKit
 import SwiftUI
 
-/// 转轮的「接下来」一面:接下来怎么放。顶上一条播放方式(随机、循环、A-B、睡眠定时,开着的亮起),
-/// 下面是播放队列本身(上面已播放、中间正在播放、下面接下来),照样能长按拖动排序、点垃圾桶删除。
+extension EnvironmentValues {
+    @Entry var upNextToolColumn: NowPlayingBarToolColumnPolicy.ColumnFrame? = nil
+}
+
+/// Duo 外屏把播放方式和队列样式放在系统留给竖栏的空间里，避开摄像头和实时活动。
 struct NowPlayingCarouselUpNextFace: View {
     let context: NowPlayingCarouselFaceContext
     let appearance: NowPlayingAppearance
+    let side: NowPlayingCarouselConfiguration.Side
+    let safeInsets: EdgeInsets
+    let onExpand: () -> Void
+    let onReturn: () -> Void
     let onShowSleepTimer: () -> Void
     let onShowABRepeatEditor: () -> Void
 
     @Environment(AudioPlayerService.self) private var player
+    @Environment(\.upNextToolColumn) private var toolColumn
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(QueueStyleButton.key) private var rack = false
+    @AppStorage(NowPlayingCarouselConfiguration.showsNowPlayingStripStorageKey)
+    private var stripEnabled = NowPlayingCarouselConfiguration.showsNowPlayingStripByDefault
+
+    private var showsRack: Bool { showsQueue && rack && !player.queueEntries.isEmpty }
+    private var palette: NowPlayingAppearance {
+        showsRack ? NowPlayingAppearance(colorScheme: .dark, contrast: appearance.contrast) : appearance
+    }
 
     var body: some View {
-        let showsModes = context.cards.contains(.playbackModes)
-        let showsQueue = context.cards.contains(.queue)
-        VStack(spacing: 12) {
-            if showsModes {
-                NowPlayingCarouselPlaybackModesCard(
-                    appearance: appearance,
-                    onShowSleepTimer: onShowSleepTimer,
-                    onShowABRepeatEditor: onShowABRepeatEditor
-                )
-                .padding(.horizontal, 14)
-                .padding(.top, 4)
-            }
-            if showsQueue {
-                // 队列从上往下是已播放、正在播放、接下来;每次翻到这一面都停在正在播放。没停在这一面时
-                // (在屏幕外)列表就放回正在播放,翻进来时已经在那儿,不等转到位再当着人跳一下。
-                // 经环境交给列表里一个小视图,换页时整张列表不重算。
-                QueueView(player: player, isEmbedded: true)
-                    .environment(\.queueParksAtCurrent, !context.isSettled)
-                    .scrollContentBackground(.hidden)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Spacer(minLength: 0)
+        let column = toolColumn.flatMap { $0.segment.length >= columnHeight ? $0 : nil }
+        NowPlayingCarouselPanelPage(
+            panel: .upNext, side: side, safeInsets: safeInsets, appearance: palette, showsNowPlayingStrip: !showsRack,
+            onExpand: onExpand, onReturnToPlayer: onReturn
+        ) {
+            VStack(spacing: 8) {
+                if showsModes && column == nil && !showsRack {
+                    modes(vertical: false).padding(.horizontal, 14)
+                }
+                if showsQueue {
+                    QueueView(player: player, isEmbedded: true, hasExternalStyleButton: showsModes || column != nil)
+                        .environment(\.queueParksAtCurrent, !context.isSettled)
+                        .environment(\.rackShowsTransport, stripEnabled)
+                        .scrollContentBackground(.hidden)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                if showsModes && column == nil && showsRack {
+                    modes(vertical: false).padding(.bottom, 6)
+                }
             }
         }
+        .overlay {
+            if let column {
+                modes(vertical: true)
+                    .position(x: column.centerX, y: column.segment.minY + column.segment.length - columnHeight / 2)
+            }
+        }
+        .background { if showsRack { QueueRackBackdrop() } }
+        .environment(\.colorScheme, showsRack ? .dark : scheme)
+    }
+
+    private var showsModes: Bool { context.cards.contains(.playbackModes) }
+    private var showsQueue: Bool { context.cards.contains(.queue) }
+    private var columnHeight: Double { 8 + (showsModes ? 176 : 0) + (showsQueue ? 44 : 0) }
+
+    // 使用播放页所在窗口的坐标。横滑时这一面在移动，不能拿面内的相对坐标去避让摄像头。
+    static func columnFrame(
+        _ toolColumn: HorizontalEdge?, size: CGSize, insets safeInsets: EdgeInsets, direction: LayoutDirection,
+        occlusions: [OcclusionAvoidancePolicy.Region]
+    ) -> NowPlayingBarToolColumnPolicy.ColumnFrame? {
+        guard let toolColumn else { return nil }
+        let width = toolColumn == .leading ? safeInsets.leading : safeInsets.trailing
+        guard width >= 52 else { return nil }
+        return NowPlayingBarToolColumnPolicy.columnFrame(
+            isRight: (toolColumn == .trailing) == (direction == .leftToRight), barWidth: width,
+            width: size.width, height: size.height, occlusions: occlusions,
+            topInset: safeInsets.top, bottomInset: safeInsets.bottom
+        )
+    }
+
+    private func modes(vertical: Bool) -> some View {
+        NowPlayingCarouselPlaybackModesCard(
+            appearance: palette, onShowSleepTimer: onShowSleepTimer, onShowABRepeatEditor: onShowABRepeatEditor,
+            vertical: vertical, compact: showsRack, showsModes: showsModes, showsQueue: showsQueue && !player.queueEntries.isEmpty
+        )
     }
 }
 
@@ -50,15 +100,43 @@ private struct NowPlayingCarouselPlaybackModesCard: View {
     /// 横滑从这几颗键上起手时,松手那一下不算点(见 `NowPlayingCarouselTapGuard`)。
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
 
+    let vertical: Bool
+    let compact: Bool
+    let showsModes: Bool
+    let showsQueue: Bool
+
     var body: some View {
-        NowPlayingCarouselCardContainer(card: .playbackModes, appearance: appearance) {
-            HStack(alignment: .top, spacing: 6) {
-                shuffleKey
-                repeatKey
-                abRepeatKey
-                sleepKey
+        if vertical || compact {
+            let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                if showsModes { keys }
+                if showsQueue {
+                    QueueStyleButton(inToolColumn: true)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(appearance.primary)
+                }
+            }
+            .modifier(NowPlayingToolCapsule(appearance: appearance))
+        } else {
+            NowPlayingCarouselCardContainer(card: .playbackModes, appearance: appearance) {
+                if showsQueue {
+                    QueueStyleButton(showsTitle: true)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(appearance.primary)
+                        .padding(.vertical, -10)
+                }
+            } content: {
+                HStack(alignment: .top, spacing: 6) { keys }
             }
         }
+    }
+
+    @ViewBuilder private var keys: some View {
+        shuffleKey
+        repeatKey
+        abRepeatKey
+        sleepKey
     }
 
     // MARK: 随机
@@ -73,6 +151,7 @@ private struct NowPlayingCarouselPlaybackModesCard: View {
             }
         } label: {
             NowPlayingCarouselModeKeyFace(
+                vertical: vertical || compact,
                 symbol: "shuffle",
                 caption: Text("play_mode_shuffle"),
                 isActive: isOn,
@@ -111,6 +190,7 @@ private struct NowPlayingCarouselPlaybackModesCard: View {
             .pickerStyle(.inline)
         } label: {
             NowPlayingCarouselModeKeyFace(
+                vertical: vertical || compact,
                 symbol: behavior.symbolName,
                 caption: Text(behavior.isActive ? behavior.titleKey : LocalizedStringKey("repeat")),
                 isActive: behavior.isActive,
@@ -154,6 +234,7 @@ private struct NowPlayingCarouselPlaybackModesCard: View {
             }
         } label: {
             NowPlayingCarouselModeKeyFace(
+                vertical: vertical || compact,
                 symbol: Self.abSymbol(state),
                 caption: Text(Self.abCaption(state)),
                 isActive: state.isActive,
@@ -196,6 +277,7 @@ private struct NowPlayingCarouselPlaybackModesCard: View {
             tapGuard.perform(onShowSleepTimer)
         } label: {
             NowPlayingCarouselModeKeyFace(
+                vertical: vertical || compact,
                 symbol: isActive ? "moon.zzz.fill" : "moon.zzz",
                 caption: sleepCaption,
                 isActive: isActive,
@@ -222,6 +304,7 @@ private struct NowPlayingCarouselPlaybackModesCard: View {
 
 /// 一颗状态键的样子:圆钮在上,说明在下;开着时圆钮填上这一面的颜色。
 private struct NowPlayingCarouselModeKeyFace: View {
+    let vertical: Bool
     let symbol: String
     let caption: Text
     let isActive: Bool
@@ -229,6 +312,14 @@ private struct NowPlayingCarouselModeKeyFace: View {
 
     var body: some View {
         let tint = NowPlayingCarouselPanel.upNext.tint
+        if vertical {
+            NowPlayingBarColumnIcon(symbol: symbol, appearance: appearance, size: 44, tint: tint, isSelected: isActive)
+        } else {
+            regularFace(tint: tint)
+        }
+    }
+
+    private func regularFace(tint: Color) -> some View {
         VStack(spacing: 6) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .semibold))

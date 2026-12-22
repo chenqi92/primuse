@@ -324,7 +324,7 @@ struct HomeHeroCarousel: View {
         onSettled: @escaping () -> Void
     ) -> some View {
         #if DEBUG
-        HomeHeroCarouselDiagnostics.didBuildCard?()
+        HomeHeroCarouselDiagnostics.didBuildCard?(song.id)
         #endif
         let shape = RoundedRectangle(cornerRadius: HomeHeroCarouselMetrics.cornerRadius, style: .continuous)
         return Button {
@@ -551,6 +551,7 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
     private var metrics = HomeHeroCarouselMetrics(viewportWidth: 0)
     private var previousStep: CGFloat = 0
     private var previousSize = CGSize.zero
+    private var lastLayoutBounds: CGRect?
     private var reduceMotion = false
     private var direction = 1
     private var layingOut = false
@@ -637,6 +638,8 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
 
     private func layoutCards() {
         guard !layingOut, !cells.isEmpty, scroll.bounds.width > 0, scroll.bounds.height > 0 else { return }
+        // 换回首页时系统会重新布局滚动视图，卡片没动就不再改图层和命中顺序。
+        guard needsContentUpdate || lastLayoutBounds != scroll.bounds else { return }
         layingOut = true
         defer { layingOut = false }
         let middle = cells.count / 2
@@ -669,6 +672,12 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
         CATransaction.setDisableActions(true)
         for (slot, cell) in cells.enumerated() {
             let offset = slot - middle
+            let position = CGFloat(offset) - displacement
+            // 距中心四格已完全透明。保留两侧各一张预备卡，远端的槽位等滑近才首次挂载。
+            if cell.itemIndex < 0, abs(offset - nearest) > 4 {
+                cell.host.view.isHidden = true
+                continue
+            }
             let index = itemIndex(at: offset)
             let centered = offset == nearest
             if needsContentUpdate || cell.itemIndex != index || cell.centered != centered {
@@ -679,7 +688,6 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
                     self.select(offset: slot - self.cells.count / 2)
                 }) ?? AnyView(EmptyView())
             }
-            let position = CGFloat(offset) - displacement
             let distance = min(abs(position), 6)
             let spread = homeHeroCarouselInterpolate([0, 0.52, 0.74, 0.9, 1.02], at: distance, tail: 0.1)
             let scale = homeHeroCarouselInterpolate([1, 0.8, 0.66, 0.56, 0.48], at: distance, tail: 0)
@@ -703,6 +711,7 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
             scroll.bringSubviewToFront(cell.host.view)
         }
         CATransaction.commit()
+        lastLayoutBounds = scroll.bounds
         needsContentUpdate = false
         publishSelection()
     }
@@ -740,6 +749,7 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         animatingSelection = false
+        lastLayoutBounds = nil
     }
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
@@ -758,6 +768,7 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         animatingSelection = false
+        lastLayoutBounds = nil
         scroll.setNeedsLayout()
     }
 }
@@ -765,7 +776,7 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
 #if DEBUG
 @MainActor
 enum HomeHeroCarouselDiagnostics {
-    static var didBuildCard: (() -> Void)?
+    static var didBuildCard: ((String) -> Void)?
 }
 #endif
 

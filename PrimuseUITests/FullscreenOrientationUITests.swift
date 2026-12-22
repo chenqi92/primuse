@@ -30,6 +30,109 @@ final class FullscreenOrientationUITests: XCTestCase {
         }
     }
 
+    func testLyricsMenuPlacesAudioEffectsBeforeShortcutsAndOpensItsPanel() throws {
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+        app.launchEnvironment["PRIMUSE_DEBUG_PLAYER_MODE"] = "lyrics"
+        var arguments = orientationArguments(effect: "kineticLyrics", placesToggle: false)
+        let key = try XCTUnwrap(arguments.firstIndex(of: "-primuse.player.controls.music.v1"))
+        arguments[key + 1] = quotedArgument(#"{"menuGroupOrder":["playback","modes","song","go"],"menuItemOrder":{"playback":["audioEffects","equalizer","miniPlayerLyrics","musicHaptics"]}}"#)
+        app.launchArguments = arguments + [
+            "-primuse.player.controls.music.lyrics.v1", quotedArgument("{}"),
+            "-primuse_playback_settings_v1", quotedArgument("{}"),
+        ]
+        app.launch()
+        let more = app.buttons["nowPlaying.more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 20))
+        more.tap()
+        let effects = app.buttons["Audio Effects"].firstMatch
+        let eq = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Equalizer")).firstMatch
+        let mini = app.buttons.matching(identifier: "Mini Lyrics")
+        XCTAssertTrue(effects.waitForExistence(timeout: 5))
+        XCTAssertTrue(eq.exists)
+        XCTAssertEqual(mini.count, 1)
+        XCTAssertLessThan(effects.frame.midY, eq.frame.midY)
+        XCTAssertLessThan(eq.frame.midY, mini.firstMatch.frame.midY)
+        effects.tap()
+        XCTAssertTrue(app.navigationBars["Audio Effects"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["effects.reverbPreset.0"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Compressor"].exists)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+    }
+
+    func testMusicMenuMixingToggleWorksWithAudioEffectsHidden() throws {
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+        app.launchEnvironment["PRIMUSE_DEBUG_PLAYER_MODE"] = "lyrics"
+        var arguments = orientationArguments(effect: "kineticLyrics", placesToggle: false)
+        let key = try XCTUnwrap(arguments.firstIndex(of: "-primuse.player.controls.music.v1"))
+        arguments[key + 1] = quotedArgument(#"{"hiddenMenu":["audioEffects"],"menuGroupOrder":["playback","modes","song","go"],"menuItemOrder":{"playback":["mixWithOthers","audioEffects","miniPlayerLyrics"]}}"#)
+        app.launchArguments = arguments + ["-primuse.player.controls.music.lyrics.v1", quotedArgument("{}")]
+        app.launch()
+
+        let more = app.buttons["nowPlaying.more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 20))
+        more.tap()
+        let items = app.buttons.matching(identifier: "Play Alongside Other Apps")
+        let toggle = items.firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(items.count, 1)
+        XCTAssertFalse(app.buttons["Audio Effects"].exists)
+        let initial = toggle.isSelected
+        toggle.tap()
+        let changed = toggle.wait(for: \.isSelected, toEqual: !initial, timeout: 5)
+        if !toggle.exists { more.tap() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.isSelected, toEqual: initial, timeout: 5))
+        XCTAssertTrue(changed)
+    }
+
+    func testLyricsMoreMenuKeepsScrolledLibraryActionReachable() throws {
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+        app.launchEnvironment["PRIMUSE_EVIDENCE_MINI_PLAYER"] = "1"
+        app.launchEnvironment["PRIMUSE_DEBUG_PLAYER_MODE"] = "lyrics"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_LYRIC_LINES"] = "60"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_PLAYING"] = "1"
+        var arguments = orientationArguments(effect: "kineticLyrics", placesToggle: false)
+        let key = try XCTUnwrap(arguments.firstIndex(of: "-primuse.player.controls.music.v1"))
+        arguments[key + 1] = quotedArgument(#"{"menuGroupOrder":["playback","modes","song","go"]}"#)
+        app.launchArguments = arguments + [
+            "-primuse.player.controls.music.lyrics.v1", quotedArgument("{}"),
+            "-primuse.navigation.mode.v1", "standard", "-primuse.playback.autoplayOnLaunch", "NO",
+            "-primuse.launch.backgroundLaunchRepairDone", "NO"
+        ]
+        app.launch()
+        try XCTSkipUnless(app.frame.width < 500, "Requires the compact portrait lyrics header")
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Now Playing: Transition Evidence")).firstMatch
+        XCTAssertTrue(mini.wait(for: \.isHittable, toEqual: true, timeout: 25))
+        mini.tap()
+        guard let more = app.buttons.matching(identifier: "nowPlaying.more").soleHittableButton(timeout: 10) else { return }
+        more.tap()
+
+        let top = app.buttons["Mini Lyrics"].firstMatch
+        let reveal = app.buttons["Show in Library"].firstMatch
+        XCTAssertTrue(top.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(reveal.exists && reveal.isHittable)
+        // 以首屏菜单行为基准固定手指落点，避免跟着已滚出的行拖到下层歌词。
+        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: top.frame.midX, dy: top.frame.midY))
+        let start = end.withOffset(CGVector(dx: 0, dy: app.frame.height * 0.32))
+        for _ in 0..<8 {
+            if reveal.exists && reveal.isHittable { break }
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 550, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(reveal.exists && reveal.isHittable)
+        let reset = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (top.exists && top.isHittable) || !reveal.exists || !reveal.isHittable
+        }, object: nil)
+        reset.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [reset], timeout: 5), .completed)
+        reveal.tap()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 5))
+    }
+
     func testPlayerCarouselHeaderFollowsSwipedPages() {
         let app = orientationApp()
         app.launchEnvironment.removeValue(forKey: "PRIMUSE_DEBUG_PLAYER_MODE")
@@ -49,7 +152,8 @@ final class FullscreenOrientationUITests: XCTestCase {
             XCTAssertTrue(back.waitForExistence(timeout: 5))
             let title = app.buttons.matching(NSPredicate(format: "label == %@ AND isSelected == true", name)).firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 3))
-            let expand = app.buttons["Full Screen"].firstMatch
+            guard let expand = app.buttons.matching(NSPredicate(format: "label == %@", "Full Screen"))
+                .soleHittableButton(timeout: 3) else { return }
             XCTAssertLessThan(title.frame.maxX, expand.frame.minX)
             XCTAssertEqual(title.frame.midY, expand.frame.midY, accuracy: 2)
         }
@@ -207,10 +311,12 @@ final class FullscreenOrientationUITests: XCTestCase {
         func checkBar(covered: Bool) {
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 let tappable = mini.exists && mini.isHittable
-                if covered { return !tappable && app.buttons["nowPlaying.more"].firstMatch.exists }
+                if covered { return !tappable && app.buttons.matching(identifier: "nowPlaying.more").firstMatch.isHittable }
                 return tappable && abs(mini.frame.midY - frame.midY) <= 1
             }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed)
+            let result = XCTWaiter.wait(for: [ready], timeout: 6)
+            if result != .completed { add(XCTAttachment(string: app.debugDescription)) }
+            XCTAssertEqual(result, .completed)
         }
         func open() {
             originalTap.tap()
@@ -250,6 +356,211 @@ final class FullscreenOrientationUITests: XCTestCase {
             app.swipeDown()
             app.tabBars.buttons["首页"].tap()
         }
+    }
+
+    private func duoLyricsApp() throws -> XCUIApplication {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4",
+                          "Requires an unfolded iPhone Duo")
+        let app = orientationApp()
+        restoreHomeAfterTest(app)
+        app.launchEnvironment.removeValue(forKey: "PRIMUSE_DEBUG_PLAYER_MODE")
+        app.launchEnvironment["PRIMUSE_EVIDENCE_LYRIC_LINES"] = "40"
+        app.launchArguments = orientationArguments(effect: "kineticLyrics", placesToggle: false) + [
+            "-primuse.player.controls.music.lyrics.v1", quotedArgument(#"{"minimal":true}"#),
+            "-primuse.player.carousel.enabled", "NO", "-primuse.player.carousel.swipeHintShown", "YES",
+            "-playerTapArtworkOpensLyrics", "YES"
+        ]
+        return app
+    }
+
+    private func checkCollapsedLyrics(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["player.pane.toggle"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.buttons["Hide lyrics"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.buttons["nowPlaying.lyrics.display"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["Next track"].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Up Next"].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Play"].firstMatch.isHittable)
+        // 模拟逐字时每个词单独暴露给辅助功能，逐行时则是整句。
+        let sampleWord = NSPredicate(format: "label CONTAINS %@", "lantern")
+        let lyrics = app.scrollViews.containing(sampleWord).firstMatch
+        XCTAssertTrue(lyrics.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(lyrics.descendants(matching: .any).matching(sampleWord).count, 1)
+        // Duo 横握时 application 的边界可能仍是竖屏，控件坐标以实际窗口为准。
+        let canvas = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(canvas.width, canvas.height)
+        XCTAssertGreaterThan(lyrics.frame.height, canvas.height * 0.65)
+        XCTAssertGreaterThan(lyrics.frame.midX, canvas.midX)
+        XCTAssertLessThan(lyrics.frame.width, canvas.width * 0.65)
+    }
+
+    func testDuoCollapsedMinimalLyricsReplaceTransportAndReopenPane() throws {
+        let app = try duoLyricsApp()
+        let arguments = app.launchArguments
+        XCUIDevice.shared.orientation = .landscapeRight
+        let toggle = app.buttons["player.pane.toggle"].firstMatch
+        let show = app.buttons["Show lyrics"].firstMatch
+        let next = app.buttons["Next track"].firstMatch
+        let queueTab = app.buttons["Up Next"].firstMatch
+        let lyricsTab = app.buttons["Lyrics"].firstMatch
+        for column in [true, false] {
+            app.launchArguments = arguments + [
+                "-primuse.player.duo.musicStyle", column ? "cinema" : "standard",
+                "-primuse.player.artworkStyle", column ? "fullBleed" : "card",
+                "-playerBarToolColumn", column ? "YES" : "NO"
+            ]
+            app.launch()
+            try XCTSkipUnless(min(app.frame.width, app.frame.height) > 500, "Unfold the Duo")
+            XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 20))
+            let wasOpen = queueTab.exists
+            if wasOpen {
+                toggle.tap()
+                XCTAssertTrue(queueTab.waitForNonExistence(timeout: 6))
+            }
+            XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(next.exists)
+            show.tap()
+            checkCollapsedLyrics(app)
+            toggle.tap()
+            XCTAssertTrue(lyricsTab.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            if !lyricsTab.isSelected { lyricsTab.tap() }
+            XCTAssertTrue(lyricsTab.wait(for: \.isSelected, toEqual: true, timeout: 6))
+            XCTAssertTrue(next.waitForExistence(timeout: 6))
+            toggle.tap()
+            checkCollapsedLyrics(app)
+            app.buttons["Hide lyrics"].firstMatch.tap()
+            XCTAssertTrue(next.waitForExistence(timeout: 6))
+            XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            let artwork = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.47))
+            artwork.tap()
+            checkCollapsedLyrics(app)
+            artwork.tap()
+            XCTAssertTrue(next.waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["nowPlaying.lyrics.display"].firstMatch.waitForNonExistence(timeout: 5))
+            if wasOpen {
+                toggle.tap()
+                XCTAssertTrue(queueTab.wait(for: \.isHittable, toEqual: true, timeout: 6))
+                queueTab.tap()
+                XCTAssertTrue(queueTab.wait(for: \.isSelected, toEqual: true, timeout: 6))
+            }
+            app.terminate()
+        }
+    }
+
+    func testDuoMinimalLyricsTransferOnRotationAndStayClosedAfterReturningToCover() throws {
+        let app = try duoLyricsApp()
+        app.launchArguments += ["-playerBarToolColumn", "YES", "-playerSecondaryPaneHidden", "YES"]
+        app.launch()
+        try XCTSkipUnless(min(app.frame.width, app.frame.height) > 500, "Unfold the Duo")
+        func waitForCanvas(landscape: Bool) {
+            // Duo 的设备方向通知可能先于窗口，也可能只有模拟器窗口的旋转操作改变内屏尺寸。
+            XCTContext.runActivity(named: landscape ? "Duo landscape" : "Duo portrait") { _ in
+                let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let size = app.windows.firstMatch.frame.size
+                    return min(size.width, size.height) > 500 && (size.width > size.height) == landscape
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 12), .completed)
+            }
+        }
+        waitForCanvas(landscape: false)
+        let show = app.buttons["Show lyrics"].firstMatch
+        // 竖屏工具键继承整页的标识；离屏预热的另一面也可能在辅助功能树里。
+        let display = app.buttons.matching(NSPredicate(format: "label == %@", "Lyrics Settings")).firstMatch
+        let toggle = app.buttons["player.pane.toggle"].firstMatch
+        XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 20))
+        show.tap()
+        XCTAssertTrue(display.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        for exitLyrics in [false, true] {
+            XCUIDevice.shared.orientation = .landscapeRight
+            waitForCanvas(landscape: true)
+            checkCollapsedLyrics(app)
+            if exitLyrics {
+                app.buttons["Hide lyrics"].firstMatch.tap()
+                XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            }
+            XCUIDevice.shared.orientation = .portrait
+            waitForCanvas(landscape: false)
+            XCTAssertTrue(toggle.waitForNonExistence(timeout: 8))
+            XCTAssertTrue((exitLyrics ? show : display).wait(for: \.isHittable, toEqual: true, timeout: 8))
+            let inactive = exitLyrics ? display : show
+            XCTAssertFalse(inactive.exists && inactive.isHittable)
+        }
+    }
+
+    func testDuoClosesAndReopensPopulatedQueueFromBothSidebarButtons() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4",
+                          "Requires an unfolded iPhone Duo")
+        let app = orientationApp()
+        addTeardownBlock { @MainActor in
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+            XCUIDevice.shared.press(.home)
+        }
+        app.launchEnvironment["PRIMUSE_EVIDENCE_ALBUM_TRACK"] = "0"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_LONG_QUEUE"] = "1"
+        XCUIDevice.shared.orientation = .landscapeRight
+        app.launchEnvironment["PRIMUSE_OPEN_PAGE"] = "home"
+        app.launchEnvironment["PRIMUSE_EVIDENCE_MINI_PLAYER"] = "1"
+        app.launchEnvironment["PRIMUSE_DEBUG_PLAYER_MODE"] = "collapsed"
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-primuse.hasSeenOnboarding", "YES", "-primuse.iCloudSyncEnabled", "NO",
+            "-primuse.launch.consecutiveAborts", "0", "-primuse.launch.safeModeLatched", "NO",
+            "-primuse.interface.orientation", "automatic", "-primuse.player.entersFullscreenInLandscape", "NO",
+            "-primuse.navigation.mode.v1", "standard", "-primuse.playback.autoplayOnLaunch", "NO",
+            "-primuse.player.artworkStyle", "fullBleed", "-playerBarToolColumn", "YES",
+            "-playerQueueRecordRack", "NO"
+        ]
+        app.launch()
+        try XCTSkipUnless(min(app.frame.width, app.frame.height) > 500, "Unfold the Duo to test its landscape split view")
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放:'")).firstMatch
+        let launchAlert = app.alerts["上次启动没有完成"]
+        if launchAlert.waitForExistence(timeout: 3) { launchAlert.buttons["关闭"].tap() }
+        let queue = app.buttons["播放队列"].firstMatch
+        let toggle = app.buttons["player.pane.toggle"].firstMatch
+        let row = app.buttons["2, Track 2, Fixture"].firstMatch
+        func openPlayer() {
+            XCTAssertTrue(mini.wait(for: \.isHittable, toEqual: true, timeout: 30))
+            mini.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+            XCTAssertTrue(queue.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        }
+        openPlayer()
+        XCTAssertFalse(queue.isSelected)
+        queue.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        // 两栏停稳后分别盯住左下传输键和右侧工具列，覆盖底部安全区更新时整页上下跳动的情况。
+        let next = app.buttons["下一首"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        let nextY = next.frame.midY, queueY = queue.frame.midY
+        for _ in 0..<10 {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+            XCTAssertEqual(next.frame.midY, nextY, accuracy: 1)
+            XCTAssertEqual(queue.frame.midY, queueY, accuracy: 1)
+        }
+        for button in [queue, toggle] {
+            XCTAssertTrue(queue.isSelected)
+            button.tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertFalse(queue.isSelected)
+            button.tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertTrue(queue.isSelected)
+        }
+        let minimize = app.buttons["迷你播放程序"].firstMatch
+        for _ in 0..<2 {
+            minimize.tap()
+            openPlayer()
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(queue.isSelected)
+            let canvas = app.windows.firstMatch.frame
+            XCTAssertGreaterThan(canvas.width, canvas.height)
+            XCTAssertLessThan(next.frame.midX, canvas.midX)
+            XCTAssertGreaterThan(row.frame.midX, canvas.midX)
+        }
+        queue.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        minimize.tap()
+        XCTAssertTrue(mini.wait(for: \.isHittable, toEqual: true, timeout: 8))
     }
 
     func testDuoReopensLastPaneEvenWithoutLyricsOrQueueShortcuts() throws {
@@ -347,5 +658,25 @@ final class FullscreenOrientationUITests: XCTestCase {
             if home.waitForExistence(timeout: 10), !home.isSelected { home.tap() }
             XCTAssertTrue(app.buttons["home.spaceFilter.music"].waitForExistence(timeout: 30))
         }
+    }
+}
+
+@MainActor
+extension XCUIElementQuery {
+    /// 常驻的封面、歌词与待切换面板共享按钮名称，快照还包括不可点的屏外副本。
+    func soleHittableButton(timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement? {
+        let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.allElementsBoundByIndex.filter { $0.exists && $0.isHittable }.count == 1
+        }, object: nil)
+        guard XCTWaiter.wait(for: [available], timeout: timeout) == .completed else {
+            XCTFail("Expected one interactive button: \(self.debugDescription)", file: file, line: line)
+            return nil
+        }
+        let buttons = allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+        guard buttons.count == 1 else {
+            XCTFail("Interactive button count changed to \(buttons.count)", file: file, line: line)
+            return nil
+        }
+        return buttons.first
     }
 }

@@ -165,21 +165,22 @@ enum PMArrangement {
     }
 }
 
-/// 左右分栏的 `ArrangementView`:只允许水平分(比宽高的时候只显示主视图),次视图为空时整幅给主视图。
-/// 半折成书本时分界自动对齐折痕。没有 `ArrangementView` 的构建里退回普通的左右并排
-/// (调用方先看 `PMArrangement.isAvailable`,正常不会走到)。
+/// 书本半折时由系统沿折痕分栏。内屏摊平横握时，播放器从迷你条恢复后
+/// `ArrangementView` 偶尔只显示主栏，即使副栏仍开着。此时沿画布中线直接排两栏。
 struct PMHorizontalArrangement<Primary: View, Secondary: View>: View {
+    private let flatColumnWidth: CGFloat?
     private let primary: Primary
     private let secondary: Secondary
 
-    init(@ViewBuilder primary: () -> Primary, @ViewBuilder secondary: () -> Secondary) {
+    init(flatColumnWidth: CGFloat?, @ViewBuilder primary: () -> Primary, @ViewBuilder secondary: () -> Secondary) {
+        self.flatColumnWidth = flatColumnWidth
         self.primary = primary()
         self.secondary = secondary()
     }
 
     var body: some View {
         #if os(iOS) && canImport(SwiftUI, _version: 8.0.85)
-        if #available(iOS 27.1, *) {
+        if #available(iOS 27.1, *), flatColumnWidth == nil {
             ArrangementView {
                 primary
             } secondary: {
@@ -187,17 +188,17 @@ struct PMHorizontalArrangement<Primary: View, Secondary: View>: View {
             }
             .arrangementViewStyle(.split.axes(.horizontal))
         } else {
-            fallback
+            columns
         }
         #else
-        fallback
+        columns
         #endif
     }
 
-    private var fallback: some View {
+    private var columns: some View {
         HStack(spacing: 0) {
-            primary
-            secondary
+            primary.frame(width: flatColumnWidth)
+            secondary.frame(width: flatColumnWidth)
         }
     }
 }

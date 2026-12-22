@@ -20,7 +20,7 @@ struct SettingsView: View {
     /// 极简模式下设置不在分段里：左上角回到进设置之前那一页。
     @Environment(\.minimalSettingsReturn) private var minimalReturn
     #endif
-    /// 看不见的预建副本（见 ContentView 的 `SettingsTabPrewarmer`）：不接跳转请求，免得把它从真设置页手里拿走。
+    /// 仅排版时保留外部跳转，等标签选中后再消费。
     @Environment(\.isSettingsPrewarm) private var isPrewarm
 
     init(
@@ -42,10 +42,11 @@ struct SettingsView: View {
     private var recentItems: [SettingDefinition] {
         SettingsSearchHistory.shared.ids.compactMap { SettingsCatalog.byID[$0] }
             .filter { musicIntelligence.shouldExposeRemoteConfiguration || $0.page != .intelligence }
+            .filter { $0.iosPage != .developerTips || DeveloperTipStore.shared.isAvailable }
     }
 
     var body: some View {
-        searchableNavigation
+        searchableNavigation.loadDeveloperTips(enabled: !isPrewarm)
     }
 
     private var settingsContent: some View {
@@ -138,13 +139,13 @@ struct SettingsView: View {
                         }
                 }
             }
-            .onChange(of: scraperSettingsRoute.isMetadataScrapingPresented, initial: true) { _, requested in
-                guard requested, !isPrewarm else { return }
+            .onChange(of: !isPrewarm && scraperSettingsRoute.isMetadataScrapingPresented, initial: true) { _, requested in
+                guard requested else { return }
                 path = [.page(.scraping, nil)]
                 scraperSettingsRoute.setMetadataScrapingPresented(false)
             }
-            .onChange(of: SettingsNavigation.shared.request, initial: true) { _, request in
-                guard !isPrewarm, let request, SettingsNavigation.shared.presentedToken != request.token,
+            .onChange(of: isPrewarm ? nil : SettingsNavigation.shared.request, initial: true) { _, request in
+                guard let request, SettingsNavigation.shared.presentedToken != request.token,
                       let item = SettingsCatalog.byID[request.settingID] else { return }
                 SettingsNavigation.shared.presentedToken = request.token
                 path = []
@@ -154,7 +155,8 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var searchResults: some View {
-        let results = SettingsCatalog.search(search.query, showsIntelligence: musicIntelligence.shouldExposeRemoteConfiguration)
+        let results = SettingsCatalog.search(search.query, showsIntelligence: musicIntelligence.shouldExposeRemoteConfiguration,
+                                             showsTips: DeveloperTipStore.shared.isAvailable)
         if results.isEmpty {
             ContentUnavailableView.search(text: search.query)
         } else {
@@ -178,70 +180,57 @@ struct SettingsView: View {
         }
     }
 
-    /// 单行设置入口。标题与图标由 SettingsCatalog 提供，这里只处理三处例外。
-    @ViewBuilder
-    private func settingsRow(for page: SettingsPage) -> some View {
-        switch page {
-        case .intelligence:
-            // 未开放远程配置的地区不显示这一项。
-            if musicIntelligence.shouldExposeRemoteConfiguration {
-                settingsPageLink(page)
-            }
-        case .domains:
-            NavigationLink(value: SettingsDestination.page(page, nil)) {
-                HStack {
-                    Label(LocalizedStringKey(page.titleKey), systemImage: page.icon)
-                    Spacer()
-                    Text("\(SSLTrustStore.shared.trustedDomains.count + SSLTrustStore.shared.insecureHTTPDomains.count)")
-                        .foregroundStyle(.secondary)
-                }
-            }
-        default:
-            settingsPageLink(page)
-        }
-    }
+    /// 先确定每组包含哪些入口，让列表的每个元素始终只产生一个导航链接。
+    struct RootSection: Identifiable {
+        let id: SettingsCategory
+        let pages: [SettingsPage]
 
-    private func settingsPageLink(_ page: SettingsPage) -> some View {
-        NavigationLink(value: SettingsDestination.page(page, nil)) {
-            Label(LocalizedStringKey(page.titleKey), systemImage: page.icon)
+        // 隐藏排版只准备顶上两组，选中时仍用同一批分组和行的 id。
+        static let firstScreen = sections(showsIntelligence: false, categories: [.library, .playback])
+        private static let all = sections(showsIntelligence: true)
+        private static let local = sections(showsIntelligence: false)
+
+        static func visible(showsIntelligence: Bool) -> [Self] {
+            showsIntelligence ? all : local
+        }
+
+        private static func sections(showsIntelligence: Bool, categories: [SettingsCategory] = SettingsCategory.allCases) -> [Self] {
+            categories.compactMap { category in
+                guard category != .about else { return nil }
+                let pages = SettingsPage.allCases.filter {
+                    $0.category == category && $0.available && $0.isListed && (showsIntelligence || $0 != .intelligence)
+                }
+                return pages.isEmpty ? nil : Self(id: category, pages: pages)
+            }
         }
     }
 
     @ViewBuilder private var settingsRows: some View {
-        // 分组与顺序全部来自 SettingsCatalog。此前这里是一份手写的 Section
-        // 列表，和 macOS 侧栏各持一套定义，改一边不会同步另一边 —— 页面加了
-        // 却在某一端看不见，正是这么来的。
-        ForEach(SettingsCategory.allCases) { category in
-            let pages = SettingsPage.allCases.filter {
-                $0.category == category && $0.available && $0.isListed
-            }
-            if category != .about, !pages.isEmpty {
-                Section {
-                    ForEach(pages) { page in
-                        settingsRow(for: page)
+        let groups = isPrewarm ? RootSection.firstScreen
+            : RootSection.visible(showsIntelligence: musicIntelligence.shouldExposeRemoteConfiguration)
+        ForEach(groups) { group in
+            Section {
+                ForEach(group.pages) { page in
+                    NavigationLink(value: SettingsDestination.page(page, nil)) {
+                        if page == .domains {
+                            HStack {
+                                Label(LocalizedStringKey(page.titleKey), systemImage: page.icon)
+                                Spacer()
+                                Text("\(SSLTrustStore.shared.trustedDomains.count + SSLTrustStore.shared.insecureHTTPDomains.count)")
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Label(LocalizedStringKey(page.titleKey), systemImage: page.icon)
+                        }
                     }
-                    if category == .integrations {
-                        AppleTVPushRow()
-                    }
-                } header: {
-                    Text(LocalizedStringKey(category.titleKey))
                 }
+                if group.id == .integrations { AppleTVPushRow() }
+            } header: {
+                Text(LocalizedStringKey(group.id.titleKey))
             }
         }
 
-        Section {
-            NavigationLink(value: SettingsDestination.page(.versionUpdates, nil)) {
-                VersionUpdateLabel()
-            }
-            .settingsAnchor("about.version")
-            .accessibilityIdentifier("settings.about.versionUpdates")
-            settingsPageLink(.feedback)
-            settingsPageLink(.licenses)
-                .settingsAnchor("about.licenses")
-        } header: {
-            Text("about")
-        }
-        .settingsAnchor("page.about")
+        if !isPrewarm { SettingsAboutSection() }
     }
 }
 
@@ -278,6 +267,7 @@ private struct SettingsPageContent: View {
         case .domains: TrustedDomainsView()
         case .versionUpdates: VersionUpdateView(checkOnOpen: itemID == "about.update")
         case .feedback: FeedbackSettingsView()
+        case .developerTips: DeveloperTipView()
         case .diagnostics: DiagnosticReportsView(service: AppServices.shared.crashDiagnostics)
         case .licenses: LicensesView()
         #if os(iOS)
@@ -623,7 +613,6 @@ struct LyricsAppearanceSections: View {
 }
 
 private struct PlayerAppearanceSettingsView: View {
-    @AppStorage(PlayerAppearancePreferences.miniPlayerLyricsKey) private var miniPlayerLyrics = false
     @AppStorage(PlayerAppearancePreferences.pinsMiniPlayerKey)
     private var pinsMiniPlayer = PlayerAppearancePreferences.pinsMiniPlayerByDefault
     @AppStorage(MissingArtworkStyle.storageKey) private var missingArtworkStyle = MissingArtworkStyle.standard.rawValue
@@ -669,9 +658,8 @@ private struct PlayerAppearanceSettingsView: View {
             }
 
             Section {
-                Toggle("mini_player_show_lyrics", isOn: $miniPlayerLyrics)
-                    .settingsAnchor("player.miniPlayerLyrics")
-                    .accessibilityIdentifier("miniPlayerLyricsToggle")
+                MiniPlayerLyricsToggles(inMenu: false)
+                    .labelStyle(.titleOnly)
                 if PlayerAppearancePreferences.supportsMiniPlayerPinning {
                     Toggle(isOn: $pinsMiniPlayer) {
                         SettingsInfoLabel("player_pin_mini_player_title") {

@@ -1,7 +1,25 @@
 import Foundation
+#if os(iOS) && targetEnvironment(simulator)
+import MediaPlayer
+#endif
 import PrimuseKit
 import XCTest
 @testable import Primuse
+
+#if os(iOS)
+@MainActor
+struct CarPlayTestHistory {
+    private let originalLibrary = PlayHistoryStore.shared.library
+
+    func finishReading(_ library: MusicLibrary) async {
+        await library.waitForCatalogMirror()
+        let history = PlayHistoryStore.shared
+        guard history.library === library else { return }
+        await history.waitForClassificationRecovery()
+        if history.library === library { history.library = originalLibrary }
+    }
+}
+#endif
 
 /// C2:歌曲模型不在内存里时车机的列表(专辑、歌曲 A–Z、喜欢的专辑、环境音、有声书架与本机播客的歌)、首页各块、
 /// 文件夹里的歌与搜索从曲库目录答 —— 成员、先后、每一项与模型在内存里时相同,不装模型、不读整库数组;答不出时是 nil
@@ -216,6 +234,195 @@ final class CarPlayReleasedListsTests: LibraryReadyCatalogFixture {
     }
 
     // MARK: Tests
+
+    #if targetEnvironment(simulator)
+    func testCarPlayResumesPlayingAudioInBothDirections() async throws {
+        let prefix = UUID().uuidString
+        let folder = try XCTUnwrap(directory)
+        let audio = try OfflineAudioFixture.writeWAV(to: folder.appendingPathComponent("excerpt.wav"),
+                                                     seconds: 75, sampleRate: 22_050, channels: 1)
+        let source = MusicSource(id: Self.sourceA, name: "Local", type: .local)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in
+            LocalFileSource(sourceID: source.id, basePath: folder)
+        })
+        let tracks = try (0..<4).map { index in
+            let name = "track-\(index).wav"
+            try FileManager.default.copyItem(at: audio, to: folder.appendingPathComponent(name))
+            return Song(id: "\(prefix)-\(index)", title: "Part \(index % 2 + 1)",
+                        albumTitle: index < 2 ? "Journey" : "Story", artistName: "River",
+                        trackNumber: index % 2 + 1, duration: 75, fileFormat: .wav,
+                        filePath: name, sourceID: source.id, genre: index < 2 ? "Pop" : "Audiobook")
+        }
+        let testHistory = CarPlayTestHistory()
+        let (library, _) = try makeLaunchedTwin(prefix, songs: tracks)
+        await library.waitForCatalogMirror()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: prefix))
+        let settings = PlaybackSettingsStore(defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil))
+        settings.prewarmQueueCount = 0
+        settings.skipLeadingSilenceEnabled = false
+        settings.skipTrailingSilenceEnabled = false
+        settings.audioCacheEnabled = false
+        let store = MusicSessionMemoryStore(defaults: defaults, url: folder.appendingPathComponent("music.json"))
+        let remote = TestMediaRemoteClient()
+        let player = AudioPlayerService(sourceManager: manager, library: library, playbackSettings: settings,
+                                        playbackSessionStore: PlaybackSessionStore(url: folder.appendingPathComponent("session.json")),
+                                        musicSessionMemoryStore: store, mediaRemote: remote)
+        player.audioEngine.setVolume(0, persist: false)
+        addTeardownBlock { @MainActor in
+            await store.waitForPendingPersistence()
+            await testHistory.finishReading(library)
+        }
+        let history = PlayHistoryStore.shared.isRecordingSuspended
+        let scrobbling = ScrobbleService.shared.isSuspended
+        let modes = ListeningPlayModeStore.shared.ledger
+        let car = CarPlaySettingsStore.shared
+        let oldLayout = car.configuration
+        car.configuration.musicTransport.forward = .skip(15)
+        car.configuration.audiobookTransport.backward = .skip(30)
+        PlayHistoryStore.shared.isRecordingSuspended = true
+        ScrobbleService.shared.isSuspended = true
+        defer {
+            player.stop()
+            XCTAssertNil(player.playbackSessionPersistence.drain().failureDescription)
+            car.configuration = oldLayout
+            NotificationCenter.default.post(name: .primuseCarPlaySceneDidDisconnect, object: nil)
+            for song in tracks.suffix(2) { SpokenWordStore.shared.clearPosition(forSongID: song.id) }
+            ListeningPlayModeStore.shared.update { $0 = modes }
+            PlayHistoryStore.shared.isRecordingSuspended = history
+            ScrobbleService.shared.isSuspended = scrobbling
+            defaults.removePersistentDomain(forName: prefix)
+        }
+
+        func expectPlaying(_ index: Int, from time: Double) async throws {
+            try await waitUntil(tracks[index].id, timeout: .seconds(12)) {
+                player.currentSong?.id == tracks[index].id && player.audioEngine.isActuallyPlaying &&
+                    player.currentTime > time + 0.1 && (player.audioEngine.currentTime ?? 0) > time
+            }
+            XCTAssertEqual(player.currentTime, time, accuracy: 2)
+            XCTAssertEqual(try XCTUnwrap(player.audioEngine.currentTime), time, accuracy: 2)
+        }
+        let lists = CarPlayCatalogLists()
+        NotificationCenter.default.post(name: .primuseCarPlaySceneDidConnect, object: nil)
+        try await waitUntil("Vehicle connected") { player.isCarPlayConnected && remote.skipBackwardHandler != nil }
+        try await waitUntil("Book available") { lists.spokenWordShelf(.books, in: library) != nil }
+        try player.playbackSessionStore.save(.init(
+            queueSongIDs: tracks.prefix(2).map(\.id), currentSongID: tracks[1].id, currentIndex: 1,
+            currentTime: 9, duration: 75, wasPlaying: true, shuffleEnabled: false,
+            shuffledIndices: [], shufflePosition: 0, repeatMode: .off, isAtTrackEnd: false
+        ))
+        await player.restorePlaybackSessionIfAvailable(startupSourceIDs: [source.id])
+        let resumedAt = PlaybackSessionRestorationPolicy.remembersMusicPositionOnLaunch() ? 9.0 : 0
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, resumedAt)
+        XCTAssertEqual(remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        XCTAssertEqual(remote.availability?.skipForward, true)
+        player.resume()
+        try await expectPlaying(1, from: resumedAt)
+        try await waitUntil("CarPlay clock is running at the restored position") {
+            (remote.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double ?? 0) > resumedAt
+                && (remote.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0) > 0
+        }
+        XCTAssertEqual(remote.availability?.nextTrack, false)
+        XCTAssertEqual(remote.skipForwardInterval, 15)
+        player.seek(to: 15, startPlaying: true)
+        try await expectPlaying(1, from: 15)
+        await player.play(queue: Array(tracks.suffix(2)), startingAt: 1, startsAtChosenSong: true)
+        try await expectPlaying(3, from: 0)
+        player.seek(to: 31, startPlaying: true)
+        try await expectPlaying(3, from: 31)
+
+        let restored = await player.resumeCarPlayMusic()
+        XCTAssertTrue(restored)
+        try await expectPlaying(1, from: 15)
+        XCTAssertEqual(player.queue.map(\.id), tracks.prefix(2).map(\.id))
+        let entry = CarPlayListeningShortcuts.entry(.spokenWord, library: library, player: player, lists: lists)
+        guard case .shelf(let id, false) = entry?.destination else { return XCTFail("Missing saved book") }
+        let resolved = await SpokenWordCatalogShelf.resolveBookSongs(id: id, preferred: .books, in: library)
+        let book = try XCTUnwrap(resolved)
+        let index = try XCTUnwrap(SpokenWordBookSupport.prepareStart(of: book.book, songs: book.songs, from: nil))
+        XCTAssertEqual(try XCTUnwrap(book.book.resumeItem?.position), 31, accuracy: 2)
+        await player.play(queue: book.songs, startingAt: index, startsAtChosenSong: true)
+        try await expectPlaying(3, from: 31)
+        XCTAssertEqual(remote.skipBackwardInterval, 30)
+        XCTAssertEqual(remote.skipBackwardHandler?(nil), .success)
+        await player.seekTask?.value
+        try await expectPlaying(3, from: 1)
+        car.configuration.audiobookTransport.backward = .track
+        try await waitUntil("Previous file enabled") { remote.availability?.previousTrack == true }
+        XCTAssertEqual(player.handleRemotePreviousTrackCommand(), .success)
+        try await expectPlaying(2, from: 0)
+    }
+    #endif
+
+    func testCarPlayMusicAndBookResumeBothWaysWithoutReplacingTheSavedPlaylistWithASingle() async throws {
+        let prefix = UUID().uuidString
+        let all = Self.carPlayFixture(prefix: prefix)
+        let testHistory = CarPlayTestHistory()
+        let (library, _) = try makeLaunchedTwin(prefix, songs: all)
+        addTeardownBlock { @MainActor in await testHistory.finishReading(library) }
+        await library.waitForCatalogMirror()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: prefix))
+        let store = MusicSessionMemoryStore(defaults: defaults, url: directory.appendingPathComponent("songs.json"))
+        let player = AudioPlayerService(
+            library: library, playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("resume.json")),
+            musicSessionMemoryStore: store, activateAudioSession: { _ in XCTFail("Expected a paused restore") }
+        )
+        let chapters = all.filter { $0.id.hasPrefix(prefix + "-story2-") }
+        let songs = try ["num-2", "num-10", "num-2b"].map { suffix in
+            try XCTUnwrap(all.first { $0.id == prefix + "-" + suffix })
+        }
+        let chapter = try XCTUnwrap(chapters.last)
+        let lists = CarPlayCatalogLists()
+        func entry(_ space: ListeningSpace) -> CarPlayListeningShortcuts.Entry? {
+            CarPlayListeningShortcuts.entry(space, library: library, player: player, lists: lists)
+        }
+        defer {
+            player.stop()
+            XCTAssertNil(player.playbackSessionPersistence.drain().failureDescription)
+            for song in chapters { SpokenWordStore.shared.clearPosition(forSongID: song.id) }
+            defaults.removePersistentDomain(forName: prefix)
+        }
+        try await waitUntil("Shelf ready") { lists.spokenWordShelf(.books, in: library) != nil }
+        player.setQueue(songs, startAt: 1)
+        player.currentSong = songs[1]
+        player.currentTime = 47
+        player.setQueue(chapters, startAt: 1)
+        player.currentSong = chapter
+        player.currentItemIsSpokenWord = true
+        player.duration = chapter.duration
+        player.currentTime = 91
+        guard case .music = entry(.music)?.destination else { return XCTFail("Music queue not available") }
+        let resumed = await player.resumeCarPlayMusic(startPlayback: false)
+        XCTAssertTrue(resumed)
+        XCTAssertEqual(player.queue.map(\.id), songs.map(\.id))
+        XCTAssertEqual(player.currentIndex, 1)
+        XCTAssertEqual(player.currentTime, 47, accuracy: 0.1)
+        guard case .shelf(let id, false) = entry(.spokenWord)?.destination else { return XCTFail("Missing book progress") }
+        let match = await SpokenWordCatalogShelf.resolveBookSongs(id: id, preferred: .books, in: library)
+        let found = try XCTUnwrap(match)
+        XCTAssertEqual(found.book.resumeItemID, chapter.id)
+        XCTAssertEqual(try XCTUnwrap(found.book.resumeItem?.position), 91, accuracy: 0.1)
+
+        player.setQueue([songs[0]], startAt: 0)
+        player.currentSong = songs[0]
+        player.currentTime = 28
+        player.setQueue(chapters, startAt: 0)
+        player.currentSong = chapters[0]
+        let single = await player.resumeCarPlayMusic(startPlayback: false)
+        XCTAssertTrue(single)
+        XCTAssertEqual(player.currentSong?.id, songs[0].id)
+        XCTAssertEqual(player.currentTime, 28, accuracy: 0.1)
+        XCTAssertEqual(store.memory?.snapshot.queueSongIDs, songs.map(\.id))
+        XCTAssertEqual(store.memory?.snapshot.currentTime, 47)
+        await store.waitForPendingPersistence()
+        let reopened = MusicSessionMemoryStore(defaults: defaults, url: directory.appendingPathComponent("songs.json"))
+        await reopened.waitForStartupResumeTarget()
+        XCTAssertEqual(reopened.carPlaySingle?.snapshot.currentTime, 28)
+        reopened.removeSongs(withIDs: [songs[0].id])
+        XCTAssertNil(reopened.carPlaySingle)
+        XCTAssertEqual(reopened.memory?.snapshot.currentSongID, songs[1].id)
+        await reopened.waitForPendingPersistence()
+    }
 
     func testCarPlayListsHomeFoldersAndSearchFromTheCatalogEqualTheModel() async throws {
         let prefix = "c2-lists"

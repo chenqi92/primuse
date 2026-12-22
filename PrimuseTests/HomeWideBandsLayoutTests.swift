@@ -51,14 +51,95 @@ final class HomeWideBandsLayoutTests: XCTestCase {
         XCTAssertEqual(probe.containerHeight, 240)
     }
 
-    /// 手机首页的区块一次建好，视口下面的也建。区块要等数据到了才有高度，放进惰性列表就会滑出即拆、滑回再建，
-    /// 高度来回变：构建 151 这样做以后，iOS 27.2、27.3 真机上首页一滑就反复重排，界面卡死、放着的歌断音。
+    /// 没有可靠高度时，连视口下方也当场建好，不能让零高度的区块在滑动中反复拆建。
     func testPhoneHomeBuildsSectionsBelowTheViewportUpFront() async throws {
         let probe = BandsProbe()
         let blocks = HomeSectionKind.allCases.prefix(8).map { BandsBlock(section: $0, height: 400, isFull: nil) }
         try await host(PhoneStagedHarness(probe: probe, blocks: blocks), size: CGSize(width: 390, height: 844))
         XCTAssertEqual(Set(probe.frames.keys), Set(blocks.map(\.id)), "视口下面的区块也要建出来")
         XCTAssertEqual(probe.frames[blocks[7].id]?.minY, 7 * (400 + 24))
+    }
+
+    func testPhoneTabHomeKeepsOffscreenRowsAfterFirstApproach() async throws {
+        let sections: [HomeSectionKind] = [.startListening, .albumPick, .quickAccess, .forYou, .radio, .folders]
+        var appearances = 0
+        var removals = 0
+        let owner = HomeRefreshCoordinator()
+        let estimate: @MainActor (HomeSectionKind) -> CGFloat? = { _ in 400 }
+        let context = HomeFaceStaging.Context(
+            face: "home.phone.tabs", scrollOffset: 0, viewportHeight: 600, canvasWidth: 390, isEnabled: true,
+            estimatedHeight: HomeFaceStaging.loadsOnApproach ? estimate : nil, tabOwner: owner
+        )
+        let view = ScrollView {
+            HomeStagedSections(layout: AnyLayout(HomeSingleColumnSectionsLayout(spacing: 24)),
+                               sections: sections, staging: context) { section in
+                if section == .folders {
+                    // 数据到达后真实行高小于占位高度。滚回首屏时应保持实测高度。
+                    Color.blue.frame(height: 268)
+                        .onAppear { appearances += 1 }
+                        .onDisappear { removals += 1 }
+                } else {
+                    Color.red.frame(height: 400)
+                }
+            }
+            .modifier(HomeScrollContentSpace(bottomPadding: 0))
+        }
+        try await host(view, size: CGSize(width: 390, height: 600))
+        func scrollView(in view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            for child in view.subviews {
+                if let scroll = scrollView(in: child) { return scroll }
+            }
+            return nil
+        }
+        let root = try XCTUnwrap(window?.rootViewController?.view)
+        let scroll = try XCTUnwrap(scrollView(in: root))
+        let resolved: CGFloat = 5 * (400 + 24) + 268
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(appearances, PMFoldableDevice.isFoldable ? 1 : 0)
+        XCTAssertEqual(scroll.contentSize.height, PMFoldableDevice.isFoldable ? resolved : resolved + 132, accuracy: 1)
+        for _ in 0..<2 {
+            scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height - scroll.bounds.height), animated: false)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(appearances, 1)
+            scroll.setContentOffset(.zero, animated: false)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(removals, 0)
+            XCTAssertEqual(scroll.contentSize.height, resolved, accuracy: 1)
+        }
+        // 离开标签时只回收远处的区块。再次滚近要能补齐，过程中占位不能跳回估高。
+        TabSwitchFadeThrough.begin(from: 0, to: 3, home: owner)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(removals, PMFoldableDevice.isFoldable ? 0 : 1)
+        XCTAssertEqual(scroll.contentSize.height, resolved, accuracy: 1)
+        scroll.setContentOffset(CGPoint(x: 0, y: resolved - scroll.bounds.height), animated: false)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(appearances, PMFoldableDevice.isFoldable ? 1 : 2)
+        XCTAssertEqual(scroll.contentSize.height, resolved, accuracy: 1)
+    }
+
+    func testLeavingTabMidListKeepsTheScrollAnchorAndNearRows() {
+        let owner = HomeRefreshCoordinator()
+        let context = HomeFaceStaging.Context(
+            face: "home.phone.middle", scrollOffset: 0, viewportHeight: 600, canvasWidth: 390,
+            isEnabled: true, estimatedHeight: { _ in 400 }, tabOwner: owner
+        )
+        let sections: [HomeSectionKind] = [.startListening, .albumPick, .quickAccess, .forYou, .radio, .folders]
+        let memory = HomeFaceStagingMemory()
+        let session = HomeFaceStagingSession(context: context, sections: sections, memory: memory)
+        owner.tabSections = session
+        owner.scrollY = 800
+        for (index, section) in sections.enumerated() {
+            session.approach(section)
+            let frame = CGRect(x: 0, y: index * 420, width: 390, height: 380)
+            session.record(section, frame: frame, memory: memory)
+        }
+        TabSwitchFadeThrough.begin(from: 0, to: 0, home: owner)
+        XCTAssertTrue(session.isBuilt(.folders))
+        TabSwitchFadeThrough.begin(from: 0, to: 3, home: owner)
+        XCTAssertTrue(sections.dropLast().allSatisfy { session.isBuilt($0) })
+        XCTAssertFalse(session.isBuilt(.folders))
+        XCTAssertEqual(session.placeholderHeight(.folders), 380)
     }
 
     func testMarksOutsideEachBlockViewAreRead() async throws {

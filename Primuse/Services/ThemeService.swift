@@ -577,8 +577,8 @@ extension ThemeService {
         identity: String
     ) {
         let legibleAccent = Self.legibleAccent(result.accent)
-        lyricsArtworkTint = Self.lyricsTint(from: result.accent)
         withAnimation(.easeInOut(duration: 0.6)) {
+            lyricsArtworkTint = Self.lyricsTint(from: result.accent)
             coverLiquidPalette = liquidPalette
             progressArtworkGradient = progressGradient
             artworkAccentColor = result.accent

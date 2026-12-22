@@ -148,6 +148,9 @@ extension AudioPlayerService {
         stopTimeUpdater()
         radioPlaybackController.stop()
         rememberCurrentPodcastQueue()
+        #if os(iOS)
+        rememberSingleSongForCarPlay()
+        #endif
         rememberCurrentMusicQueue()
         remembersMusicQueue = false
 

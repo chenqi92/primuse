@@ -102,6 +102,13 @@ struct TVSettingsAboutPane: View, TVSettingsRowBuilding {
                    note: .app("tv_settings_context_rate")) {
                 openURL(PrimuseAppStore.reviewURL)
             }
+            if DeveloperTipStore.shared.isAvailable {
+                settingDivider
+                navRow("heart", String(localized: "developer_tips"), "", note: .app("developer_tips_note")) {
+                    pageState.showsDeveloperTips = true
+                }
+                .accessibilityIdentifier("settings.about.developerTips")
+            }
             settingDivider
             navRow(
                 "stethoscope",
@@ -131,6 +138,7 @@ struct TVSettingsAboutPane: View, TVSettingsRowBuilding {
                 .accessibilityIdentifier("settings.about.buildNotes")
             }
         }
+        .loadDeveloperTips()
         .onDisappear { iconEasterEgg = AppIconEasterEggTrigger() }
     }
 }

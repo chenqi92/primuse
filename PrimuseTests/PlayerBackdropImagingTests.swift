@@ -758,18 +758,18 @@ final class PlayerBackdropImagingTests: XCTestCase {
         let suite = "HomeCarouselRotation.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
-        let library = MusicLibrary(storageDirectory: directory, startsPreparing: true)
-        let player = AudioPlayerService(
-            playbackSettings: PlaybackSettingsStore(defaults: defaults),
-            activateAudioSession: { _ in }
-        )
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = makePlaylistFixtureLibrary(at: directory, startsPreparing: true)
+        let player = AudioPlayerService(playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                                        activateAudioSession: { _ in })
         let songs = (0..<20).map {
             Song(id: "carousel-\($0)", title: "Paper Lantern \($0)", fileFormat: .mp3,
                  filePath: "", sourceID: suite)
         }
         let fixture = HomeCarouselTestData(songs: songs)
         var builtCards = 0
-        HomeHeroCarouselDiagnostics.didBuildCard = { builtCards += 1 }
+        var builtIDs = Set<String>() // 计数口全进程共用，测试宿主自己的首页也在报：只算这一轮播的卡片。
+        HomeHeroCarouselDiagnostics.didBuildCard = { if $0.hasPrefix("carousel-") { builtCards += 1; builtIDs.insert($0) } }
         let host = UIHostingController(rootView:
             GeometryReader { geometry in
                 HomeHeroCarousel(
@@ -797,7 +797,6 @@ final class PlayerBackdropImagingTests: XCTestCase {
             window.isHidden = true
             previousWindow?.makeKeyAndVisible()
             defaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: directory)
         }
 
         var scrollIdentity: ObjectIdentifier?
@@ -814,6 +813,7 @@ final class PlayerBackdropImagingTests: XCTestCase {
             let carousel = try XCTUnwrap(scroll as? HomeHeroCarouselScrollView)
             let cards = scroll.subviews.filter { $0.accessibilityIdentifier == "home.hero.card" }
             XCTAssertEqual(cards.count, 13)
+            if scrollIdentity == nil { XCTAssertEqual(builtIDs.count, 9, "Only visible and adjacent cards mount on entry: \(builtIDs.sorted())") }
             let identities = Set(cards.map(ObjectIdentifier.init))
             if let cardIdentities { XCTAssertEqual(identities, cardIdentities) }
             else { cardIdentities = identities }

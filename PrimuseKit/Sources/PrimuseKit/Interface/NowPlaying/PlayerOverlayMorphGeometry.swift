@@ -69,6 +69,19 @@ public struct PlayerOverlayMorphGeometry {
     public let recessionTopInset: CGFloat
     public let recessionCornerRadius: CGFloat
 
+    /// Duo 内屏横握时，整页已在内容里给底部安全区留白。外层提议的高度在这段留白内
+    /// 变化时，内容和裁剪都贴着当前窗口，避免两栏跟着伸缩。
+    public static func canvasSize(
+        proposed: CGSize, window: CGSize, bottomInset: CGFloat, isExpandedPhone: Bool
+    ) -> CGSize {
+        guard isExpandedPhone, window.width > window.height, window.height > 0,
+              proposed.width > proposed.height, proposed.height > 0,
+              abs(proposed.width - window.width) <= 1,
+              bottomInset.isFinite, bottomInset > 0,
+              abs(proposed.height - window.height) <= bottomInset else { return proposed }
+        return CGSize(width: proposed.width, height: window.height)
+    }
+
     public static func isFullWidthBar(capsule: CGRect, container: CGSize) -> Bool {
         let width = max(container.width, 1)
         return capsule.minX <= 2 && capsule.maxX >= width - 2

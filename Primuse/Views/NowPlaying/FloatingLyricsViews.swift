@@ -26,48 +26,45 @@ struct FloatingLyricsRootModifier: ViewModifier {
     }
 }
 
-struct MiniPlayerLyricsSubtitle: View {
-    let artist: String
-    @Environment(AudioPlayerService.self) private var player
+struct MiniPlayerLyricsToggles: View {
+    let inMenu: Bool
     @AppStorage(PlayerAppearancePreferences.miniPlayerLyricsKey) private var enabled = false
-    /// 这首歌的逐行歌词正在迷你条上走。
-    private var followsLyrics: Bool {
-        let lyrics = FloatingLyricsService.shared
-        return enabled && lyrics.songID == player.currentSong?.id && lyrics.hasTimedLyrics
-    }
-    private var text: String {
-        followsLyrics ? FloatingLyricsService.shared.presentation.current ?? artist : artist
-    }
+    @AppStorage(PlayerAppearancePreferences.miniPlayerArtistInGapsKey) private var showsArtistInGaps = false
+
     var body: some View {
-        let line = text
-        // 没有歌手名、也没有在走的逐行歌词时不占这一行：空着一行会把歌名顶上去，看着像歌词没出来。
-        // 逐行歌词在走时前奏、间奏里照样留着这一行，换句时歌名不上下跳。
-        if !line.isEmpty || followsLyrics {
-            Text(verbatim: line)
-                .font(.caption2)
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
-                .contentTransition(.opacity)
-                .accessibilityIdentifier("miniPlayerLyricLine")
+        let toggle = Toggle(isOn: $enabled) {
+            Label("mini_player_show_lyrics", systemImage: "captions.bubble")
+        }
+        .accessibilityIdentifier("miniPlayerLyricsToggle")
+        if inMenu {
+            toggle
+        } else {
+            toggle.settingsAnchor("player.miniPlayerLyrics")
+        }
+        if enabled {
+            Toggle(isOn: $showsArtistInGaps) {
+                Label("mini_player_show_artist_in_gaps", systemImage: "person")
+            }
+            .accessibilityIdentifier("miniPlayerArtistInGapsToggle")
         }
     }
 }
 
 struct FloatingLyricsMenuItems: View {
+    var item: NowPlayingMenuItem? = nil
     @Environment(AudioPlayerService.self) private var player
-    @AppStorage(PlayerAppearancePreferences.miniPlayerLyricsKey) private var miniLyrics = false
     @AppStorage(NowPlayingControlLayout.musicStorageKey) private var controlsStorage = ""
 
-    private var layout: NowPlayingControlLayout { .decode(controlsStorage) }
+    private func shows(_ option: NowPlayingMenuItem) -> Bool {
+        (item == nil || item == option) && NowPlayingControlLayoutCache.layout(for: controlsStorage).showsMenuItem(option)
+    }
 
     var body: some View {
         if player.currentSong != nil, !player.currentItemIsSpokenWord, !player.isLiveRadio {
-            if layout.showsMenuItem(.miniPlayerLyrics) {
-                Toggle(isOn: $miniLyrics) {
-                    Label("mini_player_show_lyrics", systemImage: "captions.bubble")
-                }
+            if shows(.miniPlayerLyrics) {
+                MiniPlayerLyricsToggles(inMenu: true)
             }
-            if layout.showsMenuItem(.floatingLyrics), LyricsPictureInPicture.isSupported,
+            if shows(.floatingLyrics), LyricsPictureInPicture.isSupported,
                !player.isMusicVideoPlaybackActive {
                 Button { LyricsPictureInPicture.shared.showsPreview = true } label: {
                     Label("lyrics_pip_title", systemImage: "pip")

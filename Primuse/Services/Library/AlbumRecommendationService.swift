@@ -231,8 +231,9 @@ extension AlbumRecommendationService {
         let releaseCountAtStart = indexReleaseCount
 
         refreshTask = Task { @MainActor [weak self, weak library] in
-            // 播放记录按内容判定要一批读歌,在主线程外做(冷启动时在主线程上要卡两三百毫秒)。
-            let history = await PlayHistoryStore.shared.musicEntriesOffTheMain()
+            #if os(iOS)
+            await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
+            #endif
             let cancelled = OSAllocatedUnfairLock(initialState: false)
             let isCancelled: @Sendable () -> Bool = { cancelled.withLock { $0 } }
             var outcome: RefreshResult??
@@ -242,7 +243,8 @@ extension AlbumRecommendationService {
             } else {
                 resolvedReader = await library?.catalogReaderCaughtUp()
             }
-            if let resolvedReader {
+            if !Task.isCancelled, let resolvedReader {
+                let history = await PlayHistoryStore.shared.musicEntriesOffTheMain()
                 do {
                     if needsCatalogVisibilityVerify, !existingPickAlbumIDs.isEmpty {
                         let allStillVisible = try await resolvedReader.read(qos: .utility) { catalog in

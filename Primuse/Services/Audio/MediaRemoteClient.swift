@@ -9,7 +9,6 @@ protocol MediaRemoteControlling: AnyObject {
 
     func setSupportedPlaybackRates(_ rates: [Float])
     func setSkipIntervals(forward: Int, backward: Int)
-    func setSkipCommandsEnabled(forward: Bool, backward: Bool)
     func applyCommandAvailability(_ availability: AudioPlayerService.RemoteCommandAvailability)
 
     func registerPlayTarget(_ handler: @escaping @MainActor () -> MPRemoteCommandHandlerStatus)
@@ -74,12 +73,6 @@ final class SystemMediaRemoteClient: MediaRemoteControlling {
         if center.skipBackwardCommand.preferredIntervals != [backwardNumber] {
             center.skipBackwardCommand.preferredIntervals = [backwardNumber]
         }
-    }
-
-    func setSkipCommandsEnabled(forward: Bool, backward: Bool) {
-        let center = commandCenter()
-        center.skipForwardCommand.isEnabled = forward
-        center.skipBackwardCommand.isEnabled = backward
     }
 
     func applyCommandAvailability(_ availability: AudioPlayerService.RemoteCommandAvailability) {

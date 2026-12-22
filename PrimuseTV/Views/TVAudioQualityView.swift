@@ -122,6 +122,7 @@ struct TVAudioDetailsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(TVTuningView.pinKey) private var pinTuning = false
     @State private var showsTuning = false
+    @State private var inspection: TrackInspectionRequest?
     @State private var output = Output.current
     @State private var nativeChannels: String?
     @State private var routeRevision = 0
@@ -151,7 +152,7 @@ struct TVAudioDetailsView: View {
 
     var body: some View {
         let np = store.nowPlaying
-        let song = store.library.song(id: np.songID)
+        let song = store.playableSong(id: np.songID)
         let decoded = store.engine.decodedAudioInfo
         let info = TVPlaybackAudioInfo(playing: np, song: song, decoded: decoded)
         let gain = store.replayGainPlaybackInfo
@@ -190,6 +191,13 @@ struct TVAudioDetailsView: View {
                     }
                     HStack(spacing: 24) {
                         Spacer()
+                        if let song, store.currentSongID == song.id, !store.isLiveRadio, !store.currentItemIsSpokenWord,
+                           !store.isMusicVideoPlaybackActive, !store.isMedleyActive, TrackInspectionRequest.supports(song) {
+                            TVPillButton(title: String(localized: "inspection_title"), systemImage: "waveform.badge.magnifyingglass") {
+                                inspection = TrackInspectionRequest(song: song)
+                            }
+                            .accessibilityIdentifier("nowPlaying.inspectTrack")
+                        }
                         if pinTuning, store.engine.supportsDSP, !store.currentItemIsSpokenWord {
                             TVPillButton(title: PMString("ext.tv.tune.title"), systemImage: "slider.horizontal.2.square") {
                                 showsTuning = true
@@ -235,6 +243,9 @@ struct TVAudioDetailsView: View {
             nativeChannels = TVAudioChannels.text(format: AVAudioFormat(cmAudioFormatDescription: description))
         }
         .onExitCommand { dismiss() }
+        .tvFullScreenCover(item: $inspection) { item in
+            TrackInspectionScreen(request: item) { inspection = nil }
+        }
         .tvFullScreenCover(isPresented: $showsTuning) { TVTuningView(sound: .shared) }
     }
 

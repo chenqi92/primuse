@@ -9,19 +9,19 @@ final class SongLocationUITests: XCTestCase {
     func testFolderModeOpensContainingDirectoryAndLocatesAgain() {
         let app = launch("songs", folders: true)
         defer { app.terminate() }
-        // 四颗键收在系统菜单「⋯」里：随机与目录 / 平铺在菜单顶上那一排，点一项菜单就收起。
-        XCTAssertFalse(app.navigationBars.buttons["libraryBrowseMode.toggle"].exists)
         openMoreMenu(app)
-        XCTAssertTrue(app.buttons["songList.shuffleAll"].firstMatch.waitForExistence(timeout: 5))
-        let browse = app.buttons["libraryBrowseMode.toggle"].firstMatch
-        XCTAssertTrue(browse.exists)
-        browse.tap()
+        XCTAssertFalse(app.navigationBars.buttons["libraryBrowseMode.toggle"].exists)
+        XCTAssertTrue(app.buttons["平铺"].firstMatch.waitForExistence(timeout: 5))
+        let shuffle = app.buttons["随机播放"].firstMatch
+        XCTAssertTrue(shuffle.exists)
+        XCTAssertEqual(shuffle.frame.midY, app.buttons["平铺"].firstMatch.frame.midY, accuracy: 2)
+        app.buttons["平铺"].firstMatch.tap()
         XCTAssertTrue(app.buttons["songRow.location-0"].firstMatch.waitForExistence(timeout: 10))
         openMoreMenu(app)
-        XCTAssertTrue(browse.waitForExistence(timeout: 5))
-        browse.tap()
+        XCTAssertTrue(app.buttons["目录"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["目录"].firstMatch.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "libraryFolderNode.source.")).firstMatch.waitForExistence(timeout: 10))
-        locateAndVerify(app, viaMoreMenu: true)
+        locateAndVerify(app)
         XCTAssertTrue(app.navigationBars["Album"].exists)
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
         locateAndVerify(app)
@@ -79,10 +79,10 @@ final class SongLocationUITests: XCTestCase {
         let app = launch("songs")
         defer { app.terminate() }
         dismissStoredSourceAuthenticationAlerts(in: app)
-        locateAndVerify(app, viaMoreMenu: true)
+        locateAndVerify(app)
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
-        locateAndVerify(app, viaMoreMenu: true)
+        locateAndVerify(app)
         attach(app, "song-location-large-library")
     }
 
@@ -99,13 +99,13 @@ final class SongLocationUITests: XCTestCase {
                                           ("timeline", "dark"), ("timeline", "light")] {
             let app = launch("songs", appearance: appearance, colorScheme: colorScheme)
             defer { app.terminate() }
-            tapLocate(app, viaMoreMenu: true)
+            tapLocate(app)
             let row = app.buttons["songRow.location-3990"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 15))
             let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)
             wait(for: [visible], timeout: 15)
             let originalFrame = row.frame
-            tapLocate(app, viaMoreMenu: true)
+            tapLocate(app)
             attach(app, "location-emphasis-\(appearance)-\(colorScheme)")
             XCTAssertEqual(row.frame.midY, originalFrame.midY, accuracy: 1,
                 "Repeating location should emphasize the visible song without scrolling it")
@@ -119,7 +119,7 @@ final class SongLocationUITests: XCTestCase {
                                           ("timeline", "light"), ("timeline", "dark")] {
             let app = launch("songs", appearance: appearance, colorScheme: colorScheme)
             defer { app.terminate() }
-            tapLocate(app, viaMoreMenu: true)
+            tapLocate(app)
             let row = app.buttons["songRow.location-3990"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 15))
             let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)
@@ -151,14 +151,14 @@ final class SongLocationUITests: XCTestCase {
             app.terminate()
         }
         chooseAppearance("列表", in: app)
-        tapLocate(app, viaMoreMenu: true)
+        tapLocate(app)
         let row = app.buttons["songRow.location-3990"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["song.actions.location-3990"].waitForExistence(timeout: 5))
 
         for title in ["封面", "时间线"] {
             chooseAppearance(title, in: app)
-            tapLocate(app, viaMoreMenu: true)
+            tapLocate(app)
             XCTAssertTrue(row.waitForExistence(timeout: 15))
             let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)
             wait(for: [visible], timeout: 15)
@@ -194,7 +194,7 @@ final class SongLocationUITests: XCTestCase {
     private func assertDecorativeAppearance(_ appearance: String) {
         let app = launch("songs", appearance: appearance)
         defer { app.terminate() }
-        tapLocate(app, viaMoreMenu: true)
+        tapLocate(app)
         let row = app.buttons["songRow.location-3990"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: row)
@@ -242,19 +242,17 @@ final class SongLocationUITests: XCTestCase {
         let app = launch(page, coverWall: coverWall)
         defer { app.terminate() }
         dismissStoredSourceAuthenticationAlerts(in: app)
-        locateAndVerify(app, viaMoreMenu: true)
+        locateAndVerify(app)
         let originalFrame = targetRow(app).frame
-        locateAndVerify(app, viaMoreMenu: true)
+        locateAndVerify(app)
         XCTAssertEqual(targetRow(app).frame.midY, originalFrame.midY, accuracy: 1,
                        "Locating a visible song must not move the list")
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
         app.scrollViews.firstMatch.swipeDown(velocity: .fast)
-        locateAndVerify(app, viaMoreMenu: true)
+        locateAndVerify(app)
         attach(app, "song-location-\(page)")
     }
 
-    /// 顶栏恰好四颗键时只剩一颗系统菜单「⋯」（`toolbar.actions.more`），别的键在菜单顶上那一排。
-    /// 它只在定位可用时出现，所以等它出来也就等到了能定位。点一项菜单就收起，下一项要再打开。
     private func openMoreMenu(_ app: XCUIApplication) {
         let more = app.buttons["toolbar.actions.more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 30))
@@ -280,23 +278,21 @@ final class SongLocationUITests: XCTestCase {
         let bar = app.navigationBars.firstMatch
         let more = bar.buttons["toolbar.actions.more"]
         XCTAssertTrue(more.waitForExistence(timeout: 15))
-        for id in ["songList.locateCurrent", "playlistDetail.find", "playlistDetail.sort", "playlistDetail.more"] {
+        let locate = bar.buttons["songList.locateCurrent"]
+        XCTAssertTrue(locate.isHittable)
+        XCTAssertLessThan(locate.frame.midX, more.frame.midX)
+        for id in ["playlistDetail.find", "playlistDetail.sort", "playlistDetail.more"] {
             XCTAssertFalse(bar.buttons[id].exists, id)
         }
 
-        // 定位、找歌排在菜单顶上那一排，排序是下面一组里的子菜单，再往下是原来的菜单内容。
         more.tap()
-        let locate = app.buttons["songList.locateCurrent"].firstMatch
-        let find = app.buttons["playlistDetail.find"].firstMatch
+        let find = app.buttons["查找"].firstMatch
         let sort = app.buttons["排序方式"].firstMatch
         let export = app.buttons["导出"].firstMatch
-        XCTAssertTrue(locate.waitForExistence(timeout: 5))
-        XCTAssertTrue(find.exists)
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
         XCTAssertTrue(sort.exists)
         XCTAssertTrue(export.exists)
-        XCTAssertEqual(locate.frame.midY, find.frame.midY, accuracy: 2, "Shortcuts share the top row")
-        XCTAssertLessThan(locate.frame.midX, find.frame.midX)
-        XCTAssertLessThan(locate.frame.maxY, sort.frame.midY)
+        XCTAssertLessThan(find.frame.maxY, sort.frame.midY)
         XCTAssertLessThan(sort.frame.midY, export.frame.midY)
         attach(app, "playlist-more-menu")
 
@@ -317,18 +313,17 @@ final class SongLocationUITests: XCTestCase {
         defer { app.terminate() }
         dismissStoredSourceAuthenticationAlerts(in: app)
         openMoreMenu(app)
-        let find = app.buttons["playlistDetail.find"].firstMatch
+        let find = app.buttons["查找"].firstMatch
         XCTAssertTrue(find.waitForExistence(timeout: 5))
         find.tap()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("Track 0001\n")
-        // 定位在系统菜单里点，「清除筛选并定位」由歌单页弹出。
-        tapLocate(app, viaMoreMenu: true)
+        tapLocate(app)
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
         app.alerts.buttons["取消"].tap()
         XCTAssertEqual(field.value as? String, "Track 0001")
-        tapLocate(app, viaMoreMenu: true)
+        tapLocate(app)
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
         app.alerts.buttons["清除筛选并定位"].tap()
         XCTAssertTrue(targetRow(app).waitForExistence(timeout: 12))
@@ -351,13 +346,15 @@ final class SongLocationUITests: XCTestCase {
         let bar = app.navigationBars.firstMatch
         openMoreMenu(app)
         XCTAssertFalse(bar.buttons["smartPlaylist.find"].exists)
-        XCTAssertTrue(app.buttons["smartPlaylist.pinIntent"].firstMatch.waitForExistence(timeout: 5))
+        let pin = app.buttons.matching(NSPredicate(format: "label IN %@", ["钉选", "取消钉选"])).firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        XCTAssertEqual(pin.frame.midY, app.buttons["查找"].firstMatch.frame.midY, accuracy: 2)
         XCTAssertTrue(app.buttons["编辑智能歌单"].firstMatch.exists)
-        app.buttons["smartPlaylist.find"].firstMatch.tap()
+        app.buttons["查找"].firstMatch.tap()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("Track 0001\n")
-        tapLocate(app, viaMoreMenu: true)
+        tapLocate(app)
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
         app.alerts.buttons["清除筛选并定位"].tap()
         XCTAssertTrue(targetRow(app).waitForExistence(timeout: 15))
@@ -454,8 +451,7 @@ final class SongLocationUITests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", "正在播放:")).firstMatch
         XCTAssertTrue(mini.waitForExistence(timeout: 30))
         mini.tap()
-        let more = app.buttons["nowPlaying.more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        guard let more = app.buttons.matching(identifier: "nowPlaying.more").soleHittableButton(timeout: 10) else { return }
         more.tap()
         let reveal = app.buttons["在资料库中显示"]
         XCTAssertTrue(reveal.waitForExistence(timeout: 5))
@@ -583,16 +579,15 @@ final class SongLocationUITests: XCTestCase {
         return app.scrollViews.staticTexts["Track \(index)"].firstMatch
     }
 
-    /// `viaMoreMenu`：顶栏四颗键收成了一颗「⋯」，定位在菜单顶上那一排，先打开菜单再点。
-    private func tapLocate(_ app: XCUIApplication, viaMoreMenu: Bool = false) {
-        if viaMoreMenu { openMoreMenu(app) }
-        let locate = app.buttons["songList.locateCurrent"].firstMatch
-        XCTAssertTrue(locate.waitForExistence(timeout: viaMoreMenu ? 5 : 30))
+    private func tapLocate(_ app: XCUIApplication) {
+        let locate = app.navigationBars.buttons["songList.locateCurrent"].firstMatch
+        XCTAssertTrue(locate.waitForExistence(timeout: 30))
+        XCTAssertTrue(locate.isHittable)
         locate.tap()
     }
 
-    private func locateAndVerify(_ app: XCUIApplication, viaMoreMenu: Bool = false) {
-        tapLocate(app, viaMoreMenu: viaMoreMenu)
+    private func locateAndVerify(_ app: XCUIApplication) {
+        tapLocate(app)
         XCTAssertTrue(targetRow(app).waitForExistence(timeout: 15))
         assertTargetVisible(app)
     }
