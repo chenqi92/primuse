@@ -369,8 +369,15 @@ final class FullscreenOrientationUITests: XCTestCase {
                     && abs(mini.frame.midX - inline.midX) <= 1
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: 6), .completed)
-            app.swipeDown()
-            app.tabBars.buttons["首页"].tap()
+            // 设置列表较长时，一次下滑可能还没让系统展开底栏。
+            let home = app.tabBars.buttons["首页"].firstMatch
+            for _ in 0..<4 {
+                app.swipeDown()
+                if home.waitForExistence(timeout: 1), home.isHittable { break }
+            }
+            XCTAssertTrue(home.exists && home.isHittable, app.tabBars.debugDescription)
+            home.tap()
+            XCTAssertTrue(home.wait(for: \.isSelected, toEqual: true, timeout: 5))
         }
     }
 

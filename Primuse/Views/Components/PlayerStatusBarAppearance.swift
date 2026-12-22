@@ -707,7 +707,7 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
         /// false 会让 SwiftUI 一直不给里面的控件生成辅助功能元素，读屏和语音控制都看不到播放页。
         private var resolvedEnvironment: EnvironmentValues {
             var values = environment
-            values.accessibilityEnabled = environment.accessibilityEnabled || hostAccessibilityEnabled
+            values.accessibilityEnabled = scene.isExposed && (environment.accessibilityEnabled || hostAccessibilityEnabled)
             return values
         }
 
@@ -753,6 +753,7 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
         context.coordinator.recordInitialMount(content: content, signature: signature)
         let scene = context.coordinator.scene
         scene.phase = context.environment.scenePhase
+        scene.isExposed = isInteractive
         let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment, scene: scene))
         motion.capsule = capsule
         motion.containerSize = containerSize
@@ -767,6 +768,7 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
     func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
         let scene = context.coordinator.scene
         if scene.phase != context.environment.scenePhase { scene.phase = context.environment.scenePhase }
+        if scene.isExposed != isInteractive { scene.isExposed = isInteractive }
         let signature = PlayerHostEnvironmentSignature(context.environment)
         if context.coordinator.shouldAssignRoot(content: content, signature: signature) {
             controller.rootView = Root(content: content, environment: context.environment, scene: scene)

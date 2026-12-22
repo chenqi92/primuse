@@ -567,14 +567,17 @@ final class SettingsInfoButtonUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let downloads = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '离线下载'"))
-            .firstMatch
+        // 分区标题旁的说明按钮也以「离线下载」开头，按标识找真正的入口。
+        let downloads = app.buttons["storage.offlineDownloads"].firstMatch
         XCTAssertTrue(downloads.waitForExistence(timeout: 25))
         app.swipeUp()
         for _ in 0..<4 where !downloads.isHittable { app.swipeUp() }
         downloads.tap()
+        XCTAssertTrue(app.navigationBars["离线下载"].waitForExistence(timeout: 10), app.debugDescription)
         let edit = app.navigationBars.buttons["编辑"]
         guard edit.waitForExistence(timeout: 5) else {
+            let empty = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '还没有离线下载的歌曲'")).firstMatch
+            XCTAssertTrue(empty.exists, "Only an empty downloads page may skip: \(app.debugDescription)")
             throw XCTSkip("Requires at least one offline download in the test library")
         }
         let player = app.buttons["播放"]

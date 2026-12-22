@@ -465,6 +465,7 @@ struct PlayerCoveredHomeScope<Content: View>: View {
 @MainActor @Observable
 final class PlayerHostScene {
     var phase: ScenePhase = .inactive
+    var isExposed = false
 }
 
 struct PlayerHostSceneModifier: ViewModifier {

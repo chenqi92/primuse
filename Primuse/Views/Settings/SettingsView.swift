@@ -2954,7 +2954,7 @@ struct StorageManagementView: View {
                             .monospacedDigit()
                     }
                 }
-                .settingsAnchor("storage.offlineDownloads")
+                .accessibilityIdentifier("storage.offlineDownloads").settingsAnchor("storage.offlineDownloads")
 
                 Picker("offline_download_quality", selection: $settings.offlineDownloadQuality) {
                     ForEach(StreamQualityPreference.allCases, id: \.self) { quality in
