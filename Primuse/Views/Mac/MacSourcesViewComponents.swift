@@ -24,6 +24,18 @@ struct MacSourceCredentialAccess<Content: View>: View {
     }
 }
 
+struct MacSourceActionBar<Actions: View, Toggle: View>: View {
+    @ViewBuilder var actions: () -> Actions
+    @ViewBuilder var toggle: () -> Toggle
+
+    var body: some View {
+        HStack(spacing: 16) {
+            MacSearchFlowLayout(spacing: 6, rowSpacing: 6, constrainsItemWidth: true) { actions() }
+            toggle().fixedSize()
+        }
+    }
+}
+
 // MARK: - Pill button
 
 /// Small hover-aware text pill matching the design's `pm-mat-btn`. A standalone
@@ -44,11 +56,11 @@ struct MacPillButton: View {
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
             }
             .foregroundStyle(tint ?? PMColor.textMuted)
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .padding(.vertical, 4)
+            .frame(minHeight: 26)
             .background((tint ?? PMColor.text).opacity(isEnabled && hover ? 0.16 : 0.10), in: .rect(cornerRadius: 7))
             .opacity(isEnabled ? 1 : 0.45)
         }

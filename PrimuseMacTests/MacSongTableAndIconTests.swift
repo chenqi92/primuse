@@ -677,6 +677,24 @@ private final class MacWidgetArtworkTestLog: @unchecked Sendable {
 }
 
 @MainActor
+final class MacSourceActionBarTests: XCTestCase {
+    func testActionsWrapOnlyWhenTheyCannotFitBesideTheSwitch() {
+        let bar = MacSourceActionBar {
+            ForEach(0..<4) { _ in Color.clear.frame(width: 90, height: 26) }
+        } toggle: { Color.clear.frame(width: 32, height: 18) }
+        XCTAssertEqual(NSHostingView(rootView: bar.frame(width: 412)).fittingSize.height, 58, accuracy: 1)
+        XCTAssertEqual(NSHostingView(rootView: bar.frame(width: 460)).fittingSize.height, 26, accuracy: 1)
+    }
+
+    func testLongActionTitleWrapsBeforeReachingTheSwitch() {
+        let bar = MacSourceActionBar {
+            MacPillButton(title: "Synchronize the entire music library", systemImage: "arrow.clockwise") {}
+        } toggle: { Color.clear.frame(width: 32, height: 18) }
+        XCTAssertGreaterThan(NSHostingView(rootView: bar.frame(width: 190)).fittingSize.height, 26)
+    }
+}
+
+@MainActor
 final class MacPlayerFeedbackLayoutTests: XCTestCase {
     func testCommentsListOffersExport() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

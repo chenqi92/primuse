@@ -1,7 +1,7 @@
 import PrimuseKit
 import SwiftUI
 
-/// 有声书源的卡片按「几本书、几章」计数，别的源按歌曲数。
+/// 有声书源的卡片和概览按「几本书、几章」计数，别的源按歌曲数。
 /// 有声书源：源类型本身就是有声书服务器（Audiobookshelf、Ting Reader），或整个源的内容类型设成了有声书。
 @MainActor
 enum SourceCardCountStyle {
@@ -11,37 +11,37 @@ enum SourceCardCountStyle {
     }
 }
 
-/// 卡片数字条打头的计数：歌曲数；有声书源换成书数、章数两格，书在前。
-/// 扫描中显示已经扫到的条数，扫完回到曲库里的数目。停用的源不归书，书数写「—」，章数用源自己记的条数。
-/// 只有这一小块订阅扫描进度，卡片其余部分不跟着每帧重建。
+/// 卡片和概览共用内容计数。停用的源不归书，书数写「—」，章数用源自己记的条数。
 struct SourceSongCountMetric: View {
-    let source: MusicSource
+    enum Placement { case card, overview }
 
-    @Environment(ScanService.self) private var scanService
+    let source: MusicSource
+    var placement: Placement = .card
+
     @Environment(MusicLibrary.self) private var library
 
+    private var alignment: HorizontalAlignment { placement == .card ? .center : .leading }
+
     var body: some View {
-        let scanning = scanService.scanStates[source.id]
-        let scanned = scanning.flatMap { $0.isScanning || $0.canResume ? $0.scannedCount : nil }
         if SourceCardCountStyle.countsBooks(source) {
             let counts = LibraryCountsModel.spokenWordCounts(sourceID: source.id, in: library)
             SourceMetricTile(
                 value: counts.map { $0.books.formatted() } ?? "—",
                 label: String(localized: "source_card_metric_books"),
-                alignment: .center
+                alignment: alignment
             )
-            SourceMetricSeparator()
-            SourceMetricTile(
-                value: (scanned ?? counts?.chapters ?? source.songCount).formatted(),
-                label: String(localized: "chapters_title"),
-                alignment: .center
-            )
+            if placement == .card { SourceMetricSeparator() }
+            scanCount(counts?.chapters ?? source.songCount, label: String(localized: "chapters_title"))
         } else {
-            SourceMetricTile(
-                value: (scanned ?? source.songCount).formatted(),
-                label: String(localized: "tab_songs"),
-                alignment: .center
-            )
+            scanCount(source.songCount, label: String(localized: "tab_songs"))
+            if placement == .overview { SourceAlbumArtistMetrics(source: source) }
+        }
+    }
+
+    private func scanCount(_ settled: Int, label: String) -> some View {
+        SourceScanStateReader(sourceID: source.id) { scanning in
+            let scanned = scanning.flatMap { $0.isScanning || $0.canResume ? $0.scannedCount : nil }
+            SourceMetricTile(value: (scanned ?? settled).formatted(), label: label, alignment: alignment)
         }
     }
 }

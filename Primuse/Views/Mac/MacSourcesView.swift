@@ -450,6 +450,7 @@ struct MacSourcesView: View {
                     pill("source_card_open_library", systemImage: "music.note.list") { detailSource = source }
                 }
             }
+            .lineLimit(1)
 
             if source.connectionConfiguration != nil,
                source.connectionCandidates.isEmpty == false {
@@ -804,7 +805,7 @@ struct MacSourcesView: View {
 
     @ViewBuilder
     private func actionsRow(_ source: MusicSource, scanning: ScanService.ScanState?, dirs: [String]) -> some View {
-        HStack(spacing: 6) {
+        MacSourceActionBar {
             // Apple Music 没有连接器, 也就没有目录 / 扫描 / 体检 —— 它的"扫描"
             // 就是同步一次订阅资料库。
             if source.type == .appleMusic {
@@ -851,9 +852,7 @@ struct MacSourcesView: View {
 
             // 移除音乐源 —— 之前只藏在右键菜单里, 用户找不到; 这里给个显式入口。
             pill("delete", systemImage: "trash", tint: PMColor.bad) { sourceToDelete = source }
-
-            Spacer(minLength: 4)
-
+        } toggle: {
             macSwitch(sourceName: source.name, isOn: source.isEnabled) { setEnabled(source, $0) }
         }
     }

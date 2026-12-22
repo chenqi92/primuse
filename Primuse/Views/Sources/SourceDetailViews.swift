@@ -479,41 +479,40 @@ struct SourceOverviewPage: View {
     }
 }
 
-private struct SourceOverviewMetrics: View {
+struct SourceOverviewMetrics: View {
     let source: MusicSource
-
-    @Environment(MusicLibrary.self) private var library
-    /// 这个源在曲库里有几张专辑、几位艺人;后台数一次。
-    @State private var counts: (albums: Int, artists: Int)?
 
     var body: some View {
         HStack(spacing: 12) {
-            SourceScanStateReader(sourceID: source.id) { scanning in
-                let count = if let scanning, scanning.isScanning || scanning.canResume {
-                    scanning.scannedCount
-                } else {
-                    source.songCount
-                }
-                SourceMetricTile(value: count.formatted(), label: String(localized: "tab_songs"))
-            }
-            SourceMetricTile(
-                value: counts.map { $0.albums.formatted() } ?? "—",
-                label: String(localized: "tab_albums")
-            )
-            SourceMetricTile(
-                value: counts.map { $0.artists.formatted() } ?? "—",
-                label: String(localized: "tab_artists")
-            )
+            SourceSongCountMetric(source: source, placement: .overview)
             SourceMetricTile(
                 value: source.lastScannedAt.map(SourceDateText.relative) ?? "—",
                 label: String(localized: "source_overview_last_scan")
             )
         }
+    }
+}
+
+struct SourceAlbumArtistMetrics: View {
+    let source: MusicSource
+
+    @Environment(MusicLibrary.self) private var library
+    @State private var counts: (albums: Int, artists: Int)?
+
+    var body: some View {
+        SourceMetricTile(
+            value: counts.map { $0.albums.formatted() } ?? "—",
+            label: String(localized: "tab_albums")
+        )
         .task(id: source.songCount) {
             if let fromCatalog = await SourcePageCatalog.albumAndArtistCounts(sourceID: source.id, library: library) {
                 counts = fromCatalog
             }
         }
+        SourceMetricTile(
+            value: counts.map { $0.artists.formatted() } ?? "—",
+            label: String(localized: "tab_artists")
+        )
     }
 }
 

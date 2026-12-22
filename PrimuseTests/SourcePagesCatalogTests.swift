@@ -91,6 +91,61 @@ final class SourcePagesCatalogTests: LibraryReadyCatalogFixture {
         return manager
     }
 
+    #if os(iOS)
+    func testSourceOverviewShowsBookAndChapterCountsOnlyForAudiobookSources() async throws {
+        let source = MusicSource(name: "Books", type: .audiobookshelf, songCount: 1)
+        let book = Song(
+            id: "six-chapters", title: "Morning", albumTitle: "Morning", artistName: "Reader",
+            duration: 600, fileFormat: .m4a, filePath: "/Books/Morning.m4b", sourceID: source.id,
+            genre: "Audiobook", contentMetadata: SongContentMetadata(
+                isFileInspectionComplete: true, releaseType: "audiobook", embeddedChapterCount: 6
+            )
+        )
+        let (library, _) = try makeLaunchedTwin("overview", songs: Self.fixture(), extra: [book])
+        await library.waitForCatalogMirror()
+        let scan = ScanService(fileManager: ScanStateRootFileManager(root: directory))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        func show(_ source: MusicSource) {
+            let metrics = SourceOverviewMetrics(source: source).environment(library).environment(scan)
+            window.rootViewController = UIHostingController(rootView: metrics)
+            window.makeKeyAndVisible()
+        }
+        func shows(_ label: String, count: Int? = nil) -> Bool {
+            window.layoutIfNeeded()
+            return AccessibilityTreeForTests.first(in: window) { element in
+                guard let text = element.accessibilityLabel, text.contains(label) else { return false }
+                guard let count else { return true }
+                return text.contains(count.formatted()) || element.accessibilityValue == count.formatted()
+            } != nil
+        }
+
+        let books = String(localized: "source_card_metric_books")
+        let chapters = String(localized: "chapters_title")
+        let musicLabels = [String(localized: "tab_songs"), String(localized: "tab_albums"), String(localized: "tab_artists")]
+        show(source)
+        try await waitUntil("one book with six embedded chapters") { shows(books, count: 1) && shows(chapters, count: 6) }
+        XCTAssertTrue(shows(String(localized: "source_overview_last_scan")))
+        for label in musicLabels { XCTAssertFalse(shows(label), label) }
+
+        scan.scanStates[source.id] = .init(isScanning: true, scannedCount: 4)
+        try await waitUntil("scan progress") { shows(chapters, count: 4) }
+        scan.scanStates[source.id] = nil
+        try await waitUntil("settled chapter count") { shows(chapters, count: 6) }
+
+        show(MusicSource(id: Self.sourceA, name: "Music", type: .navidrome, songCount: 12))
+        try await waitUntil("music overview") { musicLabels.allSatisfy { shows($0) } }
+        XCTAssertFalse(shows(books))
+        XCTAssertFalse(shows(chapters))
+    }
+    #endif
+
     func testSourcePagesFromTheCatalogEqualTheModel() async throws {
         let prefix = "source-pages"
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
