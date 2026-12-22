@@ -148,7 +148,8 @@ public enum ServerCatalogAutoRefreshPolicy {
 
     /// A completed scan also starts the interval, including one resumed after
     /// relaunch. Failed probes retain their attempt time without advancing the
-    /// applied catalogue marker. When `interval` is `.onAppOpen`, cold launches
+    /// applied catalogue marker; a check still waiting for a usable answer does
+    /// not (`ServerCatalogCheckRounds`). When `interval` is `.onAppOpen`, cold launches
     /// check immediately while foreground returns and retries honor `checkCooldown`.
     public static func remainingCheckDelay(
         trigger: ServerCatalogRefreshTrigger,
@@ -226,6 +227,106 @@ public enum ServerCatalogAutoRefreshPolicy {
     public static func recordedIdentityMatches(_ recorded: String, source: MusicSource) -> Bool {
         recorded == routeIndependentIdentity(for: source)
             || recorded == identityFingerprint(scope: MusicSourceScopeFingerprint.make(for: source), type: source.type)
+    }
+}
+
+/// 服务器目录的一轮自动检查：从问服务器开始，到拿到能用的答复或明确问不到为止。
+///
+/// 所选间隔只从有结论的那一次算起。服务器还在扫描、App 中途离开前台、设备一时没条件做完，这一轮都还没有结论：
+/// 接着问仍是同一轮，只隔开 `followUpSpacing`，不再等满一个间隔。
+public struct ServerCatalogCheckRounds: Sendable, Equatable {
+    /// 同一轮里两次自动询问至少隔这么久，来回切换 App 不会连着问。
+    public static let followUpSpacing: TimeInterval = 60
+    /// 跟着服务器的扫描时，连续这么多次问不到就放下，等下一个间隔。
+    public static let maximumFollowUpFailures = 8
+
+    private struct OpenRound: Sendable, Equatable {
+        var askedAt: Date
+        var identity: String
+        var followsServerScan = false
+        var failureCount = 0
+    }
+
+    /// 每个源上一次有结论的检查是什么时候发起的。存盘，重启后间隔接着算。
+    public private(set) var concludedAt: [String: Date]
+    /// 那次检查用的是哪个登录。只在内存里：重新登录之后，旧密码那次失败不再占着间隔。
+    private var concludedIdentities: [String: String] = [:]
+    private var openRounds: [String: OpenRound] = [:]
+
+    public init(concludedAt: [String: Date] = [:]) {
+        self.concludedAt = concludedAt
+    }
+
+    /// 问过，但还没有结论。
+    public func isOpen(_ sourceID: String) -> Bool { openRounds[sourceID] != nil }
+
+    public mutating func ask(_ sourceID: String, identity: String, at now: Date = Date()) {
+        var round = openRounds[sourceID] ?? OpenRound(askedAt: now, identity: identity)
+        round.askedAt = now
+        round.identity = identity
+        openRounds[sourceID] = round
+    }
+
+    /// 服务器答复了。还在扫描的话，要等它扫完再比对。
+    public mutating func answer(_ sourceID: String, serverIsScanning: Bool) {
+        openRounds[sourceID]?.followsServerScan = serverIsScanning
+        openRounds[sourceID]?.failureCount = 0
+    }
+
+    /// 正等服务器扫完。这时本机的扫描先提交了也不算数：它读到的可能还是旧内容。
+    public func followsServerScan(_ sourceID: String) -> Bool {
+        openRounds[sourceID]?.followsServerScan == true
+    }
+
+    /// 没问到。平常问不到就等下一个间隔；正跟着服务器的扫描时先接着问，次数有上限。
+    public mutating func fail(_ sourceID: String) {
+        guard var round = openRounds[sourceID] else { return }
+        round.failureCount += 1
+        guard round.followsServerScan, round.failureCount < Self.maximumFollowUpFailures else {
+            return conclude(sourceID)
+        }
+        openRounds[sourceID] = round
+    }
+
+    /// 有结论了：间隔从这一轮最后一次询问算起。
+    public mutating func conclude(_ sourceID: String) {
+        guard let round = openRounds.removeValue(forKey: sourceID) else { return }
+        concludedAt[sourceID] = round.askedAt
+        concludedIdentities[sourceID] = round.identity
+    }
+
+    /// 用户关掉了自动刷新：没结论的这一轮不再跟，上次的结论照旧算数。
+    public mutating func abandon(_ sourceID: String) {
+        openRounds[sourceID] = nil
+    }
+
+    public mutating func forget(_ sourceID: String) {
+        openRounds[sourceID] = nil
+        concludedAt[sourceID] = nil
+        concludedIdentities[sourceID] = nil
+    }
+
+    /// 离下一次自动询问还有多久。`followsRequestedScan`：这次启动请服务器扫描过，正等它扫完，同样不等间隔。
+    public func remainingDelay(
+        for sourceID: String,
+        identity: String,
+        trigger: ServerCatalogRefreshTrigger,
+        followsRequestedScan: Bool = false,
+        lastScannedAt: Date?,
+        lastCheckedAt: Date?,
+        interval: SourceAutomaticRefreshInterval,
+        now: Date = Date()
+    ) -> TimeInterval {
+        guard trigger.honorsCooldown else { return 0 }
+        guard followsRequestedScan || isOpen(sourceID) else {
+            let sameLogin = (concludedIdentities[sourceID] ?? identity) == identity
+            return ServerCatalogAutoRefreshPolicy.remainingCheckDelay(
+                trigger: trigger, lastScannedAt: lastScannedAt, lastCheckedAt: lastCheckedAt,
+                lastAttemptAt: sameLogin ? concludedAt[sourceID] : nil, interval: interval, now: now
+            )
+        }
+        guard let askedAt = openRounds[sourceID]?.askedAt ?? concludedAt[sourceID] else { return 0 }
+        return min(Self.followUpSpacing, max(0, Self.followUpSpacing - now.timeIntervalSince(askedAt)))
     }
 }
 
@@ -314,6 +415,33 @@ public enum ServerCatalogRefreshWorkPolicy {
         guard !hasSeriousThermalPressure else { return .deferred(.thermalPressure) }
         guard !isPlaybackBusy else { return .deferred(.playbackActive) }
         return .allowed
+    }
+
+    /// 扫了一半的扫描能不能接着做。离开前台和放歌都不算理由：系统收回时间时由场景与后台任务的代码取消，
+    /// 能跑到这里就说明还有时间。重新开始（`isRunning == false`）只在前台。
+    /// 网络、电量、温度、空间照旧管着；用户自己点的扫描不因为走流量或低电量停在半路。
+    public static func continuationEligibility(
+        startedByUser: Bool,
+        isRunning: Bool,
+        applicationIsActive: Bool,
+        hasDeterminedNetwork: Bool,
+        isReachable: Bool,
+        isOnUnmeteredNetwork: Bool,
+        isLowPowerModeEnabled: Bool,
+        hasSeriousThermalPressure: Bool,
+        availableDiskBytes: Int64
+    ) -> ServerCatalogRefreshEligibility {
+        eligibility(
+            trigger: .retry,
+            applicationIsActive: applicationIsActive || isRunning,
+            hasDeterminedNetwork: hasDeterminedNetwork,
+            isReachable: isReachable,
+            isOnUnmeteredNetwork: isOnUnmeteredNetwork || startedByUser,
+            isLowPowerModeEnabled: isLowPowerModeEnabled && !startedByUser,
+            hasSeriousThermalPressure: hasSeriousThermalPressure,
+            availableDiskBytes: availableDiskBytes,
+            isPlaybackBusy: false
+        )
     }
 
     public static func eligibility(

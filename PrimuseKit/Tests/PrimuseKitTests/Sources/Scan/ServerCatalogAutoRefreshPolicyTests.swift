@@ -346,6 +346,163 @@ struct ServerCatalogAutoRefreshPolicyTests {
     }
 }
 
+@Suite struct ServerCatalogCheckRoundsTests {
+    private let asked = Date(timeIntervalSince1970: 100_000)
+    private let source = "navidrome"
+    private let login = "listener@home"
+    private let automatic: [ServerCatalogRefreshTrigger] = [.launch, .foreground, .retry]
+
+    private func delay(
+        _ rounds: ServerCatalogCheckRounds, _ trigger: ServerCatalogRefreshTrigger, after seconds: TimeInterval,
+        interval: SourceAutomaticRefreshInterval = .sixHours, followsRequestedScan: Bool = false, lastCheckedAt: Date? = nil,
+        identity: String? = nil
+    ) -> TimeInterval {
+        rounds.remainingDelay(
+            for: source, identity: identity ?? login, trigger: trigger, followsRequestedScan: followsRequestedScan,
+            lastScannedAt: asked.addingTimeInterval(-86_400 * 3), lastCheckedAt: lastCheckedAt,
+            interval: interval, now: asked.addingTimeInterval(seconds)
+        )
+    }
+
+    /// 服务器还在扫描时，五分钟后的跟进曾被所选间隔盖过，最长要等 24 小时才再问。
+    @Test func aScanningServerIsAskedAgainWithoutWaitingForTheInterval() {
+        var rounds = ServerCatalogCheckRounds()
+        rounds.ask(source, identity: login, at: asked)
+        rounds.answer(source, serverIsScanning: true)
+        for interval in SourceAutomaticRefreshInterval.allCases {
+            #expect(delay(rounds, .retry, after: 5 * 60, interval: interval) == 0)
+            #expect(delay(rounds, .foreground, after: 90, interval: interval) == 0)
+        }
+        #expect(rounds.concludedAt.isEmpty)
+        rounds.ask(source, identity: login, at: asked.addingTimeInterval(300))
+        rounds.answer(source, serverIsScanning: false)
+        rounds.conclude(source)
+        #expect(delay(rounds, .retry, after: 600) == 6 * 60 * 60 - 300)
+    }
+
+    /// 手动下拉时上一次检查才过去一小时：服务器在扫描，跟进属于这次下拉，不等剩下的五小时。
+    @Test func aRequestedCheckKeepsItsFollowUpInsideTheInterval() {
+        var rounds = ServerCatalogCheckRounds(concludedAt: [source: asked.addingTimeInterval(-3_600)])
+        #expect(delay(rounds, .userRequest, after: 0) == 0)
+        #expect(delay(rounds, .retry, after: 0) == 5 * 60 * 60)
+        rounds.ask(source, identity: login, at: asked)
+        rounds.answer(source, serverIsScanning: true)
+        #expect(delay(rounds, .retry, after: 300, lastCheckedAt: asked.addingTimeInterval(-3_600)) == 0)
+    }
+
+    @Test func returningRepeatedlyDoesNotAskTwiceWithinAMinute() {
+        var rounds = ServerCatalogCheckRounds()
+        rounds.ask(source, identity: login, at: asked)
+        rounds.answer(source, serverIsScanning: true)
+        for trigger in automatic {
+            #expect(delay(rounds, trigger, after: 0) == ServerCatalogCheckRounds.followUpSpacing)
+            #expect(delay(rounds, trigger, after: 45) == 15)
+            #expect(delay(rounds, trigger, after: 60) == 0)
+        }
+        #expect(delay(rounds, .userRequest, after: 1) == 0)
+        // 调早了系统时间也不会等得更久。
+        #expect(delay(rounds, .foreground, after: -7_200) == ServerCatalogCheckRounds.followUpSpacing)
+    }
+
+    /// 问到一半离开前台、设备一时没条件，都没有结论：不占用间隔，存盘的时间也不动，重启后照样马上能查。
+    @Test func aCheckCutShortOnTheDeviceDoesNotUseUpTheInterval() {
+        let earlier = asked.addingTimeInterval(-86_400)
+        var rounds = ServerCatalogCheckRounds(concludedAt: [source: earlier])
+        rounds.ask(source, identity: login, at: asked)
+        #expect(rounds.isOpen(source))
+        #expect(delay(rounds, .retry, after: 120) == 0)
+        #expect(rounds.concludedAt == [source: earlier])
+        let relaunched = ServerCatalogCheckRounds(concludedAt: rounds.concludedAt)
+        #expect(!relaunched.isOpen(source))
+        #expect(delay(relaunched, .launch, after: 5, interval: .twentyFourHours) == 0)
+    }
+
+    @Test func aConclusionStartsTheIntervalWhenTheServerWasAsked() {
+        var rounds = ServerCatalogCheckRounds()
+        rounds.ask(source, identity: login, at: asked)
+        rounds.conclude(source)
+        #expect(!rounds.isOpen(source))
+        #expect(rounds.concludedAt == [source: asked])
+        for trigger in automatic {
+            #expect(delay(rounds, trigger, after: 300, interval: .twelveHours) == 12 * 60 * 60 - 300)
+        }
+        // 没有新的一轮时再收一次尾不改时间。
+        rounds.conclude(source)
+        #expect(rounds.concludedAt == [source: asked])
+    }
+
+    @Test func aFailedCheckWaitsForTheIntervalUnlessItFollowsAServerScan() {
+        var plain = ServerCatalogCheckRounds()
+        plain.ask(source, identity: login, at: asked)
+        plain.fail(source)
+        #expect(!plain.isOpen(source))
+        #expect(delay(plain, .retry, after: 300) == 6 * 60 * 60 - 300)
+
+        var following = ServerCatalogCheckRounds()
+        following.ask(source, identity: login, at: asked)
+        following.answer(source, serverIsScanning: true)
+        for attempt in 1..<ServerCatalogCheckRounds.maximumFollowUpFailures {
+            following.ask(source, identity: login, at: asked.addingTimeInterval(Double(attempt) * 300))
+            following.fail(source)
+            #expect(following.followsServerScan(source))
+        }
+        following.fail(source)
+        #expect(!following.isOpen(source))
+        #expect(!following.followsServerScan(source))
+    }
+
+    @Test func anAnswerResetsTheFailuresCountedWhileFollowing() {
+        var rounds = ServerCatalogCheckRounds()
+        rounds.ask(source, identity: login, at: asked)
+        rounds.answer(source, serverIsScanning: true)
+        for _ in 0..<3 {
+            for _ in 1..<ServerCatalogCheckRounds.maximumFollowUpFailures { rounds.fail(source) }
+            rounds.answer(source, serverIsScanning: true)
+        }
+        #expect(rounds.followsServerScan(source))
+        rounds.answer(source, serverIsScanning: false)
+        #expect(rounds.isOpen(source))
+        #expect(!rounds.followsServerScan(source))
+    }
+
+    /// 「启动时让服务器扫描」请求过之后不等间隔；问不到收了尾也一样，只是隔开一分钟。
+    @Test func aScanRequestedAtLaunchIsFollowedPastTheInterval() {
+        var rounds = ServerCatalogCheckRounds()
+        rounds.ask(source, identity: login, at: asked)
+        #expect(delay(rounds, .retry, after: 60, followsRequestedScan: true) == 0)
+        rounds.fail(source)
+        #expect(delay(rounds, .retry, after: 20, followsRequestedScan: true) == 40)
+        #expect(delay(rounds, .retry, after: 60, followsRequestedScan: true) == 0)
+        #expect(delay(rounds, .retry, after: 60) == 6 * 60 * 60 - 60)
+        #expect(delay(ServerCatalogCheckRounds(), .retry, after: 0, followsRequestedScan: true) == 0)
+    }
+
+    /// 密码被拒之后改对了密码：旧登录那次失败不再占着间隔，下一次回到前台就查。
+    @Test func aNewLoginIsNotHeldBackByTheRejectedOne() {
+        var rounds = ServerCatalogCheckRounds()
+        rounds.ask(source, identity: login, at: asked)
+        rounds.conclude(source)
+        #expect(delay(rounds, .foreground, after: 600) == 6 * 60 * 60 - 600)
+        #expect(delay(rounds, .foreground, after: 600, identity: "listener@home#2") == 0)
+        // 重启后不知道是哪个登录问的，按时间算。
+        let relaunched = ServerCatalogCheckRounds(concludedAt: rounds.concludedAt)
+        #expect(delay(relaunched, .foreground, after: 600, identity: "listener@home#2") == 6 * 60 * 60 - 600)
+    }
+
+    @Test func turningAutomaticRefreshOffDropsOnlyTheUnfinishedRound() {
+        var rounds = ServerCatalogCheckRounds(concludedAt: [source: asked, "other": asked])
+        rounds.ask(source, identity: login, at: asked.addingTimeInterval(7_200))
+        rounds.answer(source, serverIsScanning: true)
+        rounds.abandon(source)
+        #expect(!rounds.isOpen(source))
+        #expect(rounds.concludedAt[source] == asked)
+        rounds.ask(source, identity: login, at: asked.addingTimeInterval(9_000))
+        rounds.forget(source)
+        #expect(!rounds.isOpen(source))
+        #expect(rounds.concludedAt == ["other": asked])
+    }
+}
+
 struct ServerCatalogRefreshWorkPolicyTests {
     private func eligibility(
         _ trigger: ServerCatalogRefreshTrigger,
@@ -373,6 +530,40 @@ struct ServerCatalogRefreshWorkPolicyTests {
             requiresNetwork: requiresNetwork,
             continuingScanInBackground: continuingScanInBackground
         )
+    }
+
+    private func continuation(
+        byUser: Bool = false, running: Bool = true, active: Bool = true, reachable: Bool = true,
+        unmetered: Bool = true, lowPower: Bool = false, hot: Bool = false, disk: Int64 = 10 * 1_024 * 1_024 * 1_024
+    ) -> ServerCatalogRefreshEligibility {
+        ServerCatalogRefreshWorkPolicy.continuationEligibility(
+            startedByUser: byUser, isRunning: running, applicationIsActive: active, hasDeterminedNetwork: true,
+            isReachable: reachable, isOnUnmeteredNetwork: unmetered, isLowPowerModeEnabled: lowPower,
+            hasSeriousThermalPressure: hot, availableDiskBytes: disk
+        )
+    }
+
+    /// 放着歌切到后台时场景代码把扫描留着没取消，翻页时却因为「不在前台」自己停在 2000/2603。
+    @Test func aRunningScanSurvivesLeavingTheForegroundButKeepsEveryResourceLimit() {
+        #expect(continuation(active: false) == .allowed)
+        #expect(continuation(running: false, active: false) == .deferred(.applicationInactive))
+        #expect(continuation(running: false) == .allowed)
+        for active in [true, false] {
+            #expect(continuation(active: active, reachable: false) == .deferred(.networkUnavailable))
+            #expect(continuation(active: active, unmetered: false) == .deferred(.meteredNetwork))
+            #expect(continuation(active: active, lowPower: true) == .deferred(.lowPower))
+            #expect(continuation(active: active, hot: true) == .deferred(.thermalPressure))
+            #expect(continuation(active: active, disk: 1_024) == .deferred(.insufficientDiskSpace))
+        }
+    }
+
+    @Test func aScanThePersonStartedContinuesOnCellularAndLowPower() {
+        for running in [true, false] {
+            #expect(continuation(byUser: true, running: running, unmetered: false, lowPower: true) == .allowed)
+            #expect(continuation(byUser: true, running: running, hot: true) == .deferred(.thermalPressure))
+            #expect(continuation(byUser: true, running: running, reachable: false) == .deferred(.networkUnavailable))
+        }
+        #expect(continuation(byUser: true, running: false, active: false) == .deferred(.applicationInactive))
     }
 
     @Test func automaticChecksStayOutOfTheWayDuringLoadingButAllowSteadyListening() {

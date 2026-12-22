@@ -9,5 +9,11 @@ enum SourceCredentialCommitEffects {
     static func didCommit(sourceID: String) {
         FnConnectGatewayCredentialStore.invalidateSession(forSourceID: sourceID)
         SourceCredentialBundlePusher.shared.schedule(sourceID: sourceID)
+        NotificationCenter.default.post(name: .primuseSourceCredentialsDidCommit, object: nil, userInfo: ["sourceID": sourceID])
     }
+}
+
+extension Notification.Name {
+    /// 一个源的新凭据已经落盘。userInfo: ["sourceID": String]
+    static let primuseSourceCredentialsDidCommit = Notification.Name("primuse.sourceCredentialsDidCommit")
 }

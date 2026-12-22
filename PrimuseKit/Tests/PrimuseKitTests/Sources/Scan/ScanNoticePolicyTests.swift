@@ -48,4 +48,20 @@ struct ScanNoticePolicyTests {
             #expect(!ScanNoticePolicy.treatsAsInterruption(kind: stop, isApplicationActive: true, secondsSinceReturningToForeground: 1))
         }
     }
+
+    @Test("An app left open looks at an unfinished scan again without leaving the foreground")
+    func foregroundRevisit() {
+        let now = Date(timeIntervalSince1970: 100_000)
+        func delay(_ ready: Bool, _ backoff: TimeInterval?) -> TimeInterval? {
+            ScanNoticePolicy.foregroundRevisitDelay(
+                hasReadyScan: ready, nextBackoffDate: backoff.map { now.addingTimeInterval($0) }, now: now
+            )
+        }
+        #expect(delay(false, nil) == nil)
+        #expect(delay(false, 300) == 301)
+        #expect(delay(false, -5) == 1)
+        #expect(delay(true, nil) == ScanNoticePolicy.foregroundRevisitInterval)
+        #expect(delay(true, 300) == ScanNoticePolicy.foregroundRevisitInterval)
+        #expect(delay(true, 10) == 11)
+    }
 }

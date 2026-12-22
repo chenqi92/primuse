@@ -81,6 +81,7 @@ extension ScanService {
                       let source = sourceStore.source(id: sourceID),
                       source.isEnabled,
                       !source.isDeleted,
+                      !self.sceneHistory.needsPerson.contains(sourceID),
                       !self.hasActiveOrQueuedScan(for: sourceID) else { continue }
                 let sourceScope = MusicSourceScopeFingerprint.make(for: source)
                 let launchMode: SourceSyncMode

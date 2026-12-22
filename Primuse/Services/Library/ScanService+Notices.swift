@@ -10,7 +10,21 @@ final class ScanSceneHistory {
     /// 这次回到前台以后已经补续过一次的源:同一个错误接连出现时,宽限期里只补一次,不一直重试。
     private var resumedSinceReturning: Set<String> = []
 
+    /// 停在要人处理的问题上（重新登录、重选文件夹、别的错误）的源：不自动续扫，免得反复拿旧密码去登录。
+    /// 用户自己再点扫描、改了这个源或者重新登录好了才放开。
+    private(set) var needsPerson: Set<String> = []
+    /// 续扫要用的那几个对象：启动时接好，之后跟着最近一次开扫的走。
+    var resumeTargets: ScanResumeTargets?
+
     nonisolated init() {}
+
+    func scanStarted(_ sourceID: String, targets: ScanResumeTargets) {
+        needsPerson.remove(sourceID)
+        resumeTargets = targets
+    }
+
+    func scanNeedsPerson(_ sourceID: String) { needsPerson.insert(sourceID) }
+    func personHandled(_ sourceID: String) -> Bool { needsPerson.remove(sourceID) != nil }
 
     func note(_ phase: ScenePhaseKind) {
         switch phase {
@@ -34,6 +48,101 @@ final class ScanSceneHistory {
     /// 这次回到前台以后第一次为这个源补续时答 true。
     func claimResume(for sourceID: String) -> Bool {
         resumedSinceReturning.insert(sourceID).inserted
+    }
+}
+
+struct ScanResumeTargets {
+    weak var sourceManager: SourceManager?
+    weak var library: MusicLibrary?
+    weak var sourceStore: SourcesStore?
+    weak var scraperService: MusicScraperService?
+}
+
+// MARK: - 停在半路的自动扫描
+
+extension ScanService {
+    /// 这次自动扫描该不该先停下。没扫完的按「接着做」算，不按「新开一次」算：进了后台还在放歌、
+    /// 系统给了后台时间时扫描本来就留着没取消，翻到下一页却因为「不在前台」自己停了。
+    func defersAutomaticScan(of source: MusicSource, context: BaiduSnapshotExecutionContext, isRunning: Bool) -> Bool {
+        guard Self.requiresAutomaticServerCatalogResourceGate(source.type), Self.shouldDeferAutomaticServerCatalogWork(
+            context: context, resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(context) ?? true
+        ) else { return false }
+        guard context == .foregroundResume, isRunning || checkpoints[source.id] != nil,
+              let continuation = automaticScanContinuationHandler else { return true }
+        return !continuation(userInitiatedScanSourceIDs.contains(source.id), isRunning)
+    }
+
+    /// 没人点的时候能不能接着扫：不在失败退避里、不是用户暂停的，也没停在要人处理的问题上。
+    /// 所有自动续扫（回前台、后台唤醒、定时再看）都问这一处；用户点「继续扫描」走 `scanSource`，不经过这里。
+    func mayResumeUnattended(_ sourceID: String, at now: Date) -> Bool {
+        !sceneHistory.needsPerson.contains(sourceID) && (checkpoints[sourceID]?.canAutomaticallyResume(at: now) ?? true)
+    }
+
+    /// 源改过或重新登录好了：停下的扫描又可以自己续了，照它原来的退避时间。
+    func sourceWasRepaired(_ sourceID: String) {
+        if sceneHistory.personHandled(sourceID) { revisitUnfinishedScansWhileActive() }
+    }
+
+    func observeCredentialRepairs() {
+        NotificationCenter.default.addObserver(
+            forName: .primuseSourceCredentialsDidCommit, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let sourceID = note.userInfo?["sourceID"] as? String else { return }
+            MainActor.assumeIsolated { self?.sourceWasRepaired(sourceID) }
+        }
+    }
+
+    /// 一次扫描停在半路而 App 还开在前台：过一会儿再续，不等下一次切出去再回来。
+    /// Mac 的场景切换从来不续扫，停下的由卡片上的「继续扫描」接着做，这里不改它。
+    func revisitUnfinishedScansWhileActive() {
+        #if os(iOS)
+        guard UserNotificationService.isApplicationActive, let targets = sceneHistory.resumeTargets else { return }
+        scheduleForegroundRevisit(at: Date(), targets: targets)
+        #endif
+    }
+
+    /// 回到前台（或刚启动）时把「过一会儿再看」重新排上。还在退避里的扫描不算可续，这时没人会叫
+    /// `resumePendingScans`；离开前排好的那次又取消了，瞄一眼控制中心回来它就一直停着。
+    func rearmForegroundRevisit() {
+        guard let targets = sceneHistory.resumeTargets, let library = targets.library else { return }
+        guard library.isUsable, isStartupStateReady else {
+            // 曲库还没发布时不能往里扫，断点没读完时也不知道有没有停下的：都好了再排。
+            library.onUsable { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.whenStartupStateReady()
+                    self?.revisitUnfinishedScansWhileActive()
+                }
+            }
+            return
+        }
+        scheduleForegroundRevisit(at: Date(), targets: targets)
+    }
+
+    /// 离开前台时由 `sceneTransitionPhaseChanged` 取消。
+    func scheduleForegroundRevisit(at now: Date, targets: ScanResumeTargets) {
+        deferredForegroundResumeTask?.cancel()
+        deferredForegroundResumeTask = nil
+        guard let sourceStore = targets.sourceStore else { return }
+        let waiting = scanStates.compactMap { sourceID, state -> ScanCheckpoint? in
+            guard state.canResume, !sceneHistory.needsPerson.contains(sourceID), !hasActiveOrQueuedScan(for: sourceID),
+                  let source = sourceStore.source(id: sourceID), source.isEnabled, !source.isDeleted,
+                  source.type != .baiduPan, source.type != .appleMusicLibrary else { return nil }
+            return checkpoints[sourceID]
+        }
+        guard let delay = ScanNoticePolicy.foregroundRevisitDelay(
+            hasReadyScan: waiting.contains { $0.canAutomaticallyResume(at: now) },
+            nextBackoffDate: ScanCheckpoint.earliestAutomaticResumeDate(in: waiting, after: now), now: now
+        ) else { return }
+        deferredForegroundResumeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, !Task.isCancelled, let sourceManager = targets.sourceManager,
+                  let library = targets.library, let sourceStore = targets.sourceStore else { return }
+            self.deferredForegroundResumeTask = nil
+            self.resumePendingScans(
+                context: .foregroundResume, sourceManager: sourceManager, library: library,
+                sourceStore: sourceStore, scraperService: targets.scraperService
+            )
+        }
     }
 }
 
@@ -78,6 +187,7 @@ extension ScanService {
             }
             return
         }
+        if kind != .interrupted { sceneHistory.scanNeedsPerson(source.id) }
         recordScanFailure(sourceID: source.id, message: message, error: error, scannedCount: scannedCount)
         guard let category = ScanNoticePolicy.noticeCategory(for: kind) else {
             plog("🔔 Notice skipped cat=scanFailed reason=interrupted(\(Self.interruptionReason(of: error))) src=\(sourceDigest)")

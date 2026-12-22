@@ -12,7 +12,7 @@ actor FnMusicAPI {
     private let usesFNConnect: Bool
     private let session: URLSession
     private(set) var token: String?
-    private var sessionGeneration: UInt64 = 0
+    private(set) var sessionGeneration: UInt64 = 0 // 登录、作废、注销都会变；走查前后不同就是中途换过会话。
     /// 同一个源的播放、写回、诊断、各条线路各有一个实例，都和这里共用同一个登录会话，
     /// 见 `SourceLoginSessionStore`。
     private let sessionStore: SourceLoginSessionStore

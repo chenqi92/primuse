@@ -313,6 +313,38 @@ final class AutomaticLibraryUploadSurvivalTests: AutomaticLibraryUploadTestCase 
         XCTAssertFalse(again.base.hasPendingAutomaticUpload())
     }
 
+    /// 149–151 会凭抽样估算写下超限记录。升级后曲库没变也要照实际编码再量一次；真的超限只再导出这一回。
+    func testOversizeRecordFromAnEarlierBuildIsMeasuredOnceAfterUpgrade() async throws {
+        let songs = Self.fixture(prefix: "legacy")
+        let (library, storage) = try makeLaunchedTwin("legacy", songs: songs)
+        let old = try await prepareSync(for: library, storage: storage)
+        let count = songs.count
+        old.base.setFullLibrarySnapshotExporter { _ in .tooLarge(songCount: count) }
+        let now = Date()
+        _ = await old.uploadAutomaticallyIfNeeded(now: now, trigger: "foreground")
+        let key = LibrarySnapshotSync.automaticUploadTooLargeExportKey
+        let defaults = old.base.automaticUploadDefaults
+        let saved = try XCTUnwrap(defaults.data(forKey: key))
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        for field in ["songStoreRevision", "formatVersion", "library", "headerBytes"] { record[field] = nil }
+        defaults.set(try JSONSerialization.data(withJSONObject: record), forKey: key)
+
+        let upgraded = CountingSync(directory: storage, library: library)
+        let later = now.addingTimeInterval(AutomaticLibraryUploadPolicy.retryInterval + 30)
+        XCTAssertTrue(upgraded.shouldAttemptAutomaticUpload(now: later))
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        upgraded.base.setFullLibrarySnapshotExporter { _ in
+            calls.withLock { $0 += 1 }
+            return .tooLarge(songCount: count)
+        }
+        _ = await upgraded.uploadAutomaticallyIfNeeded(now: later, trigger: "foreground")
+        XCTAssertEqual(calls.withLock { $0 }, 1)
+        let muchLater = later.addingTimeInterval(AutomaticLibraryUploadPolicy.retryInterval + 30)
+        XCTAssertFalse(upgraded.shouldAttemptAutomaticUpload(now: muchLater))
+        _ = await upgraded.uploadAutomaticallyIfNeeded(now: muchLater, trigger: "foreground")
+        XCTAssertEqual(calls.withLock { $0 }, 1)
+    }
+
     func testSmallerPlaylistDeltaAllowsRetryWithTheSameSongs() async throws {
         let songs = Self.fixture(prefix: "head")
         let (library, storage) = try makeLaunchedTwin("head", songs: songs)

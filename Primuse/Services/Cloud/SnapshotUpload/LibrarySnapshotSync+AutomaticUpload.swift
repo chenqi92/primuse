@@ -513,14 +513,10 @@ extension LibrarySnapshotSync {
         if record.exportKey.songStoreRevision == nil { return record.library == fingerprint.library }
         guard record.exportKey == keptExportKey(for: fingerprint) else { return false }
         if record.library == fingerprint.library { return true }
-        guard let previous = record.headerBytes else {
-            // 早期记录没有头的大小。若后来写过小状态或有增量，就需要重新评估一次。
-            guard record.library == nil, fingerprint.library.auxiliaryIdentity == nil,
-                  let attempt = automaticUploadDefaults.object(forKey: Self.automaticUploadLastAttemptKey) as? Date
-            else { return false }
-            return Double(fingerprint.library.modificationNanoseconds) <= attempt.timeIntervalSince1970 * 1_000_000_000
-        }
-        guard let current = portableHeaderBytes(for: fingerprint.library) else { return false }
+        // 早期版本的记录可能只凭抽样估算写下，也没有曲库文件与头的大小：不算数，升级后照实际编码再量一次。
+        // 真的超限会按现在的格式重新记下，不会反复导出。
+        guard let previous = record.headerBytes,
+              let current = portableHeaderBytes(for: fingerprint.library) else { return false }
         return current >= previous
     }
 

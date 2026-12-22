@@ -261,4 +261,33 @@ struct ConnectorCatalogSyncStatePolicyTests {
         )
         #expect(userCarried == 0)
     }
+
+    /// 飞牛一时答了个空曲库：第一轮按大批消失留着歌，写下的状态没有根目录。自动重建若照跑，
+    /// 每次启动都投一票，三票就把整库歌删了。
+    @Test("A held mass disappearance is never confirmed by an automatic topology rebuild")
+    func heldMassDisappearanceDoesNotRebuildTopology() {
+        let songs = Set((0..<100).map { "song-\($0)" })
+        let plan = ServerCatalogDeletionConfirmationPolicy.plan(
+            existingSongIDs: songs, authoritativeSongIDs: [], previousMissingCounts: [:],
+            previousEvidenceRevision: nil, currentRevision: "walk-1", authority: .authoritative
+        )
+        #expect(plan.holdsMassDisappearance)
+        let held = SourceSyncReconciliation(
+            kind: .serverCatalogMassDisappearance, unresolvedStableKeys: Array(plan.pendingSongIDs),
+            detectedAt: Date(timeIntervalSince1970: 100_000)
+        )
+        func state(_ held: SourceSyncReconciliation?) -> SourceSyncState {
+            ConnectorCatalogSyncStatePolicy.candidateSyncState(
+                sourceID: "fn", scopeFingerprint: "scope", identityScopeFingerprint: "scope",
+                allowsAuthoritativeCatalogPrune: true, baselineCursors: [:], scanIndex: .init(), nextScanEpoch: 2,
+                supportsStatefulRefresh: false, rootIdentities: [], scanReconciliation: nil,
+                heldDisappearance: held, scanMissingStableKeys: [:], deletionPlan: plan, previousState: nil,
+                retainsExistingSongID: { songs.contains($0) }
+            )
+        }
+        #expect(state(held).missingCatalogSongIDs.count == 100)
+        #expect(!SourceSyncFolderTopologyPolicy.requiresRebuild(sourceType: .fnMusic, state: state(held)))
+        #expect(SourceSyncFolderTopologyPolicy.requiresRebuild(sourceType: .fnMusic, state: state(nil)))
+        #expect(SourceSyncFolderTopologyPolicy.requiresRebuild(sourceType: .fnMusic, state: nil))
+    }
 }

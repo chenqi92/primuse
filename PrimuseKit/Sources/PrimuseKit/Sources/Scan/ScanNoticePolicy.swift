@@ -54,6 +54,19 @@ public enum ScanNoticePolicy {
         return seconds >= 0 && seconds < resumeSettleWindow
     }
 
+    /// 停在半路、随时可以再试的扫描（条件一时不够），前台隔这么久再看一次。
+    public static let foregroundRevisitInterval: TimeInterval = 60
+
+    /// App 一直开在前台时，停在半路的扫描多久之后再看一次；没有要看的返回 nil。
+    /// 以前只有「回到前台」会续扫，关了自动锁屏、一直开着的 App 里就再也不动了。
+    public static func foregroundRevisitDelay(
+        hasReadyScan: Bool, nextBackoffDate: Date?, now: Date
+    ) -> TimeInterval? {
+        let backoff = nextBackoffDate.map { max(1, $0.timeIntervalSince(now) + 1) }
+        guard hasReadyScan else { return backoff }
+        return min(foregroundRevisitInterval, backoff ?? foregroundRevisitInterval)
+    }
+
     /// 这类停下要不要发通知(交给 `NoticeDeliveryPolicy` 再定怎么发);中断只写日志。
     public static func noticeCategory(for kind: ScanStopKind) -> NoticeCategory? {
         switch kind {

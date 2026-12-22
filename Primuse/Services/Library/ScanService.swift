@@ -474,6 +474,8 @@ final class ScanService {
     /// AppServices supplies live playback/network/power pressure for automatic
     /// paged server catalogues. Explicit user scans keep their existing policy.
     @ObservationIgnored var automaticServerCatalogWorkAllowedHandler: ((BaiduSnapshotExecutionContext) -> Bool)?
+    /// 扫了一半的自动扫描能不能接着做（是不是用户点的，是不是正在跑）。
+    @ObservationIgnored var automaticScanContinuationHandler: ((Bool, Bool) -> Bool)?
     @ObservationIgnored var automaticRefreshEnabledHandler: ((String) -> Bool)?
     @ObservationIgnored var automaticRefreshIntervalHandler: ((String) -> SourceAutomaticRefreshInterval)?
     @ObservationIgnored var automaticRefreshDidStartHandler: ((String) -> Void)?
@@ -567,7 +569,7 @@ final class ScanService {
     /// Re-runs the foreground resume once every checkpoint skipped for its
     /// automatic-resume backoff becomes eligible again. Cancelled together with
     /// the active scans when the scene leaves the foreground.
-    @ObservationIgnored private var deferredForegroundResumeTask: Task<Void, Never>?
+    @ObservationIgnored var deferredForegroundResumeTask: Task<Void, Never>?
     /// Armed on `.inactive`, disarmed on `.active`, fired synchronously on
     /// `.background`. iOS raises `.inactive` for Control Center, an incoming
     /// call, a Face ID prompt and every foreground return, none of which is a
@@ -683,6 +685,7 @@ final class ScanService {
                 + "syncStates=\(startupState.syncStates.states.count)"
         )
         observeSourceConfigurationChanges()
+        observeCredentialRepairs()
     }
 
     /// 进度帧的发布闸门。`publishScanProgress` 自己带节流, 而按页/按目录驱动的
@@ -1004,6 +1007,7 @@ extension ScanService {
                        self.scanScopeIsCurrent(for: source) {
                         continue
                     }
+                    self.sourceWasRepaired(sourceID)
                     let wasScanning = self.activeTasks[sourceID] != nil
                     if wasScanning {
                         self.cancelScan(for: sourceID)
@@ -1418,11 +1422,7 @@ extension ScanService {
         }
         // 手动扫描或已经轮到的请求接管同一来源，不能在它完成后再补跑旧请求。
         discardQueuedAutomaticScan(for: source.id)
-        if Self.requiresAutomaticServerCatalogResourceGate(source.type),
-           Self.shouldDeferAutomaticServerCatalogWork(
-               context: snapshotExecutionContext,
-               resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(snapshotExecutionContext) ?? true
-           ) {
+        if defersAutomaticScan(of: source, context: snapshotExecutionContext, isRunning: false) {
             recordScanInterruption(sourceID: source.id)
             return false
         }
@@ -1571,6 +1571,8 @@ extension ScanService {
         }
 
         beginBackgroundTask(for: source.id)
+        sceneHistory.scanStarted(source.id, targets: ScanResumeTargets(
+            sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService))
 
         postScanMaintenance.isPaused = true
         postScanMaintenance.invalidate(sourceID: source.id)
@@ -1580,7 +1582,7 @@ extension ScanService {
         // worth a notification. 从检查点续上的(被打断后自动续扫)沿用上一次是谁开始的。
         if snapshotExecutionContext == .userInitiatedForeground {
             userInitiatedScanSourceIDs.insert(source.id)
-        } else if checkpoints[source.id] == nil {
+        } else if matchingScopeCheckpoint == nil {
             userInitiatedScanSourceIDs.remove(source.id)
         }
         if folderRoots != nil { activeFolderScans.insert(source.id) }
@@ -1607,6 +1609,7 @@ extension ScanService {
                     if completed { forgetUserInitiatedScanIntent(for: source.id) }
                     finishContinuedProcessing(for: source.id, scanCompleted: completed)
                     drainAutomaticScansIfIdle()
+                    revisitUnfinishedScansWhileActive()
                     postScanMaintenance.isPaused = !activeTasks.isEmpty
                 }
                 if localImportScanRevisions[source.id]?.generation == generation {
@@ -1993,8 +1996,7 @@ extension ScanService {
         guard automaticScansAllowed() else { return false }
         let now = Date()
         return scanStates.contains { sourceID, state in
-            state.canResume
-                && (checkpoints[sourceID]?.canAutomaticallyResume(at: now) ?? true)
+            state.canResume && mayResumeUnattended(sourceID, at: now)
         }
     }
 
@@ -2009,7 +2011,7 @@ extension ScanService {
     ) -> Date? {
         guard automaticScansAllowed() else { return nil }
         let backingOff = scanStates.compactMap { sourceID, state -> ScanCheckpoint? in
-            guard state.canResume, activeTasks[sourceID] == nil,
+            guard state.canResume, activeTasks[sourceID] == nil, !sceneHistory.needsPerson.contains(sourceID),
                   let checkpoint = checkpoints[sourceID] else { return nil }
             if let sourceStore {
                 guard let source = sourceStore.source(id: sourceID),
@@ -2146,7 +2148,7 @@ extension ScanService {
             case .resume:
                 break
             }
-            guard let source else { continue }
+            guard let source, mayResumeUnattended(sourceID, at: now) else { continue }
             // Apple Music Library 扫描会触发 ITLibrary 初始化,弹出"访问其他
             // App 数据"的 macOS Sandbox 授权对话框。它是读本地 iTunes 数据库
             // 的全量枚举,没有"接着上次扫到一半的位置"这种增量语义,checkpoint
@@ -2173,28 +2175,9 @@ extension ScanService {
                 scraperService: scraperService
             )
         }
-        // A checkpoint that is still backing off keeps its durable delay, but
-        // the foreground must not strand it: nothing else re-enters this path
-        // while the app stays active, so revisit it once the delay elapses.
-        guard context == .foregroundResume,
-              let resumeDate = nextAutomaticResumeDate(at: now, sourceStore: sourceStore) else { return }
-        let delay = max(1, resumeDate.timeIntervalSince(now) + 1)
-        deferredForegroundResumeTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(delay))
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled else { return }
-            self.deferredForegroundResumeTask = nil
-            self.resumePendingScans(
-                context: .foregroundResume,
-                sourceManager: sourceManager,
-                library: library,
-                sourceStore: sourceStore,
-                scraperService: scraperService
-            )
-        }
+        guard context == .foregroundResume else { return }
+        scheduleForegroundRevisit(at: now, targets: ScanResumeTargets(
+            sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService))
     }
 
     /// Starts only cheap provider-native delta checks that are already backed
@@ -2338,8 +2321,7 @@ extension ScanService {
         let now = Date()
         let mayResumeScans = automaticScansAllowed()
         let hasScanWork = scanStates.contains { sourceID, state in
-            guard state.isScanning || (mayResumeScans && state.canResume
-                    && (checkpoints[sourceID]?.canAutomaticallyResume(at: now) ?? true)) else {
+            guard state.isScanning || (mayResumeScans && state.canResume && mayResumeUnattended(sourceID, at: now)) else {
                 return false
             }
             // Baidu has no native delta feed. Its resumable tree snapshot is
@@ -2348,8 +2330,7 @@ extension ScanService {
             return sourceStore?.source(id: sourceID)?.type != .baiduPan
         }
         let hasNetworkScanWork = scanStates.contains { sourceID, state in
-            guard state.isScanning || (mayResumeScans && state.canResume
-                    && (checkpoints[sourceID]?.canAutomaticallyResume(at: now) ?? true)) else {
+            guard state.isScanning || (mayResumeScans && state.canResume && mayResumeUnattended(sourceID, at: now)) else {
                 return false
             }
             guard let source = sourceStore?.source(id: sourceID) else { return true }
@@ -2511,7 +2492,7 @@ extension ScanService {
             backgroundSecondsRemaining: Self.backgroundSecondsRemaining
         ) {
         case .skip:
-            if phase == .active { abortSceneTransitionScanCancel() }
+            if phase == .active { abortSceneTransitionScanCancel(); rearmForegroundRevisit() }
         case .cancelNow:
             // Run it synchronously, ahead of anything suspension-related, so
             // every checkpoint and the coalesced source counters are durable by
@@ -2924,11 +2905,7 @@ extension ScanService {
             var completedFlushes = 0
             var commitHeldForScrollSince: Date?
             for try await update in stream {
-                if Self.requiresAutomaticServerCatalogResourceGate(source.type),
-                   Self.shouldDeferAutomaticServerCatalogWork(
-                    context: snapshotExecutionContext,
-                    resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(snapshotExecutionContext) ?? true
-                ) {
+                if defersAutomaticScan(of: source, context: snapshotExecutionContext, isRunning: true) {
                     try await waitForCheckpointPersistence()
                     try checkScanCommitFence(
                         sourceID: source.id, generation: generation,
@@ -3700,11 +3677,7 @@ extension ScanService {
             var commitHeldForScrollSince: Date?
             var walkedEntryCount = 0
             for try await update in stream {
-                if Self.requiresAutomaticServerCatalogResourceGate(source.type),
-                   Self.shouldDeferAutomaticServerCatalogWork(
-                    context: snapshotExecutionContext,
-                    resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(snapshotExecutionContext) ?? true
-                ) {
+                if defersAutomaticScan(of: source, context: snapshotExecutionContext, isRunning: true) {
                     try await waitForCheckpointPersistence()
                     guard scanFenceIsValid() else { return }
                     commitReadRowsBeforeExit()
@@ -4535,10 +4508,7 @@ extension ScanService {
                     sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
                     expectedScopeDirectories: directories, sourceStore: sourceStore
                 )
-                if Self.shouldDeferAutomaticServerCatalogWork(
-                    context: snapshotExecutionContext,
-                    resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(snapshotExecutionContext) ?? true
-                ) {
+                if defersAutomaticScan(of: source, context: snapshotExecutionContext, isRunning: true) {
                     try await waitForCheckpointPersistence()
                     guard pagedFenceIsValid() else { return true }
                     recordScanInterruption(sourceID: source.id)
@@ -4684,10 +4654,7 @@ extension ScanService {
                         expectedScopeDirectories: directories,
                         sourceStore: sourceStore
                     )
-                    if Self.shouldDeferAutomaticServerCatalogWork(
-                        context: snapshotExecutionContext,
-                        resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(snapshotExecutionContext) ?? true
-                    ) {
+                    if defersAutomaticScan(of: source, context: snapshotExecutionContext, isRunning: true) {
                         try await waitForCheckpointPersistence()
                         guard pagedFenceIsValid() else { return true }
                         recordScanInterruption(
@@ -4927,10 +4894,7 @@ extension ScanService {
                     expectedScopeDirectories: directories,
                     sourceStore: sourceStore
                 )
-                if Self.shouldDeferAutomaticServerCatalogWork(
-                    context: snapshotExecutionContext,
-                    resourcesAllowWork: automaticServerCatalogWorkAllowedHandler?(snapshotExecutionContext) ?? true
-                ) {
+                if defersAutomaticScan(of: source, context: snapshotExecutionContext, isRunning: true) {
                         try await waitForCheckpointPersistence()
                         guard pagedFenceIsValid() else { return true }
                         recordScanInterruption(

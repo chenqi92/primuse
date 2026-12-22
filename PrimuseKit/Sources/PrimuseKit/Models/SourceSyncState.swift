@@ -380,11 +380,11 @@ public enum SourceSyncFolderTopologyPolicy {
     ) -> Bool {
         if sourceType.isServerLibrary || sourceType == .upnp {
             guard let state else { return true }
-            return !state.index.values.contains { item in
-                item.isDirectory
-                    && item.parentPath == nil
-                    && item.stableKey.hasPrefix("hierarchy-root:")
-            }
+            // 上一轮少了一大批歌、正留着等证词：那次走查可能连根目录都没列出来。自动重建也是完整走查，
+            // 会替用户把剩下的票投掉。等用户再扫描，或服务端的歌回来。
+            guard state.reconciliation?.kind != .serverCatalogMassDisappearance else { return false }
+            return !state.index.values.contains {
+                $0.isDirectory && $0.parentPath == nil && $0.stableKey.hasPrefix("hierarchy-root:") }
         }
         guard usesOpaqueProviderItemIDs(sourceType) else { return false }
         // 这类来源的 `Song.filePath` 是提供方的条目 ID，目录层级只存在于同步

@@ -2,6 +2,22 @@ import Foundation
 import PrimuseKit
 
 extension ServerCatalogAutoRefreshCoordinator {
+    /// 扫了一半的自动扫描能不能接着做，见 `ServerCatalogRefreshWorkPolicy.continuationEligibility`。
+    func unfinishedScanMayContinue(startedByUser: Bool, isRunning: Bool) -> Bool {
+        let network = NetworkMonitor.shared
+        return ServerCatalogRefreshWorkPolicy.continuationEligibility(
+            startedByUser: startedByUser,
+            isRunning: isRunning,
+            applicationIsActive: applicationIsActive,
+            hasDeterminedNetwork: network.hasDeterminedPath,
+            isReachable: network.isReachable,
+            isOnUnmeteredNetwork: network.isOnUnmeteredNetwork,
+            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            hasSeriousThermalPressure: Self.hasSeriousThermalPressure,
+            availableDiskBytes: Self.availableDiskBytes()
+        ) == .allowed
+    }
+
     /// 同一来源在一次启动中只需要一次扫描。接手服务器正在执行的扫描时也要记下身份，
     /// 否则下次轮询看到空闲就会再发一次 startScan。
     struct LaunchScans {
