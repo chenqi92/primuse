@@ -176,7 +176,7 @@ final class CarPlayEditorUITests: XCTestCase {
         let remove = app.buttons["carplay.removeModule.legacy.shortcuts"]
         XCTAssertTrue(remove.waitForExistence(timeout: 3))
         remove.tap()
-        XCTAssertFalse(shortcuts.exists)
+        XCTAssertTrue(shortcuts.waitForNonExistence(timeout: 5), "The removed module must leave the list")
         app.buttons["carplay.undoButton"].tap()
         XCTAssertTrue(shortcuts.waitForExistence(timeout: 3))
         app.buttons["carplay.actions"].tap()
@@ -192,7 +192,7 @@ final class CarPlayEditorUITests: XCTestCase {
         let radio = app.buttons["carplay.editTab.tab.radio"]
         radio.swipeLeft()
         app.buttons["移除"].tap()
-        XCTAssertFalse(radio.exists)
+        XCTAssertTrue(radio.waitForNonExistence(timeout: 5), "The removed menu must leave the list")
         app.buttons["carplay.undoButton"].tap()
         XCTAssertTrue(radio.waitForExistence(timeout: 3))
     }
@@ -265,12 +265,12 @@ final class CarPlayEditorUITests: XCTestCase {
         for style in ["carousel", "featured", "list"] {
             app.launchEnvironment["PRIMUSE_SHELF_CONTINUE_STYLE"] = style
             app.launch()
-            let viewAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "全部")).firstMatch
+            let viewAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "查看全部")).firstMatch
             XCTAssertTrue(viewAll.waitForExistence(timeout: 20), app.debugDescription)
             viewAll.tap()
             let list = app.scrollViews["spokenWord.continue.all"]
             XCTAssertTrue(list.waitForExistence(timeout: 5))
-            XCTAssertTrue(app.navigationBars["在听"].exists)
+            XCTAssertTrue(app.navigationBars["继续收听"].exists)
             func book(_ title: String) -> XCUIElement {
                 list.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
             }
@@ -360,46 +360,65 @@ final class CarPlayEditorUITests: XCTestCase {
         XCTAssertTrue(thumb.waitForExistence(timeout: 20))
         let list = app.scrollViews["spokenWord.chapters"].firstMatch
         XCTAssertTrue(list.exists)
-        XCTAssertGreaterThanOrEqual(thumb.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(thumb.frame.height, 56)
-        let initialThumbCenter = thumb.frame.midY
+        // 滑块停下 1.6 秒就淡出，也不再接手指：位置趁它露着时记下来，拖之前先滚一小段列表让它重新露出来。
+        let initialThumbFrame = thumb.frame
+        XCTAssertGreaterThanOrEqual(initialThumbFrame.width, 44)
+        XCTAssertGreaterThanOrEqual(initialThumbFrame.height, 56)
+        let initialThumbCenter = initialThumbFrame.midY
+        let listFrame = list.frame
+        var thumbFrame = initialThumbFrame
         attach(app, "chapters-compact-top")
 
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: x, dy: y))
+        }
         func drag(to fraction: CGFloat) {
-            let target = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: thumb.frame.midX, dy: initialThumbCenter + (list.frame.maxY - 40 - initialThumbCenter) * fraction))
-            thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.05, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.1)
+            // 滚的这一小段会让滑块挪开一两点，拖到两头时多拖一截，确保真的到头。
+            let overshoot: CGFloat = fraction == 0 ? -20 : (fraction == 1 ? 20 : 0)
+            let target = point(initialThumbFrame.midX, initialThumbCenter
+                + (listFrame.maxY - 40 - initialThumbCenter) * fraction + overshoot)
+            let grip = point(thumbFrame.midX, thumbFrame.midY)
+            let nudge: CGFloat = fraction == 0 ? 120 : -120
+            let nudgeStart = point(listFrame.minX + listFrame.width * 0.3, listFrame.midY)
+            nudgeStart.press(forDuration: 0.05, thenDragTo: nudgeStart.withOffset(CGVector(dx: 0, dy: nudge)),
+                             withVelocity: .default, thenHoldForDuration: 0.1)
+            grip.press(forDuration: 0.05, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.1)
+            XCTAssertTrue(thumb.exists, "The handle stays visible right after a drag")
+            thumbFrame = thumb.frame
         }
         func visibleChapters() -> [XCUIElement] {
             app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'spokenWord.chapter.'"))
-                .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.intersects(list.frame) }
+                .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.intersects(listFrame) }
         }
 
         drag(to: 0.5)
         let middle = visibleChapters()
-        XCTAssertTrue(middle.contains { Int($0.identifier.split(separator: ".").last ?? "0").map { (450...550).contains($0) } ?? false })
-        XCTAssertGreaterThan(thumb.frame.midY, list.frame.minY + list.frame.height * 0.4)
-        XCTAssertLessThan(thumb.frame.midY, list.frame.minY + list.frame.height * 0.6)
+        XCTAssertTrue(middle.contains { Int($0.identifier.split(separator: ".").last ?? "0").map { (450...550).contains($0) } ?? false },
+                      middle.map(\.identifier).joined(separator: ", "))
+        XCTAssertGreaterThan(thumbFrame.midY, listFrame.minY + listFrame.height * 0.4)
+        XCTAssertLessThan(thumbFrame.midY, listFrame.minY + listFrame.height * 0.6)
         attach(app, "chapters-drag-middle")
 
         drag(to: 1)
         XCTAssertTrue(app.buttons["spokenWord.chapter.1000"].isHittable)
         attach(app, "chapters-drag-end")
+        let selected = app.staticTexts["spokenWord.selectedChapter"]
+        let selectedBeforeTap = selected.label
         drag(to: 0)
-        XCTAssertTrue(app.buttons["spokenWord.chapter.1"].isHittable)
-        XCTAssertEqual(thumb.frame.midY, initialThumbCenter, accuracy: 1)
 
         // A tap on the handle must not unexpectedly jump away from the current rows.
-        thumb.tap()
+        point(thumbFrame.midX, thumbFrame.midY).tap()
+        XCTAssertEqual(thumbFrame.midY, initialThumbCenter, accuracy: 1)
         XCTAssertTrue(app.buttons["spokenWord.chapter.1"].isHittable)
+        XCTAssertEqual(selected.label, selectedBeforeTap, "The tap must land on the handle, not on a row")
         let chapter = app.buttons["spokenWord.chapter.3"]
         XCTAssertLessThanOrEqual(chapter.frame.height, 49)
         chapter.tap()
-        XCTAssertEqual(app.staticTexts["spokenWord.selectedChapter"].label, "chapter-3")
-        let before = thumb.frame.minY
+        XCTAssertEqual(selected.label, "chapter-3")
         list.swipeUp(velocity: .slow)
-        XCTAssertGreaterThan(thumb.frame.minY, before)
+        XCTAssertTrue(thumb.exists, "Scrolling reveals the handle")
+        XCTAssertGreaterThan(thumb.frame.minY, thumbFrame.minY)
         XCTAssertFalse(app.buttons["spokenWord.chapter.1"].isHittable)
         attach(app, "chapters-native-scroll")
     }
@@ -441,13 +460,13 @@ final class CarPlayEditorUITests: XCTestCase {
         XCTAssertFalse(app.segmentedControls.buttons["正在播放"].exists)
         XCTAssertFalse(app.segmentedControls["carplay.presets"].exists)
         app.buttons["carplay.actions"].tap()
-        XCTAssertTrue(app.buttons["carplay.style.list"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["carplay.style.wall"].exists)
-        XCTAssertTrue(app.buttons["carplay.style.capsules"].exists)
-        XCTAssertTrue(app.buttons["carplay.styles"].exists)
+        let listStyle = menuItem("carplay.style.list", "清单式", in: app)
+        menuItem("carplay.style.wall", "卡墙式", in: app)
+        menuItem("carplay.style.capsules", "胶囊式", in: app)
+        menuItem("carplay.styles", "CarPlay 样式", in: app)
         XCTAssertFalse(app.buttons["carplay.undo"].exists)
         XCTAssertFalse(app.buttons["carplay.redo"].exists)
-        app.buttons["carplay.style.list"].tap()
+        listStyle.tap()
         XCTAssertFalse(app.buttons["carplay.previousStyle"].exists)
         XCTAssertFalse(app.buttons["carplay.nextStyle"].exists)
         XCTAssertFalse(app.buttons["分栏式"].exists)
@@ -480,9 +499,12 @@ final class CarPlayEditorUITests: XCTestCase {
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 3))
         let field = alert.textFields.firstMatch
-        field.tap()
+        beginEditing(field, in: app)
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "全部音乐")
-        alert.buttons["保存"].tap()
+        saveName("全部音乐", in: alert, of: app)
+        // 关掉之前先确认这一次已经改上，分清是没改成还是没存下来。
+        let renamed = app.buttons["carplay.editTab." + songID]
+        XCTAssertTrue(renamed.wait(for: \.label, toEqual: "全部音乐", timeout: 3), "Save closed the alert but the menu is still \(renamed.label)")
         attach(app, "CarPlay-main-menu-device")
         XCTAssertFalse(app.buttons["carplay.previewSearch"].exists)
         app.buttons["carplay.previewSiri"].tap()
@@ -495,7 +517,7 @@ final class CarPlayEditorUITests: XCTestCase {
         XCTAssertFalse(app.buttons["carplay.previewTab.tab.radio"].exists)
         app.buttons["carplay.previewTab.tab.playlists"].tap()
         app.buttons["carplay.actions"].tap()
-        app.buttons["carplay.style.capsules"].tap()
+        menuItem("carplay.style.capsules", "胶囊式", in: app).tap()
         XCTAssertTrue(app.buttons["carplay.previewTab.tab.playlists"].isHittable)
         XCTAssertFalse(app.buttons["carplay.previewSearch"].exists)
         XCTAssertTrue(app.buttons["carplay.previewSiri"].isHittable)
@@ -533,11 +555,14 @@ final class CarPlayEditorUITests: XCTestCase {
         XCTAssertTrue(shortcut.waitForExistence(timeout: 15))
         attach(app, "CarPlay-editor-device")
         shortcut.tap()
+        // 快捷入口的播放开关排在布局与数量之前，小屏上要往下滚才露出来。
+        let inspector = app.collectionViews["carplay.inspector"]
+        XCTAssertTrue(inspector.waitForExistence(timeout: 3))
         let grid = app.buttons["carplay.layout.3"]
-        XCTAssertTrue(grid.waitForExistence(timeout: 3))
+        reveal(grid, in: inspector)
         grid.tap()
         let slider = app.sliders["carplay.itemLimit"]
-        XCTAssertTrue(slider.exists)
+        reveal(slider, in: inspector)
         slider.adjust(toNormalizedSliderPosition: 0.75)
         attach(app, "CarPlay-inspector-device")
         app.buttons["完成"].firstMatch.tap()
@@ -559,16 +584,16 @@ final class CarPlayEditorUITests: XCTestCase {
         attach(app, "CarPlay-modules-reordered-device")
 
         app.buttons["carplay.actions"].tap()
-        app.buttons["carplay.styles"].tap()
+        menuItem("carplay.styles", "CarPlay 样式", in: app).tap()
         let wall = app.buttons["carplay.preset.wall"]
         XCTAssertTrue(wall.waitForExistence(timeout: 3))
         wall.tap()
         attach(app, "CarPlay-style-library-device")
         wall.tap()
         app.buttons["carplay.actions"].tap()
-        XCTAssertTrue(app.buttons["carplay.style.wall"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["carplay.style.wall"].label.contains("卡墙式"), app.buttons["carplay.style.wall"].label)
-        app.buttons["carplay.style.wall"].tap()
+        let wallStyle = menuItem("carplay.style.wall", "卡墙式", in: app)
+        XCTAssertTrue(wallStyle.label.contains("卡墙式"), wallStyle.label)
+        wallStyle.tap()
         app.buttons["carplay.addModule"].tap()
         XCTAssertTrue(app.buttons["carplay.add.custom"].waitForExistence(timeout: 3))
         app.buttons["carplay.add.custom"].tap()
@@ -595,15 +620,19 @@ final class CarPlayEditorUITests: XCTestCase {
         app.buttons["存为预设"].tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 3))
-        alert.textFields.firstMatch.tap()
+        beginEditing(alert.textFields.firstMatch, in: app)
         alert.textFields.firstMatch.typeText("通勤布局")
-        alert.buttons["保存"].tap()
+        saveName("通勤布局", in: alert, of: app)
+        app.buttons["carplay.actions"].tap()
+        menuItem("carplay.styles", "CarPlay 样式", in: app).tap()
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["通勤布局"].waitForExistence(timeout: 3), "Save closed the alert but added no preset")
         app.terminate()
         app.launchEnvironment["PRIMUSE_CARPLAY_RESET"] = nil
         app.launch()
         XCTAssertTrue(app.buttons["carplay.actions"].waitForExistence(timeout: 10))
         app.buttons["carplay.actions"].tap()
-        app.buttons["carplay.styles"].tap()
+        menuItem("carplay.styles", "CarPlay 样式", in: app).tap()
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["通勤布局"].waitForExistence(timeout: 3))
     }
@@ -689,6 +718,28 @@ final class CarPlayEditorUITests: XCTestCase {
         reveal(app.descendants(matching: .any)["carplay.source.source.4"].firstMatch, in: inspector)
     }
 
+    /// 名字已经输好后，等键盘与弹窗都停稳，只点一次「保存」。
+    private func saveName(_ name: String, in alert: XCUIElement, of app: XCUIApplication,
+                          file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(alert.textFields.firstMatch.value as? String, name, file: file, line: line)
+        tapAlertSaveOnce(in: app, evidence: "CarPlay-" + name, file: file, line: line)
+    }
+
+    /// 菜单里带标题的分组不把条目的标识符交给辅助功能，只剩文字；标识符或整句文字对上、而且点得到才算。
+    /// 菜单底下的页面可能有同名按钮，它们这时点不到。
+    @discardableResult
+    private func menuItem(_ identifier: String, _ title: String, in app: XCUIApplication,
+                          file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let matches = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", identifier, title))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            matches.allElementsBoundByIndex.contains { $0.exists && $0.isHittable }
+        }, object: nil)
+        if XCTWaiter.wait(for: [ready], timeout: 5) != .completed {
+            XCTFail("Missing menu item \(identifier) / \(title): \(app.debugDescription)", file: file, line: line)
+        }
+        return matches.allElementsBoundByIndex.first { $0.exists && $0.isHittable } ?? matches.firstMatch
+    }
+
     private func reveal(_ element: XCUIElement, in scrollView: XCUIElement) {
         for _ in 0..<8 {
             if element.exists && element.isHittable { return }
@@ -713,5 +764,79 @@ final class CarPlayEditorUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+/// 弹窗里输入名字再保存。软键盘可能在字都输完之后才升起，弹窗随后整个上移：只看「保存」短时间没动，
+/// 会赶在上移之前点到旧位置。
+@MainActor
+extension XCTestCase {
+    /// 键盘露出来的范围；没有、在屏幕外或只有一条外接键盘的工具栏时为 nil。
+    private func shownKeyboardFrame(in app: XCUIApplication) -> CGRect? {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists else { return nil }
+        let shown = keyboard.frame.intersection(app.frame)
+        return shown.height > 100 ? shown : nil
+    }
+
+    private func waitForShownKeyboard(in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let deadline = Date.now.addingTimeInterval(timeout)
+        while shownKeyboardFrame(in: app) == nil {
+            guard Date.now < deadline else { return false }
+            RunLoop.current.run(until: .now.addingTimeInterval(0.1))
+        }
+        return true
+    }
+
+    /// 点输入框，先等键盘升起再输入。这里没等到不算失败，点保存前还会再等一次。
+    func beginEditing(_ field: XCUIElement, in app: XCUIApplication) {
+        field.tap()
+        _ = waitForShownKeyboard(in: app, timeout: 5)
+    }
+
+    /// 等键盘升起、「保存」露在键盘上方，两者的位置连续一秒不变后只点一次；弹窗必须因此收起。
+    /// 没生效就在这里失败：留到下一步操作时，XCTest 会自己按「取消」关掉弹窗，看起来像保存过却没存下来。
+    func tapAlertSaveOnce(in app: XCUIApplication, evidence: String, file: StaticString = #filePath, line: UInt = #line) {
+        let alert = app.alerts.firstMatch
+        let save = alert.buttons["保存"]
+        func capture(_ stage: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = evidence + "-" + stage
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        // 接着外接键盘时软键盘不会出来：等满这段时间仍没有，才按没有键盘的版面继续。
+        let expectsKeyboard = waitForShownKeyboard(in: app, timeout: 10)
+        let deadline = Date.now.addingTimeInterval(15)
+        var previousSave = CGRect.null
+        var previousKeyboard: CGRect?
+        var stableSince: Date?
+        var settled = false
+        while !settled, Date.now < deadline {
+            let frame = save.exists ? save.frame : .null
+            let keyboard = shownKeyboardFrame(in: app)
+            let clear = expectsKeyboard ? keyboard.map { frame.maxY <= $0.minY } ?? false : keyboard == nil
+            if !frame.isEmpty, clear, frame == previousSave, keyboard == previousKeyboard, save.isEnabled, save.isHittable {
+                let since = stableSince ?? .now
+                stableSince = since
+                settled = Date.now.timeIntervalSince(since) >= 1
+            } else {
+                stableSince = nil
+            }
+            previousSave = frame
+            previousKeyboard = keyboard
+            if !settled { RunLoop.current.run(until: .now.addingTimeInterval(0.1)) }
+        }
+        let layout = "save=\(previousSave) keyboard=\(previousKeyboard.map { "\($0)" } ?? "none")"
+        capture("before-save")
+        guard settled else {
+            XCTFail("The alert never settled above the keyboard: \(layout) enabled=\(save.exists && save.isEnabled)", file: file, line: line)
+            return
+        }
+        save.tap()
+        guard !alert.waitForNonExistence(timeout: 5) else { return }
+        capture("save-ignored")
+        let after = "save=\(save.exists ? "\(save.frame)" : "missing") keyboard=\(shownKeyboardFrame(in: app).map { "\($0)" } ?? "none")"
+        XCTFail("Tapping Save did not close the alert. Before: \(layout). After: \(after)", file: file, line: line)
     }
 }

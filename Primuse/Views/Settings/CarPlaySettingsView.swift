@@ -665,9 +665,16 @@ private struct CarPlayPreviewStrip: View {
 
 #if os(iOS) && DEBUG
 struct CarPlayEditorTestHost: View {
+    /// 整个进程只准备一次。外层每次重算（切到后台也会）都会再走一遍 `init()`，在那里清空会把刚存下的
+    /// 预设和菜单名一起删掉，重新打开就只剩默认布局。
+    private static let prepared = prepare()
     @State private var settings: CarPlaySettingsStore
     @State private var model: CarPlayEditorModel
     init() {
+        _settings = State(initialValue: Self.prepared.settings)
+        _model = State(initialValue: Self.prepared.model)
+    }
+    private static func prepare() -> (settings: CarPlaySettingsStore, model: CarPlayEditorModel) {
         let defaults = UserDefaults(suiteName: "CarPlayEditorUITests")!
         if ProcessInfo.processInfo.environment["PRIMUSE_CARPLAY_RESET"] == "1" {
             defaults.removePersistentDomain(forName: "CarPlayEditorUITests")
@@ -688,8 +695,7 @@ struct CarPlayEditorTestHost: View {
             }
             model.select("reorder")
         }
-        _settings = State(initialValue: settings)
-        _model = State(initialValue: model)
+        return (settings, model)
     }
     var body: some View {
         NavigationStack { CarPlaySettingsView(settings: settings, model: model) }

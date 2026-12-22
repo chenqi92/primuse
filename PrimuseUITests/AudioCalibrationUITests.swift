@@ -65,18 +65,25 @@ final class AudioCalibrationUITests: XCTestCase {
         defer { app.terminate() }
         let add = app.buttons["eq.headphones.add"]
         let scroll = app.scrollViews["eq.page.scroll"].firstMatch
-        func reveal(_ element: XCUIElement) {
-            for _ in 0..<4 where !element.isHittable { scroll.swipeUp() }
-            XCTAssertTrue(element.isHittable)
+        /// 点一次并确认选中，另一颗同时取消选中。换曲线会改变上方内容的高度，所以每次点之前都重新露全两颗。
+        func select(_ chip: XCUIElement, insteadOf other: XCUIElement) {
+            bringFullyIntoView([chip, other], of: scroll, in: app)
+            XCTAssertTrue(chip.isEnabled)
+            let frame = chip.frame
+            chip.tap()
+            let deadline = Date.now.addingTimeInterval(3)
+            while !(chip.isSelected && !other.isSelected), Date.now < deadline { RunLoop.current.run(until: .now.addingTimeInterval(0.1)) }
+            XCTAssertTrue(chip.isSelected && !other.isSelected, "Tapping \(chip.label) at \(frame) did not select only that headphone")
         }
         XCTAssertTrue(scroll.waitForExistence(timeout: 15))
-        reveal(add)
+        bringFullyIntoView([add], of: scroll, in: app)
         add.tap()
         app.buttons["eq.headphones.saveCurrent"].tap()
         let name = app.alerts.textFields.firstMatch
-        name.tap()
+        beginEditing(name, in: app)
         name.typeText("Studio A")
-        app.alerts.buttons["保存"].tap()
+        XCTAssertEqual(name.value as? String, "Studio A")
+        tapAlertSaveOnce(in: app, evidence: "headphone-name")
         let manual = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
                                                       "eq.headphones.user.", "Studio A")).firstMatch
         let modelID = "autoeq.catalog.1b67e5d54423f50cae480b56"
@@ -95,12 +102,12 @@ final class AudioCalibrationUITests: XCTestCase {
         done.tap()
         let headphones = app.buttons["eq.headphones." + modelID]
         XCTAssertTrue(headphones.waitForExistence(timeout: 5))
-        reveal(manual)
+        bringFullyIntoView([manual, headphones], of: scroll, in: app)
         XCTAssertGreaterThan(headphones.frame.minY, manual.frame.minY + 10)
         XCTAssertEqual(scroll.scrollViews.count, 0)
-        manual.tap()
+        select(manual, insteadOf: headphones)
         XCTAssertTrue(manual.isSelected)
-        headphones.tap()
+        select(headphones, insteadOf: manual)
         XCTAssertTrue(headphones.isSelected)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "headphone-preset-row"
@@ -110,10 +117,66 @@ final class AudioCalibrationUITests: XCTestCase {
         app.launchEnvironment["PRIMUSE_EQ_TEST_RELAUNCH"] = "1"
         app.launch()
         XCTAssertTrue(scroll.waitForExistence(timeout: 15))
-        reveal(manual)
+        bringFullyIntoView([manual, headphones], of: scroll, in: app)
         XCTAssertTrue(headphones.exists)
-        manual.tap()
+        XCTAssertTrue(headphones.isSelected, "The selected headphone was not kept after relaunch")
+        XCTAssertFalse(manual.isSelected)
+        select(manual, insteadOf: headphones)
         XCTAssertTrue(manual.isSelected)
+    }
+
+    /// 把这几颗按钮整颗滚进导航栏与底部测试按钮之间，停稳后才返回。`isHittable` 只看露没露出一点，
+    /// 被底部那排按钮压住、中心落在屏幕边上时照样为真，点下去却点不到，所以这里按整颗的位置判断。
+    @MainActor private func bringFullyIntoView(_ elements: [XCUIElement], of scroll: XCUIElement, in app: XCUIApplication) {
+        let bar = app.navigationBars.firstMatch, testRow = app.buttons["eq.test.connect"]
+        XCTAssertTrue(testRow.waitForExistence(timeout: 5))
+        let margin: CGFloat = 8
+        let top = max(scroll.frame.minY, bar.exists ? bar.frame.maxY : 0) + margin
+        let bottom = min(scroll.frame.maxY, testRow.frame.minY) - margin
+        let middle = (top + bottom) / 2
+        /// 连续半秒不动才算停稳；还没建出来时返回 nil。
+        func settledArea() -> CGRect? {
+            let deadline = Date.now.addingTimeInterval(5)
+            var previous: [CGRect] = []
+            var since = Date.now
+            while Date.now < deadline {
+                let frames = elements.map { $0.exists ? $0.frame : CGRect.null }
+                if frames != previous {
+                    previous = frames
+                    since = .now
+                } else if Date.now.timeIntervalSince(since) >= 0.5 {
+                    return frames.contains { $0.isEmpty } ? nil : frames.reduce(CGRect.null) { $0.union($1) }
+                }
+                RunLoop.current.run(until: .now.addingTimeInterval(0.1))
+            }
+            return nil
+        }
+        var area = settledArea()
+        for _ in 0..<12 {
+            let shift: CGFloat
+            if let area {
+                if area.minY >= top, area.maxY <= bottom { break }
+                shift = area.maxY > bottom ? bottom - area.maxY : top - area.minY
+            } else {
+                shift = -200
+            }
+            // 从页面左边的空白处拖，不碰频段推子和按钮；位移太短滚不动，至少拖 40 点。
+            let distance = min(max(abs(shift) + 12, 40), (bottom - top) * 0.6) * (shift < 0 ? -1 : 1)
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: scroll.frame.minX + 6, dy: middle - distance / 2))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0.1)
+            area = settledArea()
+        }
+        let inView = area.map { $0.minY >= top && $0.maxY <= bottom } ?? false
+        if !inView {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "headphone-chips-not-in-view"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertTrue(inView, "Not fully inside y \(top)...\(bottom): \(area.map { "\($0)" } ?? "missing or still moving")")
+        for element in elements { XCTAssertTrue(element.isHittable) }
     }
 
     @MainActor func testUnknownUSBOutputInMinimalNavigation() {
