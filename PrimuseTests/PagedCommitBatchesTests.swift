@@ -331,6 +331,10 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
             scan.serverCatalogRemovalModeHandler = { _ in .immediate }
             return scan
         }
+        // 第一次启动排的整理一直没轮到,拖到第二次启动、续扫之前才跑:它不能把要接着用的那份暂存当成没人要的删掉。
+        let cleanupTurn = AsyncStream<Void>.makeStream()
+        defer { cleanupTurn.continuation.finish() }
+        SourceCacheReclamationQueue.enqueue { for await _ in cleanupTurn.stream {} }
         let first = service()
         try await runScan((first, store, manager), server: server, library: library)
         XCTAssertEqual(first.scanStates[server.id]?.scannedCount, 10)
@@ -342,6 +346,10 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         ScanService.pagedCommitBatchSizeForTesting = 3
         ScanService.pagedCommitFailAfterBatchesForTesting = 2
         let second = service()
+        cleanupTurn.continuation.finish()
+        await withCheckedContinuation { finished in
+            SourceCacheReclamationQueue.enqueue { finished.resume() }
+        }
         XCTAssertEqual(second.scanStates[server.id]?.scannedCount, 10, "the source card survives a cold start")
         try await runScan((second, store, manager), server: server, library: library, mode: .automatic)
         XCTAssertEqual(second.checkpoints[server.id]?.subsonicCatalogState?.stageSessionID, session)

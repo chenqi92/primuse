@@ -653,15 +653,14 @@ final class ScanService {
         syncStateURL = resolvedSyncStateURL
         loadCheckpoints(startupState.checkpoints)
         if let pagedCatalogStore {
-            let resumableStageSessions = startupState.checkpoints.compactMapValues {
-                $0.subsonicCatalogState?.stageSessionID
-            }
-            // 启动时的例行整理,不是用户刚做的操作:留在后台优先级,给启动让路。
+            // 删哪几份现在就定;清理是启动时的例行整理,留在后台优先级给启动让路,可能很久以后才轮到。
+            let unresumableStages = try? pagedCatalogStore.unresumableStages(
+                keepingStageSessionIDs: startupState.checkpoints.compactMapValues { $0.subsonicCatalogState?.stageSessionID }
+            )
             SourceCacheReclamationQueue.enqueue(priority: .background) {
                 do {
                     let discarded = try await pagedCatalogStore.discardUnresumableStagesInBatches(
-                        keepingStageSessionIDs: resumableStageSessions,
-                        afterBatch: Self.waitForCatalogCleanupWindow
+                        unresumableStages ?? [:], afterBatch: Self.waitForCatalogCleanupWindow
                     )
                     reclaimDiscardedStages(discarded, pagedCatalogStore)
                 } catch {

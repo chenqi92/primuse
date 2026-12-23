@@ -890,19 +890,16 @@ public final class PagedSongCatalogStagingStore: @unchecked Sendable {
                                    requiresUnowned: false, afterBatch: afterBatch)
     }
 
+    /// `unresumable` is what `unresumableStages` named at launch. The cleanup may
+    /// wait a long time for its turn, and must not judge by then: a stage that
+    /// turned up meanwhile is not in the checkpoints this launch started from.
     @discardableResult
     public func discardUnresumableStagesInBatches(
-        keepingStageSessionIDs keep: [String: String],
+        _ unresumable: [String: String],
         afterBatch: @Sendable (Int) async throws -> Void = { _ in }
     ) async throws -> [String] {
-        let candidates = try await database.read { db in
-            try Row.fetchAll(db, sql: "SELECT sourceID, stageSessionID FROM pagedCatalogStages WHERE ownerGeneration = ?",
-                             arguments: [Self.unownedGeneration]).map { row -> (String, String) in
-                (row["sourceID"], row["stageSessionID"])
-            }
-        }
         var discarded: [String] = []
-        for (sourceID, sessionID) in candidates where keep[sourceID] != sessionID {
+        for (sourceID, sessionID) in unresumable {
             if try await reclaimStage(sourceID: sourceID, stageSessionID: sessionID,
                                       requiresUnowned: true, afterBatch: afterBatch) {
                 discarded.append(sourceID)

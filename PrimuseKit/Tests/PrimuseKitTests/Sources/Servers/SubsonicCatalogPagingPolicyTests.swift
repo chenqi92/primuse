@@ -561,7 +561,7 @@ struct PagedSongCatalogStagingStoreTests {
         #expect(try store.stagedSongIDs(sourceID: "source", among: songs.map(\.id)).count == songs.count)
         let reopened = try PagedSongCatalogStagingStore(path: url.path)
         try reopened.releaseOwnershipFromEarlierLaunch()
-        _ = try await reopened.discardUnresumableStagesInBatches(keepingStageSessionIDs: ["retained": "retained"]) { count in
+        _ = try await reopened.discardUnresumableStagesInBatches(reopened.unresumableStages(keepingStageSessionIDs: ["retained": "retained"])) { count in
             #expect(count <= 512)
         }
         #expect(try reopened.stagedSongIDs(sourceID: "source", among: songs.map(\.id)).isEmpty)

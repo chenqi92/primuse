@@ -65,6 +65,33 @@ struct PagedSongCatalogStagingDiskReclaimTests {
         #expect(try store.database.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM pagedCatalogStages") } == 1)
     }
 
+    @Test("A startup cleanup that runs late deletes only the stages it found dead at launch")
+    func lateStartupCleanupKeepsStagesThatAppearedMeanwhile() async throws {
+        let (directory, path) = try Self.temporaryPath()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try PagedSongCatalogStagingStore(path: path)
+        for (sourceID, session) in [("dead", "d"), ("resumable", "r"), ("replaced", "old")] {
+            try store.reset(sourceID: sourceID, stageSessionID: session, ownerGeneration: 1, replacingStageSessionID: nil,
+                            scopeFingerprint: "f", catalogRevision: nil)
+        }
+        try store.releaseOwnershipFromEarlierLaunch()
+        let unresumable = try store.unresumableStages(keepingStageSessionIDs: ["resumable": "r"])
+        #expect(unresumable == ["dead": "d", "replaced": "old"])
+
+        // 清理还没轮到:这期间开了两份新的,又被当成「上次启动留下的」等着续扫。
+        for sourceID in ["new", "replaced"] {
+            try store.reset(sourceID: sourceID, stageSessionID: "new", ownerGeneration: 1, replacingStageSessionID: nil,
+                            scopeFingerprint: "f", catalogRevision: nil)
+        }
+        try store.releaseOwnershipFromEarlierLaunch()
+
+        #expect(try await store.discardUnresumableStagesInBatches(unresumable) == ["dead"])
+        #expect(try store.snapshot(sourceID: "dead") == nil)
+        #expect(try store.snapshot(sourceID: "resumable")?.stageSessionID == "r")
+        #expect(try store.snapshot(sourceID: "new")?.stageSessionID == "new")
+        #expect(try store.snapshot(sourceID: "replaced")?.stageSessionID == "new")
+    }
+
     @Test("Discarding the last stage and reclaiming leaves a small file")
     func discardThenReclaim() async throws {
         let (directory, path) = try Self.temporaryPath()

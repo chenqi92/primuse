@@ -14,6 +14,23 @@ extension PagedSongCatalogStagingStore {
         case failed(String)
     }
 
+    /// 上次启动留下、没有检查点能接着用的暂存(音乐源 → 会话)。启动时、任何扫描开始之前问一次,清理只删这几份。
+    public func unresumableStages(keepingStageSessionIDs keep: [String: String]) throws -> [String: String] {
+        try database.read { db in
+            let rows = try Row.fetchAll(
+                db, sql: "SELECT sourceID, stageSessionID FROM pagedCatalogStages WHERE ownerGeneration = ?",
+                arguments: [Self.unownedGeneration]
+            )
+            var unresumable: [String: String] = [:]
+            for row in rows {
+                let sourceID: String = row["sourceID"]
+                let stageSessionID: String = row["stageSessionID"]
+                if keep[sourceID] != stageSessionID { unresumable[sourceID] = stageSessionID }
+            }
+            return unresumable
+        }
+    }
+
     /// 某一份暂存此刻被本次启动的扫描拥有(没被 `releaseOwnershipFromEarlierLaunch` 放掉)。读不出来就抛,
     /// 调用方不能把「读不到」当成「没有」。
     public func hasOwnedStage() throws -> Bool {
