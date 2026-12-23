@@ -1730,7 +1730,8 @@ struct HomeView: View {
 
     private var homeDataObservedContent: some View {
         homeScrollContent
-        .task(id: library.isReady ? nil : startupSourceIDs) {
+        // Restart on an observed scope change, so content hidden by `validStartupScope` is read again.
+        .task(id: library.isReady ? nil : currentStartupScope) {
             await refreshHomeSnapshotAfterPresentationIfNeeded()
         }
         .background {
@@ -2009,15 +2010,13 @@ struct HomeView: View {
         func prewarm(library: MusicLibrary, sources: SourcesStore,
                      cache: HomeInitialSnapshotCacheStore = .shared, defaults: UserDefaults = .standard) async {
             guard !isPrepared, !library.isReady, let saved = await cache.load(),
-                  saved.version == PersistedHomeSnapshot.currentVersion else { return }
-            let scope = StartupScope(library: library, sources: sources, defaults: defaults)
-            guard let songs = await library.prepareStartupSongs(
-                ids: HomeView.startupSongIDs(in: saved), sourceIDs: scope.sources, musicOnly: true
-            ), !songs.isEmpty, !isPrepared, !library.isReady, !Task.isCancelled,
-               scope == StartupScope(library: library, sources: sources, defaults: defaults) else { return }
+                  let (music, scope) = await HomeView.startupMusic(in: library, saved: saved, scope: {
+                      StartupScope(library: library, sources: sources,
+                                   showsExternalAlbums: defaults.bool(forKey: RecentlyAddedAlbumPolicy.showsExternalAlbumsKey),
+                                   showForYou: defaults.object(forKey: "primuse.home.showForYou") as? Bool ?? true)
+                  }), !music.isEmpty, !isPrepared else { return }
             heroSeeds = HomeHeroCarouselSeeds(prepared: saved.heroSeed, dayStamp: HomeHeroRecommendationPolicy.dayStamp(Date()))
-            snapshot = HomeView.startupSnapshot(saved, music: songs, showsExternalAlbums: scope.showsExternalAlbums,
-                                                showForYou: scope.showForYou)
+            snapshot = HomeView.startupSnapshot(saved, music: music, scope: scope)
             startupScope = scope
             isPrepared = true
         }
@@ -2031,17 +2030,17 @@ struct HomeView: View {
 
     fileprivate struct StartupScope: Equatable {
         let sources: Set<String>
-        let classification: SpokenWordClassificationInputs
-        let generation: UInt64
         let showsExternalAlbums: Bool
         let showForYou: Bool
+        let generation: UInt64
+        let classification: SpokenWordClassificationInputs
 
-        @MainActor init(library: MusicLibrary, sources: SourcesStore, defaults: UserDefaults) {
-            self.sources = Set(sources.sources.filter(\.isEnabled).map(\.id))
-            classification = SpokenWordStore.shared.classificationSnapshot
+        @MainActor init(library: MusicLibrary, sources: SourcesStore, showsExternalAlbums: Bool, showForYou: Bool) {
+            self.sources = sources.enabledSourceIDs
+            self.showsExternalAlbums = showsExternalAlbums
+            self.showForYou = showForYou
             generation = library.songMutationGenerationForMaintenance
-            showsExternalAlbums = defaults.bool(forKey: RecentlyAddedAlbumPolicy.showsExternalAlbumsKey)
-            showForYou = defaults.object(forKey: "primuse.home.showForYou") as? Bool ?? true
+            classification = SpokenWordStore.shared.classificationSnapshot
         }
     }
 
@@ -3213,11 +3212,7 @@ struct HomeView: View {
     }
 
     private var homeSnapshotSignature: HomeSnapshotSignature {
-        let components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        let dayStamp = (components.year ?? 0) * 10_000
-            + (components.month ?? 0) * 100
-            + (components.day ?? 0)
-        return HomeSnapshotSignature(
+        HomeSnapshotSignature(
             libraryRevision: library.searchRevision,
             playlistRevision: library.playlistCollectionRevision,
             historyRevision: PlayHistoryStore.shared.revision,
@@ -3225,7 +3220,7 @@ struct HomeView: View {
             visibleAlbumCount: PlaybackSurfaceCountsModel.visibleAlbumCount(in: library),
             visibleArtistCount: PlaybackSurfaceCountsModel.visibleArtistCount(in: library),
             recentSongIDs: Array(library.recentPlaybackSongIDsForSync.prefix(30)),
-            dayStamp: dayStamp,
+            dayStamp: HomeHeroRecommendationPolicy.dayStamp(Date()),
             localeIdentifier: Locale.current.identifier,
             timeZoneIdentifier: TimeZone.current.identifier,
             quickAccess: quickAccessRawValue,
@@ -3251,14 +3246,10 @@ struct HomeView: View {
         } else if let prewarm = model.startupPrewarm {
             await prewarm.value
         }
-        guard !Task.isCancelled else { return }
-        guard canPresentInitialHome else {
-            needsHomeRefreshWhenActive = true
-            return
-        }
+        guard !Task.isCancelled, canPresentInitialHomeOrDefer() else { return }
 
         if !refreshesFully || !model.isPrepared || model.signature == nil {
-            if !refreshesFully, model.isPrepared, model.startupScope != nil, validStartupScope { return }
+            if !refreshesFully, model.isPrepared, model.startupScope == currentStartupScope { return }
             if !refreshesFully { model.isPrepared = false }
             await prepareInitialHomeSnapshot()
             return
@@ -3267,8 +3258,11 @@ struct HomeView: View {
         refreshHomeSnapshot()
     }
 
-    private var canPresentInitialHome: Bool {
-        isHomeVisible && !playerCoversContent && (isSceneActive || (!library.isReady && scenePhase == .inactive))
+    /// When startup content cannot be shown right now, returning to the page refreshes it instead.
+    private func canPresentInitialHomeOrDefer() -> Bool {
+        let canPresent = isHomeVisible && !playerCoversContent && (isSceneActive || (!library.isReady && scenePhase == .inactive))
+        if !canPresent { needsHomeRefreshWhenActive = true }
+        return canPresent
     }
 
     @ViewBuilder
@@ -3286,11 +3280,7 @@ struct HomeView: View {
     /// highlights and recommendations off the main actor.
     private func prepareInitialHomeSnapshot() async {
         let persistedSnapshot = await initialSnapshotCache.load()
-        guard !Task.isCancelled, showsMusicHomeSnapshot else { return }
-        guard canPresentInitialHome else {
-            needsHomeRefreshWhenActive = true
-            return
-        }
+        guard !Task.isCancelled, showsMusicHomeSnapshot, canPresentInitialHomeOrDefer() else { return }
         let signature = homeSnapshotSignature
         if model.heroSeeds == nil {
             // 存下的那一组就是按这个种子挑的,沿用它,首帧画的封面后台重算完不会整组换掉。
@@ -3336,11 +3326,14 @@ struct HomeView: View {
         sourcesStore.enabledSourceIDs
     }
 
+    private var currentStartupScope: StartupScope {
+        StartupScope(library: library, sources: sourcesStore,
+                     showsExternalAlbums: showsExternalAlbums, showForYou: showForYou)
+    }
+
+    /// No scope means a full publication, which is not tied to the startup inputs.
     private var validStartupScope: Bool {
-        guard let scope = model.startupScope else { return true }
-        return scope.sources == startupSourceIDs && scope.showsExternalAlbums == showsExternalAlbums
-            && scope.showForYou == showForYou && scope.generation == library.songMutationGenerationForMaintenance
-            && scope.classification == SpokenWordStore.shared.classificationSnapshot
+        model.startupScope.map { $0 == currentStartupScope } ?? true
     }
 
     static func startupSongIDs(in snapshot: PersistedHomeSnapshot?) -> [String] {
@@ -3353,23 +3346,31 @@ struct HomeView: View {
             .filter { seen.insert($0).inserted }
     }
 
-    private func prepareStartupHomeSnapshot(_ persisted: PersistedHomeSnapshot?) async {
-        let sources = startupSourceIDs
-        guard let music = await library.prepareStartupSongs(
-            ids: Self.startupSongIDs(in: persisted), sourceIDs: sources, fallbackToFirstPage: true, musicOnly: true
-        ), !Task.isCancelled, !library.isReady, sources == startupSourceIDs else { return }
-        guard canPresentInitialHome else {
-            needsHomeRefreshWhenActive = true
-            return
+    /// Reads the saved songs together with the scope they belong to. Some scope inputs change without notifying any
+    /// view, so an outdated read is repeated here, but at most twice, in case the inputs keep changing.
+    private static func startupMusic(in library: MusicLibrary, saved: PersistedHomeSnapshot?,
+                                     scope current: () -> StartupScope) async -> ([Song], StartupScope)? {
+        for _ in 0..<3 where !Task.isCancelled && !library.isReady {
+            let scope = current()
+            let songs = await library.prepareStartupSongs(
+                ids: startupSongIDs(in: saved), sourceIDs: scope.sources, fallbackToFirstPage: true, musicOnly: true
+            )
+            if scope == current(), !Task.isCancelled, !library.isReady { return songs.map { ($0, scope) } }
         }
-        let snapshot = Self.startupSnapshot(persisted, music: music, showsExternalAlbums: showsExternalAlbums,
-                                            showForYou: showForYou)
+        return nil
+    }
+
+    private func prepareStartupHomeSnapshot(_ persisted: PersistedHomeSnapshot?) async {
+        guard let (music, scope) = await Self.startupMusic(in: library, saved: persisted, scope: { currentStartupScope }),
+              canPresentInitialHomeOrDefer() else { return }
+        let snapshot = Self.startupSnapshot(persisted, music: music, scope: scope)
         // This is a read-only projection. Full publication will rebuild the
         // remaining sections and signatures from the canonical library.
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            model.startupScope = nil
+            // An empty read shows the placeholder either way; without a scope the next visit retries it.
+            model.startupScope = music.isEmpty ? nil : scope
             model.snapshot = snapshot
             model.signature = nil
             model.isPrepared = true
@@ -3377,17 +3378,16 @@ struct HomeView: View {
         if isSceneActive { tintProvider.prepare(Array(music.prefix(20))) }
     }
 
-    private static func startupSnapshot(_ persisted: PersistedHomeSnapshot?, music: [Song],
-                                        showsExternalAlbums: Bool, showForYou: Bool) -> HomeSnapshot {
+    private static func startupSnapshot(_ persisted: PersistedHomeSnapshot?, music: [Song], scope: StartupScope) -> HomeSnapshot {
         guard !music.isEmpty else { return HomeSnapshot() }
         let byID = Dictionary(music.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let payload = rehydrateInitialHomePayload(persisted, showsExternalAlbums: showsExternalAlbums, albumForTile: {
-            $0.startupAlbum(representedBy: $0.artworkSongID.flatMap { byID[$0] }, showsExternal: showsExternalAlbums)
+        let payload = rehydrateInitialHomePayload(persisted, showsExternalAlbums: scope.showsExternalAlbums, albumForTile: {
+            $0.startupAlbum(representedBy: $0.artworkSongID.flatMap { byID[$0] }, showsExternal: scope.showsExternalAlbums)
         }, songForID: { byID[$0] })
         let savedHero = payload?.heroCoverSongs ?? []
         return HomeSnapshot(
             hasContent: true,
-            forYouResults: showForYou ? Array((payload?.forYouResults ?? []).prefix(30)) : [],
+            forYouResults: scope.showForYou ? Array((payload?.forYouResults ?? []).prefix(30)) : [],
             recentSongs: (persisted?.recentSongIDs.prefix(30) ?? []).compactMap { byID[$0] },
             heroCoverSongs: savedHero.isEmpty ? provisionalHeroCoverSongs(from: music) : Array(savedHero.prefix(20)),
             recentlyAddedAlbums: payload?.recentlyAddedAlbums ?? [],

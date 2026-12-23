@@ -278,6 +278,151 @@ final class AlbumMetadataTests: XCTestCase {
         print("PRESENTATION_CACHE_FRAME songs=\(count) homeSeconds=\(homeCapture) hubObservedBySeconds=\(hubCapture)")
     }
 
+    /// Without a prewarm, Home's own cached read fills the model. That content must disappear with its source
+    /// on the very next frame, before any refresh task has had a chance to run.
+    @MainActor
+    func testCachedHomeWithoutPrewarmHidesADisabledSourceOnTheFirstFrame() async throws {
+        let suite = "HomeFallback-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let album = Album(id: "cached-album", title: "Cobalt Atlas", songCount: 1, sourceID: "source")
+        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
+        try store.replaceAll(with: [
+            Song(id: "cached", title: "Track", albumID: album.id, albumTitle: album.title, duration: 180,
+                 fileFormat: .mp3, filePath: "/Fixture/cached.mp3", sourceID: "source")
+        ])
+        try store.markMigrationCompleted(version: 10)
+        let library = MusicLibrary.makePreparing(storageDirectory: directory)
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        sources.add(MusicSource(id: "source", name: "Fixture", type: .local))
+        let player = AudioPlayerService(library: library, playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in XCTFail("A presentation cache must not start playback") })
+        let cache = HomeInitialSnapshotCacheStore(directory: directory, defaultsSuite: suite)
+        await cache.save(.init(version: PersistedHomeSnapshot.currentVersion, dayStamp: 20261119,
+            visibleSongCount: 1, visibleAlbumCount: 1, visibleArtistCount: 0, recentSongIDs: [], heroSongIDs: [],
+            recentlyAddedAlbums: [.init(albumID: album.id, artworkSongID: "cached", preview: album)], recommendations: []))
+        defaults.set(false, forKey: "primuse.home.showHero")
+        let order = [.recentlyAdded] + HomeSectionConfiguration.defaultOrder.filter { $0 != .recentlyAdded }
+        defaults.set(HomeSectionConfiguration.encode(order), forKey: HomeSectionConfiguration.orderKey)
+
+        let model = HomeView.Model()
+        let size = CGSize(width: 430, height: 880)
+        let home = startupLibraryView(HomeView(model: model, openLibrarySongs: {}, initialSnapshotCache: cache),
+            library: library, sources: sources, player: player, defaults: defaults, directory: directory)
+            .environment(AppServices.shared.updateChecker).environment(\.scenePhase, .inactive)
+        let loadingWindow = try show(home, size: size)
+        await waitUntilPrepared(model)
+        loadingWindow.isHidden = true
+        loadingWindow.rootViewController = nil
+        guard model.isPrepared else { return XCTFail("The cached read never prepared Home") }
+        XCTAssertFalse(library.isReady)
+
+        // Nothing below suspends, so each capture is a new page's first frame over the same model.
+        func firstFrame(_ name: String) throws -> String {
+            let window = try show(home, size: size)
+            defer { window.isHidden = true; window.rootViewController = nil }
+            return try recognizedText(window, name: name)
+        }
+        let enabled = try firstFrame("cached-home-fallback-enabled")
+        XCTAssertTrue(enabled.localizedCaseInsensitiveContains("CobaltAtlas"), enabled)
+        sources.setEnabledOnThisDevice("source", false)
+        let disabled = try firstFrame("cached-home-fallback-source-disabled")
+        XCTAssertFalse(disabled.localizedCaseInsensitiveContains("CobaltAtlas"), disabled)
+        XCTAssertTrue(model.isPrepared, "The scope check must hide the content, not a refresh that already ran")
+        sources.setEnabledOnThisDevice("source", true)
+        let restored = try firstFrame("cached-home-fallback-source-restored")
+        XCTAssertTrue(restored.localizedCaseInsensitiveContains("CobaltAtlas"), restored)
+        XCTAssertFalse(library.isReady)
+    }
+
+    /// A scope input that changes while the cached songs are being read must repeat the read, not drop it.
+    @MainActor
+    func testPrewarmRepeatsAReadWhoseScopeChangedMeanwhile() async throws {
+        let suite = "HomeScopeChange-\(UUID())"
+        let defaults = try XCTUnwrap(ForYouSwitchedOffAfterFirstRead(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let album = Album(id: "cached-album", title: "Cobalt Atlas", songCount: 1, sourceID: "source")
+        var cached = song("cached", title: "Track")
+        cached.albumID = album.id
+        let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
+        try store.replaceAll(with: [cached])
+        try store.markMigrationCompleted(version: 10)
+        let library = MusicLibrary.makePreparing(storageDirectory: directory)
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        sources.add(MusicSource(id: "source", name: "Fixture", type: .local))
+        let cache = HomeInitialSnapshotCacheStore(directory: directory, defaultsSuite: suite)
+        await cache.save(.init(version: PersistedHomeSnapshot.currentVersion, dayStamp: 20261119,
+            visibleSongCount: 1, visibleAlbumCount: 1, visibleArtistCount: 0, recentSongIDs: [], heroSongIDs: [],
+            recentlyAddedAlbums: [.init(albumID: album.id, artworkSongID: cached.id, preview: album)], recommendations: []))
+
+        let model = HomeView.Model()
+        await model.prewarm(library: library, sources: sources, cache: cache, defaults: defaults)
+        XCTAssertTrue(model.isPrepared)
+        XCTAssertEqual(model.snapshot.recentlyAddedAlbums.map(\.album.title), [album.title])
+        XCTAssertGreaterThanOrEqual(defaults.reads, 4, "Each attempt reads the setting before and after the songs")
+        XCTAssertFalse(library.isReady)
+    }
+
+    /// Inputs that keep changing must not keep the catalogue busy, whether or not the songs can be read.
+    @MainActor
+    func testPrewarmStopsRepeatingWhileItsScopeKeepsChanging() async throws {
+        for readable in [true, false] {
+            let suite = "HomeScopeChurn-\(UUID())"
+            let defaults = try XCTUnwrap(ForYouFlippedOnEveryRead(suiteName: suite))
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: directory)
+            }
+            let album = Album(id: "cached-album", title: "Cobalt Atlas", songCount: 1, sourceID: "source")
+            var cached = song("cached", title: "Track")
+            cached.albumID = album.id
+            if readable {
+                let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
+                try store.replaceAll(with: [cached])
+                try store.markMigrationCompleted(version: 10)
+            }
+            let library = MusicLibrary.makePreparing(storageDirectory: directory)
+            let sources = SourcesStore(storageDirectoryURL: directory)
+            sources.add(MusicSource(id: "source", name: "Fixture", type: .local))
+            let cache = HomeInitialSnapshotCacheStore(directory: directory, defaultsSuite: suite)
+            await cache.save(.init(version: PersistedHomeSnapshot.currentVersion, dayStamp: 20261119,
+                visibleSongCount: 1, visibleAlbumCount: 1, visibleArtistCount: 0, recentSongIDs: [], heroSongIDs: [],
+                recentlyAddedAlbums: [.init(albumID: album.id, artworkSongID: cached.id, preview: album)], recommendations: []))
+
+            let model = HomeView.Model()
+            let cancelled = Task {
+                await model.prewarm(library: library, sources: sources, cache: cache, defaults: defaults)
+            }
+            cancelled.cancel()
+            await cancelled.value
+            XCTAssertEqual(defaults.reads, 0, "A cancelled prewarm must not start a read")
+
+            await model.prewarm(library: library, sources: sources, cache: cache, defaults: defaults)
+            XCTAssertEqual(defaults.reads, 6, "Three attempts, each reading the setting before and after the songs")
+            XCTAssertFalse(model.isPrepared, "Songs read for an outdated scope must not be shown")
+
+            // Giving up is not final: once the inputs settle, the next visit reads again.
+            defaults.settlesAfter = 0
+            await model.prewarm(library: library, sources: sources, cache: cache, defaults: defaults)
+            XCTAssertEqual(model.isPrepared, readable)
+            XCTAssertEqual(model.snapshot.recentlyAddedAlbums.map(\.album.title), readable ? [album.title] : [])
+            XCTAssertFalse(library.isReady)
+        }
+    }
+
     @MainActor
     func testStartupShowsCategoriesAndOnlyPreviewsSongsInsideTheSongPage() async throws {
         let suite = "StartupDestinationTests.\(UUID().uuidString)"
@@ -446,6 +591,16 @@ final class AlbumMetadataTests: XCTestCase {
         }
     }
 
+    /// Wakes on the model's own change notification. The timeout only bounds a read that never succeeds.
+    @MainActor
+    private func waitUntilPrepared(_ model: HomeView.Model) async {
+        while !model.isPrepared {
+            let changed = XCTestExpectation(description: "Home preparation changed")
+            withObservationTracking { _ = model.isPrepared } onChange: { changed.fulfill() }
+            guard await XCTWaiter.fulfillment(of: [changed], timeout: 10) == .completed else { return }
+        }
+    }
+
     @MainActor
     private func waitForLibraryPush(in window: UIWindow) async throws {
         func navigationController(in controller: UIViewController) -> UINavigationController? {
@@ -603,6 +758,30 @@ private final class AlbumMetadataURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Stands in for a setting changed during the startup read, without depending on timing.
+private final class ForYouSwitchedOffAfterFirstRead: UserDefaults, @unchecked Sendable {
+    private(set) var reads = 0
+
+    override func object(forKey defaultName: String) -> Any? {
+        guard defaultName == "primuse.home.showForYou" else { return super.object(forKey: defaultName) }
+        reads += 1
+        return reads == 1
+    }
+}
+
+/// Changes the setting on every read, so no attempt ends in the scope it started with. It settles eventually,
+/// so that a missing bound fails the test instead of hanging it.
+private final class ForYouFlippedOnEveryRead: UserDefaults, @unchecked Sendable {
+    private(set) var reads = 0
+    var settlesAfter = 60
+
+    override func object(forKey defaultName: String) -> Any? {
+        guard defaultName == "primuse.home.showForYou" else { return super.object(forKey: defaultName) }
+        reads += 1
+        return reads > settlesAfter || reads.isMultiple(of: 2)
     }
 }
 
