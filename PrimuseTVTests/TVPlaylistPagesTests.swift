@@ -69,6 +69,485 @@ final class TVPlaylistPagesTests: XCTestCase {
         try await checkPage(TVPrivatePlaylistsView(), named: "PosterAll", store: store, defaults: defaults)
     }
 
+    // MARK: - Entering the page from the tab bar
+
+    func testEntryFocusUsesOpenOnlyWhenTheStageHasNothingToPlay() {
+        let liked = TVPlaylist(id: "liked", name: "Liked", kind: .liked, count: 0, artworkSignature: "liked",
+                               artworkCandidates: [])
+        func feature(_ ids: [String], offer: PlaylistResumePolicy.Offer? = nil) -> TVPlaylistFeature {
+            TVPlaylistFeature(playlist: liked, songIDs: ids, offer: offer, resumeTitle: nil,
+                              wall: TVPlaylistWallScan(), inProgress: [])
+        }
+        XCTAssertEqual(feature([]).entryFocusID, TVPlaylistsStage.FocusID.open)
+        XCTAssertEqual(feature(["a"]).entryFocusID, TVPlaylistsStage.FocusID.primary)
+        let offer = PlaylistResumePolicy.Offer(songID: "b", index: 1, position: 40, prompts: true)
+        XCTAssertEqual(feature(["a", "b"], offer: offer).entryFocusID, TVPlaylistsStage.FocusID.primary)
+    }
+
+    func testEntryRequestLapsesOnlyWhenTheUserMovesInsideThePage() {
+        var entry = TVPlaylistsEntryRequest()
+        XCTAssertFalse(entry.isPending, "No request")
+        entry.begin(1, focused: nil)
+        XCTAssertTrue(entry.isPending)
+        entry.focusMoved(to: "card.a", target: nil)
+        entry.focusMoved(to: nil, target: nil)
+        entry.focusMoved(to: "card.a", target: nil)
+        XCTAssertTrue(entry.isPending, "The press that enters the page also lands somewhere")
+        entry.begin(1, focused: "card.b")
+        entry.focusMoved(to: "stage", target: "stage")
+        XCTAssertTrue(entry.isPending, "Beginning again and reaching the target are not user moves")
+        entry.focusMoved(to: "card.b", target: nil)
+        XCTAssertFalse(entry.isPending)
+        entry.begin(1, focused: nil)
+        XCTAssertFalse(entry.isPending, "A lapsed request does not come back")
+
+        entry.begin(2, focused: "card.a")
+        XCTAssertTrue(entry.isPending)
+        entry.focusMoved(to: "card.b", target: nil)
+        XCTAssertFalse(entry.isPending, "The landing can precede the request")
+        entry.begin(3, focused: nil)
+        entry.settle()
+        XCTAssertFalse(entry.isPending)
+        entry.begin(4, focused: nil)
+        entry.begin(0, focused: nil)
+        XCTAssertFalse(entry.isPending, "Withdrawn when focus returns to the tab bar or another tab is shown")
+    }
+
+    func testEntryRequestDoesNotUndoAMoveAwayFromItsTarget() {
+        let cases: [(landing: String?, next: String)] = [(nil, "card.a"), ("card.a", "card.a"), ("card.a", "card.b")]
+        for (landing, next) in cases {
+            var entry = TVPlaylistsEntryRequest()
+            entry.begin(1, focused: landing)
+            entry.focusMoved(to: "stage", target: "stage")
+            entry.focusMoved(to: nil, target: "stage")
+            XCTAssertTrue(entry.isPending, "Neither reaching the target nor losing focus altogether is a user move")
+            entry.focusMoved(to: next, target: "stage")
+            XCTAssertFalse(entry.isPending, "From \(landing ?? "nowhere") to the stage, then to \(next)")
+        }
+
+        var entry = TVPlaylistsEntryRequest()
+        entry.begin(1, focused: nil)
+        for _ in 0..<2 { entry.focusMoved(to: "card.a", target: "open") }
+        XCTAssertTrue(entry.isPending, "Resting on the first landing while the target is not ready is not a move")
+        entry.focusMoved(to: "open", target: "open")
+        entry.focusMoved(to: "open", target: "primary")
+        XCTAssertTrue(entry.isPending, "The target changed under focus")
+        entry.focusMoved(to: "primary", target: "primary")
+        XCTAssertTrue(entry.isPending)
+        entry.focusMoved(to: "open", target: "primary")
+        XCTAssertFalse(entry.isPending)
+    }
+
+    func testMovingOnAsSoonAsTheStageHasFocusIsKept() async throws {
+        for returnsToLanding in [true, false] {
+            let probe = EntryProbe()
+            try await withHost(EntryHarness(probe: probe)) {
+                try await wait { probe.focused != nil }
+                let landing = try XCTUnwrap(probe.focused)
+                let next = returnsToLanding ? landing : (landing == "a" ? "b" : "a")
+                probe.moveFromStage = next
+                probe.target = "stage"
+                try await wait { probe.moveFromStage == nil }
+                XCTAssertNil(probe.moveFromStage, "The stage never had focus")
+                try await Task.sleep(for: .milliseconds(600))
+                XCTAssertEqual(probe.focused, next, "returnsToLanding=\(returnsToLanding)")
+            }
+        }
+    }
+
+    func testEntryFocusWaitsForTheStage() async throws {
+        let probe = EntryProbe()
+        try await withHost(EntryHarness(probe: probe)) {
+            try await wait { probe.focused != nil }
+            XCTAssertNotNil(probe.focused)
+            probe.target = "stage"
+            try await wait { probe.focused == "stage" }
+            XCTAssertEqual(probe.focused, "stage", "The request must outlive the wait for the stage")
+        }
+    }
+
+    func testLateStageDoesNotTakeFocusBack() async throws {
+        enum Interruption: CaseIterable { case moved, withdrawn, covered }
+        for interruption in Interruption.allCases {
+            let probe = EntryProbe()
+            try await withHost(EntryHarness(probe: probe)) {
+                try await wait { probe.focused != nil }
+                let landing = try XCTUnwrap(probe.focused)
+                let other = landing == "a" ? "b" : "a"
+                let expected = interruption == .moved ? other : landing
+                switch interruption {
+                case .moved:
+                    probe.move = expected
+                    try await wait { probe.focused == expected }
+                    XCTAssertEqual(probe.focused, expected)
+                case .withdrawn:
+                    probe.request = 0
+                case .covered:
+                    probe.isCovered = true
+                    try await Task.sleep(for: .milliseconds(100))
+                    probe.isCovered = false
+                }
+                try await Task.sleep(for: .milliseconds(100))
+                probe.target = "stage"
+                try await Task.sleep(for: .milliseconds(600))
+                XCTAssertEqual(probe.focused, expected, "\(interruption)")
+            }
+        }
+    }
+
+    // MARK: - Resuming far down a long playlist
+
+    func testRowWindowStaysBoundedAroundTheResumedRow() {
+        func rows(_ target: Int?, of count: Int) -> Range<Int> {
+            TVPlaylistRowWindow(revealing: target, totalCount: count).rows(totalCount: count)
+        }
+        // Near the top nothing changes: one unbroken list from the first row, as far as the shared policy asks for.
+        for target in [0, 36, 44, 45, 119] {
+            XCTAssertEqual(
+                rows(target, of: 20_001),
+                0..<TVLongListPagingPolicy.initialLimit(revealing: target, totalCount: 20_001), "\(target)"
+            )
+        }
+        XCTAssertEqual(rows(36, of: 20_001), 0..<60)
+        XCTAssertEqual(rows(36, of: 40), 0..<40)
+        XCTAssertEqual(rows(120, of: 20_001), 90..<150)
+        XCTAssertEqual(rows(5_000, of: 20_001), 4_970..<5_030)
+        XCTAssertEqual(rows(5_000, of: 5_001), 4_970..<5_001)
+        XCTAssertEqual(rows(20_000, of: 40_000), 19_970..<20_030)
+        XCTAssertEqual(rows(20_000, of: 20_001), 19_970..<20_001)
+        // No resume, or a position that is not in the list: the first page.
+        for target in [nil, -1, 20_001] { XCTAssertEqual(rows(target, of: 20_001), 0..<60) }
+        XCTAssertEqual(rows(nil, of: 0), 0..<0)
+    }
+
+    func testRowWindowReachesEveryRowInBothDirections() {
+        for (target, count) in [(36, 5_001), (5_000, 5_001), (5_000, 20_001), (20_000, 20_001), (20_000, 25_000)] {
+            var window = TVPlaylistRowWindow(revealing: target, totalCount: count)
+            var row = target
+            var gaps = 0
+            var largestLead = 0
+            while row < count - 1 {
+                window.focus(row, totalCount: count)
+                let shown = window.rows(totalCount: count)
+                if !shown.contains(row + 1) { gaps += 1 }
+                largestLead = max(largestLead, shown.upperBound - row)
+                row += 1
+            }
+            XCTAssertEqual(gaps, 0, "Moving down from \(target) of \(count)")
+            XCTAssertLessThanOrEqual(
+                largestLead, TVLongListPagingPolicy.pageSize + TVLongListPagingPolicy.focusTriggerDistance
+            )
+            XCTAssertEqual(window.rows(totalCount: count).upperBound, count)
+
+            window = TVPlaylistRowWindow(revealing: target, totalCount: count)
+            var shown = window.rows(totalCount: count)
+            while shown.lowerBound > 0 {
+                let next = window.revealEarlier(totalCount: count)
+                let grown = window.rows(totalCount: count)
+                XCTAssertEqual(next, shown.lowerBound - 1, "Focus continues on the row directly above")
+                XCTAssertEqual(grown.upperBound, shown.upperBound, "Rows already there stay")
+                XCTAssertLessThan(grown.lowerBound, shown.lowerBound)
+                XCTAssertLessThanOrEqual(shown.lowerBound - grown.lowerBound, TVLongListPagingPolicy.pageSize)
+                guard grown.lowerBound < shown.lowerBound else { return }
+                shown = grown
+            }
+            XCTAssertNil(window.revealEarlier(totalCount: count))
+        }
+    }
+
+    func testRowWindowFollowsListChangesWithoutTakingRowsFromTheUser() {
+        var window = TVPlaylistRowWindow(revealing: 5_000, totalCount: 20_001)
+        XCTAssertEqual(window.rows(totalCount: 4_975), 4_970..<4_975)
+        XCTAssertEqual(window.rows(totalCount: 100), 40..<100, "Shrunk past the window: its last page")
+        XCTAssertEqual(window.rows(totalCount: 10), 0..<10)
+        XCTAssertEqual(window.rows(totalCount: 0), 0..<0)
+
+        window.follow(5_003, totalCount: 20_004, keepsRows: true)
+        XCTAssertEqual(window.rows(totalCount: 20_004), 4_970..<5_030)
+        window.follow(5_040, totalCount: 20_041, keepsRows: true)
+        XCTAssertEqual(window.rows(totalCount: 20_041), 4_970..<5_090, "Just below: extended")
+        let before = window
+        window.follow(12_000, totalCount: 20_041, keepsRows: true)
+        window.follow(20_041, totalCount: 20_041, keepsRows: false)
+        XCTAssertEqual(window, before, "Neither a far jump while the user is in the list nor an invalid row moves it")
+        window.follow(12_000, totalCount: 20_041, keepsRows: false)
+        XCTAssertEqual(window.rows(totalCount: 20_041), 11_970..<12_030)
+    }
+
+    func testRepeatedSongsKeepTheirOwnRowsAroundADeepResume() throws {
+        var rows = (0..<20_001).map { "song-\($0)" }
+        rows[4_959] = "song-4960"
+        rows[4_990] = "song-5000"
+        rows[5_010] = "song-5000"
+        let content = TVPlaylistDetailContent(rows: rows, wall: TVPlaylistWallScan())
+        XCTAssertEqual(content.songIDs, rows, "The playback queue is the whole list, not the window")
+        let point = PlaylistResumePoint(playlistID: "deep", songID: "song-5000", position: 40, duration: 240)
+        let offer = try XCTUnwrap(PlaylistResumePolicy.offer(point: point, songIDs: rows, currentSongID: nil))
+        XCTAssertEqual(offer.index, 4_990, "A repeated song resumes at its first position")
+        XCTAssertEqual(content.visibleOffer(offer), offer)
+        let shown = TVPlaylistRowWindow(revealing: offer.index, totalCount: rows.count).rows(totalCount: rows.count)
+        XCTAssertEqual(shown, 4_960..<5_020)
+        XCTAssertEqual(shown.filter { rows[$0] == "song-5000" }, [4_990, 5_000, 5_010])
+
+        let list = EarlierRowDriver(revealing: offer.index, count: rows.count)
+        list.arrive(fromRow: true)
+        XCTAssertEqual(list.earlier.transfer?.target, 4_959, "The same song on both sides of the edge is still two rows")
+    }
+
+    // MARK: - Passing focus up to the previous page
+
+    func testFailedTransferEndsAndPressingRetriesTheSameRow() async throws {
+        let list = EarlierRowDriver(revealing: 5_000, count: 20_001)
+        list.arrive(fromRow: true)
+        let grown = list.window
+        XCTAssertEqual(list.rows, 4_910..<5_030)
+        for _ in 0..<3 {
+            let running = list.earlier
+            XCTAssertEqual(running.transfer?.target, 4_969)
+            list.press()
+            XCTAssertEqual(list.earlier, running, "Pressing while it runs does not start another")
+            let movedOn = try await list.run()
+            XCTAssertFalse(movedOn)
+            XCTAssertEqual(list.pauses, 9)
+            XCTAssertEqual(list.steps, ["scroll 4969", "focus 4969", "scroll 4969", "focus 4969", "scroll 4969", "focus 4969"])
+            XCTAssertNil(list.earlier.transfer, "Nothing keeps running while focus rests on the row")
+            list.press()
+            XCTAssertNotEqual(list.earlier.transfer, running.transfer, "A retry has to run again")
+            XCTAssertEqual(list.window, grown, "A retry does not add another page")
+        }
+
+        list.leave()
+        list.arrive(fromRow: false)
+        XCTAssertNil(list.earlier.transfer, "Coming back from outside the list does not add a page by itself")
+        XCTAssertEqual(list.window, grown)
+        list.press()
+        XCTAssertEqual(list.earlier.transfer?.target, 4_969)
+        list.leave()
+        list.arrive(fromRow: true)
+        XCTAssertEqual(list.earlier.transfer?.target, 4_909, "Moving up from the first row there is continues above it")
+        XCTAssertEqual(list.rows, 4_850..<5_030)
+    }
+
+    func testTransferNeverTakesFocusBackOnceItHasMovedOn() async throws {
+        for pause in 1...9 {
+            let list = EarlierRowDriver(revealing: 5_000, count: 20_001)
+            list.arrive(fromRow: true)
+            let movedOn = try await list.run(leavingAtPause: pause)
+            XCTAssertTrue(movedOn, "\(pause)")
+            XCTAssertEqual(list.pauses, pause, "It ends at once")
+            // Every third pause follows a focus attempt without a step of its own.
+            XCTAssertEqual(list.steps.count, (pause - 1) - (pause - 1) / 3, "No scroll or focus after pause \(pause)")
+            XCTAssertNil(list.earlier.transfer)
+            XCTAssertTrue(list.earlier.isShown(above: list.rows), "There is still something above")
+        }
+    }
+
+    func testEarlierRowStaysAtTheTopOnlyWhileItHasFocus() async throws {
+        let list = EarlierRowDriver(revealing: 151, count: 20_001)
+        for (target, start) in [(120, 61), (60, 1), (0, 0)] {
+            list.leave()
+            list.arrive(fromRow: true)
+            XCTAssertEqual(list.earlier.transfer?.target, target)
+            XCTAssertEqual(list.rows, start..<181)
+        }
+        let movedOn = try await list.run()
+        XCTAssertFalse(movedOn)
+        XCTAssertNil(list.earlier.transfer)
+        XCTAssertTrue(list.earlier.isShown(above: list.rows), "It still has focus")
+        list.press()
+        XCTAssertEqual(list.earlier.transfer?.target, 0, "The first row can be retried with nothing left above")
+        let retried = try await list.run(leavingAtPause: 3)
+        XCTAssertTrue(retried)
+        XCTAssertEqual(list.rows, 0..<181)
+        XCTAssertFalse(list.earlier.isShown(above: list.rows))
+    }
+
+    func testEarlierRowSurvivesAListThatShrinksUnderIt() {
+        let list = EarlierRowDriver(revealing: 5_000, count: 20_001)
+        list.arrive(fromRow: false)
+        XCTAssertNil(list.earlier.transfer, "Entering the list next to it only focuses it")
+        list.count = 10
+        XCTAssertEqual(list.rows, 0..<10)
+        XCTAssertTrue(list.earlier.isShown(above: list.rows))
+        list.press()
+        XCTAssertEqual(list.earlier.transfer?.target, 0)
+        list.leave()
+        XCTAssertFalse(list.earlier.isShown(above: list.rows))
+    }
+
+    func testMovingUpCrossesTheFirstRowAndRemovesTheEarlierRow() async throws {
+        let probe = RowsProbe()
+        try await withHost(RowsHarness(count: 20_001, revealing: 151, probe: probe)) {
+            try await Task.sleep(for: .milliseconds(500))
+            probe.move = "151"
+            try await wait { probe.focused == "151" }
+            XCTAssertEqual(probe.focused, "151")
+            for target in ["120", "60", "0"] {
+                probe.move = TVPlaylistRowsFocus.earlier
+                try await wait { probe.focused == target }
+                XCTAssertEqual(probe.focused, target)
+                // Already focused; makes the next request a change.
+                probe.move = target
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try await wait { (probe.firstRowTop ?? 1) < 1 }
+            XCTAssertEqual(try XCTUnwrap(probe.firstRowTop), 0, accuracy: 1, "Nothing is left above the first row")
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(probe.focused, "0")
+            XCTAssertLessThan(try XCTUnwrap(probe.built.max()), 181)
+        }
+    }
+
+    /// `TVPlaylistRows` without views: focus moves when the test says so, and time is a count of pauses.
+    @MainActor private final class EarlierRowDriver {
+        var count: Int
+        private(set) var window: TVPlaylistRowWindow
+        private(set) var earlier = TVPlaylistEarlierRow()
+        private(set) var pauses = 0
+        private(set) var steps: [String] = []
+
+        var rows: Range<Int> { window.rows(totalCount: count) }
+
+        init(revealing: Int, count: Int) {
+            self.count = count
+            window = TVPlaylistRowWindow(revealing: revealing, totalCount: count)
+        }
+
+        func arrive(fromRow: Bool) { earlier.focusArrived(fromRow: fromRow, window: &window, totalCount: count) }
+        func leave() { earlier.focusLeft() }
+        func press() { earlier.reveal(in: &window, totalCount: count) }
+
+        /// Runs the current transfer. Focus stays on the "earlier" row, or leaves it during the given pause.
+        func run(leavingAtPause leaving: Int? = nil) async throws -> Bool {
+            let transfer = try XCTUnwrap(earlier.transfer)
+            pauses = 0
+            steps = []
+            let movedOn = try await transfer.run(
+                isCurrent: { self.earlier.transfer == transfer },
+                pause: {
+                    self.pauses += 1
+                    if self.pauses == leaving { self.leave() }
+                },
+                scroll: { self.steps.append("scroll \($0)") },
+                focus: { self.steps.append("focus \($0)") }
+            )
+            if !movedOn { earlier.transferFailed(transfer) }
+            return movedOn
+        }
+    }
+
+    func testDeepResumeBuildsOnlyNearbyRowsAndContinuesUpwards() async throws {
+        let probe = RowsProbe()
+        try await withHost(RowsHarness(count: 20_001, revealing: 20_000, probe: probe)) {
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertTrue(probe.built.contains(20_000), "The resumed row must be there to take focus")
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(probe.built.min()), 19_970)
+            probe.move = "20000"
+            try await wait { probe.focused == "20000" }
+            XCTAssertEqual(probe.focused, "20000")
+            probe.move = TVPlaylistRowsFocus.earlier
+            try await wait { probe.focused == "19969" }
+            XCTAssertEqual(probe.focused, "19969", "Moving up past the window continues with the row directly above it")
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(probe.built.min()), 19_910)
+        }
+    }
+
+    @Observable final class EntryProbe {
+        var request = 1
+        var target: String?
+        var isCovered = false
+        var move: String?
+        /// Where to move once, as soon as the stage reports focus: before the entry request looks again.
+        @ObservationIgnored var moveFromStage: String?
+        @ObservationIgnored var focused: String?
+    }
+
+    private struct EntryHarness: View {
+        let probe: EntryProbe
+        @FocusState private var focused: String?
+
+        var body: some View {
+            VStack(spacing: 40) {
+                if let target = probe.target {
+                    Button("Stage") {}.focused($focused, equals: target)
+                }
+                Button("A") {}.focused($focused, equals: "a")
+                Button("B") {}.focused($focused, equals: "b")
+            }
+            .modifier(TVPlaylistsEntryFocus(request: probe.request, target: probe.target,
+                                            isCovered: probe.isCovered, focus: $focused))
+            .onChange(of: probe.move) { _, id in focused = id }
+            .onChange(of: focused, initial: true) { _, id in
+                probe.focused = id
+                if let id, id == probe.target, let next = probe.moveFromStage {
+                    probe.moveFromStage = nil
+                    focused = next
+                }
+            }
+        }
+    }
+
+    @Observable final class RowsProbe {
+        var move: String?
+        @ObservationIgnored var focused: String?
+        @ObservationIgnored var built: Set<Int> = []
+        /// Distance of row 0 from the top of the list: zero unless the "earlier" row is above it.
+        @ObservationIgnored var firstRowTop: CGFloat?
+    }
+
+    private struct RowsHarness: View {
+        let count: Int
+        let revealing: Int
+        let probe: RowsProbe
+        @FocusState private var focused: String?
+
+        var body: some View {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    TVPlaylistRows(count: count, revealing: revealing, scroll: proxy, focus: $focused) { index, onFocus in
+                        let _ = probe.built.insert(index)
+                        TVFocusButton(scale: 1, lift: 0, onFocusChanged: onFocus,
+                                      focusBinding: $focused, focusID: "\(index)") { _ in
+                            Text(verbatim: "\(index)").frame(maxWidth: .infinity, minHeight: 90)
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("rows")).minY } action: { top in
+                            if index == 0 { probe.firstRowTop = top }
+                        }
+                    }
+                    .coordinateSpace(.named("rows"))
+                }
+                .task {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    proxy.scrollTo(revealing, anchor: .center)
+                }
+            }
+            .onChange(of: probe.move) { _, id in focused = id }
+            .onChange(of: focused, initial: true) { _, id in probe.focused = id }
+        }
+    }
+
+    private func withHost<Page: View>(_ page: Page, run: @MainActor () async throws -> Void) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: page)
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        try await run()
+    }
+
+    /// Returns once `done` holds, or after three seconds; the caller asserts the outcome.
+    private func wait(until done: @MainActor () -> Bool) async throws {
+        for _ in 0..<60 {
+            if done() { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     /// 一张虚构专辑的封面：两种取色的渐变、一个圆，隔几张加斜条纹。
     private static func cover(_ index: Int) -> some View {
         let hues: [Double] = [0.97, 0.47, 0.12, 0.75, 0.58, 0.04, 0.33, 0.86, 0.52, 0.08, 0.66, 0.2]

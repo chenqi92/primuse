@@ -53,8 +53,8 @@ struct TVPlaylistDetailView: View {
             TVPlaylistPoster(playlist: playlist, width: size.width, height: size.height, pixels: 1000)
         } accessory: {
             TVMedleyButton(songIDs: ids, onStarted: openPlayer)
-        } rows: {
-            TVPlaylistRows(count: rows.count, revealing: offer?.index) { index, onFocus in
+        } rows: { proxy in
+            TVPlaylistRows(count: rows.count, revealing: offer?.index, scroll: proxy, focus: $focusedTrack) { index, onFocus in
                 if let entry = content?.pending[rows[index]] {
                     HStack(spacing: 24) {
                         Text("\(index + 1)").monospacedDigit()
@@ -235,7 +235,7 @@ struct TVApplePlaylistDetail: View {
                 .clipped()
         } accessory: {
             EmptyView()
-        } rows: {
+        } rows: { _ in
             if let tracks {
                 TVPlaylistRows(count: tracks.count) { index, onFocus in
                     let song = tracks[index]
@@ -292,31 +292,255 @@ private struct TVPlaylistResumeMarker: View {
     }
 }
 
+/// The consecutive rows of a track list that exist right now. A list normally starts at its first row and grows a page
+/// at a time. Resuming far down starts half a page above that row instead of building every row before it, and grows
+/// in both directions. Rows are always whole-list positions, so ids and row numbers do not depend on the window.
+struct TVPlaylistRowWindow: Equatable {
+    private var start: Int
+    private var limit: Int
+
+    init(revealing target: Int?, totalCount: Int) {
+        let page = TVLongListPagingPolicy.pageSize
+        let target = target.flatMap { $0 >= 0 && $0 < totalCount ? $0 : nil }
+        // Within two pages the whole beginning is cheap to build: keep the list unbroken from the top.
+        let start = target.map { $0 < page * 2 ? 0 : $0 - page / 2 } ?? 0
+        self.start = start
+        limit = TVLongListPagingPolicy.initialLimit(revealing: target.map { $0 - start }, totalCount: totalCount - start)
+    }
+
+    /// If the list shrank to before the window, falls back to its last page.
+    func rows(totalCount: Int) -> Range<Int> {
+        let total = max(totalCount, 0)
+        let lower = start < total ? start : max(0, total - TVLongListPagingPolicy.pageSize)
+        return lower..<(lower + TVLongListPagingPolicy.clamped(limit: limit, totalCount: total - lower))
+    }
+
+    mutating func focus(_ row: Int, totalCount: Int) {
+        let shown = rows(totalCount: totalCount)
+        start = shown.lowerBound
+        limit = TVLongListPagingPolicy.limit(
+            after: shown.count, focusedRow: row - start, totalCount: max(totalCount, 0) - start
+        )
+    }
+
+    /// Adds the page above. Returns the row directly above the previous first one, where focus continues.
+    mutating func revealEarlier(totalCount: Int) -> Int? {
+        let shown = rows(totalCount: totalCount)
+        guard shown.lowerBound > 0 else { return nil }
+        start = max(0, shown.lowerBound - TVLongListPagingPolicy.pageSize)
+        limit = shown.upperBound - start
+        return shown.lowerBound - 1
+    }
+
+    /// The row to reveal moved because the list changed. `keepsRows`: the user is already among the rows, so none of
+    /// them may be taken away for it.
+    mutating func follow(_ target: Int, totalCount: Int, keepsRows: Bool) {
+        guard target >= 0, target < totalCount else { return }
+        let shown = rows(totalCount: totalCount)
+        if target >= shown.lowerBound, target < shown.upperBound + TVLongListPagingPolicy.pageSize {
+            focus(target, totalCount: totalCount)
+        } else if !keepsRows {
+            self = TVPlaylistRowWindow(revealing: target, totalCount: totalCount)
+        }
+    }
+}
+
+enum TVPlaylistRowsFocus {
+    static let earlier = "playlist.rows.earlier"
+}
+
+/// The row above a window that starts partway down. Moving up onto it, or pressing it, adds the previous page and starts
+/// passing focus to the row directly above the previous first one. If that fails, the target is kept: pressing again
+/// tries the same row, instead of adding another page and skipping the rows in between.
+struct TVPlaylistEarlierRow: Equatable {
+    struct Transfer: Equatable {
+        static let attempts = 3
+        let target: Int
+        /// Tells a retry from the transfer that failed.
+        let serial: Int
+
+        /// A lazy row can take focus only after it has been scrolled into range and laid out, hence the pauses and the
+        /// repetition. `isCurrent` turns false once focus has left the "earlier" row, wherever it went; from then on
+        /// nothing scrolls or moves focus. Returns whether that happened before the attempts ran out.
+        @MainActor
+        func run(
+            isCurrent: @MainActor () -> Bool,
+            pause: @MainActor () async throws -> Void,
+            scroll: @MainActor (Int) -> Void,
+            focus: @MainActor (Int) -> Void
+        ) async throws -> Bool {
+            for _ in 0..<Self.attempts {
+                try await pause()
+                guard isCurrent() else { return true }
+                scroll(target)
+                try await pause()
+                guard isCurrent() else { return true }
+                focus(target)
+                try await pause()
+                guard isCurrent() else { return true }
+            }
+            return false
+        }
+    }
+
+    private(set) var isFocused = false
+    /// The transfer under way, if any. Focus leaving the row ends it.
+    private(set) var transfer: Transfer?
+    private var target: Int?
+    private var serial = 0
+
+    /// Stays while focused, even when there is nothing left above: a view holding focus is not removed.
+    func isShown(above rows: Range<Int>) -> Bool {
+        rows.lowerBound > 0 || isFocused
+    }
+
+    /// `fromRow`: a row had focus last, so this is a move up. Otherwise it is a plain button, so that entering the list
+    /// next to it does not lead away from the resumed row and coming back after a failed transfer does not add a page.
+    mutating func focusArrived(fromRow: Bool, window: inout TVPlaylistRowWindow, totalCount: Int) {
+        isFocused = true
+        guard fromRow else { return }
+        target = nil
+        reveal(in: &window, totalCount: totalCount)
+    }
+
+    mutating func focusLeft() {
+        isFocused = false
+        transfer = nil
+    }
+
+    mutating func reveal(in window: inout TVPlaylistRowWindow, totalCount: Int) {
+        guard transfer == nil else { return }
+        let shown = window.rows(totalCount: totalCount)
+        // A target that is still there is one that the last transfer failed to reach.
+        let isRetry = target.map { shown.contains($0) } ?? false
+        if !isRetry {
+            // Nothing above (the list shrank under the focused row): continue with the first row.
+            target = window.revealEarlier(totalCount: totalCount) ?? shown.first
+        }
+        guard let target else { return }
+        serial += 1
+        transfer = Transfer(target: target, serial: serial)
+    }
+
+    mutating func transferFailed(_ failed: Transfer) {
+        if transfer == failed { transfer = nil }
+    }
+}
+
+/// Where focus has been in the track list. A plain reference: it changes with every step and must not re-evaluate the
+/// rows.
+private final class TVPlaylistRowTrail {
+    private(set) var hasVisitedRow = false
+    private var endsOnRow = false
+
+    func enterRow() {
+        hasVisitedRow = true
+        endsOnRow = true
+    }
+
+    /// Returns whether a row had focus last.
+    func enterEarlierRow() -> Bool {
+        defer { endsOnRow = false }
+        return endsOnRow
+    }
+}
+
 // 同一首歌可以重复出现，用曲序区分每一行。只为焦点将要到达的行取歌曲。
-private struct TVPlaylistRows<Row: View>: View {
+struct TVPlaylistRows<Row: View>: View {
     let count: Int
     /// 打开时要滚到的那一行（上次听到的那首）：先把它渲染出来。
-    var revealing: Int? = nil
-    @ViewBuilder let row: (Int, @escaping (Bool) -> Void) -> Row
-    @State private var limit = TVLongListPagingPolicy.pageSize
+    let revealing: Int?
+    let scroll: ScrollViewProxy?
+    /// Rows are bound to it by position ("0", "1", …).
+    let focus: FocusState<String?>.Binding?
+    private let row: (Int, @escaping (Bool) -> Void) -> Row
+    @State private var window: TVPlaylistRowWindow
+    @State private var trail = TVPlaylistRowTrail()
+    /// Changes only when focus enters or leaves the "earlier" row and when a transfer starts or fails.
+    @State private var earlier = TVPlaylistEarlierRow()
+
+    init(
+        count: Int,
+        revealing: Int? = nil,
+        scroll: ScrollViewProxy? = nil,
+        focus: FocusState<String?>.Binding? = nil,
+        @ViewBuilder row: @escaping (Int, @escaping (Bool) -> Void) -> Row
+    ) {
+        self.count = count
+        self.revealing = revealing
+        self.scroll = scroll
+        self.focus = focus
+        self.row = row
+        _window = State(initialValue: TVPlaylistRowWindow(revealing: revealing, totalCount: count))
+    }
 
     var body: some View {
-        let shown = TVLongListPagingPolicy.clamped(limit: limit, totalCount: count)
-        LazyVStack(alignment: .leading, spacing: 10) {
-            ForEach(0..<shown, id: \.self) { index in
-                row(index) { focused in
-                    if focused {
-                        limit = TVLongListPagingPolicy.limit(after: shown, focusedRow: index, totalCount: count)
+        let shown = window.rows(totalCount: count)
+        VStack(alignment: .leading, spacing: 10) {
+            if earlier.isShown(above: shown) {
+                earlierRow(hidden: shown.lowerBound)
+                    .id(TVPlaylistRowsFocus.earlier)
+            }
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(shown, id: \.self) { index in
+                    row(index) { focused in
+                        guard focused else { return }
+                        trail.enterRow()
+                        window.focus(index, totalCount: count)
                     }
+                    .id(index)
                 }
-                .id(index)
             }
         }
         .focusSection()
-        .onChange(of: revealing, initial: true) { _, target in
+        .onChange(of: revealing) { _, target in
             guard let target else { return }
-            limit = max(limit, TVLongListPagingPolicy.initialLimit(revealing: target, totalCount: count))
+            window.follow(target, totalCount: count, keepsRows: trail.hasVisitedRow)
         }
+        .task(id: earlier.transfer) { await transferFocus() }
+    }
+
+    /// Same as the "earlier" row of `TVIndexedGrid`; see `TVPlaylistEarlierRow` for what it does when.
+    private func earlierRow(hidden: Int) -> some View {
+        TVFocusButton(
+            radius: 14, scale: 1, lift: 0, action: { earlier.reveal(in: &window, totalCount: count) },
+            onFocusChanged: { focused in
+                if focused {
+                    earlier.focusArrived(fromRow: trail.enterEarlierRow(), window: &window, totalCount: count)
+                } else {
+                    earlier.focusLeft()
+                }
+            },
+            focusBinding: focus, focusID: TVPlaylistRowsFocus.earlier
+        ) { focused in
+            HStack(spacing: 12) {
+                Image(systemName: "chevron.up").font(.system(size: 22, weight: .semibold))
+                if hidden > 0 {
+                    Text(verbatim: "1–\(hidden)").tvFont(.caption, weight: .semibold).monospacedDigit()
+                }
+            }
+            .foregroundStyle(focused ? TVColor.onBrand : TVColor.textMuted)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(focused ? TVColor.brand : TVColor.surfaceSubtle, in: .rect(cornerRadius: 14))
+        }
+        .accessibilityLabel(Text(verbatim: "↑ 1–\(max(hidden, 1))"))
+    }
+
+    private func transferFocus() async {
+        guard let transfer = earlier.transfer else { return }
+        let movedOn: Bool
+        do {
+            movedOn = try await transfer.run(
+                isCurrent: { earlier.transfer == transfer },
+                pause: { try await Task.sleep(for: .milliseconds(50)) },
+                scroll: { scroll?.scrollTo($0, anchor: .center) },
+                focus: { focus?.wrappedValue = "\($0)" }
+            )
+        } catch { return }
+        guard !movedOn else { return }
+        // Focus is still on the "earlier" row, which the attempts scrolled away from. Back into view, to press it again.
+        earlier.transferFailed(transfer)
+        scroll?.scrollTo(TVPlaylistRowsFocus.earlier, anchor: .center)
     }
 }
 
@@ -347,7 +571,7 @@ private struct TVPlaylistDetailLayout<Fallback: View, Accessory: View, Rows: Vie
     var play: (Bool) -> Void
     @ViewBuilder var fallback: (CGSize) -> Fallback
     @ViewBuilder var accessory: () -> Accessory
-    @ViewBuilder var rows: () -> Rows
+    @ViewBuilder var rows: (ScrollViewProxy) -> Rows
     @FocusState private var focusedButton: String?
 
     var body: some View {
@@ -485,7 +709,7 @@ private struct TVPlaylistDetailLayout<Fallback: View, Accessory: View, Rows: Vie
                     } else {
                         ScrollViewReader { proxy in
                             ScrollView(.vertical, showsIndicators: false) {
-                                rows()
+                                rows(proxy)
                                     .padding(.horizontal, 20)
                                     .padding(.top, 40)
                                     .padding(.bottom, TVScrollEdgeFade.bottom)

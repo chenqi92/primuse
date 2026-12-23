@@ -33,6 +33,79 @@ struct TVPlaylistIndex {
     }
 }
 
+/// One request to enter the page from the tab bar. It stays pending until the stage exists, and lapses as soon as the
+/// user picks a place themselves. The Down press that enters the page also moves focus naturally (onto a shelf while
+/// the stage is still empty); that first landing is part of entering, any later move inside the page is a choice. So is
+/// every move away from the target once focus has been there, even back to the first landing.
+struct TVPlaylistsEntryRequest: Equatable {
+    private(set) var request = 0
+    /// Where entering has brought focus so far: the natural landing, then the target.
+    private var landing: String?
+    private var isSettled = false
+
+    var isPending: Bool { request > 0 && !isSettled }
+
+    /// `focused` is where focus already is in the page: the natural move can arrive before the request does.
+    mutating func begin(_ request: Int, focused: String?) {
+        guard request != self.request else { return }
+        self.request = request
+        landing = focused
+        isSettled = false
+    }
+
+    mutating func focusMoved(to id: String?, target: String?) {
+        guard isPending, let id else { return }
+        if landing == nil || id == target {
+            landing = id
+        } else if id != landing {
+            isSettled = true
+        }
+    }
+
+    mutating func settle() { isSettled = true }
+}
+
+/// Carries out `TVPlaylistsEntryRequest`. A separate modifier, so that following focus does not re-evaluate the page.
+struct TVPlaylistsEntryFocus: ViewModifier {
+    /// 0: nothing requested, or the request was withdrawn (focus went back to the tab bar, another tab was shown).
+    let request: Int
+    /// The stage button to focus; nil while the stage is still being prepared.
+    let target: String?
+    /// A cover opened from this page is showing: whatever opened it is where focus belongs afterwards.
+    let isCovered: Bool
+    let focus: FocusState<String?>.Binding
+    @State private var entry = TVPlaylistsEntryRequest()
+
+    private struct Key: Equatable {
+        let request: Int
+        let target: String?
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focus.wrappedValue) { _, id in entry.focusMoved(to: id, target: target) }
+            .onChange(of: isCovered) { _, covered in
+                if covered { entry.settle() }
+            }
+            .task(id: Key(request: request, target: target)) {
+                entry.begin(request, focused: focus.wrappedValue)
+                guard entry.isPending, let target else { return }
+                await Task.yield()
+                // Focus set before a newly inserted button is laid out is dropped: set it again until it sticks.
+                for _ in 0..<8 {
+                    guard !Task.isCancelled else { return }
+                    // `onChange` may not have reported the latest move yet: do not overwrite it.
+                    entry.focusMoved(to: focus.wrappedValue, target: target)
+                    guard entry.isPending else { return }
+                    focus.wrappedValue = target
+                    do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+                    if focus.wrappedValue == target { break }
+                }
+                entry.settle()
+            }
+    }
+}
+
 /// 一级页「歌单」，拼贴海报的样子。顶上是全出血主舞台：最近能接着听的那张歌单（没有就是「我喜欢」），
 /// 它各张专辑的封面斜着铺成一面墙，背景钉在屏幕上、往下滚时压暗（同首页新风格）。下面依次是
 /// 「听到一半的歌单」（带进度）、「我的私藏」、「我喜欢 · 星级精选」、「智能歌单」几排海报。
@@ -49,7 +122,8 @@ struct TVPlaylistsView: View {
     @State private var feature: TVPlaylistFeature?
     @FocusState private var focusedID: String?
     @State private var returnID: String?
-    @State private var appliedFocusRequest = 0
+    /// A cover presented by one of the cards (details, rename, description).
+    @State private var cardShowsCover = false
 
     private struct FeatureKey: Equatable {
         let ledger: UInt
@@ -115,13 +189,10 @@ struct TVPlaylistsView: View {
             guard !Task.isCancelled else { return }
             if next != feature { feature = next }
         }
-        .task(id: focusRequest) {
-            guard focusRequest > 0, appliedFocusRequest != focusRequest else { return }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            appliedFocusRequest = focusRequest
-            focusedID = TVPlaylistsStage.FocusID.primary
-        }
+        .modifier(TVPlaylistsEntryFocus(
+            request: focusRequest, target: feature?.entryFocusID,
+            isCovered: selected != nil || showsAll || showsCreate || cardShowsCover, focus: $focusedID
+        ))
         .tvFullScreenCover(item: $selected, onDismiss: { focusedID = returnID }) { playlist in
             TVPlaylistDetailView(playlist: playlist, openPlayer: openPlayer)
         }
@@ -172,14 +243,17 @@ struct TVPlaylistsView: View {
             if mine.isEmpty {
                 TVPlaylistDashedCard(title: String(localized: "new_playlist"), systemImage: "plus",
                                      caption: String(localized: "no_playlists")) { showsCreate = true }
+                    .focused($focusedID, equals: "playlists.mine.createCard")
                     .accessibilityIdentifier("tv.playlists.createCard")
             } else {
                 ForEach(mine) { card($0) }
             }
         } actions: {
-            TVPillButton(title: String(localized: "new_playlist"), systemImage: "plus") { showsCreate = true }
+            TVPillButton(title: String(localized: "new_playlist"), systemImage: "plus",
+                         focusBinding: $focusedID, focusID: "playlists.mine.create") { showsCreate = true }
                 .accessibilityIdentifier("tv.playlists.create")
-            TVPillButton(title: String(localized: "see_all"), systemImage: "square.grid.2x2") { showsAll = true }
+            TVPillButton(title: String(localized: "see_all"), systemImage: "square.grid.2x2",
+                         focusBinding: $focusedID, focusID: "playlists.mine.all") { showsAll = true }
                 .accessibilityIdentifier("tv.playlists.all")
         }
     }
@@ -197,6 +271,7 @@ struct TVPlaylistsView: View {
             } else {
                 TVPlaylistDashedCard(title: String(localized: "library_review_feature_title"), systemImage: "star",
                                      caption: PMString("ext.tv.playlists.rated")) { ratingsEnabled = true }
+                    .focused($focusedID, equals: "playlists.ratings.enable")
             }
         } actions: {
             EmptyView()
@@ -205,7 +280,11 @@ struct TVPlaylistsView: View {
 
     private func card(_ playlist: TVPlaylist) -> some View {
         TVPlaylistCard(playlist: playlist, width: TVPlaylistShelfMetrics.cardWidth, action: openPlayer,
-                       onModalPresentationChanged: onModalPresentationChanged)
+                       onModalPresentationChanged: { active in
+                           cardShowsCover = active
+                           onModalPresentationChanged(active)
+                       })
+            .focused($focusedID, equals: "playlists.card.\(playlist.id)")
     }
 }
 

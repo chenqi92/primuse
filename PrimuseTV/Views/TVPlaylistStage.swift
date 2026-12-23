@@ -225,6 +225,14 @@ struct TVPlaylistFeature: Equatable {
     }
 }
 
+extension TVPlaylistFeature {
+    /// Where focus lands when the page is entered from the tab bar. With nothing to play, Play and Shuffle are
+    /// disabled and cannot take focus, so Open is the only stage button that can.
+    var entryFocusID: String {
+        offer == nil && songIDs.isEmpty ? TVPlaylistsStage.FocusID.open : TVPlaylistsStage.FocusID.primary
+    }
+}
+
 /// 「听到一半的歌单」里的一张：听到第几首、一共几首。
 struct TVPlaylistProgress: Identifiable, Equatable {
     static let limit = 6
