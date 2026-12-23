@@ -21,10 +21,10 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
     func backfill(for library: MusicLibrary, _ name: String) async throws -> MetadataBackfillService {
         let state = directory.appendingPathComponent("\(name)-backfill-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        let service = MetadataBackfillService(
+        let service = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
             backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: state
-        )
+        ))
         let deadline = ContinuousClock.now + .seconds(10)
         while !service.maintenance.isReady, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(service.maintenance.isReady, "\(name): the maintenance ledger is attached")
@@ -67,6 +67,58 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
             XCTAssertEqual(actual, expected, "\(index == 1 ? "released" : "never loaded"): the same rows in the same order")
         }
         assertOutsideTheModel(trio, "pick list")
+    }
+
+    /// 从很旧的版本升上来(或者偏好丢了、曲库还在):一次性修复要把整库走好几趟。以前全在建服务的那一拍、主线程上走完才轮到
+    /// 首屏;现在那一拍不等它们,补读等它们做完才开工,修好的行、没动的行和各自的完成标记与原来相同。
+    func testOneTimeRepairsDoNotRunInsideTheLaunchTurnAndFinishBeforeReadingStarts() async throws {
+        let name = "s7f-repairs"
+        let defaults = UserDefaults.standard
+        let keys = [
+            "primuse.backfillFailedReset.v2026_05_truncatedDuration",
+            "primuse.backfillFailedReset.v2026_05_truncatedDurationFallbackBitrate",
+            "primuse.backfillFailedReset.v2026_05_streamDurationRewrite",
+            "primuse.backfillReset.v2026_07_waveRangeDuration",
+            "primuse.backfillState.v2026_08_cloudTitleAndDuration",
+            "primuse.backfillState.v2026_08_expandedTagContainers",
+            "primuse.backfillState.v2026_08_formatSpecificTitles",
+            "primuse.backfillState.v2026_09_duplicatedArtistCopyCounter",
+        ]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+
+        func song(_ id: String, _ title: String, _ format: AudioFormat, duration: TimeInterval, bitRate: Int?) -> Song {
+            Song(id: "\(name)-\(id)", title: title, albumTitle: "岸边", artistName: "林舟", duration: duration, fileFormat: format,
+                 filePath: "/Repairs/\(id).\(format.rawValue)", sourceID: Self.sourceA, fileSize: 10_000_000, bitRate: bitRate)
+        }
+        // 10 MB:320 kbps 时约 250 秒。前三首的时长是当年只读到文件头算出来的,最后一首是对的。
+        let songs = [
+            song("cut", "纸灯", .mp3, duration: 30, bitRate: 320), song("loose", "夜渡", .mp3, duration: 30, bitRate: nil),
+            song("wave", "潮声", .wav, duration: 1, bitRate: nil), song("whole", "归帆", .mp3, duration: 250, bitRate: 320),
+        ]
+        let (library, _) = try makeTwin(name, songs: songs)
+        await assertShadowMatches(library, "fixture")
+        func durations() -> [TimeInterval?] { songs.map { library.storedSong(id: $0.id)?.duration } }
+        XCTAssertEqual(durations(), [30, 30, 1, 250], "fixture")
+        let state = directory.appendingPathComponent("\(name)-state")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        for key in keys { defaults.removeObject(forKey: key) }
+
+        let service = stoppingAtTeardown(MetadataBackfillService(
+            library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: state
+        ))
+        defer { service.stop() }
+        // 从建服务到这里没有让出过主线程:这时已经改好的,就是在这一拍里走完整库改的。
+        XCTAssertTrue(service.maintenance.isReady, "fixture: the repairs are due right away")
+        XCTAssertEqual(durations(), [30, 30, 1, 250], "the launch turn walked and rewrote the library")
+        XCTAssertEqual(keys.filter { defaults.bool(forKey: $0) }, [], "nothing is recorded as done before it was read")
+
+        service.start()
+        await service.waitUntilIdle()
+        XCTAssertEqual(keys.filter { !defaults.bool(forKey: $0) }, [], "every repair is done before the wait ends")
+        XCTAssertEqual(durations(), [0, 0, 0, 250])
+        XCTAssertGreaterThan(service.processedCount, 0, "reading started once the repairs were done")
     }
 
     func testTheWorkerRunsWithoutTheModelAndEndsLikeTheLoadedLibrary() async throws {
@@ -206,12 +258,12 @@ final class BackfillWorkerWithoutTheModelTests: IncomingRowsTwinTestCase {
         let state = directory.appendingPathComponent("\(label)-wav-bf-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
-        let service = MetadataBackfillService(
+        let service = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: manager,
             backfillableSourceIDs: { [source.id] },
             offlineReadableSourceIDs: { [source.id] },
             storageDirectory: state
-        )
+        ))
         let deadline = ContinuousClock.now + .seconds(10)
         while !service.maintenance.isReady, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(service.maintenance.isReady)

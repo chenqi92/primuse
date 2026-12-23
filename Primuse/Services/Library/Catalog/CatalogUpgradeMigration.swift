@@ -160,11 +160,33 @@ final class InteractionFlag: @unchecked Sendable {
     func set(_ newValue: Bool = true) {
         lock.withLock { value = newValue }
     }
+
+    /// 还没举着就举起来,返回 true;已经举着返回 false。
+    func claim() -> Bool {
+        lock.withLock {
+            guard !value else { return false }
+            value = true
+            return true
+        }
+    }
 }
 
 // MARK: - Direct authoritative operations & upgrade worker on LibraryCatalogMirror
 
 extension LibraryCatalogMirror {
+    /// 「用户在互动」的两个标记只在曲库就绪那一刻问过一次:那时碰巧在滑,它就一直举着,之后每笔写入都白等一秒,整库重新
+    /// 分组每走一小步都等,要停上几分钟甚至更久。让路的时候重新问(每四分之一秒至多一次),停下来了就接着写。
+    func refreshInteractionFlags() {
+        guard isAskingInteraction.claim() else { return }
+        Task.detached(priority: .utility) { [weak self, environment] in
+            let workAllowed = await environment.interactionGate()
+            let applyAllowed = await environment.incrementalApplyGate()
+            self?.primeInteractionFlags(workAllowed: workAllowed, applyAllowed: applyAllowed)
+            try? await Task.sleep(for: .milliseconds(250))
+            self?.isAskingInteraction.set(false)
+        }
+    }
+
     struct DirectOperation: Sendable {
         // crash-pattern: allow library-array-property 单次直接写目录的增量行(有界,落地即丢)
         var upserts: [Song]

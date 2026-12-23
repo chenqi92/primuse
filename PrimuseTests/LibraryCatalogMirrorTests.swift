@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 final class LibraryCatalogMirrorTests: XCTestCase {
     private var directory: URL!
+    private var mirrors: [LibraryCatalogMirror] = []
 
     override func setUp() async throws {
         try await super.setUp()
@@ -19,8 +20,25 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         LibraryCatalogHost.importBatchSizeForTesting = nil
         LibraryCatalogHost.journalCatchUpMaximumRowsForTesting = nil
         CatalogUpgradeLaunchSession.overrideIDForTesting = nil
+        for mirror in mirrors { await Self.stopAndClose(mirror) }
+        mirrors = []
         try? FileManager.default.removeItem(at: directory)
         try await super.tearDown()
+    }
+
+    /// 登记一个镜像:删目录之前由 `tearDown` 关掉它到目录文件的每一条连接。
+    @discardableResult
+    private func closingInTearDown(_ mirror: LibraryCatalogMirror) -> LibraryCatalogMirror {
+        mirrors.append(mirror)
+        return mirror
+    }
+
+    /// 停写不关连接,连接要等镜像释放才关;而 `stop()`、`waitUntilIdle()` 都是在工作队列的一块代码里叫醒用例的,那时那块代码还拿着
+    /// 镜像。用例接着就删目录的话,连接可能还开着。所以不靠释放,直接关。后台的索引检查自己另开一条,先等它关上。
+    private static func stopAndClose(_ mirror: LibraryCatalogMirror) async {
+        await mirror.stop()
+        await mirror.waitForLocalizedIndexVerificationForTesting()
+        mirror.lock.withLock { mirror.state.catalog }?.close()
     }
 
     private var storeURL: URL { directory.appendingPathComponent("library-songs.sqlite") }
@@ -88,6 +106,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
 
         LibraryCatalogHost.importBatchSizeForTesting = 7
         let host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { _ in })
+        closingInTearDown(host.mirror)
         XCTAssertTrue(host.isUpgradeMigrating)
         host.beginUpgradeMigrationIfNeeded(inputs: Self.defaultInputs, excludingSong: nil)
         await host.mirror.waitUntilIdle()
@@ -112,6 +131,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
 
         let lines = OSAllocatedLogLines()
         let host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { lines.append($0) })
+        closingInTearDown(host.mirror)
         host.beginUpgradeMigrationIfNeeded(inputs: Self.defaultInputs, excludingSong: nil)
         await host.mirror.waitUntilIdle()
         let catalog = try XCTUnwrap(host.mirror.readableCatalog)
@@ -139,6 +159,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         LibraryCatalogHost.importBatchSizeForTesting = 5
         LibraryCatalogHost.importBatchHookForTesting = { _ in batches.increment() < 1 }
         let killed = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { _ in })
+        closingInTearDown(killed.mirror)
         killed.beginUpgradeMigrationIfNeeded(inputs: Self.defaultInputs, excludingSong: nil)
         await killed.mirror.waitUntilIdle()
         await killed.mirror.stop()
@@ -147,6 +168,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
 
         LibraryCatalogHost.importBatchHookForTesting = nil
         let resumed = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { _ in })
+        closingInTearDown(resumed.mirror)
         resumed.beginUpgradeMigrationIfNeeded(inputs: Self.defaultInputs, excludingSong: nil)
         await resumed.mirror.waitUntilIdle()
         XCTAssertEqual(resumed.mirror.statistics.importsCompleted, 1)
@@ -180,6 +202,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         let caughtUpRev = try store.apply(upserts: [songs[3]] + added, deletingIDs: [songs[7].id])
 
         let host = LibraryCatalogHost(directory: directory, startDelay: .zero, log: { _ in })
+        closingInTearDown(host.mirror)
         XCTAssertTrue(host.isUpgradeMigrating)
         host.beginUpgradeMigrationIfNeeded(inputs: Self.defaultInputs, excludingSong: nil)
         await host.mirror.waitUntilIdle()
@@ -202,7 +225,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         let pending = LibraryPendingSongWrites()
         var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
         environment.applyChunkSize = 4
-        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
         let initialCatalog = try LibraryCatalog(path: catalogURL.path)
         try initialCatalog.markAuthoritative(minimumSongsContentRevision: 0)
         mirror.configureAuthoritativeReady(catalog: initialCatalog, ownerReady: true, pendingWrites: pending)
@@ -252,7 +275,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
         environment.incrementalApplyGate = { !scrolling.isSet }
         environment.incrementalApplyMaximumPause = .milliseconds(800)
-        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
         let catalog = try LibraryCatalog(path: catalogURL.path)
         try catalog.markAuthoritative(minimumSongsContentRevision: 0)
         mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: true, pendingWrites: pending)
@@ -280,7 +303,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
     func testDisabledSourcesGroupingInputsAndFailedWritePoisoning() async throws {
         let pending = LibraryPendingSongWrites()
         let environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
-        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
         let catalog = try LibraryCatalog(path: catalogURL.path)
         try catalog.markAuthoritative(minimumSongsContentRevision: 0)
         mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: true, pendingWrites: pending)
@@ -312,6 +335,124 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         await mirror.stop()
     }
 
+    // MARK: - A scroll that was going on when the library became ready
+
+    /// 持有方:在不在滑由用例说了算,数一数被问了几次。
+    private final class ScrollingOwner: LibraryCatalogOwner {
+        var isScrolling = true
+        private(set) var asks = 0
+
+        func catalogWorkAllowed() -> Bool { !isScrolling }
+        func catalogIncrementalApplyAllowed() -> Bool {
+            asks += 1
+            return !isScrolling
+        }
+        func catalogReadabilityDidChange(_ readable: Bool) {}
+    }
+
+    /// 备好一份不欠索引维护的空目录:欠着的话,维护的重试自己会去问在不在滑,看不出写入这条路有没有问。
+    private func prepareSettledCatalog() async throws {
+        let (mirror, _, catalog) = try makeWriteRetryMirror(backoff: []) {}
+        await mirror.waitUntilIdle()
+        try await waitForIndexMaintenance(mirror, catalog)
+        XCTAssertFalse(try catalog.hasPendingIndexMaintenance())
+        await Self.stopAndClose(mirror)
+    }
+
+    /// 曲库就绪那一刻在滑,标记就举起来了。滑动停下以后要有人重新问:没人问的话它一直举着,之后每笔写入都白等一秒。
+    func testAScrollDuringStartupStopsHoldingBackWritesOnceItEnds() async throws {
+        try await prepareSettledCatalog()
+        let owner = ScrollingOwner()
+        let host = LibraryCatalogHost(directory: directory, startDelay: .zero, ownerReadyAtInit: false, log: { _ in })
+        closingInTearDown(host.mirror)
+        host.link.owner = owner
+        host.ownerBecameReady()
+        host.mirror.start()
+        await host.mirror.waitUntilIdle()
+        XCTAssertTrue(host.mirror.applyInteraction.isSet, "the library became ready in the middle of a scroll")
+
+        var songs = Self.makeSongs(6, prefix: "scroll")[...]
+        func writeNextSong() async throws {
+            let song = try XCTUnwrap(songs.popFirst())
+            let seq = host.pendingWrites.record(upserts: [song])
+            host.mirror.enqueueAuthoritativeApply(
+                upserts: [song], deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: host.pendingWrites
+            )
+            await host.mirror.waitUntilIdle()
+            XCTAssertNotNil(try host.mirror.readableCatalog?.song(id: song.id), "every write lands, scrolling or not")
+        }
+
+        try await writeNextSong()
+        XCTAssertTrue(host.mirror.applyInteraction.isSet, "still scrolling: the next write gives way too")
+
+        // 停下来以后头几笔里就该问到,标记放下;不量一笔等了多久。
+        owner.isScrolling = false
+        let asksBefore = owner.asks
+        while host.mirror.applyInteraction.isSet, !songs.isEmpty { try await writeNextSong() }
+        XCTAssertFalse(host.mirror.applyInteraction.isSet, "the scroll ended, yet writes still give way to it")
+        XCTAssertFalse(host.mirror.interaction.isSet, "and so does the work that waits for a quiet moment")
+        XCTAssertGreaterThan(owner.asks, asksBefore, "the library was asked again")
+        await host.mirror.stop()
+    }
+
+    /// 标记举着、问题一直没人答(主线程正忙)的镜像;`asked` 在问到时兑现,多问一次就算失败。
+    private func makeUnansweredMirror(
+        maximumPause: Duration
+    ) async throws -> (mirror: LibraryCatalogMirror, pending: LibraryPendingSongWrites, asked: XCTestExpectation, answer: () -> Void) {
+        try await prepareSettledCatalog()
+        let asked = expectation(description: "asked whether the user is still scrolling")
+        asked.assertForOverFulfill = true
+        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
+        let pending = LibraryPendingSongWrites()
+        var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
+        environment.incrementalApplyMaximumPause = maximumPause
+        environment.incrementalApplyGate = {
+            asked.fulfill()
+            for await _ in answers {}
+            return true
+        }
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
+        let catalog = try LibraryCatalog(path: catalogURL.path)
+        try catalog.markAuthoritative(minimumSongsContentRevision: 0)
+        mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: true, pendingWrites: pending)
+        await mirror.waitUntilIdle()
+        mirror.primeInteractionFlags(workAllowed: true, applyAllowed: false)
+        return (mirror, pending, asked, { answer.finish() })
+    }
+
+    /// 写入不等回答:没人答也照样到上限就落,这期间只问一次。
+    func testAnUnansweredScrollQuestionDoesNotHoldTheWritePastTheCap() async throws {
+        let (mirror, pending, asked, answer) = try await makeUnansweredMirror(maximumPause: .milliseconds(400))
+        defer { answer() }
+        let song = Self.makeSongs(1, prefix: "unanswered")[0]
+        let seq = pending.record(upserts: [song])
+        mirror.enqueueAuthoritativeApply(upserts: [song], deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        await mirror.waitUntilIdle()
+
+        XCTAssertNotNil(try mirror.readableCatalog?.song(id: song.id), "the write landed without an answer")
+        XCTAssertEqual(pending.pendingCount, 0)
+        await fulfillment(of: [asked], timeout: 10)
+        XCTAssertTrue(mirror.applyInteraction.isSet, "no answer yet: nothing lowered the mark")
+        await mirror.stop()
+    }
+
+    /// 让路途中停下:马上放弃这一笔,不等回答、也不等到上限。
+    func testStoppingWhileAWriteGivesWayWaitsForNeitherTheAnswerNorTheCap() async throws {
+        let (mirror, pending, asked, answer) = try await makeUnansweredMirror(maximumPause: .seconds(600))
+        defer { answer() }
+        let song = Self.makeSongs(1, prefix: "stopped")[0]
+        let seq = pending.record(upserts: [song])
+        mirror.enqueueAuthoritativeApply(upserts: [song], deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        // 问到了,这一笔就在让路的循环里。
+        await fulfillment(of: [asked], timeout: 10)
+
+        await mirror.stop()
+        let reopened = try LibraryCatalog(path: catalogURL.path)
+        defer { reopened.close() }
+        XCTAssertNil(try reopened.song(id: song.id), "a stopped write is given up, not forced through")
+        XCTAssertEqual(pending.pendingCount, 1, "and it is not reported as written")
+    }
+
     // MARK: - Transient write errors are retried before the mirror gives up
 
     private func makeWriteRetryMirror(
@@ -325,7 +466,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         environment.writeRetryBackoff = backoff
         environment.log = log
         environment.authoritativeWriteHook = hook
-        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
         let catalog = try LibraryCatalog(path: catalogURL.path)
         try catalog.markAuthoritative(minimumSongsContentRevision: 0)
         mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: ownerReady, pendingWrites: pending)
@@ -602,7 +743,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
             await seed.waitForCatalogMirror()
             let seedCatalog = try XCTUnwrap(seed.catalogHost?.mirror.readableCatalog)
             generationAfterSeed = try seedCatalog.groupingGeneration()
-            await seed.stopCatalogMirror()
+            await closeCatalog(of: seed)
         }
 
         // Simulate a fresh process launch where itemFoldersRevision starts from another counter value
@@ -631,7 +772,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertEqual(host.mirror.statistics.groupingRebuilds, 0)
         XCTAssertEqual(host.mirror.statistics.frozenReads, 0)
         XCTAssertEqual(host.mirror.statistics.unreadableSpells, 0)
-        await reopened.stopCatalogMirror()
+        await closeCatalog(of: reopened)
     }
 
     func testSupersededGroupingCancelsInFlightRebuildAndSyncFlushNeverStallsMainThread() async throws {
@@ -639,7 +780,9 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
         environment.synchronousGroupingRebuildMaximumSongs = 40
         environment.incrementalApplyMaximumPause = .milliseconds(400)
-        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let scrolling = InteractionFlag()
+        environment.incrementalApplyGate = { !scrolling.isSet }
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
         let catalog = try LibraryCatalog(path: catalogURL.path)
         let initialSongs = Self.makeSongs(320, sources: ["src-a", "src-b"])
         _ = try catalog.apply(upserts: initialSongs)
@@ -654,6 +797,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.statistics.groupingRebuilds, 0)
 
         // Hold incremental apply pause briefly so configA is guaranteed mid-rebuild when superseded & flushed.
+        scrolling.set(true)
         mirror.applyInteraction.set(true)
         var configA = Self.defaultInputs
         configA.grouping = LibraryGroupingConfiguration(unknownArtist: "Unknown Artist", genreSeparators: [.slash])
@@ -686,6 +830,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         XCTAssertEqual(try catalog.song(id: urgentSong.id)?.title, "Urgent")
         XCTAssertNotNil(mirror.readableCatalog, "frozen snapshot keeps catalog readable while rebuild finishes async")
 
+        scrolling.set(false)
         mirror.applyInteraction.set(false)
         await mirror.waitUntilIdle()
 
@@ -714,7 +859,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         let pending = LibraryPendingSongWrites()
         var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
         environment.synchronousGroupingRebuildMaximumSongs = 20
-        let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pending)
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
         let reopened = try LibraryCatalog(path: catalogURL.path)
         mirror.configureAuthoritativeReady(catalog: reopened, ownerReady: true, pendingWrites: pending)
         XCTAssertNil(mirror.readableCatalog, "half-rebuilt catalog stays unreadable until background recovery finishes")

@@ -74,6 +74,8 @@ final class LibraryCatalogMirror: @unchecked Sendable {
     let interaction = InteractionFlag()
     /// 增量写入要不要让路(只看滑动)。
     let applyInteraction = InteractionFlag()
+    /// 正在重新问用户还在不在互动(见 `refreshInteractionFlags()`)。
+    let isAskingInteraction = InteractionFlag()
     let isFlushingSync = InteractionFlag()
     var progress = Progress()
     /// `announceReadability()` 用:上一次发出去的可读状态,与发事件一起串行。
@@ -354,6 +356,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         let deadline = ContinuousClock.now.advanced(by: environment.incrementalApplyMaximumPause)
         while applyInteraction.isSet, !isFlushingSync.isSet, ContinuousClock.now < deadline {
             if isStopped { throw LibraryCatalogError.cancelled }
+            refreshInteractionFlags()
             Thread.sleep(forTimeInterval: 0.05)
         }
         if isStopped { throw LibraryCatalogError.cancelled }

@@ -367,6 +367,7 @@ final class MetadataBackfillService {
     @ObservationIgnored private var maintenanceCatalogListener: UUID?
     @ObservationIgnored private var startRequestedBeforeMaintenanceReady = false
     @ObservationIgnored private var startRequestedBeforeCatalogAnswers = false
+    @ObservationIgnored var oneTimeRepairs = OneTimeRepairWalks()
 
     /// Whether the cellular opt-in alert is currently visible. This is kept
     /// separate from `isWaitingForWiFi`: dismissing the alert must not make a
@@ -775,9 +776,7 @@ final class MetadataBackfillService {
             guard let self else { return }
             let refs = (note.userInfo?["refs"] as? Set<String>) ?? []
             guard !refs.isEmpty else { return }
-            MainActor.assumeIsolated {
-                self.clearEvictedArtworkReferences(refs)
-            }
+            MainActor.assumeIsolated { _ = Task { await self.clearEvictedArtworkReferences(refs) } }
         }
 
         NotificationCenter.default.addObserver(
@@ -850,12 +849,12 @@ extension MetadataBackfillService {
     /// 一次性数据修复用的「文件大到头部读不完整」判据。原本写成 `headBytes * 2`,
     /// 认的是当年那一版的读取大小 —— 这些修复要认的是当年那个数, 不该跟着现在
     /// 的读取策略一起漂, 所以固化成字面量。
-    private static let legacyTruncatedDurationFileSizeFloor: Int64 = 512 * 1024
+    private nonisolated static let legacyTruncatedDurationFileSizeFloor: Int64 = 512 * 1024
     /// A declared ID3 boundary may place both artwork and the first MPEG frame
     /// beyond the initial slice. Expansion stays capped so one outlier cannot
     /// turn a library backfill into full-file downloads.
     private nonisolated static let maxMetadataHeadBytes = RemoteMetadataReadPolicy.maximumHeadByteCount
-    private static let defaultMP3Bitrate = RemoteMetadataReadPolicy.defaultMP3BitRateKbps
+    private nonisolated static let defaultMP3Bitrate = RemoteMetadataReadPolicy.defaultMP3BitRateKbps
 
     private nonisolated static let fallbackTailBytes: Int64 = 256 * 1024
     private nonisolated static let boundedHeadTagExtensions: Set<String> = ["ogg", "opus", "speex", "wma"]
@@ -1111,20 +1110,18 @@ extension MetadataBackfillService {
 
     /// Explicit clearing or unexpected file loss reopens inspection. Intentional
     /// capacity eviction retains its reference and bypasses this repair path.
-    private func clearEvictedArtworkReferences(_ refs: Set<String>) {
+    private func clearEvictedArtworkReferences(_ refs: Set<String>) async {
         guard !refs.isEmpty else { return }
         guard let stream = makeCatalogSongStream() else {
-            if !library.isUsable {
-                library.onUsable { [weak self] in self?.clearEvictedArtworkReferences(refs) }
-            }
+            if !library.isUsable { library.onUsable { [weak self] in Task { await self?.clearEvictedArtworkReferences(refs) } } }
             return
         }
-        let ids = replaceMatchingSongsInCatalog(using: stream) { song in
+        let ids = await replaceMatchingSongsInCatalog(using: stream) { song in
             guard let ref = song.coverArtFileName, !ref.isEmpty, refs.contains(ref) else { return nil }
             var copy = song
             copy.coverArtFileName = nil
             return copy
-        }
+        }.ids
         guard !ids.isEmpty else { return }
         artworkGivenUpIDs.subtract(ids)
         sessionGivenUpIDs.subtract(ids)
@@ -1155,7 +1152,7 @@ extension MetadataBackfillService {
         }.value
         guard !missing.isEmpty, !Task.isCancelled else { return }
         plog("📥 Backfill: \(missing.count) cover references have no readable file on this device")
-        clearEvictedArtworkReferences(missing)
+        await clearEvictedArtworkReferences(missing)
     }
 
     private func readingEnvironment(sourceID: String? = nil) -> MetadataReadingEnvironment {
@@ -1321,12 +1318,11 @@ extension MetadataBackfillService {
         #endif
     }
 
-    /// 一次性修复 / 迁移:全部通过曲库目录流式检查与按批回写执行。
-    private func runOneTimeRepairsAfterLibraryReady() {
+    /// 一次性修复 / 迁移:全部通过曲库目录流式检查与按批回写执行。整库走的那一趟在主线程外(`oneTimeRepairMatches`):
+    /// 还没走完就先返回,走完再从头进来,做过的有各自的 key 挡着。都做过的(平常每次启动)一口气走到底。
+    func runOneTimeRepairsAfterLibraryReady() {
         guard let stream = makeCatalogSongStream() else {
-            if !library.isUsable {
-                library.onUsable { [weak self] in self?.runOneTimeRepairsAfterLibraryReady() }
-            }
+            if !library.isUsable { library.onUsable { [weak self] in self?.runOneTimeRepairsAfterLibraryReady() } }
             return
         }
         let defaults = UserDefaults.standard
@@ -1360,7 +1356,7 @@ extension MetadataBackfillService {
 
         let durationFixKey = "primuse.backfillFailedReset.v2026_05_truncatedDuration"
         if !UserDefaults.standard.bool(forKey: durationFixKey) {
-            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
+            guard let resetIDs = oneTimeRepairRewrites(durationFixKey, in: stream, { song in
                 guard let bitRate = song.bitRate, bitRate > 0,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
                       song.duration > 0 else { return nil }
@@ -1369,7 +1365,7 @@ extension MetadataBackfillService {
                 var copy = song
                 copy.duration = 0
                 return copy
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 plog("📥 Backfill: resetting \(resetIDs.count) songs with truncated-head duration to re-trigger backfill")
                 failedSongIDs.subtract(resetIDs)
@@ -1380,7 +1376,7 @@ extension MetadataBackfillService {
 
         let durationFallbackFixKey = "primuse.backfillFailedReset.v2026_05_truncatedDurationFallbackBitrate"
         if !UserDefaults.standard.bool(forKey: durationFallbackFixKey) {
-            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
+            guard let resetIDs = oneTimeRepairRewrites(durationFallbackFixKey, in: stream, { song in
                 guard song.fileFormat == .mp3,
                       (song.bitRate ?? 0) <= 0,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
@@ -1390,7 +1386,7 @@ extension MetadataBackfillService {
                 var copy = song
                 copy.duration = 0
                 return copy
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 plog("📥 Backfill: resetting \(resetIDs.count) MP3 songs with truncated duration + missing bitrate")
                 failedSongIDs.subtract(resetIDs)
@@ -1401,7 +1397,7 @@ extension MetadataBackfillService {
 
         let streamRewriteFixKey = "primuse.backfillFailedReset.v2026_05_streamDurationRewrite"
         if !UserDefaults.standard.bool(forKey: streamRewriteFixKey) {
-            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
+            guard let resetIDs = oneTimeRepairRewrites(streamRewriteFixKey, in: stream, { song in
                 guard song.fileFormat == .mp3,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
                       song.duration > 0 else { return nil }
@@ -1411,7 +1407,7 @@ extension MetadataBackfillService {
                 var copy = song
                 copy.duration = 0
                 return copy
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 plog("📥 Backfill: resetting \(resetIDs.count) MP3 songs after partial stream duration rewrite")
                 failedSongIDs.subtract(resetIDs)
@@ -1422,9 +1418,9 @@ extension MetadataBackfillService {
 
         let flacStreamInfoFixKey = "primuse.backfillFailedReset.v2026_06_flacStreamInfo"
         if !UserDefaults.standard.bool(forKey: flacStreamInfoFixKey) {
-            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
+            guard let resetIDs = oneTimeRepairMatches(flacStreamInfoFixKey, in: stream, among: failedSongIDs.members(), {
                 $0.fileFormat == .flac && $0.duration <= 0
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 saveFailed()
@@ -1435,9 +1431,9 @@ extension MetadataBackfillService {
 
         let partialID3FixKey = "primuse.backfillFailedReset.v2026_07_partialID3Text"
         if !UserDefaults.standard.bool(forKey: partialID3FixKey) {
-            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
+            guard let resetIDs = oneTimeRepairMatches(partialID3FixKey, in: stream, among: failedSongIDs.members(), {
                 $0.fileFormat == .mp3
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1453,7 +1449,7 @@ extension MetadataBackfillService {
         let waveDurationFixKey = "primuse.backfillReset.v2026_07_waveRangeDuration"
         if !UserDefaults.standard.bool(forKey: waveDurationFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let resetIDs = replaceMatchingSongsInCatalog(using: stream) { song in
+            guard let resetIDs = oneTimeRepairRewrites(waveDurationFixKey, in: stream, { song in
                 guard sourceIDs.contains(song.sourceID),
                       song.fileFormat == .wav,
                       song.fileSize > Self.legacyTruncatedDurationFileSizeFloor,
@@ -1462,7 +1458,7 @@ extension MetadataBackfillService {
                 var copy = song
                 copy.duration = 0
                 return copy
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 plog("📥 Backfill: resetting \(resetIDs.count) remote WAV rows with truncated Range duration")
                 failedSongIDs.subtract(resetIDs)
@@ -1478,9 +1474,9 @@ extension MetadataBackfillService {
         let rangeIgnoringProxyFixKey = "primuse.backfillFailedReset.v2026_08_rangeIgnoringProxy"
         if !UserDefaults.standard.bool(forKey: rangeIgnoringProxyFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
+            guard let resetIDs = oneTimeRepairMatches(rangeIgnoringProxyFixKey, in: stream, among: failedSongIDs.members(), {
                 sourceIDs.contains($0.sourceID) && $0.duration <= 0
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1496,13 +1492,13 @@ extension MetadataBackfillService {
         let mp3BitrateDurationFixKey = "primuse.backfillFailedReset.v2026_08_mp3BitrateDuration"
         if !UserDefaults.standard.bool(forKey: mp3BitrateDurationFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
+            guard let resetIDs = oneTimeRepairMatches(mp3BitrateDurationFixKey, in: stream, among: failedSongIDs.members(), {
                 sourceIDs.contains($0.sourceID)
                     && $0.fileFormat == .mp3
                     && $0.duration <= 0
                     && $0.fileSize > Self.legacyTruncatedDurationFileSizeFloor
                     && ($0.bitRate ?? 0) > 0
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1518,12 +1514,12 @@ extension MetadataBackfillService {
         let webDAVMediaRedirectFixKey = "primuse.backfillFailedReset.v2026_08_webDAVMediaRedirect"
         if !UserDefaults.standard.bool(forKey: webDAVMediaRedirectFixKey) {
             let sourceIDs = backfillableSourceIDs()
-            let resetIDs = stream.matchingSongIDs(among: failedSongIDs.members()) {
+            guard let resetIDs = oneTimeRepairMatches(webDAVMediaRedirectFixKey, in: stream, among: failedSongIDs.members(), {
                 sourceIDs.contains($0.sourceID)
                     && $0.fileFormat == .mp3
                     && $0.duration <= 0
                     && $0.fileSize > 0
-            }
+            }) else { return }
             if !resetIDs.isEmpty {
                 failedSongIDs.subtract(resetIDs)
                 sessionGivenUpIDs.subtract(resetIDs)
@@ -1538,6 +1534,10 @@ extension MetadataBackfillService {
 
         let detailsStateMigrationKey = "primuse.backfillState.v2026_08_detailsState"
         if !UserDefaults.standard.bool(forKey: detailsStateMigrationKey) {
+            guard let suspiciousTitleIDs = oneTimeRepairMatches(detailsStateMigrationKey, in: stream, among: titleCheckedIDs.members(), {
+                $0.userMetadataEditedAt == nil
+                    && !ServerCatalogMetadataInspectionPolicy.hasUsableTitle($0.title)
+            }) else { return }
             var completedCount = 0
             var incompleteCount = 0
             var retryCount = 0
@@ -1559,11 +1559,6 @@ extension MetadataBackfillService {
                     retryCount += 1
                 }
             }
-
-            let suspiciousTitleIDs = stream.matchingSongIDs(among: titleCheckedIDs.members()) {
-                $0.userMetadataEditedAt == nil
-                    && !ServerCatalogMetadataInspectionPolicy.hasUsableTitle($0.title)
-            }
             titleCheckedIDs.subtract(suspiciousTitleIDs)
             saveFailed()
             saveTitleChecked()
@@ -1578,7 +1573,7 @@ extension MetadataBackfillService {
         let dtsDurationStateRepairKey = "primuse.backfillState.v2026_08_dtsDuration"
         if !defaults.bool(forKey: dtsDurationStateRepairKey) {
             let candidates = incompleteSongIDs.union(failedSongIDs)
-            let staleStateIDs = stream.matchingSongIDs(among: candidates) { song in
+            guard let staleStateIDs = oneTimeRepairMatches(dtsDurationStateRepairKey, in: stream, among: candidates, { song in
                 song.fileFormat == .dts
                     && song.duration.isFinite
                     && song.duration > 0
@@ -1587,7 +1582,7 @@ extension MetadataBackfillService {
                         bitRateKbps: song.bitRate,
                         fileExtension: (song.filePath as NSString).pathExtension
                     ) != nil
-            }
+            }) else { return }
             if !staleStateIDs.isEmpty {
                 incompleteSongIDs.subtract(staleStateIDs)
                 failedSongIDs.subtract(staleStateIDs)
@@ -1602,8 +1597,8 @@ extension MetadataBackfillService {
 
         let cloudTitleAndDurationFixKey = "primuse.backfillState.v2026_08_cloudTitleAndDuration"
         if !UserDefaults.standard.bool(forKey: cloudTitleAndDurationFixKey) {
-            let sourceIDs = backfillableSourceIDs()
-            let retryIDs = stream.matchingSongIDs { song in
+            let (sourceIDs, incompleteIDs) = (backfillableSourceIDs(), incompleteSongIDs.members())
+            guard let retryIDs = oneTimeRepairMatches(cloudTitleAndDurationFixKey, in: stream, { song in
                 guard sourceIDs.contains(song.sourceID),
                       song.userMetadataEditedAt == nil else {
                     return false
@@ -1612,9 +1607,9 @@ extension MetadataBackfillService {
                     || TextEncodingRepair.requiresRawByteVerification(song.title)
                 let incompleteMP3 = song.fileFormat == .mp3
                     && song.duration <= 0
-                    && self.incompleteSongIDs.contains(song.id)
+                    && incompleteIDs.contains(song.id)
                 return suspiciousTitle || incompleteMP3
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1632,14 +1627,14 @@ extension MetadataBackfillService {
         if !UserDefaults.standard.bool(forKey: isoMoovHeadFixKey) {
             let sourceIDs = backfillableSourceIDs()
             let stuckIDs = incompleteSongIDs.union(failedSongIDs)
-            let retryIDs = stream.matchingSongIDs(among: stuckIDs) { song in
+            guard let retryIDs = oneTimeRepairMatches(isoMoovHeadFixKey, in: stream, among: stuckIDs, { song in
                 sourceIDs.contains(song.sourceID)
                     && song.userMetadataEditedAt == nil
                     && RemoteMetadataInspectionPolicy.tailStrategy(
                         fileExtension: song.fileFormat.rawValue,
                         isExplicitReread: false
                     ) == .isoBaseMedia
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1658,7 +1653,7 @@ extension MetadataBackfillService {
         if !UserDefaults.standard.bool(forKey: isoMoovBeyondWindowsFixKey) {
             let sourceIDs = backfillableSourceIDs()
             let stuckIDs = incompleteSongIDs.union(failedSongIDs)
-            let retryIDs = stream.matchingSongIDs(among: stuckIDs) { song in
+            guard let retryIDs = oneTimeRepairMatches(isoMoovBeyondWindowsFixKey, in: stream, among: stuckIDs, { song in
                 song.duration <= 0
                     && sourceIDs.contains(song.sourceID)
                     && song.userMetadataEditedAt == nil
@@ -1666,7 +1661,7 @@ extension MetadataBackfillService {
                         fileExtension: song.fileFormat.rawValue,
                         isExplicitReread: false
                     ) == .isoBaseMedia
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1682,10 +1677,10 @@ extension MetadataBackfillService {
 
         let remoteFLACArtistFixKey = "primuse.backfillState.v2026_08_remoteFLACArtist"
         if !UserDefaults.standard.bool(forKey: remoteFLACArtistFixKey) {
-            let retryIDs = stream.matchingSongIDs(among: failedSongIDs.members()) { song in
+            guard let retryIDs = oneTimeRepairMatches(remoteFLACArtistFixKey, in: stream, among: failedSongIDs.members(), { song in
                 song.fileFormat == .flac
                     && !Self.hasVisibleContent(song.artistName)
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 sessionGivenUpIDs.subtract(retryIDs)
@@ -1714,9 +1709,9 @@ extension MetadataBackfillService {
                 .wav, .aiff, .aif,
             ]
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = stream.matchingSongIDs {
+            guard let retryIDs = oneTimeRepairMatches(expandedTagFormatsKey, in: stream, {
                 sourceIDs.contains($0.sourceID) && formats.contains($0.fileFormat)
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1747,7 +1742,7 @@ extension MetadataBackfillService {
         if !UserDefaults.standard.bool(forKey: formatSpecificTitleKey) {
             let sourceIDs = backfillableSourceIDs()
             let formats: Set<AudioFormat> = [.m4a, .alac]
-            let retryIDs = stream.matchingSongIDs { song in
+            guard let retryIDs = oneTimeRepairMatches(formatSpecificTitleKey, in: stream, { song in
                 sourceIDs.contains(song.sourceID)
                     && formats.contains(song.fileFormat)
                     && MetadataTitleResolutionPolicy.shouldReinspectFileNameFallback(
@@ -1756,7 +1751,7 @@ extension MetadataBackfillService {
                         userEdited: song.userMetadataEditedAt != nil,
                         isCueTrack: song.isCueTrack
                     )
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1781,7 +1776,7 @@ extension MetadataBackfillService {
         let duplicatedArtistTitleKey = "primuse.backfillState.v2026_09_duplicatedArtistCopyCounter"
         if !UserDefaults.standard.bool(forKey: duplicatedArtistTitleKey) {
             let sourceIDs = backfillableSourceIDs()
-            let retryIDs = stream.matchingSongIDs { song in
+            guard let retryIDs = oneTimeRepairMatches(duplicatedArtistTitleKey, in: stream, { song in
                 guard sourceIDs.contains(song.sourceID),
                       song.userMetadataEditedAt == nil, !song.isCueTrack,
                       let artist = song.artistName,
@@ -1790,7 +1785,7 @@ extension MetadataBackfillService {
                 let stem = ((song.filePath as NSString).lastPathComponent as NSString).deletingPathExtension
                 return stem.contains(" - ") || stem.contains(" _ ")
                     || stem.contains(" – ") || stem.contains(" — ")
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 failedSongIDs.subtract(retryIDs)
                 incompleteSongIDs.subtract(retryIDs)
@@ -1837,12 +1832,12 @@ extension MetadataBackfillService {
             let markedCandidates = titleCheckedIDs.members()
                 .union(failedSongIDs.members())
                 .union(artworkGivenUpIDs.members())
-            let retryIDs = stream.matchingSongIDs(among: markedCandidates) { song in
+            guard let retryIDs = oneTimeRepairMatches(waveChunkRepairKey, in: stream, among: markedCandidates, { song in
                 song.fileFormat == .wav && remoteFiles.contains(song.sourceID)
                     && !song.isCueTrack && song.userMetadataEditedAt == nil
                     && (!Self.hasVisibleContent(song.artistName) || !Self.hasVisibleContent(song.albumTitle)
                         || Self.needsEmbeddedArtworkBackfill(song))
-            }
+            }) else { return }
             if !retryIDs.isEmpty {
                 discardPersistedSongIDs(retryIDs)
                 artworkGivenUpIDs.subtract(retryIDs)
@@ -1970,6 +1965,7 @@ extension MetadataBackfillService {
             }
             return
         }
+        guard !startWaitsForOneTimeRepairs() else { return }
         #if os(iOS)
         guard !backgroundExecutionExpired || UIApplication.shared.applicationState == .active else { return }
         #endif
@@ -2193,6 +2189,7 @@ extension MetadataBackfillService {
         // 还在数剩余、没起工作线程的那一趟也作废:数完不再开工。
         pendingCountedStart?.cancel()
         pendingCountedStart = nil
+        oneTimeRepairs.startRequested = false
         // A hard stop ends any scene-transition pause: the parked worker is
         // being cancelled, and its final flush must be allowed to publish.
         isSceneTransitionPaused = false
@@ -2246,7 +2243,7 @@ extension MetadataBackfillService {
         }
         start()
         continueInBackgroundForUserAction()
-        return isRunning || isWaitingForWiFi
+        return isRunning || isWaitingForWiFi || oneTimeRepairs.startRequested
     }
 
     func pauseUserInitiated(sourceID: String? = nil) {
@@ -2782,6 +2779,7 @@ extension MetadataBackfillService {
     /// That drain is waited out too, but only up to `drainGrace`, so an
     /// expired BGProcessing task can never be held open by it.
     func waitUntilIdle(drainGrace: TimeInterval = MetadataBackfillDrainWaitPolicy.drainGrace) async {
+        await waitForStartQueuedBehindOneTimeRepairs()
         // `start()` 还在后台执行器上数剩余:等它数完、起了(或决定不起)工作线程再看。
         while let counting = pendingCountedStart {
             await counting.value

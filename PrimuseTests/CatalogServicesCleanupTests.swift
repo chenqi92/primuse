@@ -6,7 +6,6 @@ import XCTest
 @MainActor
 final class CatalogServicesCleanupTests: XCTestCase {
     private var rootDirectory: URL!
-    private var libraries: [MusicLibrary] = []
 
     override func setUp() async throws {
         try await super.setUp()
@@ -16,10 +15,6 @@ final class CatalogServicesCleanupTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        for library in libraries {
-            await library.stopCatalogMirror()
-        }
-        libraries.removeAll()
         try? FileManager.default.removeItem(at: rootDirectory)
         try await super.tearDown()
     }
@@ -31,11 +26,10 @@ final class CatalogServicesCleanupTests: XCTestCase {
     }
 
     private func makeUnloadedLibrary(in dir: URL) -> MusicLibrary {
-        let library = MusicLibrary(
+        let library = closingAtTeardown(MusicLibrary(
             storageDirectory: dir,
             artistNameConfiguration: .defaultValue
-        )
-        libraries.append(library)
+        ))
         XCTAssertTrue(library.isUsable)
         return library
     }
@@ -255,7 +249,7 @@ final class CatalogServicesCleanupTests: XCTestCase {
         library.addSongs([popSong, jazzSong], affectedSourceIDs: ["source-cloud", "source-a"], pruneMissingSongs: false)
         _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
 
-        let history = PlayHistoryStore(storeURL: dir.appendingPathComponent("play-history.json"))
+        let history = PlayHistoryStore(storeURL: dir.appendingPathComponent("play-history.json"), temporaryLedger: true)
         let jazzRule = SmartPlaylist(
             id: "smart-jazz",
             name: "Jazz Picks",
@@ -308,12 +302,12 @@ final class CatalogServicesCleanupTests: XCTestCase {
         XCTAssertNil(library.visibleSong(id: "dup-b"))
 
         let backfillDir = try makeSubdirectory("backfill-state")
-        let backfill = MetadataBackfillService(
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library,
             sourceManager: SourceManager(sourcesProvider: { [] }),
             backfillableSourceIDs: { ["source-a"] },
             storageDirectory: backfillDir
-        )
+        ))
         defer { backfill.stop() }
 
         let stream = try XCTUnwrap(backfill.makeCatalogSongStream())
@@ -324,14 +318,15 @@ final class CatalogServicesCleanupTests: XCTestCase {
         }
         XCTAssertEqual(streamedIDs, ["dup-a"])
 
-        let updatedIDs = backfill.replaceMatchingSongsInCatalog(using: stream) { song in
+        let updated = await backfill.replaceMatchingSongsInCatalog(using: stream) { song in
             guard song.id == "dup-a" else { return nil }
             var copy = song
             copy.duration = 240
             copy.albumArtistName = "Ada"
             return copy
         }
-        XCTAssertEqual(updatedIDs, ["dup-a"])
+        XCTAssertEqual(updated.ids, ["dup-a"])
+        XCTAssertTrue(updated.complete)
         XCTAssertEqual(library.song(id: "dup-a")?.duration, 240)
 
         // 遍历拿到的是早先的行(冻结快照或早几批),这首随后在别处改过:整行写回按 id 重读此刻的那一首再改,不把新改动盖掉。
@@ -339,13 +334,13 @@ final class CatalogServicesCleanupTests: XCTestCase {
         var renamed = try XCTUnwrap(library.song(id: "dup-a"))
         renamed.title = "Fresh title"
         library.replaceSongs([renamed])
-        let rewritten = backfill.replaceMatchingSongsInCatalog(using: staleStream) { song in
+        let rewritten = await backfill.replaceMatchingSongsInCatalog(using: staleStream) { song in
             guard song.id == "dup-a" else { return nil }
             var copy = song
             copy.duration = 300
             return copy
         }
-        XCTAssertEqual(rewritten, ["dup-a"])
+        XCTAssertEqual(rewritten.ids, ["dup-a"])
         XCTAssertEqual(library.song(id: "dup-a")?.title, "Fresh title", "a stale row overwrote a newer change")
         XCTAssertEqual(library.song(id: "dup-a")?.duration, 300)
         assertNeverLoadedModel(library)

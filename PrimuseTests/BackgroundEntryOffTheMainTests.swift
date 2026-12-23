@@ -229,10 +229,10 @@ final class BackgroundEntryCatalogReadsTests: LibraryReleasedTwinTestCase {
         let state = directory.appendingPathComponent("state", isDirectory: true)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let store = MetadataAssetStore(storageDirectory: directory.appendingPathComponent("artwork"))
-        let backfill = MetadataBackfillService(
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
             directFileSourceIDs: { [Self.sourceA] }, storageDirectory: state, artworkStore: store
-        )
+        ))
         defer { backfill.stop() }
         let onTheMain = try XCTUnwrap(backfill.evictionProtectedCoverRefs())
         XCTAssertEqual(onTheMain, ["blue.jpg", "set.jpg"])
@@ -247,5 +247,532 @@ final class BackgroundEntryCatalogReadsTests: LibraryReleasedTwinTestCase {
             .filter { $0.catalog == catalog }.map(\.onMain)
         XCTAssertEqual(offTheMain, onTheMain)
         XCTAssertEqual(walks, [false, false], "both walks off the main thread")
+    }
+
+    /// 一次性修复、封面文件没了之后摘引用:整库走的那几趟都在主线程外(二十万首时一趟就是好几秒),结果照旧。
+    /// 走着的时候开工先记下,`stop()` 作废它,`waitUntilIdle()` 不为它守着。
+    func testRepairsAndLostCoversWalkTheLibraryOffTheMainThread() async throws {
+        let defaults = UserDefaults.standard
+        let key = "primuse.backfillState.v2026_09_duplicatedArtistCopyCounter"
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        let store = MetadataAssetStore(storageDirectory: directory.appendingPathComponent("artwork"))
+        store.storeCoverSync(Data("cover".utf8), for: "dl9w-kept")
+        let kept = store.expectedCoverFileName(for: "dl9w-kept"), lost = store.expectedCoverFileName(for: "dl9w-lost")
+        XCTAssertTrue(store.hasReadableCoverFile(named: kept), "fixture")
+        let songs = ["kept": kept, "lost": lost].map { id, cover in
+            Song(id: "dl9w-\(id)", title: id, duration: 200, fileFormat: .flac, filePath: "/Music/Covers/\(id).flac",
+                 sourceID: Self.sourceA, coverArtFileName: cover)
+        }
+        let (library, _) = try makeTwin("dl9w", songs: Self.fixture(prefix: "dl9w") + songs)
+        await assertShadowMatches(library, "fixture")
+        let state = directory.appendingPathComponent("state", isDirectory: true)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let catalog = try XCTUnwrap(library.lookupOutsideTheModel?.catalog.path)
+        defaults.removeObject(forKey: key)
+        MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 = [] }
+        defer { MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 = nil } }
+
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
+            library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: state, artworkStore: store
+        ))
+        defer { backfill.stop() }
+        XCTAssertNotNil(backfill.oneTimeRepairs.walk)
+        XCTAssertFalse(defaults.bool(forKey: key))
+        backfill.start()
+        XCTAssertTrue(backfill.oneTimeRepairs.startRequested)
+        backfill.stop()
+        await backfill.waitUntilIdle()
+        XCTAssertFalse(backfill.oneTimeRepairs.startRequested)
+        while let walk = backfill.oneTimeRepairs.walk { await walk.value }
+        XCTAssertTrue(defaults.bool(forKey: key))
+        XCTAssertFalse(backfill.isRunning, "the stopped start did not come back")
+
+        await backfill.reopenSongsWithUnreadableCoverFiles()
+        XCTAssertNil(library.storedSong(id: "dl9w-lost")?.coverArtFileName)
+        XCTAssertEqual(library.storedSong(id: "dl9w-kept")?.coverArtFileName, kept)
+        let walks = (MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 } ?? [])
+            .filter { $0.catalog == catalog }.map(\.onMain)
+        XCTAssertGreaterThanOrEqual(walks.count, 3, "the repair, the look for lost covers, and taking them off")
+        XCTAssertFalse(walks.contains(true), "walked on the main thread: \(walks)")
+    }
+}
+
+/// 设置里清掉「封面与歌词」之后摘封面引用:二十万首的曲库要写几百批,每批都在主线程上重读、改、写 500 行。这里走真实的那条链路
+/// (`clearAll()` 删文件、广播,`MetadataBackfillService` 整库找、按批写),核对结果,核对每两批之间主线程真的空出来过,并量它最长多久应不了声。
+/// 平常跑 1,500 首;量大曲库时:
+///   TEST_RUNNER_PRIMUSE_HARNESS_SONGS=200000 xcodebuild test … -only-testing:PrimuseTests/CoverCacheClearMainThreadTests
+/// 时间只打印(`COVER_CLEAR` 那一行)、不设线:Debug 与模拟器上的数不能当成用户的。
+@MainActor
+final class CoverCacheClearMainThreadTests: LibraryReleasedTwinTestCase {
+    nonisolated private static let idPrefix = "cover-clear-"
+
+    nonisolated private static func hasCachedCover(_ index: Int) -> Bool { index % 10 > 1 }
+
+    /// 每 12 首一张专辑、每 4 张一位艺人。每十首里一首没有封面、一首的封面是音乐源上的文件(清缓存不该动它),其余八首各有一张缓存的封面。
+    private static func song(_ index: Int, store: MetadataAssetStore) -> Song {
+        let id = "\(idPrefix)\(index)", album = "Album \(index / 12)", artist = "Artist \(index / 48)"
+        let sourceCover = index % 10 == 1 ? "/Music/\(artist)/\(album)/cover.jpg" : nil
+        return Song(
+            id: id, title: "Track \(index)", albumTitle: album, artistName: artist, trackNumber: index % 12 + 1,
+            duration: 180 + Double(index % 120), fileFormat: .flac, filePath: "/Music/\(artist)/\(album)/\(index).flac",
+            sourceID: sourceA, year: 2001, coverArtFileName: hasCachedCover(index) ? store.expectedCoverFileName(for: id) : sourceCover
+        )
+    }
+
+    /// 目录里整库的样子。`everythingElse`:除了缓存封面的引用,每一行的全部内容(与先后无关)。
+    private struct LibraryPicture: Sendable {
+        var songs = 0, cachedCovers = 0, wouldRegroup = 0, everythingElse = 0
+    }
+
+    private static func picture(of library: MusicLibrary) async throws -> LibraryPicture {
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        return try await Task.detached {
+            var picture = LibraryPicture()
+            try catalog.forEachSong(.everything) { _, song in
+                var bare = song
+                if let cover = song.coverArtFileName, MetadataAssetStore.isLocalCoverFileName(cover) {
+                    bare.coverArtFileName = nil
+                    picture.cachedCovers += 1
+                }
+                if !MusicLibrary.sharesGroupingInputs(song, bare) || MusicLibrary.changesInferenceInputs(song, bare) {
+                    picture.wouldRegroup += 1
+                }
+                picture.songs += 1
+                picture.everythingElse &+= bare.hashValue
+                return true
+            }
+            return picture
+        }.value
+    }
+
+    /// 每写一批发一次封面失效。发的那一刻往主队列排一件事:主队列先进先出,两批之间让出过主线程,它就赶在下一批前面跑。
+    @MainActor
+    private final class ClearedBatches {
+        let finished = XCTestExpectation(description: "every cached cover reference was taken off")
+        private let expected: Int
+        private(set) var ids = Set<String>()
+        private(set) var sizes: [Int] = []
+        /// 每件排上的事跑到时已经写了几批。
+        private(set) var batchesSeenByTurns: [Int] = []
+        private(set) var firstAt: ContinuousClock.Instant?
+        /// 发通知时这一批还没交给目录:目录还没确认的行数,不含这一批。
+        private(set) var mostQueuedRows = 0
+        /// 交完这一批、让出主线程的那一刻再看一次:含这一批。
+        private(set) var mostQueuedRowsAfterABatch = 0
+
+        init(expected: Int) { self.expected = expected }
+
+        func note(_ batch: [String], queuedRows: @escaping @MainActor () -> Int) {
+            if firstAt == nil { firstAt = .now }
+            ids.formUnion(batch)
+            sizes.append(batch.count)
+            mostQueuedRows = max(mostQueuedRows, queuedRows())
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.mostQueuedRowsAfterABatch = max(self.mostQueuedRowsAfterABatch, queuedRows())
+                    self.batchesSeenByTurns.append(self.sizes.count)
+                    if self.ids.count == self.expected { self.finished.fulfill() }
+                }
+            }
+        }
+    }
+
+    /// 主线程上每 5 ms 应一声的定时器:两声之间隔了多久,主线程就有多久应不了别的事。
+    @MainActor
+    private final class MainThreadGaps {
+        private(set) var gaps: [(endedAt: ContinuousClock.Instant, milliseconds: Double)] = []
+        private var last = ContinuousClock.now
+        private let timer = DispatchSource.makeTimerSource(queue: .main)
+
+        init() {
+            timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .nanoseconds(0))
+            timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.answer() } }
+            timer.activate()
+        }
+
+        private func answer() {
+            let now = ContinuousClock.now
+            gaps.append((now, CoverCacheClearMainThreadTests.milliseconds(from: last, to: now)))
+            last = now
+        }
+
+        func stop() { timer.cancel() }
+    }
+
+    nonisolated private static func milliseconds(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> Double {
+        Double((end - start) / .microseconds(1)) / 1_000
+    }
+
+    /// 250 ms 起是 Instruments 记成 microhang 的长度。
+    private static func summary(_ gaps: [Double]) -> String {
+        let hangs = gaps.filter { $0 >= 250 }
+        return "over100ms=\(gaps.filter { $0 >= 100 }.count) over250ms=\(hangs.count) over500ms=\(gaps.filter { $0 >= 500 }.count) "
+            + "over250msTotal=\(Int(hangs.reduce(0, +)))ms longest=\(Int(gaps.max() ?? 0))ms"
+    }
+
+    func testClearingTheCoverCacheTakesReferencesOffInBatchesThatFreeTheMainThread() async throws {
+        let count = min(500_000, max(1_500, Int(ProcessInfo.processInfo.environment["PRIMUSE_HARNESS_SONGS"] ?? "") ?? 1_500))
+        let store = MetadataAssetStore(storageDirectory: directory.appendingPathComponent("covers", isDirectory: true))
+        let library = makeLibrary()
+        await library.waitForCatalogMirror()
+        let host = try XCTUnwrap(library.catalogHost)
+        // 与扫描入库同一个入口,专辑与艺人的 id 由 App 自己算:手写的行缺这些 id 时,摘封面会走重新分组那条更重的路,量到的不是用户的情形。
+        for start in stride(from: 0, to: count, by: 2_000) {
+            let rows = (start..<min(count, start + 2_000)).map { Self.song($0, store: store) }
+            let prepared = await library.prepareIncomingSongsOffMain(rows)
+            library.addSongs(prepared, affectedSourceIDs: [Self.sourceA], mergeServerCatalogRows: false, indexMaintenance: .deferredIncremental)
+            _ = await host.catchUpWithQueuedWrites()
+        }
+        // 同一张图在盘上是一份内容加每首各一个小指针文件:第一首走真实的写入口,其余复制它的指针文件(逐首写一遍,曲库大时光准备就很久)。
+        let covered = (0..<count).filter(Self.hasCachedCover).map { "\(Self.idPrefix)\($0)" }
+        try await Task.detached {
+            func pointer(_ id: String) -> URL { store.artworkDirectoryURL.appendingPathComponent(store.expectedCoverFileName(for: id)) }
+            store.storeCoverSync(Data("cover".utf8), for: covered[0])
+            let first = pointer(covered[0])
+            for id in covered.dropFirst() { try FileManager.default.copyItem(at: first, to: pointer(id)) }
+        }.value
+        // 没有可补读的源:摘完引用之后重新开工的补读什么也不读,量到的只有清理本身。
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
+            library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            storageDirectory: directory.appendingPathComponent("backfill", isDirectory: true), artworkStore: store
+        ))
+        defer { backfill.stop() }
+        while let walk = backfill.oneTimeRepairs.walk { await walk.value }
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        await host.mirror.waitForLocalizedIndexVerificationForTesting()
+        let expected = covered.count
+        let before = try await Self.picture(of: library)
+        XCTAssertEqual(before.songs, count, "fixture")
+        XCTAssertEqual(before.cachedCovers, expected, "fixture")
+        XCTAssertEqual(before.wouldRegroup, 0, "fixture: taking a cover off must not regroup")
+
+        let cleared = ClearedBatches(expected: expected)
+        let observer = NotificationCenter.default.addObserver(forName: .primuseArtworkDidInvalidate, object: nil, queue: nil) { note in
+            let ids = (note.userInfo?["songIDs"] as? [String]) ?? []
+            guard ids.first?.hasPrefix(Self.idPrefix) == true else { return }
+            MainActor.assumeIsolated { cleared.note(ids, queuedRows: { host.pendingWrites.pendingCount }) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let responses = MainThreadGaps()
+        defer { responses.stop() }
+        // 先占住主线程 300 ms:定时器量不出这一段,后面「没有卡」就什么也证明不了。
+        let blocked = ContinuousClock.now
+        while ContinuousClock.now - blocked < .milliseconds(300) {}
+        while responses.gaps.isEmpty, ContinuousClock.now - blocked < .seconds(5) { await Task.yield() }
+        XCTAssertGreaterThanOrEqual(responses.gaps.first?.milliseconds ?? 0, 300, "the timer sees a blocked main thread")
+
+        let commitsBefore = host.mirror.statistics.committedWriteChunks
+        let started = ContinuousClock.now
+        await store.clearAll()
+        let filesGone = ContinuousClock.now
+        await fulfillment(of: [cleared.finished], timeout: 60 + Double(count) / 100)
+        let finished = ContinuousClock.now
+        responses.stop()
+        await library.waitForCatalogMirror()
+        let written = await host.pendingWrites.waitUntilAcknowledged(through: host.pendingWrites.lastSequence, timeout: .seconds(900))
+        XCTAssertTrue(written, "the catalog took every write")
+        let caughtUp = ContinuousClock.now
+
+        XCTAssertEqual(cleared.ids.count, expected)
+        XCTAssertEqual(cleared.sizes.reduce(0, +), expected, "each row was written once")
+        XCTAssertGreaterThan(cleared.sizes.count, 1, "more than one batch")
+        XCTAssertEqual(cleared.batchesSeenByTurns, cleared.sizes.indices.map { $0 + 1 }, "the main thread was free between batches")
+        XCTAssertLessThanOrEqual(cleared.mostQueuedRowsAfterABatch, LibraryScale.importBatchSize, "the run waited for the catalog instead of queuing the whole library")
+        XCTAssertLessThanOrEqual(cleared.mostQueuedRows, LibraryScale.importBatchSize)
+        let after = try await Self.picture(of: library)
+        XCTAssertEqual(after.cachedCovers, 0)
+        XCTAssertEqual(after.songs, before.songs)
+        XCTAssertEqual(after.everythingElse, before.everythingElse, "nothing but the cached cover references changed")
+
+        let firstBatch = cleared.firstAt ?? finished
+        let measured = responses.gaps.filter { $0.endedAt > started }
+        let looking = measured.filter { $0.endedAt <= firstBatch }.map(\.milliseconds)
+        let writing = measured.filter { $0.endedAt > firstBatch }.map(\.milliseconds)
+        let line = "COVER_CLEAR songs=\(count) covers=\(expected) batches=\(cleared.sizes.count) "
+            + "deleteFiles=\(Int(Self.milliseconds(from: started, to: filesGone)))ms "
+            + "findRows=\(Int(Self.milliseconds(from: filesGone, to: firstBatch)))ms "
+            + "writeRows=\(Int(Self.milliseconds(from: firstBatch, to: finished)))ms "
+            + "catalogCaughtUp=\(Int(Self.milliseconds(from: finished, to: caughtUp)))ms mostQueuedRows=\(cleared.mostQueuedRows) "
+            + "mainThreadBeforeWriting[\(Self.summary(looking))] mainThreadWhileWriting[\(Self.summary(writing))] "
+            + "untilWritten=\(Int(Self.milliseconds(from: firstBatch, to: caughtUp)))ms mostQueuedRowsAfterABatch=\(cleared.mostQueuedRowsAfterABatch) "
+            + "catalogCommits=\(host.mirror.statistics.committedWriteChunks - commitsBefore)"
+        plog(line)
+        print(line)
+    }
+}
+
+/// 整库改写一批一批交给目录:目录写得慢、一时写不进去、再也写不进去、调用方取消时,排着的行都有上限,没写的行下次还找得到。
+@MainActor
+final class PacedCatalogRewriteTests: LibraryReleasedTwinTestCase {
+    private static let count = 3_500
+    nonisolated private static let idPrefix = "paced-"
+
+    /// 目录每次要落一笔写入之前问它。只管从 `holdNextWrite` / `failNextWrites` 起的写入,准备曲库的那些照常。
+    private final class Writer: @unchecked Sendable {
+        private let condition = NSCondition()
+        private var held = false
+        private var failures: [Error] = []
+
+        /// 从现在起的写入停在落盘之前,直到 `resume`。
+        func holdNextWrite() { condition.withLock { held = true } }
+
+        /// 接下来几笔写入依次以这些错误失败。
+        func failNextWrites(with errors: [Error]) { condition.withLock { failures = errors } }
+
+        func resume() {
+            condition.withLock {
+                held = false
+                condition.broadcast()
+            }
+        }
+
+        var failuresLeft: Int { condition.withLock { failures.count } }
+
+        func beforeWriting() throws {
+            let failure = condition.withLock { () -> Error? in
+                while held { condition.wait() }
+                return failures.isEmpty ? nil : failures.removeFirst()
+            }
+            if let failure { throw failure }
+        }
+    }
+
+    /// 一次取很多行的按 id 读(这一批歌),各在哪个线程上跑的。测试宿主 App 自己的零散读取不算。
+    private final class RowReads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var onMain = 0, elsewhere = 0
+
+        func note(_ sql: String) {
+            guard sql.utf8.lazy.filter({ $0 == UInt8(ascii: "?") }).count >= 100 else { return }
+            lock.withLock { if Thread.isMainThread { onMain += 1 } else { elsewhere += 1 } }
+        }
+
+        func reset() { lock.withLock { (onMain, elsewhere) = (0, 0) } }
+        var counts: (onMain: Int, elsewhere: Int) { lock.withLock { (onMain, elsewhere) } }
+    }
+
+    /// 这一趟此刻交出去的和还排着的。
+    @MainActor
+    private final class Progress {
+        let reachedTheLimit = XCTestExpectation(description: "the rewrite stopped handing rows over")
+        var handedOver: [String] = []
+        /// 每次停下来等目录时,还没写进去的行数。
+        var queuedAtWaits: [Int] = []
+        var readsAtFirstWait: (onMain: Int, elsewhere: Int)?
+    }
+
+    private let writer = Writer()
+    private let reads = RowReads()
+    private var observer: NSObjectProtocol?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        let writer = writer, reads = reads
+        LibraryCatalogHost.authoritativeWriteHookForTesting = { try writer.beforeWriting() }
+        LibraryCatalog.setSlowStatementLog(LibraryCatalogSlowStatementLog(threshold: 0) { connection, _, sql in
+            if connection == "by-id" { reads.note(sql) }
+        })
+    }
+
+    override func tearDown() async throws {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        MetadataBackfillService.catalogWriteWaitsForTesting = nil
+        LibraryCatalogHost.authoritativeWriteHookForTesting = nil
+        LibraryCatalog.setSlowStatementLog(nil)
+        try await super.tearDown()
+    }
+
+    nonisolated private static func withoutCover(_ song: Song) -> Song? {
+        guard song.id.hasPrefix(idPrefix), song.coverArtFileName != nil else { return nil }
+        var copy = song
+        copy.coverArtFileName = nil
+        return copy
+    }
+
+    private func makeBackfill(_ library: MusicLibrary, folder: String) async -> MetadataBackfillService {
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
+            library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            storageDirectory: directory.appendingPathComponent(folder, isDirectory: true)
+        ))
+        while let walk = backfill.oneTimeRepairs.walk { await walk.value }
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        return backfill
+    }
+
+    /// 与扫描入库同一个入口放进去 3,500 首,每首都带封面引用。
+    private func makeFilledLibrary() async throws -> (library: MusicLibrary, backfill: MetadataBackfillService) {
+        let library = makeLibrary()
+        await library.waitForCatalogMirror()
+        let host = try XCTUnwrap(library.catalogHost)
+        for start in stride(from: 0, to: Self.count, by: 2_000) {
+            let rows = (start..<min(Self.count, start + 2_000)).map { index in
+                Song(id: "\(Self.idPrefix)\(index)", title: "Track \(index)", albumTitle: "Album \(index / 12)", artistName: "Artist \(index / 48)",
+                     trackNumber: index % 12 + 1, duration: 180, fileFormat: .flac, filePath: "/Music/\(index / 12)/\(index).flac",
+                     sourceID: Self.sourceA, coverArtFileName: "/Music/\(index / 12)/cover.jpg")
+            }
+            let prepared = await library.prepareIncomingSongsOffMain(rows)
+            library.addSongs(prepared, affectedSourceIDs: [Self.sourceA], mergeServerCatalogRows: false, indexMaintenance: .deferredIncremental)
+            let caughtUp = await host.catchUpWithQueuedWrites()
+            XCTAssertTrue(caughtUp, "fixture")
+        }
+        let backfill = await makeBackfill(library, folder: "backfill")
+        let withCovers = try await storedCovers(library)
+        XCTAssertEqual(withCovers, Self.count, "fixture")
+        guard case .success = await library.persistNowAndWait() else { throw CocoaError(.fileWriteUnknown) }
+        return (library, backfill)
+    }
+
+    /// 目录文件里(不算还排着的)还带封面引用的歌数。
+    private func storedCovers(_ library: MusicLibrary) async throws -> Int {
+        let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
+        return try await Task.detached {
+            var covers = 0
+            try catalog.forEachSong(.everything) { _, song in
+                if song.coverArtFileName != nil { covers += 1 }
+                return true
+            }
+            return covers
+        }.value
+    }
+
+    /// 开始改写。`progress.reachedTheLimit` 在它第一次停下来等目录时完成。
+    private func startRewrite(
+        _ library: MusicLibrary, _ backfill: MetadataBackfillService, _ progress: Progress
+    ) throws -> Task<(ids: Set<String>, complete: Bool), Never> {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = NotificationCenter.default.addObserver(forName: .primuseArtworkDidInvalidate, object: nil, queue: nil) { note in
+            let ids = (note.userInfo?["songIDs"] as? [String]) ?? []
+            guard ids.first?.hasPrefix(Self.idPrefix) == true else { return }
+            MainActor.assumeIsolated { progress.handedOver += ids }
+        }
+        reads.reset()
+        let reads = reads, writer = writer
+        // 中途失败也先放开写入(登记得晚的先做):停住的那一笔不走,补读放不掉、曲库也关不上。
+        addTeardownBlock { writer.resume() }
+        MetadataBackfillService.catalogWriteWaitsForTesting = { queued in
+            progress.queuedAtWaits.append(queued)
+            guard progress.readsAtFirstWait == nil else { return }
+            progress.readsAtFirstWait = reads.counts
+            progress.reachedTheLimit.fulfill()
+        }
+        let stream = try XCTUnwrap(backfill.makeCatalogSongStream())
+        return Task { await backfill.replaceMatchingSongsInCatalog(using: stream) { Self.withoutCover($0) } }
+    }
+
+    /// 目录停着不写:交到上限就不再交,主线程照常;这期间改的、删的都留着,放开之后写完。
+    func testAPausedCatalogStopsTheHandOverAtTheLimitAndKeepsLaterEditsAndDeletions() async throws {
+        let (library, backfill) = try await makeFilledLibrary()
+        let progress = Progress()
+        writer.holdNextWrite()
+        let rewrite = try startRewrite(library, backfill, progress)
+        await fulfillment(of: [progress.reachedTheLimit], timeout: 60)
+
+        XCTAssertEqual(progress.handedOver.count, LibraryScale.importBatchSize, "handed over up to the limit, then waited")
+        XCTAssertEqual(progress.queuedAtWaits, [LibraryScale.importBatchSize])
+        XCTAssertEqual(progress.readsAtFirstWait?.onMain, 0, "the batches' rows were read off the main thread")
+        XCTAssertGreaterThan(progress.readsAtFirstWait?.elsewhere ?? 0, 0, "the reads were seen")
+
+        // 还没轮到的行里,一首改了歌词引用,一首删了。
+        let handed = Set(progress.handedOver)
+        let waiting = (0..<Self.count).map { "\(Self.idPrefix)\($0)" }.filter { !handed.contains($0) }
+        let editedID = try XCTUnwrap(waiting.first), deletedID = try XCTUnwrap(waiting.last)
+        var edited = try XCTUnwrap(library.song(id: editedID))
+        edited.lyricsFileName = "kept.lrc"
+        library.replaceSongs([edited])
+        library.deleteSongs([try XCTUnwrap(library.song(id: deletedID))])
+        XCTAssertEqual(progress.handedOver.count, LibraryScale.importBatchSize, "nothing more was handed over meanwhile")
+
+        writer.resume()
+        let result = await rewrite.value
+        XCTAssertTrue(result.complete)
+        XCTAssertEqual(result.ids.count, Self.count - 1, "every row but the deleted one")
+        XCTAssertEqual(progress.handedOver.count, Self.count - 1, "each row was written once")
+        // 这一趟的上限,加上中间改的、删的那两首。
+        XCTAssertLessThanOrEqual(progress.queuedAtWaits.max() ?? 0, LibraryScale.importBatchSize + 2)
+        await library.waitForCatalogMirror()
+        let covers = try await storedCovers(library)
+        XCTAssertEqual(covers, 0)
+        let kept = try XCTUnwrap(library.song(id: editedID))
+        XCTAssertEqual(kept.lyricsFileName, "kept.lrc", "an edit made during the run was overwritten")
+        XCTAssertNil(kept.coverArtFileName)
+        XCTAssertNil(library.song(id: deletedID), "a song deleted during the run came back")
+    }
+
+    /// 一时写不进去(磁盘忙):目录自己退避重试,这边接着等,写进去了再往下交,一首不少。
+    func testATransientWriteFailureIsWaitedOut() async throws {
+        let (library, backfill) = try await makeFilledLibrary()
+        let progress = Progress()
+        writer.failNextWrites(with: [LibraryCatalogWriteFailure.makeTransientErrorForTesting()])
+        let result = try await startRewrite(library, backfill, progress).value
+        XCTAssertEqual(writer.failuresLeft, 0, "the write failed once")
+        XCTAssertTrue(result.complete)
+        XCTAssertEqual(result.ids.count, Self.count)
+        XCTAssertEqual(progress.handedOver.count, Self.count, "each row was written once")
+        XCTAssertFalse(progress.queuedAtWaits.isEmpty)
+        XCTAssertLessThanOrEqual(progress.queuedAtWaits.max() ?? 0, LibraryScale.importBatchSize)
+        XCTAssertEqual(library.catalogHost?.mirror.statistics.failures, 0)
+        let covers = try await storedCovers(library)
+        XCTAssertEqual(covers, 0)
+    }
+
+    /// 目录再也写不进去:不再等、不再交,也不说做完了;没写的行原样留着,重新打开曲库再走一次就写完。
+    func testAFailedCatalogEndsTheRunAndTheNextLaunchFinishesIt() async throws {
+        let (library, backfill) = try await makeFilledLibrary()
+        let progress = Progress()
+        writer.holdNextWrite()
+        let rewrite = try startRewrite(library, backfill, progress)
+        await fulfillment(of: [progress.reachedTheLimit], timeout: 60)
+        writer.failNextWrites(with: [CocoaError(.fileWriteUnknown)])
+        writer.resume()
+        let result = await rewrite.value
+        XCTAssertFalse(result.complete, "the catalog never took the rows")
+        XCTAssertEqual(progress.handedOver.count, LibraryScale.importBatchSize, "nothing was handed to a catalog that stopped writing")
+        XCTAssertEqual(library.catalogHost?.mirror.statistics.failures, 1)
+        XCTAssertEqual(library.catalogHost?.pendingWrites.pendingCount, 0, "nothing is kept in memory for it")
+
+        await closeCatalog(of: library)
+        libraries.removeAll { $0 === library }
+        let reopened = makeLibrary()
+        await reopened.whenUsable()
+        await reopened.waitForCatalogMirror()
+        let left = try await storedCovers(reopened)
+        XCTAssertEqual(left, Self.count, "no row was written halfway")
+        let again = Progress()
+        let secondBackfill = await makeBackfill(reopened, folder: "backfill-again")
+        let second = try await startRewrite(reopened, secondBackfill, again).value
+        XCTAssertTrue(second.complete)
+        XCTAssertEqual(second.ids.count, Self.count)
+        let covers = try await storedCovers(reopened)
+        XCTAssertEqual(covers, 0)
+    }
+
+    /// 等目录的时候取消:不再往下交;已经交出去的照常写完,剩下的下次还找得到。
+    func testACancelledRunHandsNothingMoreOverAndCanBeRunAgain() async throws {
+        let (library, backfill) = try await makeFilledLibrary()
+        let progress = Progress()
+        writer.holdNextWrite()
+        let rewrite = try startRewrite(library, backfill, progress)
+        await fulfillment(of: [progress.reachedTheLimit], timeout: 60)
+        rewrite.cancel()
+        writer.resume()
+        let result = await rewrite.value
+        XCTAssertFalse(result.complete)
+        XCTAssertEqual(result.ids, Set(progress.handedOver))
+        XCTAssertEqual(progress.handedOver.count, LibraryScale.importBatchSize, "nothing was handed over after the cancel")
+        await library.waitForCatalogMirror()
+        let left = try await storedCovers(library)
+        XCTAssertEqual(left, Self.count - LibraryScale.importBatchSize, "what was handed over is written, the rest is untouched")
+
+        let again = Progress()
+        let second = try await startRewrite(library, backfill, again).value
+        XCTAssertTrue(second.complete)
+        XCTAssertEqual(second.ids.count, Self.count - LibraryScale.importBatchSize)
+        let covers = try await storedCovers(library)
+        XCTAssertEqual(covers, 0)
     }
 }

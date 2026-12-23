@@ -2467,7 +2467,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
     @MainActor
     func testBaiduWaveBackfillRecoversPreviouslyMissedTagsAndLargeCover() async throws {
         let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).jpegData(
             withCompressionQuality: 0.9
         ) { _ in }
@@ -2492,7 +2492,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         let path = "721009"
         let connector = CompleteArtworkFixtureConnector(sourceID: source.id, payloads: [path: payload], localURLs: [:])
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
-        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory.appendingPathComponent("library")))
         await library.whenReady()
         let song = Song(id: UUID().uuidString, title: "07 Track", duration: 266, fileFormat: .wav,
                         filePath: path, sourceID: source.id, fileSize: Int64(payload.count))
@@ -2514,10 +2514,10 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             defaults.set(previousRepair, forKey: repair)
             defaults.set(previousMode, forKey: mode)
         }
-        let backfill = MetadataBackfillService(
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: manager, backfillableSourceIDs: { [source.id] },
             offlineReadableSourceIDs: { [source.id] }, storageDirectory: state
-        )
+        ))
         defer { backfill.stop() }
         backfill.start()
         await backfill.waitUntilIdle()
@@ -2686,7 +2686,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
     @MainActor
     func testLocalBackfillRecoversMiddleArtworkAndDoesNotRepeatACompleteMiss() async throws {
         let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let sourceID = "local-artwork-fallback-\(UUID().uuidString)"
         let source = MusicSource(
             id: sourceID,
@@ -2715,7 +2715,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             sourcesProvider: { [source] },
             connectorFactory: { _ in connector }
         )
-        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory.appendingPathComponent("library")))
         let coveredSong = Song(
             id: "covered-\(UUID().uuidString)",
             title: "Covered",
@@ -2754,7 +2754,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             if let previousRepair { defaults.set(previousRepair, forKey: repairKey) }
             else { defaults.removeObject(forKey: repairKey) }
         }
-        let backfill = MetadataBackfillService(
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library,
             sourceManager: manager,
             backfillableSourceIDs: { [sourceID] },
@@ -2763,7 +2763,7 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             localFileSourceIDs: { [sourceID] },
             directFileSourceIDs: { [sourceID] },
             storageDirectory: directory.appendingPathComponent("backfill")
-        )
+        ))
         defer { backfill.stop() }
         backfill.refreshStatusSnapshot()
         XCTAssertEqual(backfill.remainingCount(forSource: sourceID), 2)
@@ -2796,12 +2796,12 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
         try await waitForBackfillState(songID: uncoveredSong.id,
             files: ["backfill-artwork-givenup.json", "backfill-title-checked.json"], directory: stateDirectory, backfill: backfill)
         defaults.removeObject(forKey: repairKey)
-        let restarted = MetadataBackfillService(
+        let restarted = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: manager, backfillableSourceIDs: { [sourceID] },
             bareOnlySourceIDs: { [sourceID] }, offlineReadableSourceIDs: { [sourceID] },
             localFileSourceIDs: { [sourceID] }, directFileSourceIDs: { [sourceID] },
             storageDirectory: stateDirectory
-        )
+        ))
         defer { restarted.stop() }
         XCTAssertTrue(defaults.bool(forKey: repairKey))
         let rangeRequestsBeforeRestart = await connector.rangeRequestCount(for: uncoveredPath)

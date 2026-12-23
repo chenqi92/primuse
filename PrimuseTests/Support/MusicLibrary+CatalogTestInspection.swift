@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import PrimuseKit
+import XCTest
 #if os(tvOS)
 @testable import PrimuseTV
 #else
@@ -327,3 +328,106 @@ extension MusicLibrary {
         await waitForCatalogMirror()
     }
 }
+
+#if !os(tvOS)
+extension XCTestCase {
+    /// 同一目录可能还会重开一次验证落盘结果。按打开的逆序停写、关闭连接，再由最先登记的清理删除目录。
+    @MainActor
+    func makePlaylistFixtureLibrary(at folder: URL, startsPreparing: Bool = false,
+                                    searchIndexDefaults: UserDefaults = LibrarySearchIndex.maintenanceDefaults) -> MusicLibrary {
+        let library = MusicLibrary(storageDirectory: folder, searchIndexDefaults: searchIndexDefaults, startsPreparing: startsPreparing)
+        addTeardownBlock { @MainActor in await stopAndClose(library) }
+        return library
+    }
+
+    /// 测试自己建的曲库:删目录之前先等写完、停写、关连接。开着就删,排着的写入会报 SQLite 的 I/O 错误,和写盘真的出错
+    /// 分不开。等写完时目录还在,那时记下的写入失败照样让用例不过。「删目录」要登记在它前面:登记得晚的先做。
+    @MainActor
+    func closingAtTeardown(_ library: MusicLibrary, file: StaticString = #filePath, line: UInt = #line) -> MusicLibrary {
+        addTeardownBlock { @MainActor in
+            await library.waitForPendingIndex()
+            XCTAssertEqual(library.catalogHost?.mirror.statistics.failures ?? 0, 0,
+                           "a catalog write failed while the test's folder was still there", file: file, line: line)
+            await stopAndClose(library)
+        }
+        return library
+    }
+
+    /// 测试自己建的补读:先停下,等它的账(`maintenance`)没人拿着了,才轮到关曲库。账自己另开了一条到目录文件的只读连接,
+    /// 只随它释放才关,关曲库关不到;停下之后排着的落库还会拿着它最多一秒,赶上目录已经关了、删了就一直重试,再也不放手。
+    /// 要登记在曲库后面:登记得晚的先做。到时候还有人拿着就让用例不过。
+    @MainActor
+    func stoppingAtTeardown(_ backfill: MetadataBackfillService, file: StaticString = #filePath, line: UInt = #line) -> MetadataBackfillService {
+        let released = expectRelease(of: backfill.maintenance)
+        addTeardownBlock { @MainActor [weak backfill] in
+            if let backfill {
+                backfill.stop()
+                await backfill.waitUntilIdle()
+                while let walk = backfill.oneTimeRepairs.walk { await walk.value }
+            }
+            let result = await XCTWaiter.fulfillment(of: [released], timeout: 120)
+            XCTAssertEqual(result, .completed, "something still holds the tag reader after it was stopped, and with it an open catalog file",
+                           file: file, line: line)
+        }
+        return backfill
+    }
+
+    /// 测试自己建的扫描服务:它在自己的目录里另开着分页暂存库,启动时排进回收队列的清理也拿着这个库。等服务放掉、队列走到这里,
+    /// 两边都松了手再删目录。启动清理之后的整理默认要睡一分钟再动这个文件,所以还要传 `reclaimDiscardedStages`,让它当场做完。
+    @MainActor
+    func finishingAtTeardown(_ scan: ScanService, file: StaticString = #filePath, line: UInt = #line) -> ScanService {
+        let released = expectRelease(of: scan)
+        addTeardownBlock { @MainActor in
+            let reclaimed = XCTestExpectation(description: "the queued clean-up of the staging store is over")
+            SourceCacheReclamationQueue.enqueue { reclaimed.fulfill() }
+            let result = await XCTWaiter.fulfillment(of: [released, reclaimed], timeout: 120)
+            XCTAssertEqual(result, .completed, "the scan service, or its queued clean-up, still holds the open staging store",
+                           file: file, line: line)
+        }
+        return scan
+    }
+}
+
+/// `object` 释放时完成:那一刻它自己的东西(包括数据库连接)已经放掉了。
+private func expectRelease(of object: AnyObject) -> XCTestExpectation {
+    let released = XCTestExpectation(description: "\(type(of: object)) was released")
+    let signal = ReleaseSignal(released)
+    objc_setAssociatedObject(object, Unmanaged.passUnretained(signal).toOpaque(), signal, .OBJC_ASSOCIATION_RETAIN)
+    return released
+}
+
+private final class ReleaseSignal {
+    private let released: XCTestExpectation
+    init(_ released: XCTestExpectation) { self.released = released }
+    deinit { released.fulfill() }
+}
+
+@MainActor
+private func stopAndClose(_ library: MusicLibrary) async {
+    await library.waitForPendingIndex()
+    #if DEBUG
+    await library.waitForCatalogFollowForTesting()
+    #else
+    await library.waitForCatalogMirror()
+    #endif
+    await closeCatalog(of: library)
+}
+
+/// 停写,再关掉这个曲库到目录文件的每一条连接。后台的索引检查自己另开一条,停写不等它,要等它自己关上;
+/// 然后才不让读:还没停下来的任务再按 id 读,就不会又开一条新的。目录直接从镜像里取:此刻不可读时 `caughtUpCatalog` 是 nil。
+/// 共用的播放记录(`PlayHistoryStore.shared`)在建曲库时就拿走了目录(可能是重新分组时的冻结视图,它自己另有连接),
+/// 先睡一秒再用:让它放手、等它读完,再关。
+@MainActor
+func closeCatalog(of library: MusicLibrary) async {
+    await library.stopCatalogMirror()
+    guard let mirror = library.catalogHost?.mirror else { return }
+    await mirror.waitForLocalizedIndexVerificationForTesting()
+    let catalog = mirror.lock.withLock { mirror.state.catalog }
+    mirror.setReadable(false)
+    let history = PlayHistoryStore.shared
+    history.archiveClassificationTask?.cancel()
+    await history.archiveClassificationTask?.value
+    await history.waitForClassificationRecovery()
+    catalog?.close()
+}
+#endif

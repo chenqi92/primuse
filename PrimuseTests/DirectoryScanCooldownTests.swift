@@ -291,17 +291,17 @@ final class DirectoryScanCooldownTests: XCTestCase {
                     }
                 }
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent(fixture.id)
-                defer { try? FileManager.default.removeItem(at: root) }
-                let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+                addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+                let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
                 library.addSongs(completed)
                 let state = root.appendingPathComponent("state")
                 try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
                 try JSONEncoder().encode(completed.map(\.id))
                     .write(to: state.appendingPathComponent("backfill-title-checked.json"))
                 let sourceID = fixture.id
-                let backfill = MetadataBackfillService(library: library,
+                let backfill = stoppingAtTeardown(MetadataBackfillService(library: library,
                     sourceManager: SourceManager(sourcesProvider: { [] }),
-                    backfillableSourceIDs: { [sourceID] }, storageDirectory: state)
+                    backfillableSourceIDs: { [sourceID] }, storageDirectory: state))
                 backfill.automaticWorkIsAllowed = { false }
                 defer { backfill.stop() }
                 backfill.refreshStatusSnapshot()
@@ -350,15 +350,15 @@ final class DirectoryScanCooldownTests: XCTestCase {
     @MainActor
     func testUnchangedFileTreeKeepsTagsWithoutRepublishingButAppliesRealChanges() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         var source = MusicSource(id: UUID().uuidString, name: "File tree", type: .webdav)
         source.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: source.type)
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let connector = MutableFileTreeConnector(sourceID: source.id)
-        let scan = ScanService(fileManager: BaiduRepairFileManager(root: root), connectorProvider: { _ in connector },
-            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) })
+        let scan = finishingAtTeardown(ScanService(fileManager: BaiduRepairFileManager(root: root), connectorProvider: { _ in connector },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }, reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }))
         let manager = SourceManager(sourcesProvider: { [source] in [source] })
         var completions: [SourceScanLifecycleCompletion] = []
         scan.successfulSourceScanHandler = { _, completion in completions.append(completion) }
@@ -407,20 +407,20 @@ final class DirectoryScanCooldownTests: XCTestCase {
     @MainActor
     func testMissingBaiduIndexRescansOnlyRequestedSubtreeAndKeepsOtherSongs() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         var source = MusicSource(id: UUID().uuidString, name: "Baidu", type: .baiduPan)
         source.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: source.type)
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
         store.add(source)
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let songs = ["/Music/A/keep.mp3", "/Music/A/Removed/old.mp3", "/Music/B/other.mp3"].enumerated().map { i, path in
             Song(id: "known-\(i)", title: "Tagged \(i)", duration: 180, fileFormat: .mp3,
                  filePath: path, sourceID: source.id, fileSize: 100)
         }
         library.addSongs(songs)
         let connector = ScopedBaiduRepairConnector(sourceID: source.id)
-        let scan = ScanService(fileManager: BaiduRepairFileManager(root: root), connectorProvider: { _ in connector },
-            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) })
+        let scan = finishingAtTeardown(ScanService(fileManager: BaiduRepairFileManager(root: root), connectorProvider: { _ in connector },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }, reclaimDiscardedStages: { _, store in store.reclaimDiskLoggingSizes() }))
         let manager = SourceManager(sourcesProvider: { [source] in [source] })
         XCTAssertTrue(scan.rescanFolder(of: source, request: SourceFolderRescanRequest(directoryCandidates: ["/Music/A", "/Music", "/"]),
             sourceManager: manager, library: library, sourceStore: store))
@@ -445,7 +445,7 @@ final class DirectoryScanCooldownTests: XCTestCase {
     @MainActor
     func testCapacityEvictionRetainsInspectionAcrossRestartAndRecoversOnPlayback() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = MetadataAssetStore(storageDirectory: root.appendingPathComponent("artwork"))
         let data = try artworkData()
         let ids = (0..<200).map { "evicted-\($0)" }
@@ -470,13 +470,13 @@ final class DirectoryScanCooldownTests: XCTestCase {
             song.coverArtFileName = store.expectedCoverFileName(for: id)
             return song
         }
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         library.addSongs(songs)
         let state = root.appendingPathComponent("state")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         try JSONEncoder().encode(ids).write(to: state.appendingPathComponent("backfill-title-checked.json"))
-        let backfill = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
-            backfillableSourceIDs: { ["baidu"] }, storageDirectory: state, artworkStore: relaunched)
+        let backfill = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            backfillableSourceIDs: { ["baidu"] }, storageDirectory: state, artworkStore: relaunched))
         defer { backfill.stop() }
         await backfill.reopenSongsWithUnreadableCoverFiles()
         backfill.sourceScanSucceeded(forSourceID: "baidu")
@@ -500,7 +500,7 @@ final class DirectoryScanCooldownTests: XCTestCase {
     @MainActor
     func testScheduledArtworkEvictionWaitsForALoadedLibrary() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = MetadataAssetStore(storageDirectory: root.appendingPathComponent("artwork"))
         store.storeCoverSync(try artworkData(), for: "embedded-0")
         let cover = store.expectedCoverFileName(for: "embedded-0")
@@ -513,15 +513,15 @@ final class DirectoryScanCooldownTests: XCTestCase {
         song.coverArtFileName = cover
         let libraryDirectory = root.appendingPathComponent("library")
         do {
-            let seeded = MusicLibrary(storageDirectory: libraryDirectory)
-            seeded.addSongs([song])
+            let seeded = MusicLibrary(storageDirectory: libraryDirectory); seeded.addSongs([song])
             guard case .success = await seeded.persistNowAndWait() else { return XCTFail("the seed library did not persist") }
+            await closeCatalog(of: seeded)
         }
-        let library = MusicLibrary.makePreparing(storageDirectory: libraryDirectory)
+        let library = closingAtTeardown(MusicLibrary.makePreparing(storageDirectory: libraryDirectory))
         let state = root.appendingPathComponent("state")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        let backfill = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
-            directFileSourceIDs: { ["local"] }, storageDirectory: state, artworkStore: store)
+        let backfill = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            directFileSourceIDs: { ["local"] }, storageDirectory: state, artworkStore: store))
         defer { backfill.stop() }
 
         // 装载还没发布: 答不出来, 不是「没有要保护的」; 清理这一步不做, 封面还在。
@@ -548,8 +548,8 @@ final class DirectoryScanCooldownTests: XCTestCase {
     @MainActor
     func testLegacyArtworkQueueDefersInspectedRowsButKeepsUnreadMetadata() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let ids = (0..<500).map { "legacy-artwork-\($0)" }
         var songs = ids.map { id -> Song in
             var song = Song(id: id, title: "Tagged", duration: 180, fileFormat: .mp3, filePath: "/Music/\(id).mp3", sourceID: "baidu")
@@ -561,8 +561,8 @@ final class DirectoryScanCooldownTests: XCTestCase {
         let state = root.appendingPathComponent("state")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         try JSONEncoder().encode(ids).write(to: state.appendingPathComponent("backfill-title-checked.json"))
-        let backfill = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
-            backfillableSourceIDs: { ["baidu"] }, storageDirectory: state)
+        let backfill = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            backfillableSourceIDs: { ["baidu"] }, storageDirectory: state))
         defer { backfill.stop() }
         // 启动时挑出只差封面的行在后台执行器上做,等它落定再对账;重启那一次靠落盘状态,不用等。
         await backfill.deferInspectedArtworkOnlyRows()?.value
@@ -578,8 +578,8 @@ final class DirectoryScanCooldownTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: persisted.path))
-        let relaunched = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
-            backfillableSourceIDs: { ["baidu"] }, storageDirectory: state)
+        let relaunched = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            backfillableSourceIDs: { ["baidu"] }, storageDirectory: state))
         defer { relaunched.stop() }
         relaunched.refreshStatusSnapshot()
         XCTAssertEqual(relaunched.remainingCount(forSource: "baidu"), 1)

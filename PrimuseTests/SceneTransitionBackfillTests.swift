@@ -11,10 +11,10 @@ final class SceneTransitionBackfillTests: LibraryReleasedTwinTestCase {
         let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
         let state = directory.appendingPathComponent("\(prefix)-state")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        let backfill = MetadataBackfillService(
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
             backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: state
-        )
+        ))
         defer { backfill.stop() }
 
         let before = try await releaseForReal(library)

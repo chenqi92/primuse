@@ -225,6 +225,8 @@ final class LibraryCatalogHost {
     static var importBatchHookForTesting: (@Sendable (LibraryCatalogImportProgress) -> Bool)?
     /// 测试:覆盖首次升级导入的批大小。
     static var importBatchSizeForTesting: Int?
+    /// 测试:每次要把排着的写入落进目录之前调一次(在目录的工作队列上);不返回就是写得慢,抛错就是这一次没写成。
+    static var authoritativeWriteHookForTesting: (@Sendable () throws -> Void)?
     #endif
 
     init(
@@ -265,6 +267,7 @@ final class LibraryCatalogHost {
         if let rows = Self.journalCatchUpMaximumRowsForTesting { environment.journalCatchUpMaximumRows = rows }
         if let hook = Self.importBatchHookForTesting { environment.importBatchHook = hook }
         if let batchSize = Self.importBatchSizeForTesting { environment.importBatchSize = batchSize }
+        environment.authoritativeWriteHook = Self.authoritativeWriteHookForTesting
         #endif
         let mirror = LibraryCatalogMirror(environment: environment, pendingWrites: pendingWrites) { relay.handle($0) }
         self.mirror = mirror
@@ -398,6 +401,17 @@ final class LibraryCatalogHost {
     func catchUpWithQueuedWrites() async -> Bool {
         if await waitUntilAuthoritativeWritesCommitted(throughSequence: pendingWrites.lastSequence) { return true }
         return pendingWrites.pendingCount == 0
+    }
+
+    /// 一批一批往目录交很多行的调用方,交下一批之前用:等目录写完第 `sequence` 批(含),不等之后别人交来的。
+    /// 写入在让路、在退避重试、App 被挂起时都接着等;false:等不到了 —— 目录出错不再写、停下了,或者调用方取消了。
+    /// 确认一到就返回;五秒只用来发现「停下了」与「取消了」,这两样没有人来叫醒。
+    func waitUntilWritten(through sequence: UInt64) async -> Bool {
+        while !Task.isCancelled {
+            if await pendingWrites.waitUntilAcknowledged(through: sequence, timeout: .seconds(5)) { return true }
+            guard !mirror.isStopped, pendingWrites.answersLikeMemory, pendingWrites.lastSequence >= sequence else { return false }
+        }
+        return false
     }
 
     func replaceAllAuthoritativeSongsSync(

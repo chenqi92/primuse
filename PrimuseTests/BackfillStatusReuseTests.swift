@@ -12,14 +12,14 @@ import XCTest
 final class BackfillStatusReuseTests: XCTestCase {
     func testLargeLibraryReusesCountsAndInvalidatesAfterSongOrSourceChanges() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let songs = (0..<32_032).map { Song(id: "count-\($0)", title: "Track", fileFormat: .m4a,
             filePath: "/Music/Album\($0 / 50)/\($0).m4a", sourceID: "count-source") }
         library.addSongs(songs)
         var sources: Set<String> = ["count-source"]
-        let backfill = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
-            backfillableSourceIDs: { sources }, bareOnlySourceIDs: { sources }, storageDirectory: root.appendingPathComponent("state"))
+        let backfill = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            backfillableSourceIDs: { sources }, bareOnlySourceIDs: { sources }, storageDirectory: root.appendingPathComponent("state")))
         defer { backfill.stop() }
         let firstStart = Date()
         await backfill.refreshStatusSnapshotOffMain()
@@ -54,14 +54,14 @@ final class BackfillStatusReuseTests: XCTestCase {
     /// 没有意图时当场接着走。
     func testStartPathsCountTheRemainingRowsOffTheMainActor() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let songs = (0..<2_000).map { Song(id: "start-count-\($0)", title: "Track", fileFormat: .m4a,
             filePath: "/Music/Album\($0 / 50)/\($0).m4a", sourceID: "count-source") }
         library.addSongs(songs)
-        let backfill = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+        let backfill = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
             backfillableSourceIDs: { ["count-source"] }, bareOnlySourceIDs: { ["count-source"] },
-            storageDirectory: root.appendingPathComponent("state"))
+            storageDirectory: root.appendingPathComponent("state")))
         defer { backfill.stop() }
         let onMainBefore = backfill.mainActorRemainingCountsComputationCount
         XCTAssertTrue(backfill.hasPendingWork)
@@ -94,15 +94,15 @@ final class BackfillStatusReuseTests: XCTestCase {
     /// 不落地:快照里一首不剩就这一次不开工、队列保持脏着,也不接着再数;快照里还有没读的就照样开工。
     func testACountedStartWhoseCountDoesNotLandDoesNotCountAgain() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let songs = (0..<30_000).map { Song(id: "landing-\($0)", title: "Track", fileFormat: .m4a,
             filePath: "/Music/Album\($0 / 50)/\($0).m4a", sourceID: "count-source") }
         library.addSongs(songs)
         var sources: Set<String> = []
-        let backfill = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+        let backfill = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
             backfillableSourceIDs: { sources }, bareOnlySourceIDs: { ["count-source"] },
-            storageDirectory: root.appendingPathComponent("state"))
+            storageDirectory: root.appendingPathComponent("state")))
         defer { backfill.stop() }
         let onMainBefore = backfill.mainActorRemainingCountsComputationCount
         func countOnce(changing change: () -> Void) async throws -> Int {
@@ -138,13 +138,13 @@ final class BackfillStatusReuseTests: XCTestCase {
     /// 不接着读、不把档位改回标准(后台那一路已经定了自己的)。还在前台就照常决定。
     func testAForegroundDecisionThatLandsAfterTheSceneLeftIsDropped() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         library.addSongs((0..<2_000).map { Song(id: "intent-\($0)", title: "Track", fileFormat: .m4a,
             filePath: "/Music/Album\($0 / 50)/\($0).m4a", sourceID: "count-source") })
-        let backfill = MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+        let backfill = stoppingAtTeardown(MetadataBackfillService(library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
             backfillableSourceIDs: { ["count-source"] }, bareOnlySourceIDs: { ["count-source"] },
-            storageDirectory: root.appendingPathComponent("state"))
+            storageDirectory: root.appendingPathComponent("state")))
         defer { backfill.stop() }
         @MainActor final class Scene { var isActive = true }
         let scene = Scene()
@@ -228,7 +228,7 @@ final class BackfillStatusReuseTests: XCTestCase {
     func testDirectFileFLACWithOversizedCoverSkipsFourMegabyteRangeExpansion() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
 
         let oversizedJPEG = try makeOversizedValidJPEGData(targetBytes: 4_500_000)
         let flacFile = root.appendingPathComponent("oversized-cover.flac")
@@ -238,7 +238,7 @@ final class BackfillStatusReuseTests: XCTestCase {
         let source = MusicSource(id: "direct-flac-\(UUID().uuidString)", name: "Local", type: .local)
         let connector = DirectFLACRangeSpyConnector(sourceID: source.id, fileURL: flacFile)
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         await library.whenReady()
         let song = Song(
             id: "direct-flac-song-\(UUID().uuidString)",
@@ -253,24 +253,20 @@ final class BackfillStatusReuseTests: XCTestCase {
         library.addSongs([song], affectedSourceIDs: [source.id])
         await library.waitForPendingIndex()
 
-        let worker = MetadataBackfillService(
+        let worker = stoppingAtTeardown(MetadataBackfillService(
             library: library,
             sourceManager: manager,
             backfillableSourceIDs: { [source.id] },
             offlineReadableSourceIDs: { [source.id] },
             directFileSourceIDs: { [source.id] },
             storageDirectory: root.appendingPathComponent("backfill")
-        )
+        ))
         worker.refreshStatusSnapshot()
         worker.start()
         await worker.waitUntilIdle()
         await library.waitForPendingIndex()
         let stored = library.song(id: song.id)
         worker.stop()
-        await worker.maintenance.flushNow()
-        await library.waitForCatalogMirror()
-        await library.stopCatalogMirror()
-        library.catalogHost?.mirror.caughtUpCatalog?.close()
 
         let result = try XCTUnwrap(stored)
         XCTAssertEqual(result.title, "Harbor Lights")

@@ -21,10 +21,7 @@ class LibraryReleasedTwinTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
-        for library in libraries {
-            await library.stopCatalogMirror()
-            library.catalogHost?.mirror.readableCatalog?.close()
-        }
+        for library in libraries { await closeCatalog(of: library) }
         libraries = []
         try? FileManager.default.removeItem(at: directory)
     }

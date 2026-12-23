@@ -19,9 +19,9 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrimuseSourceRemovalFence-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
 
-        let library = MusicLibrary(storageDirectory: directory)
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
         library.addSongs(
             [
                 makeSong(id: "doomed-1", sourceID: "source-1"),
@@ -98,8 +98,8 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrimuseSourceRemovalDurability-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
         library.addSongs([makeSong(id: "removed", sourceID: "old")], affectedSourceIDs: ["old"])
         await library.waitForPendingIndex()
         library.sourceSongRemovalPreparationDelayForTesting = .milliseconds(200)
@@ -109,7 +109,7 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
         let saved = await library.persistNowAndWait()
         if case .failure(let error) = saved { XCTFail("Persistence failed: \(error)") }
         _ = await removal.value
-        let reloaded = MusicLibrary(storageDirectory: directory)
+        let reloaded = closingAtTeardown(MusicLibrary(storageDirectory: directory))
         XCTAssertNotNil(reloaded.song(id: "new"))
         XCTAssertNil(reloaded.song(id: "removed"))
     }
@@ -118,8 +118,8 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PrimuseSourceRemovalPatches-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
         let kept = makeSong(id: "kept", sourceID: "kept-source")
         library.addSongs([makeSong(id: "removed", sourceID: "old"), kept], pruneMissingSongs: false)
         await library.waitForPendingIndex()
@@ -144,15 +144,15 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
     func testSourceRemovalDiscardsOnlyMatchingPersistedBackfillRetries() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory.appendingPathComponent("library")))
         await library.whenReady()
         let ids = ["removed", "retained"]
         for filename in ["backfill-failed.json", "backfill-deferred-retry.json"] {
             try JSONEncoder().encode(ids).write(to: directory.appendingPathComponent(filename))
         }
-        let service = MetadataBackfillService(library: library,
-            sourceManager: SourceManager(sourcesProvider: { [] }), storageDirectory: directory)
+        let service = stoppingAtTeardown(MetadataBackfillService(library: library,
+            sourceManager: SourceManager(sourcesProvider: { [] }), storageDirectory: directory))
         defer { service.stop() }
         XCTAssertTrue(service.isDeferredRetry(songID: "removed"))
         XCTAssertTrue(service.isDeferredRetry(songID: "retained"))
@@ -180,17 +180,17 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
     func testQueuedBackfillStopsWhenSourceDisappearsBeforeSelection() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory.appendingPathComponent("library")))
         await library.whenReady()
         library.addSongs([makeSong(id: "queued", sourceID: "source")])
         await library.waitForPendingIndex()
         var sourceIDs: Set<String> = ["source"]
-        let service = MetadataBackfillService(
+        let service = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
             backfillableSourceIDs: { sourceIDs }, offlineReadableSourceIDs: { sourceIDs },
             storageDirectory: directory.appendingPathComponent("backfill")
-        )
+        ))
         defer { service.stop() }
         service.setExecutionMode(.userInitiated)
         service.refreshStatusSnapshot()
@@ -208,8 +208,8 @@ final class MusicLibrarySourceRemovalFenceTests: XCTestCase {
 
     func testMetadataReplacementPublishesNewRowsAfterDeferredScanIndex() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
         await library.whenReady()
         let existing = makeSong(id: "existing", sourceID: "service")
         library.addSongs([existing])

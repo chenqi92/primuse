@@ -644,7 +644,7 @@ final class PlayerLyricsColorPreferencesTests: XCTestCase {
             let content = VStack(alignment: .leading, spacing: 24) {
                 LyricsInfoBadges(
                     showsWordLevel: true, showsSimulatedWordTiming: presentation.isSimulated,
-                    source: nil, foreground: .white.opacity(0.8), fill: .white.opacity(0.1)
+                    source: nil, foreground: .white.opacity(0.8)
                 )
                 KaraokeLineView(
                     line: line, isDuet: false, fontSize: 42, weight: .bold,

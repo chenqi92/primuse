@@ -30,26 +30,6 @@ private final class PlayerMountDriver {
     var request = UUID()
 }
 
-extension XCTestCase {
-    /// 同一目录可能还会重开一次验证落盘结果。按打开的逆序停写、关闭连接，再由最先登记的清理删除目录。
-    @MainActor
-    func makePlaylistFixtureLibrary(at folder: URL, startsPreparing: Bool = false,
-                                    searchIndexDefaults: UserDefaults = LibrarySearchIndex.maintenanceDefaults) -> MusicLibrary {
-        let library = MusicLibrary(storageDirectory: folder, searchIndexDefaults: searchIndexDefaults, startsPreparing: startsPreparing)
-        addTeardownBlock { @MainActor in
-            await library.waitForPendingIndex()
-            #if DEBUG
-            await library.waitForCatalogFollowForTesting()
-            #else
-            await library.waitForCatalogMirror()
-            #endif
-            await library.stopCatalogMirror()
-            library.catalogHost?.mirror.caughtUpCatalog?.close()
-        }
-        return library
-    }
-}
-
 @MainActor
 final class TransitionFrameRateFixTests: XCTestCase {
     func testMiniArtworkFollowsOnlyAdjacentQueueSlotsAndRejectsStaleShuffleState() {

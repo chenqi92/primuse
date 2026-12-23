@@ -238,11 +238,11 @@ final class LifecycleRegressionTests: XCTestCase {
     #endif
 
     @MainActor
-    func testSceneTransitionGateReopensWhenReturningToForeground() {
+    func testSceneTransitionGateReopensWhenReturningToForeground() throws {
         let scraper = MusicScraperService(sourceManager: SourceManager(sourcesProvider: { [] }))
-        let library = MusicLibrary(storageDirectory: FileManager.default.temporaryDirectory
-            .appendingPathComponent("PrimuseLifecycleTests-\(UUID().uuidString)", isDirectory: true))
-
+        let directory = try Self.makeTemporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
         XCTAssertFalse(scraper.isGatedForSceneTransition)
         // A cold launch never saw a transition, so nothing may be resumed.
         scraper.resumeAfterSceneTransition(in: library)
@@ -772,8 +772,8 @@ final class LifecycleRegressionTests: XCTestCase {
     @MainActor
     func testUserTagRereadBatchRunsWithoutAPageAndMergesRepeatTaps() async throws {
         let directory = try Self.makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let backfill = Self.makeTagRereadBackfill(directory: directory)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let backfill = makeTagRereadBackfill(directory: directory)
         defer { backfill.stop() }
 
         // 库里没有这些歌: 每首都按不可读取跳过, 不碰文件和网络。
@@ -801,8 +801,8 @@ final class LifecycleRegressionTests: XCTestCase {
     @MainActor
     func testUserTagRereadPauseResumeAndCancel() async throws {
         let directory = try Self.makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let backfill = Self.makeTagRereadBackfill(directory: directory)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let backfill = makeTagRereadBackfill(directory: directory)
         defer { backfill.stop() }
 
         backfill.enqueueUserTagReread(songIDs: ["a", "b"], sourceID: "source-1")
@@ -837,13 +837,13 @@ final class LifecycleRegressionTests: XCTestCase {
     }
 
     @MainActor
-    private static func makeTagRereadBackfill(directory: URL) -> MetadataBackfillService {
-        let backfill = MetadataBackfillService(
-            library: MusicLibrary(storageDirectory: directory.appendingPathComponent("Library")),
+    private func makeTagRereadBackfill(directory: URL) -> MetadataBackfillService {
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
+            library: closingAtTeardown(MusicLibrary(storageDirectory: directory.appendingPathComponent("Library"))),
             sourceManager: SourceManager(sourcesProvider: { [MusicSource]() }),
             backfillableSourceIDs: { ["source-1", "source-2"] },
             storageDirectory: directory.appendingPathComponent("Backfill")
-        )
+        ))
         backfill.automaticWorkIsAllowed = { false }
         return backfill
     }
@@ -970,8 +970,8 @@ final class LifecycleRegressionTests: XCTestCase {
         defaults.removeObject(forKey: migrationKey)
 
         let directory = try Self.makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary.makePreparing(storageDirectory: directory)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary.makePreparing(storageDirectory: directory))
         let service = LyricsTextBackfillService(library: library)
         service.startIfNeeded()
 
@@ -1005,13 +1005,13 @@ final class LifecycleRegressionTests: XCTestCase {
         defaults.set(true, forKey: dirtyKey)
 
         let directory = try Self.makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary.makePreparing(storageDirectory: directory)
-        let backfill = MetadataBackfillService(
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary.makePreparing(storageDirectory: directory))
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library,
             sourceManager: SourceManager(sourcesProvider: { [MusicSource]() }),
             backfillableSourceIDs: { ["source-1"] }
-        )
+        ))
 
         XCTAssertFalse(library.isReady)
         XCTAssertTrue(
@@ -1030,13 +1030,13 @@ final class LifecycleRegressionTests: XCTestCase {
     @MainActor
     func testStatusReconciliationOnlyNotifiesRowsWhoseStateChanged() throws {
         let directory = try Self.makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory)
-        let backfill = MetadataBackfillService(
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library,
             sourceManager: SourceManager(sourcesProvider: { [MusicSource]() }),
             backfillableSourceIDs: { ["source-1"] }
-        )
+        ))
         let visible = Song(
             id: "visible-row",
             title: "Visible",
@@ -1079,13 +1079,13 @@ final class LifecycleRegressionTests: XCTestCase {
     @MainActor
     func testStatusReconciliationDoesNotDisturbTheDeferredRetryRevision() throws {
         let directory = try Self.makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let library = MusicLibrary(storageDirectory: directory)
-        let backfill = MetadataBackfillService(
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory))
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library,
             sourceManager: SourceManager(sourcesProvider: { [MusicSource]() }),
             backfillableSourceIDs: { ["source-1"] }
-        )
+        ))
 
         XCTAssertTrue(library.isReady)
         let deferredRevision = backfill.deferredRetryRevision

@@ -13,6 +13,10 @@ extension MetadataBackfillService {
             scope: LibrarySongScope = .everything,
             _ visit: (Song) -> Bool
         ) throws {
+            #if DEBUG
+            let isMain = Thread.isMainThread, path = catalog.path
+            MetadataBackfillService.songWalksOnMainForTesting.withLock { $0?.append((path, isMain)) }
+            #endif
             let job = HeavyJobLedger.begin("backfill.walk")
             defer { HeavyJobLedger.end(job) }
             let renamedTargetByOldID = Self.renamedTargets(from: pending)
@@ -101,20 +105,34 @@ extension MetadataBackfillService {
             }
         }
 
-        func matchingSongIDs(
-            scope: LibrarySongScope = .everything,
-            among candidates: Set<String>? = nil,
-            where predicate: (Song) -> Bool
-        ) -> Set<String> {
-            if let candidates, candidates.isEmpty { return [] }
-            var matched = Set<String>()
-            try? forEachSong(scope: scope) { song in
-                if let candidates, !candidates.contains(song.id) { return true }
-                if predicate(song) { matched.insert(song.id) }
-                return true
+        /// 整库走一遍,按库内顺序给出符合的 id。nil:走的时候目录答不了,不拿半截当整份。
+        func matchingSongIDs(among candidates: Set<String>? = nil, where predicate: (Song) -> Bool) -> [String]? {
+            var matched: [String] = []
+            do {
+                try forEachSong { song in
+                    if let candidates, !candidates.contains(song.id) { return true }
+                    if predicate(song) { matched.append(song.id) }
+                    return true
+                }
+            } catch {
+                return nil
             }
             return matched
         }
+
+        /// 同上,在全局队列上走:要解码每一首歌,二十万首在主线程上一趟就是好几秒。
+        func matchingSongIDsOffTheMain(
+            among candidates: Set<String>? = nil, where predicate: @escaping @Sendable (Song) -> Bool
+        ) async -> [String]? {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: matchingSongIDs(among: candidates, where: predicate))
+                }
+            }
+        }
+
+        /// 库里一首歌都没有(新装):没有什么可走的。读不出来时按有歌算。
+        var hasNoSongs: Bool { pending.isEmpty && (try? catalog.containsSongs(.everything)) == false }
 
         static func renamedTargets(from pending: [String: LibrarySongOverlay.Lookup]) -> [String: String] {
             guard !pending.isEmpty else { return [:] }
@@ -134,6 +152,9 @@ extension MetadataBackfillService {
     }
 
     #if DEBUG
+    /// 测试:设成空数组之后每次整首整首地走曲库(`CatalogSongStreamSnapshot.forEachSong`)记一笔(哪个目录、是不是在主线程上);nil 时不记。
+    nonisolated static let songWalksOnMainForTesting = OSAllocatedUnfairLock<[(catalog: String, onMain: Bool)]?>(initialState: nil)
+
     /// 测试:设成空数组之后每走一遍「不许驱逐的封面」记一笔(哪个目录、是不是在主线程上);nil 时不记。
     nonisolated static let evictionProtectionWalksOnMainForTesting = OSAllocatedUnfairLock<[(catalog: String, onMain: Bool)]?>(
         initialState: nil
@@ -220,36 +241,174 @@ extension MetadataBackfillService {
         return Task.isCancelled ? nil : ids
     }
 
-    /// 流式查找并按批替换需要迁移修正的行,返回被替换行的 ID 集合。
+    /// 流式查找并按批替换需要迁移修正的行。整库那一趟在主线程外,只记下 id;之后每 `batchSize` 首在主线程上重读、改、写,
+    /// 两批之间让出主线程。交给目录、还没写进去的至多 `LibraryScale.importBatchSize` 首:到了就等最早那一批写进去再交下一批
+    /// (以前只管往队列里放,二十万首的库清一次封面,队列里攒过十三万首整行)。
+    /// `complete` 为 false:那一趟没走完,有一批读不出来,目录不再写了,或者调用方取消了(没写的行原样留着,再走一次还认得出来)。
     @discardableResult
     func replaceMatchingSongsInCatalog(
         using stream: CatalogSongStreamSnapshot,
         batchSize: Int = 500,
-        transform: (Song) -> Song?
-    ) -> Set<String> {
+        transform: @escaping @Sendable (Song) -> Song?
+    ) async -> (ids: Set<String>, complete: Bool) {
+        guard let matched = await stream.matchingSongIDsOffTheMain(where: { transform($0) != nil }) else { return ([], false) }
         var changedIDs = Set<String>()
-        var matched: [Song] = []
-        // 遍历读到的可能是冻结快照(大曲库重建分组期间)或早先的行:按 id 重读此刻存着的那一行(实时目录加在途写入)再改再写,
-        // 不拿旧行整行盖掉这期间落库的标签、歌词、封面,也不把这期间删掉的歌写回来;这一批读不出来就不写。
-        func replaceMatched() {
-            var current = matched
-            if let lookup = library.lookupOutsideTheModel {
-                let rows = library.rowsForWritingWithoutTheModel(matched.map(\.id), lookup: lookup) ?? [:]
-                current = matched.compactMap { rows[$0.id] }
+        var complete = true
+        var queued = CatalogWritesOnTheWay(limit: LibraryScale.importBatchSize)
+        for start in stride(from: 0, to: matched.count, by: batchSize) {
+            if start > 0 { await Task.yield() }
+            let ids = Array(matched[start..<min(matched.count, start + batchSize)])
+            guard await queued.waitForRoom(for: ids.count), !Task.isCancelled else {
+                complete = false
+                break
             }
-            let updated = current.compactMap(transform)
-            if !updated.isEmpty { library.replaceSongs(updated) }
+            await readRowsAheadOffTheMain(ids)
+            // 正在删一个源时整行改写会连同整行排进内存等它删完:等它删完再交。
+            await library.waitForSourceRemoval()
+            // 遍历读到的可能是冻结快照(大曲库重建分组期间)或早先的行:按 id 重读此刻存着的那一行(实时目录加在途写入)再改再写,
+            // 不拿旧行整行盖掉这期间落库的标签、歌词、封面,也不把这期间删掉的歌写回来;这一批读不出来就不写。
+            guard let lookup = library.lookupOutsideTheModel,
+                  let rows = library.rowsForWritingWithoutTheModel(ids, lookup: lookup) else {
+                complete = false
+                continue
+            }
+            let updated = ids.compactMap { rows[$0] }.compactMap(transform)
+            if !updated.isEmpty {
+                library.replaceSongs(updated)
+                queued.handedOver(updated.count, to: library.catalogHost)
+            }
             changedIDs.formUnion(updated.map(\.id))
-            matched.removeAll(keepingCapacity: true)
         }
-        try? stream.forEachSong { song in
-            guard transform(song) != nil else { return true }
-            matched.append(song)
-            if matched.count >= batchSize { replaceMatched() }
+        // 最后几批也写进去了才算做完:一次性修复据此记「做过了」。
+        if complete { complete = await queued.waitForAll() }
+        return (changedIDs, complete)
+    }
+
+    /// 这一趟交给目录、还没确认写进去的那几批。
+    @MainActor
+    struct CatalogWritesOnTheWay {
+        let limit: Int
+        private var batches: [(host: LibraryCatalogHost, sequence: UInt64, rows: Int)] = []
+
+        init(limit: Int) { self.limit = limit }
+
+        /// `replaceSongs` 刚交了 `rows` 首:登记与它在主线程的同一拍里做,此刻最后一个序号不早于这一批。
+        mutating func handedOver(_ rows: Int, to host: LibraryCatalogHost?) {
+            guard let host else { return }
+            batches.append((host, host.pendingWrites.lastSequence, rows))
+        }
+
+        /// 等到再交 `rows` 首也不超过上限。false:等不到了(见 `LibraryCatalogHost.waitUntilWritten`)。
+        mutating func waitForRoom(for rows: Int) async -> Bool {
+            while let oldest = batches.first, batches.reduce(rows, { $0 + $1.rows }) > limit {
+                #if DEBUG
+                MetadataBackfillService.catalogWriteWaitsForTesting?(oldest.host.pendingWrites.pendingCount)
+                #endif
+                guard await oldest.host.waitUntilWritten(through: oldest.sequence) else { return false }
+                batches.removeFirst()
+            }
             return true
         }
-        if !matched.isEmpty { replaceMatched() }
-        return changedIDs
+
+        func waitForAll() async -> Bool {
+            guard let last = batches.last else { return true }
+            return await last.host.waitUntilWritten(through: last.sequence)
+        }
+    }
+
+    /// 先在主线程外把这一批读进行缓存,主线程上按 id 的那几遍就不用再查目录、解码。只为省主线程的时间:读不到、
+    /// 或者读的时候目录又写过而没留下,主线程上照旧自己读。
+    private func readRowsAheadOffTheMain(_ ids: [String]) async {
+        guard let lookup = library.lookupOutsideTheModel else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                _ = try? lookup.songs(ids: ids)
+                continuation.resume()
+            }
+        }
+    }
+
+    #if DEBUG
+    /// 测试:交出去的行到了上限、要等目录写进去时调一次,带上此刻还没写进去的行数。
+    static var catalogWriteWaitsForTesting: ((Int) -> Void)?
+    #endif
+
+    // MARK: One-time repairs
+
+    /// 一次性修复(`runOneTimeRepairsAfterLibraryReady`)里整库走的那几趟。以前全在库就绪的那一拍、主线程上一趟接一趟:
+    /// 从很旧的版本升上来(或者偏好丢了、曲库还在)时首屏要等它们全部走完。现在每一趟在主线程外走,走完接着往下做。
+    struct OneTimeRepairWalks {
+        /// 正在走的那一趟。它结束之前已经接着做了后面的修复,所以要么换成了下一趟,要么为 nil(都做完了)。
+        var walk: Task<Void, Never>?
+        /// 刚走完、还没用掉的结果。
+        var finished: (key: String, ids: Set<String>)?
+        /// 走着的时候有人要开工(`start()`):做完再开,不拿还没修好的账选批。
+        var startRequested = false
+    }
+
+    /// 修复 `key` 要找的那些歌。nil:还在走(走完会从头再进 `runOneTimeRepairsAfterLibraryReady`),调用方就此返回、不记完成。
+    func oneTimeRepairMatches(
+        _ key: String, in stream: CatalogSongStreamSnapshot, among candidates: Set<String>? = nil,
+        _ predicate: @escaping @Sendable (Song) -> Bool
+    ) -> Set<String>? {
+        oneTimeRepairResult(key, nothingToWalk: candidates?.isEmpty == true || stream.hasNoSongs) { _ in
+            await stream.matchingSongIDsOffTheMain(among: candidates, where: predicate).map(Set.init)
+        }
+    }
+
+    /// 同上,找到的行改好写回。
+    func oneTimeRepairRewrites(
+        _ key: String, in stream: CatalogSongStreamSnapshot, _ transform: @escaping @Sendable (Song) -> Song?
+    ) -> Set<String>? {
+        oneTimeRepairResult(key, nothingToWalk: stream.hasNoSongs) { service in
+            let result = await service.replaceMatchingSongsInCatalog(using: stream, transform: transform)
+            return result.complete ? result.ids : nil
+        }
+    }
+
+    private func oneTimeRepairResult(
+        _ key: String, nothingToWalk: Bool, _ walk: @escaping @MainActor (MetadataBackfillService) async -> Set<String>?
+    ) -> Set<String>? {
+        if let finished = oneTimeRepairs.finished, finished.key == key {
+            oneTimeRepairs.finished = nil
+            return finished.ids
+        }
+        if nothingToWalk { return [] }
+        guard oneTimeRepairs.walk == nil else { return nil }
+        oneTimeRepairs.walk = Task { [weak self] in
+            guard let self else { return }
+            let ids = await walk(self)
+            oneTimeRepairs.walk = nil
+            if let ids {
+                oneTimeRepairs.finished = (key, ids)
+                runOneTimeRepairsAfterLibraryReady()
+            } else {
+                plog("📥 Backfill: a one-time repair could not read the whole library; it stays due for the next launch")
+                deferInspectedArtworkOnlyRows()
+            }
+            guard oneTimeRepairs.walk == nil else { return }
+            oneTimeRepairs.finished = nil
+            // 账改过了:剩余数重数一遍;等着开工的现在开。
+            refreshQueue(startImmediately: false)
+            guard oneTimeRepairs.startRequested else { return }
+            oneTimeRepairs.startRequested = false
+            start()
+        }
+        return nil
+    }
+
+    /// `start()` 要不要等一次性修复:还在走就记下来,做完由它开工。
+    func startWaitsForOneTimeRepairs() -> Bool {
+        guard oneTimeRepairs.walk != nil else { return false }
+        oneTimeRepairs.startRequested = true
+        return true
+    }
+
+    /// `waitUntilIdle()`:开工还排在一次性修复后面时等到它们做完。`stop()` 作废那次开工,调用方取消也不再等。
+    func waitForStartQueuedBehindOneTimeRepairs() async {
+        while oneTimeRepairs.walk != nil, oneTimeRepairs.startRequested, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(MetadataBackfillDrainWaitPolicy.drainPollInterval))
+        }
     }
 
     /// 单源在目录与在途写入中的歌曲 ID 集合(含停用源)。
