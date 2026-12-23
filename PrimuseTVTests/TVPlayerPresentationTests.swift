@@ -362,4 +362,125 @@ final class TVPlayerCoverHostTests: XCTestCase {
         return try XCTUnwrap(value(), "Timed out waiting for the presented view controller")
     }
 }
+
+/// The player shelf reads "Up Next" once per song. These cover the queue changing under cards that are
+/// already on screen while the same song keeps playing.
+@MainActor
+final class TVPlayerShelfQueueTests: XCTestCase {
+    func testShelfCardPlaysItsOwnSongAfterTheQueueIsReordered() async throws {
+        let store = try await makeStore(
+            queue: ["shelf-now", "shelf-a", "shelf-b", "shelf-a", "shelf-c"], shuffledIndices: [0, 3, 4, 2, 1]
+        )
+        let cards = await TVPlayerShelfContext.current(store: store).items(for: .upNext, store: store)
+        XCTAssertEqual(cards.map(\.id), ["q0#shelf-a", "q0#shelf-c", "q0#shelf-b", "q1#shelf-a"])
+
+        store.toggleShuffle()
+        XCTAssertEqual(store.currentSongID, "shelf-now", "Nothing tells the shelf to read its cards again")
+        XCTAssertEqual(store.queueUpNextIDs, ["shelf-a", "shelf-b", "shelf-a", "shelf-c"])
+        XCTAssertEqual(cards.map { $0.upNextOffset(in: store.queueUpNextIDs) }, [0, 3, 1, 2])
+
+        XCTAssertTrue(cards[1].playFromUpNext(in: store))
+        XCTAssertEqual(store.currentSongID, "shelf-c", "The card must play the song it shows")
+    }
+
+    func testShelfCardWhoseLaterCopyDisappearedDoesNotJumpToAnEarlierOne() async throws {
+        let store = try await makeStore(queue: ["shelf-now", "shelf-b", "shelf-a", "shelf-c", "shelf-a"])
+        let cards = await TVPlayerShelfContext.current(store: store).items(for: .upNext, store: store)
+        XCTAssertEqual(cards.map(\.id), ["q0#shelf-b", "q0#shelf-a", "q0#shelf-c", "q1#shelf-a"])
+
+        // Another list that starts with the song already playing replaces the queue.
+        XCTAssertTrue(store.playResolvedQueue(songIDs: ["shelf-now", "shelf-a", "shelf-b"], shuffled: false,
+                                              startingAt: "shelf-now"))
+        XCTAssertEqual(store.currentSongID, "shelf-now", "The song ID the shelf follows did not change")
+        XCTAssertEqual(store.queueUpNextIDs, ["shelf-a", "shelf-b"])
+
+        XCTAssertNil(cards[3].upNextOffset(in: store.queueUpNextIDs), "Only one copy is left")
+        XCTAssertFalse(cards[3].playFromUpNext(in: store))
+        XCTAssertEqual(store.queueIndex, 0, "The other copy is a different place in the queue")
+        XCTAssertEqual(store.currentSongID, "shelf-now")
+        XCTAssertTrue(cards[1].playFromUpNext(in: store), "The first copy is still coming up")
+        XCTAssertEqual(store.queueIndex, 1)
+        XCTAssertEqual(store.currentSongID, "shelf-a")
+    }
+
+    func testShelfCardKeepsItsOwnCopyWhenAnEarlierCopyStartsPlaying() async throws {
+        let store = try await makeStore(queue: ["shelf-a", "shelf-a", "shelf-b", "shelf-a"])
+        let cards = await TVPlayerShelfContext.current(store: store).items(for: .upNext, store: store)
+        XCTAssertEqual(cards.map(\.id), ["q0#shelf-a", "q0#shelf-b", "q1#shelf-a"])
+
+        store.next(isManualSkip: false)
+        XCTAssertEqual(store.queueIndex, 1)
+        XCTAssertEqual(store.queueUpNextIDs, ["shelf-b", "shelf-a"])
+
+        XCTAssertFalse(cards[0].playFromUpNext(in: store), "Its copy is playing; it must not skip to the last one")
+        XCTAssertEqual(store.queueIndex, 1)
+        XCTAssertTrue(cards[2].playFromUpNext(in: store), "Its copy is still coming up, now as the only one")
+        XCTAssertEqual(store.queueIndex, 3)
+        XCTAssertEqual(store.currentSongID, "shelf-a")
+    }
+
+    func testShelfCardsStayValidWhenTheSameSongPlaysTwiceInARow() async throws {
+        let store = try await makeStore(queue: ["shelf-a", "shelf-a", "shelf-b"])
+        let cards = await TVPlayerShelfContext.current(store: store).items(for: .upNext, store: store)
+        XCTAssertEqual(cards.map(\.id), ["q0#shelf-a", "q0#shelf-b"])
+
+        store.next(isManualSkip: false)
+        XCTAssertEqual(store.queueIndex, 1)
+        XCTAssertEqual(store.currentSongID, "shelf-a", "The song ID the shelf follows did not change")
+        XCTAssertEqual(store.queueUpNextIDs, ["shelf-b"])
+
+        XCTAssertFalse(cards[0].playFromUpNext(in: store), "That repeat is the one already playing")
+        XCTAssertEqual(store.queueIndex, 1)
+        XCTAssertTrue(cards[1].playFromUpNext(in: store))
+        XCTAssertEqual(store.currentSongID, "shelf-b")
+    }
+
+    /// Restores a paused session at the first song, so the queue order is fixed instead of random.
+    ///
+    /// Each teardown block is added as soon as there is something to clean up, so it also runs when the
+    /// rest of the setup or the test throws. They run last to first: stop playback, close the catalog,
+    /// then remove the files and defaults.
+    private func makeStore(queue: [String], shuffledIndices: [Int] = []) async throws -> TVStore {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaultsName = "TVPlayerShelfQueueTests.\(UUID().uuidString)"
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults.standard.removePersistentDomain(forName: defaultsName)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        let source = MusicSource(id: UUID().uuidString, name: "Shelf Queue", type: .local)
+        try sources.addDurably(source)
+        let library = MusicLibrary(storageDirectory: directory)
+        addTeardownBlock { @MainActor in
+            await library.whenReady()
+            await library.waitForPendingIndex()
+            _ = await library.persistNowAndWait()
+            await library.waitForCatalogMirror()
+            let mirror = library.catalogHost?.mirror
+            let catalog = (mirror?.caughtUpCatalog ?? mirror?.readableCatalog)?.live
+            await library.stopCatalogMirror()
+            catalog?.close()
+        }
+        library.addSongs(Set(queue).sorted().map { id in
+            Song(id: id, title: "Track \(id)", duration: 240, fileFormat: .mp3,
+                 filePath: "/\(id).mp3", sourceID: source.id)
+        })
+        await library.waitForPendingIndex()
+        let session = PlaybackSessionStore(url: directory.appendingPathComponent("session.json"))
+        try session.save(.init(queueSongIDs: queue, currentSongID: queue[0], currentIndex: 0,
+                               currentTime: 0, duration: 240, wasPlaying: false,
+                               shuffleEnabled: !shuffledIndices.isEmpty, shuffledIndices: shuffledIndices,
+                               shufflePosition: 0, repeatMode: .off, isAtTrackEnd: false))
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults, sessionStore: session)
+        addTeardownBlock { @MainActor in
+            store.pausePlayback() // Cancels a track that is still loading, which `stop()` alone doesn't.
+            store.engine.stop()
+        }
+        await store.prepareLocalLibrary()
+        XCTAssertEqual(store.currentSongID, queue[0])
+        return store
+    }
+}
 #endif

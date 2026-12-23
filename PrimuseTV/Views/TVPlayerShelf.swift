@@ -48,11 +48,25 @@ enum TVPlayerShelfTab: String, CaseIterable, Identifiable, Hashable {
     static let goToDestinations: [TVPlayerShelfTab] = [.upNext, .thisAlbum, .artistAlbums, .genres]
 }
 
-/// 货架上的一张卡片。`queueSong` 带着它在「接下来」里的位置:同一首歌可能在队列里
-/// 出现不止一次,点哪一张就跳到哪一格。它的标识不用位置,用这首歌在「接下来」里第几次
-/// 出现:换歌后整排往前挪一格,标识不变,正看着的那张就不会被拆掉重建、把焦点弄丢。
+/// 货架上的一张卡片。`queueSong` 记着它是这首歌在「接下来」里第几次出现:同一首歌可能在队列里
+/// 出现不止一次,点哪一张就跳到哪一格。标识也用它,不用位置:换歌后整排往前挪一格,
+/// 标识不变,正看着的那张就不会被拆掉重建、把焦点弄丢。
 enum TVPlayerShelfItem: Identifiable {
-    case queueSong(offset: Int, occurrence: Int, song: TVSong)
+    /// The queue position a card was read from. `canonicalIndex` is that entry's place in the
+    /// unshuffled queue, which tells the same entry from another copy of the song.
+    struct QueueSlot {
+        let index: Int
+        let canonicalIndex: Int?
+
+        @MainActor
+        func stillHolds(_ songID: String, in store: TVStore) -> Bool {
+            guard let canonicalIndex, store.queue.indices.contains(index),
+                  store.queueCanonicalIndices.indices.contains(index) else { return false }
+            return store.queue[index] == songID && store.queueCanonicalIndices[index] == canonicalIndex
+        }
+    }
+
+    case queueSong(occurrence: Int, slot: QueueSlot, song: TVSong)
     case song(TVSong)
     case album(TVAlbum)
     case artist(TVArtist)
@@ -60,12 +74,39 @@ enum TVPlayerShelfItem: Identifiable {
 
     var id: String {
         switch self {
-        case let .queueSong(_, occurrence, song): return "q\(occurrence)#\(song.id)"
+        case let .queueSong(occurrence, _, song): return "q\(occurrence)#\(song.id)"
         case let .song(song): return "s#\(song.id)"
         case let .album(album): return "a#\(album.id)"
         case let .artist(artist): return "r#\(artist.id)"
         case let .genre(genre): return "g#\(genre.id)"
         }
+    }
+
+    /// Where this card's copy of the song sits in Up Next, counting copies from the front. `nil` when
+    /// that many copies are no longer there: another copy would be a different place in the queue.
+    func upNextOffset(in upNextIDs: [String]) -> Int? {
+        guard case let .queueSong(occurrence, _, song) = self else { return nil }
+        var earlierCopies = occurrence
+        return upNextIDs.firstIndex { id in
+            guard id == song.id else { return false }
+            defer { earlierCopies -= 1 }
+            return earlierCopies == 0
+        }
+    }
+
+    /// Jumps to this card's song. Returns `false`, leaving playback alone, when it can't.
+    ///
+    /// The shelf reads its rows once per song, and the queue can change in between. Advancing onto a
+    /// repeat of the same song leaves every entry in place but shifts the count of copies, so an entry
+    /// still in its slot is used directly. Once the queue is reordered or replaced, copies are counted.
+    @MainActor
+    func playFromUpNext(in store: TVStore) -> Bool {
+        guard case let .queueSong(_, slot, song) = self else { return false }
+        if slot.stillHolds(song.id, in: store) {
+            return slot.index > store.queueIndex && store.playQueueEntry(at: slot.index)
+        }
+        guard let offset = upNextOffset(in: store.queueUpNextIDs) else { return false }
+        return store.playQueueEntry(at: store.queueIndex + 1 + offset)
     }
 }
 
@@ -116,12 +157,19 @@ struct TVPlayerShelfContext: Equatable {
     func items(for tab: TVPlayerShelfTab, store: TVStore) async -> [TVPlayerShelfItem] {
         switch tab {
         case .upNext:
+            let firstIndex = store.queueIndex + 1
+            let canonicalIndices = store.queueCanonicalIndices
             var occurrences: [String: Int] = [:]
             return store.queueUpNextIDs.enumerated().compactMap { offset, id in
                 let occurrence = occurrences[id, default: 0]
                 occurrences[id] = occurrence + 1
+                let index = firstIndex + offset
+                let slot = TVPlayerShelfItem.QueueSlot(
+                    index: index,
+                    canonicalIndex: canonicalIndices.indices.contains(index) ? canonicalIndices[index] : nil
+                )
                 return store.song(id).map {
-                    TVPlayerShelfItem.queueSong(offset: offset, occurrence: occurrence, song: $0)
+                    TVPlayerShelfItem.queueSong(occurrence: occurrence, slot: slot, song: $0)
                 }
             }
         case .thisAlbum:
@@ -402,10 +450,9 @@ struct TVPlayerShelf: View, @MainActor Equatable {
     @ViewBuilder
     private func card(_ item: TVPlayerShelfItem, onFocusChanged: @escaping (Bool) -> Void) -> some View {
         switch item {
-        case let .queueSong(offset, _, song):
+        case let .queueSong(_, _, song):
             songCard(song, id: item.id, isCurrent: false, onFocusChanged: onFocusChanged) {
-                store.playQueueItem(at: offset)
-                onClose(true)
+                onClose(item.playFromUpNext(in: store))
             }
         case let .song(song):
             songCard(song, id: item.id, isCurrent: song.id == context.songID,
