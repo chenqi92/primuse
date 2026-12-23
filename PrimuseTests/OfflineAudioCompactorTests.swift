@@ -110,6 +110,49 @@ final class OfflineAudioCompactorTests: XCTestCase {
         XCTAssertEqual(encoded.fileFormat.sampleRate, 44_100)
     }
 
+    func testMonoSourceKeepsItsPitchAndLengthAsMP3() async throws {
+        let wav = try OfflineAudioFixture.writeWAV(
+            to: directory.appendingPathComponent("mono-mp3.wav"), seconds: 6, sampleRate: 44_100, channels: 1
+        )
+        let output = try await OfflineAudioCompactor.encode(
+            original: wav, originalByteCount: try OfflineAudioFixture.byteCount(of: wav),
+            targetKbps: 320, format: .mp3, expectedDuration: 6
+        )
+        defer { try? FileManager.default.removeItem(at: output.url) }
+        XCTAssertEqual(output.encodedBitRate, 160_000)
+
+        let decoder = await FileFormatRouter.decoder(for: output.url)
+        let info = try await decoder.fileInfo(for: output.url)
+        XCTAssertEqual(info.channelCount, 1)
+        XCTAssertEqual(info.duration, 6, accuracy: 0.15)
+        let pcm = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        var samples: [Float] = []
+        for try await buffer in decoder.decode(from: output.url, outputFormat: pcm) {
+            let data = try XCTUnwrap(buffer.floatChannelData)
+            samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(buffer.frameLength)))
+        }
+        XCTAssertGreaterThan(samples.count, 5 * 44_100)
+        // The fixture is a 440 Hz tone at 0.4: a copy read at twice the speed moves it to 880 Hz, and the
+        // part read past the end of each buffer is noise or silence.
+        for second in 1..<5 {
+            let part = samples[(second * 44_100)..<((second + 1) * 44_100)]
+            XCTAssertEqual(amplitude(of: 440, in: part), 0.4, accuracy: 0.05, "second \(second)")
+            XCTAssertLessThan(amplitude(of: 880, in: part), 0.05, "second \(second)")
+        }
+    }
+
+    /// Amplitude of one frequency in 44.1 kHz samples.
+    private func amplitude(of frequency: Double, in samples: ArraySlice<Float>) -> Double {
+        var real = 0.0
+        var imaginary = 0.0
+        for (index, sample) in samples.enumerated() {
+            let phase = 2 * Double.pi * frequency * Double(index) / 44_100
+            real += Double(sample) * cos(phase)
+            imaginary += Double(sample) * sin(phase)
+        }
+        return 2 * (real * real + imaginary * imaginary).squareRoot() / Double(samples.count)
+    }
+
     func testInstalledCopyCarriesItsRecordAndIsRejectedOnceTheSourceChanges() throws {
         let staging = directory.appendingPathComponent("staging.m4a")
         try Data(repeating: 3, count: 4_096).write(to: staging)

@@ -279,13 +279,20 @@ enum OfflineAudioCompactor {
             let encoder = try SFBAudioEngine.AudioEncoder(
                 url: staging, encoderName: format == .mp3 ? .MP3 : .oggOpus
             )
-            let encoderSettings: [SFBAudioEngine.AudioEncodingSettingsKey: Any] = format == .mp3
+            var encoderSettings: [SFBAudioEngine.AudioEncodingSettingsKey: Any] = format == .mp3
                 ? [.mp3ConstantBitrate: bitRate / 1000, .mp3Quality: 2]
                 : [.opusBitrate: bitRate / 1000]
+            // LAME 的交错输入固定按两声道取样, 单声道缓冲区会被读过头(内容错乱甚至中止进程):
+            // 单声道源先铺成两声道送进去, 由编码器混回单声道写出。
+            var inputChannelCount = channelCount
+            if format == .mp3, channelCount == 1 {
+                inputChannelCount = 2
+                encoderSettings[.mp3StereoMode] = MP3StereoMode.mono
+            }
             encoder.settings = encoderSettings
             guard let pcm = AVAudioFormat(
                 standardFormatWithSampleRate: sampleRate,
-                channels: AVAudioChannelCount(channelCount)
+                channels: AVAudioChannelCount(inputChannelCount)
             ) else { throw CompactionError.unknownDuration }
             try encoder.setSourceFormat(pcm)
             try encoder.openReturningError()
