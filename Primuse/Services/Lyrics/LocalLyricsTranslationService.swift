@@ -168,7 +168,7 @@ enum AssetPackDownloadFailureText {
 
 /// `AssetPackManager.shared` 在前提不满足时直接 fatalError 而不是抛错: 进程没有
 /// team ID (未签名、「Sign to Run Locally」的 Mac 构建)、Info.plist 缺
-/// `BAAppGroupID`、主 bundle 没有 ID。Mac 上打开歌词设置就因此闪退。碰它之前
+/// `BAAppGroupID` 或声明的组访问不了、主 bundle 没有 ID。Mac 上打开歌词设置就因此闪退。碰它之前
 /// 先自查, 不满足就当作这台设备用不了 Apple 托管的模型包。
 ///
 /// 还有一条查不了: 系统守护进程对 app 的校验 ("The app couldn’t be validated")。
@@ -269,6 +269,13 @@ enum BackgroundAssetsPrerequisites {
         }
         guard let marker = initializationMarker, !FileManager.default.fileExists(atPath: marker.path) else {
             plog("BackgroundAssets: previous asset manager initialization did not finish")
+            return false
+        }
+        #elseif !targetEnvironment(simulator)
+        // 签名里没有这个 App Group 时 UserDefaults(suiteName:) 照样返回对象, 容器目录才是 nil;
+        // 组访问不了, AssetPackManager 一取就终止进程。
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) != nil else {
+            plog("⚠️ BackgroundAssets: declared app group is inaccessible, asset packs disabled")
             return false
         }
         #endif
