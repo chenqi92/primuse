@@ -62,6 +62,8 @@ final class PortableSnapshotPreparationRun {
         var usedFallbackRung: Bool
         var songArrayByteCount: Int
         var capturedCacheIdentities: CapturedCacheIdentities?
+        /// 封面引用表带着歌选定的封面引用。以前整理的没有(解出来是 nil):不沿用它的封面,重新整理一次。
+        var carriesChosenCovers: Bool? = nil
     }
 
     /// 这一次量到的(写进日志、存进本机的耗时表)。
@@ -403,7 +405,8 @@ final class PortableSnapshotPreparationRun {
                 hitArtworkBudgetLimit: collector.didHitBudgetLimit,
                 usedFallbackRung: usedFallbackRung,
                 songArrayByteCount: reader.arrayRange.count,
-                capturedCacheIdentities: capturedCacheIdentities
+                capturedCacheIdentities: capturedCacheIdentities,
+                carriesChosenCovers: true
             )
             return MusicLibrary.PortableSnapshotTransferData(
                 data: data,
@@ -703,7 +706,7 @@ final class PortableSnapshotPreparationRun {
         maximumArtworkBytes: Int,
         limits: MusicLibrary.PortableSnapshotSizeLimits = .standard
     ) -> Data? {
-        guard !summary.hitArtworkBudgetLimit, !summary.usedFallbackRung,
+        guard !summary.hitArtworkBudgetLimit, !summary.usedFallbackRung, summary.carriesChosenCovers == true,
               summary.artworkOverridesDigest == freshSmallState.artworkOverridesDigest,
               let existingData = try? Data(contentsOf: payloadURL, options: .alwaysMapped),
               let reader = try? TopLevelJSONArrayReader(data: existingData, key: "songs") else {
@@ -856,7 +859,10 @@ final class PortableSnapshotPreparationRun {
 
     /// 整理条件的摘要（按歌数组的字节长度、实际影响快照过滤的源集合与自定义封面覆盖表摘要算，
     /// 不把被动歌词目录名录或源连接探测时间戳算进来，让听歌、浏览首页和网络探测不再作废检查点）。
-    private static func digest(
+    /// `rules`:收封面的规则是第几版,规则一变就换。v6:原样发出的封面不再另带引用,选定的文件必须指到名字里那张原图。
+    /// v5 每张都带,更早的都没有;接着那样的检查点做,前后两截规则不同,所以从头整理。
+    static func digest(
+        rules: String = "v6",
         cloudSources: [MusicSource]?, excludedSourceIDs: Set<String>, maximumArtworkBytes: Int,
         limits: MusicLibrary.PortableSnapshotSizeLimits, pageSize: Int, configuration: ArtistNameConfiguration,
         unknownArtist: String, songArrayByteCount: Int, artworkOverridesDigest: String
@@ -866,7 +872,7 @@ final class PortableSnapshotPreparationRun {
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         func add(_ text: String) { hasher.update(data: Data((text + "\u{1F}").utf8)) }
-        add("v4")
+        add(rules)
         add(Self.sourceFilterDigest(cloudSources: cloudSources, excludedSourceIDs: excludedSourceIDs))
         add("\(maximumArtworkBytes) \(limits.encodedBytes) \(limits.withoutArtworkBytes) \(pageSize) \(songArrayByteCount)")
         add(artworkOverridesDigest)

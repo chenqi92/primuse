@@ -284,14 +284,43 @@ extension TVStore {
         return rowID
     }
 
-    func eligibleLANArtworkNames(assetStore: MetadataAssetStore = .shared) async -> Set<String> {
-        if let cached = lanArtworkEligibleNames { return cached }
-        guard let catalog = caughtUpCatalog else { return [] }
-        let computed = await Task.detached(priority: .userInitiated) {
-            (try? LibrarySnapshotSync.portableArtworkEligibleNamesFromCatalog(catalog, assetStore: assetStore)) ?? []
-        }.value
-        lanArtworkEligibleNames = computed
-        return computed
+    /// 一次分段直传里各批封面共用的对照表,整库只读一遍。曲库换了、会话结束就换一份新的:
+    /// 那时还在读的那次把结果放进换下来的旧表,不会带进新会话。
+    @MainActor
+    final class LANArtworkEligibility {
+        var names: PortableCoverEligibility?
+    }
+
+    /// 只记住读完整的结果。目录一时读不了就在 `settle` 内再试;还是读不了、或任务取消时给 nil,什么都不记,
+    /// 下一批重新读 —— 不能当成「一张都装不了」,那样这次传输剩下的封面会全被略过。
+    func eligibleLANArtworkNames(
+        assetStore: MetadataAssetStore = .shared, settle: Duration = .seconds(3)
+    ) async -> PortableCoverEligibility? {
+        let session = lanArtworkEligibility
+        let deadline = ContinuousClock.now.advanced(by: settle)
+        var reason = "catalog not readable"
+        repeat {
+            if let names = session.names { return names }
+            if let catalog = caughtUpCatalog {
+                let read = Task.detached(priority: .userInitiated) {
+                    try LibrarySnapshotSync.portableArtworkEligibleNamesFromCatalog(
+                        catalog, assetStore: assetStore, isCancelled: { Task.isCancelled }
+                    )
+                }
+                let result = await withTaskCancellationHandler { await read.result } onCancel: { read.cancel() }
+                guard !Task.isCancelled else { return nil }
+                switch result {
+                case .success(let names):
+                    session.names = names
+                    return names
+                case .failure(let error):
+                    reason = error.localizedDescription
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        } while ContinuousClock.now < deadline && !Task.isCancelled
+        plog("⚠️ TVStore: receiving songs unreadable (\(reason)); artwork batch not installed")
+        return nil
     }
 
     func adoptTVSongIDsForLocallyScannedFiles(before: [Song]) async {

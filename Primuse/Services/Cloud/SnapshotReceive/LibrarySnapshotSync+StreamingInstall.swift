@@ -473,31 +473,27 @@ extension LibrarySnapshotSync {
 
     // MARK: - Streaming Catalog Import & Portable Artwork Restoration
 
+    /// The same answer as `MusicLibrary.portableArtworkEligibleNames(songs:assetStore:)`, read from the catalog page by
+    /// page. Throws rather than returning part of the library; an install never cancels it halfway (the default).
     nonisolated static func portableArtworkEligibleNamesFromCatalog(
         _ catalog: LibraryCatalog,
-        assetStore: MetadataAssetStore = .shared
-    ) throws -> Set<String> {
-        var eligibleNames = Set<String>()
+        assetStore: MetadataAssetStore = .shared,
+        isCancelled: () -> Bool = { false }
+    ) throws -> PortableCoverEligibility {
+        var eligibleNames = PortableCoverEligibility(minimumSongCapacity: try catalog.songCount(.everything))
         try catalog.forEachSong(.everything) { _, song in
-            eligibleNames.insert(assetStore.expectedCoverFileName(for: song.id))
-            if let albumID = song.albumID, !albumID.isEmpty {
-                eligibleNames.insert("album/" + assetStore.expectedCoverFileName(for: "album_\(albumID)"))
-            }
+            if isCancelled() { throw CancellationError() }
+            eligibleNames.admitCovers(of: song)
             return true
         }
         let artistKeys = try catalog.artistKeys(visibleOnly: false).keys
         let batchSize = 500
         var start = 0
         while start < artistKeys.count {
+            if isCancelled() { throw CancellationError() }
             let end = min(artistKeys.count, start + batchSize)
             let batch = try catalog.artists(keys: Array(artistKeys[start..<end]), visibleCounts: false)
-            for artist in batch {
-                eligibleNames.insert("artist/" + assetStore.expectedCoverFileName(for: "artist_\(artist.id)"))
-                if let reference = artist.thumbnailPath, !reference.isEmpty {
-                    let refID = artist.id + "\u{1F}" + reference
-                    eligibleNames.insert("artist/" + assetStore.expectedCoverFileName(for: "artist_\(refID)"))
-                }
-            }
+            for artist in batch { eligibleNames.admitCovers(of: artist) }
             start = end
         }
         return eligibleNames
@@ -560,7 +556,7 @@ extension LibrarySnapshotSync {
         try? catalog.setMirrorMetadata([catalogLastSnapshotImportIDKey: snapshotImportID])
 
         let hasCachedArtwork = head.artworkCacheReferences != nil && head.cachedArtworkAssets != nil
-        let eligibleNames = hasCachedArtwork
+        let eligibleNames: PortableCoverEligibility = hasCachedArtwork
             ? try portableArtworkEligibleNamesFromCatalog(catalog, assetStore: assetStore)
             : []
         let restored = MusicLibrary.restorePortableArtwork(

@@ -2577,25 +2577,25 @@ final class LibraryPortableArtworkTests: XCTestCase {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MetadataAssetStore(storageDirectory: root)
-        let songs = (0..<3).map {
-            Song(id: "song-\($0)", title: "Song \($0)", fileFormat: .mp3,
-                 filePath: "/song-\($0).mp3", sourceID: "source")
-        }
+        var songs = (0..<3).map { Song(id: "song-\($0)", title: "Song \($0)", fileFormat: .mp3, filePath: "/song-\($0).mp3", sourceID: "source") }
         let original = try image(jpeg: true)
         for song in songs { store.storeCoverSync(original, for: song.id) }
         let data = try snapshot(songs)
-        let prepared = await MusicLibrary.preparePortableSnapshotDataIncludingArtworkAssets(
-            data, assetStore: store, maximumArtworkBytes: original.count
-        )
-        let transfer = try XCTUnwrap(prepared)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: transfer.data) as? [String: Any])
+        let prepared = await MusicLibrary.preparePortableSnapshotDataIncludingArtworkAssets(data, assetStore: store, maximumArtworkBytes: original.count)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(prepared).data) as? [String: Any])
         XCTAssertEqual((object["songs"] as? [[String: Any]])?.count, songs.count)
-        XCTAssertEqual((object["cachedArtworkAssets"] as? [String: String])?.count, 1)
-        XCTAssertEqual((object["artworkCacheReferences"] as? [String: String])?.count, songs.count)
-
-        let overBudget = await MusicLibrary.preparePortableSnapshotDataIncludingArtworkAssets(
-            data, assetStore: store, maximumArtworkBytes: original.count - 1
-        )
+        let cached = try XCTUnwrap(object["cachedArtworkAssets"] as? [String: String]).compactMapValues { Data(base64Encoded: $0) }
+        let references = try XCTUnwrap(object["artworkCacheReferences"] as? [String: String])
+        XCTAssertEqual([cached.count, references.count], [1, songs.count])
+        // Outside tvOS a song's cover does not wait for its embedded reference, and nothing is installed under that name.
+        let embedded = try "embedded-" + XCTUnwrap(cached.keys.first) + ".jpg"
+        for index in songs.indices { songs[index].coverArtFileName = embedded }
+        let eligible = MusicLibrary.portableArtworkEligibleNames(songs: songs, assetStore: store)
+        let receiver = MetadataAssetStore(storageDirectory: root.appendingPathComponent("receiver"))
+        MusicLibrary.restorePortableArtwork(customAssets: [:], cachedAssets: cached, references: references, eligibleNames: eligible, assetStore: receiver)
+        for song in songs { XCTAssertEqual(receiver.readCoverData(named: receiver.expectedCoverFileName(for: song.id)), cached.values.first) }
+        XCTAssertNil(receiver.readCoverData(named: embedded))
+        let overBudget = await MusicLibrary.preparePortableSnapshotDataIncludingArtworkAssets(data, assetStore: store, maximumArtworkBytes: original.count - 1)
         let smallTransfer = try XCTUnwrap(overBudget)
         let smallObject = try XCTUnwrap(JSONSerialization.jsonObject(with: smallTransfer.data) as? [String: Any])
         XCTAssertEqual((smallObject["songs"] as? [[String: Any]])?.count, songs.count)

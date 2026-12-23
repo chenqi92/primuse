@@ -2313,36 +2313,36 @@ actor MetadataAssetStore {
         try? writeContentAddressed(data, refURL: fileURL)
     }
 
-    /// Transport references are restricted to deterministic cache filenames;
-    /// imported images never become user-selected artwork overrides.
+    /// Installs only cache filenames and the `chosenReferences` tied to receiving songs, never a user's selection.
+    /// Check and write are one step under the store's lock, so an original a concurrent refresh just stored is kept.
     @discardableResult
-    nonisolated func installPortableCachedArtwork(
-        _ data: Data,
-        contentID: String,
-        referenceFileNames: [String]
-    ) -> Bool {
-        guard LibraryArtworkImageProcessor.isValidStoredArtwork(data, validateAnimation: true),
-              Self.sha256Hex(data) == contentID,
-              CGImageSourceCreateWithData(data as CFData, nil) != nil else { return false }
+    nonisolated func installPortableCachedArtwork(_ data: Data, contentID: String, referenceFileNames: [String], chosenReferences: Set<String> = []) -> Bool {
+        guard LibraryArtworkImageProcessor.isValidStoredArtwork(data, validateAnimation: true), Self.sha256Hex(data) == contentID,
+              ArtworkImageCompatibility.isCompleteImage(data) else { return false }
+        let contentURL = artworkContentDirectoryURL.appendingPathComponent("\(contentID).jpg")
         var installed = false
-        for reference in referenceFileNames {
-            let prefix = ["album/", "artist/"].first(where: reference.hasPrefix)
-            let name = prefix.map { String(reference.dropFirst($0.count)) } ?? reference
-            let stem = String(name.dropLast(4))
-            guard name.hasSuffix(".jpg"), stem.utf8.count == 32,
-                  stem.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { continue }
-            let url = artworkDirectoryURL.appendingPathComponent(reference)
-            if let existing = readCoverData(named: reference) {
-                if existing == data { continue }
-                #if !os(tvOS)
-                // A TV-sized transport image must not replace the sender's original.
-                if CGImageSourceCreateWithData(existing as CFData, nil) != nil { continue }
-                #endif
-            }
-            do {
-                try writeContentAddressed(data, refURL: url)
-                installed = true
-            } catch { continue }
+        for reference in referenceFileNames + chosenReferences {
+            let name = String(reference.dropFirst(["album/", "artist/"].first(where: reference.hasPrefix)?.count ?? 0))
+            let isChosen = chosenReferences.contains(reference), origin = StoredArtworkOrigin.resolve(isChosen ? reference : name)
+            guard Self.isLocalCoverFileName(name), origin != .selected, (origin != nil) == isChosen else { continue }
+            installed = (try? contentMutationLock.withLock { () throws -> Bool in
+                if let existing = readCoverData(named: reference) {
+                    if existing == data { return installed }
+                    #if os(tvOS)
+                    let originalID = isChosen || chosenReferences.isEmpty ? "" : Self.sha256Hex(existing)
+                    let keeps = isChosen ? ArtworkImageCompatibility.isCompleteImage(existing) : StoredArtworkOrigin.allCases.contains { chosenReferences.contains($0.rawValue + "-" + originalID + ".jpg") }
+                    #else
+                    let keeps = CGImageSourceCreateWithData(existing as CFData, nil) != nil // A TV-sized transport image must not replace the sender's original.
+                    #endif
+                    if keeps { return installed }
+                }
+                if (try? Data(contentsOf: contentURL)) == data {
+                    try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: contentURL.path)
+                } else { try data.write(to: contentURL, options: .atomic) }
+                try? FileManager.default.removeItem(at: artworkContentDirectoryURL.appendingPathComponent("\(contentID).evicted"))
+                try (Self.redirectPrefixData + Data(contentID.utf8)).write(to: artworkDirectoryURL.appendingPathComponent(reference), options: .atomic)
+                return true
+            }) ?? installed
         }
         return installed
     }

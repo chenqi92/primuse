@@ -13159,48 +13159,16 @@ extension MusicLibrary {
         }
     }
 
-    /// Cache names a portable cover may be installed under: each song's own
-    /// cover plus its album and artist covers. Other references are ignored.
+    /// What admits portable covers: one entry for each song's own cover plus
+    /// its album and artist cache names. Other references are ignored.
     nonisolated static func portableArtworkEligibleNames(
         songs: [Song],
         assetStore: MetadataAssetStore
-    ) -> Set<String> {
-        var eligibleNames = Set<String>()
-        for song in songs {
-            eligibleNames.insert(assetStore.expectedCoverFileName(for: song.id))
-            if let albumID = song.albumID, !albumID.isEmpty {
-                eligibleNames.insert("album/" + assetStore.expectedCoverFileName(for: "album_\(albumID)"))
-            }
-        }
-        eligibleNames.formUnion(portableArtistCacheNames(songs: songs, assetStore: assetStore))
+    ) -> PortableCoverEligibility {
+        var eligibleNames = PortableCoverEligibility(minimumSongCapacity: songs.count)
+        for song in songs { eligibleNames.admitCovers(of: song) }
+        for name in portableArtistCacheNames(songs: songs, assetStore: assetStore) { eligibleNames.admit(name: name) }
         return eligibleNames
-    }
-
-    /// Installs transported covers. Returns how many custom and cached covers
-    /// were written; the caller decides when to announce them.
-    @discardableResult
-    nonisolated static func restorePortableArtwork(
-        customAssets: [String: Data],
-        cachedAssets: [String: Data],
-        references: [String: String],
-        eligibleNames: Set<String>,
-        assetStore: MetadataAssetStore
-    ) -> (custom: Int, cached: Int) {
-        var custom = 0
-        for (contentID, data) in customAssets {
-            if assetStore.storeCustomArtworkSync(data, expectedContentID: contentID) != nil {
-                custom += 1
-            }
-        }
-        let byContent = Dictionary(grouping: references.filter { eligibleNames.contains($0.key) }, by: \.value)
-        var cached = 0
-        for (contentID, entries) in byContent {
-            guard let data = cachedAssets[contentID] else { continue }
-            if assetStore.installPortableCachedArtwork(data, contentID: contentID, referenceFileNames: entries.map(\.key)) {
-                cached += 1
-            }
-        }
-        return (custom, cached)
     }
 
     func sortPlaylists() {

@@ -1055,7 +1055,7 @@ final class TVStore {
     private(set) var pairingSettingsCategories: [LANSettingsCategory] = []
     @ObservationIgnored private var pairingTransferClearTask: Task<Void, Never>?
     /// 本次分段会话里可安装封面的缓存名;曲库一变就作废。
-    @ObservationIgnored var lanArtworkEligibleNames: Set<String>?
+    @ObservationIgnored var lanArtworkEligibility = LANArtworkEligibility()
 
     // TV 本机扫描(SMB 路径快扫 / 飞牛音乐整库)。视图观察 scanner.phase/indexed/currentFile。
     @ObservationIgnored let scanner = TVSourceScanner()
@@ -2980,7 +2980,7 @@ extension TVStore {
         pairingTransferClearTask?.cancel()
         pairingTransfer = nil
         pairingSettingsCategories = []
-        lanArtworkEligibleNames = nil
+        lanArtworkEligibility = LANArtworkEligibility()
     }
 
     /// 收到 iPhone 经局域网直传来的整库 + 源 + 凭据:落盘、持久化凭据、合并重载曲库。
@@ -3026,16 +3026,16 @@ extension TVStore {
         case .library(let payload):
             show(.saving, .library)
             let installed = await installSnapshot(payload, fromCloud: false)
-            lanArtworkEligibleNames = nil
+            lanArtworkEligibility = LANArtworkEligibility()
             show(installed ? .saved : .failed, .library, songCount: installed ? library.catalogTotalSongCount() : nil)
             return installed
         case .artwork(let batch, let index, let count):
             let songCount = pairingTransfer?.songCount
             let fraction = Double(index) / Double(count)
             show(.saving, .artwork, fraction: fraction, batchIndex: index, batchCount: count, songCount: songCount)
-            await installLANArtworkBatch(batch)
-            show(.saved, .artwork, fraction: fraction, batchIndex: index, batchCount: count, songCount: songCount)
-            return true
+            let installed = await installLANArtworkBatch(batch)
+            show(installed ? .saved : .failed, .artwork, fraction: fraction, batchIndex: index, batchCount: count, songCount: songCount)
+            return installed
         case .finish(let finish):
             if let settings = finish.settings {
                 pairingSettingsCategories = []
@@ -3073,7 +3073,7 @@ extension TVStore {
 
     /// 闲置过期时还停在半路的进度收起来;二维码已经换新,手机需重新扫码。
     private func endLANSession(completed: Bool) {
-        lanArtworkEligibleNames = nil
+        lanArtworkEligibility = LANArtworkEligibility()
         guard !completed, pairingTransfer?.phase != .finished else { return }
         clearPairingTransfer()
     }
@@ -3163,23 +3163,23 @@ extension TVStore {
         return true
     }
 
-    /// 一批封面在主 actor 之外写盘。装不上的(引用不属于本机曲库)直接略过,不算失败。
+    /// 一批封面在主 actor 之外写盘。装不上的(引用不属于本机曲库)直接略过,不算失败;读不出本机曲库才算,手机可以重发这批。
     /// 自定义封面存盘时已逐张通知,这里只为缓存封面补一次整体刷新。
-    private func installLANArtworkBatch(_ batch: LANArtworkBatch) async {
+    private func installLANArtworkBatch(_ batch: LANArtworkBatch) async -> Bool {
         let assetStore = MetadataAssetStore.shared
-        let eligibleNames = await eligibleLANArtworkNames(assetStore: assetStore)
+        let eligibleNames: PortableCoverEligibility? = batch.cachedAssets.isEmpty ? [] : await eligibleLANArtworkNames(assetStore: assetStore)
         let restored = await Task.detached(priority: .userInitiated) {
             MusicLibrary.restorePortableArtwork(
-                customAssets: batch.customAssets,
-                cachedAssets: batch.cachedAssets,
+                customAssets: batch.customAssets, cachedAssets: batch.cachedAssets,
                 references: batch.references,
-                eligibleNames: eligibleNames,
+                eligibleNames: eligibleNames ?? [],
                 assetStore: assetStore
             )
         }.value
         if restored.cached > 0 {
             NotificationCenter.default.post(name: .primuseArtworkDidCache, object: nil, userInfo: ["all": true])
         }
+        return eligibleNames != nil
     }
 
     func installSnapshot(_ payload: LANSyncPayload, fromCloud: Bool) async -> Bool {

@@ -171,25 +171,54 @@ final class PortableArtworkCollector {
             return true
         }
         let name = assetStore.expectedCoverFileName(for: song.id)
-        let sourceName: String
-        if StoredArtworkOrigin.resolve(song.coverArtFileName) == .selected,
-           let reference = song.coverArtFileName {
-            sourceName = reference
-        } else if let identity = autoreleasepool(invoking: { assetStore.coverContentIdentifier(named: name) }) {
-            if identity.hasPrefix(MusicLibrary.coverContentIdentityPrefix) {
-                let key = String(identity.dropFirst(MusicLibrary.coverContentIdentityPrefix.count))
-                if PeerScanSeedPolicy.isContentKey(key) {
-                    coverContentSongIDs[key, default: []].append(song.id)
-                }
-            }
-            sourceName = name
-        } else if let legacy = song.coverArtFileName, assetStore.isLegacyLocalRef(legacy) {
-            sourceName = legacy
-        } else {
+        let origin = StoredArtworkOrigin.resolve(song.coverArtFileName)
+        if origin == .selected, let reference = song.coverArtFileName {
+            await includeCachedCover(named: reference, as: name)
             return true
         }
-        await includeCachedCover(named: sourceName, as: name)
+        let mirrorIdentity = autoreleasepool(invoking: { assetStore.coverContentIdentifier(named: name) })
+        if let identity = mirrorIdentity, identity.hasPrefix(MusicLibrary.coverContentIdentityPrefix) {
+            let key = String(identity.dropFirst(MusicLibrary.coverContentIdentityPrefix.count))
+            if PeerScanSeedPolicy.isContentKey(key) {
+                coverContentSongIDs[key, default: []].append(song.id)
+            }
+        }
+        // 内嵌、同名图、刮削来的封面:歌记着的是 `<来源>-<原图哈希>.jpg`,接收端只按这个名字显示,不看歌 id 那份镜像。
+        // 镜像就是这张图时(名字里的哈希对得上)不用再读引用文件;对不上(镜像被别的写入换过)就改发歌选定的那一张。
+        // 选定的那张读不到、或者指到的不是名字里那张原图时,镜像照旧只按自己的名字发,不冒充它。
+        if origin != nil, let reference = song.coverArtFileName,
+           let originalID = StoredArtworkOrigin.contentID(reference) {
+            let chosenIdentity = MusicLibrary.coverContentIdentityPrefix + originalID
+            let mirrorIsChosen = mirrorIdentity == chosenIdentity
+            let storedIdentity = mirrorIsChosen
+                ? mirrorIdentity
+                : autoreleasepool(invoking: { assetStore.coverContentIdentifier(named: reference) })
+            if storedIdentity == chosenIdentity {
+                await includeCachedCover(named: mirrorIsChosen ? name : reference, as: name, identity: chosenIdentity)
+                includeChosenReference(reference, originalID: originalID, sharing: name)
+                return true
+            }
+        }
+        if let mirrorIdentity {
+            await includeCachedCover(named: name, as: name, identity: mirrorIdentity)
+        } else if let legacy = song.coverArtFileName, assetStore.isLegacyLocalRef(legacy) {
+            await includeCachedCover(named: legacy, as: name)
+        }
         return true
+    }
+
+    /// 转过的封面哈希变了,接收端认不出它是哪张原图:歌选定的封面引用也指到镜像刚收下的那张传输图上。一张原图一条,
+    /// 同专辑共用;只查内存里的引用表,不读文件。原样发出的图哈希就在引用的名字里,接收端自己对得上,不占这一条。
+    /// 镜像没收下(预算、转不了)就没有这一条。
+    private func includeChosenReference(_ reference: String, originalID: String, sharing mirrorName: String) {
+        guard references[reference] == nil, let contentID = references[mirrorName], contentID != originalID else { return }
+        let referenceBytes = reference.utf8.count + 64 + 6
+        guard referenceBytes <= maximumEncodedBytes - usedEncodedBytes else {
+            hitBudgetLimit = true
+            return
+        }
+        references[reference] = contentID
+        usedEncodedBytes += referenceBytes
     }
 
     /// 第 3 步:艺人封面,按缓存文件名排序。false:任务取消了。
@@ -219,10 +248,12 @@ final class PortableArtworkCollector {
         return names
     }
 
-    private func includeCachedCover(named sourceName: String, as destinationName: String) async {
+    /// `identity`:调用方刚读过 `sourceName` 的文件头时带进来,不再读第二次。
+    private func includeCachedCover(named sourceName: String, as destinationName: String, identity: String? = nil) async {
         guard references[destinationName] == nil,
               visitedFiles.insert(destinationName),
-              let cacheIdentity = autoreleasepool(invoking: { assetStore.coverContentIdentifier(named: sourceName) })
+              let cacheIdentity = identity
+                ?? autoreleasepool(invoking: { assetStore.coverContentIdentifier(named: sourceName) })
         else { return }
         let sourceID = cacheIdentity.hasPrefix("sha256:") ? cacheIdentity : sourceName + ":" + cacheIdentity
         let referenceBytes = destinationName.utf8.count + 64 + 6

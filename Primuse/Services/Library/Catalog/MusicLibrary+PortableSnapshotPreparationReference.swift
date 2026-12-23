@@ -266,24 +266,43 @@ extension MusicLibrary {
                 continue
             }
             let name = assetStore.expectedCoverFileName(for: song.id)
+            let origin = StoredArtworkOrigin.resolve(song.coverArtFileName)
             let sourceName: String
-            if StoredArtworkOrigin.resolve(song.coverArtFileName) == .selected,
-               let reference = song.coverArtFileName {
+            var chosenReference: String?
+            if origin == .selected, let reference = song.coverArtFileName {
                 sourceName = reference
-            } else if let identity = assetStore.coverContentIdentifier(named: name) {
-                if identity.hasPrefix(Self.coverContentIdentityPrefix) {
+            } else {
+                let mirrorIdentity = assetStore.coverContentIdentifier(named: name)
+                if let identity = mirrorIdentity, identity.hasPrefix(Self.coverContentIdentityPrefix) {
                     let key = String(identity.dropFirst(Self.coverContentIdentityPrefix.count))
                     if PeerScanSeedPolicy.isContentKey(key) {
                         coverContentSongIDs[key, default: []].append(song.id)
                     }
                 }
-                sourceName = name
-            } else if let legacy = song.coverArtFileName, assetStore.isLegacyLocalRef(legacy) {
-                sourceName = legacy
-            } else {
-                continue
+                // 与 `PortableArtworkCollector.includeCachedCovers` 同一条规则:按歌选定的引用发,镜像不冒充它。
+                if origin != nil, let reference = song.coverArtFileName,
+                   let originalID = StoredArtworkOrigin.contentID(reference),
+                   mirrorIdentity == Self.coverContentIdentityPrefix + originalID
+                    || assetStore.coverContentIdentifier(named: reference) == Self.coverContentIdentityPrefix + originalID {
+                    chosenReference = reference
+                    sourceName = mirrorIdentity == Self.coverContentIdentityPrefix + originalID ? name : reference
+                } else if mirrorIdentity != nil {
+                    sourceName = name
+                } else if let legacy = song.coverArtFileName, assetStore.isLegacyLocalRef(legacy) {
+                    sourceName = legacy
+                } else {
+                    continue
+                }
             }
             await includeCachedCover(named: sourceName, as: name)
+            if let chosenReference, references[chosenReference] == nil, let contentID = references[name],
+               contentID != StoredArtworkOrigin.contentID(chosenReference) {
+                let referenceBytes = chosenReference.utf8.count + 64 + 6
+                if referenceBytes <= maximumEncodedBytes - usedEncodedBytes {
+                    references[chosenReference] = contentID
+                    usedEncodedBytes += referenceBytes
+                }
+            }
         }
         for name in portableArtistCacheNames(songs: songs, assetStore: assetStore).sorted() {
             guard !Task.isCancelled else { return nil }
