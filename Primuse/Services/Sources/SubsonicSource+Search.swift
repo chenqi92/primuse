@@ -138,6 +138,16 @@ final class SubsonicSearchFavorites {
         }
     }
 
+    /// 入库和收藏都发生在请求之后、现在之前，且不晚于请求 15 分钟，两端都算在内。
+    /// 按秒数比较：部分 27.2 测试版系统缺少 `Date` 的 `<=` 和 `>=`。
+    static func isImport(created: Date, starred: Date, answering requested: Date, now: Date) -> Bool {
+        let start = requested.timeIntervalSinceReferenceDate
+        let created = created.timeIntervalSinceReferenceDate
+        let starred = starred.timeIntervalSinceReferenceDate
+        let last = max(created, starred)
+        return min(created, starred) >= start && last <= now.timeIntervalSinceReferenceDate && last - start <= 15 * 60
+    }
+
     fileprivate struct PendingImport {
         let recording: Recording
         let duration: TimeInterval
@@ -303,19 +313,18 @@ final class SubsonicSearchFavorites {
                 conflicts.insert(pending.recording)
             }
         }
-        guard let earliest = requests.values.lazy.map({ $0.pending.requested }).min() else { return }
+        guard let earliest = requests.values.lazy
+            .map({ $0.pending.requested.timeIntervalSinceReferenceDate }).min() else { return }
         // 只为当前待关联的请求保留候选，不为整份收藏建索引。
         var matches: [Recording: Song] = [:]
         let now = Date()
         for stamp in snapshot.subsonicStamps {
-            guard let created = stamp.created, created >= earliest,
-                  let starred = stamp.starred, starred >= earliest, let itemID = stamp.id,
+            guard let created = stamp.created, created.timeIntervalSinceReferenceDate >= earliest,
+                  let starred = stamp.starred, starred.timeIntervalSinceReferenceDate >= earliest, let itemID = stamp.id,
                   let song = snapshot.playableSongs[itemID], song.sourceID == sourceID,
                   let key = Recording(song), let (target, pending) = requests[key],
                   !conflicts.contains(key), abs(song.duration - pending.duration) <= 2 else { continue }
-            guard created >= pending.requested, starred >= pending.requested,
-                  created <= now, starred <= now,
-                  max(created, starred).timeIntervalSince(pending.requested) <= 15 * 60,
+            guard Self.isImport(created: created, starred: starred, answering: pending.requested, now: now),
                   itemID != target.itemID, !library.isLiked(songID: song.id),
                   ServerFavoriteWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: .subsonic) == itemID,
                   matches[key] == nil else {

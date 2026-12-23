@@ -381,6 +381,28 @@ struct ServerSongSearchTests {
         }
     }
 
+    @Test("Import times count from the request up to now and at most fifteen minutes later, both ends included")
+    @MainActor
+    func importTimeBoundaries() {
+        let requested = Date(timeIntervalSince1970: 1_790_000_000)
+        func answers(created: TimeInterval, starred: TimeInterval, now: TimeInterval = 3600) -> Bool {
+            SubsonicSearchFavorites.isImport(
+                created: requested.addingTimeInterval(created), starred: requested.addingTimeInterval(starred),
+                answering: requested, now: requested.addingTimeInterval(now)
+            )
+        }
+        #expect(answers(created: 0, starred: 0))
+        #expect(!answers(created: -1, starred: 0))
+        #expect(!answers(created: 0, starred: -1))
+        #expect(answers(created: 1, starred: 900))
+        #expect(answers(created: 900, starred: 1))
+        #expect(!answers(created: 1, starred: 901))
+        #expect(!answers(created: 901, starred: 1))
+        #expect(answers(created: 5, starred: 10, now: 10))
+        #expect(!answers(created: 5, starred: 11, now: 10))
+        #expect(!answers(created: 11, starred: 5, now: 10))
+    }
+
     @Test("Only queued Subsonic search songs can use the online path, and account changes invalidate replies")
     @MainActor
     func searchFavoriteScope() async throws {
