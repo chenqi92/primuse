@@ -888,7 +888,7 @@ final class BatchScrapeAccountingTests: XCTestCase {
 
     func testStaleLocalReferencesAreScrapedAgainAndClearedWhenNothingIsFound() async throws {
         let directory = try temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: directory) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let store = MetadataAssetStore(storageDirectory: directory)
         let missingCover = "scraped-" + String(repeating: "c", count: 64) + ".jpg"
         let missingLyrics = String(repeating: "d", count: 32) + ".json"
@@ -919,7 +919,7 @@ final class BatchScrapeAccountingTests: XCTestCase {
         XCTAssertEqual(staleEntry, MusicScraperService.StaleAssetReference(songID: stale.id, cover: missingCover, lyrics: missingLyrics))
 
         // 另外摘：再核一次，只改引用、不动标记。
-        let library = MusicLibrary(storageDirectory: directory.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory.appendingPathComponent("library")))
         library.addSongs([applied.song])
         await library.waitForPendingIndex()
         let marker = library.storedSong(id: stale.id)?.userMetadataEditedAt
@@ -1059,7 +1059,7 @@ final class BatchScrapeAccountingTests: XCTestCase {
         settings.onlyFillMissingFields = true
         settings.save()
         let root = try temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         var wav = Data("RIFF".utf8)
         func u32(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
         wav.append(u32(196)); wav.append(Data("WAVEfmt ".utf8)); wav.append(u32(16)); wav.append(contentsOf: [1, 0, 1, 0])
@@ -1075,7 +1075,7 @@ final class BatchScrapeAccountingTests: XCTestCase {
         defer { service.cancel() }
         let song = Song(id: UUID().uuidString, title: "Lantern Shore", fileFormat: .wav,
                         filePath: "/Lantern Shore.wav", sourceID: source.id)
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         library.addSongs([song])
         await library.waitForPendingIndex()
 
@@ -1197,7 +1197,7 @@ final class BatchScrapeAccountingTests: XCTestCase {
         defaults.removeObject(forKey: MusicScraperService.batchLyricsEmbeddingAcknowledgedKey)
 
         let root = try temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let source = MusicSource(id: UUID().uuidString, name: "Consent fixture", type: .local, basePath: root.path)
         let service = MusicScraperService(
             sourceManager: SourceManager(sourcesProvider: { [source] }),
@@ -1207,7 +1207,7 @@ final class BatchScrapeAccountingTests: XCTestCase {
         defer { service.cancel() }
         let song = Song(id: UUID().uuidString, title: "Lantern Shore", fileFormat: .flac,
                         filePath: "/Lantern Shore.flac", sourceID: source.id)
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         library.addSongs([song])
         await library.waitForPendingIndex()
 

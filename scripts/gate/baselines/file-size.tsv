@@ -35,7 +35,7 @@ Primuse/Services/Metadata/LyricsDocumentCatalog.swift	1182
 Primuse/Services/Metadata/LyricsLoader.swift	1360
 Primuse/Services/Metadata/LyricsWriteback.swift	2863
 Primuse/Services/Metadata/MetadataAssetStore.swift	3261
-Primuse/Services/Metadata/MusicScraperService.swift	4164
+Primuse/Services/Metadata/MusicScraperService.swift	4027
 Primuse/Services/Metadata/ScraperManager.swift	1294
 Primuse/Services/Metadata/Scrapers/ConfigurableScraper.swift	1676
 Primuse/Services/Metadata/Scrapers/ScraperConfigStore.swift	1056

@@ -2313,7 +2313,7 @@ final class BatchScraperRecoveryTests: XCTestCase {
         settings.save()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("scrape-recovery-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) } // 登记在关曲库之前：后登记的先做。
         var wav = Data("RIFF".utf8)
         func u32(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
         wav.append(u32(196)); wav.append(Data("WAVEfmt ".utf8)); wav.append(u32(16)); wav.append(contentsOf: [1, 0, 1, 0])
@@ -2326,7 +2326,7 @@ final class BatchScraperRecoveryTests: XCTestCase {
             metadataService: MetadataService(scraperManager: ScraperManager(scraperFactory: { _ in probe })),
             checkpointDirectory: root.appendingPathComponent("checkpoint"), scrapeRetrySleep: { _ in })
         let song = Song(id: UUID().uuidString, title: "Paper Lantern", fileFormat: .wav, filePath: "/Paper Lantern.wav", sourceID: source.id)
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         defer { service.cancel() }
         try await body(service, probe, song, root, source, library)
     }

@@ -804,10 +804,10 @@ final class LibraryPortableArtworkTests: XCTestCase {
 
     private func verifyAlbumCoverPriority(sourceExists: Bool, uploaded: Bool) async throws {
         let root = try directory()
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let source = MusicSource(id: UUID().uuidString, name: "Cover fixture", type: .local, basePath: root.path)
         let manager = SourceManager(sourcesProvider: { [source] })
-        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
         let song = Song(id: UUID().uuidString, title: "Window at Dawn", albumTitle: UUID().uuidString,
                         artistName: "Paper Harbor", fileFormat: .flac, filePath: "/Album/track.flac",
                         sourceID: source.id, coverArtFileName: "/Album/cover.jpg")
@@ -815,8 +815,8 @@ final class LibraryPortableArtworkTests: XCTestCase {
         await library.waitForPendingIndex()
         let album = try XCTUnwrap(library.visibleAlbums.first)
         XCTAssertFalse(MetadataAssetStore.shared.hasAlbumCover(forAlbumID: album.id))
-        XCTAssertTrue(MusicScraperService.albumHasArtwork(album.id, in: library),
-                      "A source cover must count as existing artwork before any album cache is created")
+        let countsAsArtwork = try await MusicScraperService.albumHasArtwork(album.id, in: library)
+        XCTAssertTrue(countsAsArtwork, "A source cover must count as existing artwork before any album cache is created")
         if sourceExists {
             let folder = root.appendingPathComponent("Album")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

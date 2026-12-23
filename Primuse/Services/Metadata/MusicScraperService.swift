@@ -121,8 +121,15 @@ final class MusicScraperService {
     /// restarts when the scene returns to the foreground without a background
     /// phase; the background continuation path handles the other case.
     private var sceneTransitionInterruptedScrape = false
-    private let scrapeCheckpointURL: URL
-    private var scrapeCheckpoint: ScrapeCheckpoint?
+    let scrapeCheckpointURL: URL
+    var scrapeCheckpoint: ScrapeCheckpoint?
+    /// 大断点的 id 文件：正在写的那一次、写不成后最早何时再试（开机秒数）、哪一轮已经清过旧文件。
+    @ObservationIgnored var idsPublication: ScrapeIDsPublication?
+    @ObservationIgnored var idsPublicationRetryAt: TimeInterval = 0
+    @ObservationIgnored var idsFilesPrunedForRunID: UUID?
+    /// 新的一轮还在读歌的那份请求；读到一半离开前台时挪到后一个，回来重新读。
+    @ObservationIgnored private var activePreparation: ScrapePreparationRequest?
+    @ObservationIgnored private var interruptedPreparation: ScrapePreparationRequest?
     /// 断点是从盘上读来的、这个进程还没跑过它(被系统回收或闪退后重新打开)。
     @ObservationIgnored private var checkpointIsFromPreviousProcess = false
     /// 回到前台后隔一会儿再从断点续刮的那一次。场景又离开前台、用户停止时作废。
@@ -147,7 +154,7 @@ final class MusicScraperService {
     private(set) var artworkAvailableCount = 0
     private(set) var artworkUnavailableCount = 0
     /// 这一轮按部分的计数。只在完成和断点里读，不进界面观察：写回结果一首一首到，不该每到一首刷一次界面。
-    @ObservationIgnored private var tally = BatchScrapeTally()
+    @ObservationIgnored private(set) var tally = BatchScrapeTally()
     private var sourceWritebackFailureCount = 0
     @ObservationIgnored private var runTallyIsPartial = false
     /// 这一轮歌词要不要嵌进音频文件（批量刮削开始前确认过的结果）。
@@ -181,7 +188,7 @@ final class MusicScraperService {
     private let batchActivityID = UUID()
     private(set) var singleScrapeCompletionRevision: UInt = 0
     private var pendingPlaylistCompletions: [String: BatchScrapeCompletion] = [:]
-    private var artworkTargetIDs: [String] = []
+    private(set) var artworkTargetIDs: [String] = []
 
     init(sourceManager: SourceManager, metadataService: MetadataService = MetadataService(),
          checkpointDirectory: URL? = nil,
@@ -195,10 +202,11 @@ final class MusicScraperService {
         let directory = checkpointDirectory ?? appSupport.appendingPathComponent("Primuse", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         scrapeCheckpointURL = directory.appendingPathComponent("scrape-checkpoint.json")
+        // 大断点只读回 id 文件的名字和个数，整串 id 到续跑时才在主线程外读。
         if let data = try? Data(contentsOf: scrapeCheckpointURL) {
-            scrapeCheckpoint = (try? JSONDecoder().decode(ScrapeCheckpoint.self, from: data))?.loadingLargeIDs(beside: scrapeCheckpointURL)
+            scrapeCheckpoint = try? JSONDecoder().decode(ScrapeCheckpoint.self, from: data)
         }
-        checkpointIsFromPreviousProcess = scrapeCheckpoint?.songIDs.isEmpty == false
+        checkpointIsFromPreviousProcess = scrapeCheckpoint.map { $0.songCount > 0 } ?? false
     }
 }
 
@@ -337,36 +345,6 @@ extension MusicScraperService {
         queuedWrites >= maximumQueuedSidecarWrites
     }
 
-    struct ScrapeCheckpoint: Codable {
-        // crash-pattern: allow song-id-collection-property persisted batch scrape checkpoint IDs bounded to <= 5,000 songs per run
-        var songIDs: [String]
-        var forceRescrape: Bool
-        var nextSongIndex: Int
-        var updatedCount: Int?
-        var skippedCount: Int?
-        var failedCount: Int?
-        var artworkTargetIDs: [String]?
-        var runID: UUID?
-        var originPlaylistID: String?
-        /// 只补歌词 / 只补封面的一轮,续跑时范围不变。旧断点没有这一项 = 全部。
-        var parts: ScrapeParts?
-        /// 上一个进程留下的断点在前台自动续上时的起点。下次打开还停在这里 = 续上之后
-        /// 一首都没往前走进程就没了,不再在前台自动续(`BatchScrapeForegroundResumePolicy`)。
-        var launchResumeIndex: Int?
-        /// 按部分的计数与失败清单。旧断点没有这一项，续跑时从空的开始。
-        var tally: BatchScrapeTally?
-        /// 分项计数只统计了续跑部分（旧断点续上的）。
-        var tallyIsPartial: Bool?
-        /// 这一轮开始时定下的：歌词要不要嵌进音频文件。旧断点没有这一项。
-        var embedsLyrics: Bool?
-        var nextProviderRetry: Date?
-        var largeIDs: ScrapeIDsFileRef?
-
-        var hasPersistedSongCounts: Bool {
-            updatedCount != nil && skippedCount != nil && failedCount != nil
-        }
-    }
-
     var liveSongSummary: String {
         let library = String(format: String(localized: "batch_scrape_completed_format"),
                              updatedCount + skippedCount + failedCount, songTotalCount, updatedCount, skippedCount, failedCount)
@@ -392,10 +370,11 @@ extension MusicScraperService {
     }
 
     private struct PendingBatchRequest {
+        let runID: UUID
         // crash-pattern: allow library-array-property transient batch (<= 5,000 songs) held only while user answers lyrics embedding confirmation
         let songs: [Song]
-        // crash-pattern: allow song-id-collection-property 比物化上限大的整张歌单只有 id(此时 `songs` 是空的),等用户确认时暂存
-        let songIDs: [String]?
+        /// 比一批多的只有 id(此时 `songs` 是空的)。整库的那份 id 文件由它带着:用户不刮了,文件跟着删。
+        let songIDs: ScrapeIDList?
         let library: MusicLibrary
         let originPlaylistID: String?
         let parts: ScrapeParts
@@ -409,12 +388,12 @@ extension MusicScraperService {
         guard !isScraping, let checkpoint = scrapeCheckpoint, checkpoint.nextProviderRetry != nil else { return nil }
         return [String(localized: "metadata_status_state_source_unavailable"),
                 String(localized: "metadata_status_state_retry"),
-                "\(checkpoint.nextSongIndex) / \(checkpoint.songIDs.count)"].joined(separator: " · ")
+                "\(checkpoint.nextSongIndex) / \(checkpoint.songCount)"].joined(separator: " · ")
     }
 
     func pausedSourceSummary(for songs: [Song]) -> String? {
         guard let text = pausedSourceSummary, let checkpoint = scrapeCheckpoint,
-              checkpoint.songIDs.count == songs.count,
+              checkpoint.songCount == songs.count,
               Set(checkpoint.songIDs) == Set(songs.map(\.id)) else { return nil }
         return text
     }
@@ -436,7 +415,7 @@ extension MusicScraperService {
     /// True when an interrupted batch scrape can be resumed after foregrounding
     /// or from the registered BGProcessingTask.
     var hasPendingScrape: Bool {
-        scrapeCheckpoint.map { !$0.songIDs.isEmpty || $0.largeIDs != nil } == true
+        interruptedPreparation != nil || scrapeCheckpoint.map { $0.songCount > 0 } == true
     }
 
     /// Includes the in-memory enrichment queue created by an explicit scrape.
@@ -493,11 +472,6 @@ extension MusicScraperService {
         return completion
     }
 
-    @discardableResult
-    func scrapeMissingMetadata(in library: MusicLibrary) -> BatchScrapeStartResult {
-        startScraping(in: library, forceRescrape: false)
-    }
-
     /// `parts`:只补歌词或只补封面时,其余部分即使刮到了也不写。
     /// `askToEmbedLyrics`：不能弹确认的入口（Siri）传 false，没确认过就不往音频文件里嵌歌词。
     @discardableResult
@@ -537,10 +511,11 @@ extension MusicScraperService {
         case .skipEmbedding:
             embeds = false
         }
-        plog("MusicScraperService: lyrics embedding confirmation answered embed=\(embeds) songs=\(request.songs.count)")
+        plog("MusicScraperService: lyrics embedding confirmation answered embed=\(embeds) songs=\(request.songIDs?.count ?? request.songs.count)")
         startScraping(
             songs: request.songs,
             songIDs: request.songIDs,
+            runID: request.runID,
             in: request.library,
             forceRescrape: request.forceRescrape,
             originPlaylistID: request.originPlaylistID,
@@ -551,17 +526,12 @@ extension MusicScraperService {
 
     /// 这一轮会不会往音频文件里嵌歌词：选了歌词这部分、字段规则没跳过、「刮削后写回歌词」开着、
     /// 「歌词保存到」选了嵌入。具体每首还要按来源、格式收窄，这里只看设置。
-    private static func batchWouldEmbedLyrics(parts: ScrapeParts, settings: ScraperSettings) -> Bool {
+    static func batchWouldEmbedLyrics(parts: ScrapeParts, settings: ScraperSettings) -> Bool {
         BatchLyricsEmbeddingConsentPolicy.wouldEmbed(
             lyricsRequested: parts.contains(.lyrics) && settings.fieldRules[.lyrics].mode != .skip,
             lyricsWritebackEnabled: sidecarSettings().lyricsEnabled,
             embeddingMode: EmbeddedLyricsCopyPolicy.mode()
         )
-    }
-
-    @discardableResult
-    func rescrapeLibrary(in library: MusicLibrary) -> BatchScrapeStartResult {
-        startScraping(in: library, forceRescrape: true)
     }
 
     @discardableResult
@@ -1214,8 +1184,8 @@ extension MusicScraperService {
         isSafeModeActive: Bool? = nil
     ) -> BatchScrapeForegroundResumePolicy.Decision {
         let checkpoint = scrapeCheckpoint
-        let resumeIndex = checkpoint.map { min(max($0.nextSongIndex, 0), $0.songIDs.count) } ?? 0
-        let fromPreviousProcess = checkpointIsFromPreviousProcess
+        let resumeIndex = checkpoint.map { min(max($0.nextSongIndex, 0), $0.songCount) } ?? 0
+        let fromPreviousProcess = checkpointIsFromPreviousProcess && interruptedPreparation == nil
         let decision = BatchScrapeForegroundResumePolicy.decision(
             hasCheckpoint: hasPendingScrape,
             isBatchRunning: isScraping,
@@ -1226,7 +1196,7 @@ extension MusicScraperService {
             resumeIndex: resumeIndex,
             lastLaunchResumeIndex: checkpoint?.launchResumeIndex
         )
-        let progress = "\(resumeIndex)/\(checkpoint?.songIDs.count ?? 0)"
+        let progress = "\(resumeIndex)/\(checkpoint?.songCount ?? 0)"
         switch decision {
         case .skip(.noCheckpoint), .skip(.alreadyRunning), .skip(.leavingForeground):
             break
@@ -1297,13 +1267,16 @@ extension MusicScraperService {
     private func cancel(preservingCheckpoint: Bool, reason: BatchScrapeStopReason) {
         if isScraping {
             let phase = batchPhase == .artwork ? "artwork" : "songs"
-            let keepsCheckpoint = preservingCheckpoint && scrapeCheckpoint != nil
+            let keepsCheckpoint = preservingCheckpoint && (scrapeCheckpoint != nil || activePreparation != nil)
             plog("MusicScraperService: batch scrape stopped (\(reason.rawValue)) at \(phaseProcessedCount)/\(phaseTotalCount) phase=\(phase) checkpoint=\(keepsCheckpoint ? "kept" : "cleared")")
         }
         // 用户在等写回时点停止：歌都处理完了，照样给出摘要（没写完的记成被打断）。
         let finishingRun = preservingCheckpoint ? nil : awaitingRunContext
         awaitingRunContext = nil
         scrapingGeneration += 1
+        // 新的一轮还在读歌就离开前台：请求留着，回来重新读。用户停止时一起作废。
+        interruptedPreparation = preservingCheckpoint ? activePreparation ?? interruptedPreparation : nil
+        activePreparation = nil
         // 先把还在写的记成被打断，断点落盘时带上这份结果。
         cancelSidecarWriteTasks()
         if preservingCheckpoint, let scrapeCheckpoint {
@@ -1341,54 +1314,84 @@ extension MusicScraperService {
         if allowBackgroundExecution {
             isPausedForSceneTransition = false
         }
-        guard allowBackgroundExecution || !isPausedForSceneTransition,
-              !isScraping,
-              let checkpoint = scrapeCheckpoint else { return }
-        let startIndex = checkpoint.hasPersistedSongCounts
-            ? min(max(checkpoint.nextSongIndex, 0), checkpoint.songIDs.count)
-            : 0
-        guard let resumed = ScrapeResumeSongs(checkpoint: checkpoint, startIndex: startIndex, library: library) else { return }
-        if ScrapeResumePolicy.clearsCheckpoint(
-            libraryIsReady: libraryAvailable,
-            matchedSongs: resumed.matchedCount
-        ) {
-            clearScrapeCheckpoint()
-            return
+        guard allowBackgroundExecution || !isPausedForSceneTransition, !isScraping else { return }
+        if let request = interruptedPreparation {
+            prepareScraping(request, songCount: songTotalCount, in: library, allowBackgroundExecution: allowBackgroundExecution)
+        } else if let checkpoint = scrapeCheckpoint {
+            resumeScraping(from: checkpoint, in: library, allowBackgroundExecution: allowBackgroundExecution)
         }
-        guard resumed.matchedCount > 0 else { return }
-        plog("MusicScraperService: resuming batch scrape from checkpoint at \(startIndex)/\(checkpoint.songIDs.count) background=\(allowBackgroundExecution)")
-        startScraping(
-            songs: resumed.songs,
-            pendingSongs: resumed.pendingSongs,
-            songIDs: resumed.pagedIDs,
-            in: library,
-            forceRescrape: checkpoint.forceRescrape,
-            saveCheckpoint: false,
-            allowBackgroundExecution: allowBackgroundExecution,
-            resumeCheckpoint: checkpoint
-        )
     }
 
+    /// 没在刮了，断点的 id 文件也写完、删完了：后台处理任务据此结束，之后进程随时可能被挂起。
     func waitUntilScrapeIdle() async {
         while isScraping {
             try? await Task.sleep(for: .seconds(2))
         }
+        await idsPublication?.task.value
+        await ScrapeIDsFile.waitUntilIdle()
     }
 
-    private func startScraping(
-        in library: MusicLibrary,
-        forceRescrape: Bool
-    ) -> BatchScrapeStartResult {
-        // 整库刮削只管音乐：有声内容按章节名去音乐库里匹配只会把书弄乱。单独选中的有声条目仍照常刮。
-        startScraping(songs: library.catalogScopedSongs(.visibleMusic), in: library, forceRescrape: forceRescrape)
+    /// 新的一轮此刻能不能开始；能开始时为 nil。
+    func batchScrapeRefusal(parts: ScrapeParts, allowBackgroundExecution: Bool) -> BatchScrapeStartResult? {
+        guard !isScraping, !isSingleScraping else {
+            plog("MusicScraperService: ignored overlapping batch scrape request")
+            return .busy
+        }
+        guard ScraperAvailability.hasEnabledSource(for: parts) else {
+            plog("MusicScraperService: no enabled scraper source, batch scrape not started")
+            return .noScraperSource
+        }
+        guard allowBackgroundExecution || !isPausedForSceneTransition else {
+            plog("MusicScraperService: deferred batch scrape during scene transition")
+            return .deferred
+        }
+        return nil
     }
 
-    /// `songIDs`:比物化上限大的整张歌单,歌不装进数组(`songs` 传空),按 id 的位置一批一批读,断点记的就是它。
+    /// 歌还没读出来就先占住「正在刮削」：`read` 在主线程外读，读完在同一个主线程回合里放开，交给 `finish` 开始这一轮。
+    /// 途中点停止、离开前台或换了一轮，这份结果作废；`request`（新的一轮）离开前台时留着，回来重新读。
+    func runScrapePreparation<Reading>(
+        request: ScrapePreparationRequest?, runID: UUID?, originPlaylistID: String?, songCount: Int,
+        read: @escaping @MainActor () async -> Reading, finish: @escaping @MainActor (Reading) -> Void
+    ) {
+        activePreparation = request
+        interruptedPreparation = nil
+        activeRunID = runID
+        activeOriginPlaylistID = originPlaylistID
+        if request != nil {
+            // 新的一轮：不带着上一轮的计数。续跑的计数等断点读回来再说。
+            (processedCount, updatedCount, skippedCount, failedCount) = (0, 0, 0, 0)
+            (artworkTotalCount, artworkProcessedCount, artworkAvailableCount, artworkUnavailableCount) = (0, 0, 0, 0)
+            (totalCount, songTotalCount, batchPhase, currentSongTitle) = (songCount, songCount, .songs, "")
+        }
+        cancelInterruptedScrapeResume()
+        isScraping = true
+        scrapingGeneration += 1
+        let generation = scrapingGeneration
+        beginBackgroundTaskIfNeeded()
+        scrapingTask = Task {
+            guard !Task.isCancelled else { return } // 还没轮到它就停下了：不读曲库。
+            let reading = await read()
+            guard scrapingGeneration == generation, !Task.isCancelled else { return }
+            scrapingTask = nil
+            activePreparation = nil
+            activeRunID = nil
+            activeOriginPlaylistID = nil
+            isScraping = false
+            finish(reading)
+            if !isScraping { endBackgroundTaskIfHeld() }
+        }
+    }
+
+    /// `songIDs`:比物化上限大的范围(整库、整张歌单),歌不装进数组(`songs` 传空),按 id 的位置一批一批读,断点记的就是它。
+    /// 这一轮的任务不捕获整串 id:没写成文件的从断点里取,写成了就放掉(`scrapeIDListForRun`)。
+    /// `runID`:发起时已经交给调用方的那一个(`prepareScraping`)。
     @discardableResult
     func startScraping(
         songs requestedSongs: [Song],
         pendingSongs requestedPendingSongs: [Song]? = nil,
-        songIDs pagedSongIDs: [String]? = nil,
+        songIDs requestedSongIDs: ScrapeIDList? = nil,
+        runID requestedRunID: UUID? = nil,
         in library: MusicLibrary,
         forceRescrape: Bool,
         saveCheckpoint: Bool = true,
@@ -1398,38 +1401,17 @@ extension MusicScraperService {
         parts requestedParts: ScrapeParts = .all,
         lyricsEmbedding: BatchLyricsEmbedding = .ask
     ) -> BatchScrapeStartResult {
-        guard !isScraping, !isSingleScraping else {
-            plog("MusicScraperService: ignored overlapping batch scrape request")
-            return .busy
-        }
-        guard ScraperAvailability.hasEnabledSource(
-            for: resumeCheckpoint.map { $0.parts ?? .all } ?? requestedParts
-        ) else {
-            plog("MusicScraperService: no enabled scraper source, batch scrape not started")
-            return .noScraperSource
-        }
-        guard allowBackgroundExecution || !isPausedForSceneTransition else {
-            plog("MusicScraperService: deferred batch scrape during scene transition")
-            return .deferred
-        }
+        if let refusal = batchScrapeRefusal(
+            parts: resumeCheckpoint.map { $0.parts ?? .all } ?? requestedParts, allowBackgroundExecution: allowBackgroundExecution
+        ) { return refusal }
 
-        let songs = requestedSongs.reduce(into: (ordered: [Song](), seen: Set<String>())) { result, song in
-            guard result.seen.insert(song.id).inserted else { return }
-            result.ordered.append(library.unobservedVisibleSong(id: song.id) ?? song)
-        }.ordered
-        guard !songs.isEmpty || pagedSongIDs?.isEmpty == false else { return .empty }
-        let pendingSongs: [Song]
-        if let requestedPendingSongs {
-            pendingSongs = requestedPendingSongs.reduce(
-                into: (ordered: [Song](), seen: Set<String>())
-            ) { result, song in
-                guard result.seen.insert(song.id).inserted else { return }
-                result.ordered.append(library.unobservedVisibleSong(id: song.id) ?? song)
-            }.ordered
-        } else {
-            pendingSongs = songs
-        }
-        let runID = resumeCheckpoint?.runID ?? UUID()
+        // 这里只按 id 去重，不逐首查库；此刻的样子由任务里在主线程外一次读好。比一批多的数组也只留 id，按批读。
+        let distinctSongs = Self.uniqueSongs(requestedSongs)
+        let pagedSongIDs = requestedSongIDs
+            ?? (distinctSongs.count > VisibleSongIDPager.batchSize ? ScrapeIDList.memory(distinctSongs.map(\.id)) : nil)
+        let songs = pagedSongIDs == nil ? distinctSongs : []
+        guard !songs.isEmpty || (pagedSongIDs?.count ?? 0) > 0 else { return .empty }
+        let runID = resumeCheckpoint?.runID ?? requestedRunID ?? UUID()
         let runOriginPlaylistID = resumeCheckpoint?.originPlaylistID ?? originPlaylistID
         let parts = resumeCheckpoint.map { $0.parts ?? .all } ?? requestedParts
         // 这一轮歌词要不要嵌进音频文件。没确认过的先问；续跑按开始时定下的，旧断点没记的只有知晓过才嵌入。
@@ -1449,11 +1431,11 @@ extension MusicScraperService {
             case .ask:
                 if BatchLyricsEmbeddingConsentPolicy.needsConfirmation(wouldEmbed: wouldEmbed, acknowledged: acknowledged) {
                     pendingBatchRequest = PendingBatchRequest(
-                        songs: songs, songIDs: pagedSongIDs, library: library, originPlaylistID: runOriginPlaylistID,
+                        runID: runID, songs: songs, songIDs: pagedSongIDs, library: library, originPlaylistID: runOriginPlaylistID,
                         parts: parts, forceRescrape: forceRescrape
                     )
                     pendingLyricsEmbeddingConfirmation = LyricsEmbeddingConfirmation(songCount: pagedSongIDs?.count ?? songs.count)
-                    plog("MusicScraperService: batch scrape waits for the lyrics embedding confirmation songs=\(songs.count)")
+                    plog("MusicScraperService: batch scrape waits for the lyrics embedding confirmation songs=\(pagedSongIDs?.count ?? songs.count)")
                     return .awaitingConfirmation
                 }
                 embedsLyrics = wouldEmbed
@@ -1466,7 +1448,7 @@ extension MusicScraperService {
         } ?? false
         if saveCheckpoint {
             persistScrapeCheckpoint(
-                songIDs: pagedSongIDs ?? songs.map(\.id),
+                songIDs: pagedSongIDs ?? .memory(songs.map(\.id)),
                 forceRescrape: forceRescrape,
                 runID: runID,
                 originPlaylistID: runOriginPlaylistID,
@@ -1486,7 +1468,7 @@ extension MusicScraperService {
             scrapeCheckpoint = checkpoint
             writeScrapeCheckpoint(checkpoint)
         }
-        let logicalSongCount = resumeCheckpoint?.songIDs.count ?? pagedSongIDs?.count ?? songs.count
+        let logicalSongCount = resumeCheckpoint?.songCount ?? pagedSongIDs?.count ?? songs.count
         updatedCount = resumeCheckpoint?.updatedCount ?? 0
         skippedCount = resumeCheckpoint?.skippedCount ?? 0
         failedCount = resumeCheckpoint?.failedCount ?? 0
@@ -1508,6 +1490,7 @@ extension MusicScraperService {
         activeRunID = runID
         // 这个进程已经跑过这份断点(或开了新的一轮)：之后再被打断不是闪退留下的。
         checkpointIsFromPreviousProcess = false
+        interruptedPreparation = nil
         cancelInterruptedScrapeResume()
         isScraping = true
         scrapingGeneration += 1
@@ -1517,6 +1500,9 @@ extension MusicScraperService {
             forceRescrape: forceRescrape, generation: generation
         )
         beginBackgroundTaskIfNeeded()
+        let (isPaged, openedIDs) = (pagedSongIDs != nil, pagedSongIDs?.pages)
+        let isFreshRun = resumeCheckpoint == nil, resumeIndex = resumeCheckpoint?.resumeIndex ?? 0
+        let resumedArtworkTargetIDs = resumeCheckpoint?.artworkTargetIDs
 
         scrapingTask = Task {
             var deferredForSourceFailure = false
@@ -1541,19 +1527,27 @@ extension MusicScraperService {
                 }
             }
 
+            // 交来的歌是发起那一刻的样子：一次读成此刻的，读不到的照用交来的。续跑的刚读过；还没轮到就停下的不读。
+            var latest: [String: Song] = [:]
+            if isFreshRun, !Task.isCancelled { latest = await library.currentSongsByIDOffTheMain(songs.map(\.id)) }
+            let currentSongs = songs.map { latest[$0.id] ?? $0 }
+            // 大断点先落盘再开始刮。
+            let runSongIDs = isPaged ? await scrapeIDListForRun(opened: openedIDs) : nil
+            guard !Task.isCancelled else { return }
+
             let settings = ScraperSettings.load()
             let coverRule = settings.fieldRules.request(parts: .cover, overwriteByDefault: forceRescrape || !settings.onlyFillMissingFields)
             let overwriteCover = coverRule.overwrites.contains(.cover)
-            var remoteMetadataSeeds = Self.preferredRemoteMetadataSeeds(in: songs)
-            var songFeed = ScrapeSongFeed(pendingSongs: pendingSongs, pagedIDs: pagedSongIDs, library: library,
-                                          resumeCheckpoint: resumeCheckpoint)
+            var remoteMetadataSeeds = Self.preferredRemoteMetadataSeeds(in: currentSongs)
+            var songFeed = ScrapeSongFeed(pendingSongs: requestedPendingSongs.map(Self.uniqueSongs) ?? currentSongs, idList: runSongIDs,
+                                          library: library, resumeIndex: resumeIndex)
 
             var pendingSongUpdates: [Song] = []
             var pendingSidecarOperations: [(songID: String, title: String, operation: @Sendable () async -> Void)] = []
             // 失效的本机引用不和这一批的行一起写（那一行可能带着用户编辑标记），发布之后另外摘。
             var pendingStaleClears: [StaleAssetReference] = []
             let sidecarCircuitBreaker = self.sidecarCircuitBreaker
-            var lastCompletedSongID: String?
+            var lastCompletedSong: (id: String, position: Int?)?
             var completedSongCountInBatch = 0
             var lastSongPublicationAt = ProcessInfo.processInfo.systemUptime
 
@@ -1562,7 +1556,7 @@ extension MusicScraperService {
             // at most this small idempotent batch instead of skipping metadata
             // which existed only in a task-local buffer.
             @MainActor func publishPendingSongBatch() {
-                guard let completedSongID = lastCompletedSongID else { return }
+                guard let completedSong = lastCompletedSong else { return }
                 if !pendingSongUpdates.isEmpty {
                     library.replaceSongs(Self.rebasedOntoLatestUserEdits(pendingSongUpdates, in: library))
                 }
@@ -1587,14 +1581,14 @@ extension MusicScraperService {
                 pendingSongUpdates.removeAll(keepingCapacity: true)
                 pendingSidecarOperations.removeAll(keepingCapacity: true)
                 pendingStaleClears.removeAll(keepingCapacity: true)
-                lastCompletedSongID = nil
+                lastCompletedSong = nil
                 completedSongCountInBatch = 0
                 lastSongPublicationAt = ProcessInfo.processInfo.systemUptime
-                advanceScrapeCheckpoint(afterCompleting: completedSongID)
+                advanceScrapeCheckpoint(afterCompleting: completedSong.id, at: completedSong.position)
             }
 
             // Phase 1: Scrape song metadata + write sidecar files
-            while let song = songFeed.next() {
+            while let song = await songFeed.next() {
                 if let batch = songFeed.takeNewBatch() { remoteMetadataSeeds = Self.preferredRemoteMetadataSeeds(in: batch) }
                 guard !Task.isCancelled else { return }
                 await waitForSidecarBacklog()
@@ -1607,9 +1601,9 @@ extension MusicScraperService {
                     // instead of silently skipping task-local mutations.
                     if completedCurrentSong, !Task.isCancelled {
                         if pendingSongUpdates.isEmpty, pendingSidecarOperations.isEmpty, pendingStaleClears.isEmpty {
-                            advanceScrapeCheckpoint(afterCompleting: song.id)
+                            advanceScrapeCheckpoint(afterCompleting: song.id, at: songFeed.lastPosition)
                         } else {
-                            lastCompletedSongID = song.id
+                            lastCompletedSong = (song.id, songFeed.lastPosition)
                             completedSongCountInBatch += 1
                             if pendingSongUpdates.count >= Self.songPublicationBatchSize
                                 || completedSongCountInBatch >= Self.songPublicationBatchSize
@@ -1702,7 +1696,7 @@ extension MusicScraperService {
                     }
                 } catch let outage as BatchScrapeSourceUnavailable {
                     publishPendingSongBatch()
-                    deferSongUntilProviderRetry(song.id, retryAfter: outage.retryAfter)
+                    deferSongUntilProviderRetry(song.id, at: songFeed.lastPosition, retryAfter: outage.retryAfter)
                     deferredForSourceFailure = true
                     plog("Batch scrape deferred: sources unavailable at \(min(processedCount, songTotalCount))/\(songTotalCount); '\(song.title)' moved to the end, remaining checkpoint preserved")
                     return
@@ -1718,8 +1712,12 @@ extension MusicScraperService {
                 completedCurrentSong = true
             }
 
+            // 等下一批的时候被停下：没读完，不能往下当成歌都做完了。
+            guard !Task.isCancelled else { return }
             if songFeed.failed {
                 publishPendingSongBatch()
+                // 停在这里等续跑：已做完的位置落盘，之后进程没了也从这儿接着。
+                if let checkpoint = scrapeCheckpoint { writeScrapeCheckpoint(checkpoint) }
                 stoppedByReadFailure = true
                 MusicLibrary.reportWholeCollectionReadFailure("batch scrape song read")
                 return
@@ -1733,10 +1731,15 @@ extension MusicScraperService {
             guard !Task.isCancelled else { return }
             // 只补歌词的一轮不碰专辑 / 艺人封面。
             if parts.contains(.cover), coverRule.fields.contains(.cover) {
-                await scrapeAlbumAndArtistArtworkPhase(
-                    songs: songs, songIDs: pagedSongIDs, library: library, overwriteCover: overwriteCover,
-                    resumedTargetIDs: resumeCheckpoint?.artworkTargetIDs
+                let finished = await scrapeAlbumAndArtistArtworkPhase(
+                    songs: currentSongs, songIDs: runSongIDs, library: library, overwriteCover: overwriteCover,
+                    resumedTargetIDs: resumedArtworkTargetIDs
                 )
+                // 歌都做完了，封面的范围没读出来：断点停在歌的末尾留着，续跑直接接这一阶段。
+                guard finished else {
+                    stoppedByReadFailure = true
+                    return
+                }
             }
 
             // 这一轮自己发起的写回音乐源（嵌入、旁路文件）做完才算完成，结果要算进完成提示。
@@ -1747,51 +1750,48 @@ extension MusicScraperService {
     }
 
     /// 第二阶段：补专辑封面和艺人图。从批量刮削的任务里拆出来，阶段之后还要等这一轮的写回。
+    /// 返回 false：范围读不出来（已提示），或途中被停下 —— 这一阶段没做，不能当成做完。
     private func scrapeAlbumAndArtistArtworkPhase(
         songs: [Song],
-        songIDs pagedSongIDs: [String]? = nil,
+        songIDs pagedSongIDs: ScrapeIDList? = nil,
         library: MusicLibrary,
         overwriteCover: Bool,
         resumedTargetIDs: [String]?
-    ) async {
+    ) async -> Bool {
         let assetStore = MetadataAssetStore.shared
-        guard let (albumsInScope, artistsInScope) = Self.artworkScope(of: songs, orSongIDs: pagedSongIDs, in: library) else { return }
-
-        let targetIDs: [String]
-        if let resumedTargetIDs {
-            targetIDs = resumedTargetIDs
-        } else {
-            let albumIDs = albumsInScope.compactMap { album -> String? in
-                guard overwriteCover || !Self.albumHasArtwork(album.id, in: library) else { return nil }
-                return Self.albumArtworkTargetID(album.id)
+        let resumedTargets = resumedTargetIDs.map { Set($0) }
+        guard let scope = await Self.artworkScope(
+            of: songs, orSongIDs: pagedSongIDs, in: library,
+            keepsAlbum: { id in
+                if let resumedTargets { return resumedTargets.contains(Self.albumArtworkTargetID(id)) }
+                if overwriteCover { return true }
+                return try await !Self.albumHasArtwork(id, in: library)
+            },
+            keepsArtist: { id in
+                if let resumedTargets { return resumedTargets.contains(Self.artistArtworkTargetID(id)) }
+                return overwriteCover || !MetadataAssetStore.shared.hasArtistImage(forArtistID: id)
             }
-            let artistIDs = artistsInScope.compactMap { artist -> String? in
-                guard overwriteCover || !assetStore.hasArtistImage(forArtistID: artist.id) else { return nil }
-                return Self.artistArtworkTargetID(artist.id)
-            }
-            targetIDs = albumIDs + artistIDs
-        }
+        ), !Task.isCancelled else { return false }
 
+        let scopeTargetIDs = scope.albums.map { Self.albumArtworkTargetID($0.id) }
+            + scope.artists.map { Self.artistArtworkTargetID($0.id) }
+        let targetIDs = resumedTargetIDs ?? scopeTargetIDs
         let targetIDSet = Set(targetIDs)
+        // 新的一轮刚按「缺不缺」挑过；续跑的目标是上次挑的，这段时间里可能已经有了。
         var availableIDs = Set<String>()
-        if !overwriteCover {
-            for targetID in targetIDs {
-                if Self.isArtworkAvailable(targetID: targetID, in: assetStore, library: library) {
+        if !overwriteCover, resumedTargetIDs != nil {
+            for (index, targetID) in targetIDs.enumerated() {
+                if index.isMultiple(of: Self.artworkCheckSlice) { await Task.yield() }
+                guard !Task.isCancelled else { return false }
+                if await Self.isArtworkAvailable(targetID: targetID, in: assetStore, library: library) {
                     availableIDs.insert(targetID)
                 }
             }
+            guard !Task.isCancelled else { return false }
         }
 
-        let albumsNeedingCover = albumsInScope.filter { album in
-            let targetID = Self.albumArtworkTargetID(album.id)
-            return targetIDSet.contains(targetID)
-                && (overwriteCover || !availableIDs.contains(targetID))
-        }
-        let artistsNeedingImage = artistsInScope.filter { artist in
-            let targetID = Self.artistArtworkTargetID(artist.id)
-            return targetIDSet.contains(targetID)
-                && (overwriteCover || !availableIDs.contains(targetID))
-        }
+        let albumsNeedingCover = scope.albums.filter { !availableIDs.contains(Self.albumArtworkTargetID($0.id)) }
+        let artistsNeedingImage = scope.artists.filter { !availableIDs.contains(Self.artistArtworkTargetID($0.id)) }
         let pendingTargetIDs = Set(
             albumsNeedingCover.map { Self.albumArtworkTargetID($0.id) }
                 + artistsNeedingImage.map { Self.artistArtworkTargetID($0.id) }
@@ -1814,125 +1814,7 @@ extension MusicScraperService {
             artistsNeedingImage: artistsNeedingImage,
             forceRescrape: overwriteCover
         )
-    }
-
-    private func persistScrapeCheckpoint(
-        songIDs: [String],
-        forceRescrape: Bool,
-        runID: UUID,
-        originPlaylistID: String?,
-        parts: ScrapeParts,
-        embedsLyrics: Bool
-    ) {
-        var checkpoint = ScrapeCheckpoint(
-            songIDs: songIDs,
-            forceRescrape: forceRescrape,
-            nextSongIndex: 0,
-            updatedCount: 0,
-            skippedCount: 0,
-            failedCount: 0,
-            artworkTargetIDs: nil,
-            runID: runID,
-            originPlaylistID: originPlaylistID,
-            parts: parts == .all ? nil : parts,
-            tally: BatchScrapeTally(),
-            tallyIsPartial: false,
-            embedsLyrics: embedsLyrics
-        )
-        checkpoint.largeIDs = ScrapeIDsFile.writeIfLarge(songIDs, runID: runID, beside: scrapeCheckpointURL)
-        scrapeCheckpoint = checkpoint
-        writeScrapeCheckpoint(checkpoint)
-    }
-
-    private func writeScrapeCheckpoint(_ checkpoint: ScrapeCheckpoint) {
-        guard let data = try? JSONEncoder().encode(checkpoint.persisted) else { return }
-        try? data.write(to: scrapeCheckpointURL, options: .atomic)
-    }
-
-    private func advanceScrapeCheckpoint(afterCompleting songID: String) {
-        // Songs complete in checkpoint order: look from the resume point first
-        // instead of scanning the whole (possibly whole-library) list per song.
-        guard var checkpoint = scrapeCheckpoint else { return }
-        let resumePoint = min(checkpoint.nextSongIndex, checkpoint.songIDs.count)
-        guard let completedIndex = checkpoint.songIDs[resumePoint...].firstIndex(of: songID)
-                ?? checkpoint.songIDs[..<resumePoint].firstIndex(of: songID) else { return }
-
-        checkpoint.nextSongIndex = min(completedIndex + 1, checkpoint.songIDs.count)
-        checkpoint.updatedCount = updatedCount
-        checkpoint.skippedCount = skippedCount
-        checkpoint.failedCount = failedCount
-        checkpoint.tally = tally
-        scrapeCheckpoint = checkpoint
-
-        // Network scraping is much slower than this write, but avoid rewriting
-        // a potentially large ID list after every track. Expiration handling
-        // flushes the latest in-memory index before cancelling.
-        if completedIndex.isMultiple(of: 10) || completedIndex == checkpoint.songIDs.count - 1 {
-            writeScrapeCheckpoint(checkpoint)
-        }
-    }
-
-    /// 整批因源不可用挂起时,把卡住的这首挪到剩余队列最后:续跑先刮别的歌,
-    /// 只因为这一首的问题时不会让后面的歌一直轮不到。它不算失败,轮到时照常再刮。
-    private func deferSongUntilProviderRetry(_ songID: String, retryAfter: TimeInterval) {
-        guard var checkpoint = scrapeCheckpoint else { return }
-        let reordered = Self.songIDsMovingDeferredSongToEnd(
-            songID, in: checkpoint.songIDs, resumeIndex: checkpoint.nextSongIndex
-        )
-        checkpoint.nextProviderRetry = Date().addingTimeInterval(max(30, retryAfter))
-        checkpoint.songIDs = reordered
-        checkpoint.rewriteLargeIDsFile(beside: scrapeCheckpointURL)
-        scrapeCheckpoint = checkpoint
-        writeScrapeCheckpoint(checkpoint)
-    }
-
-    nonisolated static func songIDsMovingDeferredSongToEnd(
-        _ songID: String, in songIDs: [String], resumeIndex: Int
-    ) -> [String] {
-        let resumePoint = min(max(resumeIndex, 0), songIDs.count)
-        guard let index = songIDs[resumePoint...].firstIndex(of: songID),
-              index < songIDs.count - 1 else { return songIDs }
-        var reordered = songIDs
-        reordered.remove(at: index)
-        reordered.append(songID)
-        return reordered
-    }
-
-    /// Commits the completed song phase even when a resumed target no longer
-    /// has a pending local row. A checkpoint at songIDs.count intentionally
-    /// resumes directly into derived artwork work without replaying a sentinel
-    /// song and double-counting its outcome.
-    private func finishScrapeSongPhaseCheckpoint() {
-        guard var checkpoint = scrapeCheckpoint else { return }
-        checkpoint.nextSongIndex = checkpoint.songIDs.count
-        checkpoint.updatedCount = updatedCount
-        checkpoint.skippedCount = skippedCount
-        checkpoint.failedCount = failedCount
-        checkpoint.tally = tally
-        scrapeCheckpoint = checkpoint
-        writeScrapeCheckpoint(checkpoint)
-    }
-
-    private func updateArtworkCheckpoint(forceWrite: Bool = false) {
-        guard var checkpoint = scrapeCheckpoint else { return }
-        checkpoint.artworkTargetIDs = artworkTargetIDs
-        checkpoint.tally = tally
-        scrapeCheckpoint = checkpoint
-
-        // The checkpoint includes the complete song-ID list, which can be large.
-        // Keep in-memory results exact for lifecycle cancellation, and only flush
-        // periodically during normal artwork work to avoid avoidable disk churn.
-        if forceWrite
-            || artworkProcessedCount.isMultiple(of: 10)
-            || artworkProcessedCount == artworkTotalCount {
-            writeScrapeCheckpoint(checkpoint)
-        }
-    }
-
-    private func clearScrapeCheckpoint() {
-        ScrapeIDsFile.removeAll(beside: scrapeCheckpointURL, keeping: nil)
-        scrapeCheckpoint = nil
-        try? FileManager.default.removeItem(at: scrapeCheckpointURL)
+        return true
     }
 
     /// Tracks every unstructured sidecar write so lifecycle cancellation can
@@ -2039,10 +1921,14 @@ extension MusicScraperService {
             currentSongTitle = String(localized: "scraping_album_covers")
             for album in albumsNeedingCover {
                 guard !Task.isCancelled else { return }
-                if !forceRescrape, Self.albumHasArtwork(album.id, in: library) {
+                if !forceRescrape, await Self.isArtworkAvailable(
+                    targetID: Self.albumArtworkTargetID(album.id), in: assetStore, library: library
+                ) {
+                    guard !Task.isCancelled else { return }
                     recordArtworkResult(isAvailable: true)
                     continue
                 }
+                guard !Task.isCancelled else { return }
                 currentSongTitle = album.title
                 _ = await artworkService.fetchAlbumCover(
                     albumTitle: album.title, artistName: album.artistName, albumID: album.id
@@ -2058,7 +1944,8 @@ extension MusicScraperService {
         if !artistsNeedingImage.isEmpty {
             plog("🎨 Scraping images for \(artistsNeedingImage.count) artists...")
             currentSongTitle = String(localized: "scraping_artist_images")
-            for artist in artistsNeedingImage {
+            for (index, artist) in artistsNeedingImage.enumerated() {
+                if index.isMultiple(of: Self.artworkCheckSlice) { await Task.yield() }
                 guard !Task.isCancelled else { return }
                 // Apple 目录里的歌手照片只在显示时现取、不存盘，批量补全不再去取；这里只记音乐源给的头像在不在。
                 currentSongTitle = artist.name
@@ -2069,36 +1956,12 @@ extension MusicScraperService {
         }
     }
 
-    private static func albumArtworkTargetID(_ albumID: String) -> String {
+    private nonisolated static func albumArtworkTargetID(_ albumID: String) -> String {
         "album:\(albumID)"
     }
 
-    private static func artistArtworkTargetID(_ artistID: String) -> String {
+    private nonisolated static func artistArtworkTargetID(_ artistID: String) -> String {
         "artist:\(artistID)"
-    }
-
-    private static func isArtworkAvailable(
-        targetID: String,
-        in assetStore: MetadataAssetStore,
-        library: MusicLibrary
-    ) -> Bool {
-        if targetID.hasPrefix("album:") {
-            return albumHasArtwork(String(targetID.dropFirst(6)), in: library)
-        }
-        if targetID.hasPrefix("artist:") {
-            return assetStore.hasArtistImage(forArtistID: String(targetID.dropFirst(7)))
-        }
-        return false
-    }
-
-    static func albumHasArtwork(_ albumID: String, in library: MusicLibrary) -> Bool {
-        if library.preferredArtworkSong(forAlbumID: albumID)?.coverArtFileName?.isEmpty == false {
-            return true
-        }
-        let presentation = library.artworkPresentation(for: LibraryArtworkOwner(kind: .album, id: albumID))
-        return presentation.uploadedContentID != nil
-            || presentation.selectedSong?.coverArtFileName?.isEmpty == false
-            || MetadataAssetStore.shared.hasAlbumCover(forAlbumID: albumID)
     }
 
     private func recordArtworkResult(isAvailable: Bool) {

@@ -3225,7 +3225,7 @@ struct SongListView: View {
             }
         }
 
-        /// 导出、批量加入歌单、批量刮削这些要拿 `[Song]` 的显式动作:在主线程外分批读目录(`SongListHeaderSongs`),
+        /// 导出、批量加入歌单这些要拿 `[Song]` 的显式动作(批量刮削只交 id):在主线程外分批读目录(`SongListHeaderSongs`),
         /// 目录答不了时占用一次模型再取,不在主线程逐首查。
         func withVisibleSongs(playableOnly: Bool, _ body: @escaping @MainActor ([Song]) -> Void) {
             withVisibleSongIDs { ids in
@@ -3289,8 +3289,8 @@ struct SongListView: View {
                         showNoScraperSourceAlert = true
                         return
                     }
-                    withVisibleSongs(playableOnly: false) { songs in
-                        scraperService.scrapeMissingMetadata(songs: songs, in: library)
+                    withVisibleSongIDs { ids in
+                        scraperService.scrapeMissingMetadata(songIDs: ids, in: library)
                     }
                 },
                 .init(icon: "square.and.arrow.up",

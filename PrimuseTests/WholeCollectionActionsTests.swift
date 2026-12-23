@@ -289,7 +289,7 @@ final class PlaylistBatchActionsTests: LibraryReleasedTwinTestCase {
         var feed = ScrapeSongFeed(pendingSongs: [], pagedIDs: ids, library: library, resumeIndex: 0)
         var visited: [String] = []
         var batchSizes: [Int] = []
-        while let song = feed.next() {
+        while let song = await feed.next() {
             if let batch = feed.takeNewBatch() { batchSizes.append(batch.count) }
             visited.append(song.id)
         }
@@ -299,8 +299,10 @@ final class PlaylistBatchActionsTests: LibraryReleasedTwinTestCase {
 
         // 续跑:从做完的位置接着,不从头来。
         var resumed = ScrapeSongFeed(pendingSongs: [], pagedIDs: ids, library: library, resumeIndex: LibraryScale.maxMaterializedRows)
-        XCTAssertEqual(resumed.next()?.id, ids.last)
-        XCTAssertNil(resumed.next())
+        let rest = await resumed.next()
+        XCTAssertEqual(rest?.id, ids.last)
+        let end = await resumed.next()
+        XCTAssertNil(end)
         XCTAssertFalse(resumed.failed)
     }
 
@@ -309,7 +311,7 @@ final class PlaylistBatchActionsTests: LibraryReleasedTwinTestCase {
         VisibleSongIDPager.failsReadAt = { $0 > 0 }
         var feed = ScrapeSongFeed(pendingSongs: [], pagedIDs: ids, library: library, resumeIndex: 0)
         var visited = 0
-        while feed.next() != nil { visited += 1 }
+        while await feed.next() != nil { visited += 1 }
         XCTAssertEqual(visited, LibraryScale.maxMaterializedRows, "the first batch is handed out")
         XCTAssertTrue(feed.failed, "the unread rest is not 'the end of the playlist'")
     }
@@ -318,7 +320,7 @@ final class PlaylistBatchActionsTests: LibraryReleasedTwinTestCase {
         let (library, all, _) = try await playlistIDs("pb-feed-array", count: 4)
         var feed = ScrapeSongFeed(pendingSongs: all, pagedIDs: nil, library: library, resumeIndex: 0)
         var visited: [String] = []
-        while let song = feed.next() {
+        while let song = await feed.next() {
             XCTAssertNil(feed.takeNewBatch(), "the array entry keeps its whole-run duplicate seeds")
             visited.append(song.id)
         }
@@ -375,15 +377,9 @@ final class PlaylistBatchActionsTests: LibraryReleasedTwinTestCase {
             )
             guard case .started(_, let count) = result else { return XCTFail("expected a started run, got \(result)") }
             XCTAssertEqual(count, 7, "one run, one progress for the whole playlist")
-            let written = try XCTUnwrap(JSONSerialization.jsonObject(
-                with: Data(contentsOf: run.checkpointDirectory.appendingPathComponent("scrape-checkpoint.json"))
-            ) as? [String: Any])
-            XCTAssertEqual(written["songIDs"] as? [String], [], "the progress checkpoint does not carry the ids")
-            XCTAssertEqual((written["largeIDs"] as? [String: Any])?["count"] as? Int, 7, "…only the name and count of the ids file")
-            XCTAssertEqual(ScrapeIDsFile.writeCount - writesBefore, 1, "the ids are written once per run")
-            XCTAssertEqual(idsFiles(run).count, 1)
+            XCTAssertTrue(run.service.isScraping, "busy from the tap on, while the songs are still being read")
             await run.service.waitUntilScrapeIdle()
-            XCTAssertEqual(ScrapeIDsFile.writeCount - writesBefore, 1, "…and not again with the progress checkpoints")
+            XCTAssertEqual(ScrapeIDsFile.writeCount - writesBefore, 1, "the ids are written once per run, not with the progress checkpoints")
             XCTAssertTrue(idsFiles(run).isEmpty, "the ids file goes with the checkpoint when the run completes")
             XCTAssertEqual(run.service.lastCompletion?.processedSongCount, 7)
             XCTAssertFalse(run.service.hasPendingScrape)
@@ -403,7 +399,13 @@ final class PlaylistBatchActionsTests: LibraryReleasedTwinTestCase {
             XCTAssertNil(run.service.lastCompletion, "a run that could not read its songs is not reported as complete")
             XCTAssertTrue(run.service.hasPendingScrape, "the checkpoint stays so the rest can be resumed")
             XCTAssertEqual(run.service.processedCount, 3, "only the first batch was done")
-            XCTAssertEqual(idsFiles(run).count, 1, "the ids file stays with the kept checkpoint")
+            let written = try XCTUnwrap(JSONSerialization.jsonObject(
+                with: Data(contentsOf: run.checkpointDirectory.appendingPathComponent("scrape-checkpoint.json"))
+            ) as? [String: Any])
+            XCTAssertEqual(written["songIDs"] as? [String], [], "the progress checkpoint does not carry the ids")
+            let largeIDs = try XCTUnwrap(written["largeIDs"] as? [String: Any])
+            XCTAssertEqual(largeIDs["count"] as? Int, 7, "…only the name and count of the ids file")
+            XCTAssertEqual(idsFiles(run), [largeIDs["name"] as? String].compactMap { $0 }, "the ids file stays with the kept checkpoint")
 
             VisibleSongIDPager.failsReadAt = nil
             run.service.resumePendingScrape(in: run.library)
