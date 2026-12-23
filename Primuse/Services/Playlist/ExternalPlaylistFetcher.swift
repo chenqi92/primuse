@@ -525,7 +525,8 @@ struct ExternalPlaylistFetcher: Sendable {
 extension MusicLibrary {
     /// 只在曲库发生变化时补读已知的网易云数字 ID，不把本地歌名、路径发给平台。
     func retryMissingNetEaseDetails(in entries: [String: PlaylistPendingEntry], fetcher: ExternalPlaylistFetcher = .init()) {
-        guard netEaseDetailsRetry == nil, Date() >= nextNetEaseDetailsRetry,
+        guard netEaseDetailsRetry == nil,
+              Date().timeIntervalSinceReferenceDate >= nextNetEaseDetailsRetry.timeIntervalSinceReferenceDate,
               !OfflineModeState.decode(UserDefaults.standard.data(forKey: OfflineModeState.storageKey)).isGlobalOffline
         else { return }
         var ids = Set<String>()

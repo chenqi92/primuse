@@ -106,7 +106,7 @@ extension MusicSessionMemoryStore {
 
     func save(_ memory: Memory) {
         #if os(iOS)
-        if let saved = carPlaySingle, saved.savedAt <= memory.savedAt { saveCarPlaySingle(nil) }
+        if let saved = carPlaySingle, saved.savedAt.timeIntervalSinceReferenceDate <= memory.savedAt.timeIntervalSinceReferenceDate { saveCarPlaySingle(nil) }
         #endif
         revision &+= 1
         self.memory = memory

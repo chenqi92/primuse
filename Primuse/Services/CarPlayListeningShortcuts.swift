@@ -134,11 +134,12 @@ enum CarPlayListeningShortcuts {
             let feed = podcasts.mostRecentInProgress
             if let saved = player.rememberedPodcastQueueSummary,
                let date = PodcastQueueMemoryStore.shared.memory?.savedAt,
-               date >= (feed?.updatedAt ?? .distantPast), date >= (local?.lastListenedAt ?? .distantPast),
+               date.timeIntervalSinceReferenceDate >= (feed?.updatedAt ?? .distantPast).timeIntervalSinceReferenceDate,
+               date.timeIntervalSinceReferenceDate >= (local?.lastListenedAt ?? .distantPast).timeIntervalSinceReferenceDate,
                podcasts.episode(id: saved.lead.id) != nil || library.visibleSong(id: saved.lead.id) != nil {
                 return Entry(space: space, destination: .podcastQueue, detail: summary(saved.lead.title, saved.lead.subtitle))
             }
-            if let feed, feed.updatedAt >= (local?.lastListenedAt ?? .distantPast) {
+            if let feed, feed.updatedAt.timeIntervalSinceReferenceDate >= (local?.lastListenedAt ?? .distantPast).timeIntervalSinceReferenceDate {
                 return Entry(space: space, destination: .episode(feed.episode), detail: summary(feed.episode.title, feed.show.title))
             }
             if let local {
