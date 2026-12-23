@@ -911,7 +911,7 @@ final class WholeLibraryScrapeTests: LibraryReleasedTwinTestCase {
 
 /// 一段一段地量:主线程上两次应声之间最长隔了多久,进程占用的起点、峰值和终点。
 @MainActor
-private final class LoadWatch {
+final class LoadWatch {
     private final class Peak: @unchecked Sendable {
         private let lock = NSLock()
         private var bytes: UInt64 = 0
@@ -971,7 +971,7 @@ private final class LoadWatch {
 }
 
 /// 记下搜过哪些歌名,一律答「没有结果」;`isOffline` 时每次都超时。
-private actor YearSearchProbe: MusicScraper {
+actor YearSearchProbe: MusicScraper {
     let type = MusicScraperType.itunes
     private let isOffline: Bool
     private(set) var queries: [String] = []

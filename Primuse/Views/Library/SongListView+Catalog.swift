@@ -273,6 +273,56 @@ extension SongListCatalogList {
         }
     }
 
+    /// 刮削眼前这份列表缺的元数据:只交行号,多少首都不拼成整串 id。没有列表可交时提示读取失败。
+    @discardableResult
+    func scrapeMissingMetadata(
+        with service: MusicScraperService, in library: MusicLibrary
+    ) -> MusicScraperService.BatchScrapeStartResult {
+        guard let rows = rowsForScraping() else {
+            LibraryReadFailureNotice.show()
+            return .readFailed
+        }
+        return service.scrapeMissingMetadata(displayedRows: rows, in: library)
+    }
+
+    /// 眼前这一份交给批量刮削的样子。认定的是此刻这个列表模型:之后页面换了排序或筛选,交出去的不跟着变。
+    func rowsForScraping() -> ScrapeDisplayedRows? {
+        guard let entry = current else { return nil }
+        let model = entry.model
+        return ScrapeDisplayedRows(scope: entry.key.scope, count: model.count) {
+            await Self.displayedRowids(of: model)
+        }
+    }
+
+    /// 整列行号,按显示的先后。一段一段取,段与段之间让出主线程;途中这份列表重查过(行号换了)就从头取新的那一份,
+    /// 不把两份拼在一起。取消时为 nil。
+    static func displayedRowids(
+        of model: LibraryListModel<LibrarySongListQuery>,
+        pause: @MainActor () async -> Void = { await Task.yield() }
+    ) async -> ContiguousArray<Int32>? {
+        let segment = MusicLibrary.scrapeBatchSize
+        var rowids = ContiguousArray<Int32>()
+        rowids.reserveCapacity(model.count)
+        var generation = model.listGeneration
+        var index = 0
+        while index < model.count {
+            let end = min(model.count, index + segment)
+            for position in index..<end {
+                if let rowid = model.rowid(at: position) { rowids.append(rowid) }
+            }
+            index = end
+            guard index < model.count else { break }
+            await pause()
+            if Task.isCancelled { return nil }
+            if model.listGeneration != generation {
+                generation = model.listGeneration
+                rowids.removeAll(keepingCapacity: true)
+                index = 0
+            }
+        }
+        return rowids
+    }
+
     /// 按行号区间解析歌曲 id（不触发中间未加载分页的物化，支持跨页 Shift 区间多选）。
     func orderedSongIDs(in range: ClosedRange<Int>) async -> [String]? {
         guard let entry = current, let reader else { return nil }

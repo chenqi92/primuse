@@ -8,6 +8,8 @@ struct ScrapePreparationRequest {
         case visibleMusic
         /// 页面上那一列的 id,按给的顺序。
         case songIDs([String])
+        /// 页面从曲库目录列出的那一列,按显示的先后。
+        case displayedRows(ScrapeDisplayedRows)
         /// 一张歌单的可见成员。装得进一批时按页面上看到的先后(`displayedIDs`),否则按歌单顺序。
         case playlist(id: String, displayedIDs: [String]?)
     }
@@ -21,7 +23,17 @@ struct ScrapePreparationRequest {
     var lyricsEmbedding: MusicScraperService.BatchLyricsEmbedding = .ask
 }
 
-/// 读出来的范围:装得进一批的是歌,比一批多的只有 id(整库的那一串直接在文件里,不进内存)。
+/// 页面上从目录列出的一列。排序、查找、来源都已经体现在行号的先后里,这里只记范围和怎么取行号,不带整串 id。
+struct ScrapeDisplayedRows {
+    /// 换成 id 时再按它核一遍:这期间删掉、停用的不算在内。
+    let scope: LibrarySongScope
+    /// 点下去时页面上的首数。
+    let count: Int
+    /// 整列行号(4 字节一行),按显示的先后。nil 是取的途中被取消。
+    let rowids: @MainActor () async -> ContiguousArray<Int32>?
+}
+
+/// 读出来的范围:装得进一批的是歌,比一批多的只有 id(整库和页面上从目录列出的那一串直接在文件里,不进内存)。
 enum ScrapeSelection {
     case songs([Song])
     case songIDs(ScrapeIDList)
@@ -43,6 +55,13 @@ extension MusicScraperService {
     func scrapeMissingMetadata(songIDs: [String], in library: MusicLibrary) -> BatchScrapeStartResult {
         guard !songIDs.isEmpty else { return .empty }
         return prepareScraping(ScrapePreparationRequest(scope: .songIDs(songIDs)), songCount: songIDs.count, in: library)
+    }
+
+    /// 同上,页面的列表来自曲库目录时用:交的是行号,id 在主线程外一批一批读、直接写进文件。
+    @discardableResult
+    func scrapeMissingMetadata(displayedRows rows: ScrapeDisplayedRows, in library: MusicLibrary) -> BatchScrapeStartResult {
+        guard rows.count > 0 else { return .empty }
+        return prepareScraping(ScrapePreparationRequest(scope: .displayedRows(rows)), songCount: rows.count, in: library)
     }
 
     /// 整库刮削只管音乐:有声内容按章节名去音乐库里匹配只会把书弄乱。单独选中的有声条目仍照常刮。
@@ -164,7 +183,7 @@ extension MusicLibrary {
     /// 一批几首,也是「装进数组还是只拿 id」的界线。
     static var scrapeBatchSize: Int { wholeCollectionBatchSize(VisibleSongIDPager.batchSize) }
 
-    /// `checkpointURL`:整库比一批多时,id 文件写在这份断点旁边。
+    /// `checkpointURL`:整库或页面上那一列比一批多时,id 文件写在这份断点旁边。
     func scrapeSelection(
         _ scope: ScrapePreparationRequest.Scope, beside checkpointURL: URL
     ) async -> ScrapeSelection? {
@@ -175,6 +194,9 @@ extension MusicLibrary {
             ids = all
         case .songIDs(let displayed):
             ids = .memory(await Self.uniqueIDsOffTheMain(displayed))
+        case .displayedRows(let rows):
+            guard let displayed = await displayedScrapeIDs(rows, beside: checkpointURL) else { return nil }
+            ids = displayed
         case .playlist(let playlistID, let displayedIDs):
             let members = await Self.uniqueIDsOffTheMain(playlistMemberIDs(playlistID))
             guard let visible = await visibleSongIDsOffTheMain(among: members) else { return nil }
@@ -253,6 +275,38 @@ extension MusicLibrary {
         return await visibleScrapeIDs(among: all, beside: checkpointURL)
     }
 
+    /// 页面上从目录列出的那一列的 id,先后不变:行号一批一批换成 id,边换边写。装得进一批的留在内存,多的进断点旁边的 id 文件,
+    /// 手里只有行号和这一批 id。目录里已经没有的、不在页面范围里的跳过;本机移除的等读歌的时候再核,与按 id 交来的一样。
+    private func displayedScrapeIDs(_ rows: ScrapeDisplayedRows, beside checkpointURL: URL) async -> ScrapeIDList? {
+        guard let rowids = await rows.rowids(),
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let scope = rows.scope
+        let batchSize = Self.scrapeBatchSize
+        do {
+            return try await Self.scrapeRead { isCancelled in
+                let writer = ScrapeIDsWriter(beside: checkpointURL, inlineLimit: batchSize)
+                var start = 0
+                while start < rowids.count {
+                    if isCancelled() { throw CancellationError() }
+                    let end = min(rowids.count, start + batchSize)
+                    let ids = try lookup.catalog.songIDs(atRowids: Array(rowids[start..<end])).compactMap { $0 }
+                    let listed = try lookup.catalog.songIDs(ids, inScope: scope)
+                    for id in ids where listed.contains(id) { try writer.append(id) }
+                    start = end
+                }
+                if isCancelled() { throw CancellationError() }
+                // 读的途中整库被换掉:这一串对不上现在的曲库。
+                guard lookup.pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
+                return try writer.finish()
+            }
+        } catch is CancellationError {
+            return nil
+        } catch {
+            noteWholeLibrarySelectionFailure(error)
+            return nil
+        }
+    }
+
     /// `list` 里此刻可见的那些,先后不变。一批一批读、一批一批写到另一份;`list` 的文件没人用了就自己删。
     private func visibleScrapeIDs(among list: ScrapeIDList, beside checkpointURL: URL) async -> ScrapeIDList? {
         let writer = ScrapeIDsWriter(beside: checkpointURL, inlineLimit: Self.scrapeBatchSize)
@@ -283,7 +337,7 @@ extension MusicLibrary {
     /// 盘写不进去不是目录读失败,分开记。
     private func noteWholeLibrarySelectionFailure(_ error: Error) {
         if error is ScrapeIDsFileError {
-            plog("MusicScraperService: whole-library scrape ids file could not be written, the run does not start: \(error)")
+            plog("MusicScraperService: scrape ids file could not be written, the run does not start: \(error)")
         } else {
             noteCatalogByIDReadFailure(error)
         }

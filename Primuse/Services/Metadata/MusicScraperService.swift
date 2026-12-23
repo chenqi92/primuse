@@ -1750,7 +1750,9 @@ extension MusicScraperService {
     }
 
     /// 第二阶段：补专辑封面和艺人图。从批量刮削的任务里拆出来，阶段之后还要等这一轮的写回。
-    /// 返回 false：范围读不出来（已提示），或途中被停下 —— 这一阶段没做，不能当成做完。
+    /// 返回 false：范围或哪一页专辑读不出来（已提示），或途中被停下 —— 这一阶段没做完，断点留着，不能当成做完。
+    ///
+    /// 手里只有整串目标的 id，专辑用到哪一页读哪一页。续跑照上次挑的那一份，不再重新走一遍范围。
     private func scrapeAlbumAndArtistArtworkPhase(
         songs: [Song],
         songIDs pagedSongIDs: ScrapeIDList? = nil,
@@ -1758,63 +1760,69 @@ extension MusicScraperService {
         overwriteCover: Bool,
         resumedTargetIDs: [String]?
     ) async -> Bool {
-        let assetStore = MetadataAssetStore.shared
-        let resumedTargets = resumedTargetIDs.map { Set($0) }
-        guard let scope = await Self.artworkScope(
-            of: songs, orSongIDs: pagedSongIDs, in: library,
-            keepsAlbum: { id in
-                if let resumedTargets { return resumedTargets.contains(Self.albumArtworkTargetID(id)) }
-                if overwriteCover { return true }
-                return try await !Self.albumHasArtwork(id, in: library)
-            },
-            keepsArtist: { id in
-                if let resumedTargets { return resumedTargets.contains(Self.artistArtworkTargetID(id)) }
-                return overwriteCover || !MetadataAssetStore.shared.hasArtistImage(forArtistID: id)
-            }
-        ), !Task.isCancelled else { return false }
-
-        let scopeTargetIDs = scope.albums.map { Self.albumArtworkTargetID($0.id) }
-            + scope.artists.map { Self.artistArtworkTargetID($0.id) }
-        let targetIDs = resumedTargetIDs ?? scopeTargetIDs
-        let targetIDSet = Set(targetIDs)
-        // 新的一轮刚按「缺不缺」挑过；续跑的目标是上次挑的，这段时间里可能已经有了。
-        var availableIDs = Set<String>()
-        if !overwriteCover, resumedTargetIDs != nil {
-            for (index, targetID) in targetIDs.enumerated() {
-                if index.isMultiple(of: Self.artworkCheckSlice) { await Task.yield() }
-                guard !Task.isCancelled else { return false }
-                if await Self.isArtworkAvailable(targetID: targetID, in: assetStore, library: library) {
-                    availableIDs.insert(targetID)
-                }
-            }
-            guard !Task.isCancelled else { return false }
+        let generation = scrapingGeneration
+        // 做完、停下都放掉这一串(断点里自己带着);已经换了新的一轮时不动它的。
+        defer { if scrapingGeneration == generation || !isScraping { artworkTargetIDs = [] } }
+        var picked = resumedTargetIDs
+        if picked == nil {
+            picked = await Self.artworkTargets(of: songs, orSongIDs: pagedSongIDs, in: library, includingCovered: overwriteCover)
         }
-
-        let albumsNeedingCover = scope.albums.filter { !availableIDs.contains(Self.albumArtworkTargetID($0.id)) }
-        let artistsNeedingImage = scope.artists.filter { !availableIDs.contains(Self.artistArtworkTargetID($0.id)) }
-        let pendingTargetIDs = Set(
-            albumsNeedingCover.map { Self.albumArtworkTargetID($0.id) }
-                + artistsNeedingImage.map { Self.artistArtworkTargetID($0.id) }
-        )
+        guard let targetIDs = picked, !Task.isCancelled else { return false }
         artworkTargetIDs = targetIDs
         artworkTotalCount = targetIDs.count
-        artworkAvailableCount = availableIDs.count
-        artworkUnavailableCount = targetIDSet.subtracting(availableIDs.union(pendingTargetIDs)).count
-        artworkProcessedCount = artworkAvailableCount + artworkUnavailableCount
-        if artworkTotalCount > 0 {
-            batchPhase = .artwork
-            totalCount += artworkTotalCount
-            processedCount += artworkProcessedCount
-            updateArtworkCheckpoint(forceWrite: true)
-        }
+        (artworkAvailableCount, artworkUnavailableCount, artworkProcessedCount) = (0, 0, 0)
+        guard !targetIDs.isEmpty else { return true }
+        batchPhase = .artwork
+        totalCount += targetIDs.count
+        updateArtworkCheckpoint(forceWrite: true)
+        var savedTally = tally
+        plog("🎨 Scraping artwork for \(targetIDs.count) albums and artists...")
 
-        await scrapeAlbumAndArtistCovers(
-            in: library,
-            albumsNeedingCover: albumsNeedingCover,
-            artistsNeedingImage: artistsNeedingImage,
-            forceRescrape: overwriteCover
-        )
+        // 新的一轮刚按「缺不缺」挑过；续跑的目标是上次挑的，这段时间里可能已经有了。
+        let skipsCovered = resumedTargetIDs != nil && !overwriteCover
+        for start in stride(from: 0, to: targetIDs.count, by: Self.artworkTargetPage) {
+            let page = Array(targetIDs[start..<min(targetIDs.count, start + Self.artworkTargetPage)])
+            currentSongTitle = String(localized: page[0].hasPrefix("album:") ? "scraping_album_covers" : "scraping_artist_images")
+            let read = await Self.artworkTargetBatch(page, in: library, overwriteCover: overwriteCover, skipsCovered: skipsCovered)
+            guard !Task.isCancelled else { return false }
+            guard let batch = read else {
+                // 停在这里等续跑：目标和到此刻的分项计数落盘。
+                updateArtworkCheckpoint(forceWrite: true)
+                return false
+            }
+            recordArtworkResults(available: batch.available, unavailable: batch.unavailable, savedTally: &savedTally)
+            for album in batch.albums {
+                // 轮到它的时候再看一眼：前面几张还在搜的这段时间里，它可能已经有了。
+                var isCovered = false
+                if !overwriteCover { isCovered = (try? await Self.albumHasArtwork(album.id, in: library)) == true }
+                guard !Task.isCancelled else { return false }
+                if isCovered {
+                    recordArtworkResults(available: 1, unavailable: 0, savedTally: &savedTally)
+                    continue
+                }
+                currentSongTitle = album.title
+                _ = await ArtworkFetchService.shared.fetchAlbumCover(
+                    albumTitle: album.title, artistName: album.artistName, albumID: album.id
+                )
+                guard !Task.isCancelled else { return false }
+                let isStored = MetadataAssetStore.shared.hasAlbumCover(forAlbumID: album.id)
+                recordArtworkResults(available: isStored ? 1 : 0, unavailable: isStored ? 0 : 1, savedTally: &savedTally)
+            }
+        }
         return true
+    }
+
+    /// 一批结果一次记上，几百位艺人只刷新一次进度。这一阶段里断点只有分项计数还会变（迟到的写回）：它没变就不重写
+    /// 那份文件；id 文件还没写成的照旧催它再写。
+    private func recordArtworkResults(available: Int, unavailable: Int, savedTally: inout BatchScrapeTally) {
+        guard available + unavailable > 0 else { return }
+        processedCount += available + unavailable
+        artworkProcessedCount += available + unavailable
+        artworkAvailableCount += available
+        artworkUnavailableCount += unavailable
+        guard tally != savedTally || scrapeCheckpoint?.needsIDsFile == true else { return }
+        savedTally = tally
+        updateArtworkCheckpoint(forceWrite: true)
     }
 
     /// Tracks every unstructured sidecar write so lifecycle cancellation can
@@ -1903,76 +1911,6 @@ extension MusicScraperService {
         NoticeCenter.shared.post(NoticeDrafts.scrapeFinished(
             forceRescrape: forceRescrape, summary: completion.summaryText, songCount: completion.songCount
         ))
-    }
-
-    /// Batch-fetch album covers and artist images for items missing artwork.
-    private func scrapeAlbumAndArtistCovers(
-        in library: MusicLibrary,
-        albumsNeedingCover: [Album],
-        artistsNeedingImage: [Artist],
-        forceRescrape: Bool
-    ) async {
-        let artworkService = ArtworkFetchService.shared
-        let assetStore = MetadataAssetStore.shared
-
-        // Albums without cached cover
-        if !albumsNeedingCover.isEmpty {
-            plog("🎨 Scraping covers for \(albumsNeedingCover.count) albums...")
-            currentSongTitle = String(localized: "scraping_album_covers")
-            for album in albumsNeedingCover {
-                guard !Task.isCancelled else { return }
-                if !forceRescrape, await Self.isArtworkAvailable(
-                    targetID: Self.albumArtworkTargetID(album.id), in: assetStore, library: library
-                ) {
-                    guard !Task.isCancelled else { return }
-                    recordArtworkResult(isAvailable: true)
-                    continue
-                }
-                guard !Task.isCancelled else { return }
-                currentSongTitle = album.title
-                _ = await artworkService.fetchAlbumCover(
-                    albumTitle: album.title, artistName: album.artistName, albumID: album.id
-                )
-                guard !Task.isCancelled else { return }
-                recordArtworkResult(
-                    isAvailable: assetStore.hasAlbumCover(forAlbumID: album.id)
-                )
-            }
-        }
-
-        // Artists without cached image
-        if !artistsNeedingImage.isEmpty {
-            plog("🎨 Scraping images for \(artistsNeedingImage.count) artists...")
-            currentSongTitle = String(localized: "scraping_artist_images")
-            for (index, artist) in artistsNeedingImage.enumerated() {
-                if index.isMultiple(of: Self.artworkCheckSlice) { await Task.yield() }
-                guard !Task.isCancelled else { return }
-                // Apple 目录里的歌手照片只在显示时现取、不存盘，批量补全不再去取；这里只记音乐源给的头像在不在。
-                currentSongTitle = artist.name
-                recordArtworkResult(
-                    isAvailable: assetStore.hasArtistImage(forArtistID: artist.id)
-                )
-            }
-        }
-    }
-
-    private nonisolated static func albumArtworkTargetID(_ albumID: String) -> String {
-        "album:\(albumID)"
-    }
-
-    private nonisolated static func artistArtworkTargetID(_ artistID: String) -> String {
-        "artist:\(artistID)"
-    }
-
-    private func recordArtworkResult(isAvailable: Bool) {
-        processedCount += 1
-        artworkProcessedCount += 1
-        if isAvailable {
-            artworkAvailableCount += 1
-        } else {
-            artworkUnavailableCount += 1
-        }
-        updateArtworkCheckpoint()
     }
 
     struct ProcessedResult {
