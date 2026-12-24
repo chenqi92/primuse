@@ -1824,17 +1824,17 @@ public enum ISOBaseMediaRangeReader {
     /// moov. All subsequent reads use absolute offsets, including past 4 GiB.
     public static func read(
         head: Data,
-        fileSize: Int64,
+        fileSize: Int64, maximumMoovByteCount: Int64 = Int64(ISOBaseMediaRangeReader.maximumMetadataByteCount),
         fetch: (Int64, Int64) async throws -> Data
     ) async throws -> Data? {
-        try await readLocated(head: head, fileSize: fileSize, fetch: fetch)?.metadataFile
+        try await readLocated(head: head, fileSize: fileSize, maximumMoovByteCount: maximumMoovByteCount, fetch: fetch)?.metadataFile
     }
 
     /// 同 `read`, 另外给出 moov 的位置。顶层 box 链由 `ISOBaseMediaTopLevelBoxWalk` 走:
     /// 首段之外的 box 头每个只读一小段, moov 按 1 MB 一块读回。
     public static func readLocated(
         head: Data,
-        fileSize: Int64,
+        fileSize: Int64, maximumMoovByteCount: Int64 = Int64(ISOBaseMediaRangeReader.maximumMetadataByteCount),
         fetch: (Int64, Int64) async throws -> Data
     ) async throws -> Located? {
         guard fileSize >= 8, head.count >= 8 else { return nil }
@@ -1859,7 +1859,7 @@ public enum ISOBaseMediaRangeReader {
         var walk = ISOBaseMediaTopLevelBoxWalk(
             head: head,
             fileSize: fileSize,
-            maximumMoovByteCount: Int64(maximumMetadataByteCount),
+            maximumMoovByteCount: maximumMoovByteCount,
             maximumBoxCount: maximumAtomCount
         )
         while case .needsHeader(let offset, let count) = walk.step {

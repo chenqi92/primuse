@@ -736,9 +736,9 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
             }
             XCTAssertEqual(leftBlue, 0, "iso=\(isolated) exposed inactive descender on swept y")
             // 正在唱的字两层一起略微上浮(非隔离模式),整个字形比没唱时高一两个像素:亮色那层要盖到这一帧里字形的最底下,
-            // 字形本身也要到得了没唱时下沉笔画的位置(容上浮的 2 点)。
+            // 字形本身也要到得了没唱时下沉笔画的位置(容上浮的 3 点;下沉笔画有 7 点左右,被裁掉时差得更多)。
             XCTAssertGreaterThanOrEqual(midMaxRedY, midGlyphMaxY - 1, "iso=\(isolated) clipped swept y descender")
-            XCTAssertGreaterThanOrEqual(midGlyphMaxY, midRefMaxY - 4, "iso=\(isolated) swept y lost its descender")
+            XCTAssertGreaterThanOrEqual(midGlyphMaxY, midRefMaxY - 6, "iso=\(isolated) swept y lost its descender")
         }
 
         // 换行且第二行未唱时，第一行下沉出血不能串染到第二行顶部。

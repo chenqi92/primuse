@@ -170,26 +170,58 @@ actor ArtworkFetchService {
         return await FileMetadataReader.read(from: url).coverArtData
     }
 
-    /// 远端手动读取复用格式的标签解析器。FLAC 可越过自动扫描的文件头上限，
-    /// 尾置 moov 的 M4A 直接定位 moov；都不需要为找图下载整首音频。
+    /// 远端手动读取复用格式的标签解析器，见 `searchEmbeddedCover`。
     nonisolated static func embeddedAlbumCover(
         for song: PrimuseKit.Song, fetch: @Sendable (Int64, Int64) async throws -> Data
     ) async throws -> Data? {
+        guard case .found(let cover) = try await searchEmbeddedCover(for: song, fetch: fetch) else { return nil }
+        return cover
+    }
+
+    /// 按段读标签找封面。FLAC 可越过自动扫描的文件头上限，MP4 顺着盒头直接找到封面那一段；都不需要为找图下载整首音频。
+    /// 没找到时分清放标签的地方是不是看全了：没看全的（标签太大、不知道文件多大）不能当成文件里没有封面。
+    /// - Parameter maximumBytes: 最多读这么多字节；剩下的不够读下一段时不去读它，算没看全。
+    nonisolated static func searchEmbeddedCover(
+        for song: PrimuseKit.Song, upTo maximumBytes: Int64 = .max,
+        fetch: @Sendable (Int64, Int64) async throws -> Data
+    ) async throws -> EmbeddedCoverSearch {
+        let budget = CoverReadBudget(bytes: maximumBytes)
+        do {
+            return try await searchEmbeddedCover(for: song, within: budget) { offset, length in
+                try budget.spend(length)
+                return try await fetch(offset, length)
+            }
+        } catch is CoverReadBudget.Exceeded {
+            return .incomplete
+        }
+    }
+
+    private nonisolated static func searchEmbeddedCover(
+        for song: PrimuseKit.Song, within budget: CoverReadBudget,
+        fetch: @Sendable (Int64, Int64) async throws -> Data
+    ) async throws -> EmbeddedCoverSearch {
         let size = song.fileSize
         let prefixLength = Int64(RemoteMetadataReadPolicy.initialHeadByteCount)
         var head = Data(try await fetch(0, size > 0 ? min(size, prefixLength) : prefixLength))
-        guard !head.isEmpty else { return nil }
+        guard !head.isEmpty else { return .incomplete }
         let ext = RemoteMetadataInspectionPolicy.parserFileExtension(
             declaredFileExtension: song.fileFormat.rawValue, signature: AudioFileSignaturePolicy.inspect(head)
         )
         if ext == "flac",
            let cover = try await RemoteMetadataReadPolicy.readFLACArtwork(
                head: head, fileSize: size, fetch: fetch, decodePicture: FileMetadataReader.completeFLACPicture
-           ) { return cover }
+           ) { return .found(cover) }
         let strategy = RemoteMetadataInspectionPolicy.tailStrategy(fileExtension: ext, isExplicitReread: true)
-        if strategy == .isoBaseMedia, size > 0,
-           let tags = try await ISOBaseMediaRangeReader.read(head: head, fileSize: size, fetch: fetch) {
-            return await FileMetadataReader.read(from: tags, fileExtension: ext).coverArtData
+        if strategy == .isoBaseMedia, size > 0 {
+            let search = try await ISOBaseMediaCoverReader.read(head: head, fileSize: size, fetch: fetch)
+            guard case .incomplete = search else { return search }
+            let maximumMoov = min(budget.remainingByteCount, Int64(ISOBaseMediaRangeReader.maximumMetadataByteCount))
+            if let tags = try await ISOBaseMediaRangeReader.read(
+                head: head, fileSize: size, maximumMoovByteCount: maximumMoov, fetch: fetch
+            ) {
+                let cover = await FileMetadataReader.read(from: tags, fileExtension: ext).coverArtData
+                return cover.map(EmbeddedCoverSearch.found) ?? .absent
+            }
         }
         let maxTag = 32 * 1024 * 1024
         if let tagLength = EmbeddedTagMetadataParser.id3TagByteCount(in: head),
@@ -202,21 +234,25 @@ actor ArtworkFetchService {
             head = try await RemoteMetadataReadPolicy.extendingHead(head, to: length, fetch: fetch)
         }
         let session = FileMetadataReader.RangeReadSession()
-        if let cover = await session.read(from: head, fileExtension: ext).coverArtData { return cover }
-        guard size > head.count else { return nil }
+        if let cover = await session.read(from: head, fileExtension: ext).coverArtData { return .found(cover) }
+        guard size > head.count else { return size > 0 ? .absent : .incomplete }
         if let tags = try await EmbeddedTagMetadataParser.waveMetadataFile(head: head, fileSize: size, fetch: fetch),
            let cover = await session.read(from: head, fileExtension: ext, id3TailData: tags).coverArtData {
-            return cover
+            return .found(cover)
         }
         if strategy == .dsfOffset, let offset = EmbeddedTagMetadataParser.dsfMetadataOffset(in: head),
            offset >= 0, offset <= size - 10 {
             let header = try await fetch(offset, 10)
             guard let length = EmbeddedTagMetadataParser.id3TagByteCount(in: header),
-                  length <= maxTag, Int64(length) <= size - offset else { return nil }
+                  length <= maxTag, Int64(length) <= size - offset else { return .incomplete }
             let tag = try await fetch(offset, Int64(length))
-            return await session.read(from: head, fileExtension: ext, id3TailData: tag).coverArtData
+            let cover = await session.read(from: head, fileExtension: ext, id3TailData: tag).coverArtData
+            return cover.map(EmbeddedCoverSearch.found) ?? .absent
         }
-        guard ext != "flac", [.apeV2, .mp3ID3, .containerID3, .genericEOF].contains(strategy) else { return nil }
+        let headIsWhole = headTagsAreWhole(in: head, fileExtension: ext, fileSize: size)
+        guard ext != "flac", [.apeV2, .mp3ID3, .containerID3, .genericEOF].contains(strategy) else {
+            return headIsWhole ? .absent : .incomplete
+        }
         let count = min(size, Int64(RemoteMetadataReadPolicy.initialContainerTailByteCount))
         var tail = try await fetch(size - count, count)
         if let length = EmbeddedTagMetadataParser.expandedTailReadSize(
@@ -224,7 +260,24 @@ actor ArtworkFetchService {
         ), length > tail.count {
             tail = try await fetch(size - Int64(length), Int64(length))
         }
-        return await session.read(from: head, fileExtension: ext, id3TailData: tail).coverArtData
+        if let cover = await session.read(from: head, fileExtension: ext, id3TailData: tail).coverArtData {
+            return .found(cover)
+        }
+        return headIsWhole && tail.count < RemoteMetadataReadPolicy.maximumHeadByteCount ? .absent : .incomplete
+    }
+
+    /// 开头的标签是不是整个都在手里，和补读标签时同一套判断：标签自己写着多长的格式才说得准，别的不下结论。
+    private nonisolated static func headTagsAreWhole(in head: Data, fileExtension: String, fileSize: Int64) -> Bool {
+        let wantsMore = fileExtension == "flac"
+            ? RemoteMetadataReadPolicy.expandedFLACReadSize(fileSize: fileSize, currentData: head) != nil
+            : (EmbeddedTagMetadataParser.id3TagByteCount(in: head) ?? 0) > head.count
+        return DeferredEmbeddedArtworkPolicy.headTagStructureComplete(
+            hasDeclaredStructure: ["mp3", "flac", "ogg", "opus", "speex", "wma"].contains(fileExtension),
+            parserWantsMoreBytes: wantsMore,
+            inspectedByteCount: head.count,
+            fileSize: fileSize,
+            byteLimit: RemoteMetadataReadPolicy.maximumHeadByteCount
+        )
     }
 
     /// Fetch album cover: check cache → search online → store

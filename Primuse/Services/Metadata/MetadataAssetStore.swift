@@ -340,14 +340,9 @@ actor MetadataAssetStore {
         return "legacy:\(size):\(modified.timeIntervalSinceReferenceDate.bitPattern)"
     }
 
-    /// 封面库自己起的文件名(歌曲 ID 的哈希 + `.jpg`), 不是音乐源里的路径、网址或
-    /// 服务端的封面 ID。
+    /// 封面库自己起的文件名, 不是音乐源里的路径、网址或服务端的封面 ID。
     nonisolated static func isLocalCoverFileName(_ reference: String) -> Bool {
-        if StoredArtworkOrigin.resolve(reference) != nil { return true }
-        guard reference.hasSuffix(".jpg") else { return false }
-        let stem = reference.utf8.dropLast(4)
-        return stem.count == 32
-            && stem.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        StoredArtworkOrigin.isLocalFileName(reference)
     }
 
     /// 这个封面文件本机现在读得到: 文件在, 是 redirect 指针的话它指向的内容也在。

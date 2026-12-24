@@ -204,7 +204,7 @@ private final class MetadataBackfillWorkerWaitLatch {
 @MainActor
 @Observable
 final class MetadataBackfillService {
-    @ObservationIgnored private let artworkStore: MetadataAssetStore
+    @ObservationIgnored let artworkStore: MetadataAssetStore
 
     /// Persisted IDs whose bytes were read successfully but the expected
     /// metadata parser still produced no usable details.
@@ -224,14 +224,14 @@ final class MetadataBackfillService {
     /// 这次启动里发现不认 Range 的源(回 200 整个文件、或者连接器直说服务器忽略了 Range)。
     /// 之后它的歌只读首段, 尾部和离开头 16 MB 以外的读取不再发请求。不落盘: 服务器或代理的
     /// 配置会变, 下次启动再撞一次也只是一个不读响应体的请求; 已经记成「读不全」的行本来就不再自动重读。
-    @ObservationIgnored private var rangeIgnoringSourceIDs: Set<String> = []
+    @ObservationIgnored private(set) var rangeIgnoringSourceIDs: Set<String> = []
 
     /// Songs that parsed fine (have a usable duration) but yielded no
     /// extractable embedded artwork. Kept SEPARATE from `failedSongIDs`:
     /// a missing cover must not mark a song permanently failed (that dropped
     /// its duration update at flush and stuck it bare). These songs stay
     /// playable & recoverable; we only stop re-fetching them *for artwork*.
-    @ObservationIgnored private var artworkGivenUpIDs: MetadataBackfillFlagSet
+    @ObservationIgnored private(set) var artworkGivenUpIDs: MetadataBackfillFlagSet
 
     /// Songs whose embedded title has been checked under the metadata-title
     /// policy. Older builds intentionally kept the filename even after parsing
@@ -272,7 +272,7 @@ final class MetadataBackfillService {
     /// 用上别的设备读好标签的歌,封面按那台设备给的内容哈希分组:一组只让代表去读
     /// 文件,其余的先记进 `artworkGivenUpIDs` 等着,代表读到封面后全组指到同一份内容。
     @ObservationIgnored private var peerCoverGroups: [String: PeerCoverGroup] = [:]
-    @ObservationIgnored private var peerCoverKeyBySongID: [String: String] = [:]
+    @ObservationIgnored private(set) var peerCoverKeyBySongID: [String: String] = [:]
     /// 那台设备有内嵌歌词、本机没有缓存的歌。不为它们单独排队,播放时读一次文件。
     @ObservationIgnored private var peerLyricsPendingIDs: MetadataBackfillFlagSet
     /// 内嵌封面等露面时读一次首段的歌(见 `DeferredEmbeddedArtworkState.awaitingDisplay`)。
@@ -287,7 +287,9 @@ final class MetadataBackfillService {
     @ObservationIgnored private var deferredFLACPictureHeaders: [String: Int] = [:]
     /// 这次启动里露面读取已经读过的歌(不论结果), 滑来滑去不再读。
     @ObservationIgnored private var displayArtworkAttemptedIDs: Set<String> = []
-    @ObservationIgnored private var displayArtworkReadingIDs: Set<String> = []
+    @ObservationIgnored var displayArtworkReadingIDs: Set<String> = []
+    /// 封面文件不在本机了的歌,露面时把封面找回来(见 `recoverMissingCover`)。
+    @ObservationIgnored let missingCovers = MissingCoverRecovery()
     /// 正在放、封面等播放缓存写完的歌。缓存文件一变就看一眼, 整首到了就从里面取封面。
     @ObservationIgnored private var artworkAwaitingCacheIDs: Set<String> = []
     @ObservationIgnored private var playbackCacheArtworkObserver: NSObjectProtocol?
@@ -380,7 +382,7 @@ final class MetadataBackfillService {
     @ObservationIgnored private var cellularPromptDismissedThisSession = false
 
     let library: MusicLibrary
-    private let sourceManager: SourceManager
+    let sourceManager: SourceManager
     /// 到点的发布遇上用户在滑动时往后压, 见 `LibraryPublishTimingPolicy`。
     private let scrollActivityMonitor: UserScrollActivityMonitor
     let backfillableSourceIDs: () -> Set<String>
@@ -402,7 +404,7 @@ final class MetadataBackfillService {
     /// 集合的区别在于它跨平台、也不参与 CPU/网络预算: 那两个各自按平台裁剪过,
     /// iOS 上的文件夹书签源两边都不在, 用它们判断「能不能白读一次完整文件」
     /// 会漏掉整整一类本地源。
-    private let directFileSourceIDs: () -> Set<String>
+    let directFileSourceIDs: () -> Set<String>
     let manuallyReadableSourceIDs: () -> Set<String>
     var catalogProvidesOriginalMedia: (String) -> Bool = { _ in false }
     /// 标签读取走 URLSession 每主机连接池的源。只有一轮里的源全在这个集合里,
@@ -899,7 +901,7 @@ extension MetadataBackfillService {
     /// Hard cap for a single song's metadata backfill. Some SMB/NAS stacks can
     /// leave a READ or AVFoundation metadata load suspended indefinitely for a
     /// damaged or locked file. Let that file go and keep the queue moving.
-    private static let perSongTimeout: TimeInterval = 45
+    static let perSongTimeout: TimeInterval = 45
     /// A manual reread may materialize and probe one complete file after the
     /// bounded ranges prove insufficient.
     private static let explicitRereadTimeout: TimeInterval = 180
@@ -1116,8 +1118,8 @@ extension MetadataBackfillService {
             if !library.isUsable { library.onUsable { [weak self] in Task { await self?.clearEvictedArtworkReferences(refs) } } }
             return
         }
-        let ids = await replaceMatchingSongsInCatalog(using: stream) { song in
-            guard let ref = song.coverArtFileName, !ref.isEmpty, refs.contains(ref) else { return nil }
+        let ids = await replaceMatchingSongsInCatalog(using: stream) { [chosen = missingCovers.songsWithChosenCovers()] song in
+            guard let ref = song.coverArtFileName, !ref.isEmpty, refs.contains(ref), StoredArtworkOrigin.resolve(ref) != nil || !chosen.contains(song.id) else { return nil }
             var copy = song
             copy.coverArtFileName = nil
             return copy
@@ -3752,9 +3754,7 @@ extension MetadataBackfillService {
     private func needsNetworkPlaybackTagRead(_ song: Song) -> Bool {
         needsBackfill(song) || peerLyricsPendingIDs.contains(song.id)
             || deferredArtworkIDs.contains(song.id)
-            || song.coverArtFileName.map {
-                artworkStore.isCoverContentEvicted(named: $0)
-            } == true
+            || song.coverArtFileName.map { artworkStore.isCoverContentEvicted(named: $0) && !keepsChosenCover($0, of: song) } == true
     }
 
     /// Playback uses the same bounded single-file reader as the explicit menu
@@ -3849,9 +3849,9 @@ extension MetadataBackfillService {
     }
 
     /// 这首歌的内嵌封面眼下在等什么, 见 `DeferredEmbeddedArtworkState`。
-    private func deferredArtworkState(for song: Song) -> DeferredEmbeddedArtworkState {
+    func deferredArtworkState(for song: Song, hasCover: Bool? = nil) -> DeferredEmbeddedArtworkState {
         DeferredEmbeddedArtworkPolicy.state(
-            hasCover: !(song.coverArtFileName?.isEmpty ?? true),
+            hasCover: hasCover ?? !(song.coverArtFileName?.isEmpty ?? true),
             formatSupportsEmbeddedArtwork: MetadataBackfillEligibilityPolicy.embeddedArtworkFormats
                 .contains(song.fileFormat),
             awaitingDisplay: deferredArtworkIDs.contains(song.id),
@@ -3862,14 +3862,14 @@ extension MetadataBackfillService {
 
     /// 封面会延后的源: 按文件读标签的远端源。服务端曲库的封面走服务器的封面接口, 本机文件
     /// 整读没有网络代价, 都不在内。
-    private func sourceDefersEmbeddedArtwork(_ song: Song) -> Bool {
+    func sourceDefersEmbeddedArtwork(_ song: Song) -> Bool {
         canRereadTags(for: song)
             && backfillableSourceIDs().contains(song.sourceID)
             && !directFileSourceIDs().contains(song.sourceID)
     }
 
     /// 有界读取没找到封面: 记下是等播放缓存, 还是看全了没有。
-    private func noteArtworkMissDisposition(songID: String, awaitsPlayback: Bool, flacPictureHeader: Int? = nil) {
+    func noteArtworkMissDisposition(songID: String, awaitsPlayback: Bool, flacPictureHeader: Int? = nil) {
         deferredArtworkIDs.remove(songID)
         if awaitsPlayback {
             playbackArtworkIDs.insert(songID)
@@ -3882,7 +3882,7 @@ extension MetadataBackfillService {
         scheduleStatePersistence()
     }
 
-    private func displayArtworkReadAllowed() -> Bool {
+    func displayArtworkReadAllowed() -> Bool {
         DeferredEmbeddedArtworkPolicy.displayReadAllowed(
             onUnmeteredNetwork: NetworkMonitor.shared.isOnUnmeteredNetwork,
             lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -5569,7 +5569,7 @@ extension MetadataBackfillService {
     }
 
     /// 记下这个源这次启动里不认 Range。STRM 不记: 每个文件可能指向不同的主机。
-    private func noteRangeIgnoringSource(_ song: Song) {
+    func noteRangeIgnoringSource(_ song: Song) {
         guard !song.isStreamDescriptor,
               rangeIgnoringSourceIDs.insert(song.sourceID).inserted else { return }
         plog("📥 Backfill: source \(song.sourceID) ignores Range; reading only the head of its files until relaunch")
@@ -5984,7 +5984,7 @@ extension MetadataBackfillService {
         }
         var inputSong = song
         if let reference = song.coverArtFileName,
-           artworkStore.isCoverContentEvicted(named: reference) {
+           artworkStore.isCoverContentEvicted(named: reference), !keepsChosenCover(reference, of: song) {
             inputSong.coverArtFileName = nil
         }
         let directFile = directFileSourceIDs().contains(sourceID)

@@ -384,6 +384,8 @@ actor TVSourceAssetReader {
     }
 
     func artworkData(reference: String, source: MusicSource, credential: SourceCredential?, maximumBytes: Int, maximumPixels: Int = 480) async -> Data? {
+        // 封面库自己起的文件名不去问:源里没有这个文件。
+        guard SourceArtworkPolicy.canAskSource(for: reference) else { return nil }
         if Self.supportsFileArtwork(source.type) {
             return await fileArtworkData(reference: reference, source: source, credential: credential, maximumBytes: maximumBytes)
         }
@@ -706,6 +708,7 @@ extension TVStore {
         await TVArtworkLoader.shared.refreshFocusedCover(songID: song.id, reference: song.coverArtFileName,
             source: source, fnMusicClient: source.flatMap { fnMusicClient(for: $0.id) },
             credentialProvider: credentialProvider)
+        if let source, !Task.isCancelled { await recoverMissingCover(for: song, source: source) }
     }
 
     /// `sourceID` 给不在曲库里的封面用(歌单自带的服务端封面,`songID` 是 `playlist:<id>`):

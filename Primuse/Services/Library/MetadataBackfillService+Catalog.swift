@@ -210,11 +210,13 @@ extension MetadataBackfillService {
         }
     }
 
-    /// 歌里指着封面库自己的文件、本机却读不到的那些封面。查文件要在主线程外。
+    /// 歌里指着封面库自己的文件、本机却读不到的那些封面。查文件要在主线程外。用户自己挑的不算:摘掉之后会换成
+    /// 文件里的那张;要显示它时再单独去找(见 `recoverMissingCover`)。
     nonisolated static func unreadableCoverRefs(in stream: CatalogSongStreamSnapshot, store: MetadataAssetStore) -> Set<String> {
         let references = (try? stream.catalog.localCoverReferences()) ?? []
         return references.union(stream.pendingSongs.compactMap(\.coverArtFileName)).filter {
-            MetadataAssetStore.isLocalCoverFileName($0) && !store.hasReadableCoverFile(named: $0) && !store.isCoverContentEvicted(named: $0)
+            MetadataAssetStore.isLocalCoverFileName($0) && StoredArtworkOrigin.resolve($0) != .selected
+                && !store.hasReadableCoverFile(named: $0) && !store.isCoverContentEvicted(named: $0)
         }
     }
 
@@ -426,7 +428,7 @@ extension MetadataBackfillService {
 
     /// 先在主线程外把这一批读进行缓存,主线程上按 id 的那几遍就不用再查目录、解码。只为省主线程的时间:读不到、
     /// 或者读的时候目录又写过而没留下,主线程上照旧自己读。
-    private func readRowsAheadOffTheMain(_ ids: [String]) async {
+    func readRowsAheadOffTheMain(_ ids: [String]) async {
         guard let lookup = library.lookupOutsideTheModel else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .utility).async {

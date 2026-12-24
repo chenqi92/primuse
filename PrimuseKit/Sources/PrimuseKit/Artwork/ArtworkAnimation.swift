@@ -587,6 +587,16 @@ public enum StoredArtworkOrigin: String, CaseIterable, Sendable {
         return !reference.contains("/") && !reference.contains("://")
             && !SourceArtworkPolicy.isOpaqueCoverReference(reference)
     }
+
+    /// 封面库自己起的文件名:带来源的 `<来源>-<内容哈希>.jpg`,更早版本的 `<歌曲 ID 的哈希>.jpg`。
+    /// 不是音乐源里的路径、网址或服务端的封面 ID。
+    public static func isLocalFileName(_ reference: String) -> Bool {
+        if resolve(reference) != nil { return true }
+        guard reference.hasSuffix(".jpg") else { return false }
+        let stem = reference.utf8.dropLast(4)
+        return stem.count == 32
+            && stem.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
 }
 
 public enum SourceArtworkPolicy {
@@ -615,6 +625,12 @@ public enum SourceArtworkPolicy {
             || AudiobookshelfAPIProtocol.coverItemID(fromReference: reference) != nil
             || SongloftAPIProtocol.coverEndpoint(reference: reference) != nil
             || SynologyAudioStationCoverReference(rawValue: reference) != nil
+    }
+
+    /// 能不能拿这个引用去向音乐源要图。封面库自己起的文件名不能:源里没有这个文件,问多少次都落空,
+    /// 网盘还要为它先列一遍文件夹。iPhone、iPad、Mac 和 Apple TV 向源要图都先过这一道。
+    public static func canAskSource(for reference: String) -> Bool {
+        !reference.isEmpty && !StoredArtworkOrigin.isLocalFileName(reference)
     }
 
     public static func hasReference(sourceID: String?, reference: String?) -> Bool {

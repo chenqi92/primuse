@@ -922,7 +922,7 @@ extension CloudKitSyncService {
         return false
     }
 
-    private func configuredDatabase() -> CKDatabase? {
+    func configuredDatabase() -> CKDatabase? {
         if let database { return database }
         guard let container = configuredContainer() else { return nil }
         let database = container.privateCloudDatabase
