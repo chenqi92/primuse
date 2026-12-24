@@ -1,19 +1,303 @@
+{
+  "version": "1.15.2",
+  "build": "153",
+  "previousBuild": "152",
+  "date": "2026-12-23",
+  "changes": [
+    {
+      "id": "background",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "离开 App 后音乐更少被中断",
+          "大曲库在后台整理、读取标签、同步 iCloud 和 Apple Music 时，会分段歇一歇。App 因占用处理器过多而被系统关掉的情况会减少。"
+        ],
+        "en": [
+          "Music stops less often in the background",
+          "With large libraries, tidying, reading tags and syncing iCloud or Apple Music now take breaks. iOS is less likely to close the app for heavy processor use."
+        ],
+        "zh-Hant": [
+          "離開 App 後音樂更少中斷",
+          "大曲庫在背景整理、讀取標籤、同步 iCloud 和 Apple Music 時，會分段歇一歇。App 因佔用處理器過多而被系統關掉的情況會減少。"
+        ],
+        "de": [
+          "Musik bricht im Hintergrund seltener ab",
+          "Bei großen Mediatheken machen Aufräumen, Lesen von Tags und der Abgleich mit iCloud und Apple Music Pausen. iOS beendet die App seltener."
+        ],
+        "fr": [
+          "Moins de coupures quand vous quittez l’app",
+          "Avec une grande bibliothèque, rangement, lecture des tags et synchro iCloud ou Apple Music font des pauses. iOS ferme moins souvent l’app."
+        ],
+        "es-MX": [
+          "La música se corta menos en segundo plano",
+          "Con bibliotecas grandes, ordenar, leer etiquetas y sincronizar iCloud o Apple Music ahora hacen pausas. Así iOS cierra menos la app."
+        ],
+        "pt-BR": [
+          "A música para menos em segundo plano",
+          "Em bibliotecas grandes, organizar, ler tags e sincronizar iCloud ou Apple Music agora fazem pausas. O iOS fecha menos o app por uso excessivo do processador."
+        ],
+        "ja": [
+          "バックグラウンドで音楽が止まりにくく",
+          "曲数の多いライブラリの整理、タグの読み取り、iCloudやApple Musicの同期は、バックグラウンドで休みを入れながら進みます。プロセッサの使いすぎでiOSがアプリを終了することが減ります。"
+        ],
+        "ko": [
+          "백그라운드에서 음악이 덜 끊김",
+          "큰 보관함을 정리하고 태그를 읽고 iCloud나 Apple Music을 동기화하는 작업이 백그라운드에서 쉬어 가며 진행됩니다. 프로세서를 많이 써서 iOS가 앱을 종료하는 일이 줄어듭니다."
+        ],
+        "ar": [
+          "توقف أقل للموسيقى في الخلفية",
+          "في المكتبات الكبيرة، صار الترتيب وقراءة الوسوم ومزامنة iCloud أو Apple Music تتوقف لفترات قصيرة. ويقل إغلاق iOS للتطبيق بسبب استهلاك المعالج."
+        ],
+        "hi": [
+          "बैकग्राउंड में संगीत कम रुकता है",
+          "बड़ी लाइब्रेरी को व्यवस्थित करना, टैग पढ़ना और iCloud या Apple Music सिंक करना अब रुक-रुककर होता है। प्रोसेसर के ज़्यादा इस्तेमाल के कारण iOS ऐप को कम बंद करता है।"
+        ],
+        "pl": [
+          "Muzyka rzadziej milknie w tle",
+          "Przy dużej bibliotece porządkowanie, odczyt tagów i synchronizacja iCloud lub Apple Music robią teraz przerwy. iOS rzadziej zamyka aplikację z powodu obciążenia procesora."
+        ],
+        "ru": [
+          "Музыка реже прерывается в фоне",
+          "В больших медиатеках упорядочивание, чтение тегов и синхронизация iCloud или Apple Music теперь делают паузы. iOS реже закрывает приложение за нагрузку на процессор."
+        ],
+        "th": [
+          "เพลงหยุดน้อยลงเมื่ออยู่เบื้องหลัง",
+          "ในคลังใหญ่ การจัดระเบียบ อ่านแท็ก และซิงค์ iCloud หรือ Apple Music จะพักเป็นช่วง ๆ iOS จึงปิดแอปเพราะใช้หน่วยประมวลผลมากน้อยลง"
+        ],
+        "tr": [
+          "Müzik arka planda daha az kesilir",
+          "Büyük arşivlerde düzenleme, etiket okuma ve iCloud ya da Apple Music eşzamanlaması artık ara vererek ilerler. iOS, yoğun işlemci kullanımı yüzünden uygulamayı daha az kapatır."
+        ],
+        "uk": [
+          "Музика рідше переривається у фоні",
+          "У великих медіатеках упорядкування, читання тегів і синхронізація iCloud або Apple Music тепер роблять паузи. iOS рідше закриває програму через навантаження на процесор."
+        ]
+      }
+    },
+    {
+      "id": "freeze",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "大曲库更少卡住",
+          "打开 App 时更少停在白屏。扫描期间打开听歌排行、智能歌单和专辑菜单，或者修改歌曲信息，界面会更快有反应。几千首歌的歌单也更顺畅。"
+        ],
+        "en": [
+          "Fewer freezes with large libraries",
+          "The app starts with a white screen less often. During a scan, Most Played, smart playlists, album menus and song edits respond sooner. Playlists with thousands of songs are smoother."
+        ],
+        "zh-Hant": [
+          "大曲庫更少卡住",
+          "打開 App 時更少停在白畫面。掃描期間打開聽歌排行、智慧歌單和專輯選單，或是修改歌曲資訊，畫面會更快有反應。幾千首歌的播放清單也更順暢。"
+        ],
+        "de": [
+          "Große Mediatheken hängen seltener",
+          "Die App startet seltener mit weißem Bildschirm. Bei Scans reagieren „Am häufigsten gehört“, intelligente Listen, Albummenüs und Titeländerungen schneller. Riesige Playlists laufen flüssiger."
+        ],
+        "fr": [
+          "Moins de blocages",
+          "Avec une grande bibliothèque, l’écran blanc au démarrage est plus rare. Pendant une analyse, « Les plus écoutés », listes intelligentes, menus d’album et édition des titres répondent plus vite. Les très longues playlists sont plus fluides."
+        ],
+        "es-MX": [
+          "Menos bloqueos con bibliotecas grandes",
+          "La app abre menos veces con la pantalla en blanco. Durante un escaneo, «Más escuchados», las listas inteligentes, los menús de álbum y la edición responden antes. Las listas con miles de canciones van más fluidas."
+        ],
+        "pt-BR": [
+          "Menos travamentos em bibliotecas grandes",
+          "O app abre menos vezes com a tela branca. Durante uma varredura, “Mais ouvidas”, playlists inteligentes, menus de álbum e a edição de músicas respondem mais rápido. Playlists com milhares de músicas ficam mais fluidas."
+        ],
+        "ja": [
+          "大規模ライブラリで固まりにくく",
+          "起動時に白い画面のまま止まることが減りました。スキャン中も「よく聴く曲」、スマートプレイリスト、アルバムのメニュー、曲情報の編集がすばやく反応します。数千曲のプレイリストもなめらかです。"
+        ],
+        "ko": [
+          "큰 보관함에서 덜 멈춤",
+          "앱을 열 때 흰 화면에 머무는 일이 줄었습니다. 스캔 중에도 ‘가장 많이 들은 음악’, 스마트 재생 목록, 앨범 메뉴, 곡 정보 편집이 더 빨리 반응합니다. 수천 곡짜리 재생 목록도 더 부드럽습니다."
+        ],
+        "ar": [
+          "تجمّد أقل في المكتبات الكبيرة",
+          "يقل ظهور الشاشة البيضاء عند فتح التطبيق. وأثناء الفحص تستجيب «الأكثر استماعًا» وقوائم التشغيل الذكية وقوائم الألبومات وتعديل الأغاني أسرع. وصارت قوائم التشغيل ذات آلاف الأغاني أكثر سلاسة."
+        ],
+        "hi": [
+          "बड़ी लाइब्रेरी में ऐप कम अटकता है",
+          "ऐप खुलते समय सफ़ेद स्क्रीन कम दिखती है। स्कैन के दौरान “सबसे ज़्यादा सुने गए”, स्मार्ट प्लेलिस्ट, एल्बम मेनू और गाने की जानकारी बदलना जल्दी काम करते हैं। हज़ारों गानों वाली प्लेलिस्ट भी ज़्यादा सहज चलती हैं।"
+        ],
+        "pl": [
+          "Duże biblioteki rzadziej się zacinają",
+          "Aplikacja rzadziej uruchamia się z białym ekranem. Podczas skanowania „Najczęściej słuchane”, inteligentne playlisty, menu albumów i edycja utworów reagują szybciej. Playlisty z tysiącami utworów działają płynniej."
+        ],
+        "ru": [
+          "Большие медиатеки реже зависают",
+          "Приложение реже запускается с белым экраном. Во время сканирования быстрее откликаются «Чаще всего слушаю», умные плейлисты, меню альбомов и правка песен. Плейлисты с тысячами песен работают плавнее."
+        ],
+        "th": [
+          "คลังใหญ่ค้างน้อยลง",
+          "เปิดแอปแล้วเจอจอขาวค้างน้อยลง ระหว่างสแกน “ฟังบ่อยที่สุด” เพลย์ลิสต์อัจฉริยะ เมนูอัลบั้ม และการแก้ไขข้อมูลเพลงตอบสนองเร็วขึ้น เพลย์ลิสต์หลายพันเพลงก็ลื่นขึ้น"
+        ],
+        "tr": [
+          "Büyük arşivlerde daha az donma",
+          "Uygulama daha seyrek beyaz ekranla açılır. Tarama sırasında “En çok dinlenenler”, akıllı çalma listeleri, albüm menüleri ve şarkı düzenleme daha hızlı yanıt verir. Binlerce şarkılık listeler daha akıcıdır."
+        ],
+        "uk": [
+          "Великі медіатеки рідше зависають",
+          "Програма рідше запускається з білим екраном. Під час сканування швидше відгукуються «Найчастіше прослуховувані», розумні списки, меню альбомів і редагування пісень. Плейлисти з тисячами пісень працюють плавніше."
+        ]
+      }
+    },
+    {
+      "id": "crash",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "减少几种情况下的闪退",
           "包括打开专辑页和「智能功能」设置、从后台回到 App，以及睡眠定时快要结束时。"
+        ],
+        "en": [
+          "Lower risk of crashes",
           "This covers opening albums, returning to the app and sleep timers about to end."
+        ],
+        "zh-Hant": [
+          "減少幾種情況下的閃退",
           "包括打開專輯頁和「智慧功能」設定、從背景回到 App，以及睡眠定時快要結束時。"
+        ],
+        "de": [
+          "Geringeres Absturzrisiko",
           "Beim Öffnen von Alben, der Rückkehr zur App und ablaufendem Sleeptimer."
+        ],
+        "fr": [
+          "Moins de risques de plantage",
           "À l’ouverture d’un album, au retour dans l’app et en fin de minuterie de sommeil."
+        ],
+        "es-MX": [
+          "Menor riesgo de cierres",
           "Al abrir álbumes, volver a la app o cuando el temporizador está por terminar."
+        ],
+        "pt-BR": [
+          "Menor risco de fechamento",
           "Ao abrir álbuns, voltar ao app ou quando o temporizador está para acabar."
+        ],
+        "ja": [
+          "アプリが落ちるリスクを軽減",
           "アルバムを開くとき、アプリに戻ったとき、スリープタイマーの終了間際が対象です。"
+        ],
+        "ko": [
+          "앱이 갑자기 종료될 위험 감소",
           "앨범을 열 때, 앱으로 돌아올 때, 취침 타이머가 끝나 갈 때가 해당합니다."
+        ],
+        "ar": [
+          "خطر أقل لإغلاق التطبيق فجأة",
           "يشمل ذلك فتح الألبومات والعودة إلى التطبيق واقتراب انتهاء مؤقت النوم."
+        ],
+        "hi": [
+          "ऐप अचानक बंद होने का जोखिम कम",
           "इनमें एल्बम खोलना, ऐप पर लौटना और स्लीप टाइमर का खत्म होने वाला होना शामिल है।"
+        ],
+        "pl": [
+          "Mniejsze ryzyko awarii",
           "Dotyczy otwierania albumów, powrotu do aplikacji i kończącego się zegara snu."
+        ],
+        "ru": [
+          "Меньше риск сбоев",
           "Это касается открытия альбомов, возврата в приложение и конца таймера сна."
+        ],
+        "th": [
+          "ลดความเสี่ยงที่แอปจะปิดเอง",
           "ครอบคลุมการเปิดอัลบั้ม การกลับมาที่แอป และตอนตัวตั้งเวลาปิดใกล้หมด"
+        ],
+        "tr": [
+          "Daha düşük çökme riski",
           "Albüm açma, uygulamaya dönme ve uyku zamanlayıcısının bitmesine yakın durumları kapsar."
+        ],
+        "uk": [
+          "Менший ризик збоїв",
           "Це стосується відкриття альбомів, повернення до програми й кінця таймера сну."
+        ]
+      }
+    },
+    {
+      "id": "maccrash",
+      "kind": "fix",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "减少 Mac 上几种情况下的闪退",
+          "包括开着辅助功能时使用开关和选择器、把有重复歌曲的播放队列存成歌单、App 忙碌时滚动首页、服务器或文件里的时长大得离谱、检测 Audio Station 连接，以及转码歌曲刚开始缓冲就切歌。"
+        ],
+        "en": [
+          "Lower risk of crashes on the Mac",
+          "This covers using switches and menus with accessibility features on, saving a queue with repeated songs as a playlist, scrolling Home while the app is busy, impossible song lengths from servers or files, Audio Station checks, and skipping a transcoded song as it buffers."
+        ],
+        "zh-Hant": [
+          "減少 Mac 上幾種情況下的閃退",
+          "包括開著輔助使用時操作開關和選擇器、把有重複歌曲的播放佇列存成播放清單、App 忙碌時捲動首頁、伺服器或檔案裡的時長大得離譜、檢測 Audio Station 連線，以及轉碼歌曲剛開始緩衝就切歌。"
+        ],
+        "de": [
+          "Geringeres Absturzrisiko auf dem Mac",
+          "Das betrifft Schalter und Auswahlmenüs bei aktiven Bedienungshilfen, das Sichern einer Warteschlange mit doppelten Titeln als Playlist, Scrollen auf der Startseite bei hoher Last, unmögliche Längenangaben von Servern oder Dateien, Tests mit Audio Station und das frühe Überspringen umgewandelter Titel."
+        ],
+        "fr": [
+          "Moins de risques de plantage sur Mac",
+          "Sont concernés les réglages quand l’accessibilité est activée, l’enregistrement en playlist d’une file contenant des doublons, le défilement de l’accueil quand l’app est occupée, les durées aberrantes d’un serveur ou d’un fichier, le test Audio Station et le passage d’un titre converti en début de chargement."
+        ],
+        "es-MX": [
+          "Menor riesgo de cierres en la Mac",
+          "Abarca usar interruptores y menús con la accesibilidad activada, guardar como lista una cola con canciones repetidas, recorrer Inicio con la app ocupada, duraciones imposibles de servidores o archivos, la prueba de Audio Station y saltar una canción convertida que empieza a cargar."
+        ],
+        "pt-BR": [
+          "Menor risco de fechamento no Mac",
+          "Vale ao usar botões e menus com a acessibilidade ativada, salvar como playlist uma fila com músicas repetidas, rolar o Início com o app ocupado, receber durações impossíveis de servidores ou arquivos, testar o Audio Station e pular uma música convertida que começa a carregar."
+        ],
+        "ja": [
+          "Macでアプリが落ちるリスクを軽減",
+          "対象は、アクセシビリティ機能がオンのときのスイッチやメニューの操作、同じ曲を含むキューのプレイリスト保存、アプリが忙しいときのホームのスクロール、サーバーやファイルにあるありえない長さの値、Audio Stationの接続テスト、変換して配信される曲を読み込み始めた直後に飛ばしたときです。"
+        ],
+        "ko": [
+          "Mac에서 앱이 갑자기 종료될 위험 감소",
+          "손쉬운 사용 기능을 켠 채 스위치와 메뉴를 쓸 때, 같은 곡이 여러 번 든 대기열을 재생 목록으로 저장할 때, 앱이 바쁠 때 홈을 스크롤할 때, 서버나 파일의 터무니없는 길이 값을 읽을 때, Audio Station 연결을 확인할 때, 변환되어 재생되는 곡을 막 불러오다 넘길 때가 해당합니다."
+        ],
+        "ar": [
+          "خطر أقل لإغلاق التطبيق فجأة على Mac",
+          "يشمل ذلك استخدام المفاتيح والقوائم مع تشغيل تسهيلات الاستخدام، وحفظ قائمة انتظار فيها أغانٍ مكررة كقائمة تشغيل، وتمرير الرئيسية والتطبيق مشغول، والمدد غير المعقولة من الخوادم أو الملفات، وفحص Audio Station، وتخطي أغنية محوّلة عند بدء تحميلها."
+        ],
+        "hi": [
+          "Mac पर ऐप अचानक बंद होने का जोखिम कम",
+          "इनमें ऐक्सेसिबिलिटी सुविधाएँ चालू होने पर स्विच और मेनू चलाना, दोहराए गानों वाली कतार को प्लेलिस्ट बनाना, ऐप व्यस्त होने पर होम स्क्रोल करना, सर्वर या फ़ाइल से मिली असंभव अवधि, Audio Station की जाँच और बदले हुए फ़ॉर्मैट वाला गाना लोड होते ही छोड़ना शामिल है।"
+        ],
+        "pl": [
+          "Mniejsze ryzyko awarii na Macu",
+          "Dotyczy przełączników i menu przy włączonych funkcjach dostępności, zapisywania kolejki z powtórzonymi utworami jako playlisty, przewijania ekranu głównego, gdy aplikacja jest zajęta, niemożliwych czasów trwania z serwerów lub plików, testu Audio Station i pomijania konwertowanego utworu na początku wczytywania."
+        ],
+        "ru": [
+          "Меньше риск сбоев на Mac",
+          "Это касается переключателей и меню при включённом универсальном доступе, сохранения очереди с повторами как плейлиста, прокрутки главной, когда приложение занято, невозможной длительности от серверов или в файлах, проверки Audio Station и пропуска преобразуемой песни в начале загрузки."
+        ],
+        "th": [
+          "ลดความเสี่ยงที่แอปจะปิดเองบน Mac",
+          "ครอบคลุมการใช้สวิตช์และเมนูเมื่อเปิดการช่วยการเข้าถึง การบันทึกคิวที่มีเพลงซ้ำเป็นเพลย์ลิสต์ การเลื่อนหน้าแรกขณะแอปทำงานหนัก ความยาวเพลงผิดปกติจากเซิร์ฟเวอร์หรือไฟล์ การทดสอบ Audio Station และการข้ามเพลงที่แปลงรูปแบบซึ่งเพิ่งเริ่มโหลด"
+        ],
+        "tr": [
+          "Mac’te daha düşük çökme riski",
+          "Erişilebilirlik özellikleri açıkken anahtar ve menü kullanma, yinelenen şarkılar içeren sırayı çalma listesi olarak kaydetme, uygulama meşgulken Ana Sayfa’da gezinme, sunuculardan veya dosyalardan gelen imkânsız süreler, Audio Station denemesi ve dönüştürülen şarkıyı yüklenirken geçme durumlarını kapsar."
+        ],
+        "uk": [
+          "Менший ризик збоїв на Mac",
+          "Це стосується перемикачів і меню, коли ввімкнено функції доступності, збереження черги з повторами як плейлиста, прокручування головної, коли програма зайнята, неможливої тривалості від серверів або у файлах, перевірки Audio Station і пропуску перетворюваної пісні на початку завантаження."
         ]
       }
     },
@@ -89,3 +373,1914 @@
         "uk": [
           "Попередження перед видаленням",
           "Синхронізоване джерело зникає з усіх пристроїв. Тепер його можна вимкнути лише на одному. Якщо його видалить інший, натисніть «Відновити»."
+        ]
+      }
+    },
+    {
+      "id": "queue",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "重新打开 App 后播放队列还在",
+          "服务器专辑和在线搜索里还没入库的歌也会保留。上次那首已经不在时，队列停在后面一首。"
+        ],
+        "en": [
+          "The play queue stays after you reopen the app",
+          "This includes songs from server albums and online searches that are not in your library. If the last song is gone, the queue waits at the next one."
+        ],
+        "zh-Hant": [
+          "重新打開 App 後播放佇列還在",
+          "伺服器專輯和線上搜尋裡還沒入庫的歌也會保留。上次那首已經不在時，佇列停在後面一首。"
+        ],
+        "de": [
+          "Warteschlange bleibt nach dem Neustart",
+          "Auch Titel aus Serveralben und Onlinesuchen, die nicht in der Mediathek sind, bleiben. Fehlt der letzte Titel, wartet sie beim nächsten."
+        ],
+        "fr": [
+          "La file d’attente reste après la réouverture",
+          "Y compris les titres d’albums de serveur ou de recherches en ligne absents de la bibliothèque. Si le dernier titre a disparu, la file attend au suivant."
+        ],
+        "es-MX": [
+          "La cola sigue ahí al volver a abrir la app",
+          "También con canciones de álbumes del servidor o búsquedas en línea que no están en tu biblioteca. Si falta la última canción, la cola espera en la siguiente."
+        ],
+        "pt-BR": [
+          "A fila continua lá ao reabrir o app",
+          "Vale também para músicas de álbuns do servidor e buscas on-line que não estão na biblioteca. Se a última música sumiu, a fila espera na próxima."
+        ],
+        "ja": [
+          "アプリを開き直してもキューを保持",
+          "サーバーのアルバムやオンライン検索から再生した、ライブラリにない曲も残ります。最後の曲がなくなっているときは、次の曲で待機します。"
+        ],
+        "ko": [
+          "앱을 다시 열어도 대기열 유지",
+          "서버 앨범이나 온라인 검색에서 재생한, 보관함에 없는 곡도 남습니다. 마지막 곡이 사라졌으면 다음 곡에서 기다립니다."
+        ],
+        "ar": [
+          "قائمة الانتظار تبقى بعد إعادة فتح التطبيق",
+          "حتى مع أغانٍ من ألبومات الخادم والبحث عبر الإنترنت ليست في مكتبتك. إذا اختفت الأغنية الأخيرة، تنتظر القائمة عند التالية."
+        ],
+        "hi": [
+          "ऐप फिर खोलने पर कतार बनी रहती है",
+          "सर्वर एल्बम और ऑनलाइन खोज के वे गाने भी रहते हैं जो लाइब्रेरी में नहीं हैं। आख़िरी गाना न हो तो कतार अगले गाने पर रुकती है।"
+        ],
+        "pl": [
+          "Kolejka zostaje po ponownym otwarciu aplikacji",
+          "Także z utworami z albumów serwera i wyszukiwania online, których nie ma w bibliotece. Gdy brakuje ostatniego utworu, kolejka czeka na następnym."
+        ],
+        "ru": [
+          "Очередь остаётся после повторного запуска",
+          "Даже если в ней песни из альбомов сервера и онлайн-поиска, которых нет в медиатеке. Если последней песни уже нет, очередь ждёт на следующей."
+        ],
+        "th": [
+          "เปิดแอปใหม่แล้วคิวยังอยู่",
+          "รวมถึงเพลงจากอัลบั้มบนเซิร์ฟเวอร์และการค้นหาออนไลน์ที่ไม่มีในคลัง หากเพลงล่าสุดหายไป คิวจะรอที่เพลงถัดไป"
+        ],
+        "tr": [
+          "Uygulama yeniden açılınca sıra yerinde kalır",
+          "Sunucu albümlerinden ve çevrimiçi aramalardan gelen, arşivde olmayan şarkılar da korunur. Son şarkı artık yoksa sıra bir sonrakinde bekler."
+        ],
+        "uk": [
+          "Черга лишається після повторного запуску",
+          "Навіть якщо в ній пісні з альбомів сервера й онлайн-пошуку, яких немає в медіатеці. Якщо останньої пісні вже немає, черга чекає на наступній."
+        ]
+      }
+    },
+    {
+      "id": "loading",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "列表没读出来时会自动重试",
+          "CarPlay 的列表也一样。加载占位不再变成静止图片，大曲库换排序时又会显示排序进度。首页不再出现已停用来源的歌曲。连着 CarPlay 时，网盘和 Plex 的登录页也能弹出。删除文件夹前，App 会先核对里面有几首歌。快速滚动后，歌曲不再停在占位。"
+        ],
+        "en": [
+          "Lists try again after a failed load",
+          "This includes CarPlay lists. Loading placeholders no longer freeze, and large libraries show sorting progress again. Home leaves out sources you turned off. Sign-in pages for cloud drives and Plex also open with CarPlay connected. Folders can only be deleted once their songs are counted. Songs no longer stay blank after fast scrolling."
+        ],
+        "zh-Hant": [
+          "列表沒讀出來時會自動重試",
+          "CarPlay 的列表也一樣。載入佔位不再變成靜止圖片，大曲庫換排序時又會顯示排序進度。首頁不再出現已停用來源的歌曲。連著 CarPlay 時，雲端硬碟和 Plex 的登入頁也能彈出。刪除資料夾前，App 會先核對裡面有幾首歌。快速捲動後，歌曲不再停在佔位。"
+        ],
+        "de": [
+          "Listen laden nach Fehlern erneut",
+          "Auch in CarPlay. Platzhalter frieren nicht mehr ein, der Sortierfortschritt ist wieder sichtbar. Die Startseite lässt deaktivierte Quellen weg. Die Anmeldung bei Clouds und Plex öffnet sich auch mit CarPlay. Ordner lassen sich erst löschen, wenn ihre Titel gezählt sind. Nach schnellem Scrollen bleiben Titel nicht mehr leer."
+        ],
+        "fr": [
+          "Les listes réessaient après un échec",
+          "CarPlay aussi. Les emplacements de chargement ne se figent plus et la progression du tri réapparaît. L’accueil ignore les sources désactivées. La connexion aux clouds et à Plex s’ouvre aussi avec CarPlay. Un dossier ne se supprime qu’une fois ses titres comptés. Les titres ne restent plus vides après un défilement rapide."
+        ],
+        "es-MX": [
+          "Las listas reintentan tras un error",
+          "También en CarPlay. Los marcadores de carga ya no se congelan y se ve de nuevo el avance al ordenar. Inicio omite las fuentes desactivadas. El acceso a nubes y Plex también se abre con CarPlay. Una carpeta solo se elimina tras contar sus canciones. Las canciones ya no quedan en blanco tras desplazarte rápido."
+        ],
+        "pt-BR": [
+          "As listas tentam de novo após uma falha",
+          "Também no CarPlay. Os marcadores de carregamento não congelam mais, e o andamento da ordenação volta a aparecer. O Início ignora fontes desativadas. O login de nuvens e do Plex também abre com o CarPlay. Uma pasta só é apagada depois de contar as músicas. As músicas não ficam mais em branco após rolar rápido."
+        ],
+        "ja": [
+          "読み込めなかったリストを自動で再試行",
+          "CarPlayのリストも同様です。読み込み中の表示が固まらなくなり、大規模ライブラリでは並べ替えの進行状況が再び表示されます。オフにしたソースの曲はホームに出ません。CarPlay接続中でも、クラウドやPlexのサインイン画面が開きます。フォルダは、中の曲数を確認してから削除できます。速くスクロールしても、曲が空白のままになりません。"
+        ],
+        "ko": [
+          "불러오지 못한 목록을 자동으로 다시 시도",
+          "CarPlay 목록도 마찬가지입니다. 로딩 표시가 멈춘 그림으로 남지 않고, 큰 보관함에서는 정렬 진행 상황이 다시 보입니다. 홈에는 꺼 둔 소스의 곡이 나오지 않습니다. CarPlay에 연결한 상태에서도 클라우드와 Plex 로그인 화면이 열립니다. 폴더는 안에 든 곡 수를 확인한 뒤에만 삭제됩니다. 빠르게 스크롤해도 곡이 빈칸으로 남지 않습니다."
+        ],
+        "ar": [
+          "إعادة المحاولة عند تعذّر تحميل القوائم",
+          "يشمل ذلك CarPlay. لم تعد علامات التحميل تتجمد، وتعرض المكتبات الكبيرة تقدم الفرز من جديد. لا تعرض الرئيسية المصادر المتوقفة. وتُفتح صفحات تسجيل الدخول للخدمات السحابية وPlex مع اتصال CarPlay أيضًا. ولا يُحذف مجلد إلا بعد عدّ أغانيه. لم تعد الأغاني تبقى فارغة بعد التمرير السريع."
+        ],
+        "hi": [
+          "लोड न होने पर सूचियाँ फिर कोशिश करती हैं",
+          "CarPlay की सूचियाँ भी। लोडिंग संकेत अब जमते नहीं और बड़ी लाइब्रेरी में क्रम बदलने की प्रगति फिर दिखती है। होम पर बंद किए स्रोतों के गाने नहीं दिखते। CarPlay जुड़ा हो तब भी क्लाउड और Plex का साइन-इन पेज खुलता है। फ़ोल्डर उसके गाने गिनने के बाद ही हटता है। तेज़ स्क्रॉल के बाद गाने अब खाली नहीं रहते।"
+        ],
+        "pl": [
+          "Listy ponawiają nieudane wczytanie",
+          "Także w CarPlay. Symbole wczytywania nie zastygają, a postęp sortowania znów jest widoczny. Ekran główny pomija wyłączone źródła. Logowanie do chmur i Plex otwiera się też z CarPlay. Folder można usunąć dopiero po policzeniu utworów. Po szybkim przewijaniu utwory nie pozostają już puste."
+        ],
+        "ru": [
+          "Списки сами повторяют загрузку",
+          "В CarPlay тоже. Заглушки больше не застывают, а ход сортировки снова виден. Главная не показывает отключённые источники. Вход в облака и Plex открывается и при подключённом CarPlay. Папку можно удалить только после подсчёта песен. После быстрой прокрутки песни больше не остаются пустыми."
+        ],
+        "th": [
+          "รายการลองโหลดใหม่เองเมื่ออ่านไม่สำเร็จ",
+          "รวมถึงรายการใน CarPlay ภาพระหว่างโหลดไม่ค้างนิ่ง และคลังใหญ่แสดงความคืบหน้าของการจัดเรียงอีกครั้ง หน้าแรกไม่แสดงเพลงจากแหล่งที่ปิดไว้ หน้าลงชื่อเข้าใช้คลาวด์และ Plex เปิดได้แม้เชื่อมต่อ CarPlay อยู่ โฟลเดอร์จะลบได้หลังนับเพลงข้างในแล้วเท่านั้น เลื่อนเร็ว ๆ แล้วเพลงจะไม่ค้างเป็นช่องว่างอีก"
+        ],
+        "tr": [
+          "Okunamayan listeler yeniden denenir",
+          "CarPlay’de de böyledir. Yükleme görselleri donup kalmaz, büyük arşivler sıralama ilerlemesini yeniden gösterir. Ana Sayfa kapalı kaynakları göstermez. Bulut ve Plex oturum açma sayfaları CarPlay bağlıyken de açılır. Klasörler ancak şarkıları sayıldıktan sonra silinebilir. Hızlı kaydırmadan sonra şarkılar artık boş kalmıyor."
+        ],
+        "uk": [
+          "Списки самі повторюють завантаження",
+          "У CarPlay також. Заглушки більше не завмирають, а хід сортування знову видно. Головна не показує вимкнені джерела. Вхід у хмари та Plex відкривається й тоді, коли підключено CarPlay. Папку можна видалити лише після підрахунку пісень. Після швидкого прокручування пісні більше не лишаються порожніми."
+        ]
+      }
+    },
+    {
+      "id": "macloading",
+      "kind": "fix",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "列表没读出来时会自动重试",
+          "歌曲、专辑、文件夹和首页会自己再读。离开页面再回来，加载占位不再变成静止图片。扫描期间打开歌曲很多的文件夹不再一直转圈，大曲库换排序时又会显示排序进度。快速滚动后，歌曲不再停在占位。"
+        ],
+        "en": [
+          "Lists try again after a failed load",
+          "Songs, albums, folders and Home reload by themselves. Loading placeholders no longer freeze when you come back to a page. Folders with many songs no longer stay loading during a scan, and large libraries show sorting progress again. Songs no longer stay blank after fast scrolling."
+        ],
+        "zh-Hant": [
+          "列表沒讀出來時會自動重試",
+          "歌曲、專輯、資料夾和首頁會自己再讀。離開頁面再回來，載入佔位不再變成靜止圖片。掃描期間打開歌曲很多的資料夾不再一直轉圈，大曲庫換排序時又會顯示排序進度。快速捲動後，歌曲不再停在佔位。"
+        ],
+        "de": [
+          "Listen laden nach Fehlern erneut",
+          "Titel, Alben, Ordner und Startseite werden von selbst neu gelesen. Platzhalter frieren beim Zurückkehren nicht mehr ein. Ordner mit vielen Titeln laden bei einem Scan nicht mehr endlos, und große Mediatheken zeigen den Sortierfortschritt wieder an. Nach schnellem Scrollen bleiben Titel nicht mehr leer."
+        ],
+        "fr": [
+          "Les listes réessaient après un échec",
+          "Titres, albums, dossiers et accueil se rechargent seuls. Les emplacements de chargement ne se figent plus au retour sur une page. Les gros dossiers ne chargent plus sans fin pendant une analyse, et la progression du tri réapparaît dans les grandes bibliothèques. Les titres ne restent plus vides après un défilement rapide."
+        ],
+        "es-MX": [
+          "Las listas reintentan tras un error",
+          "Canciones, álbumes, carpetas e Inicio se vuelven a leer solos. Los marcadores de carga ya no se congelan al volver a una página. Las carpetas con muchas canciones ya no cargan sin fin durante un escaneo, y las bibliotecas grandes muestran de nuevo el avance al ordenar. Las canciones ya no quedan en blanco tras desplazarte rápido."
+        ],
+        "pt-BR": [
+          "As listas tentam de novo após uma falha",
+          "Músicas, álbuns, pastas e Início são lidos de novo sozinhos. Os marcadores de carregamento não congelam mais ao voltar a uma página. Pastas com muitas músicas não ficam mais carregando durante uma varredura, e bibliotecas grandes voltam a mostrar o andamento da ordenação. As músicas não ficam mais em branco após rolar rápido."
+        ],
+        "ja": [
+          "読み込めなかったリストを自動で再試行",
+          "曲、アルバム、フォルダ、ホームを自動で読み直します。画面に戻っても、読み込み中の表示が固まらなくなりました。スキャン中に曲の多いフォルダを開いても読み込みが続いたままにならず、大規模ライブラリでは並べ替えの進行状況が再び表示されます。速くスクロールしても、曲が空白のままになりません。"
+        ],
+        "ko": [
+          "불러오지 못한 목록을 자동으로 다시 시도",
+          "곡, 앨범, 폴더, 홈을 자동으로 다시 읽습니다. 화면으로 돌아와도 로딩 표시가 멈춘 그림으로 남지 않습니다. 스캔 중에 곡이 많은 폴더를 열어도 로딩이 계속되지 않고, 큰 보관함에서는 정렬 진행 상황이 다시 보입니다. 빠르게 스크롤해도 곡이 빈칸으로 남지 않습니다."
+        ],
+        "ar": [
+          "إعادة المحاولة عند تعذّر تحميل القوائم",
+          "تُقرأ الأغاني والألبومات والمجلدات والرئيسية من جديد تلقائيًا. لم تعد علامات التحميل تتجمد عند العودة إلى صفحة. ولم تعد المجلدات الكبيرة تستمر في التحميل أثناء الفحص، وتعرض المكتبات الكبيرة تقدم الفرز من جديد. لم تعد الأغاني تبقى فارغة بعد التمرير السريع."
+        ],
+        "hi": [
+          "लोड न होने पर सूचियाँ फिर कोशिश करती हैं",
+          "गाने, एल्बम, फ़ोल्डर और होम खुद दोबारा पढ़े जाते हैं। पेज पर लौटने पर लोडिंग संकेत अब जमते नहीं। स्कैन के दौरान बहुत गानों वाले फ़ोल्डर लोड होते नहीं रह जाते और बड़ी लाइब्रेरी में क्रम बदलने की प्रगति फिर दिखती है। तेज़ स्क्रॉल के बाद गाने अब खाली नहीं रहते।"
+        ],
+        "pl": [
+          "Listy ponawiają nieudane wczytanie",
+          "Utwory, albumy, foldery i ekran główny wczytują się ponownie same. Symbole wczytywania nie zastygają po powrocie na stronę. Foldery z wieloma utworami nie wczytują się bez końca podczas skanowania, a duże biblioteki znów pokazują postęp sortowania. Po szybkim przewijaniu utwory nie pozostają już puste."
+        ],
+        "ru": [
+          "Списки сами повторяют загрузку",
+          "Песни, альбомы, папки и главная сами читаются ещё раз. Заглушки больше не застывают при возврате на страницу. Папки с множеством песен не загружаются бесконечно во время сканирования, а большие медиатеки снова показывают ход сортировки. После быстрой прокрутки песни больше не остаются пустыми."
+        ],
+        "th": [
+          "รายการลองโหลดใหม่เองเมื่ออ่านไม่สำเร็จ",
+          "เพลง อัลบั้ม โฟลเดอร์ และหน้าแรกจะอ่านใหม่เอง ภาพระหว่างโหลดไม่ค้างนิ่งเมื่อกลับมาที่หน้าเดิม โฟลเดอร์ที่มีเพลงมากไม่โหลดค้างระหว่างสแกน และคลังใหญ่แสดงความคืบหน้าของการจัดเรียงอีกครั้ง เลื่อนเร็ว ๆ แล้วเพลงจะไม่ค้างเป็นช่องว่างอีก"
+        ],
+        "tr": [
+          "Okunamayan listeler yeniden denenir",
+          "Şarkılar, albümler, klasörler ve Ana Sayfa kendiliğinden yeniden okunur. Yükleme görselleri sayfaya dönünce donup kalmaz. Çok şarkılı klasörler tarama sırasında yüklenirken takılmaz, büyük arşivler sıralama ilerlemesini yeniden gösterir. Hızlı kaydırmadan sonra şarkılar artık boş kalmıyor."
+        ],
+        "uk": [
+          "Списки самі повторюють завантаження",
+          "Пісні, альбоми, папки й головна самі читаються ще раз. Заглушки більше не завмирають після повернення на сторінку. Папки з багатьма піснями не завантажуються без кінця під час сканування, а великі медіатеки знову показують хід сортування. Після швидкого прокручування пісні більше не лишаються порожніми."
+        ]
+      }
+    },
+    {
+      "id": "player",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "播放页更顺畅、更匀称",
+          "颜色变化和歌词重画不再打断展开和收起的动画。两侧的按钮都隐藏时，上一首和下一首会向两边展开。只隐藏一侧时，左右仍然对称。iPhone Duo 上这几个按键收小了，上下拨动唱片架也不再把播放页拉下来。"
+        ],
+        "en": [
+          "A smoother, more balanced player",
+          "Color changes and lyric redraws no longer interrupt the animation. Hide the buttons on both sides and Previous and Next spread out. Hide one side and the row stays even. On iPhone Duo these keys are smaller, and swiping the Record Rack no longer pulls the player down."
+        ],
+        "zh-Hant": [
+          "播放頁更順暢、更勻稱",
+          "顏色變化和歌詞重繪不再打斷展開和收起的動畫。兩側的按鈕都隱藏時，上一首和下一首會向兩邊展開。只隱藏一側時，左右仍然對稱。iPhone Duo 上這幾個按鍵縮小了，上下撥動唱片架也不再把播放頁拉下來。"
+        ],
+        "de": [
+          "Flüssigerer, ausgewogener Player",
+          "Farbwechsel und Liedtext stören die Animation nicht mehr. Ohne Tasten an den Seiten rücken Zurück und Weiter nach außen. Fehlt nur eine Seite, bleibt die Reihe symmetrisch. Auf dem iPhone Duo sind sie kleiner, und Wischen im Plattenregal zieht den Player nicht mehr herunter."
+        ],
+        "fr": [
+          "Un lecteur plus fluide et équilibré",
+          "Couleurs et paroles ne gênent plus l’animation. Sans boutons sur les côtés, Précédent et Suivant s’écartent. Un seul côté masqué, la rangée reste symétrique. Sur iPhone Duo, ces touches sont plus petites et balayer le Bac à disques ne fait plus descendre le lecteur."
+        ],
+        "es-MX": [
+          "Un reproductor más fluido y equilibrado",
+          "Los cambios de color y la letra ya no interrumpen la animación. Sin botones a los lados, Anterior y Siguiente se separan. Si falta un solo lado, la fila queda simétrica. En iPhone Duo son más pequeños, y deslizar el Estante de discos ya no baja el reproductor."
+        ],
+        "pt-BR": [
+          "Um player mais fluido e equilibrado",
+          "Cores e letras não atrapalham mais a animação. Sem botões nos lados, Anterior e Próxima se afastam. Se faltar só um lado, a fileira fica simétrica. No iPhone Duo eles são menores, e deslizar a Estante de discos não puxa mais o player para baixo."
+        ],
+        "ja": [
+          "よりなめらかで整った再生画面",
+          "色の変化や歌詞の描き直しが開閉のアニメーションを妨げなくなりました。両側のボタンを隠すと、前の曲と次の曲のボタンが外側に広がります。片側だけ隠しても左右対称です。iPhone Duoではこれらのボタンを小さくし、レコードラックを上下にスワイプしても再生画面が下がりません。"
+        ],
+        "ko": [
+          "더 부드럽고 균형 잡힌 재생 화면",
+          "색상 변화와 가사 다시 그리기가 열고 닫는 애니메이션을 방해하지 않습니다. 양쪽 버튼을 숨기면 이전 곡과 다음 곡 버튼이 양옆으로 벌어집니다. 한쪽만 숨겨도 좌우가 대칭입니다. iPhone Duo에서는 이 버튼들이 작아졌고, 레코드 선반을 위아래로 넘겨도 재생 화면이 끌려 내려가지 않습니다."
+        ],
+        "ar": [
+          "مشغّل أكثر سلاسة وتوازنًا",
+          "لم تعد تغييرات الألوان والكلمات تقطع الحركة. إذا أخفيت الأزرار على الجانبين يتباعد السابق والتالي، وإذا أخفيت جانبًا واحدًا يبقى الصف متناظرًا. على iPhone Duo صارت هذه الأزرار أصغر، ولم يعد تمرير رف الأسطوانات يسحب المشغّل إلى الأسفل."
+        ],
+        "hi": [
+          "ज़्यादा सहज और संतुलित प्लेयर",
+          "रंग और बोल बदलने से अब ऐनिमेशन नहीं रुकता। दोनों ओर के बटन छिपाने पर पिछला और अगला बटन फैल जाते हैं। एक ओर छिपाने पर भी पंक्ति बराबर रहती है। iPhone Duo पर ये बटन छोटे हैं और रिकॉर्ड रैक स्वाइप करने से प्लेयर नीचे नहीं खिंचता।"
+        ],
+        "pl": [
+          "Płynniejszy i równiejszy odtwarzacz",
+          "Zmiany kolorów i tekst nie przerywają już animacji. Bez przycisków po bokach Poprzedni i Następny rozsuwają się. Gdy znika tylko jedna strona, rząd zostaje symetryczny. Na iPhonie Duo są mniejsze, a przesuwanie Półki z płytami nie ściąga już odtwarzacza w dół."
+        ],
+        "ru": [
+          "Плеер плавнее и ровнее",
+          "Смена цвета и текст больше не прерывают анимацию. Если скрыть кнопки с обеих сторон, «Предыдущий» и «Следующий» расходятся шире. Если с одной, ряд остаётся симметричным. На iPhone Duo они меньше, а прокрутка «Полки пластинок» больше не тянет плеер вниз."
+        ],
+        "th": [
+          "หน้าเล่นเพลงลื่นและสมดุลขึ้น",
+          "การเปลี่ยนสีและการวาดเนื้อเพลงไม่ขัดจังหวะแอนิเมชันอีก เมื่อซ่อนปุ่มทั้งสองข้าง ปุ่มก่อนหน้าและถัดไปจะขยับออกด้านข้าง เมื่อซ่อนข้างเดียว แถวยังสมมาตร บน iPhone Duo ปุ่มเหล่านี้เล็กลง และการปัดชั้นวางแผ่นเสียงไม่ดึงหน้าเล่นลงมาอีก"
+        ],
+        "tr": [
+          "Daha akıcı ve dengeli oynatıcı",
+          "Renk değişimi ve sözler artık animasyonu bölmez. İki yandaki düğmeleri gizleyince Önceki ve Sonraki yanlara açılır. Yalnızca bir yanı gizlerseniz sıra simetrik kalır. iPhone Duo’da bu düğmeler küçüldü, Plak rafını kaydırmak da oynatıcıyı artık aşağı çekmez."
+        ],
+        "uk": [
+          "Плеєр плавніший і рівніший",
+          "Зміна кольору й текст більше не переривають анімацію. Якщо сховати кнопки з обох боків, «Попередній» і «Наступний» розходяться ширше. Якщо з одного, ряд лишається симетричним. На iPhone Duo вони менші, а гортання «Полиці платівок» більше не тягне плеєр униз."
+        ]
+      }
+    },
+    {
+      "id": "taps",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "在原处连点不再误播歌曲",
+          "点开歌单、专辑或艺人后，马上在原处又点一下，不会再直接开始播放。搜索历史、播放队列和章节目录也一样。"
+        ],
+        "en": [
+          "Repeated taps no longer start songs by accident",
+          "After you open a playlist, album or artist, a quick second tap in the same spot plays nothing. The same goes for search history, the queue and chapters."
+        ],
+        "zh-Hant": [
+          "在原處連點不再誤播歌曲",
+          "點開播放清單、專輯或藝人後，馬上在原處又點一下，不會再直接開始播放。搜尋記錄、播放佇列和章節目錄也一樣。"
+        ],
+        "de": [
+          "Doppeltes Tippen startet nichts mehr aus Versehen",
+          "Nach dem Öffnen von Playlist, Album oder Interpret startet erneutes Tippen auf dieselbe Stelle nichts. Auch in Suchverlauf, Warteschlange und Kapiteln."
+        ],
+        "fr": [
+          "Un double appui ne lance plus rien par erreur",
+          "Après l’ouverture d’une playlist, d’un album ou d’un artiste, toucher encore le même endroit ne lance rien. Idem pour l’historique, la file et les chapitres."
+        ],
+        "es-MX": [
+          "Un doble toque ya no reproduce por error",
+          "Al abrir una lista, un álbum o un artista, un segundo toque rápido en el mismo lugar no reproduce nada. Lo mismo en el historial de búsqueda, la cola y los capítulos."
+        ],
+        "pt-BR": [
+          "Tocar duas vezes não inicia nada sem querer",
+          "Ao abrir uma playlist, um álbum ou um artista, um segundo toque rápido no mesmo lugar não toca mais nada. O mesmo vale para o histórico de busca, a fila e os capítulos."
+        ],
+        "ja": [
+          "同じ場所を続けてタップしても誤って再生しない",
+          "プレイリスト、アルバム、アーティストを開いた直後に同じ場所をもう一度タップしても、再生は始まりません。検索履歴、キュー、チャプターも同様です。"
+        ],
+        "ko": [
+          "같은 자리를 연달아 눌러도 실수로 재생되지 않음",
+          "재생 목록, 앨범, 아티스트를 연 직후 같은 자리를 다시 눌러도 아무것도 재생되지 않습니다. 검색 기록, 대기열, 챕터에도 적용됩니다."
+        ],
+        "ar": [
+          "تكرار اللمس لم يعد يشغّل أغنية بالخطأ",
+          "بعد فتح قائمة تشغيل أو ألبوم أو فنان، لم يعد اللمس السريع الثاني في المكان نفسه يشغّل شيئًا. ينطبق ذلك على سجل البحث وقائمة الانتظار والفصول."
+        ],
+        "hi": [
+          "उसी जगह दोबारा टैप से गाना गलती से नहीं बजता",
+          "प्लेलिस्ट, एल्बम या कलाकार खोलते ही उसी जगह फिर टैप करने पर अब कुछ नहीं बजता। खोज इतिहास, कतार और अध्यायों में भी ऐसा ही है।"
+        ],
+        "pl": [
+          "Podwójne stuknięcie niczego już nie włącza przypadkiem",
+          "Po otwarciu playlisty, albumu lub wykonawcy szybkie drugie stuknięcie w to samo miejsce niczego nie włącza. Tak samo w historii wyszukiwania, kolejce i rozdziałach."
+        ],
+        "ru": [
+          "Повторное касание не включает песню случайно",
+          "После открытия плейлиста, альбома или исполнителя быстрое второе касание в том же месте ничего не включает. То же в истории поиска, очереди и главах."
+        ],
+        "th": [
+          "แตะซ้ำที่เดิมไม่ทำให้เพลงเล่นโดยไม่ตั้งใจ",
+          "หลังเปิดเพลย์ลิสต์ อัลบั้ม หรือศิลปิน การแตะจุดเดิมซ้ำทันทีจะไม่เล่นอะไร ใช้กับประวัติการค้นหา คิว และสารบัญบทด้วย"
+        ],
+        "tr": [
+          "Aynı yere tekrar dokunmak şarkı başlatmaz",
+          "Bir çalma listesi, albüm veya sanatçı açtıktan sonra aynı yere hızla ikinci kez dokunmak artık hiçbir şey çalmaz. Arama geçmişi, sıra ve bölümlerde de böyledir."
+        ],
+        "uk": [
+          "Повторний дотик не вмикає пісню випадково",
+          "Після відкриття плейлиста, альбому чи виконавця швидкий другий дотик у тому самому місці нічого не вмикає. Так само в історії пошуку, черзі й розділах."
+        ]
+      }
+    },
+    {
+      "id": "tvback",
+      "kind": "fix",
+      "platforms": [
+        "TV_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "按返回键就能关闭播放页",
+          "焦点停在进度条上时，遥控器的返回键和播放/暂停键也能正常使用。"
+        ],
+        "en": [
+          "The Back button closes the player",
+          "Back and Play/Pause on the remote now also work while the progress bar has focus."
+        ],
+        "zh-Hant": [
+          "按返回鍵就能關閉播放頁",
+          "焦點停在進度列上時，遙控器的返回鍵和播放/暫停鍵也能正常使用。"
+        ],
+        "de": [
+          "Die Zurück-Taste schließt den Player",
+          "Zurück und Wiedergabe/Pause auf der Fernbedienung funktionieren jetzt auch, wenn der Fokus auf dem Fortschrittsbalken liegt."
+        ],
+        "fr": [
+          "Le bouton Retour ferme le lecteur",
+          "Retour et Lecture/Pause, sur la télécommande, fonctionnent aussi quand le focus est sur la barre de progression."
+        ],
+        "es-MX": [
+          "El botón Atrás cierra el reproductor",
+          "Atrás y Reproducir/Pausa en el control remoto ahora también funcionan cuando el foco está en la barra de progreso."
+        ],
+        "pt-BR": [
+          "O botão Voltar fecha o player",
+          "Voltar e Reproduzir/Pausar no controle remoto agora também funcionam quando o foco está na barra de progresso."
+        ],
+        "ja": [
+          "戻るボタンで再生画面を閉じる",
+          "進行状況バーにフォーカスがあるときも、リモコンの戻るボタンと再生/一時停止ボタンが使えるようになりました。"
+        ],
+        "ko": [
+          "뒤로 버튼으로 재생 화면 닫기",
+          "진행 막대에 포커스가 있을 때도 리모컨의 뒤로 버튼과 재생/일시 정지 버튼이 작동합니다."
+        ],
+        "ar": [
+          "زر الرجوع يغلق المشغّل",
+          "صار زر الرجوع وزر التشغيل/الإيقاف المؤقت في جهاز التحكم يعملان أيضًا عندما يكون التركيز على شريط التقدم."
+        ],
+        "hi": [
+          "बैक बटन से प्लेयर बंद होता है",
+          "फ़ोकस प्रगति पट्टी पर हो तब भी रिमोट के बैक और चलाएँ/रोकें बटन अब काम करते हैं।"
+        ],
+        "pl": [
+          "Przycisk Wstecz zamyka odtwarzacz",
+          "Wstecz i Odtwarzaj/Pauza na pilocie działają teraz także, gdy fokus jest na pasku postępu."
+        ],
+        "ru": [
+          "Кнопка «Назад» закрывает плеер",
+          "«Назад» и «Воспроизведение/Пауза» на пульте теперь работают и тогда, когда фокус на полосе прокрутки песни."
+        ],
+        "th": [
+          "ปุ่มย้อนกลับปิดหน้าเล่นเพลงได้",
+          "ปุ่มย้อนกลับและปุ่มเล่น/หยุดพักบนรีโมทใช้ได้แล้วแม้โฟกัสอยู่ที่แถบความคืบหน้า"
+        ],
+        "tr": [
+          "Geri düğmesi oynatıcıyı kapatır",
+          "Kumandadaki Geri ve Oynat/Duraklat, odak ilerleme çubuğundayken de artık çalışır."
+        ],
+        "uk": [
+          "Кнопка «Назад» закриває плеєр",
+          "«Назад» і «Відтворення/Пауза» на пульті тепер працюють і тоді, коли фокус на смузі перемотування."
+        ]
+      }
+    },
+    {
+      "id": "align",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "模拟逐字歌词改用轻量模型",
+          "iPhone、iPad 和 Apple TV 只使用 App 自带的小模型，发热和耗电更少。以前下载的「高精度对齐模型」会自动删除，腾出约 320 MB。在 Mac 上仍可下载使用。"
+        ],
+        "en": [
+          "Lighter model for simulated word-by-word lyrics",
+          "iPhone, iPad and Apple TV only use the small built-in model, with less heat and battery use. A downloaded High-Accuracy Alignment Model is deleted automatically, freeing about 320 MB. The Mac still offers it."
+        ],
+        "zh-Hant": [
+          "模擬逐字歌詞改用輕量模型",
+          "iPhone、iPad 和 Apple TV 只使用 App 內附的小模型，發熱和耗電更少。以前下載的「高精度對齊模型」會自動刪除，騰出約 320 MB。在 Mac 上仍可下載使用。"
+        ],
+        "de": [
+          "Kleineres Modell für simulierte Wort-Liedtexte",
+          "iPhone, iPad und Apple TV nutzen nur noch das kleine eingebaute Modell, das schont den Akku. Ein geladenes „Hochpräzises Ausrichtungsmodell“ wird gelöscht (etwa 320 MB). Auf dem Mac bleibt es verfügbar."
+        ],
+        "fr": [
+          "Un modèle plus léger pour les paroles mot à mot",
+          "iPhone, iPad et Apple TV n’utilisent plus que le petit modèle intégré, qui chauffe et consomme moins. Le « Modèle d’alignement haute précision » téléchargé est supprimé (environ 320 Mo). Il reste proposé sur Mac."
+        ],
+        "es-MX": [
+          "Modelo más ligero para simular letras por palabra",
+          "iPhone, iPad y Apple TV usan solo el modelo pequeño incluido, con menos calor y batería. El «Modelo de alineación de alta precisión» descargado se borra solo y libera unos 320 MB. En la Mac sigue disponible."
+        ],
+        "pt-BR": [
+          "Modelo mais leve para simular letras por palavra",
+          "iPhone, iPad e Apple TV usam só o modelo pequeno incluído, com menos calor e bateria. O “Modelo de alinhamento de alta precisão” baixado é apagado sozinho e libera cerca de 320 MB. No Mac ele continua disponível."
+        ],
+        "ja": [
+          "単語ごとの歌詞シミュレートを軽量モデルに",
+          "iPhone、iPad、Apple TVでは内蔵の小さなモデルだけを使い、発熱と電池の消費を抑えます。ダウンロード済みの「高精度アライメントモデル」は自動で削除され、約320 MB空きます。Macでは引き続き利用できます。"
+        ],
+        "ko": [
+          "단어별 가사 시뮬레이션에 가벼운 모델 사용",
+          "iPhone, iPad, Apple TV는 앱에 든 작은 모델만 사용해 발열과 배터리 소모가 줄었습니다. 예전에 받은 ‘고정밀 정렬 모델’은 자동으로 삭제되어 약 320MB가 비워집니다. Mac에서는 계속 받을 수 있습니다."
+        ],
+        "ar": [
+          "نموذج أخف لمحاكاة الكلمات كلمة بكلمة",
+          "يستخدم iPhone وiPad وApple TV النموذج الصغير المدمج فقط، فتقل الحرارة واستهلاك البطارية. يُحذف «نموذج محاذاة عالي الدقة» الذي نزّلته تلقائيًا ويوفر نحو 320 م.ب. ويبقى متاحًا على Mac."
+        ],
+        "hi": [
+          "शब्द-दर-शब्द अनुकरण के लिए हल्का मॉडल",
+          "iPhone, iPad और Apple TV अब सिर्फ़ ऐप में मौजूद छोटा मॉडल इस्तेमाल करते हैं, इसलिए गर्मी और बैटरी खर्च कम है। पहले डाउनलोड किया “उच्च-सटीकता संरेखण मॉडल” अपने आप हटता है और करीब 320 MB खाली होते हैं। Mac पर यह अब भी मिलता है।"
+        ],
+        "pl": [
+          "Lżejszy model symulacji tekstu słowo po słowie",
+          "iPhone, iPad i Apple TV używają tylko małego wbudowanego modelu i mniej się grzeją. Pobrany „Precyzyjny model synchronizacji” zostanie usunięty (około 320 MB). Na Macu nadal jest dostępny."
+        ],
+        "ru": [
+          "Лёгкая модель для имитации пословного текста",
+          "iPhone, iPad и Apple TV используют только встроенную малую модель, поэтому меньше нагрев и расход заряда. Загруженная «Точная модель синхронизации» удалится сама и освободит около 320 МБ. На Mac она по-прежнему доступна."
+        ],
+        "th": [
+          "จำลองเนื้อเพลงทีละคำด้วยโมเดลที่เบาลง",
+          "iPhone, iPad และ Apple TV ใช้เฉพาะโมเดลเล็กที่มากับแอป จึงร้อนและใช้แบตเตอรี่น้อยลง “โมเดลจัดตำแหน่งความแม่นยำสูง” ที่เคยดาวน์โหลดจะถูกลบเอง คืนพื้นที่ราว 320 MB ส่วนบน Mac ยังดาวน์โหลดได้"
+        ],
+        "tr": [
+          "Sözcük sözcük simülasyon için daha hafif model",
+          "iPhone, iPad ve Apple TV yalnızca yerleşik küçük modeli kullanır, daha az ısınır ve pil harcar. İndirilen “Yüksek Hassasiyetli Hizalama Modeli” kendiliğinden silinir ve yaklaşık 320 MB yer açılır. Mac’te sunulmaya devam eder."
+        ],
+        "uk": [
+          "Легша модель для імітації послівного тексту",
+          "iPhone, iPad і Apple TV використовують лише малу вбудовану модель, тож менше нагрівання й витрата заряду. Завантажена «Точна модель синхронізації» видалиться сама й звільнить близько 320 МБ. На Mac вона й далі доступна."
+        ]
+      }
+    },
+    {
+      "id": "tvmedia",
+      "kind": "fix",
+      "platforms": [
+        "TV_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "Apple TV 补上更多标签和封面",
+          "Google Drive、百度网盘、阿里云盘、115 等网盘里的歌曲，现在也能读到标签和封面。两边设备都更新后，通过局域网同步曲库也会显示歌曲封面。扫描时超时或断线的文件夹，最后会再试一次。"
+        ],
+        "en": [
+          "More tags and covers on Apple TV",
+          "Tags and covers can now be read from songs on cloud drives such as Google Drive, Baidu Netdisk, Aliyun Drive and 115. Once both devices are updated, covers also appear when you sync the library over the local network. Folders that time out or lose connection are tried once more at the end of a scan."
+        ],
+        "zh-Hant": [
+          "Apple TV 補上更多標籤和封面",
+          "Google Drive、百度網盤、阿里雲盤、115 等雲端硬碟裡的歌曲，現在也能讀到標籤和封面。兩邊裝置都更新後，透過區域網路同步曲庫也會顯示歌曲封面。掃描時逾時或斷線的資料夾，最後會再試一次。"
+        ],
+        "de": [
+          "Mehr Tags und Cover auf Apple TV",
+          "Tags und Cover werden jetzt auch bei Titeln auf Google Drive, Baidu Netdisk, Aliyun Drive, 115 und weiteren Clouddiensten gelesen. Sind beide Geräte aktualisiert, erscheinen Cover auch nach dem Abgleich im lokalen Netzwerk. Ordner mit Zeitüberschreitung oder Verbindungsabbruch werden am Ende des Scans noch einmal gelesen."
+        ],
+        "fr": [
+          "Plus de tags et de pochettes sur Apple TV",
+          "Les tags et pochettes sont désormais lus sur Google Drive, Baidu Netdisk, Aliyun Drive, 115 et d’autres services cloud. Une fois les deux appareils à jour, les pochettes s’affichent aussi après une synchronisation sur le réseau local. Un dossier trop lent ou déconnecté est relu à la fin de l’analyse."
+        ],
+        "es-MX": [
+          "Más etiquetas y portadas en Apple TV",
+          "Ya se leen etiquetas y portadas de canciones en Google Drive, Baidu Netdisk, Aliyun Drive, 115 y otras nubes. Con ambos dispositivos actualizados, las portadas también aparecen al sincronizar la biblioteca por la red local. Las carpetas que tardan demasiado o se desconectan se leen otra vez al final del escaneo."
+        ],
+        "pt-BR": [
+          "Mais tags e capas na Apple TV",
+          "Tags e capas agora são lidas de músicas no Google Drive, Baidu Netdisk, Aliyun Drive, 115 e outras nuvens. Com os dois aparelhos atualizados, as capas também aparecem ao sincronizar a biblioteca pela rede local. Pastas que demoram demais ou perdem a conexão são lidas de novo no fim da varredura."
+        ],
+        "ja": [
+          "Apple TVでより多くのタグとジャケットを表示",
+          "Google Drive、Baidu Netdisk、Aliyun Drive、115などのクラウドにある曲のタグとジャケットを読み取れるようになりました。両方のデバイスを更新すると、ローカルネットワークで同期したあとも曲のジャケットが表示されます。時間切れや切断で読めなかったフォルダは、スキャンの最後にもう一度試します。"
+        ],
+        "ko": [
+          "Apple TV에서 더 많은 태그와 표지 표시",
+          "Google Drive, Baidu Netdisk, Aliyun Drive, 115 같은 클라우드에 있는 곡의 태그와 표지를 읽을 수 있습니다. 두 기기를 모두 업데이트하면 로컬 네트워크로 보관함을 동기화한 뒤에도 곡 표지가 표시됩니다. 시간이 초과되거나 연결이 끊긴 폴더는 스캔 끝에 한 번 더 읽습니다."
+        ],
+        "ar": [
+          "وسوم وأغلفة أكثر على Apple TV",
+          "يمكن الآن قراءة وسوم الأغاني وأغلفتها من خدمات سحابية مثل Google Drive وBaidu Netdisk وAliyun Drive و115. وبعد تحديث الجهازين تظهر الأغلفة أيضًا عند مزامنة المكتبة عبر الشبكة المحلية. ويُقرأ المجلد الذي انتهت مهلته أو انقطع اتصاله مرة أخرى في نهاية الفحص."
+        ],
+        "hi": [
+          "Apple TV पर ज़्यादा टैग और कवर",
+          "Google Drive, Baidu Netdisk, Aliyun Drive और 115 जैसी क्लाउड सेवाओं के गानों के टैग और कवर अब पढ़े जाते हैं। दोनों डिवाइस अपडेट होने पर स्थानीय नेटवर्क से लाइब्रेरी सिंक करने के बाद भी कवर दिखते हैं। समय खत्म होने या कनेक्शन टूटने वाले फ़ोल्डर स्कैन के अंत में एक बार फिर पढ़े जाते हैं।"
+        ],
+        "pl": [
+          "Więcej tagów i okładek na Apple TV",
+          "Tagi i okładki są teraz odczytywane także z Google Drive, Baidu Netdisk, Aliyun Drive, 115 i innych chmur. Gdy oba urządzenia są zaktualizowane, okładki pojawiają się też po synchronizacji biblioteki w sieci lokalnej. Folder, który nie odpowiedział lub stracił połączenie, jest czytany jeszcze raz na końcu skanowania."
+        ],
+        "ru": [
+          "Больше тегов и обложек на Apple TV",
+          "Теги и обложки теперь читаются у песен в Google Drive, Baidu Netdisk, Aliyun Drive, 115 и других облаках. Если обновить оба устройства, обложки появятся и после синхронизации медиатеки по локальной сети. Папка, которая не ответила или потеряла связь, читается ещё раз в конце сканирования."
+        ],
+        "th": [
+          "แท็กและปกครบขึ้นบน Apple TV",
+          "อ่านแท็กและปกของเพลงบน Google Drive, Baidu Netdisk, Aliyun Drive, 115 และคลาวด์อื่น ๆ ได้แล้ว เมื่ออัปเดตทั้งสองเครื่อง ปกเพลงจะแสดงหลังซิงค์คลังผ่านเครือข่ายท้องถิ่นด้วย โฟลเดอร์ที่หมดเวลาหรือหลุดการเชื่อมต่อจะถูกอ่านอีกครั้งเมื่อจบการสแกน"
+        ],
+        "tr": [
+          "Apple TV’de daha çok etiket ve kapak",
+          "Google Drive, Baidu Netdisk, Aliyun Drive, 115 ve benzeri bulutlardaki şarkıların etiket ve kapakları artık okunur. İki aygıt da güncelse arşiv yerel ağdan eşzamanlandığında kapaklar da görünür. Zaman aşımına uğrayan veya bağlantısı kopan klasör, taramanın sonunda bir kez daha okunur."
+        ],
+        "uk": [
+          "Більше тегів і обкладинок на Apple TV",
+          "Теги й обкладинки тепер читаються в пісень на Google Drive, Baidu Netdisk, Aliyun Drive, 115 та інших хмарах. Якщо оновити обидва пристрої, обкладинки з’являться й після синхронізації медіатеки локальною мережею. Папка, яка не відповіла або втратила зв’язок, читається ще раз наприкінці сканування."
+        ]
+      }
+    },
+    {
+      "id": "tvlists",
+      "kind": "fix",
+      "platforms": [
+        "TV_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "长歌单里焦点不再跳走",
+          "接着听很长的歌单时，只加载那一首附近的歌，焦点不再跳回旧位置。向上移动会继续加载前面的歌。"
+        ],
+        "en": [
+          "Focus stays put in long playlists",
+          "When you resume far into a long playlist, only the songs around that spot are loaded, and focus no longer jumps back to an old position. Move up to load earlier songs."
+        ],
+        "zh-Hant": [
+          "長播放清單裡焦點不再跳走",
+          "接著聽很長的播放清單時，只載入那一首附近的歌，焦點不再跳回舊位置。向上移動會繼續載入前面的歌。"
+        ],
+        "de": [
+          "Fokus bleibt in langen Playlists, wo er ist",
+          "Beim Fortsetzen einer langen Playlist werden nur die Titel rund um deine Stelle geladen, und der Fokus springt nicht mehr zurück. Gehst du nach oben, werden frühere Titel geladen."
+        ],
+        "fr": [
+          "Le focus ne saute plus dans les longues playlists",
+          "À la reprise d’une longue playlist, seuls les titres proches de votre position sont chargés et le focus ne revient plus en arrière. Remontez pour charger les titres précédents."
+        ],
+        "es-MX": [
+          "El foco ya no salta en listas largas",
+          "Al reanudar una lista larga, solo se cargan las canciones cercanas y el foco ya no vuelve a una posición anterior. Sube para cargar las canciones previas."
+        ],
+        "pt-BR": [
+          "O foco não pula mais em playlists longas",
+          "Ao retomar uma playlist longa, só as músicas próximas são carregadas e o foco não volta mais para uma posição antiga. Suba para carregar as anteriores."
+        ],
+        "ja": [
+          "長いプレイリストでフォーカスが動かないように",
+          "長いプレイリストを続きから聴くときは、その曲の前後だけを読み込みます。フォーカスが古い位置に戻ることもなくなりました。上に移動すると前の曲を読み込みます。"
+        ],
+        "ko": [
+          "긴 재생 목록에서 포커스가 되돌아가지 않음",
+          "긴 재생 목록을 이어서 들을 때 그 곡 주변만 불러오며, 포커스가 이전 위치로 돌아가지 않습니다. 위로 이동하면 앞의 곡을 더 불러옵니다."
+        ],
+        "ar": [
+          "التركيز يبقى مكانه في قوائم التشغيل الطويلة",
+          "عند استئناف قائمة تشغيل طويلة تُحمَّل الأغاني القريبة فقط، ولم يعد التركيز يقفز إلى موضع قديم. انتقل إلى الأعلى لتحميل الأغاني السابقة."
+        ],
+        "hi": [
+          "लंबी प्लेलिस्ट में फ़ोकस अपनी जगह रहता है",
+          "लंबी प्लेलिस्ट जारी रखने पर सिर्फ़ आसपास के गाने लोड होते हैं और फ़ोकस पुरानी जगह नहीं लौटता। पिछले गाने लोड करने के लिए ऊपर जाएँ।"
+        ],
+        "pl": [
+          "Fokus nie przeskakuje w długich playlistach",
+          "Po wznowieniu długiej playlisty wczytują się tylko pobliskie utwory, a fokus nie wraca na stare miejsce. Przejdź w górę, aby wczytać wcześniejsze."
+        ],
+        "ru": [
+          "Фокус не прыгает в длинных плейлистах",
+          "При продолжении длинного плейлиста загружаются только соседние песни, а фокус не возвращается на старое место. Перейдите выше, чтобы загрузить предыдущие."
+        ],
+        "th": [
+          "โฟกัสไม่กระโดดในเพลย์ลิสต์ยาว",
+          "เมื่อเล่นเพลย์ลิสต์ยาวต่อ จะโหลดเฉพาะเพลงใกล้เคียง และโฟกัสไม่กลับไปตำแหน่งเดิม เลื่อนขึ้นเพื่อโหลดเพลงก่อนหน้า"
+        ],
+        "tr": [
+          "Uzun çalma listelerinde odak yerinde kalır",
+          "Uzun bir çalma listesini sürdürünce yalnızca yakındaki şarkılar yüklenir, odak eski yere dönmez. Öncekileri yüklemek için yukarı gidin."
+        ],
+        "uk": [
+          "Фокус не стрибає в довгих плейлистах",
+          "Під час продовження довгого плейлиста завантажуються лише сусідні пісні, а фокус не повертається на старе місце. Перейдіть вище, щоб завантажити попередні."
+        ]
+      }
+    },
+    {
+      "id": "tvgenres",
+      "kind": "fix",
+      "platforms": [
+        "TV_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "点流派和「全部播放」不再卡住",
+          "扫描大曲库时，打开流派、全部播放或播放整张歌单，画面不再停住。超过 5000 首的流派也能完整播放。从整个曲库开始串烧时，最多播放 500 首。"
+        ],
+        "en": [
+          "Genres and Play All no longer freeze the screen",
+          "While a large library is being scanned, you can open a genre, use Play All or play a whole playlist without the picture stopping. Genres with more than 5,000 songs now play in full. A medley of the whole library plays up to 500 songs."
+        ],
+        "zh-Hant": [
+          "點曲風和「全部播放」不再卡住",
+          "掃描大曲庫時，打開曲風、全部播放或播放整張播放清單，畫面不再停住。超過 5000 首的曲風也能完整播放。從整個曲庫開始串燒時，最多播放 500 首。"
+        ],
+        "de": [
+          "Genres und „Alle wiedergeben“ blockieren das Bild nicht mehr",
+          "Auch während eine große Mediathek gescannt wird, bleibt das Bild beim Öffnen eines Genres, bei „Alle wiedergeben“ und bei ganzen Playlists nicht mehr stehen. Genres mit mehr als 5.000 Titeln werden vollständig abgespielt. Ein Medley der ganzen Mediathek spielt bis zu 500 Titel."
+        ],
+        "fr": [
+          "Genres et « Tout lire » ne figent plus l’image",
+          "Pendant l’analyse d’une grande bibliothèque, ouvrir un genre, tout lire ou lancer une playlist entière ne fige plus l’image. Les genres de plus de 5 000 titres sont lus en entier. Un medley de toute la bibliothèque lit jusqu’à 500 titres."
+        ],
+        "es-MX": [
+          "Abrir un género ya no congela la imagen",
+          "Mientras se escanea una biblioteca grande, abrir un género o reproducir una lista completa o la biblioteca entera ya no detiene la imagen. Los géneros con más de 5,000 canciones se reproducen completos. Un popurrí de toda la biblioteca incluye hasta 500 canciones."
+        ],
+        "pt-BR": [
+          "Gêneros e Reproduzir tudo não travam mais a imagem",
+          "Durante a varredura de uma biblioteca grande, abrir um gênero, reproduzir tudo ou tocar uma playlist inteira não trava mais a imagem. Gêneros com mais de 5.000 músicas tocam por completo. Um medley da biblioteca inteira toca até 500 músicas."
+        ],
+        "ja": [
+          "ジャンルや「すべて再生」で画面が固まらないように",
+          "大規模ライブラリのスキャン中に、ジャンルを開く、すべて再生する、プレイリスト全体を再生する操作をしても、画面が止まらなくなりました。5,000曲を超えるジャンルも全曲を再生できます。ライブラリ全体のメドレーは最大500曲です。"
+        ],
+        "ko": [
+          "장르와 ‘모두 재생’에서 화면이 멈추지 않음",
+          "큰 보관함을 스캔하는 동안 장르를 열거나, 모두 재생하거나, 재생 목록 전체를 재생해도 화면이 멈추지 않습니다. 5,000곡이 넘는 장르도 전부 재생됩니다. 보관함 전체의 메들리는 최대 500곡까지 재생합니다."
+        ],
+        "ar": [
+          "الأنواع و«تشغيل الكل» لم تعد تجمّد الصورة",
+          "أثناء فحص مكتبة كبيرة، لم تعد الصورة تتوقف عند فتح نوع أو تشغيل الكل أو تشغيل قائمة كاملة. الأنواع التي تضم أكثر من 5000 أغنية تُشغَّل كاملة. ميدلي المكتبة كلها يشغّل حتى 500 أغنية."
+        ],
+        "hi": [
+          "शैलियाँ और ‘सभी चलाएं’ से अब स्क्रीन नहीं अटकती",
+          "बड़ी लाइब्रेरी स्कैन होते समय शैली खोलने, सभी चलाने या पूरी प्लेलिस्ट चलाने पर स्क्रीन नहीं रुकती। 5,000 से ज़्यादा गानों वाली शैलियाँ पूरी चलती हैं। पूरी लाइब्रेरी की मेडली में ज़्यादा से ज़्यादा 500 गाने चलते हैं।"
+        ],
+        "pl": [
+          "Gatunki i „Odtwórz wszystko” nie zatrzymują już obrazu",
+          "Podczas skanowania dużej biblioteki otwarcie gatunku, odtwarzanie wszystkiego lub całej playlisty nie zatrzymuje już obrazu. Gatunki z ponad 5000 utworów odtwarzają się w całości. Składanka z całej biblioteki obejmuje do 500 utworów."
+        ],
+        "ru": [
+          "Жанры и «Воспроизвести всё» больше не останавливают картинку",
+          "Во время сканирования большой медиатеки картинка не замирает, когда вы открываете жанр, воспроизводите всё или целый плейлист. Жанры, где больше 5000 песен, играют полностью. Попурри из всей медиатеки включает до 500 песен."
+        ],
+        "th": [
+          "ประเภทและ “เล่นทั้งหมด” ไม่ทำให้ภาพค้างอีก",
+          "ระหว่างสแกนคลังขนาดใหญ่ การเปิดประเภท เล่นทั้งหมด หรือเล่นทั้งเพลย์ลิสต์ไม่ทำให้ภาพค้างแล้ว ประเภทที่มีเกิน 5,000 เพลงเล่นได้ครบ เมดเลย์จากทั้งคลังเล่นได้สูงสุด 500 เพลง"
+        ],
+        "tr": [
+          "Türler ve “Tümünü oynat” artık görüntüyü dondurmuyor",
+          "Büyük bir arşiv taranırken tür açmak, tümünü oynatmak veya bütün bir çalma listesini oynatmak görüntüyü durdurmuyor. 5.000’den fazla şarkılı türler eksiksiz çalıyor. Tüm arşivden medley en çok 500 şarkı çalar."
+        ],
+        "uk": [
+          "Жанри й «Відтворити все» більше не зупиняють зображення",
+          "Під час сканування великої медіатеки зображення не завмирає, коли ви відкриваєте жанр, відтворюєте все або цілий плейлист. Жанри, де понад 5000 пісень, грають повністю. Попурі з усієї медіатеки містить до 500 пісень."
+        ]
+      }
+    },
+    {
+      "id": "tvgallery",
+      "kind": "fix",
+      "platforms": [
+        "TV_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "「流动封面墙」又有封面了",
+          "在全屏播放页使用这个效果时，不再只剩底色。"
+        ],
+        "en": [
+          "Cover Gallery shows covers again",
+          "This full-screen effect no longer shows only a plain background."
+        ],
+        "zh-Hant": [
+          "「流動封面牆」又有封面了",
+          "在全螢幕播放頁使用這個效果時，不再只剩底色。"
+        ],
+        "de": [
+          "„Cover-Galerie“ zeigt wieder Cover",
+          "Dieser Vollbildeffekt zeigt nicht mehr nur einen leeren Hintergrund."
+        ],
+        "fr": [
+          "« Galerie de pochettes » affiche de nouveau les pochettes",
+          "Cet effet plein écran ne montre plus seulement un fond uni."
+        ],
+        "es-MX": [
+          "Galería de portadas vuelve a mostrar portadas",
+          "Este efecto de pantalla completa ya no muestra solo un fondo liso."
+        ],
+        "pt-BR": [
+          "Galeria de capas volta a mostrar capas",
+          "Este efeito de tela cheia não mostra mais só um fundo liso."
+        ],
+        "ja": [
+          "「カバーギャラリー」にジャケットが戻りました",
+          "このフルスクリーンエフェクトで、背景の色だけになることがなくなりました。"
+        ],
+        "ko": [
+          "‘커버 갤러리’에 커버가 다시 표시됨",
+          "이 전체 화면 효과에서 배경색만 보이던 문제를 고쳤습니다."
+        ],
+        "ar": [
+          "«معرض الغلاف» يعرض الأغلفة من جديد",
+          "لم يعد هذا التأثير بملء الشاشة يعرض خلفية فارغة فقط."
+        ],
+        "hi": [
+          "‘कवर गैलरी’ में कवर फिर दिखते हैं",
+          "इस फ़ुल-स्क्रीन प्रभाव में अब सिर्फ़ सादा बैकग्राउंड नहीं दिखता।"
+        ],
+        "pl": [
+          "„Galeria okładek” znów pokazuje okładki",
+          "Ten efekt pełnoekranowy nie pokazuje już samego tła."
+        ],
+        "ru": [
+          "«Галерея обложек» снова показывает обложки",
+          "В этом полноэкранном эффекте больше не остаётся один пустой фон."
+        ],
+        "th": [
+          "“แกลลอรี่หน้าปก” กลับมาแสดงปกแล้ว",
+          "เอฟเฟ็กต์แบบเต็มหน้าจอนี้ไม่เหลือแค่พื้นหลังเปล่าอีกต่อไป"
+        ],
+        "tr": [
+          "“Kapak Galerisi” kapakları yeniden gösteriyor",
+          "Bu tam ekran efektinde artık yalnızca boş arka plan görünmüyor."
+        ],
+        "uk": [
+          "«Галерея обкладинок» знову показує обкладинки",
+          "У цьому повноекранному ефекті більше не лишається саме порожнє тло."
+        ]
+      }
+    },
+    {
+      "id": "tvqueue",
+      "kind": "fix",
+      "platforms": [
+        "TV_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "重新打开 App 后播放队列还在",
+          "上次听的那首已经不在曲库时，队列会停在后面一首，不再整个消失。"
+        ],
+        "en": [
+          "The play queue stays after you reopen the app",
+          "If the song you last played is no longer in the library, the queue waits at the next one instead of disappearing."
+        ],
+        "zh-Hant": [
+          "重新打開 App 後播放佇列還在",
+          "上次聽的那首已經不在曲庫時，佇列會停在後面一首，不再整個消失。"
+        ],
+        "de": [
+          "Warteschlange bleibt nach dem Neustart",
+          "Ist der zuletzt gespielte Titel nicht mehr in der Mediathek, wartet die Warteschlange beim nächsten, statt zu verschwinden."
+        ],
+        "fr": [
+          "La file d’attente reste après la réouverture",
+          "Si le dernier titre écouté n’est plus dans la bibliothèque, la file attend au suivant au lieu de disparaître."
+        ],
+        "es-MX": [
+          "La cola sigue ahí al volver a abrir la app",
+          "Si la última canción que escuchaste ya no está en la biblioteca, la cola espera en la siguiente en vez de desaparecer."
+        ],
+        "pt-BR": [
+          "A fila continua lá ao reabrir o app",
+          "Se a última música que você ouviu não está mais na biblioteca, a fila espera na próxima em vez de desaparecer."
+        ],
+        "ja": [
+          "アプリを開き直してもキューを保持",
+          "最後に聴いた曲がライブラリにないときは、キューが消えずに次の曲で待機します。"
+        ],
+        "ko": [
+          "앱을 다시 열어도 대기열 유지",
+          "마지막으로 들은 곡이 보관함에 없으면 대기열이 사라지지 않고 다음 곡에서 기다립니다."
+        ],
+        "ar": [
+          "قائمة الانتظار تبقى بعد إعادة فتح التطبيق",
+          "إذا لم تعد الأغنية الأخيرة في المكتبة، تنتظر القائمة عند الأغنية التالية بدل أن تختفي."
+        ],
+        "hi": [
+          "ऐप फिर खोलने पर कतार बनी रहती है",
+          "आख़िरी सुना गाना अब लाइब्रेरी में न हो तो कतार गायब होने के बजाय अगले गाने पर रुकती है।"
+        ],
+        "pl": [
+          "Kolejka zostaje po ponownym otwarciu aplikacji",
+          "Gdy ostatnio słuchanego utworu nie ma już w bibliotece, kolejka czeka na następnym, zamiast zniknąć."
+        ],
+        "ru": [
+          "Очередь остаётся после повторного запуска",
+          "Если последней песни уже нет в медиатеке, очередь ждёт на следующей, а не пропадает."
+        ],
+        "th": [
+          "เปิดแอปใหม่แล้วคิวยังอยู่",
+          "หากเพลงล่าสุดไม่อยู่ในคลังแล้ว คิวจะรอที่เพลงถัดไปแทนที่จะหายไป"
+        ],
+        "tr": [
+          "Uygulama yeniden açılınca sıra yerinde kalır",
+          "Son dinlediğiniz şarkı artık arşivde yoksa sıra kaybolmaz, bir sonrakinde bekler."
+        ],
+        "uk": [
+          "Черга лишається після повторного запуску",
+          "Якщо останньої пісні вже немає в медіатеці, черга чекає на наступній, а не зникає."
+        ]
+      }
+    },
+    {
+      "id": "tvlibrary",
+      "kind": "improvement",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "大曲库在 Apple TV 上更流畅",
+          "扫描之后、同步服务器收藏时，或者首页有很长的智能歌单时，画面更少卡住。在全屏效果里换歌，处理器占用更低。后台整理时也更省内存。"
+        ],
+        "en": [
+          "Smoother with large libraries on Apple TV",
+          "The picture freezes less often after a scan, while server favorites sync, or when Home shows very long smart playlists. Changing songs in full-screen effects uses less processing power, and background tidying needs less memory."
+        ],
+        "zh-Hant": [
+          "大曲庫在 Apple TV 上更流暢",
+          "掃描之後、同步伺服器收藏時，或是首頁有很長的智慧歌單時，畫面更少卡住。在全螢幕效果裡換歌，處理器佔用更低。背景整理時也更省記憶體。"
+        ],
+        "de": [
+          "Große Mediatheken laufen auf Apple TV flüssiger",
+          "Das Bild bleibt seltener hängen, etwa nach einem Scan, beim Abgleich der Favoriten mit dem Server oder bei sehr langen intelligenten Listen auf der Startseite. Titelwechsel in Vollbildeffekten belasten den Prozessor weniger, und Aufräumen im Hintergrund braucht weniger Speicher."
+        ],
+        "fr": [
+          "Les grandes bibliothèques plus fluides sur Apple TV",
+          "L’image se fige moins souvent après une analyse, pendant la synchronisation des favoris du serveur ou avec de très longues listes intelligentes sur l’accueil. Changer de titre dans les effets plein écran sollicite moins le processeur, et le rangement en arrière-plan demande moins de mémoire."
+        ],
+        "es-MX": [
+          "Bibliotecas grandes más fluidas en Apple TV",
+          "La imagen se congela menos después de un escaneo, al sincronizar favoritos con el servidor o cuando Inicio tiene listas inteligentes muy largas. Cambiar de canción en los efectos de pantalla completa usa menos el procesador, y ordenar en segundo plano usa menos memoria."
+        ],
+        "pt-BR": [
+          "Bibliotecas grandes mais fluidas na Apple TV",
+          "A imagem trava menos depois de uma varredura, ao sincronizar favoritos com o servidor ou quando o Início tem playlists inteligentes muito longas. Trocar de música nos efeitos de tela cheia usa menos o processador, e a organização em segundo plano usa menos memória."
+        ],
+        "ja": [
+          "Apple TVで大規模ライブラリがよりなめらかに",
+          "スキャンのあと、サーバーのお気に入りの同期中、ホームにとても長いスマートプレイリストがあるときに、画面が固まりにくくなりました。フルスクリーンエフェクトで曲を変えるときのプロセッサの負荷と、バックグラウンドの整理に使うメモリも減りました。"
+        ],
+        "ko": [
+          "Apple TV에서 큰 보관함이 더 부드러워짐",
+          "스캔한 뒤, 서버의 즐겨찾기를 동기화할 때, 홈에 아주 긴 스마트 재생 목록이 있을 때 화면이 덜 멈춥니다. 전체 화면 효과에서 곡을 바꿀 때 프로세서를 덜 쓰고, 백그라운드 정리에 드는 메모리도 줄었습니다."
+        ],
+        "ar": [
+          "سلاسة أكبر للمكتبات الكبيرة على Apple TV",
+          "يقل تجمد الصورة بعد الفحص، وأثناء مزامنة المفضلة مع الخادم، وعند وجود قوائم تشغيل ذكية طويلة جدًا في الرئيسية. تغيير الأغنية في تأثيرات ملء الشاشة يستهلك المعالج أقل، والترتيب في الخلفية يحتاج إلى ذاكرة أقل."
+        ],
+        "hi": [
+          "Apple TV पर बड़ी लाइब्रेरी ज़्यादा सहज",
+          "स्कैन के बाद, सर्वर के पसंदीदा सिंक होते समय या होम पर बहुत लंबी स्मार्ट प्लेलिस्ट होने पर स्क्रीन कम अटकती है। फ़ुल-स्क्रीन प्रभावों में गाना बदलने पर प्रोसेसर कम लगता है और बैकग्राउंड के काम में कम मेमोरी लगती है।"
+        ],
+        "pl": [
+          "Duże biblioteki płynniejsze na Apple TV",
+          "Obraz rzadziej się zacina po skanowaniu, przy synchronizacji ulubionych z serwerem lub gdy na ekranie głównym są bardzo długie inteligentne playlisty. Zmiana utworu w efektach pełnoekranowych mniej obciąża procesor, a porządkowanie w tle zużywa mniej pamięci."
+        ],
+        "ru": [
+          "Большие медиатеки плавнее на Apple TV",
+          "Картинка реже замирает после сканирования, при синхронизации избранного с сервером и когда на главной есть очень длинные умные плейлисты. Смена песни в полноэкранных эффектах меньше нагружает процессор, а упорядочивание в фоне требует меньше памяти."
+        ],
+        "th": [
+          "คลังใหญ่ลื่นขึ้นบน Apple TV",
+          "ภาพค้างน้อยลงหลังสแกน ระหว่างซิงค์รายการโปรดกับเซิร์ฟเวอร์ หรือเมื่อหน้าแรกมีเพลย์ลิสต์อัจฉริยะที่ยาวมาก การเปลี่ยนเพลงในเอฟเฟ็กต์แบบเต็มหน้าจอใช้หน่วยประมวลผลน้อยลง และงานเบื้องหลังใช้หน่วยความจำน้อยลง"
+        ],
+        "tr": [
+          "Büyük arşivler Apple TV’de daha akıcı",
+          "Taramadan sonra, sunucudaki favoriler eşzamanlanırken veya Ana Sayfa’da çok uzun akıllı çalma listeleri varken görüntü daha az donar. Tam ekran efektlerinde şarkı değiştirmek işlemciyi daha az yorar, arka plandaki düzenleme daha az bellek kullanır."
+        ],
+        "uk": [
+          "Великі медіатеки плавніші на Apple TV",
+          "Зображення рідше завмирає після сканування, під час синхронізації вибраного із сервером і коли на головній є дуже довгі розумні списки. Зміна пісні в повноекранних ефектах менше навантажує процесор, а впорядкування у фоні потребує менше пам’яті."
+        ]
+      }
+    },
+    {
+      "id": "tvcrash",
+      "kind": "fix",
+      "platforms": [
+        "TV_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "减少 Apple TV 上几种情况下的闪退",
+          "包括经 FN Connect 扫描途中停止、播放 DTS 和 TrueHD 文件时拖动进度、App 忙碌时滚动首页，以及服务器或文件里的时长大得离谱。"
+        ],
+        "en": [
+          "Lower risk of crashes on Apple TV",
+          "This covers stopping a scan over FN Connect, seeking in DTS and TrueHD files, scrolling Home while the app is busy, and impossible song lengths from servers or files."
+        ],
+        "zh-Hant": [
+          "減少 Apple TV 上幾種情況下的閃退",
+          "包括經 FN Connect 掃描途中停止、播放 DTS 和 TrueHD 檔案時拖動進度、App 忙碌時捲動首頁，以及伺服器或檔案裡的時長大得離譜。"
+        ],
+        "de": [
+          "Geringeres Absturzrisiko auf Apple TV",
+          "Das betrifft das Stoppen eines Scans über FN Connect, das Spulen in DTS- und TrueHD-Dateien, Scrollen auf der Startseite bei hoher Last und unmögliche Längenangaben von Servern oder Dateien."
+        ],
+        "fr": [
+          "Moins de risques de plantage sur Apple TV",
+          "Sont concernés l’arrêt d’une analyse via FN Connect, l’avance dans les fichiers DTS et TrueHD, le défilement de l’accueil quand l’app est occupée et les durées aberrantes d’un serveur ou d’un fichier."
+        ],
+        "es-MX": [
+          "Menor riesgo de cierres en Apple TV",
+          "Abarca detener un escaneo por FN Connect, adelantar en archivos DTS y TrueHD, recorrer Inicio con la app ocupada y duraciones imposibles de servidores o archivos."
+        ],
+        "pt-BR": [
+          "Menor risco de fechamento na Apple TV",
+          "Vale ao parar uma varredura pelo FN Connect, avançar em arquivos DTS e TrueHD, rolar o Início com o app ocupado e receber durações impossíveis de servidores ou arquivos."
+        ],
+        "ja": [
+          "Apple TVでアプリが落ちるリスクを軽減",
+          "対象は、FN Connect経由のスキャンの停止、DTSやTrueHDファイルの早送りと巻き戻し、アプリが忙しいときのホームのスクロール、サーバーやファイルにあるありえない長さの値です。"
+        ],
+        "ko": [
+          "Apple TV에서 앱이 갑자기 종료될 위험 감소",
+          "FN Connect로 스캔하다 멈출 때, DTS와 TrueHD 파일의 재생 위치를 옮길 때, 앱이 바쁠 때 홈을 스크롤할 때, 서버나 파일의 터무니없는 길이 값을 읽을 때가 해당합니다."
+        ],
+        "ar": [
+          "خطر أقل لإغلاق التطبيق فجأة على Apple TV",
+          "يشمل ذلك إيقاف الفحص عبر FN Connect، والتقديم في ملفات DTS وTrueHD، وتمرير الرئيسية والتطبيق مشغول، والمدد غير المعقولة من الخوادم أو الملفات."
+        ],
+        "hi": [
+          "Apple TV पर ऐप अचानक बंद होने का जोखिम कम",
+          "इनमें FN Connect से चल रहा स्कैन रोकना, DTS और TrueHD फ़ाइलों में आगे-पीछे जाना, ऐप व्यस्त होने पर होम स्क्रोल करना और सर्वर या फ़ाइल से मिली असंभव अवधि शामिल है।"
+        ],
+        "pl": [
+          "Mniejsze ryzyko awarii na Apple TV",
+          "Dotyczy zatrzymania skanowania przez FN Connect, przewijania plików DTS i TrueHD, przeglądania ekranu głównego, gdy aplikacja jest zajęta, oraz niemożliwych czasów trwania z serwerów lub plików."
+        ],
+        "ru": [
+          "Меньше риск сбоев на Apple TV",
+          "Это касается остановки сканирования через FN Connect, перемотки файлов DTS и TrueHD, прокрутки главной, когда приложение занято, и невозможной длительности от серверов или в файлах."
+        ],
+        "th": [
+          "ลดความเสี่ยงที่แอปจะปิดเองบน Apple TV",
+          "ครอบคลุมการหยุดสแกนผ่าน FN Connect การเลื่อนตำแหน่งในไฟล์ DTS และ TrueHD การเลื่อนหน้าแรกขณะแอปทำงานหนัก และความยาวเพลงผิดปกติจากเซิร์ฟเวอร์หรือไฟล์"
+        ],
+        "tr": [
+          "Apple TV’de daha düşük çökme riski",
+          "FN Connect üzerinden taramayı durdurma, DTS ve TrueHD dosyalarında sarma, uygulama meşgulken Ana Sayfa’da gezinme ve sunuculardan veya dosyalardan gelen imkânsız süreleri kapsar."
+        ],
+        "uk": [
+          "Менший ризик збоїв на Apple TV",
+          "Це стосується зупинки сканування через FN Connect, перемотування файлів DTS і TrueHD, прокручування головної, коли програма зайнята, і неможливої тривалості від серверів або у файлах."
+        ]
+      }
+    },
+    {
+      "id": "tags",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "改标签时不再丢掉其他内容",
+          "给 MP3、FLAC 或 M4A 换封面、改歌词或某一项标签时，没动过的年份、多位艺人等内容会原样保留。改有声书等大文件，占用的内存也更少。"
+        ],
+        "en": [
+          "Editing one tag no longer loses the others",
+          "When you change the cover, lyrics or one tag of an MP3, FLAC or M4A file, everything you left alone, such as the year or a second artist, stays as it was. Big files such as audiobooks also take less memory."
+        ],
+        "zh-Hant": [
+          "改標籤時不再丟掉其他內容",
+          "替 MP3、FLAC 或 M4A 換封面、改歌詞或某一項標籤時，沒動過的年份、多位藝人等內容會原樣保留。改有聲書等大檔案，佔用的記憶體也更少。"
+        ],
+        "de": [
+          "Ein geänderter Tag löscht keine anderen mehr",
+          "Wenn du Cover, Liedtext oder einen Tag in MP3-, FLAC- oder M4A-Dateien änderst, bleibt der Rest wie er war, etwa Jahr oder zweiter Interpret. Große Dateien wie Hörbücher brauchen dabei weniger Speicher."
+        ],
+        "fr": [
+          "Modifier un tag ne supprime plus les autres",
+          "En changeant la pochette, les paroles ou un tag d’un MP3, FLAC ou M4A, le reste ne bouge pas, comme l’année ou un second artiste. Les gros fichiers prennent aussi moins de mémoire."
+        ],
+        "es-MX": [
+          "Cambiar una etiqueta ya no borra las demás",
+          "Al cambiar la portada, la letra o una etiqueta de un MP3, FLAC o M4A, lo demás queda igual, como el año o un segundo artista. Los archivos grandes también usan menos memoria."
+        ],
+        "pt-BR": [
+          "Mudar uma tag não apaga mais as outras",
+          "Ao trocar a capa, a letra ou uma tag de um MP3, FLAC ou M4A, o resto fica como estava, como o ano ou um segundo artista. Arquivos grandes também usam menos memória."
+        ],
+        "ja": [
+          "タグを1つ変えても、ほかの内容が消えないように",
+          "MP3、FLAC、M4Aのジャケット、歌詞、タグの1項目を変更しても、触れていない年や複数のアーティストなどはそのまま残ります。オーディオブックなどの大きなファイルで使うメモリも減りました。"
+        ],
+        "ko": [
+          "태그 하나를 바꿔도 다른 내용이 사라지지 않음",
+          "MP3, FLAC, M4A의 커버, 가사 또는 태그 하나를 바꿔도 손대지 않은 연도나 여러 아티스트 등은 그대로 남습니다. 오디오북 같은 큰 파일을 바꿀 때 메모리도 덜 씁니다."
+        ],
+        "ar": [
+          "تغيير وسم واحد لم يعد يحذف البقية",
+          "عند تغيير الغلاف أو الكلمات أو وسم واحد في ملفات MP3 وFLAC وM4A، يبقى الباقي كما كان، مثل السنة أو فنان ثانٍ. كما تستهلك الملفات الكبيرة ذاكرة أقل."
+        ],
+        "hi": [
+          "एक टैग बदलने पर बाकी अब नहीं मिटते",
+          "MP3, FLAC या M4A का कवर, बोल या कोई एक टैग बदलने पर साल या दूसरे कलाकार जैसी बाकी जानकारी वैसी ही रहती है। ऑडियोबुक जैसी बड़ी फ़ाइलों में मेमोरी भी कम लगती है।"
+        ],
+        "pl": [
+          "Zmiana jednego tagu nie usuwa już innych",
+          "Gdy zmieniasz okładkę, tekst lub jeden tag w pliku MP3, FLAC lub M4A, reszta zostaje bez zmian, na przykład rok czy drugi wykonawca. Duże pliki wymagają też mniej pamięci."
+        ],
+        "ru": [
+          "Правка одного тега больше не стирает другие",
+          "При замене обложки, текста или одного тега в MP3, FLAC и M4A остальное остаётся как было, например год или второй исполнитель. Большие файлы требуют меньше памяти."
+        ],
+        "th": [
+          "แก้แท็กเดียวไม่ทำให้ข้อมูลอื่นหายอีก",
+          "เมื่อเปลี่ยนปก เนื้อเพลง หรือแท็กเดียวใน MP3, FLAC หรือ M4A ส่วนที่ไม่ได้แก้ เช่น ปีหรือศิลปินคนที่สอง จะอยู่เหมือนเดิม ไฟล์ใหญ่ เช่น หนังสือเสียง ก็ใช้หน่วยความจำน้อยลง"
+        ],
+        "tr": [
+          "Tek etiketi değiştirmek artık diğerlerini silmiyor",
+          "MP3, FLAC veya M4A dosyasında kapağı, sözleri ya da tek bir etiketi değiştirince yıl veya ikinci sanatçı gibi diğer bilgiler aynen kalır. Büyük dosyalar da daha az bellek kullanır."
+        ],
+        "uk": [
+          "Зміна одного тега більше не стирає інші",
+          "Коли ви змінюєте обкладинку, текст або один тег у MP3, FLAC чи M4A, решта лишається як була, наприклад рік чи другий виконавець. Великі файли потребують менше пам’яті."
+        ]
+      }
+    },
+    {
+      "id": "library",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "大曲库更省电、更省内存",
+          "打开 App、同步歌单和搜索时，少了好几遍整库读取。设备发热或开着低电量模式时，不急的整理会等一等。"
+        ],
+        "en": [
+          "Large libraries use less power and memory",
+          "Opening the app, syncing playlists and searching reread the library less often. Work that can wait does so on a hot device or in Low Power Mode."
+        ],
+        "zh-Hant": [
+          "大曲庫更省電、更省記憶體",
+          "打開 App、同步播放清單和搜尋時，少了好幾遍整庫讀取。裝置發熱或開著低耗電模式時，不急的整理會等一等。"
+        ],
+        "de": [
+          "Große Mediatheken sparen Strom und Speicher",
+          "Öffnen, Playlist-Abgleich und Suche lesen die Mediathek seltener komplett. Weniger Dringendes wartet bei Hitze oder im Stromsparmodus."
+        ],
+        "fr": [
+          "Moins d’énergie et de mémoire",
+          "L’ouverture, la synchronisation des playlists et la recherche relisent moins la bibliothèque. Le moins urgent attend si l’appareil chauffe ou économise l’énergie."
+        ],
+        "es-MX": [
+          "Bibliotecas grandes con menos energía y memoria",
+          "Abrir la app, sincronizar listas y buscar releen menos la biblioteca. Lo menos urgente espera si el dispositivo está caliente o en bajo consumo."
+        ],
+        "pt-BR": [
+          "Bibliotecas grandes gastam menos energia e memória",
+          "Abrir o app, sincronizar playlists e buscar releem menos a biblioteca. O que não é urgente espera se o aparelho esquenta ou poupa energia."
+        ],
+        "ja": [
+          "大規模ライブラリの電力とメモリを節約",
+          "起動、プレイリストの同期、検索で、ライブラリ全体を読み直す回数を減らしました。本体が熱いときや低電力モードでは、急がない処理を待たせます。"
+        ],
+        "ko": [
+          "큰 보관함의 전력과 메모리 사용 감소",
+          "앱을 열거나 재생 목록을 동기화하고 검색할 때 전체 보관함을 다시 읽는 횟수를 줄였습니다. 기기가 뜨겁거나 저전력 모드이면 급하지 않은 작업은 기다립니다."
+        ],
+        "ar": [
+          "طاقة وذاكرة أقل للمكتبات الكبيرة",
+          "فتح التطبيق ومزامنة القوائم والبحث تعيد قراءة المكتبة مرات أقل. ينتظر العمل غير العاجل عند سخونة الجهاز أو في وضع الطاقة المنخفضة."
+        ],
+        "hi": [
+          "बड़ी लाइब्रेरी में कम बिजली और मेमोरी",
+          "ऐप खोलने, प्लेलिस्ट सिंक करने और खोजने पर पूरी लाइब्रेरी कम बार पढ़ी जाती है। डिवाइस गर्म हो या लो पावर मोड हो तो कम ज़रूरी काम रुकता है।"
+        ],
+        "pl": [
+          "Duże biblioteki zużywają mniej energii i pamięci",
+          "Uruchamianie, synchronizacja playlist i wyszukiwanie rzadziej czytają całą bibliotekę. Mniej pilne zadania czekają, gdy urządzenie jest gorące lub oszczędza energię."
+        ],
+        "ru": [
+          "Большие медиатеки экономят заряд и память",
+          "Запуск, синхронизация плейлистов и поиск реже перечитывают всю медиатеку. Несрочные задачи ждут, если устройство нагрелось или экономит заряд."
+        ],
+        "th": [
+          "คลังใหญ่ใช้พลังงานและหน่วยความจำน้อยลง",
+          "การเปิดแอป ซิงค์เพลย์ลิสต์ และค้นหา อ่านทั้งคลังน้อยครั้งลง งานที่ไม่ด่วนจะรอเมื่อเครื่องร้อนหรือใช้โหมดพลังงานต่ำ"
+        ],
+        "tr": [
+          "Büyük arşivler daha az güç ve bellek kullanır",
+          "Açılış, liste eşzamanlama ve arama tüm arşivi daha seyrek okur. Aygıt ısınınca veya Düşük Güç Modu’nda acil olmayan işler bekler."
+        ],
+        "uk": [
+          "Великі медіатеки заощаджують заряд і пам’ять",
+          "Запуск, синхронізація плейлистів і пошук рідше перечитують усю медіатеку. Нетермінові завдання чекають, якщо пристрій нагрівся чи заощаджує заряд."
+        ]
+      }
+    },
+    {
+      "id": "folders",
+      "kind": "fix",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "删除文件夹前先核对歌曲",
+          "曲库还没准备好时，不再显示 0 首让你误删。页面会说明原因，可以重试。"
+        ],
+        "en": [
+          "Folders are checked before you delete them",
+          "When the library is not ready, the app no longer shows 0 songs and offers to delete anyway. It explains why, and you can retry."
+        ],
+        "zh-Hant": [
+          "刪除資料夾前先核對歌曲",
+          "曲庫還沒準備好時，不再顯示 0 首讓你誤刪。頁面會說明原因，可以重試。"
+        ],
+        "de": [
+          "Ordner werden vor dem Löschen geprüft",
+          "Ist die Mediathek nicht bereit, bietet die App das Löschen nicht mehr mit der Angabe „0 Titel“ an. Sie nennt den Grund, und du kannst es erneut versuchen."
+        ],
+        "fr": [
+          "Vérification avant de supprimer un dossier",
+          "Si la bibliothèque n’est pas prête, l’app n’affiche plus 0 titre en laissant supprimer. Elle explique pourquoi et vous pouvez réessayer."
+        ],
+        "es-MX": [
+          "Las carpetas se revisan antes de eliminarlas",
+          "Si la biblioteca no está lista, la app ya no muestra 0 canciones ni deja eliminar. Explica el motivo y puedes reintentar."
+        ],
+        "pt-BR": [
+          "Pastas são conferidas antes de apagar",
+          "Se a biblioteca não estiver pronta, o app não mostra mais 0 músicas nem deixa apagar. Ele explica o motivo, e você pode tentar de novo."
+        ],
+        "ja": [
+          "フォルダを削除する前に曲を確認",
+          "ライブラリの準備ができていないときに、0曲と表示したまま削除できてしまうことがなくなりました。理由を表示し、再試行できます。"
+        ],
+        "ko": [
+          "폴더를 삭제하기 전에 곡을 확인",
+          "보관함이 준비되지 않았을 때 0곡으로 표시하고 삭제하게 두지 않습니다. 이유를 알려 주며 다시 시도할 수 있습니다."
+        ],
+        "ar": [
+          "التحقق من المجلدات قبل حذفها",
+          "إذا لم تكن المكتبة جاهزة، لم يعد التطبيق يعرض 0 أغنية ويسمح بالحذف. بل يوضح السبب ويمكنك إعادة المحاولة."
+        ],
+        "hi": [
+          "हटाने से पहले फ़ोल्डर की जाँच",
+          "लाइब्रेरी तैयार न हो तो ऐप अब 0 गाने दिखाकर हटाने नहीं देता। वह कारण बताता है और आप फिर कोशिश कर सकते हैं।"
+        ],
+        "pl": [
+          "Foldery są sprawdzane przed usunięciem",
+          "Gdy biblioteka nie jest gotowa, aplikacja nie pokazuje już 0 utworów i nie pozwala usunąć. Podaje przyczynę i można spróbować ponownie."
+        ],
+        "ru": [
+          "Папки проверяются перед удалением",
+          "Если медиатека не готова, приложение больше не показывает 0 песен и не даёт удалить папку. Оно объяснит причину, и можно повторить."
+        ],
+        "th": [
+          "ตรวจโฟลเดอร์ก่อนลบ",
+          "เมื่อคลังยังไม่พร้อม แอปจะไม่แสดง 0 เพลงแล้วปล่อยให้ลบอีก แต่จะบอกสาเหตุและลองใหม่ได้"
+        ],
+        "tr": [
+          "Klasörler silinmeden önce denetlenir",
+          "Arşiv hazır değilken uygulama artık 0 şarkı gösterip silmeye izin vermez. Nedenini açıklar, yeniden deneyebilirsiniz."
+        ],
+        "uk": [
+          "Папки перевіряються перед видаленням",
+          "Якщо медіатека не готова, програма більше не показує 0 пісень і не дає видалити папку. Вона пояснить причину, і можна повторити."
+        ]
+      }
+    },
+    {
+      "id": "cast",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "Navidrome 歌曲投到音箱有声音了",
+          "投放时会告诉音箱正确的音频格式。iPhone 和 iPad 熄屏后或来电结束后，也会接着投放。"
+        ],
+        "en": [
+          "Navidrome songs have sound when cast to speakers",
+          "Speakers now get the correct audio format. On iPhone and iPad, casting continues with the screen off and after a phone call."
+        ],
+        "zh-Hant": [
+          "Navidrome 歌曲投放到音箱有聲音了",
+          "投放時會告訴音箱正確的音訊格式。iPhone 和 iPad 關閉螢幕後或來電結束後，也會接著投放。"
+        ],
+        "de": [
+          "Navidrome-Titel sind auf Lautsprechern hörbar",
+          "Lautsprecher erhalten jetzt das richtige Audioformat. Auf iPhone und iPad geht es auch bei dunklem Bildschirm und nach Anrufen weiter."
+        ],
+        "fr": [
+          "Le son des titres Navidrome sur vos enceintes",
+          "Les enceintes reçoivent le bon format audio. Sur iPhone et iPad, la diffusion continue écran éteint et après un appel."
+        ],
+        "es-MX": [
+          "Navidrome ya suena en tus bocinas",
+          "Las bocinas reciben el formato de audio correcto. En iPhone y iPad, la transmisión sigue con la pantalla apagada y tras una llamada."
+        ],
+        "pt-BR": [
+          "Músicas do Navidrome agora têm som nas caixas",
+          "As caixas de som agora recebem o formato de áudio correto. No iPhone e iPad, a transmissão continua com a tela apagada e depois de uma ligação."
+        ],
+        "ja": [
+          "Navidromeの曲をスピーカーで再生可能に",
+          "キャスト時に正しいオーディオ形式を伝えるようにしました。iPhoneとiPadでは、画面が消えていても、通話のあとでもキャストが続きます。"
+        ],
+        "ko": [
+          "스피커로 보낸 Navidrome 곡이 제대로 들림",
+          "캐스트할 때 올바른 오디오 형식을 알려 줍니다. iPhone과 iPad에서는 화면이 꺼지거나 통화가 끝난 뒤에도 이어집니다."
+        ],
+        "ar": [
+          "أغاني Navidrome مسموعة على مكبرات الصوت",
+          "يتلقى مكبر الصوت الآن تنسيق الصوت الصحيح. على iPhone وiPad يستمر البث والشاشة مطفأة وبعد المكالمات."
+        ],
+        "hi": [
+          "स्पीकर पर Navidrome के गानों की आवाज़ आती है",
+          "स्पीकर को अब सही ऑडियो फ़ॉर्मैट बताया जाता है। iPhone और iPad पर स्क्रीन बंद होने और कॉल के बाद भी कास्ट चलता रहता है।"
+        ],
+        "pl": [
+          "Utwory z Navidrome słychać na głośnikach",
+          "Głośnik dostaje teraz właściwy format dźwięku. Na iPhonie i iPadzie przesyłanie trwa przy wygaszonym ekranie i po rozmowie."
+        ],
+        "ru": [
+          "Песни Navidrome слышны на колонках",
+          "Колонка теперь получает верный формат звука. На iPhone и iPad трансляция продолжается при погасшем экране и после звонка."
+        ],
+        "th": [
+          "เพลงจาก Navidrome มีเสียงบนลำโพงแล้ว",
+          "แอปแจ้งรูปแบบเสียงที่ถูกต้องให้ลำโพง บน iPhone และ iPad การแคสต์จะเล่นต่อแม้ปิดหน้าจอและหลังวางสายโทรศัพท์"
+        ],
+        "tr": [
+          "Navidrome şarkıları hoparlörde ses veriyor",
+          "Hoparlöre artık doğru ses biçimi bildirilir. iPhone ve iPad’de yayın, ekran kapalıyken ve aramadan sonra da sürer."
+        ],
+        "uk": [
+          "Пісні Navidrome чути на колонках",
+          "Колонка тепер отримує правильний формат звуку. На iPhone та iPad трансляція триває з вимкненим екраном і після дзвінка."
+        ]
+      }
+    },
+    {
+      "id": "covers",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "给选中的歌曲替换封面",
+          "多选歌曲后，在刮削菜单里选「替换已有封面」。同一张专辑的歌共用一张，标签和歌词不变。替换后不能撤销，所以会先请你确认。"
+        ],
+        "en": [
+          "Replace covers for selected songs",
+          "Select songs and choose Replace Existing Artwork in the scrape menu. Songs from one album share a cover, and tags and lyrics stay. This cannot be undone, so the app asks first."
+        ],
+        "zh-Hant": [
+          "替選中的歌曲更換封面",
+          "多選歌曲後，在刮削選單裡選「替換已有封面」。同一張專輯的歌共用一張，標籤和歌詞不變。更換後無法復原，所以會先請你確認。"
+        ],
+        "de": [
+          "Cover ausgewählter Titel ersetzen",
+          "Titel auswählen, dann im Metadaten-Menü „Vorhandene Cover ersetzen“. Pro Album gilt ein Cover, Tags und Liedtexte bleiben. Das ist endgültig, daher fragt die App vorher."
+        ],
+        "fr": [
+          "Remplacez les pochettes choisies",
+          "Sélectionnez des titres, puis « Remplacer les pochettes existantes ». Un album partage la même image, tags et paroles restent. C’est irréversible, l’app demande confirmation."
+        ],
+        "es-MX": [
+          "Reemplaza portadas de canciones elegidas",
+          "Selecciona canciones y «Reemplazar portadas existentes». Cada álbum comparte una, sin cambiar etiquetas ni letras. No se puede deshacer, así que la app pregunta antes."
+        ],
+        "pt-BR": [
+          "Troque as capas das músicas escolhidas",
+          "Selecione músicas e “Substituir capas existentes”. Cada álbum usa uma só capa, sem mudar tags nem letras. Não dá para desfazer, então o app pede confirmação antes."
+        ],
+        "ja": [
+          "選んだ曲のジャケットを置き換え",
+          "曲を選択し、メタデータ取得のメニューで「既存のアートワークを置き換える」を選びます。同じアルバムの曲は1枚を共有し、タグと歌詞は変わりません。元に戻せないため、先に確認が表示されます。"
+        ],
+        "ko": [
+          "선택한 곡의 표지 교체",
+          "곡을 선택하고 메타데이터 메뉴에서 ‘기존 아트워크 교체’를 고르세요. 같은 앨범의 곡은 표지 한 장을 함께 쓰고 태그와 가사는 그대로입니다. 되돌릴 수 없으므로 먼저 확인을 받습니다."
+        ],
+        "ar": [
+          "استبدل أغلفة الأغاني المحددة",
+          "حدد أغاني واختر «استبدال الأغلفة الموجودة» من قائمة جلب البيانات. تتشارك أغاني الألبوم غلافًا واحدًا وتبقى الوسوم والكلمات. لا يمكن التراجع عن ذلك، لذا يطلب التطبيق التأكيد أولًا."
+        ],
+        "hi": [
+          "चुने हुए गानों के कवर बदलें",
+          "गाने चुनें और मेटाडेटा मेनू में “मौजूदा आर्टवर्क बदलें” चुनें। एक एल्बम के गानों का कवर एक रहता है, टैग और बोल नहीं बदलते। इसे वापस नहीं किया जा सकता, इसलिए ऐप पहले पूछता है।"
+        ],
+        "pl": [
+          "Zastąp okładki wybranych utworów",
+          "Zaznacz utwory i wybierz „Zastąp istniejące okładki”. Album ma jedną okładkę, tagi i teksty zostają. Tego nie można cofnąć, więc aplikacja najpierw prosi o potwierdzenie."
+        ],
+        "ru": [
+          "Замена обложек у выбранных песен",
+          "Выделите песни и нажмите «Заменить имеющиеся обложки». У альбома будет одна обложка, теги и тексты останутся. Отменить это нельзя, поэтому приложение сначала спросит."
+        ],
+        "th": [
+          "เปลี่ยนปกของเพลงที่เลือก",
+          "เลือกเพลงแล้วเลือก “แทนที่ภาพปกที่มีอยู่” ในเมนูดึงข้อมูล เพลงในอัลบั้มเดียวกันใช้ปกเดียวกัน แท็กและเนื้อเพลงคงเดิม แอปจะถามก่อนเพราะเลิกทำไม่ได้"
+        ],
+        "tr": [
+          "Seçili şarkıların kapağını değiştirin",
+          "Şarkıları seçip “Mevcut kapakları değiştir” deyin. Albüm tek kapağı paylaşır, etiket ve sözler kalır. Geri alınamadığı için uygulama önce onay ister."
+        ],
+        "uk": [
+          "Заміна обкладинок вибраних пісень",
+          "Позначте пісні й натисніть «Замінити наявні обкладинки». Альбом матиме одну обкладинку, теги й тексти залишаться. Скасувати це не можна, тому програма спершу запитає."
+        ]
+      }
+    },
+    {
+      "id": "shuffle",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "快捷指令可以随机播放",
+          "播放歌单和播放歌手的快捷指令新增「随机播放」开关，默认关闭。"
+        ],
+        "en": [
+          "Shuffle playlists and artists in Shortcuts",
+          "The shortcut actions that play them have a new Shuffle switch. It is off by default."
+        ],
+        "zh-Hant": [
+          "捷徑可以隨機播放",
+          "播放播放清單和播放歌手的捷徑動作新增「隨機播放」開關，預設關閉。"
+        ],
+        "de": [
+          "Zufallswiedergabe in Kurzbefehlen",
+          "Die Aktionen für Playlists und Interpreten haben den neuen Schalter „Zufällig“. Er ist zunächst aus."
+        ],
+        "fr": [
+          "Lecture aléatoire dans Raccourcis",
+          "Les actions qui lisent une playlist ou un artiste ont un réglage « Aléatoire », désactivé par défaut."
+        ],
+        "es-MX": [
+          "Modo aleatorio en Atajos",
+          "Las acciones para reproducir una lista o un artista tienen la opción «Aleatorio». Viene apagada."
+        ],
+        "pt-BR": [
+          "Modo aleatório no app Atalhos",
+          "As ações que tocam uma playlist ou um artista têm a nova opção “Aleatório”. Ela vem desativada."
+        ],
+        "ja": [
+          "ショートカットでシャッフル再生",
+          "プレイリストやアーティストを再生するショートカットに「シャッフル」のスイッチが加わりました。初期設定はオフです。"
+        ],
+        "ko": [
+          "단축어에서 임의 재생",
+          "재생 목록이나 아티스트를 재생하는 단축어에 ‘임의 재생’ 스위치가 생겼습니다. 기본값은 꺼짐입니다."
+        ],
+        "ar": [
+          "التشغيل العشوائي في الاختصارات",
+          "أضيف خيار «تشغيل عشوائي» إلى إجراءات تشغيل قائمة أو فنان. الخيار متوقف افتراضيًا."
+        ],
+        "hi": [
+          "शॉर्टकट में शफ़ल",
+          "प्लेलिस्ट या कलाकार चलाने वाले शॉर्टकट में नया “शफ़ल” विकल्प है। यह शुरू में बंद रहता है।"
+        ],
+        "pl": [
+          "Losowe odtwarzanie w Skrótach",
+          "Akcje odtwarzania playlisty i wykonawcy mają nową opcję „Losowo”. Domyślnie jest wyłączona."
+        ],
+        "ru": [
+          "Перемешивание в «Быстрых командах»",
+          "У действий для плейлиста и исполнителя появился параметр «Перемешать». По умолчанию он выключен."
+        ],
+        "th": [
+          "สุ่มเล่นในคำสั่งลัด",
+          "คำสั่งลัดที่เล่นเพลย์ลิสต์หรือศิลปินมีตัวเลือก “สุ่มเล่น” ใหม่ ค่าเริ่มต้นคือปิด"
+        ],
+        "tr": [
+          "Kestirmeler’de karışık çalma",
+          "Liste veya sanatçı çalan kestirmelerde yeni “Karıştır” seçeneği var. Başta kapalıdır."
+        ],
+        "uk": [
+          "Перемішування у «Швидких командах»",
+          "Дії для плейлиста й виконавця мають новий параметр «Перемішати». Типово він вимкнений."
+        ]
+      }
+    },
+    {
+      "id": "podcasts",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "首页播客显示资料库里的节目",
+          "自己文件和 Audiobookshelf 里的节目，也会出现在首页的「播客」里。Audiobookshelf 的新单集按发布日期排列。"
+        ],
+        "en": [
+          "Podcasts on Home include your library",
+          "Shows from your own files and Audiobookshelf now appear too. New Audiobookshelf episodes are ordered by release date."
+        ],
+        "zh-Hant": [
+          "首頁播客顯示資料庫裡的節目",
+          "自己檔案和 Audiobookshelf 裡的節目，也會出現在首頁的「播客」裡。Audiobookshelf 的新單集依發布日期排列。"
+        ],
+        "de": [
+          "Eigene Podcasts auf der Startseite",
+          "„Podcasts“ zeigt auch Sendungen aus eigenen Dateien und Audiobookshelf. Neue Audiobookshelf-Folgen sind nach Datum sortiert."
+        ],
+        "fr": [
+          "Vos podcasts sur l’accueil",
+          "« Podcasts » affiche aussi les émissions de vos fichiers et d’Audiobookshelf. Les nouveaux épisodes Audiobookshelf suivent leur date."
+        ],
+        "es-MX": [
+          "Podcasts de tu biblioteca en Inicio",
+          "«Podcasts» también muestra programas de tus archivos y de Audiobookshelf. Los episodios nuevos de Audiobookshelf van por fecha."
+        ],
+        "pt-BR": [
+          "Podcasts da biblioteca no Início",
+          "“Podcasts” também mostra programas dos seus arquivos e do Audiobookshelf. Os episódios novos do Audiobookshelf seguem a data."
+        ],
+        "ja": [
+          "ホームにライブラリのポッドキャストも表示",
+          "ホームの「ポッドキャスト」に、自分のファイルやAudiobookshelfの番組も並びます。Audiobookshelfの新着エピソードは配信日順です。"
+        ],
+        "ko": [
+          "홈에 보관함의 팟캐스트도 표시",
+          "내 파일과 Audiobookshelf의 프로그램도 홈의 ‘팟캐스트’에 나옵니다. Audiobookshelf의 새 에피소드는 공개일순으로 정렬됩니다."
+        ],
+        "ar": [
+          "بودكاست مكتبتك في الرئيسية",
+          "يعرض قسم «البودكاست» أيضًا برامج من ملفاتك ومن Audiobookshelf. تُرتَّب حلقات Audiobookshelf الجديدة حسب تاريخ النشر."
+        ],
+        "hi": [
+          "होम पर लाइब्रेरी के पॉडकास्ट भी",
+          "होम का “पॉडकास्ट” अब आपकी फ़ाइलों और Audiobookshelf के शो भी दिखाता है। Audiobookshelf के नए एपिसोड रिलीज़ तारीख़ के क्रम में हैं।"
+        ],
+        "pl": [
+          "Podcasty z biblioteki na ekranie głównym",
+          "„Podcasty” pokazują też audycje z Twoich plików i Audiobookshelf. Nowe odcinki z Audiobookshelf są ułożone według daty wydania."
+        ],
+        "ru": [
+          "Подкасты медиатеки на главной",
+          "В «Подкастах» видны и передачи из ваших файлов и Audiobookshelf. Новые выпуски Audiobookshelf идут по дате выхода."
+        ],
+        "th": [
+          "หน้าแรกแสดงพอดแคสต์ในคลังด้วย",
+          "ส่วน “พอดแคสต์” แสดงรายการจากไฟล์ของคุณและ Audiobookshelf ด้วย ตอนใหม่จาก Audiobookshelf เรียงตามวันเผยแพร่"
+        ],
+        "tr": [
+          "Arşivdeki podcast’ler Ana Sayfa’da",
+          "Dosyalarınızdaki ve Audiobookshelf’teki programlar da görünür. Yeni Audiobookshelf bölümleri yayın tarihine göre sıralanır."
+        ],
+        "uk": [
+          "Подкасти медіатеки на головній",
+          "У «Подкастах» видно й передачі з ваших файлів та Audiobookshelf. Нові випуски Audiobookshelf ідуть за датою виходу."
+        ]
+      }
+    },
+    {
+      "id": "maclyrics",
+      "kind": "improvement",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "纯音乐不再算作缺少歌词",
+          "Mac 首页的「歌词完整度」会按流派和歌名认出古典、纯音乐和伴奏。它们没有歌词时，不再拉低这个数字。"
+        ],
+        "en": [
+          "Instrumental music no longer counts as missing lyrics",
+          "“Lyrics coverage” on the Mac Home page recognizes classical, instrumental and backing tracks by genre or title. Without lyrics, they no longer lower the number."
+        ],
+        "zh-Hant": [
+          "純音樂不再算作缺少歌詞",
+          "Mac 首頁的「歌詞完整度」會依曲風和歌名認出古典、純音樂和伴奏。它們沒有歌詞時，不再拉低這個數字。"
+        ],
+        "de": [
+          "Instrumentalmusik zählt nicht mehr als Lücke",
+          "„Liedtext-Abdeckung“ auf der Startseite des Mac erkennt Klassik, Instrumentalstücke und Playbacks an Genre oder Titel. Ohne Liedtext senken sie den Wert nicht mehr."
+        ],
+        "fr": [
+          "La musique instrumentale n’est plus une lacune",
+          "Sur l’accueil du Mac, « Couverture des paroles » reconnaît le classique, l’instrumental et les versions karaoké d’après le genre ou le titre. Sans paroles, ils ne font plus baisser le chiffre."
+        ],
+        "es-MX": [
+          "La música instrumental ya no cuenta como letra faltante",
+          "En Inicio de la Mac, «Cobertura de letras» reconoce la música clásica, instrumental y las pistas de acompañamiento por género o título. Si no tienen letra, ya no bajan el número."
+        ],
+        "pt-BR": [
+          "Música instrumental não conta mais como letra ausente",
+          "No Início do Mac, “Cobertura de letras” reconhece música clássica, instrumental e playbacks pelo gênero ou título. Sem letra, eles não reduzem mais o número."
+        ],
+        "ja": [
+          "インストゥルメンタルを歌詞の欠落に数えない",
+          "Macのホームの「歌詞の網羅率」が、ジャンルや曲名からクラシック、インストゥルメンタル、伴奏を見分けます。歌詞がなくても、この数値を下げません。"
+        ],
+        "ko": [
+          "연주곡을 가사 누락으로 세지 않음",
+          "Mac 홈의 ‘가사 완성도’가 장르나 제목으로 클래식, 연주곡, 반주를 알아봅니다. 가사가 없어도 이 수치를 낮추지 않습니다."
+        ],
+        "ar": [
+          "الموسيقى الآلية لم تعد تُحسب كلمات ناقصة",
+          "في الرئيسية على Mac، تتعرف «تغطية كلمات الأغنية» على الموسيقى الكلاسيكية والآلية والمرافقة من النوع أو العنوان. وعندما لا تكون لها كلمات لا تخفض النسبة."
+        ],
+        "hi": [
+          "वाद्य संगीत अब छूटे बोल में नहीं गिना जाता",
+          "Mac के होम पर “गीत के बोल कवरेज” शैली या शीर्षक से क्लासिकल, वाद्य और बैकिंग ट्रैक पहचानता है। बोल न होने पर वे अब यह संख्या कम नहीं करते।"
+        ],
+        "pl": [
+          "Muzyka instrumentalna to już nie brak tekstu",
+          "„Dostępność tekstów” na ekranie głównym Maca rozpoznaje klasykę, utwory instrumentalne i podkłady po gatunku lub tytule. Bez tekstu nie obniżają już wyniku."
+        ],
+        "ru": [
+          "Инструментальная музыка больше не считается пробелом",
+          "«Наличие текстов песен» на главной Mac узнаёт классику, инструментальные записи и минусовки по жанру или названию. Без текста они больше не снижают показатель."
+        ],
+        "th": [
+          "เพลงบรรเลงไม่นับว่าขาดเนื้อเพลงอีก",
+          "“ครอบคลุมเนื้อเพลง” บนหน้าแรกของ Mac แยกเพลงคลาสสิก เพลงบรรเลง และดนตรีประกอบจากแนวเพลงหรือชื่อเพลง เมื่อไม่มีเนื้อเพลงก็ไม่ทำให้ตัวเลขลดลงอีก"
+        ],
+        "tr": [
+          "Enstrümantal müzik artık eksik söz sayılmaz",
+          "Mac Ana Sayfa’daki “Şarkı sözü kapsamı” klasik, enstrümantal ve altyapı parçalarını tür veya addan tanır. Sözleri yoksa artık değeri düşürmezler."
+        ],
+        "uk": [
+          "Інструментальна музика більше не вважається прогалиною",
+          "«Наявність текстів пісень» на головній Mac упізнає класику, інструментальні записи й мінусовки за жанром або назвою. Без тексту вони більше не знижують показник."
+        ]
+      }
+    },
+    {
+      "id": "scan",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "重新扫描保留歌曲自带的封面",
+          "文件没有变化时，封面不再换成文件夹里的图片。读取失败的文件夹，最后会再试一次。「播放时屏幕常亮」在扫描时也生效。"
+        ],
+        "en": [
+          "Rescans keep embedded covers",
+          "An unchanged file no longer switches to a picture in its folder. Folders that fail are tried once more at the end. “Keep Screen On While Playing” now works during scans too."
+        ],
+        "zh-Hant": [
+          "重新掃描保留歌曲自帶的封面",
+          "檔案沒有變化時，封面不再換成資料夾裡的圖片。讀取失敗的資料夾，最後會再試一次。「播放時螢幕常亮」在掃描時也生效。"
+        ],
+        "de": [
+          "Eingebettete Cover bleiben erhalten",
+          "Unveränderte Dateien behalten beim erneuten Scan ihr Cover. Fehlgeschlagene Ordner werden am Ende noch einmal gelesen. „Bildschirm beim Abspielen anlassen“ gilt auch beim Scannen."
+        ],
+        "fr": [
+          "Les pochettes intégrées sont conservées",
+          "Un fichier inchangé garde sa pochette au lieu d’une image du dossier. Les dossiers en échec sont relus à la fin. « Garder l’écran allumé pendant la lecture » vaut aussi en analyse."
+        ],
+        "es-MX": [
+          "Se conservan las portadas incrustadas",
+          "Un archivo sin cambios conserva su portada en vez de usar una imagen de la carpeta. Las carpetas con error se leen otra vez al final. «Mantener la pantalla encendida al reproducir» también vale al escanear."
+        ],
+        "pt-BR": [
+          "As capas incorporadas são mantidas",
+          "Um arquivo sem mudanças mantém a capa dele em vez de usar uma imagem da pasta. Pastas com falha são lidas de novo no fim. “Manter a tela ligada durante a reprodução” também vale na varredura."
+        ],
+        "ja": [
+          "再スキャンしても埋め込みジャケットを維持",
+          "変更のないファイルは自分のジャケットを保ち、フォルダ内の画像に置き換わりません。読めなかったフォルダは最後にもう一度試します。「再生中は画面を消灯しない」がスキャン中にも適用されます。"
+        ],
+        "ko": [
+          "다시 스캔해도 곡에 담긴 표지 유지",
+          "바뀌지 않은 파일은 폴더에 있는 그림으로 바뀌지 않고 자기 표지를 유지합니다. 읽지 못한 폴더는 마지막에 한 번 더 시도합니다. ‘재생 중 화면 켜짐 유지’가 스캔 중에도 적용됩니다."
+        ],
+        "ar": [
+          "الاحتفاظ بالأغلفة المضمّنة عند إعادة الفحص",
+          "يحتفظ الملف الذي لم يتغير بغلافه بدل صورة من المجلد. وتُعاد قراءة المجلدات المتعثرة مرة أخرى في النهاية. ويسري «إبقاء الشاشة مضاءة أثناء التشغيل» أثناء الفحص أيضًا."
+        ],
+        "hi": [
+          "दोबारा स्कैन में गाने का अपना कवर बना रहता है",
+          "फ़ाइल न बदली हो तो उसका अपना कवर रहता है, फ़ोल्डर की तस्वीर नहीं लगती। जो फ़ोल्डर न पढ़े जा सकें, वे अंत में फिर पढ़े जाते हैं। “चलाते समय स्क्रीन चालू रखें” अब स्कैन के दौरान भी लागू है।"
+        ],
+        "pl": [
+          "Okładki z plików zostają",
+          "Niezmieniony plik zachowuje swoją okładkę zamiast obrazu z folderu. Nieudane foldery są na końcu czytane jeszcze raz. „Nie wygaszaj ekranu podczas odtwarzania” działa też podczas skanowania."
+        ],
+        "ru": [
+          "Встроенные обложки сохраняются",
+          "Неизменённый файл сохраняет свою обложку, а не берёт картинку из папки. Непрочитанные папки читаются в конце ещё раз. «Не гасить экран при воспроизведении» действует и при сканировании."
+        ],
+        "th": [
+          "สแกนซ้ำแล้วปกในไฟล์ยังอยู่",
+          "ไฟล์ที่ไม่เปลี่ยนแปลงจะคงปกของตัวเอง ไม่เปลี่ยนเป็นภาพในโฟลเดอร์ โฟลเดอร์ที่อ่านไม่สำเร็จจะถูกลองอีกครั้งตอนท้าย “เปิดหน้าจอค้างไว้ขณะเล่น” ใช้ระหว่างสแกนด้วย"
+        ],
+        "tr": [
+          "Gömülü kapaklar korunur",
+          "Değişmeyen dosya klasördeki bir resim yerine kendi kapağını korur. Okunamayan klasörler sonda bir kez daha denenir. “Çalarken ekranı açık tut” tarama sırasında da geçerlidir."
+        ],
+        "uk": [
+          "Вбудовані обкладинки зберігаються",
+          "Незмінений файл зберігає свою обкладинку, а не бере картинку з папки. Непрочитані папки читаються наприкінці ще раз. «Не вимикати екран під час відтворення» діє й під час сканування."
+        ]
+      }
+    },
+    {
+      "id": "macscan",
+      "kind": "fix",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "重新扫描保留歌曲自带的封面",
+          "文件没有变化时，封面不再换成文件夹里的图片。读取失败的文件夹，最后会再试一次。"
+        ],
+        "en": [
+          "Rescans keep embedded covers",
+          "An unchanged file no longer switches to a picture in its folder. Folders that fail are tried once more at the end."
+        ],
+        "zh-Hant": [
+          "重新掃描保留歌曲自帶的封面",
+          "檔案沒有變化時，封面不再換成資料夾裡的圖片。讀取失敗的資料夾，最後會再試一次。"
+        ],
+        "de": [
+          "Eingebettete Cover bleiben erhalten",
+          "Unveränderte Dateien behalten beim erneuten Scan ihr Cover. Fehlgeschlagene Ordner werden am Ende noch einmal gelesen."
+        ],
+        "fr": [
+          "Les pochettes intégrées sont conservées",
+          "Un fichier inchangé garde sa pochette au lieu d’une image du dossier. Les dossiers en échec sont relus à la fin."
+        ],
+        "es-MX": [
+          "Se conservan las portadas incrustadas",
+          "Un archivo sin cambios conserva su portada en vez de usar una imagen de la carpeta. Las carpetas con error se leen otra vez al final."
+        ],
+        "pt-BR": [
+          "As capas incorporadas são mantidas",
+          "Um arquivo sem mudanças mantém a capa dele em vez de usar uma imagem da pasta. Pastas com falha são lidas de novo no fim."
+        ],
+        "ja": [
+          "再スキャンしても埋め込みジャケットを維持",
+          "変更のないファイルは自分のジャケットを保ち、フォルダ内の画像に置き換わりません。読めなかったフォルダは最後にもう一度試します。"
+        ],
+        "ko": [
+          "다시 스캔해도 곡에 담긴 표지 유지",
+          "바뀌지 않은 파일은 폴더에 있는 그림으로 바뀌지 않고 자기 표지를 유지합니다. 읽지 못한 폴더는 마지막에 한 번 더 시도합니다."
+        ],
+        "ar": [
+          "الاحتفاظ بالأغلفة المضمّنة عند إعادة الفحص",
+          "يحتفظ الملف الذي لم يتغير بغلافه بدل صورة من المجلد. وتُعاد قراءة المجلدات المتعثرة مرة أخرى في النهاية."
+        ],
+        "hi": [
+          "दोबारा स्कैन में गाने का अपना कवर बना रहता है",
+          "फ़ाइल न बदली हो तो उसका अपना कवर रहता है, फ़ोल्डर की तस्वीर नहीं लगती। जो फ़ोल्डर न पढ़े जा सकें, वे अंत में फिर पढ़े जाते हैं।"
+        ],
+        "pl": [
+          "Okładki z plików zostają",
+          "Niezmieniony plik zachowuje swoją okładkę zamiast obrazu z folderu. Nieudane foldery są na końcu czytane jeszcze raz."
+        ],
+        "ru": [
+          "Встроенные обложки сохраняются",
+          "Неизменённый файл сохраняет свою обложку, а не берёт картинку из папки. Непрочитанные папки читаются в конце ещё раз."
+        ],
+        "th": [
+          "สแกนซ้ำแล้วปกในไฟล์ยังอยู่",
+          "ไฟล์ที่ไม่เปลี่ยนแปลงจะคงปกของตัวเอง ไม่เปลี่ยนเป็นภาพในโฟลเดอร์ โฟลเดอร์ที่อ่านไม่สำเร็จจะถูกลองอีกครั้งตอนท้าย"
+        ],
+        "tr": [
+          "Gömülü kapaklar korunur",
+          "Değişmeyen dosya klasördeki bir resim yerine kendi kapağını korur. Okunamayan klasörler sonda bir kez daha denenir."
+        ],
+        "uk": [
+          "Вбудовані обкладинки зберігаються",
+          "Незмінений файл зберігає свою обкладинку, а не бере картинку з папки. Непрочитані папки читаються наприкінці ще раз."
+        ]
+      }
+    },
+    {
+      "id": "macmisc",
+      "kind": "fix",
+      "platforms": [
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "选文件夹和 Esc 键的小修正",
+          "给音乐源选文件夹时连点两下，不再列出两份相同的子文件夹。不在多选状态时，Esc 键恢复正常。"
+        ],
+        "en": [
+          "Small fixes for folder lists and the Esc key",
+          "When you choose folders for a music source, a double click no longer lists the same subfolders twice. Esc works normally again when you are not selecting songs."
+        ],
+        "zh-Hant": [
+          "選資料夾和 Esc 鍵的小修正",
+          "替音樂來源選資料夾時連點兩下，不再列出兩份相同的子資料夾。不在多選狀態時，Esc 鍵恢復正常。"
+        ],
+        "de": [
+          "Kleine Korrekturen bei Ordnerlisten und Esc",
+          "Beim Auswählen von Ordnern für eine Musikquelle listet ein Doppelklick Unterordner nicht mehr doppelt auf. Esc funktioniert wieder normal, wenn du keine Titel auswählst."
+        ],
+        "fr": [
+          "Petites corrections : dossiers et touche Échap",
+          "Lors du choix des dossiers d’une source, un double clic n’affiche plus deux fois les mêmes sous-dossiers. Échap fonctionne de nouveau normalement hors sélection de titres."
+        ],
+        "es-MX": [
+          "Pequeños arreglos en carpetas y la tecla Esc",
+          "Al elegir carpetas para una fuente de música, un doble clic ya no muestra dos veces las mismas subcarpetas. Esc vuelve a funcionar normalmente cuando no estás seleccionando canciones."
+        ],
+        "pt-BR": [
+          "Pequenos ajustes em pastas e na tecla Esc",
+          "Ao escolher pastas para uma fonte de música, um clique duplo não lista mais as mesmas subpastas duas vezes. A tecla Esc volta a funcionar normalmente quando você não está selecionando músicas."
+        ],
+        "ja": [
+          "フォルダ選択とEscキーの小さな修正",
+          "音楽ソースのフォルダを選ぶときにダブルクリックしても、同じサブフォルダが二重に表示されません。曲を選択していないときは、Escキーが通常どおり使えます。"
+        ],
+        "ko": [
+          "폴더 선택과 Esc 키의 작은 수정",
+          "음악 소스의 폴더를 고를 때 두 번 클릭해도 같은 하위 폴더가 두 번 나오지 않습니다. 곡을 선택하는 중이 아니면 Esc 키가 원래대로 작동합니다."
+        ],
+        "ar": [
+          "إصلاحات صغيرة لقائمة المجلدات ومفتاح Esc",
+          "عند اختيار مجلدات لمصدر موسيقى، لم يعد النقر المزدوج يعرض المجلدات الفرعية نفسها مرتين. ويعمل مفتاح Esc كالمعتاد عندما لا تحدد أغاني."
+        ],
+        "hi": [
+          "फ़ोल्डर सूची और Esc कुंजी के छोटे सुधार",
+          "संगीत स्रोत के लिए फ़ोल्डर चुनते समय डबल क्लिक से वही सबफ़ोल्डर अब दो बार नहीं दिखते। गाने चुनने का मोड बंद हो तो Esc फिर सामान्य रूप से काम करता है।"
+        ],
+        "pl": [
+          "Drobne poprawki folderów i klawisza Esc",
+          "Przy wyborze folderów dla źródła muzyki dwukrotne kliknięcie nie pokazuje już dwa razy tych samych podfolderów. Esc znów działa normalnie, gdy nie zaznaczasz utworów."
+        ],
+        "ru": [
+          "Мелкие исправления: папки и клавиша Esc",
+          "При выборе папок для источника музыки двойной щелчок больше не выводит одни и те же вложенные папки дважды. Esc снова работает как обычно, когда вы не выделяете песни."
+        ],
+        "th": [
+          "แก้ไขเล็กน้อยเรื่องโฟลเดอร์และปุ่ม Esc",
+          "เมื่อเลือกโฟลเดอร์ให้แหล่งเพลง การดับเบิลคลิกจะไม่แสดงโฟลเดอร์ย่อยเดียวกันซ้ำอีก ปุ่ม Esc กลับมาใช้ได้ตามปกติเมื่อไม่ได้อยู่ในโหมดเลือกเพลง"
+        ],
+        "tr": [
+          "Klasör listesi ve Esc tuşu için küçük düzeltmeler",
+          "Müzik kaynağı için klasör seçerken çift tıklamak aynı alt klasörleri artık iki kez listelemez. Şarkı seçmiyorken Esc yeniden olağan biçimde çalışır."
+        ],
+        "uk": [
+          "Дрібні виправлення: папки й клавіша Esc",
+          "Під час вибору папок для джерела музики подвійне клацання більше не показує ті самі вкладені папки двічі. Esc знову працює як зазвичай, коли ви не вибираєте пісні."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "点开歌单后，马上在原处再点一下，不应开始播放。把 App 放到后台听半小时，音乐不应中断，设备不应明显发热。加载途中离开页面再回来，内容应随后出现。展开和收起播放页，隐藏两侧的按钮，在 iPhone Duo 上拨动唱片架，动作都应顺畅。关掉 App 再打开，播放队列应还在。给很大的文件替换封面，App 不应退出。请反馈机型、系统版本、曲库大小和发生时间。",
+      "en": "Open a playlist and tap the same spot again. Nothing should play. Listen for half an hour in the background. Music should not stop, nor the device get hot. Leave a loading page and return. Its content should appear. Open and close the player, hide its side buttons and swipe the Record Rack on iPhone Duo. All should be smooth. Reopen the app. The queue should remain. Replace the cover of a huge file. The app should stay open. Report device, iOS version, library size and time.",
+      "zh-Hant": "點開播放清單後，馬上在原處再點一下，不應開始播放。把 App 放到背景聽半小時，音樂不應中斷，裝置不應明顯發熱。載入途中離開頁面再回來，內容應隨後出現。展開和收起播放頁，隱藏兩側的按鈕，在 iPhone Duo 上撥動唱片架，動作都應順暢。關掉 App 再打開，播放佇列應還在。替很大的檔案更換封面，App 不應結束。請回報機型、系統版本、曲庫大小和發生時間。",
+      "de": "Öffne eine Playlist und tippe erneut auf dieselbe Stelle. Nichts darf starten. Höre eine halbe Stunde im Hintergrund. Die Musik darf nicht abbrechen, das Gerät nicht heiß werden. Verlasse eine ladende Seite und kehre zurück. Der Inhalt sollte erscheinen. Öffne und schließe den Player, blende seine Seitentasten aus, wische auf dem iPhone Duo im Plattenregal. Alles sollte flüssig sein. Öffne die App neu. Die Warteschlange sollte bleiben. Ersetze das Cover einer riesigen Datei. Melde Gerät, iOS-Version, Mediathekgröße und Uhrzeit.",
+      "fr": "Ouvrez une playlist et touchez encore le même endroit : rien ne doit se lancer. Écoutez une demi-heure en arrière-plan : ni coupure, ni surchauffe. Quittez une page qui charge, puis revenez : le contenu doit apparaître. Ouvrez et fermez le lecteur, masquez ses boutons, balayez le Bac à disques sur iPhone Duo : tout doit être fluide. Rouvrez l’app : la file doit rester. Remplacez la pochette d’un énorme fichier. Indiquez appareil, iOS, taille de la bibliothèque et heure.",
+      "es-MX": "Abre una lista y toca otra vez el mismo lugar. No debe sonar nada. Escucha media hora en segundo plano. La música no debe parar ni el dispositivo calentarse. Sal de una página mientras carga y vuelve. El contenido debe aparecer. Abre y cierra el reproductor, oculta sus botones y desliza el Estante de discos en iPhone Duo. Debe ir fluido. Reabre la app. La cola debe seguir. Reemplaza la portada de un archivo enorme. Indica dispositivo, versión de iOS, tamaño de la biblioteca y hora.",
+      "pt-BR": "Abra uma playlist e toque de novo no mesmo lugar. Nada deve tocar. Ouça meia hora em segundo plano. A música não deve parar nem o aparelho esquentar. Saia de uma página durante o carregamento e volte. O conteúdo deve aparecer. Abra e feche o player, oculte os botões e deslize a Estante de discos no iPhone Duo. Tudo deve ser fluido. Reabra o app. A fila deve continuar. Troque a capa de um arquivo enorme. Informe aparelho, versão do iOS, tamanho da biblioteca e horário.",
+      "ja": "プレイリストを開き、すぐに同じ場所をもう一度タップして、再生が始まらないか確認してください。バックグラウンドで30分ほど聴き、音楽が止まらず、本体が熱くならないかも見てください。読み込み中の画面から離れて戻り、内容が表示されるか確認します。再生画面の開閉、両側のボタンを隠した状態、iPhone Duoのレコードラックがなめらかに動くかも試してください。アプリを開き直し、キューが残るか確認します。とても大きなファイルのジャケットも置き換えてみてください。問題があれば機種、iOSのバージョン、曲数、発生時刻をお知らせください。",
+      "ko": "재생 목록을 열고 바로 같은 자리를 다시 눌러 보세요. 재생이 시작되면 안 됩니다. 백그라운드에서 30분 정도 들으며 음악이 끊기거나 기기가 뜨거워지지 않는지 확인하세요. 로딩 중인 화면에서 나갔다 돌아오면 내용이 나타나야 합니다. 재생 화면을 열고 닫고, 양쪽 버튼을 숨기고, iPhone Duo에서 레코드 선반을 넘겨 보세요. 모두 부드러워야 합니다. 앱을 다시 열어도 대기열이 남아 있어야 합니다. 아주 큰 파일의 표지도 바꿔 보세요. 기기, iOS 버전, 곡 수, 발생 시각을 알려 주세요.",
+      "ar": "افتح قائمة تشغيل والمس المكان نفسه فورًا، يجب ألا يبدأ التشغيل. استمع نصف ساعة في الخلفية، يجب ألا تتوقف الموسيقى ولا يسخن الجهاز كثيرًا. غادر صفحة أثناء تحميلها ثم عد، يجب أن يظهر المحتوى. افتح المشغّل وأغلقه، وأخفِ أزراره الجانبية، ومرّر رف الأسطوانات على iPhone Duo، يجب أن يكون كل ذلك سلسًا. أعد فتح التطبيق، يجب أن تبقى قائمة الانتظار. استبدل غلاف ملف كبير جدًا. اذكر الجهاز وإصدار iOS وحجم المكتبة والوقت.",
+      "hi": "प्लेलिस्ट खोलें और तुरंत उसी जगह फिर टैप करें, कुछ नहीं बजना चाहिए। आधा घंटा बैकग्राउंड में सुनें, संगीत नहीं रुकना चाहिए और डिवाइस ज़्यादा गर्म नहीं होना चाहिए। लोड हो रहे पेज से जाकर लौटें, सामग्री दिखनी चाहिए। प्लेयर खोलें-बंद करें, उसके किनारे के बटन छिपाएँ और iPhone Duo पर रिकॉर्ड रैक स्वाइप करें, सब सहज चलना चाहिए। ऐप फिर खोलें, कतार बनी रहनी चाहिए। बहुत बड़ी फ़ाइल का कवर बदलें। डिवाइस, iOS संस्करण, गानों की संख्या और समय बताएँ।",
+      "pl": "Otwórz playlistę i znów stuknij to samo miejsce. Nic nie powinno zagrać. Słuchaj pół godziny w tle. Muzyka nie powinna milknąć, a urządzenie mocno się grzać. Wyjdź ze strony, gdy się wczytuje, i wróć. Treść powinna się pojawić. Otwórz i zamknij odtwarzacz, ukryj jego przyciski i przesuń Półkę z płytami na iPhonie Duo. Wszystko powinno być płynne. Otwórz aplikację ponownie. Kolejka powinna zostać. Zastąp okładkę ogromnego pliku. Podaj urządzenie, wersję iOS, liczbę utworów i godzinę.",
+      "ru": "Откройте плейлист и ещё раз коснитесь того же места. Ничего не должно заиграть. Послушайте полчаса в фоне. Музыка не должна прерываться, а устройство сильно греться. Уйдите со страницы во время загрузки и вернитесь. Содержимое должно появиться. Откройте и закройте плеер, скройте его кнопки, листайте «Полку пластинок» на iPhone Duo. Всё должно быть плавно. Откройте приложение снова. Очередь должна остаться. Замените обложку огромного файла. Укажите устройство, версию iOS, размер медиатеки и время.",
+      "th": "เปิดเพลย์ลิสต์แล้วแตะจุดเดิมทันที ไม่ควรมีเพลงเล่น ฟังเพลงเบื้องหลังครึ่งชั่วโมง เพลงไม่ควรหยุดและเครื่องไม่ควรร้อนมาก ออกจากหน้าที่กำลังโหลดแล้วกลับมา เนื้อหาควรแสดงขึ้น เปิดและปิดหน้าเล่น ซ่อนปุ่มด้านข้าง และปัดชั้นวางแผ่นเสียงบน iPhone Duo ทุกอย่างควรลื่น เปิดแอปใหม่ คิวควรยังอยู่ ลองเปลี่ยนปกของไฟล์ที่ใหญ่มาก แจ้งรุ่นเครื่อง เวอร์ชัน iOS จำนวนเพลง และเวลา",
+      "tr": "Bir çalma listesi açıp hemen aynı yere dokunun, hiçbir şey çalmamalı. Yarım saat arka planda dinleyin, müzik durmamalı, aygıt fazla ısınmamalı. Yüklenen bir sayfadan çıkıp dönün, içerik görünmeli. Oynatıcıyı açıp kapatın, yan düğmelerini gizleyin, iPhone Duo’da Plak rafını kaydırın, hepsi akıcı olmalı. Uygulamayı yeniden açın, sıra kalmalı. Çok büyük bir dosyanın kapağını değiştirin. Aygıtı, iOS sürümünü, arşiv boyutunu ve saati bildirin.",
+      "uk": "Відкрийте плейлист і ще раз торкніться того самого місця. Нічого не має заграти. Послухайте пів години у фоні. Музика не має перериватися, а пристрій сильно грітися. Вийдіть зі сторінки під час завантаження й поверніться. Вміст має з’явитися. Відкрийте й закрийте плеєр, сховайте його кнопки, гортайте «Полицю платівок» на iPhone Duo. Усе має бути плавно. Відкрийте програму знову. Черга має лишитися. Замініть обкладинку величезного файлу. Укажіть пристрій, версію iOS, розмір медіатеки й час."
+    },
+    "MAC_OS": {
+      "zh-Hans": "排好播放队列，退出并重新打开 App，队列应还在。曲库很大时，留意列表能否加载完、处理器和内存占用是否偏高。给有声书等很大的文件替换封面，App 不应退出，标签和歌词不变。若有异常，请反馈系统版本、曲库大小、文件大小和操作步骤。",
+      "en": "Fill the play queue, then quit and reopen the app. The queue should remain. With a large library, watch list loading, processor and memory use. Replace the cover of a very large file such as an audiobook. The app should stay open, with tags and lyrics unchanged. Report your macOS version, library size, file size and steps if anything looks wrong.",
+      "zh-Hant": "排好播放佇列，結束並重新打開 App，佇列應還在。曲庫很大時，留意列表能否載入完、處理器和記憶體佔用是否偏高。替有聲書等很大的檔案更換封面，App 不應結束，標籤和歌詞不變。若有異常，請回報系統版本、曲庫大小、檔案大小和操作步驟。",
+      "de": "Fülle die Warteschlange und öffne die App neu. Die Warteschlange sollte bleiben. Achte bei großer Mediathek auf Listen, Prozessor und Speicher. Ersetze das Cover einer sehr großen Datei wie eines Hörbuchs. Die App muss offen bleiben, Tags und Liedtexte bleiben gleich. Melde bei Problemen macOS-Version, Größe von Mediathek und Datei und die Schritte.",
+      "fr": "Remplissez la file d’attente, puis rouvrez l’app : la file doit rester. Avec une grande bibliothèque, surveillez listes, processeur et mémoire. Remplacez la pochette d’un très gros fichier, comme un livre audio : l’app doit rester ouverte, sans changer tags ni paroles. En cas de problème, indiquez la version de macOS, la taille de la bibliothèque et du fichier, et les étapes.",
+      "es-MX": "Llena la cola y vuelve a abrir la app. La cola debe seguir ahí. Con una biblioteca grande, observa las listas, el procesador y la memoria. Reemplaza la portada de un archivo muy grande, como un audiolibro. La app debe seguir abierta, sin cambios en etiquetas ni letra. Si algo falla, indica versión de macOS, tamaño de la biblioteca y del archivo, y pasos.",
+      "pt-BR": "Monte a fila e reabra o app. A fila deve continuar lá. Com uma biblioteca grande, observe listas, processador e memória. Troque a capa de um arquivo muito grande, como um audiolivro. O app deve continuar aberto, sem mudar tags nem letras. Se algo falhar, informe versão do macOS, tamanho da biblioteca e do arquivo, e os passos.",
+      "ja": "キューを作ってからアプリを開き直し、キューが残るか確認してください。曲数が多い場合は、リストの読み込み、プロセッサとメモリの使用量を見てください。オーディオブックなどのとても大きなファイルのジャケットを置き換え、アプリが終了せず、タグと歌詞が変わらないことも確認します。問題があればmacOSのバージョン、曲数、ファイルの大きさ、手順をお知らせください。",
+      "ko": "대기열을 만든 뒤 앱을 다시 여세요. 대기열이 남아 있어야 합니다. 보관함이 크다면 목록 로딩과 프로세서, 메모리 사용량을 살펴보세요. 오디오북처럼 아주 큰 파일의 표지를 바꿔 보세요. 앱이 열려 있고 태그와 가사는 그대로여야 합니다. 문제가 있으면 macOS 버전, 곡 수, 파일 크기, 과정을 알려 주세요.",
+      "ar": "املأ قائمة الانتظار ثم أعد فتح التطبيق، يجب أن تبقى القائمة. مع مكتبة كبيرة راقب القوائم والمعالج والذاكرة. استبدل غلاف ملف كبير جدًا مثل كتاب صوتي، يجب أن يبقى التطبيق مفتوحًا دون تغيير الوسوم والكلمات. عند حدوث مشكلة اذكر إصدار macOS وحجم المكتبة والملف والخطوات.",
+      "hi": "कतार बनाकर ऐप फिर खोलें, कतार बनी रहनी चाहिए। बड़ी लाइब्रेरी हो तो सूचियाँ, प्रोसेसर और मेमोरी देखें। ऑडियोबुक जैसी बहुत बड़ी फ़ाइल का कवर बदलें, ऐप खुला रहना चाहिए और टैग व बोल नहीं बदलने चाहिए। समस्या पर macOS संस्करण, गानों की संख्या, फ़ाइल का आकार और चरण बताएँ।",
+      "pl": "Ułóż kolejkę i otwórz aplikację ponownie. Kolejka powinna zostać. Przy dużej bibliotece obserwuj listy, procesor i pamięć. Zastąp okładkę bardzo dużego pliku, np. audiobooka. Aplikacja powinna działać dalej, a tagi i tekst bez zmian. W razie problemu podaj wersję macOS, liczbę utworów, rozmiar pliku i kroki.",
+      "ru": "Соберите очередь и откройте приложение снова. Очередь должна остаться. С большой медиатекой следите за списками, процессором и памятью. Замените обложку очень большого файла, например аудиокниги. Приложение должно работать дальше, теги и текст не меняются. При проблеме укажите версию macOS, размер медиатеки и файла и действия.",
+      "th": "จัดคิวแล้วเปิดแอปใหม่ คิวควรยังอยู่ หากคลังใหญ่ ให้ดูการโหลดรายการ การใช้หน่วยประมวลผลและหน่วยความจำ เปลี่ยนปกของไฟล์ที่ใหญ่มาก เช่น หนังสือเสียง แอปควรเปิดอยู่ แท็กและเนื้อเพลงไม่เปลี่ยน หากพบปัญหา แจ้งเวอร์ชัน macOS จำนวนเพลง ขนาดไฟล์ และขั้นตอน",
+      "tr": "Sırayı doldurup uygulamayı yeniden açın, sıra yerinde kalmalı. Arşiviniz büyükse listeleri, işlemciyi ve belleği izleyin. Sesli kitap gibi çok büyük bir dosyanın kapağını değiştirin, uygulama açık kalmalı, etiket ve sözler değişmemeli. Sorun olursa macOS sürümünü, arşiv ve dosya boyutunu ve adımları bildirin.",
+      "uk": "Складіть чергу й відкрийте програму знову. Черга має лишитися. З великою медіатекою стежте за списками, процесором і пам’яттю. Замініть обкладинку дуже великого файлу, як-от аудіокниги. Програма має працювати далі, теги й текст не змінюються. У разі проблеми вкажіть версію macOS, розмір медіатеки й файлу та дії."
+    },
+    "TV_OS": {
+      "zh-Hans": "把 iPhone 也更新到这个版本，再通过局域网同步曲库，歌曲应显示封面。把焦点移到进度条上按返回键，播放页应关闭。接着听一张很长的歌单并向上移动，焦点不应跳回旧位置。扫描途中停止，App 不应退出。若有异常，请反馈 tvOS 版本、机型、音乐源和发生时间。",
+      "en": "Update your iPhone to this build too, then sync the library over the local network. Songs should show covers. Move focus to the progress bar and press Back. The player should close. Resume a long playlist and move up. Focus should not jump back. Stop a scan midway. The app should stay open. Report your tvOS version, Apple TV model, music source and the time of any problem.",
+      "zh-Hant": "把 iPhone 也更新到這個版本，再透過區域網路同步曲庫，歌曲應顯示封面。把焦點移到進度列上按返回鍵，播放頁應關閉。接著聽一張很長的播放清單並向上移動，焦點不應跳回舊位置。掃描途中停止，App 不應結束。若有異常，請回報 tvOS 版本、機型、音樂來源和發生時間。",
+      "de": "Aktualisiere auch dein iPhone und gleiche die Mediathek im lokalen Netzwerk ab. Die Titel sollten Cover zeigen. Setze den Fokus auf den Fortschrittsbalken und drücke Zurück. Der Player sollte sich schließen. Setze eine lange Playlist fort und gehe nach oben. Der Fokus darf nicht zurückspringen. Stoppe einen Scan. Die App muss offen bleiben. Melde bei Problemen tvOS-Version, Modell, Quelle und Uhrzeit.",
+      "fr": "Mettez aussi l’iPhone à jour, puis synchronisez sur le réseau local : les pochettes doivent s’afficher. Placez le focus sur la barre de progression et appuyez sur Retour : le lecteur doit se fermer. Reprenez une longue playlist et remontez : le focus ne doit pas revenir en arrière. Arrêtez une analyse : l’app doit rester ouverte. En cas de problème, indiquez la version de tvOS, le modèle, la source et l’heure.",
+      "es-MX": "Actualiza también tu iPhone y sincroniza la biblioteca por la red local. Deben verse las portadas. Lleva el foco a la barra de progreso y presiona Atrás. El reproductor debe cerrarse. Reanuda una lista larga y sube. El foco no debe saltar atrás. Detén un escaneo. La app debe seguir abierta. Si algo falla, indica versión de tvOS, modelo, fuente y hora.",
+      "pt-BR": "Atualize também o iPhone e sincronize a biblioteca pela rede local. As capas devem aparecer. Leve o foco à barra de progresso e pressione Voltar. O player deve fechar. Retome uma playlist longa e suba. O foco não deve voltar. Pare uma varredura. O app deve continuar aberto. Se algo falhar, informe versão do tvOS, modelo, fonte e horário.",
+      "ja": "iPhoneもこのビルドに更新してから、ローカルネットワークでライブラリを同期し、曲のジャケットが表示されるか確認してください。進行状況バーにフォーカスを合わせて戻るボタンを押し、再生画面が閉じるかも見てください。長いプレイリストの続きを再生して上に移動し、フォーカスが戻らないか確認します。スキャンを途中で止め、アプリが終了しないかも試してください。問題があればtvOSのバージョン、機種、音楽ソース、発生時刻をお知らせください。",
+      "ko": "iPhone도 이 빌드로 업데이트한 뒤 로컬 네트워크로 보관함을 동기화하세요. 곡 표지가 보여야 합니다. 진행 막대에 포커스를 두고 뒤로 버튼을 누르세요. 재생 화면이 닫혀야 합니다. 긴 재생 목록을 이어서 재생하고 위로 이동해도 포커스가 돌아가지 않아야 합니다. 스캔을 중간에 멈춰도 앱이 열려 있어야 합니다. 문제가 있으면 tvOS 버전, 모델, 음악 소스, 발생 시각을 알려 주세요.",
+      "ar": "حدّث iPhone أيضًا ثم زامن المكتبة عبر الشبكة المحلية، يجب أن تظهر الأغلفة. انقل التركيز إلى شريط التقدم واضغط زر الرجوع، يجب أن يُغلق المشغّل. استأنف قائمة تشغيل طويلة وانتقل إلى الأعلى، يجب ألا يقفز التركيز. أوقف فحصًا، يجب أن يبقى التطبيق مفتوحًا. عند حدوث مشكلة اذكر إصدار tvOS والطراز والمصدر والوقت.",
+      "hi": "iPhone को भी इस बिल्ड पर अपडेट करें और स्थानीय नेटवर्क से लाइब्रेरी सिंक करें, कवर दिखने चाहिए। फ़ोकस प्रगति पट्टी पर ले जाकर बैक दबाएँ, प्लेयर बंद होना चाहिए। लंबी प्लेलिस्ट जारी रखकर ऊपर जाएँ, फ़ोकस वापस नहीं कूदना चाहिए। स्कैन बीच में रोकें, ऐप खुला रहना चाहिए। समस्या पर tvOS संस्करण, मॉडल, स्रोत और समय बताएँ।",
+      "pl": "Zaktualizuj też iPhone’a i zsynchronizuj bibliotekę w sieci lokalnej. Okładki powinny się pojawić. Ustaw fokus na pasku postępu i naciśnij Wstecz. Odtwarzacz powinien się zamknąć. Wznów długą playlistę i przejdź w górę. Fokus nie powinien wracać. Zatrzymaj skanowanie. Aplikacja powinna działać dalej. W razie problemu podaj wersję tvOS, model, źródło i godzinę.",
+      "ru": "Обновите и iPhone, затем синхронизируйте медиатеку по локальной сети. Обложки должны появиться. Наведите фокус на полосу прокрутки песни и нажмите «Назад». Плеер должен закрыться. Продолжите длинный плейлист и перейдите выше. Фокус не должен прыгать назад. Остановите сканирование. Приложение должно работать дальше. При проблеме укажите версию tvOS, модель, источник и время.",
+      "th": "อัปเดต iPhone เป็นบิลด์นี้ด้วย แล้วซิงค์คลังผ่านเครือข่ายท้องถิ่น เพลงควรมีปก เลื่อนโฟกัสไปที่แถบความคืบหน้าแล้วกดปุ่มย้อนกลับ หน้าเล่นควรปิด เล่นเพลย์ลิสต์ยาวต่อแล้วเลื่อนขึ้น โฟกัสไม่ควรกระโดดกลับ หยุดสแกนกลางคัน แอปควรเปิดอยู่ หากพบปัญหา แจ้งเวอร์ชัน tvOS รุ่นเครื่อง แหล่งเพลง และเวลา",
+      "tr": "iPhone’u da güncelleyip arşivi yerel ağdan eşzamanlayın, kapaklar görünmeli. Odağı ilerleme çubuğuna getirip Geri’ye basın, oynatıcı kapanmalı. Uzun bir çalma listesini sürdürüp yukarı gidin, odak geri atlamamalı. Taramayı ortada durdurun, uygulama açık kalmalı. Sorun olursa tvOS sürümünü, modeli, kaynağı ve saati bildirin.",
+      "uk": "Оновіть і iPhone, а тоді синхронізуйте медіатеку локальною мережею. Обкладинки мають з’явитися. Наведіть фокус на смугу перемотування й натисніть «Назад». Плеєр має закритися. Продовжте довгий плейлист і перейдіть вище. Фокус не має стрибати назад. Зупиніть сканування. Програма має працювати далі. У разі проблеми вкажіть версію tvOS, модель, джерело й час."
+    }
+  }
+}
