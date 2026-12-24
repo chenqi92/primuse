@@ -50,4 +50,37 @@ struct AlbumCandidateCatalogTests {
             catalog: catalog.catalog, scope: .visibleMusic, libraryGeneration: 5, isCancelled: { true }
         ) == nil)
     }
+
+    @Test("Stopped between two batches and gone on with, the candidates are the same and each song is read once")
+    func indexGoesOnWhereItStopped() throws {
+        let temporary = try TemporaryCatalog()
+        let artists = ["Ada", "Ben", "陈试声"]
+        let songs = (0..<2_600).map { index -> Song in
+            // 每张专辑的歌散在前后几批里。
+            let album = index % 130
+            return Song(
+                id: "meadow-\(index)", title: "Song \(index)", albumID: "id-\(album)", albumTitle: "Album \(album)",
+                artistName: artists[album % 3], trackNumber: index / 130 + 1, duration: 200, fileFormat: .flac,
+                filePath: "/Music/\(album)/\(index).flac", sourceID: "src", genre: album % 2 == 0 ? "Jazz" : "Rock",
+                dateAdded: Date(timeIntervalSince1970: 1_700_000_000 + Double(index))
+            )
+        }
+        try temporary.catalog.apply(upserts: songs)
+        let whole = try #require(try AlbumCandidateIndex.build(catalog: temporary.catalog, scope: .visibleMusic, libraryGeneration: 5))
+        let walk = AlbumCandidateIndex.walk(scope: .visibleMusic, libraryGeneration: 5)
+        var stops = 0
+        var resumed: AlbumCandidateIndex?
+        while resumed == nil, stops < 20 {
+            stops += 1
+            var asked = 0
+            resumed = try walk.advance(in: temporary.catalog) {
+                asked += 1
+                return asked > 1
+            }
+        }
+        #expect(stops >= 3)
+        #expect(walk.rowsRead == songs.count)
+        #expect(resumed?.candidates == whole.candidates)
+        #expect(whole.candidates.count > 5)
+    }
 }

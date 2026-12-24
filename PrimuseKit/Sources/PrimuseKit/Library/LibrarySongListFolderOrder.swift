@@ -229,3 +229,129 @@ public extension LibrarySongListFolderOrder {
         }
     }
 }
+
+/// How the 「目录」 pages (home folders and the folder manager) list a folder's
+/// songs: track order by default — disc, track, then the number a file name
+/// starts with — or one of the song list's sorts.
+public enum HomeFolderSongOrder: Hashable, Sendable {
+    case trackOrder
+    case originalName(ascending: Bool)
+    case sorted(LibrarySongSortOrder)
+    case titleLanguageFirst(FolderTitleLanguagePriority, ascending: Bool)
+
+    public var isOriginalName: Bool {
+        if case .originalName = self { return true }
+        return false
+    }
+
+    public func selectingOriginalName() -> HomeFolderSongOrder {
+        isOriginalName ? self : .originalName(ascending: true)
+    }
+
+    public var titleLanguagePriority: FolderTitleLanguagePriority? {
+        guard case .titleLanguageFirst(let priority, _) = self else { return nil }
+        return priority
+    }
+
+    public var isAscending: Bool {
+        if case .originalName(let ascending) = self { return ascending }
+        if case .titleLanguageFirst(_, let ascending) = self { return ascending }
+        return listOrder?.isAscending ?? true
+    }
+
+    public func selectingTitleLanguage(_ priority: FolderTitleLanguagePriority) -> HomeFolderSongOrder {
+        titleLanguagePriority == priority ? self : .titleLanguageFirst(priority, ascending: true)
+    }
+
+    /// The sorts a folder offers. They read only the song itself; play counts,
+    /// download state and source names are not at hand where folders are
+    /// listed, and a sort by them would quietly come out as title order.
+    public static let criteria: [LibrarySongSortCriterion] = [
+        .title, .artist, .album, .genre, .dateAdded, .sourceDate, .format,
+    ]
+
+    /// Stored form: empty for track order, otherwise a stable sort identifier.
+    public var storageValue: String {
+        switch self {
+        case .trackOrder: return ""
+        case .originalName(let ascending): return ascending ? "originalName" : "originalNameDescending"
+        case .sorted(let order): return order.rawValue
+        case .titleLanguageFirst(let priority, let ascending):
+            return priority.rawValue + (ascending ? "" : "Descending")
+        }
+    }
+
+    public init(storageValue: String) {
+        if storageValue == "originalName" || storageValue == "originalNameDescending" {
+            self = .originalName(ascending: storageValue == "originalName")
+            return
+        }
+        for priority in FolderTitleLanguagePriority.allCases {
+            if storageValue == priority.rawValue || storageValue == priority.rawValue + "Descending" {
+                self = .titleLanguageFirst(priority, ascending: storageValue == priority.rawValue)
+                return
+            }
+        }
+        guard let order = LibrarySongSortOrder(rawValue: storageValue),
+              Self.criteria.contains(order.criterion) else {
+            self = .trackOrder
+            return
+        }
+        self = .sorted(order)
+    }
+
+    /// The shared song-list sort, when using one of its criteria.
+    public var listOrder: LibrarySongSortOrder? {
+        guard case .sorted(let order) = self else { return nil }
+        return order
+    }
+
+    public var criterion: LibrarySongSortCriterion? { listOrder?.criterion }
+    public var sortsFolderNames: Bool { isOriginalName || titleLanguagePriority != nil || criterion == .title }
+
+    /// Picking a criterion starts from its natural direction; picking the
+    /// current one again leaves the order as it is.
+    public func selecting(_ criterion: LibrarySongSortCriterion?) -> HomeFolderSongOrder {
+        guard let criterion else { return .trackOrder }
+        if case .sorted(let order) = self, order.criterion == criterion { return self }
+        return .sorted(LibrarySongSortOrder.defaultOrder(for: criterion))
+    }
+
+    /// Track order reads from the first track and has no direction.
+    public func withAscending(_ ascending: Bool) -> HomeFolderSongOrder {
+        if isOriginalName { return .originalName(ascending: ascending) }
+        if case .titleLanguageFirst(let priority, _) = self {
+            return .titleLanguageFirst(priority, ascending: ascending)
+        }
+        guard case .sorted(let order) = self, order.isAscending != ascending else { return self }
+        return .sorted(order.reversed)
+    }
+}
+
+public enum FolderTitleLanguagePriority: String, CaseIterable, Hashable, Sendable {
+    case englishFirst = "titleEnglishFirst"
+    case chineseFirst = "titleChineseFirst"
+
+    /// Classify the first non-whitespace character; mixed titles follow their opening script.
+    /// Keep language priority fixed when reversing the alphabetical order within each group.
+    func group(for title: String) -> Int {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = title.unicodeScalars.first else { return 2 }
+        let character = String(first)
+        if character.range(of: #"^\p{Latin}$"#, options: .regularExpression) != nil {
+            return self == .englishFirst ? 0 : 1
+        }
+        if character.range(of: #"^\p{Han}$"#, options: .regularExpression) != nil {
+            return self == .chineseFirst ? 0 : 1
+        }
+        return 2
+    }
+}
+
+public enum HomeFolderSongOrderPreference {
+    public static let storageKey = "home.folderSongOrder.v1"
+
+    public static func load(from defaults: UserDefaults = .standard) -> HomeFolderSongOrder {
+        HomeFolderSongOrder(storageValue: defaults.string(forKey: storageKey) ?? "")
+    }
+}

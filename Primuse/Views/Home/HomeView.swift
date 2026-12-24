@@ -3928,7 +3928,7 @@ struct HomeView: View {
                         playedAlbumKeys: playedAlbumKeys,
                         seeds: heroSeeds,
                         albumLimit: Self.recentlyAddedAlbumPoolLimit,
-                        includingExternalSongs: signature.showsExternalAlbums, urgency: showsCovers ? .passive : .awaited
+                        includingExternalSongs: signature.showsExternalAlbums, urgency: showsCovers ? .refreshing : .awaited
                     )
                     let resolvedRecentSongs = recentSongs.isEmpty
                         ? Array(highlights.latestAdded.prefix(30))
@@ -3953,11 +3953,10 @@ struct HomeView: View {
                 worker.cancel()
             }
 
-            guard !Task.isCancelled, let payload = computed else { return }
-            refreshCoordinator.highlightsBase = HomeHighlightsBase(
-                key: baseKey, latestAdded: payload.5, albumTiles: payload.1
-            )
-            guard homeSnapshotSignature == signature else { return }
+            guard let payload = computed else { return }
+            // 只跟曲库有关:正好在算完时离开首页的也记下,回来不用为它再把整库走一遍。
+            refreshCoordinator.highlightsBase = HomeHighlightsBase(key: baseKey, latestAdded: payload.5, albumTiles: payload.1)
+            guard !Task.isCancelled, homeSnapshotSignature == signature else { return }
             let recentlyAddedSongs = Array(payload.5.lazy.filter(\.isPlayable).prefix(Self.recentlyAddedSongPoolLimit))
             if model.snapshot.heroCoverSongs != payload.0
                 || model.snapshot.recentlyAddedAlbums != payload.1

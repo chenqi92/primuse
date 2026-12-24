@@ -37,6 +37,8 @@ final class AlbumRecommendationService {
     /// Track-ordered song IDs of every pick, resolved with the picks.
     @ObservationIgnored private var trackOrder: [String: [String]] = [:]
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// 切标签页、打开播放页时停在半路的那一趟候选表(走整库的那一段):回来接着走,不从第一首重来。
+    @ObservationIgnored private let parkedIndex = IndexPass(in: LibraryPasses.parked)
     @ObservationIgnored private var refreshPending = false
     @ObservationIgnored private var refreshPauses: Set<HomeRecommendationPause> = []
     @ObservationIgnored private var settleRefresh: Task<Void, Never>?
@@ -229,6 +231,8 @@ extension AlbumRecommendationService {
         let reusableIndex = indexIsStale ? nil : index
         let startedAt = ProcessInfo.processInfo.systemUptime
         let releaseCountAtStart = indexReleaseCount
+        let parkedIndex = self.parkedIndex
+        let disabledSourceIDs = library.disabledSourceIDs
 
         refreshTask = Task { @MainActor [weak self, weak library] in
             #if os(iOS)
@@ -266,13 +270,26 @@ extension AlbumRecommendationService {
                     let unknown = String(localized: "unknown_artist")
                     // 候选表在手时只重排,不走整库。
                     let ticket = reusableIndex == nil
-                        ? await LibraryPasses.gate.admit(self?.recommendations == nil ? .awaited : .passive) : nil
-                    defer { ticket?.finish() }
+                        ? await LibraryPasses.gate.admit(self?.recommendations == nil ? .awaited : .refreshing, as: "albums.recommend") : nil
+                    defer { if Task.isCancelled, parkedIndex.holdsWalk { ticket?.pause() } else { ticket?.finish() } }
+                    // 间隔从真的开始走算起:排队比间隔还久时,不能刚建好又当成过期、接着再走一遍。
+                    let walkedAt = now.addingTimeInterval(ProcessInfo.processInfo.systemUptime - startedAt)
                     let fromCatalog = try await withTaskCancellationHandler {
                         try await resolvedReader.read(qos: .utility) { catalog -> RefreshResult? in
                             let job = HeavyJobLedger.begin("albums.recommend")
                             defer { HeavyJobLedger.end(job) }
-                            guard !isCancelled() else { return nil }
+                            // 最久的一段先走:停在它半路时留着走到哪儿,停在后面几步时它已经走完。
+                            let index: AlbumCandidateIndex
+                            var builtAt = walkedAt
+                            if let reusableIndex {
+                                index = reusableIndex
+                            } else {
+                                guard let walked = try parkedIndex.run(disabledSourceIDs, in: catalog, shouldStop: isCancelled, start: {
+                                    (walkedAt, AlbumCandidateIndex.walk(scope: .visibleMusic, libraryGeneration: generation))
+                                }) else { return nil }
+                                index = walked.output
+                                builtAt = walked.start
+                            }
                             var likedAlbumIDs = Set<String>()
                             if !likedAlbumOrder.isEmpty {
                                 let keys = try catalog.albumKeys(visibleOnly: true).keys
@@ -309,10 +326,7 @@ extension AlbumRecommendationService {
                                     start = end
                                 }
                             }
-                            guard !isCancelled(),
-                                  let index = try reusableIndex ?? AlbumCandidateIndex.build(
-                                    catalog: catalog, scope: .visibleMusic, libraryGeneration: generation, isCancelled: isCancelled
-                                  ) else { return nil }
+                            guard !isCancelled() else { return nil }
                             let albumIDs = try LibraryCatalogReader.songsByID(
                                 Array(Set(history.map(\.songID))), scope: .visible, in: catalog
                             ).mapValues(\.albumID)
@@ -321,7 +335,7 @@ extension AlbumRecommendationService {
                                 likedAlbumIDs: likedAlbumIDs, likedArtistKeys: likedArtistKeys, inputs: ranking
                             )
                             guard !isCancelled() else { return nil }
-                            return (index, set, forYou, try Self.trackOrder(for: ranked, in: catalog))
+                            return (index, builtAt, set, forYou, try Self.trackOrder(for: ranked, in: catalog))
                         }
                     } onCancel: {
                         cancelled.withLock { $0 = true }
@@ -339,11 +353,12 @@ extension AlbumRecommendationService {
             self.refreshTask = nil
             let result = Task.isCancelled || self.startupStabilizationDeferred || !self.refreshPauses.isEmpty ? nil : computed
             if let result {
-                let (index, set, forYou, order) = result
+                let (index, builtAt, set, forYou, order) = result
+                parkedIndex.finishedWalkWasUsed()
                 // 算的这一会儿索引被放掉过(退到后台了): 推荐照常换上, 索引不再留着。
                 if reusableIndex == nil, self.indexReleaseCount == releaseCountAtStart {
                     self.index = index
-                    self.indexBuiltAt = now
+                    self.indexBuiltAt = builtAt
                     self.releasedIndexIdentity = nil
                 }
                 if self.forYouAlbums != forYou {
@@ -403,7 +418,9 @@ extension AlbumRecommendationService {
         }
     }
 
-    private typealias RefreshResult = (AlbumCandidateIndex, AlbumRecommendationSet, [AlbumRecommendation], [String: [String]])
+    /// 停用着的音乐源相同才接着走;`Start` 是开始走的时刻,停几次都不变。
+    private typealias IndexPass = ResumableLibraryPass<Set<String>, Date, LibraryCatalogWalk<AlbumCandidateIndex>>
+    private typealias RefreshResult = (AlbumCandidateIndex, Date, AlbumRecommendationSet, [AlbumRecommendation], [String: [String]])
 
     /// 一轮排名要的、在主线程上取好的输入。
     private struct RankingInputs: Sendable {
@@ -623,5 +640,43 @@ extension AlbumRecommendation {
         let minutes = Int((totalDuration / 60).rounded())
         if minutes > 0 { parts.append(String(format: String(localized: "album_pick_minutes %lld"), minutes)) }
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Library watcher
+
+/// 曲库「音乐」那份数组每换一次就回调一次:扫描入库、回填读到标签、有声与音乐重新分类之后。
+///
+/// 只盯 `searchRevision` 不够:回填写回的那一刻搜索版本先变,整理好的可见集合稍后才换上,
+/// 之后不会再有搜索版本的变化,按整库算的派生结果(意图点亮、情景推荐专辑)就停在旧标签上。
+@MainActor
+final class LibraryMusicSongsWatcher {
+    private weak var library: MusicLibrary?
+    private var onChange: (@MainActor () -> Void)?
+
+    init() {}
+
+    /// 换了曲库才重新挂;同一个曲库重复调用什么都不做。
+    func watch(_ library: MusicLibrary, onChange: @escaping @MainActor () -> Void) {
+        guard self.library !== library else { return }
+        self.library = library
+        self.onChange = onChange
+        arm()
+    }
+
+    private func arm() {
+        guard let library else { return }
+        withObservationTracking {
+            _ = library.musicSongsRevision
+            _ = library.catalogHost?.revisions.songs
+            _ = library.isUsable
+        } onChange: { [weak self] in
+            // 在值换上之前回调:下一拍再读,拿到的才是新数组。
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.arm()
+                self.onChange?()
+            }
+        }
     }
 }

@@ -231,6 +231,11 @@ public enum HomeHeroCarouselSelection {
             return ordered.map { Candidate(songID: $0.value.songID, albumKey: $0.key) }
         }
 
+        /// 留着给下一次用的排名(见 `RediscoveryRanking`)。只有没排除近期放过的、名额够宽的候选表才留得下来。
+        public func ranking() -> RediscoveryRanking {
+            RediscoveryRanking(candidates: candidates(), coversEveryAlbum: best.count < limit)
+        }
+
         private func rank(of albumKey: String) -> UInt64 {
             var hash = seed
             for byte in albumKey.utf8 {
@@ -254,6 +259,28 @@ public enum HomeHeroCarouselSelection {
             let resolved = found ?? ("", 0)
             worst = resolved
             return resolved
+        }
+    }
+}
+
+extension HomeHeroCarouselSelection {
+    /// 一份曲库里按一个种子排在最前的专辑,放没放过都在内。每放完一首歌「近期放过的」就变,曲库和种子没变时
+    /// 从这里去掉放过的就是答案,不必为一首歌再把整库扫一遍。
+    public struct RediscoveryRanking: Equatable, Sendable {
+        let candidates: [Candidate]
+        let coversEveryAlbum: Bool
+
+        /// 放过的专辑至多这么多时才留排名:候选表要宽到去掉它们之后仍够用。
+        public static let maximumPlayedAlbums = 1_024
+
+        /// 扫一遍要留多宽,去掉现在放过的、再放上几十张之后仍够 `limit` 张。
+        public static func width(playedAlbums: Int, limit: Int = 64) -> Int { limit * 2 + playedAlbums }
+
+        /// 与「把同一份曲库喂给 `RediscoveryPool(seed:playedAlbumKeys:limit:)` 再取 `candidates()`」相同;
+        /// 剩下的不够判断时 nil,要重扫。
+        public func candidates(excluding playedAlbumKeys: Set<String>, limit: Int = 64) -> [Candidate]? {
+            let kept = Array(candidates.lazy.filter { !playedAlbumKeys.contains($0.albumKey) }.prefix(limit))
+            return coversEveryAlbum || kept.count == limit ? kept : nil
         }
     }
 }

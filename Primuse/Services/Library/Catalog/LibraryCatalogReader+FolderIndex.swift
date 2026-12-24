@@ -31,6 +31,33 @@ extension LibraryCatalogReader {
     }
 }
 
+/// 首页「目录」的索引建到哪儿了:切标签页、打开播放页时停在半路的留着,输入没变就接着建。
+enum HomeFolderIndexPass {
+    /// 建索引读的东西,都相同才接着建(同 `HomeDiscoveryFolderIndexCache` 认一份索引的口径,再加上目录的显示名)。
+    struct Key: Equatable, Sendable {
+        let reuseKey: LibraryFolderIndexReuseKey
+        let directoryNames: [String: [String: String]]
+        let spokenWordSongIDs: Set<String> // crash-pattern: allow song-id-collection-property shares the library's spoken word set while one build is unfinished
+    }
+
+    static let parked = ResumableLibraryPass<Key, Void, LibraryFolderIndexBuild>(in: LibraryPasses.parked)
+}
+
+extension LibraryCatalogReader {
+    /// 同 `folderIndex`,但接着上次停下的地方建;没有能接着建的就用 `start` 从头开始。
+    func homeFolderIndex(
+        _ key: HomeFolderIndexPass.Key,
+        start: @escaping @Sendable (LibraryCatalog) -> LibraryFolderIndexBuild
+    ) async throws -> LibraryFolderIndex {
+        try await folderIndex { catalog, isCancelled in
+            guard let built = try HomeFolderIndexPass.parked.run(
+                key, in: catalog, shouldStop: isCancelled, start: { ((), start(catalog)) }
+            ) else { throw CancellationError() }
+            return built.output
+        }
+    }
+}
+
 extension LibraryCatalogReader {
     /// 扫描提交后绑在这个源上的文件夹歌单的成员:在目录上建这个源的文件夹索引,不物化整库。
     /// 目录要已经跟上那次提交(`catalogReaderCaughtUp`)。

@@ -31,6 +31,29 @@ struct HomeHeroCarouselSelectionTests {
         return pool.candidates()
     }
 
+    @Test("记住的排名去掉放过的专辑,与带着放过的重扫一遍相同;不够判断时要求重扫")
+    func rankingAnswersForAnyPlayedAlbums() throws {
+        typealias Ranking = HomeHeroCarouselSelection.RediscoveryRanking
+        var random = SystemRandomNumberGenerator()
+        for albums in [3, 40, 400] {
+            let songs = (0..<albums * 3).map { index in
+                (id: "s\(index)", album: "album-\(index % albums)", track: Int?.some((index * 7) % 11))
+            }.shuffled(using: &random)
+            let everything = Set(songs.map(\.album)).sorted()
+            var wide = HomeHeroCarouselSelection.RediscoveryPool(
+                seed: 9, playedAlbumKeys: [], limit: Ranking.width(playedAlbums: 20, limit: 32)
+            )
+            for song in songs { wide.consider(songID: song.id, albumKey: song.album, trackNumber: song.track) }
+            let ranking = wide.ranking()
+            for count in [0, 1, 20, 50] {
+                let played = Set(everything.shuffled(using: &random).prefix(count))
+                let kept = try #require(ranking.candidates(excluding: played, limit: 32))
+                #expect(kept == pool(songs, played: played, seed: 9, limit: 32), "albums=\(albums) played=\(count)")
+            }
+            #expect((ranking.candidates(excluding: Set(everything), limit: 32) == nil) == (albums == 400))
+        }
+    }
+
     @Test("三组各占名额,一张专辑只出一张卡,总数 8")
     func quotasAndAlbumDedup() {
         let recent = candidates("r", albums: 10, songsPerAlbum: 3)

@@ -112,6 +112,8 @@ struct MacHomeView: View {
         @ObservationIgnored let diagnostics = MacHomePerformanceDiagnostics()
         @ObservationIgnored var signature: DerivedSignature?
         @ObservationIgnored var recommendationSignature: DerivedSignature?
+        /// 在读的、或读完时首页已经不在眼前的那一份(见 `catalogSnapshot(for:reader:recentlyPlayedIDs:)`)。
+        @ObservationIgnored var reading: (signature: DerivedSignature, task: Task<MacHomeDashboardSnapshot, any Error>)?
 
         func needsRefresh(for signature: DerivedSignature) -> Bool {
             !isPrepared || self.signature != signature || recommendationSignature != signature
@@ -779,9 +781,7 @@ struct MacHomeView: View {
         refreshCoordinator.computeTask = Task { @MainActor in
             var result: MacHomeDashboardSnapshot?
             do {
-                result = try await MacHomeDashboardSnapshot.fromCatalog(
-                    reader: reader, recentlyPlayedIDs: recentIDs, includingExternalSongs: signature.showsExternalAlbums
-                )
+                result = try await model.catalogSnapshot(for: signature, reader: reader, recentlyPlayedIDs: recentIDs)
             } catch {
                 plog("🏠 Mac home catalog snapshot failed: \(error)")
             }

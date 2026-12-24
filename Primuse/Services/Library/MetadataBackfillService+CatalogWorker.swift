@@ -392,7 +392,7 @@ extension MetadataBackfillService {
             defer { ticket.finish() }
             guard let verdict = Self.albumArtistVerdict(in: stream, folders: folders, store: store, ticket: ticket) else { return nil }
             let changed = unconfirmedSet.members() != verdict
-            if changed, stamp != nil { try? stream.catalog.setMaintenanceValues([Self.albumArtistVerdictStampKey: nil]) }
+            if changed { try? stream.catalog.setMaintenanceValues([Self.albumArtistVerdictStampKey: nil]) }
             return .computed(verdict, changed: changed, stamp: stamp)
         }.value
         if case .waiting? = outcome { return waitForAlbumArtistVerdictTurn() }

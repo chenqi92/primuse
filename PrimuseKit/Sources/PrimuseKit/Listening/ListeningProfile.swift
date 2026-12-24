@@ -209,38 +209,6 @@ public struct ListeningLightingResult: Sendable {
 }
 
 public extension ListeningProfile {
-    static func buildLighting(
-        catalog: LibraryCatalog,
-        scope: LibrarySongScope,
-        intents: [ListeningIntent],
-        curatedIntents: [ListeningIntent] = [],
-        history: ListeningHistoryIndex,
-        libraryGeneration: UInt64,
-        isCancelled: () -> Bool = { false }
-    ) throws -> ListeningLightingResult? {
-        let activeCurated = Array(curatedIntents.prefix(PersonalListeningIntentPolicy.maximumIntents))
-        var tally = ListeningIntentEngine.AvailabilityTally(intents: activeCurated + intents, history: history)
-        var builder = Builder(history: history, tracksCovers: true, storesCoverSongIDs: false, coverDay: tally.coverDay)
-        var position = 0, cancelled = false
-        try catalog.forEachSong(scope) { rowid, song in
-            if position.isMultiple(of: 1_024), isCancelled() { cancelled = true; return false }
-            position += 1
-            if song.isPlayable {
-                let mask = tally.memo.mask(for: song.genre)
-                let artistKey = builder.artistMemo.key(for: song)
-                let plays = history.recentPlays > 0 ? history.recentPlayCounts[song.id] ?? 0 : 0
-                tally.add(song, mask: mask, artistKey: tally.needsArtistKey ? artistKey : nil, plays: plays)
-                builder.add(song, rowid: rowid, position: position, mask: mask, artistKey: artistKey, plays: plays)
-            }
-            return true
-        }
-        guard !cancelled, !isCancelled() else { return nil }
-        return try builder.finishLighting(
-            availabilityTally: tally, curatedIntents: activeCurated, libraryGeneration: libraryGeneration,
-            resolveSongIDs: { try Self.resolveRowSongIDs($0, in: catalog) }
-        )
-    }
-
     static func buildLighting<Songs: Collection>(
         songs: Songs,
         intents: [ListeningIntent],
@@ -270,7 +238,7 @@ public extension ListeningProfile {
         )
     }
 
-    private static func resolveRowSongIDs(_ rowids: [Int32], in catalog: LibraryCatalog) throws -> [Int32: String] {
+    internal static func resolveRowSongIDs(_ rowids: [Int32], in catalog: LibraryCatalog) throws -> [Int32: String] {
         guard !rowids.isEmpty else { return [:] }
         let ids = try catalog.songIDs(rowids: rowids)
         if ids.count == rowids.count {

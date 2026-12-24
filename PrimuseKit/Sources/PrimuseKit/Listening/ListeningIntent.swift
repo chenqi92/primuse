@@ -660,7 +660,7 @@ public struct ListeningHistoryIndex: Sendable {
 
 /// How many songs each intent has in this library, and how much it is what
 /// this listener actually plays, computed in one pass.
-public struct ListeningIntentAvailability: Equatable, Sendable {
+public struct ListeningIntentAvailability: Codable, Equatable, Sendable {
     public var songCounts: [String: Int]
     /// Ranking weight: the intent's share of recent plays blended with its
     /// share of the library (only the library share before there is enough

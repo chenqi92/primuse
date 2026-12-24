@@ -171,10 +171,10 @@ extension SmartNudgeCenter {
         catalogPickTask = Task { @MainActor [weak self] in
             let picked = kind == .playSimilar
                 ? await MusicDiscoveryEngine.similarSongsAnswer(
-                    to: song, in: library, limit: 12, fallback: .unanswered, freshness: .settled
+                    to: song, in: library, limit: 12, fallback: .unanswered, freshness: .unhurried
                 )
                 : await MusicDiscoveryEngine.songRadioAnswer(
-                    from: song, in: library, limit: 30, now: now, fallback: .unanswered, freshness: .settled
+                    from: song, in: library, limit: 30, now: now, fallback: .unanswered, freshness: .unhurried
                 )
             guard let self else { return }
             self.catalogPickTask = nil

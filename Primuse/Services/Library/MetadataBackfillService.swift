@@ -278,7 +278,7 @@ final class MetadataBackfillService {
     /// 内嵌封面等露面时读一次首段的歌(见 `DeferredEmbeddedArtworkState.awaitingDisplay`)。
     /// 同时在 `artworkGivenUpIDs` 里, 后台队列不为封面排它们。
     @ObservationIgnored private var deferredArtworkIDs: MetadataBackfillFlagSet
-    @ObservationIgnored private var inspectedArtworkDeferralTask: Task<Void, Never>?
+    @ObservationIgnored var inspectedArtworkDeferralTask: Task<Void, Never>?
     /// 远端源有界首尾段没看全、内嵌封面可能在窗口外的歌: 只等它整首进了播放缓存再从缓存里取,
     /// 不再为封面发网络请求(见 `DeferredEmbeddedArtworkState.awaitingPlayback`)。也在
     /// `artworkGivenUpIDs` 里。和 `deferredArtworkIDs` 一起存在 peer seed 状态文件里。
@@ -1838,21 +1838,9 @@ extension MetadataBackfillService {
     func deferInspectedArtworkOnlyRows() -> Task<Void, Never>? {
         inspectedArtworkDeferralTask?.cancel()
         inspectedArtworkDeferralTask = nil
-        let readable = backfillableSourceIDs().intersection(manuallyReadableSourceIDs())
-        guard !readable.isEmpty, !titleCheckedIDs.isEmpty,
-              let stream = makeCatalogSongStream(extraSourceIDs: readable) else { return nil }
-        let store = maintenance
-        let peerCovers = peerCoverKeyBySongID
-        let workReasons = makeRowWorkReasons()
-        inspectedArtworkDeferralTask = Task { [weak self] in
-            // 遍历出错就再走一趟,不拿半截当整份(见 `artworkOnlyCandidates`)。
-            var candidates: Set<String>?
-            for _ in 0..<3 where candidates == nil && !Task.isCancelled {
-                let scan = Task.detached(priority: .utility) {
-                    Self.artworkOnlyCandidates(stream, store: store, readable: readable, peerCovers: peerCovers, workReasons)
-                }
-                candidates = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
-            }
+        guard !titleCheckedIDs.isEmpty, artworkFilterInput() != nil else { return nil }
+        inspectedArtworkDeferralTask = Task { [weak self, passGate] in
+            let candidates = await Self.artworkOnlyCandidates(through: passGate) { self?.artworkFilterInput() }
             guard !Task.isCancelled, let candidates, let self else { return }
             self.inspectedArtworkDeferralTask = nil
             // 筛选期间可能换源、补好标签或收到同伴封面, 只应用仍满足条件的结果。
@@ -1873,6 +1861,13 @@ extension MetadataBackfillService {
             plog("Backfill: deferred \(ids.count) inspected artwork-only rows until playback or explicit reread")
         }
         return inspectedArtworkDeferralTask
+    }
+
+    func artworkFilterInput() -> ArtworkFilterInput? {
+        let readable = backfillableSourceIDs().intersection(manuallyReadableSourceIDs())
+        guard !readable.isEmpty, let stream = makeCatalogSongStream(extraSourceIDs: readable) else { return nil }
+        return ArtworkFilterInput(stream: stream, store: maintenance, readable: readable,
+                                  peerCovers: peerCoverKeyBySongID, workReasons: makeRowWorkReasons())
     }
 
     static func observeReadingConfigurationChanges(
@@ -4910,7 +4905,7 @@ extension MetadataBackfillService {
         )
     }
     private func runWorker() async -> Bool {
-        await inspectedArtworkDeferralTask?.value
+        await waitForArtworkFilter()
         guard !Task.isCancelled else { return false }
         defer { library.flushDeferredLibraryMaintenance() }
         resetPendingFlushState()

@@ -39,6 +39,30 @@ extension MacHomeView.Model {
         MacHomeForYouCatalog.provisional(current: snapshot.recommendationResults, in: library)
     }
 
+    /// 从曲库目录读首页那几块(把整库统计一遍)。切走时这次读停不下来,读完的那份留着:切回来时要的还是
+    /// 同一版就接着等、或直接用它,不再统计一遍。
+    func catalogSnapshot(
+        for signature: MacHomeView.DerivedSignature, reader: LibraryCatalogReader, recentlyPlayedIDs: [String]
+    ) async throws -> MacHomeDashboardSnapshot {
+        let task: Task<MacHomeDashboardSnapshot, any Error>
+        if let reading, reading.signature == signature {
+            task = reading.task
+        } else {
+            let includingExternalSongs = signature.showsExternalAlbums
+            task = Task {
+                try await MacHomeDashboardSnapshot.fromCatalog(
+                    reader: reader, recentlyPlayedIDs: recentlyPlayedIDs, includingExternalSongs: includingExternalSongs
+                )
+            }
+            reading = (signature, task)
+        }
+        let result = await task.result
+        var failed = false
+        if case .failure = result { failed = true }
+        if failed || !Task.isCancelled, reading?.task == task { reading = nil }
+        return try result.get()
+    }
+
     /// 答得了就换上今天的推荐。
     func refreshRecommendationsFromCatalog(in library: MusicLibrary) async {
         guard let results = await MacHomeForYouCatalog.fromCatalog(in: library) else { return }

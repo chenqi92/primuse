@@ -349,6 +349,43 @@ struct LibraryFolderCatalogIndexTests {
         }
     }
 
+    @Test("Stopped again and again and gone on with, the index is the same and reads each row once", arguments: Array(UInt64(1)...UInt64(12)))
+    func stoppedBuildGoesOn(seed: UInt64) throws {
+        let library = Self.randomLibrary(seed: seed)
+        let temporary = try Self.makeCatalog(library)
+        let spoken = Set(try Self.kinds(library.songs, in: temporary.catalog).filter {
+            $0.value == .spokenWord || $0.value == .podcast
+        }.keys)
+        let memory = LibraryFolderIndexBuilder.build(
+            sources: Self.memoryDescriptors(library, songs: library.songs), songs: library.songs, spokenWordSongIDs: spoken
+        )
+        func build() -> LibraryFolderIndexBuild {
+            LibraryFolderIndexBuild(
+                sources: library.configured,
+                catalog: LibraryFolderCatalogInput(catalog: temporary.catalog, kinds: nil, ordersSpokenWordLikeShelf: true),
+                unlistedSource: { $0 == library.unlisted.sourceID ? library.unlisted : nil }
+            )
+        }
+        let whole = build()
+        _ = try whole.advance(in: temporary.catalog, shouldStop: { false })
+        let stopping = build()
+        var stops = 0
+        var index: LibraryFolderIndex?
+        while index == nil, stops < 5_000 {
+            stops += 1
+            var asked = 0
+            index = try stopping.advance(in: temporary.catalog) {
+                asked += 1
+                return asked > 2
+            }
+        }
+        #expect(stops > 2, "seed \(seed): it did stop on the way")
+        #expect(stopping.isFinished)
+        #expect(stopping.rowsRead == whole.rowsRead)
+        Self.expectSame(memory, try #require(index), songs: library.songs, seed: seed, "stopped \(stops) times")
+        withExtendedLifetime(temporary) {}
+    }
+
     @Test("Plain file names never change a folder placement", arguments: Array(UInt64(1)...UInt64(30)))
     func plainNamesMatchExactPlacement(seed: UInt64) {
         var rng = CatalogTestRandom(seed: seed &* 7_919)

@@ -794,9 +794,9 @@ struct HomeDiscoveryObserver: View {
         }
         guard !Task.isCancelled else { return }
         if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) { return }
-        let urgency: LibraryPassGate.Urgency = model.index == nil ? .awaited : .passive
-        guard let ticket = await requiresIndex ? LibraryPasses.gate.begin() : LibraryPasses.gate.admit(urgency) else { return }
-        defer { ticket.finish() }
+        let urgency: LibraryPassGate.Urgency = model.index == nil ? .awaited : .refreshing
+        guard let ticket = await requiresIndex ? LibraryPasses.gate.begin(as: "home.folders") : LibraryPasses.gate.admit(urgency, as: "home.folders") else { return }
+        defer { if Task.isCancelled, HomeFolderIndexPass.parked.holdsWalk { ticket.pause() } else { ticket.finish() } }
         guard !Task.isCancelled else { return }
         pendingMetadataIDs.removeAll()
         let metadataToken = library.songReplacementToken
@@ -848,8 +848,9 @@ struct HomeDiscoveryObserver: View {
                     }
                     let virtualSourceIDs = Set(collections.filter { $0.kind == .librarySongs }.map(\.sourceID))
                     let memorySongs = virtualSourceIDs.isEmpty ? [] : collectionSongs.filter { virtualSourceIDs.contains($0.sourceID) }
-                    return try await catalogReader.folderIndex { [configured] catalog, isCancelled in
-                        try LibraryFolderIndexBuilder.build(
+                    let key = HomeFolderIndexPass.Key(reuseKey: reuseKey, directoryNames: directoryNames, spokenWordSongIDs: spokenWordSongIDs)
+                    return try await catalogReader.homeFolderIndex(key) { [configured] catalog in
+                        LibraryFolderIndexBuild(
                             sources: configured,
                             catalog: LibraryFolderCatalogInput(
                                 catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: !spokenWordSongIDs.isEmpty
@@ -861,8 +862,7 @@ struct HomeDiscoveryObserver: View {
                             },
                             memorySongs: memorySongs,
                             virtualCollections: collections,
-                            spokenWordSongIDs: spokenWordSongIDs,
-                            isCancelled: isCancelled
+                            spokenWordSongIDs: spokenWordSongIDs
                         )
                     }
                 }()
@@ -878,11 +878,7 @@ struct HomeDiscoveryObserver: View {
                 return nil
             }
         }
-        let built = await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
+        let built = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled,
               scenePhase == .active || HomeDiscoveryModel.isApplicationForegroundActive,
               self.request == request,
@@ -892,6 +888,7 @@ struct HomeDiscoveryObserver: View {
             }
             return
         }
+        HomeFolderIndexPass.parked.finishedWalkWasUsed()
         if canUseCachedIndex {
             HomeDiscoveryFolderIndexCache.shared.store(
                 builtIndex,

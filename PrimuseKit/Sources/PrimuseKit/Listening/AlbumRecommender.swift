@@ -267,30 +267,6 @@ public struct AlbumCandidateIndex: Sendable {
         return builder.finish(libraryGeneration: libraryGeneration)
     }
 
-    /// Nil when cancelled. `build(songs:)` over `scope` in the library
-    /// catalog, streamed in library order without materializing the library.
-    public static func build(
-        catalog: LibraryCatalog,
-        scope: LibrarySongScope,
-        libraryGeneration: UInt64,
-        isCancelled: () -> Bool = { false }
-    ) throws -> AlbumCandidateIndex? {
-        var builder = Builder()
-        var position = 0
-        var cancelled = false
-        try catalog.forEachSong(scope) { _, song in
-            if position.isMultiple(of: 1_024), isCancelled() {
-                cancelled = true
-                return false
-            }
-            position += 1
-            builder.add(song)
-            return true
-        }
-        guard !cancelled, !isCancelled() else { return nil }
-        return builder.finish(libraryGeneration: libraryGeneration)
-    }
-
     /// `build` one song at a time: the same songs in the same order give the same index.
     struct Builder {
         private var accumulators: [String: Accumulator] = [:]

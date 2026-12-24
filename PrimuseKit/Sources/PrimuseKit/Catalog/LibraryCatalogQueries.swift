@@ -476,29 +476,9 @@ extension LibraryCatalog {
         _ scope: LibrarySongScope,
         _ body: (_ rowid: Int32, _ song: Song) throws -> Bool
     ) throws {
-        var lastRowid: Int64 = 0
+        var lastRowid: Int32 = 0
         while true {
-            var batch: [(Int32, Song)] = []
-            // 每一批读与回调各放掉一次自动释放对象:整库遍历在后台任务里一走就是几十万首,任务结束前不放就一直攒着
-            // (启动时几个这样的遍历同时跑,真机 d12 的内存高峰就在那一段)。
-            try autoreleasepool { try reader.read { db in
-                let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
-                var batchArguments = arguments
-                batchArguments += [lastRowid, LibraryScale.importBatchSize]
-                let rows = try Row.fetchCursor(
-                    db,
-                    sql: """
-                        SELECT \(LibraryCatalogSongCodec.selectColumns.replacingOccurrences(of: "song.", with: "s."))
-                        FROM song s JOIN source ON source.key = s.sourceKey
-                        WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
-                        """,
-                    arguments: batchArguments
-                )
-                while let row = try rows.next() {
-                    let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
-                    batch.append((try Self.rowid32(rowid), try LibraryCatalogSongCodec.decode(row)))
-                }
-            } }
+            let batch = try songBatch(scope, after: lastRowid, limit: LibraryScale.importBatchSize)
             guard let last = batch.last else { return }
             let keepGoing = try autoreleasepool { () throws -> Bool in
                 for (rowid, song) in batch {
@@ -507,11 +487,40 @@ extension LibraryCatalog {
                 return true
             }
             guard keepGoing else { return }
-            lastRowid = Int64(last.0)
+            lastRowid = last.rowid
             if batch.count < LibraryScale.importBatchSize { return }
             LibraryCatalogWalks.pauseBetweenBatches()
         }
+    }
+
+    /// 流式遍历的一批:范围里行号大于 `rowid` 的下 `limit` 首整首歌,按库内顺序。一批一个短的读事务,返回之后
+    /// 什么都不占;不足 `limit` 首就是走到头了。能停下、以后接着走的遍历(`LibraryCatalogWalk`)自己记行号,一批批要。
+    func songBatch(
+        _ scope: LibrarySongScope, after rowid: Int32, limit: Int
+    ) throws -> [(rowid: Int32, song: Song)] {
+        var batch: [(rowid: Int32, song: Song)] = []
+        // 每一批读与回调各放掉一次自动释放对象:整库遍历在后台任务里一走就是几十万首,任务结束前不放就一直攒着
+        // (启动时几个这样的遍历同时跑,真机 d12 的内存高峰就在那一段)。
+        try autoreleasepool { try reader.read { db in
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
+            var batchArguments = arguments
+            batchArguments += [Int64(rowid), limit]
+            let rows = try Row.fetchCursor(
+                db,
+                sql: """
+                    SELECT \(LibraryCatalogSongCodec.selectColumns.replacingOccurrences(of: "song.", with: "s."))
+                    FROM song s JOIN source ON source.key = s.sourceKey
+                    WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
+                    """,
+                arguments: batchArguments
+            )
+            while let row = try rows.next() {
+                let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
+                batch.append((try Self.rowid32(rowid), try LibraryCatalogSongCodec.decode(row)))
+            }
+        } }
         walkedRowCounts.withLock { [count = batch.count] in $0.songs += count }
+        return batch
     }
 
     // MARK: - Helpers

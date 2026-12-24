@@ -69,6 +69,8 @@ final class LibraryCatalogRevisions {
     private(set) var books: UInt64 = 0
     /// 导入、分组重建、对账、换配置。
     private(set) var everything: UInt64 = 0
+    /// 头一次查明发行类别是齐的(目录内容没变);补算到齐另走 `everything`。经 `LibraryCatalogHost.releaseCategoriesComplete` 读。
+    private(set) var releaseCategories: UInt64 = 0
     /// 目录现在能不能读。
     private(set) var isReadable = false
 
@@ -107,6 +109,10 @@ extension LibraryCatalogRevisions {
         if readable { apply(.everything(revision: catalogRevision)) }
     }
 
+    func noteReleaseCategoriesConfirmed() {
+        releaseCategories &+= 1
+    }
+
     func apply(_ change: LibraryCatalogChange) {
         catalogRevision = max(catalogRevision, change.catalogRevision)
         if change.invalidatesEverything {
@@ -135,6 +141,7 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: [LibraryCatalogChange] = []
     private var pendingReadable: Bool?
+    private var pendingReleaseCategories = false
     private var drainScheduled = false
     private let rowCache: LibraryRowCache
     private let pendingWrites: LibraryPendingSongWrites?
@@ -166,6 +173,7 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
     func handle(_ event: LibraryCatalogMirrorEvent) {
         let change: LibraryCatalogChange?
         var readable: Bool?
+        var confirmsReleaseCategories = false
         switch event {
         case .stoppedFollowing:
             pendingWrites?.suspend()
@@ -183,6 +191,9 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
         case .invalidatedAll:
             rowCache.removeAll()
             change = .everything()
+        case .releaseCategoriesConfirmed:
+            change = nil
+            confirmsReleaseCategories = true
         case .readability(let value):
             if !value { rowCache.removeAll() }
             change = nil
@@ -198,6 +209,10 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
                 pendingReadable = readable
                 delivers = true
             }
+            if confirmsReleaseCategories {
+                pendingReleaseCategories = true
+                delivers = true
+            }
             guard delivers, !drainScheduled else { return false }
             drainScheduled = true
             return true
@@ -208,15 +223,17 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
 
     @MainActor
     func drain() {
-        let (changes, readable) = lock.withLock { () -> ([LibraryCatalogChange], Bool?) in
-            let changes = pending
-            let readable = pendingReadable
-            pending = []
-            pendingReadable = nil
-            drainScheduled = false
-            return (changes, readable)
+        let (changes, readable, confirmed) = lock.withLock { () -> ([LibraryCatalogChange], Bool?, Bool) in
+            defer {
+                pending = []
+                pendingReadable = nil
+                pendingReleaseCategories = false
+                drainScheduled = false
+            }
+            return (pending, pendingReadable, pendingReleaseCategories)
         }
         guard let revisions else { return }
+        if confirmed { revisions.noteReleaseCategoriesConfirmed() }
         if let merged = LibraryCatalogChange.merge(changes) { revisions.apply(merged) }
         if let readable {
             revisions.setReadable(readable)

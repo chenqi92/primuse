@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 
 extension LibraryCatalog {
     /// 一页歌:库内顺序,行号大于 `after`,至多 `limit` 首(上限 `LibraryScale.maxMaterializedRows`)。
@@ -12,25 +11,6 @@ extension LibraryCatalog {
     ) throws -> [(rowid: Int32, song: Song)] {
         let cap = min(max(0, limit), LibraryScale.maxMaterializedRows)
         guard cap > 0 else { return [] }
-        return try reader.read { db in
-            let (sql, arguments) = try scope.whereClause(in: db)
-            var pageArguments = arguments
-            pageArguments += [Int64(rowid), cap]
-            let rows = try Row.fetchCursor(
-                db,
-                sql: """
-                    SELECT \(LibraryCatalogSongCodec.selectColumns.replacingOccurrences(of: "song.", with: "s."))
-                    FROM song s JOIN source ON source.key = s.sourceKey
-                    WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
-                    """,
-                arguments: pageArguments
-            )
-            var page: [(rowid: Int32, song: Song)] = []
-            while let row = try rows.next() {
-                let value: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
-                page.append((try Self.rowid32(value), try LibraryCatalogSongCodec.decode(row)))
-            }
-            return page
-        }
+        return try songBatch(scope, after: rowid, limit: cap)
     }
 }

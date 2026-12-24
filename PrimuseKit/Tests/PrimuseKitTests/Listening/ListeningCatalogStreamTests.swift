@@ -151,6 +151,42 @@ struct ListeningCatalogStreamTests {
         ) == nil)
     }
 
+    @Test("Stopped between two batches and gone on with, the lighting is the same and reads each song once")
+    func lightingGoesOnWhereItStopped() throws {
+        let now = Date(timeIntervalSince1970: 1_764_000_000)
+        let temporary = try TemporaryCatalog()
+        for seed in [11, 12, 13, 14] as [UInt64] { try temporary.catalog.apply(upserts: Self.library(seed: seed)) }
+        var music: [Song] = []
+        try temporary.catalog.forEachSong(.visibleMusic) { _, song in
+            music.append(song)
+            return true
+        }
+        let history = Self.history(music, seed: 11, now: now)
+        let curated = Array(PersonalListeningIntentPolicy.intents(
+            from: try #require(ListeningProfile.build(librarySongs: music, history: history))
+        ).prefix(1))
+        let whole = try #require(try ListeningProfile.buildLighting(
+            catalog: temporary.catalog, scope: .visibleMusic, intents: ListeningIntent.builtIns, curatedIntents: curated,
+            history: history, libraryGeneration: 3
+        ))
+        let walk = ListeningProfile.lightingWalk(
+            scope: .visibleMusic, intents: ListeningIntent.builtIns, curatedIntents: curated, history: history, libraryGeneration: 3
+        )
+        var asked = 0
+        let stopped = try walk.advance(in: temporary.catalog) {
+            asked += 1
+            return asked > 1
+        }
+        #expect(stopped?.availability == nil)
+        #expect(!walk.isFinished)
+        #expect(walk.rowsRead > 0 && walk.rowsRead < music.count, "stopped in the middle")
+        let resumed = try #require(try walk.advance(in: temporary.catalog, shouldStop: { false }))
+        #expect(walk.rowsRead == music.count)
+        #expect(resumed.availability == whole.availability)
+        #expect(resumed.personal == whole.personal)
+        #expect(resumed.profile.fingerprint == whole.profile.fingerprint)
+    }
+
     @Test("A whole-album intent plays its albums in order from the catalog too")
     func albumSequence() throws {
         let now = Date(timeIntervalSince1970: 1_764_000_000)

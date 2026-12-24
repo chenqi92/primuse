@@ -20,9 +20,9 @@ enum MusicDiscoveryCatalogTable {
     enum Freshness: Sendable {
         /// 此刻目录的表:用户点的(电台、「相似歌曲」、Siri、车机电台)。
         case current
-        /// 被动的界面(首页「为你推荐」、主卡推荐、播放中的提示、车机首页):目录还在一批批写、上一份又不旧时先用上一份。
+        /// 被动的界面(首页「为你推荐」、主卡推荐、车机首页):目录还在一批批写、上一份又不旧时先用上一份。
         case settled
-        /// 同 `.settled`,而且界面上已经有上一份结果:机器热着、别的整库任务在跑时先用上一份,不为它抢着建。
+        /// 同 `.settled`,而且没有占位在等(界面上有上一份结果,或者是播放中的提示):机器热着、别的整库任务在跑时先用上一份,不为它抢着建。
         case unhurried
     }
 
@@ -65,6 +65,7 @@ enum MusicDiscoveryCatalogTable {
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
+    private static let passName = "discovery.table"
 
     private static let fileURL = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         .appendingPathComponent("Primuse", isDirectory: true)
@@ -123,7 +124,7 @@ enum MusicDiscoveryCatalogTable {
         while attempts < 3 {
             guard let key = await Task.detached(priority: .userInitiated, operation: { try? catalog.discoveryTableKey() }).value
             else { return nil }
-            let ticket = freshness == .current ? LibraryPasses.gate.begin() : admission
+            let ticket = freshness == .current ? LibraryPasses.gate.begin(as: passName) : admission
             let (cached, task) = state.withLock { state -> (DiscoveryFeatureTable?, Task<DiscoveryFeatureTable?, Never>?) in
                 if let entry = state.entry, entry.matches(catalog, key) { return (entry.table, nil) }
                 if freshness != .current, let entry = state.entry, entry.catalog === catalog {
@@ -152,10 +153,10 @@ enum MusicDiscoveryCatalogTable {
                 let generation = state.withLock { $0.generation }
                 let mapped = await Task.detached(priority: .utility) { mapBack(catalog, expected: key, generation: generation) }.value
                 if let mapped { return mapped }
-                admission = LibraryPasses.gate.beginIfFree()
+                admission = LibraryPasses.gate.beginIfFree(as: passName)
                 if admission == nil {
                     if freshness == .unhurried, let entry = state.withLock({ $0.entry }), entry.catalog === catalog { return entry.table }
-                    admission = await LibraryPasses.gate.admit(freshness == .settled ? .awaited : .passive)
+                    admission = await LibraryPasses.gate.admit(freshness == .settled ? .awaited : .refreshing, as: passName)
                 }
                 guard admission != nil else { return nil }
                 continue

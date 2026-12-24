@@ -33,6 +33,12 @@ struct LibraryPassGateTests {
         #expect(Gate.mayStart(.awaited, waited: 0, conditions: lowPower))
         #expect(Gate.mayStart(.awaited, waited: 0, conditions: background), "the car screen still waits while the phone is locked")
         #expect(!Gate.mayStart(.passive, waited: 86_400, conditions: background))
+        // 界面上有上一份、但旧了:热的时候让一让,不会一直旧下去;低电量模式开着也照常更新。
+        #expect(Gate.mayStart(.refreshing, waited: 0, conditions: calm))
+        #expect(Gate.mayStart(.refreshing, waited: 0, conditions: lowPower))
+        #expect(!Gate.mayStart(.refreshing, waited: Gate.awaitedHold, conditions: hot))
+        #expect(Gate.mayStart(.refreshing, waited: Gate.refreshingHold, conditions: hot))
+        #expect(!Gate.mayStart(.refreshing, waited: 86_400, conditions: background))
     }
 
     @Test func onePassAtATimeAndPlaceholdersGoFirst() async throws {
@@ -100,6 +106,188 @@ struct LibraryPassGateTests {
         #expect(gate.load == .init(running: 0, waiting: 1))
         quiet.cancel()
         #expect(await quiet.value == nil)
+    }
+
+    /// 设备睡着时计时器照走、算等了多久的钟停着:第一次醒来看的时候往往还没等满,之后没有别的动静也要接着看。
+    @Test func theHoldIsLookedAtAgainUntilItIsOver() async throws {
+        let clock = Clock()
+        let gate = LibraryPassGate(conditions: .init(isHot: true), recheckInterval: 0.02, now: { clock.now })
+        let shown = Task { await gate.admit(.awaited) }
+        try await until { gate.load.waiting == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(gate.load == .init(running: 0, waiting: 1))
+        clock.advance(LibraryPassGate.awaitedHold)
+        try await until { gate.load.running == 1 }
+        shown.cancel()
+        await shown.value?.finish()
+        #expect(gate.load == .init(running: 0, waiting: 0))
+    }
+
+    /// 首页每放完一首歌、每切一次页就取消重来:等了多久接着上一次的算,不然热着的机器上永远轮不到;轮到过之后从头算。
+    @Test func startingOverKeepsTheTimeAlreadyWaited() async throws {
+        let clock = Clock()
+        let gate = LibraryPassGate(conditions: .init(isHot: true), now: { clock.now })
+        for _ in 0..<4 {
+            let restarted = Task { await gate.admit(.refreshing, as: "harbor") }
+            try await until { gate.load.waiting == 1 }
+            clock.advance(LibraryPassGate.refreshingHold / 4)
+            restarted.cancel()
+            #expect(await restarted.value == nil)
+        }
+        let other = Task { await gate.admit(.refreshing, as: "meadow") }
+        try await until { gate.load.waiting == 1 }
+        let shown = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.running == 1 }
+        #expect(gate.load.waiting == 1, "another kind waits its own time")
+        shown.cancel()
+        await shown.value?.finish()
+        let again = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.waiting == 2 }
+        gate.update { _ in }
+        #expect(gate.load == .init(running: 0, waiting: 2))
+        // 不排队就开了的那种也算轮到过。
+        clock.advance(LibraryPassGate.refreshingHold / 2)
+        gate.begin(as: "harbor").finish()
+        again.cancel()
+        #expect(await again.value == nil)
+        clock.advance(LibraryPassGate.refreshingHold / 4)
+        let afresh = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.waiting == 2 }
+        clock.advance(LibraryPassGate.refreshingHold / 4)
+        gate.update { _ in }
+        #expect(gate.load == .init(running: 1, waiting: 1), "only the one that kept waiting")
+        await other.value?.finish()
+        #expect(gate.load == .init(running: 0, waiting: 1))
+        afresh.cancel()
+        #expect(await afresh.value == nil)
+    }
+
+    /// 切一次页让出位置、留着走到哪儿的那一趟:等过的照旧算数,回来不用从头再等;别的照样轮得到。走完了的从头算。
+    @Test func aPausedPassKeepsTheTimeItWaited() async throws {
+        let clock = Clock()
+        let gate = LibraryPassGate(conditions: .init(isHot: true), now: { clock.now })
+        let first = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.waiting == 1 }
+        clock.advance(LibraryPassGate.refreshingHold)
+        gate.update { _ in }
+        let walking = try #require(await first.value)
+        walking.pause()
+        #expect(gate.load == .init(running: 0, waiting: 0))
+        walking.finish()
+
+        let user = gate.begin(as: "search")
+        #expect(gate.load.running == 1, "what the user asked for does not wait for a paused pass")
+        user.finish()
+        let other = Task { await gate.admit(.refreshing, as: "meadow") }
+        try await until { gate.load.waiting == 1 }
+
+        let resumed = try #require(await gate.admit(.refreshing, as: "harbor"))
+        #expect(gate.load == .init(running: 1, waiting: 1))
+        resumed.finish()
+        let afresh = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.waiting == 2 }
+        gate.update { _ in }
+        #expect(gate.load == .init(running: 0, waiting: 2), "a finished one waits its own time")
+        for waiting in [other, afresh] {
+            waiting.cancel()
+            #expect(await waiting.value == nil)
+        }
+    }
+
+    /// 已经又来排着的时候上一次才让出(停下要等手上那一批读完):等过的、用户点了要的,也算给排着的这一次。
+    @Test(arguments: [false, true])
+    func aPassPausedAfterItAskedAgainStillCounts(isExpedited: Bool) async throws {
+        let clock = Clock()
+        let gate = LibraryPassGate(conditions: .init(isHot: true), now: { clock.now })
+        let first = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.waiting == 1 }
+        if isExpedited {
+            gate.expedite("harbor")
+        } else {
+            clock.advance(LibraryPassGate.refreshingHold)
+            gate.update { _ in }
+        }
+        let walking = try #require(await first.value)
+        let again = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load == .init(running: 1, waiting: 1) }
+        walking.pause()
+        try await until { gate.load == .init(running: 1, waiting: 0) }
+        await again.value?.finish()
+        #expect(gate.load == .init(running: 0, waiting: 0))
+    }
+
+    /// 只有真的排着队的时间算等:凉的时候没等就开了的,走了一阵、停了一阵之后机器热了,回来照样从头等它凉下来。
+    @Test func timeSpentWalkingOrStoppedIsNotWaiting() async throws {
+        let clock = Clock()
+        let gate = LibraryPassGate(now: { clock.now })
+        let walking = try #require(await gate.admit(.refreshing, as: "harbor"))
+        clock.advance(LibraryPassGate.refreshingHold)
+        walking.pause()
+        clock.advance(LibraryPassGate.refreshingHold)
+        gate.update { $0.isHot = true }
+        let resumed = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.waiting == 1 }
+        gate.update { _ in }
+        #expect(gate.load == .init(running: 0, waiting: 1), "a stopped pass does not start on a hot device at once")
+        clock.advance(LibraryPassGate.refreshingHold)
+        gate.update { _ in }
+        await resumed.value?.finish()
+        #expect(gate.load == .init(running: 0, waiting: 0))
+    }
+
+    /// 用户点了「重新整理」:排着的那一趟马上开,点在排队之前的也一样;只管这一趟。
+    @Test func whatTheUserAskedForDoesNotQueue() async throws {
+        let gate = LibraryPassGate(conditions: .init(isHot: true))
+        let running = gate.begin()
+        for clickedFirst in [false, true] {
+            if clickedFirst { gate.expedite("harbor") }
+            let asked = Task { await gate.admit(.refreshing, as: "harbor") }
+            if !clickedFirst {
+                try await until { gate.load.waiting == 1 }
+                gate.expedite("harbor")
+            }
+            try await until { gate.load == .init(running: 2, waiting: 0) }
+            asked.cancel()
+            await asked.value?.finish()
+        }
+        let later = Task { await gate.admit(.refreshing, as: "harbor") }
+        try await until { gate.load.waiting == 1 }
+        running.finish()
+        #expect(gate.load == .init(running: 0, waiting: 1))
+        later.cancel()
+        #expect(await later.value == nil)
+    }
+
+    /// 不急又停得下来的那一趟走着时问该不该让位:更急的在等、别的也在跑、热了、退到后台都让;有人催过的不让。
+    @Test func aPassNobodyWaitsForStepsAside() async throws {
+        let gate = LibraryPassGate()
+        let walking = try #require(await gate.admit(.passive, as: "filter"))
+        #expect(!walking.shouldYield)
+        let quiet = Task { await gate.admit(.passive, as: "meadow") }
+        try await until { gate.load.waiting == 1 }
+        #expect(!walking.shouldYield, "another one nobody waits for takes its turn afterwards")
+        let shown = Task { await gate.admit(.awaited, as: "harbor") }
+        try await until { gate.load.waiting == 2 }
+        #expect(walking.shouldYield)
+        walking.pause()
+        let first = try #require(await shown.value)
+        #expect(gate.load == .init(running: 1, waiting: 1))
+        first.finish()
+        await quiet.value?.finish()
+
+        let resumed = try #require(await gate.admit(.passive, as: "filter"))
+        #expect(!resumed.shouldYield)
+        let user = gate.begin(as: "search")
+        #expect(resumed.shouldYield)
+        user.finish()
+        #expect(!resumed.shouldYield)
+        gate.update { $0.isHot = true }
+        #expect(resumed.shouldYield)
+        gate.expedite("filter")
+        #expect(!resumed.shouldYield, "somebody is waiting for it now")
+        resumed.finish()
+        #expect(!resumed.shouldYield)
+        #expect(gate.load == .init(running: 0, waiting: 0))
     }
 
     @Test func cancelledAndDroppedTicketsFreeTheGate() async throws {

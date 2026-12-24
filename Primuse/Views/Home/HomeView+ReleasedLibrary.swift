@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 
 /// 首页在歌曲模型不在内存里时读的东西(6c 单元 4 U1a)。模型在内存里时各处与以前相同,读内存模型。
@@ -56,6 +57,127 @@ extension HomeView {
         let albumTiles: [HomeAlbumTile]
     }
 
+    #if DEBUG
+    /// 测试用:非 nil 时记下整库走的每一趟读的是哪个目录。
+    nonisolated static let highlightWalksForTesting = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+    #endif
+
+    /// 顶部封面「好久没听」那一组的整库排名,按目录的修订号和种子记住。以前每放完一首歌,只因为「近期放过的」多了一张专辑,
+    /// 就把整座曲库逐首读一遍(八十万首时几十秒的处理器时间);曲库没变时从这里去掉放过的即可。
+    private struct HeroRankings: Sendable {
+        let catalog: ObjectIdentifier
+        let path: String
+        let revision: Int64
+        let seeds: [UInt64]
+        let rankings: [HomeHeroCarouselSelection.RediscoveryRanking]
+
+        static let latest = OSAllocatedUnfairLock<HeroRankings?>(initialState: nil)
+
+        /// 目录、种子都没变,去掉 `playedAlbumKeys` 之后又够用时给两个种子各自的候选。
+        static func candidates(
+            in catalog: LibraryCatalog, seeds: [UInt64], excluding playedAlbumKeys: Set<String>
+        ) throws -> [[HomeHeroCarouselSelection.Candidate]]? {
+            guard let latest = Self.latest.withLock({ $0 }), latest.catalog == ObjectIdentifier(catalog),
+                  latest.path == catalog.path, latest.seeds == seeds,
+                  try catalog.revision() == latest.revision else { return nil }
+            let kept = latest.rankings.compactMap { $0.candidates(excluding: playedAlbumKeys) }
+            return kept.count == seeds.count ? kept : nil
+        }
+    }
+
+    /// 整库那一趟攒的是哪些,都相同才接着上次停下的地方走。最近播放不在内:收尾时才用到,停着的时候又放完一首也不用重走。
+    private struct HighlightsWalkKey: Equatable, Sendable {
+        /// 曲库里歌的增删、专辑、加入时间这些的版本(`LibraryCatalogDiscoveryKey`)。结果由首页按调用时的曲库版本记住,
+        /// 所以从开始走到用上都得是同一版。
+        let contentRevision: Int64
+        let rebuildProgress: String?
+        let seeds: [UInt64]
+        /// 候选表留多宽;边走边排除放过的那些专辑时为 nil。
+        let rankingWidth: Int?
+        let excludedAlbumKeys: Set<String>
+        let tracksLatest: Bool
+        let tracksAlbums: Bool
+        let includingExternalSongs: Bool
+    }
+
+    private struct WalkedHighlights: Sendable {
+        let latest: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs computed from catalog
+        let rankings: [HomeHeroCarouselSelection.RediscoveryRanking]
+        let latestDates: [String: Date]
+        let externalAlbumIDs: Set<String>
+    }
+
+    /// 整库那一趟边走边攒的。
+    private final class HighlightsWalkState {
+        private static let latestLimit = 60
+        private let key: HighlightsWalkKey
+        private var latest: [Song] = [] // crash-pattern: allow library-array-property bounded top 60 recently added songs computed from catalog
+        private var pools: [HomeHeroCarouselSelection.RediscoveryPool]
+        private var latestDates: [String: Date] = [:]
+        private var externalAlbumIDs = Set<String>()
+
+        init(_ key: HighlightsWalkKey) {
+            self.key = key
+            pools = key.seeds.map { seed -> HomeHeroCarouselSelection.RediscoveryPool in
+                guard let width = key.rankingWidth else {
+                    return HomeHeroCarouselSelection.RediscoveryPool(seed: seed, playedAlbumKeys: key.excludedAlbumKeys)
+                }
+                return HomeHeroCarouselSelection.RediscoveryPool(seed: seed, playedAlbumKeys: [], limit: width)
+            }
+        }
+
+        func walk() -> LibraryCatalogWalk<WalkedHighlights> {
+            typealias Leg = LibraryCatalogWalk<WalkedHighlights>.Leg
+            var legs = [Leg(.visibleMusic) { _, song in self.consider(song) }]
+            if key.tracksAlbums {
+                // 非音乐的可见内容(有声、播客、环境音、只在歌单里的)也算专辑的加入时间,同内存路径用 `visibleSongs`。
+                let otherKinds = Set(LibraryCatalogContentKind.allCases).subtracting([.music])
+                legs.append(Leg(LibrarySongScope(kinds: otherKinds)) { _, song in self.noteAlbumDate(song) })
+            }
+            return LibraryCatalogWalk(legs) { _ in
+                WalkedHighlights(
+                    latest: self.latest, rankings: self.pools.map { $0.ranking() },
+                    latestDates: self.latestDates, externalAlbumIDs: self.externalAlbumIDs
+                )
+            }
+        }
+
+        private func consider(_ song: Song) {
+            if key.tracksLatest,
+               latest.count < Self.latestLimit || song.dateAdded > latest[latest.count - 1].dateAdded {
+                // 相同加入时间的排在先出现的后面(稳定)。
+                var low = 0
+                var high = latest.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if latest[middle].dateAdded.timeIntervalSinceReferenceDate >= song.dateAdded.timeIntervalSinceReferenceDate { low = middle + 1 } else { high = middle }
+                }
+                latest.insert(song, at: low)
+                if latest.count > Self.latestLimit { latest.removeLast() }
+            }
+            if let albumKey = HomeView.heroAlbumKey(song) {
+                for index in pools.indices {
+                    pools[index].consider(songID: song.id, albumKey: albumKey, trackNumber: song.trackNumber)
+                }
+            }
+            if key.tracksAlbums { noteAlbumDate(song) }
+        }
+
+        private func noteAlbumDate(_ song: Song) {
+            guard let albumID = song.albumID, !albumID.isEmpty else { return }
+            if !key.includingExternalSongs, song.isExternal == true {
+                externalAlbumIDs.insert(albumID)
+            } else {
+                latestDates[albumID] = max(latestDates[albumID] ?? .distantPast, RecentlyAddedAlbumPolicy.date(for: song))
+            }
+        }
+    }
+
+    /// 离开首页、打开播放页时停在半路的那一趟;`Start` 是开始走时目录的修订号。
+    nonisolated private static let parkedHighlights = ResumableLibraryPass<
+        HighlightsWalkKey, Int64, LibraryCatalogWalk<WalkedHighlights>
+    >(in: LibraryPasses.parked)
+
     /// - 最近加入:音乐按库内顺序走一遍,稳定地留加入时间最新的 60 首(同 `firstSorted(... > ...)`)。
     /// - 顶部封面:同一趟里喂两个种子的候选池(同 `makeHeroCoverSongs`)。
     /// - 最近添加的专辑:全部可见内容(音乐那一趟 + 非音乐一趟)按专辑记最新加入时间
@@ -64,6 +186,7 @@ extension HomeView {
     ///
     /// 调用方的 Task 被取消(曲库又变了、换了一次刷新)时两趟遍历都停下、抛 `CancellationError`,不给半截的结果:
     /// 真机上这一趟要 30–40 s,扫描收尾时曲库连着变几次,旧的那趟以前要走完才停,和新的一趟叠在一起跑。
+    /// 走到哪儿留着:切到别的标签页再回来、曲库没变时从停下的地方接着走。
     nonisolated static func catalogLibraryHighlights(
         reader: LibraryCatalogReader,
         cachedLatestAdded: [Song]?,
@@ -75,88 +198,78 @@ extension HomeView {
         includingExternalSongs: Bool,
         urgency: LibraryPassGate.Urgency = .awaited
     ) async throws -> CatalogLibraryHighlights {
-        try await reader.readCancellable(qos: .utility) { catalog, cancellation in
-        guard let ticket = await LibraryPasses.gate.admit(urgency) else { throw CancellationError() }
-        defer { ticket.finish() }
+        let seedOrder = [seeds.current, seeds.next]
+        // 曲库没变、只是又放了一首歌:最近添加的都沿用,顶部封面按记住的排名重挑,不走整库。
+        if let cachedLatestAdded, let cachedAlbumTiles {
+            let repicked = try await reader.readCancellable(qos: .utility) { catalog, cancellation -> [[Song]]? in
+                try cancellation.check()
+                guard let rediscovery = try HeroRankings.candidates(
+                    in: catalog, seeds: seedOrder, excluding: playedAlbumKeys
+                ) else { return nil }
+                return try Self.heroSongs(
+                    rediscovery: rediscovery, seeds: seedOrder, recentSongs: recentSongs, latestAdded: cachedLatestAdded, in: catalog
+                )
+            }
+            if let repicked {
+                return CatalogLibraryHighlights(
+                    latestAdded: cachedLatestAdded, heroCurrent: repicked[0], heroNext: repicked[1], albumTiles: cachedAlbumTiles
+                )
+            }
+        }
+        guard let ticket = await LibraryPasses.gate.admit(urgency, as: "home.highlights") else { throw CancellationError() }
+        defer { if Task.isCancelled, parkedHighlights.holdsWalk { ticket.pause() } else { ticket.finish() } }
+        let highlights = try await reader.readCancellable(qos: .utility) { catalog, cancellation -> CatalogLibraryHighlights in
             let job = HeavyJobLedger.begin("home.highlights")
             defer { HeavyJobLedger.end(job) }
-            let latestLimit = 60
-            let tracksAlbums = cachedAlbumTiles == nil
-            var latest: [Song] = []
-            let seedOrder = [seeds.current, seeds.next]
-            var pools = seedOrder.map {
-                HomeHeroCarouselSelection.RediscoveryPool(seed: $0, playedAlbumKeys: playedAlbumKeys)
-            }
-            var byID: [String: Song] = [:]
-            var latestDates: [String: Date] = [:]
-            var externalAlbumIDs = Set<String>()
-
-            func noteAlbumDate(_ song: Song) {
-                guard let albumID = song.albumID, !albumID.isEmpty else { return }
-                if !includingExternalSongs, song.isExternal == true {
-                    externalAlbumIDs.insert(albumID)
-                } else {
-                    latestDates[albumID] = max(latestDates[albumID] ?? .distantPast, RecentlyAddedAlbumPolicy.date(for: song))
-                }
-            }
-
-            try catalog.forEachSong(.visibleMusic) { _, song in
-                if cachedLatestAdded == nil,
-                   latest.count < latestLimit || song.dateAdded > latest[latest.count - 1].dateAdded {
-                    // 相同加入时间的排在先出现的后面(稳定)。
-                    var low = 0
-                    var high = latest.count
-                    while low < high {
-                        let middle = (low + high) / 2
-                        if latest[middle].dateAdded.timeIntervalSinceReferenceDate >= song.dateAdded.timeIntervalSinceReferenceDate { low = middle + 1 } else { high = middle }
-                    }
-                    latest.insert(song, at: low)
-                    if latest.count > latestLimit { latest.removeLast() }
-                }
-                if let key = Self.heroAlbumKey(song) {
-                    for index in pools.indices {
-                        if pools[index].consider(songID: song.id, albumKey: key, trackNumber: song.trackNumber) {
-                            byID[song.id] = song
-                        }
-                    }
-                }
-                if tracksAlbums { noteAlbumDate(song) }
-                return !cancellation.isCancelled
-            }
+            // 排名连放过的一起留(名额放宽到去掉它们仍够),下一首歌放完时不用重走。放过的太多时照旧边走边排除、不留。
+            // 名额按几十张一档放宽:停着的时候又放过几张专辑,仍是同一趟。
+            let keepsRankings = playedAlbumKeys.count <= HomeHeroCarouselSelection.RediscoveryRanking.maximumPlayedAlbums
+            let content = try catalog.discoveryTableKey(includingIdentity: false)
+            let key = HighlightsWalkKey(
+                contentRevision: content.revision, rebuildProgress: content.rebuildProgress, seeds: seedOrder,
+                rankingWidth: keepsRankings
+                    ? HomeHeroCarouselSelection.RediscoveryRanking.width(playedAlbums: (playedAlbumKeys.count / 32 + 1) * 32) : nil,
+                excludedAlbumKeys: keepsRankings ? [] : playedAlbumKeys,
+                tracksLatest: cachedLatestAdded == nil, tracksAlbums: cachedAlbumTiles == nil,
+                includingExternalSongs: includingExternalSongs
+            )
+            guard let walked = try parkedHighlights.run(key, in: catalog, shouldStop: { cancellation.isCancelled }, start: {
+                #if DEBUG
+                HomeView.highlightWalksForTesting.withLock { $0?.append(catalog.path) }
+                #endif
+                return (try catalog.revision(), HighlightsWalkState(key).walk())
+            }) else { throw CancellationError() }
             try cancellation.check()
-            let latestAdded = cachedLatestAdded ?? latest
+            let isUnchanged = try catalog.revision() == walked.start
+            var latestAdded = cachedLatestAdded ?? walked.output.latest
+            if cachedLatestAdded == nil, !isUnchanged {
+                // 走着、停着的时候补过封面或标签的,换成此刻的那一份(至多 60 首)。
+                let current = Dictionary(
+                    try catalog.songs(ids: latestAdded.map(\.id), scope: .visibleMusic).map { ($0.id, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                latestAdded = latestAdded.compactMap { current[$0.id] }
+            }
 
-            // 顶部封面:同 `makeHeroCoverSongs` 的收尾。
-            func candidate(_ song: Song) -> HomeHeroCarouselSelection.Candidate? {
-                guard let key = Self.heroAlbumKey(song) else { return nil }
-                return HomeHeroCarouselSelection.Candidate(songID: song.id, albumKey: key)
+            if keepsRankings, isUnchanged {
+                let rankings = HeroRankings(
+                    catalog: ObjectIdentifier(catalog), path: catalog.path, revision: walked.start, seeds: seedOrder,
+                    rankings: walked.output.rankings
+                )
+                HeroRankings.latest.withLock { $0 = rankings }
             }
-            let recent = recentSongs.compactMap(candidate)
-            let added = latestAdded.compactMap(candidate)
-            for song in recentSongs + latestAdded { byID[song.id] = byID[song.id] ?? song }
-            let picked = zip(seedOrder, pools).map { seed, pool in
-                HomeHeroCarouselSelection.pick(
-                    recent: recent,
-                    added: added,
-                    rediscovery: pool.candidates(),
-                    seed: seed
-                ).compactMap { byID[$0] }
-            }
+            let picked = try Self.heroSongs(
+                rediscovery: walked.output.rankings.map { $0.candidates(excluding: playedAlbumKeys) ?? [] },
+                seeds: seedOrder, recentSongs: recentSongs, latestAdded: latestAdded, in: catalog
+            )
 
             let albumTiles: [HomeAlbumTile]
             if let cachedAlbumTiles {
                 albumTiles = cachedAlbumTiles
             } else {
-                // 非音乐的可见内容(有声、播客、环境音、只在歌单里的)也算专辑的加入时间,同内存路径用 `visibleSongs`。
-                let otherKinds = Set(LibraryCatalogContentKind.allCases).subtracting([.music])
-                try catalog.forEachSong(LibrarySongScope(kinds: otherKinds)) { _, song in
-                    noteAlbumDate(song)
-                    return !cancellation.isCancelled
-                }
-                try cancellation.check()
                 albumTiles = try Self.catalogRecentlyAddedAlbumTiles(
-                    latestDates: latestDates,
-                    externalAlbumIDs: externalAlbumIDs,
+                    latestDates: walked.output.latestDates,
+                    externalAlbumIDs: walked.output.externalAlbumIDs,
                     limit: albumLimit,
                     includingExternalSongs: includingExternalSongs,
                     in: catalog
@@ -169,6 +282,32 @@ extension HomeView {
                 albumTiles: albumTiles
             )
         }
+        // 正好在这时被打断的话首页用不上这一份:走完的留着,回来直接收尾。
+        if !Task.isCancelled { parkedHighlights.finishedWalkWasUsed() }
+        return highlights
+    }
+
+    /// 顶部封面:同 `makeHeroCoverSongs` 的收尾,每个种子一组。「好久没听」的候选只有 id,挑中的才按 id 取出整首。
+    nonisolated private static func heroSongs(
+        rediscovery: [[HomeHeroCarouselSelection.Candidate]],
+        seeds: [UInt64],
+        recentSongs: [Song],
+        latestAdded: [Song],
+        in catalog: LibraryCatalog
+    ) throws -> [[Song]] {
+        func candidate(_ song: Song) -> HomeHeroCarouselSelection.Candidate? {
+            guard let key = Self.heroAlbumKey(song) else { return nil }
+            return HomeHeroCarouselSelection.Candidate(songID: song.id, albumKey: key)
+        }
+        let recent = recentSongs.compactMap(candidate)
+        let added = latestAdded.compactMap(candidate)
+        let picked = zip(seeds, rediscovery).map { seed, candidates in
+            HomeHeroCarouselSelection.pick(recent: recent, added: added, rediscovery: candidates, seed: seed)
+        }
+        var byID = Dictionary((recentSongs + latestAdded).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let missing = Set(picked.joined()).subtracting(byID.keys)
+        for song in try catalog.songs(ids: Array(missing), scope: .visibleMusic) { byID[song.id] = song }
+        return picked.map { ids in ids.compactMap { byID[$0] } }
     }
 
     /// 最近添加的专辑卡:按专辑最新加入时间从新到旧、同时间按 id(`RecentlyAddedAlbumPolicy.sorted`),

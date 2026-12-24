@@ -817,9 +817,9 @@ struct LibraryView: View {
             artworkPreviewUserRevision,
         ].joined(separator: "#")
     }
-    /// 用户操作和目录重新分组完成后直接重挑，扫描与回填仍然节流。
+    /// 用户操作和目录重新分组完成后直接重挑，扫描与回填仍然节流。只列完整专辑的艺人时，发行类别查明齐了也重挑。
     private var artworkPreviewUserRevision: String {
-        "\(library.artworkOverrideRevision)#\(quickAccessRawValue)#\(LibraryFavoritesStore.shared.revision)#\(artistBrowseModeRaw)#\(hidesSingleOnlyAlbumArtists)#\(PlaylistHiddenState.shared.revision)#\(library.catalogHost?.revisions.everything ?? 0)"
+        "\(library.artworkOverrideRevision)#\(quickAccessRawValue)#\(LibraryFavoritesStore.shared.revision)#\(artistBrowseModeRaw)#\(hidesSingleOnlyAlbumArtists)#\(hidesSingleOnlyAlbumArtists && library.catalogHost?.releaseCategoriesComplete == true)#\(PlaylistHiddenState.shared.revision)#\(library.catalogHost?.revisions.everything ?? 0)"
     }
 
     init(

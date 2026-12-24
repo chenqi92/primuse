@@ -74,6 +74,113 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "Home inputs while released")
     }
 
+    /// 每放完一首歌「近期放过的」就变一次,首页要重挑顶部封面:曲库没变时不再为它把整库走一遍,挑出来的与走一遍的相同;
+    /// 曲库变了(哪怕只改一首)照旧走。
+    func testPlayingASongRepicksTheHeroCoversWithoutWalkingTheLibrary() async throws {
+        let songs = Self.fixture(prefix: "home-repick")
+        let (library, _) = try makeLaunchedTwin("home-repick", songs: songs)
+        await assertShadowMatches(library, "fixture")
+        let reader = try XCTUnwrap(library.readableCatalogReader)
+        let path = try XCTUnwrap(library.lookupOutsideTheModel?.catalog.path)
+        let seeds = HomeHeroCarouselSeeds(prepared: 7, dayStamp: 20_261_223)
+        HomeView.highlightWalksForTesting.withLock { $0 = [] }
+        defer { HomeView.highlightWalksForTesting.withLock { $0 = nil } }
+        func walks() -> Int { (HomeView.highlightWalksForTesting.withLock { $0 } ?? []).filter { $0 == path }.count }
+        func highlights(
+            played: Set<String>, reusing base: HomeView.CatalogLibraryHighlights?
+        ) async throws -> HomeView.CatalogLibraryHighlights {
+            try await HomeView.catalogLibraryHighlights(
+                reader: reader, cachedLatestAdded: base?.latestAdded, cachedAlbumTiles: base?.albumTiles, recentSongs: [],
+                playedAlbumKeys: played, seeds: seeds, albumLimit: 12, includingExternalSongs: false
+            )
+        }
+        let base = try await highlights(played: [], reusing: nil)
+        XCTAssertEqual(walks(), 1)
+        let albums = Set(library.musicSongs.compactMap(HomeView.heroAlbumKey)).sorted()
+        XCTAssertGreaterThan(albums.count, 1, "fixture")
+        for played in [Set(albums.prefix(1)), Set(albums.suffix(1)), Set(albums)] {
+            let before = walks()
+            let repicked = try await highlights(played: played, reusing: base)
+            XCTAssertEqual(walks(), before, "the library did not change")
+            let walked = try await highlights(played: played, reusing: nil)
+            XCTAssertEqual(walks(), before + 1)
+            XCTAssertEqual(repicked.heroCurrent, walked.heroCurrent)
+            XCTAssertEqual(repicked.heroNext, walked.heroNext)
+            XCTAssertEqual(repicked.latestAdded, walked.latestAdded)
+            XCTAssertEqual(repicked.albumTiles, walked.albumTiles)
+        }
+
+        var changed = try XCTUnwrap(library.storedSong(id: songs[0].id))
+        changed.trackNumber = 90
+        library.replaceSongs([changed])
+        await library.waitForCatalogMirror()
+        let before = walks()
+        _ = try await highlights(played: [], reusing: base)
+        XCTAssertEqual(walks(), before + 1, "a changed library is read again")
+    }
+
+    /// 重新打开 App、曲库没变时,「开始听」用上次点亮的结果,不再把整库走一遍;曲库变了照常重新点亮。
+    func testRelaunchReusesTheLightingOfAnUnchangedLibrary() async throws {
+        let suite = "RelaunchLighting.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: ListeningIntentService.aiCurationKey)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (library, _) = try makeLaunchedTwin("relit", songs: Self.fixture(prefix: "relit"))
+        await assertShadowMatches(library, "fixture")
+
+        let noon = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
+        func launch(at now: Date) async throws -> ListeningIntentAvailability {
+            let service = ListeningIntentService(defaults: defaults)
+            service.refresh(library: library, now: now)
+            for _ in 0..<500 where service.availability == nil { try await Task.sleep(for: .milliseconds(10)) }
+            // 停掉这个服务之后的重算,免得它在下一次「启动」时还在写。
+            defer { service.setRefreshSuspended(true, for: .applicationBackground) }
+            return try XCTUnwrap(service.availability)
+        }
+        let first = try await launch(at: noon)
+        let second = try await launch(at: noon.addingTimeInterval(60))
+        XCTAssertEqual(second, first, "the first lighting, not a new walk")
+
+        // 刚打开就切了标签页:那一趟取消、停稳后重来,同样用上次的。
+        let interrupted = ListeningIntentService(defaults: defaults)
+        interrupted.refresh(library: library, now: noon.addingTimeInterval(90))
+        interrupted.setRefreshSuspended(true, for: .tabSwitch)
+        interrupted.setRefreshSuspended(false, for: .tabSwitch)
+        for _ in 0..<500 where interrupted.availability == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(interrupted.availability, first, "a switched tab does not cost a walk")
+        interrupted.setRefreshSuspended(true, for: .applicationBackground)
+
+        var song = try XCTUnwrap(library.storedSong(id: "relit-blue-3"))
+        song.genre = "Jazz"
+        library.replaceSongs([song])
+        await library.waitForCatalogMirror()
+        let third = try await launch(at: noon.addingTimeInterval(120))
+        XCTAssertGreaterThan(third.computedAt.timeIntervalSince(first.computedAt), 60, "the library changed")
+        XCTAssertNotEqual(third.songCounts, first.songCounts)
+    }
+
+    /// 机器热着时自动的重算往后排;用户自己动了「用 AI 整理」的开关不排队,马上重新点亮。
+    func testAUserChangeIsRelitWhileTheDeviceIsHot() async throws {
+        let suite = "HotLighting.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (library, _) = try makeLaunchedTwin("hot-lit", songs: Self.fixture(prefix: "hot-lit"))
+        await assertShadowMatches(library, "fixture")
+        let service = ListeningIntentService(defaults: defaults)
+        service.refresh(library: library)
+        for _ in 0..<500 where service.availability == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let first = try XCTUnwrap(service.availability)
+
+        LibraryPasses.gate.update { $0.isHot = true }
+        defer {
+            service.setRefreshSuspended(true, for: .applicationBackground)
+            LibraryPasses.gate.update { $0.isHot = false }
+        }
+        service.setAICurationEnabled(false)
+        for _ in 0..<500 where service.availability == first { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotEqual(service.availability, first)
+    }
+
     /// 换了一次刷新(调用方的 Task 被取消)时,整库那一趟停下、抛 `CancellationError`,不交回半截的结果。
     /// 两条池读连接先被占着,取消落在这一趟排队等连接的时候;放开后它一开头就看到取消。
     /// 改之前:遍历看不到取消,照样走完整库、交回结果。
@@ -110,6 +217,20 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
                 continue
             }
             XCTAssertEqual(outcome, "cancelled", "attempt \(attempt)")
+            // 停下的那一趟留着:回来时曲库没变就接着走,不另起一趟,给的与没被打断过的相同。
+            let content = try catalog.discoveryTableKey(includingIdentity: false)
+            HomeView.highlightWalksForTesting.withLock { $0 = [] }
+            defer { HomeView.highlightWalksForTesting.withLock { $0 = nil } }
+            let resumed = try await highlights()
+            let restarted = (HomeView.highlightWalksForTesting.withLock { $0 } ?? []).filter { $0 == catalog.path }.count
+            let whole = try await highlights()
+            let contentNow = try catalog.discoveryTableKey(includingIdentity: false)
+            guard mirror.readableCatalog === catalog, contentNow.matches(content) else { continue }
+            XCTAssertEqual(restarted, 0, "the stopped walk goes on")
+            XCTAssertEqual(resumed.latestAdded.map(\.id), whole.latestAdded.map(\.id))
+            XCTAssertEqual(resumed.heroCurrent.map(\.id), whole.heroCurrent.map(\.id))
+            XCTAssertEqual(resumed.heroNext.map(\.id), whole.heroNext.map(\.id))
+            XCTAssertEqual(resumed.albumTiles, whole.albumTiles)
             return
         }
         XCTFail("the catalog kept freezing its reads; no attempt held the catalog the walk read")

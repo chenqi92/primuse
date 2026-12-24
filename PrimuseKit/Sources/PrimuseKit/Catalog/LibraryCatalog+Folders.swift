@@ -28,60 +28,46 @@ struct LibraryCatalogFolderLookup: Sendable {
 }
 
 extension LibraryCatalog {
-    /// 每批读多少行。每批一个读事务,不让整库遍历长时间占着一个读快照。
-    static let folderRowBatchSize = 4_000
-
-    /// 范围(已启用源里的这些类别,nil 为全部)内每首歌的文件夹投影,按库内顺序流式给出;
-    /// 内存只占一批。`body` 返回 false 时提前结束。批与批之间写进来的新行(行号更大)
-    /// 会出现在后面的批里,删掉的行不再出现。
-    func forEachFolderRow(
-        kinds: Set<LibraryCatalogContentKind>?,
-        sourceID: String? = nil,
-        _ body: (LibraryCatalogFolderRow) throws -> Bool
-    ) throws {
-        var lastRowid: Int64 = 0
-        while true {
-            var batch: [LibraryCatalogFolderRow] = []
-            batch.reserveCapacity(Self.folderRowBatchSize)
-            var fetched = 0
-            try autoreleasepool { try reader.read { db in
-                var sourceIDs: [Int64: String] = [:]
-                let sources = try Row.fetchCursor(db, sql: "SELECT key, id FROM source")
-                while let row = try sources.next() {
-                    let key: Int64 = row[0]
-                    sourceIDs[key] = row[1]
-                }
-                let (sql, arguments) = try LibrarySongScope(kinds: kinds, sourceID: sourceID).whereClause(in: db)
-                var batchArguments = arguments
-                batchArguments += [lastRowid, Self.folderRowBatchSize]
-                let rows = try Row.fetchCursor(
-                    db,
-                    sql: """
-                        SELECT s.rowid, s.sourceKey, s.folderKey, s.filePath, s.kind FROM song s
-                        WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
-                        """,
-                    arguments: batchArguments
-                )
-                while let row = try rows.next() {
-                    fetched += 1
-                    let rowid: Int64 = row[0]
-                    lastRowid = rowid
-                    let sourceKey: Int64 = row[1]
-                    guard let sourceID = sourceIDs[sourceKey] else { continue }
-                    batch.append(LibraryCatalogFolderRow(
-                        rowid: try Self.rowid32(rowid), sourceID: sourceID, folderKey: row[2], filePath: row[3], kind: row[4]
-                    ))
-                }
-            } }
-            let keepGoing = try autoreleasepool { () throws -> Bool in
-                for row in batch {
-                    guard try body(row) else { return false }
-                }
-                return true
+    /// 范围(已启用源里的这些类别,nil 为全部)内每首歌的文件夹投影的一批:行号大于 `rowid` 的下 `limit` 首,按库内顺序。
+    /// 一批一个短的读事务,不让整库遍历长时间占着一个读快照;批与批之间写进来的新行(行号更大)会出现在后面的批里,
+    /// 删掉的行不再出现。`lastRowid` 是下一批的起点,`isLast` 为 true 时走到头了。
+    func folderRows(
+        kinds: Set<LibraryCatalogContentKind>?, sourceID: String? = nil, after rowid: Int64, limit: Int
+    ) throws -> (rows: [LibraryCatalogFolderRow], lastRowid: Int64, isLast: Bool) {
+        var batch: [LibraryCatalogFolderRow] = []
+        batch.reserveCapacity(limit)
+        var lastRowid = rowid
+        var fetched = 0
+        try autoreleasepool { try reader.read { db in
+            var sourceIDs: [Int64: String] = [:]
+            let sources = try Row.fetchCursor(db, sql: "SELECT key, id FROM source")
+            while let row = try sources.next() {
+                let key: Int64 = row[0]
+                sourceIDs[key] = row[1]
             }
-            guard keepGoing else { return }
-            if fetched < Self.folderRowBatchSize { return }
-        }
+            let (sql, arguments) = try LibrarySongScope(kinds: kinds, sourceID: sourceID).whereClauseForRowidOrder(in: db)
+            var batchArguments = arguments
+            batchArguments += [rowid, limit]
+            let rows = try Row.fetchCursor(
+                db,
+                sql: """
+                    SELECT s.rowid, s.sourceKey, s.folderKey, s.filePath, s.kind FROM song s
+                    WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
+                    """,
+                arguments: batchArguments
+            )
+            while let row = try rows.next() {
+                fetched += 1
+                let rowid: Int64 = row[0]
+                lastRowid = rowid
+                let sourceKey: Int64 = row[1]
+                guard let sourceID = sourceIDs[sourceKey] else { continue }
+                batch.append(LibraryCatalogFolderRow(
+                    rowid: try Self.rowid32(rowid), sourceID: sourceID, folderKey: row[2], filePath: row[3], kind: row[4]
+                ))
+            }
+        } }
+        return (batch, lastRowid, fetched < limit)
     }
 
     /// 一个文件夹里排曲目顺序要的字段,按行号取;已删掉的行不在结果里。调用方按文件夹分批。

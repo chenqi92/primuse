@@ -100,6 +100,8 @@ enum LibraryCatalogMirrorEvent: Sendable {
     case applied(LibraryCatalogChangeSummary, touchedSourceIDs: Set<String>)
     /// 导入、整库分组重建、对账、换配置:整个目录都可能变了。
     case invalidatedAll(reason: String)
+    /// 打开后头一次查明发行类别本来就是齐的:目录一行都没变,只有问「齐了没有」的地方要再问一次。
+    case releaseCategoriesConfirmed
     /// 目录能不能读(导入、分组都做完、没有待对账)。
     case readability(Bool)
     /// 不再跟写(停下、出错):目录不会再跟上持有方。

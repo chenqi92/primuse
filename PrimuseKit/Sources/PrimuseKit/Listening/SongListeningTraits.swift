@@ -83,20 +83,6 @@ public extension ListeningProfile {
 // specialized for `Song`.
 
 public extension ListeningIntentEngine {
-    /// `availability(librarySongs:)` over `scope` in the catalog.
-    static func availability(
-        catalog: LibraryCatalog,
-        scope: LibrarySongScope,
-        intents: [ListeningIntent],
-        history: ListeningHistoryIndex,
-        libraryGeneration: UInt64,
-        isCancelled: () -> Bool = { false }
-    ) throws -> ListeningIntentAvailability? {
-        var tally = AvailabilityTally(intents: intents, history: history)
-        guard try streamSongs(catalog, scope, excluding: [], isCancelled: isCancelled, { tally.add($0) }) else { return nil }
-        return tally.finish(libraryGeneration: libraryGeneration)
-    }
-
     /// `queueSongIDs(for:librarySongs:)` over `scope` in the catalog, leaving out `excludedIDs`.
     static func queueSongIDs(
         for intent: ListeningIntent,
@@ -174,3 +160,143 @@ public extension ListeningProfile {
     }
 }
 
+// The background passes that read the whole library once: the listening
+// profile with the intents that light up, and the albums that can be
+// recommended. Each is a `LibraryCatalogWalk`, so a page change can stop it
+// between two batches and it goes on from there. The `build` entry points run
+// the same walk in one go; like the other catalog entry points they live in
+// this module so the per-song work is specialized for `Song`.
+
+/// The state is changed in place from batch to batch: a class, so that nothing
+/// is copied when the walk stops and goes on.
+private final class LightingWalkState {
+    private let history: ListeningHistoryIndex
+    private let curatedIntents: [ListeningIntent]
+    private var tally: ListeningIntentEngine.AvailabilityTally
+    private var builder: ListeningProfile.Builder
+    private var position = 0
+
+    init(intents: [ListeningIntent], curatedIntents: [ListeningIntent], history: ListeningHistoryIndex) {
+        self.history = history
+        self.curatedIntents = Array(curatedIntents.prefix(PersonalListeningIntentPolicy.maximumIntents))
+        let tally = ListeningIntentEngine.AvailabilityTally(intents: self.curatedIntents + intents, history: history)
+        self.tally = tally
+        builder = ListeningProfile.Builder(
+            history: history, tracksCovers: true, storesCoverSongIDs: false, coverDay: tally.coverDay
+        )
+    }
+
+    func add(_ rowid: Int32, _ song: Song) {
+        position += 1
+        guard song.isPlayable else { return }
+        let mask = tally.memo.mask(for: song.genre)
+        let artistKey = builder.artistMemo.key(for: song)
+        let plays = history.recentPlays > 0 ? history.recentPlayCounts[song.id] ?? 0 : 0
+        let countedArtistKey = tally.needsArtistKey ? artistKey : nil
+        tally.add(song, mask: mask, artistKey: countedArtistKey, plays: plays)
+        builder.add(song, rowid: rowid, position: position, mask: mask, artistKey: artistKey, plays: plays)
+    }
+
+    func finish(libraryGeneration: UInt64, in catalog: LibraryCatalog) throws -> ListeningLightingResult {
+        try builder.finishLighting(
+            availabilityTally: tally, curatedIntents: curatedIntents, libraryGeneration: libraryGeneration,
+            resolveSongIDs: { try ListeningProfile.resolveRowSongIDs($0, in: catalog) }
+        )
+    }
+}
+
+public extension ListeningProfile {
+    /// The profile and the availability of every intent in one walk over `scope` (give it the music scope).
+    static func lightingWalk(
+        scope: LibrarySongScope,
+        intents: [ListeningIntent],
+        curatedIntents: [ListeningIntent] = [],
+        history: ListeningHistoryIndex,
+        libraryGeneration: UInt64
+    ) -> LibraryCatalogWalk<ListeningLightingResult> {
+        let state = LightingWalkState(intents: intents, curatedIntents: curatedIntents, history: history)
+        return LibraryCatalogWalk(scope) { rowid, song in
+            state.add(rowid, song)
+        } finish: { catalog in
+            try state.finish(libraryGeneration: libraryGeneration, in: catalog)
+        }
+    }
+
+    /// Nil when cancelled.
+    static func buildLighting(
+        catalog: LibraryCatalog,
+        scope: LibrarySongScope,
+        intents: [ListeningIntent],
+        curatedIntents: [ListeningIntent] = [],
+        history: ListeningHistoryIndex,
+        libraryGeneration: UInt64,
+        isCancelled: () -> Bool = { false }
+    ) throws -> ListeningLightingResult? {
+        try lightingWalk(
+            scope: scope, intents: intents, curatedIntents: curatedIntents, history: history,
+            libraryGeneration: libraryGeneration
+        ).advance(in: catalog, shouldStop: isCancelled)
+    }
+}
+
+private final class AvailabilityWalkState {
+    var tally: ListeningIntentEngine.AvailabilityTally
+
+    init(_ tally: ListeningIntentEngine.AvailabilityTally) { self.tally = tally }
+}
+
+public extension ListeningIntentEngine {
+    /// `availability(librarySongs:)` in one walk over `scope`.
+    static func availabilityWalk(
+        scope: LibrarySongScope,
+        intents: [ListeningIntent],
+        history: ListeningHistoryIndex,
+        libraryGeneration: UInt64
+    ) -> LibraryCatalogWalk<ListeningIntentAvailability> {
+        let state = AvailabilityWalkState(AvailabilityTally(intents: intents, history: history))
+        return LibraryCatalogWalk(scope) { _, song in
+            state.tally.add(song)
+        } finish: { _ in
+            state.tally.finish(libraryGeneration: libraryGeneration)
+        }
+    }
+
+    /// `availability(librarySongs:)` over `scope` in the catalog. Nil when cancelled.
+    static func availability(
+        catalog: LibraryCatalog,
+        scope: LibrarySongScope,
+        intents: [ListeningIntent],
+        history: ListeningHistoryIndex,
+        libraryGeneration: UInt64,
+        isCancelled: () -> Bool = { false }
+    ) throws -> ListeningIntentAvailability? {
+        try availabilityWalk(scope: scope, intents: intents, history: history, libraryGeneration: libraryGeneration)
+            .advance(in: catalog, shouldStop: isCancelled)
+    }
+}
+
+private final class AlbumCandidateWalkState {
+    var builder = AlbumCandidateIndex.Builder()
+}
+
+public extension AlbumCandidateIndex {
+    /// `build(songs:)` in one walk over `scope`, streamed in library order without materializing the library.
+    static func walk(scope: LibrarySongScope, libraryGeneration: UInt64) -> LibraryCatalogWalk<AlbumCandidateIndex> {
+        let state = AlbumCandidateWalkState()
+        return LibraryCatalogWalk(scope) { _, song in
+            state.builder.add(song)
+        } finish: { _ in
+            state.builder.finish(libraryGeneration: libraryGeneration)
+        }
+    }
+
+    /// Nil when cancelled. Spoken word should already be left out by `scope`.
+    static func build(
+        catalog: LibraryCatalog,
+        scope: LibrarySongScope,
+        libraryGeneration: UInt64,
+        isCancelled: () -> Bool = { false }
+    ) throws -> AlbumCandidateIndex? {
+        try walk(scope: scope, libraryGeneration: libraryGeneration).advance(in: catalog, shouldStop: isCancelled)
+    }
+}

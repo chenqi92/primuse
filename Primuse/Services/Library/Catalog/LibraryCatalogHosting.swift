@@ -484,9 +484,10 @@ final class LibraryCatalogHost {
 
     /// 专辑的发行类别能从目录答:目录可读、发行类别已经算齐(从 v3 升上来、后台还没补完时为 false,这时专辑页的
     /// 发行类别筛选、艺术家页「不列只有单曲、EP 的人」照旧用内存模型)。在视图里读会跟着它变:镜像的记号不可观察,
-    /// 变成「齐了」时镜像发一次 `.invalidatedAll`,`revisions.everything` 跟着变。
+    /// 补算到齐时镜像发一次 `.invalidatedAll`,`revisions.everything` 跟着变;打开后头一次查明本来就齐,只有
+    /// `revisions.releaseCategories` 变。
     var releaseCategoriesComplete: Bool {
-        _ = revisions.everything
+        _ = (revisions.everything, revisions.releaseCategories)
         return mirror.releaseCategoriesComplete && revisions.isReadable
     }
 

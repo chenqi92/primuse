@@ -40,6 +40,8 @@ final class ListeningIntentService {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// 切标签页、打开播放页时停在半路的那一趟:回来接着走,不从第一首重来。
+    @ObservationIgnored private let parkedLighting = LightingPass(in: LibraryPasses.parked)
     @ObservationIgnored private var refreshPending = false
     @ObservationIgnored private var refreshPauses: Set<HomeRecommendationPause> = []
     @ObservationIgnored private var settleRefresh: Task<Void, Never>?
@@ -116,6 +118,7 @@ extension ListeningIntentService {
     nonisolated static let curationFreshness: TimeInterval = 7 * 86_400
     /// 播放记录多了这么多条才值得按新的收听重新排序。
     nonisolated static let historyGrowthForRefresh = 15
+    nonisolated private static let passName = "intents.lighting"
 
     /// 「为你」整理到哪一步了,给「全部意图」页底下那行说明用。
     enum CurationStatus: Equatable {
@@ -246,6 +249,7 @@ extension ListeningIntentService {
         }
         deferredRefresh?.cancel()
         deferredRefresh = nil
+        let mayUseSaved = availability == nil && !forcesNextCuration
         forcesNextRefresh = false
 
         // 在主线程上取好快照,遍历交给后台。曲库目录可读时在目录上逐首算(同交整库数组的结果),
@@ -254,7 +258,7 @@ extension ListeningIntentService {
         let intents = countedIntents
         let curatedIntents = isAICurationEnabled ? curatedForCurrentLanguage?.intents ?? [] : []
         let computesPersonal = Self.computesPersonalIntents
-        let releaseGeneration = profileReleaseGeneration
+        let (releaseGeneration, parked) = (profileReleaseGeneration, parkedLighting)
         let startedAt = ProcessInfo.processInfo.systemUptime
         refreshTask = Task { @MainActor [weak self, weak library] in
             #if os(iOS)
@@ -269,43 +273,51 @@ extension ListeningIntentService {
             } else {
                 resolvedReader = await library?.catalogReaderCaughtUp()
             }
+            var asOf: LightingStart = (at: now, generation: generation, disabled: disabledSourceIDs, history: historyCount)
+            // 重新打开 App、依据没变:用上次记在目录里的,不走整库。
+            if mayUseSaved, let resolvedReader, let saved = try? await resolvedReader.read(qos: .utility, { catalog -> SavedListeningLighting? in
+                let inputs = try SavedListeningLighting.Inputs(catalog: catalog, intents: intents, curatedIntents: curatedIntents)
+                return SavedListeningLighting.load(from: catalog, inputs: inputs, historyCount: historyCount,
+                    historyGrowth: Self.historyGrowthForRefresh, libraryGeneration: generation, now: now)
+            }), self?.isCurationDue(fingerprint: saved.profileFingerprint, now: now) == false {
+                asOf.history = saved.historyCount
+                outcome = .some(LightingResult(availability: saved.availability, profile: nil, personal: saved.personal))
+            }
             // 还没有上一次的结果时界面上是占位,排在前面;有的话等机器不热、别的整库任务走完再算。
-            let ticket = await LibraryPasses.gate.admit(self?.availability == nil ? .awaited : .passive)
-            var asOf = (at: now, generation: generation, disabled: disabledSourceIDs, history: historyCount)
+            let ticket = outcome != nil ? nil : await LibraryPasses.gate.admit(self?.availability == nil ? .awaited : .refreshing, as: Self.passName)
             let queued = ProcessInfo.processInfo.systemUptime - startedAt
-            if queued > 10, let library {
+            if outcome == nil, queued > 10, let library {
                 // 排了一阵队,曲库和收听可能又变了:记此刻的(目录追上之后),免得刚走完又当成过期、再走一遍。
                 let current = (at: now.addingTimeInterval(queued), generation: library.musicSongsRevision,
                                disabled: library.disabledSourceIDs, history: PlayHistoryStore.shared.entries.count)
                 if await library.catalogReaderCaughtUp() != nil { asOf = current }
             }
-            let (readAt, readGeneration) = (asOf.at, asOf.generation)
-            if !Task.isCancelled, let resolvedReader {
+            if outcome == nil, !Task.isCancelled, let resolvedReader {
                 let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
+                let start = asOf
+                let key = LightingKey(day: Calendar.current.startOfDay(for: start.at), intents: intents,
+                    curatedIntents: curatedIntents, disabledSourceIDs: start.disabled)
                 do {
-                    let fromCatalog = try await withTaskCancellationHandler {
-                        try await resolvedReader.read(qos: .utility) { catalog -> LightingResult? in
+                    let lit = try await withTaskCancellationHandler {
+                        try await resolvedReader.read(qos: .utility) { catalog -> LightingPass.Finished? in
                             let job = HeavyJobLedger.begin("intents.lighting")
                             defer { HeavyJobLedger.end(job) }
-                            return try Self.lighting(
-                                catalog: catalog,
-                                history: Self.history(entries, now: readAt),
-                                intents: intents,
-                                curatedIntents: curatedIntents,
-                                computesPersonal: computesPersonal,
-                                libraryGeneration: readGeneration,
-                                isCancelled: isCancelled
-                            )
+                            return try parked.run(key, in: catalog, shouldStop: isCancelled) {
+                                let inputs = try SavedListeningLighting.Inputs(catalog: catalog, intents: intents, curatedIntents: curatedIntents)
+                                return (start, Self.lightingWalk(key, start: start, history: Self.history(entries, now: start.at),
+                                    inputs: inputs, computesPersonal: computesPersonal))
+                            }
                         }
                     } onCancel: {
                         cancelled.withLock { $0 = true }
                     }
-                    outcome = .some(fromCatalog)
+                    if let lit { asOf = lit.start }
+                    outcome = .some(lit?.output)
                 } catch {
                     plog("🎯 Listening intents catalog read failed (\(error))")
                 }
             }
-            ticket?.finish()
+            if Task.isCancelled, parked.holdsWalk { ticket?.pause() } else { ticket?.finish() }
             let computed = outcome ?? nil
             #if os(iOS)
             await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
@@ -314,6 +326,7 @@ extension ListeningIntentService {
             self.refreshTask = nil
             let result = Task.isCancelled || !self.refreshPauses.isEmpty ? nil : computed
             if let result {
+                parked.finishedWalkWasUsed()
                 self.countedDisabledSourceIDs = asOf.disabled
                 self.countedHistoryCount = asOf.history
                 if self.profileReleaseGeneration == releaseGeneration {
@@ -352,6 +365,18 @@ extension ListeningIntentService {
         let profile: ListeningProfile?
         let personal: [ListeningIntent]
     }
+
+    /// 停在半路的那一趟能不能接着走,除了曲库看这些。
+    private struct LightingKey: Equatable, Sendable {
+        let day: Date
+        let intents: [ListeningIntent]
+        let curatedIntents: [ListeningIntent]
+        let disabledSourceIDs: Set<String>
+    }
+
+    /// 这一趟是照哪一刻的曲库与收听算的;停下再接着走时仍是开始走的那一刻。
+    private typealias LightingStart = (at: Date, generation: UInt64, disabled: Set<String>, history: Int)
+    private typealias LightingPass = ResumableLibraryPass<LightingKey, LightingStart, LibraryCatalogWalk<LightingResult>>
 
     /// 播放历史 → 规则读的「上次听」「听过几次」。在后台调用,只读条目的存储字段。
     nonisolated private static func history(_ entries: [PlayHistoryStore.Entry], now: Date) -> ListeningHistoryIndex {
@@ -451,39 +476,30 @@ extension ListeningIntentService {
     }
 
     /// 单遍点亮与画像聚合:桌面/移动平台在单次目录遍历中同步计算个人画像、本地/合并个人意图与全部意图点亮结果；
-    /// tvOS 仅计算居家场景点亮。取消时返回 nil。
-    nonisolated private static func lighting(
-        catalog: LibraryCatalog,
-        history: ListeningHistoryIndex,
-        intents: [ListeningIntent],
-        curatedIntents: [ListeningIntent],
-        computesPersonal: Bool,
-        libraryGeneration: UInt64,
-        isCancelled: () -> Bool
-    ) throws -> LightingResult? {
-        if computesPersonal {
-            guard let fused = try ListeningProfile.buildLighting(
-                catalog: catalog,
-                scope: .visibleMusic,
-                intents: intents,
-                curatedIntents: curatedIntents,
-                history: history,
-                libraryGeneration: libraryGeneration,
-                isCancelled: isCancelled
-            ) else { return nil }
-            return LightingResult(availability: fused.availability, profile: fused.profile, personal: fused.personal)
+    /// tvOS 仅计算居家场景点亮。走完时记进目录(中途曲库写过的不记),重新打开 App、依据没变就不用再走。
+    nonisolated private static func lightingWalk(
+        _ key: LightingKey, start: LightingStart, history: ListeningHistoryIndex,
+        inputs: SavedListeningLighting.Inputs, computesPersonal: Bool
+    ) -> LibraryCatalogWalk<LightingResult> {
+        func saved(_ lit: LightingResult, in catalog: LibraryCatalog) -> LightingResult {
+            SavedListeningLighting(inputs: inputs, historyCount: start.history, availability: lit.availability,
+                personal: lit.personal, profileFingerprint: lit.profile?.fingerprint).save(in: catalog)
+            return lit
         }
-        let personal = PersonalListeningIntentPolicy.merged(ai: curatedIntents, local: [])
-        guard !isCancelled(),
-              let availability = try ListeningIntentEngine.availability(
-                  catalog: catalog,
-                  scope: .visibleMusic,
-                  intents: personal + intents,
-                  history: history,
-                  libraryGeneration: libraryGeneration,
-                  isCancelled: isCancelled
-              ) else { return nil }
-        return LightingResult(availability: availability, profile: nil, personal: personal)
+        if computesPersonal {
+            return ListeningProfile.lightingWalk(
+                scope: .visibleMusic, intents: key.intents, curatedIntents: key.curatedIntents, history: history,
+                libraryGeneration: start.generation
+            ).finishing { fused, catalog in
+                saved(LightingResult(availability: fused.availability, profile: fused.profile, personal: fused.personal), in: catalog)
+            }
+        }
+        let personal = PersonalListeningIntentPolicy.merged(ai: key.curatedIntents, local: [])
+        return ListeningIntentEngine.availabilityWalk(
+            scope: .visibleMusic, intents: personal + key.intents, history: history, libraryGeneration: start.generation
+        ).finishing { availability, catalog in
+            saved(LightingResult(availability: availability, profile: nil, personal: personal), in: catalog)
+        }
     }
 
     // MARK: Ranking
@@ -541,7 +557,7 @@ extension ListeningIntentService {
             curationTask = nil
             curationStatus = .off
         }
-        relightPersonalIntents()
+        relightPersonalIntents(userIsWaiting: true)
     }
 
     /// 现在有没有能问的 AI(内置或自己的服务,且允许发送内容)。
@@ -556,18 +572,26 @@ extension ListeningIntentService {
     /// 「重新整理」:不等节奏,马上再问一次。
     func recurate() {
         if profile == nil, let library {
-            forcesNextCuration = true
-            forcesNextRefresh = true
-            refresh(library: library)
-            return
+            (forcesNextCuration, forcesNextRefresh) = (true, true)
+            LibraryPasses.gate.expedite(Self.passName)
+            return refresh(library: library)
         }
         considerCuration(force: true)
     }
 
-    /// 个人意图换了一份:不等节流重新点亮,曲数与排序跟着变。
-    private func relightPersonalIntents() {
+    /// 个人意图换了一份:不等节流重新点亮,曲数与排序跟着变。用户刚点的不排队、不等机器凉下来,照旧意图算着的那一趟作废。
+    private func relightPersonalIntents(userIsWaiting: Bool) {
+        if userIsWaiting { refreshTask?.cancel(); LibraryPasses.gate.expedite(Self.passName) }
         forcesNextRefresh = true
         if let library { refresh(library: library) }
+    }
+
+    /// 画像变了或缓存旧了,而且离上次尝试够久,问得了 AI。
+    private func isCurationDue(fingerprint: String?, now: Date) -> Bool {
+        guard Self.computesPersonalIntents, isAICurationEnabled, canCurateWithAI else { return false }
+        if let curated = curatedForCurrentLanguage, curated.fingerprint == fingerprint,
+           now.timeIntervalSince(curated.curatedAt) < Self.curationFreshness { return false }
+        return now.timeIntervalSince(defaults.object(forKey: Self.curationAttemptKey) as? Date ?? .distantPast) >= Self.curationRetryInterval
     }
 
     /// 该问 AI 时才问:开关开着、能问、值得问(画像变了或缓存旧了),且离上次尝试够久。
@@ -586,12 +610,7 @@ extension ListeningIntentService {
         }
         guard curationTask == nil else { return }
         let fingerprint = profile.fingerprint
-        if !force {
-            if let curated = curatedForCurrentLanguage, curated.fingerprint == fingerprint,
-               now.timeIntervalSince(curated.curatedAt) < Self.curationFreshness { return }
-            if let last = defaults.object(forKey: Self.curationAttemptKey) as? Date,
-               now.timeIntervalSince(last) < Self.curationRetryInterval { return }
-        }
+        guard force || isCurationDue(fingerprint: fingerprint, now: now) else { return }
         let languageCode = AIOutputLanguage.current
         let prepared = ListeningIntentAIExchange.prepare(
             profile: profile,
@@ -631,7 +650,7 @@ extension ListeningIntentService {
                 }
                 self.curationStatus = .curated(provider: result.provider, at: result.curatedAt)
                 plog("🎯 listening intents curated by \(result.provider): \(intents.count)")
-                self.relightPersonalIntents()
+                self.relightPersonalIntents(userIsWaiting: force)
             case .unavailable:
                 if let curated = self.curated {
                     self.curationStatus = .curated(provider: curated.provider, at: curated.curatedAt)
@@ -938,43 +957,5 @@ extension ListeningIntent {
     private static func tint(seed: String) -> Color {
         let hue = ListeningSeededGenerator.unitNoise(seed)
         return Color(hue: hue, saturation: 0.55, brightness: 0.72)
-    }
-}
-
-// MARK: - Library watcher
-
-/// 曲库「音乐」那份数组每换一次就回调一次:扫描入库、回填读到标签、有声与音乐重新分类之后。
-///
-/// 只盯 `searchRevision` 不够:回填写回的那一刻搜索版本先变,整理好的可见集合稍后才换上,
-/// 之后不会再有搜索版本的变化,按整库算的派生结果(意图点亮、情景推荐专辑)就停在旧标签上。
-@MainActor
-final class LibraryMusicSongsWatcher {
-    private weak var library: MusicLibrary?
-    private var onChange: (@MainActor () -> Void)?
-
-    init() {}
-
-    /// 换了曲库才重新挂;同一个曲库重复调用什么都不做。
-    func watch(_ library: MusicLibrary, onChange: @escaping @MainActor () -> Void) {
-        guard self.library !== library else { return }
-        self.library = library
-        self.onChange = onChange
-        arm()
-    }
-
-    private func arm() {
-        guard let library else { return }
-        withObservationTracking {
-            _ = library.musicSongsRevision
-            _ = library.catalogHost?.revisions.songs
-            _ = library.isUsable
-        } onChange: { [weak self] in
-            // 在值换上之前回调:下一拍再读,拿到的才是新数组。
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.arm()
-                self.onChange?()
-            }
-        }
     }
 }

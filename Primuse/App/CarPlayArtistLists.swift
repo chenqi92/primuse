@@ -165,7 +165,7 @@ extension CarPlayArtistLists {
         return kept
     }
 
-    /// 问过之后跟一次答案依据的东西:目录能不能读、几个修订号(发行类别算齐也记在 `everything` 上)、手动分类。变了就让
+    /// 问过之后跟一次答案依据的东西:目录能不能读、几个修订号(发行类别算齐记在 `everything`、查明本来就齐记在 `releaseCategories` 上)、手动分类。变了就让
     /// 车机重建(重建时再问,问的时候再跟);模型已经装回来时不必。
     private func watch(_ host: LibraryCatalogHost, library: MusicLibrary) {
         guard watchedHost !== host else { return }
@@ -177,6 +177,7 @@ extension CarPlayArtistLists {
             _ = host.revisions.albums
             _ = host.revisions.artists
             _ = host.revisions.everything
+            _ = host.revisions.releaseCategories
             _ = AlbumReleaseCategoryStore.shared.revision
         } onChange: { [weak self, weak library] in
             Task { @MainActor [weak self, weak library] in

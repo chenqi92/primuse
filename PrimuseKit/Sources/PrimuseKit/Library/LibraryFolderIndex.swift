@@ -1775,82 +1775,23 @@ extension LibraryFolderIndexBuilder {
     /// - `memorySongs`:带 Apple Music 虚拟集合(`librarySongs`)的源仍照内存里的歌建,集合成员来自
     ///   内存里的歌单快照,目录里没有这份语义;只需传这些源的歌。
     /// - `isCancelled` 返回 true 时抛 `CancellationError`。
+    ///
+    /// 会被切页打断的,用同样的参数建 `LibraryFolderIndexBuild`,停在半路的能接着建。
     public static func build(
         sources: [LibraryFolderSourceDescriptor],
         catalog input: LibraryFolderCatalogInput,
-        unlistedSource: (String) -> LibraryFolderSourceDescriptor? = { _ in nil },
+        unlistedSource: @escaping (String) -> LibraryFolderSourceDescriptor? = { _ in nil },
         memorySongs: [Song] = [],
         virtualCollections: [LibraryFolderVirtualCollectionDescriptor] = [],
         spokenWordSongIDs: Set<String> = [],
         isCancelled: () -> Bool = { false }
     ) throws -> LibraryFolderIndex {
-        var sourceOrder: [String] = []
-        var descriptorByID: [String: LibraryFolderSourceDescriptor] = [:]
-        for source in sources where source.isEnabled {
-            guard descriptorByID[source.sourceID] == nil else { continue }
-            descriptorByID[source.sourceID] = source
-            sourceOrder.append(source.sourceID)
-        }
-        let listed = Set(sources.map(\.sourceID))
-        let virtualSourceIDs = Set(virtualCollections.filter { $0.kind == .librarySongs }.map(\.sourceID))
-        let catalogSourceIDs = SpokenWordBookSourcePaths.catalogSourceIDs
-
-        var builds: [String: CatalogSourceBuild] = [:]
-        var rejected = Set<String>()
-        var position = 0
-        try input.catalog.forEachFolderRow(kinds: input.kinds, sourceID: input.sourceID) { row in
-            position &+= 1
-            if position.isMultiple(of: 256), isCancelled() { throw CancellationError() }
-            let build: CatalogSourceBuild
-            if let existing = builds[row.sourceID] {
-                build = existing
-            } else {
-                guard !rejected.contains(row.sourceID) else { return true }
-                var descriptor = descriptorByID[row.sourceID]
-                if descriptor == nil, !listed.contains(row.sourceID), let made = unlistedSource(row.sourceID), made.isEnabled {
-                    descriptor = made
-                    descriptorByID[row.sourceID] = made
-                    sourceOrder.append(row.sourceID)
-                }
-                guard let descriptor, !virtualSourceIDs.contains(row.sourceID) else {
-                    rejected.insert(row.sourceID)
-                    return true
-                }
-                build = CatalogSourceBuild(source: descriptor)
-                builds[row.sourceID] = build
-            }
-            autoreleasepool { build.add(row) }
-            return true
-        }
-
-        var partitions: [String: LibraryFolderSourcePartition] = [:]
-        partitions.reserveCapacity(sourceOrder.count)
-        var songOffsetsBySource: [String: [Int]] = [:]
-        for offset in memorySongs.indices where virtualSourceIDs.contains(memorySongs[offset].sourceID) {
-            songOffsetsBySource[memorySongs[offset].sourceID, default: []].append(offset)
-        }
-        let virtualCollectionsBySource = Dictionary(grouping: virtualCollections, by: \.sourceID)
-        for sourceID in sourceOrder {
-            if isCancelled() { throw CancellationError() }
-            guard let source = descriptorByID[sourceID] else { continue }
-            if virtualSourceIDs.contains(sourceID) {
-                partitions[sourceID] = buildPartition(
-                    source: source,
-                    songs: memorySongs,
-                    songOffsets: songOffsetsBySource[sourceID] ?? [],
-                    virtualCollections: virtualCollectionsBySource[sourceID] ?? [],
-                    spokenWordSongIDs: spokenWordSongIDs
-                )
-                continue
-            }
-            let build = builds.removeValue(forKey: sourceID) ?? CatalogSourceBuild(source: source)
-            partitions[sourceID] = try build.finish(
-                input: input,
-                catalogSourceIDs: catalogSourceIDs,
-                isCancelled: isCancelled
-            )
-        }
-        return LibraryFolderIndex(sourceOrder: sourceOrder, partitions: partitions)
+        let build = LibraryFolderIndexBuild(
+            sources: sources, catalog: input, unlistedSource: unlistedSource, memorySongs: memorySongs,
+            virtualCollections: virtualCollections, spokenWordSongIDs: spokenWordSongIDs
+        )
+        guard let index = try build.advance(in: input.catalog, shouldStop: isCancelled) else { throw CancellationError() }
+        return index
     }
 
     /// 一个源在目录版里的建法:逐行归属、收行号与行号段,最后排文件夹里的顺序。
@@ -1870,6 +1811,8 @@ extension LibraryFolderIndexBuilder {
         var songCount = 0
         var firstRowid: Int32 = 0
         var lastRowid: Int32 = 0
+        /// 已经排好顺序的文件夹;停在半路时排过的不重排。
+        private var direct: [LibraryFolderNodeID: ContiguousArray<Int32>] = [:]
 
         init(source: LibraryFolderSourceDescriptor) {
             self.source = source
@@ -1941,19 +1884,20 @@ extension LibraryFolderIndexBuilder {
             )
         }
 
+        /// nil:`shouldStop` 叫停了,再调从下一个文件夹接着排。
         func finish(
             input: LibraryFolderCatalogInput,
             catalogSourceIDs: Set<String>,
-            isCancelled: () -> Bool
-        ) throws -> LibraryFolderSourcePartition {
+            shouldStop: () -> Bool
+        ) throws -> LibraryFolderSourcePartition? {
             providerResolver = nil
             folderPlacements.removeAll(keepingCapacity: false)
             // A directory is usually one album: keep its songs in track order
             // so browsing and playing it reads 1, 2, 3 rather than scan order.
-            var direct: [LibraryFolderNodeID: ContiguousArray<Int32>] = [:]
             for accumulator in accumulators.values where !accumulator.directRowids.isEmpty {
-                if isCancelled() { throw CancellationError() }
+                if shouldStop() { return nil }
                 let rowids = accumulator.directRowids
+                accumulator.directRowids = []
                 guard rowids.count > 1 else {
                     direct[accumulator.id] = rowids
                     continue
@@ -1968,13 +1912,12 @@ extension LibraryFolderIndexBuilder {
                     )
                 }
                 direct[accumulator.id] = ordered
-                accumulator.directRowids = []
             }
             guard let (nodes, childIDs) = LibraryFolderIndexBuilder.finishNodes(
                 source: source,
                 accumulators: accumulators,
                 directCount: { direct[$0.id]?.count ?? 0 }
-            ) else { throw CancellationError() }
+            ) else { return nil }
             let members = LibraryFolderCatalogMembers(
                 catalog: input.catalog,
                 sourceID: source.sourceID,
@@ -1996,6 +1939,117 @@ extension LibraryFolderIndexBuilder {
                 catalogMembers: members
             )
         }
+    }
+}
+
+/// `LibraryFolderIndexBuilder.build(sources:catalog:…)` 的那一趟,可以停在两批行之间、两个文件夹之间,以后接着建。
+public final class LibraryFolderIndexBuild: ResumableLibraryWalk, @unchecked Sendable {
+    public typealias Output = LibraryFolderIndex
+
+    /// 一批多少行,也就是说停之后最多再看多少行。
+    static let batchSize = 2_048
+
+    private let input: LibraryFolderCatalogInput
+    private let listed: Set<String>
+    private let unlistedSource: (String) -> LibraryFolderSourceDescriptor?
+    private let memorySongs: [Song] // crash-pattern: allow library-array-property songs of sources with virtual collections only, passed in by the caller
+    private let virtualCollections: [LibraryFolderVirtualCollectionDescriptor]
+    private let virtualSourceIDs: Set<String>
+    private let spokenWordSongIDs: Set<String> // crash-pattern: allow song-id-collection-property the caller's spoken word ids, kept only while building
+    private let catalogSourceIDs = SpokenWordBookSourcePaths.catalogSourceIDs
+
+    private var sourceOrder: [String] = []
+    private var descriptorByID: [String: LibraryFolderSourceDescriptor] = [:]
+    private var builds: [String: LibraryFolderIndexBuilder.CatalogSourceBuild] = [:]
+    private var rejected = Set<String>()
+    private var partitions: [String: LibraryFolderSourcePartition] = [:]
+    private var lastRowid: Int64 = 0
+    private var hasReadEveryRow = false
+    private var output: LibraryFolderIndex?
+    public private(set) var rowsRead = 0
+
+    /// 参数同 `LibraryFolderIndexBuilder.build(sources:catalog:…)`。
+    public init(
+        sources: [LibraryFolderSourceDescriptor],
+        catalog input: LibraryFolderCatalogInput,
+        unlistedSource: @escaping (String) -> LibraryFolderSourceDescriptor? = { _ in nil },
+        memorySongs: [Song] = [],
+        virtualCollections: [LibraryFolderVirtualCollectionDescriptor] = [],
+        spokenWordSongIDs: Set<String> = []
+    ) {
+        self.input = input
+        self.unlistedSource = unlistedSource
+        self.memorySongs = memorySongs
+        self.virtualCollections = virtualCollections
+        self.spokenWordSongIDs = spokenWordSongIDs
+        listed = Set(sources.map(\.sourceID))
+        virtualSourceIDs = Set(virtualCollections.filter { $0.kind == .librarySongs }.map(\.sourceID))
+        for source in sources where source.isEnabled {
+            guard descriptorByID[source.sourceID] == nil else { continue }
+            descriptorByID[source.sourceID] = source
+            sourceOrder.append(source.sourceID)
+        }
+    }
+
+    public var isFinished: Bool { output != nil }
+
+    public func advance(in catalog: LibraryCatalog, shouldStop: () -> Bool) throws -> LibraryFolderIndex? {
+        if let output { return output }
+        while !hasReadEveryRow {
+            if shouldStop() { return nil }
+            let batch = try catalog.folderRows(
+                kinds: input.kinds, sourceID: input.sourceID, after: lastRowid, limit: Self.batchSize
+            )
+            for row in batch.rows { place(row) }
+            rowsRead += batch.rows.count
+            lastRowid = batch.lastRowid
+            hasReadEveryRow = batch.isLast
+        }
+        for sourceID in sourceOrder where partitions[sourceID] == nil {
+            if shouldStop() { return nil }
+            guard let source = descriptorByID[sourceID] else { continue }
+            if virtualSourceIDs.contains(sourceID) {
+                partitions[sourceID] = LibraryFolderIndexBuilder.buildPartition(
+                    source: source,
+                    songs: memorySongs,
+                    songOffsets: memorySongs.indices.filter { memorySongs[$0].sourceID == sourceID },
+                    virtualCollections: virtualCollections.filter { $0.sourceID == sourceID },
+                    spokenWordSongIDs: spokenWordSongIDs
+                )
+                continue
+            }
+            let build = builds[sourceID] ?? LibraryFolderIndexBuilder.CatalogSourceBuild(source: source)
+            guard let partition = try build.finish(
+                input: input, catalogSourceIDs: catalogSourceIDs, shouldStop: shouldStop
+            ) else { return nil }
+            partitions[sourceID] = partition
+            builds[sourceID] = nil
+        }
+        let index = LibraryFolderIndex(sourceOrder: sourceOrder, partitions: partitions)
+        output = index
+        return index
+    }
+
+    private func place(_ row: LibraryCatalogFolderRow) {
+        let build: LibraryFolderIndexBuilder.CatalogSourceBuild
+        if let existing = builds[row.sourceID] {
+            build = existing
+        } else {
+            guard !rejected.contains(row.sourceID) else { return }
+            var descriptor = descriptorByID[row.sourceID]
+            if descriptor == nil, !listed.contains(row.sourceID), let made = unlistedSource(row.sourceID), made.isEnabled {
+                descriptor = made
+                descriptorByID[row.sourceID] = made
+                sourceOrder.append(row.sourceID)
+            }
+            guard let descriptor, !virtualSourceIDs.contains(row.sourceID) else {
+                rejected.insert(row.sourceID)
+                return
+            }
+            build = LibraryFolderIndexBuilder.CatalogSourceBuild(source: descriptor)
+            builds[row.sourceID] = build
+        }
+        autoreleasepool { build.add(row) }
     }
 }
 
@@ -2448,131 +2502,5 @@ enum LibraryFolderCatalogLog {
 
     static func failure(_ operation: String, _ error: any Error) {
         logger.error("📁 folder catalog \(operation, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-    }
-}
-
-/// How the 「目录」 pages (home folders and the folder manager) list a folder's
-/// songs: track order by default — disc, track, then the number a file name
-/// starts with — or one of the song list's sorts.
-public enum HomeFolderSongOrder: Hashable, Sendable {
-    case trackOrder
-    case originalName(ascending: Bool)
-    case sorted(LibrarySongSortOrder)
-    case titleLanguageFirst(FolderTitleLanguagePriority, ascending: Bool)
-
-    public var isOriginalName: Bool {
-        if case .originalName = self { return true }
-        return false
-    }
-
-    public func selectingOriginalName() -> HomeFolderSongOrder {
-        isOriginalName ? self : .originalName(ascending: true)
-    }
-
-    public var titleLanguagePriority: FolderTitleLanguagePriority? {
-        guard case .titleLanguageFirst(let priority, _) = self else { return nil }
-        return priority
-    }
-
-    public var isAscending: Bool {
-        if case .originalName(let ascending) = self { return ascending }
-        if case .titleLanguageFirst(_, let ascending) = self { return ascending }
-        return listOrder?.isAscending ?? true
-    }
-
-    public func selectingTitleLanguage(_ priority: FolderTitleLanguagePriority) -> HomeFolderSongOrder {
-        titleLanguagePriority == priority ? self : .titleLanguageFirst(priority, ascending: true)
-    }
-
-    /// The sorts a folder offers. They read only the song itself; play counts,
-    /// download state and source names are not at hand where folders are
-    /// listed, and a sort by them would quietly come out as title order.
-    public static let criteria: [LibrarySongSortCriterion] = [
-        .title, .artist, .album, .genre, .dateAdded, .sourceDate, .format,
-    ]
-
-    /// Stored form: empty for track order, otherwise a stable sort identifier.
-    public var storageValue: String {
-        switch self {
-        case .trackOrder: return ""
-        case .originalName(let ascending): return ascending ? "originalName" : "originalNameDescending"
-        case .sorted(let order): return order.rawValue
-        case .titleLanguageFirst(let priority, let ascending):
-            return priority.rawValue + (ascending ? "" : "Descending")
-        }
-    }
-
-    public init(storageValue: String) {
-        if storageValue == "originalName" || storageValue == "originalNameDescending" {
-            self = .originalName(ascending: storageValue == "originalName")
-            return
-        }
-        for priority in FolderTitleLanguagePriority.allCases {
-            if storageValue == priority.rawValue || storageValue == priority.rawValue + "Descending" {
-                self = .titleLanguageFirst(priority, ascending: storageValue == priority.rawValue)
-                return
-            }
-        }
-        guard let order = LibrarySongSortOrder(rawValue: storageValue),
-              Self.criteria.contains(order.criterion) else {
-            self = .trackOrder
-            return
-        }
-        self = .sorted(order)
-    }
-
-    /// The shared song-list sort, when using one of its criteria.
-    public var listOrder: LibrarySongSortOrder? {
-        guard case .sorted(let order) = self else { return nil }
-        return order
-    }
-
-    public var criterion: LibrarySongSortCriterion? { listOrder?.criterion }
-    public var sortsFolderNames: Bool { isOriginalName || titleLanguagePriority != nil || criterion == .title }
-
-    /// Picking a criterion starts from its natural direction; picking the
-    /// current one again leaves the order as it is.
-    public func selecting(_ criterion: LibrarySongSortCriterion?) -> HomeFolderSongOrder {
-        guard let criterion else { return .trackOrder }
-        if case .sorted(let order) = self, order.criterion == criterion { return self }
-        return .sorted(LibrarySongSortOrder.defaultOrder(for: criterion))
-    }
-
-    /// Track order reads from the first track and has no direction.
-    public func withAscending(_ ascending: Bool) -> HomeFolderSongOrder {
-        if isOriginalName { return .originalName(ascending: ascending) }
-        if case .titleLanguageFirst(let priority, _) = self {
-            return .titleLanguageFirst(priority, ascending: ascending)
-        }
-        guard case .sorted(let order) = self, order.isAscending != ascending else { return self }
-        return .sorted(order.reversed)
-    }
-}
-
-public enum FolderTitleLanguagePriority: String, CaseIterable, Hashable, Sendable {
-    case englishFirst = "titleEnglishFirst"
-    case chineseFirst = "titleChineseFirst"
-
-    /// Classify the first non-whitespace character; mixed titles follow their opening script.
-    /// Keep language priority fixed when reversing the alphabetical order within each group.
-    fileprivate func group(for title: String) -> Int {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = title.unicodeScalars.first else { return 2 }
-        let character = String(first)
-        if character.range(of: #"^\p{Latin}$"#, options: .regularExpression) != nil {
-            return self == .englishFirst ? 0 : 1
-        }
-        if character.range(of: #"^\p{Han}$"#, options: .regularExpression) != nil {
-            return self == .chineseFirst ? 0 : 1
-        }
-        return 2
-    }
-}
-
-public enum HomeFolderSongOrderPreference {
-    public static let storageKey = "home.folderSongOrder.v1"
-
-    public static func load(from defaults: UserDefaults = .standard) -> HomeFolderSongOrder {
-        HomeFolderSongOrder(storageValue: defaults.string(forKey: storageKey) ?? "")
     }
 }

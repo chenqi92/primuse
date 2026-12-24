@@ -214,3 +214,70 @@ public enum ListeningIntentRankingPolicy {
         }
     }
 }
+
+/// 「开始听」点亮一次要把整库走一遍(八十多万首时几十秒)。算完连同依据记进曲库目录:同一天里重新打开 App、依据没变时
+/// 直接用,不再走。读不出、对不上就照常算;不影响算出来的内容,也不带画像(要问 AI 时照常算)。
+public struct SavedListeningLighting: Codable, Equatable, Sendable {
+    /// 点亮读的东西,都相同才用。
+    public struct Inputs: Codable, Equatable, Sendable {
+        /// 曲库目录的修订号:增删、改标签、停用音乐源都会动。
+        public let catalogRevision: Int64
+        /// App 版本、系统版本与语言:归类和折叠的写法跟着变。
+        public let build: String
+        public let intents: [ListeningIntent]
+        public let curatedIntents: [ListeningIntent]
+
+        public init(catalog: LibraryCatalog, intents: [ListeningIntent], curatedIntents: [ListeningIntent]) throws {
+            catalogRevision = try catalog.revision()
+            let bundle = Bundle.main
+            build = [
+                bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+                bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+                ProcessInfo.processInfo.operatingSystemVersionString, Locale.current.identifier,
+            ].joined(separator: "|")
+            self.intents = intents
+            self.curatedIntents = curatedIntents
+        }
+    }
+
+    public let inputs: Inputs
+    /// 当时有多少条播放记录。
+    public let historyCount: Int
+    public private(set) var availability: ListeningIntentAvailability
+    public let personal: [ListeningIntent]
+    public let profileFingerprint: String?
+
+    public init(
+        inputs: Inputs, historyCount: Int, availability: ListeningIntentAvailability, personal: [ListeningIntent],
+        profileFingerprint: String?
+    ) {
+        self.inputs = inputs
+        self.historyCount = historyCount
+        self.availability = availability
+        self.personal = personal
+        self.profileFingerprint = profileFingerprint
+    }
+
+    private static let key = "listeningLighting"
+
+    /// 依据相同、还是同一天(「新加的」「很久没听的」按天数算)、播放记录多出不到 `historyGrowth` 条时给上次那份。
+    /// `libraryGeneration`:曲库这次启动的代数,换掉记下的那个。
+    public static func load(
+        from catalog: LibraryCatalog, inputs: Inputs, historyCount: Int, historyGrowth: Int,
+        libraryGeneration: UInt64, now: Date, calendar: Calendar = .current
+    ) -> SavedListeningLighting? {
+        guard let text = try? catalog.maintenanceValue(key),
+              var saved = try? JSONDecoder().decode(SavedListeningLighting.self, from: Data(text.utf8)),
+              saved.inputs == inputs, (0..<historyGrowth).contains(historyCount - saved.historyCount),
+              calendar.isDate(saved.availability.computedAt, inSameDayAs: now) else { return nil }
+        saved.availability.libraryGeneration = libraryGeneration
+        return saved
+    }
+
+    /// 走的途中曲库变了的不记。
+    public func save(in catalog: LibraryCatalog) {
+        guard let revision = try? catalog.revision(), revision == inputs.catalogRevision,
+              let data = try? JSONEncoder().encode(self) else { return }
+        try? catalog.setMaintenanceValues([Self.key: String(decoding: data, as: UTF8.self)])
+    }
+}

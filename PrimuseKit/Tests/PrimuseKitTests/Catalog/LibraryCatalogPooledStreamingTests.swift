@@ -32,7 +32,7 @@ struct LibraryCatalogPooledStreamingTests {
         }
     }
 
-    /// 比最大的一批(文件夹投影 4,000 行)多,攒没攒分得出来。
+    /// 比最大的一批多,攒没攒分得出来。
     private static let songCount = 4_500
     private static let sourceID = "nas"
 
@@ -152,9 +152,14 @@ struct LibraryCatalogPooledStreamingTests {
                 return true
             }
         }
-        try Self.expectDrained("forEachFolderRow", atMost: LibraryCatalog.folderRowBatchSize) { ledger in
-            try catalog.forEachFolderRow(kinds: nil) { _ in ledger.leaveOne(); return true }
+        // 文件夹投影由调用方一批一批取(`LibraryFolderIndexBuild`):每批不超过要的行数,拼起来一首不少。
+        var (folderRows, after, isLast) = (0, Int64(0), false)
+        while !isLast {
+            let batch = try catalog.folderRows(kinds: nil, after: after, limit: rows)
+            #expect(batch.rows.count <= rows)
+            (folderRows, after, isLast) = (folderRows + batch.rows.count, batch.lastRowid, batch.isLast)
         }
+        #expect(folderRows == Self.songCount)
         try Self.expectDrained("forEachSongIdentity", atMost: rows) { ledger in
             try catalog.forEachSongIdentity(.everything) { _, _, _ in ledger.leaveOne(); return true }
         }

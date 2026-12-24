@@ -69,6 +69,17 @@ extension MetadataBackfillService {
             store: MetadataBackfillMaintenanceStore,
             _ visit: (Song, LibraryCatalogMaintenanceRow) -> Bool
         ) throws {
+            var start: Int32 = 0
+            try forEachSongWithMaintenance(after: &start, scope: scope, store: store, visit)
+        }
+
+        /// 从 `rowid` 之后走起,走到哪儿就把它推到哪儿:停下之后拿它接着走,已经看过的不再看(还没写进目录的那几首每次都再看)。
+        func forEachSongWithMaintenance(
+            after rowid: inout Int32,
+            scope: LibrarySongScope = .everything,
+            store: MetadataBackfillMaintenanceStore,
+            _ visit: (Song, LibraryCatalogMaintenanceRow) -> Bool
+        ) throws {
             let job = HeavyJobLedger.begin("backfill.walk")
             defer { HeavyJobLedger.end(job) }
             // 登记这一趟:遍历中途落库的改动给早读的行重放,记账迁进目录换存法也等它走完(见 `MetadataBackfillMaintenanceStore.Walk`)。
@@ -78,7 +89,8 @@ extension MetadataBackfillService {
             let scopedSourceID = Self.singleSourceID(of: scope)
             var seenPending = Set<String>()
             var stopped = false
-            try catalog.forEachSongMaintenance(scope) { _, song, row in
+            try catalog.forEachSongMaintenance(scope, afterRowid: rowid) { reached, song, row in
+                defer { rowid = reached }
                 let current: Song
                 switch pending[song.id] {
                 case .deleted?:
@@ -240,24 +252,93 @@ extension MetadataBackfillService {
         }
     }
 
-    /// 启动时推迟的那批行:已经核过标题、只差封面的。遍历出错或被取消时为 nil,不拿半截当整份。遍历中途落库的改动、
+    /// 挑「已经核过标题、只差封面」的行时照哪一刻的曲库与设置。
+    struct ArtworkFilterInput: Sendable {
+        let stream: CatalogSongStreamSnapshot
+        let store: MetadataBackfillMaintenanceStore
+        let readable: Set<String>
+        let peerCovers: [String: String]
+        let workReasons: @Sendable (Song, LibraryCatalogMaintenanceRow) -> MetadataBackfillWorkReasons
+    }
+
+    nonisolated static let artworkFilterPass = "backfill.filter"
+
+    /// 启动时推迟的那批行:已经核过标题、只差封面的。取消了、或者目录几次都答不了时为 nil,不拿半截当整份。
+    ///
+    /// 每次打开都把整库走一遍(八十五万首约二十秒的处理器时间),经整库任务的门:没人在等它,界面等着的先走,机器热着时
+    /// 不走;走着时来了更急的就停下让位,之后接着往后走。补读要等它的时候会来催(`waitForArtworkFilter`)。
+    static func artworkOnlyCandidates(
+        through gate: LibraryPassGate, input: @MainActor () -> ArtworkFilterInput?
+    ) async -> Set<String>? {
+        var candidates = Set<String>()
+        var rowid: Int32 = 0
+        // 目录答不了、遍历出错就从停下的地方再走。
+        for _ in 0..<3 {
+            var failed = false
+            while !failed {
+                guard let ticket = await gate.admit(.passive, as: artworkFilterPass) else { return nil }
+                guard let current = input() else { break }
+                let scan = Task.detached(priority: .utility) { [rowid] in
+                    Self.artworkOnlyRows(current, after: rowid) { ticket.shouldYield }
+                }
+                let found = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+                guard !Task.isCancelled else { return nil }
+                guard let found else {
+                    failed = true
+                    continue
+                }
+                candidates.formUnion(found.ids)
+                guard let stoppedAt = found.stoppedAt else { return candidates }
+                rowid = stoppedAt
+                ticket.pause()
+            }
+        }
+        return nil
+    }
+
+    /// 从 `rowid` 之后走起;`stoppedAt` 是让位时停在哪儿,nil 是走完了。遍历出错或被取消时为 nil。遍历中途落库的改动、
     /// 记账迁进目录换存法都由 `MetadataBackfillMaintenanceStore.Walk` 兜住(以前偶发 500 行只认出 389 行)。
-    nonisolated static func artworkOnlyCandidates(
-        _ stream: CatalogSongStreamSnapshot, store: MetadataBackfillMaintenanceStore, readable: Set<String>,
-        peerCovers: [String: String], _ workReasons: (Song, LibraryCatalogMaintenanceRow) -> MetadataBackfillWorkReasons
-    ) -> Set<String>? {
+    nonisolated static func artworkOnlyRows(
+        _ input: ArtworkFilterInput, after rowid: Int32, shouldYield: () -> Bool
+    ) -> (ids: Set<String>, stoppedAt: Int32?)? {
         var ids = Set<String>()
+        var reached = rowid
+        var (visited, yields) = (0, false)
         do {
-            try stream.forEachSongWithMaintenance(store: store) { song, row in
-                guard readable.contains(song.sourceID), !song.isCueTrack, !song.isStreamDescriptor,
-                      peerCovers[song.id] == nil else { return true }
-                if row.flags.contains(.titleChecked), workReasons(song, row) == .artwork { ids.insert(song.id) }
-                return !Task.isCancelled
+            try input.stream.forEachSongWithMaintenance(after: &reached, store: input.store) { song, row in
+                if input.readable.contains(song.sourceID), !song.isCueTrack, !song.isStreamDescriptor,
+                   input.peerCovers[song.id] == nil, row.flags.contains(.titleChecked),
+                   input.workReasons(song, row) == .artwork {
+                    ids.insert(song.id)
+                }
+                visited += 1
+                if visited % 1_024 == 0, shouldYield() { yields = true }
+                return !yields && !Task.isCancelled
             }
         } catch {
             return nil
         }
-        return Task.isCancelled ? nil : ids
+        return Task.isCancelled ? nil : (ids, yields ? reached : nil)
+    }
+
+    /// 补读开工前等它挑完,不为只差封面的行去读文件。平常的补读先让界面等着的那几趟走,最多等半分钟;用户点的、刚扫描完的、
+    /// 在后台的(时间有限)不等,让它马上走。补读被叫停时不再等。
+    func waitForArtworkFilter() async {
+        guard let filter = inspectedArtworkDeferralTask else { return }
+        let hurry = Task { [weak self, passGate] in
+            for _ in 0..<30 where self?.executionMode == .standard {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+            if !Task.isCancelled { passGate.expedite(Self.artworkFilterPass) }
+        }
+        let (finished, continuation) = AsyncStream<Void>.makeStream()
+        let relay = Task {
+            await filter.value
+            continuation.finish()
+        }
+        for await _ in finished {}
+        hurry.cancel()
+        relay.cancel()
     }
 
     /// 流式查找并按批替换需要迁移修正的行。整库那一趟在主线程外,只记下 id;之后每 `batchSize` 首在主线程上重读、改、写,
