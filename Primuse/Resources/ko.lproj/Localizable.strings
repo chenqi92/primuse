@@ -1966,6 +1966,7 @@
 "home_health_title" = "라이브러리 상태";
 "home_cover_art" = "커버 완성도";
 "home_lyrics" = "가사 완성도";
+"home_lyrics_help" = "오디오북, 팟캐스트, 라디오는 집계하지 않습니다. 가사가 없는 클래식과 연주곡은 누락으로 보지 않습니다. 가사가 미디어 서버에만 있는 곡은 가사가 없는 곡으로 셉니다.";
 "home_playable" = "재생 가능 비율";
 "home_sources_title" = "소스";
 "home_enabled_sources" = "사용 중";

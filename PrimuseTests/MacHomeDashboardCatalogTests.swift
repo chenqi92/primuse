@@ -7,14 +7,16 @@ import XCTest
 /// 不装模型、不读整库数组;答不了时不当成 0;目录答不了才读数组时先把模型装回来。
 @MainActor
 final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
-    /// 夹具之外:只有外部条目的专辑、混着外部条目的专辑(外部那首最新)、最新加入时间相同的两张专辑、带歌词文件的歌。
+    /// 夹具之外:只有外部条目的专辑、混着外部条目的专辑(外部那首最新)、最新加入时间相同的两张专辑、带歌词文件的歌、
+    /// 没有歌词也不算缺的三首(古典、纯音乐、歌名写明伴奏)和一首有歌词的古典。
     static func dashboardExtras(prefix: String) -> [Song] {
         func song(_ id: String, album: String, artist: String, track: Int, added: TimeInterval,
+                  title: String? = nil, genre: String = "Pop",
                   cover: String? = nil, lyrics: String? = nil, external: Bool? = nil) -> Song {
             var song = Song(
-                id: "\(prefix)-\(id)", title: "Extra \(id)", albumTitle: album, artistName: artist, albumArtistName: artist,
+                id: "\(prefix)-\(id)", title: title ?? "Extra \(id)", albumTitle: album, artistName: artist, albumArtistName: artist,
                 trackNumber: track, discNumber: 1, duration: 200 + Double(track), fileFormat: .flac,
-                filePath: "/Music/\(artist)/\(album)/\(id).flac", sourceID: sourceA, genre: "Pop", year: 2010,
+                filePath: "/Music/\(artist)/\(album)/\(id).flac", sourceID: sourceA, genre: genre, year: 2010,
                 coverArtFileName: cover
             )
             song.lyricsFileName = lyrics
@@ -28,6 +30,10 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
             song("tie-b", album: "Tie B", artist: "Other Band", track: 1, added: 300, cover: "tie-b.jpg"),
             song("tie-b2", album: "Tie B", artist: "Other Band", track: 2, added: 300, lyrics: "tie-b2.lrc", external: false),
             song("tie-b3", album: "Tie B", artist: "Other Band", track: 3, added: 600, external: true),
+            song("sonata", album: "Tie B", artist: "Other Band", track: 4, added: 100, genre: "Classical; Piano"),
+            song("sung-mass", album: "Tie B", artist: "Other Band", track: 5, added: 100, genre: "古典", lyrics: "mass.lrc"),
+            song("quiet", album: "Tie B", artist: "Other Band", track: 6, added: 100, genre: "纯音乐"),
+            song("backing", album: "Tie B", artist: "Other Band", track: 7, added: 100, title: "Paper Boats (伴奏)"),
         ]
     }
 
@@ -42,6 +48,8 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(catalog.totalDurationSec, arrays.totalDurationSec, accuracy: 0.001, "\(step): duration", file: file, line: line)
         XCTAssertEqual(catalog.coverCount, arrays.coverCount, "\(step): covers", file: file, line: line)
         XCTAssertEqual(catalog.lyricsCount, arrays.lyricsCount, "\(step): lyrics", file: file, line: line)
+        XCTAssertEqual(catalog.lyricsNotExpectedCount, arrays.lyricsNotExpectedCount, "\(step): lyrics not expected",
+                       file: file, line: line)
         XCTAssertEqual(catalog.playableCount, arrays.playableCount, "\(step): playable", file: file, line: line)
         XCTAssertEqual(catalog.recentlyAddedAlbumTotal, arrays.recentlyAddedAlbumTotal, "\(step): recently added total",
                        file: file, line: line)
@@ -87,6 +95,7 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
         XCTAssertNotEqual(expected[false]?.recentlyAddedAlbums.map(\.id), expected[true]?.recentlyAddedAlbums.map(\.id),
                           "the external songs change the order")
         XCTAssertGreaterThan(expected[false]?.lyricsCount ?? 0, 0)
+        XCTAssertEqual(expected[false]?.lyricsNotExpectedCount, 3, "the classical song with lyrics is not among them")
         let recentIDs = library.recentPlaybackSongIDsForSync.filter { !nonMusic.contains($0) }
 
         let before = try await releaseForReal(library)
@@ -109,6 +118,26 @@ final class MacHomeDashboardCatalogTests: LibraryReleasedTwinTestCase {
             _ = try await MacHomeDashboardSnapshot.fromCatalog(reader: unavailable, recentlyPlayedIDs: [], includingExternalSongs: false)
             XCTFail("a catalog that cannot answer must not give an (empty) dashboard")
         } catch {}
+    }
+
+    /// 健康度的三项:歌词的分母是有歌词的加上该有而没有的;没有可比的歌时是 nil,界面写「—」而不是 0%。
+    func testHealthRatiosCompareLyricsWithTheSongsThatShouldHaveThem() throws {
+        var snapshot = MacHomeDashboardSnapshot()
+        XCTAssertNil(snapshot.coverRatio)
+        XCTAssertNil(snapshot.lyricsRatio)
+        XCTAssertNil(snapshot.playableRatio)
+        snapshot.songCount = 100
+        snapshot.coverCount = 73
+        snapshot.lyricsCount = 20
+        snapshot.playableCount = 100
+        XCTAssertEqual(try XCTUnwrap(snapshot.lyricsRatio), 0.2, accuracy: 0.0001)
+        snapshot.lyricsNotExpectedCount = 60
+        XCTAssertEqual(try XCTUnwrap(snapshot.lyricsRatio), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(snapshot.coverRatio), 0.73, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(snapshot.playableRatio), 1, accuracy: 0.0001)
+        snapshot.lyricsCount = 0
+        snapshot.lyricsNotExpectedCount = 100
+        XCTAssertNil(snapshot.lyricsRatio, "nothing but instrumental music: no 0 %")
     }
 
     /// 放掉时快照只留首页显示的那一段,总数不变,「查看全部」据此知道要装回模型;本来就不多的不动。

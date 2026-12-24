@@ -1982,6 +1982,7 @@
 "home_health_title" = "Library health";
 "home_cover_art" = "Cover coverage";
 "home_lyrics" = "Lyrics coverage";
+"home_lyrics_help" = "Audiobooks, podcasts, and radio aren't counted. Classical and instrumental tracks without lyrics don't count as missing. Songs whose lyrics exist only on a media server count as having none.";
 "home_playable" = "Playable ratio";
 "home_sources_title" = "Sources";
 "home_enabled_sources" = "Enabled";

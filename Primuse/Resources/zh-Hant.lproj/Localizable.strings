@@ -1913,6 +1913,7 @@
 "home_health_title" = "資料庫健康度";
 "home_cover_art" = "封面完整度";
 "home_lyrics" = "歌詞完整度";
+"home_lyrics_help" = "有聲書、播客和電台不參與統計；古典、純音樂和伴奏沒有歌詞也不算缺。歌詞只在媒體伺服器上的歌，算作沒有歌詞。";
 "home_playable" = "可播放比例";
 "home_sources_title" = "音樂源";
 "home_enabled_sources" = "已啟用";

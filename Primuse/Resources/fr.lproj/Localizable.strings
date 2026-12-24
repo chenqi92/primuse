@@ -1966,6 +1966,7 @@
 "home_health_title" = "Santé de la bibliothèque";
 "home_cover_art" = "Couverture des pochettes";
 "home_lyrics" = "Couverture des paroles";
+"home_lyrics_help" = "Les livres audio, les podcasts et la radio ne sont pas comptés. Les morceaux classiques et instrumentaux sans paroles ne sont pas considérés comme incomplets. Un morceau dont les paroles n’existent que sur un serveur multimédia est compté comme sans paroles.";
 "home_playable" = "Proportion lisible";
 "home_sources_title" = "Sources";
 "home_enabled_sources" = "Activées";

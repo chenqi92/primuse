@@ -1966,6 +1966,7 @@
 "home_health_title" = "Mediathekszustand";
 "home_cover_art" = "Cover-Abdeckung";
 "home_lyrics" = "Liedtext-Abdeckung";
+"home_lyrics_help" = "Hörbücher, Podcasts und Radio zählen nicht mit. Klassik und Instrumentaltitel ohne Liedtext gelten nicht als fehlend. Titel, deren Liedtext nur auf einem Medienserver liegt, zählen als ohne Liedtext.";
 "home_playable" = "Abspielbarer Anteil";
 "home_sources_title" = "Quellen";
 "home_enabled_sources" = "Aktiviert";

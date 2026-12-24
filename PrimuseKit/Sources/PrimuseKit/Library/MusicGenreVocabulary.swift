@@ -333,3 +333,171 @@ enum MusicVideoScript {
         isHan(scalar) || isPhonetic(scalar)
     }
 }
+
+/// 一首没有歌词的歌,算不算「缺歌词」(资料库健康度的「歌词完整度」)。已经有歌词的歌不问这里,照算完整。
+///
+/// 只认两种写明了的依据:流派标签,和歌名里 App 配伴奏、认版本时本来就认的字样。什么都没写的一律当作该有歌词。
+/// - 纯音乐、器乐、演奏曲、轻音乐,以及各语言的 Instrumental:标签里出现就算,「Instrumental Rock」
+///   「Pop; Instrumental」也是。
+/// - 古典、交响、协奏曲、奏鸣曲、室内乐、巴洛克:标签里除了它们只剩乐器、时期这类修饰才算。
+///   「Classical Crossover」「Symphonic Metal」「Classical; Opera」不算。
+///
+/// 歌剧、合唱、艺术歌曲有唱词;原声带一半是歌;爵士、电子、氛围、新世纪、Easy Listening 和只写乐器名的标签里都有
+/// 不少带人声的。它们都不收:宁可多算几首缺歌词,也不把该有歌词的歌藏起来。
+///
+/// 曲库目录按同一套判断整库数(`LibraryCatalog.songStatistics`),改这里的字样两边一起变。
+public enum LyricsExpectationPolicy {
+    /// 流派标签里的一个值说明了什么。
+    enum GenreHint: Hashable, Sendable {
+        /// 写明没有人声,别的值写什么都一样。
+        case instrumental
+        /// 古典:别的值也都是古典或修饰时才算没有歌词。
+        case classical
+        /// 乐器、时期、「音乐」这类修饰,自己说明不了什么。
+        case qualifier
+        /// 别的流派,或者认不出。
+        case open
+    }
+
+    public static func expectsLyrics(title: String, genre: String?) -> Bool {
+        !namesInstrumental(title: title) && !rulesOutLyrics(genre: genre)
+    }
+
+    // MARK: - 歌名
+
+    /// 歌名里出现就算的字样,写小写,比的时候英文不分大小写。都是 App 配伴奏(`KaraokeCompanionPolicy`)、
+    /// 认版本(`ExternalTrackMatchPolicy`)时已经在认的;「カラオケ」「반주」也会是歌名里的话,不收。
+    static let titleMarks = [
+        "instrumental", "off vocal", "off-vocal", "オフボーカル", "纯音乐", "純音樂", "纯伴奏", "純伴奏", "消音版", "인스트루멘탈",
+    ]
+    /// 「伴奏」要写在括号里或空格、连字符、下划线后面:「(伴奏)」算,「钢琴伴奏」「无伴奏合唱」不算。
+    /// 这一串原样写进 SQL 的 `GLOB '[…]'`,连字符要放在最后。
+    static let backingTrackMark = "伴奏"
+    static let backingTrackLeads = " \u{3000}(（[［【〔_-"
+
+    static func namesInstrumental(title: String) -> Bool {
+        let lowered = title.lowercased()
+        if titleMarks.contains(where: { lowered.contains($0) }) { return true }
+        var rest = title[...]
+        while let mark = rest.range(of: backingTrackMark) {
+            if let lead = title[..<mark.lowerBound].last, backingTrackLeads.contains(lead) { return true }
+            rest = rest[mark.upperBound...]
+        }
+        return false
+    }
+
+    // MARK: - 流派
+
+    static func rulesOutLyrics(genre: String?) -> Bool {
+        let verdict = summary(of: Set(GenreTagValues.names(in: genre).map { hint(ofGenre: $0) }))
+        return verdict == .instrumental || verdict == .classical
+    }
+
+    /// 几个依据放在一起说明什么。
+    private static func summary(of hints: Set<GenreHint>) -> GenreHint {
+        for decisive in [GenreHint.instrumental, .open, .classical] where hints.contains(decisive) { return decisive }
+        return .qualifier
+    }
+
+    /// 从头往后,每处取词表里最长的一条;拆词与规整和 MV 曲风用的是同一套(`MusicGenreVocabulary`)。
+    static func hint(ofGenre name: String) -> GenreHint {
+        let lexicon = Lexicon.shared
+        let pieces = MusicGenreVocabulary.pieces(of: MusicGenreVocabulary.normalized(name))
+        var hints: Set<GenreHint> = []
+        var index = 0
+        while index < pieces.count {
+            switch pieces[index] {
+            case .word(let word):
+                var phrase = [word]
+                while phrase.count < lexicon.longestPhrase, index + phrase.count < pieces.count,
+                      case .word(let next) = pieces[index + phrase.count] { phrase.append(next) }
+                while phrase.count > 1, lexicon.words[phrase.joined(separator: " ")] == nil { phrase.removeLast() }
+                let isNumber = word.allSatisfy(\.isNumber)
+                hints.insert(lexicon.words[phrase.joined(separator: " ")] ?? (isNumber ? .qualifier : .open))
+                index += phrase.count
+            case .run(let run):
+                hints.formUnion(lexicon.hints(inRun: run))
+                index += 1
+            }
+        }
+        return summary(of: hints)
+    }
+
+    struct Lexicon: Sendable {
+        private(set) var words: [String: GenreHint] = [:]
+        private(set) var runs: [String: GenreHint] = [:]
+        private(set) var longestPhrase = 1
+        private(set) var longestRun = 1
+
+        static let shared = Lexicon()
+
+        private init() {
+            add(LyricsExpectationPolicy.qualifierTerms, as: .qualifier)
+            add(LyricsExpectationPolicy.classicalTerms, as: .classical)
+            add(LyricsExpectationPolicy.instrumentalTerms, as: .instrumental)
+        }
+
+        private mutating func add(_ terms: String, as hint: GenreHint) {
+            for term in terms.split(whereSeparator: { $0 == "|" || $0.isNewline }) {
+                let pieces = MusicGenreVocabulary.pieces(
+                    of: MusicGenreVocabulary.normalized(term.trimmingCharacters(in: .whitespaces))
+                )
+                if pieces.count == 1, case .run(let run) = pieces[0] {
+                    runs[run] = hint
+                    longestRun = max(longestRun, run.count)
+                    continue
+                }
+                let phrase = pieces.compactMap { piece -> String? in
+                    if case .word(let word) = piece { return word }
+                    return nil
+                }
+                assert(!phrase.isEmpty && phrase.count == pieces.count, "genre term mixes spaced and unspaced scripts: \(term)")
+                words[phrase.joined(separator: " ")] = hint
+                longestPhrase = max(longestPhrase, phrase.count)
+            }
+        }
+
+        /// 汉字、假名、谚文连着写的一串。
+        func hints(inRun run: String) -> Set<GenreHint> {
+            var result: Set<GenreHint> = []
+            var rest = run[...]
+            while !rest.isEmpty {
+                var length = min(longestRun, rest.count)
+                while length > 1, runs[String(rest.prefix(length))] == nil { length -= 1 }
+                result.insert(runs[String(rest.prefix(length))] ?? .open)
+                rest = rest.dropFirst(length)
+            }
+            return result
+        }
+    }
+
+    // MARK: - 词表(一行里用 `|` 隔开;大小写、变音符、繁简、全半角写一种就行)
+
+    static let instrumentalTerms = """
+        instrumental|instrumentals|instrumentale|instrumentales|instrumentalmusik|instrumentalna|instrumentalny|strumentale|enstrümantal
+        solo piano|piano solo
+        纯音乐|器乐|演奏曲|轻音乐|钢琴曲|小提琴曲|大提琴曲|吉他曲|钢琴独奏|小提琴独奏|大提琴独奏|吉他独奏
+        インストゥルメンタル|インストルメンタル|インスト|器楽|연주곡|인스트루멘탈|기악|경음악
+        инструментал|инструментальная|инструментальный|инструментальные|інструментал|інструментальна|інструментальний
+        บรรเลง|เพลงบรรเลง|ดนตรีบรรเลง|वाद्य संगीत|इंस्ट्रुमेंटल|موسيقى آلية|معزوفات
+        """
+
+    static let classicalTerms = """
+        classical|neoclassical|neo classical|baroque|symphony|symphonies|symphonic|orchestral|orchestra|philharmonic
+        concerto|concertos|concerti|sonata|sonatas|chamber|string quartet|string quartets
+        klassik|klassisch|klassische|barock|sinfonie|sinfonien|kammermusik|classique|symphonie|symphonique|musique de chambre
+        clásica|clássica|música erudita|barroca|barroco|sinfónica|música de cámara|klasyka|klasyczna|muzyka poważna|klasik
+        классика|классическая|симфоническая|барокко|камерная|класика|класична|симфонічна|бароко|камерна
+        古典|新古典|古典主义|交响|交响乐|交响曲|管弦|管弦乐|管弦乐团|协奏曲|奏鸣曲|室内乐|弦乐四重奏|巴洛克
+        クラシック|管弦楽|室内楽|バロック|オーケストラ|클래식|고전음악|교향곡|관현악|실내악|협주곡|바로크|오케스트라
+        คลาสสิก|คลาสสิค|ดนตรีคลาสสิก|เพลงคลาสสิก|क्लासिकल|كلاسيكية|الكلاسيكية
+        """
+
+    static let qualifierTerms = """
+        music|solo|duo|trio|quartet|quintet|ensemble|piano|violin|viola|cello|guitar|organ|harp|harpsichord|flute|clarinet|strings
+        modern|contemporary|romantic|western|era|period|century|17th|18th|19th|20th|21st
+        musik|klavier|orgel|musique|música|muzyka|müzik|музыка|музика|фортепиано
+        音乐|乐|曲|名曲|钢琴|小提琴|大提琴|吉他|独奏|重奏|合奏|西方|西洋|欧洲|现代|当代|浪漫|浪漫主义|时期
+        音楽|ピアノ|ヴァイオリン|バイオリン|ギター|음악|피아노|바이올린|ดนตรี|เพลง|संगीत|موسيقى|الموسيقى
+        """
+}

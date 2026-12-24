@@ -344,6 +344,12 @@ HAN_LITERAL_ALLOWLIST = {
   "PrimuseKit/Sources/PrimuseKit/Library/MusicVideoClassifier.swift" => [
     /\A\s*"\p{Han}+"\.unicodeScalars\s*\z/
   ],
+  # Title marks of instrumental versions ("纯音乐", "伴奏"), matched to leave them
+  # out of the lyrics-completeness count; never shown.
+  "PrimuseKit/Sources/PrimuseKit/Library/MusicGenreVocabulary.swift" => [
+    /\A\s*"instrumental", "off vocal", "off-vocal", (?:"[^"]+", )*"[^"]+",\s*\z/,
+    /\A\s*static let backingTrackMark = "伴奏"\s*\z/
+  ],
   "PrimuseKit/Sources/PrimuseKit/Library/MusicVideoNameReader.swift" => [
     /\A\s*private static let languageWords = \[(?:"[^"]+"(?:, )?)+\]\s*\z/,
     /\A\s*(?:"[^"]+", )*"[^"]+",\s*\z/

@@ -1554,6 +1554,7 @@
 "home_library_mix_subtitle" = "Rozpocznij od losowego utworu, a następnie zachowaj pełną bibliotekę w kolejce.";
 "home_library_mix_title" = "Zacznij od całej biblioteki";
 "home_lyrics" = "Dostępność tekstów";
+"home_lyrics_help" = "Audiobooki, podcasty i radio nie są liczone. Utwory klasyczne i instrumentalne bez tekstu nie są traktowane jako braki. Utwory, których tekst jest tylko na serwerze multimediów, liczą się jako utwory bez tekstu.";
 "home_no_playing" = "Nic nie jest odtwarzane";
 "home_no_scans" = "Żadne skanowanie nie jest w toku";
 "home_no_scans_short" = "Bezczynność";

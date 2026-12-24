@@ -91,6 +91,14 @@ public struct LibrarySongScope: Sendable, Hashable {
     }
 }
 
+extension LibrarySongScope {
+    /// 逐行读标志位、时长做合计时,类别要不要走索引。音乐占曲库大头且 `flags`、`durationKey` 不在覆盖索引里:
+    /// 走 `kind` 索引会按加入时间乱序回表几十万次,顺序扫表快三倍。
+    var indexesKindInAggregates: Bool {
+        sourceID != nil || downloadedOnly || !(kinds?.contains(.music) ?? true)
+    }
+}
+
 /// 源内路径查询的「旁挂文件」列。
 public enum LibraryCatalogSidecarColumn: String, Sendable {
     case lyricsFileName
@@ -292,9 +300,7 @@ extension LibraryCatalog {
     }
 
     static func fetchAggregates(_ scope: LibrarySongScope, in db: Database) throws -> LibraryRowList.Aggregates {
-        // 音乐占曲库大头且 `flags`、`durationKey` 不在覆盖索引里:走 `kind` 索引会按加入时间乱序回表几十万次,顺序扫表快三倍。
-        let indexingKind = !(scope.sourceID == nil && !scope.downloadedOnly && (scope.kinds?.contains(.music) ?? true))
-        let (sql, arguments) = try scope.whereClause(in: db, indexingKind: indexingKind)
+        let (sql, arguments) = try scope.whereClause(in: db, indexingKind: scope.indexesKindInAggregates)
         guard let row = try Row.fetchOne(
             db,
             sql: """

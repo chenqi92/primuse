@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import PrimuseKit
 
@@ -8,7 +9,10 @@ import Testing
 struct LibraryCatalogDashboardQueriesTests {
     /// 随机曲库;歌的 `albumID` 换成分组给它的专辑 id(App 里写进目录的就是这个),留几首对不上的。
     /// 三分之一的歌共用几个加入时间,两成标成外部条目。
-    static func makeCatalog(seed: UInt64, disabled: Set<String>) throws -> TemporaryCatalog {
+    /// `adjust` 在写进目录之前再改一遍每首歌。
+    static func makeCatalog(
+        seed: UInt64, disabled: Set<String>, adjust: (inout Song, inout CatalogTestRandom) -> Void = { _, _ in }
+    ) throws -> TemporaryCatalog {
         let temporary = try TemporaryCatalog()
         let catalog = temporary.catalog
         try catalog.setGroupingConfiguration(LibraryGroupingConfiguration(unknownArtist: "Unknown Artist"))
@@ -18,6 +22,7 @@ struct LibraryCatalogDashboardQueriesTests {
             var song = CatalogSongFactory.randomSong(&rng, index: index, exotic: false)
             if rng.chance(33) { song.dateAdded = rng.pick(sharedDates) }
             song.isExternal = rng.chance(20) ? true : (rng.chance(10) ? false : nil)
+            adjust(&song, &rng)
             return song
         }
         try catalog.apply(upserts: songs)
@@ -59,7 +64,11 @@ struct LibraryCatalogDashboardQueriesTests {
                 expected.totalDuration += max(0, song.duration)
                 if song.isPlayable { expected.playableCount += 1 }
                 if song.coverArtFileName?.isEmpty == false { expected.withCoverCount += 1 }
-                if song.lyricsFileName?.isEmpty == false { expected.withLyricsFileCount += 1 }
+                if song.lyricsFileName?.isEmpty == false {
+                    expected.withLyricsFileCount += 1
+                } else if !LyricsExpectationPolicy.expectsLyrics(title: song.title, genre: song.genre) {
+                    expected.lyricsNotExpectedCount += 1
+                }
             }
             let actual = try temporary.catalog.songStatistics(.visibleMusic)
             let context = "seed \(seed) disabled \(disabled.sorted())"
@@ -67,8 +76,54 @@ struct LibraryCatalogDashboardQueriesTests {
             #expect(actual.playableCount == expected.playableCount, "\(context)")
             #expect(actual.withCoverCount == expected.withCoverCount, "\(context)")
             #expect(actual.withLyricsFileCount == expected.withLyricsFileCount, "\(context)")
+            #expect(actual.lyricsNotExpectedCount == expected.lyricsNotExpectedCount, "\(context)")
             #expect(abs(actual.totalDuration - expected.totalDuration) < 0.001, "\(context): duration")
         }
+    }
+
+    /// 一半的歌换成古典、纯音乐和容易混淆的流派(一首可以有几个值),四分之一的歌名带上伴奏一类的字样。
+    static let lyricsGenres = [
+        "Classical", "古典音乐", "Piano", "Instrumental", "纯音乐", "Opera", "Pop", "Classical Crossover", "Symphonic Metal",
+    ]
+    static let lyricsTitleSuffixes = [
+        " (Instrumental)", " OFF VOCAL ver.", "（伴奏）", "【伴奏】", " - 伴奏", "-伴奏", "_伴奏", "[伴奏]", "［伴奏］", "\u{3000}伴奏", "钢琴伴奏", "无伴奏合唱",
+        " 纯音乐版", "(純伴奏)", "(消音版)", " (オフボーカル)", " (인스트루멘탈)", " (Live)",
+    ]
+
+    @Test("Songs that need no lyrics are the ones LyricsExpectationPolicy names", arguments: [UInt64(7), 41])
+    func lyricsNotExpected(seed: UInt64) throws {
+        let temporary = try Self.makeCatalog(seed: seed, disabled: ["src-nas"]) { song, rng in
+            if rng.chance(50) { song.genre = (0..<rng.int(1...2)).map { _ in rng.pick(Self.lyricsGenres) }.joined(separator: "; ") }
+            if rng.chance(25) { song.title += rng.pick(Self.lyricsTitleSuffixes) }
+        }
+        let songs = try Self.visibleMusic(temporary.catalog)
+        let missing = songs.filter { $0.lyricsFileName?.isEmpty != false }
+        let expected = missing.filter { !LyricsExpectationPolicy.expectsLyrics(title: $0.title, genre: $0.genre) }.count
+        #expect(expected > 10 && expected < missing.count - 10, "seed \(seed): the fixture needs both kinds")
+        let withLyrics = songs.filter { $0.lyricsFileName?.isEmpty == false }
+        let sungAnyway = withLyrics.filter { !LyricsExpectationPolicy.expectsLyrics(title: $0.title, genre: $0.genre) }.count
+        #expect(sungAnyway > 0, "seed \(seed): the fixture needs classical or instrumental songs with lyrics")
+        let statistics = try temporary.catalog.songStatistics(.visibleMusic)
+        #expect(statistics.lyricsNotExpectedCount == expected, "seed \(seed)")
+        #expect(statistics.withLyricsFileCount == withLyrics.count, "seed \(seed): songs with lyrics all count")
+    }
+
+    @Test("The statistics scan the song table once instead of going through the date index")
+    func statisticsPlan() throws {
+        let temporary = try Self.makeCatalog(seed: 11, disabled: []) { song, rng in song.genre = rng.pick(Self.lyricsGenres) }
+        let plan = try temporary.catalog.pool.read { db in
+            let scope = LibrarySongScope.visibleMusic
+            let (sql, arguments) = try scope.whereClause(in: db, indexingKind: scope.indexesKindInAggregates)
+            let term = try LibraryCatalog.lyricsNotExpectedTerm(in: db)
+            return try Row.fetchAll(
+                db,
+                sql: "EXPLAIN QUERY PLAN SELECT total(s.flags), count(CASE WHEN \(term) THEN 1 END) FROM song s WHERE \(sql)",
+                arguments: arguments
+            ).map { row -> String in row["detail"] }
+        }
+        #expect(plan.contains { $0 == "SCAN s" }, "plan: \(plan)")
+        #expect(!plan.contains { $0.contains("song_sort_") }, "plan: \(plan)")
+        #expect(!plan.contains { $0.contains("SCAN songGenre") || $0.contains("SCAN g") }, "plan: \(plan)")
     }
 
     @Test("Newest songs equal a stable sort of the visible music by date added", arguments: [UInt64(2), 31])

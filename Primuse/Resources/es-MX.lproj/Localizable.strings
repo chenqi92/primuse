@@ -1554,6 +1554,7 @@
 "home_library_mix_subtitle" = "Comience con una canción aleatoria y luego mantenga la biblioteca completa en la cola.";
 "home_library_mix_title" = "Comience con toda su biblioteca";
 "home_lyrics" = "Cobertura de letras";
+"home_lyrics_help" = "No se cuentan los audiolibros, los podcasts ni la radio. Las piezas clásicas e instrumentales sin letra no se consideran incompletas. Las canciones cuya letra solo está en un servidor multimedia cuentan como canciones sin letra.";
 "home_no_playing" = "No se reproduce nada";
 "home_no_scans" = "No hay escaneos en progreso";
 "home_no_scans_short" = "Inactivo";

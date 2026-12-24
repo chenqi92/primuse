@@ -1998,6 +1998,7 @@
 "home_health_title" = "资料库健康度";
 "home_cover_art" = "封面完整度";
 "home_lyrics" = "歌词完整度";
+"home_lyrics_help" = "有声书、播客和电台不参与统计；古典、纯音乐和伴奏没有歌词也不算缺。歌词只在媒体服务器上的歌，算作没有歌词。";
 "home_playable" = "可播放比例";
 "home_sources_title" = "音乐源";
 "home_enabled_sources" = "已启用";

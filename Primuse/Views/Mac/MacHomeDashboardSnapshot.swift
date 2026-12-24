@@ -21,6 +21,8 @@ struct MacHomeDashboardSnapshot: Sendable {
     var totalDurationSec: Double = 0
     var coverCount = 0
     var lyricsCount = 0
+    /// 没有歌词也不算缺的(古典、纯音乐、伴奏,`LyricsExpectationPolicy`)。
+    var lyricsNotExpectedCount = 0
     var playableCount = 0
     var songCount = 0
     var albumCount = 0
@@ -35,6 +37,16 @@ extension MacHomeDashboardSnapshot {
     /// 马赛克的候选:最近播放的至多这么多首,再补最新加入的这么多首。
     static let recentlyPlayedPoolLimit = 100
     static let newestPoolLimit = 40
+
+    /// 资料库健康度的三项。歌词只和「该有歌词」的比:有歌词的,加上该有而没有的;有歌词的古典照算有。
+    /// 没有可比的歌时为 nil,不当成 0%。
+    var coverRatio: Double? { Self.ratio(coverCount, of: songCount) }
+    var lyricsRatio: Double? { Self.ratio(lyricsCount, of: songCount - lyricsNotExpectedCount) }
+    var playableRatio: Double? { Self.ratio(playableCount, of: songCount) }
+
+    private static func ratio(_ count: Int, of total: Int) -> Double? {
+        total > 0 ? Double(count) / Double(total) : nil
+    }
 
     /// 「最近添加」的全部专辑都在 `recentlyAddedAlbums` 里(「查看全部」那一页要全部)。
     var hasAllRecentlyAddedAlbums: Bool { recentlyAddedAlbums.count >= recentlyAddedAlbumTotal }
@@ -101,7 +113,11 @@ extension MacHomeDashboardSnapshot {
             recentIndex.add(song, addedDate: song.dateAdded)
             totalSec += max(0, song.duration)
             if song.coverArtFileName?.isEmpty == false { coverCount += 1 }
-            if song.lyricsFileName?.isEmpty == false { lyricsCount += 1 }
+            if song.lyricsFileName?.isEmpty == false {
+                lyricsCount += 1
+            } else if !LyricsExpectationPolicy.expectsLyrics(title: song.title, genre: song.genre) {
+                snapshot.lyricsNotExpectedCount += 1
+            }
             if song.isPlayable { playableCount += 1 }
         }
         snapshot.totalDurationSec = totalSec
@@ -137,6 +153,7 @@ extension MacHomeDashboardSnapshot {
             snapshot.totalDurationSec = statistics.totalDuration
             snapshot.coverCount = statistics.withCoverCount
             snapshot.lyricsCount = statistics.withLyricsFileCount
+            snapshot.lyricsNotExpectedCount = statistics.lyricsNotExpectedCount
             snapshot.playableCount = statistics.playableCount
             snapshot.albumCount = try catalog.albumKeys(visibleOnly: true).count
             let artistKeys = try catalog.artistKeys(visibleOnly: true)

@@ -41,6 +41,7 @@
 "immersive_effect_rotation_scope_all" = "Tüm efektler";
 "home_radio_wall_title" = "İstasyonlarım";
 "home_lyrics" = "Şarkı sözü kapsamı";
+"home_lyrics_help" = "Sesli kitaplar, podcast'ler ve radyo sayılmaz. Sözü olmayan klasik ve enstrümantal parçalar eksik kabul edilmez. Sözleri yalnızca bir medya sunucusunda bulunan şarkılar sözsüz sayılır.";
 "stats_top_albums" = "En İyi Albümler";
 "ai_primuse_relay_unsupported" = "Bu cihaz, App Attest ile Primuse AI servisine erişimi doğrulayamıyor.";
 "ai_provider_list_relay_hint" = "Primuse AI açıkken önce o kullanılır, buradaki hizmetler yalnızca yedektir. Bir hizmet seçip API anahtarını girin, ardından Primuse AI servisini kapatarak doğrudan kendi hizmetinizi kullanın.";

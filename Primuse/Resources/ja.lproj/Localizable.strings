@@ -1967,6 +1967,7 @@
 "home_health_title" = "ライブラリの健全性";
 "home_cover_art" = "カバーの網羅率";
 "home_lyrics" = "歌詞の網羅率";
+"home_lyrics_help" = "オーディオブック、ポッドキャスト、ラジオは集計に含まれません。歌詞のないクラシックやインストゥルメンタルは欠落として数えません。歌詞がメディアサーバーにしかない曲は、歌詞なしとして数えます。";
 "home_playable" = "再生可能な割合";
 "home_sources_title" = "ソース";
 "home_enabled_sources" = "有効";

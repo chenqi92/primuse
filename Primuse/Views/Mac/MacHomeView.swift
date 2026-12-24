@@ -1188,9 +1188,10 @@ struct MacHomeView: View {
                 }
                 Rectangle().fill(PMColor.divider).frame(height: 0.5).padding(.vertical, 2)
                 // 设计稿: 封面绿 / 歌词红 / 可播放蓝 (跟"健康"语义不同维度区分)。
-                healthBar("home_cover_art", value: coverRatio, color: PMColor.ok)
-                healthBar("home_lyrics", value: lyricsRatio, color: PMColor.bad)
-                healthBar("home_playable", value: playableRatio,
+                healthBar("home_cover_art", value: model.snapshot.coverRatio, color: PMColor.ok)
+                healthBar("home_lyrics", value: model.snapshot.lyricsRatio, color: PMColor.bad)
+                    .pmScrollingHelp(Text("home_lyrics_help"))
+                healthBar("home_playable", value: model.snapshot.playableRatio,
                           color: Color(red: 0.4, green: 0.7, blue: 0.95))
             }
         }
@@ -1297,12 +1298,18 @@ struct MacHomeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func healthBar(_ title: LocalizedStringKey, value: Double, color: Color) -> some View {
+    /// nil 是没有可比的歌,写「—」,不写 0%。
+    private static func percentText(_ value: Double?) -> Text {
+        guard let value else { return Text(verbatim: "—") }
+        return Text(value, format: .percent.precision(.fractionLength(0)))
+    }
+
+    private func healthBar(_ title: LocalizedStringKey, value: Double?, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(title)
                 Spacer()
-                Text(value, format: .percent.precision(.fractionLength(0)))
+                Self.percentText(value)
                     .monospacedDigit()
                     .foregroundStyle(PMColor.text)
             }
@@ -1314,7 +1321,7 @@ struct MacHomeView: View {
                     Capsule().fill(PMColor.divider)
                     Capsule()
                         .fill(color)
-                        .frame(width: geo.size.width * min(max(value, 0), 1))
+                        .frame(width: geo.size.width * min(max(value ?? 0, 0), 1))
                 }
             }
             .frame(height: 6)
@@ -1683,15 +1690,6 @@ struct MacHomeView: View {
     }
 
     private var enabledSourcesCount: Int { sourcesStore.sources.filter(\.isEnabled).count }
-
-    private var coverRatio: Double { ratio(count: model.snapshot.coverCount) }
-    private var lyricsRatio: Double { ratio(count: model.snapshot.lyricsCount) }
-    private var playableRatio: Double { ratio(count: model.snapshot.playableCount) }
-
-    private func ratio(count: Int) -> Double {
-        guard model.snapshot.songCount > 0 else { return 0 }
-        return Double(count) / Double(model.snapshot.songCount)
-    }
 
     // MARK: - Actions
 
