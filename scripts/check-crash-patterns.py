@@ -965,6 +965,46 @@ def row_watches_every_page(lines):
             inside = None
 
 
+LOCK_STATE_RE = re.compile(r"\b(?:OSAllocatedUnfairLock|Mutex)\s*<")
+CLOSURE_ALIAS_RE = re.compile(r"\btypealias\s+(\w+)\s*=\s*(?!\[)[^\n]*->")
+
+
+def generic_argument(text, start):
+    """`<` 之后到配对的 `>`;套在别的类型、数组、字典里的内容去掉(闭包在那里面不会被一层层套)。"""
+    kept, angle, square = [], 0, 0
+    for position in range(start, min(len(text), start + 600)):
+        character = text[position]
+        if character == ">" and text[position - 1] != "-":
+            if angle == 0:
+                return "".join(kept)
+            angle -= 1
+        elif character == "<":
+            angle += 1
+        elif character == "[":
+            square += 1
+        elif character == "]":
+            square -= 1
+        elif angle == 0 and square == 0:
+            kept.append(character)
+    return ""
+
+
+@rule("closure-as-lock-state",
+      "闭包直接当了 `OSAllocatedUnfairLock` / `Mutex` 的状态:每 `withLock` 一次(只读也算)编译器都给它多套一层转换再存回去,"
+      "调用时一层层展开,用上几千次栈就撑爆。把闭包放进一个结构体再存",
+      "c372db053 起,1.15.2(153):大曲库每走一批问一次「要不要歇」,问了几千次后后台线程栈溢出闪退(PM-1V1GR5);"
+      "小程序实测读一次多占 64 字节栈,8000 次就是 512 KB",
+      paths=product_code,
+      hints=("OSAllocatedUnfairLock", "Mutex"))
+def closure_as_lock_state(lines):
+    text = code_text(lines)
+    aliases = set(CLOSURE_ALIAS_RE.findall(text))
+    for found in LOCK_STATE_RE.finditer(text):
+        state = generic_argument(text, found.end())
+        if "->" in state or state.strip(" ?()") in aliases:
+            yield line_of(text, found.start())
+
+
 LIBRARY_MODEL_PREFIX = "Primuse/Services/Library/"
 
 
@@ -2830,6 +2870,14 @@ SELF_TEST = [
     ("row-watches-every-page", "func item(at index: Int) -> Song? {\n    if let item = loaded[index] {\n"
      "        access(keyPath: \\.[loadingPage: index / pageSize])\n        return item\n    }\n    return nil\n}\n"
      "var revision: UInt64 {\n    _ = loadedGeneration\n    return 0\n}", False),
+    ("closure-as-lock-state", "static let hook = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)", True),
+    ("closure-as-lock-state", "let pending = Mutex<(@Sendable () throws -> Data)?>(nil)", True),
+    ("closure-as-lock-state", "typealias Puller = @Sendable (_ tag: String?) async -> Outcome\n"
+     "static let puller = OSAllocatedUnfairLock<Puller?>(initialState: nil)", True),
+    ("closure-as-lock-state", "let job = OSAllocatedUnfairLock<(id: Int, run: @Sendable () -> Void)?>(initialState: nil)", True),
+    ("closure-as-lock-state", "struct Pause { let run: @Sendable () -> Void }\n"
+     "static let hook = OSAllocatedUnfairLock<Pause?>(initialState: nil)", False),
+    ("closure-as-lock-state", "let waiting = OSAllocatedUnfairLock<[UUID: @Sendable () -> Void]>(initialState: [:])", False),
     ("pass-position-in-shared-settings", "UserDefaults.standard.set(page.cursor, forKey: Self.cursorKey)", True),
     ("pass-position-in-shared-settings", "init(library: MusicLibrary, defaults: UserDefaults = .standard) {\n}\n"
      "func run() async {\n    defaults.set(page.cursor, forKey: Self.cursorKey)\n}", True),

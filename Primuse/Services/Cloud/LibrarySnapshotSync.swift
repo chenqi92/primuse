@@ -107,13 +107,13 @@ final class LibrarySnapshotSync: Sendable {
     /// 正在做的那次自动上传(DL6,`LibrarySnapshotSync+AutomaticUpload.swift`)。
     let automaticAttempt = OSAllocatedUnfairLock(initialState: AutomaticLibraryUploadAttempt())
 
-    /// 写盘的快照不带歌(歌在增量库里), 往外送时由曲库按需导出带歌的完整快照。
-    /// App 启动时接上(`AppServices`); 没接上时照旧拒发这种快照。
+    /// 写盘的快照不带歌(歌在增量库里), 往外送时由曲库按需导出带歌的完整快照。App 启动时接上(`AppServices`); 没接上时照旧拒发。
     typealias FullLibrarySnapshotExporter = @Sendable (_ byteLimit: Int) async -> MusicLibrary.PortableSnapshotExport
-    private let fullLibrarySnapshotExporter = OSAllocatedUnfairLock<FullLibrarySnapshotExporter?>(initialState: nil)
+    private struct ExporterSlot: Sendable { var export: FullLibrarySnapshotExporter? } // 闭包不直接当锁的状态(`LibraryCatalogWalks.Pause`)
+    private let fullLibrarySnapshotExporter = OSAllocatedUnfairLock(initialState: ExporterSlot())
 
     func setFullLibrarySnapshotExporter(_ exporter: FullLibrarySnapshotExporter?) {
-        fullLibrarySnapshotExporter.withLock { $0 = exporter }
+        fullLibrarySnapshotExporter.withLock { $0.export = exporter }
     }
 
     var database: CKDatabase? {
@@ -222,7 +222,7 @@ final class LibrarySnapshotSync: Sendable {
     }
 
     private func exportedFullLibrarySnapshot() async -> Result<Data, AppleTVTransferFailure> {
-        guard let exporter = fullLibrarySnapshotExporter.withLock({ $0 }) else {
+        guard let exporter = fullLibrarySnapshotExporter.withLock({ $0 }).export else {
             plog("LibrarySnapshotSync: no library to export the full snapshot from")
             return .failure(.snapshotPreparationFailed)
         }

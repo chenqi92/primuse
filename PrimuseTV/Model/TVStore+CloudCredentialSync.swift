@@ -11,17 +11,19 @@ import PrimuseKit
 enum TVCloudCredentialSyncSource {
     typealias Puller = @Sendable (_ installedChangeTag: String?) async -> LibrarySnapshotSync.CredentialSnapshotRefreshOutcome
 
-    private static let overridePuller = OSAllocatedUnfairLock<Puller?>(initialState: nil)
+    /// 闭包不直接当锁的状态(见 `LibraryCatalogWalks.Pause`)。
+    private struct PullerSlot: Sendable { var pull: Puller? }
+    private static let overridePuller = OSAllocatedUnfairLock(initialState: PullerSlot())
 
     static func setTestPuller(_ puller: Puller?) {
-        overridePuller.withLock { $0 = puller }
+        overridePuller.withLock { $0.pull = puller }
     }
 
     static func pull(
         installedChangeTag: String?,
         notOlderThan lastLANInstallAt: Date? = nil
     ) async -> LibrarySnapshotSync.CredentialSnapshotRefreshOutcome {
-        if let custom = overridePuller.withLock({ $0 }) {
+        if let custom = overridePuller.withLock({ $0 }).pull {
             return await custom(installedChangeTag)
         }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {

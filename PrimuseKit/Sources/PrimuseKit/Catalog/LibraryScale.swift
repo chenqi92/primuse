@@ -30,9 +30,17 @@ public enum LibraryCatalogWalks {
     /// App 启动时装一次,没装就什么都不做。在走的那个线程上同步调,可以在里面歇一会儿(此刻读事务已经放掉;建索引时在写事务里,不能碰曲库):
     /// 不管哪个任务起的遍历,退到后台都在这一处让出处理器。
     /// 建索引的那一种占着唯一的写连接:装的人要在有线程停着等它、主线程不应声时马上返回(`LibraryPasses.paceCatalogWalksInBackground`)。
-    public static let betweenBatches = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    public static let betweenBatches = OSAllocatedUnfairLock<Pause?>(initialState: nil)
 
-    static func pauseBetweenBatches() { betweenBatches.withLock { $0 }?() }
+    /// 闭包包在结构体里存。直接当锁的状态,每 `withLock` 一次(只读也算)就多套一层转换,调用时一层层展开:
+    /// 问上几千次之后,后台线程的栈就撑爆了。
+    public struct Pause: Sendable {
+        let run: @Sendable () -> Void
+
+        public init(_ run: @escaping @Sendable () -> Void) { self.run = run }
+    }
+
+    static func pauseBetweenBatches() { betweenBatches.withLock { $0 }?.run() }
 
     /// 建一条索引。它是一条语句,几十万首的曲库上要连着跑几十秒,中间没有「两批之间」:
     /// 每执行一万条虚拟机指令(约一千行)问一次要不要歇,退到后台时照样让出处理器。歇着时写事务还开着,已经排好的不白做。

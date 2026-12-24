@@ -72,7 +72,7 @@ struct LibraryCatalogPooledStreamingTests {
         let walker = ObjectIdentifier(Thread.current)
         let pauses = OSAllocatedUnfairLock(initialState: 0)
         LibraryCatalogWalks.betweenBatches.withLock {
-            $0 = {
+            $0 = LibraryCatalogWalks.Pause {
                 // 别的用例同时在走的不算。
                 guard ObjectIdentifier(Thread.current) == walker else { return }
                 pauses.withLock { $0 += 1 }
@@ -101,6 +101,26 @@ struct LibraryCatalogPooledStreamingTests {
         #expect(pauses.withLock { $0 } == 11)
     }
 
+    /// 大曲库上一个进程里要问几千次:问多少次都停在同一层栈上。
+    @Test("Asking for a pause thousands of times stays at the same stack depth")
+    func pausesDoNotDeepenTheStack() {
+        let walker = ObjectIdentifier(Thread.current)
+        let depths = OSAllocatedUnfairLock(initialState: [UInt]())
+        LibraryCatalogWalks.betweenBatches.withLock {
+            $0 = LibraryCatalogWalks.Pause {
+                guard ObjectIdentifier(Thread.current) == walker else { return }
+                var marker: UInt8 = 0
+                let depth = withUnsafeMutablePointer(to: &marker) { UInt(bitPattern: $0) }
+                depths.withLock { $0.append(depth) }
+            }
+        }
+        defer { LibraryCatalogWalks.betweenBatches.withLock { $0 = nil } }
+        for _ in 0..<2_000 { LibraryCatalogWalks.pauseBetweenBatches() }
+        let seen = depths.withLock { $0 }
+        #expect(seen.count == 2_000)
+        #expect((seen.max() ?? 0) - (seen.min() ?? 0) == 0)
+    }
+
     /// 建索引是一条语句,没有「两批之间」:建的途中也要问要不要歇,问完照样建成。
     @Test("Building an index pauses while it runs")
     func indexBuildsPauseOnTheWay() throws {
@@ -110,7 +130,7 @@ struct LibraryCatalogPooledStreamingTests {
         let builder = OSAllocatedUnfairLock<ObjectIdentifier?>(initialState: nil)
         let pauses = OSAllocatedUnfairLock(initialState: 0)
         LibraryCatalogWalks.betweenBatches.withLock {
-            $0 = {
+            $0 = LibraryCatalogWalks.Pause {
                 // 别的用例同时在走的不算。
                 guard builder.withLock({ $0 }) == ObjectIdentifier(Thread.current) else { return }
                 pauses.withLock { $0 += 1 }

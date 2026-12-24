@@ -262,7 +262,7 @@ enum LibraryPasses {
         isInBackground: @escaping @Sendable () -> Bool = { AppBackgroundFlag.flag.isSet }
     ) {
         LibraryCatalogWalks.betweenBatches.withLock {
-            $0 = {
+            $0 = LibraryCatalogWalks.Pause {
                 guard !Thread.isMainThread else { return }
                 let until = ProcessInfo.processInfo.systemUptime + rest()
                 while ProcessInfo.processInfo.systemUptime < until, isInBackground(), !isWaitedOn, !mainThreadIsStuck() {

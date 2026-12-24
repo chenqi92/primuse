@@ -79,14 +79,19 @@ public final class OrderedFileWriter: Sendable {
 public final class LatestSnapshotFileWriter: Sendable {
     public let url: URL
     private let queue = DispatchQueue(label: "com.welape.yuanyin.latest-snapshot", qos: .utility, autoreleaseFrequency: .workItem)
-    private let pending = OSAllocatedUnfairLock<(@Sendable () throws -> Data)?>(initialState: nil)
+    private let pending = OSAllocatedUnfairLock<Snapshot?>(initialState: nil)
+
+    /// 闭包不直接当锁的状态(见 `LibraryCatalogWalks.Pause`)。
+    private struct Snapshot: Sendable {
+        let encode: @Sendable () throws -> Data
+    }
 
     public init(url: URL) {
         self.url = url
     }
 
     public func enqueue(_ encode: @escaping @Sendable () throws -> Data) {
-        pending.withLock { $0 = encode }
+        pending.withLock { $0 = Snapshot(encode: encode) }
         queue.async { self.writePending() }
     }
 
@@ -111,7 +116,7 @@ public final class LatestSnapshotFileWriter: Sendable {
         }
         guard let snapshot else { return }
         do {
-            try snapshot().write(to: url, options: .atomic)
+            try snapshot.encode().write(to: url, options: .atomic)
         } catch {
             pending.withLock { if $0 == nil { $0 = snapshot } }
         }

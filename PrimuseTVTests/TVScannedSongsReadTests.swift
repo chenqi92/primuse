@@ -81,7 +81,7 @@ final class TVScannedSongsReadTests: XCTestCase {
         let mirror = tv.mirror
         let flips = OSAllocatedUnfairLock(initialState: 0)
         LibraryCatalogWalks.betweenBatches.withLock {
-            $0 = {
+            $0 = LibraryCatalogWalks.Pause {
                 mirror.setReadable(false)
                 mirror.setReadable(true)
                 flips.withLock { $0 += 1 }
