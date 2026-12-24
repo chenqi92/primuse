@@ -77,7 +77,8 @@ struct NowPlayingBarNavigation: View {
         .accessibilityLabel(Text("mini_player"))
 
         if offersPaneToggle {
-            PlayerPaneToggle(isShowing: sidePaneVisible, appearance: appearance, size: itemSize, action: toggleSidePane)
+            PlayerPaneToggle(isShowing: sidePaneVisible, appearance: appearance, size: itemSize, inToolColumn: true,
+                             action: toggleSidePane)
         }
         if !minimal, let openAppPage {
             Button { openAppPage(.search) } label: {
@@ -201,10 +202,20 @@ struct NowPlayingBarColumnIcon: View {
     var tint: Color? = nil
     var isSelected = false
 
+    /// 那一列里的图标都用这一个字号和粗细；投放键换成设备图标时也是。
+    static func glyphFont(size: CGFloat) -> Font {
+        .system(size: size * CGFloat(NowPlayingBarToolColumnPolicy.glyphScale), weight: .semibold)
+    }
+
+    /// 没选中时的深浅。
+    static func ink(_ appearance: NowPlayingAppearance) -> Color {
+        appearance.primary.opacity(0.86)
+    }
+
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(isSelected ? (tint ?? appearance.primary) : appearance.primary.opacity(0.86))
+            .font(Self.glyphFont(size: size))
+            .foregroundStyle(isSelected ? (tint ?? appearance.primary) : Self.ink(appearance))
             .frame(width: size, height: size)
             .background {
                 if isSelected {
@@ -212,6 +223,65 @@ struct NowPlayingBarColumnIcon: View {
                 }
             }
             .contentShape(Circle())
+    }
+}
+
+/// 竖栏那一列的播放 / 暂停键画成什么样：和旁边的图标一样高、一样粗，靠实心的形状和全亮的颜色认出来；加载时换成
+/// 差不多大的转圈，这一格不变大。不跟「播放键样式」走：那几种是给传输键那一排的大键设计的，整圆、整块会撑满这一格，
+/// 把整个胶囊也撑宽。
+struct NowPlayingBarColumnPlayIcon: View {
+    let action: PlaybackGlyph.Action
+    let isLoading: Bool
+    let appearance: NowPlayingAppearance
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            if isLoading {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(appearance.primary)
+                    .scaleEffect(size / 44)
+                    .pmFadeTransition(motion: .control)
+            } else {
+                Image(systemName: action.symbol)
+                    .font(.system(size: size * CGFloat(NowPlayingBarToolColumnPolicy.playGlyphScale), weight: .semibold))
+                    .foregroundStyle(appearance.primary)
+                    .contentTransition(.symbolEffect(.replace))
+                    // symbolEffect 管不到换成转圈这一跳，用透明度接上。
+                    .pmFadeTransition(motion: .control)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// 竖栏那一列里的播放 / 暂停键；那一列收起来时，同一组工具横着排在播放页里也用它。
+/// 只有它自己读播放状态：播放、暂停、开始加载都不重画整列。
+struct NowPlayingBarColumnPlayButton: View {
+    let appearance: NowPlayingAppearance
+    let size: CGFloat
+    @Environment(AudioPlayerService.self) private var player
+
+    var body: some View {
+        let glyph = PlaybackGlyph.Action(isPlaying: player.isPlaying || player.isLoading)
+        // 图标小了，能点的地方不跟着小。
+        let overhang = size * CGFloat(NowPlayingBarToolColumnPolicy.playTouchOverhang)
+        Button {
+            guard !player.isLoading else { return }
+            PMHaptics.transportTapped()
+            player.togglePlayPause()
+        } label: {
+            NowPlayingBarColumnPlayIcon(
+                action: glyph, isLoading: player.showsLoadingIndicator, appearance: appearance, size: size
+            )
+            .padding(overhang)
+            .contentShape(Rectangle())
+            .padding(-overhang)
+        }
+        .buttonStyle(.plain)
+        .disabled(player.showsLoadingIndicator)
+        .accessibilityLabel(Text(glyph == .pause ? "a11y_pause" : "a11y_play"))
     }
 }
 

@@ -168,4 +168,14 @@ public enum NowPlayingBarToolColumnPolicy {
         guard fits.isFinite else { return 0 }
         return max(0, fits.finiteInt() - navigationCount - (showsAirPlay ? 2 : 1))
     }
+
+    // MARK: - 那一列的图标多大
+
+    /// 图标的字号占一颗键边长的多少。一列里全用这一个字号、同一个粗细。
+    public static let glyphScale = 0.4
+    /// 播放 / 暂停键的字号。同一个字号下实心三角和两竖比带框的图标(气泡、图片)矮一截,放大两成才和它们一样高。
+    public static let playGlyphScale = 0.48
+    /// 播放 / 暂停键的点按范围每边比这一格多出多少(占边长)。它点得最勤,又排在一组的最前面,
+    /// 多出来的一圈盖住胶囊的留白,不占旁边的键。
+    public static let playTouchOverhang = 0.1
 }

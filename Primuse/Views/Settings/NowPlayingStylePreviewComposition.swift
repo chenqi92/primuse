@@ -394,7 +394,7 @@ private struct PreviewToolColumn: View {
         let face = NowPlayingBarColumnIcon(symbol: item.symbol, appearance: appearance, size: itemSize)
             .opacity(item.kind == .placeholder ? 0.6 : 1)
         if item.kind == .pane {
-            PlayerPaneToggle.glyph(isShowing: true, appearance: appearance, size: itemSize)
+            PlayerPaneToggle.glyph(isShowing: true, appearance: appearance, size: itemSize, inToolColumn: true)
         } else if let target = item.target {
             PreviewSlotCell(target: target, context: context, isEditable: item.isEditable, cornerRadius: itemSize / 2) {
                 face

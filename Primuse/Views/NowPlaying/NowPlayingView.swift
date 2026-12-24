@@ -3500,7 +3500,7 @@ struct NowPlayingView: View {
                         }
 
                         if showsColumnAirPlay {
-                            AirPlayButton(glyphFont: .system(size: itemSize * 0.4, weight: .semibold))
+                            AirPlayButton(glyphFont: NowPlayingBarColumnIcon.glyphFont(size: itemSize))
                                 .frame(width: itemSize * 0.62, height: itemSize * 0.62)
                                 .frame(width: itemSize, height: itemSize)
                         }
@@ -11652,7 +11652,7 @@ struct NowPlayingView: View {
 
     @ViewBuilder private func minimalLyricsTools(size: CGFloat, includesPlay: Bool = false) -> some View {
         if includesPlay {
-            transportPlayButton(diameter: size).buttonStyle(.plain)
+            NowPlayingBarColumnPlayButton(appearance: appearance, size: size)
         }
         controlButton(.singAlong, style: .column(size))
         NowPlayingLazyMenu {
@@ -11854,7 +11854,7 @@ struct NowPlayingView: View {
         case .glass:
             compactLandscapeAirPlayButton
         case .column(let itemSize):
-            AirPlayButton(glyphFont: .system(size: itemSize * 0.4, weight: .semibold))
+            AirPlayButton(glyphFont: NowPlayingBarColumnIcon.glyphFont(size: itemSize))
                 .frame(width: itemSize * 0.62, height: itemSize * 0.62)
                 .frame(width: itemSize, height: itemSize)
         case .header:

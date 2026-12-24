@@ -135,23 +135,27 @@ struct PlayerPaneToggle: View {
     let isShowing: Bool
     let appearance: NowPlayingAppearance
     var size: CGFloat = 44
+    /// 排在竖栏那一列里：和上下几颗半粗的图标(`NowPlayingBarColumnIcon`)一样大、一样粗、一样深。
+    var inToolColumn = false
     let action: () -> Void
 
-    static func glyph(isShowing: Bool, appearance: NowPlayingAppearance, size: CGFloat = 44) -> some View {
-        let width = min(19, size * 0.46)
-        let stroke = width * 0.075
+    static func glyph(
+        isShowing: Bool, appearance: NowPlayingAppearance, size: CGFloat = 44, inToolColumn: Bool = false
+    ) -> some View {
+        let width = inToolColumn ? size * 0.47 : min(19, size * 0.46)
+        let stroke = width * (inToolColumn ? 0.115 : 0.075)
         return RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
             .strokeBorder(lineWidth: stroke)
-            .frame(width: width, height: width * 0.76)
+            .frame(width: width, height: width * (inToolColumn ? 0.8 : 0.76))
             .overlay(alignment: .trailing) {
                 Rectangle().frame(width: stroke).padding(.trailing, width * 0.29)
             }
             .overlay {
                 Image(systemName: isShowing ? "chevron.forward" : "chevron.backward")
-                    .font(.system(size: width * 0.44, weight: .medium))
+                    .font(.system(size: width * 0.44, weight: inToolColumn ? .bold : .medium))
                     .padding(.trailing, width * 0.29)
             }
-            .foregroundStyle(appearance.secondary)
+            .foregroundStyle(inToolColumn ? NowPlayingBarColumnIcon.ink(appearance) : appearance.secondary)
             .frame(width: size, height: size)
             .contentShape(Rectangle())
             .accessibilityHidden(true)
@@ -159,7 +163,7 @@ struct PlayerPaneToggle: View {
 
     var body: some View {
         Button(action: action) {
-            Self.glyph(isShowing: isShowing, appearance: appearance, size: size)
+            Self.glyph(isShowing: isShowing, appearance: appearance, size: size, inToolColumn: inToolColumn)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("sidebar_toggle"))

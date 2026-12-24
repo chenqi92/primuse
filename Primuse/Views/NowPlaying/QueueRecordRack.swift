@@ -97,7 +97,8 @@ struct QueueRackBackdrop: View {
 struct QueueStyleButton: View {
     static let key = QueueView.recordRackKey
     var showsTitle = false
-    var inToolColumn = false
+    /// 和随机、循环几颗排在同一个胶囊里时给出，画得和它们一样大、一样粗。
+    var toolColumnAppearance: NowPlayingAppearance? = nil
     @AppStorage(Self.key) private var rack = false
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
 
@@ -117,9 +118,8 @@ struct QueueStyleButton: View {
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
-            } else if inToolColumn {
-                Image(systemName: symbol)
-                    .frame(width: 44, height: 44)
+            } else if let toolColumnAppearance {
+                NowPlayingBarColumnIcon(symbol: symbol, appearance: toolColumnAppearance, size: 44)
                     .contentShape(Rectangle())
             } else {
                 Label(title, systemImage: symbol).labelStyle(.iconOnly)

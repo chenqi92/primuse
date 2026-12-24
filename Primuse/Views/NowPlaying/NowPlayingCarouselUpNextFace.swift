@@ -111,10 +111,8 @@ private struct NowPlayingCarouselPlaybackModesCard: View {
             layout {
                 if showsModes { keys }
                 if showsQueue {
-                    QueueStyleButton(inToolColumn: true)
+                    QueueStyleButton(toolColumnAppearance: appearance)
                         .buttonStyle(.plain)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(appearance.primary)
                 }
             }
             .modifier(NowPlayingToolCapsule(appearance: appearance))
