@@ -183,11 +183,15 @@ extension AudioPlayerService {
         let initialAdvanceGeneration = playbackAdvancePolicy.generation
         // 旧版播客快照只存 ID, 从独立的队列文件补回元数据。
         let podcastSongs = PodcastPlaybackMemory.shared.songs()
-        // 曲库外的 Apple Music 歌(搜索点播、目录续播、专辑页补上的)同理。
-        let appleMusicCatalogSongs = AppleMusicCatalogPlaybackMemory.shared.songs()
         let store = playbackSessionStore
+        // 曲库里没有的歌(Apple Music 目录曲、服务器专辑页和在线搜索里还没入库的歌)同理。
+        let outsideLibrarySongs = SavedSongsOutsideLibrary(
+            await SongsOutsideLibraryMemory.shared.songs(beside: store.url),
+            startupSourceIDs: startupSourceIDs,
+            disabledSourceIDs: library?.disabledPlaybackSourceIDs ?? []
+        )
         let continuationStore = QueueContinuationStore(sessionStore: store)
-        let unattempted = InteractionFlag()
+        let obstacles = SessionRestoreObstacles()
         let preparationTask = Task<PreparedSessionRestoreWithTail?, Never>.detached(priority: .userInitiated) {
             var snapshot: PlaybackSessionSnapshot
             do {
@@ -199,6 +203,9 @@ extension AudioPlayerService {
             }
             if let savedStation = snapshot.radioStation {
                 let station = radioStations?.first(where: { $0.id == savedStation.id }) ?? savedStation
+                if !station.isDeleted, let sourceID = station.sourceID, startupSourceIDs?.contains(sourceID) == false {
+                    obstacles.sourceIsSwitchedOff.set()
+                }
                 guard !station.isDeleted,
                       station.sourceID.map({ startupSourceIDs?.contains($0) ?? true }) ?? true,
                       let plan = PlaybackSessionRestorationPolicy.plan(
@@ -242,17 +249,19 @@ extension AudioPlayerService {
                 reshapedLegacyQueue: restored.reshapedLegacyQueue,
                 loadFinishedAt: loadFinishedAt,
                 podcastSongs: podcastSongs,
-                appleMusicCatalogSongs: appleMusicCatalogSongs,
+                outsideLibrarySongs: outsideLibrarySongs,
                 library: library,
                 startupSourceIDs: startupSourceIDs,
-                unattempted: unattempted
+                obstacles: obstacles
             )
         }
         let preparedWithTail = await preparationTask.value
         guard let preparedWithTail else {
-            // 曲库答不上来(目录读不了)而没能试:库里的会话原样留着,稍后再试;不是「歌都没了」。
-            if unattempted.isSet {
+            // 不是「歌都没了」:曲库答不上来(目录读不了)的稍后再试,来源关着的等它重新打开。存着的会话原样留着。
+            if obstacles.keepsStoredSession {
                 playbackSessionRestoreLifecycle.completeWithoutAttempt(token: restoreToken)
+            }
+            if obstacles.libraryCouldNotAnswer.isSet {
                 scheduleUnattemptedSessionRestoreRetry(startupSourceIDs: startupSourceIDs, radioStations: radioStations)
             }
             return
@@ -347,9 +356,14 @@ extension AudioPlayerService {
             await registerAndScheduleDeferredQueueTail(
                 tail,
                 podcastSongs: podcastSongs,
-                appleMusicCatalogSongs: appleMusicCatalogSongs,
+                outsideLibrarySongs: outsideLibrarySongs.playable,
                 awaitsCompletion: awaitsTailBackfill
             )
+        }
+        if preparedWithTail.movedOffMissingSong {
+            // 停的不是上次听的那首:「打开 App 时继续播放」也不替用户把它放出来。
+            playbackSessionRestoreLifecycle.complete(token: restoreToken)
+            _ = takeRestoredSessionAutoplayDecision(enabled: false, isForeground: true)
         }
         let restoreFinishedAt = ProcessInfo.processInfo.systemUptime
         plog(String(
@@ -460,7 +474,6 @@ extension AudioPlayerService {
             return
         }
         if let overrideSnapshot = deferredPersistSessionSnapshotOverride(currentSong: song) {
-            if !isLiveRadio { rememberAppleMusicCatalogSongs(current: song) }
             submitPlaybackSessionPersistence(
                 .save(overrideSnapshot),
                 flushImmediately: flushImmediately,
@@ -494,7 +507,7 @@ extension AudioPlayerService {
             snapshotPendingOrder = nil
         }
 
-        if !isLiveRadio { rememberAppleMusicCatalogSongs(current: song) }
+        if !isLiveRadio { rememberSongsOutsideLibrary(current: song) }
 
         var podcastQueue = queueEntries.map(\.song).filter { PodcastPlaybackSong.isEpisode($0) }
         if PodcastPlaybackSong.isEpisode(song), !podcastQueue.contains(where: { $0.id == song.id }) {
@@ -1020,69 +1033,5 @@ extension AudioPlayerService {
             info.bookID ?? "",
         ]
         return fields.joined(separator: ",")
-    }
-}
-
-extension AudioPlayerService {
-    /// 队列里曲库外的 Apple Music 歌另存一份,冷启动恢复会话时才找得回来。
-    fileprivate func rememberAppleMusicCatalogSongs(current: Song) {
-        let sourceID = AppleMusicLibraryIdentity.sourceID
-        var seen = Set<String>()
-        var songs: [Song] = []
-        func consider(_ song: Song) {
-            guard song.sourceID == sourceID,
-                  seen.insert(song.id).inserted,
-                  library?.unobservedVisibleSong(id: song.id) == nil else { return }
-            songs.append(song)
-        }
-        for entry in queueEntries { consider(entry.song) }
-        consider(current)
-        AppleMusicCatalogPlaybackMemory.shared.remember(songs)
-    }
-}
-
-/// 队列里那几首曲库外的 Apple Music 歌,冷启动恢复播放会话时用。
-///
-/// 恢复只认曲库里的歌;这些目录曲不在曲库,把元数据另存一份小文件,恢复时同步读回来。
-/// 和 `PodcastPlaybackMemory` 一个道理。只在这批歌变了时才写。
-@MainActor
-final class AppleMusicCatalogPlaybackMemory {
-    static let shared = AppleMusicCatalogPlaybackMemory()
-    /// 续播一批十几首、专辑页一整张,几百首足够。
-    private static let limit = 300
-
-    private let url = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
-        .appendingPathComponent("Primuse/AppleMusic/now-playing-catalog-songs.json")
-    private var rememberedIDs: [String]?
-    private var writeTask: Task<Void, Never>?
-
-    func remember(_ songs: [Song]) {
-        let snapshot = Array(songs.prefix(Self.limit))
-        let ids = snapshot.map(\.id)
-        guard ids != rememberedIDs else { return }
-        rememberedIDs = ids
-        let url = url
-        let previous = writeTask
-        // 一次接一次地写,后到的那份不会被先发出的旧写入盖掉。
-        writeTask = Task.detached(priority: .utility) {
-            await previous?.value
-            guard !snapshot.isEmpty else {
-                try? FileManager.default.removeItem(at: url)
-                return
-            }
-            try? FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            try? data.write(to: url, options: .atomic)
-        }
-    }
-
-    /// 同步读:文件只有几百首的元数据。
-    func songs() -> [Song] {
-        guard let data = try? Data(contentsOf: url),
-              let songs = try? JSONDecoder().decode([Song].self, from: data) else { return [] }
-        return songs
     }
 }

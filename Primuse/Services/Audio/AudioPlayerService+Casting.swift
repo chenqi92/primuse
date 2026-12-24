@@ -2284,14 +2284,14 @@ extension AudioPlayerService {
         }
     }
 
-    /// Re-evaluate prepared queue work after an enable/disable state arrives
-    /// from this device or CloudKit. The durable queue is intentionally not
-    /// filtered: re-enabling a source makes its existing entries playable
-    /// again without rebuilding the user's order.
+    /// Re-evaluate prepared queue work after an enable/disable state arrives from this device or
+    /// CloudKit. The durable queue is intentionally not filtered: re-enabling a source makes its
+    /// existing entries playable again without rebuilding the user's order.
     func sourceAvailabilityDidChange(for sourceIDs: Set<String>) {
         guard !sourceIDs.isEmpty,
               currentSong.map({ sourceIDs.contains($0.sourceID) }) == true
                 || queueEntries.contains(where: { sourceIDs.contains($0.song.sourceID) }) else {
+            retrySessionRestoreAfterSourceChange()
             return
         }
         invalidatePreparedQueueSuccessor()

@@ -257,11 +257,38 @@ extension AudioPlayerService {
         }
     }
 
+    /// 存着的队列一首都接不上时再问一句:这些歌是不是还在,只是来源关着。问不出来按「还在」算,会话先留着。
+    static func hasSwitchedOffSongs(
+        ids: Set<String>,
+        outsideLibrarySongs: SavedSongsOutsideLibrary,
+        library: MusicLibrary?
+    ) async -> Bool {
+        if outsideLibrarySongs.unavailableIDs.contains(where: { ids.contains($0) }) { return true }
+        guard let library else { return false }
+        if let saved = await library.prepareStartupSavedQueue(ids: Array(ids)) { return !saved.isEmpty }
+        guard library.isUsable else { return true }
+        let rows = await catalogPlayableSongs(ids: ids, library: library, visibility: .includingDisabledSources)
+        return rows?.isEmpty != true
+    }
+
+    /// 上次没接上是因为来源关着:有来源开关变了,播放器又还空着,就再试一次(停着,不自动开始放)。
+    func retrySessionRestoreAfterSourceChange() {
+        guard currentSong == nil, playbackSessionRestoreLifecycle.restoreCouldNotBeAttempted else { return }
+        Task { @MainActor [weak self] in
+            let services = AppServices.shared
+            await self?.restorePlaybackSessionIfAvailable(
+                startupSourceIDs: Set(services.sourcesStore.sources.filter(\.isEnabled).map(\.id)),
+                radioStations: services.radioStationsStore.allStations
+            )
+        }
+    }
+
     static let unattemptedSessionRestoreRetryDelays: [Duration] = [.seconds(3), .seconds(10), .seconds(30), .seconds(60)]
 
     /// 没能试的会话恢复(曲库答不上来)在同一次启动里隔一阵再试几次;目录一能读就接上。只由第一次没能试的那一轮排,
     /// 重试自己再没能试时不再另起一条。到时已经有人在放别的、或者恢复已经看过会话,就停。
     func scheduleUnattemptedSessionRestoreRetry(startupSourceIDs: Set<String>?, radioStations: [RadioStation]?) {
+        plog("Playback session restore postponed: the library could not answer (retries=\(playbackSessionRestoreLifecycle.unattemptedRetries))")
         guard playbackSessionRestoreLifecycle.unattemptedRetries == 0 else { return }
         Task { @MainActor [weak self] in
             for delay in Self.unattemptedSessionRestoreRetryDelays {
@@ -270,5 +297,163 @@ extension AudioPlayerService {
                 await self.restorePlaybackSessionIfAvailable(startupSourceIDs: startupSourceIDs, radioStations: radioStations)
             }
         }
+    }
+}
+
+// MARK: - Queue songs the library does not hold
+
+extension AudioPlayerService {
+    /// 队列里曲库没有的歌另存一份,冷启动恢复会话时才找得回来:Apple Music 目录曲,
+    /// 服务器专辑页和在线搜索里还没入库的歌。播客另有自己的一份,DLNA 投来的不留。
+    func rememberSongsOutsideLibrary(current: Song) {
+        let isQueued = queueEntries.indices.contains(currentIndex)
+        var songs: [Song] = isQueued && queueEntries[currentIndex].song.id == current.id ? [] : [current]
+        // 从眼前这一百首排起:超过上限时留下的是正在听的这一段。
+        let start = isQueued ? currentIndex - currentIndex % 100 : 0
+        songs += queueEntries[start...].map(\.song)
+        songs += queueEntries[..<start].map(\.song)
+        songs.removeAll { isExternalURLItem($0) }
+        let lookup = library?.lookupOutsideTheModel
+        // 曲库此刻答不上来:整条都是 Apple Music 的照存;混着别的就不动原来那份,等下一次存会话时再问。
+        if lookup == nil, songs.contains(where: { $0.sourceID != AppleMusicLibraryIdentity.sourceID }) { return }
+        SongsOutsideLibraryMemory.shared.remember(songs, notIn: lookup, of: library, beside: playbackSessionStore.url)
+    }
+}
+
+/// 恢复会话时读回来的那几首曲库外的歌,按来源此刻能不能用分开:来源关着、或者还不认识的不接,但也不算没了。
+struct SavedSongsOutsideLibrary: Sendable {
+    // crash-pattern: allow library-array-property 只有存着的那条队列里曲库外的歌,至多 SongsOutsideLibraryMemory.limit(300)首
+    let playable: [Song]
+    let unavailableIDs: [String]
+
+    init(_ songs: [Song], startupSourceIDs: Set<String>?, disabledSourceIDs: Set<String>) {
+        func isAvailable(_ song: Song) -> Bool {
+            // Apple Music 目录曲不看来源开关:没加 Apple Music 音乐源也能搜能放。
+            if song.sourceID == AppleMusicLibraryIdentity.sourceID { return true }
+            return !disabledSourceIDs.contains(song.sourceID)
+                && startupSourceIDs?.contains(song.sourceID) != false
+        }
+        playable = songs.filter { isAvailable($0) }
+        unavailableIDs = songs.filter { !isAvailable($0) }.map(\.id)
+    }
+
+    /// 这些歌是不是全在这一份里,不用问曲库。
+    func covers(_ ids: Set<String>) -> Bool {
+        ids.isSubset(of: playable.map(\.id))
+    }
+}
+
+/// 队列里曲库没有的那几首歌,冷启动恢复播放会话时用。
+///
+/// 恢复只认曲库里的歌;这些歌不在曲库,把元数据另存一份小文件,恢复时读回来。
+/// 和 `PodcastPlaybackMemory` 一个道理。在不在曲库到主线程外按 id 一次问清,这批歌变了才写。
+@MainActor
+final class SongsOutsideLibraryMemory {
+    static let shared = SongsOutsideLibraryMemory()
+    /// 续播一批十几首、专辑页一整张,几百首足够。
+    private nonisolated static let limit = 300
+    /// 一次问这么多首:按 id 的读连接主线程也在用,不一口气占住它。
+    private nonisolated static let lookupBatch = 100
+
+    private struct Question: Equatable {
+        let url: URL
+        let ids: [String]
+        /// 两本删除账的版本:别的设备删掉的歌同步过来时不发通知,账变了就重新问。
+        let removals: [UInt64]
+    }
+
+    private struct Saved: Equatable, Sendable {
+        let url: URL
+        let ids: Set<String>
+    }
+
+    private var asked: Question?
+    private var writeTask: Task<Saved?, Never>?
+
+    /// 跟会话文件放在一起(沿用原来只存 Apple Music 目录曲的那个文件)。
+    private nonisolated static func fileURL(beside sessionURL: URL) -> URL {
+        sessionURL.deletingLastPathComponent().appendingPathComponent("AppleMusic/now-playing-catalog-songs.json")
+    }
+
+    /// `lookup` 为 nil 时这批歌都按不在曲库里算。用户删掉的、从本机移除的歌也不在曲库里:还挂在队列里也不存,
+    /// 免得下次打开又回来。
+    func remember(
+        _ songs: [Song], notIn lookup: LibraryCatalogSongLookup?, of library: MusicLibrary?, beside sessionURL: URL
+    ) {
+        let url = Self.fileURL(beside: sessionURL)
+        let question = Question(
+            url: url, ids: songs.map(\.id),
+            removals: [library?.deletedSongIdentitiesRevision ?? 0, library?.deviceLocalExclusionRevision ?? 0]
+        )
+        guard asked != question else { return }
+        asked = question
+        let tombstones = library?.deletedSongIdentities ?? []
+        let exclusions = library?.deviceLocalExcludedSongIdentities ?? []
+        var prefixes: [String: String] = [:]
+        for sourceID in Set(songs.map(\.sourceID)) {
+            prefixes[sourceID] = library?.sourceIdentityResolver?(sourceID)
+        }
+        let sourcePrefixes = prefixes
+        let previous = writeTask
+        // 一次接一次地写,后到的那份不会被先发出的旧写入盖掉。
+        writeTask = Task.detached(priority: .utility) { [weak self] in
+            let saved = await previous?.value
+            var seen = Set<String>()
+            let candidates = songs.filter { song in
+                guard seen.insert(song.id).inserted else { return false }
+                return song.sourceID == AppleMusicLibraryIdentity.sourceID
+                    || LibrarySongAdmissionPolicy.verdict(
+                        for: song, prefix: sourcePrefixes[song.sourceID],
+                        tombstones: tombstones, deviceExclusions: exclusions
+                    ) == .admitted
+            }
+            var outside: [Song] = []
+            do {
+                if let lookup {
+                    for start in stride(from: 0, to: candidates.count, by: Self.lookupBatch) {
+                        let batch = Array(candidates[start..<min(start + Self.lookupBatch, candidates.count)])
+                        for (song, sourceID) in zip(batch, try lookup.sourceIDs(ids: batch.map(\.id))) where sourceID == nil {
+                            outside.append(song)
+                        }
+                    }
+                } else {
+                    outside = candidates
+                }
+            } catch {
+                // 曲库中途答不了:原来那份不动,下一次存会话时再问。
+                await self?.forgetAsked()
+                return saved
+            }
+            let kept = Array(outside.prefix(Self.limit))
+            let next = Saved(url: url, ids: Set(kept.map(\.id)))
+            guard next != saved else { return saved }
+            guard !kept.isEmpty else {
+                try? FileManager.default.removeItem(at: url)
+                return next
+            }
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(kept).write(to: url, options: .atomic)
+                return next
+            } catch {
+                plog("Queue songs outside the library could not be saved: \(error.localizedDescription)")
+                await self?.forgetAsked()
+                return saved
+            }
+        }
+    }
+
+    private func forgetAsked() { asked = nil }
+
+    /// 文件只有几百首的元数据,也不在主线程上读。
+    func songs(beside sessionURL: URL) async -> [Song] {
+        let url = Self.fileURL(beside: sessionURL)
+        let pending = writeTask
+        return await Task.detached(priority: .userInitiated) {
+            _ = await pending?.value
+            guard let data = try? Data(contentsOf: url),
+                  let songs = try? JSONDecoder().decode([Song].self, from: data) else { return [] }
+            return songs
+        }.value
     }
 }

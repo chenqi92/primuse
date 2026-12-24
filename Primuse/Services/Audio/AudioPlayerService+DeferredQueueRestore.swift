@@ -13,6 +13,18 @@ struct DeferredQueueTailContext: Sendable {
 struct PreparedSessionRestoreWithTail: Sendable {
     let prepared: PreparedPlaybackSessionRestore
     let tail: DeferredQueueTailContext?
+    /// 上次停着的那首接不上了,停的是它后面的一首:不是用户上次听的歌,不自动开始放。
+    var movedOffMissingSong = false
+}
+
+/// 这一次没能把存着的会话接上,但不是歌没了:会话文件要留着。
+struct SessionRestoreObstacles: Sendable {
+    /// 曲库读不了,答不上来。隔一阵再试。
+    let libraryCouldNotAnswer = InteractionFlag()
+    /// 歌都还在,只是来源关着或者还不认识。来源重新打开时再试,或者留给下次启动。
+    let sourceIsSwitchedOff = InteractionFlag()
+
+    var keepsStoredSession: Bool { libraryCouldNotAnswer.isSet || sourceIsSwitchedOff.isSet }
 }
 
 @MainActor
@@ -44,10 +56,10 @@ extension AudioPlayerService {
         reshapedLegacyQueue: Bool,
         loadFinishedAt: TimeInterval,
         podcastSongs: [Song],
-        appleMusicCatalogSongs: [Song],
+        outsideLibrarySongs: SavedSongsOutsideLibrary,
         library: MusicLibrary?,
         startupSourceIDs: Set<String>?,
-        unattempted: InteractionFlag
+        obstacles: SessionRestoreObstacles
     ) async -> PreparedSessionRestoreWithTail? {
         if snapshot.queueSongIDs.count <= deferredQueueThreshold {
             let lookupIDs = Set(snapshot.queueSongIDs)
@@ -55,45 +67,34 @@ extension AudioPlayerService {
                 ids: lookupIDs,
                 snapshotPodcastQueue: snapshot.podcastQueue,
                 podcastSongs: podcastSongs,
-                appleMusicCatalogSongs: []
+                outsideLibrarySongs: []
             )
             let missingIDs = lookupIDs.subtracting(playableSongsByID.keys)
             if let library, !missingIDs.isEmpty {
                 let lookup = await restoreLookupSongs(ids: missingIDs, library: library, startupSourceIDs: startupSourceIDs)
-                if lookup.catalogCouldNotAnswer { unattempted.set() }
+                if lookup.catalogCouldNotAnswer { obstacles.libraryCouldNotAnswer.set() }
+                // 曲库一首都没答上来:只拿另存的那几首接会把整条队列顶掉,留着稍后再试。
+                if lookup.catalogCouldNotAnswer, lookup.songs.isEmpty, !outsideLibrarySongs.covers(missingIDs) { return nil }
                 for song in lookup.songs { playableSongsByID[song.id] = song }
             }
             for (id, song) in collectMemorySongs(
                 ids: lookupIDs,
                 snapshotPodcastQueue: nil,
                 podcastSongs: [],
-                appleMusicCatalogSongs: appleMusicCatalogSongs
+                outsideLibrarySongs: outsideLibrarySongs.playable
             ) where playableSongsByID[id] == nil {
                 playableSongsByID[id] = song
             }
-            guard let plan = PlaybackSessionRestorationPolicy.plan(
+            return await restoreWholeQueue(
                 snapshot: snapshot,
-                availableSongIDs: Set(playableSongsByID.keys)
-            ) else {
-                plog("⚠️ Playback session ignored because its current track is unavailable or invalid")
-                return nil
-            }
-            let planFinishedAt = ProcessInfo.processInfo.systemUptime
-            let entries = plan.queueSongIDs.compactMap { songID in
-                playableSongsByID[songID].map { QueueEntry(song: $0) }
-            }
-            guard entries.count == plan.queueSongIDs.count,
-                  entries.indices.contains(plan.currentIndex) else { return nil }
-            let prepared = PreparedPlaybackSessionRestore(
-                plan: plan,
-                entries: entries,
                 continuation: continuation,
                 reshapedLegacyQueue: reshapedLegacyQueue,
                 loadFinishedAt: loadFinishedAt,
-                planFinishedAt: planFinishedAt,
-                lookupFinishedAt: ProcessInfo.processInfo.systemUptime
+                playableSongsByID: playableSongsByID,
+                outsideLibrarySongs: outsideLibrarySongs,
+                library: library,
+                obstacles: obstacles
             )
-            return PreparedSessionRestoreWithTail(prepared: prepared, tail: nil)
         }
 
         let priorityIndices = deferredPriorityIndices(in: snapshot)
@@ -102,63 +103,51 @@ extension AudioPlayerService {
             ids: priorityIDs,
             snapshotPodcastQueue: snapshot.podcastQueue,
             podcastSongs: podcastSongs,
-            appleMusicCatalogSongs: []
+            outsideLibrarySongs: []
         )
         let missingPriorityIDs = priorityIDs.subtracting(playableSongsByID.keys)
         if let library, !missingPriorityIDs.isEmpty {
             let lookup = await restoreLookupSongs(ids: missingPriorityIDs, library: library, startupSourceIDs: startupSourceIDs)
-            if lookup.catalogCouldNotAnswer { unattempted.set() }
+            if lookup.catalogCouldNotAnswer { obstacles.libraryCouldNotAnswer.set() }
+            if lookup.catalogCouldNotAnswer, lookup.songs.isEmpty, !outsideLibrarySongs.covers(missingPriorityIDs) { return nil }
             for song in lookup.songs { playableSongsByID[song.id] = song }
         }
         for (id, song) in collectMemorySongs(
             ids: priorityIDs,
             snapshotPodcastQueue: nil,
             podcastSongs: [],
-            appleMusicCatalogSongs: appleMusicCatalogSongs
+            outsideLibrarySongs: outsideLibrarySongs.playable
         ) where playableSongsByID[id] == nil {
             playableSongsByID[id] = song
         }
 
         // Current track missing from catalog cannot safely slice only ±20: fall back to full lookup.
         if playableSongsByID[snapshot.currentSongID] == nil {
-            guard !unattempted.isSet else { return nil }
+            guard !obstacles.libraryCouldNotAnswer.isSet else { return nil }
             let remainingIDs = Set(snapshot.queueSongIDs).subtracting(playableSongsByID.keys)
             if let library, !remainingIDs.isEmpty {
                 let lookup = await restoreLookupSongs(ids: remainingIDs, library: library, startupSourceIDs: startupSourceIDs)
-                if lookup.catalogCouldNotAnswer { unattempted.set() }
+                if lookup.catalogCouldNotAnswer { obstacles.libraryCouldNotAnswer.set() }
                 for song in lookup.songs { playableSongsByID[song.id] = song }
             }
             for (id, song) in collectMemorySongs(
                 ids: Set(snapshot.queueSongIDs),
                 snapshotPodcastQueue: nil,
                 podcastSongs: [],
-                appleMusicCatalogSongs: appleMusicCatalogSongs
+                outsideLibrarySongs: outsideLibrarySongs.playable
             ) where playableSongsByID[id] == nil {
                 playableSongsByID[id] = song
             }
-            guard let plan = PlaybackSessionRestorationPolicy.plan(
+            return await restoreWholeQueue(
                 snapshot: snapshot,
-                availableSongIDs: Set(playableSongsByID.keys)
-            ) else {
-                plog("⚠️ Playback session ignored because its current track is unavailable or invalid")
-                return nil
-            }
-            let planFinishedAt = ProcessInfo.processInfo.systemUptime
-            let entries = plan.queueSongIDs.compactMap { songID in
-                playableSongsByID[songID].map { QueueEntry(song: $0) }
-            }
-            guard entries.count == plan.queueSongIDs.count,
-                  entries.indices.contains(plan.currentIndex) else { return nil }
-            let prepared = PreparedPlaybackSessionRestore(
-                plan: plan,
-                entries: entries,
                 continuation: continuation,
                 reshapedLegacyQueue: reshapedLegacyQueue,
                 loadFinishedAt: loadFinishedAt,
-                planFinishedAt: planFinishedAt,
-                lookupFinishedAt: ProcessInfo.processInfo.systemUptime
+                playableSongsByID: playableSongsByID,
+                outsideLibrarySongs: outsideLibrarySongs,
+                library: library,
+                obstacles: obstacles
             )
-            return PreparedSessionRestoreWithTail(prepared: prepared, tail: nil)
         }
 
         let compact = compactPrioritySnapshot(
@@ -171,7 +160,7 @@ extension AudioPlayerService {
                 snapshot: compact.snapshot,
                 availableSongIDs: Set(playableSongsByID.keys)
               ) else {
-            plog("⚠️ Playback session ignored because its current track is unavailable or invalid")
+            plog("Playback session ignored: the stored queue is inconsistent (queue=\(snapshot.queueSongIDs.count))")
             return nil
         }
         let planFinishedAt = ProcessInfo.processInfo.systemUptime
@@ -206,10 +195,63 @@ extension AudioPlayerService {
         return PreparedSessionRestoreWithTail(prepared: prepared, tail: tail)
     }
 
+    /// 整条队列都按 id 问过之后怎么接:停着的那首在,就照原样;曲库答得清清楚楚、只少了那一首,
+    /// 就停到后面最近一首能放的开头;一首都接不上时,分清歌是真没了还是来源关着。
+    private static func restoreWholeQueue(
+        snapshot: PlaybackSessionSnapshot,
+        continuation: QueueContinuation?,
+        reshapedLegacyQueue: Bool,
+        loadFinishedAt: TimeInterval,
+        playableSongsByID: [String: Song],
+        outsideLibrarySongs: SavedSongsOutsideLibrary,
+        library: MusicLibrary?,
+        obstacles: SessionRestoreObstacles
+    ) async -> PreparedSessionRestoreWithTail? {
+        let availableSongIDs = Set(playableSongsByID.keys)
+        let queueCount = snapshot.queueSongIDs.count
+        let currentIsMissing = !availableSongIDs.contains(snapshot.currentSongID)
+        // 曲库没答全的时候,「找不到」不作数。
+        if currentIsMissing, obstacles.libraryCouldNotAnswer.isSet { return nil }
+        let placed = snapshot.movingOffMissingCurrentSong(availableSongIDs: availableSongIDs)
+        guard let plan = PlaybackSessionRestorationPolicy.plan(
+            snapshot: placed,
+            availableSongIDs: availableSongIDs
+        ) else {
+            if availableSongIDs.isEmpty, await hasSwitchedOffSongs(
+                ids: Set(snapshot.queueSongIDs), outsideLibrarySongs: outsideLibrarySongs, library: library
+            ) {
+                obstacles.sourceIsSwitchedOff.set()
+                plog("Playback session kept for later: its source is off or not known yet (queue=\(queueCount))")
+            } else {
+                plog("Playback session ignored: its songs are gone or the queue is inconsistent (queue=\(queueCount) found=\(availableSongIDs.count))")
+            }
+            return nil
+        }
+        let planFinishedAt = ProcessInfo.processInfo.systemUptime
+        let entries = plan.queueSongIDs.compactMap { songID in
+            playableSongsByID[songID].map { QueueEntry(song: $0) }
+        }
+        guard entries.count == plan.queueSongIDs.count,
+              entries.indices.contains(plan.currentIndex) else { return nil }
+        if currentIsMissing {
+            plog("Playback session moved off a missing track: index=\(snapshot.currentIndex)->\(placed.currentIndex) queue=\(queueCount) found=\(entries.count)")
+        }
+        let prepared = PreparedPlaybackSessionRestore(
+            plan: plan,
+            entries: entries,
+            continuation: continuation,
+            reshapedLegacyQueue: reshapedLegacyQueue,
+            loadFinishedAt: loadFinishedAt,
+            planFinishedAt: planFinishedAt,
+            lookupFinishedAt: ProcessInfo.processInfo.systemUptime
+        )
+        return PreparedSessionRestoreWithTail(prepared: prepared, tail: nil, movedOffMissingSong: currentIsMissing)
+    }
+
     func registerAndScheduleDeferredQueueTail(
         _ tail: DeferredQueueTailContext,
         podcastSongs: [Song],
-        appleMusicCatalogSongs: [Song],
+        outsideLibrarySongs: [Song],
         awaitsCompletion: Bool
     ) async {
         let playerKey = ObjectIdentifier(self)
@@ -234,7 +276,7 @@ extension AudioPlayerService {
             await performDeferredQueueTailBackfill(
                 tail,
                 podcastSongs: podcastSongs,
-                appleMusicCatalogSongs: appleMusicCatalogSongs,
+                outsideLibrarySongs: outsideLibrarySongs,
                 expectedGeneration: expectedGeneration,
                 expectedIdentity: expectedIdentity,
                 waitsForScrollSettle: false
@@ -247,7 +289,7 @@ extension AudioPlayerService {
             await self.performDeferredQueueTailBackfill(
                 tail,
                 podcastSongs: podcastSongs,
-                appleMusicCatalogSongs: appleMusicCatalogSongs,
+                outsideLibrarySongs: outsideLibrarySongs,
                 expectedGeneration: expectedGeneration,
                 expectedIdentity: expectedIdentity,
                 waitsForScrollSettle: true
@@ -302,7 +344,7 @@ extension AudioPlayerService {
     private func performDeferredQueueTailBackfill(
         _ tail: DeferredQueueTailContext,
         podcastSongs: [Song],
-        appleMusicCatalogSongs: [Song],
+        outsideLibrarySongs: [Song],
         expectedGeneration: Int,
         expectedIdentity: UUID,
         waitsForScrollSettle: Bool
@@ -321,7 +363,7 @@ extension AudioPlayerService {
                 ids: allIDs,
                 snapshotPodcastQueue: tail.fullSnapshot.podcastQueue,
                 podcastSongs: podcastSongs,
-                appleMusicCatalogSongs: []
+                outsideLibrarySongs: []
             ) where resolvedSongs[id] == nil {
                 resolvedSongs[id] = song
             }
@@ -346,7 +388,7 @@ extension AudioPlayerService {
                 ids: allIDs,
                 snapshotPodcastQueue: nil,
                 podcastSongs: [],
-                appleMusicCatalogSongs: appleMusicCatalogSongs
+                outsideLibrarySongs: outsideLibrarySongs
             ) where resolvedSongs[id] == nil {
                 resolvedSongs[id] = song
             }
@@ -577,14 +619,14 @@ extension AudioPlayerService {
         ids: Set<String>,
         snapshotPodcastQueue: [Song]?,
         podcastSongs: [Song],
-        appleMusicCatalogSongs: [Song]
+        outsideLibrarySongs: [Song]
     ) -> [String: Song] {
         var result: [String: Song] = [:]
         for song in snapshotPodcastQueue ?? podcastSongs
         where ids.contains(song.id) && PodcastPlaybackSong.isEpisode(song) {
             result[song.id] = song
         }
-        for song in appleMusicCatalogSongs
+        for song in outsideLibrarySongs
         where ids.contains(song.id) && result[song.id] == nil {
             result[song.id] = song
         }

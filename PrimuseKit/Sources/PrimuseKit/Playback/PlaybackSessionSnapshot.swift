@@ -88,9 +88,9 @@ public struct PlaybackSessionRestoreLifecycle: Equatable, Sendable {
     private var generation: UInt64 = 0
     private var receivedTransportIntent = false
     private var decidedLaunchAutoplay = false
-    /// The restore could not be attempted because the library could not answer (unreadable
-    /// catalog), as opposed to having looked and found nothing playable. The stored session is
-    /// then still the user's, so an empty player must not clear it.
+    /// The restore could not be attempted because the library could not answer (unreadable catalog)
+    /// or the songs' source is switched off, as opposed to having looked and found the songs gone.
+    /// The stored session is then still the user's, so an empty player must not clear it.
     public private(set) var restoreCouldNotBeAttempted = false
     /// How many times a restore that could not be attempted was started again.
     public private(set) var unattemptedRetries = 0
@@ -118,7 +118,7 @@ public struct PlaybackSessionRestoreLifecycle: Equatable, Sendable {
         return generation
     }
 
-    /// Ends a restore that could not look at the stored session (the library could not answer).
+    /// Ends a restore that could not use the stored session yet (unreadable library, source off).
     /// The stored session stays protected from the empty-player clear until a restore has looked
     /// at it or the user has started something else.
     public mutating func completeWithoutAttempt(token: UInt64) {

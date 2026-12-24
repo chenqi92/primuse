@@ -579,10 +579,6 @@ final class QueueWindowPlayerTests: XCTestCase {
 
     @MainActor
     private func restorePausedAppleMusicQueue(at time: TimeInterval) async throws -> AudioPlayerService {
-        let savedCatalog = AppleMusicCatalogPlaybackMemory.shared.songs()
-        addTeardownBlock { @MainActor in
-            AppleMusicCatalogPlaybackMemory.shared.remember(savedCatalog)
-        }
         let sourceID = AppleMusicLibraryIdentity.sourceID
         let catalog = (0..<649).map { index in
             Song(id: "restored-am-\(index)", title: "Track \(index)", duration: 180, fileFormat: .m4a,

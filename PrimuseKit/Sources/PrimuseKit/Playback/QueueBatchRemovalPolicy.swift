@@ -100,3 +100,34 @@ public enum QueueBatchRemovalPolicy {
         )
     }
 }
+
+extension PlaybackSessionSnapshot {
+    /// 上次停着的那首已经问清楚接不上了(不是曲库一时答不上来):改停在它后面最近一首能放的歌的开头。
+    ///
+    /// 随机开着就按随机的先后往后找,找到末尾再从头找。停着的那首还在、整条队列一首都接不上,
+    /// 或者快照自己就对不上时原样返回,由 `PlaybackSessionRestorationPolicy.plan` 去判断。
+    public func movingOffMissingCurrentSong(availableSongIDs: Set<String>) -> PlaybackSessionSnapshot {
+        guard queueSongIDs.indices.contains(currentIndex),
+              queueSongIDs[currentIndex] == currentSongID,
+              !availableSongIDs.contains(currentSongID) else { return self }
+
+        let order = shuffleEnabled && !shuffledIndices.isEmpty ? shuffledIndices : Array(queueSongIDs.indices)
+        let following = order.firstIndex(of: currentIndex).map { $0 + 1 } ?? 0
+        var candidates = Array(order.dropFirst(following))
+        candidates.append(contentsOf: order.prefix(following))
+        // 一轮随机可能只剩后来续上的歌:这一轮里都接不上时,再按队列的先后找。
+        candidates.append(contentsOf: queueSongIDs.indices)
+        guard let index = candidates.first(where: { candidate in
+            queueSongIDs.indices.contains(candidate) && availableSongIDs.contains(queueSongIDs[candidate])
+        }) else { return self }
+
+        var moved = self
+        moved.currentIndex = index
+        moved.currentSongID = queueSongIDs[index]
+        moved.currentTime = 0
+        moved.duration = 0
+        moved.isAtTrackEnd = false
+        moved.shufflePosition = shuffledIndices.firstIndex(of: index) ?? 0
+        return moved
+    }
+}

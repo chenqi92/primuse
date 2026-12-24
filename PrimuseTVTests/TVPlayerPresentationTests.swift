@@ -435,12 +435,20 @@ final class TVPlayerShelfQueueTests: XCTestCase {
         XCTAssertEqual(store.currentSongID, "shelf-b")
     }
 
+    func testMissingSavedSongStopsTheRestoredQueueAtTheNextOne() async throws {
+        let store = try await makeStore(queue: ["gone", "shelf-a", "shelf-b"], missing: ["gone"], restored: "shelf-a")
+        XCTAssertEqual(store.queueSongIDs, ["shelf-a", "shelf-b"])
+        XCTAssertEqual(store.queueIndex, 0)
+        XCTAssertFalse(store.isPlaying)
+    }
+
     /// Restores a paused session at the first song, so the queue order is fixed instead of random.
     ///
     /// Each teardown block is added as soon as there is something to clean up, so it also runs when the
     /// rest of the setup or the test throws. They run last to first: stop playback, close the catalog,
     /// then remove the files and defaults.
-    private func makeStore(queue: [String], shuffledIndices: [Int] = []) async throws -> TVStore {
+    private func makeStore(queue: [String], shuffledIndices: [Int] = [], missing: Set<String> = [],
+                           restored: String? = nil) async throws -> TVStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let defaultsName = "TVPlayerShelfQueueTests.\(UUID().uuidString)"
         addTeardownBlock {
@@ -463,7 +471,7 @@ final class TVPlayerShelfQueueTests: XCTestCase {
             await library.stopCatalogMirror()
             catalog?.close()
         }
-        library.addSongs(Set(queue).sorted().map { id in
+        library.addSongs(Set(queue).subtracting(missing).sorted().map { id in
             Song(id: id, title: "Track \(id)", duration: 240, fileFormat: .mp3,
                  filePath: "/\(id).mp3", sourceID: source.id)
         })
@@ -479,7 +487,7 @@ final class TVPlayerShelfQueueTests: XCTestCase {
             store.engine.stop()
         }
         await store.prepareLocalLibrary()
-        XCTAssertEqual(store.currentSongID, queue[0])
+        XCTAssertEqual(store.currentSongID, restored ?? queue[0])
         return store
     }
 }

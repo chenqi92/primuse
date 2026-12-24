@@ -130,6 +130,63 @@ struct PlaybackSessionSnapshotTests {
         ) == nil)
     }
 
+    @Test("A missing current track moves to the nearest following available song, from its beginning")
+    func movesOffTheMissingCurrentTrack() throws {
+        var snapshot = makeSnapshot()
+        snapshot.queueSongIDs = ["first", "second", "current", "fourth", "fifth"]
+        snapshot.currentIndex = 2
+        snapshot.shuffleEnabled = false
+        snapshot.shuffledIndices = []
+        snapshot.shufflePosition = 0
+        snapshot.pendingNextShuffleIndices = nil
+        snapshot.isAtTrackEnd = true
+        let available: Set<String> = ["first", "second", "fifth"]
+
+        let moved = snapshot.movingOffMissingCurrentSong(availableSongIDs: available)
+        let plan = try #require(PlaybackSessionRestorationPolicy.plan(snapshot: moved, availableSongIDs: available))
+
+        #expect(plan.queueSongIDs == ["first", "second", "fifth"])
+        #expect(plan.currentIndex == 2)
+        #expect(plan.currentTime == 0)
+        #expect(!plan.isAtTrackEnd)
+        #expect(!plan.shouldStartPlayback)
+
+        // Nothing follows it: go round to the start, as repeat-all would.
+        let wrapped = snapshot.movingOffMissingCurrentSong(availableSongIDs: ["second"])
+        #expect(wrapped.currentSongID == "second")
+        #expect(wrapped.currentIndex == 1)
+    }
+
+    @Test("Under shuffle the following song is the next one of the shuffled round")
+    func movesOffTheMissingCurrentTrackInShuffleOrder() throws {
+        var snapshot = makeSnapshot()
+        snapshot.queueSongIDs = ["a", "b", "c", "d"]
+        snapshot.currentSongID = "b"
+        snapshot.currentIndex = 1
+        snapshot.shuffledIndices = [2, 1, 3, 0]
+        snapshot.shufflePosition = 1
+        snapshot.pendingNextShuffleIndices = nil
+        let available: Set<String> = ["a", "c", "d"]
+
+        let moved = snapshot.movingOffMissingCurrentSong(availableSongIDs: available)
+        let plan = try #require(PlaybackSessionRestorationPolicy.plan(snapshot: moved, availableSongIDs: available))
+
+        #expect(plan.queueSongIDs == ["a", "c", "d"])
+        #expect(plan.queueSongIDs[plan.currentIndex] == "d")
+        #expect(plan.shuffledIndices.map { plan.queueSongIDs[$0] } == ["c", "d", "a"])
+        #expect(plan.shufflePosition == 1)
+    }
+
+    @Test("A present current track, an empty queue and an inconsistent snapshot are left alone")
+    func keepsTheSnapshotWhenThereIsNothingToMove() {
+        let snapshot = makeSnapshot()
+        #expect(snapshot.movingOffMissingCurrentSong(availableSongIDs: ["current"]) == snapshot)
+        #expect(snapshot.movingOffMissingCurrentSong(availableSongIDs: []) == snapshot)
+        var inconsistent = snapshot
+        inconsistent.currentIndex = 0
+        #expect(inconsistent.movingOffMissingCurrentSong(availableSongIDs: ["third"]) == inconsistent)
+    }
+
     @Test("Launch empty state cannot delete the snapshot before restoration")
     func preservesSnapshotUntilRestoreCompletes() throws {
         let directory = FileManager.default.temporaryDirectory

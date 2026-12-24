@@ -8842,9 +8842,9 @@ extension TVStore {
             snapshot = restored.snapshot
             let continuation = restored.continuation
             let reshapedLegacyQueue = restored.reshapedLegacyQueue
+            let available = Set(snapshot.queueSongIDs.filter { library.visibleSong(id: $0) != nil })
             guard let plan = PlaybackSessionRestorationPolicy.plan(
-                snapshot: snapshot,
-                availableSongIDs: Set(snapshot.queueSongIDs.filter { library.visibleSong(id: $0) != nil })
+                snapshot: snapshot.movingOffMissingCurrentSong(availableSongIDs: available), availableSongIDs: available
             ) else { return }
             queueContinuation = continuation
             if reshapedLegacyQueue { persistQueueContinuation() }
