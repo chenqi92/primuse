@@ -15342,28 +15342,20 @@ final class SystemVolumeTrackView: UIView {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         let width = abs(end.x - start.x)
         guard width > 0 else { return }
-        let (height, knob, effectiveOpacity) = trackAppearance
         let filledWidth = width * fraction
         let direction: CGFloat = end.x >= start.x ? 1 : -1
-        let scale = contentScaleFactor
+        // 各部分画多大、画在哪都由 `VolumeTrackGeometry` 给，这里不再取整。
+        let geometry = trackGeometry(start: start, isMirrored: direction < 0)
+        let heights = style.heightExtent(reduceMotion: reduceMotion)
+        let height = geometry.size(heights)
+        let effectiveOpacity = fillOpacity(at: geometry.progress)
         context.translateBy(x: start.x, y: start.y)
         context.scaleBy(x: direction, y: 1)
 
-        // SwiftUI 的 Shape 布局会对齐像素边界，细轨道也按相同规则避免半像素的淡边。
-        func alignedRect(_ rect: CGRect) -> CGRect {
-            func x(_ value: CGFloat) -> CGFloat {
-                (((start.x + direction * value) * scale).rounded() / scale - start.x) * direction
-            }
-            let minY = ((start.y + rect.minY) * scale).rounded() / scale - start.y
-            let maxY = ((start.y + rect.maxY) * scale).rounded() / scale - start.y
-            return CGRect(x: x(rect.minX), y: minY, width: x(rect.maxX) - x(rect.minX), height: maxY - minY)
-        }
-
-        func capsule(x: CGFloat, width: CGFloat, color: UIColor) {
-            guard width > 0 else { return }
+        func capsule(from lower: CGFloat, to upper: CGFloat, color: UIColor) {
+            guard upper > lower else { return }
             context.setFillColor(color.cgColor)
-            let rect = alignedRect(CGRect(x: x, y: -height / 2, width: width, height: height))
-            context.addPath(Capsule().path(in: rect).cgPath)
+            context.addPath(Capsule().path(in: geometry.bar(from: lower, to: upper, height: heights)).cgPath)
             context.fillPath()
         }
         var fillAlpha: CGFloat = 1
@@ -15385,7 +15377,7 @@ final class SystemVolumeTrackView: UIView {
             )
             resolvedTrack = track.withAlphaComponent(adjustedTrackAlpha)
         }
-        capsule(x: style.isWave ? filledWidth : 0, width: style.isWave ? width - filledWidth : width, color: resolvedTrack)
+        capsule(from: style.isWave ? filledWidth : 0, to: width, color: resolvedTrack)
 
         if style.glows {
             context.setShadow(offset: .zero, blur: 6, color: resolvedFill.withAlphaComponent(0.85 * effectiveOpacity).cgColor)
@@ -15402,7 +15394,7 @@ final class SystemVolumeTrackView: UIView {
             context.setLineJoin(.round)
             context.strokePath()
         } else {
-            capsule(x: 0, width: filledWidth, color: resolvedFill)
+            capsule(from: 0, to: filledWidth, color: resolvedFill)
         }
         // 渐变盖在上面那层单色(连同它的光晕)之上,光晕仍是播放头那头的颜色。
         if resolvedGradient.count >= 2, filledWidth > 0,
@@ -15416,16 +15408,16 @@ final class SystemVolumeTrackView: UIView {
                 context.setLineJoin(.round)
                 context.replacePathWithStrokedPath()
             } else {
-                context.addPath(Capsule().path(in: alignedRect(CGRect(x: 0, y: -height / 2, width: filledWidth, height: height))).cgPath)
+                context.addPath(Capsule().path(in: geometry.bar(from: 0, to: filledWidth, height: heights)).cgPath)
             }
             context.clip()
             context.drawLinearGradient(shading, start: CGPoint(x: 0, y: 0), end: CGPoint(x: filledWidth, y: 0),
                                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             context.restoreGState()
         }
-        if let knob {
+        if let knobs = style.knobExtent(reduceMotion: reduceMotion) {
             context.setFillColor(resolvedFill.cgColor)
-            context.fillEllipse(in: alignedRect(CGRect(x: filledWidth - knob / 2, y: -knob / 2, width: knob, height: knob)))
+            context.fillEllipse(in: geometry.knob(at: filledWidth, diameter: knobs))
         }
     }
 }

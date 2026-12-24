@@ -1088,8 +1088,8 @@ final class NowPlayingStylePresetTests: XCTestCase {
 
 @MainActor
 final class SystemVolumeSliderTests: XCTestCase {
-    private func control(_ value: Float = 0.25, style: PlayerVolumeTrackStyle = .matching(.standard),
-                         reduceMotion: Bool = true) -> (VolumeView, UISlider, SystemVolumeSlider.Coordinator) {
+    func control(_ value: Float = 0.25, style: PlayerVolumeTrackStyle = .matching(.standard),
+                 reduceMotion: Bool = true) -> (VolumeView, UISlider, SystemVolumeSlider.Coordinator) {
         let view = VolumeView(frame: CGRect(x: 0, y: 0, width: 300, height: 24))
         let slider = view.installSlider(value: value)
         let coordinator = SystemVolumeSlider.Coordinator()
@@ -1128,7 +1128,7 @@ final class SystemVolumeSliderTests: XCTestCase {
         }
     }
 
-    private final class VolumeView: PlayerSystemVolumeView {
+    final class VolumeView: PlayerSystemVolumeView {
         var testSlider: UISlider?
         override var volumeSlider: UISlider? { testSlider }
 
@@ -1376,7 +1376,7 @@ final class SystemVolumeSliderTests: XCTestCase {
         }
     }
 
-    private func render(_ view: UIView, scale: CGFloat = 1) -> UIImage {
+    func render(_ view: UIView, scale: CGFloat = 1) -> UIImage {
         view.contentScaleFactor = scale
         view.layer.displayIfNeeded()
         let format = UIGraphicsImageRendererFormat()
@@ -1388,7 +1388,7 @@ final class SystemVolumeSliderTests: XCTestCase {
         }
     }
 
-    private func pixels(of image: UIImage) throws -> [UInt8] {
+    func pixels(of image: UIImage) throws -> [UInt8] {
         let image = try XCTUnwrap(image.cgImage)
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let context = try XCTUnwrap(CGContext(

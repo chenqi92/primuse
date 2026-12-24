@@ -52,11 +52,20 @@ struct PlayerVolumeTrackStyle: Equatable {
     }
 
     func knob(isActive: Bool, reduceMotion: Bool) -> CGFloat? {
-        knob(expansion: isActive ? 1 : 0, reduceMotion: reduceMotion)
+        guard let knobDiameter else { return nil }
+        guard isActive else { return knobDiameter }
+        return knobDiameter + (reduceMotion ? min(knobGrowth, 2) : knobGrowth)
     }
 
-    fileprivate func knob(expansion: CGFloat, reduceMotion: Bool) -> CGFloat? {
-        knobDiameter.map { $0 + (reduceMotion ? min(knobGrowth, 2) : knobGrowth) * expansion }
+    /// 轨道平时和按住时的粗细。
+    func heightExtent(reduceMotion: Bool) -> VolumeTrackGeometry.Extent {
+        .init(resting: restingHeight, active: height(isActive: true, reduceMotion: reduceMotion))
+    }
+
+    /// 圆钮平时和按住时的大小；不画圆钮的样式是 nil。
+    func knobExtent(reduceMotion: Bool) -> VolumeTrackGeometry.Extent? {
+        guard let resting = knobDiameter, let active = knob(isActive: true, reduceMotion: reduceMotion) else { return nil }
+        return .init(resting: resting, active: active)
     }
 }
 
@@ -87,7 +96,9 @@ final class SystemVolumeTrackLayer: CALayer {
             spring.keyPath = key
             spring.fromValue = current
             spring.toValue = target
-            spring.duration = spring.settlingDuration
+            // 和进度条同一条弹簧。0.2 秒到位，再往后是冲过头又晃回来的一丝，`VolumeTrackGeometry` 不画它；
+            // 赶在 0.45 秒晃回来之前收住，最后一帧就是停下来的样子。
+            spring.duration = 0.3
             add(spring, forKey: key)
         } else {
             removeAnimation(forKey: key)
@@ -102,14 +113,20 @@ final class SystemVolumeTrackLayer: CALayer {
 }
 
 extension SystemVolumeTrackView {
-    var trackAppearance: (height: CGFloat, knob: CGFloat?, opacity: Double) {
-        let expansion = (layer as? SystemVolumeTrackLayer)?.displayedExpansion ?? (isActive ? 1 : 0)
-        let activeHeight = style.height(isActive: true, reduceMotion: reduceMotion)
-        let height = style.restingHeight + (activeHeight - style.restingHeight) * expansion
-        let knob = style.knob(expansion: expansion, reduceMotion: reduceMotion)
+    /// 这一帧按到什么程度、各部分画多大。
+    func trackGeometry(start: CGPoint, isMirrored: Bool) -> VolumeTrackGeometry {
+        VolumeTrackGeometry(
+            start: start,
+            isMirrored: isMirrored,
+            expansion: (layer as? SystemVolumeTrackLayer)?.displayedExpansion ?? (isActive ? 1 : 0),
+            scale: contentScaleFactor
+        )
+    }
+
+    func fillOpacity(at progress: CGFloat) -> Double {
         let resting = PlayerTrackOpacityPolicy.restingOpacity(stored: storedFillOpacity, usesIncreasedContrast: usesIncreasedContrast)
         let active = PlayerTrackOpacityPolicy.activeOpacity(stored: storedFillOpacity, usesIncreasedContrast: usesIncreasedContrast)
-        return (height, knob, resting + (active - resting) * min(1, max(0, Double(expansion))))
+        return resting + (active - resting) * Double(progress)
     }
 }
 #endif
