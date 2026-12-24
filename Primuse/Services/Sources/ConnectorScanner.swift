@@ -1838,7 +1838,7 @@ actor ConnectorScanner {
             incoming: hints.coverPath,
             currentParentPath: parent,
             authoritative: hints.isAuthoritative,
-            preserveExisting: StoredArtworkOrigin.preservesLocalChoice(song.coverArtFileName)
+            preserveExisting: StoredArtworkOrigin.preservesLocalChoice(song.coverArtFileName) || SourceImageCoverPrecedencePolicy.keepsEmbeddedCover(of: song, over: hints.coverPath)
         )
         song.lyricsFileName = SourceSidecarReferencePolicy.reconciledReference(
             existing: song.lyricsFileName,

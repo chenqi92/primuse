@@ -412,7 +412,7 @@ actor SynologyScanner {
                         if !isSTRM, old.revision == nil {
                             old.revision = SynologyFileRevisionPolicy.revision(size: item.size, modifiedDate: item.modifiedTime)
                         }
-                        if let coverRef, old.coverArtFileName != coverRef { old.coverArtFileName = coverRef }
+                        if let coverRef, old.coverArtFileName != coverRef, !SourceImageCoverPrecedencePolicy.keepsEmbeddedCover(of: old, over: coverRef) { old.coverArtFileName = coverRef }
                         if let lyricsRef, old.lyricsFileName != lyricsRef { old.lyricsFileName = lyricsRef }
                         if let mvRef {
                             old.mvPath = mvRef
@@ -810,7 +810,7 @@ actor SynologyScanner {
                 : true
             if sizeSame && mtimeSame {
                 if old.lastModified == nil, let remoteMtime = item.modifiedTime { old.lastModified = remoteMtime }
-                if let coverRef, old.coverArtFileName != coverRef { old.coverArtFileName = coverRef }
+                if let coverRef, old.coverArtFileName != coverRef, !SourceImageCoverPrecedencePolicy.keepsEmbeddedCover(of: old, over: coverRef) { old.coverArtFileName = coverRef }
                 if let lyricsRef, old.lyricsFileName != lyricsRef { old.lyricsFileName = lyricsRef }
                 recordChangedSong(old, in: existing, allSongs: &allSongs, mutationCount: &mutationCount, pendingRootRepairs: &pendingRootRepairs)
                 return

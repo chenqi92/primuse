@@ -214,7 +214,9 @@ extension ConnectorScanner {
         }
         song.lastModified = incoming.lastModified
         song.revision = incoming.revision
-        song.coverArtFileName = reference(stored.coverArtFileName, incoming.coverArtFileName)
+        if !SourceImageCoverPrecedencePolicy.keepsEmbeddedCover(of: song, over: incoming.coverArtFileName) {
+            song.coverArtFileName = reference(stored.coverArtFileName, incoming.coverArtFileName)
+        }
         song.lyricsFileName = reference(stored.lyricsFileName, incoming.lyricsFileName)
         song.mvPath = reference(stored.referencedMusicVideoPath, incoming.referencedMusicVideoPath)
         return SongUserMetadataPolicy.preservingUserEdits(from: stored, in: song)

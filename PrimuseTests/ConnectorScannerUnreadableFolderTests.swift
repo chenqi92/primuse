@@ -69,6 +69,52 @@ final class ConnectorScannerUnreadableFolderTests: XCTestCase {
     }
 }
 
+/// 文件一个字节都没变，第二次扫描不能给歌换封面：读标签读出来的内嵌封面留着，不让位给混合文件夹里那张 cover.jpg。
+/// 没有内嵌封面的照旧用文件夹封面，歌旁边的同名图片照旧先用。
+final class RescanKeepsEmbeddedCoverTests: XCTestCase {
+    func testRescanningUnchangedFilesKeepsTheCoverReadFromTheFile() async throws {
+        let connector = MixedFolderConnector()
+        let first = try await scan(connector, existing: [])
+        XCTAssertEqual(first["/Mix/01 Lantern.mp3"]?.coverArtFileName, "/Mix/cover.jpg")
+        let embedded = "embedded-" + String(repeating: "a", count: 64) + ".jpg"
+        let read = first.values.map { song -> Song in
+            guard song.filePath != "/Mix/03 Plain.mp3" else { return song }
+            var tagged = song
+            tagged.coverArtFileName = embedded
+            return tagged
+        }
+        let second = try await scan(connector, existing: read)
+        XCTAssertEqual(second.count, 3)
+        XCTAssertEqual(second["/Mix/01 Lantern.mp3"]?.coverArtFileName, embedded)
+        XCTAssertEqual(second["/Mix/02 Harbor.mp3"]?.coverArtFileName, "/Mix/02 Harbor.jpg")
+        XCTAssertEqual(second["/Mix/03 Plain.mp3"]?.coverArtFileName, "/Mix/cover.jpg")
+    }
+
+    private func scan(_ connector: MixedFolderConnector, existing: [Song]) async throws -> [String: Song] {
+        let scanner = ConnectorScanner(connector: connector, sourceID: connector.sourceID)
+        var songs: [Song] = []
+        for try await update in await scanner.scan(directories: ["/Mix"], existingSongs: existing) where update.carriesFullSnapshot {
+            songs = update.songs
+        }
+        return Dictionary(uniqueKeysWithValues: songs.map { ($0.filePath, $0) })
+    }
+}
+
+private actor MixedFolderConnector: MusicSourceConnector {
+    nonisolated let sourceID = "mixed-folder-" + UUID().uuidString
+    func connect() async throws { }
+    func disconnect() async { }
+    func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        ["01 Lantern.mp3", "02 Harbor.mp3", "02 Harbor.jpg", "03 Plain.mp3", "cover.jpg"].map {
+            RemoteFileItem(name: $0, path: "\(path)/\($0)", isDirectory: false, size: 1_000_000,
+                           modifiedDate: Date(timeIntervalSince1970: 1_761_819_630), parentPath: path)
+        }
+    }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+}
+
 private actor HiddenArtifactsConnector: MusicSourceConnector {
     nonisolated let sourceID = "hidden-artifacts-" + UUID().uuidString
     private(set) var listed: [String] = []

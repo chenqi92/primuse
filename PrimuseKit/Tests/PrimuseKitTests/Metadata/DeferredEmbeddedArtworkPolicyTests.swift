@@ -268,4 +268,30 @@ struct DeferredEmbeddedArtworkPolicyTests {
         #expect(!SourceImageCoverPrecedencePolicy.isSongNamedImage(nil, songFilePath: song))
         #expect(!SourceImageCoverPrecedencePolicy.isSongNamedImage("", songFilePath: song))
     }
+
+    @Test("A folder image found on a rescan does not replace the cover read from the file")
+    func rescanKeepsEmbeddedCovers() {
+        let folderCover = "/Music/Mixed/cover.jpg"
+        func keeps(_ reference: String?, over listed: String? = folderCover, genre: String? = "Pop",
+                   path: String = "/Music/Mixed/01 Song.flac", cueSheet: String? = nil) -> Bool {
+            var song = Song(id: "song", title: "Song", fileFormat: .flac, filePath: path, sourceID: "nas",
+                            cueSheetPath: cueSheet, cueStartTime: cueSheet == nil ? nil : 0)
+            song.coverArtFileName = reference
+            song.genre = genre
+            return SourceImageCoverPrecedencePolicy.keepsEmbeddedCover(of: song, over: listed)
+        }
+        let id = String(repeating: "a", count: 64)
+        #expect(keeps("embedded-\(id).jpg"))
+        // 给这首歌配的同名图片照旧先用。
+        #expect(!keeps("embedded-\(id).jpg", over: "/Music/Mixed/01 Song.jpg"))
+        // 没有内嵌封面、或封面本来就来自文件夹、刮削的, 照旧跟着扫描走。
+        #expect(!keeps(nil))
+        #expect(!keeps(folderCover))
+        #expect(!keeps("scraped-\(id).jpg"))
+        #expect(!keeps("sidecar-\(id).jpg"))
+        // 有声书常只嵌了小缩略图, CUE 分轨以旁边的图为准。
+        #expect(!keeps("embedded-\(id).jpg", genre: "Audiobook"))
+        #expect(!keeps("embedded-\(id).jpg", path: "/Books/Mixed/01.m4b"))
+        #expect(!keeps("embedded-\(id).jpg", cueSheet: "/Music/Mixed/Disc.cue"))
+    }
 }

@@ -727,6 +727,15 @@ public enum SourceImageCoverPrecedencePolicy {
         return imageStem == songStem || imageStem == songStem + "-cover"
     }
 
+    /// 重扫到没变过的文件时, 已经从文件里读出的内嵌封面不让位给文件夹封面: 首次读标签就是内嵌优先,
+    /// 重扫换掉的话同一首歌第二次扫描会变成混合文件夹里那张不相干的图, 而且不会再读回来。
+    /// 同名图片照旧先用; CUE 分轨和有声书本来就以文件夹里的图为准, 不在此列。
+    public static func keepsEmbeddedCover(of song: Song, over listed: String?) -> Bool {
+        guard StoredArtworkOrigin.resolve(song.coverArtFileName) == .embedded, !song.isCueTrack,
+              !isSongNamedImage(listed, songFilePath: song.filePath) else { return false }
+        return SpokenWordContentPolicy.classify(filePath: song.filePath, genre: song.genre) == .music
+    }
+
     /// 远程回填读到内嵌封面时，是否继续保留扫描记录的源目录封面引用：
     /// 1. 同名图片一律保留；
     /// 2. 有声书已指向非通用目录封面（如书籍目录里的 `cover.jpg`），且内嵌图短边不足 480 px 时保留目录封面。
