@@ -7753,6 +7753,8 @@
 
 "library_song_row_swipe_actions" = "إجراءات السحب على صف الأغنية";
 "library_song_row_show_source" = "إظهار مصدر الموسيقى";
+"library_song_row_quality_badge" = "شارة الجودة في صفوف الأغاني";
+"library_song_row_quality_badge_help" = "يُستخدم في الوضع الأدنى فقط، حيث تضع قوائم الأغاني علامة Hi-Res وDSD قبل اسم الفنان.";
 "library_song_row_show_dislike_icon" = "إظهار رمز عدم الإعجاب";
 "library_song_row_playlist_more_button" = "زر المزيد في قوائم التشغيل";
 "library_song_row_more_button_style" = "نمط زر المزيد";
@@ -8562,6 +8564,13 @@
 "player_lyrics_syllable_glow_description" = "يضيف توهجاً ناعماً حول الكلمة المُغنّاة حالياً في الوضع الداكن. يستمر تمييز الكلمات عند إيقافه.";
 "player_lyrics_syllable_wave" = "موجة كلمة بكلمة";
 "player_lyrics_syllable_wave_description" = "ترتفع كل كلمة قليلًا عند غنائها ثم تعود إلى مكانها، كموجة تعبر السطر من أوله إلى آخره، بدل أن تبقى الكلمات المغنّاة مرتفعة. يعمل مع كلمات الأغاني المتزامنة كلمةً بكلمة فقط، ويتوقف عند تشغيل \"تقليل الحركة\" أو وضع الطاقة المنخفضة.";
+"tv_lyrics_syllable_wave_description" = "ترتفع كل كلمة قليلًا عند غنائها ثم تعود إلى مكانها، كموجة تعبر السطر من أوله إلى آخره، بدل أن تبقى الكلمات المغنّاة مرتفعة. يعمل مع كلمات الأغاني المتزامنة كلمةً بكلمة فقط، ويتوقف عند تشغيل \"تقليل الحركة\".";
+"player_lyrics_wave_feel" = "حركة الموجة";
+"player_lyrics_wave_feel_lively" = "حيوية";
+"player_lyrics_wave_feel_gentle" = "هادئة";
+"player_lyrics_wave_feel_description" = "حيوية: ترتفع كل كلمة فور غنائها. هادئة: تبدأ الكلمات بالارتفاع قبل دورها بقليل ثم تهبط ببطء، فتتشكل موجة واحدة متصلة.";
+"player_lyrics_line_spacing" = "تباعد أسطر كلمات الأغنية";
+"player_lyrics_line_spacing_description" = "المسافة بين سطر من كلمات الأغنية والسطر الذي يليه.";
 "player_header_button_style_title" = "نمط أزرار الترويسة";
 "player_header_button_style_footer" = "يغيّر مظهر زري المفضلة والقائمة بجانب عنوان الأغنية دون تقليل مساحة اللمس.";
 "player_header_button_style_plain" = "بسيط";
@@ -8593,6 +8602,12 @@
 "player_audio_info_detail_hidden" = "بدون";
 "player_audio_info_show_equalizer" = "إظهار معلومات المعادل";
 "player_audio_info_show_equalizer_footer" = "يعرض إعداد المعادل النشط أسفل شريط التقدم عند تفعيله وعدم تجاوزه.";
+"audio_quality_badge_title" = "شارة الجودة";
+"audio_quality_badge_words" = "نص";
+"audio_quality_badge_symbol_words" = "أيقونة ونص";
+"audio_quality_badge_symbol" = "أيقونة فقط";
+"audio_quality_badge_mac_help" = "يضع علامة «دون فقدان الجودة» وHi-Res وDSD وDolby Atmos فوق عنوان الأغنية في المشغّل.";
+"audio_quality_badge_tv_help" = "يعرض شارة الجودة في المشغّل كنص أو أيقونة أو كليهما.";
 "now_playing_audio_eq_bypassed" = "%@ (تم تجاوزه في وضع الدقة العالية)";
 
 "source_address_reading_fnconnect_gateway %@" = "بوابة FN Connect (%@)";

@@ -7824,6 +7824,8 @@
 
 "library_song_row_swipe_actions" = "歌曲列左右滑動操作";
 "library_song_row_show_source" = "顯示音樂來源";
+"library_song_row_quality_badge" = "歌曲列的音質標籤";
+"library_song_row_quality_badge_help" = "只用在極簡模式：歌曲列表裡歌手前面的 Hi-Res 與 DSD 標籤。";
 "library_song_row_show_dislike_icon" = "顯示不喜歡標記";
 "library_song_row_playlist_more_button" = "在播放列表中顯示更多按鈕";
 "library_song_row_more_button_style" = "更多按鈕樣式";
@@ -8633,6 +8635,13 @@
 "player_lyrics_syllable_glow_description" = "開啟後，深色外觀下正在演唱的字會帶有一圈柔和光暈。關閉後仍保留逐字掃光效果。";
 "player_lyrics_syllable_wave" = "逐字波浪";
 "player_lyrics_syllable_wave_description" = "唱到的字輕輕浮起再落回，像一道波浪從句首走到句尾，不再讓唱過的字一直浮著。只對逐字歌詞生效；開啟「減少動態效果」或低耗電模式時不動。";
+"tv_lyrics_syllable_wave_description" = "唱到的字輕輕浮起再落回，像一道波浪從句首走到句尾，不再讓唱過的字一直浮著。只對逐字歌詞生效；開啟「減少動態效果」時不動。";
+"player_lyrics_wave_feel" = "波浪起伏";
+"player_lyrics_wave_feel_lively" = "輕快";
+"player_lyrics_wave_feel_gentle" = "平緩";
+"player_lyrics_wave_feel_description" = "輕快：唱到的字一下浮起。平緩：字提前慢慢浮起，再慢慢落下，連成一道緩坡。";
+"player_lyrics_line_spacing" = "歌詞行距";
+"player_lyrics_line_spacing_description" = "歌詞頁裡一句和下一句之間的距離。";
 "player_header_button_style_title" = "頂列按鈕樣式";
 "player_header_button_style_footer" = "調整歌名旁喜歡、更多選單等按鈕的外觀，不影響點按範圍。";
 "player_header_button_style_plain" = "無底";
@@ -8664,6 +8673,12 @@
 "player_audio_info_detail_hidden" = "不顯示";
 "player_audio_info_show_equalizer" = "顯示等化器資訊";
 "player_audio_info_show_equalizer_footer" = "等化器開啟且未直通時，在進度條下方顯示目前生效的等化器預設名稱。";
+"audio_quality_badge_title" = "音質標籤";
+"audio_quality_badge_words" = "文字";
+"audio_quality_badge_symbol_words" = "圖示加文字";
+"audio_quality_badge_symbol" = "只顯示圖示";
+"audio_quality_badge_mac_help" = "在播放頁歌名上方標出無損、Hi-Res、DSD 與杜比全景聲。";
+"audio_quality_badge_tv_help" = "播放頁的音質標籤顯示文字、圖示，還是兩樣都顯示。";
 "now_playing_audio_eq_bypassed" = "%@（高保真直通已略過）";
 
 "source_address_reading_fnconnect_gateway %@" = "FN Connect 閘道 (%@)";

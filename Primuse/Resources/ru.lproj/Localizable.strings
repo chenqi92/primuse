@@ -7753,6 +7753,8 @@
 
 "library_song_row_swipe_actions" = "Действия при смахивании строки трека";
 "library_song_row_show_source" = "Показывать источник музыки";
+"library_song_row_quality_badge" = "Значок качества в списках песен";
+"library_song_row_quality_badge_help" = "Только для минимального режима: там списки песен отмечают Hi-Res и DSD перед именем исполнителя.";
 "library_song_row_show_dislike_icon" = "Показывать значок «Не нравится»";
 "library_song_row_playlist_more_button" = "Кнопка «Ещё» в плейлистах";
 "library_song_row_more_button_style" = "Вид кнопки «Ещё»";
@@ -8562,6 +8564,13 @@
 "player_lyrics_syllable_glow_description" = "Добавляет мягкое свечение вокруг текущего слова в тёмной теме. Пословная подсветка сохраняется и при выключении.";
 "player_lyrics_syllable_wave" = "Волна по словам";
 "player_lyrics_syllable_wave_description" = "Каждое слово слегка поднимается, когда его поют, и опускается обратно — словно по строке пробегает волна, — вместо того чтобы оставаться поднятым. Только для текстов с синхронизацией по словам; не работает при «Уменьшении движения» и в режиме энергосбережения.";
+"tv_lyrics_syllable_wave_description" = "Каждое слово слегка поднимается, когда его поют, и опускается обратно — словно по строке пробегает волна, — вместо того чтобы оставаться поднятым. Только для текстов с синхронизацией по словам; не работает при «Уменьшении движения».";
+"player_lyrics_wave_feel" = "Характер волны";
+"player_lyrics_wave_feel_lively" = "Живой";
+"player_lyrics_wave_feel_gentle" = "Плавный";
+"player_lyrics_wave_feel_description" = "Живой: каждое слово подскакивает, когда его поют. Плавный: слова начинают подниматься чуть раньше и медленно опускаются, образуя одну плавную волну.";
+"player_lyrics_line_spacing" = "Интервал между строками текста";
+"player_lyrics_line_spacing_description" = "Расстояние между одной строкой текста песни и следующей.";
 "player_header_button_style_title" = "Стиль кнопок заголовка";
 "player_header_button_style_footer" = "Меняет внешний вид кнопок «Нравится» и меню рядом с названием без уменьшения области нажатия.";
 "player_header_button_style_plain" = "Без фона";
@@ -8593,6 +8602,12 @@
 "player_audio_info_detail_hidden" = "Скрыть";
 "player_audio_info_show_equalizer" = "Показывать эквалайзер";
 "player_audio_info_show_equalizer_footer" = "Показывает активный пресет эквалайзера под полосой прогресса, когда EQ включён и не в обходе.";
+"audio_quality_badge_title" = "Значок качества";
+"audio_quality_badge_words" = "Текст";
+"audio_quality_badge_symbol_words" = "Символ и текст";
+"audio_quality_badge_symbol" = "Только символ";
+"audio_quality_badge_mac_help" = "Отмечает «Без потерь», Hi-Res, DSD и Dolby Atmos над названием песни в плеере.";
+"audio_quality_badge_tv_help" = "Показывает значок качества в плеере текстом, символом или вместе.";
 "now_playing_audio_eq_bypassed" = "%@ (обход в режиме Hi-Fi)";
 
 "source_address_reading_fnconnect_gateway %@" = "Шлюз FN Connect (%@)";

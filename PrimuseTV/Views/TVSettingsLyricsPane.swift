@@ -2,7 +2,7 @@
 import SwiftUI
 import PrimuseKit
 
-/// 设置 › 歌词:翻译最常开关,放最前;逐字与间奏一组;歌词颜色;罗马音一组(保留原来的段名)。
+/// 设置 › 歌词:翻译最常开关,放最前;逐字与间奏一组;逐字波浪与行距一组;歌词颜色;罗马音一组(保留原来的段名)。
 /// 翻译的开关留在这一页;译成什么、离线翻译包还是智能翻译、下载翻译包都在面板里,
 /// 和播放页「歌词翻译」键打开的是同一个。
 struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
@@ -146,6 +146,9 @@ struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
                         )
                     )
                 }
+            }
+            TVSettingsSection {
+                TVLyricsDisplaySettingsRows()
             }
             TVSettingsSection {
                 TVLyricsColorSettings()

@@ -392,8 +392,11 @@ struct PrimuseTVApp: App {
                     CloudKVSSync.shared.register(key: PlayerAppearancePreferences.showsLyricsInterludeAlwaysKey) { }
                     // 播放页写不写专辑名也跟着 iPhone / Mac 的「歌名下显示专辑名」走。
                     CloudKVSSync.shared.register(key: PlayerAppearancePreferences.showsAlbumInSubtitleKey) { }
-                    // 歌词的逐字波浪也跟着 iPhone / Mac 的设置走(那两端由 InterfaceLayoutSync 登记同一个键)。
+                    // 歌词的逐字波浪、波浪起伏和行距也跟着 iPhone / Mac 的设置走(那两端由 InterfaceLayoutSync 登记同一组键),
+                    // 在电视的「设置 › 歌词」里改了也推回去。
                     CloudKVSSync.shared.register(key: LyricSyllableWavePolicy.preferenceKey) { }
+                    CloudKVSSync.shared.register(key: LyricSyllableWaveFeel.preferenceKey) { }
+                    CloudKVSSync.shared.register(key: LyricLineSpacing.preferenceKey) { }
                     // 歌词字体也跟着 iPhone / Mac 选的走;在电视上换了也推回去,几台设备同一份。
                     CloudKVSSync.shared.register(key: PlayerAppearancePreferences.lyricsFontKey) { }
                     CloudKVSSync.shared.register(key: LyricsFontLanguage.preferencesKey) { }

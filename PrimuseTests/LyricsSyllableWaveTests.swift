@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import Primuse
 
-/// 歌词页的「逐字波浪」:设置的登记,以及两条排版路径(逐帧排版、Mac 用的布局隔离)真的按波浪画。
+/// 歌词页的「逐字波浪」与「歌词行距」:设置的登记,以及两条排版路径(逐帧排版、Mac 用的布局隔离)真的按波浪画。
 @MainActor
 final class LyricsSyllableWaveTests: XCTestCase {
     func testWaveIsOffByDefaultAndTravelsWithSettings() throws {
@@ -17,6 +17,50 @@ final class LyricsSyllableWaveTests: XCTestCase {
         XCTAssertEqual(definition.macPage, .lyrics)
         for query in ["波浪", "逐字波浪", "wave"] {
             XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == "lyrics.syllableWave" }, query)
+        }
+    }
+
+    /// 起伏的快慢与行距和波浪一样:默认是原来的样子,随 iCloud、设置备份与扫码直传走,设置里搜得到。
+    func testWaveFeelAndLineSpacingTravelWithSettings() throws {
+        XCTAssertEqual(LyricSyllableWaveFeel.defaultValue, .lively)
+        XCTAssertEqual(LyricLineSpacing.defaultValue, .standard)
+        for key in [LyricSyllableWaveFeel.preferenceKey, LyricLineSpacing.preferenceKey] {
+            XCTAssertFalse(key.contains("."), key)
+            XCTAssertTrue(InterfaceLayoutSync.keys.contains(key), key)
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
+            XCTAssertTrue(ListeningShareSettingsPolicy.allowedKeys.contains(key), key)
+        }
+        let queries: [String: [String]] = [
+            "lyrics.waveFeel": ["波浪", "平缓", "平滑", "gentle", "smooth"],
+            "lyrics.lineSpacing": ["行距", "间距", "宽松", "line spacing"],
+        ]
+        for (id, terms) in queries {
+            let definition = try XCTUnwrap(SettingsCatalog.byID[id], id)
+            XCTAssertEqual(definition.iosPage, .lyrics, id)
+            XCTAssertEqual(definition.macPage, .lyrics, id)
+            for term in terms + [definition.title] {
+                XCTAssertTrue(SettingsCatalog.search(term).contains { $0.id == id }, "\(id) \(term)")
+            }
+        }
+        // 起伏那一行只在波浪打开时才有,搜索落到总是在的开关上。
+        XCTAssertEqual(SettingsCatalog.byID["lyrics.waveFeel"]?.anchorID, "lyrics.syllableWave")
+        XCTAssertEqual(SettingsCatalog.byID["lyrics.lineSpacing"]?.anchorID, "lyrics.lineSpacing")
+        for key in LyricSyllableWaveFeel.allCases.map(\.titleKey) + LyricLineSpacing.allCases.map(\.titleKey) {
+            XCTAssertNotEqual(Bundle.main.localizedString(forKey: key, value: nil, table: nil), key)
+        }
+    }
+
+    /// 后一个字 0.3 秒开唱。0.28 秒时轻快的浪里它还在原位,平缓的浪里已经走到半路;两条排版路径都一样。
+    func testGentleWaveLiftsTheNextWordBeforeItsTurn() throws {
+        for isolated in [false, true] {
+            let still = try inkTops(render(waves: false, isolated: isolated, time: nil, scale: 3))
+            let lively = try inkTops(render(waves: true, isolated: isolated, time: 0.28, scale: 3))
+            let gentle = try inkTops(render(waves: true, isolated: isolated, time: 0.28, feel: .gentle, scale: 3))
+            XCTAssertLessThanOrEqual(abs(lively.right - still.right), 1, "isolated=\(isolated)")
+            XCTAssertGreaterThanOrEqual(still.right - gentle.right, 3, "isolated=\(isolated)")
+            // 正在唱的前一个字两种都在浪尖上,一样高。
+            XCTAssertLessThanOrEqual(abs(lively.left - gentle.left), 1, "isolated=\(isolated)")
+            XCTAssertGreaterThanOrEqual(still.left - gentle.left, 9, "isolated=\(isolated)")
         }
     }
 
@@ -67,7 +111,9 @@ final class LyricsSyllableWaveTests: XCTestCase {
 
     // MARK: - 画图与量墨迹
 
-    private func render(waves: Bool, isolated: Bool, time: TimeInterval?) throws -> CGImage {
+    private func render(
+        waves: Bool, isolated: Bool, time: TimeInterval?, feel: LyricSyllableWaveFeel = .lively, scale: CGFloat = 1
+    ) throws -> CGImage {
         let line = LyricLine(timestamp: 0, text: "MMMM", syllables: [
             .init(text: "MM", start: 0, end: 0.3),
             .init(text: "MM", start: 0.3, end: 3),
@@ -78,13 +124,14 @@ final class LyricsSyllableWaveTests: XCTestCase {
             timeAt: { _ in time ?? 0 }, fixedTime: time ?? 0,
             isAnimationEnabled: time != nil,
             isolatesAnimatedProgressFromLayout: isolated,
-            wavesSyllables: waves
-        ))
+            wavesSyllables: waves,
+            waveFeel: feel
+        ), scale: scale)
     }
 
-    private func image(_ view: KaraokeLineView) throws -> CGImage {
+    private func image(_ view: KaraokeLineView, scale: CGFloat = 1) throws -> CGImage {
         let renderer = ImageRenderer(content: view.padding(24).frame(width: 420, height: 160, alignment: .leading))
-        renderer.scale = 1
+        renderer.scale = scale
         return try XCTUnwrap(renderer.uiImage?.cgImage)
     }
 

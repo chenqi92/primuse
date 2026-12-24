@@ -97,4 +97,100 @@ struct LyricSyllableWavePolicyTests {
         let crests = Policy.crests(for: [first, next], at: end + ImmersiveSyllableCrestPolicy.crestRelease + 0.001)
         #expect(crests[0] == 0)
     }
+
+    // MARK: - 平缓的浪
+
+    /// 整句走一遍,相邻两帧之间哪个字的浪高变化最大。
+    private func largestStep(
+        _ line: [LyricSyllable], feel: LyricSyllableWaveFeel, framesPerSecond: Double
+    ) -> Double {
+        var previous = Policy.crests(for: line, feel: feel, at: line[0].start - 0.5)
+        var largest = 0.0
+        var frame = 1.0
+        while line[0].start - 0.5 + frame / framesPerSecond < line[line.count - 1].end + 1 {
+            let now = Policy.crests(for: line, feel: feel, at: line[0].start - 0.5 + frame / framesPerSecond)
+            largest = zip(previous, now).reduce(largest) { max($0, abs($1.0 - $1.1)) }
+            previous = now
+            frame += 1
+        }
+        return largest
+    }
+
+    @Test("Lively is the default and keeps the curve the wave always had")
+    func livelyIsTheDefault() {
+        #expect(LyricSyllableWaveFeel.defaultValue == .lively)
+        #expect(LyricSyllableWaveFeel.allCases.map(\.rawValue) == ["lively", "gentle"])
+        for stored in [nil, "", "tidal"] as [String?] {
+            #expect(LyricSyllableWaveFeel.resolved(rawValue: stored) == .lively)
+        }
+        #expect(LyricSyllableWaveFeel.resolved(rawValue: "gentle") == .gentle)
+
+        let line = (0..<6).map { syllable(Double($0) * 0.3, 0.3) }
+        for time in stride(from: -0.2, through: 3, by: 0.03) {
+            let expected = line.map {
+                ImmersiveSyllableCrestPolicy.appearance(start: $0.start, end: $0.end, at: time).crest
+            }
+            #expect(Policy.crests(for: line, at: time) == expected)
+            #expect(Policy.crests(for: line, feel: .lively, at: time) == expected)
+        }
+    }
+
+    /// 「过渡要平滑,不要突然跳动」:手机、Mac 每秒 60 帧,电视 30 帧。
+    @Test("The gentle wave never jumps from one frame to the next")
+    func gentleHasNoJump() {
+        let line = (0..<12).map { syllable(1 + Double($0) * 0.28, 0.28) }
+        #expect(largestStep(line, feel: .gentle, framesPerSecond: 60) < 0.16)
+        #expect(largestStep(line, feel: .gentle, framesPerSecond: 30) < 0.32)
+        // 同一句在轻快的浪里一帧就走这么多。
+        #expect(largestStep(line, feel: .lively, framesPerSecond: 60) > 0.4)
+        #expect(largestStep(line, feel: .lively, framesPerSecond: 30) > 0.65)
+    }
+
+    @Test("Under the gentle wave the next word is on its way up before it is sung")
+    func gentleLeadsIntoTheNextWord() {
+        let line = (0..<4).map { syllable(1 + Double($0) * 0.4, 0.4) }
+        let justBefore = line[1].start - 0.05
+        #expect(Policy.crests(for: line, feel: .gentle, at: justBefore)[1] > 0.25)
+        #expect(Policy.crests(for: line, feel: .lively, at: justBefore)[1] == 0)
+        // 上一个字这时还在浪尖上,两个字连着。
+        #expect(Policy.crests(for: line, feel: .gentle, at: justBefore)[0] == 1)
+        #expect(Policy.crests(for: line, feel: .gentle, at: justBefore)[2] == 0)
+    }
+
+    /// 一行刚亮起来时没有哪个字已经抬着:句首的字开唱时才起升,别的字最早从上一个字开唱时起升。
+    @Test("No word is already raised when its line begins, even in very fast singing")
+    func gentleStartsFlat() {
+        let fast = [syllable(2, 0.05), syllable(2.05, 0.05), syllable(2.1, 0.4)]
+        for time in [1.0, 1.9, 1.99, 2.0] {
+            #expect(Policy.crests(for: fast, feel: .gentle, at: time) == [0, 0, 0])
+        }
+        #expect(Policy.crests(for: fast, feel: .gentle, at: 2.04)[2] == 0)
+        #expect(Policy.crests(for: fast, feel: .gentle, at: 2.09)[2] > 0)
+        // 时间戳乱了序也不会提前抬起。
+        let backwards = [syllable(5, 0.3), syllable(4, 0.3)]
+        #expect(Policy.crests(for: backwards, feel: .gentle, at: 3.99)[1] == 0)
+    }
+
+    /// US12592007 对平缓的浪同样成立:高度、升的快慢、落的快慢都不看这个字唱多久。
+    @Test("The gentle wave gives every word the same height and the same settling, however long it is sung")
+    func gentleHasNoDurationDependence() {
+        #expect(Policy.gentleAttack < LyricSyllablePlaybackTimingPolicy.minimumTransitionDuration)
+        let reference = syllable(5, 1)
+        for duration in stride(from: 0.02, through: 6.0, by: 0.11) {
+            let word = syllable(5, duration)
+            let end = LyricSyllablePlaybackTimingPolicy.effectiveEnd(for: word)
+            func crest(_ time: TimeInterval) -> Double {
+                Policy.crest(for: word, previousSyllableStart: 4, feel: .gentle, at: time)
+            }
+            #expect(crest(end) == 1)
+            for before in [4.8, 4.9, 5.0, 5.1, 5.16] {
+                #expect(crest(before) == Policy.crest(for: reference, previousSyllableStart: 4, feel: .gentle, at: before))
+            }
+            for after in [0.1, 0.3, 0.5] {
+                let settled = Policy.crest(for: reference, previousSyllableStart: 4, feel: .gentle, at: 6 + after)
+                #expect(abs(crest(end + after) - settled) < 1e-9)
+            }
+            #expect(crest(end + Policy.gentleRelease + 0.001) == 0)
+        }
+    }
 }

@@ -7753,6 +7753,8 @@
 
 "library_song_row_swipe_actions" = "Şarkı satırını kaydırma eylemleri";
 "library_song_row_show_source" = "Müzik kaynağını göster";
+"library_song_row_quality_badge" = "Şarkı Satırlarında Kalite Etiketi";
+"library_song_row_quality_badge_help" = "Yalnızca Minimal Mod'da kullanılır; şarkı listeleri Hi-Res ve DSD'yi sanatçı adından önce işaretler.";
 "library_song_row_show_dislike_icon" = "Beğenmedim simgesini göster";
 "library_song_row_playlist_more_button" = "Listelerde Daha Fazla düğmesini göster";
 "library_song_row_more_button_style" = "Daha Fazla düğmesi stili";
@@ -8562,6 +8564,13 @@
 "player_lyrics_syllable_glow_description" = "Koyu görünümde söylenen kelimenin çevresine yumuşak bir parıltı ekler. Kapalıyken de kelime geçişi sürer.";
 "player_lyrics_syllable_wave" = "Kelime Kelime Dalga";
 "player_lyrics_syllable_wave_description" = "Söylenen her kelime hafifçe yükselip yerine döner; yukarıda kalmak yerine satır boyunca ilerleyen bir dalga gibi görünür. Yalnızca kelime kelime eşzamanlı şarkı sözlerinde; Hareketi Azalt veya Düşük Güç Modu açıkken durur.";
+"tv_lyrics_syllable_wave_description" = "Söylenen her kelime hafifçe yükselip yerine döner; yukarıda kalmak yerine satır boyunca ilerleyen bir dalga gibi görünür. Yalnızca kelime kelime eşzamanlı şarkı sözlerinde; Hareketi Azalt açıkken durur.";
+"player_lyrics_wave_feel" = "Dalga Hareketi";
+"player_lyrics_wave_feel_lively" = "Canlı";
+"player_lyrics_wave_feel_gentle" = "Yumuşak";
+"player_lyrics_wave_feel_description" = "Canlı: Her kelime söylenirken birden yükselir. Yumuşak: Kelimeler biraz önceden yükselmeye başlar ve yavaşça iner; tek, akıcı bir dalga oluşur.";
+"player_lyrics_line_spacing" = "Şarkı Sözü Satır Aralığı";
+"player_lyrics_line_spacing_description" = "Şarkı sözlerinde bir satırla sonraki satır arasındaki mesafe.";
 "player_header_button_style_title" = "Başlık Düğmesi Stili";
 "player_header_button_style_footer" = "Dokunma alanını küçültmeden şarkı adının yanındaki favori ve menü düğmelerinin görünümünü değiştirir.";
 "player_header_button_style_plain" = "Sade";
@@ -8593,6 +8602,12 @@
 "player_audio_info_detail_hidden" = "Yok";
 "player_audio_info_show_equalizer" = "Ekolayzer Bilgisini Göster";
 "player_audio_info_show_equalizer_footer" = "EQ açık ve atlanmamışken ilerleme çubuğunun altında etkin ekolayzer ön ayarını gösterir.";
+"audio_quality_badge_title" = "Kalite Etiketi";
+"audio_quality_badge_words" = "Yazı";
+"audio_quality_badge_symbol_words" = "Simge ve Yazı";
+"audio_quality_badge_symbol" = "Yalnızca Simge";
+"audio_quality_badge_mac_help" = "Oynatıcıda şarkı adının üstünde Kayıpsız, Hi-Res, DSD ve Dolby Atmos'u işaretler.";
+"audio_quality_badge_tv_help" = "Oynatıcıdaki kalite etiketini yazı, simge ya da ikisi birden olarak gösterir.";
 "now_playing_audio_eq_bypassed" = "%@ (Yüksek Doğruluk Modunda Atlandı)";
 
 "source_address_reading_fnconnect_gateway %@" = "FN Connect Ağ Geçidi (%@)";

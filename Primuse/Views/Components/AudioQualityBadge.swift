@@ -455,11 +455,7 @@ struct NowPlayingAudioTagRow: View {
 
     /// Apple Music 曲目标它提供的档位;其余按音质等级,有损的不写等级。转码流是有损的,不写。
     private var qualityLabel: String? {
-        if transcodedStream != nil { return nil }
-        if let variants = song.audioVariants, !variants.isEmpty {
-            return variants.bestLosslessTier.map { PMString($0.localizationKey) }
-        }
-        return song.audioQuality == .standard ? nil : song.audioQuality.displayName
+        NowPlayingAudioTagBadgePolicy.tierName(for: song, isTranscoded: transcodedStream != nil)
     }
 
     private var tagDetail: String? {

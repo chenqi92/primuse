@@ -17306,17 +17306,16 @@ struct LyricsScrollView: View, @MainActor Equatable {
     private var lyricsColors = PlayerLyricsColors()
     @AppStorage(PlayerAppearancePreferences.blursInactiveLyricsKey)
     private var blursInactiveLyrics = PlayerAppearancePreferences.blursInactiveLyricsByDefault
-    @AppStorage(PlayerAppearancePreferences.tapLyricsToSeekKey)
-    private var tapLyricsToSeek = PlayerAppearancePreferences.tapLyricsToSeekByDefault
+    @AppStorage(PlayerAppearancePreferences.tapLyricsToSeekKey) private var tapLyricsToSeek = PlayerAppearancePreferences.tapLyricsToSeekByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsBrowseTimelineKey)
     private var showsLyricsBrowseTimeline = PlayerAppearancePreferences.showsLyricsBrowseTimelineByDefault
-    @AppStorage(PlayerAppearancePreferences.showsLyricsSourceKey)
-    private var showsLyricsSource = PlayerAppearancePreferences.showsLyricsSourceByDefault
+    @AppStorage(PlayerAppearancePreferences.showsLyricsSourceKey) private var showsLyricsSource = PlayerAppearancePreferences.showsLyricsSourceByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeKey)
     private var showsLyricsInterlude = PlayerAppearancePreferences.showsLyricsInterludeByDefault
     @AppStorage(PlayerAppearancePreferences.showsLyricsInterludeAlwaysKey)
     private var showsLyricsInterludeAlways = PlayerAppearancePreferences.showsLyricsInterludeAlwaysByDefault
     private var syllableEffects = LyricsSyllableEffectPreferences()
+    @AppStorage(LyricLineSpacing.preferenceKey) private var lineSpacingRawValue = LyricLineSpacing.defaultValue.rawValue
     @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
     private var lyricsMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
     /// 「层叠弹性」时每一格额外的纵向偏移:换句那一刻整份歌词瞬间滚到位、各格先补回这段滚动差
@@ -17379,14 +17378,15 @@ struct LyricsScrollView: View, @MainActor Equatable {
     private static let lyricsMinScale: Double = 0.7
     private static let lyricsMaxScale: Double = 1.8
 
-    /// 字号或字体(#332)变了,各行的高度跟着变,当前行要重新对准。
+    /// 字号、字体(#332)或行距变了,各行的高度和位置跟着变,当前行要重新对准。
     private struct LyricsTypography: Equatable {
         let fontScale: Double
         let typeface: LyricsTypeface
+        let rowSpacing: CGFloat
     }
 
     private var lyricsTypography: LyricsTypography {
-        LyricsTypography(fontScale: lyricsFontScale * canvasFontScale, typeface: lyricsTypeface)
+        LyricsTypography(fontScale: lyricsFontScale * canvasFontScale, typeface: lyricsTypeface, rowSpacing: lyricsRowSpacing)
     }
     /// Keep every row on one stable layout size. Current-line emphasis is a
     /// render-layer scale, so a takeover does not reflow the surrounding rows.
@@ -17732,7 +17732,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LyricsRowStack(isLazy: usesLazyRows, spacing: Self.lyricsRowSpacing) {
+                    LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
                         // Give the first and last rows enough physical room to
                         // reach the same visual anchor as every middle row.
                         Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
@@ -17875,7 +17875,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             let isDuet = isDuetLyrics
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LyricsRowStack(isLazy: usesLazyRows, spacing: Self.lyricsRowSpacing) {
+                    LyricsRowStack(isLazy: usesLazyRows, spacing: lyricsRowSpacing) {
                         Spacer().frame(height: size.height * Self.lyricsVisualAnchor)
 
                         lyricRowCells(pass: pass, isDuet: isDuet, textWidth: textWidth) { index in
@@ -18543,11 +18543,11 @@ struct LyricsScrollView: View, @MainActor Equatable {
         .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
         .frame(height: Self.interludeMarkerHeight)
         // 展开时自带一份行间距(这一格和上一句同在一个 spacing 0 的 VStack 里)。
-        .padding(spacingEdge, Self.lyricsRowSpacing)
+        .padding(spacingEdge, lyricsRowSpacing)
         .opacity(isActive || showsLyricsInterludeAlways ? 1 : 0)
         .frame(
             height: isActive || showsLyricsInterludeAlways
-                ? Self.interludeMarkerHeight + Self.lyricsRowSpacing
+                ? Self.interludeMarkerHeight + lyricsRowSpacing
                 : 0,
             alignment: .top
         )
@@ -18555,8 +18555,8 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private static let interludeMarkerHeight: CGFloat = 24
-    /// 歌词列表里行与行之间的距离(两种列表的 VStack spacing)。
-    private static let lyricsRowSpacing: CGFloat = 12
+    /// 歌词列表里行与行之间的距离(两种列表的 VStack spacing),标准是 12,按「歌词行距」收紧或放宽。
+    private var lyricsRowSpacing: CGFloat { CGFloat(LyricLineSpacing.resolved(rawValue: lineSpacingRawValue).distance(standard: 12)) }
 
     /// 普通歌词也只排屏幕附近的行，转屏时不必重新测量整首歌的换行。
     /// 层叠动效依赖相邻行的真实位置，短列表仍保留完整布局。
@@ -18587,7 +18587,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
             scheme: colorScheme, contrast: colorSchemeContrast, reduceMotion: reduceMotion,
             transparency: reduceTransparency, blur: blursInactiveLyrics, seek: tapLyricsToSeek,
             interludes: showsLyricsInterlude, alwaysShowInterludes: showsLyricsInterludeAlways,
-            words: highlightsWords, glow: syllableEffects.glows, waves: syllableEffects.waves,
+            words: highlightsWords, glow: syllableEffects.glows, waves: syllableEffects.waves, waveFeel: syllableEffects.waveFeel, rowSpacing: lyricsRowSpacing,
             colorMode: lyricsColors.mode, custom: lyricsColors.customHex,
             gradientStart: lyricsColors.startHex, gradientEnd: lyricsColors.endHex,
             artwork: lyricsColors.mode == .artwork ? lyricsColors.artworkTint : nil
@@ -19067,7 +19067,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
                 deactivationTime: dimmedByAmbient ? deactivationTime : nil,
                 holdsCompletedFillOnDeactivation: dimmedByAmbient && !isBackground,
                 glowsSungSyllables: syllableEffects.glows && !appearance.isLight,
-                wavesSyllables: syllableEffects.waves && !isSpokenWordTranscript
+                wavesSyllables: syllableEffects.waves && !isSpokenWordTranscript, waveFeel: syllableEffects.waveFeel
             )
         } else {
             lyricsTypeface.text(line.text, size: fontSize, weight: weight)

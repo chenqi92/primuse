@@ -12,7 +12,6 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
     @MainActor
     func testEmbyQueuePrefetchFailureOnlyShowsAWarningAfterAnOfflineRequest() async {
         let source = MusicSource(id: UUID().uuidString, name: "Emby fixture", type: .emby)
-        // 大小不明的歌只有源能按路径报大小时才自动整份预取;这里服务端报不出来。
         let connector = SizelessConnector(sourceID: source.id)
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
         let song = Song(id: UUID().uuidString, title: "Next song", fileFormat: .mp3,
@@ -4183,21 +4182,6 @@ private actor CompleteArtworkFixtureConnector: MusicSourceConnector {
     func rangeRequestCount(for path: String) -> Int {
         rangeRequests[path, default: 0]
     }
-}
-
-/// 目录里不带大小、问了也报不出大小,文件也取不到的源。
-private final class SizelessConnector: RemoteFileSizeProvidingConnector, @unchecked Sendable {
-    let sourceID: String
-
-    init(sourceID: String) { self.sourceID = sourceID }
-
-    func connect() async throws {}
-    func disconnect() async {}
-    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
-    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
-    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { AsyncThrowingStream { $0.finish() } }
-    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { AsyncThrowingStream { $0.finish() } }
-    func remoteFileSize(forPath path: String) async throws -> Int64? { nil }
 }
 
 private final class FixtureRangeConnector: MusicSourceConnector, @unchecked Sendable {

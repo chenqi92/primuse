@@ -5810,7 +5810,7 @@ private struct MacSTLyricsView: View {
                             .accessibilityIdentifier("simulatedWordLyricsToggle")
                     }
                     .settingsAnchor("lyrics.simulatedWordTiming")
-                    // 柔光与逐字波浪两行(`MacLyricsSyllableEffectRows`)。
+                    MacLyricsLineSpacingRow()
                     MacLyricsSyllableEffectRows()
                     if LyricsAlignmentModel.isSystemSupported,
                        simulatesWordLyrics || WordLyricsAlignmentService.shared.modelState != .notDownloaded {
@@ -7688,9 +7688,7 @@ private struct MacSTThemeView: View {
                     MacSTToggle(isOn: $showsActivity)
                 }
                 .settingsAnchor("appearance.activityStatus")
-                MacSTRow(
-                    String(localized: "player_album_in_subtitle")
-                ) {
+                MacSTRow(String(localized: "player_album_in_subtitle")) {
                     MacSTToggle(isOn: $showsAlbumInSubtitle)
                         .accessibilityLabel(Text("player_album_in_subtitle"))
                 }
@@ -7709,6 +7707,7 @@ private struct MacSTThemeView: View {
                     )
                 }
                 .settingsAnchor("appearance.audioInfo")
+                MacPlayerQualityBadgeSettingsRow()
                 MacSTRow(String(localized: "rg_show_badge")) {
                     MacSTToggle(isOn: $showsReplayGainBadge)
                         .accessibilityLabel(Text("rg_show_badge"))

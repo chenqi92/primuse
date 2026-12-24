@@ -7847,6 +7847,8 @@
 
 "library_song_row_swipe_actions" = "Actions par balayage sur les morceaux";
 "library_song_row_show_source" = "Afficher la source musicale";
+"library_song_row_quality_badge" = "Badge de qualité dans les listes";
+"library_song_row_quality_badge_help" = "Uniquement en mode minimal, où les listes de morceaux signalent Hi-Res et DSD avant le nom de l’artiste.";
 "library_song_row_show_dislike_icon" = "Afficher l’icône Je n’aime pas";
 "library_song_row_playlist_more_button" = "Bouton Plus dans les playlists";
 "library_song_row_more_button_style" = "Style du bouton Plus";
@@ -8656,6 +8658,13 @@
 "player_lyrics_syllable_glow_description" = "Ajoute un léger halo autour du mot chanté en mode sombre. Le défilement mot à mot reste actif lorsqu’il est désactivé.";
 "player_lyrics_syllable_wave" = "Vague mot à mot";
 "player_lyrics_syllable_wave_description" = "Chaque mot s’élève doucement quand il est chanté puis redescend, comme une vague qui parcourt la ligne, au lieu de rester surélevé. Paroles synchronisées mot à mot uniquement ; s’arrête avec « Réduire les animations » ou le mode Économie d’énergie.";
+"tv_lyrics_syllable_wave_description" = "Chaque mot s’élève doucement quand il est chanté puis redescend, comme une vague qui parcourt la ligne, au lieu de rester surélevé. Paroles synchronisées mot à mot uniquement ; s’arrête avec « Réduire les animations ».";
+"player_lyrics_wave_feel" = "Mouvement de la vague";
+"player_lyrics_wave_feel_lively" = "Vif";
+"player_lyrics_wave_feel_gentle" = "Doux";
+"player_lyrics_wave_feel_description" = "Vif : chaque mot se soulève d’un coup quand il est chanté. Doux : les mots montent un peu en avance et redescendent lentement, en une pente continue.";
+"player_lyrics_line_spacing" = "Interligne des paroles";
+"player_lyrics_line_spacing_description" = "L’espace entre une ligne de paroles et la suivante.";
 "player_header_button_style_title" = "Style des boutons d’en-tête";
 "player_header_button_style_footer" = "Modifie l’apparence des boutons Favori et Menu à côté du titre sans réduire leur zone tactile.";
 "player_header_button_style_plain" = "Simple";
@@ -8687,6 +8696,12 @@
 "player_audio_info_detail_hidden" = "Aucune";
 "player_audio_info_show_equalizer" = "Afficher l’égaliseur";
 "player_audio_info_show_equalizer_footer" = "Affiche le préréglage d’égaliseur actif sous la barre de progression lorsqu’il est activé et non contourné.";
+"audio_quality_badge_title" = "Badge de qualité";
+"audio_quality_badge_words" = "Texte";
+"audio_quality_badge_symbol_words" = "Icône et texte";
+"audio_quality_badge_symbol" = "Icône seule";
+"audio_quality_badge_mac_help" = "Signale Sans perte, Hi-Res, DSD et Dolby Atmos au-dessus du titre dans le lecteur.";
+"audio_quality_badge_tv_help" = "Affiche le badge de qualité du lecteur sous forme de texte, d’icône ou des deux.";
 "now_playing_audio_eq_bypassed" = "%@ (contourné en mode haute fidélité)";
 
 "source_address_reading_fnconnect_gateway %@" = "Passerelle FN Connect (%@)";

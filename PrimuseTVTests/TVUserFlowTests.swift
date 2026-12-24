@@ -47,7 +47,7 @@ final class TVSettingsStackBudgetTests: XCTestCase {
 
     /// Settings are split into categories that are rebuilt one at a time. The conditional rows of the
     /// playback category (replay gain mode and preamp, smart rewind limit) and of the lyrics category
-    /// (translation preferences, romanization languages and method, interlude "always") must still
+    /// (translation preferences, romanization languages and method, interlude "always", wave feel) must still
     /// follow their settings while the deferred sections are already on screen.
     func testOpeningSettingsRepeatedlyUpdatesConditionalRows() async throws {
         let directory = FileManager.default.temporaryDirectory
@@ -73,6 +73,7 @@ final class TVSettingsStackBudgetTests: XCTestCase {
             romanization.isAutoGenerationEnabled = shown
             defaults.set(shown, forKey: TVStore.spokenWordSmartRewindEnabledKey)
             defaults.set(shown, forKey: PlayerAppearancePreferences.showsLyricsInterludeKey)
+            defaults.set(shown, forKey: LyricSyllableWavePolicy.preferenceKey)
         }
 
         let library = MusicLibrary.makePreparing(storageDirectory: directory)

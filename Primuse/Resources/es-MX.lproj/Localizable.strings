@@ -7753,6 +7753,8 @@
 
 "library_song_row_swipe_actions" = "Acciones al deslizar canciones";
 "library_song_row_show_source" = "Mostrar fuente de música";
+"library_song_row_quality_badge" = "Insignia de calidad en las listas";
+"library_song_row_quality_badge_help" = "Solo en Modo Mínimo, donde las listas de canciones marcan Hi-Res y DSD antes del artista.";
 "library_song_row_show_dislike_icon" = "Mostrar ícono de No me gusta";
 "library_song_row_playlist_more_button" = "Mostrar botón Más en listas";
 "library_song_row_more_button_style" = "Estilo del botón Más";
@@ -8562,6 +8564,13 @@
 "player_lyrics_syllable_glow_description" = "Agrega un brillo suave alrededor de la palabra que se canta en modo oscuro. El resaltado palabra por palabra sigue activo al desactivarlo.";
 "player_lyrics_syllable_wave" = "Ola palabra por palabra";
 "player_lyrics_syllable_wave_description" = "Cada palabra sube suavemente al cantarse y vuelve a su lugar, como una ola que recorre la línea, en vez de quedarse elevada. Solo en letras sincronizadas palabra por palabra; se detiene con Reducir movimiento o el modo de bajo consumo.";
+"tv_lyrics_syllable_wave_description" = "Cada palabra sube suavemente al cantarse y vuelve a su lugar, como una ola que recorre la línea, en vez de quedarse elevada. Solo en letras sincronizadas palabra por palabra; se detiene con Reducir movimiento.";
+"player_lyrics_wave_feel" = "Movimiento de la ola";
+"player_lyrics_wave_feel_lively" = "Ágil";
+"player_lyrics_wave_feel_gentle" = "Suave";
+"player_lyrics_wave_feel_description" = "Ágil: cada palabra salta al cantarse. Suave: las palabras empiezan a subir un poco antes y bajan despacio, formando una sola pendiente.";
+"player_lyrics_line_spacing" = "Interlineado de la letra";
+"player_lyrics_line_spacing_description" = "La distancia entre una línea de la letra y la siguiente.";
 "player_header_button_style_title" = "Estilo de botones superiores";
 "player_header_button_style_footer" = "Cambia la apariencia de los botones de favorito y menú junto al título sin reducir su área táctil.";
 "player_header_button_style_plain" = "Simple";
@@ -8593,6 +8602,12 @@
 "player_audio_info_detail_hidden" = "Ninguno";
 "player_audio_info_show_equalizer" = "Mostrar información del ecualizador";
 "player_audio_info_show_equalizer_footer" = "Muestra el preajuste activo del ecualizador debajo de la barra de progreso cuando está activado y no omitido.";
+"audio_quality_badge_title" = "Insignia de calidad";
+"audio_quality_badge_words" = "Texto";
+"audio_quality_badge_symbol_words" = "Ícono y texto";
+"audio_quality_badge_symbol" = "Solo ícono";
+"audio_quality_badge_mac_help" = "Marca Sin pérdidas, Hi-Res, DSD y Dolby Atmos sobre el título en el reproductor.";
+"audio_quality_badge_tv_help" = "Muestra la insignia de calidad del reproductor como texto, ícono o ambos.";
 "now_playing_audio_eq_bypassed" = "%@ (omitido en modo alta fidelidad)";
 
 "source_address_reading_fnconnect_gateway %@" = "Puerta de enlace FN Connect (%@)";

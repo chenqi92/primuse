@@ -7616,6 +7616,8 @@
 
 "library_song_row_swipe_actions" = "Song Row Swipe Actions";
 "library_song_row_show_source" = "Show Music Source";
+"library_song_row_quality_badge" = "Quality Badge in Song Rows";
+"library_song_row_quality_badge_help" = "Only used in Minimal Mode, where song lists mark Hi-Res and DSD before the artist name.";
 "library_song_row_show_dislike_icon" = "Show Dislike Icon";
 "library_song_row_playlist_more_button" = "Show More Button in Playlists";
 "library_song_row_more_button_style" = "More Button Style";
@@ -8425,6 +8427,13 @@
 "player_lyrics_syllable_glow_description" = "Adds a soft glow around the currently sung word in dark appearance. Word-by-word sweep stays active when off.";
 "player_lyrics_syllable_wave" = "Word-by-Word Wave";
 "player_lyrics_syllable_wave_description" = "Each word rises gently as it is sung and settles back, like a wave rolling across the line, instead of staying raised. Word-by-word lyrics only; it rests while Reduce Motion or Low Power Mode is on.";
+"tv_lyrics_syllable_wave_description" = "Each word rises gently as it is sung and settles back, like a wave rolling across the line, instead of staying raised. Word-by-word lyrics only; it rests while Reduce Motion is on.";
+"player_lyrics_wave_feel" = "Wave Feel";
+"player_lyrics_wave_feel_lively" = "Lively";
+"player_lyrics_wave_feel_gentle" = "Gentle";
+"player_lyrics_wave_feel_description" = "Lively: each word pops up as it is sung. Gentle: words start rising a little early and sink back slowly, forming one smooth slope.";
+"player_lyrics_line_spacing" = "Lyrics Line Spacing";
+"player_lyrics_line_spacing_description" = "The distance between one lyric line and the next in the lyrics view.";
 "player_header_button_style_title" = "Header Button Style";
 "player_header_button_style_footer" = "Changes the appearance of the favorite and menu buttons beside the song title without shrinking their tap area.";
 "player_header_button_style_plain" = "Plain";
@@ -8456,6 +8465,12 @@
 "player_audio_info_detail_hidden" = "None";
 "player_audio_info_show_equalizer" = "Show Equalizer Info";
 "player_audio_info_show_equalizer_footer" = "Shows the active equalizer preset below the progress bar when EQ is enabled and not bypassed.";
+"audio_quality_badge_title" = "Quality Badge";
+"audio_quality_badge_words" = "Text";
+"audio_quality_badge_symbol_words" = "Icon and Text";
+"audio_quality_badge_symbol" = "Icon Only";
+"audio_quality_badge_mac_help" = "Marks Lossless, Hi-Res, DSD and Dolby Atmos above the song title in the player.";
+"audio_quality_badge_tv_help" = "Shows the quality badge in the player as text, an icon, or both.";
 "now_playing_audio_eq_bypassed" = "%@ (Bypassed in High-Fidelity Mode)";
 
 "source_address_reading_fnconnect_gateway %@" = "FN Connect Gateway (%@)";

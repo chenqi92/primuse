@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -14,6 +15,7 @@ final class SongRowPreferencesTests: XCTestCase {
         SongRowPreferences.playlistActionButtonKey,
         SongRowPreferences.actionButtonAxisKey,
         SongRowPreferences.hiddenMenuActionsKey,
+        SongRowPreferences.qualityBadgeContentKey,
     ]
 
     /// 一份设置读出来的样子;`init()` 是没动过时的默认值。
@@ -23,6 +25,7 @@ final class SongRowPreferencesTests: XCTestCase {
         var showsActionButtonInPlaylists = false
         var actionButtonAxis = SongRowActionButtonAxis.horizontal
         var hiddenMenuActions = SongRowMenuActions()
+        var qualityBadgeContent = AudioQualityBadgeContent.words
 
         init() {}
 
@@ -33,6 +36,7 @@ final class SongRowPreferencesTests: XCTestCase {
             showsActionButtonInPlaylists = preferences.showsActionButtonInPlaylists
             actionButtonAxis = preferences.actionButtonAxis
             hiddenMenuActions = preferences.hiddenMenuActions
+            qualityBadgeContent = preferences.qualityBadgeContent
         }
     }
 
@@ -101,6 +105,7 @@ final class SongRowPreferencesTests: XCTestCase {
             ("menu actions", { $0.setMenuAction(.radio, shown: false) }, {
                 $0.hiddenMenuActions = SongRowMenuActions(.radio)
             }),
+            ("quality badge", { $0.qualityBadgeContent = .symbolOnly }, { $0.qualityBadgeContent = .symbolOnly }),
         ]
         for item in changes {
             try withDefaults { defaults in
@@ -173,6 +178,7 @@ final class SongRowPreferencesTests: XCTestCase {
             // 以后版本的位、坏数据不收起任何认识的项。
             defaults.set((1 << 40) | (1 << SongRowMenuAction.similar.rawValue), forKey: SongRowPreferences.hiddenMenuActionsKey)
             defaults.set("diagonal", forKey: SongRowPreferences.actionButtonAxisKey)
+            defaults.set("hologram", forKey: SongRowPreferences.qualityBadgeContentKey)
             let preferences = SongRowPreferences(defaults: defaults)
             XCTAssertEqual(preferences.hiddenMenuActions.knownCount, 1)
             XCTAssertEqual(
@@ -182,6 +188,34 @@ final class SongRowPreferencesTests: XCTestCase {
                 SongRowMenuActions.all.subtracting(SongRowMenuActions(.similar))
             )
             XCTAssertEqual(preferences.actionButtonAxis, .horizontal)
+            XCTAssertEqual(preferences.qualityBadgeContent, .words)
+        }
+    }
+
+    /// 极简模式歌曲行的音质标签:没选过时只有文字,和以前一样宽;选了图标加文字更宽,只画图标最窄。
+    /// 三种都有高度,只画图标的那种也不是一块空牌。
+    func testQualityBadgeFollowsTheChosenContent() {
+        let shared = SongRowPreferences.shared
+        let standard = UserDefaults.standard
+        let stored = standard.object(forKey: SongRowPreferences.qualityBadgeContentKey)
+        let saved = shared.qualityBadgeContent
+        defer {
+            shared.qualityBadgeContent = saved
+            if stored == nil { standard.removeObject(forKey: SongRowPreferences.qualityBadgeContentKey) }
+        }
+        func size(_ content: AudioQualityBadgeContent) -> CGSize {
+            shared.qualityBadgeContent = content
+            return UIHostingController(rootView: SongRowQualityBadge(quality: .hiRes))
+                .sizeThatFits(in: CGSize(width: 400, height: 200))
+        }
+        let words = size(.words)
+        let both = size(.symbolAndWords)
+        let icon = size(.symbolOnly)
+        XCTAssertGreaterThan(both.width, words.width + 6)
+        XCTAssertLessThan(icon.width, words.width)
+        for badge in [words, both, icon] {
+            XCTAssertGreaterThan(badge.height, 8)
+            XCTAssertGreaterThan(badge.width, 12)
         }
     }
 
@@ -243,6 +277,7 @@ final class SongRowPreferencesTests: XCTestCase {
     func testSongRowSettingsAreSearchableOnTheLibraryPage() throws {
         let queries: [String: [String]] = [
             "library.songRowShowsSource": ["音乐源", "来源", "music source"],
+            "library.songRowQualityBadge": ["音质标签", "图标", "quality badge"],
             "library.songRowShowsDislikeIcon": ["不喜欢", "thumbs down"],
             "library.songRowPlaylistMoreButton": ["智能歌单", "三个点", "more button"],
             "library.songRowMoreButtonStyle": [
@@ -335,6 +370,7 @@ final class SongRowPreferencesTests: XCTestCase {
         edited.showsActionButtonInPlaylists = true
         edited.actionButtonAxis = .vertical
         edited.setMenuAction(.offlineDownload, shown: false)
+        edited.qualityBadgeContent = .symbolAndWords
         let expected = Snapshot(edited)
         let backup = try OfflineSettingsBackupService.snapshot(defaults: source, sharedDefaults: nil)
         for key in Self.keys {

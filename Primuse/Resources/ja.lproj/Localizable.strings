@@ -7848,6 +7848,8 @@
 
 "library_song_row_swipe_actions" = "曲の行のスワイプ操作";
 "library_song_row_show_source" = "音楽ソースを表示";
+"library_song_row_quality_badge" = "曲の行の音質バッジ";
+"library_song_row_quality_badge_help" = "ミニマルモードだけで使います。曲一覧でアーティスト名の前にHi-ResとDSDを表示します。";
 "library_song_row_show_dislike_icon" = "低評価アイコンを表示";
 "library_song_row_playlist_more_button" = "プレイリストにその他ボタンを表示";
 "library_song_row_more_button_style" = "その他ボタンのスタイル";
@@ -8657,6 +8659,13 @@
 "player_lyrics_syllable_glow_description" = "オンにすると、ダーク外観で歌われている単語の周囲に柔らかな光を添えます。オフでも逐次ハイライトは維持されます。";
 "player_lyrics_syllable_wave" = "1語ずつの波";
 "player_lyrics_syllable_wave_description" = "歌っている語がそっと浮き上がってから元に戻り、行の先頭から末尾へ波が進むように見えます（歌い終えた語が浮いたままにはなりません）。1語ずつ同期した歌詞のみ。「視差効果を減らす」や低電力モードがオンのときは動きません。";
+"tv_lyrics_syllable_wave_description" = "歌っている語がそっと浮き上がってから元に戻り、行の先頭から末尾へ波が進むように見えます（歌い終えた語が浮いたままにはなりません）。1語ずつ同期した歌詞のみ。「視差効果を減らす」がオンのときは動きません。";
+"player_lyrics_wave_feel" = "波の動き";
+"player_lyrics_wave_feel_lively" = "軽快";
+"player_lyrics_wave_feel_gentle" = "なめらか";
+"player_lyrics_wave_feel_description" = "軽快：歌っている語がぱっと浮き上がります。なめらか：語が少し早めにゆっくり浮き上がり、ゆっくり戻って、ひと続きの波になります。";
+"player_lyrics_line_spacing" = "歌詞の行間";
+"player_lyrics_line_spacing_description" = "歌詞画面で、ある行と次の行のあいだの間隔です。";
 "player_header_button_style_title" = "ヘッダーボタンのスタイル";
 "player_header_button_style_footer" = "曲名横のお気に入り・メニューボタンの見た目を変更します。タップ領域は変わりません。";
 "player_header_button_style_plain" = "枠なし";
@@ -8688,6 +8697,12 @@
 "player_audio_info_detail_hidden" = "表示しない";
 "player_audio_info_show_equalizer" = "イコライザー情報を表示";
 "player_audio_info_show_equalizer_footer" = "イコライザーが有効かつバイパスされていないとき、プログレスバー下にプリセット名を表示します。";
+"audio_quality_badge_title" = "音質バッジ";
+"audio_quality_badge_words" = "文字";
+"audio_quality_badge_symbol_words" = "アイコンと文字";
+"audio_quality_badge_symbol" = "アイコンのみ";
+"audio_quality_badge_mac_help" = "再生画面の曲名の上に、ロスレス、Hi-Res、DSD、ドルビーアトモスを表示します。";
+"audio_quality_badge_tv_help" = "再生画面の音質バッジを文字、アイコン、またはその両方で表示します。";
 "now_playing_audio_eq_bypassed" = "%@（高忠実度モードでバイパス中）";
 
 "source_address_reading_fnconnect_gateway %@" = "FN Connect ゲートウェイ (%@)";

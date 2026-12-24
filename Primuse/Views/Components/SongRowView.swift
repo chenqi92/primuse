@@ -157,11 +157,9 @@ struct SongRowView: View {
     }
 
     /// 高解析与 DSD 才标：无损太常见，标出来只是噪音。
-    private var qualityBadge: String? {
-        switch song.audioQuality {
-        case .dsd, .hiRes: song.audioQuality.displayName
-        case .lossless, .standard: nil
-        }
+    private var badgedQuality: AudioQuality? {
+        let quality = song.audioQuality
+        return quality == .dsd || quality == .hiRes ? quality : nil
     }
 
     var body: some View {
@@ -533,8 +531,8 @@ struct SongRowView: View {
                         }
                         SongRowSourceBadge(name: sourceName, iconName: sourceIconName, leadingSeparator: true)
                     } else {
-                        if style.showsQualityBadge, let qualityBadge {
-                            SongRowQualityBadge(text: qualityBadge)
+                        if style.showsQualityBadge, let badgedQuality {
+                            SongRowQualityBadge(quality: badgedQuality)
                         }
                         if unreachable || restriction != nil {
                             SongRowPlaybackStatus(
@@ -2211,23 +2209,6 @@ extension EnvironmentValues {
     var songRowStyle: SongRowStyle {
         get { self[SongRowStyleEnvironmentKey.self] }
         set { self[SongRowStyleEnvironmentKey.self] = newValue }
-    }
-}
-
-/// 副标题前的「Hi-Res」「DSD」小标。
-private struct SongRowQualityBadge: View {
-    let text: String
-
-    private static let tint = Color(red: 0.72, green: 0.52, blue: 0.08)
-
-    var body: some View {
-        Text(verbatim: text)
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(Self.tint)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(Self.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .fixedSize()
     }
 }
 

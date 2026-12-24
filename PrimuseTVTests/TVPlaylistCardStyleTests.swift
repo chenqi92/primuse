@@ -8,15 +8,18 @@ import XCTest
 @MainActor @Observable
 private final class LiveCard {
     /// 按画出来的内容存：`TVPlaylist` 只按 id 判等，换成同一个 id 的新名字时观察系统当成没变，不会通知。
-    private var drawn: TVDrawnPlaylist
+    fileprivate var drawn: TVDrawnPlaylist
     var phase = ScenePhase.active
-    var playlist: TVPlaylist {
-        get { drawn.wrappedValue }
-        set { drawn = TVDrawnPlaylist(wrappedValue: newValue) }
-    }
 
     init(_ playlist: TVPlaylist) {
         drawn = TVDrawnPlaylist(wrappedValue: playlist)
+    }
+}
+
+extension LiveCard {
+    fileprivate var playlist: TVPlaylist {
+        get { drawn.wrappedValue }
+        set { drawn = TVDrawnPlaylist(wrappedValue: newValue) }
     }
 }
 

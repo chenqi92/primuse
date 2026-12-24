@@ -9,9 +9,12 @@ import Foundation
 /// 唱完后 0.5 秒落回。升多高、放多大用歌词页原来的上浮幅度(`LyricSyllableEmphasisPolicy.raisedLiftRatio`、
 /// `raisedScale`),浪尖到的位置和默认效果里唱过的字浮到的位置一样,版面留边也不用变。
 ///
+/// 上面说的是「轻快」。`LyricSyllableWaveFeel.gentle`(平缓)另有一条曲线,见 `gentleCrest`。
+///
 /// US12592007:每个字的浪高、放大、亮度都一样,不看这个字唱多久 —— 没有长音加成,也没有长音多停一会儿;
 /// 唱得久的字只是在被唱的那段时间里一直在浪尖上(按播放进度走),唱完和别的字一样用 0.5 秒落回。
 /// 波浪下不叠加长音强调(`LyricSyllableEmphasisPolicy.sustainedEmphasis` 本身不变,默认效果里照旧用)。
+/// 两种起伏都守着这一条。
 public enum LyricSyllableWavePolicy {
     /// 设置键,随 iCloud、设置备份与扫码直传走。默认关。
     public static let preferenceKey = "playerLyricsSyllableWave"
@@ -34,26 +37,95 @@ public enum LyricSyllableWavePolicy {
     }
 
     /// 0…1:这个字此刻被浪托起多少。字的结束时间按歌词页同一套规则推断(只记了开始时间的格式)。
+    /// `previousSyllableStart` 是同一句里上一个字的开唱时间,句首的字给 nil;只有平缓的浪用得到。
     public static func crest(
         for syllable: LyricSyllable,
+        previousSyllableStart: TimeInterval? = nil,
         nextSyllableStart: TimeInterval? = nil,
+        feel: LyricSyllableWaveFeel = .lively,
         at time: TimeInterval
     ) -> Double {
         let end = LyricSyllablePlaybackTimingPolicy.effectiveEnd(
             for: syllable,
             nextSyllableStart: nextSyllableStart
         )
-        return ImmersiveSyllableCrestPolicy.appearance(start: syllable.start, end: end, at: time).crest
+        switch feel {
+        case .lively:
+            return ImmersiveSyllableCrestPolicy.appearance(start: syllable.start, end: end, at: time).crest
+        case .gentle:
+            return gentleCrest(start: syllable.start, end: end, previousStart: previousSyllableStart, at: time)
+        }
     }
 
     /// 一句里每个字此刻的浪高。
-    public static func crests(for syllables: [LyricSyllable], at time: TimeInterval) -> [Double] {
+    public static func crests(
+        for syllables: [LyricSyllable],
+        feel: LyricSyllableWaveFeel = .lively,
+        at time: TimeInterval
+    ) -> [Double] {
         syllables.indices.map { index in
             crest(
                 for: syllables[index],
+                previousSyllableStart: index > 0 ? syllables[index - 1].start : nil,
                 nextSyllableStart: syllables.indices.contains(index + 1) ? syllables[index + 1].start : nil,
+                feel: feel,
                 at: time
             )
+        }
+    }
+
+    /// 平缓的浪:轮到这个字之前就开始往上走多久、开唱后多久升到顶、唱完后多久落平。
+    ///
+    /// 开唱后升到顶的时间比一个字最短的有效时长(`LyricSyllablePlaybackTimingPolicy.minimumTransitionDuration`)还短,
+    /// 所以再短的字也在唱完之前到顶,每个字的浪一样高。
+    public static let gentleLead: TimeInterval = 0.16
+    public static let gentleAttack: TimeInterval = 0.16
+    public static let gentleRelease: TimeInterval = 0.6
+
+    /// 升和落都是两头慢、中间快:60 帧下每帧最多走一成半,轻快的那条开唱后第一帧就走四成。
+    ///
+    /// 句首的字没有上一个字带着,开唱时才起升;别的字最早从上一个字开唱时起升 —— 这一行刚亮起来的那一刻
+    /// 没有哪个字已经抬着,不会跳一下。提前多少只看上一个字什么时候开唱,不看这个字自己唱多久。
+    private static func gentleCrest(
+        start: TimeInterval,
+        end: TimeInterval,
+        previousStart: TimeInterval?,
+        at time: TimeInterval
+    ) -> Double {
+        guard start.isFinite, end.isFinite, time.isFinite else { return 0 }
+        let lead = previousStart.map { min(gentleLead, max(0, start - $0)) } ?? 0
+        let rise = smoothstep((time - (start - lead)) / (lead + gentleAttack))
+        guard time > end else { return rise }
+        return rise * (1 - smoothstep((time - end) / gentleRelease))
+    }
+
+    private static func smoothstep(_ value: Double) -> Double {
+        let t = min(1, max(0, value))
+        return t * t * (3 - 2 * t)
+    }
+}
+
+/// 「逐字波浪」起伏的快慢。
+public enum LyricSyllableWaveFeel: String, CaseIterable, Sendable {
+    /// 唱到哪个字,哪个字一下浮起,唱完落回:一字一下。
+    case lively
+    /// 下一个字提前慢慢往上走,唱过的慢慢落下,几个字连成一道缓坡。
+    case gentle
+
+    /// 随 iCloud、设置备份与扫码直传走。
+    public static let preferenceKey = "playerLyricsWaveFeel"
+    public static let defaultValue = LyricSyllableWaveFeel.lively
+
+    /// 没存过,或者存着以后版本才有的值时按默认。
+    public static func resolved(rawValue: String?) -> LyricSyllableWaveFeel {
+        rawValue.flatMap(LyricSyllableWaveFeel.init(rawValue:)) ?? defaultValue
+    }
+
+    /// 设置里这一档的名字(本地化键)。
+    public var titleKey: String {
+        switch self {
+        case .lively: "player_lyrics_wave_feel_lively"
+        case .gentle: "player_lyrics_wave_feel_gentle"
         }
     }
 }

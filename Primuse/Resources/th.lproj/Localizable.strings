@@ -7753,6 +7753,8 @@
 
 "library_song_row_swipe_actions" = "การปัดแถวเพลงเพื่อแสดงคำสั่ง";
 "library_song_row_show_source" = "แสดงแหล่งเพลง";
+"library_song_row_quality_badge" = "ป้ายคุณภาพเสียงในแถวเพลง";
+"library_song_row_quality_badge_help" = "ใช้เฉพาะในโหมดขั้นต่ำ ซึ่งรายการเพลงจะแสดงป้าย Hi-Res และ DSD หน้าชื่อศิลปิน";
 "library_song_row_show_dislike_icon" = "แสดงไอคอนไม่ชอบ";
 "library_song_row_playlist_more_button" = "แสดงปุ่มเพิ่มเติมในเพลย์ลิสต์";
 "library_song_row_more_button_style" = "รูปแบบปุ่มเพิ่มเติม";
@@ -8562,6 +8564,13 @@
 "player_lyrics_syllable_glow_description" = "เพิ่มแสงเรืองนุ่มนวลรอบคำที่กำลังร้องในโหมดมืด เมื่อปิดยังคงการไล่ไฮไลต์ทีละคำไว้";
 "player_lyrics_syllable_wave" = "คลื่นทีละคำ";
 "player_lyrics_syllable_wave_description" = "คำที่กำลังร้องจะลอยขึ้นเบา ๆ แล้วกลับที่เดิม เหมือนคลื่นที่วิ่งผ่านบรรทัด แทนการลอยค้างไว้ ใช้ได้กับเนื้อเพลงที่ซิงค์ทีละคำเท่านั้น และจะหยุดเมื่อเปิด \"ลดการเคลื่อนไหว\" หรือโหมดประหยัดพลังงาน";
+"tv_lyrics_syllable_wave_description" = "คำที่กำลังร้องจะลอยขึ้นเบา ๆ แล้วกลับที่เดิม เหมือนคลื่นที่วิ่งผ่านบรรทัด แทนการลอยค้างไว้ ใช้ได้กับเนื้อเพลงที่ซิงค์ทีละคำเท่านั้น และจะหยุดเมื่อเปิด \"ลดการเคลื่อนไหว\" ";
+"player_lyrics_wave_feel" = "ลักษณะของคลื่น";
+"player_lyrics_wave_feel_lively" = "กระฉับกระเฉง";
+"player_lyrics_wave_feel_gentle" = "นุ่มนวล";
+"player_lyrics_wave_feel_description" = "กระฉับกระเฉง: คำที่กำลังร้องจะลอยขึ้นทันที นุ่มนวล: คำจะค่อย ๆ ลอยขึ้นก่อนเล็กน้อยแล้วค่อย ๆ ลง เป็นคลื่นเดียวที่ต่อเนื่อง";
+"player_lyrics_line_spacing" = "ระยะห่างบรรทัดเนื้อเพลง";
+"player_lyrics_line_spacing_description" = "ระยะห่างระหว่างเนื้อเพลงบรรทัดหนึ่งกับบรรทัดถัดไป";
 "player_header_button_style_title" = "รูปแบบปุ่มส่วนหัว";
 "player_header_button_style_footer" = "เปลี่ยนรูปแบบปุ่มถูกใจและเมนูข้างชื่อเพลงโดยไม่ลดพื้นที่การแตะ";
 "player_header_button_style_plain" = "เรียบง่าย";
@@ -8593,6 +8602,12 @@
 "player_audio_info_detail_hidden" = "ไม่แสดง";
 "player_audio_info_show_equalizer" = "แสดงข้อมูลอีควอไลเซอร์";
 "player_audio_info_show_equalizer_footer" = "แสดงพรีเซ็ตอีควอไลเซอร์ที่ใช้งานอยู่ใต้แถบความคืบหน้าเมื่อเปิด EQ และไม่ได้บายพาส";
+"audio_quality_badge_title" = "ป้ายคุณภาพเสียง";
+"audio_quality_badge_words" = "ข้อความ";
+"audio_quality_badge_symbol_words" = "ไอคอนและข้อความ";
+"audio_quality_badge_symbol" = "ไอคอนเท่านั้น";
+"audio_quality_badge_mac_help" = "แสดงป้ายลอสเลส, Hi-Res, DSD และ Dolby Atmos เหนือชื่อเพลงในเครื่องเล่น";
+"audio_quality_badge_tv_help" = "แสดงป้ายคุณภาพเสียงในเครื่องเล่นเป็นข้อความ ไอคอน หรือทั้งสองอย่าง";
 "now_playing_audio_eq_bypassed" = "%@ (บายพาสในโหมดความเที่ยงตรงสูง)";
 
 "source_address_reading_fnconnect_gateway %@" = "เกตเวย์ FN Connect (%@)";

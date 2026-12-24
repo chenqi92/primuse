@@ -7847,6 +7847,8 @@
 
 "library_song_row_swipe_actions" = "곡 항목 쓸어넘기기 동작";
 "library_song_row_show_source" = "음악 소스 표시";
+"library_song_row_quality_badge" = "곡 항목의 음질 배지";
+"library_song_row_quality_badge_help" = "미니멀 모드에서만 쓰입니다. 곡 목록에서 아티스트 앞에 Hi-Res와 DSD를 표시합니다.";
 "library_song_row_show_dislike_icon" = "싫어요 아이콘 표시";
 "library_song_row_playlist_more_button" = "플레이리스트에서 더 보기 버튼 표시";
 "library_song_row_more_button_style" = "더 보기 버튼 스타일";
@@ -8656,6 +8658,13 @@
 "player_lyrics_syllable_glow_description" = "켜면 다크 모드에서 현재 부르는 글자 주위에 부드러운 빛이 감돕니다. 꺼도 단어별 하이라이트는 유지됩니다.";
 "player_lyrics_syllable_wave" = "단어별 물결";
 "player_lyrics_syllable_wave_description" = "부르는 단어가 살짝 떠올랐다가 제자리로 돌아와, 물결이 줄의 처음부터 끝까지 지나가는 것처럼 보입니다. 부른 단어가 계속 떠 있지 않습니다. 단어별로 동기화된 가사에서만 동작하며, '동작 줄이기'나 저전력 모드가 켜져 있으면 멈춥니다.";
+"tv_lyrics_syllable_wave_description" = "부르는 단어가 살짝 떠올랐다가 제자리로 돌아와, 물결이 줄의 처음부터 끝까지 지나가는 것처럼 보입니다. 부른 단어가 계속 떠 있지 않습니다. 단어별로 동기화된 가사에서만 동작하며, '동작 줄이기'가 켜져 있으면 멈춥니다.";
+"player_lyrics_wave_feel" = "물결 움직임";
+"player_lyrics_wave_feel_lively" = "경쾌하게";
+"player_lyrics_wave_feel_gentle" = "부드럽게";
+"player_lyrics_wave_feel_description" = "경쾌하게: 부르는 단어가 바로 떠오릅니다. 부드럽게: 단어가 조금 일찍 천천히 떠올랐다가 천천히 내려와 하나의 완만한 물결이 됩니다.";
+"player_lyrics_line_spacing" = "가사 줄 간격";
+"player_lyrics_line_spacing_description" = "가사 화면에서 한 줄과 다음 줄 사이의 간격입니다.";
 "player_header_button_style_title" = "상단 버튼 스타일";
 "player_header_button_style_footer" = "곡 제목 옆 좋아요·더보기 버튼의 모양을 변경하며 터치 영역은 유지됩니다.";
 "player_header_button_style_plain" = "기본";
@@ -8687,6 +8696,12 @@
 "player_audio_info_detail_hidden" = "표시 안 함";
 "player_audio_info_show_equalizer" = "이퀄라이저 정보 표시";
 "player_audio_info_show_equalizer_footer" = "이퀄라이저가 켜져 있고 우회되지 않았을 때 진행 막대 아래에 현재 프리셋 이름을 표시합니다.";
+"audio_quality_badge_title" = "음질 배지";
+"audio_quality_badge_words" = "글자";
+"audio_quality_badge_symbol_words" = "아이콘과 글자";
+"audio_quality_badge_symbol" = "아이콘만";
+"audio_quality_badge_mac_help" = "재생 화면의 곡 제목 위에 무손실, Hi-Res, DSD, 돌비 애트모스를 표시합니다.";
+"audio_quality_badge_tv_help" = "재생 화면의 음질 배지를 글자, 아이콘 또는 둘 다로 표시합니다.";
 "now_playing_audio_eq_bypassed" = "%@ (고충실도 모드에서 우회됨)";
 
 "source_address_reading_fnconnect_gateway %@" = "FN Connect 게이트웨이 (%@)";

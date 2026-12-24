@@ -72,6 +72,8 @@ struct KaraokeLineView: View {
     let glowsSungSyllables: Bool
     /// 逐字波浪(`LyricSyllableWavePolicy`)。调用方已经看过设置、低电量与过热;减弱动态效果在这里看。
     let wavesSyllables: Bool
+    /// 波浪的起伏:一字一下,还是连成一道缓坡。
+    let waveFeel: LyricSyllableWaveFeel
     /// macOS lyrics keep both flow layouts outside TimelineView. Only a Canvas
     /// mask receives playback ticks, so glyph measurement and row placement do
     /// not become display-rate work.
@@ -114,7 +116,8 @@ struct KaraokeLineView: View {
         deactivationTime: TimeInterval? = nil,
         holdsCompletedFillOnDeactivation: Bool = false,
         glowsSungSyllables: Bool = false,
-        wavesSyllables: Bool = false
+        wavesSyllables: Bool = false,
+        waveFeel: LyricSyllableWaveFeel = .lively
     ) {
         self.line = line
         self.fontSize = fontSize
@@ -134,6 +137,7 @@ struct KaraokeLineView: View {
         self.holdsCompletedFillOnDeactivation = holdsCompletedFillOnDeactivation
         self.glowsSungSyllables = glowsSungSyllables
         self.wavesSyllables = wavesSyllables
+        self.waveFeel = waveFeel
         self.resolvedWritingDirection = LyricWritingDirectionPolicy.resolvePresentationDirection(
             for: line,
             documentFallback: writingDirection
@@ -167,7 +171,8 @@ struct KaraokeLineView: View {
         deactivationTime: TimeInterval? = nil,
         holdsCompletedFillOnDeactivation: Bool = false,
         glowsSungSyllables: Bool = false,
-        wavesSyllables: Bool = false
+        wavesSyllables: Bool = false,
+        waveFeel: LyricSyllableWaveFeel = .lively
     ) {
         self.init(
             line: line,
@@ -188,7 +193,8 @@ struct KaraokeLineView: View {
             deactivationTime: deactivationTime,
             holdsCompletedFillOnDeactivation: holdsCompletedFillOnDeactivation,
             glowsSungSyllables: glowsSungSyllables,
-            wavesSyllables: wavesSyllables
+            wavesSyllables: wavesSyllables,
+            waveFeel: waveFeel
         )
     }
 
@@ -503,7 +509,7 @@ struct KaraokeLineView: View {
             deactivationTime: deactivationTime,
             at: now
         )
-        return LyricSyllableWavePolicy.crests(for: syllables, at: now).map { crest in
+        return LyricSyllableWavePolicy.crests(for: syllables, feel: waveFeel, at: now).map { crest in
             fontSize * CGFloat(LyricSyllableWavePolicy.liftRatio * crest * hold)
         }
     }
@@ -628,6 +634,7 @@ struct KaraokeLineView: View {
             ForEach(syllables.indices, id: \.self) { index in
                 inactiveSyllable(
                     syllables[index],
+                    previousSyllableStart: index > 0 ? syllables[index - 1].start : nil,
                     nextSyllableStart: syllables.indices.contains(index + 1)
                         ? syllables[index + 1].start
                         : nil,
@@ -656,6 +663,7 @@ struct KaraokeLineView: View {
             ForEach(syllables.indices, id: \.self) { index in
                 activeSyllableMask(
                     syllables[index],
+                    previousSyllableStart: index > 0 ? syllables[index - 1].start : nil,
                     nextSyllableStart: syllables.indices.contains(index + 1)
                         ? syllables[index + 1].start
                         : nil,
@@ -671,6 +679,7 @@ struct KaraokeLineView: View {
 
     private func inactiveSyllable(
         _ syllable: LyricSyllable,
+        previousSyllableStart: TimeInterval?,
         nextSyllableStart: TimeInterval?,
         lineHold: Double,
         emphasis: Double,
@@ -678,6 +687,7 @@ struct KaraokeLineView: View {
     ) -> some View {
         let raise = syllableRaise(
             syllable,
+            previousSyllableStart: previousSyllableStart,
             nextSyllableStart: nextSyllableStart,
             lineHold: lineHold,
             at: now
@@ -690,6 +700,7 @@ struct KaraokeLineView: View {
 
     private func activeSyllableMask(
         _ syllable: LyricSyllable,
+        previousSyllableStart: TimeInterval?,
         nextSyllableStart: TimeInterval?,
         lineHold: Double,
         emphasis: Double,
@@ -702,6 +713,7 @@ struct KaraokeLineView: View {
         )
         let raise = syllableRaise(
             syllable,
+            previousSyllableStart: previousSyllableStart,
             nextSyllableStart: nextSyllableStart,
             lineHold: lineHold,
             at: now
@@ -732,13 +744,17 @@ struct KaraokeLineView: View {
     /// 0...1：这个字现在浮起了多少（整句落回时一起乘下去）。逐字波浪时是这个字此刻的浪高。
     private func syllableRaise(
         _ syllable: LyricSyllable,
+        previousSyllableStart: TimeInterval?,
         nextSyllableStart: TimeInterval?,
         lineHold: Double,
         at now: TimeInterval
     ) -> Double {
         guard showsSyllableLift, lineHold > 0 else { return 0 }
         let rise = showsSyllableWave
-            ? LyricSyllableWavePolicy.crest(for: syllable, nextSyllableStart: nextSyllableStart, at: now)
+            ? LyricSyllableWavePolicy.crest(
+                for: syllable, previousSyllableStart: previousSyllableStart, nextSyllableStart: nextSyllableStart,
+                feel: waveFeel, at: now
+            )
             : LyricSyllableEmphasisPolicy.rise(for: syllable, nextSyllableStart: nextSyllableStart, at: now)
         return rise * lineHold
     }

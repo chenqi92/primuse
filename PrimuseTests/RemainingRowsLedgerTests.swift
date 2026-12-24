@@ -994,21 +994,3 @@ final class RemainingRowsLedgerTests: XCTestCase {
         return data
     }
 }
-
-/// 每首都给同一个本机文件。
-private actor OneFileConnector: MusicSourceConnector {
-    let sourceID: String
-    private let file: URL
-
-    init(sourceID: String, file: URL) {
-        self.sourceID = sourceID
-        self.file = file
-    }
-
-    func connect() async throws {}
-    func disconnect() async {}
-    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
-    func localURL(for path: String) async throws -> URL { file }
-    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
-    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
-}

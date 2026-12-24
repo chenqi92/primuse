@@ -47,6 +47,7 @@ struct MacNowPlayingView: View {
     @Environment(\.lyricsTypeface) private var lyricsTypeface
     private var lyricsColors = PlayerLyricsColors()
     private var syllableEffects = LyricsSyllableEffectPreferences()
+    @AppStorage(LyricLineSpacing.preferenceKey) private var lineSpacingRawValue = LyricLineSpacing.defaultValue.rawValue
 
     /// 显示与机翻用的那份：关掉「显示歌词自带的译文」时去掉文件带的译文。
     @State var lyricsDocument = PlayerLyricsDocument([])
@@ -142,12 +143,10 @@ struct MacNowPlayingView: View {
     private var audioInfoModeRawValue = PlayerAppearancePreferences.audioInfoModeByDefault.rawValue
     @AppStorage(PlayerAppearancePreferences.showsReplayGainBadgeKey)
     private var showsReplayGainBadge = PlayerAppearancePreferences.showsReplayGainBadgeByDefault
-    @AppStorage(PlayerAppearancePreferences.tapLyricsToSeekKey)
-    private var tapLyricsToSeek = PlayerAppearancePreferences.tapLyricsToSeekByDefault
+    @AppStorage(PlayerAppearancePreferences.tapLyricsToSeekKey) private var tapLyricsToSeek = PlayerAppearancePreferences.tapLyricsToSeekByDefault
     @AppStorage(PlayerAppearancePreferences.simulatesWordLyricsKey)
     private var simulatesWordLyrics = PlayerAppearancePreferences.simulatesWordLyricsByDefault
-    @AppStorage(PlayerAppearancePreferences.showsLyricsSourceKey)
-    private var showsLyricsSource = PlayerAppearancePreferences.showsLyricsSourceByDefault
+    @AppStorage(PlayerAppearancePreferences.showsLyricsSourceKey) private var showsLyricsSource = PlayerAppearancePreferences.showsLyricsSourceByDefault
     @Environment(\.accessibilityReduceTransparency) private var reduceLyricsTransparency
     @AppStorage(PlayerAppearancePreferences.blursInactiveLyricsKey)
     private var blursInactiveLyrics = PlayerAppearancePreferences.blursInactiveLyricsByDefault
@@ -1260,9 +1259,9 @@ struct MacNowPlayingView: View {
                     reservedTopHeight: 36, topFadeRatio: isWindowFullScreen ? 0.16 : 0.12, bottomFadeRatio: isWindowFullScreen ? 0.18 : 0.12
                 )
             }
-            .onChange(of: lyricsScrollAnchor) { _, new in
+            .onChange(of: MacLyricsFollowKey(anchor: lyricsScrollAnchor, rowSpacing: lyricsRowSpacing)) { old, new in
                 guard Date().timeIntervalSince(lastManualLyricsScroll) >= Self.manualLyricsScrollGracePeriod else { return }
-                scrollLyrics(to: new, proxy: proxy, animated: true)
+                scrollLyrics(to: new.anchor, proxy: proxy, animated: old.rowSpacing == new.rowSpacing)
             }
             // A macOS trackpad/mouse wheel scroll is not guaranteed to produce
             // a SwiftUI DragGesture. Observe the actual scroll phase as well so
@@ -1511,9 +1510,9 @@ struct MacNowPlayingView: View {
         romanizedLyrics.contains { $0.isWordLevel } ? Self.wordLevelLookahead : Self.lineLevelLookahead
     }
 
-    /// 歌词行与行之间的距离。每一行(和展开的提示点)在自己上面留这么多。
+    /// 歌词行与行之间的距离,按「歌词行距」收紧或放宽。每一行(和展开的提示点)在自己上面留这么多。
     private var lyricsRowSpacing: CGFloat {
-        isWindowFullScreen ? 18 : 14
+        CGFloat(LyricLineSpacing.resolved(rawValue: lineSpacingRawValue).macDistance(isFullScreen: isWindowFullScreen))
     }
 
     /// 前奏与长间奏里的三个点(和 iPhone 歌词页同一个 `LyricInterludeDots`),大小跟着歌词字号。
@@ -1749,7 +1748,7 @@ struct MacNowPlayingView: View {
                 animatesSyllableBounce: false,
                 isolatesAnimatedProgressFromLayout: true,
                 deactivationTime: line.voice == .secondary ? line.endTime : nil,
-                wavesSyllables: syllableEffects.waves
+                wavesSyllables: syllableEffects.waves, waveFeel: syllableEffects.waveFeel
             )
             .shadow(color: isActive ? tint.opacity(0.32) : .clear, radius: 14)
         } else {
@@ -1792,6 +1791,7 @@ struct MacNowPlayingView: View {
                 // 不再全大写加字距:中文被拉开显得松散,「kHz」「kbps」也会被改成大写。
                 Text(nowPlayingInfoLine)
                     .font(titleType.meta)
+                MacNowPlayingQualityBadges(player: player, tint: playerFaintColor)
                 if showsReplayGainBadge, player.replayGainPlaybackInfo.showsBadge {
                     ReplayGainBadge(info: player.replayGainPlaybackInfo, song: player.currentSong, tint: playerFaintColor)
                 }

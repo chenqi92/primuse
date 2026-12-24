@@ -7753,6 +7753,8 @@
 
 "library_song_row_swipe_actions" = "गाने की पंक्ति पर स्वाइप क्रियाएँ";
 "library_song_row_show_source" = "संगीत स्रोत दिखाएँ";
+"library_song_row_quality_badge" = "गाने की पंक्ति में क्वालिटी बैज";
+"library_song_row_quality_badge_help" = "सिर्फ़ न्यूनतम मोड के लिए, जहाँ गानों की सूची कलाकार के नाम से पहले Hi-Res और DSD दिखाती है।";
 "library_song_row_show_dislike_icon" = "नापसंद का चिह्न दिखाएँ";
 "library_song_row_playlist_more_button" = "प्लेलिस्ट में और बटन दिखाएँ";
 "library_song_row_more_button_style" = "और बटन की शैली";
@@ -8562,6 +8564,13 @@
 "player_lyrics_syllable_glow_description" = "डार्क मोड में गाए जा रहे शब्द के चारों ओर हल्की चमक जोड़ता है। बंद करने पर भी शब्द-दर-शब्द हाइलाइट चलता रहता है।";
 "player_lyrics_syllable_wave" = "शब्द-दर-शब्द लहर";
 "player_lyrics_syllable_wave_description" = "हर शब्द गाए जाते समय हल्का-सा ऊपर उठता है और फिर वापस बैठ जाता है, जैसे पंक्ति पर लहर चल रही हो; गाए गए शब्द ऊपर नहीं टिके रहते। केवल शब्द-दर-शब्द सिंक बोलों पर; \"गति कम करें\" या लो पावर मोड चालू होने पर रुक जाता है।";
+"tv_lyrics_syllable_wave_description" = "हर शब्द गाए जाते समय हल्का-सा ऊपर उठता है और फिर वापस बैठ जाता है, जैसे पंक्ति पर लहर चल रही हो; गाए गए शब्द ऊपर नहीं टिके रहते। केवल शब्द-दर-शब्द सिंक बोलों पर; \"गति कम करें\" चालू होने पर रुक जाता है।";
+"player_lyrics_wave_feel" = "लहर की चाल";
+"player_lyrics_wave_feel_lively" = "चुस्त";
+"player_lyrics_wave_feel_gentle" = "कोमल";
+"player_lyrics_wave_feel_description" = "चुस्त: गाया जा रहा शब्द तुरंत ऊपर उठता है। कोमल: शब्द थोड़ा पहले से धीरे-धीरे उठते हैं और धीरे-धीरे बैठते हैं, जिससे एक ही सहज लहर बनती है।";
+"player_lyrics_line_spacing" = "बोल की पंक्तियों का अंतराल";
+"player_lyrics_line_spacing_description" = "बोल की एक पंक्ति और अगली पंक्ति के बीच की दूरी।";
 "player_header_button_style_title" = "हेडर बटन शैली";
 "player_header_button_style_footer" = "टैप क्षेत्र कम किए बिना गीत के शीर्षक के पास पसंदीदा और मेनू बटन का रूप बदलता है।";
 "player_header_button_style_plain" = "सादा";
@@ -8593,6 +8602,12 @@
 "player_audio_info_detail_hidden" = "कुछ नहीं";
 "player_audio_info_show_equalizer" = "इक्वलाइज़र जानकारी दिखाएँ";
 "player_audio_info_show_equalizer_footer" = "EQ चालू और बायपास न होने पर प्रोग्रेस बार के नीचे सक्रिय इक्वलाइज़र प्रीसेट दिखाता है।";
+"audio_quality_badge_title" = "क्वालिटी बैज";
+"audio_quality_badge_words" = "टेक्स्ट";
+"audio_quality_badge_symbol_words" = "आइकन और टेक्स्ट";
+"audio_quality_badge_symbol" = "सिर्फ़ आइकन";
+"audio_quality_badge_mac_help" = "प्लेयर में गाने के नाम के ऊपर लॉसलेस, Hi-Res, DSD और Dolby Atmos दिखाता है।";
+"audio_quality_badge_tv_help" = "प्लेयर में क्वालिटी बैज को टेक्स्ट, आइकन या दोनों के रूप में दिखाता है।";
 "now_playing_audio_eq_bypassed" = "%@ (हाई-फ़िडेलिटी मोड में बायपास)";
 
 "source_address_reading_fnconnect_gateway %@" = "FN Connect गेटवे (%@)";

@@ -137,6 +137,11 @@ final class TVMusicPanelTests: XCTestCase {
         defaults.set(true, forKey: TVTuningView.pinKey)
         store.queueIndex = 1
         store.nowPlaying = playing(songs[1])
+        for content in [AudioQualityBadgeContent.words, .symbolOnly] {
+            defaults.set(content.rawValue, forKey: AudioQualityBadgeContent.televisionStorageKey)
+            try await checkPage(TVNowPlayingView(), named: "Badge-" + content.rawValue, store: store, defaults: defaults)
+        }
+        defaults.removeObject(forKey: AudioQualityBadgeContent.televisionStorageKey)
         store.nowPlaying.title = "从暮色苍茫的河岸出发，去看冰川尽头第一次升起的太阳"
         store.nowPlaying.album = "远岸来信 · 录音室特别版 · 附加现场录音与未收录曲目（全长混音版）"
         try await checkPage(TVNowPlayingView(), named: "FullSpecs", store: store, defaults: defaults)

@@ -2,8 +2,8 @@
 import PrimuseKit
 import SwiftUI
 
-/// 资料库设置里「行号」下面那几行,管歌曲行长什么样:横滑入队、多音乐源时的来源、「不喜欢」标记、
-/// 歌单页的 ⋯、⋯ 横排还是竖排,以及 ⋯ 菜单里放哪几项。和行号同在一节,找行的样子时一眼看得到。
+/// 资料库设置里「行号」下面那几行,管歌曲行长什么样:横滑入队、多音乐源时的来源、极简模式列表里的音质标签、
+/// 「不喜欢」标记、歌单页的 ⋯、⋯ 横排还是竖排,以及 ⋯ 菜单里放哪几项。和行号同在一节,找行的样子时一眼看得到。
 /// 每一项各存各的(`SongRowPreferences`),没动过时和原来一样。
 struct SongRowSettingsRows: View {
     @AppStorage(SongRowSwipePolicy.enabledKey) private var songRowSwipesEnabled = true
@@ -18,6 +18,19 @@ struct SongRowSettingsRows: View {
         Toggle("library_song_row_show_source", isOn: $preferences.showsSourceBadge)
         .settingsAnchor("library.songRowShowsSource")
         .accessibilityIdentifier("library.songRowShowsSource")
+
+        Picker(selection: $preferences.qualityBadgeContent) {
+            ForEach(AudioQualityBadgeContent.allCases, id: \.self) { content in
+                Text(LocalizedStringKey(content.titleKey)).tag(content)
+            }
+        } label: {
+            SettingsInfoLabel("library_song_row_quality_badge") {
+                Text("library_song_row_quality_badge_help")
+            }
+        }
+        .pickerStyle(.menu)
+        .settingsAnchor("library.songRowQualityBadge")
+        .accessibilityIdentifier("library.songRowQualityBadge")
 
         Toggle("library_song_row_show_dislike_icon", isOn: $preferences.showsDislikeMarker)
         .settingsAnchor("library.songRowShowsDislikeIcon")

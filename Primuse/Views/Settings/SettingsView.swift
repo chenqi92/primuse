@@ -509,13 +509,13 @@ struct LyricsAppearanceSections: View {
             }
             .settingsAnchor("lyrics.translationFontSize")
 
+            LyricsLineSpacingPicker()
+
             Toggle("player_blur_inactive_lyrics", isOn: $blursInactiveLyrics)
             .settingsAnchor("lyrics.blurInactive")
                 .accessibilityHint(Text("player_blur_inactive_lyrics_description"))
 
-            // 柔光与逐字波浪两个开关(`LyricsSyllableEffectToggles`)。
             LyricsSyllableEffectToggles()
-
             Picker(selection: $lyricsMotionRawValue) {
                 ForEach(PlayerLyricsMotion.allCases) { motion in
                     Text(motion.localizedTitle).tag(motion.rawValue)

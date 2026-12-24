@@ -167,7 +167,8 @@ struct TVSettingsPlaybackPane: View, TVSettingsRowBuilding {
     }
 }
 
-/// 设置 › 播放器:全屏效果、播放页背景、动态封面、歌名下的专辑名;背景图缓存单独一组,保留原来的段名「存储管理」。
+/// 设置 › 播放器:全屏效果、播放页背景、动态封面、歌名下的专辑名、音质标签与完整规格;背景图缓存单独一组,
+/// 保留原来的段名「存储管理」。
 struct TVSettingsPlayerPane: View, TVSettingsRowBuilding {
     let pageState: TVSettingsPageState
     @AppStorage(FullscreenPlayerEffect.storageKey)
@@ -217,6 +218,8 @@ struct TVSettingsPlayerPane: View, TVSettingsRowBuilding {
                         }
                     )
                 )
+                settingDivider
+                TVQualityBadgeSettingsRow()
                 settingDivider
                 toggleRow("waveform", PMString("ext.tv.audio.fullSpecs"), isOn: $showsFullSpecs)
                     .accessibilityIdentifier("tv.player.showsFullSpecs")

@@ -7940,6 +7940,8 @@
 
 "library_song_row_swipe_actions" = "歌曲行左右滑动操作";
 "library_song_row_show_source" = "显示音乐源";
+"library_song_row_quality_badge" = "歌曲行的音质标签";
+"library_song_row_quality_badge_help" = "只用在极简模式：歌曲列表里歌手前面的 Hi-Res 和 DSD 标签。";
 "library_song_row_show_dislike_icon" = "显示不喜欢标记";
 "library_song_row_playlist_more_button" = "在歌单中显示更多按钮";
 "library_song_row_more_button_style" = "更多按钮样式";
@@ -8749,6 +8751,13 @@
 "player_lyrics_syllable_glow_description" = "开启后，深色外观下正在演唱的字会带有一圈柔和光晕。关闭后仍保留逐字扫光效果。";
 "player_lyrics_syllable_wave" = "逐字波浪";
 "player_lyrics_syllable_wave_description" = "唱到的字轻轻浮起再落回，像一道波浪从句首走到句尾，不再让唱过的字一直浮着。只对逐字歌词生效；打开「减弱动态效果」或低电量模式时不动。";
+"tv_lyrics_syllable_wave_description" = "唱到的字轻轻浮起再落回，像一道波浪从句首走到句尾，不再让唱过的字一直浮着。只对逐字歌词生效；打开「减弱动态效果」时不动。";
+"player_lyrics_wave_feel" = "波浪起伏";
+"player_lyrics_wave_feel_lively" = "轻快";
+"player_lyrics_wave_feel_gentle" = "平缓";
+"player_lyrics_wave_feel_description" = "轻快：唱到的字一下浮起。平缓：字提前慢慢浮起，再慢慢落下，连成一道缓坡。";
+"player_lyrics_line_spacing" = "歌词行距";
+"player_lyrics_line_spacing_description" = "歌词页里一句和下一句之间的距离。";
 "player_header_button_style_title" = "顶栏按钮样式";
 "player_header_button_style_footer" = "调整歌名旁喜欢、更多菜单等按钮的外观，不影响点击区域。";
 "player_header_button_style_plain" = "无底";
@@ -8780,6 +8789,12 @@
 "player_audio_info_detail_hidden" = "不显示";
 "player_audio_info_show_equalizer" = "显示均衡器信息";
 "player_audio_info_show_equalizer_footer" = "均衡器开启且未直通时，在进度条下方显示当前生效的均衡器预设名。";
+"audio_quality_badge_title" = "音质标签";
+"audio_quality_badge_words" = "文字";
+"audio_quality_badge_symbol_words" = "图标加文字";
+"audio_quality_badge_symbol" = "只显示图标";
+"audio_quality_badge_mac_help" = "在播放页歌名上方标出无损、Hi-Res、DSD 和杜比全景声。";
+"audio_quality_badge_tv_help" = "播放页的音质标签显示文字、图标，还是两样都显示。";
 "now_playing_audio_eq_bypassed" = "%@（高保真直通已旁路）";
 
 "source_address_reading_fnconnect_gateway %@" = "FN Connect 网关 (%@)";

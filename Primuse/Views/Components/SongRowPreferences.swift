@@ -52,7 +52,8 @@ enum SongRowActionButtonAxis: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-/// iPhone、iPad 歌曲行上可以自己定的几样:多音乐源时的来源、「不喜欢」标记、歌单页的 ⋯、⋯ 的方向、⋯ 菜单里给哪几项。
+/// iPhone、iPad 歌曲行上可以自己定的几样:多音乐源时的来源、「不喜欢」标记、歌单页的 ⋯、⋯ 的方向、⋯ 菜单里给哪几项,
+/// 以及极简模式列表里的音质标签写成文字还是图标。
 ///
 /// 每一项各存一个键,没设过时和原来的样子一样。启动时读一次、改的时候写回;行上读的是已经解开的值,
 /// 每行只是一次属性读取,不解析字符串,也不各自监听 `UserDefaults`。读到某一项的视图只在那一项变化时重画。
@@ -80,6 +81,10 @@ final class SongRowPreferences {
     var hiddenMenuActions: SongRowMenuActions {
         didSet { persist(hiddenMenuActions.rawValue, forKey: Self.hiddenMenuActionsKey) }
     }
+    /// 副标题前面的「Hi-Res」「DSD」写成文字还是图标。默认只有文字,和原来一样。
+    var qualityBadgeContent: AudioQualityBadgeContent {
+        didSet { persist(qualityBadgeContent.rawValue, forKey: Self.qualityBadgeContentKey) }
+    }
 
     @ObservationIgnored private let defaults: UserDefaults
     /// 正照着 UserDefaults 里的值对齐:值本来就在那儿,不再写回去。
@@ -95,6 +100,7 @@ final class SongRowPreferences {
         showsActionButtonInPlaylists = stored.showsActionButtonInPlaylists
         actionButtonAxis = stored.actionButtonAxis
         hiddenMenuActions = stored.hiddenMenuActions
+        qualityBadgeContent = stored.qualityBadgeContent
         observer = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
         ) { [weak self] _ in
@@ -127,6 +133,7 @@ extension SongRowPreferences {
     nonisolated static let playlistActionButtonKey = "primuse.library.songRow.playlistMoreButton"
     nonisolated static let actionButtonAxisKey = "primuse.library.songRow.moreButtonAxis"
     nonisolated static let hiddenMenuActionsKey = "primuse.library.songRow.hiddenMenuActions"
+    nonisolated static let qualityBadgeContentKey = "primuse.library.songRow.qualityBadge"
 
     /// 设置里改的那一项写回 UserDefaults(`InterfaceLayoutSync` 看到后推 iCloud)。
     private func persist(_ value: Any, forKey key: String) {
@@ -147,6 +154,7 @@ extension SongRowPreferences {
         }
         if actionButtonAxis != stored.actionButtonAxis { actionButtonAxis = stored.actionButtonAxis }
         if hiddenMenuActions != stored.hiddenMenuActions { hiddenMenuActions = stored.hiddenMenuActions }
+        if qualityBadgeContent != stored.qualityBadgeContent { qualityBadgeContent = stored.qualityBadgeContent }
     }
 
     func showsMenuAction(_ action: SongRowMenuAction) -> Bool {
@@ -210,6 +218,7 @@ private struct SongRowStoredPreferences {
     let showsActionButtonInPlaylists: Bool
     let actionButtonAxis: SongRowActionButtonAxis
     let hiddenMenuActions: SongRowMenuActions
+    let qualityBadgeContent: AudioQualityBadgeContent
 
     init(_ defaults: UserDefaults) {
         showsSourceBadge = defaults.object(forKey: SongRowPreferences.showsSourceBadgeKey) as? Bool ?? true
@@ -218,6 +227,46 @@ private struct SongRowStoredPreferences {
         actionButtonAxis = defaults.string(forKey: SongRowPreferences.actionButtonAxisKey)
             .flatMap(SongRowActionButtonAxis.init(rawValue:)) ?? .horizontal
         hiddenMenuActions = SongRowMenuActions(rawValue: defaults.integer(forKey: SongRowPreferences.hiddenMenuActionsKey))
+        qualityBadgeContent = .resolved(
+            rawValue: defaults.string(forKey: SongRowPreferences.qualityBadgeContentKey), fallback: .words
+        )
+    }
+}
+
+/// 极简模式的歌曲行副标题最前面的「Hi-Res」「DSD」小标(`SongRowStyle.showsQualityBadge`)。只有这一小块读那项设置,
+/// 换样子时不重画整行。
+struct SongRowQualityBadge: View {
+    let quality: AudioQuality
+
+    private static let tint = Color(red: 0.72, green: 0.52, blue: 0.08)
+
+    var body: some View {
+        let badge = NowPlayingAudioTagBadgePolicy.tierBadge(for: quality, content: Self.content)
+        HStack(spacing: 3) {
+            if let symbol = badge.symbol {
+                Image(systemName: symbol)
+                    .imageScale(.small)
+            }
+            if let words = badge.words {
+                Text(verbatim: words)
+            }
+        }
+        .font(.caption2.weight(.bold))
+        .foregroundStyle(Self.tint)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 1)
+        .background(Self.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: badge.spokenName))
+    }
+
+    private static var content: AudioQualityBadgeContent {
+        #if os(iOS)
+        SongRowPreferences.shared.qualityBadgeContent
+        #else
+        .words
+        #endif
     }
 }
 

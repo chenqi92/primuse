@@ -101,6 +101,8 @@ final class LyricRowRenderPass: @MainActor Equatable {
         let words: Bool
         let glow: Bool
         let waves: Bool
+        let waveFeel: LyricSyllableWaveFeel
+        let rowSpacing: CGFloat
         let colorMode: PlayerLyricsColorMode
         let custom: String
         let gradientStart: String
