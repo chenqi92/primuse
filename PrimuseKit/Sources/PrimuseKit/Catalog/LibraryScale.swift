@@ -55,11 +55,14 @@ public enum LibraryCatalogWalks {
     }
 }
 
-/// `LibraryCatalog` 打开以来按批走过的行数,分开计:整首歌都解出来的、只读标题的、只读 id 与路径的。
+/// `LibraryCatalog` 打开以来按批走过的行数,分开计:整首歌都解出来的、只读标题的、只读 id 与路径的、
+/// 整首歌连同逐首的账按范围走的,以及只读点名那几行的。
 public struct LibraryCatalogWalkedRows: Equatable, Sendable {
     public var songs = 0
     public var titles = 0
     public var identities = 0
+    public var maintained = 0
+    public var inspected = 0
 }
 
 extension Cursor {

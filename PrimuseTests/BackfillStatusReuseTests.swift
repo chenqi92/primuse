@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
+import os
 import PrimuseKit
 import UniformTypeIdentifiers
 import XCTest
@@ -107,12 +108,17 @@ final class BackfillStatusReuseTests: XCTestCase {
         let onMainBefore = backfill.mainActorRemainingCountsComputationCount
         func countOnce(changing change: () -> Void) async throws -> Int {
             let before = backfill.remainingCountsComputationCount
+            // 没有源的那一次几乎不用时间:让它停在数的当中,输入变了再数完。
+            let changed = DispatchSemaphore(value: 0)
+            MetadataBackfillService.remainingRowsReadForTesting.withLock { $0.run = { _ = changed.wait(timeout: .now() + 20) } }
+            defer { MetadataBackfillService.remainingRowsReadForTesting.withLock { $0.run = nil } }
             backfill.start()
             let deadline = Date().addingTimeInterval(20)
             while backfill.remainingCountsComputationCount == before, Date() < deadline {
                 try await Task.sleep(for: .milliseconds(1))
             }
             change()   // 数到一半,输入变了
+            changed.signal()
             return before
         }
 

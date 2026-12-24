@@ -516,6 +516,16 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         }
     }
 
+    /// 还没写进目录的改动是哪几首的。数剩余、选批把它们点名带上,就不用先等落库(写连接可能正被一条索引占着几十秒)。
+    /// nil:说不准 —— 没接上目录,或者有一位正等着整个清空,放开的是哪些行要落了库才知道。
+    func unsavedIDs() -> [String]? {
+        lock.withLock {
+            guard state.storage == .catalog, state.catalog != nil,
+                  state.pendingClear.union(state.inFlightClear).isDisjoint(with: .reopensWhenCleared) else { return nil }
+            return Array(Set(state.pending.keys).union(state.inFlight.keys))
+        }
+    }
+
     /// 立即在落库队列上排一次落库,不等完成(`stop()` 收尾用)。
     func flushSoon() {
         flushQueue.async { [self] in
@@ -762,52 +772,6 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             flushQueue.async { continuation.resume(with: Result { try body() }) }
         }
-    }
-
-    // MARK: - Diagnostics encoding
-
-    /// 诊断种类:`MetadataBackfillItemState` 的先后 + 1(0 表示没有诊断)。
-    static func noteKind(for state: MetadataBackfillItemState) -> UInt8 {
-        UInt8((MetadataBackfillItemState.allCases.firstIndex(of: state) ?? 0) + 1)
-    }
-
-    static func noteKindMask(_ states: some Sequence<MetadataBackfillItemState>) -> UInt16 {
-        states.reduce(0) { $0 | (1 << UInt16(noteKind(for: $1))) }
-    }
-
-    static func note(for record: MetadataBackfillDiagnosticRecord) -> LibraryCatalogMaintenanceNote {
-        LibraryCatalogMaintenanceNote(
-            kind: noteKind(for: record.state),
-            detail: "\(record.attemptCount)\u{1F}\(record.reason)",
-            lastAttemptAt: record.lastAttemptAt.timeIntervalSinceReferenceDate
-        )
-    }
-
-    static func record(for note: LibraryCatalogMaintenanceNote) -> MetadataBackfillDiagnosticRecord {
-        let states = MetadataBackfillItemState.allCases
-        let index = Int(note.kind) - 1
-        let state = states.indices.contains(index) ? states[index] : .pendingInspection
-        let parts = note.detail.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false)
-        let attemptCount = parts.first.flatMap { Int($0) } ?? 0
-        let reason = parts.count > 1 ? String(parts[1]) : ""
-        return MetadataBackfillDiagnosticRecord(
-            state: state,
-            reason: reason,
-            attemptCount: attemptCount,
-            lastAttemptAt: Date(timeIntervalSinceReferenceDate: note.lastAttemptAt ?? 0)
-        )
-    }
-}
-
-extension LibraryCatalogMaintenanceDelta {
-    static func matchesKind(_ kind: UInt8, _ mask: UInt16) -> Bool {
-        kind < 16 && mask & (1 << UInt16(kind)) != 0
-    }
-}
-
-extension LibraryCatalogMaintenanceRow {
-    var diagnostic: MetadataBackfillDiagnosticRecord? {
-        note.map(MetadataBackfillMaintenanceStore.record(for:))
     }
 }
 

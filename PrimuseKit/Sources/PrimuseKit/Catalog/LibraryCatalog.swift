@@ -227,6 +227,8 @@ public final class LibraryCatalog: @unchecked Sendable {
             try Self.ensureNameSortKeys(in: db)
             // 专辑版本列:同样在迁移器之外补(见 `LibraryCatalogSchema.ensureAlbumVersionColumn`)。
             try LibraryCatalogSchema.ensureAlbumVersionColumn(in: db)
+            // 逐首的账改了的流水:同样在迁移器之外。
+            try Self.ensureInspectionFeed(in: db)
             return dropped
         }
         try pool.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_autocheckpoint = 1000") }

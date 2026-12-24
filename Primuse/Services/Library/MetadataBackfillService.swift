@@ -690,6 +690,7 @@ final class MetadataBackfillService {
             queueNeedsRefresh = state.needsRefresh
                 || (defaults.object(forKey: Self.queueDirtyDefaultsKey) as? Bool ?? true)
                 || state.reconciledGeneration != queueMutationGeneration
+                || state.program != RemainingRowsTracking.program // 换了程序,判法可能变了:记着的「一首不剩」不作数
             cachedRemainingCount = state.remainingCount
             cachedFailedCount = state.failedCount
             cachedDeferredRetryCount = state.deferredRetryCount
@@ -821,6 +822,8 @@ final class MetadataBackfillService {
     @ObservationIgnored private var detailsStatusUseClock: UInt64 = 0
 
     @ObservationIgnored private var completedRemainingCounts: (RemainingCountsState, RemainingCountsComputation)?
+    /// 还有事的是哪几行(见 `RemainingRowsTracking`):数剩余、选批只读它们。
+    @ObservationIgnored var remainingRows = RemainingRowsTracking()
     @ObservationIgnored private var pendingRemainingCounts: (RemainingCountsState, Task<RemainingCountsComputation, Never>)?
     @ObservationIgnored private(set) var remainingCountsComputationCount = 0
     /// 其中在主 actor 上同步算的次数(`refreshRemainingCounts`)。起补读的路上不许走到它,测试据此核对。
@@ -976,6 +979,7 @@ extension MetadataBackfillService {
         let remainingCountBySourceID: [String: Int]
         let deferredRetryCountBySourceID: [String: Int]
         let statusCountBySourceID: [String: Int]
+        var program: String? // 哪个程序对的账,见 `RemainingRowsTracking.program`
     }
     private struct PlaybackTagReadIdentity: Hashable, Sendable {
         let songID: String
@@ -1867,7 +1871,8 @@ extension MetadataBackfillService {
         let readable = backfillableSourceIDs().intersection(manuallyReadableSourceIDs())
         guard !readable.isEmpty, let stream = makeCatalogSongStream(extraSourceIDs: readable) else { return nil }
         return ArtworkFilterInput(stream: stream, store: maintenance, readable: readable,
-                                  peerCovers: peerCoverKeyBySongID, workReasons: makeRowWorkReasons())
+                                  peerCovers: peerCoverKeyBySongID, workReasons: makeRowWorkReasons(),
+                                  rows: unfinishedRows(ofSources: readable, in: stream.catalog, pending: stream.pending))
     }
 
     static func observeReadingConfigurationChanges(
@@ -2351,9 +2356,11 @@ extension MetadataBackfillService {
         let reasons = makeRowWorkReasons()
         let store = maintenance
         let excludedFlags: MetadataBackfillMaintenanceFlags = [.failed, .sourceIssue, .sessionStallParked]
+        // 什么都没变的扫描也走到这里:只看还有事的那几行,不把整个源再读一遍。
+        let rows = unfinishedRows(ofSources: [sourceID], in: stream.catalog, pending: stream.pending)
         let worker = Task.detached(priority: .utility) {
             var ids: Set<String> = []
-            try? stream.forEachSongWithMaintenance(scope: .source(sourceID), store: store) { song, row in
+            try? stream.forEachSongWithMaintenance(scope: .source(sourceID), store: store, plan: rows.plan()) { song, row in
                 if row.flags.isDisjoint(with: excludedFlags), !reasons(song, row).isEmpty {
                     ids.insert(song.id)
                 }
@@ -3064,33 +3071,13 @@ extension MetadataBackfillService {
         var input = makeRemainingCountsInput()
         input.sourceIDs = [sourceID]
         input.displaySourceID = sourceID
+        input.tracking = nil
         return input
     }
 
     /// 本次启动对过账了(状态页第一次打开时据此决定要不要先强制对一次账)。
     func hasStatusDisplaySnapshot(forSource sourceID: String) -> Bool {
         completedRemainingCounts != nil && backfillableSourceIDs().contains(sourceID)
-    }
-
-    struct RemainingCountsInput: Sendable {
-        var sourceIDs: Set<String>
-        let bareOnlySourceIDs: Set<String>
-        let containerCodecOnlySourceIDs: Set<String>
-        // crash-pattern: allow library-array-property populated only by bounded status-page batch (<= LibraryScale.maxMaterializedRows) or test fixtures; live whole-library counts pass [] and stream catalog
-        let songs: [Song]
-        let disabledSourceIDs: Set<String>
-        /// 逐首的账按块从这里取(`.memory` 下是那几套集合,`.catalog` 下是目录)。
-        let maintenance: MetadataBackfillMaintenanceStore
-        let sourceTransientFailureCounts: [String: Int]
-        let isWaitingForWiFi: Bool
-        /// 有声内容只是缺时长、缺内嵌信息时不进标签检查(`MetadataBackfillItemStatePolicy.isListed`)。
-        // crash-pattern: allow song-id-collection-property bounded spoken-word/podcast episode ID subset maintained by MusicLibrary
-        let spokenWordSongIDs: Set<String>
-        /// 只为这个源收展示行(状态页);nil 时只算计数与展示行指纹。
-        var displaySourceID: String?
-        /// 目录可读时歌连同记账行从目录流式读(`forEachSongMaintenance`,叠上在途按 id 改动),不逐首点查。
-        var catalog: CatalogRemainingCountsSource?
-        var requiresCatalog = false
     }
 
     private struct RemainingCountsState: Equatable {
@@ -3126,25 +3113,7 @@ extension MetadataBackfillService {
         }
     }
 
-    struct RemainingCountsComputation: Sendable {
-        let remainingBySource: [String: Int]
-        let deferredBySource: [String: Int]
-        let statusBySource: [String: Int]
-        let summaries: [String: MetadataBackfillSourceSummary]
-        /// 只有 `displaySourceID` 那个源的展示行。
-        let displayItems: [MetadataBackfillStatusDisplayItem]
-        /// 在这趟(通常在后台执行器上的)遍历里顺带折出的展示行指纹。主 actor
-        /// 只比较这一个值, 不再对成千上万条带字符串的展示行做字典相等比较。
-        let displayItemsSignature: MetadataBackfillStatusSignature
-        let remainingTotal: Int
-        let deferredTotal: Int
-        let statusTotal: Int
-        let failedTotal: Int
-        /// 目录读到一半出错时这一份答不了,不落地、不套用。
-        var catalogUnanswered = false
-    }
-
-    private func makeRemainingCountsInput() -> RemainingCountsInput {
+    func makeRemainingCountsInput() -> RemainingCountsInput {
         RemainingCountsInput(
             sourceIDs: backfillableSourceIDs(),
             bareOnlySourceIDs: bareOnlySourceIDs(),
@@ -3157,7 +3126,8 @@ extension MetadataBackfillService {
             spokenWordSongIDs: library.spokenWordSongIDs,
             displaySourceID: nil,
             catalog: catalogRemainingCountsSource(),
-            requiresCatalog: true
+            requiresCatalog: true,
+            tracking: maintenance.usesCatalog ? remainingRows : nil
         )
     }
 
@@ -3181,11 +3151,12 @@ extension MetadataBackfillService {
         }
         remainingCountsComputationCount += 1
         mainActorRemainingCountsComputationCount += 1
-        let result = Self.computeRemainingCounts(input)
+        let result = Self.countRemainingRowsNow(input)
         guard !result.catalogUnanswered else {
             lastRemainingCountRefreshAt = .distantPast
             return
         }
+        remainingRows.adopt(result.tracking)
         completedRemainingCounts = (state, result)
         applyRemainingCounts(result)
     }
@@ -3220,12 +3191,14 @@ extension MetadataBackfillService {
                 task = pending.1
             } else {
                 remainingCountsComputationCount += 1
-                task = Task.detached(priority: .utility) { Self.computeRemainingCounts(input) }
+                let earlier = pendingRemainingCounts?.1
+                task = Task.detached(priority: .utility) { await Self.countRemainingRows(input, after: earlier) }
                 pendingRemainingCounts = (state, task)
             }
             computation = await task.value
             if pendingRemainingCounts?.0 == state { pendingRemainingCounts = nil }
             completedRemainingCounts = (state, computation)
+            if !computation.catalogUnanswered { remainingRows.adopt(computation.tracking) }
         }
         guard libraryAnswersForBackfill, !computation.catalogUnanswered else {
             lastRemainingCountRefreshAt = .distantPast
@@ -3265,7 +3238,13 @@ extension MetadataBackfillService {
             lastRemainingCountRefreshAt = .distantPast
             applyRemainingCounts(computation, precedesLibraryPublication: true)
         case .apply:
-            applyRemainingCounts(computation, precedesLibraryPublication: false)
+            // 数的途中账又改过,可能正好放开了一首:一首不剩就不作数,数字照发,队列留着脏的等下一次再数。
+            let mayHaveReopened = computation.remainingTotal == 0 && maintenance.revision != state.maintenanceRevision
+            applyRemainingCounts(computation, precedesLibraryPublication: mayHaveReopened)
+            if mayHaveReopened {
+                queueNeedsRefresh = true
+                lastRemainingCountRefreshAt = .distantPast
+            }
         }
         return RemainingCountLanding(applied: true, remainingInSnapshot: computation.remainingTotal)
     }
@@ -3397,11 +3376,10 @@ extension MetadataBackfillService {
             return true
         }
         var streamedFromCatalog = false
+        var tracking = input.tracking
         if let catalog = input.catalog {
             do {
-                try Self.streamRemainingCounts(
-                    from: catalog, sourceIDs: input.sourceIDs, maintenance: input.maintenance, visit: visit
-                )
+                try Self.streamRemainingCounts(from: catalog, input: input, tracking: &tracking, visit: visit)
                 streamedFromCatalog = true
             } catch {
                 // 读到一半出错:已经数进去的作废,整轮改数内存里的整库。
@@ -3425,7 +3403,8 @@ extension MetadataBackfillService {
             summaries: summaries, displayItems: displayItems, displayItemsSignature: displayItemsSignature,
             remainingTotal: total, deferredTotal: deferredTotal, statusTotal: statusTotal, failedTotal: failedTotal,
             // 歌曲模型不在内存里而目录没数成:答不了,不是「什么都不剩」(S7f)。
-            catalogUnanswered: input.requiresCatalog && !streamedFromCatalog
+            catalogUnanswered: input.requiresCatalog && !streamedFromCatalog,
+            tracking: tracking
         )
     }
 
@@ -3520,7 +3499,8 @@ extension MetadataBackfillService {
             statusCount: cachedStatusCount,
             remainingCountBySourceID: remainingCountBySourceID,
             deferredRetryCountBySourceID: deferredRetryCountBySourceID,
-            statusCountBySourceID: statusCountBySourceID
+            statusCountBySourceID: statusCountBySourceID,
+            program: RemainingRowsTracking.program
         )
         guard persistedQueueState != state else { return }
         persistedQueueState = state
@@ -3593,9 +3573,11 @@ extension MetadataBackfillService {
         let sourceRetryCounts = sourceTransientFailureCounts
         let scope: LibrarySongScope = sourceID.map { .source($0) } ?? .everything
         let store = maintenance
+        // 不限源时照旧整库走:账上没有停用着的源的全部。
+        let rows = sourceID.map { unfinishedRows(ofSources: [$0], in: stream.catalog, pending: stream.pending) }
         let (retryIDs, sourceIDs) = await Task.detached(priority: .userInitiated) { () -> (Set<String>, Set<String>) in
             var retryIDs = Set<String>(), sourceIDs = Set<String>()
-            try? stream.forEachSongWithMaintenance(scope: scope, store: store) { song, row in
+            try? stream.forEachSongWithMaintenance(scope: scope, store: store, plan: rows?.plan()) { song, row in
                 if MetadataBackfillRetrySelectionPolicy.shouldReopen(
                     needsInspection: !reasons(song, row).isEmpty,
                     hasConfirmedFailure: row.flags.contains(.failed),
@@ -7790,7 +7772,7 @@ extension MetadataBackfillService {
         )
     }
 
-    private nonisolated static func workReasons(
+    nonisolated static func workReasons(
         _ song: Song,
         restrictToBareRows: Bool,
         row: LibraryCatalogMaintenanceRow,
@@ -8539,8 +8521,8 @@ extension MetadataBackfillService {
               var group = peerCoverGroups[key] else { return }
         if group.representative == songID {
             group.representative = nil
-        } else if group.waiting.remove(songID) != nil {
-            artworkGivenUpIDs.remove(songID)
+        } else if group.waiting.remove(songID) != nil, artworkGivenUpIDs.remove(songID) != nil {
+            markQueueDirty()
         }
         storePeerCoverGroup(group, key: key)
     }
@@ -8605,7 +8587,7 @@ extension MetadataBackfillService {
         guard let next = candidates.min() ?? group.waiting.min() else { return }
         group.waiting.remove(next)
         group.representative = next
-        artworkGivenUpIDs.remove(next)
+        if artworkGivenUpIDs.remove(next) != nil { markQueueDirty() }
     }
 
     /// 这一批发布里有组代表带着封面:把同组等着的歌指到同一份内容,返回要一起发布的行。

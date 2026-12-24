@@ -341,6 +341,7 @@ extension LibraryCatalog {
             }
             if setsSessionFlags { try Self.setMeta(Self.maintenanceSessionMetaKey, "1", in: db) }
             if reopensAlbumArtists { try Self.noteAlbumArtistsReopened(in: db) }
+            try Self.trimInspectionFeed(in: db)
         }
     }
 
@@ -363,6 +364,7 @@ extension LibraryCatalog {
         )
         try db.execute(sql: "UPDATE songMaintenance SET flags = flags & ~? WHERE \(term)", arguments: [mask])
         if flags.contains(.albumArtistRechecked) { try noteAlbumArtistsReopened(in: db) }
+        try trimInspectionFeed(in: db)
     }
 
     /// 有歌的「专辑艺术家重读过」被收回了几回。收回之后同一份曲库也可能判出不同的结果,`albumCreditVerdictStamp` 带着它。
@@ -416,13 +418,18 @@ extension LibraryCatalog {
     /// 按库内顺序流式遍历一个范围的整首歌,连同它的记账行(没有行的是 `empty`),每批
     /// `LibraryScale.importBatchSize` 首,内存只占一批。目录追上内存模型之后,补读的计数与选批可以直接走这里。
     /// `afterRowid`:从这个行号之后开始(补读选批接着上一批往下选,S7f)。
+    /// `plan`:调用方只要还有事的那几首,`coveredThrough` 之前只读它列的行,之后照旧整段读(见 `LibraryInspectionLedger`)。
     public func forEachSongMaintenance(
         _ scope: LibrarySongScope,
         afterRowid: Int32 = 0,
+        plan: LibraryInspectionPlan? = nil,
         _ body: (_ rowid: Int32, _ song: Song, _ maintenance: LibraryCatalogMaintenanceRow) throws -> Bool
     ) throws {
-        let first = LibraryCatalogSongCodec.Column.extra + 1
         var lastRowid = Int64(afterRowid)
+        if let plan {
+            guard try forEachSongMaintenance(rowids: plan.rowids.filter { $0 > afterRowid }, in: scope, body) else { return }
+            lastRowid = Int64(max(afterRowid, plan.coveredThrough))
+        }
         while true {
             var batch: [(Int32, Song, LibraryCatalogMaintenanceRow)] = []
             // 每一批读与回调各放掉一次自动释放对象(同 `forEachSong`):补读的计数与选批一走就是整库。
@@ -432,26 +439,12 @@ extension LibraryCatalog {
                 batchArguments += [lastRowid, LibraryScale.importBatchSize]
                 let rows = try Row.fetchCursor(
                     db,
-                    sql: """
-                        SELECT \(LibraryCatalogSongCodec.selectColumns.replacingOccurrences(of: "song.", with: "s.")),
-                               m.flags, m.retryCount, m.lastAttemptAt, m.detail
-                        FROM song s JOIN source ON source.key = s.sourceKey
-                        LEFT JOIN songMaintenance m ON m.songID = s.id
-                        WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?
-                        """,
+                    sql: "\(Self.songMaintenanceSelect) WHERE \(sql) AND s.rowid > ? ORDER BY s.rowid LIMIT ?",
                     arguments: batchArguments
                 )
-                while let row = try rows.next() {
-                    let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
-                    let flags: Int64? = row[first]
-                    let maintenance = flags.map {
-                        LibraryCatalogMaintenanceRow(
-                            storedFlags: $0, retryCount: row[first + 1], lastAttemptAt: row[first + 2], detail: row[first + 3]
-                        )
-                    } ?? .empty
-                    batch.append((try Self.rowid32(rowid), try LibraryCatalogSongCodec.decode(row), maintenance))
-                }
+                while let row = try rows.next() { batch.append(try Self.songMaintenance(row)) }
             } }
+            walkedRowCounts.withLock { [count = batch.count] in $0.maintained += count }
             guard let last = batch.last else { return }
             let keepGoing = try autoreleasepool { () throws -> Bool in
                 for (rowid, song, maintenance) in batch {
@@ -464,6 +457,60 @@ extension LibraryCatalog {
             if batch.count < LibraryScale.importBatchSize { return }
             LibraryCatalogWalks.pauseBetweenBatches()
         }
+    }
+
+    /// 同上,只读 `rowids`(从小到大)里属于 `scope` 的那几行,已经不在的跳过。返回 false:`body` 叫停了。
+    @discardableResult
+    public func forEachSongMaintenance(
+        rowids: [Int32],
+        in scope: LibrarySongScope = .everything,
+        _ body: (_ rowid: Int32, _ song: Song, _ maintenance: LibraryCatalogMaintenanceRow) throws -> Bool
+    ) throws -> Bool {
+        for (index, chunk) in Self.chunks(of: rowids).enumerated() {
+            if index > 0 { LibraryCatalogWalks.pauseBetweenBatches() }
+            var batch: [(Int32, Song, LibraryCatalogMaintenanceRow)] = []
+            try autoreleasepool { try pool.read { db in
+                // 行号已经定了要读哪几行,范围只是过滤,不能由它去挑按源的索引。
+                let (sql, arguments) = try scope.whereClause(in: db, filterOnly: true)
+                var chunkArguments = arguments
+                chunkArguments += StatementArguments(chunk.map(Int64.init))
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: "\(Self.songMaintenanceSelect) WHERE \(sql) AND s.rowid IN (\(Self.placeholders(chunk.count))) ORDER BY s.rowid",
+                    arguments: chunkArguments
+                )
+                while let row = try rows.next() { batch.append(try Self.songMaintenance(row)) }
+            } }
+            walkedRowCounts.withLock { [count = batch.count] in $0.inspected += count }
+            let keepGoing = try autoreleasepool { () throws -> Bool in
+                for (rowid, song, maintenance) in batch {
+                    guard try body(rowid, song, maintenance) else { return false }
+                }
+                return true
+            }
+            guard keepGoing else { return false }
+        }
+        return true
+    }
+
+    /// 整首歌连同它的记账行:取哪几列、从哪儿取。
+    private static let songMaintenanceSelect = """
+        SELECT \(LibraryCatalogSongCodec.selectColumns.replacingOccurrences(of: "song.", with: "s.")),
+               m.flags, m.retryCount, m.lastAttemptAt, m.detail
+        FROM song s JOIN source ON source.key = s.sourceKey
+        LEFT JOIN songMaintenance m ON m.songID = s.id
+        """
+
+    private static func songMaintenance(_ row: Row) throws -> (Int32, Song, LibraryCatalogMaintenanceRow) {
+        let first = LibraryCatalogSongCodec.Column.extra + 1
+        let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
+        let flags: Int64? = row[first]
+        let maintenance = flags.map {
+            LibraryCatalogMaintenanceRow(
+                storedFlags: $0, retryCount: row[first + 1], lastAttemptAt: row[first + 2], detail: row[first + 3]
+            )
+        } ?? .empty
+        return (try rowid32(rowid), try LibraryCatalogSongCodec.decode(row), maintenance)
     }
 }
 

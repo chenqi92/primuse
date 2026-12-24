@@ -67,17 +67,20 @@ extension MetadataBackfillService {
         func forEachSongWithMaintenance(
             scope: LibrarySongScope = .everything,
             store: MetadataBackfillMaintenanceStore,
+            plan: LibraryInspectionPlan? = nil,
             _ visit: (Song, LibraryCatalogMaintenanceRow) -> Bool
         ) throws {
             var start: Int32 = 0
-            try forEachSongWithMaintenance(after: &start, scope: scope, store: store, visit)
+            try forEachSongWithMaintenance(after: &start, scope: scope, store: store, plan: plan, visit)
         }
 
         /// 从 `rowid` 之后走起,走到哪儿就把它推到哪儿:停下之后拿它接着走,已经看过的不再看(还没写进目录的那几首每次都再看)。
+        /// `plan`:只要还有事的那几首时给它,就不把整段都读一遍。
         func forEachSongWithMaintenance(
             after rowid: inout Int32,
             scope: LibrarySongScope = .everything,
             store: MetadataBackfillMaintenanceStore,
+            plan: LibraryInspectionPlan? = nil,
             _ visit: (Song, LibraryCatalogMaintenanceRow) -> Bool
         ) throws {
             let job = HeavyJobLedger.begin("backfill.walk")
@@ -89,7 +92,7 @@ extension MetadataBackfillService {
             let scopedSourceID = Self.singleSourceID(of: scope)
             var seenPending = Set<String>()
             var stopped = false
-            try catalog.forEachSongMaintenance(scope, afterRowid: rowid) { reached, song, row in
+            try catalog.forEachSongMaintenance(scope, afterRowid: rowid, plan: plan) { reached, song, row in
                 defer { rowid = reached }
                 let current: Song
                 switch pending[song.id] {
@@ -259,6 +262,9 @@ extension MetadataBackfillService {
         let readable: Set<String>
         let peerCovers: [String: String]
         let workReasons: @Sendable (Song, LibraryCatalogMaintenanceRow) -> MetadataBackfillWorkReasons
+        /// 只差封面的也算还有事:有账时只看那几行。
+        var rows: UnfinishedRows? = nil
+        var plan: LibraryInspectionPlan? = nil
     }
 
     nonisolated static let artworkFilterPass = "backfill.filter"
@@ -279,7 +285,9 @@ extension MetadataBackfillService {
                 guard let ticket = await gate.admit(.passive, as: artworkFilterPass) else { return nil }
                 guard let current = input() else { break }
                 let scan = Task.detached(priority: .utility) { [rowid] in
-                    Self.artworkOnlyRows(current, after: rowid) { ticket.shouldYield }
+                    var filter = current
+                    filter.plan = current.rows?.plan()
+                    return Self.artworkOnlyRows(filter, after: rowid) { ticket.shouldYield }
                 }
                 let found = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
                 guard !Task.isCancelled else { return nil }
@@ -305,7 +313,7 @@ extension MetadataBackfillService {
         var reached = rowid
         var (visited, yields) = (0, false)
         do {
-            try input.stream.forEachSongWithMaintenance(after: &reached, store: input.store) { song, row in
+            try input.stream.forEachSongWithMaintenance(after: &reached, store: input.store, plan: input.plan) { song, row in
                 if input.readable.contains(song.sourceID), !song.isCueTrack, !song.isStreamDescriptor,
                    input.peerCovers[song.id] == nil, row.flags.contains(.titleChecked),
                    input.workReasons(song, row) == .artwork {

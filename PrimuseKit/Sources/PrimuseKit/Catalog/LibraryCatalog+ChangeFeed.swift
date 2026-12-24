@@ -110,7 +110,7 @@ extension LibraryCatalog {
         return "\(number)@\(created.bitPattern)"
     }
 
-    private static func changeEpoch(fileStamp: String, in db: Database) throws -> String? {
+    static func changeEpoch(fileStamp: String, in db: Database) throws -> String? {
         guard try metaValue(MetaKey.importState, in: db) == "complete" else { return nil }
         let revision = try metaValue(MetaKey.importStoreRevision, in: db) ?? ""
         let count = try metaValue(MetaKey.importedCount, in: db) ?? ""
