@@ -5940,6 +5940,22 @@
 "home_spotlight_clear" = "비우기";
 "home_spotlight_all_radio" = "모든 방송국";
 "home_spotlight_all_books" = "모든 오디오북";
+"home_playlists_manage" = "홈 재생 목록";
+"home_playlists_title_header" = "제목";
+"home_playlists_title_footer" = "홈의 이 섹션 위에 표시됩니다. 비워 두면 원래 제목을 사용합니다.";
+"home_playlists_scope" = "표시";
+"home_playlists_scope_all" = "모든 재생 목록";
+"home_playlists_scope_chosen" = "선택한 재생 목록";
+"home_playlists_scope_all_footer" = "재생 목록 페이지와 같은 순서입니다. 표시 개수는 홈 편집에서 조정하세요.";
+"home_playlists_scope_chosen_footer_format" = "홈에 아래 순서대로 최대 %d개까지 표시됩니다. 끌어서 순서를 바꿀 수 있습니다.";
+"home_playlists_none_title" = "선택한 재생 목록 없음";
+"home_playlists_none_message" = "홈에 둘 재생 목록을 원하는 순서로 선택하세요.";
+"home_playlists_unavailable_title" = "선택한 재생 목록을 표시할 수 없음";
+"home_playlists_unavailable_message" = "숨겨졌거나 삭제되었거나, 음악 소스가 꺼져 있거나, 아직 이 기기에 동기화되지 않았을 수 있습니다. 사용할 수 있게 되면 홈에 다시 나타납니다.";
+"home_playlists_choose" = "재생 목록 선택";
+"home_playlists_unlisted_format" = "지금 표시할 수 없는 재생 목록: %d개";
+"home_playlists_forget_title" = "이 재생 목록을 홈에서 제거할까요?";
+"home_playlists_forget_message" = "iCloud 동기화가 켜져 있으면 다른 기기에서 아직 표시되더라도 그 기기의 홈에서도 제거됩니다. 재생 목록 자체는 삭제되지 않습니다.";
 "menu_bar_lyrics" = "메뉴 막대 가사";
 "menu_bar_lyrics_description" = "메뉴 막대의 Primuse 아이콘 옆에 지금 부르는 가사 줄을 표시합니다. 동기화된 가사가 없으면 곡 제목을 표시합니다.";
 

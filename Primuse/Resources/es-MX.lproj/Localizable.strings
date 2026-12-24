@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "Vaciar";
 "home_spotlight_all_radio" = "Todas las estaciones";
 "home_spotlight_all_books" = "Todos los audiolibros";
+"home_playlists_manage" = "Listas de reproducción en Inicio";
+"home_playlists_title_header" = "Título";
+"home_playlists_title_footer" = "Se muestra arriba de esta sección en Inicio. Déjalo vacío para usar el título de siempre.";
+"home_playlists_scope" = "Mostrar";
+"home_playlists_scope_all" = "Todas las listas de reproducción";
+"home_playlists_scope_chosen" = "Listas de reproducción elegidas";
+"home_playlists_scope_all_footer" = "En el mismo orden que la página Listas de reproducción. Ajusta cuántas en el editor de Inicio.";
+"home_playlists_scope_chosen_footer_format" = "Inicio las muestra en el orden de abajo, hasta %d. Arrastra para reordenarlas.";
+"home_playlists_none_title" = "No hay listas de reproducción elegidas";
+"home_playlists_none_message" = "Elige las listas de reproducción que quieras en Inicio, en el orden que prefieras.";
+"home_playlists_unavailable_title" = "Listas de reproducción elegidas no disponibles";
+"home_playlists_unavailable_message" = "Quizá estén ocultas o eliminadas, sean de una fuente de música desactivada o aún no se hayan sincronizado con este dispositivo. Volverán a Inicio cuando estén disponibles.";
+"home_playlists_choose" = "Elegir listas de reproducción";
+"home_playlists_unlisted_format" = "Listas de reproducción que ahora no se pueden mostrar: %d";
+"home_playlists_forget_title" = "¿Quitar estas listas de reproducción de Inicio?";
+"home_playlists_forget_message" = "Con la sincronización de iCloud activada, también se quitan de Inicio en tus otros dispositivos, aunque ahí todavía se puedan mostrar. Las listas de reproducción no se eliminan.";
 "menu_bar_lyrics" = "Letra en la barra de menús";
 "menu_bar_lyrics_description" = "Muestra la línea que se está cantando junto al ícono de Primuse en la barra de menús. Si no hay letra sincronizada, muestra el título de la canción.";
 

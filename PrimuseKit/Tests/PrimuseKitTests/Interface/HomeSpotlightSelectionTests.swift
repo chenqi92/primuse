@@ -56,12 +56,24 @@ struct HomeSpotlightSelectionTests {
         selection.togglePin("b")
         #expect(selection.pinnedIDs == ["a", "c"])
         selection.togglePin("b")
-        selection.movePinned(fromOffsets: IndexSet(integer: 0), toOffset: 3)
+        selection.movePinned(listed: selection.pinnedIDs, fromOffsets: IndexSet(integer: 0), toOffset: 3)
         #expect(selection.pinnedIDs == ["c", "b", "a"])
-        selection.movePinned(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        selection.movePinned(listed: selection.pinnedIDs, fromOffsets: IndexSet(integer: 2), toOffset: 0)
         #expect(selection.pinnedIDs == ["a", "c", "b"])
         selection.prune(keeping: ["a", "b"])
         #expect(selection.pinnedIDs == ["a", "b"])
+    }
+
+    @Test("归档的、停用源里的列不出来:拖动时留在原位,有源停用着就不当成没了")
+    func unlistedPicksAreKept() {
+        var selection = HomeSpotlightSelection(order: .custom, pinnedIDs: ["a", "archived", "b", "off", "c"])
+        selection.movePinned(listed: ["a", "b", "c"], fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        #expect(selection.pinnedIDs == ["c", "archived", "a", "off", "b"])
+
+        selection.prune(keeping: ["a", "b", "c", "archived"], listsEverything: false)
+        #expect(selection.pinnedIDs == ["c", "archived", "a", "off", "b"])
+        selection.prune(keeping: ["a", "b", "c", "archived"])
+        #expect(selection.pinnedIDs == ["c", "archived", "a", "b"])
     }
 
     @Test("存档往返,坏值退回默认,重复 id 去掉")

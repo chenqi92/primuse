@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "مسح";
 "home_spotlight_all_radio" = "كل المحطات";
 "home_spotlight_all_books" = "كل الكتب الصوتية";
+"home_playlists_manage" = "قوائم التشغيل في الرئيسية";
+"home_playlists_title_header" = "العنوان";
+"home_playlists_title_footer" = "يظهر أعلى هذا القسم في الرئيسية. اتركه فارغًا لاستخدام العنوان المعتاد.";
+"home_playlists_scope" = "عرض";
+"home_playlists_scope_all" = "كل قوائم التشغيل";
+"home_playlists_scope_chosen" = "قوائم التشغيل المختارة";
+"home_playlists_scope_all_footer" = "بنفس ترتيب صفحة قوائم التشغيل. اضبط عددها من محرر الرئيسية.";
+"home_playlists_scope_chosen_footer_format" = "تعرضها الرئيسية بالترتيب أدناه، بحد أقصى %d. اسحب لإعادة الترتيب.";
+"home_playlists_none_title" = "لم يتم اختيار قوائم تشغيل";
+"home_playlists_none_message" = "اختر قوائم التشغيل التي تريدها في الرئيسية، بالترتيب الذي يناسبك.";
+"home_playlists_unavailable_title" = "يتعذر عرض قوائم التشغيل المختارة";
+"home_playlists_unavailable_message" = "قد تكون مخفية أو محذوفة، أو تابعة لمصدر موسيقى معطّل، أو لم تتم مزامنتها مع هذا الجهاز بعد. ستعود إلى الرئيسية عندما تصبح متاحة.";
+"home_playlists_choose" = "اختيار قوائم التشغيل";
+"home_playlists_unlisted_format" = "قوائم تشغيل يتعذر عرضها الآن: %d";
+"home_playlists_forget_title" = "هل تريد إزالة قوائم التشغيل هذه من الرئيسية؟";
+"home_playlists_forget_message" = "عند تشغيل مزامنة iCloud، ستُزال أيضًا من الرئيسية على أجهزتك الأخرى، حتى لو كان عرضها ما زال ممكنًا هناك. لن تُحذف قوائم التشغيل نفسها.";
 "menu_bar_lyrics" = "كلمات الأغنية في شريط القائمة";
 "menu_bar_lyrics_description" = "يعرض السطر الذي يُغنّى الآن بجانب أيقونة Primuse في شريط القائمة. إذا لم تتوفر كلمات متزامنة يُعرض اسم الأغنية.";
 

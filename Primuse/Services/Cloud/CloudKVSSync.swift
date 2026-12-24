@@ -738,6 +738,8 @@ final class InterfaceLayoutSync {
         "primuse.home.showListeningRanking",
         "primuse.home.showForYou",
         "primuse.home.showPlaylists",
+        // 「我的歌单」放哪些、叫什么:只在用户挑选时写,这台设备上列不出来的照样留着,不会把别的设备选好的改掉。
+        HomePlaylistSelection.storageKey, HomePlaylistSelection.titleStorageKey,
         "primuse.home.showTopArtists",
         "primuse.home.showRecentlyAdded",
         "primuse.home.showMusicVideos",

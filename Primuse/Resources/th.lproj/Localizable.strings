@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "ล้าง";
 "home_spotlight_all_radio" = "สถานีทั้งหมด";
 "home_spotlight_all_books" = "หนังสือเสียงทั้งหมด";
+"home_playlists_manage" = "เพลย์ลิสต์ในหน้าหลัก";
+"home_playlists_title_header" = "ชื่อหัวข้อ";
+"home_playlists_title_footer" = "แสดงเหนือส่วนนี้ในหน้าหลัก เว้นว่างไว้เพื่อใช้ชื่อเดิม";
+"home_playlists_scope" = "แสดง";
+"home_playlists_scope_all" = "เพลย์ลิสต์ทั้งหมด";
+"home_playlists_scope_chosen" = "เพลย์ลิสต์ที่เลือก";
+"home_playlists_scope_all_footer" = "เรียงลำดับเหมือนหน้าเพลย์ลิสต์ ปรับจำนวนได้ในตัวแก้ไขหน้าหลัก";
+"home_playlists_scope_chosen_footer_format" = "หน้าหลักจะแสดงตามลำดับด้านล่าง สูงสุด %d รายการ ลากเพื่อเรียงลำดับใหม่";
+"home_playlists_none_title" = "ยังไม่ได้เลือกเพลย์ลิสต์";
+"home_playlists_none_message" = "เลือกเพลย์ลิสต์ที่ต้องการในหน้าหลัก แล้วจัดลำดับได้ตามใจ";
+"home_playlists_unavailable_title" = "เพลย์ลิสต์ที่เลือกยังแสดงไม่ได้";
+"home_playlists_unavailable_message" = "อาจถูกซ่อนหรือลบไปแล้ว อยู่ในแหล่งเพลงที่ปิดใช้งาน หรือยังไม่ได้ซิงค์มายังอุปกรณ์นี้ เมื่อพร้อมใช้งานแล้วจะกลับมาที่หน้าหลักเอง";
+"home_playlists_choose" = "เลือกเพลย์ลิสต์";
+"home_playlists_unlisted_format" = "เพลย์ลิสต์ที่แสดงไม่ได้ในตอนนี้: %d";
+"home_playlists_forget_title" = "นำเพลย์ลิสต์เหล่านี้ออกจากหน้าหลักไหม";
+"home_playlists_forget_message" = "เมื่อเปิดการซิงค์ iCloud เพลย์ลิสต์เหล่านี้จะถูกนำออกจากหน้าหลักของอุปกรณ์อื่นของคุณด้วย แม้ว่ายังแสดงที่นั่นได้ก็ตาม ตัวเพลย์ลิสต์จะไม่ถูกลบ";
 "menu_bar_lyrics" = "เนื้อเพลงในแถบเมนู";
 "menu_bar_lyrics_description" = "แสดงบรรทัดที่กำลังร้องข้างไอคอน Primuse ในแถบเมนู หากไม่มีเนื้อเพลงแบบซิงค์จะแสดงชื่อเพลงแทน";
 

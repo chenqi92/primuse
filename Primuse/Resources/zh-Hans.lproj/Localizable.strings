@@ -6033,6 +6033,22 @@
 "home_spotlight_clear" = "清空";
 "home_spotlight_all_radio" = "全部电台";
 "home_spotlight_all_books" = "全部有声书";
+"home_playlists_manage" = "首页歌单";
+"home_playlists_title_header" = "标题";
+"home_playlists_title_footer" = "显示在首页这一块的上方，留空就用原来的标题。";
+"home_playlists_scope" = "显示";
+"home_playlists_scope_all" = "全部歌单";
+"home_playlists_scope_chosen" = "选中的歌单";
+"home_playlists_scope_all_footer" = "先后和歌单页一样，显示几个在首页编辑里调整。";
+"home_playlists_scope_chosen_footer_format" = "首页按下面的先后显示，最多 %d 个，拖动可以调整。";
+"home_playlists_none_title" = "还没有选歌单";
+"home_playlists_none_message" = "选几个歌单放到首页，先后也由你定。";
+"home_playlists_unavailable_title" = "选中的歌单现在都不能显示";
+"home_playlists_unavailable_message" = "可能被隐藏或删除了，所在的音乐源停用了，或者还没同步到这台设备。恢复后会自动回到首页。";
+"home_playlists_choose" = "选择歌单";
+"home_playlists_unlisted_format" = "现在不能显示的歌单：%d 个";
+"home_playlists_forget_title" = "从首页移除这些歌单？";
+"home_playlists_forget_message" = "开启 iCloud 同步时，其他设备的首页也会移除这些歌单，即使在那里还能显示。歌单本身不会删除。";
 "menu_bar_lyrics" = "菜单栏歌词";
 "menu_bar_lyrics_description" = "在菜单栏 Primuse 图标旁显示正在唱的那一行；没有同步歌词时显示歌名。";
 

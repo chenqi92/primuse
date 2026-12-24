@@ -286,6 +286,12 @@ extension HomeSectionKind {
         return defaults.object(forKey: key) as? Bool ?? HomeView.defaultSectionVisibility[key] ?? true
     }
 
+    /// 面板里写的名字。「我的歌单」起过别的标题时写那个,和首页上看到的一样。
+    func arrangeTitle(playlists stored: String) -> HomeArrangeRow.Title {
+        if self == .playlists, let named = HomePlaylistSelection.title(stored) { return .verbatim(named) }
+        return .key(title)
+    }
+
     /// 面板里画哪种示意图:按这一块此刻的样式,只有一种样子的区块按它的样子画。
     func arrangeSketch(style: HomeSectionLayoutStyle) -> HomeFreeformDisplayStyle {
         switch self {
@@ -310,6 +316,7 @@ struct HomeClassicArrangeSheet: View {
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var layoutRawValue = ""
     @AppStorage(HomeWideSpanOverrides.storageKey) private var spansRawValue = ""
     @AppStorage(HomeWideArrangement.storageKey) private var arrangement: HomeWideArrangement = .automatic
+    @AppStorage(HomePlaylistSelection.titleStorageKey) private var playlistsTitle = ""
     /// 显隐开关分散在十几个键里,这里不逐个绑;面板自己改了开关之后加一,让列表重读。
     @State private var visibilityRevision = 0
 
@@ -324,7 +331,7 @@ struct HomeClassicArrangeSheet: View {
             let configurable = HomeSectionLayoutPolicy.isConfigurable(section)
             return HomeArrangeRow(
                 id: section.rawValue,
-                title: .key(section.title),
+                title: section.arrangeTitle(playlists: playlistsTitle),
                 detail: configurable ? NSLocalizedString(style.titleKey, comment: "") : "",
                 sketch: section.arrangeSketch(style: style),
                 tintHex: nil,

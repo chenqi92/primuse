@@ -5710,6 +5710,22 @@
 "home_spotlight_clear" = "Clear";
 "home_spotlight_all_radio" = "All Stations";
 "home_spotlight_all_books" = "All Audiobooks";
+"home_playlists_manage" = "Playlists on Home";
+"home_playlists_title_header" = "Title";
+"home_playlists_title_footer" = "Shown above this section on Home. Leave it empty to use the usual title.";
+"home_playlists_scope" = "Show";
+"home_playlists_scope_all" = "All Playlists";
+"home_playlists_scope_chosen" = "Chosen Playlists";
+"home_playlists_scope_all_footer" = "In the same order as the Playlists page. Set how many in the Home editor.";
+"home_playlists_scope_chosen_footer_format" = "Home shows them in the order below, up to %d. Drag to reorder.";
+"home_playlists_none_title" = "No Playlists Chosen";
+"home_playlists_none_message" = "Choose the playlists you want on Home, in any order you like.";
+"home_playlists_unavailable_title" = "Chosen Playlists Can’t Be Shown";
+"home_playlists_unavailable_message" = "They may be hidden or deleted, belong to a music source that’s disabled, or not have synced to this device yet. Once available, they return to Home.";
+"home_playlists_choose" = "Choose Playlists";
+"home_playlists_unlisted_format" = "Playlists that can’t be shown now: %d";
+"home_playlists_forget_title" = "Remove These Playlists from Home?";
+"home_playlists_forget_message" = "With iCloud sync on, they’re also removed from Home on your other devices, even where they can still be shown. The playlists themselves aren’t deleted.";
 "menu_bar_lyrics" = "Menu Bar Lyrics";
 "menu_bar_lyrics_description" = "Shows the line being sung next to the Primuse icon in the menu bar. Falls back to the song title when there are no synced lyrics.";
 

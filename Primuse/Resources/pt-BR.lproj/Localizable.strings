@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "Limpar";
 "home_spotlight_all_radio" = "Todas as estações";
 "home_spotlight_all_books" = "Todos os audiolivros";
+"home_playlists_manage" = "Playlists no Início";
+"home_playlists_title_header" = "Título";
+"home_playlists_title_footer" = "Aparece acima desta seção no Início. Deixe em branco para usar o título de sempre.";
+"home_playlists_scope" = "Mostrar";
+"home_playlists_scope_all" = "Todas as playlists";
+"home_playlists_scope_chosen" = "Playlists escolhidas";
+"home_playlists_scope_all_footer" = "Na mesma ordem da página Playlists. Ajuste a quantidade no editor do Início.";
+"home_playlists_scope_chosen_footer_format" = "O Início mostra as playlists na ordem abaixo, até %d. Arraste para reordenar.";
+"home_playlists_none_title" = "Nenhuma playlist escolhida";
+"home_playlists_none_message" = "Escolha as playlists que você quer no Início, na ordem que preferir.";
+"home_playlists_unavailable_title" = "Playlists escolhidas indisponíveis";
+"home_playlists_unavailable_message" = "Elas podem estar ocultas ou excluídas, ser de uma fonte de música desativada ou ainda não ter sincronizado com este dispositivo. Elas voltam ao Início quando ficarem disponíveis.";
+"home_playlists_choose" = "Escolher playlists";
+"home_playlists_unlisted_format" = "Playlists que não podem ser mostradas agora: %d";
+"home_playlists_forget_title" = "Remover estas playlists do Início?";
+"home_playlists_forget_message" = "Com a sincronização do iCloud ativada, elas também saem do Início nos seus outros dispositivos, mesmo que ainda possam ser mostradas lá. As playlists em si não são apagadas.";
 "menu_bar_lyrics" = "Letra na barra de menus";
 "menu_bar_lyrics_description" = "Mostra o verso que está sendo cantado ao lado do ícone do Primuse na barra de menus. Sem letra sincronizada, mostra o título da música.";
 

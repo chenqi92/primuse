@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "खाली करें";
 "home_spotlight_all_radio" = "सभी स्टेशन";
 "home_spotlight_all_books" = "सभी ऑडियोबुक";
+"home_playlists_manage" = "होम पर प्लेलिस्ट";
+"home_playlists_title_header" = "शीर्षक";
+"home_playlists_title_footer" = "होम पर इस हिस्से के ऊपर दिखता है। सामान्य शीर्षक के लिए इसे खाली छोड़ दें।";
+"home_playlists_scope" = "दिखाएँ";
+"home_playlists_scope_all" = "सभी प्लेलिस्ट";
+"home_playlists_scope_chosen" = "चुनी हुई प्लेलिस्ट";
+"home_playlists_scope_all_footer" = "क्रम प्लेलिस्ट पेज जैसा ही रहता है। संख्या होम संपादक में तय करें।";
+"home_playlists_scope_chosen_footer_format" = "होम पर ये नीचे दिए क्रम में दिखती हैं, ज़्यादा से ज़्यादा %d। क्रम बदलने के लिए खींचें।";
+"home_playlists_none_title" = "कोई प्लेलिस्ट नहीं चुनी गई";
+"home_playlists_none_message" = "होम पर जो प्लेलिस्ट चाहिए, उन्हें अपनी पसंद के क्रम में चुनें।";
+"home_playlists_unavailable_title" = "चुनी हुई प्लेलिस्ट अभी नहीं दिख सकतीं";
+"home_playlists_unavailable_message" = "हो सकता है वे छिपी या हटाई गई हों, किसी बंद संगीत स्रोत की हों, या अभी इस डिवाइस पर सिंक न हुई हों। उपलब्ध होते ही वे होम पर लौट आएँगी।";
+"home_playlists_choose" = "प्लेलिस्ट चुनें";
+"home_playlists_unlisted_format" = "अभी न दिख सकने वाली प्लेलिस्ट: %d";
+"home_playlists_forget_title" = "ये प्लेलिस्ट होम से हटाएँ?";
+"home_playlists_forget_message" = "iCloud सिंक चालू होने पर ये आपके दूसरे डिवाइस के होम से भी हट जाएँगी, भले ही वहाँ अब भी दिख सकती हों। प्लेलिस्ट खुद नहीं हटाई जाएँगी।";
 "menu_bar_lyrics" = "मेनू बार में बोल";
 "menu_bar_lyrics_description" = "मेनू बार में Primuse आइकन के पास अभी गाई जा रही पंक्ति दिखाता है। सिंक किए गए बोल न हों तो गाने का नाम दिखता है।";
 

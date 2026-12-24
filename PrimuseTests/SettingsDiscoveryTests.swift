@@ -446,6 +446,23 @@ final class SettingsDiscoveryTests: XCTestCase {
         }
     }
 
+    /// 首页歌单放哪些、叫什么标题(MSG-202):搜得到,落在首页编辑里「我的歌单」那一块;随 iCloud 与设置备份走。
+    @MainActor
+    func testHomePlaylistChoiceIsSearchableAndTravelsWithSettings() {
+        let id = "home.playlists"
+        #if os(iOS)
+        XCTAssertEqual(SettingsCatalog.byID[id]?.page, .home)
+        XCTAssertEqual(SettingsCatalog.byID[id]?.anchorID, "home.edit.section." + HomeSectionKind.playlists.rawValue)
+        for query in ["选择歌单", "自定义标题", "choose playlists"] {
+            XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
+        #endif
+        for key in HomePlaylistSelection.preferenceKeys {
+            XCTAssertTrue(InterfaceLayoutSync.keys.contains(key), key)
+            XCTAssertTrue(OfflineSettingsCatalog.standardKeys.contains(key), key)
+        }
+    }
+
     /// 播放时屏幕常亮只在全屏画面上起作用，从播放设置挪到了全屏效果那一页；id 不变，快捷指令照旧能开关。
     /// 「非全屏时也常亮」跟着一起搜得到、能开关，也随设置备份走。
     @MainActor

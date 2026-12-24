@@ -5941,6 +5941,22 @@
 "home_spotlight_clear" = "クリア";
 "home_spotlight_all_radio" = "すべてのステーション";
 "home_spotlight_all_books" = "すべてのオーディオブック";
+"home_playlists_manage" = "ホームのプレイリスト";
+"home_playlists_title_header" = "タイトル";
+"home_playlists_title_footer" = "ホームのこのセクションの上に表示されます。空にすると元のタイトルに戻ります。";
+"home_playlists_scope" = "表示";
+"home_playlists_scope_all" = "すべてのプレイリスト";
+"home_playlists_scope_chosen" = "選んだプレイリスト";
+"home_playlists_scope_all_footer" = "並び順はプレイリストのページと同じです。表示数はホームの編集で変更できます。";
+"home_playlists_scope_chosen_footer_format" = "ホームには下の順で最大 %d 件まで表示されます。ドラッグで並べ替えできます。";
+"home_playlists_none_title" = "プレイリストが選ばれていません";
+"home_playlists_none_message" = "ホームに置くプレイリストを好きな順番で選べます。";
+"home_playlists_unavailable_title" = "選んだプレイリストを表示できません";
+"home_playlists_unavailable_message" = "非表示や削除、音楽ソースの無効化、またはこのデバイスにまだ同期されていないことが考えられます。使えるようになると自動でホームに戻ります。";
+"home_playlists_choose" = "プレイリストを選択";
+"home_playlists_unlisted_format" = "現在表示できないプレイリスト：%d 件";
+"home_playlists_forget_title" = "これらのプレイリストをホームから削除しますか？";
+"home_playlists_forget_message" = "iCloud同期がオンの場合、ほかのデバイスでまだ表示できていても、そのホームからも削除されます。プレイリスト自体は削除されません。";
 "menu_bar_lyrics" = "メニューバーの歌詞";
 "menu_bar_lyrics_description" = "メニューバーの Primuse アイコンの横に、今歌われている行を表示します。同期歌詞がない場合は曲名を表示します。";
 

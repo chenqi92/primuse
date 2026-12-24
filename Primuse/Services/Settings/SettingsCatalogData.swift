@@ -267,7 +267,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "home.radioSpotlight", titleKey: "home_spotlight_manage_radio", iosPage: .home, macPage: nil, keywords: ["radio", "电台", "電台"]),
         SettingDefinition(id: "home.quickAccess", titleKey: "home_section_quick_access", iosPage: .home, macPage: nil),
         SettingDefinition(id: "home.forYou", titleKey: "home_section_for_you", iosPage: .home, macPage: .appearance),
-        SettingDefinition(id: "home.playlists", titleKey: "home_section_playlists", iosPage: .home, macPage: nil),
+        SettingDefinition(id: "home.playlists", titleKey: "home_section_playlists", iosPage: .home, macPage: nil, keywords: ["home_playlists_manage", "home_playlists_choose", "home_playlists_scope_chosen", "首页歌单", "选择歌单", "部分歌单", "歌单标题", "自定义标题", "choose playlists", "section title"], anchor: "home.edit.section.playlists"),
         SettingDefinition(id: "home.topArtists", titleKey: "home_section_top_artists", iosPage: .home, macPage: .appearance),
         SettingDefinition(id: "home.recentlyAdded", titleKey: "recent_albums", table: "HomeDiscovery", iosPage: .home, macPage: .appearance),
         SettingDefinition(id: "home.stats", titleKey: "stats_title", iosPage: .home, macPage: nil),

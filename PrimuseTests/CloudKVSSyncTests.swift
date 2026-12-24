@@ -111,6 +111,7 @@ final class CloudKVSSyncTests: XCTestCase {
         XCTAssertTrue(keys.contains(LibrarySectionLayoutPolicy.hiddenKey))
         XCTAssertTrue(keys.contains(PlaylistGrouping.storageKey))
         XCTAssertTrue(keys.contains(PlaylistVisibility.storageKey))
+        XCTAssertTrue(Set(keys).isSuperset(of: HomePlaylistSelection.preferenceKeys))
         XCTAssertTrue(keys.contains("primuse.home.showHero"))
         XCTAssertTrue(keys.contains(PodcastLibrarySectionLayout.storageKey))
         XCTAssertTrue(keys.contains(ArtistPageSectionLayout.storageKey))
@@ -122,6 +123,65 @@ final class CloudKVSSyncTests: XCTestCase {
             ArtistBrowseMode.storageKey,
         ] {
             XCTAssertFalse(keys.contains(rewritten), rewritten)
+        }
+    }
+
+    /// 首页歌单放哪些、叫什么标题(MSG-202)是两个键: 两台设备各改一样, 两样都留得住; 列不出某张歌单的设备改过之后,
+    /// 那张还在原来的位置; 两台都换了歌单时后换的那一份算, 不把两份掺在一起(取消掉的不会又冒出来)。
+    func testHomePlaylistChoiceAndTitleMergeAcrossTwoDevices() throws {
+        let suite = "CloudKVSSyncTests-pad-\(UUID().uuidString)"
+        let pad = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { pad.removePersistentDomain(forName: suite) }
+        pad.set(true, forKey: CloudSyncChannel.masterDefaultsKey)
+        pad.set(true, forKey: CloudSyncChannel.settings.defaultsKey)
+        let phone: UserDefaults = defaults
+        let phoneSync: CloudKVSSync = sync
+        let padSync = CloudKVSSync(store: store, defaults: pad, observing: nil)
+        let keys = HomePlaylistSelection.preferenceKeys
+        let phoneLayout = InterfaceLayoutSync(keys: keys, cloud: phoneSync, defaults: phone)
+        let padLayout = InterfaceLayoutSync(keys: keys, cloud: padSync, defaults: pad)
+        phoneLayout.start()
+        padLayout.start()
+        XCTAssertTrue(store.dictionaryRepresentation.isEmpty, "devices that never chose anything push nothing")
+
+        func choice(on device: UserDefaults) -> HomePlaylistSelection {
+            .decode(device.string(forKey: HomePlaylistSelection.storageKey) ?? "")
+        }
+        func choose(_ references: [String], on device: UserDefaults, _ layout: InterfaceLayoutSync) {
+            device.set(HomePlaylistSelection(scope: .chosen, references: references).encoded(), forKey: HomePlaylistSelection.storageKey)
+            layout.pushEditedKeys()
+        }
+
+        choose(["playlist:a", "playlist:only-on-phone"], on: phone, phoneLayout)
+        pad.set("Commute", forKey: HomePlaylistSelection.titleStorageKey)
+        padLayout.pushEditedKeys()
+        phoneSync.catchUp()
+        padSync.catchUp()
+        for device in [phone, pad] {
+            XCTAssertEqual(choice(on: device).scope, .chosen)
+            XCTAssertEqual(choice(on: device).references, ["playlist:a", "playlist:only-on-phone"])
+            XCTAssertEqual(device.string(forKey: HomePlaylistSelection.titleStorageKey), "Commute")
+        }
+
+        // iPad 上只列得出 a 和新加的 b。
+        var onPad = choice(on: pad)
+        onPad.add(["playlist:b"])
+        onPad.move(listed: ["playlist:a", "playlist:b"], fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        choose(onPad.references, on: pad, padLayout)
+        phoneSync.catchUp()
+        XCTAssertEqual(choice(on: phone).references, ["playlist:b", "playlist:only-on-phone", "playlist:a"])
+
+        for device in [phone, pad] { device.set(false, forKey: CloudSyncChannel.settings.defaultsKey) }
+        choose(["playlist:a"], on: pad, padLayout)
+        choose(["playlist:c"], on: phone, phoneLayout)
+        choose(["playlist:c", "playlist:d"], on: phone, phoneLayout)
+        for device in [phone, pad] { device.set(true, forKey: CloudSyncChannel.settings.defaultsKey) }
+        padSync.catchUp()
+        phoneSync.catchUp()
+        padSync.catchUp()
+        for device in [phone, pad] {
+            XCTAssertEqual(choice(on: device).references, ["playlist:c", "playlist:d"])
+            XCTAssertEqual(device.string(forKey: HomePlaylistSelection.titleStorageKey), "Commute")
         }
     }
 

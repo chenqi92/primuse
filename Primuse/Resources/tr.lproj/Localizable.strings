@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "Temizle";
 "home_spotlight_all_radio" = "Tüm istasyonlar";
 "home_spotlight_all_books" = "Tüm sesli kitaplar";
+"home_playlists_manage" = "Ana sayfada çalma listeleri";
+"home_playlists_title_header" = "Başlık";
+"home_playlists_title_footer" = "Ana sayfada bu bölümün üstünde görünür. Her zamanki başlık için boş bırakın.";
+"home_playlists_scope" = "Göster";
+"home_playlists_scope_all" = "Tüm çalma listeleri";
+"home_playlists_scope_chosen" = "Seçilen çalma listeleri";
+"home_playlists_scope_all_footer" = "Çalma listeleri sayfasıyla aynı sıradadır. Kaç tane gösterileceğini ana sayfa düzenleyicisinden ayarlayın.";
+"home_playlists_scope_chosen_footer_format" = "Ana sayfa bunları aşağıdaki sırayla, en fazla %d tane gösterir. Sırayı değiştirmek için sürükleyin.";
+"home_playlists_none_title" = "Çalma listesi seçilmedi";
+"home_playlists_none_message" = "Ana sayfada istediğiniz çalma listelerini dilediğiniz sırayla seçin.";
+"home_playlists_unavailable_title" = "Seçilen çalma listeleri gösterilemiyor";
+"home_playlists_unavailable_message" = "Gizlenmiş veya silinmiş, kapalı bir müzik kaynağına ait ya da bu aygıtla henüz eşzamanlanmamış olabilirler. Kullanılabilir olduklarında ana sayfaya dönerler.";
+"home_playlists_choose" = "Çalma listeleri seç";
+"home_playlists_unlisted_format" = "Şu anda gösterilemeyen çalma listeleri: %d";
+"home_playlists_forget_title" = "Bu çalma listeleri ana sayfadan kaldırılsın mı?";
+"home_playlists_forget_message" = "iCloud eşzamanlama açıkken, diğer aygıtlarınızda hâlâ gösterilebilseler bile oradaki ana sayfadan da kaldırılırlar. Çalma listelerinin kendisi silinmez.";
 "menu_bar_lyrics" = "Menü Çubuğunda Şarkı Sözleri";
 "menu_bar_lyrics_description" = "Menü çubuğunda Primuse simgesinin yanında o an söylenen satırı gösterir. Senkronize söz yoksa şarkı adını gösterir.";
 

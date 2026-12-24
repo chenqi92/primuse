@@ -737,6 +737,7 @@ struct HomeSpotlightManagementView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(RadioStationsStore.self) private var radioStore
+    @Environment(MusicLibrary.self) private var library
     @AppStorage(HomeSpotlightSelection.radioStorageKey) private var radioRawValue = ""
     @AppStorage(HomeSpotlightSelection.booksStorageKey) private var booksRawValue = ""
     @AppStorage("spokenWord.shelf.order") private var shelfOrderRawValue = ""
@@ -866,15 +867,14 @@ struct HomeSpotlightManagementView: View {
                     Text(LocalizedStringKey(footerKey(current)))
                 }
 
-                if !pinned.isEmpty, query.isEmpty {
+                if !(isPrepared ? current.isAutomatic : pinned.isEmpty), query.isEmpty {
                     Section {
                         ForEach(pinned) { candidate in
                             row(candidate, isPinned: true, showsToggle: false)
                         }
                         .onMove { source, destination in
-                            // 只在全部条目都查得到时才按下标搬 —— 否则可见下标与存档对不上。
-                            guard pinned.count == current.pinnedIDs.count else { return }
-                            update { $0.movePinned(fromOffsets: source, toOffset: destination) }
+                            // 归档的书、停用源里的书列不出来:只换列出来的先后,它们留在原位。
+                            update { $0.movePinned(listed: pinned.map(\.id), fromOffsets: source, toOffset: destination) }
                         }
                         .onDelete { offsets in
                             let ids = offsets.map { pinned[$0].id }
@@ -914,11 +914,11 @@ struct HomeSpotlightManagementView: View {
             #endif
         }
         .onChange(of: isPrepared, initial: true) { _, isPrepared in
-            // 已删掉的台 / 书从挑选里清掉,免得「已选 3 个」首页却只出来 1 个。
+            // 已删掉的台 / 书从挑选里清掉,免得「已选 3 个」首页却只出来 1 个。停用源里的书只是列不出来,不清。
             guard isPrepared, !candidates.isEmpty else { return }
             let existing = Set(candidates.map(\.id)).union(retainedIDs)
             if current.pinnedIDs.contains(where: { !existing.contains($0) }) {
-                update { $0.prune(keeping: existing) }
+                update { $0.prune(keeping: existing, listsEverything: isRadio || library.disabledSourceIDs.isEmpty) }
             }
         }
     }
@@ -999,15 +999,14 @@ struct HomeSpotlightManagementView: View {
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
 
             List {
-                if !pinned.isEmpty, query.isEmpty {
+                if !(isPrepared ? current.isAutomatic : pinned.isEmpty), query.isEmpty {
                     Section {
                         ForEach(pinned) { candidate in
                             macRow(candidate, isPinned: true, inPinnedSection: true, draggable: current.order == .custom)
                         }
                         .onMove { source, destination in
-                            // 只在全部条目都查得到时才按下标搬 —— 否则可见下标与存档对不上。
-                            guard pinned.count == current.pinnedIDs.count else { return }
-                            update { $0.movePinned(fromOffsets: source, toOffset: destination) }
+                            // 归档的书、停用源里的书列不出来:只换列出来的先后,它们留在原位。
+                            update { $0.movePinned(listed: pinned.map(\.id), fromOffsets: source, toOffset: destination) }
                         }
                         .moveDisabled(current.order != .custom)
                     } header: {
@@ -1035,7 +1034,7 @@ struct HomeSpotlightManagementView: View {
             .environment(\.defaultMinListRowHeight, 40)
 
             MacSheetFooter {
-                if !pinned.isEmpty {
+                if !(isPrepared ? current.isAutomatic : pinned.isEmpty) {
                     Button("home_spotlight_clear") {
                         update { $0.pinnedIDs = [] }
                     }

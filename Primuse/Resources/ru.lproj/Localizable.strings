@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "Очистить";
 "home_spotlight_all_radio" = "Все станции";
 "home_spotlight_all_books" = "Все аудиокниги";
+"home_playlists_manage" = "Плейлисты на главной";
+"home_playlists_title_header" = "Заголовок";
+"home_playlists_title_footer" = "Показывается над этим разделом на главной. Оставьте пустым, чтобы вернуть обычный заголовок.";
+"home_playlists_scope" = "Показывать";
+"home_playlists_scope_all" = "Все плейлисты";
+"home_playlists_scope_chosen" = "Выбранные плейлисты";
+"home_playlists_scope_all_footer" = "В том же порядке, что и на странице «Плейлисты». Количество задаётся в редакторе главной.";
+"home_playlists_scope_chosen_footer_format" = "На главной они идут в порядке ниже, не больше %d. Перетащите, чтобы изменить порядок.";
+"home_playlists_none_title" = "Плейлисты не выбраны";
+"home_playlists_none_message" = "Выберите плейлисты для главной и расположите их в любом порядке.";
+"home_playlists_unavailable_title" = "Выбранные плейлисты сейчас недоступны";
+"home_playlists_unavailable_message" = "Возможно, они скрыты или удалены, относятся к отключённому источнику музыки или ещё не синхронизированы с этим устройством. Когда они станут доступны, то вернутся на главную.";
+"home_playlists_choose" = "Выбрать плейлисты";
+"home_playlists_unlisted_format" = "Плейлисты, недоступные сейчас: %d";
+"home_playlists_forget_title" = "Убрать эти плейлисты с главной?";
+"home_playlists_forget_message" = "Если включена синхронизация iCloud, они исчезнут с главной и на других ваших устройствах, даже если там их ещё можно показать. Сами плейлисты не удалятся.";
 "menu_bar_lyrics" = "Текст песни в строке меню";
 "menu_bar_lyrics_description" = "Показывает текущую строку рядом со значком Primuse в строке меню. Если синхронизированного текста нет, показывается название песни.";
 

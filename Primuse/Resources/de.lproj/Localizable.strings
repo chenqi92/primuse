@@ -5940,6 +5940,22 @@
 "home_spotlight_clear" = "Leeren";
 "home_spotlight_all_radio" = "Alle Sender";
 "home_spotlight_all_books" = "Alle Hörbücher";
+"home_playlists_manage" = "Playlists auf Start";
+"home_playlists_title_header" = "Titel";
+"home_playlists_title_footer" = "Steht auf Start über diesem Bereich. Lass das Feld leer, um den üblichen Titel zu verwenden.";
+"home_playlists_scope" = "Anzeigen";
+"home_playlists_scope_all" = "Alle Playlists";
+"home_playlists_scope_chosen" = "Ausgewählte Playlists";
+"home_playlists_scope_all_footer" = "In derselben Reihenfolge wie auf der Seite „Wiedergabelisten“. Die Anzahl stellst du im Start-Editor ein.";
+"home_playlists_scope_chosen_footer_format" = "Start zeigt sie in der Reihenfolge unten, höchstens %d. Zum Umsortieren ziehen.";
+"home_playlists_none_title" = "Keine Playlists ausgewählt";
+"home_playlists_none_message" = "Wähle die Playlists für Start aus, in beliebiger Reihenfolge.";
+"home_playlists_unavailable_title" = "Ausgewählte Playlists nicht verfügbar";
+"home_playlists_unavailable_message" = "Sie sind vielleicht ausgeblendet oder gelöscht, gehören zu einer deaktivierten Musikquelle oder wurden noch nicht mit diesem Gerät synchronisiert. Sobald sie verfügbar sind, erscheinen sie wieder auf Start.";
+"home_playlists_choose" = "Playlists auswählen";
+"home_playlists_unlisted_format" = "Derzeit nicht verfügbare Playlists: %d";
+"home_playlists_forget_title" = "Diese Playlists von Start entfernen?";
+"home_playlists_forget_message" = "Bei aktivierter iCloud-Synchronisierung verschwinden sie auch auf deinen anderen Geräten von Start, selbst wenn sie dort noch angezeigt werden können. Die Playlists selbst werden nicht gelöscht.";
 "menu_bar_lyrics" = "Liedtext in der Menüleiste";
 "menu_bar_lyrics_description" = "Zeigt die gerade gesungene Zeile neben dem Primuse-Symbol in der Menüleiste. Ohne synchronisierten Liedtext wird der Titel angezeigt.";
 

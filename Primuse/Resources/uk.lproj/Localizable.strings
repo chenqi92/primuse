@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "Очистити";
 "home_spotlight_all_radio" = "Усі станції";
 "home_spotlight_all_books" = "Усі аудіокниги";
+"home_playlists_manage" = "Плейлисти на головній";
+"home_playlists_title_header" = "Заголовок";
+"home_playlists_title_footer" = "Показується над цим розділом на головній. Залиште порожнім, щоб повернути звичайний заголовок.";
+"home_playlists_scope" = "Показувати";
+"home_playlists_scope_all" = "Усі плейлисти";
+"home_playlists_scope_chosen" = "Вибрані плейлисти";
+"home_playlists_scope_all_footer" = "У тому самому порядку, що й на сторінці «Плейлісти». Кількість задається в редакторі головної.";
+"home_playlists_scope_chosen_footer_format" = "На головній вони йдуть у порядку нижче, не більше %d. Перетягніть, щоб змінити порядок.";
+"home_playlists_none_title" = "Плейлисти не вибрано";
+"home_playlists_none_message" = "Виберіть плейлисти для головної та розташуйте їх у будь-якому порядку.";
+"home_playlists_unavailable_title" = "Вибрані плейлисти зараз недоступні";
+"home_playlists_unavailable_message" = "Можливо, їх приховано чи видалено, вони належать до вимкненого джерела музики або ще не синхронізовані з цим пристроєм. Щойно вони стануть доступні, то повернуться на головну.";
+"home_playlists_choose" = "Вибрати плейлисти";
+"home_playlists_unlisted_format" = "Плейлисти, недоступні зараз: %d";
+"home_playlists_forget_title" = "Прибрати ці плейлисти з головної?";
+"home_playlists_forget_message" = "Якщо ввімкнено синхронізацію iCloud, вони зникнуть із головної й на інших ваших пристроях, навіть якщо там їх ще можна показати. Самі плейлисти не видаляться.";
 "menu_bar_lyrics" = "Текст пісні в рядку меню";
 "menu_bar_lyrics_description" = "Показує поточний рядок поруч зі значком Primuse у рядку меню. Якщо синхронізованого тексту немає, показується назва пісні.";
 

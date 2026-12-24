@@ -5940,6 +5940,22 @@
 "home_spotlight_clear" = "Vider";
 "home_spotlight_all_radio" = "Toutes les stations";
 "home_spotlight_all_books" = "Tous les livres audio";
+"home_playlists_manage" = "Playlists dans Accueil";
+"home_playlists_title_header" = "Titre";
+"home_playlists_title_footer" = "Affiché au-dessus de cette section dans Accueil. Laissez vide pour garder le titre habituel.";
+"home_playlists_scope" = "Afficher";
+"home_playlists_scope_all" = "Toutes les playlists";
+"home_playlists_scope_chosen" = "Playlists choisies";
+"home_playlists_scope_all_footer" = "Dans le même ordre que la page Listes de lecture. Réglez leur nombre dans l’éditeur d’Accueil.";
+"home_playlists_scope_chosen_footer_format" = "Accueil les affiche dans l’ordre ci-dessous, %d au maximum. Glissez pour réordonner.";
+"home_playlists_none_title" = "Aucune playlist choisie";
+"home_playlists_none_message" = "Choisissez les playlists à afficher dans Accueil, dans l’ordre qui vous plaît.";
+"home_playlists_unavailable_title" = "Playlists choisies indisponibles";
+"home_playlists_unavailable_message" = "Elles sont peut-être masquées ou supprimées, liées à une source musicale désactivée ou pas encore synchronisées avec cet appareil. Elles reviendront dans Accueil dès qu’elles seront disponibles.";
+"home_playlists_choose" = "Choisir des playlists";
+"home_playlists_unlisted_format" = "Playlists indisponibles pour l’instant : %d";
+"home_playlists_forget_title" = "Retirer ces playlists d’Accueil ?";
+"home_playlists_forget_message" = "Avec la synchronisation iCloud activée, elles sont aussi retirées d’Accueil sur vos autres appareils, même si elles peuvent encore y être affichées. Les playlists elles-mêmes ne sont pas supprimées.";
 "menu_bar_lyrics" = "Paroles dans la barre des menus";
 "menu_bar_lyrics_description" = "Affiche la ligne chantée à côté de l’icône Primuse dans la barre des menus. Sans paroles synchronisées, le titre du morceau s’affiche.";
 

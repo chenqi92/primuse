@@ -1499,7 +1499,7 @@ struct HomeView: View {
     /// 文件夹的钉选管理原本挂在设置那张列表上，那张列表已被界面编辑取代，
     /// 入口跟着搬到文件夹这一块的操作条里，免得整个功能没了去处。
     @State private var showsFolderManager = false
-    /// 编辑态里「电台」「有声书」两块的挑选页。
+    /// 正开着哪一块的挑选页:编辑态里电台、有声书、歌单三块操作条上的键,首页「我的歌单」说明卡上的「选择歌单」。
     @State private var spotlightManagerSection: HomeSectionKind?
     @State private var showsListeningIntentManager = false
     /// 没有对应胶囊时,卡片上的「全部」「书架」推进来的那一页。
@@ -1722,12 +1722,13 @@ struct HomeView: View {
                 HomeDiscoveryObserver(model: model.discovery, isSuspended: playerCoversContent)
             }
             HomeNotificationObservers(tintProvider: tintProvider, onRefreshSnapshot: refreshHomeSnapshot)
+            HomeSectionContentPickerHost(section: $spotlightManagerSection)
         }
     }
 
     private var homeSettingsObservedContent: some View {
         homeDataObservedContent
-        .onChange(of: playlistOrder) { _, _ in updateHomeFavorites() }
+        .onChange(of: [playlistOrder.rawValue, playlistSelection]) { _, _ in updateHomeFavorites() }
         .onChange(of: quickAccessRawValue) { _, _ in
             // Quick access is part of the cached home snapshot. Without an
             // explicit refresh, edits made in Library remained invisible
@@ -1812,9 +1813,6 @@ struct HomeView: View {
                 observedHomeContent
                     .sheet(isPresented: $showsFolderManager) {
                         NavigationStack { HomeFolderManagementView() }
-                    }
-                    .sheet(item: $spotlightManagerSection) { section in
-                        NavigationStack { HomeSpotlightManagementView(section: section) }
                     }
                     .sheet(isPresented: $showsListeningIntentManager) {
                         NavigationStack { ListeningIntentsManagementSheet() }
@@ -1935,6 +1933,7 @@ struct HomeView: View {
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var homeSectionLayoutRawValue = ""
     @AppStorage(LibraryPinStorage.defaultsKey) private var quickAccessRawValue = ""
     @AppStorage(PlaylistListOrder.storageKey) private var playlistOrder = PlaylistListOrder.custom
+    @AppStorage(HomePlaylistSelection.storageKey) private var playlistSelection = ""
     /// 首页这一层导航栈的 zoom 命名空间:卡片放大成详情页,返回时缩回卡片。
     @Namespace private var homeZoomNamespace
     @State private var needsHomeRefreshWhenActive = false
@@ -2272,8 +2271,8 @@ struct HomeView: View {
                 HomeDeferredSection { forYouSection(style) }
             }
         case .playlists:
-            if showPlaylists, !model.snapshot.playlists.isEmpty {
-                HomeDeferredSection { playlistsSection(style) }
+            if showPlaylists, model.snapshot.playlistSection.isShown {
+                HomeDeferredSection { playlistsSection(style) { spotlightManagerSection = .playlists } }
             }
         case .folders:
             if showFolders { HomeFoldersSection() }
@@ -2337,9 +2336,9 @@ struct HomeView: View {
         chosenItemCount(section) ?? defaultItemCount(section)
     }
 
-    /// 用户在界面编辑里调过的条目数;没调过是 nil,网格按默认值补满最后一行(`HomeSectionGrid`)。
+    /// 用户定下的条目数:歌单只放选中的时是选中几个,别的是界面编辑里调过的;没定过是 nil,网格按默认值补满最后一行(`HomeSectionGrid`)。
     func chosenItemCount(_ section: HomeSectionKind) -> Int? {
-        homeLayout.itemCount(for: section)
+        chosenPlaylistCount(in: section) ?? homeLayout.itemCount(for: section)
     }
 
     func defaultItemCount(_ section: HomeSectionKind) -> Int {
@@ -2620,7 +2619,7 @@ struct HomeView: View {
     private func homeSectionEditBar(_ section: HomeSectionKind) -> some View {
         let visible = isSectionVisible(section)
         let style = homeLayout.style(for: section)
-        let range = HomeSectionLayoutPolicy.itemCountRange(for: section)
+        let range = chosenPlaylistCount(in: section) == nil ? HomeSectionLayoutPolicy.itemCountRange(for: section) : nil
         let count = chosenItemCount(section) ?? automaticItemCount(section)
         let showsCoverSize = homeLayout.supportsCoverSize(for: section)
         return VStack(alignment: .leading, spacing: 8) {
@@ -2636,7 +2635,7 @@ struct HomeView: View {
 
                 Spacer(minLength: 8)
 
-                if section.spotlightSpace != nil {
+                if section.picksHomeContent {
                     Button { spotlightManagerSection = section } label: {
                         Image(systemName: "slider.horizontal.3")
                             .font(.footnote.weight(.semibold))
@@ -3241,7 +3240,7 @@ struct HomeView: View {
         if model.isPrepared {
             let delay: Duration = model.signature == nil ? .zero : .milliseconds(180)
             guard await refreshCoordinator.waitForRefresh(after: delay), showsMusicHomeSnapshot else { return }
-            if model.snapshot.playlistSection.needsRefresh(library, order: playlistOrder) { updateHomeFavorites() }
+            if model.snapshot.playlistSection.needsRefresh(library, order: playlistOrder, selection: playlistSelection) { updateHomeFavorites() }
         }
         // 6c: 歌曲模型放掉之后(目录读得到)与装着时一样刷新,只是改从曲库目录读;只有第一次发布之前走启动快照。
         let refreshesFully = library.isReady || Self.refreshesFromTheCatalog(library)
@@ -4049,7 +4048,7 @@ struct HomeView: View {
         let recentSongs = makeRecentSongs()
         let allPlaylists = library.playlistsForDisplay
         let likedPlaylist = allPlaylists.first { $0.id == MusicLibrary.likedSongsPlaylistID }
-        let playlistSection = PlaylistSection(allPlaylists, library: library, order: playlistOrder)
+        let playlistSection = PlaylistSection(allPlaylists, library: library, order: playlistOrder, selection: playlistSelection)
         let baseFinishedAt = Date()
 
         let heroFinishedAt = Date()
@@ -4095,7 +4094,7 @@ struct HomeView: View {
 
     private func updateHomeFavorites() {
         let listed = library.playlistsForDisplay
-        model.snapshot.playlistSection = PlaylistSection(listed, library: library, order: playlistOrder)
+        model.snapshot.playlistSection = PlaylistSection(listed, library: library, order: playlistOrder, selection: playlistSelection)
         model.snapshot.likedPlaylist = listed.first { $0.id == MusicLibrary.likedSongsPlaylistID }
         model.snapshot.quickItems = makeHomeQuickItems(allPlaylists: listed)
     }

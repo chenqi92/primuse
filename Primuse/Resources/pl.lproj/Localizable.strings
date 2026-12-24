@@ -5846,6 +5846,22 @@
 "home_spotlight_clear" = "Wyczyść";
 "home_spotlight_all_radio" = "Wszystkie stacje";
 "home_spotlight_all_books" = "Wszystkie audiobooki";
+"home_playlists_manage" = "Playlisty na stronie głównej";
+"home_playlists_title_header" = "Tytuł";
+"home_playlists_title_footer" = "Widoczny nad tą sekcją na stronie głównej. Zostaw puste, aby użyć zwykłego tytułu.";
+"home_playlists_scope" = "Pokaż";
+"home_playlists_scope_all" = "Wszystkie playlisty";
+"home_playlists_scope_chosen" = "Wybrane playlisty";
+"home_playlists_scope_all_footer" = "W tej samej kolejności co na stronie Playlisty. Liczbę ustawisz w edytorze strony głównej.";
+"home_playlists_scope_chosen_footer_format" = "Strona główna pokazuje je w kolejności poniżej, najwyżej %d. Przeciągnij, aby zmienić kolejność.";
+"home_playlists_none_title" = "Nie wybrano playlist";
+"home_playlists_none_message" = "Wybierz playlisty na stronę główną i ułóż je w dowolnej kolejności.";
+"home_playlists_unavailable_title" = "Wybrane playlisty są niedostępne";
+"home_playlists_unavailable_message" = "Mogą być ukryte lub usunięte, należeć do wyłączonego źródła muzyki albo nie być jeszcze zsynchronizowane z tym urządzeniem. Gdy będą dostępne, wrócą na stronę główną.";
+"home_playlists_choose" = "Wybierz playlisty";
+"home_playlists_unlisted_format" = "Playlisty, których nie można teraz pokazać: %d";
+"home_playlists_forget_title" = "Usunąć te playlisty ze strony głównej?";
+"home_playlists_forget_message" = "Gdy synchronizacja iCloud jest włączona, znikną też ze strony głównej na innych urządzeniach, nawet jeśli nadal można je tam pokazać. Same playlisty nie zostaną usunięte.";
 "menu_bar_lyrics" = "Tekst na pasku menu";
 "menu_bar_lyrics_description" = "Pokazuje śpiewany wers obok ikony Primuse na pasku menu. Bez zsynchronizowanego tekstu wyświetla tytuł utworu.";
 

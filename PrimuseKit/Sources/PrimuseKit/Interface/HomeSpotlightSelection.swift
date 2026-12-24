@@ -50,19 +50,21 @@ public struct HomeSpotlightSelection: Codable, Equatable, Sendable {
         }
     }
 
-    public mutating func movePinned(fromOffsets source: IndexSet, toOffset destination: Int) {
-        // 与 Array.move(fromOffsets:toOffset:) 语义一致,Kit 里不引 SwiftUI。
-        let moving = source.sorted().map { pinnedIDs[$0] }
-        let insertion = destination - source.filter { $0 < destination }.count
-        var remaining = pinnedIDs
-        for index in source.sorted(by: >) { remaining.remove(at: index) }
-        remaining.insert(contentsOf: moving, at: min(max(insertion, 0), remaining.count))
-        pinnedIDs = remaining
+    /// 管理页里拖动(下标同列表的 `onMove`):`listed` 是那一段此刻列出来的。归档的书、停用源里的书挑过却列不出来,
+    /// 留在原来的位置,不会因为拖了一次就丢掉。
+    public mutating func movePinned(listed: [String], fromOffsets source: IndexSet, toOffset destination: Int) {
+        pinnedIDs = PlaylistMemberOrderPolicy.reordered(
+            pinnedIDs, listedOrder: HomeArrangeOrderPolicy.moving(listed, fromOffsets: source, toOffset: destination)
+        )
     }
 
     /// 把已经不存在的条目从挑选里清掉。只在管理页里调用 —— 首页渲染时
     /// 资料库可能还没装载完,那时清会把整份挑选误删。
-    public mutating func prune(keeping existingIDs: Set<String>) {
+    ///
+    /// `listsEverything` 为 false(有音乐源停用着,那里的书列不出来)时一个都不清:查不到不等于没了,
+    /// 清掉之后源重新启用,挑好的也回不来。
+    public mutating func prune(keeping existingIDs: Set<String>, listsEverything: Bool = true) {
+        guard listsEverything else { return }
         pinnedIDs.removeAll { !existingIDs.contains($0) }
     }
 
