@@ -44,6 +44,8 @@ struct MacPillButton: View {
     let title: LocalizedStringKey
     let systemImage: String
     var tint: Color?
+    /// 图标换成转圈,按钮照样能点(点了取消)。
+    var isLoading = false
     let action: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
@@ -52,8 +54,12 @@ struct MacPillButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 10.5, weight: .semibold))
+                if isLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
             }
@@ -83,6 +89,49 @@ struct MacSourceICloudSyncMark: View {
                 .help(Text("source_not_syncing_via_icloud"))
                 .accessibilityLabel(Text("source_not_syncing_via_icloud"))
         }
+    }
+}
+
+/// 文件类来源卡片上的「自动刷新」:开关,开着时再选间隔。
+struct MacSourceAutoRefreshControl: View {
+    let source: MusicSource
+
+    var body: some View {
+        let refresh = AppServices.shared.serverCatalogAutoRefresh
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 12) {
+                Text("server_auto_refresh")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(PMColor.text)
+                Spacer(minLength: 10)
+                Toggle("server_auto_refresh", isOn: refresh.enabledBinding(for: source.id))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .accessibilityLabel(Text("server_auto_refresh"))
+                    .accessibilityHint(Text("source_auto_refresh_description"))
+            }
+            if refresh.isEnabled(for: source.id) {
+                Rectangle().fill(PMColor.divider).frame(height: 0.5)
+                HStack(spacing: 12) {
+                    Text("source_auto_refresh_interval")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(PMColor.text)
+                    Spacer(minLength: 10)
+                    Picker("source_auto_refresh_interval", selection: refresh.intervalBinding(for: source.id)) {
+                        ForEach(SourceAutomaticRefreshInterval.allCases, id: \.self) { interval in
+                            if interval.isOnAppOpen {
+                                Text("source_auto_refresh_on_app_open").tag(interval)
+                            } else {
+                                Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide)).tag(interval)
+                            }
+                        }
+                    }
+                    .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
+                }
+            }
+        }
+        .padding(10)
+        .background(PMColor.bgDeep.opacity(0.5), in: .rect(cornerRadius: 9))
     }
 }
 

@@ -30,6 +30,8 @@ struct MacSourcesView: View {
     @State private var cloudDirectoryNameRefreshID = UUID()
     @State private var detailSource: MusicSource?
     @State private var nowPlayingSource: MusicSource?
+    /// 整源下载。文件页、概览页那张弹出页也用这一份。
+    @State private var downloads = SourceOfflineDownloadFlow()
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -42,6 +44,8 @@ struct MacSourcesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             actionBar
+                .sourceOfflineDownloadPrompts(downloads)
+                .onDisappear { downloads.ownerDidLeave() }
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -100,6 +104,7 @@ struct MacSourcesView: View {
                         }
                     }
             }
+            .sourceOfflineDownloadPrompts(downloads)
             .frame(minWidth: 720, idealWidth: 820, minHeight: 560, idealHeight: 680)
         }
         .sheet(item: $nowPlayingSource) { source in
@@ -457,11 +462,13 @@ struct MacSourcesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
 
+            MacSourceDownloadProgress(sourceID: source.id, flow: downloads)
+
             if !source.type.isServerLibrary {
                 macLocalRemovalsButton(source)
                 hiddenPlaylistsButton(source)
                 if AppServices.shared.serverCatalogAutoRefresh.supportsAutomaticRefresh(source) {
-                    fileAutoRefreshControl(for: source)
+                    MacSourceAutoRefreshControl(source: source)
                 }
             }
 
@@ -540,49 +547,17 @@ struct MacSourcesView: View {
                         || scanService.scanningSourceIDs.contains(source.id)
                 )
             }
+            let download = downloads.entry(for: source, library: library, sourceManager: sourceManager)
+            SourceOfflineDownloadMenuButton(entry: download) {
+                downloads.tap(download, source: source, services: SourceOfflineDownloadFlow.Services(
+                    library: library, sourceManager: sourceManager, sourcesStore: sourceStore
+                ))
+            }
             Divider()
             Button(role: .destructive) { sourceToDelete = source } label: {
                 Label("delete", systemImage: "trash")
             }
         }
-    }
-
-    private func fileAutoRefreshControl(for source: MusicSource) -> some View {
-        let refresh = AppServices.shared.serverCatalogAutoRefresh
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 12) {
-                Text("server_auto_refresh")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                Spacer(minLength: 10)
-                Toggle("server_auto_refresh", isOn: refresh.enabledBinding(for: source.id))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .accessibilityLabel(Text("server_auto_refresh"))
-                    .accessibilityHint(Text("source_auto_refresh_description"))
-            }
-            if refresh.isEnabled(for: source.id) {
-                Rectangle().fill(PMColor.divider).frame(height: 0.5)
-                HStack(spacing: 12) {
-                    Text("source_auto_refresh_interval")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                    Spacer(minLength: 10)
-                    Picker("source_auto_refresh_interval", selection: refresh.intervalBinding(for: source.id)) {
-                        ForEach(SourceAutomaticRefreshInterval.allCases, id: \.self) { interval in
-                            if interval.isOnAppOpen {
-                                Text("source_auto_refresh_on_app_open").tag(interval)
-                            } else {
-                                Text(Duration.seconds(interval.timeInterval), format: .units(allowed: [.hours], width: .wide)).tag(interval)
-                            }
-                        }
-                    }
-                    .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
-                }
-            }
-        }
-        .padding(10)
-        .background(PMColor.bgDeep.opacity(0.5), in: .rect(cornerRadius: 9))
     }
 
     // MARK: - Card body
@@ -817,6 +792,7 @@ struct MacSourcesView: View {
                 pill("settings_title", systemImage: "slider.horizontal.3") { editingSource = source }
             }
 
+            MacSourceDownloadPill(source: source, flow: downloads)
             // 移除音乐源 —— 之前只藏在右键菜单里, 用户找不到; 这里给个显式入口。
             pill("delete", systemImage: "trash", tint: PMColor.bad) { sourceToDelete = source }
         } toggle: {

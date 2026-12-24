@@ -33,3 +33,28 @@ extension SourceManager {
         backgroundRun.begin { batch.cancel() }
     }
 }
+
+/// 一个源的整源下载有两个入口:音乐源上的「全部下载」登记在 `activeOfflineSourceCacheSourceIDs`,「浏览文件夹」里在根目录上点的
+/// 登记成那个文件夹的一轮。对用户是同一件事:有一个在跑就算在下载,停的时候两个都停。
+extension SourceManager {
+    /// 从「浏览文件夹」下载整个源的那一轮记在谁名下。
+    static func rootFolderBatchOwnerID(sourceID: String) -> String {
+        FolderOfflineDownloadRequest.ownerID(for: LibraryFolderNodeID(
+            sourceID: sourceID, kind: .source, normalizedRelativePath: ""
+        ))
+    }
+
+    func isDownloadingRootFolder(sourceID: String) -> Bool {
+        activeOfflineBatchOwnerIDs.contains(Self.rootFolderBatchOwnerID(sourceID: sourceID))
+    }
+
+    func isDownloadingWholeSource(_ sourceID: String) -> Bool {
+        activeOfflineSourceCacheSourceIDs.contains(sourceID) || isDownloadingRootFolder(sourceID: sourceID)
+    }
+
+    /// 已下好的和下了一半的都留着,再点「下载」从断点接着下。
+    func stopWholeSourceDownload(sourceID: String) {
+        cancelSourceOfflineCache(sourceID: sourceID)
+        cancelOfflineBatch(ownerID: Self.rootFolderBatchOwnerID(sourceID: sourceID))
+    }
+}

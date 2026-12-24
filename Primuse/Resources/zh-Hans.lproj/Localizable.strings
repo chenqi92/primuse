@@ -1795,7 +1795,7 @@
 "source_cache_size_unknown_only_format" = "%d 首大小未知";
 "source_cache_size_known_plus_unknown_format" = "%@ + %d 首大小未知";
 "source_cache_stopped_title" = "下载已暂停";
-"source_cache_stopped_storage_format" = "「%@」已下载 %d/%d 首，新增 %@。手机剩余空间不够，剩下的先停下了；腾出空间后再点“下载”会接着下。";
+"source_cache_stopped_storage_format" = "「%@」已下载 %d/%d 首，新增 %@。这台设备剩余空间不够，剩下的先停下了；腾出空间后再点“下载”会接着下。";
 "source_cache_stopped_network_format" = "「%@」已下载 %d/%d 首，新增 %@。网络断开超过 10 分钟，剩下的先停下了；连上网后再点“下载”会接着下，下了一半的不用重下。";
 "source_cache_stopped_unreachable_format" = "「%@」已下载 %d/%d 首，新增 %@。连续几首都连不上这个音乐源，剩下的先停下了；能连上之后再点“下载”会接着下，下了一半的不用重下。";
 "source_cache_stopped_auth_format" = "「%@」已下载 %d/%d 首，新增 %@。账号或密码已失效，剩下的先停下了；到音乐源里重新登录后再点“下载”接着下。";

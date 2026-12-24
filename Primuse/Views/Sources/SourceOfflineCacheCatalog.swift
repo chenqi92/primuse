@@ -90,6 +90,13 @@ extension SourceCachePlayableSources {
         return sourceIDs?.contains(sourceID) ?? true
     }
 
+    /// 看得见的下载按钮问这一个:目录还没答出时按源自己记的首数,空源上不会先闪出一颗按钮、答出来又收走。
+    func hasPlayableSongsToOffer(_ source: MusicSource, library: MusicLibrary) -> Bool {
+        let answer = hasPlayableSongs(source.id, library: library)
+        guard Self.readsTheCatalog(library), sourceIDs == nil else { return answer }
+        return source.songCount > 0
+    }
+
     /// 测试用:等这一轮读完。
     func waitForAnswer() async {
         while let task { await task.value }

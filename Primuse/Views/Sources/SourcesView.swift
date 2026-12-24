@@ -7,8 +7,7 @@ import AppKit
 #endif
 
 private enum SourceAlert: Identifiable {
-    case confirm(SourceCacheRequest)
-    case completed(SourceCacheCompletion)
+    case download(SourceOfflineDownloadPrompt)
     case appleMusicRemoval(MusicSource)
     #if os(iOS)
     case localImport(SourceLocalImportAlert)
@@ -17,8 +16,7 @@ private enum SourceAlert: Identifiable {
 
     var id: String {
         switch self {
-        case .confirm(let request): "confirm-\(request.id.uuidString)"
-        case .completed(let completion): "completed-\(completion.id.uuidString)"
+        case .download(let prompt): prompt.id
         case .appleMusicRemoval(let source): "apple-music-removal-\(source.id)"
         #if os(iOS)
         case .localImport(let alert): "local-import-\(alert.id.uuidString)"
@@ -35,30 +33,6 @@ private struct SourceLocalImportAlert: Identifiable {
     let message: String
 }
 #endif
-
-private struct SourceCacheRequest: Identifiable {
-    let id = UUID()
-    let source: MusicSource
-    let songs: SourceCacheSongs
-    let estimate: SourceCacheEstimate
-}
-
-private struct SourceCacheRun: Identifiable {
-    let id = UUID()
-    let sourceID: String
-    let sourceName: String
-    let songs: SourceCacheSongs
-    let estimate: SourceCacheEstimate
-}
-
-private struct SourceCacheCompletion: Identifiable {
-    let id = UUID()
-    let sourceName: String
-    let result: OfflineDownloadBatchResult
-}
-
-/// 整源缓存的估算(`SourceManager.offlineSourceCacheEstimate`):只有计数,不再带整源还没缓存的歌曲 id。
-private typealias SourceCacheEstimate = SourceManager.OfflineSourceCacheEstimate
 
 /// Shown on a source card while none of its addresses answers on the current
 /// network. A source that only has a local address also gets the one piece of
@@ -306,51 +280,6 @@ enum SourceConnectionRouteText {
             return SourceAddressInputPolicy.renderedAddress(for: endpoint, sourceType: sourceType)
         }
         return candidate.vendorIdentifier ?? sourceType.displayName
-    }
-}
-
-private struct SourceCacheProgressState {
-    let completedCount: Int
-    let failedCount: Int
-    let totalCount: Int
-    let downloadedKnownBytes: Int64
-    let remainingKnownBytes: Int64
-    let unknownCount: Int
-    let fraction: Double?
-
-    /// 整源缓存这一轮的计数(见 `OfflineSourceCacheTally`):进度条和「N/M」同一个口径。
-    init(tally: OfflineSourceCacheTally, inFlightBytes: Int64) {
-        completedCount = tally.completedCount
-        failedCount = tally.failedCount
-        totalCount = tally.totalCount
-        downloadedKnownBytes = tally.downloadedBytes(inFlightBytes: inFlightBytes)
-        remainingKnownBytes = tally.remainingBytes(inFlightBytes: inFlightBytes)
-        unknownCount = tally.unknownCount
-        fraction = tally.fraction(inFlightBytes: inFlightBytes)
-    }
-
-    init(
-        handledCount: Int,
-        completedCount: Int,
-        failedCount: Int,
-        totalCount: Int,
-        downloadedKnownBytes: Int64,
-        estimatedKnownBytes: Int64,
-        unknownCount: Int
-    ) {
-        self.completedCount = completedCount
-        self.failedCount = failedCount
-        self.totalCount = totalCount
-        self.downloadedKnownBytes = downloadedKnownBytes
-        remainingKnownBytes = max(0, estimatedKnownBytes - downloadedKnownBytes)
-        self.unknownCount = unknownCount
-        if estimatedKnownBytes > 0 {
-            fraction = min(1, max(0, Double(downloadedKnownBytes) / Double(estimatedKnownBytes)))
-        } else if totalCount > 0 {
-            fraction = min(1, max(0, Double(handledCount) / Double(totalCount)))
-        } else {
-            fraction = nil
-        }
     }
 }
 
@@ -646,15 +575,14 @@ struct SourcesContentView: View {
     @State private var openedSource: SourceDetailRoute?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sourceAlert: SourceAlert?
-    @State private var activeCacheRun: SourceCacheRun?
+    /// 整源下载。点进去的详情页也用这一份。
+    @State private var downloads = SourceOfflineDownloadFlow()
     @State private var cardPrompt: SourceCardPrompt?
-    @State private var preparingCacheSourceID: String?
-    @State private var cachePreparationTask: Task<Void, Never>?
     @State private var cloudDirectoryNameRefreshID = UUID()
     /// Apple Music 授权请求在途。授权框是系统弹的, 期间按钮转圈防止重复点。
     @State private var isAuthorizingAppleMusic = false
-    /// 各源磁盘占用(字节), 后台 .task 填充, 卡片读取。键为 source.id。
-    @State private var sourceSizes: [String: Int64] = [:]
+    /// 各源磁盘占用, 后台 .task 填充, 卡片读取。
+    @State private var storageSizes = SourceCardStorageSizes()
     #if os(iOS)
     @State private var existingImportMode: LocalImportPickerMode?
     @State private var localImportTargetSource: MusicSource?
@@ -686,22 +614,13 @@ struct SourcesContentView: View {
                 #endif
                 // 点进某个源的详情页时这一页只是被盖住:下载前的准备照常跑完。
                 guard openedSource == nil else { return }
-                cachePreparationTask?.cancel()
-                cachePreparationTask = nil
-                preparingCacheSourceID = nil
-                if let id = sourceAlert?.id {
+                if let id = shownAlert?.id {
                     AppAlertCoordinator.shared.cancel(.sourceOperation(id))
-                    sourceAlert = nil
                 }
+                sourceAlert = nil
+                downloads.ownerDidLeave()
             }
-            .onChange(of: sourceAlert?.id, initial: true) { previousID, currentID in
-                if let previousID, previousID != currentID {
-                    AppAlertCoordinator.shared.cancel(.sourceOperation(previousID))
-                }
-                if let currentID, previousID != currentID {
-                    AppAlertCoordinator.shared.enqueue(.sourceOperation(currentID))
-                }
-            }
+            .sourceAlertQueue(shownAlert?.id, waitsUntilUncovered: sourceAlert == nil)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     #if !os(macOS)
@@ -828,47 +747,28 @@ struct SourcesContentView: View {
             #if os(iOS)
             .modifier(LocalMediaPicker(mode: $existingImportMode, onCopy: handleExistingLocalImport))
             #endif
-            .alert(item: coordinatedSourceAlert) { alert in
+            .sourceAlert(item: coordinatedSourceAlert) { alert in
                 switch alert {
-                case .confirm(let request):
-                    return Alert(
-                        title: Text("source_cache_all_title"),
-                        message: Text(cacheConfirmationMessage(for: request)),
-                        primaryButton: .default(Text("source_cache_all_confirm")) {
-                            startCaching(request)
-                        },
-                        secondaryButton: .cancel(Text("cancel"))
-                    )
-                case .completed(let completion):
-                    return Alert(
-                        title: Text(cacheCompletionTitle(for: completion)),
-                        message: Text(cacheCompletionMessage(for: completion)),
-                        dismissButton: .default(Text("done"))
-                    )
+                case .download(let prompt):
+                    return downloads.alert(for: prompt, services: downloadServices)
                 case .appleMusicRemoval(let source):
-                    return Alert(
+                    return SourceAlertContent(
                         title: Text("source_remove_apple_music_confirm_title"),
                         message: Text("source_remove_apple_music_confirm_message"),
-                        primaryButton: .destructive(Text("source_remove_apple_music_confirm_action")) {
+                        action: .init(title: Text("source_remove_apple_music_confirm_action"), isDestructive: true) {
                             scheduleDelete(source)
-                        },
-                        secondaryButton: .cancel(Text("cancel"))
+                        }
                     )
                 #if os(iOS)
                 case .localImport(let alert):
-                    return Alert(
-                        title: Text(alert.title),
-                        message: Text(alert.message),
-                        dismissButton: .default(Text("ok"))
-                    )
+                    return SourceAlertContent(title: Text(alert.title), message: Text(alert.message), close: Text("ok"))
                 case .managedCopyRemoval(let source):
-                    return Alert(
+                    return SourceAlertContent(
                         title: Text("source_remove_managed_confirm_title"),
                         message: Text("source_remove_managed_confirm_message"),
-                        primaryButton: .destructive(Text("source_remove_managed_confirm_action")) {
+                        action: .init(title: Text("source_remove_managed_confirm_action"), isDestructive: true) {
                             scheduleDelete(source)
-                        },
-                        secondaryButton: .cancel(Text("cancel"))
+                        }
                     )
                 #endif
                 }
@@ -879,6 +779,7 @@ struct SourcesContentView: View {
                     actions: detailActions,
                     startsScopeEditing: route.startsScopeEditing
                 )
+                .sourceOfflineDownloadPrompts(downloads)
             }
             #if DEBUG
             .task {
@@ -926,10 +827,20 @@ struct SourcesContentView: View {
         )
     }
 
+    /// 这一页此刻要弹的警告框。下载的提示在详情页里由那一页弹;这一页上盖着弹出页时先留着(见 `SourceAlertQueue`)。
+    private var shownAlert: SourceAlert? {
+        if let sourceAlert { return sourceAlert }
+        return openedSource == nil ? downloads.prompt.map(SourceAlert.download) : nil
+    }
+
+    private var downloadServices: SourceOfflineDownloadFlow.Services {
+        SourceOfflineDownloadFlow.Services(library: library, sourceManager: sourceManager, sourcesStore: sourceStore)
+    }
+
     private var coordinatedSourceAlert: Binding<SourceAlert?> {
         Binding(
             get: {
-                guard let alert = sourceAlert,
+                guard let alert = shownAlert,
                       AppAlertCoordinator.shared.activeRequest == .sourceOperation(alert.id) else {
                     return nil
                 }
@@ -942,6 +853,8 @@ struct SourcesContentView: View {
                 }
                 if sourceAlert?.id == id {
                     sourceAlert = nil
+                } else {
+                    downloads.promptDidClose(id: id)
                 }
                 AppAlertCoordinator.shared.finish(.sourceOperation(id))
             }
@@ -951,7 +864,6 @@ struct SourcesContentView: View {
     private var sourceList: some View {
         // CloudDirectoryNameStore 不是可观察对象, 目录名变化靠令牌触发重算。
         _ = cloudDirectoryNameRefreshID
-        let activeSourceCacheIDs = sourceManager.activeOfflineSourceCacheSourceIDs
         let accountSourceIDs = SourceCardPresentationPolicy.sourceIDsShowingAccount(sources)
         let hasRemoteSources = sources.contains { OfflineModeState.supportsOfflineMode(for: $0.type) }
         return List {
@@ -972,11 +884,7 @@ struct SourcesContentView: View {
             ForEach(groupedSources, id: \.0) { category, items in
                 ForEach(items) { source in
                     Section {
-                        sourceCard(
-                            source,
-                            activeSourceCacheIDs: activeSourceCacheIDs,
-                            showsAccount: accountSourceIDs.contains(source.id)
-                        )
+                        sourceCard(source, showsAccount: accountSourceIDs.contains(source.id))
                     } header: {
                         if source.id == items.first?.id {
                             Text(category.displayName)
@@ -991,24 +899,26 @@ struct SourcesContentView: View {
         .serverCatalogPullToRefresh()
         .refreshingAdaptiveSourceRoutes(sources: sources)
         .task(id: sources.map(\.id).joined(separator: ",")) {
-            // 后台逐源算磁盘占用, 一次性重建字典(顺带清掉已删源的残留键); 仅随源列表结构变化触发。
-            var sizes: [String: Int64] = [:]
-            for source in sources {
-                guard let size = await SourcePageCatalog.storageUsage(
-                    sourceID: source.id,
-                    library: library, sourceManager: sourceManager // 模型不在内存里时从目录对离线下载;答不了就整轮不更新(U10)
-                )?.totalBytes else { return }
-                if Task.isCancelled { return }
-                sizes[source.id] = size
-            }
-            sourceSizes = sizes
-        }
-        .task(id: "metadata-status-\(sources.map(\.id).joined(separator: ","))") {
             // Source cards read cached, disjoint metadata counts. Refresh once
             // when the source topology changes; worker updates publish later
             // revisions without rescanning the library from every card body.
-            await backfill.refreshStatusSnapshotOffMain()
+            let metadataService = backfill
+            async let metadataStatus: Void = metadataService.refreshStatusSnapshotOffMain()
+            await storageSizes.measureAll(sources.map(\.id)) { await storageBytes(of: $0) }
+            await metadataStatus
         }
+        .onChange(of: downloadingSourceIDs) { previous, current in
+            Task { await storageSizes.downloadsChanged(from: previous, to: current) { await storageBytes(of: $0) } }
+        }
+    }
+
+    private var downloadingSourceIDs: Set<String> {
+        Set(sources.map(\.id).filter { sourceManager.isDownloadingWholeSource($0) })
+    }
+
+    private func storageBytes(of sourceID: String) async -> Int64? {
+        // 模型不在内存里时从目录对离线下载(U10)。
+        await SourcePageCatalog.storageUsage(sourceID: sourceID, library: library, sourceManager: sourceManager)?.totalBytes
     }
 
     private var globalOfflineModeRow: some View {
@@ -1045,23 +955,14 @@ struct SourcesContentView: View {
         .accessibilityIdentifier("sources.offlineMode.global")
     }
 
-    private func sourceCard(
-        _ source: MusicSource,
-        activeSourceCacheIDs: Set<String>,
-        showsAccount: Bool
-    ) -> some View {
+    private func sourceCard(_ source: MusicSource, showsAccount: Bool) -> some View {
         let dirs = source.scannedDirectories
         // 卡片主体刻意不读 `scanStates`, 也不读整库引用 —— 这两样在扫描期间每秒
         // 都在变, 读一下就意味着整张卡片(连同长按菜单和滑动操作)跟着重建。真正
         // 跟着动的几小块各自向下订阅, 整源歌曲清单等到按下去那一刻再取。
+        // 下载入口读的几样只在开始、停下或换离线模式时才变。
         let hasPlayableSongs = SourceCachePlayableSources.shared.hasPlayableSongs(source.id, library: library)
-        let cachePresentation = SourceCachePresentationPolicy.resolve(
-            sourceID: source.id,
-            preparingSourceID: preparingCacheSourceID,
-            locallyTrackedBatchSourceID: activeCacheRun?.sourceID,
-            activeBatchSourceIDs: activeSourceCacheIDs
-        )
-        let isSourceCaching = cachePresentation.isCachingCurrentSource
+        let download = downloads.entry(for: source, library: library, sourceManager: sourceManager)
 
         // 卡片:点进去是什么和现在走的线路、几个数字、一行状态,底下是自动刷新和主按钮。
         // 其余(目录、读取标签、本机移除、隐藏歌单)都在点进去的那一页。
@@ -1095,23 +996,17 @@ struct SourcesContentView: View {
             }
             ServerIdentityNoticeView(sourceID: source.id)
 
-            sourceCardFooter(source, dirs: dirs, isSourceCaching: isSourceCaching)
+            sourceCardFooter(source, dirs: dirs, download: download)
         }
         .padding(.vertical, 8)
         .id(source.id)
         .opacity(source.isEnabled ? 1.0 : 0.55)
         .sourceCardPrompt(
             $cardPrompt, source: source,
-            stopCaching: { sourceManager.cancelSourceOfflineCache(sourceID: source.id) },
             remove: { scheduleDelete(source) }, disable: { toggleSourceEnabled(source) }
         )
         .contextMenu {
-            sourceCardMenu(
-                source,
-                dirs: dirs,
-                hasPlayableSongs: hasPlayableSongs,
-                cachePresentation: cachePresentation
-            )
+            sourceCardMenu(source, dirs: dirs, hasPlayableSongs: hasPlayableSongs)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) { // 删除可能只弹提示、不删行:不用 destructive(#475)
             Button { requestDelete(source) } label: { Label("delete", systemImage: "trash") }.tint(.red)
@@ -1160,7 +1055,7 @@ struct SourcesContentView: View {
                     SourceMetricSeparator()
                 }
                 SourceMetricTile(
-                    value: sourceSizes[source.id].map(SourceByteText.string) ?? "—",
+                    value: storageSizes.bytes[source.id].map(SourceByteText.string) ?? "—",
                     label: String(localized: "source_card_metric_storage"),
                     alignment: .center
                 )
@@ -1188,36 +1083,49 @@ struct SourcesContentView: View {
 
     /// 底部:一行能完整放下状态与胶囊时并排;离线提示或长间隔胶囊放不下、大字号或有进度条时自动换两行,避免压扁状态文字或撑宽卡片。
     @ViewBuilder
-    private func sourceCardFooter(_ source: MusicSource, dirs: [String], isSourceCaching: Bool) -> some View {
+    private func sourceCardFooter(_ source: MusicSource, dirs: [String], download: SourceOfflineDownloadEntry) -> some View {
         SourceScanStateReader(sourceID: source.id) { scanning in
-            if sourceFooterUsesStackedLayout(source, scanning: scanning, isSourceCaching: isSourceCaching) {
-                stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+            if download.isDownloading {
+                downloadingSourceCardFooter(source, dirs: dirs, scanning: scanning, download: download)
+            } else if sourceStatusNeedsFullWidth(source, scanning: scanning) {
+                stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, download: download, sharesStatusRow: false)
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 8) {
-                        sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+                        sourceCardStatus(source, dirs: dirs, scanning: scanning)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 4)
                         HStack(spacing: 8) {
+                            sourceDownloadCapsule(source, download: download)
                             sourceCardActions(source, dirs: dirs, scanning: scanning)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                     }
-                    stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+                    stackedSourceCardFooter(source, dirs: dirs, scanning: scanning, download: download, sharesStatusRow: true)
                 }
             }
         }
     }
 
+    /// 两行放不下三颗胶囊(窄屏、长间隔、德语俄语):「下载」跟状态一行。状态要占满整行时它自己一行。
     private func stackedSourceCardFooter(
         _ source: MusicSource,
         dirs: [String],
         scanning: ScanService.ScanState?,
-        isSourceCaching: Bool
+        download: SourceOfflineDownloadEntry,
+        sharesStatusRow: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            sourceCardStatus(source, dirs: dirs, scanning: scanning, isSourceCaching: isSourceCaching)
+            HStack(alignment: .center, spacing: 8) {
+                sourceCardStatus(source, dirs: dirs, scanning: scanning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if sharesStatusRow { sourceDownloadCapsule(source, download: download) }
+            }
+            if !sharesStatusRow, download != .hidden {
+                sourceDownloadCapsule(source, download: download)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 sourceCardActions(source, dirs: dirs, scanning: scanning)
@@ -1225,12 +1133,46 @@ struct SourcesContentView: View {
         }
     }
 
-    private func sourceFooterUsesStackedLayout(
+    /// 下载中:进度一直在,停止挨着它。扫描、离线、连不上这些状态排在下面,不盖住进度,也不会让停止看着像在停扫描。
+    private func downloadingSourceCardFooter(
         _ source: MusicSource,
+        dirs: [String],
         scanning: ScanService.ScanState?,
-        isSourceCaching: Bool
-    ) -> Bool {
-        if dynamicTypeSize.isAccessibilitySize || isSourceCaching || scanning?.isScanning == true {
+        download: SourceOfflineDownloadEntry
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                SourceOfflineDownloadProgress(sourceID: source.id, flow: downloads)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                sourceDownloadCapsule(source, download: download)
+            }
+            if sourceStatusOutranksSummary(source, scanning: scanning) {
+                sourceCardStatus(source, dirs: dirs, scanning: scanning)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                sourceCardActions(source, dirs: dirs, scanning: scanning)
+            }
+        }
+    }
+
+    private func sourceDownloadCapsule(_ source: MusicSource, download: SourceOfflineDownloadEntry) -> some View {
+        SourceOfflineDownloadCapsule(sourceID: source.id, entry: download) {
+            downloads.tap(download, source: source, services: downloadServices)
+        }
+    }
+
+    /// 状态那一行说的是扫描、离线、连不上或正在导入,不是平时的目录摘要。
+    private func sourceStatusOutranksSummary(_ source: MusicSource, scanning: ScanService.ScanState?) -> Bool {
+        if let failure = scanning?.failureMessage, !failure.isEmpty { return true }
+        if let message = scanning?.reconciliationMessage, !message.isEmpty { return true }
+        return sourceManager.isSourceManuallyOffline(source)
+            || sourceManager.unreachablePlaybackSourceIDs.contains(source.id)
+            || sourceStatusNeedsFullWidth(source, scanning: scanning)
+    }
+
+    private func sourceStatusNeedsFullWidth(_ source: MusicSource, scanning: ScanService.ScanState?) -> Bool {
+        if dynamicTypeSize.isAccessibilitySize || scanning?.isScanning == true {
             return true
         }
         if scanning?.pickedFilesRemovalCount != nil,
@@ -1274,8 +1216,7 @@ struct SourcesContentView: View {
     private func sourceCardStatus(
         _ source: MusicSource,
         dirs: [String],
-        scanning: ScanService.ScanState?,
-        isSourceCaching: Bool
+        scanning: ScanService.ScanState?
     ) -> some View {
         if let failure = scanning?.failureMessage, !failure.isEmpty {
             Label {
@@ -1331,12 +1272,12 @@ struct SourcesContentView: View {
                 }
             }
         } else {
-            sourceCardIdleStatus(source, dirs: dirs, isSourceCaching: isSourceCaching)
+            sourceCardIdleStatus(source, dirs: dirs)
         }
     }
 
     @ViewBuilder
-    private func sourceCardIdleStatus(_ source: MusicSource, dirs: [String], isSourceCaching: Bool) -> some View {
+    private func sourceCardIdleStatus(_ source: MusicSource, dirs: [String]) -> some View {
         if source.type == .appleMusic {
             // 设置搜索里搜 "Apple Music" 落到这儿 —— 授权与同步都在这张卡片和它点进去的那一页。
             Text(sourceCardSummary(source, dirs: dirs))
@@ -1345,40 +1286,30 @@ struct SourcesContentView: View {
                 .lineLimit(2)
                 .settingsAnchor("sources.appleMusic")
         } else {
-            sourceCardLocalOrCacheStatus(source, dirs: dirs, isSourceCaching: isSourceCaching)
+            sourceCardImportOrSummary(source, dirs: dirs)
         }
     }
 
     @ViewBuilder
-    private func sourceCardLocalOrCacheStatus(_ source: MusicSource, dirs: [String], isSourceCaching: Bool) -> some View {
+    private func sourceCardImportOrSummary(_ source: MusicSource, dirs: [String]) -> some View {
         #if os(iOS)
         if isManagedLocalImportSource(source),
            localImport.targetSourceID == source.id,
            let localImportProgress {
             localImportProgressView(localImportProgress)
         } else {
-            sourceCardCacheOrSummary(source, dirs: dirs, isSourceCaching: isSourceCaching)
+            sourceCardSummaryText(source, dirs: dirs)
         }
         #else
-        sourceCardCacheOrSummary(source, dirs: dirs, isSourceCaching: isSourceCaching)
+        sourceCardSummaryText(source, dirs: dirs)
         #endif
     }
 
-    @ViewBuilder
-    private func sourceCardCacheOrSummary(_ source: MusicSource, dirs: [String], isSourceCaching: Bool) -> some View {
-        // 整源缓存的计数每下完一首就变,单独一小块去订阅,不让整张卡片跟着重建。
-        SourceCacheTallyReader(sourceID: source.id) { tally, inFlightBytes in
-            if let tally {
-                sourceCacheProgressView(SourceCacheProgressState(tally: tally, inFlightBytes: inFlightBytes))
-            } else if let progress = sourceCacheProgress(for: source, hasExplicitBatch: isSourceCaching) {
-                sourceCacheProgressView(progress)
-            } else {
-                Text(sourceCardSummary(source, dirs: dirs))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-        }
+    private func sourceCardSummaryText(_ source: MusicSource, dirs: [String]) -> some View {
+        Text(sourceCardSummary(source, dirs: dirs))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
     }
 
     private func sourceCardSummary(_ source: MusicSource, dirs: [String]) -> String {
@@ -1505,12 +1436,7 @@ struct SourcesContentView: View {
 
     /// 长按卡片:常用的三个排一行,其余分段,删除单独放最后。
     @ViewBuilder
-    private func sourceCardMenu(
-        _ source: MusicSource,
-        dirs: [String],
-        hasPlayableSongs: Bool,
-        cachePresentation: SourceCacheActivityPresentation
-    ) -> some View {
+    private func sourceCardMenu(_ source: MusicSource, dirs: [String], hasPlayableSongs: Bool) -> some View {
         // Apple Music 没有 edit / diagnose 概念 ── 两者都依赖 connector。
         // 但它跟其它音乐源一样可以移除:移除即取消授权同步并清掉同步产物。
         let isSystemSource = source.id == AppleMusicLibraryService.systemSourceID
@@ -1572,33 +1498,19 @@ struct SourcesContentView: View {
                 // 每帧进度的重算里。
                 .disabled(scanService.scanningSourceIDs.contains(source.id))
             }
-            if !isSystemSource, hasPlayableSongs {
-                sourceCacheMenuButton(source, cachePresentation: cachePresentation)
+            if !isSystemSource {
+                let download = downloads.entry(
+                    for: source, placement: .contextMenu, library: library, sourceManager: sourceManager
+                )
+                SourceOfflineDownloadMenuButton(entry: download) {
+                    downloads.tap(download, source: source, services: downloadServices)
+                }
             }
         }
 
         // 破坏性动作单独成段落在最后。
         Section {
             Button(role: .destructive) { requestDelete(source) } label: { Label("delete", systemImage: "trash") }
-        }
-    }
-
-    /// 「全部下载」。整源下载跑着时变成「停止下载」,点了问一句(#313)。
-    @ViewBuilder
-    private func sourceCacheMenuButton(_ source: MusicSource, cachePresentation: SourceCacheActivityPresentation) -> some View {
-        let canStop = cachePresentation.isCachingCurrentSource
-            && sourceManager.activeOfflineSourceCacheSourceIDs.contains(source.id)
-        if canStop {
-            Button(role: .destructive) { cardPrompt = .stopCaching(sourceID: source.id) } label: {
-                Label("source_cache_stop_action", systemImage: "stop.circle")
-            }
-        } else {
-            Button {
-                presentCacheConfirmation(for: source, songs: playableSongs(for: source))
-            } label: {
-                Label("source_cache_all_confirm", systemImage: "arrow.down.circle")
-            }
-            .disabled(cachePresentation.isCurrentSourceBusy || cachePresentation.isBlockedByAnotherSource)
         }
     }
 
@@ -1937,41 +1849,11 @@ struct SourcesContentView: View {
         sourceStore.sources.filter { !optimisticallyHiddenIDs.contains($0.id) }
     }
 
-    private func playableSongs(for source: MusicSource) -> SourceCacheSongs {
-        SourceCacheSongs.forSource(source.id, library: library)
-    }
-
-    private func presentCacheConfirmation(for source: MusicSource, songs: SourceCacheSongs) {
-        if let trustTarget = explicitHTTPTrustTarget(for: source),
-           !SSLTrustStore.shared.allowsInsecureHTTP(domain: trustTarget) {
-            Task { @MainActor in
-                guard await SSLTrustStore.shared.requestInsecureHTTPTrust(domain: trustTarget) else {
-                    return
-                }
-                presentCacheConfirmation(for: source, songs: songs)
-            }
-            return
-        }
-        cachePreparationTask?.cancel()
-        preparingCacheSourceID = source.id
-        cachePreparationTask = Task { @MainActor in
-            // 在后台成批探测,结果不往逐首状态表里留(原来为整源每首留一份状态与歌曲副本)。
-            let prepared = await songs.prepared(library: library, sourceManager: sourceManager)
-            guard !Task.isCancelled, preparingCacheSourceID == source.id else { return }
-            preparingCacheSourceID = nil
-            cachePreparationTask = nil
-            // 模型不在内存里而目录答不出(nil):不弹确认框,什么都不下。
-            guard let prepared else { return }
-            sourceAlert = .confirm(SourceCacheRequest(source: source, songs: prepared.songs, estimate: prepared.estimate))
-        }
-    }
-
     private func startSourceScan(
         _ source: MusicSource,
         mode: SourceSyncMode = .automatic
     ) {
-        if let trustTarget = explicitHTTPTrustTarget(for: source),
-           !SSLTrustStore.shared.allowsInsecureHTTP(domain: trustTarget) {
+        if let trustTarget = source.untrustedPlainHTTPTarget {
             Task { @MainActor in
                 guard await SSLTrustStore.shared.requestInsecureHTTPTrust(domain: trustTarget) else {
                     return
@@ -1988,251 +1870,6 @@ struct SourcesContentView: View {
             sourceStore: sourceStore,
             scraperService: scraperService
         )
-    }
-
-    private func explicitHTTPTrustTarget(for source: MusicSource) -> String? {
-        let routedSources: [MusicSource]
-        if source.connectionConfiguration != nil {
-            routedSources = source.connectionCandidates.map {
-                source.applyingConnectionCandidate($0)
-            }
-        } else {
-            routedSources = [source]
-        }
-
-        for routedSource in routedSources {
-            let usesHTTP: Bool
-            switch routedSource.type {
-            case .synology, .synologyAudioStation:
-                usesHTTP = routedSource.effectiveSynologyConnectionMode == .address
-            case .qnap, .ugreen, .fnos, .webdav, .openList, .s3,
-                 .jellyfin, .emby, .plex,
-                 .subsonic, .navidrome, .airsonic, .gonic, .zspace,
-                 .daoliyu, .audiobookshelf, .tingReader:
-                usesHTTP = true
-            case .fnMusic:
-                usesHTTP = routedSource.effectiveFnMusicConnectionMode == .address
-            default:
-                usesHTTP = false
-            }
-            guard usesHTTP,
-                  let url = NetworkURLBuilder.baseURL(
-                      host: routedSource.host ?? "",
-                      scheme: routedSource.useSsl ? "https" : "http",
-                      port: routedSource.port
-                  ),
-                  TrustedHTTPTransport.requiresPlainSocket(for: url),
-                  let target = TrustedHTTPTransport.trustTarget(for: url),
-                  !SSLTrustStore.shared.allowsInsecureHTTP(domain: target) else {
-                continue
-            }
-            return target
-        }
-        return nil
-    }
-
-    private func startCaching(_ request: SourceCacheRequest) {
-        let run = SourceCacheRun(
-            sourceID: request.source.id,
-            sourceName: request.source.name,
-            songs: request.songs,
-            estimate: request.estimate
-        )
-        activeCacheRun = run
-
-        Task { @MainActor in
-            let result = await request.songs.download(
-                sourceID: request.source.id,
-                sourceName: request.source.name,
-                sourceManager: sourceManager
-            )
-            guard activeCacheRun?.id == run.id else { return }
-            activeCacheRun = nil
-            // 自己点了停止:没下完的不算失败,不弹「部分失败」。
-            guard !result.wasCancelled else { return }
-            sourceAlert = .completed(SourceCacheCompletion(
-                sourceName: request.source.name,
-                result: result
-            ))
-        }
-    }
-
-    private func sourceCacheProgress(
-        for source: MusicSource,
-        hasExplicitBatch: Bool
-    ) -> SourceCacheProgressState? {
-        // 整源缓存跑着时由 `SourceCacheTallyReader` 读 SourceManager 里这一轮的计数,走不到这里;
-        // 这里只剩 SourceManager 登记这一轮之前的那一下:按确认时的估算给出起点,不逐首去查状态。
-        // SourceManager 登记批次与这一轮的计数是同一步,有批次就有计数,`hasExplicitBatch` 时不会走到这里。
-        if let run = activeCacheRun, run.sourceID == source.id {
-            return sourceCacheProgress(estimate: run.estimate)
-        }
-        return nil
-    }
-
-    private func sourceCacheProgress(estimate: SourceCacheEstimate) -> SourceCacheProgressState {
-        // 起点:已在本机的算完成,上次失败的算失败,还没开始下,下到的字节为 0。
-        SourceCacheProgressState(
-            handledCount: estimate.alreadyCachedCount + estimate.failedCount,
-            completedCount: estimate.alreadyCachedCount,
-            failedCount: estimate.failedCount,
-            totalCount: estimate.totalCount,
-            downloadedKnownBytes: 0,
-            estimatedKnownBytes: estimate.knownBytes,
-            unknownCount: estimate.unknownCount
-        )
-    }
-
-    private func sourceCacheProgressView(_ progress: SourceCacheProgressState) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ProgressView(value: progress.fraction)
-                .tint(.accentColor)
-            HStack {
-                Text(sourceCacheProgressMessage(for: progress))
-                    .lineLimit(1)
-                Spacer()
-                Text("\(progress.completedCount)/\(progress.totalCount)")
-                    .monospacedDigit()
-            }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    private func sourceCacheProgressMessage(for progress: SourceCacheProgressState) -> String {
-        // 断网时这一批停在原地等网络回来(见 `SourceManager.downloadForOfflineBatch`)。
-        let network = NetworkMonitor.shared
-        if network.hasDeterminedPath, !network.isReachable {
-            return String(localized: "source_cache_waiting_network")
-        }
-        let downloadedSize = cacheSizeDescription(knownBytes: progress.downloadedKnownBytes, unknownCount: 0)
-        let remainingSize = cacheSizeDescription(knownBytes: progress.remainingKnownBytes, unknownCount: progress.unknownCount)
-        if progress.failedCount > 0 {
-            return String(
-                format: String(localized: "source_cache_progress_with_failed_format"),
-                downloadedSize,
-                remainingSize,
-                progress.failedCount
-            )
-        }
-        return String(
-            format: String(localized: "source_cache_progress_format"),
-            downloadedSize,
-            remainingSize
-        )
-    }
-
-    private func cacheConfirmationMessage(for request: SourceCacheRequest) -> String {
-        let size = cacheSizeDescription(
-            knownBytes: request.estimate.knownBytes,
-            unknownCount: request.estimate.unknownCount
-        )
-
-        if request.estimate.alreadyCachedCount > 0 {
-            return String(
-                format: String(localized: "source_cache_all_message_with_cached_format"),
-                request.source.name,
-                request.estimate.totalCount,
-                size,
-                request.estimate.alreadyCachedCount
-            )
-        }
-
-        return String(
-            format: String(localized: "source_cache_all_message_format"),
-            request.source.name,
-            request.estimate.totalCount,
-            size
-        )
-    }
-
-    private func cacheCompletionTitle(for completion: SourceCacheCompletion) -> String {
-        if completion.result.succeeded {
-            return String(localized: "source_cache_success_title")
-        }
-        if completion.result.stopReason != nil {
-            return String(localized: "source_cache_stopped_title")
-        }
-        if completion.result.completedCount == 0 {
-            return String(localized: "source_cache_failed_title")
-        }
-        return String(localized: "source_cache_partial_title")
-    }
-
-    private func cacheCompletionMessage(for completion: SourceCacheCompletion) -> String {
-        let size = cacheSizeDescription(knownBytes: completion.result.byteCount, unknownCount: 0)
-        if completion.result.succeeded {
-            return String(
-                format: String(localized: "source_cache_success_message_format"),
-                completion.sourceName,
-                completion.result.completedCount,
-                completion.result.requestedCount,
-                size
-            )
-        }
-
-        if let stopReason = completion.result.stopReason {
-            let format = switch stopReason {
-            case .insufficientStorage: String(localized: "source_cache_stopped_storage_format")
-            case .networkUnavailable: String(localized: "source_cache_stopped_network_format")
-            case .sourceUnreachable: String(localized: "source_cache_stopped_unreachable_format")
-            case .sourceAuthentication: String(localized: "source_cache_stopped_auth_format")
-            }
-            return String(
-                format: format,
-                completion.sourceName,
-                completion.result.completedCount,
-                completion.result.requestedCount,
-                size
-            )
-        }
-
-        let message = String(
-            format: String(localized: "source_cache_partial_message_format"),
-            completion.sourceName,
-            completion.result.completedCount,
-            completion.result.requestedCount,
-            completion.result.failedCount,
-            size
-        )
-        guard let reasons = cacheFailureReasons(completion.result.failureCounts) else { return message }
-        return message + "\n" + reasons
-    }
-
-    /// 「失败原因：3 首连不上或超时、1 首服务器报错或文件已不在。」没有失败时为 nil。
-    private func cacheFailureReasons(_ counts: [OfflineBatchFailureCategory: Int]) -> String? {
-        let parts: [String] = OfflineBatchFailureCategory.allCases.compactMap { category in
-            guard let count = counts[category], count > 0 else { return nil }
-            let format = switch category {
-            case .connectivity: String(localized: "source_cache_failure_connectivity_format")
-            case .authentication: String(localized: "source_cache_failure_auth_format")
-            case .accessDenied: String(localized: "source_cache_failure_denied_format")
-            case .storage: String(localized: "source_cache_failure_storage_format")
-            case .other: String(localized: "source_cache_failure_other_format")
-            }
-            return String(format: format, count)
-        }
-        guard !parts.isEmpty else { return nil }
-        let joined = ListFormatter.localizedString(byJoining: parts)
-        return String(format: String(localized: "source_cache_failure_reasons_format"), joined)
-    }
-
-    private func cacheSizeDescription(knownBytes: Int64, unknownCount: Int) -> String {
-        let knownSize = ByteCountFormatter.string(fromByteCount: knownBytes, countStyle: .file)
-        if knownBytes <= 0, unknownCount > 0 {
-            return String(
-                format: String(localized: "source_cache_size_unknown_only_format"),
-                unknownCount
-            )
-        }
-        if unknownCount > 0 {
-            return String(
-                format: String(localized: "source_cache_size_known_plus_unknown_format"),
-                knownSize,
-                unknownCount
-            )
-        }
-        return knownSize
     }
 
     @ViewBuilder
@@ -2678,26 +2315,6 @@ enum SourcesDebugLaunch {
 /// 菜单、滑动操作和整排按钮重新构造一遍, 正好跟列表滑动抢主线程, 于是"一边扫描
 /// 一边滑音乐源页"必然掉帧。真正跟着进度动的只有几小块, 让它们各自订阅, 卡片
 /// 主体就不必跟着重算了。
-/// 整源缓存这一轮的计数(#313)。计数在 SourceManager 里,页面重建后也接得上;原来存在页面状态里,
-/// 一丢就改成拿「此刻还没下的」当分母、只算正在下的零头,下到九成的进度条还贴着开头。
-/// 正在下的那几首的零头不进观察,跑着时每秒自己读一次。
-private struct SourceCacheTallyReader<Content: View>: View {
-    let sourceID: String
-    @ViewBuilder let content: (OfflineSourceCacheTally?, Int64) -> Content
-
-    @Environment(SourceManager.self) private var sourceManager
-
-    var body: some View {
-        if let tally = sourceManager.offlineSourceCacheTallies[sourceID] {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                content(tally, sourceManager.offlineSourceCacheInFlightBytes(sourceID: sourceID))
-            }
-        } else {
-            content(nil, 0)
-        }
-    }
-}
-
 struct SourceScanStateReader<Content: View>: View {
     let sourceID: String
     @ViewBuilder let content: (ScanService.ScanState?) -> Content

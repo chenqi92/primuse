@@ -58,6 +58,38 @@ final class SourceStorageUsageModel {
     }
 }
 
+/// 来源列表每张卡片上的「本机占用」(字节),键是源的 id。
+@MainActor
+@Observable
+final class SourceCardStorageSizes {
+    private(set) var bytes: [String: Int64] = [:]
+
+    init() {}
+}
+
+extension SourceCardStorageSizes {
+    /// 量一个源;目录答不出时 nil。
+    typealias Measure = @MainActor (String) async -> Int64?
+
+    /// 逐源量一遍,一次换掉整份(顺带清掉已删源的)。有一个答不出就整轮不换,留着上一份。
+    func measureAll(_ sourceIDs: [String], measure: Measure) async {
+        var sizes: [String: Int64] = [:]
+        for sourceID in sourceIDs {
+            guard let size = await measure(sourceID) else { return }
+            if Task.isCancelled { return }
+            sizes[sourceID] = size
+        }
+        bytes = sizes
+    }
+
+    /// 量一次要把这个源的歌从目录走一遍,所以只在它下完(或停下)时量它自己:开始时不量,别的源也不跟着量。
+    func downloadsChanged(from previous: Set<String>, to current: Set<String>, measure: Measure) async {
+        for sourceID in previous.subtracting(current).sorted() {
+            if let size = await measure(sourceID) { bytes[sourceID] = size }
+        }
+    }
+}
+
 enum SourceStorageCategory: String, Identifiable, CaseIterable {
     case imported
     case offline
@@ -207,7 +239,7 @@ struct SourceStorageSection: View {
 }
 
 extension View {
-    /// 详情页挂上「本机占用」要用的几件事:进页面量一次、扫完一次再量,离线下载页的入口。
+    /// 详情页挂上「本机占用」要用的几件事:进页面量一次、扫完或整源下载完再量,离线下载页的入口。
     func sourceStorageUsage(_ model: SourceStorageUsageModel, songCount: Int) -> some View {
         modifier(SourceStorageUsageHost(model: model, songCount: songCount))
     }
@@ -222,6 +254,7 @@ private struct SourceStorageUsageHost: ViewModifier {
 
     func body(content: Content) -> some View {
         @Bindable var model = model
+        let isDownloading = sourceManager.isDownloadingWholeSource(model.sourceID)
         content
             .task(id: songCount) {
                 await model.reload(sourceManager: sourceManager, library: library)
@@ -229,8 +262,9 @@ private struct SourceStorageUsageHost: ViewModifier {
             .navigationDestination(isPresented: $model.showsOfflineDownloads) {
                 OfflineDownloadsView(sourceID: model.sourceID)
             }
-            .onChange(of: model.showsOfflineDownloads) { _, isShowing in
-                guard !isShowing else { return }
+            .onChange(of: [model.showsOfflineDownloads, isDownloading]) { previous, current in
+                // 从离线下载页回来,或这个源的整源下载停下来:占用变了,再量一次。开始下载时不量。
+                guard zip(previous, current).contains(where: { $0 && !$1 }) else { return }
                 Task { await model.reload(sourceManager: sourceManager, library: library) }
             }
     }

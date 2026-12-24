@@ -107,7 +107,7 @@ struct SourceDetailHeader: View {
         if inlineStorage != nil || subtitle != nil || source.name != source.type.displayName {
             identity(subtitle: subtitle, storage: inlineStorage)
         }
-        SourceConnectionRows(source: source)
+        SourceConnectionRows(source: source, offersDownload: storage != nil) // 勾选扫描目录时没有占用,也不摆下载
         if let storage, inlineStorage == nil {
             SourceStorageSummaryRow(model: storage)
         }
@@ -141,6 +141,7 @@ struct SourceDetailHeader: View {
 
 struct SourceConnectionRows: View {
     let source: MusicSource
+    var offersDownload = true
     @Environment(SourceManager.self) private var sourceManager
 
     var body: some View {
@@ -155,6 +156,7 @@ struct SourceConnectionRows: View {
         if OfflineModeState.supportsOfflineMode(for: source.type) {
             offlineModeRow
         }
+        if offersDownload { SourceOfflineDownloadRow(source: source) }
     }
 
     @ViewBuilder

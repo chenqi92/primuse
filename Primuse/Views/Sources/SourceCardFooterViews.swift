@@ -39,7 +39,8 @@ enum SourceActionProminence {
 
 /// 底部那颗胶囊的样子:默认按内容收窄;次要长文案胶囊允许在极窄宽度下尾截断而不撑破卡片。
 struct SourceCardCapsuleLabel: View {
-    let title: Text
+    /// nil 只画图标,用的地方要自己给出 `accessibilityLabel`。
+    let title: Text?
     let systemImage: String
     let prominence: SourceActionProminence
     var isLoading = false
@@ -55,12 +56,14 @@ struct SourceCardCapsuleLabel: View {
                 Image(systemName: systemImage)
                     .font(.system(size: 12, weight: .semibold))
             }
-            title
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if let title {
+                title
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, title == nil ? 10 : 12)
         .frame(minHeight: 32)
         .foregroundStyle(prominence.foreground)
         .background(Capsule().fill(prominence.background))

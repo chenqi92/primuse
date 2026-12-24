@@ -9036,8 +9036,8 @@ extension SourceManager {
         }
     }
 
-    /// 同一个源再点一次「整源缓存」按替换处理: UI (`SourcesView.startCaching`)
-    /// 直接丢掉上一轮的 run, 记账也必须跟上。`KeyedRunRegistry.register`
+    /// 同一个源已经在下时再调一次按替换处理。界面不走这条: `SourceOfflineDownloadFlow.start`
+    /// 遇到这个源在下就不开第二轮, 替换留给别的调用方。`KeyedRunRegistry.register`
     /// 只换登记、不取消旧 run, 所以这里显式取消并等旧那一轮退出 ——
     /// 否则旧 run 脱离 `sourceAvailabilityDidChange` 的取消范围, 关掉源之后
     /// 还在继续下载。等待放在新 run 的 task 里做, 新登记先落下去, 这样
