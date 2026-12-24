@@ -371,13 +371,8 @@ struct AmbientSoundMixShelf: View {
         let isLoaded = mixer.loadedMixID == mix.id && !mixer.channels.isEmpty
         let isPlaying = isLoaded && mixer.isPlaying
         let isLoading = mixer.loadingMixID == mix.id
-        let symbol: String = if isPlaying {
-            "speaker.wave.2.fill"
-        } else if isLoaded {
-            "pause.fill"
-        } else {
-            "play.fill"
-        }
+        // 点它就是播放 / 暂停,画点下去的动作;是不是载入的那份看胶囊的实底。
+        let symbol = PlaybackGlyph.button(isPlaying: isPlaying)
         return Button {
             if isLoaded {
                 mixer.togglePlayback()

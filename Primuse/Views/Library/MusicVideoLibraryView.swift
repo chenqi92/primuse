@@ -532,9 +532,7 @@ struct MusicVideoCard: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if isCurrent {
-                    Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
+                    SongRowPlayingWaveform(tint: .white, font: .caption.weight(.bold))
                         .frame(width: 26, height: 26)
                         .background(tint, in: Circle())
                         .padding(7)

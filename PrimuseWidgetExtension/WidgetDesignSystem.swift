@@ -331,7 +331,18 @@ struct WidgetPlaybackButton: View {
         }
         .buttonStyle(.plain)
         .invalidatableContent()
-        .accessibilityLabel(PMString(state.isPlaying ? "ext.control.pause" : "ext.control.play"))
+        .accessibilityLabel(PlaybackGlyph.Action(isPlaying: state.isPlaying, isLive: state.isLiveStream).widgetLabel)
+    }
+}
+
+extension PlaybackGlyph.Action {
+    /// 播放键的读屏文字,和图标取自同一个动作:电台的方块念「停止」。
+    var widgetLabel: String {
+        switch self {
+        case .play: PMString("ext.control.play")
+        case .pause: PMString("ext.control.pause")
+        case .stop: PMString("widget_desk_stop")
+        }
     }
 }
 

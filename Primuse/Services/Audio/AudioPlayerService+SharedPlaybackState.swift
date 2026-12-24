@@ -665,7 +665,7 @@ extension AudioPlayerService {
             PlaybackState.clear()
             lastWidgetTimelineSignature = nil
             #if os(iOS)
-            reloadPlayPauseControlIfNeeded(isPlaying: false)
+            reloadPlayPauseControlIfNeeded(isPlaying: false, isLive: false)
             publishWidgetLyricsIfNeeded()
             #endif
             WidgetCenter.shared.reloadAllTimelines()
@@ -776,7 +776,7 @@ extension AudioPlayerService {
         )
         guard state.save() else { return }
         #if os(iOS)
-        reloadPlayPauseControlIfNeeded(isPlaying: state.isPlaying)
+        reloadPlayPauseControlIfNeeded(isPlaying: state.isPlaying, isLive: state.isLiveStream)
         publishWidgetLyricsIfNeeded(coverImageName: coverName)
         #endif
 
@@ -798,10 +798,10 @@ extension AudioPlayerService {
     }
 
     #if os(iOS)
-    /// 控制中心和锁屏的播放开关单独刷新。首次发布也要覆盖上次进程留下的图标。
-    private func reloadPlayPauseControlIfNeeded(isPlaying: Bool) {
-        guard lastPlayPauseControlValue != isPlaying else { return }
-        lastPlayPauseControlValue = isPlaying
+    /// 控制中心和锁屏的播放开关单独刷新。停着的电台和停着的歌都画三角,打开后却一个画停止一个画暂停,所以是不是电台也要比。首次发布也要覆盖上次进程留下的图标。
+    private func reloadPlayPauseControlIfNeeded(isPlaying: Bool, isLive: Bool) {
+        if let last = lastPlayPauseControlState, last == (isPlaying, isLive) { return }
+        lastPlayPauseControlState = (isPlaying, isLive)
         reloadWidgetControl(PrimuseConstants.playPauseControlKind)
     }
 

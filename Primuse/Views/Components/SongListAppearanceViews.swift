@@ -404,7 +404,7 @@ private struct SongTimelineNode: View {
     }
 }
 
-/// 正在播放的那首封面上的播放标记；起播还在加载时换成转圈。
+/// 正在播放的那首封面上的波形；起播还在加载时换成转圈。
 private struct SongTimelinePlayGlyph: View {
     let diameter: CGFloat
     let isLoading: Bool
@@ -418,11 +418,7 @@ private struct SongTimelinePlayGlyph: View {
                     .controlSize(diameter < 32 ? .mini : .small)
                     .tint(.white)
             } else {
-                Image(systemName: "play.fill")
-                    .font(.system(size: max(diameter * 0.4, 9), weight: .bold))
-                    .foregroundStyle(.white)
-                    // 三角形的重心偏左，往右挪一点看起来才居中。
-                    .offset(x: diameter * 0.04)
+                SongRowPlayingWaveform(tint: .white, font: .system(size: max(diameter * 0.4, 9), weight: .bold))
             }
         }
         .frame(width: diameter, height: diameter)

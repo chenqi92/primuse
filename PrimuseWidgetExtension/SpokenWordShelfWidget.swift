@@ -313,12 +313,12 @@ private struct AccessorySpokenWordBook: View {
     let includesProgress: Bool
     let isPlaying: Bool
 
-    /// 锁屏上整块是播放键: 在听的这本点了是暂停, 书名前的图标跟着换成暂停。
+    /// 锁屏上整块是播放键: 书名前的图标画点下去的动作, 在听的这本是暂停, 别的是三角。
     var body: some View {
         Button(intent: PrimuseResumeSpokenWordBookIntent(bookID: book.id)) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Image(systemName: isPlaying ? "pause.fill" : ListeningSpace.spokenWord.systemImage)
+                    Image(systemName: PlaybackGlyph.button(isPlaying: isPlaying))
                         .font(.system(size: 11, weight: .semibold))
                         .widgetAccentable()
                     Text(book.title)

@@ -3116,9 +3116,7 @@ struct SongListView: View {
                     .aspectRatio(1, contentMode: .fit)
 
                     if isCurrent {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
+                        SongRowPlayingWaveform(tint: .white, font: .system(size: 12, weight: .semibold))
                             .frame(width: 30, height: 30)
                             .background(PMColor.brand, in: .circle)
                             .shadow(color: .black.opacity(0.30), radius: 8, y: 2)
@@ -6982,10 +6980,7 @@ private struct IOSSelectionSongRow: View {
             Spacer(minLength: 8)
 
             if isPlaying {
-                Image(systemName: "speaker.wave.2.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
+                SongRowPlayingWaveform(font: .caption.weight(.semibold))
             }
         }
         .frame(minHeight: 52)

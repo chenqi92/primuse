@@ -425,7 +425,24 @@ struct TVSettingsRemoteTips: View {
     }
 }
 
+extension PlaybackGlyph.Action {
+    /// 播放键的读屏文字,和图标取自同一个动作。
+    var tvLabel: String {
+        switch self {
+        case .play: PMString("ext.control.play")
+        case .pause: PMString("ext.control.pause")
+        case .stop: PMString("ext.tv.radio.stop")
+        }
+    }
+}
+
 extension TVStore {
+    /// 播放键点下去会发生的事,界面上的播放键都从它取图标和名字。
+    /// `togglePlayPause` 在加载时也是停下,所以加载中不画三角。
+    var playPauseAction: PlaybackGlyph.Action {
+        PlaybackGlyph.Action(isPlaying: isPlaying || isLoading, isLive: isLiveRadio)
+    }
+
     @discardableResult
     func performCommonTransportCommand(_ command: TVRemoteTransportCommand) -> Bool {
         switch command {

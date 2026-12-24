@@ -466,9 +466,9 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 menuHeader(song)
                 divider()
             }
+            let playAction = PlaybackGlyph.Action(isPlaying: player.isPlaying, isLive: player.isLiveRadio, isConnecting: player.isLoading)
             menuRow(
-                title: player.isPlaying ? "pause" : "play",
-                symbol: player.isPlaying ? "pause.fill" : "play.fill",
+                title: playAction.titleKey, symbol: playAction.symbol,
                 disabled: player.currentSong == nil && !player.isLiveRadio
             ) {
                 player.togglePlayPause()

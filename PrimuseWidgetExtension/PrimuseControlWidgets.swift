@@ -34,10 +34,9 @@ struct PrimusePlayPauseControl: ControlWidget {
                 isOn: value.isPlaying,
                 action: PrimuseSetPlayingIntent(value: !value.isPlaying)
             ) { isPlaying in
-                Label(
-                    isPlaying ? PMString("ext.control.pause") : PMString("ext.control.play"),
-                    systemImage: isPlaying ? "pause.fill" : "play.fill"
-                )
+                // 电台没有暂停, 和桌面小组件一样画停止。
+                let action = PlaybackGlyph.Action(isPlaying: isPlaying, isLive: value.isLive)
+                Label(action.widgetLabel, systemImage: action.symbol)
             }
         }
         .displayName("\(PMString("ext.control.playPause.displayName"))")
@@ -48,18 +47,20 @@ struct PrimusePlayPauseControl: ControlWidget {
 @available(iOS 18.0, *)
 struct PlayPauseValue {
     let isPlaying: Bool
+    /// 放的是直播电台: 开着时画停止而不是暂停。
+    let isLive: Bool
 }
 
 @available(iOS 18.0, *)
 struct PlayPauseValueProvider: AppIntentControlValueProvider {
     func previewValue(configuration: PlayPauseConfigIntent) -> PlayPauseValue {
-        PlayPauseValue(isPlaying: false)
+        PlayPauseValue(isPlaying: false, isLive: false)
     }
 
     func currentValue(configuration: PlayPauseConfigIntent) async throws -> PlayPauseValue {
         // 从主 app 共享的 App Group 读最新一帧 PlaybackState。Widget 不需要写。
         let state = PlaybackState.load()
-        return PlayPauseValue(isPlaying: state?.isPlaying ?? false)
+        return PlayPauseValue(isPlaying: state?.isPlaying ?? false, isLive: state?.isLiveStream ?? false)
     }
 }
 

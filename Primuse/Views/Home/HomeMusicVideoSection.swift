@@ -173,9 +173,16 @@ struct MusicVideoListRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: isCurrent && player.isPlaying ? "speaker.wave.2.fill" : "play.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
+                // 暂停时点这一行会接着放,留着三角。两种图标占一样宽,切换时歌名不挪。
+                if isCurrent && player.isPlaying {
+                    SongRowPlayingWaveform(font: .title3)
+                        .frame(minWidth: 26)
+                } else {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.tint)
+                        .frame(minWidth: 26)
+                }
             }
             .padding(.vertical, 8)
             .contentShape(Rectangle())

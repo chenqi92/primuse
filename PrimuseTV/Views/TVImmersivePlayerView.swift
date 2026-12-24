@@ -948,6 +948,7 @@ struct TVImmersivePlayerView: View {
         let availability = store.trackNavigationAvailability
         // 有声内容:上一首 / 下一首换成后退 15 秒 / 前进 30 秒。
         let isSpokenWord = store.currentItemIsSpokenWord
+        let playAction = store.playPauseAction
         return HStack(spacing: 22) {
             controlButton(
                 .previous,
@@ -961,10 +962,8 @@ struct TVImmersivePlayerView: View {
                 .disabled(!isSpokenWord && !availability.canGoPrevious)
             controlButton(
                 .playPause,
-                icon: store.isPlaying ? "pause.fill" : "play.fill",
-                accessibilityLabel: PMString(
-                    store.isPlaying ? "ext.control.pause" : "ext.control.play"
-                ),
+                icon: playAction.symbol,
+                accessibilityLabel: playAction.tvLabel,
                 surface: surface,
                 diameter: 66
             ) {

@@ -1177,7 +1177,7 @@ struct ImmersivePlayerView: View {
             player.togglePlayPause()
         } label: {
             ZStack {
-                Image(systemName: player.isPlaying || player.isLoading ? "pause.fill" : "play.fill")
+                Image(systemName: PlaybackGlyph.button(isPlaying: player.isPlaying || player.isLoading, isLive: player.isLiveRadio))
                     .font(.system(size: diameter * 0.38, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
                     .opacity(player.showsLoadingIndicator ? 0 : 1)
@@ -1197,7 +1197,7 @@ struct ImmersivePlayerView: View {
         }
         .buttonStyle(.plain)
         .disabled(player.showsLoadingIndicator)
-        .accessibilityLabel(player.isPlaying || player.isLoading ? Text("a11y_pause") : Text("a11y_play"))
+        .accessibilityLabel(player.isPlaying || player.isLoading ? Text(player.isLiveRadio ? "radio_stop" : "a11y_pause") : Text("a11y_play"))
     }
 
     private func modeButton(_ symbol: String, active: Bool, action: @escaping () -> Void) -> some View {

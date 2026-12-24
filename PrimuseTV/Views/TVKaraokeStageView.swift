@@ -186,8 +186,8 @@ struct TVKaraokeStageContent: View {
         VStack(spacing: 22) {
             HStack(spacing: 26) {
                 stepButton(systemImage: "backward.end.fill", label: "a11y_previous_track", enabled: true) { store.previous() }
-                stepButton(systemImage: store.isPlaying ? "pause.fill" : "play.fill",
-                           label: store.isPlaying ? "pause" : "play", enabled: true,
+                stepButton(systemImage: store.playPauseAction.symbol,
+                           label: store.playPauseAction == .play ? "play" : "pause", enabled: true,
                            focusID: Self.playPauseFocusID) { store.togglePlayPause() }
                     .prefersDefaultFocus(true, in: stageFocus)
                 stepButton(systemImage: "forward.end.fill", label: "a11y_next_track", enabled: true) { store.next() }

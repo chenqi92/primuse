@@ -302,7 +302,7 @@ struct TVReceivedMusicView: View {
                             else { _ = store.playResolvedQueue(songIDs: songs.map(\.id), shuffled: store.shuffleEnabled, startingAt: song.id) }
                         }, onFocusChanged: onFocusChanged) { focused in
                             HStack(spacing: 22) {
-                                Image(systemName: store.currentSongID == song.id && store.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                Image(systemName: store.currentSongID == song.id && store.playPauseAction != .play ? "pause.circle.fill" : "play.circle.fill")
                                     .font(.system(size: 32))
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(song.title).tvFont(.rowTitle)

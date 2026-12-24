@@ -1575,9 +1575,7 @@ struct NowPlayingCarouselSongRow: View {
             case .trackNumber(let number):
                 Group {
                     if isCurrent {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 13, weight: .bold))
-                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                        SongRowPlayingWaveform(tint: appearance.primary, font: .system(size: 13, weight: .bold))
                     } else {
                         Text(number, format: .number.grouping(.never))
                             .font(.subheadline.monospacedDigit())

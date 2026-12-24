@@ -635,8 +635,9 @@ struct DesktopLyricsView: View {
             edgeButton("backward.fill", help: "previous_song") {
                 Task { await player.previous() }
             }
-            edgeButton(player.isPlaying ? "pause.fill" : "play.fill",
-                       help: player.isPlaying ? "pause" : "play") {
+            let playAction = PlaybackGlyph.Action(
+                isPlaying: player.isPlaying, isLive: player.isLiveRadio, isConnecting: player.isLoading)
+            edgeButton(playAction.symbol, help: playAction.titleKey) {
                 player.togglePlayPause()
             }
             edgeButton("forward.fill", help: "next_song") {

@@ -614,7 +614,7 @@ private struct NowPlayingControls: View {
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(PMString(state.isPlaying ? "ext.control.pause" : "ext.control.play"))
+            .accessibilityLabel(PlaybackGlyph.Action(isPlaying: state.isPlaying, isLive: state.isLiveStream).widgetLabel)
 
             if !state.isLiveStream {
                 Button(intent: PrimuseNextIntent()) {
@@ -1347,7 +1347,7 @@ private struct CoverPlayerControls: View {
         }
         .buttonStyle(.plain)
         .invalidatableContent()
-        .accessibilityLabel(PMString(state.isPlaying ? "ext.control.pause" : "ext.control.play"))
+        .accessibilityLabel(PlaybackGlyph.Action(isPlaying: state.isPlaying, isLive: state.isLiveStream).widgetLabel)
     }
 
     private func control<Intent: AppIntent>(_ intent: Intent, symbol: String, label: String) -> some View {

@@ -255,6 +255,9 @@ final class MacSongOrdinalCellView: NSTableCellView {
     private let playIcon = NSImageView()
     private static let playSymbol = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 10.5, weight: .semibold))
+    /// 正在播那一行的标记。换歌才重配这一格,播放、暂停时不重载,所以一直是静止的。
+    private static let nowPlayingSymbol = NSImage(systemSymbolName: PlaybackGlyph.nowPlaying, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 10.5, weight: .semibold))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -273,6 +276,8 @@ final class MacSongOrdinalCellView: NSTableCellView {
     func configure(ordinalText: String?, isCurrent: Bool, isCompact: Bool, showsPlayButton: Bool = false) {
         self.isCurrent = isCurrent
         hasOrdinalText = ordinalText != nil
+        // 同一个图标视图既是正在播的标记,也是别的行悬停时的播放键;格子会复用,每次都要换对。
+        playIcon.image = isCurrent ? Self.nowPlayingSymbol : Self.playSymbol
         if isCurrent || showsPlayButton {
             playIcon.isHidden = false
             playIcon.contentTintColor = isCurrent ? NSColor(PMColor.brand) : NSColor(PMColor.text)

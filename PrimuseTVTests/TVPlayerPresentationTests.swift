@@ -244,6 +244,27 @@ final class TVPlayerCoverHostTests: XCTestCase {
         XCTAssertEqual(frame(2).minY - frame(1).maxY, 30, accuracy: 1)
     }
 
+    /// 加载中按播放键是停下,按钮也得这么画;停下以后才是三角。
+    func testPlayButtonShowsWhatAPressDoesWhileLoading() async throws {
+        let store = try await makeStore()
+        XCTAssertEqual(store.playPauseAction, .play)
+        let cases: [(isLive: Bool, action: PlaybackGlyph.Action)] = [(false, .pause), (true, .stop)]
+        for (isLive, action) in cases {
+            store.engine.beginExternalPlayback(
+                duration: 180,
+                transport: .init(pause: {}, resume: {}, seek: { _ in }, stop: {})
+            )
+            store.isLiveRadio = isLive
+            XCTAssertTrue(store.isLoading)
+            XCTAssertFalse(store.isPlaying)
+            XCTAssertEqual(store.playPauseAction, action)
+            store.togglePlayPause()
+            XCTAssertFalse(store.isLoading, "A press while loading stops the pending start")
+            XCTAssertEqual(store.playPauseAction, .play)
+        }
+        store.engine.stop()
+    }
+
     func testPlayerCanReplaceLyricsMidScrollAndCloseDuringASeek() async throws {
         let store = try await makeStore()
         store.nowPlaying.songID = "night-lanterns"

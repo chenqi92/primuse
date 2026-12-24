@@ -1035,9 +1035,7 @@ private struct MacMiniQueueList: View {
                 if isPlaying {
                     Color.black.opacity(0.32)
                         .clipShape(.rect(cornerRadius: 6))
-                    Image(systemName: "waveform")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
+                    SongRowPlayingWaveform(tint: .white, font: .caption2.weight(.semibold))
                 }
             }
             .accessibilityHidden(true)

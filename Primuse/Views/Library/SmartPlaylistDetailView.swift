@@ -938,9 +938,7 @@ struct SmartPlaylistDetailView: View {
             HStack(spacing: PMSpace.s10) {
                 ZStack {
                     if isCurrent {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PMColor.brand)
+                        SongRowPlayingWaveform(tint: PMColor.brand, font: .system(size: 11, weight: .semibold))
                     } else if showsRowNumbers {
                         Text(verbatim: (index + 1).formatted(.number.locale(locale)))
                             .font(.system(size: 11, design: .monospaced))

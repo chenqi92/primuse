@@ -755,12 +755,13 @@ final class MediaRemoteCommandTests: XCTestCase {
     }
 
     #if os(iOS)
-    func testPlayPauseControlReadsNewSnapshotAfterAppAndRemoteChanges() throws {
+    /// 打开小组件要读的共享设置，测完连同封面文件一起放回原样。先于 `makePlayer` 调用，收尾时才最后还原。
+    private func prepareSharedWidgetSettings() throws -> UserDefaults {
         let shared = try XCTUnwrap(UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier))
         let keys = [PrimuseConstants.widgetSyncEnabledKey, PrimuseConstants.widgetNowPlayingEnabledKey,
                     PrimuseConstants.widgetLyricsEnabledKey, PrimuseConstants.widgetRecentAlbumsEnabledKey,
                     PrimuseConstants.widgetSharedDataScopeKey, PrimuseConstants.playbackStateKey,
-                    PrimuseConstants.lyricsSnapshotKey, "primuse.widget.playerArtworkFullBleed"]
+                    PrimuseConstants.lyricsSnapshotKey, "primuse.widget.playerArtworkFullBleed", "recentAlbums"]
         let previous = keys.map { ($0, shared.object(forKey: $0)) }
         let cover = try XCTUnwrap(FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
@@ -775,7 +776,54 @@ final class MediaRemoteCommandTests: XCTestCase {
         shared.set(true, forKey: PrimuseConstants.widgetRecentAlbumsEnabledKey)
         shared.set(false, forKey: PrimuseConstants.widgetLyricsEnabledKey)
         shared.set(WidgetSharedDataScope.titleArtistCoverProgress.rawValue, forKey: PrimuseConstants.widgetSharedDataScopeKey)
+        return shared
+    }
 
+    /// 从在放的歌换到在放的电台，开关一直开着，图标却要从暂停换成停止。
+    func testPlayPauseControlRefreshesWhenAPlayingSongGivesWayToAStation() throws {
+        _ = try prepareSharedWidgetSettings()
+        let (player, _) = try makePlayer()
+        player.currentSong = makeSong("harbor-lights")
+        var symbols: [String] = []
+        // 开关打开时系统先按上次读到的值画,那一刻画的是停止还是暂停。
+        var symbolsWhenTurnedOn: [String] = []
+        player.reloadWidgetControl = { _ in
+            let state = PlaybackState.load()
+            let isLive = state?.isLiveStream ?? false
+            symbols.append(PlaybackGlyph.button(isPlaying: state?.isPlaying ?? false, isLive: isLive))
+            symbolsWhenTurnedOn.append(PlaybackGlyph.button(isPlaying: true, isLive: isLive))
+        }
+        // 用系统音频路径模拟已经起播，不在测试中启动音频硬件。
+        player.isSystemAudioPlaybackActive = true
+        player.isPlaying = true
+        player.updatePlaybackState()
+        XCTAssertEqual(symbols, ["pause.fill"])
+
+        for name in ["Harbor FM", "Lantern FM"] {
+            let station = RadioStation(id: name, name: name, streamURL: "https://radio.example.com/live.aac", streamFormat: .aac)
+            player.playbackKind = .liveRadio
+            player.currentRadioStation = station
+            player.currentSong = station.playbackSong
+            player.updatePlaybackState()
+        }
+        XCTAssertEqual(symbols, ["pause.fill", "stop.fill"], "Switching stations keeps the stop symbol")
+
+        player.isPlaying = false
+        player.updatePlaybackState()
+        XCTAssertEqual(symbols, ["pause.fill", "stop.fill", "play.fill"])
+        player.playbackKind = .track
+        player.currentRadioStation = nil
+        player.currentSong = makeSong("paper-boats")
+        player.updatePlaybackState()
+        XCTAssertEqual(symbols, ["pause.fill", "stop.fill", "play.fill", "play.fill"],
+                       "A stopped station and a paused song look the same until the toggle is turned on")
+        XCTAssertEqual(symbolsWhenTurnedOn, ["pause.fill", "stop.fill", "stop.fill", "pause.fill"])
+        player.updatePlaybackState()
+        XCTAssertEqual(symbols.count, 4, "An unchanged state does not reload the control")
+    }
+
+    func testPlayPauseControlReadsNewSnapshotAfterAppAndRemoteChanges() throws {
+        let shared = try prepareSharedWidgetSettings()
         let (player, remote) = try makePlayer()
         player.setupRemoteCommands()
         player.currentSong = Song(id: "control", title: "Track", fileFormat: .flac,

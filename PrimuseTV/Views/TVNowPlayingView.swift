@@ -1119,9 +1119,9 @@ struct TVNowPlayingView: View {
                 target: .previous
             ) { store.transportBackward() }
             focusedRoundButton(
-                icon: store.isPlaying ? "pause.fill" : "play.fill",
+                icon: store.playPauseAction.symbol,
                 size: 84,
-                accessibilityLabel: PMString(store.isPlaying ? "ext.control.pause" : "ext.control.play"),
+                accessibilityLabel: store.playPauseAction.tvLabel,
                 primary: true,
                 target: .playPause
             ) { store.togglePlayPause() }
@@ -1305,11 +1305,9 @@ struct TVNowPlayingView: View {
             ) { store.transportBackward() }
                 .disabled(!isSpokenWord && !availability.canGoPrevious)
             focusedRoundButton(
-                icon: store.isPlaying ? "pause.fill" : "play.fill",
+                icon: store.playPauseAction.symbol,
                 size: 76,
-                accessibilityLabel: PMString(
-                    store.isPlaying ? "ext.control.pause" : "ext.control.play"
-                ),
+                accessibilityLabel: store.playPauseAction.tvLabel,
                 primary: true,
                 immersiveDark: immersiveDark,
                 target: immersiveDark ? .songPrimary : .playPause

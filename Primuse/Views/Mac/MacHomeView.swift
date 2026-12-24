@@ -1021,14 +1021,14 @@ struct MacHomeView: View {
             PMScrollingButton {
                 toggleRadio(station)
             } label: {
-                Image(systemName: isActive ? "pause.fill" : "play.fill")
+                Image(systemName: PlaybackGlyph.button(isPlaying: isActive, isLive: true))
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(PMColor.brand, in: Circle())
             }
-            .pmScrollingHelp(Text(isActive ? "pause" : "play"))
-            .accessibilityLabel(Text(isActive ? "pause" : "play"))
+            .pmScrollingHelp(Text(isActive ? "radio_stop" : "play"))
+            .accessibilityLabel(Text(isActive ? "radio_stop" : "play"))
         }
         .padding(PMSpace.m14)
         .pmCard(cornerRadius: PMRadius.l14, overOpaqueBackground: true)

@@ -1915,7 +1915,7 @@ final class AudioPlayerService {
     /// 不落盘:重启后每张专辑第一次放时重写一次。
     @ObservationIgnored var widgetAlbumCoverContents: [String: String] = [:]
     #if os(iOS)
-    @ObservationIgnored var lastPlayPauseControlValue: Bool?
+    @ObservationIgnored var lastPlayPauseControlState: (isPlaying: Bool, isLive: Bool)?
     @ObservationIgnored var reloadWidgetControl: (String) -> Void = { ControlCenter.shared.reloadControls(ofKind: $0) }
     /// 小组件给当前这首 Apple Music 资料库歌取到的官方封面, 只留一首。
     @ObservationIgnored var widgetAppleMusicArtwork: (songID: String, data: Data)?

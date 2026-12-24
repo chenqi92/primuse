@@ -408,7 +408,8 @@ struct AmbientSoundCard: View {
             }
             .overlay(alignment: .topTrailing) {
                 if isCurrent {
-                    Image(systemName: isPlaying ? "speaker.wave.2.fill" : "pause.fill")
+                    // 整张卡点了就是播放 / 暂停,画点下去的动作;在不在响看外面那一圈。
+                    Image(systemName: PlaybackGlyph.button(isPlaying: isPlaying))
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                         .padding(7)
@@ -438,7 +439,7 @@ struct AmbientSoundCard: View {
 extension AmbientSoundCard {
     private var accessibilityState: Text {
         guard isCurrent else { return Text(verbatim: "") }
-        return isPlaying ? Text("a11y_play") : Text("a11y_pause")
+        return isPlaying ? Text("now_playing") : Text("ambient_mixer_paused")
     }
 }
 

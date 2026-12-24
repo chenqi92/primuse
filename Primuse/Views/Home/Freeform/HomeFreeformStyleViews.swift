@@ -488,10 +488,12 @@ struct HomeFreeformSectionStyleRenderer: View {
 
             Spacer(minLength: 8)
 
-            if isSongPayload(item) {
-                Image(systemName: isPlaying ? "waveform" : "play.fill")
+            if isPlaying {
+                SongRowPlayingWaveform(font: .caption.weight(.semibold))
+            } else if isSongPayload(item) {
+                Image(systemName: "play.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(isPlaying ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(.tertiary)
             } else {
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))

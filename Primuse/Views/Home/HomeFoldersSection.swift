@@ -1715,7 +1715,7 @@ private struct MacFolderSongLine<Artwork: View, Status: View>: View {
         HStack(spacing: 12) {
             Group {
                 if isCurrent {
-                    Image(systemName: "play.fill").foregroundStyle(PMColor.brand)
+                    SongRowPlayingWaveform(tint: PMColor.brand, font: .system(size: 11))
                 } else {
                     Text(number).monospacedDigit()
                 }
