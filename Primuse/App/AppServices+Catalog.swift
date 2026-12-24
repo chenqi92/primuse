@@ -46,6 +46,52 @@ extension AppServices {
         }
     }
 
+    /// 取出此刻还该做的清理。等着重试的这段时间里,用户可能已经把源恢复了、歌也扫回来了:那一份不能再做,否则
+    /// 刚回来的歌又被删掉,扫描状态也清空。永久删除后这一行已经不在,照常清理。
+    func takePendingSourceCleanups() -> [String: SourceCleanupRequest] {
+        defer { pendingSourceCleanup.removeAll(keepingCapacity: true) }
+        return Self.cleanupsStillWanted(pendingSourceCleanup) { sourcesStore.source(id: $0)?.isDeleted == false }
+    }
+
+    /// 从「最近删除」恢复一个源。它的歌删除时已经离开资料库,恢复后接着扫一遍,歌单和「我喜欢」才亮得回来。
+    func restoreSource(id: String) {
+        sourcesStore.restore(id: id)
+        cloudSync.sendRestoredSource(id: id)
+        scanRestoredSources([id])
+    }
+
+    /// 清理收尾:换掉旧连接;歌删到一半时恢复的源,重新扫一遍。恢复时已经开扫的那一轮,看见的可能还是没删完的旧歌,
+    /// 会当成没有变化跳过去,扫完就少了歌:停掉它,从头走。
+    func finishSourceCleanup(_ sourceIDs: Set<String>) async {
+        for id in sourceIDs where sourcesStore.source(id: id)?.isDeleted == false { scanService.cancelScan(for: id) }
+        for id in sourceIDs { await sourceManager.removeConnector(for: id) }
+        scanRestoredSources(sourceIDs, mode: .deep)
+    }
+
+    /// Apple Music 自己会重新同步;「复制到 Primuse」的文件删除时已经清掉,没有可扫的。
+    func scanRestoredSources(_ sourceIDs: Set<String>, mode: SourceSyncMode = .automatic) {
+        for source in sourcesStore.sources where sourceIDs.contains(source.id) && source.isEnabled
+            && source.type != .appleMusic && !LocalImportService.isManagedSource(source) {
+            scanService.scanSource(source, mode: mode, sourceManager: sourceManager, library: musicLibrary,
+                                   sourceStore: sourcesStore, scraperService: scraperService)
+        }
+    }
+
+    nonisolated static func cleanupsStillWanted(
+        _ pending: [String: SourceCleanupRequest], isActive: (String) -> Bool
+    ) -> [String: SourceCleanupRequest] {
+        pending.filter { !isActive($0.key) }
+    }
+
+    /// 别的设备删掉了这台设备正在用的源:歌会跟着从资料库移除,说明是怎么回事,并给出恢复。
+    func explainSourceRemovedElsewhere(_ removed: MusicSource) {
+        guard sourcesStore.shouldExplainRemovalElsewhere(removed) else { return }
+        plog("☁️ source removed on another device id=\(removed.id.prefix(8)) type=\(removed.type.rawValue) songs=\(removed.songCount)")
+        NoticeCenter.shared.post(NoticeDrafts.sourceRemovedElsewhere(
+            sourceID: removed.id, sourceName: removed.name, songCount: removed.songCount
+        ))
+    }
+
     func wireIntentBridge() {
         let bridge = PrimuseIntentBridge.shared
         let player = self.playerService

@@ -321,6 +321,13 @@ public enum MusicSourceLifecyclePolicy {
         )
     }
 
+    /// 这一次删除或恢复记什么时间:一定要晚于上一次。上一次可能是另一台时钟走得快的设备记的,只取这台设备的现在,
+    /// 刚恢复的又被删掉、刚删的又回来。
+    public static func eventDate(now: Date = Date(), after previous: Date?) -> Date {
+        guard let previous else { return now }
+        return max(now, previous.addingTimeInterval(1))
+    }
+
     /// An active row can supersede a deletion only when a user explicitly
     /// restored that exact source ID after the delete event.
     public static func isExplicitRestore(

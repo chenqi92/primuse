@@ -45,7 +45,11 @@ extension MusicLibrary {
         try await persistIncrementalNowAndWait().get()
     }
 
-    /// 整个目录改名或搬家后更新里面全部歌曲的路径并落盘,返回搬过去的歌。
+    /// 此刻读得出、也改得了文件夹里的歌。动音乐源上的文件夹之前先问。
+    var canRelocateFolders: Bool { appliesSmallStateWithoutTheModel && rowWritesWithoutTheModel != nil }
+
+    /// 整个目录改名或搬家后更新里面全部歌曲的路径并落盘,返回搬过去的歌。曲库此刻读不了、改不了时抛错,不当成里面没有歌:
+    /// 那样会接着把扫描索引搬到新路径上,而歌还记着旧的。
     func relocateFolder(sourceID: String, from oldPath: String, to newPath: String) async throws -> [Song] {
         await whenUsable()
         let previous: [Song]
@@ -58,7 +62,7 @@ extension MusicLibrary {
         ) {
             previous = unbounded
         } else {
-            return []
+            throw LibraryCatalogReaderError.unavailable
         }
         let moved = Self.makeFolderRelocatedSongs(previous, from: oldPath, to: newPath)
         if !moved.isEmpty {

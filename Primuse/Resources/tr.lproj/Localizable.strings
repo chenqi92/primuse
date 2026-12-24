@@ -806,7 +806,6 @@
 "ai_audio_upload_consent" = "Transkripsiyon için şarkı sesi yüklemelerine izin ver";
 "lyrics_audio_tools_footer" = "Şarkı transkripsiyonu düzenlenebilir, zamanlı bir şarkı sözü taslağı oluşturur. Siz inceleyip onaylayana kadar hiçbir şey kaydedilmez.";
 "nfs_exports" = "NFS Dışa Aktarma";
-"ST-09 · Recoverable Within 30 Days" = "ST-09 · 30 Gün İçinde Kurtarılabilir";
 "playlist_import_kind_path" = "Dosya adı";
 "Repeat Mode" = "Tekrarlama modu";
 "local_import_provider_hint" = "Dosya bir bulut sürücüsünden geliyorsa, tekrar içe aktarmadan önce onu Dosyalar'daki yerel bir \"iPhone'mde\" klasörüne kaydedin. Bulut sürücüsünü uygulama içi müzik kaynağı olarak da ekleyebilirsiniz.";
@@ -3328,6 +3327,11 @@
 "cloud_setup_step_create_app" = "Bir uygulama oluşturun ve Müşteri Kimliğini (ve Müşteri Sırrını) edinin";
 "desktop_widget_sync_explanation_title" = "Masaüstü widget senkronizasyonunu etkinleştir";
 "source_remove_confirm_message" = "Bu işlem kaynağı ve şarkı kayıtlarını arşivinizden kaldırır. Yerel ve uzak dosyalar etkilenmez.";
+"source_remove_everywhere_action" = "Tüm Cihazlardan Sil";
+"source_remove_synced_confirm_message" = "Bu kaynak iCloud ile eşzamanlanıyor. Sildiğinizde, aynı iCloud hesabındaki diğer cihazlarınızdan da şarkı kayıtlarıyla birlikte kaldırılır. Sunucudaki dosyalar etkilenmez. Yalnızca burada kullanmak istemiyorsanız “Bu cihazda devre dışı bırak”ı seçin.";
+"source_card_status_never_scanned_here" = "Bu cihazda taranmadı; başka bir cihazda kullanılıyor olabilir";
+"notice_source_removed_title" = "Kaynak Başka Bir Cihazda Silindi";
+"notice_source_removed_body" = "Bu cihazdaki %lld şarkı da kaldırıldı. Sunucudaki dosyalara dokunulmadı. Kaynağı burada ve diğer cihazlarınızda geri getirmek için “Geri yükle”ye dokunun.";
 "onboarding_mac_sources_title" = "Her yerden";
 "Restore Defaults" = "Varsayılanları Geri Yükle";
 "source_cache_all_confirm" = "Tümünü İndir";
@@ -3580,7 +3584,7 @@
 "scan_needs_connect" = "Lütfen önce bağlanın (OTP gerekli)";
 "Recently Deleted" = "Son silinenler";
 "local_import_reason_database" = "İçe aktarma dizini kaydedilemedi";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · 7 Gün İçinde Kurtarılabilir";
+"ST-09 · Recoverable Within 30 Days" = "ST-09 · 30 Gün İçinde Kurtarılabilir";
 "ai_provider_preset_fireworks" = "Fireworks AI";
 "yearly_personality_lond_name" = "Güneşli Küratör";
 "error_radio_cancelled" = "Radyo yayını iptal edildi.";

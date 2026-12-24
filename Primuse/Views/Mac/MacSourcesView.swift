@@ -137,30 +137,7 @@ struct MacSourcesView: View {
         .task(id: "metadata-status-\(sources.map(\.id).joined(separator: ","))") {
             await backfill.refreshStatusSnapshotOffMain()
         }
-        .confirmationDialog(
-            Text(sourceToDelete.map(LocalImportService.isManagedSource) == true
-                 ? LocalizedStringKey("source_remove_managed_confirm_title") : "source_remove_confirm_title"),
-            isPresented: Binding(
-                snapshot: sourceToDelete != nil,
-                set: { if !$0 { sourceToDelete = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: sourceToDelete
-        ) { source in
-            Button(role: .destructive) {
-                deleteSource(source)
-                sourceToDelete = nil
-            } label: {
-                Text(verbatim: LocalImportService.isManagedSource(source)
-                     ? String(localized: "source_remove_managed_confirm_action")
-                     : String(format: String(localized: "source_remove_named_format"), source.name))
-            }
-            Button("cancel", role: .cancel) { sourceToDelete = nil }
-        } message: { source in
-            if LocalImportService.isManagedSource(source) { Text("source_remove_managed_confirm_message") }
-            else if source.type == .appleMusic { Text("source_remove_apple_music_confirm_message") }
-            else { Text("source_remove_confirm_message") }
-        }
+        .macSourceRemovalDialog($sourceToDelete, store: sourceStore, remove: deleteSource) { setEnabled($0, false) }
     }
 
     // MARK: - Action bar
@@ -1055,7 +1032,7 @@ struct MacSourcesView: View {
 
     private func syncedText(_ source: MusicSource) -> String {
         guard let date = source.lastScannedAt else {
-            return String(localized: "source_never_synced")
+            return sourceStore.isScannedOnlyElsewhere(source) ? sourceStore.neverScannedText(source) : String(localized: "source_never_synced")
         }
         let relative = Self.relativeFormatter.localizedString(for: date, relativeTo: Date())
         return String(format: String(localized: "source_synced_ago_format"), relative)

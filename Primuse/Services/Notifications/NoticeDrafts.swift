@@ -107,6 +107,17 @@ enum NoticeDrafts {
         )
     }
 
+    /// 别的设备删掉了这台设备正在用的音乐源。
+    static func sourceRemovedElsewhere(sourceID: String, sourceName: String, songCount: Int) -> NoticeDraft {
+        NoticeDraft(
+            category: .sourceRemovedElsewhere, sourceID: sourceID,
+            title: String(localized: "notice_source_removed_title"), subtitle: sourceName,
+            body: String(format: String(localized: "notice_source_removed_body"), Int64(max(0, songCount))),
+            actions: [.restoreSource(sourceID: sourceID)],
+            isUserInitiated: false
+        )
+    }
+
     static func iCloudStorageFull() -> NoticeDraft {
         NoticeDraft(
             category: .iCloudStorageFull,

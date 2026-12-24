@@ -40,10 +40,11 @@ final class QueueRecordRackUITests: XCTestCase {
         start.press(forDuration: 0.06, thenDragTo: end, withVelocity: 450, thenHoldForDuration: 0.05)
     }
 
-    /// 在唱片架上竖着拨一下:往下是下一首,往上是上一首。
+    /// 在唱片架上竖着拨一下:往下是下一首,往上是上一首。横屏的弹出页里唱片架铺到标题栏底下(顶上约 80 点被盖住),
+    /// 从标题栏往下拉是收起弹出页,起点要落在标题栏以下。
     private func turn(_ rack: XCUIElement, down: Bool) {
-        let high = rack.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.16))
-        let low = rack.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.62))
+        let high = rack.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.26))
+        let low = rack.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.72))
         (down ? high : low).press(forDuration: 0.06, thenDragTo: down ? low : high, withVelocity: 500, thenHoldForDuration: 0.1)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.9))
     }

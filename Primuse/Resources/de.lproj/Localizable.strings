@@ -2434,7 +2434,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · Eigene Quellen für Metadatenabruf";
 "ST-09 · Includes Connection Credentials" = "ST-09 · Enthält Verbindungsdaten";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · Innerhalb von 30 Tagen wiederherstellbar";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · Innerhalb von 7 Tagen wiederherstellbar";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · Die SSL-Zertifikate für diese Domains befinden sich nicht im Systemschlüsselbund – du hast ihnen manuell vertraut";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Selbstsignierten Zertifikaten nur für diese Domain vertrauen";
 "Scrape Entire Library" = "Gesamte Mediathek abrufen";
@@ -3015,6 +3014,11 @@
 "source_remove_confirm_title" = "Diese Musikquelle entfernen?";
 "source_remove_named_format" = "„%@“ entfernen";
 "source_remove_confirm_message" = "Die Quelle und ihre Titeleinträge werden aus der Mediathek entfernt. Lokale und entfernte Dateien bleiben unverändert.";
+"source_remove_everywhere_action" = "Von allen Geräten löschen";
+"source_remove_synced_confirm_message" = "Diese Quelle wird über iCloud synchronisiert. Beim Löschen wird sie samt ihren Titeleinträgen auch von deinen anderen Geräten mit demselben iCloud-Account entfernt. Dateien auf dem Server bleiben unberührt. Wenn du sie nur hier nicht mehr verwenden möchtest, wähle „Auf diesem Gerät deaktivieren“.";
+"source_card_status_never_scanned_here" = "Auf diesem Gerät nicht gescannt; evtl. auf einem anderen in Gebrauch";
+"notice_source_removed_title" = "Quelle auf einem anderen Gerät gelöscht";
+"notice_source_removed_body" = "%lld Titel wurden auch von diesem Gerät entfernt. Die Dateien auf dem Server sind unverändert. Mit „Wiederherstellen“ holst du die Quelle hier und auf deinen anderen Geräten zurück.";
 "source_remove_managed_confirm_title" = "Quelle entfernen und kopierte Dateien löschen?";
 "source_remove_managed_confirm_action" = "Quelle und Kopien löschen";
 "source_remove_managed_confirm_message" = "Dadurch wird die Quelle aus der Mediathek entfernt und alle in Primuse kopierten Dateien werden vom Gerät gelöscht. Die Originaldateien bleiben unverändert; gelöschte Kopien können nicht wiederhergestellt werden.";

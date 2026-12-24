@@ -647,8 +647,7 @@ struct SourcesContentView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sourceAlert: SourceAlert?
     @State private var activeCacheRun: SourceCacheRun?
-    /// 点了「缓存中」,等用户确认要不要停下来的那个源(#313)。
-    @State private var stopCachingSource: MusicSource?
+    @State private var cardPrompt: SourceCardPrompt?
     @State private var preparingCacheSourceID: String?
     @State private var cachePreparationTask: Task<Void, Never>?
     @State private var cloudDirectoryNameRefreshID = UUID()
@@ -1101,22 +1100,11 @@ struct SourcesContentView: View {
         .padding(.vertical, 8)
         .id(source.id)
         .opacity(source.isEnabled ? 1.0 : 0.55)
-        .confirmationDialog(
-            String(format: String(localized: "source_cache_stop_title_format"), source.name),
-            isPresented: Binding(
-                get: { stopCachingSource?.id == source.id },
-                set: { if !$0 { stopCachingSource = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("source_cache_stop_action", role: .destructive) {
-                sourceManager.cancelSourceOfflineCache(sourceID: source.id)
-                stopCachingSource = nil
-            }
-            Button("cancel", role: .cancel) { stopCachingSource = nil }
-        } message: {
-            Text("source_cache_stop_message")
-        }
+        .sourceCardPrompt(
+            $cardPrompt, source: source,
+            stopCaching: { sourceManager.cancelSourceOfflineCache(sourceID: source.id) },
+            remove: { scheduleDelete(source) }, disable: { toggleSourceEnabled(source) }
+        )
         .contextMenu {
             sourceCardMenu(
                 source,
@@ -1414,7 +1402,7 @@ struct SourcesContentView: View {
             return String(localized: source.usesExternalFilePicker ? "gdrive_status_no_files" : "source_card_status_no_directories")
         }
         guard let lastScannedAt = source.lastScannedAt else {
-            return String(localized: "source_card_status_never_scanned")
+            return sourceStore.neverScannedText(source)
         }
         return String(
             format: String(localized: "source_card_status_last_scan_format"),
@@ -1601,7 +1589,7 @@ struct SourcesContentView: View {
         let canStop = cachePresentation.isCachingCurrentSource
             && sourceManager.activeOfflineSourceCacheSourceIDs.contains(source.id)
         if canStop {
-            Button(role: .destructive) { stopCachingSource = source } label: {
+            Button(role: .destructive) { cardPrompt = .stopCaching(sourceID: source.id) } label: {
                 Label("source_cache_stop_action", systemImage: "stop.circle")
             }
         } else {
@@ -2530,7 +2518,11 @@ struct SourcesContentView: View {
             sourceAlert = .appleMusicRemoval(source)
             return
         }
-        scheduleDelete(source)
+        if sourceStore.removalReachesOtherDevices(source) {
+            cardPrompt = .removeEverywhere(sourceID: source.id)
+        } else {
+            scheduleDelete(source)
+        }
     }
 
     private func scheduleDelete(_ source: MusicSource) {

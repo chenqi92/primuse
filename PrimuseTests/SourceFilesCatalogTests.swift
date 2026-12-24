@@ -205,6 +205,46 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "folder action from catalog")
     }
 
+    /// 文件页上看着没入库的文件:曲库里确实没有才删;读不了时报错、文件不动;其实有歌时把歌交回去,不只删掉文件。
+    func testDeletingAFileAsksTheLibraryBeforeTreatingItAsUnlisted() async throws {
+        let prefix = "source-file-delete"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let music = directory.appendingPathComponent("disk", isDirectory: true)
+        let live = music.appendingPathComponent("Music/Live", isDirectory: true)
+        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
+        for name in ["set.flac", "loose.flac"] { try Data("audio".utf8).write(to: live.appendingPathComponent(name)) }
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: live.appendingPathComponent(name).path) }
+        let source = MusicSource(id: Self.sourceA, name: "Disk", type: .local, basePath: music.path)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in
+            LocalFileSource(sourceID: source.id, basePath: music)
+        })
+        let operations = SourceFolderOperations(
+            sourceManager: manager, scanService: AppServices.shared.scanService, library: library,
+            sourcesStore: SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources")),
+            player: AudioPlayerService(sourceManager: manager, library: library, activateAudioSession: { _ in })
+        )
+
+        let mirror = try XCTUnwrap(library.catalogHost?.mirror)
+        mirror.setReadable(false)
+        for name in ["set.flac", "loose.flac"] {
+            do {
+                _ = try await operations.deleteUnlisted(file: "/Music/Live/\(name)", in: source)
+                XCTFail("\(name): refused while the library cannot be read")
+            } catch SourceFolderActionHoldError.libraryNotReady {}
+            XCTAssertTrue(exists(name))
+        }
+
+        mirror.setReadable(true)
+        try await waitUntil("library readable") { library.lookupOutsideTheModel != nil }
+        let tracks = try await operations.deleteUnlisted(file: "/Music/Live/set.flac", in: source)
+        XCTAssertEqual(tracks.count, 2, "both CUE tracks come back for the caller to delete")
+        XCTAssertTrue(exists("set.flac"), "a file with songs is not deleted here")
+        let none = try await operations.deleteUnlisted(file: "/Music/Live/loose.flac", in: source)
+        XCTAssertEqual(none.map(\.id), [])
+        XCTAssertFalse(exists("loose.flac"))
+    }
+
     func testSourceFilePageAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("source-files-unloaded")
         let expected = try await loadedPicture(unloaded.source)

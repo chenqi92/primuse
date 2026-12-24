@@ -335,7 +335,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · कस्टम मेटाडेटा पुनर्प्राप्ति स्रोत";
 "ST-09 · Includes Connection Credentials" = "ST-09 · कनेक्शन क्रेडेंशियल शामिल हैं";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · 30 दिनों के भीतर पुनर्प्राप्ति योग्य";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · 7 दिनों के भीतर पुनर्प्राप्ति योग्य";
 "ST-10 · Accept any certificate this domain presents" = "ST-10 · यह डोमेन प्रस्तुत कोई भी प्रमाणपत्र स्वीकार करें";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · इन डोमेन के लिए SSL प्रमाणपत्र सिस्टम किचेन में नहीं हैं - आपने उन पर मैन्युअल रूप से भरोसा किया है";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · केवल इस डोमेन के लिए स्व-हस्ताक्षरित प्रमाणपत्रों पर भरोसा करें";
@@ -4001,6 +4000,11 @@
 "source_never_synced" = "अभी तक समन्वयित नहीं हुआ";
 "source_quick_sync" = "इंक्रीमेंटल स्कैन चल रहा है…";
 "source_remove_confirm_message" = "यह आपकी लाइब्रेरी से स्रोत और उसके गीत रिकॉर्ड को हटा देता है। स्थानीय और दूरस्थ फ़ाइलें प्रभावित नहीं होतीं.";
+"source_remove_everywhere_action" = "सभी डिवाइस से हटाएँ";
+"source_remove_synced_confirm_message" = "यह सोर्स iCloud से सिंक होता है। इसे हटाने पर यह उसी iCloud खाते वाले आपके दूसरे डिवाइस से भी, गानों के रिकॉर्ड सहित, हट जाएगा। सर्वर की फ़ाइलों पर असर नहीं पड़ेगा। अगर इसे सिर्फ़ यहाँ इस्तेमाल नहीं करना है, तो “इस डिवाइस पर बंद करें” चुनें।";
+"source_card_status_never_scanned_here" = "इस डिवाइस पर स्कैन नहीं हुआ; दूसरे डिवाइस पर इस्तेमाल में हो सकता है";
+"notice_source_removed_title" = "सोर्स दूसरे डिवाइस पर हटाया गया";
+"notice_source_removed_body" = "इस डिवाइस से भी %lld गाने हट गए। सर्वर की फ़ाइलें वैसी ही हैं। सोर्स को यहाँ और दूसरे डिवाइस पर वापस लाने के लिए “बहाल करें” पर टैप करें।";
 "source_remove_confirm_title" = "यह संगीत स्रोत हटाएं?";
 "source_remove_managed_confirm_action" = "स्रोत हटाएं और प्रतियां हटाएं";
 "source_remove_managed_confirm_message" = "इससे स्रोत लाइब्रेरी से हटेगा और डिवाइस में जगह खाली करने के लिए Primuse में कॉपी की गई सभी फ़ाइलें मिटेंगी। मूल फ़ाइलें नहीं बदलेंगी; मिटाई गई प्रतियाँ वापस नहीं मिलेंगी।";

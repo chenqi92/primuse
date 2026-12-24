@@ -2434,7 +2434,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · 메타데이터 가져오기 사용자 지정 소스";
 "ST-09 · Includes Connection Credentials" = "ST-09 · 연결 자격 증명 포함";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · 30일 이내 복구 가능";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · 7일 이내 복구 가능";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · 이 도메인의 SSL 인증서는 시스템 키체인에 없으며, 수동으로 신뢰했습니다";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · 이 도메인의 자체 서명 인증서만 신뢰";
 "Scrape Entire Library" = "전체 라이브러리 가져오기";
@@ -3015,6 +3014,11 @@
 "source_remove_confirm_title" = "이 음악 소스를 제거할까요?";
 "source_remove_named_format" = "‘%@’ 제거";
 "source_remove_confirm_message" = "소스와 곡 기록이 보관함에서 제거됩니다. 로컬 및 원격 파일은 영향을 받지 않습니다.";
+"source_remove_everywhere_action" = "모든 기기에서 삭제";
+"source_remove_synced_confirm_message" = "이 음악 소스는 iCloud로 동기화됩니다. 삭제하면 같은 iCloud 계정으로 로그인한 다른 기기에서도 삭제되고, 그 기기의 노래 기록도 함께 제거됩니다. 서버의 파일에는 영향이 없습니다. 이 기기에서만 사용하지 않으려면 ‘이 기기에서 끄기’를 선택하세요.";
+"source_card_status_never_scanned_here" = "이 기기에서는 아직 스캔하지 않음. 다른 기기에서 사용 중일 수 있음";
+"notice_source_removed_title" = "다른 기기에서 음악 소스가 삭제됨";
+"notice_source_removed_body" = "이 기기의 노래 %lld곡도 함께 제거되었습니다. 서버의 파일은 그대로입니다. ‘복원’을 누르면 다른 기기에서도 다시 나타납니다.";
 "source_remove_managed_confirm_title" = "음악 소스를 제거하고 복사본을 삭제할까요?";
 "source_remove_managed_confirm_action" = "소스 제거 및 복사본 삭제";
 "source_remove_managed_confirm_message" = "보관함에서 이 음악 소스를 제거하고 기기 저장 공간을 확보하기 위해 Primuse에 복사된 모든 파일을 삭제합니다. 원본 파일에는 영향을 주지 않으며 삭제된 복사본은 복구할 수 없습니다.";

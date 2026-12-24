@@ -335,7 +335,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · แหล่งที่มาของการเรียกเมทาดาทาที่กำหนดเอง";
 "ST-09 · Includes Connection Credentials" = "ST-09 · รวมข้อมูลรับรองการเชื่อมต่อ";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · กู้คืนได้ภายใน 30 วัน";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · กู้คืนได้ภายใน 7 วัน";
 "ST-10 · Accept any certificate this domain presents" = "ST-10 · ยอมรับใบรับรองใดๆ ที่โดเมนนี้นำเสนอ";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · ใบรับรอง SSL สำหรับโดเมนเหล่านี้ไม่อยู่ในพวงกุญแจระบบ — คุณเชื่อถือใบรับรองด้วยตนเอง";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · เชื่อถือใบรับรองที่ลงนามด้วยตนเองสำหรับโดเมนนี้เท่านั้น";
@@ -4001,6 +4000,11 @@
 "source_never_synced" = "ยังไม่ได้ซิงค์";
 "source_quick_sync" = "กำลังสแกนเฉพาะส่วนที่เปลี่ยนแปลง…";
 "source_remove_confirm_message" = "การดำเนินการนี้จะลบแหล่งที่มาและบันทึกเพลงออกจากคลังเพลงของคุณ ไฟล์ในเครื่องและระยะไกลจะไม่ได้รับผลกระทบ";
+"source_remove_everywhere_action" = "ลบจากอุปกรณ์ทั้งหมด";
+"source_remove_synced_confirm_message" = "แหล่งเพลงนี้ซิงค์ผ่าน iCloud เมื่อลบแล้ว แหล่งเพลงและรายการเพลงจะถูกลบออกจากอุปกรณ์อื่นที่ใช้บัญชี iCloud เดียวกันด้วย ไฟล์บนเซิร์ฟเวอร์จะไม่ได้รับผลกระทบ หากไม่ต้องการใช้เฉพาะบนเครื่องนี้ ให้เลือก “ปิดใช้ในอุปกรณ์นี้”";
+"source_card_status_never_scanned_here" = "ยังไม่ได้สแกนบนอุปกรณ์นี้ อาจใช้งานอยู่บนอุปกรณ์อื่น";
+"notice_source_removed_title" = "แหล่งเพลงถูกลบบนอุปกรณ์อื่น";
+"notice_source_removed_body" = "เพลง %lld เพลงถูกลบออกจากอุปกรณ์นี้ด้วย ไฟล์บนเซิร์ฟเวอร์ไม่มีการเปลี่ยนแปลง แตะ “กู้คืน” เพื่อนำแหล่งเพลงกลับมาทั้งที่นี่และบนอุปกรณ์อื่น";
 "source_remove_confirm_title" = "ลบแหล่งเพลงนี้ออกหรือไม่";
 "source_remove_managed_confirm_action" = "ลบแหล่งที่มาและลบสำเนา";
 "source_remove_managed_confirm_message" = "การดำเนินการนี้จะนำแหล่งข้อมูลออกจากคลังและลบไฟล์ทั้งหมดที่คัดลอกเข้า Primuse เพื่อคืนพื้นที่ในอุปกรณ์ ไฟล์ต้นฉบับไม่ได้รับผลกระทบ แต่สำเนาที่ลบแล้วจะกู้คืนไม่ได้";

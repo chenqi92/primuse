@@ -63,4 +63,22 @@ extension SourcesStore {
         cachedEnabledSourceIDs = ids
         return ids
     }
+
+    static func sourceClock(_ source: MusicSource) -> Date {
+        MusicSourceLifecyclePolicy.lifecycleClock(source)
+    }
+
+    /// 本机落盘用 ISO-8601 整秒, CloudKit 载荷带小数秒: 重启之后同一条记录的
+    /// 时间戳就差那么一点。比较「是不是同一份」时把一秒以内的差别抹掉。
+    static func isSameIgnoringSubsecondDates(_ lhs: MusicSource, _ rhs: MusicSource) -> Bool {
+        func snapped(_ date: Date?, to reference: Date?) -> Date? {
+            guard let date, let reference, abs(date.timeIntervalSince(reference)) < 1 else { return date }
+            return reference
+        }
+        var normalized = lhs
+        normalized.modifiedAt = snapped(lhs.modifiedAt, to: rhs.modifiedAt) ?? lhs.modifiedAt
+        normalized.deletedAt = snapped(lhs.deletedAt, to: rhs.deletedAt)
+        normalized.restoredAt = snapped(lhs.restoredAt, to: rhs.restoredAt)
+        return normalized == rhs
+    }
 }

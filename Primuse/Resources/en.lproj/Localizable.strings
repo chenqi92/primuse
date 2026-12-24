@@ -2837,6 +2837,11 @@
 "source_remove_confirm_title" = "Remove This Music Source?";
 "source_remove_named_format" = "Remove “%@”";
 "source_remove_confirm_message" = "This removes the source and its song records from your library. Local and remote files are not affected.";
+"source_remove_everywhere_action" = "Delete from All Devices";
+"source_remove_synced_confirm_message" = "This source syncs through iCloud. Deleting it also removes it, and its song records, from your other devices signed in to the same iCloud account. Files on the server aren’t affected. If you only want to stop using it here, choose Disable on This Device.";
+"source_card_status_never_scanned_here" = "Not scanned on this device; may be in use on another";
+"notice_source_removed_title" = "Source Deleted on Another Device";
+"notice_source_removed_body" = "%lld songs were removed from this device as well. Files on the server weren’t touched. Tap Restore to bring the source back, here and on your other devices.";
 "source_remove_managed_confirm_title" = "Remove Source and Delete Copied Files?";
 "source_remove_managed_confirm_action" = "Remove Source and Delete Copies";
 "source_remove_managed_confirm_message" = "This removes the source from your library and deletes all files copied into Primuse to free device storage. Original files are not affected; deleted copies cannot be recovered.";

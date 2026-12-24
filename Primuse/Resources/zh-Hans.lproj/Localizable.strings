@@ -2449,7 +2449,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · 元数据刮削自定义源";
 "ST-09 · Includes Connection Credentials" = "ST-09 · 包含连接凭据";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · 30 天内可恢复";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · 7 天内可恢复";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · 这些域名的 SSL 证书不在系统钥匙串里,你已手动信任";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · 仅信任该域名的自签证书";
 "Scrape Entire Library" = "全库刮削";
@@ -3121,6 +3120,11 @@
 "source_remove_confirm_title" = "移除此音乐源？";
 "source_remove_named_format" = "移除“%@”";
 "source_remove_confirm_message" = "会从资料库移除该源及其歌曲记录，本地和远端文件不受影响。";
+"source_remove_everywhere_action" = "从所有设备删除";
+"source_remove_synced_confirm_message" = "这个音乐源通过 iCloud 同步。删除后，登录同一 iCloud 账号的其他设备也会删除它，那些设备上的歌曲记录会一起移除；服务器上的文件不受影响。如果只是这台设备不用它，请选「在这台设备上禁用」。";
+"source_card_status_never_scanned_here" = "这台设备还没扫描，其他设备可能在用";
+"notice_source_removed_title" = "音乐源已在其他设备上删除";
+"notice_source_removed_body" = "这台设备上的 %lld 首歌也一起移除了，服务器上的文件没有动。点「恢复」可以找回，其他设备上也会重新出现。";
 "source_remove_managed_confirm_title" = "移除音乐源并删除复制文件？";
 "source_remove_managed_confirm_action" = "移除音乐源并删除复制文件";
 "source_remove_managed_confirm_message" = "会从资料库移除此音乐源，并删除所有复制到 Primuse 的文件以释放设备空间。原始文件不受影响；复制文件删除后无法恢复。";

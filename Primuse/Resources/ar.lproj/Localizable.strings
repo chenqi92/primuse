@@ -335,7 +335,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · مصادر استخراج البيانات الوصفية المخصصة";
 "ST-09 · Includes Connection Credentials" = "ST-09 · يتضمن بيانات الاتصال";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · قابل للاسترداد خلال 30 يومًا";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · قابل للاسترداد خلال 7 أيام";
 "ST-10 · Accept any certificate this domain presents" = "ST-10 · قبول أي شهادة يقدمها هذا النطاق";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · شهادات SSL لهذه النطاقات ليست موجودة في سلسلة مفاتيح النظام — لقد وثقت بها يدويًا";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · الثقة بالشهادات الموقعة ذاتيًا لهذا النطاق فقط";
@@ -4001,6 +4000,11 @@
 "source_never_synced" = "لم تتم المزامنة بعد";
 "source_quick_sync" = "جارٍ إجراء فحص تزايدي…";
 "source_remove_confirm_message" = "يؤدي هذا إلى إزالة المصدر وسجلات الأغاني الخاصة به من مكتبتك. لا تتأثر الملفات المحلية والبعيدة.";
+"source_remove_everywhere_action" = "حذف من جميع الأجهزة";
+"source_remove_synced_confirm_message" = "تتم مزامنة هذا المصدر عبر iCloud. عند حذفه سيُزال أيضًا مع سجلات أغانيه من أجهزتك الأخرى المسجّلة بحساب iCloud نفسه. لن تتأثر الملفات على الخادم. إذا كنت لا تريد استخدامه هنا فقط، فاختر «تعطيل على هذا الجهاز».";
+"source_card_status_never_scanned_here" = "لم يُفحص على هذا الجهاز، وقد يكون مستخدمًا على جهاز آخر";
+"notice_source_removed_title" = "حُذف المصدر من جهاز آخر";
+"notice_source_removed_body" = "أُزيلت %lld أغنية من هذا الجهاز أيضًا، ولم تتغير الملفات على الخادم. اضغط «استعادة» لإرجاع المصدر هنا وعلى أجهزتك الأخرى.";
 "source_remove_confirm_title" = "إزالة مصدر الموسيقى هذا؟";
 "source_remove_managed_confirm_action" = "إزالة المصدر وحذف النسخ";
 "source_remove_managed_confirm_message" = "يُزيل هذا المصدر من مكتبتك ويحذف جميع الملفات المنسوخة إلى Primuse لتحرير مساحة الجهاز. لا تتأثر الملفات الأصلية؛ ولا يمكن استعادة النسخ المحذوفة.";

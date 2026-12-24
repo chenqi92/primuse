@@ -386,15 +386,22 @@ struct SourceFileDetailSheet: View {
         isWorking = true
         Task { @MainActor in
             defer { isWorking = false }
-            if songs.isEmpty {
+            var known = songs
+            if known.isEmpty {
+                // 打开时没读到歌不等于没入库:先问清楚曲库,读不了就不删。
+                let operations = SourceFolderOperations(
+                    sourceManager: sourceManager, scanService: scanService, library: library,
+                    sourcesStore: sourcesStore, player: player
+                )
                 do {
-                    try await sourceManager.connector(for: source).deleteFile(at: file.entry.path)
+                    known = try await operations.deleteUnlisted(file: file.entry.path, in: source)
                 } catch {
                     errorMessage = error.localizedDescription
                     return
                 }
-            } else {
-                let current = songs.map { library.song(id: $0.id) ?? $0 }
+            }
+            if !known.isEmpty {
+                let current = known.map { library.song(id: $0.id) ?? $0 }
                 if let playing = player.currentSong, current.contains(where: { $0.id == playing.id }) {
                     await player.next()
                 }

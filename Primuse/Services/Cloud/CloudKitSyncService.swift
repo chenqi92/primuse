@@ -49,7 +49,7 @@ final class CloudKitSyncService {
     // MARK: - Collaborators
 
     let library: MusicLibrary
-    private let sourcesStore: SourcesStore
+    let sourcesStore: SourcesStore
     private let radioStationsStore: RadioStationsStore
     private let scraperConfigStore: ScraperConfigStore
     private let scraperSettingsStore: ScraperSettingsStore
@@ -79,7 +79,7 @@ final class CloudKitSyncService {
     /// 时复用 server changeTag,否则 saveRecord 每次都被 server 当成 insert,
     /// 触发 "record to insert already exists" (CKError.serverRecordChanged)
     /// 死循环。
-    private var systemFieldsCache: [String: Data] = [:]
+    private(set) var systemFieldsCache: [String: Data] = [:]
     private var systemFieldsCacheLoaded = false
     /// 缓存是整份字典一次编码写盘的。逐条记录都写一遍, 首次同步拉下 N 条记录
     /// 就要写 N 份越来越大的字典, 写入量随记录数平方增长 —— 新设备装好几分钟
@@ -253,7 +253,7 @@ extension CloudKitSyncService {
         RecordType.libraryReview, RecordType.songTagEdit, RecordType.songTagEditCover,
     ]
 
-    private static let deferredRecordChangesKey = "primuse.cloudSync.deferredRecordChanges"
+    static let deferredRecordChangesKey = "primuse.cloudSync.deferredRecordChanges"
     private static let deferredRecordChangesLimit = 20_000
 
     #if !os(tvOS)
@@ -648,7 +648,7 @@ extension CloudKitSyncService {
         // while sync or the sources channel is disabled.
         // 只补传服务器还没确认过的那一次删除: 已确认的也每次重传, 任何一台设备
         // 启动一次, 其它设备就得把全部墓碑(实测 40 条)再收一遍。
-        sourcesChanged(ids: unacknowledgedSourceDeletionIDs())
+        sourcesChanged(ids: unacknowledgedSourceDeletionIDs() + sourceIDsMissingFromServer())
         // 同步没在跑时本机改过的电台同理：每次 start 都补，与只做一次的首次上传无关。
         // 仍是先拉后推，拉到的远端改动按修改时间与补传的记录比较。
         flushDeferredRadioStationChanges()
@@ -2074,7 +2074,7 @@ extension CloudKitSyncService {
         }
     }
 
-    private func recordID(recordType: String, id: String) -> CKRecord.ID {
+    func recordID(recordType: String, id: String) -> CKRecord.ID {
         // 共享 record 进 family zone (启用家庭共享时), 个人 record 始终 PrimuseSync。
         // 「我喜欢」playlist 按 id 例外仍走 PrimuseSync。
         CKRecord.ID(recordName: "\(recordType)/\(id)",
@@ -2315,7 +2315,7 @@ extension CloudKitSyncService {
     // hand the engine an existing-record handle so the save is recognised as
     // an update.
 
-    private func loadSystemFieldsCacheIfNeeded() {
+    func loadSystemFieldsCacheIfNeeded() {
         guard !systemFieldsCacheLoaded else { return }
         systemFieldsCacheLoaded = true
         stateWriter.drain()
@@ -2670,11 +2670,11 @@ extension CloudKitSyncService {
     /// systemFieldsCache 的 key。必须带上 ownerName + zoneName: 同一条 record 在
     /// 启用/关闭家庭共享时会在 PrimuseSync ↔ PrimuseFamily 之间迁移, 只用
     /// recordName 做 key 会让两个 zone 的同 id 记录共用一个 etag 槽。
-    private nonisolated static func systemFieldsKey(for recordID: CKRecord.ID) -> String {
+    nonisolated static func systemFieldsKey(for recordID: CKRecord.ID) -> String {
         "\(recordID.zoneID.ownerName)|\(recordID.zoneID.zoneName)|\(recordID.recordName)"
     }
 
-    private nonisolated static func legacySystemFieldsKeys(for recordID: CKRecord.ID) -> [String] {
+    nonisolated static func legacySystemFieldsKeys(for recordID: CKRecord.ID) -> [String] {
         [
             "\(recordID.zoneID.zoneName)/\(recordID.recordName)",
             recordID.recordName

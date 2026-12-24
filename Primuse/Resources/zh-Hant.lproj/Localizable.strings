@@ -2335,7 +2335,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · 中繼資料刮削自訂源";
 "ST-09 · Includes Connection Credentials" = "ST-09 · 包含連線憑證";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · 30 天內可還原";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · 7 天內可還原";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · 這些網域的 SSL 憑證不在系統 Keychain 裡，你已手動信任";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · 僅信任該網域的自簽憑證";
 "Scrape Entire Library" = "全庫刮削";
@@ -3005,6 +3004,11 @@
 "source_remove_confirm_title" = "移除此音樂來源？";
 "source_remove_named_format" = "移除「%@」";
 "source_remove_confirm_message" = "會從資料庫移除該來源及其歌曲記錄，本機和遠端檔案不受影響。";
+"source_remove_everywhere_action" = "從所有裝置刪除";
+"source_remove_synced_confirm_message" = "這個音樂來源透過 iCloud 同步。刪除後，登入同一 iCloud 帳號的其他裝置也會刪除它，那些裝置上的歌曲記錄會一併移除；伺服器上的檔案不受影響。如果只是這台裝置不使用它，請選「在這台裝置上停用」。";
+"source_card_status_never_scanned_here" = "這台裝置尚未掃描，其他裝置可能正在使用";
+"notice_source_removed_title" = "音樂來源已在其他裝置上刪除";
+"notice_source_removed_body" = "這台裝置上的 %lld 首歌也一併移除了，伺服器上的檔案沒有變動。點「還原」可以找回，其他裝置上也會重新出現。";
 "source_remove_managed_confirm_title" = "移除音樂來源並刪除複製檔案？";
 "source_remove_managed_confirm_action" = "移除音樂來源並刪除複製檔案";
 "source_remove_managed_confirm_message" = "會從資料庫移除此音樂來源，並刪除所有複製到 Primuse 的檔案以釋放裝置空間。原始檔案不受影響；複製檔案刪除後無法復原。";

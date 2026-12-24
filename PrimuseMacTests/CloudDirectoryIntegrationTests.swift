@@ -28,6 +28,20 @@ final class CloudDirectoryIntegrationTests: XCTestCase {
         XCTAssertTrue(quiet.changedParentPaths.isEmpty && quiet.deletedStableKeys.isEmpty)
     }
 
+    /// 目录树里同一个文件夹只有一行:网盘重复返回、或同一层被读回两次,都不能再插一份相同的行。
+    func testFolderTreeNeverListsTheSameFolderTwice() {
+        func item(_ path: String, isDirectory: Bool = true) -> RemoteFileItem {
+            RemoteFileItem(name: String(path.split(separator: "/").last ?? ""), path: path, isDirectory: isDirectory,
+                           size: 0, modifiedDate: nil)
+        }
+        let root = MacDirTreeRow.rows(from: [item("/b"), item("/a"), item("/b"), item("/c.mp3", isDirectory: false)], depth: 0)
+        XCTAssertEqual(root.map(\.id), ["/a", "/b"])
+        let children = MacDirTreeRow.rows(from: [item("/a/2"), item("/a/1"), item("/a")], depth: 1, excluding: root)
+        XCTAssertEqual(children.map(\.id), ["/a/1", "/a/2"])
+        XCTAssertEqual(children.map(\.depth), [1, 1])
+        XCTAssertTrue(MacDirTreeRow.rows(from: [item("/a/1")], depth: 1, excluding: root + children).isEmpty)
+    }
+
     func testDirectoryReuseKeepsIndexedIDsAndFallsBackIfCatalogIsMissing() async throws {
         let scanner = ConnectorScanner(connector: U115Source(sourceID: "fixture"), sourceID: "fixture")
         let item = RemoteFileItem(name: "media.mp3", path: "item", isDirectory: false, size: 4,

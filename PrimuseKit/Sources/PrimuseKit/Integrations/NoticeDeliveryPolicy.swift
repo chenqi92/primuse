@@ -55,6 +55,10 @@ public enum NoticeDeliveryPolicy {
             guard context.isApplicationActive else { return .systemNotification(isPassive: false) }
             return draft.category.showsOwnResultInApp ? .recordOnly : banner
         case .needsAction:
+            // 不响:多半是用户自己刚在另一台设备上删的。但歌一下子全没了,在前台时一定要当场说明。
+            if draft.category == .sourceRemovedElsewhere {
+                return context.isApplicationActive ? banner : .systemNotification(isPassive: true)
+            }
             if draft.isUserInitiated || draft.category.alertsWhoeverStarted {
                 guard context.isApplicationActive else { return .systemNotification(isPassive: false) }
                 // 登录失效在前台时已经有登录弹窗,不再叠一条提示。
@@ -73,7 +77,9 @@ public enum NoticeDeliveryPolicy {
     /// 同一件事(`NoticeDraft.coalescingKey`)发过系统通知之后多久不再发:要处理的问题一天一次,
     /// 完成与失败 5 分钟。
     public static func repeatInterval(for draft: NoticeDraft) -> TimeInterval {
-        switch draft.category.urgency {
+        // 删了、恢复、又删了是几件事,不按「每天一次」合并。
+        if draft.category == .sourceRemovedElsewhere { return UserNotificationPolicy.repeatInterval(for: .failure) }
+        return switch draft.category.urgency {
         case .needsAction: UserNotificationPolicy.repeatInterval(for: .actionRequired)
         case .completed: UserNotificationPolicy.repeatInterval(for: .completion)
         case .failed, .paused: UserNotificationPolicy.repeatInterval(for: .failure)

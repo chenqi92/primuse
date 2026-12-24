@@ -1,0 +1,91 @@
+          "包括打开专辑页和「智能功能」设置、从后台回到 App，以及睡眠定时快要结束时。"
+          "This covers opening albums, returning to the app and sleep timers about to end."
+          "包括打開專輯頁和「智慧功能」設定、從背景回到 App，以及睡眠定時快要結束時。"
+          "Beim Öffnen von Alben, der Rückkehr zur App und ablaufendem Sleeptimer."
+          "À l’ouverture d’un album, au retour dans l’app et en fin de minuterie de sommeil."
+          "Al abrir álbumes, volver a la app o cuando el temporizador está por terminar."
+          "Ao abrir álbuns, voltar ao app ou quando o temporizador está para acabar."
+          "アルバムを開くとき、アプリに戻ったとき、スリープタイマーの終了間際が対象です。"
+          "앨범을 열 때, 앱으로 돌아올 때, 취침 타이머가 끝나 갈 때가 해당합니다."
+          "يشمل ذلك فتح الألبومات والعودة إلى التطبيق واقتراب انتهاء مؤقت النوم."
+          "इनमें एल्बम खोलना, ऐप पर लौटना और स्लीप टाइमर का खत्म होने वाला होना शामिल है।"
+          "Dotyczy otwierania albumów, powrotu do aplikacji i kończącego się zegara snu."
+          "Это касается открытия альбомов, возврата в приложение и конца таймера сна."
+          "ครอบคลุมการเปิดอัลบั้ม การกลับมาที่แอป และตอนตัวตั้งเวลาปิดใกล้หมด"
+          "Albüm açma, uygulamaya dönme ve uyku zamanlayıcısının bitmesine yakın durumları kapsar."
+          "Це стосується відкриття альбомів, повернення до програми й кінця таймера сну."
+        ]
+      }
+    },
+    {
+      "id": "sourcedelete",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "affectedBuild": "152",
+      "text": {
+        "zh-Hans": [
+          "删除音乐源前会说明影响",
+          "音乐源通过 iCloud 同步，在一台设备上删除，其他设备也会一起删除。现在删除前会写明，也可以只在这台设备上禁用。其他设备删掉了正在用的音乐源时，会收到提示，点「恢复」就能找回并重新扫描。"
+        ],
+        "en": [
+          "A warning before you delete a source",
+          "Deleting a synced source removes it from all your devices. You can now disable it on one device instead. If another device deletes yours, tap Restore."
+        ],
+        "zh-Hant": [
+          "刪除音樂來源前會說明影響",
+          "音樂來源透過 iCloud 同步，在一台裝置上刪除，其他裝置也會一併刪除。現在刪除前會寫明，也可以只在這台裝置上停用。其他裝置刪掉了正在使用的音樂來源時，會收到提示，點「還原」就能找回並重新掃描。"
+        ],
+        "de": [
+          "Hinweis vor dem Löschen einer Quelle",
+          "Synchronisierte Quellen verschwinden überall. Du kannst sie nun nur hier deaktivieren. Löscht ein anderes Gerät eine, tippe auf „Wiederherstellen“."
+        ],
+        "fr": [
+          "Un avertissement avant de supprimer",
+          "Une source synchronisée disparaît partout. Vous pouvez la désactiver ici seulement. Si un autre appareil la supprime, touchez Restaurer."
+        ],
+        "es-MX": [
+          "Aviso antes de eliminar una fuente",
+          "Una fuente sincronizada se quita de todos tus dispositivos. Ahora puedes desactivarla solo en uno. Si otro la elimina, toca Restaurar."
+        ],
+        "pt-BR": [
+          "Aviso antes de apagar uma fonte",
+          "Uma fonte sincronizada some de todos os dispositivos. Agora dá para desativá-la só em um. Se outro dispositivo a apagar, toque em Restaurar."
+        ],
+        "ja": [
+          "音楽ソースを削除する前に影響を説明",
+          "同期しているソースを削除すると、すべてのデバイスから消えます。このデバイスだけで無効にすることもできます。ほかのデバイスで削除されたときは通知が届き、「復元」で戻せます。"
+        ],
+        "ko": [
+          "음악 소스를 삭제하기 전에 안내",
+          "동기화되는 소스를 삭제하면 모든 기기에서 사라집니다. 이제 이 기기에서만 끌 수도 있습니다. 다른 기기에서 삭제하면 알림이 오고 ‘복원’으로 되돌릴 수 있습니다."
+        ],
+        "ar": [
+          "تنبيه قبل حذف مصدر",
+          "يُزال المصدر المتزامن من جميع أجهزتك. يمكنك الآن تعطيله على جهاز واحد فقط. وإذا حذفه جهاز آخر، فاضغط «استعادة»."
+        ],
+        "hi": [
+          "सोर्स हटाने से पहले चेतावनी",
+          "सिंक किया सोर्स सभी डिवाइस से हट जाता है। अब उसे सिर्फ़ एक डिवाइस पर बंद कर सकते हैं। दूसरा डिवाइस उसे हटा दे, तो “बहाल करें” पर टैप करें।"
+        ],
+        "pl": [
+          "Ostrzeżenie przed usunięciem źródła",
+          "Synchronizowane źródło znika ze wszystkich urządzeń. Teraz możesz je wyłączyć tylko na jednym. Gdy usunie je inne urządzenie, stuknij „Przywróć”."
+        ],
+        "ru": [
+          "Предупреждение перед удалением",
+          "Синхронизируемый источник исчезает со всех устройств. Теперь его можно выключить только на одном. Если его удалит другое, нажмите «Восстановить»."
+        ],
+        "th": [
+          "เตือนก่อนลบแหล่งเพลง",
+          "แหล่งเพลงที่ซิงค์จะหายจากทุกอุปกรณ์ ตอนนี้เลือกปิดใช้เฉพาะเครื่องเดียวได้ หากอุปกรณ์อื่นลบไป ให้แตะ “กู้คืน”"
+        ],
+        "tr": [
+          "Kaynağı silmeden önce uyarı",
+          "Eşzamanlanan kaynak tüm cihazlardan kalkar. Artık yalnızca bir cihazda devre dışı bırakabilirsiniz. Başka cihaz silerse “Geri yükle”ye dokunun."
+        ],
+        "uk": [
+          "Попередження перед видаленням",
+          "Синхронізоване джерело зникає з усіх пристроїв. Тепер його можна вимкнути лише на одному. Якщо його видалить інший, натисніть «Відновити»."

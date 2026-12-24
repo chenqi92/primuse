@@ -52,6 +52,27 @@ struct MusicSourceLifecyclePolicyTests {
         #expect(MusicSourceLifecyclePolicy.winner(local: tombstone, remote: active) == .remote)
     }
 
+    @Test("Restoring wins even when the deletion was stamped by a clock that runs ahead")
+    func restoreWinsOverAFastClock() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        for deletedAt in [now.addingTimeInterval(-5), now, now.addingTimeInterval(120)] {
+            let tombstone = MusicSource(
+                id: "source", name: "NAS", type: .synology, modifiedAt: deletedAt, isDeleted: true, deletedAt: deletedAt
+            )
+            let restoredAt = MusicSourceLifecyclePolicy.eventDate(now: now, after: deletedAt)
+            let active = MusicSource(id: "source", name: "NAS", type: .synology, modifiedAt: restoredAt, restoredAt: restoredAt)
+            #expect(MusicSourceLifecyclePolicy.isExplicitRestore(active, after: MusicSourceDeletionRecord(tombstone: tombstone)))
+            #expect(MusicSourceLifecyclePolicy.winner(local: active, remote: tombstone) == .local)
+
+            // 恢复以后又在时钟准的设备上删掉:这一次删除也要算数。
+            let deletedAgain = MusicSourceLifecyclePolicy.eventDate(now: now, after: restoredAt)
+            #expect(MusicSourceLifecyclePolicy.shouldSuppress(
+                active: active, with: MusicSourceDeletionRecord(id: "source", deletedAt: deletedAgain)
+            ))
+        }
+        #expect(MusicSourceLifecyclePolicy.eventDate(now: now, after: nil) == now)
+    }
+
     @Test("An unrelated new source is not suppressed by old deletions")
     func unrelatedBaiduSourceRemainsActive() {
         let deletedAt = Date(timeIntervalSince1970: 100)

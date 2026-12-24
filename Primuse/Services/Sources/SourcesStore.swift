@@ -24,6 +24,8 @@ final class SourcesStore {
     @ObservationIgnored var cachedLiveSources: [MusicSource]?
     @ObservationIgnored var cachedEnabledSourceIDs: Set<String>?
     private(set) var hasCompleteSnapshot = true
+    /// 启动时 `sources.json` 在、却没读出来,还没处理(见 `SourcesFileRescue`)。
+    @ObservationIgnored private var isStoreUnread = false
 
     /// Deletion evidence lives independently from user-facing source rows so a
     /// permanent prune cannot make an old CloudKit record eligible to restore.
@@ -124,6 +126,7 @@ final class SourcesStore {
 
         load()
         loadSourceDeletions()
+        adoptSourcesLeftAside()
         migrateSourceTombstonesIntoDeletionLedger()
         reconcileSourcesWithDeletionLedger()
         pruneForeignDeviceLocalSources()
@@ -300,7 +303,7 @@ extension SourcesStore {
         if !stamped.isDeleted,
            let deletion = sourceDeletionRecord(id: stamped.id),
            !MusicSourceLifecyclePolicy.isExplicitRestore(stamped, after: deletion) {
-            stamped.restoredAt = now
+            stamped.restoredAt = MusicSourceLifecyclePolicy.eventDate(now: now, after: deletion.deletedAt)
         }
         if !stamped.isDeleted {
             removeSourceDeletionRecord(id: stamped.id)
@@ -355,11 +358,13 @@ extension SourcesStore {
         guard let index = allSources.firstIndex(where: { $0.id == sourceID }) else {
             return false
         }
+        let clock = Self.sourceClock(allSources[index])
         mutate(&allSources[index])
         let selectedDirectories = Set(allSources[index].scannedDirectories)
         allSources[index].scannedDirectoryDisplayNames = allSources[index]
             .scannedDirectoryDisplayNames.filter { selectedDirectories.contains($0.key) }
-        allSources[index].modifiedAt = Date()
+        // 恢复时间可能比这台设备的现在还晚(删它的那台时钟走得快),改动总要排在它后面。
+        allSources[index].modifiedAt = max(Date(), clock.addingTimeInterval(0.001))
         return true
     }
 
@@ -430,6 +435,9 @@ extension SourcesStore {
     /// that point every coalesced update writes straight through instead of
     /// arming a window nothing will close.
     func setSceneBackgrounded(_ isBackgrounded: Bool) {
+        // 开机后还没解锁时起的进程读不了文件;到了前台一定解锁了,存一次就会把那份读回来。
+        // 这种进程从没报过「进了后台」,要放在下面这道判断前面。
+        if !isBackgrounded, isStoreUnread { persist() }
         guard isSceneBackgrounded != isBackgrounded else { return }
         isSceneBackgrounded = isBackgrounded
         if isBackgrounded { flushCoalescedPersist() }
@@ -465,7 +473,7 @@ extension SourcesStore {
             changed = true
         }
         guard changed else { return }
-        allSources[index].modifiedAt = Date()
+        allSources[index].modifiedAt = max(Date(), Self.sourceClock(allSources[index]).addingTimeInterval(0.001))
         persist()
         notifyChanged([sourceID])
     }
@@ -510,7 +518,7 @@ extension SourcesStore {
         guard let index = allSources.firstIndex(where: { $0.id == id }) else { return }
         permanentDeletionFailureIDs.remove(id)
         allSources[index].isDeleted = true
-        let deletedAt = Date()
+        let deletedAt = MusicSourceLifecyclePolicy.eventDate(after: allSources[index].restoredAt)
         allSources[index].deletedAt = deletedAt
         allSources[index].modifiedAt = deletedAt
         let tombstone = allSources[index]
@@ -532,7 +540,7 @@ extension SourcesStore {
         guard !permanentDeletionInProgressIDs.contains(id),
               let index = allSources.firstIndex(where: { $0.id == id }) else { return }
         permanentDeletionFailureIDs.remove(id)
-        let restoredAt = Date()
+        let restoredAt = MusicSourceLifecyclePolicy.eventDate(after: allSources[index].deletedAt)
         allSources[index].isDeleted = false
         allSources[index].deletedAt = nil
         allSources[index].restoredAt = restoredAt
@@ -547,8 +555,8 @@ extension SourcesStore {
         guard !permanentDeletionInProgressIDs.contains(id),
               var source = allSources.first(where: { $0.id == id }) else { return false }
         source.isDeleted = false
+        source.restoredAt = MusicSourceLifecyclePolicy.eventDate(after: source.deletedAt)
         source.deletedAt = nil
-        source.restoredAt = Date()
         try addDurably(source)
         permanentDeletionFailureIDs.remove(id)
         return true
@@ -996,6 +1004,8 @@ extension SourcesStore {
 
     private func persistDeviceSettings() {
         publishKeychainOptOuts()
+        // 音源那份没读出来时,这份多半也没读出来,不能拿空的盖掉;读回来以后重读一遍。
+        guard !isStoreUnread else { return }
         do {
             try deviceSettings.encoded().write(to: deviceSettingsURL, options: .atomic)
         } catch {
@@ -1043,24 +1053,6 @@ extension SourcesStore {
         )
     }
 
-    private static func sourceClock(_ source: MusicSource) -> Date {
-        MusicSourceLifecyclePolicy.lifecycleClock(source)
-    }
-
-    /// 本机落盘用 ISO-8601 整秒, CloudKit 载荷带小数秒: 重启之后同一条记录的
-    /// 时间戳就差那么一点。比较「是不是同一份」时把一秒以内的差别抹掉。
-    private static func isSameIgnoringSubsecondDates(_ lhs: MusicSource, _ rhs: MusicSource) -> Bool {
-        func snapped(_ date: Date?, to reference: Date?) -> Date? {
-            guard let date, let reference, abs(date.timeIntervalSince(reference)) < 1 else { return date }
-            return reference
-        }
-        var normalized = lhs
-        normalized.modifiedAt = snapped(lhs.modifiedAt, to: rhs.modifiedAt) ?? lhs.modifiedAt
-        normalized.deletedAt = snapped(lhs.deletedAt, to: rhs.deletedAt)
-        normalized.restoredAt = snapped(lhs.restoredAt, to: rhs.restoredAt)
-        return normalized == rhs
-    }
-
     @discardableResult
     private func recordSourceDeletion(tombstone: MusicSource) -> Bool {
         recordSourceDeletion(MusicSourceDeletionRecord(tombstone: tombstone))
@@ -1091,14 +1083,12 @@ extension SourcesStore {
         persistSourceDeletions()
     }
 
-    private func loadSourceDeletions() {
-        guard let data = try? Data(contentsOf: sourceDeletionsURL) else {
-            sourceDeletionRecords = []
-            return
-        }
+    private func loadSourceDeletions(merging: Bool = false) {
+        if !merging { sourceDeletionRecords = [] }
+        guard let data = try? Data(contentsOf: sourceDeletionsURL) else { return }
         do {
             let decoded = try decoder.decode([MusicSourceDeletionRecord].self, from: data)
-            var merged: [String: MusicSourceDeletionRecord] = [:]
+            var merged = Dictionary(sourceDeletionRecords.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             for record in decoded {
                 merged[record.id] = MusicSourceLifecyclePolicy.coalescing(
                     current: merged[record.id],
@@ -1107,8 +1097,7 @@ extension SourcesStore {
             }
             sourceDeletionRecords = merged.values.sorted { $0.id < $1.id }
         } catch {
-            backupCorruptStore(at: sourceDeletionsURL, data: data, error: error)
-            sourceDeletionRecords = []
+            SourcesFileRescue.backUpCorruptFile(at: sourceDeletionsURL, data: data, error: error)
         }
     }
 
@@ -1262,6 +1251,8 @@ extension SourcesStore {
         // let the first add/upsert write a fresh sources.json.
         guard let data = try? Data(contentsOf: storeURL) else {
             hasCompleteSnapshot = !FileManager.default.fileExists(atPath: storeURL.path)
+            isStoreUnread = !hasCompleteSnapshot
+            if isStoreUnread { plog("⚠️ sources.json exists but could not be read") }
             allSources = []
             return
         }
@@ -1277,9 +1268,9 @@ extension SourcesStore {
             // make the loss permanent. Try a per-element tolerant decode first
             // so one bad row only drops that row, and back up the original
             // bytes before anything else can clobber them.
-            backupCorruptStore(at: storeURL, data: data, error: error)
+            SourcesFileRescue.backUpCorruptFile(at: storeURL, data: data, error: error)
             hasCompleteSnapshot = false
-            allSources = recoverPartial(MusicSource.self, from: data)
+            allSources = SourcesFileRescue.readableRows(MusicSource.self, from: data, decoder: decoder)
                 .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }
     }
@@ -1297,9 +1288,23 @@ extension SourcesStore {
         // A tolerant partial read is useful for display, but is not a safe
         // baseline for replacing the only source configuration on disk.
         guard hasCompleteSnapshot else { throw CocoaError(.fileReadCorruptFile) }
+        #else
+        var recovered: [String] = []
+        if isStoreUnread {
+            loadSourceDeletions(merging: true)
+            recovered = adopt(try SourcesFileRescue.claimBeforeOverwriting(storeURL, decoder: decoder) ?? [])
+        }
         #endif
         let data = try encoder.encode(allSources)
         try sourceDataWriter(data, storeURL)
+        #if !os(tvOS)
+        if isStoreUnread {
+            isStoreUnread = false
+            hasCompleteSnapshot = !SourcesFileRescue.isWaiting(for: storeURL)
+            loadDeviceSettings()
+            if !recovered.isEmpty { notifyChanged(recovered, origin: Self.deviceOnlyChangeOrigin) }
+        }
+        #endif
         #if os(iOS) || os(macOS)
         if publishesKeychainOptOuts {
             FnConnectGatewayCredentialStore.updateSources(allSources)
@@ -1311,6 +1316,30 @@ extension SourcesStore {
         coalescedPersistTask?.cancel()
         coalescedPersistTask = nil
         lastCoalescedPersistAt = Date()
+    }
+
+    /// 以前读不出来、挪到旁边的那份,能读了就并回来。
+    private func adoptSourcesLeftAside() {
+        #if !os(tvOS)
+        guard !isStoreUnread, SourcesFileRescue.isWaiting(for: storeURL) else { return }
+        guard let rows = SourcesFileRescue.rowsLeftAside(for: storeURL, decoder: decoder) else {
+            hasCompleteSnapshot = false
+            return
+        }
+        guard adopt(rows).isEmpty || (try? persistThrowing()) != nil else { return }
+        SourcesFileRescue.discardAside(for: storeURL)
+        #endif
+    }
+
+    /// 只补现在没有的,已经有的以现在的为准;记过删除的不带回来。返回补了哪些。
+    private func adopt(_ rows: [MusicSource]) -> [String] {
+        let missing = rows.filter { row in
+            !allSources.contains { $0.id == row.id } && (row.isDeleted || sourceDeletionRecord(id: row.id) == nil)
+        }
+        guard !missing.isEmpty else { return [] }
+        allSources = (allSources + missing).sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        plog("📚 recovered \(missing.count) source(s) from a file that could not be read before")
+        return missing.map(\.id)
     }
 
     // MARK: - CloudAccount CRUD (stage 2: internal, not exposed to UI)
@@ -1426,46 +1455,13 @@ extension SourcesStore {
         } catch {
             // Same hazard as load(): a decode failure here followed by any
             // upsert/remove would persistAccounts() over the original file.
-            backupCorruptStore(at: accountsURL, data: data, error: error)
-            allAccounts = recoverPartial(CloudAccount.self, from: data)
+            SourcesFileRescue.backUpCorruptFile(at: accountsURL, data: data, error: error)
+            allAccounts = SourcesFileRescue.readableRows(CloudAccount.self, from: data, decoder: decoder)
         }
     }
 
     private func persistAccounts() {
         guard let data = try? encoder.encode(allAccounts) else { return }
         try? data.write(to: accountsURL, options: .atomic)
-    }
-
-    // MARK: - Corruption recovery
-
-    /// Snapshot the undecodable bytes next to the store (`*.corrupt`) before
-    /// the next persist() can overwrite them, so the user's config is
-    /// recoverable rather than silently lost. Logs the underlying error.
-    private func backupCorruptStore(at url: URL, data: Data, error: Error) {
-        let backupURL = url.appendingPathExtension("corrupt")
-        try? data.write(to: backupURL, options: .atomic)
-        print("SourcesStore: failed to decode \(url.lastPathComponent) (\(error)); backed up to \(backupURL.lastPathComponent)")
-    }
-
-    /// Best-effort per-element decode: parse the JSON array and decode each
-    /// element independently so a single malformed row drops only that row
-    /// instead of nuking the whole list. Returns whatever decoded cleanly
-    /// (possibly empty if the bytes aren't even a JSON array).
-    private func recoverPartial<T: Decodable>(_ type: T.Type, from data: Data) -> [T] {
-        guard let wrapped = try? decoder.decode([FailableDecodable<T>].self, from: data) else {
-            return []
-        }
-        return wrapped.compactMap(\.value)
-    }
-}
-
-/// Decodes `T` but never throws: a per-element decode failure leaves `value`
-/// nil instead of aborting the surrounding array decode.
-private struct FailableDecodable<T: Decodable>: Decodable {
-    let value: T?
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        value = try? container.decode(T.self)
     }
 }

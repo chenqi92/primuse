@@ -335,7 +335,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · Provedores de metadados personalizados";
 "ST-09 · Includes Connection Credentials" = "ST-09 · Inclui credenciais de conexão";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · Recuperável em 30 dias";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · Recuperável em 7 dias";
 "ST-10 · Accept any certificate this domain presents" = "ST-10 · Aceitar qualquer certificado que este domínio apresente";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · Os certificados SSL para esses domínios não estão no sistema Keychain — você confiou neles manualmente";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Confiar em certificados autoassinados apenas para este domínio";
@@ -4001,6 +4000,11 @@
 "source_never_synced" = "Ainda não sincronizado";
 "source_quick_sync" = "Varredura incremental em andamento…";
 "source_remove_confirm_message" = "Isso remove a fonte e suas gravações de música da sua biblioteca. Arquivos locais e remotos não são afetados.";
+"source_remove_everywhere_action" = "Apagar de todos os dispositivos";
+"source_remove_synced_confirm_message" = "Esta fonte é sincronizada pelo iCloud. Ao apagá-la, ela e os registros das músicas também são removidos dos seus outros dispositivos com a mesma conta do iCloud. Os arquivos no servidor não são afetados. Para deixar de usá-la só aqui, escolha “Desativar neste dispositivo”.";
+"source_card_status_never_scanned_here" = "Não escaneada neste dispositivo; pode estar em uso em outro";
+"notice_source_removed_title" = "Fonte apagada em outro dispositivo";
+"notice_source_removed_body" = "%lld músicas também foram removidas deste dispositivo. Os arquivos no servidor não foram alterados. Toque em Restaurar para recuperar a fonte aqui e nos outros dispositivos.";
 "source_remove_confirm_title" = "Remover esta fonte de música?";
 "source_remove_managed_confirm_action" = "Remover origem e excluir cópias";
 "source_remove_managed_confirm_message" = "Isso remove a origem da biblioteca e exclui todos os arquivos copiados para o Primuse para liberar espaço. Os arquivos originais não são afetados; as cópias excluídas não podem ser recuperadas.";

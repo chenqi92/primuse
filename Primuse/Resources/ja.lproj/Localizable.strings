@@ -2435,7 +2435,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · メタデータ取得のカスタムソース";
 "ST-09 · Includes Connection Credentials" = "ST-09 · 接続情報を含む";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · 30 日以内なら復元可能";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · 7 日以内なら復元可能";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · これらのドメインの SSL 証明書はシステムキーチェーンにありません。手動で信頼しています";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · このドメインのみ自己署名証明書を信頼する";
 "Scrape Entire Library" = "ライブラリ全体を取得";
@@ -3016,6 +3015,11 @@
 "source_remove_confirm_title" = "この音楽ソースを削除しますか？";
 "source_remove_named_format" = "「%@」を削除";
 "source_remove_confirm_message" = "ソースと曲の記録をライブラリから削除します。ローカルとリモートのファイルには影響しません。";
+"source_remove_everywhere_action" = "すべてのデバイスから削除";
+"source_remove_synced_confirm_message" = "この音楽ソースは iCloud で同期されています。削除すると、同じ iCloud アカウントでサインインしているほかのデバイスからも削除され、それらのデバイスの曲の記録も一緒に消えます。サーバー上のファイルには影響しません。このデバイスだけで使わない場合は「このデバイスで無効にする」を選んでください。";
+"source_card_status_never_scanned_here" = "このデバイスでは未スキャン。ほかのデバイスで使用中の可能性があります";
+"notice_source_removed_title" = "音楽ソースがほかのデバイスで削除されました";
+"notice_source_removed_body" = "このデバイスの %lld 曲も一緒に削除されました。サーバー上のファイルはそのままです。「復元」を押すと、ほかのデバイスも含めて元に戻ります。";
 "source_remove_managed_confirm_title" = "音楽ソースとコピー済みファイルを削除しますか？";
 "source_remove_managed_confirm_action" = "ソースとコピーを削除";
 "source_remove_managed_confirm_message" = "ライブラリからこの音楽ソースを削除し、デバイスの空き容量を増やすためにPrimuseへコピーしたすべてのファイルを削除します。元のファイルには影響しません。削除したコピーは復元できません。";

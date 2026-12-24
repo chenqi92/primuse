@@ -233,7 +233,7 @@ struct RecentlyDeletedView: View {
                             : nil,
                         isBusy: isDeleting,
                         restore: {
-                            pmWithAnimation(.list) { sourcesStore.restore(id: source.id) }
+                            pmWithAnimation(.list) { AppServices.shared.restoreSource(id: source.id) }
                         },
                         // 彻底删除是异步的, 行的消失发生在 await 之后, 包在这里没有意义。
                         purge: {

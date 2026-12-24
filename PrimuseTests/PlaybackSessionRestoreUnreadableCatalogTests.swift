@@ -33,6 +33,9 @@ final class PlaybackSessionRestoreUnreadableCatalogTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(10))
             }
             XCTAssertNotNil(library.unobservedVisibleSong(id: last.id))
+            // 目录还没写完这几首时恢复会先不做、几秒后再试;这里要测的是写完以后的样子。
+            let caughtUp = await library.catalogHost?.catchUpWithQueuedWrites()
+            XCTAssertEqual(caughtUp, true)
         }
         let musicMemory = MusicSessionMemoryStore(
             defaults: defaults, url: directory.appendingPathComponent("music-memory.json")

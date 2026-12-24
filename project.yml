@@ -996,6 +996,7 @@ targets:
       - path: Primuse/Services/Library/DuplicateDetector.swift
       - path: Primuse/Services/Cloud/CloudKitSyncService.swift
       - path: Primuse/Services/Cloud/CloudKitSyncService+ListeningHistory.swift
+      - path: Primuse/Services/Cloud/CloudKitSyncService+SourceCatchUp.swift
       # 同步状态与账号不可用原因(从 CloudKitSyncService.swift 拆出),同步服务直接用到。
       - path: Primuse/Services/Cloud/CloudSyncStatus.swift
       # 歌单与播放记录的冲突合并(S7c),`CloudKitSyncService.swift` 用到。
@@ -1099,6 +1100,7 @@ targets:
       - path: Primuse/Services/Library/ArtistNameSettingsStore.swift
       - path: Primuse/Services/Sources/SourcesStore.swift
       - path: Primuse/Services/Sources/SourcesStore+DerivedCache.swift
+      - path: Primuse/Services/Sources/SourcesFileRescue.swift
       - path: Primuse/Utilities/UserScrollActivityMonitor.swift
       - path: Primuse/Services/Sources/RemoteSourceArrivalLedger.swift
       - path: Primuse/Services/Sources/SourceCloudSyncOptOutRegistry.swift

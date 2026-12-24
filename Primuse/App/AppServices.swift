@@ -2106,7 +2106,8 @@ final class AppServices {
             plog("📚 startup reconciliation skipped: neither the catalog nor the song model can count the sources")
         }
         let currentlyStaleSourceIDs = (reconciliation?.staleSourceIDsWithSongs ?? []).filter { sourceID in
-            guard let currentSource = sourcesStore.source(id: sourceID) else { return true }
+            // 音源列表没读全时,不认识的源不等于已经删掉。
+            guard let currentSource = sourcesStore.source(id: sourceID) else { return sourcesStore.hasCompleteSnapshot }
             return currentSource.isDeleted
         }
         if !currentlyStaleSourceIDs.isEmpty {
@@ -2123,7 +2124,7 @@ final class AppServices {
             radioStationsStore.allStations.lazy
                 .filter { $0.isServerMirror && !$0.isDeleted }
                 .compactMap(\.sourceID)
-        ).subtracting(activeSourceIDs)
+        ).subtracting(sourcesStore.hasCompleteSnapshot ? activeSourceIDs : Set(radioStationsStore.allStations.compactMap(\.sourceID)))
         radioStationsStore.removeServerMirrors(forSourceIDs: staleRadioSourceIDs)
         if let reconciliation {
             sourcesStore.reconcileLocalSongCounts(reconciliation.sourceSongCounts)
@@ -2438,9 +2439,9 @@ final class AppServices {
                     let tombstone = capturedTombstone ?? self.sourcesStore.source(id: id)
                     if let tombstone, tombstone.isDeleted {
                         if cameFromRemote {
-                            // 本地那一半照做:删除账本要留下这条墓碑,源列表也
-                            // 要跟着对齐,只是不再往云端回写。
+                            // 本地那一半照做(删除账本、源列表对齐),只是不再往云端回写。
                             self.sourcesStore.registerDeletionTombstone(tombstone)
+                            self.explainSourceRemovedElsewhere(tombstone)
                         } else {
                             self.enqueueSourceCloudCleanup(tombstone)
                         }
@@ -3093,8 +3094,8 @@ final class AppServices {
     }
 
     func flushPendingSourceCleanup() async {
-        let requests = pendingSourceCleanup
-        pendingSourceCleanup.removeAll(keepingCapacity: true)
+        await musicLibrary.whenUsable() // 先等曲库装好,再看哪些源还该清
+        let requests = takePendingSourceCleanups()
         sourceCleanupTask = nil
         guard !requests.isEmpty else { return }
 
@@ -3125,10 +3126,8 @@ final class AppServices {
         })
         sourceManager.deleteSourceCaches(sourceIDs: cachePurgeIDs)
 
-        for (id, request) in requests {
-            if request.removeImportedFiles {
-                removeImportedLocalFilesIfNeeded(sourceID: id)
-            }
+        for (id, request) in requests where request.removeImportedFiles {
+            removeImportedLocalFilesIfNeeded(sourceID: id)
         }
 
         // The durable intent was captured by the lifecycle notification before
@@ -3138,12 +3137,7 @@ final class AppServices {
             schedulePendingSourceCloudCleanupPropagation(delay: .zero)
         }
 
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            for id in sourceIDs {
-                await self.sourceManager.removeConnector(for: id)
-            }
-        }
+        Task { @MainActor [weak self] in await self?.finishSourceCleanup(sourceIDs) }
     }
 
     /// 回收 iOS「本地音乐」源在沙箱 Documents/LocalMusic 的原始拷贝。三道闸:
@@ -3179,7 +3173,7 @@ final class AppServices {
         let knownSourceIDs = Set(sourcesStore.allSources.map(\.id))
         let deletedSourceIDs = Set(sourcesStore.allSources.lazy.filter(\.isDeleted).map(\.id))
         let sourceSongCounts = musicLibrary.songCountsBySourceID()
-        let missingSourceIDs = Set(sourceSongCounts.keys).subtracting(knownSourceIDs)
+        let missingSourceIDs = sourcesStore.hasCompleteSnapshot ? Set(sourceSongCounts.keys).subtracting(knownSourceIDs) : []
         let staleSourceIDs = deletedSourceIDs.union(missingSourceIDs)
         let staleSourceIDsWithSongs = staleSourceIDs.filter { (sourceSongCounts[$0] ?? 0) > 0 }
 

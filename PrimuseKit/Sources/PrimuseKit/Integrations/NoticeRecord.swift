@@ -16,10 +16,12 @@ public enum NoticeCategory: String, Codable, Sendable, CaseIterable {
     case scrapeMissingFinished
     case rescrapeFinished
     case iCloudStorageFull
+    /// 别的设备删掉了这台设备正在用的音乐源,歌跟着没了。
+    case sourceRemovedElsewhere
 
     public var urgency: NoticeUrgency {
         switch self {
-        case .scanNeedsSignIn, .scanFolderMissing, .iCloudStorageFull: .needsAction
+        case .scanNeedsSignIn, .scanFolderMissing, .iCloudStorageFull, .sourceRemovedElsewhere: .needsAction
         case .scanFailed: .failed
         case .scanPaused: .paused
         case .scanCompleted, .tagReadingFinished, .tagRereadFinished, .scrapeMissingFinished, .rescrapeFinished: .completed
@@ -32,7 +34,7 @@ public enum NoticeCategory: String, Codable, Sendable, CaseIterable {
         case .scanNeedsSignIn, .scanFolderMissing, .scanFailed, .scanPaused, .scanCompleted: "primuse.notice.scan"
         case .tagReadingFinished, .tagRereadFinished: "primuse.notice.tags"
         case .scrapeMissingFinished, .rescrapeFinished: "primuse.notice.scrape"
-        case .iCloudStorageFull: "primuse.notice.icloud"
+        case .iCloudStorageFull, .sourceRemovedElsewhere: "primuse.notice.icloud"
         }
     }
 
@@ -55,6 +57,7 @@ public enum NoticeCategory: String, Codable, Sendable, CaseIterable {
         case .tagReadingFinished, .tagRereadFinished: "tag"
         case .scrapeMissingFinished, .rescrapeFinished: "wand.and.stars"
         case .iCloudStorageFull: "icloud.slash"
+        case .sourceRemovedElsewhere: "externaldrive.badge.xmark"
         }
     }
 }
@@ -97,6 +100,8 @@ public enum NoticeAction: Codable, Hashable, Sendable {
     /// 存储管理页(标签读取的进度和重试在那里)。
     case openStorageSettings
     case openCloudSettings
+    /// 从「最近删除」恢复音乐源,然后重新扫描。
+    case restoreSource(sourceID: String)
 }
 
 /// 这一条最后是怎么送到用户面前的。

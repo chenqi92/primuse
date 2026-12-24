@@ -13,6 +13,7 @@ enum NoticeActionPerformer {
         case .signIn: String(localized: "notice_action_sign_in")
         case .openStorageSettings: String(localized: "notice_action_open_storage")
         case .openCloudSettings: String(localized: "notice_action_open_icloud")
+        case .restoreSource: String(localized: "restore")
         }
     }
 
@@ -24,6 +25,7 @@ enum NoticeActionPerformer {
         case .signIn: "person.crop.circle.badge.checkmark"
         case .openStorageSettings: "internaldrive"
         case .openCloudSettings: "icloud"
+        case .restoreSource: "arrow.uturn.backward"
         }
     }
 
@@ -57,6 +59,10 @@ enum NoticeActionPerformer {
                 source, sourceManager: services.sourceManager, library: services.musicLibrary,
                 sourceStore: services.sourcesStore, scraperService: services.scraperService
             )
+        case .restoreSource(let sourceID):
+            // 已经在别处恢复过,或者从「最近删除」里清掉了:只打开音乐源那一页。
+            guard services.sourcesStore.source(id: sourceID)?.isDeleted == true else { return perform(.openSource(sourceID: sourceID)) }
+            services.restoreSource(id: sourceID)
         case .signIn(let sourceID):
             NotificationCenter.default.post(name: .primuseSourceAuthFailed, object: nil, userInfo: [
                 "sourceID": sourceID, "message": String(localized: "notice_scan_signin_body"), "opensSignIn": true,
@@ -258,7 +264,8 @@ struct NoticePresentationModifier: ViewModifier {
                     }
                 }
                 PMToastPresenter.shared.show(PMToastItem(
-                    key: "notice", message: record.bannerText, systemImage: record.category.symbolName, duration: 6,
+                    key: "notice", message: record.bannerText, systemImage: record.category.symbolName,
+                    duration: record.category == .sourceRemovedElsewhere ? 20 : 6,
                     action: toastAction
                 ))
             }

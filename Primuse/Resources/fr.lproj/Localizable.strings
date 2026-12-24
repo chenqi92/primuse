@@ -2434,7 +2434,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · Sources personnalisées de récupération des métadonnées";
 "ST-09 · Includes Connection Credentials" = "ST-09 · Inclut les identifiants de connexion";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · Récupérable sous 30 jours";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · Récupérable sous 7 jours";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · Les certificats SSL de ces domaines ne figurent pas dans le trousseau système — vous les avez approuvés manuellement";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · N'approuver les certificats auto-signés que pour ce domaine";
 "Scrape Entire Library" = "Récupérer toute la bibliothèque";
@@ -3015,6 +3014,11 @@
 "source_remove_confirm_title" = "Supprimer cette source musicale ?";
 "source_remove_named_format" = "Supprimer « %@ »";
 "source_remove_confirm_message" = "La source et ses morceaux seront retirés de la bibliothèque. Les fichiers locaux et distants ne seront pas modifiés.";
+"source_remove_everywhere_action" = "Supprimer de tous les appareils";
+"source_remove_synced_confirm_message" = "Cette source est synchronisée via iCloud. La supprimer la retire aussi, avec ses morceaux enregistrés, de vos autres appareils connectés au même compte iCloud. Les fichiers du serveur ne sont pas affectés. Pour ne plus l’utiliser uniquement ici, choisissez « Désactiver sur cet appareil ».";
+"source_card_status_never_scanned_here" = "Non analysée sur cet appareil ; peut-être utilisée sur un autre";
+"notice_source_removed_title" = "Source supprimée sur un autre appareil";
+"notice_source_removed_body" = "%lld morceaux ont aussi été retirés de cet appareil. Les fichiers du serveur n’ont pas été modifiés. Touchez Restaurer pour récupérer la source ici et sur vos autres appareils.";
 "source_remove_managed_confirm_title" = "Retirer la source et supprimer les fichiers copiés ?";
 "source_remove_managed_confirm_action" = "Retirer la source et les copies";
 "source_remove_managed_confirm_message" = "Cette action retire la source de la bibliothèque et supprime tous les fichiers copiés dans Primuse afin de libérer de l’espace sur l’appareil. Les fichiers d’origine ne sont pas modifiés ; les copies supprimées sont irrécupérables.";

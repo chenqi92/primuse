@@ -335,7 +335,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · Proveedores de metadatos personalizados";
 "ST-09 · Includes Connection Credentials" = "ST-09 · Incluye Credenciales de Conexión";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · Recuperable dentro de 30 días";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · Recuperable dentro de 7 días";
 "ST-10 · Accept any certificate this domain presents" = "ST-10 · Aceptar cualquier certificado que presente este dominio";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · Los certificados SSL para estos dominios no están en el sistema Keychain; usted confió en ellos manualmente";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Confíe en certificados autofirmados solo para este dominio";
@@ -4001,6 +4000,11 @@
 "source_never_synced" = "Aún no sincronizado";
 "source_quick_sync" = "Escaneo incremental en curso…";
 "source_remove_confirm_message" = "Esto elimina la fuente y sus registros de canciones de su biblioteca. Los archivos locales y remotos no se ven afectados.";
+"source_remove_everywhere_action" = "Eliminar de todos los dispositivos";
+"source_remove_synced_confirm_message" = "Esta fuente se sincroniza con iCloud. Si la eliminas, también se quitará, junto con sus registros de canciones, de tus otros dispositivos con la misma cuenta de iCloud. Los archivos del servidor no se modifican. Si solo quieres dejar de usarla aquí, elige “Desactivar en este dispositivo”.";
+"source_card_status_never_scanned_here" = "Sin escanear en este dispositivo; tal vez se use en otro";
+"notice_source_removed_title" = "Fuente eliminada en otro dispositivo";
+"notice_source_removed_body" = "También se quitaron %lld canciones de este dispositivo. Los archivos del servidor no cambiaron. Toca Restaurar para recuperar la fuente aquí y en tus otros dispositivos.";
 "source_remove_confirm_title" = "¿Eliminar esta fuente de música?";
 "source_remove_managed_confirm_action" = "Quitar origen y eliminar copias";
 "source_remove_managed_confirm_message" = "Esto quita el origen de la biblioteca y elimina todos los archivos copiados en Primuse para liberar espacio. Los archivos originales no se ven afectados; las copias eliminadas no se pueden recuperar.";

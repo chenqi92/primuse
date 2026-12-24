@@ -250,6 +250,85 @@ final class RelocationsWithoutTheModelTests: IncomingRowsTwinTestCase {
         }
     }
 
+    /// 曲库读不了(还在载入、整库重新分组)不等于文件夹里没有歌:删除前不说「0 首」,删除、改名、移动都不碰音乐源;
+    /// 读得了之后照常,真的空文件夹才是 0 首。
+    func testFolderActionsRefuseWhileTheLibraryCannotBeRead() async throws {
+        let name = "s7g-unreadable"
+        let music = directory.appendingPathComponent("\(name)-files", isDirectory: true)
+        let folders = ["Box", "Kept", "Empty"]
+        for folder in folders {
+            try FileManager.default.createDirectory(at: music.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        var songs: [Song] = []
+        for (folder, index) in ["Box", "Kept"].flatMap({ folder in (0..<3).map { (folder, $0) } }) {
+            try Data("audio".utf8).write(to: music.appendingPathComponent("\(folder)/\(index).flac"))
+            songs.append(Self.relocatedSong("\(name)-\(folder)-\(index)", title: "Track \(index)", album: folder,
+                                            artist: "Artist", path: "/\(folder)/\(index).flac", track: index + 1))
+        }
+        func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: music.appendingPathComponent(path).path) }
+
+        let library = makeLibrary()
+        library.addSongs(songs, affectedSourceIDs: [Self.sourceA])
+        await library.waitForCatalogMirror()
+        for _ in 0..<250 where !library.canRelocateFolders { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(library.canRelocateFolders)
+        let source = MusicSource(id: Self.sourceA, name: "Disk", type: .local, basePath: music.path)
+        let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("\(name)-sources"))
+        try store.addDurably(source)
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in
+            LocalFileSource(sourceID: source.id, basePath: music)
+        })
+        let scan = try await makeScanService(name, sourceID: source.id, initialPaths: songs.map(\.filePath))
+        let operations = SourceFolderOperations(
+            sourceManager: manager, scanService: scan, library: library, sourcesStore: store,
+            player: AudioPlayerService(sourceManager: manager, library: library, activateAudioSession: { _ in })
+        )
+
+        let mirror = try XCTUnwrap(library.catalogHost?.mirror)
+        mirror.setReadable(false)
+        let refused: [(name: String, work: () async throws -> Void)] = [
+            ("impact", { _ = try await operations.deletionImpact(folder: "/Box", in: source) }),
+            ("impact of an empty folder", { _ = try await operations.deletionImpact(folder: "/Empty", in: source) }),
+            ("delete", { _ = try await operations.delete(folder: "/Box", in: source) }),
+            ("rename", { _ = try await operations.rename(folder: "/Box", in: source, to: "Renamed") }),
+            ("move", { _ = try await operations.move(folder: "/Box", in: source, into: "/Empty") }),
+            ("move a file", {
+                _ = try await operations.move(file: "/Box/0.flac", songs: [songs[0]], in: source, into: "/Empty")
+            }),
+        ]
+        for (step, work) in refused {
+            do {
+                try await work()
+                XCTFail("\(step): refused while the library cannot be read")
+            } catch SourceFolderActionHoldError.libraryNotReady {
+            } catch {
+                XCTFail("\(step): \(error)")
+            }
+        }
+        for folder in folders { XCTAssertTrue(exists(folder), "\(folder) is untouched on the source") }
+        XCTAssertTrue(exists("Box/0.flac"))
+        // 音乐源上已经改了名才发现曲库读不了:报错,扫描索引也留在旧路径上,不当成里面没有歌。
+        do {
+            _ = try await scan.recordFolderRelocation(sourceID: source.id, from: "/Box", to: "/Renamed", in: library)
+            XCTFail("an unreadable library is not an empty folder")
+        } catch LibraryCatalogReaderError.unavailable {}
+        XCTAssertNotNil(scan.syncStates[source.id]?.index["path:/Box/0.flac"])
+
+        mirror.setReadable(true)
+        for _ in 0..<250 where !library.canRelocateFolders { try await Task.sleep(for: .milliseconds(20)) }
+        let impact = try await operations.deletionImpact(folder: "/Box", in: source)
+        XCTAssertEqual(impact.songCount, 3)
+        let empty = try await operations.deletionImpact(folder: "/Empty", in: source)
+        XCTAssertEqual(empty.songCount, 0)
+        let renamed = try await operations.rename(folder: "/Kept", in: source, to: "Renamed")
+        XCTAssertEqual(renamed, "/Renamed")
+        XCTAssertEqual(library.storedSong(id: "\(name)-Kept-0")?.filePath, "/Renamed/0.flac")
+        let removed = try await operations.delete(folder: "/Box", in: source)
+        XCTAssertEqual(removed, 3)
+        XCTAssertFalse(exists("Box"))
+        XCTAssertEqual(library.songs.map(\.id).sorted(), (0..<3).map { "\(name)-Kept-\($0)" })
+    }
+
     /// 内存里的 `replaceSongs` 按 `Set` 遍历顺序发 `upserts`(见 `RegroupedRowsWithoutTheModelTests`),排序后逐项比对。
     private func assertSameRelocationLanding(
         _ actual: Landing, _ expected: Landing, _ step: String, file: StaticString = #filePath, line: UInt = #line

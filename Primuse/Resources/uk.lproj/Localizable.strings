@@ -3328,6 +3328,11 @@
 "cloud_setup_step_create_app" = "Створіть програму та отримайте ідентифікатор клієнта (та секрет клієнта)";
 "desktop_widget_sync_explanation_title" = "Увімкнути синхронізацію віджетів робочого столу";
 "source_remove_confirm_message" = "Джерело та записи про його пісні буде видалено з медіатеки. Локальні та віддалені файли залишаться без змін.";
+"source_remove_everywhere_action" = "Видалити з усіх пристроїв";
+"source_remove_synced_confirm_message" = "Це джерело синхронізується через iCloud. Після видалення воно та записи про його пісні зникнуть і з інших ваших пристроїв із тим самим обліковим записом iCloud. Файли на сервері не зміняться. Якщо воно не потрібне лише тут, виберіть «Вимкнути на цьому пристрої».";
+"source_card_status_never_scanned_here" = "Не скановано на цьому пристрої; може використовуватися на іншому";
+"notice_source_removed_title" = "Джерело видалено на іншому пристрої";
+"notice_source_removed_body" = "Пісні (%lld) видалено й із цього пристрою. Файли на сервері не змінилися. Натисніть «Відновити», щоб повернути джерело тут і на інших пристроях.";
 "onboarding_mac_sources_title" = "З будь-якого місця";
 "Restore Defaults" = "Відновити налаштування за замовчуванням";
 "source_cache_all_confirm" = "Завантажити все";
@@ -3580,7 +3585,6 @@
 "scan_needs_connect" = "Спершу підключіться (потрібен OTP)";
 "Recently Deleted" = "Нещодавно видалені";
 "local_import_reason_database" = "Не вдалося зберегти індекс імпорту";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · Відновлюється протягом 7 днів";
 "ai_provider_preset_fireworks" = "Fireworks AI";
 "yearly_personality_lond_name" = "Куратор, освітлений сонцем";
 "error_radio_cancelled" = "Радіопотік скасовано.";

@@ -846,6 +846,14 @@ struct MacDirTreeRow: Identifiable, Equatable {
     let depth: Int
     var isExpanded: Bool
     var isLoading: Bool
+
+    /// `present`:表里已经有的行,同一个路径不再列第二次。
+    static func rows(from items: [RemoteFileItem], depth: Int, excluding present: [MacDirTreeRow] = []) -> [MacDirTreeRow] {
+        var seen = Set(present.map(\.id))
+        return items.filter { $0.isDirectory && seen.insert($0.path).inserted }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map { MacDirTreeRow(id: $0.path, name: $0.name, path: $0.path, depth: depth, isExpanded: false, isLoading: false) }
+    }
 }
 
 /// 设计稿的 macOS 目录浏览器外壳: 自定义标题区 + 懒加载树形目录
@@ -1296,10 +1304,7 @@ struct MacDirTreeBrowser: View {
 
     private func toggleChecked(_ path: String) {
         pmWithAnimation(.list) {
-            selectedDirectories = SourceDirectorySelectionPolicy.toggledSelection(
-                selectedDirectories,
-                path: path
-            )
+            selectedDirectories = SourceDirectorySelectionPolicy.toggledSelection(selectedDirectories, path: path)
         }
     }
 
@@ -1310,7 +1315,7 @@ struct MacDirTreeBrowser: View {
         rootConnectionValidated = false
         do {
             let items = try await listing(rootPath)
-            rows = dirRows(from: items, depth: 0)
+            rows = MacDirTreeRow.rows(from: items, depth: 0)
             rootConnectionValidated = true
             if selectableRootPath != nil {
                 focusedItems = items
@@ -1340,13 +1345,6 @@ struct MacDirTreeBrowser: View {
         onConfirm(rootConnectionValidated)
     }
 
-    private func dirRows(from items: [RemoteFileItem], depth: Int) -> [MacDirTreeRow] {
-        items.filter(\.isDirectory)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            .map { MacDirTreeRow(id: $0.path, name: $0.name, path: $0.path,
-                                 depth: depth, isExpanded: false, isLoading: false) }
-    }
-
     private func toggleExpand(_ row: MacDirTreeRow) async {
         guard let idx = rows.firstIndex(where: { $0.id == row.id }) else { return }
         if rows[idx].isExpanded {
@@ -1357,11 +1355,13 @@ struct MacDirTreeBrowser: View {
             rows[idx].isExpanded = false
             return
         }
+        // 还在读时又点一下:等前一趟就好。两趟各插一遍子目录,表里会出现两份相同的行。
+        guard !rows[idx].isLoading else { return }
         rows[idx].isLoading = true
         do {
             let items = try await listing(row.path)
-            guard let i = rows.firstIndex(where: { $0.id == row.id }) else { return }
-            let children = dirRows(from: items, depth: rows[i].depth + 1)
+            guard let i = rows.firstIndex(where: { $0.id == row.id }), !rows[i].isExpanded else { return }
+            let children = MacDirTreeRow.rows(from: items, depth: rows[i].depth + 1, excluding: rows)
             rows.insert(contentsOf: children, at: i + 1)
             rows[i].isExpanded = true
             rows[i].isLoading = false

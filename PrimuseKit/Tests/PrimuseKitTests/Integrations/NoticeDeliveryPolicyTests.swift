@@ -95,6 +95,15 @@ struct NoticeDeliveryPolicyTests {
         #expect(route(draft(.iCloudStorageFull, userInitiated: false), completionsOn: false) == .systemNotification(isPassive: false))
     }
 
+    @Test("A source deleted on another device is explained on the spot, and quietly in the background")
+    func sourceRemovedElsewhere() {
+        #expect(route(draft(.sourceRemovedElsewhere, userInitiated: false), active: true) == .inAppBanner)
+        #expect(route(draft(.sourceRemovedElsewhere, userInitiated: false), active: true, inApp: false) == .recordOnly)
+        #expect(route(draft(.sourceRemovedElsewhere, userInitiated: false)) == .systemNotification(isPassive: true))
+        #expect(route(draft(.sourceRemovedElsewhere, userInitiated: false), completionsOn: false) == .systemNotification(isPassive: true))
+        #expect(NoticeDeliveryPolicy.repeatInterval(for: draft(.sourceRemovedElsewhere)) == 5 * 60)
+    }
+
     @Test("A failed scan is only recorded unless the listener is watching it")
     func failures() {
         #expect(route(draft(.scanFailed)) == .recordOnly)

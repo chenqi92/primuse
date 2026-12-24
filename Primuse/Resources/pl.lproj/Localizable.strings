@@ -335,7 +335,6 @@
 "ST-09 · Custom Metadata Scraping Sources" = "ST-09 · Własne źródła metadanych";
 "ST-09 · Includes Connection Credentials" = "ST-09 · Zawiera dane uwierzytelniające połączenia";
 "ST-09 · Recoverable Within 30 Days" = "ST-09 · Możliwość odzyskania w ciągu 30 dni";
-"ST-09 · Recoverable Within 7 Days" = "ST-09 · Możliwość odzyskania w ciągu 7 dni";
 "ST-10 · Accept any certificate this domain presents" = "ST-10 · Zaakceptuj dowolny certyfikat prezentowany przez tę domenę";
 "ST-10 · The SSL certificates for these domains aren't in the system Keychain — you've trusted them manually" = "ST-10 · Certyfikatów SSL dla tych domen nie ma w systemie Keychain — zaufałeś im ręcznie";
 "ST-10 · Trust self-signed certificates for this domain only" = "ST-10 · Ufaj certyfikatom z podpisem własnym tylko dla tej domeny";
@@ -4001,6 +4000,11 @@
 "source_never_synced" = "Jeszcze nie zsynchronizowane";
 "source_quick_sync" = "Trwa skanowanie przyrostowe…";
 "source_remove_confirm_message" = "Spowoduje to usunięcie źródła i nagrań utworów z Twojej biblioteki. Nie ma to wpływu na pliki lokalne i zdalne.";
+"source_remove_everywhere_action" = "Usuń ze wszystkich urządzeń";
+"source_remove_synced_confirm_message" = "To źródło jest synchronizowane przez iCloud. Usunięcie go skasuje je wraz z zapisami utworów także na innych Twoich urządzeniach z tym samym kontem iCloud. Pliki na serwerze pozostaną bez zmian. Jeśli nie chcesz go używać tylko tutaj, wybierz „Wyłącz na tym urządzeniu”.";
+"source_card_status_never_scanned_here" = "Nieskanowane na tym urządzeniu; może być używane na innym";
+"notice_source_removed_title" = "Źródło usunięte na innym urządzeniu";
+"notice_source_removed_body" = "Usunięto też utwory z tego urządzenia (%lld). Pliki na serwerze są nienaruszone. Stuknij „Przywróć”, aby odzyskać źródło tutaj i na innych urządzeniach.";
 "source_remove_confirm_title" = "Usunąć to źródło muzyki?";
 "source_remove_managed_confirm_action" = "Usuń źródło i kopie";
 "source_remove_managed_confirm_message" = "Usuwa to źródło z biblioteki i wszystkie pliki skopiowane do Primuse, aby zwolnić miejsce. Oryginalne pliki pozostają bez zmian; usuniętych kopii nie można odzyskać.";

@@ -61,6 +61,8 @@ struct SourceFolderOperations {
     ) async throws -> String {
         let connector = sourceManager.connector(for: source)
         guard await connector.canMutateDirectories() else { throw SourceFolderMutationError.unsupported }
+        // 曲库此刻改不了行就先不动音乐源:那边改好了、这边的歌还记着旧路径,就都放不出来了。
+        guard library.canRelocateFolders else { throw SourceFolderActionHoldError.libraryNotReady }
 
         // 正在放的就在这个目录里:先停在原处,改完接着放新路径上的同一首。
         var resumePlayback: ((Song) -> Void)?
@@ -115,6 +117,7 @@ struct SourceFolderOperations {
         let destination = try await moveDestination(destination, in: source)
         let connector = sourceManager.connector(for: source)
         guard await connector.canMutateDirectories() else { throw SourceFolderMutationError.unsupported }
+        guard library.lookupOutsideTheModel != nil else { throw SourceFolderActionHoldError.libraryNotReady }
         guard songs.count <= 1, songs.first?.isCueTrack != true else { throw SourceFolderMutationError.cueAudioMove }
         let parent = (path as NSString).deletingLastPathComponent
         guard SourceDirectorySelectionPolicy.isSamePath(parent.isEmpty ? "/" : parent, destination) == false else {
@@ -259,7 +262,8 @@ struct SourceFolderOperations {
     func delete(folder path: String, in source: MusicSource) async throws -> Int {
         let connector = sourceManager.connector(for: source)
         guard await connector.canMutateDirectories() else { throw SourceFolderMutationError.unsupported }
-        let songs = await catalogSongs(under: path, in: source)
+        // 读不出里面有哪些歌就不删:文件没了,这些歌却还留在曲库里。
+        let songs = try await catalogSongs(under: path, in: source)
         if let current = player.currentSong, songs.contains(where: { $0.id == current.id }) {
             await player.next()
         }
@@ -285,9 +289,9 @@ struct SourceFolderOperations {
         return songs.count
     }
 
-    /// 删除前给用户看的影响。
-    func deletionImpact(folder path: String, in source: MusicSource) async -> SourceFolderDeletionImpact {
-        let songs = await catalogSongs(under: path, in: source)
+    /// 删除前给用户看的影响。曲库此刻读不了时抛错,不给一份「0 首」。
+    func deletionImpact(folder path: String, in source: MusicSource) async throws -> SourceFolderDeletionImpact {
+        let songs = try await catalogSongs(under: path, in: source)
         let ids = Set(songs.map(\.id))
         let offline = songs.filter {
             sourceManager.offlineAudioSnapshotEntry(for: $0).state == .pinned
@@ -305,20 +309,51 @@ struct SourceFolderOperations {
         )
     }
 
-    /// 这个目录下的歌。整个源走一遍,在主线程外做;排队还没写进目录的改动算在内,不用等写完。
-    func catalogSongs(under path: String, in source: MusicSource) async -> [Song] {
-        if library.lookupOutsideTheModel == nil { _ = await library.catalogHost?.catchUpWithQueuedWrites() }
-        guard let lookup = library.lookupOutsideTheModel else { return [] }
+    /// 删掉一个页面上看着没入库的文件。曲库里确实没有才直接删;其实有歌(页面打开时没读到)就不动文件、把歌交回,
+    /// 由调用方按入库的歌删,曲库条目跟着走;曲库此刻读不了时抛 `libraryNotReady`,文件不动。
+    func deleteUnlisted(file path: String, in source: MusicSource) async throws -> [Song] {
+        let songs = try await catalogSongs(atFile: path, in: source)
+        if songs.isEmpty { try await sourceManager.connector(for: source).deleteFile(at: path) }
+        return songs
+    }
+
+    /// 一个文件在曲库里的歌,CUE 整轨有好几首。空数组只表示它没入库,读不了时抛 `libraryNotReady`。
+    func catalogSongs(atFile path: String, in source: MusicSource) async throws -> [Song] {
+        guard let lookup = library.lookupOutsideTheModel else { throw SourceFolderActionHoldError.libraryNotReady }
         let sourceID = source.id
-        let found = await Task.detached(priority: .userInitiated) { () -> [Song] in
-            var matched: [Song] = []
-            try? lookup.forEachSong(inSourceID: sourceID) { song in
-                if SourceFolderRelocationPolicy.relocatedPath(song.filePath, from: path, to: path) != nil {
-                    matched.append(song)
+        let found: [Song]?
+        do {
+            found = try await Task.detached(priority: .userInitiated) {
+                try lookup.identityCandidates(titles: [], paths: [path])?.songs.filter { $0.sourceID == sourceID }
+            }.value
+        } catch {
+            plog("⚠️ Songs of a file could not be read source=\(sourceID.prefix(8))…: \(error.localizedDescription)")
+            throw SourceFolderActionHoldError.libraryNotReady
+        }
+        guard let found else { throw SourceFolderActionHoldError.libraryNotReady }
+        return zip(library.admittingStoredSongs(found), found).map { $0 ?? $1 }
+    }
+
+    /// 这个目录下的歌。整个源走一遍,在主线程外做;排队还没写进目录的改动算在内,不用等写完。
+    /// 空数组只表示里面确实没有歌;曲库此刻读不了、读到一半出错都抛 `libraryNotReady`,调用方接着要拿它删东西。
+    func catalogSongs(under path: String, in source: MusicSource) async throws -> [Song] {
+        guard let lookup = library.lookupOutsideTheModel else { throw SourceFolderActionHoldError.libraryNotReady }
+        let sourceID = source.id
+        let found: [Song]
+        do {
+            found = try await Task.detached(priority: .userInitiated) { () throws -> [Song] in
+                var matched: [Song] = []
+                try lookup.forEachSong(inSourceID: sourceID) { song in
+                    if SourceFolderRelocationPolicy.relocatedPath(song.filePath, from: path, to: path) != nil {
+                        matched.append(song)
+                    }
                 }
-            }
-            return matched
-        }.value
+                return matched
+            }.value
+        } catch {
+            plog("⚠️ Folder songs could not be read source=\(sourceID.prefix(8))…: \(error.localizedDescription)")
+            throw SourceFolderActionHoldError.libraryNotReady
+        }
         return zip(library.admittingStoredSongs(found), found).map { $0 ?? $1 }
     }
 }
@@ -360,7 +395,7 @@ enum SourceFolderActionHold {
 enum SourceFolderActionHoldError: LocalizedError {
     case libraryNotReady
 
-    var errorDescription: String? { String(localized: "library_preparing") }
+    var errorDescription: String? { String(localized: "Primuse is still loading your library. Try again in a moment.") }
 }
 
 // MARK: - 界面
@@ -430,7 +465,7 @@ struct SourceFolderActionsModifier: ViewModifier {
                 SourceFolderDeleteSheet(
                     source: source,
                     folder: folder,
-                    impact: { await operations.deletionImpact(folder: folder.path, in: currentSource) },
+                    impact: { try await operations.deletionImpact(folder: folder.path, in: currentSource) },
                     perform: {
                         try await SourceFolderActionHold.run(library) {
                             try await operations.delete(folder: folder.path, in: currentSource)
@@ -508,8 +543,8 @@ extension View {
 private struct SourceFolderDeleteSheet: View {
     let source: MusicSource
     let folder: SourceFolderLocation
-    /// 页面出来之后算一次,算好才能删(输文件夹名时不再每个字重算)。
-    let impact: () async -> SourceFolderDeletionImpact
+    /// 页面出来之后算一次,算好才能删(输文件夹名时不再每个字重算)。曲库读不了时说明原因、可以重试,算出来之前删不了。
+    let impact: () async throws -> SourceFolderDeletionImpact
     let perform: () async throws -> Int
     let onDeleted: () -> Void
 
@@ -518,6 +553,7 @@ private struct SourceFolderDeleteSheet: View {
     @State private var isDeleting = false
     @State private var errorMessage: String?
     @State private var foundImpact: SourceFolderDeletionImpact?
+    @State private var impactError: String?
 
     var body: some View {
         NavigationStack {
@@ -544,7 +580,11 @@ private struct SourceFolderDeleteSheet: View {
                 }
                 .listRowSeparator(.hidden)
 
-                Section { SourceFolderImpactRows(impact: foundImpact) }
+                Section {
+                    SourceFolderImpactRows(impact: foundImpact, error: impactError) {
+                        Task { await loadImpact() }
+                    }
+                }
 
                 Section {
                     TextField(folder.title, text: $typedName)
@@ -590,7 +630,16 @@ private struct SourceFolderDeleteSheet: View {
             }
         }
         .interactiveDismissDisabled(isDeleting)
-        .task { foundImpact = await impact() }
+        .task { await loadImpact() }
+    }
+
+    private func loadImpact() async {
+        impactError = nil
+        do {
+            foundImpact = try await impact()
+        } catch {
+            impactError = error.localizedDescription
+        }
     }
 
     private var canDelete: Bool {
@@ -615,8 +664,10 @@ private struct SourceFolderDeleteSheet: View {
 }
 
 private struct SourceFolderImpactRows: View {
-    /// nil:还在算。
+    /// nil:还在算,或者没算出来(`error` 说原因)。
     let impact: SourceFolderDeletionImpact?
+    let error: String?
+    let retry: () -> Void
 
     var body: some View {
         if let impact {
@@ -642,6 +693,9 @@ private struct SourceFolderImpactRows: View {
                     text: String(localized: "source_folder_delete_impact_scan_root")
                 )
             }
+        } else if let error {
+            SourceFolderImpactRow(systemImage: "exclamationmark.triangle", text: error)
+            Button("retry", action: retry)
         } else {
             ProgressView().frame(maxWidth: .infinity)
         }

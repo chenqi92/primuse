@@ -867,7 +867,7 @@ struct SourceFolderPage: View {
             sourcesStore: sourcesStore, player: player
         )
         let source = current
-        func songs(under path: String) async -> [Song] { await operations.catalogSongs(under: path, in: source) }
+        func songs(under path: String) async -> [Song] { (try? await operations.catalogSongs(under: path, in: source)) ?? [] }
         if let spec = env["PRIMUSE_DEBUG_FOLDER_RENAME"], let colon = spec.firstIndex(of: ":"),
            let folder = listing.folders.first(where: { $0.name == String(spec[..<colon]) }) {
             let before = await songs(under: folder.path).map(\.id).sorted()
@@ -885,8 +885,8 @@ struct SourceFolderPage: View {
         }
         if let name = env["PRIMUSE_DEBUG_FOLDER_DELETE"],
            let folder = listing.folders.first(where: { $0.name == name }) {
-            let impact = await operations.deletionImpact(folder: folder.path, in: source)
             do {
+                let impact = try await operations.deletionImpact(folder: folder.path, in: source)
                 let removed = try await operations.delete(folder: folder.path, in: source)
                 let total = (try? library.catalogHost?.mirror.caughtUpCatalog?.songCountsBySource(.everything)[source.id]) ?? 0
                 let left = await songs(under: folder.path).count

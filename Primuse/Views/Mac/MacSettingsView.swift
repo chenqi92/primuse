@@ -8824,7 +8824,7 @@ private struct MacSTDeletedView: View {
             let playlists = library.recentlyDeletedPlaylists
             if !playlists.isEmpty {
                 MacSTSection("recently_deleted_playlists",
-                             help: Lz("ST-09 · Recoverable Within 7 Days")) {
+                             help: Lz("ST-09 · Recoverable Within 30 Days")) {
                     MacSTGroup(lazyRows: true) {
                         ForEach(EnumeratedRows(playlists), id: \.element.id) { index, p in
                             MacDeletedRealRow(
@@ -8943,7 +8943,7 @@ private struct MacSTDeletedView: View {
                                 sourceType: s.type,
                                 divider: index != 0,
                                 isBusy: isDeleting,
-                                restore: { pmWithAnimation(.list) { sourcesStore.restore(id: s.id) } },
+                                restore: { pmWithAnimation(.list) { AppServices.shared.restoreSource(id: s.id) } },
                                 purge: {
                                     Task { await sourcesStore.permanentlyDelete(id: s.id) }
                                 }
