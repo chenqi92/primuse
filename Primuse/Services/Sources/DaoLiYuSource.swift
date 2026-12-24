@@ -8,7 +8,8 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
 
     private static let pageSize = 100
     private let client: DaoLiYuServiceClient
-    private let session: URLSession
+    private let apiSession: URLSession
+    private let mediaSession: URLSession
     private let serverBaseURL: URL?
     private let audioCacheDirectory: URL
     private var connected = false
@@ -25,7 +26,8 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
         username: String,
         password: String,
         alternateTLSValidationHostname: String? = nil,
-        transport: DaoLiYuRequestTransport? = nil
+        transport: DaoLiYuRequestTransport? = nil,
+        sessionConfiguration: URLSessionConfiguration = .ephemeral
     ) {
         self.sourceID = sourceID
         self.serverBaseURL = DaoLiYuAPIProtocol.serverBaseURL(
@@ -34,28 +36,30 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
             useSSL: useSSL,
             basePath: basePath
         )
-        let configuration = URLSessionConfiguration.ephemeral
-        // Shared by catalogue scanning and playback, so size it for a full
-        // library walk like the other server sources.
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 600
-        configuration.httpMaximumConnectionsPerHost = 4
-        configuration.httpCookieStorage = nil
-        configuration.urlCredentialStorage = nil
-        let session = URLSession(
-            configuration: configuration,
+        let endpoint = NetworkEndpointIdentity(
+            scheme: useSSL ? "https" : "http",
+            host: host,
+            port: port
+        )
+        let apiSession = Self.makeSession(
+            configuration: sessionConfiguration,
             delegate: SmartSSLDelegate(
                 redirectPolicy: .sameEndpoint,
                 alternateServerTrustHostname: alternateTLSValidationHostname,
-                alternateServerTrustEndpoint: NetworkEndpointIdentity(
-                    scheme: useSSL ? "https" : "http",
-                    host: host,
-                    port: port
-                )
-            ),
-            delegateQueue: nil
+                alternateServerTrustEndpoint: endpoint
+            )
         )
-        self.session = session
+        // 音频下载路由可能经 302 跳转到外部直链（如网盘 CDN / 反代）；跟过去时去掉本源的 token。
+        let mediaSession = TrustedHTTPTransport.makeMediaSession(
+            configuration: apiSession.configuration,
+            trust: SmartSSLDelegate(
+                redirectPolicy: .sameEndpoint,
+                alternateServerTrustHostname: alternateTLSValidationHostname,
+                alternateServerTrustEndpoint: endpoint
+            )
+        )
+        self.apiSession = apiSession
+        self.mediaSession = mediaSession
         self.client = DaoLiYuServiceClient(
             sourceID: sourceID,
             host: host,
@@ -65,8 +69,9 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
             username: username,
             password: password,
             transport: transport ?? DaoLiYuRequestTransport(
-                data: { try await TrustedHTTPTransport.data(for: $0, session: session) },
-                download: { try await TrustedHTTPTransport.download(for: $0, session: session) }
+                data: { try await TrustedHTTPTransport.data(for: $0, session: apiSession) },
+                mediaData: { try await TrustedHTTPTransport.mediaData(for: $0, session: mediaSession) },
+                download: { try await TrustedHTTPTransport.mediaDownload(for: $0, session: mediaSession) }
             )
         )
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
@@ -79,7 +84,25 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
         )
     }
 
-    deinit { session.invalidateAndCancel() }
+    deinit {
+        apiSession.invalidateAndCancel()
+        mediaSession.invalidateAndCancel()
+    }
+
+    private static func makeSession(
+        configuration: URLSessionConfiguration,
+        delegate: SmartSSLDelegate
+    ) -> URLSession {
+        let configuration = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        // Shared by catalogue scanning and playback, so size it for a full
+        // library walk like the other server sources.
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 600
+        configuration.httpMaximumConnectionsPerHost = 4
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
 
     func connect() async throws {
         let routeGeneration = await SourceConnectionRuntime.shared.routeGeneration()
