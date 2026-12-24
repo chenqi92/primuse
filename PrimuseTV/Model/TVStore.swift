@@ -1984,10 +1984,8 @@ extension TVStore {
     }
 
     func registerServerSearchPreviewSongs(_ hits: [ServerSearchHit]) {
-        serverSearchPreviewSongs = Dictionary(
-            hits.map { ($0.song.id, $0.song) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        library.searchFavorites.register(hits: hits, sources: sourcesStore)
+        serverSearchPreviewSongs = Dictionary(hits.map { ($0.song.id, $0.song) }, uniquingKeysWith: { first, _ in first })
     }
 
     func playableSong(id: String) -> Song? {

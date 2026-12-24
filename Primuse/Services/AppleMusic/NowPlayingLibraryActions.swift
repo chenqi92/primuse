@@ -95,7 +95,7 @@ final class NowPlayingLibraryActions {
             return false
         } catch {
             if !Task.isCancelled, (error as? URLError)?.code != .cancelled {
-                failureMessage = error.localizedDescription
+                failureMessage = SourceErrorPresentation.userFacingDescription(error)
             }
             return false
         }

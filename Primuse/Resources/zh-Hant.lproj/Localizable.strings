@@ -3703,6 +3703,12 @@
 "server_favorite_missing_song_id" = "歌曲缺少可用的伺服器 ID。";
 "server_favorite_update_failed_title" = "無法更新收藏";
 "server_favorite_update_failed_message" = "未能更新伺服器收藏，已重新同步或還原先前狀態。\n%@";
+"server_song_liked" = "已標為喜歡";
+"server_song_unliked" = "已取消喜歡";
+"server_song_like_failed_format" = "沒能把「%1$@」標為喜歡：%2$@";
+"server_song_unlike_failed_format" = "沒能取消喜歡「%1$@」：%2$@";
+"server_song_removed_on_device" = "這首歌已從本機移除，請先在來源頁復原。";
+"server_song_removed_from_library" = "這首歌已從資料庫移除。";
 "lock_screen_lyrics" = "鎖定畫面歌詞";
 "lock_screen_lyrics_desc" = "在系統播放面板中以目前同步歌詞取代標題；控制中心、藍牙與車載畫面也可能顯示歌詞。只顯示 Primuse 播放頁中看得到的同步歌詞；Apple Music 不向其他 App 提供歌詞，這類歌曲需要先補上歌詞。";
 "lock_screen_controls_section" = "鎖定畫面與控制中心";

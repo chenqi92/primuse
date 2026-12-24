@@ -277,6 +277,7 @@ extension SearchView {
         } label: {
             Label(String(localized: "add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward")
         }
+        ServerSongLikeMenuItem(song: hit.song)
     }
 
     @ViewBuilder
@@ -329,27 +330,27 @@ extension SearchView {
     func playServerSearchAlbum(_ album: ServerSearchAlbumHit) {
         addRecentSearch(searchText)
         Task {
-            let songs = await serverSearch.fetchAlbumSongs(
+            let fetched = await serverSearch.fetchAlbumSongs(
                 for: album,
                 sources: sourcesStore.sources,
                 sourceManager: sourceManager
             )
-            guard !songs.isEmpty else { return }
-            library.searchFavorites.register(songs, sources: sourcesStore)
-            await player.play(queue: songs, startingAt: 0, startsAtChosenSong: true)
+            guard !fetched.songs.isEmpty else { return }
+            library.searchFavorites.register(fetched.songs, sources: sourcesStore, likedOnServer: fetched.likedOnServer)
+            await player.play(queue: fetched.songs, startingAt: 0, startsAtChosenSong: true)
         }
     }
 
     func appendServerSearchAlbumToQueue(_ album: ServerSearchAlbumHit) {
         Task {
-            let songs = await serverSearch.fetchAlbumSongs(
+            let fetched = await serverSearch.fetchAlbumSongs(
                 for: album,
                 sources: sourcesStore.sources,
                 sourceManager: sourceManager
             )
-            guard !songs.isEmpty else { return }
-            library.searchFavorites.register(songs, sources: sourcesStore)
-            player.appendToQueue(songs)
+            guard !fetched.songs.isEmpty else { return }
+            library.searchFavorites.register(fetched.songs, sources: sourcesStore, likedOnServer: fetched.likedOnServer)
+            player.appendToQueue(fetched.songs)
             QueueReceipt.announce(.last, systemImage: "text.line.last.and.arrowtriangle.forward")
         }
     }

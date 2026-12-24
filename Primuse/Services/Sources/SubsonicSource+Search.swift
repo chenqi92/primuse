@@ -32,10 +32,24 @@ private struct RealtimeSearch2Container: SubsonicResponseContainer {
     }
 }
 
+/// 一首歌和服务器记着的加星标记。扫描用不到它，`SubsonicChild` 里没有，只在搜索、打开服务器专辑和加星后的核对里一起读。
+private struct SubsonicSongWithStar: Decodable, Sendable {
+    let child: SubsonicChild
+    let isStarred: Bool
+
+    private enum CodingKeys: CodingKey { case starred }
+
+    init(from decoder: Decoder) throws {
+        child = try SubsonicChild(from: decoder)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        isStarred = SubsonicFlexibleValue.isStarred(fields, forKey: .starred)
+    }
+}
+
 private struct RealtimeSearchResult3: Decodable, Sendable {
     let artist: SubsonicLossyList<SubsonicArtistID3>?
     let album: SubsonicLossyList<AlbumSummary>?
-    let song: SubsonicLossyList<SubsonicChild>?
+    let song: SubsonicLossyList<SubsonicSongWithStar>?
 
     var isEmpty: Bool {
         (song?.values.isEmpty ?? true)
@@ -57,7 +71,7 @@ private struct RealtimeAlbumContainer: SubsonicResponseContainer {
         let created: String?
         let year: Int?
         let songCount: Int?
-        let song: [SubsonicChild]?
+        let song: [SubsonicSongWithStar]?
         let artists: [SubsonicArtistID3]?
 
         enum CodingKeys: String, CodingKey {
@@ -75,7 +89,7 @@ private struct RealtimeAlbumContainer: SubsonicResponseContainer {
             created = SubsonicFlexibleValue.optionalString(c, forKey: .created)
             year = SubsonicFlexibleValue.optionalInt(c, forKey: .year)
             songCount = SubsonicFlexibleValue.optionalInt(c, forKey: .songCount)
-            song = try c.decodeIfPresent(SubsonicLossyList<SubsonicChild>.self, forKey: .song)?.values
+            song = try c.decodeIfPresent(SubsonicLossyList<SubsonicSongWithStar>.self, forKey: .song)?.values
             artists = try c.decodeIfPresent(SubsonicLossyList<SubsonicArtistID3>.self, forKey: .artists)?.values
         }
     }
@@ -86,22 +100,9 @@ private struct RealtimeAlbumContainer: SubsonicResponseContainer {
 }
 
 private struct SearchFavoriteConfirmation: SubsonicResponseContainer {
-    struct Entry: Decodable {
-        let child: SubsonicChild
-        let starred: String?
-
-        private enum CodingKeys: CodingKey { case starred }
-
-        init(from decoder: Decoder) throws {
-            child = try SubsonicChild(from: decoder)
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            starred = try fields.decodeIfPresent(String.self, forKey: .starred)
-        }
-    }
-
     let status: String
     let error: SubsonicError?
-    let song: Entry?
+    let song: SubsonicSongWithStar?
 }
 
 extension SubsonicSource: SubsonicSearchFavoriteConnector {
@@ -111,13 +112,13 @@ extension SubsonicSource: SubsonicSearchFavoriteConnector {
         guard isFavorite, !Task.isCancelled,
               let reply: SearchFavoriteConfirmation = try? await requestJSON(
                   "getSong", query: [URLQueryItem(name: "id", value: itemID)]
-              ), let child = reply.song?.child, reply.song?.starred?.isEmpty == false,
+              ), let child = reply.song?.child, reply.song?.isStarred == true,
               child.id == itemID, child.isDir != true, child.isVideo != true else { return nil }
         return buildSong(from: child)
     }
 }
 
-/// 仅记录在线搜索和远端专辑返回的曲目身份。服务器受理前不点亮红心，入库后以曲库为准。
+/// 仅记录在线搜索和远端专辑返回的曲目身份。服务器受理了、或者随搜索结果和专辑说已经加过星，才点亮红心；入库后以曲库为准。
 @MainActor
 final class SubsonicSearchFavorites {
     /// 只折叠大小写和空格。保留现场版、混音、翻唱等能区分录音的字样。
@@ -170,6 +171,8 @@ final class SubsonicSearchFavorites {
         var isLiked = false
         fileprivate var imported: Song?
         @ObservationIgnored fileprivate var pending: PendingImport?
+        /// 在这里点过，服务器也受理了：红心以点的为准，直到这首歌归曲库管。
+        @ObservationIgnored fileprivate var isDecidedHere = false
         @ObservationIgnored var isSending = false
 
         init(sourceID: String, scope: String, itemID: String) {
@@ -183,20 +186,53 @@ final class SubsonicSearchFavorites {
     private var order: [String] = []
     private(set) var confirmationRevisions: [String: UInt64] = [:]
 
-    func register(_ songs: some Sequence<Song>, sources: SourcesStore) {
+    /// 这首在线歌曲在服务器上的 ID。来源收不下不在曲库里的歌的喜欢，或者从路径里认不出 ID 时是 nil。
+    static func itemID(for song: Song, in source: MusicSource) -> String? {
+        guard source.type.isSubsonicFamily else { return nil }
+        return ServerFavoriteWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: source.type)
+    }
+
+    /// 搜索刚搜到的，连同服务器随结果说的喜欢没有一起登记。
+    func register(hits: [ServerSearchHit], sources: SourcesStore) {
+        record(hits.map { (song: $0.song, isLiked: $0.isLikedOnServer) }, sources: sources)
+    }
+
+    /// `likedOnServer` 是服务器刚说的：这些歌里喜欢了的那几首，别的就是没喜欢。
+    /// 起播、入队这些没问过服务器的不传，已经知道的照旧。
+    func register(_ songs: some Sequence<Song>, sources: SourcesStore, likedOnServer: Set<String>? = nil) {
+        record(
+            songs.prefix(LibraryScale.maxMaterializedRows).map { (song: $0, isLiked: likedOnServer?.contains($0.id)) },
+            sources: sources
+        )
+    }
+
+    private func record(_ entries: [(song: Song, isLiked: Bool?)], sources: SourcesStore) {
         var scopes: [String: String] = [:]
-        for song in songs.lazy.prefix(LibraryScale.maxMaterializedRows) {
+        var recent: [String] = []
+        var seen = Set<String>()
+        for (song, isLiked) in entries {
             guard let source = sources.source(id: song.sourceID), source.isEnabled, !source.isDeleted,
-                  source.type.isSubsonicFamily,
-                  let itemID = ServerFavoriteWritebackPolicy.songID(
-                      fromConnectorPath: song.filePath, sourceType: source.type
-                  ) else { continue }
+                  let itemID = Self.itemID(for: song, in: source) else { continue }
             let scope = scopes[source.id] ?? MusicSourceSecurityRevision.scopedFingerprint(for: source)
             scopes[source.id] = scope
-            if let old = targets[song.id], old.scope == scope, old.itemID == itemID { continue }
-            if targets[song.id] == nil { order.append(song.id) }
-            targets[song.id] = Target(sourceID: source.id, scope: scope, itemID: itemID)
+            if seen.insert(song.id).inserted { recent.append(song.id) }
+            let target: Target
+            if let known = targets[song.id], known.scope == scope, known.itemID == itemID {
+                target = known
+            } else {
+                target = Target(sourceID: source.id, scope: scope, itemID: itemID)
+                targets[song.id] = target
+            }
+            // 跟着服务器最近一次说的走，在别的客户端改过也对得上。在这里点过的除外：几台服务器的结果先后到，
+            // 晚到的还是点之前的标记；有的服务器收下了喜欢，却不写在这首在线歌曲上。
+            if let isLiked, isLiked != target.isLiked, !target.isDecidedHere, !target.isSending {
+                target.isLiked = isLiked
+            }
         }
+        guard !recent.isEmpty else { return }
+        // 每次搜索都会登记一批。刚搜到、刚点播的排到最后，超出上限时放掉的总是最久没碰过的。
+        order.removeAll { seen.contains($0) }
+        order.append(contentsOf: recent)
         let overflow = order.count - LibraryScale.maxMaterializedRows
         if overflow > 0 {
             for id in order.prefix(overflow) { targets[id] = nil }
@@ -234,9 +270,10 @@ final class SubsonicSearchFavorites {
     ) async throws {
         try Task.checkCancellation()
         guard !target.isSending, self.target(for: song, library: library) === target else { throw CancellationError() }
-        guard let source = currentSource(target, library: library), !library.isBlockedFromLibrary(song) else {
+        guard let source = currentSource(target, library: library) else {
             throw SourceError.connectionFailed(String(localized: "source_unavailable"))
         }
+        guard !library.isBlockedFromLibrary(song) else { throw SongRemovedFromLibraryError(song, library: library) }
         guard isLiked(song.id, library: library) != desired else { return }
         target.isSending = true
         defer { target.isSending = false }
@@ -277,10 +314,14 @@ final class SubsonicSearchFavorites {
               !library.isBlockedFromLibrary(song) else { throw CancellationError() }
         guard desired, let confirmed, confirmed.sourceID == song.sourceID, confirmed.id == song.id else {
             target.isLiked = desired
+            target.isDecidedHere = true
             target.pending = desired ? PendingImport(song, requested: requested) : nil
+            // 取消之前就开始读的整份收藏里还有它，那一份作废，不然又被收回「我喜欢」。
+            if !desired { confirmationRevisions[source.id, default: 0] &+= 1 }
             return
         }
         // 已回读到同一首，只收进「我喜欢」。不发第二次 star，也不改这个源的其它收藏。
+        target.isDecidedHere = false
         confirmationRevisions[source.id, default: 0] &+= 1
         library.admitCollectionOnlySongs([confirmed], sourceID: source.id, indexMaintenance: .immediate)
         library.setLiked(songID: confirmed.id, isLiked: true, propagatesServerMutation: false)
@@ -288,7 +329,7 @@ final class SubsonicSearchFavorites {
 
     // 仅在收藏中出现的行取消后可能被释放。再次点亮时用已确认的入库 ID，避免重复提交在线歌曲。
     private func admit(_ song: Song, library: MusicLibrary) throws {
-        guard !library.isBlockedFromLibrary(song) else { throw CancellationError() }
+        guard !library.isBlockedFromLibrary(song) else { throw SongRemovedFromLibraryError(song, library: library) }
         if library.song(id: song.id) == nil {
             library.admitCollectionOnlySongs([song], sourceID: song.sourceID, indexMaintenance: .immediate)
         }
@@ -301,6 +342,7 @@ final class SubsonicSearchFavorites {
         _ snapshot: ServerFavoriteSnapshot, sourceID: String, library: MusicLibrary,
         only: Target? = nil, admitted: (Song) throws -> Bool
     ) rethrows {
+        if only == nil { handOverToLibrary(sourceID: sourceID, library: library) }
         guard !targets.isEmpty, snapshot.isComplete, !snapshot.subsonicStamps.isEmpty,
               snapshot.subsonicStamps.count == snapshot.itemIDs.count,
               snapshot.playableSongs.count == snapshot.itemIDs.count else { return }
@@ -340,6 +382,32 @@ final class SubsonicSearchFavorites {
             target.imported = song
             target.pending = nil
         }
+    }
+
+    /// 同步之后已经在曲库里的，红心交给曲库，这里的收回。之后在曲库里取消喜欢，为收藏收进来的那一行会被放掉，
+    /// 留着当时的红心就又亮回来了。
+    private func handOverToLibrary(sourceID: String, library: MusicLibrary) {
+        for (id, target) in targets where target.sourceID == sourceID && target.imported == nil {
+            guard target.isLiked || target.isDecidedHere, library.song(id: id) != nil else { continue }
+            target.isLiked = false
+            target.pending = nil
+            target.isDecidedHere = false
+        }
+    }
+}
+
+/// 从资料库移除过的歌喜欢不了：收不进「我喜欢」，服务器那边也不去改。
+struct SongRemovedFromLibraryError: LocalizedError {
+    /// 只从本机移除的留着记录，能在来源页恢复；从资料库移除的没有恢复的地方。
+    let isRestorable: Bool
+
+    @MainActor
+    init(_ song: Song, library: MusicLibrary) {
+        isRestorable = library.songForSynchronization(id: song.id) != nil
+    }
+
+    var errorDescription: String? {
+        String(localized: isRestorable ? "server_song_removed_on_device" : "server_song_removed_from_library")
     }
 }
 
@@ -382,6 +450,7 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         }
 
         var songs: [Song] = []
+        var likedOnServer = Set<String>()
         var albums: [ServerCatalogSearchPayload.AlbumCandidate] = []
         var fallbackAlbums: [AlbumSummary] = []
         var fallbackArtistIDs: [String] = []
@@ -407,6 +476,7 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
                 cappedSongs: cappedSongs,
                 cappedAlbums: cappedAlbums,
                 songs: &songs,
+                likedOnServer: &likedOnServer,
                 albums: &albums,
                 fallbackAlbums: &fallbackAlbums,
                 fallbackArtistIDs: &fallbackArtistIDs,
@@ -423,11 +493,12 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
                 matchedAlbums: fallbackAlbums,
                 matchedArtistIDs: fallbackArtistIDs,
                 limit: cappedSongs,
-                seenSongIDs: &seenSongIDs
+                seenSongIDs: &seenSongIDs,
+                likedOnServer: &likedOnServer
             )
         }
 
-        return ServerCatalogSearchPayload(songs: songs, albums: albums)
+        return ServerCatalogSearchPayload(songs: songs, albums: albums, likedOnServer: likedOnServer)
     }
 
     private func collectRealtimeMatches(
@@ -435,6 +506,7 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         cappedSongs: Int,
         cappedAlbums: Int,
         songs: inout [Song],
+        likedOnServer: inout Set<String>,
         albums: inout [ServerCatalogSearchPayload.AlbumCandidate],
         fallbackAlbums: inout [AlbumSummary],
         fallbackArtistIDs: inout [String],
@@ -442,11 +514,14 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         seenAlbumIDs: inout Set<String>,
         seenArtistIDs: inout Set<String>
     ) {
-        for child in result.song?.values ?? [] {
+        for entry in result.song?.values ?? [] {
+            let child = entry.child
             guard child.isVideo != true, child.isDir != true else { continue }
             guard seenSongIDs.insert(child.id).inserted else { continue }
             if songs.count < cappedSongs {
-                songs.append(buildSong(from: child))
+                let song = buildSong(from: child)
+                if entry.isStarred { likedOnServer.insert(song.id) }
+                songs.append(song)
             }
         }
 
@@ -481,9 +556,9 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
         }
     }
 
-    func fetchServerAlbumSongs(albumID: String) async throws -> [Song] {
+    func fetchServerAlbumSongs(albumID: String) async throws -> ServerCatalogSearchPayload {
         let trimmedID = albumID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedID.isEmpty else { return [] }
+        guard !trimmedID.isEmpty else { return ServerCatalogSearchPayload() }
         try await connect()
         let query = [URLQueryItem(name: "id", value: trimmedID)]
         let container: RealtimeAlbumContainer
@@ -497,21 +572,28 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
             container = try await sendRealtimeGET(method: "getAlbum", query: query, includeViewSuffix: true)
         }
 
-        guard let detail = container.album else { return [] }
+        guard let detail = container.album else { return ServerCatalogSearchPayload() }
         let summary = makeSummary(from: detail, fallbackSummary: nil)
+        var songs: [Song] = []
+        var likedOnServer = Set<String>()
         var seen = Set<String>()
-        return (detail.song ?? []).compactMap { child -> Song? in
+        for entry in detail.song ?? [] {
+            let child = entry.child
             guard child.isVideo != true, child.isDir != true,
-                  !child.id.isEmpty, seen.insert(child.id).inserted else { return nil }
-            return buildSong(from: child, album: summary)
+                  !child.id.isEmpty, seen.insert(child.id).inserted else { continue }
+            let song = buildSong(from: child, album: summary)
+            if entry.isStarred { likedOnServer.insert(song.id) }
+            songs.append(song)
         }
+        return ServerCatalogSearchPayload(songs: songs, likedOnServer: likedOnServer)
     }
 
     private func expandFallbackSongsIfNeeded(
         matchedAlbums: [AlbumSummary],
         matchedArtistIDs: [String],
         limit: Int,
-        seenSongIDs: inout Set<String>
+        seenSongIDs: inout Set<String>,
+        likedOnServer: inout Set<String>
     ) async throws -> [Song] {
         var candidateAlbums = matchedAlbums
         if candidateAlbums.isEmpty, let firstArtistID = matchedArtistIDs.first {
@@ -539,10 +621,13 @@ extension SubsonicSource: ServerAlbumSearchingConnector {
                   let album = detail.album else { continue }
 
             let mergedSummary = makeSummary(from: album, fallbackSummary: summary)
-            for child in album.song ?? [] {
+            for entry in album.song ?? [] {
+                let child = entry.child
                 guard child.isVideo != true, child.isDir != true,
                       !child.id.isEmpty, seenSongIDs.insert(child.id).inserted else { continue }
-                collected.append(buildSong(from: child, album: mergedSummary))
+                let song = buildSong(from: child, album: mergedSummary)
+                if entry.isStarred { likedOnServer.insert(song.id) }
+                collected.append(song)
                 if collected.count >= limit { break }
             }
         }

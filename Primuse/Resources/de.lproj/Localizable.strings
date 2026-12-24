@@ -3713,6 +3713,12 @@
 "server_favorite_missing_song_id" = "Dem Titel fehlt eine verwendbare Server-ID.";
 "server_favorite_update_failed_title" = "Favorit konnte nicht aktualisiert werden";
 "server_favorite_update_failed_message" = "Der Serverfavorit konnte nicht aktualisiert werden. Primuse hat den Status neu synchronisiert oder wiederhergestellt.\n%@";
+"server_song_liked" = "Als „Gefällt mir“ markiert";
+"server_song_unliked" = "„Gefällt mir“ aufgehoben";
+"server_song_like_failed_format" = "„%1$@“ konnte nicht als „Gefällt mir“ markiert werden: %2$@";
+"server_song_unlike_failed_format" = "„Gefällt mir“ konnte für „%1$@“ nicht aufgehoben werden: %2$@";
+"server_song_removed_on_device" = "Dieser Titel wurde von diesem Gerät entfernt. Stelle ihn zuerst auf der Quellenseite wieder her.";
+"server_song_removed_from_library" = "Dieser Titel wurde aus der Mediathek entfernt.";
 "lock_screen_lyrics" = "Liedtext auf dem Sperrbildschirm";
 "lock_screen_lyrics_desc" = "Zeigt die aktuelle synchronisierte Liedzeile als Titel in der systemweiten Wiedergabeansicht. Auch Kontrollzentrum, Bluetooth- und Fahrzeuganzeigen können den Liedtext anzeigen. Es werden nur synchronisierte Liedtexte angezeigt, die auch im Primuse-Player zu sehen sind. Apple Music gibt seine Liedtexte nicht an andere Apps weiter – ergänze für diese Titel zuerst Liedtexte.";
 "lock_screen_controls_section" = "Sperrbildschirm & Kontrollzentrum";

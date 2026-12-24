@@ -71,12 +71,13 @@ extension TVStore {
         guard !hasPendingSnapshotRecovery,
               let source = sourcesStore.source(id: hit.sourceID) else { return false }
         let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
-        guard let songs = try? await scanner.fetchServerAlbumSongs(
+        guard let album = try? await scanner.fetchServerAlbumSongs(
             source: source,
             credential: credential,
             albumID: hit.albumID
-        ), !songs.isEmpty else { return false }
-        let hits = songs.map { ServerSearchHit(song: $0, sourceName: hit.sourceName, sourceType: hit.sourceType) }
+        ), !album.songs.isEmpty else { return false }
+        library.searchFavorites.register(album.songs, sources: sourcesStore, likedOnServer: album.likedOnServer)
+        let hits = album.songs.map { ServerSearchHit(song: $0, sourceName: hit.sourceName, sourceType: hit.sourceType) }
         playServerSearchHit(hits[0], in: hits)
         return true
     }

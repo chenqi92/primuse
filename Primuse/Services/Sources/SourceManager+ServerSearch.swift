@@ -48,10 +48,10 @@ extension RoutedServerAlbumSearchingForwarding {
         }
     }
 
-    func fetchServerAlbumSongs(albumID: String) async throws -> [Song] {
+    func fetchServerAlbumSongs(albumID: String) async throws -> ServerCatalogSearchPayload {
         try await routing.withRead { connector in
             guard let provider = connector as? any ServerAlbumSearchingConnector else {
-                return []
+                return ServerCatalogSearchPayload()
             }
             return try await provider.fetchServerAlbumSongs(albumID: albumID)
         }
@@ -76,7 +76,11 @@ extension SourceManager {
     func setSearchFavorite(source: MusicSource, itemID: String, desired: Bool) async throws -> Song? {
         let scope = MusicSourceSecurityRevision.scopedFingerprint(for: source)
         guard await sourceScopeIsCurrent(sourceID: source.id, expectedScope: scope) else { throw CancellationError() }
-        guard !isSourceManuallyOffline(source) else { throw URLError(.notConnectedToInternet) }
+        guard !isSourceManuallyOffline(source) else {
+            throw SourceConnectionTerminalError(
+                message: String(format: String(localized: "playback_error_source_offline_format"), source.name)
+            )
+        }
         guard let provider = connector(for: source) as? any SubsonicSearchFavoriteConnector else {
             throw SourceError.connectionFailed(String(localized: "source_unavailable"))
         }

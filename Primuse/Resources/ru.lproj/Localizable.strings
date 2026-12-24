@@ -2481,6 +2481,12 @@
 "desktop_lyrics_no_song" = "Ничего не воспроизводится";
 "weekday_thursday_short" = "Чт";
 "server_favorite_update_failed_message" = "Не удалось обновить избранное сервера. Primuse выполнил повторную синхронизацию или восстановил предыдущее состояние. \n%@";
+"server_song_liked" = "Отмечено как «Нравится»";
+"server_song_unliked" = "Отметка «Нравится» убрана";
+"server_song_like_failed_format" = "Не удалось отметить «%1$@» как «Нравится»: %2$@";
+"server_song_unlike_failed_format" = "Не удалось убрать отметку «Нравится» с «%1$@»: %2$@";
+"server_song_removed_on_device" = "Этот трек убран с этого устройства. Сначала восстановите его на странице источника.";
+"server_song_removed_from_library" = "Этот трек удалён из медиатеки.";
 "ai_playlist_prompt_summary_format" = "Создано из «%@»";
 "relay_import_error_title" = "Не удалось импортировать песню.";
 "go_to_artist" = "Перейти к исполнителю";

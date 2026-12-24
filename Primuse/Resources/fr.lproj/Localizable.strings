@@ -3713,6 +3713,12 @@
 "server_favorite_missing_song_id" = "Le morceau ne possède pas d’identifiant serveur utilisable.";
 "server_favorite_update_failed_title" = "Impossible de mettre à jour le favori";
 "server_favorite_update_failed_message" = "Le favori du serveur n’a pas pu être mis à jour. Primuse a resynchronisé ou restauré l’état précédent.\n%@";
+"server_song_liked" = "Marqué « J’aime »";
+"server_song_unliked" = "« J’aime » retiré";
+"server_song_like_failed_format" = "Impossible de marquer « %1$@ » comme « J’aime » : %2$@";
+"server_song_unlike_failed_format" = "Impossible de retirer « J’aime » de « %1$@ » : %2$@";
+"server_song_removed_on_device" = "Ce morceau a été retiré de cet appareil. Restaurez-le d’abord depuis la page de la source.";
+"server_song_removed_from_library" = "Ce morceau a été retiré de la bibliothèque.";
 "lock_screen_lyrics" = "Paroles sur l’écran verrouillé";
 "lock_screen_lyrics_desc" = "Utilise les paroles synchronisées actuelles comme titre dans le panneau de lecture du système. Le centre de contrôle, le Bluetooth et les écrans embarqués peuvent aussi afficher les paroles. Seules les paroles synchronisées visibles dans le lecteur Primuse s’affichent. Apple Music ne partage pas ses paroles avec d’autres apps : ajoutez d’abord des paroles à ces morceaux.";
 "lock_screen_controls_section" = "Écran verrouillé et Centre de contrôle";

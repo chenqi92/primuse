@@ -236,6 +236,48 @@ final class ServerFavoriteSyncServiceTests: XCTestCase {
         await library.finishFavoriteTest()
     }
 
+    /// 搜索时服务器说已经喜欢的歌同步进「我喜欢」以后，在那边取消，搜索结果菜单里也要跟着是没喜欢。
+    func testUnlikingInTheLibraryClearsTheLikeOfTheSearchResult() async throws {
+        let source = makeSource(type: .navidrome, username: "reader")
+        let song = makeSong(sourceID: source.id, path: "/songs/remote.flac")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(source.id)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: source.id))
+        defer {
+            CollectionOnlySongStore.shared.replace([], forSourceID: source.id)
+            defaults.removePersistentDomain(forName: source.id)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = SourcesStore(storageDirectoryURL: directory)
+        store.add(source)
+        let library = MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults)
+        library.searchSources = store
+        await library.whenReady()
+        let manager = FavoriteManagerFake()
+        manager.serverItemIDs = ["remote"]
+        manager.playableSongs = ["remote": song]
+        let service = ServerFavoriteSyncService(
+            sourceManager: manager, sourcesStore: store, library: library, player: FavoritePublisherFake()
+        )
+        library.likedStateMutationHandler = { [weak service] in
+            service?.localLikedStateDidChange(song: $0, previous: $1, desired: $2)
+        }
+        library.searchFavorites.register([song], sources: store, likedOnServer: [song.id])
+        XCTAssertEqual(ServerSongLike.state(of: song, library: library), true)
+
+        await service.refresh(source: source)
+        XCTAssertTrue(library.isLiked(songID: song.id))
+        XCTAssertEqual(ServerSongLike.state(of: song, library: library), true)
+
+        library.setLiked(songID: song.id, isLiked: false, propagatesServerMutation: true)
+        await service.waitForPendingMutations(sourceID: source.id)
+        await service.refresh(source: source)
+        await library.waitForPendingIndex()
+        XCTAssertEqual(manager.setCalls.map(\.desired), [false])
+        XCTAssertNil(library.song(id: song.id), "The row was only there because it was liked")
+        XCTAssertEqual(ServerSongLike.state(of: song, library: library), false)
+        await library.finishFavoriteTest()
+    }
+
     func testAccountSwitchPreservesQueuedNewScopeStateAndBookkeeping() async {
         let accountA = makeSource(type: .navidrome, username: "account-a")
         var accountB = accountA

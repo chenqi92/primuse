@@ -2482,6 +2482,12 @@
 "desktop_lyrics_no_song" = "Нічого не грає";
 "weekday_thursday_short" = "Чт";
 "server_favorite_update_failed_message" = "Не вдалося оновити фаворит сервера. Primuse повторно синхронізовано або відновлено попередній стан.\n%@";
+"server_song_liked" = "Позначено як «Подобається»";
+"server_song_unliked" = "Вподобання прибрано";
+"server_song_like_failed_format" = "Не вдалося позначити «%1$@» як «Подобається»: %2$@";
+"server_song_unlike_failed_format" = "Не вдалося прибрати вподобання з «%1$@»: %2$@";
+"server_song_removed_on_device" = "Цей трек прибрано з цього пристрою. Спершу відновіть його на сторінці джерела.";
+"server_song_removed_from_library" = "Цей трек видалено з медіатеки.";
 "ai_playlist_prompt_summary_format" = "Створено з “%@”";
 "relay_import_error_title" = "Не вдалося імпортувати пісню";
 "go_to_artist" = "Перейдіть до Виконавця";

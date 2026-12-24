@@ -142,8 +142,8 @@ enum ServerAlbumCompletionService {
         }
         let resolved = await sourceManager.connectorForDirectoryBrowsing(fallback: source)
         guard let connector = resolved.connector as? any ServerAlbumSearchingConnector,
-              let remoteTracks = try? await connector.fetchServerAlbumSongs(albumID: serverAlbumID),
-              !remoteTracks.isEmpty,
+              let remote = try? await connector.fetchServerAlbumSongs(albumID: serverAlbumID),
+              !remote.songs.isEmpty,
               !Task.isCancelled else {
             return nil
         }
@@ -151,9 +151,9 @@ enum ServerAlbumCompletionService {
         var seen = Set<String>()
         var catalogOnly = Set<String>()
         var songs: [Song] = []
-        songs.reserveCapacity(remoteTracks.count)
+        songs.reserveCapacity(remote.songs.count)
 
-        for track in remoteTracks {
+        for track in remote.songs {
             if let local = library.visibleSong(id: track.id) {
                 if seen.insert(local.id).inserted { songs.append(local) }
             } else if seen.insert(track.id).inserted {
@@ -163,7 +163,9 @@ enum ServerAlbumCompletionService {
         }
         guard !songs.isEmpty else { return nil }
         if let store = library.searchSources, !catalogOnly.isEmpty {
-            library.searchFavorites.register(songs.lazy.filter { catalogOnly.contains($0.id) }, sources: store)
+            library.searchFavorites.register(
+                songs.lazy.filter { catalogOnly.contains($0.id) }, sources: store, likedOnServer: remote.likedOnServer
+            )
         }
         return AppleMusicAlbumCompletion(songs: songs, catalogOnlySongIDs: catalogOnly)
     }
@@ -199,11 +201,12 @@ enum ServerAlbumCompletionService {
             candidateAlbumID = ServerCatalogAlbumIdentity.serverAlbumID(for: current)
         }
         guard let serverAlbumID = candidateAlbumID,
-              let remoteTracks = try? await connector.fetchServerAlbumSongs(albumID: serverAlbumID),
-              !remoteTracks.isEmpty,
+              let serverAlbum = try? await connector.fetchServerAlbumSongs(albumID: serverAlbumID),
+              !serverAlbum.songs.isEmpty,
               !Task.isCancelled else {
             return nil
         }
+        let remoteTracks = serverAlbum.songs
 
         var localByID: [String: Song] = [:]
         var localByPathKey: [String: Song] = [:]
@@ -231,7 +234,9 @@ enum ServerAlbumCompletionService {
 
         guard !catalogOnly.isEmpty || merged.count > librarySongs.count else { return nil }
         if let store = library.searchSources, !catalogOnly.isEmpty {
-            library.searchFavorites.register(merged.lazy.filter { catalogOnly.contains($0.id) }, sources: store)
+            library.searchFavorites.register(
+                merged.lazy.filter { catalogOnly.contains($0.id) }, sources: store, likedOnServer: serverAlbum.likedOnServer
+            )
         }
 
         for remainingLocal in librarySongs where seen.insert(remainingLocal.id).inserted {

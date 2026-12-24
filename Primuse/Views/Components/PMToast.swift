@@ -11,7 +11,7 @@ import PrimuseKit
 ///   `PMToastPresenter`，`.pmToastHost(presenter)` 挂在页面上。页面在弹出层里时也看得见，
 ///   离开页面就跟着没了。
 /// - 跟页面无关、要活过发起页的（滑动入队、批量删除的进度与结果）：用 `PMToastPresenter.shared`，
-///   由根视图挂一份 `.pmToastHost(.shared, placement: .appRoot(...))`。
+///   由根视图挂一份 `.pmToastHost(.shared, placement: .appRoot(...))`；整页盖住根视图的补充标签页开着时改由那一页挂。
 struct PMToastItem {
     enum Tone {
         /// 玻璃底、正文色。

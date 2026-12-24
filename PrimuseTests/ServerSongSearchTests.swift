@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import Primuse
 @testable import PrimuseKit
@@ -586,6 +587,133 @@ struct ServerSongSearchTests {
             #expect(mutations.value == ["star:stream", "unstar:saved", "star:saved"])
             #expect(NowPlayingLibraryActions.isLiked(online, library: library))
             #expect(library.likedSongIDs(fromSourceID: source.id)?.count == 2)
+        }
+    }
+
+    @Test("The result menu lists Like only for servers that take a song outside the library")
+    @MainActor
+    func resultMenuOffersLikeByServer() async throws {
+        let first = MusicSource(name: "Search", type: .navidrome, host: "library.invalid", username: "reader")
+        try await withFavoriteLibrary(first) { library, store in
+            for type in MusicSourceType.allCases where ServerSearchAvailabilityPolicy.supportsServerSearch(type) {
+                let server = MusicSource(name: type.rawValue, type: type, host: "\(type.rawValue).invalid", username: "reader")
+                store.add(server)
+                let path = switch type {
+                case .jellyfin, .emby, .plex: "/items/7.flac"
+                case .songloft: "/songloft/songs/7.flac"
+                case .fnMusic: "/fnmusic/tracks/7.flac"
+                default: "/songs/7.flac"
+                }
+                let song = makeSong(id: "\(type.rawValue)-7", sourceID: server.id, path: path, title: "纸桥")
+                let expected: Bool? = [.navidrome, .subsonic, .zspace].contains(type) ? false : nil
+                #expect(ServerSongLike.state(of: song, library: library) == expected, "\(type.rawValue)")
+            }
+            let nested = makeSong(id: "nested", sourceID: first.id, path: "/songs/dir/7.flac", title: "纸桥")
+            #expect(ServerSongLike.state(of: nested, library: library) == nil)
+
+            // 每次搜索都登记一批：放掉的是最久没碰过的，刚点播的那首留着。
+            let batch = (0..<LibraryScale.maxMaterializedRows).map {
+                makeSong(id: "r\($0)", sourceID: first.id, path: "/songs/r\($0).flac", title: "纸桥")
+            }
+            library.searchFavorites.register(batch, sources: store)
+            library.searchFavorites.register([batch[0]], sources: store)
+            library.searchFavorites.register([makeSong(id: "new", sourceID: first.id, path: "/songs/new.flac", title: "纸桥")], sources: store)
+            #expect(library.searchFavorites.target(for: batch[0], library: library) != nil)
+            #expect(library.searchFavorites.target(for: batch[1], library: library) == nil)
+        }
+    }
+
+    @Test("Liking from the result menu reaches the server that gave the song and starts from what that server says")
+    @MainActor
+    func likeFromResultMenu() async throws {
+        let host = "menu-like-\(UUID().uuidString.lowercased()).invalid"
+        let source = MusicSource(name: "Search", type: .subsonic, host: host, username: "reader")
+        let sent = LockedBox<[String]>([])
+        SubsonicSearchStubURLProtocol.register(host: host) { request in
+            let url = request.url!
+            let method = url.deletingPathExtension().lastPathComponent
+            let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value ?? ""
+            var body = #""status":"ok""#
+            switch method {
+            case "search3":
+                let rows = [("plain", ""), ("second", ""), ("refused", ""), ("starred", #","starred":"2026-01-01T00:00:00Z""#)]
+                    .map { #"{"id":"\#($0.0)","title":"\#($0.0)","suffix":"m4a","duration":198\#($0.1)}"# }
+                body += #","searchResult3":{"song":[\#(rows.joined(separator: ","))]}"#
+            case "star", "unstar":
+                sent.withLock { $0.append("\(method):\(id)") }
+                if id == "refused" { body = #""status":"failed","error":{"code":0,"message":"Read only"}"# }
+            case "getSong":
+                body = #""status":"failed","error":{"code":70,"message":"Not indexed yet"}"#
+            default: break
+            }
+            return (200, Data(#"{"subsonic-response":{\#(body)}}"#.utf8))
+        }
+        defer { SubsonicSearchStubURLProtocol.unregister(host: host) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SubsonicSearchStubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let connector = SubsonicSource(
+            sourceID: source.id, sourceType: source.type, host: host, port: nil, useSsl: true,
+            basePath: nil, username: "reader", password: "test", session: session, albumCatalogStore: nil
+        )
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        let service = ServerSongSearchService(debounce: .zero, perSourceLimit: 10, perSourceTimeout: .seconds(10))
+        let toasts = PMToastPresenter()
+        try await withFavoriteLibrary(source) { library, _ in
+            @MainActor func search(_ query: String) async throws {
+                service.search(query: query, sources: [source], featureEnabled: true, sourceOverridesRawValue: "",
+                               library: library, sourceManager: manager)
+                try await waitUntil(timeout: .seconds(10)) { service.hasCompletedQuery && !service.isSearching }
+            }
+            @MainActor func state(_ song: Song) -> Bool? { ServerSongLike.state(of: song, library: library) }
+            @MainActor func like(_ desired: Bool, _ song: Song) async -> Bool {
+                await ServerSongLike.set(desired, song: song, library: library, actions: NowPlayingLibraryActions(
+                    resolveSong: { _ in throw CocoaError(.fileNoSuchFile) },
+                    setSearchFavorite: { try await manager.setSearchFavorite(source: $0, itemID: $1, desired: $2) }
+                ), toasts: toasts)
+            }
+
+            try await search("lamp")
+            let songs = service.hits.map(\.song)
+            try #require(songs.map(\.title) == ["plain", "second", "refused", "starred"])
+            #expect(songs.map { state($0) } == [false, false, false, true])
+            // 菜单关着时服务器收下了，再打开要看到新的状态：读过的状态得能通知。
+            let changed = LockedBox(false)
+            _ = withObservationTracking { state(songs[0]) } onChange: { changed.withLock { $0 = true } }
+
+            let one = Task { await like(true, songs[0]) }
+            let two = Task { await like(true, songs[1]) }
+            let accepted = await [one.value, two.value]
+            #expect(accepted == [true, true])
+            #expect(sent.value.sorted() == ["star:plain", "star:second"])
+            #expect(changed.value)
+            #expect(toasts.current?.item.tone == .standard)
+
+            let refused = await like(true, songs[2])
+            #expect(!refused)
+            #expect(toasts.current?.item.tone == .error)
+            #expect(toasts.current?.item.message.contains("refused") == true)
+
+            let removed = await like(false, songs[3])
+            #expect(removed)
+            #expect(sent.value.last == "unstar:starred")
+            #expect(songs.map { state($0) } == [true, true, false, false])
+
+            // 晚到的结果里还是取消之前的标记，不能把刚取消的又点亮。
+            try await search("lamp again")
+            #expect(service.hits.last?.isLikedOnServer == true)
+            #expect(songs.map { state($0) } == [true, true, false, false])
+
+            // 结果还列着时来源转成离线模式：菜单里照样能点，说明是哪个来源离线了。
+            manager.syncOfflineModeSources([source])
+            manager.setSourceManuallyOffline(true, sourceID: source.id)
+            defer { manager.setSourceManuallyOffline(false, sourceID: source.id) }
+            let offline = await like(true, songs[3])
+            #expect(!offline)
+            #expect(state(songs[3]) == false)
+            #expect(toasts.current?.item.message.contains(source.name) == true)
+            service.clear()
         }
     }
 

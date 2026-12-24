@@ -138,6 +138,19 @@ struct ServerSearchPolicyTests {
         )
     }
 
+    @Test("A hit keeps what the server said about its like, also through deduplication; saying nothing is not a no")
+    func hitKeepsServerLike() {
+        let song = makeSong(id: "id-a", sourceID: "s1", filePath: "/songs/1.flac", title: "A")
+        func hit(_ liked: Bool?) -> ServerSearchHit {
+            ServerSearchHit(song: song, sourceName: "S1", sourceType: .navidrome, isLikedOnServer: liked)
+        }
+        #expect(ServerSearchHit(song: song, sourceName: "S1", sourceType: .navidrome).isLikedOnServer == nil)
+        #expect(hit(nil) != hit(false))
+        #expect(hit(false) != hit(true))
+        let kept = ServerSearchResultDeduplicator.filterUnindexed([hit(true), hit(nil)], localSongIDs: [], localSourceFilePaths: [])
+        #expect(kept.map(\.isLikedOnServer) == [true])
+    }
+
     @Test("DaoLiYuServiceClient.searchTracks sends search query parameter on /api/tracks")
     func daoLiYuSearchTracksQuery() async throws {
         let recorded = Box<[URLRequest]>([])

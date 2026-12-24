@@ -389,7 +389,8 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
         XCTAssertEqual(payload.albums.first?.songCount, 3)
 
         let fullTracks = try await source.fetchServerAlbumSongs(albumID: "9901")
-        XCTAssertEqual(fullTracks.map(\.title), ["晚风里的纸船", "试听歌", "某一首歌"])
+        XCTAssertEqual(fullTracks.songs.map(\.title), ["晚风里的纸船", "试听歌", "某一首歌"])
+        XCTAssertNil(fullTracks.likedOnServer, "this server is not asked about likes")
     }
 
     // MARK: - 4. Emby 本地已收藏单曲不遮蔽 `/Search/Hints` 在线结果且保留完整远端专辑
@@ -592,7 +593,7 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
                 <?xml version="1.0" encoding="UTF-8"?>
                 <subsonic-response status="ok" version="1.16.1">
                   <album id="netease/alb-77" name="暮色航线" artist="陈试声" songCount="2">
-                    <song id="netease/1974443814" title="某首歌" album="暮色航线" albumId="netease/alb-77" artist="陈试声" track="3" discNumber="1" duration="269" suffix="flac"/>
+                    <song id="netease/1974443814" title="某首歌" album="暮色航线" albumId="netease/alb-77" artist="陈试声" track="3" discNumber="1" duration="269" suffix="flac" starred="2026-01-01T00:00:00Z"/>
                     <song id="netease/1974443815" title="1989" album="暮色航线" albumId="netease/alb-77" artist="陈试声" track="4" discNumber="1" duration="235" suffix="flac"/>
                   </album>
                 </subsonic-response>
@@ -630,8 +631,9 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
         XCTAssertEqual(payload.albums.map(\.albumID), ["netease/alb-77"])
         XCTAssertEqual(payload.albums.first?.songCount, 11)
 
-        let albumSongs = try await connector.fetchServerAlbumSongs(albumID: "netease/alb-77")
-        XCTAssertEqual(albumSongs.map(\.title), ["某首歌", "1989"])
+        let fullAlbum = try await connector.fetchServerAlbumSongs(albumID: "netease/alb-77")
+        XCTAssertEqual(fullAlbum.songs.map(\.title), ["某首歌", "1989"])
+        XCTAssertEqual(fullAlbum.likedOnServer, [fullAlbum.songs[0].id])
     }
 
     // MARK: - 6. SYQ 真机实网全链路验收（按环境变量显式开启，常规回归自动跳过）

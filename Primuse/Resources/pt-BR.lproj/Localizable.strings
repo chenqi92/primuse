@@ -3542,6 +3542,12 @@
 "server_favorite_refresh_mismatch" = "O servidor retornou um estado favorito que não correspondia à solicitação.";
 "server_favorite_unsupported" = "Esta fonte não suporta favoritos de servidor.";
 "server_favorite_update_failed_message" = "Não foi possível atualizar o favorito do servidor. Primuse ressincronizou ou restaurou o estado anterior.\n%@";
+"server_song_liked" = "Música curtida";
+"server_song_unliked" = "Curtida removida";
+"server_song_like_failed_format" = "Não foi possível curtir “%1$@”: %2$@";
+"server_song_unlike_failed_format" = "Não foi possível descurtir “%1$@”: %2$@";
+"server_song_removed_on_device" = "Esta música foi removida deste dispositivo. Primeiro, restaure-a na página da fonte.";
+"server_song_removed_from_library" = "Esta música foi removida da biblioteca.";
 "server_favorite_update_failed_title" = "Não foi possível atualizar o favorito";
 "server_play_count_label" = "Contagem de reproduções no servidor";
 "server_share_action" = "Criar link público";

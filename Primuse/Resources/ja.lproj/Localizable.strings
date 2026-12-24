@@ -3714,6 +3714,12 @@
 "server_favorite_missing_song_id" = "この曲には利用可能なサーバー ID がありません。";
 "server_favorite_update_failed_title" = "お気に入りを更新できませんでした";
 "server_favorite_update_failed_message" = "サーバー側のお気に入りを更新できませんでした。Primuse は再同期するか、以前の状態に戻しました。\n%@";
+"server_song_liked" = "「好き」にしました";
+"server_song_unliked" = "「好き」を解除しました";
+"server_song_like_failed_format" = "「%1$@」を「好き」にできませんでした：%2$@";
+"server_song_unlike_failed_format" = "「%1$@」の「好き」を解除できませんでした：%2$@";
+"server_song_removed_on_device" = "この曲はこの端末から取り除かれています。先にソースのページで復元してください。";
+"server_song_removed_from_library" = "この曲はライブラリから削除されています。";
 "lock_screen_lyrics" = "ロック画面の歌詞";
 "lock_screen_lyrics_desc" = "現在の同期歌詞をシステムの「再生中」パネルのタイトルとして表示します。コントロールセンター、Bluetooth、車載ディスプレイにも歌詞が表示される場合があります。 Primuse の再生画面に表示される同期歌詞のみ表示されます。Apple Music は他のアプリに歌詞を提供しないため、これらの曲は先に歌詞を追加してください。";
 "lock_screen_controls_section" = "ロック画面とコントロールセンター";

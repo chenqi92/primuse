@@ -232,13 +232,16 @@ public struct ServerSearchHit: Identifiable, Hashable, Sendable {
     public let song: Song
     public let sourceName: String
     public let sourceType: MusicSourceType
+    /// 服务器随这次回答说这首喜欢了没有。nil 是没说（这种服务器的搜索不带这个标记），不等于没喜欢。
+    public let isLikedOnServer: Bool?
 
     public var id: String { song.id }
 
-    public init(song: Song, sourceName: String, sourceType: MusicSourceType) {
+    public init(song: Song, sourceName: String, sourceType: MusicSourceType, isLikedOnServer: Bool? = nil) {
         self.song = song
         self.sourceName = sourceName
         self.sourceType = sourceType
+        self.isLikedOnServer = isLikedOnServer
     }
 
     public static func == (lhs: ServerSearchHit, rhs: ServerSearchHit) -> Bool {
@@ -248,6 +251,7 @@ public struct ServerSearchHit: Identifiable, Hashable, Sendable {
             && lhs.song.title == rhs.song.title
             && lhs.sourceName == rhs.sourceName
             && lhs.sourceType == rhs.sourceType
+            && lhs.isLikedOnServer == rhs.isLikedOnServer
     }
 
     public func hash(into hasher: inout Hasher) {

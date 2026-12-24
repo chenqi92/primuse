@@ -3542,6 +3542,12 @@
 "server_favorite_refresh_mismatch" = "เซิร์ฟเวอร์ส่งคืนสถานะรายการโปรดที่ไม่ตรงกับคำขอ";
 "server_favorite_unsupported" = "แหล่งที่มานี้ไม่รองรับรายการโปรดของเซิร์ฟเวอร์";
 "server_favorite_update_failed_message" = "ไม่สามารถอัปเดตรายการโปรดของเซิร์ฟเวอร์ได้ Primuse ซิงค์ใหม่หรือกู้คืนสถานะก่อนหน้า\n%@";
+"server_song_liked" = "ทำเครื่องหมายว่าชอบแล้ว";
+"server_song_unliked" = "เลิกชอบแล้ว";
+"server_song_like_failed_format" = "ทำเครื่องหมายว่าชอบ “%1$@” ไม่ได้: %2$@";
+"server_song_unlike_failed_format" = "เลิกชอบ “%1$@” ไม่ได้: %2$@";
+"server_song_removed_on_device" = "เพลงนี้ถูกนำออกจากอุปกรณ์นี้แล้ว กู้คืนจากหน้าแหล่งที่มาก่อน";
+"server_song_removed_from_library" = "เพลงนี้ถูกนำออกจากคลังแล้ว";
 "server_favorite_update_failed_title" = "ไม่สามารถอัปเดตรายการโปรดได้";
 "server_play_count_label" = "จำนวนการเล่นเซิร์ฟเวอร์";
 "server_share_action" = "สร้างลิงก์สาธารณะ";

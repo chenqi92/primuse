@@ -95,6 +95,11 @@ extension ServerSongSearchService {
                     return false
                 }
                 return true
+            },
+            // 搜到就登记：菜单一打开就知道喜欢没有，点过之后也跟着变。
+            onHitsUpdated: { hits in
+                guard let store = library.searchSources else { return }
+                library.searchFavorites.register(hits: hits, sources: store)
             }
         )
     }
@@ -123,7 +128,8 @@ extension ServerSongSearchService {
         disabledSourceIDs: Set<String> = [],
         connectorProvider: @escaping @MainActor (MusicSource) async -> (any ServerSongSearchingConnector)?,
         isLocalSongIndexed: @escaping @MainActor (Song) -> Bool,
-        isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)? = nil
+        isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)? = nil,
+        onHitsUpdated: (@MainActor ([ServerSearchHit]) -> Void)? = nil
     ) {
         if let trimmed = ServerSearchAvailabilityPolicy.normalizedQuery(query) {
             let candidateIDs = ServerSearchAvailabilityPolicy.searchableSources(
@@ -221,7 +227,8 @@ extension ServerSongSearchService {
                     self.applyOutcome(
                         partial,
                         isLocalSongIndexed: isLocalSongIndexed,
-                        isLocalAlbumIndexed: isLocalAlbumIndexed
+                        isLocalAlbumIndexed: isLocalAlbumIndexed,
+                        onHitsUpdated: onHitsUpdated
                     )
                 }
             )
@@ -229,7 +236,8 @@ extension ServerSongSearchService {
             self.applyOutcome(
                 outcome,
                 isLocalSongIndexed: isLocalSongIndexed,
-                isLocalAlbumIndexed: isLocalAlbumIndexed
+                isLocalAlbumIndexed: isLocalAlbumIndexed,
+                onHitsUpdated: onHitsUpdated
             )
             self.hasCompletedQuery = true
         }
@@ -238,7 +246,8 @@ extension ServerSongSearchService {
     private func applyOutcome(
         _ outcome: BatchOutcome,
         isLocalSongIndexed: @MainActor (Song) -> Bool,
-        isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)?
+        isLocalAlbumIndexed: (@MainActor (ServerSearchAlbumHit) -> Bool)?,
+        onHitsUpdated: (@MainActor ([ServerSearchHit]) -> Void)?
     ) {
         var localIDs = Set<String>()
         var localPaths = Set<String>()
@@ -275,6 +284,7 @@ extension ServerSongSearchService {
         )
         self.failedSourceCount = outcome.failedCount
         self.lastErrorMessage = outcome.firstErrorMessage
+        onHitsUpdated?(hits)
         if let announce = onNextHits, !hits.isEmpty || !albumHits.isEmpty {
             onNextHits = nil
             announce()
@@ -285,15 +295,15 @@ extension ServerSongSearchService {
         for hit: ServerSearchAlbumHit,
         sources: [MusicSource],
         sourceManager: SourceManager
-    ) async -> [Song] {
+    ) async -> ServerCatalogSearchPayload {
         guard let source = sources.first(where: { $0.id == hit.sourceID }) else {
-            return []
+            return ServerCatalogSearchPayload()
         }
         let resolved = await sourceManager.connectorForDirectoryBrowsing(fallback: source)
         guard let connector = resolved.connector as? any ServerAlbumSearchingConnector else {
-            return []
+            return ServerCatalogSearchPayload()
         }
-        return (try? await connector.fetchServerAlbumSongs(albumID: hit.albumID)) ?? []
+        return (try? await connector.fetchServerAlbumSongs(albumID: hit.albumID)) ?? ServerCatalogSearchPayload()
     }
 
     private struct BatchOutcome: Sendable {
@@ -358,7 +368,8 @@ extension ServerSongSearchService {
                             ServerSearchHit(
                                 song: $0,
                                 sourceName: source.name,
-                                sourceType: source.type
+                                sourceType: source.type,
+                                isLikedOnServer: payload.likedOnServer?.contains($0.id)
                             )
                         }
                         let albums = payload.albums.map {

@@ -108,13 +108,13 @@ extension TVSourceScanner {
         source: MusicSource,
         credential: SourceCredential?,
         albumID: String
-    ) async throws -> [Song] {
+    ) async throws -> ServerCatalogSearchPayload {
         try await withRoutedSource(source) { routedSource in
             guard let connector = TVServerCatalogConnectorFactory.make(
                 source: routedSource,
                 credential: credential
             ) as? any ServerAlbumSearchingConnector else {
-                return []
+                return ServerCatalogSearchPayload()
             }
             return try await connector.fetchServerAlbumSongs(albumID: albumID)
         }

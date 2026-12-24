@@ -43,7 +43,7 @@ final class CarPlaySceneDelegate: UIResponder {
     /// one refresh, so the main actor isn't pegged re-rendering CarPlay rows
     /// faster than anyone could read them.
     private var libraryRefreshTask: Task<Void, Never>?
-    private let libraryActions = NowPlayingLibraryActions()
+    var libraryActions = NowPlayingLibraryActions() // 测试里换成不联网的
     private var songRadioTask: Task<Void, Never>?
 
     /// Currently visible queue page (if any). When the player advances, we
@@ -2438,7 +2438,7 @@ extension CarPlaySceneDelegate {
 
     /// 喜欢当前曲目。改完库以后要立刻重绘按钮 —— `playlistSongIDs` 是
     /// private 的, observePlayerState 观察不到它, 靠通知或这里手动刷新。
-    /// 搜索里点播、还不在曲库的 Apple Music 歌先加进资料库、同步进来,再标在那一行上。
+    /// 搜索里点播、还不在曲库的:Apple Music 歌先加进资料库、同步进来再标在那一行上,服务器歌曲发给那台服务器。
     private func toggleLiked() {
         let player = AppServices.shared.playerService
         let library = AppServices.shared.musicLibrary
@@ -2450,9 +2450,9 @@ extension CarPlaySceneDelegate {
             player.republishNowPlayingSurfaces()
         } else {
             guard !libraryActions.isBusy else { return }
+            let desired = !isCurrentSongLiked(song)
             Task { @MainActor [weak self] in
-                guard let self,
-                      await self.libraryActions.perform(.like(true), song: song, library: library) else { return }
+                guard let self, await self.libraryActions.perform(.like(desired), song: song, library: library) else { return }
                 player.republishNowPlayingSurfaces()
                 self.refreshNowPlayingButtons()
             }

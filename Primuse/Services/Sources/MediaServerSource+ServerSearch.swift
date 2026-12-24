@@ -231,17 +231,18 @@ extension MediaServerSource: ServerAlbumSearchingConnector {
         }
     }
 
-    func fetchServerAlbumSongs(albumID: String) async throws -> [Song] {
+    func fetchServerAlbumSongs(albumID: String) async throws -> ServerCatalogSearchPayload {
         let trimmedID = albumID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedID.isEmpty else { return [] }
+        guard !trimmedID.isEmpty else { return ServerCatalogSearchPayload() }
         try await connect()
 
-        switch kind {
+        let songs = switch kind {
         case .jellyfin, .emby:
-            return try await fetchJellyfinOrEmbyAlbumSongs(albumID: trimmedID)
+            try await fetchJellyfinOrEmbyAlbumSongs(albumID: trimmedID)
         case .plex:
-            return try await fetchPlexAlbumSongs(albumID: trimmedID)
+            try await fetchPlexAlbumSongs(albumID: trimmedID)
         }
+        return ServerCatalogSearchPayload(songs: songs)
     }
 
     private var primarySearchTermQueryName: String {

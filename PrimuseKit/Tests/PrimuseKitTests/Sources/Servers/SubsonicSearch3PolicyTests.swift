@@ -38,6 +38,25 @@ struct SubsonicSearch3PolicyTests {
         #expect(decoded.values.map(\.isVideo) == [false, true])
     }
 
+    @Test("A star is a time; a flag counts as written, and an empty text or year 1 means no star")
+    func starredFlag() throws {
+        struct Row: Decodable {
+            enum CodingKeys: CodingKey { case starred }
+            let isStarred: Bool
+
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                isStarred = SubsonicFlexibleValue.isStarred(fields, forKey: .starred)
+            }
+        }
+        func read(_ rows: String) throws -> [Bool] {
+            try JSONDecoder().decode([Row].self, from: Data(rows.utf8)).map(\.isStarred)
+        }
+        #expect(try read(#"[{"starred":"2026-01-01T00:00:00Z"},{"starred":true},{"starred":1767225600000}]"#) == [true, true, true])
+        #expect(try read(#"[{},{"starred":null},{"starred":""},{"starred":false}]"#) == [false, false, false, false])
+        #expect(try read(#"[{"starred":"0001-01-01T00:00:00Z"}]"#) == [false])
+    }
+
     @Test("search2 fallback only triggers when search3 is unsupported, never on timeouts or auth errors")
     func search2FallbackPolicy() {
         #expect(SubsonicSearch3Policy.shouldFallbackToSearch2(

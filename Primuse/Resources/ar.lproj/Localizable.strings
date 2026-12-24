@@ -3542,6 +3542,12 @@
 "server_favorite_refresh_mismatch" = "قام الخادم بإرجاع حالة مفضلة لا تطابق الطلب.";
 "server_favorite_unsupported" = "هذا المصدر لا يدعم مفضلات الخادم.";
 "server_favorite_update_failed_message" = "لا يمكن تحديث الخادم المفضل. Primuse تمت إعادة مزامنة أو استعادة الحالة السابقة.\n%@";
+"server_song_liked" = "تم الإعجاب";
+"server_song_unliked" = "أُلغي الإعجاب";
+"server_song_like_failed_format" = "تعذّر الإعجاب بـ“%1$@”: %2$@";
+"server_song_unlike_failed_format" = "تعذّر إلغاء الإعجاب بـ“%1$@”: %2$@";
+"server_song_removed_on_device" = "أُزيلت هذه الأغنية من هذا الجهاز. استعدها من صفحة المصدر أولًا.";
+"server_song_removed_from_library" = "أُزيلت هذه الأغنية من المكتبة.";
 "server_favorite_update_failed_title" = "تعذر تحديث المفضلة";
 "server_play_count_label" = "عدد مرات تشغيل الخادم";
 "server_share_action" = "إنشاء رابط عام";

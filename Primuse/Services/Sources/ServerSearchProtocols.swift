@@ -1,6 +1,7 @@
 import Foundation
 import PrimuseKit
 
+/// 一次实时搜索的回答。整张服务器专辑的曲目也用它，`albums` 空着。
 struct ServerCatalogSearchPayload: Sendable {
     struct AlbumCandidate: Sendable {
         let albumID: String
@@ -13,10 +14,13 @@ struct ServerCatalogSearchPayload: Sendable {
 
     let songs: [Song] // crash-pattern: allow library-array-property transient single-query search batch bounded to <=500 songs per source
     let albums: [AlbumCandidate]
+    /// `songs` 里服务器说已经喜欢的那几首（歌曲 id），别的就是没喜欢。nil 是这次回答里没有这一项，谁喜欢了都不知道。
+    let likedOnServer: Set<String>?
 
-    init(songs: [Song] = [], albums: [AlbumCandidate] = []) {
+    init(songs: [Song] = [], albums: [AlbumCandidate] = [], likedOnServer: Set<String>? = nil) {
         self.songs = songs
         self.albums = albums
+        self.likedOnServer = likedOnServer
     }
 }
 
@@ -28,7 +32,7 @@ protocol ServerAlbumSearchingConnector: ServerSongSearchingConnector {
         albumLimit: Int
     ) async throws -> ServerCatalogSearchPayload
 
-    func fetchServerAlbumSongs(albumID: String) async throws -> [Song]
+    func fetchServerAlbumSongs(albumID: String) async throws -> ServerCatalogSearchPayload
 }
 
 /// 搜索结果的 ID 可能只在入库前有效。成功表示服务器已受理，未必已经出现在收藏列表。

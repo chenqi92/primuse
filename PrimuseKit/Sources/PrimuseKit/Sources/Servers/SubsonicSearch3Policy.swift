@@ -220,6 +220,17 @@ public enum SubsonicFlexibleValue {
         }
         return nil
     }
+
+    /// 一首歌此刻加没加星。规范里 `starred` 是加星的时间，没加星就没有这个字段；有的桥接服务写成布尔值，
+    /// 有的给空串，或者把空时间写成公元 1 年，这些都不算加了星。
+    public static func isStarred<Key: CodingKey>(
+        _ container: KeyedDecodingContainer<Key>,
+        forKey key: Key
+    ) -> Bool {
+        if let flag = optionalBool(container, forKey: key) { return flag }
+        guard let time = optionalString(container, forKey: key) else { return false }
+        return !time.hasPrefix("0001-01-01")
+    }
 }
 
 /// 兼容不同 Subsonic / OpenSubsonic 实现的 `getScanStatus.scanStatus` 字段形态：

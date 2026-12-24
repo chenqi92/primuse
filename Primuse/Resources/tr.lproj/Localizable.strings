@@ -2481,6 +2481,12 @@
 "desktop_lyrics_no_song" = "Hiçbir şey oynatılmıyor";
 "weekday_thursday_short" = "Per";
 "server_favorite_update_failed_message" = "Sunucu favorisi güncellenemedi. Primuse yeniden senkronize etti veya önceki durumu geri yükledi.\n%@";
+"server_song_liked" = "Beğenildi";
+"server_song_unliked" = "Beğeni kaldırıldı";
+"server_song_like_failed_format" = "“%1$@” beğenilemedi: %2$@";
+"server_song_unlike_failed_format" = "“%1$@” için beğeni kaldırılamadı: %2$@";
+"server_song_removed_on_device" = "Bu şarkı bu cihazdan kaldırıldı. Önce kaynak sayfasından geri yükleyin.";
+"server_song_removed_from_library" = "Bu şarkı arşivinizden kaldırıldı.";
 "ai_playlist_prompt_summary_format" = "“%@”den oluşturulmuştur";
 "relay_import_error_title" = "Şarkı İçe Aktarılamadı";
 "go_to_artist" = "Sanatçıya Git";

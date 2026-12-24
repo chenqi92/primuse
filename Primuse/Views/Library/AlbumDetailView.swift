@@ -944,7 +944,7 @@ struct AlbumDetailView: View {
 
     /// 资料库里没有、按 Apple Music 目录或服务器专辑补上的一首。行和资料库那几首是同一个组件:封面借同专辑那首,
     /// 歌手、时长和出处(Apple Music 或那个音乐源,写在多音乐源时来源标的位置)跟它们排在一样的地方。
-    /// 点了照样从这首起整张接着播;整理曲库的操作对它没有对象,菜单只有入队和复制歌名(`SongRowView+CatalogOnly.swift`)。
+    /// 点了照样从这首起整张接着播;整理曲库的操作对它没有对象,菜单里列的见 `SongRowView+CatalogOnly.swift`。
     private func catalogTrackRow(
         _ song: Song, trackNumber: Int, largestTrackNumber: Int, libraryArtworkSong: Song?
     ) -> some View {
@@ -1313,8 +1313,8 @@ struct AlbumDetailView: View {
                     .labelStyle(.titleAndIcon)
             }
             .disabled(!song.isPlayable)
+            ServerSongLikeMenuItem(song: song).labelStyle(.titleAndIcon)
         }
-
         Section {
             SongCopyTitleButton(song: song)
         }

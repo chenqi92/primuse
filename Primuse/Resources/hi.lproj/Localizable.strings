@@ -3542,6 +3542,12 @@
 "server_favorite_refresh_mismatch" = "सर्वर ने एक पसंदीदा स्थिति लौटा दी जो अनुरोध से मेल नहीं खाती।";
 "server_favorite_unsupported" = "यह स्रोत सर्वर पसंदीदा का समर्थन नहीं करता है।";
 "server_favorite_update_failed_message" = "सर्वर पसंदीदा को अद्यतन नहीं किया जा सका। Primuse पिछली स्थिति को पुन: समन्वयित या पुनर्स्थापित किया गया।\n%@";
+"server_song_liked" = "पसंद किया गया";
+"server_song_unliked" = "पसंद हटाई गई";
+"server_song_like_failed_format" = "“%1$@” को पसंद नहीं किया जा सका: %2$@";
+"server_song_unlike_failed_format" = "“%1$@” की पसंद नहीं हटाई जा सकी: %2$@";
+"server_song_removed_on_device" = "यह गाना इस डिवाइस से हटाया गया है। पहले इसे स्रोत के पेज से बहाल करें।";
+"server_song_removed_from_library" = "यह गाना लाइब्रेरी से हटाया गया है।";
 "server_favorite_update_failed_title" = "पसंदीदा अपडेट नहीं किया जा सका";
 "server_play_count_label" = "सर्वर प्ले काउंट";
 "server_share_action" = "सार्वजनिक लिंक बनाएं";

@@ -186,6 +186,48 @@ final class CarPlayNowPlayingButtonsEditingTests: XCTestCase {
         XCTAssertEqual(template.nowPlayingButtons.first?.isSelected, false)
     }
 
+    /// 正在放的服务器歌曲还不在曲库里,而服务器说已经喜欢了:心亮着,点一下取消,再点一下又喜欢上(#640)。
+    func testHeartRemovesALikeTheServerReportedForASongOutsideTheLibrary() async throws {
+        let player = AppServices.shared.playerService
+        let library = AppServices.shared.musicLibrary
+        let ready = await library.whenReady(timeout: .seconds(30))
+        XCTAssertTrue(ready)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CarPlayLike-\(UUID().uuidString)")
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        let source = MusicSource(name: "Likes", type: .navidrome, host: "likes.invalid", username: "reader")
+        sources.add(source)
+        let song = Song(id: UUID().uuidString, title: "晨间公路", fileFormat: .flac, filePath: "/songs/lamp.flac", sourceID: source.id)
+        let delegate = CarPlaySceneDelegate()
+        let original = (player.currentSong, library.searchSources)
+        defer {
+            player.currentSong = original.0
+            // 曲库只弱引用音乐源表,这里留住它到测完。
+            withExtendedLifetime(sources) { library.searchSources = original.1 }
+            delegate.refreshNowPlayingButtons()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var sent: [Bool] = []
+        delegate.libraryActions = NowPlayingLibraryActions(setSearchFavorite: { _, _, desired in
+            sent.append(desired)
+            return nil
+        })
+        library.searchSources = sources
+        library.searchFavorites.register([song], sources: sources, likedOnServer: [song.id])
+        player.currentSong = song
+        for desired in [false, true] {
+            let heart = delegate.makeNowPlayingButton(.like)
+            XCTAssertEqual(heart.isSelected, !desired)
+            XCTAssertEqual(heart.accessibilityLabel, String(localized: desired ? "a11y_like" : "a11y_unlike"))
+            delegate.performNowPlayingAction(.like)
+            for _ in 0..<200 where sent.last != desired || delegate.libraryActions.isBusy {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(sent.last, desired)
+        }
+        XCTAssertEqual(sent, [false, true])
+        XCTAssertTrue(delegate.makeNowPlayingButton(.like).isSelected)
+    }
+
     func testFocusedStyleKeepsEditsAndOneTapBringsTheRowBack() async throws {
         let suite = "CarPlayButtonsEditingFocus.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -285,16 +285,18 @@ enum MinimalNavigationChromePolicy {
     }
 }
 
-/// 根视图上的刮削进度层。盖住根视图的整页 sheet（补充标签页）开着时不画，由 sheet 自己那一层画，
-/// 免得两层各显示一张卡片。开合状态只在这个修饰器里读，根视图的 body 不因开合重算。
-private struct RootScrapeWritebackLayer: ViewModifier {
+/// 根视图上的提示条和刮削进度。盖住根视图的整页 sheet（补充标签页）开着时不画，由 sheet 自己那一层画，
+/// 免得两层各显示一份。开合状态只在这个修饰器里读，根视图的 body 不因开合重算。
+private struct RootFeedbackLayer: ViewModifier {
     @Binding var coveringSheet: AppNavigationTab?
+    let toastClearance: CGFloat
 
     func body(content: Content) -> some View {
         content.overlay {
             if coveringSheet == nil {
-                // Color.clear 不接触摸；卡片、胶囊和卡片后面的暗层照常可点。
-                Color.clear.scrapeWritebackProgressHost()
+                // Color.clear 不接触摸；提示条上的键、卡片、胶囊和卡片后面的暗层照常可点。
+                Color.clear.pmToastHost(.shared, placement: .appRoot(fallbackClearance: toastClearance))
+                    .scrapeWritebackProgressHost()
             }
         }
     }
@@ -2090,7 +2092,8 @@ struct ContentView: View {
             .environment(\.supplementaryTabDismissAction, { supplementaryTab = nil })
             .environment(\.librarySearchNavigation, searchNavigation)
             .presentationDragIndicator(.visible)
-            // 补充标签页整页盖住根视图：在这一页里刮削、保存的，进度卡片画在这一层（根视图那一层这时不画）。
+            // 补充标签页整页盖住根视图：在这一页里弹的提示条、刮削保存的进度卡片都画在这一层（根视图那一层这时不画）。
+            .pmToastHost(.shared)
             .scrapeWritebackProgressHost()
     }
 
@@ -2190,13 +2193,9 @@ struct ContentView: View {
         // 整库、专辑、多选的批量刮削做完时按部分说结果（歌单发起的由歌单页自己说）。
         .batchScrapeCompletionFeedback()
         // 跟页面无关的提示条(滑动入队、批量删除):浮在迷你条胶囊上面,没有迷你条时浮在标签栏上面。
-        .pmToastHost(
-            .shared,
-            placement: .appRoot(fallbackClearance: rootLayout == .standardTabs ? 64 : 24)
-        )
-        // 刮削结果保存后的写入进度：盖在播放页上面，收起后在顶部留一枚胶囊。补充标签页开着时画在那一页里，
-        // 这里不画，同一时刻只有一张卡片。
-        .modifier(RootScrapeWritebackLayer(coveringSheet: $supplementaryTab))
+        // 刮削结果保存后的写入进度：盖在播放页上面，收起后在顶部留一枚胶囊。
+        // 补充标签页开着时这两样画在那一页里，这里不画，同一时刻只有一份。
+        .modifier(RootFeedbackLayer(coveringSheet: $supplementaryTab, toastClearance: rootLayout == .standardTabs ? 64 : 24))
         .serverCatalogRefreshFeedback()
         .smartNudges()
         .appleMusicSubscriptionOffer()

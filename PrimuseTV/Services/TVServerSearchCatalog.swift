@@ -305,7 +305,8 @@ extension TVServerSearchCatalog {
                             ServerSearchHit(
                                 song: $0,
                                 sourceName: source.name,
-                                sourceType: source.type
+                                sourceType: source.type,
+                                isLikedOnServer: payload.likedOnServer?.contains($0.id)
                             )
                         }
                         let albums = payload.albums.map {
