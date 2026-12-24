@@ -128,11 +128,13 @@ jobs:
           COPILOT_GITHUB_TOKEN: ${{ env.COPILOT_PAT }}
 
       - name: 采用润色结果
+        env:
+          RESPONSE_FILE: ${{ steps.polish-zh.outputs.response-file }}
         if: steps.polish-zh.outcome == 'success' && steps.polish-zh.outputs.response-file != ''
         continue-on-error: true
         run: |
           python3 scripts/changelog.py sanitize \
-            "${{ steps.polish-zh.outputs.response-file }}" \
+            "$RESPONSE_FILE" \
             --reference draft.md --output section.md
           echo "::group::润色后"
           cat section.md
