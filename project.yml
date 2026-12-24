@@ -1119,6 +1119,7 @@ targets:
       - path: Primuse/Views/Components/TrackInspection
       - path: Primuse/Views/Components/ReplayGainInfoView.swift
       - path: Primuse/Services/Metadata/EmbeddedMetadataWriter.swift
+      - path: Primuse/Services/Metadata/EmbeddedMetadataWriter+Preservation.swift
       - path: Primuse/Services/Metadata/EmbeddedLyricsFieldWriter.swift
       - path: Primuse/Services/Metadata/EmbeddedWriteBackup.swift
       - path: Primuse/Services/Metadata/LyricsParser.swift

@@ -243,6 +243,8 @@ enum EmbeddedMetadataWriter {
         let original = try OrderedTagContainer.tagSnapshot(
             in: try Data(contentsOf: fileURL, options: .mappedIfSafe), format: format
         )
+        try EmbeddedTagPreservation.requireRestorable(original, format: format)
+        let trailing = try TrailingTagPreservation(readingFrom: fileURL, format: format)
         let audioFile = try AudioFile(readingPropertiesAndMetadataFrom: fileURL)
         let metadata = audioFile.metadata
         // Unsupported tag layouts must not pass through an unordered tag-library
@@ -379,9 +381,21 @@ enum EmbeddedMetadataWriter {
             try repairM4AItemList(at: fileURL, albumWasWritten: edits.tags != nil && edits.writes(.album))
         }
 
-        if preservesPictureSet || edits.lyrics == .keep {
-            try OrderedTagContainer.rewriteTags(at: fileURL, format: format) { saved in
-                var restored = saved
+        // The library rewrites every field it knows, so the rest of the tag is put
+        // back afterwards: whatever this save did not ask to change keeps its bytes.
+        let changing = edits.changedTagFields(extended: effectiveExtended)
+        try OrderedTagContainer.rewriteTags(at: fileURL, format: format) { saved in
+            var restored = saved
+            var source = original
+            var fields = changing
+            if try EmbeddedTagPreservation.upgradesVersion(of: original, in: saved, format: format) {
+                // Frames of two ID3 versions cannot share a tag. The original tag is
+                // rebuilt as a whole below, so a picture is replaced in there.
+                if let existingCoverEdit {
+                    source = try EmbeddedPictureArchive.replacing(in: original, format: format, edits: existingCoverEdit)
+                }
+                if preservesPictureSet { fields.remove(.cover) }
+            } else {
                 if preservesPictureSet {
                     restored = try EmbeddedPictureArchive.preserving(from: original, in: restored, format: format)
                     if let existingCoverEdit {
@@ -391,14 +405,14 @@ enum EmbeddedMetadataWriter {
                 if edits.lyrics == .keep, sourceHasOrderedTag {
                     restored = try EmbeddedLyricsArchive.preserving(from: original, in: restored, fileExtension: fileExtension)
                 }
-                return restored
             }
+            if effectiveExtended.hasChanges {
+                restored = try applyingExtendedEdits(effectiveExtended, originalSnapshot: original, to: restored, fileExtension: fileExtension) ?? restored
+            }
+            return try EmbeddedTagPreservation.restoring(from: source, in: restored, format: format, changing: fields)
         }
-
-        if effectiveExtended.hasChanges {
-            try OrderedTagContainer.rewriteTags(at: fileURL, format: format) {
-                try applyingExtendedEdits(effectiveExtended, originalSnapshot: original, to: $0, fileExtension: fileExtension)
-            }
+        if fileExtension != "m4a" {
+            try trailing.restore(at: fileURL, format: format, changing: changing, values: edits.trailingTagValues(extended: effectiveExtended))
         }
 
         try beforeVerification?(fileURL)
@@ -683,7 +697,7 @@ enum EmbeddedMetadataWriter {
             case .set(let v):
                 dropTXXX.formUnion(["COMMENT", "DESCRIPTION"])
                 for item in items where item.key == "COMM" || item.key == "COM" { replacements[item.ordinal] = nil as Data? }
-                for item in origItems where (item.key == "COMM" || item.key == "COM") && isPrivateID3Comment(item.payload) {
+                for item in origItems where (item.key == "COMM" || item.key == "COM") && EmbeddedTagPreservation.isToolComment(item.payload) {
                     appending.append(.init(ordinal: 0, key: "COMM", payload: item.payload))
                 }
                 if let s = normalized(v) {
@@ -704,7 +718,7 @@ enum EmbeddedMetadataWriter {
                 if dropFrames.contains(item.key) {
                     replacements[item.ordinal] = nil as Data?
                 } else if (item.key == "TXXX" || item.key == "TXX"),
-                          let key = id3Descriptor(in: item.payload, skipLanguage: false)?.uppercased(), dropTXXX.contains(key) {
+                          let key = EmbeddedTagPreservation.id3Description(in: item.payload, skippingLanguage: false)?.uppercased(), dropTXXX.contains(key) {
                     replacements[item.ordinal] = nil as Data?
                 }
             }
@@ -774,34 +788,6 @@ enum EmbeddedMetadataWriter {
         default: break
         }
         return nil
-    }
-
-    private static func id3Descriptor(in payload: Data, skipLanguage: Bool) -> String? {
-        let header = skipLanguage ? 4 : 1
-        guard payload.count > header else { return nil }
-        let enc = payload[0], body = payload.dropFirst(header)
-        if enc == 1 || enc == 2 {
-            var idx = body.startIndex
-            while idx + 1 < body.endIndex {
-                if body[idx] == 0, body[idx + 1] == 0 {
-                    let slice = Data(body[body.startIndex..<idx])
-                    return (String(data: slice, encoding: enc == 2 ? .utf16BigEndian : .utf16)
-                        ?? String(data: slice, encoding: .utf16LittleEndian))?.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-                idx += 2
-            }
-            return nil
-        }
-        guard let nul = body.firstIndex(of: 0) else { return nil }
-        let slice = Data(body[body.startIndex..<nul])
-        return (String(data: slice, encoding: .utf8) ?? String(data: slice, encoding: .isoLatin1))?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func isPrivateID3Comment(_ payload: Data) -> Bool {
-        guard let desc = id3Descriptor(in: payload, skipLanguage: true)?.lowercased(), !desc.isEmpty else { return false }
-        return desc.hasPrefix("itun") || desc.hasPrefix("accuraterip") || desc.hasPrefix("musicmatch")
-            || desc.hasPrefix("songs-db") || desc == "cddb"
     }
 
     private static func decodeVorbisPayload(_ data: Data) throws -> (vendor: Data, comments: [Data], tail: Data) {

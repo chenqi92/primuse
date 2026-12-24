@@ -78,7 +78,7 @@ public enum OrderedTagContainer {
         return result
     }
 
-    private static func mp4Paths(_ data: Data) throws -> [[Box]] {
+    static func mp4Paths(_ data: Data) throws -> [[Box]] {
         let top = try boxes(data, in: 0..<data.count)
         guard !top.contains(where: { $0.key == "moof" }) else { throw Failure.unsupportedLayout(check: "mp4.fragmented") }
         guard top.filter({ $0.key == "moov" }).count == 1,
@@ -357,32 +357,97 @@ public enum OrderedTagContainer {
             let length = max(contents.count, layout.end - 10)
             return data.prefix(6) + (try syncBytes(length)) + contents + Data(count: length - contents.count) + data[layout.end...]
         case .m4a, .alac:
-            guard let list = layout.path.last, let movie = layout.path.first else { throw Failure.unsupportedLayout(check: "mp4.emptyPath") }
-            var rewritten = try box(key: list.key, payload: contents)
-            var child = list
-            for parent in layout.path.dropLast().reversed() {
-                let payload = data[parent.body.lowerBound..<child.start] + rewritten + data[child.body.upperBound..<parent.body.upperBound]
-                rewritten = try box(key: parent.key, payload: payload)
-                child = parent
-            }
-            if rewritten.count == movie.range.count || movie.body.upperBound == data.count {
-                return data[..<movie.start] + rewritten + data[movie.body.upperBound...]
-            }
-            // Keep every media offset (including co64) stable. The original movie atom
-            // becomes free space and the replacement goes after the final top-level box.
-            let top = try boxes(data, in: 0..<data.count)
-            guard let last = top.last else { throw Failure.unsupportedLayout(check: "mp4.noTopBox") }
-            var result = data
-            if value(data, last.start, 4) == 0 {
-                guard last.range.count <= Int(UInt32.max) else { throw Failure.unsupportedLayout(check: "mp4.lastBoxSize") }
-                result.replaceSubrange(last.start..<(last.start + 4), with: integer(last.range.count, bytes: 4))
-            }
-            result.replaceSubrange((movie.start + 4)..<(movie.start + 8), with: "free".utf8)
-            result.replaceSubrange(movie.body, with: Data(count: movie.body.count))
-            result += rewritten
-            return result
+            guard let list = layout.path.last else { throw Failure.unsupportedLayout(check: "mp4.emptyPath") }
+            return try replacing(list, under: layout.path, with: try box(key: list.key, payload: contents), in: data)
         default: throw Failure.unsupportedLayout(check: "format")
         }
+    }
+
+    /// 换掉 `path` 末尾那个盒子,上层各盒子的长度跟着改;音频的位置不动。
+    private static func replacing(_ list: Box, under path: [Box], with replacement: Data, in data: Data) throws -> Data {
+        guard let movie = path.first else { throw Failure.unsupportedLayout(check: "mp4.emptyPath") }
+        var rewritten = replacement
+        var child = list
+        for parent in path.dropLast().reversed() {
+            let payload = data[parent.body.lowerBound..<child.start] + rewritten + data[child.body.upperBound..<parent.body.upperBound]
+            rewritten = try box(key: parent.key, payload: payload)
+            child = parent
+        }
+        if rewritten.count == movie.range.count || movie.body.upperBound == data.count {
+            return data[..<movie.start] + rewritten + data[movie.body.upperBound...]
+        }
+        // Keep every media offset (including co64) stable. The original movie atom
+        // becomes free space and the replacement goes after the final top-level box.
+        let top = try boxes(data, in: 0..<data.count)
+        guard let last = top.last else { throw Failure.unsupportedLayout(check: "mp4.noTopBox") }
+        var result = data
+        if value(data, last.start, 4) == 0 {
+            guard last.range.count <= Int(UInt32.max) else { throw Failure.unsupportedLayout(check: "mp4.lastBoxSize") }
+            result.replaceSubrange(last.start..<(last.start + 4), with: integer(last.range.count, bytes: 4))
+        }
+        result.replaceSubrange((movie.start + 4)..<(movie.start + 8), with: "free".utf8)
+        result.replaceSubrange(movie.body, with: Data(count: movie.body.count))
+        result += rewritten
+        return result
+    }
+}
+
+// MARK: 整组换掉
+
+extension OrderedTagContainer {
+    /// 整个 ID3v2 标签换成这些帧;`header` 是标签开头的六个字节(版本和标志)。原来的长度放得下时不变短。
+    static func replacingID3Tag(in data: Data, header: Data, frames: [Item]) throws -> Data {
+        // 标签库发现没有内容可存时会把整个标签去掉,这时在最前面补一个。
+        let hasTag = data.starts(with: "ID3".utf8)
+        if !hasTag, frames.isEmpty { return data }
+        let end = hasTag ? try layout(data, format: .mp3).end : 0
+        let bytes = Data(header)
+        guard bytes.count == 6, bytes.starts(with: "ID3".utf8), (2...4).contains(bytes[3]), bytes[5] == 0 else {
+            throw Failure.unsupportedLayout(check: "id3.header")
+        }
+        let version = Int(bytes[3])
+        let keyLength = version == 2 ? 3 : 4
+        var contents = Data()
+        for frame in frames {
+            guard let key = frame.key.data(using: .ascii), key.count == keyLength, !frame.payload.isEmpty,
+                  frame.payload.count <= (version == 2 ? 0xffffff : Int(UInt32.max)) else { throw Failure.invalidEntry }
+            contents += key
+            contents += version == 4 ? try syncBytes(frame.payload.count) : integer(frame.payload.count, bytes: keyLength)
+            if version != 2 { contents += integer(Int(frame.flags), bytes: 2) }
+            contents += frame.payload
+        }
+        let length = max(contents.count, end - 10)
+        return bytes + (try syncBytes(length)) + contents + Data(count: length - contents.count) + data[(data.startIndex + end)...]
+    }
+
+    /// 音频之前的元数据块整组换掉;第一块必须是流信息。
+    static func replacingFLACBlocks(in data: Data, blocks: [Item]) throws -> Data {
+        let end = try layout(data, format: .flac).end
+        guard blocks.first?.key == "0" else { throw Failure.invalidEntry }
+        var contents = Data()
+        for (index, block) in blocks.enumerated() {
+            guard let type = UInt8(block.key), type < 127, block.payload.count <= 0xffffff else { throw Failure.invalidEntry }
+            contents.append(index == blocks.count - 1 ? type | 128 : type)
+            contents += integer(block.payload.count, bytes: 3)
+            contents += block.payload
+        }
+        return data.prefix(4) + contents + data[end...]
+    }
+
+    /// iTunes 标签列表(moov/udta/meta/ilst)整个换掉。连同后面紧跟的空白盒子放得下时原地换,别处的偏移都不动。
+    static func replacingITunesList(in data: Data, contents: Data) throws -> Data {
+        guard let path = try mp4Paths(data).first(where: { $0.count == 4 }), let list = path.last else {
+            throw Failure.unsupportedLayout(check: "mp4.noIlst")
+        }
+        let meta = path[2]
+        var end = list.range.upperBound
+        for box in try boxes(data, in: (meta.body.lowerBound + 4)..<meta.body.upperBound)
+        where box.start == end && (box.key == "free" || box.key == "skip") { end = box.range.upperBound }
+        let written = try box(key: list.key, payload: contents)
+        let rest = end - list.start - written.count
+        guard rest == 0 || rest >= 8 else { return try replacing(list, under: path, with: written, in: data) }
+        let padding = rest == 0 ? Data() : try box(key: "free", payload: Data(count: rest - 8))
+        return data[..<list.start] + written + padding + data[end...]
     }
 }
 

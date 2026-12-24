@@ -422,7 +422,7 @@ public enum EmbeddedLyricsArchive {
         }
     }
 
-    private struct VorbisBlock {
+    struct VorbisBlock {
         let vendor: Data
         let comments: [Data]
         let tail: Data
