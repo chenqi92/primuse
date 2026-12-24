@@ -17,14 +17,16 @@ struct LyricsLiveActivityWidget: Widget {
                     lyrics(context)
                 }
             } compactLeading: {
-                Image(systemName: context.state.isPlaying ? "music.note" : "pause.fill")
+                Image(systemName: PlaybackGlyph.mark(isPlaying: context.state.isPlaying, playing: "music.note"))
+                    .accessibilityLabel(nowPlayingStateLabel(isPlaying: context.state.isPlaying))
             } compactTrailing: {
                 Text(context.isStale ? context.state.title : context.state.lyric)
                     .font(.caption2)
                     .lineLimit(1)
                     .frame(maxWidth: 120)
             } minimal: {
-                Image(systemName: context.state.isPlaying ? "text.quote" : "pause.fill")
+                Image(systemName: PlaybackGlyph.mark(isPlaying: context.state.isPlaying, playing: "text.quote"))
+                    .accessibilityLabel(nowPlayingStateLabel(isPlaying: context.state.isPlaying))
             }
         }
     }

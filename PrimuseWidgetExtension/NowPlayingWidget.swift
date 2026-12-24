@@ -449,8 +449,9 @@ private struct NowPlayingEyebrow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: nowPlayingSymbol(state))
+            Image(systemName: nowPlayingKindSymbol(state))
                 .font(.system(size: 9.5, weight: .bold))
+                .accessibilityHidden(true)
             Text(verbatim: eyebrowText)
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .lineLimit(1)
@@ -465,7 +466,7 @@ private struct NowPlayingEyebrow: View {
         }
         let format = state.fileFormat?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let format, !format.isEmpty {
-            // 暂停时图标已经是 pause, 文案不能还写着"正在播放 · DTS"。
+            // 图标只说是哪一类, 暂停靠文案说, 不能还写着"正在播放 · DTS"。
             return PMString(
                 state.isPlaying
                     ? "ext.widget.nowPlaying.eyebrowFormat"
@@ -484,12 +485,6 @@ private func nowPlayingSubtitle(_ state: PlaybackState) -> String {
         if !book.isEmpty { return book }
     }
     return state.artistName ?? PMString("ext.widget.unknownArtist")
-}
-
-private func nowPlayingSymbol(_ state: PlaybackState) -> String {
-    if state.isLiveStream { return ListeningSpace.radio.systemImage }
-    if !state.isPlaying { return "pause.fill" }
-    return state.isSpokenWord ? state.listeningSpace.systemImage : "waveform"
 }
 
 /// 「第 3/12 章」, 书只有一部分时为 nil。
@@ -839,17 +834,20 @@ private struct AccessoryCircularNowPlaying: View {
                              label: { EmptyView() }, currentValueLabel: { EmptyView() })
                     .labelsHidden()
                     .progressViewStyle(.circular)
-                Image(systemName: state.isSpokenWord ? state.listeningSpace.systemImage : "waveform")
+                Image(systemName: nowPlayingStateMark(state))
                     .font(.system(size: 13, weight: .semibold))
+                    .accessibilityLabel(nowPlayingStateLabel(isPlaying: state.isPlaying))
             } else if progress.duration > 0 {
                 // 暂停但有时长: 静态环停在当前比例。
                 Gauge(value: progress.staticFraction) {
-                    Image(systemName: state.isPlaying ? "waveform" : "pause.fill")
+                    Image(systemName: nowPlayingStateMark(state))
+                        .accessibilityLabel(nowPlayingStateLabel(isPlaying: state.isPlaying))
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
             } else {
-                Image(systemName: state.isPlaying ? "waveform" : "pause.fill")
+                Image(systemName: nowPlayingStateMark(state))
                     .font(.system(size: 22, weight: .semibold))
+                    .accessibilityLabel(nowPlayingStateLabel(isPlaying: state.isPlaying))
             }
         }
         .widgetAccentable()
@@ -864,9 +862,10 @@ private struct AccessoryRectangularNowPlaying: View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Image(systemName: nowPlayingSymbol(state))
+                    Image(systemName: nowPlayingStateMark(state))
                         .font(.system(size: 11, weight: .semibold))
                         .widgetAccentable()
+                        .accessibilityLabel(nowPlayingStateLabel(isPlaying: state.isPlaying))
                     Text(state.songTitle ?? PMString("ext.widget.unknownSong"))
                         .font(.headline)
                         .lineLimit(1)
@@ -930,9 +929,7 @@ private struct AccessoryInlineNowPlaying: View {
     var body: some View {
         let title = state.songTitle ?? PMString("ext.widget.unknownSong")
         let artist = state.isSpokenWord ? nowPlayingSubtitle(state) : (state.artistName ?? "")
-        let symbol = state.isLiveStream
-            ? ListeningSpace.radio.systemImage
-            : (state.isPlaying ? (state.isSpokenWord ? state.listeningSpace.systemImage : "play.fill") : "pause.fill")
+        let spokenParts = [nowPlayingStateLabel(isPlaying: state.isPlaying), title, artist]
         Label {
             if artist.isEmpty {
                 Text(title)
@@ -940,8 +937,9 @@ private struct AccessoryInlineNowPlaying: View {
                 Text("\(title) — \(artist)")
             }
         } icon: {
-            Image(systemName: symbol)
+            Image(systemName: nowPlayingStateMark(state))
         }
+        .accessibilityLabel(spokenParts.filter { !$0.isEmpty }.joined(separator: ", "))
         .containerBackground(for: .widget) { Color.clear }
     }
 }

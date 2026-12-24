@@ -5,10 +5,11 @@ struct PlaybackState {
     let duration: TimeInterval
     let isPlaying = true
     let isLiveStream = false
-    let isSpokenWord = false
-    let listeningSpace = ListeningSpace()
-    struct ListeningSpace { let systemImage = "book" }
 }
+
+// The layout does not depend on which symbol or spoken label the widget picks.
+func nowPlayingStateMark(_ state: PlaybackState) -> String { "waveform" }
+func nowPlayingStateLabel(isPlaying: Bool) -> String { "" }
 
 @main
 struct CircularWidgetSmoke {

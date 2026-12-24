@@ -233,6 +233,7 @@ struct NowPlayingComplicationView: View {
         Image(systemName: iconName)
             .font(.title3)
             .widgetAccentable()
+            .accessibilityLabel(stateAccessibilityLabel)
             .widgetLabel {
                 Text(snapshot.hasSong ? snapshot.title : WatchString("ext.watch.appName"))
             }
@@ -241,6 +242,7 @@ struct NowPlayingComplicationView: View {
     private var inline: Text {
         if snapshot.hasSong {
             return Text("\(Image(systemName: iconName)) \(snapshot.title)")
+                .accessibilityLabel(complicationAccessibilityLabel)
         } else {
             return Text("\(Image(systemName: "music.note")) \(WatchString("ext.watch.appName"))")
         }
@@ -250,17 +252,22 @@ struct NowPlayingComplicationView: View {
         guard snapshot.hasSong else { return WatchString("ext.watch.nowPlaying.none") }
         var parts = [snapshot.title]
         if !snapshot.artist.isEmpty { parts.append(snapshot.artist) }
-        if snapshot.isLiveStream {
-            parts.append(WatchString("ext.watch.radio.live"))
-        } else {
-            parts.append(WatchString(snapshot.isPlaying ? "ext.watch.transport.play" : "ext.watch.transport.pause"))
-        }
+        parts.append(stateAccessibilityLabel)
         return parts.joined(separator: ", ")
     }
 
+    /// 图标的读屏文字。不写的话系统按图标的名字念, 暂停时会念成「播放」。
+    private var stateAccessibilityLabel: String {
+        guard snapshot.hasSong else { return WatchString("ext.watch.nowPlaying.none") }
+        if snapshot.isLiveStream { return WatchString("ext.watch.radio.live") }
+        return WatchString(snapshot.isPlaying ? "ext.watch.nowPlaying.playing" : "ext.watch.nowPlaying.paused")
+    }
+
+    /// 表盘上点了是打开 App, 不是播放键: 在放画波形, 暂停画三角。和 PrimuseKit 的 `PlaybackGlyph` 第 3 条
+    /// 同一条规矩, 手表端不链接 PrimuseKit, 所以在这里照写一份。
     private var iconName: String {
         guard snapshot.hasSong else { return "music.note" }
         if snapshot.isLiveStream { return "dot.radiowaves.left.and.right" }
-        return snapshot.isPlaying ? "play.fill" : "pause.fill"
+        return snapshot.isPlaying ? "waveform" : "play.fill"
     }
 }
