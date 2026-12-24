@@ -522,7 +522,7 @@ private struct TVHomeSlice: View {
 
     @ViewBuilder private func layout(_ items: [TVHomeItem]) -> some View {
         switch block.displayStyle {
-        case .horizontalList, .coverCarousel, .heroBanner, .collageCard:
+        case .horizontalList, .coverCarousel, .artistCards, .heroBanner, .collageCard:
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHGrid(rows: Array(repeating: GridItem(.fixed(cellHeight), spacing: 22),
                                       count: min(items.count, max(1, block.rowCount))), spacing: 26) {
@@ -554,7 +554,7 @@ private struct TVHomeSlice: View {
     private var cellHeight: CGFloat {
         switch block.displayStyle {
         case .horizontalList: 112
-        case .coverCarousel: cover + 96
+        case .coverCarousel, .artistCards: cover + 96
         case .collageCard: cover + 136
         default: cover + 40
         }
@@ -642,7 +642,7 @@ private struct TVHomeCell: View {
         switch block.displayStyle {
         case .colorBlocks:
             TVHomeColorTile(title: item.title, subtitle: item.subtitle, icon: icon, tint: tint)
-        case .coverCarousel, .coverGrid:
+        case .coverCarousel, .artistCards, .coverGrid:
             let size: CGFloat = block.displayStyle == .coverGrid ? 180 : cover
             VStack(alignment: .leading, spacing: 12) {
                 artwork(size)

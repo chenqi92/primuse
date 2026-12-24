@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "Siatka okładek";
 "home_freeform_style_heroBanner" = "Duży baner";
 "home_freeform_style_collageCard" = "Kolaż okładek";
+"home_freeform_style_artistCards" = "Karty z portretem";
 "home_freeform_granularity_songs" = "Utwory";
 "home_freeform_granularity_albums" = "Albumy";
 "home_freeform_granularity_summaryCard" = "Karta zbiorcza";

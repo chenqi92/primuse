@@ -8064,7 +8064,7 @@ private struct MacSTThemeView: View {
                 }
                 .pmAppearFade(.contentAppear)
             }
-            if showContinueListeningOnHome { MacHomeRecentlyPlayedFilterGroup() }
+            MacHomeSectionOptionGroups(showsRecentlyPlayed: showContinueListeningOnHome, showsArtists: showTopArtistsOnHome)
             }
         }
 

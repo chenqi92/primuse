@@ -2,7 +2,7 @@
 import PrimuseKit
 import SwiftUI
 
-/// 8 种区域展示方案的微型示意图(不堆砌说明文字,由图形本身直观传达排布形态)。
+/// 9 种区域展示方案的微型示意图(不堆砌说明文字,由图形本身直观传达排布形态)。
 struct HomeFreeformStyleSchematic: View {
     let style: HomeFreeformDisplayStyle
     var isSelected: Bool = false
@@ -141,6 +141,9 @@ struct HomeFreeformStyleSchematic: View {
                 }
                 .padding(3)
                 .background(secondaryFill.opacity(0.35), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+            case .artistCards:
+                HomeArtistCardsSchematic(strong: fill, soft: secondaryFill)
             }
         }
         .frame(width: 52, height: 34)
@@ -264,7 +267,7 @@ struct HomeFreeformArtworkThumb: View {
     }
 }
 
-/// 将解析好的区块(`HomeFreeformResolvedBlock`)按用户指定的 8 种展示方案渲染出来。
+/// 将解析好的区块(`HomeFreeformResolvedBlock`)按用户指定的 9 种展示方案渲染出来。
 struct HomeFreeformSectionStyleRenderer: View {
     let block: HomeFreeformBlock
     let resolved: HomeFreeformResolvedBlock
@@ -302,6 +305,8 @@ struct HomeFreeformSectionStyleRenderer: View {
             heroBannerView
         case .collageCard:
             collageCardView
+        case .artistCards:
+            artistCardsView
         }
     }
 
@@ -566,21 +571,9 @@ struct HomeFreeformSectionStyleRenderer: View {
     // MARK: - 5. 横向封面 (Cover Carousel)
 
     private var coverCarouselView: some View {
-        let cardWidth: CGFloat = switch (block.coverSize, usesWideMetrics) {
-        case (.large, true): 172
-        case (.large, false): 148
-        case (.small, true): 132
-        case (.small, false): 114
-        }
-        let configuredRows = isCompactHeight ? 1 : block.rowCount
-        let rowCount = max(1, min(configuredRows, max(1, resolved.items.count)))
-        let cellHeight = cardWidth + 42
-
+        let cardWidth = carouselCardWidth
         return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHGrid(
-                rows: Array(repeating: GridItem(.fixed(cellHeight), spacing: 14, alignment: .top), count: rowCount),
-                spacing: 14
-            ) {
+            LazyHGrid(rows: carouselRows, spacing: 14) {
                 ForEach(resolved.items) { @Sendable item in LazyItemCell {
                     PMScrollingButton {
                         onActivateItem(item)
@@ -595,7 +588,7 @@ struct HomeFreeformSectionStyleRenderer: View {
         }
     }
 
-    private func squareCoverCard(_ item: HomeFreeformCardItem, width: CGFloat) -> some View {
+    func squareCoverCard(_ item: HomeFreeformCardItem, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HomeFreeformArtworkThumb(
                 item: item,
@@ -926,7 +919,7 @@ struct HomeFreeformSectionStyleRenderer: View {
     // MARK: - Menus & Helpers
 
     @ViewBuilder
-    private func itemContextMenu(_ item: HomeFreeformCardItem) -> some View {
+    func itemContextMenu(_ item: HomeFreeformCardItem) -> some View {
         Button {
             onPlayItem(item, false)
         } label: {

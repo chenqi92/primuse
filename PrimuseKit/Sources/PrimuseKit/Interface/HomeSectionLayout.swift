@@ -474,8 +474,8 @@ public struct HomeSectionLayoutConfiguration: Codable, Equatable, Sendable {
     }
 
     public func supportsCoverSize(for section: HomeSectionKind) -> Bool {
-        section == .booksInProgress
-            ? booksInProgressStyle.supportsCoverSize
+        section == .booksInProgress ? booksInProgressStyle.supportsCoverSize
+            : section == .topArtists ? artistCardsHaveCoverSize
             : HomeSectionLayoutPolicy.supportsCoverSize(section, style: style(for: section))
     }
 

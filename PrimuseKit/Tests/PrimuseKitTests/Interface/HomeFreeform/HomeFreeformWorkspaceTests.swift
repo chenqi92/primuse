@@ -51,9 +51,9 @@ struct HomeFreeformWorkspaceTests {
         #expect(!workspace.isFreeformActive)
     }
 
-    @Test("All eight regional display styles clamp rows, columns, and item limits")
+    @Test("All nine regional display styles clamp rows, columns, and item limits")
     func displayStylePolicyClamping() {
-        #expect(HomeFreeformDisplayStyle.allCases.count == 8)
+        #expect(HomeFreeformDisplayStyle.allCases.count == 9)
 
         var mandopop = HomeFreeformPreset.mandopop.makeBlock(localizedTitle: { $0.rawValue })
         #expect(mandopop.displayStyle == .compactCards)

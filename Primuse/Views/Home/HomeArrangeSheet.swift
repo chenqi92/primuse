@@ -329,11 +329,16 @@ struct HomeClassicArrangeSheet: View {
         let rows = order.map { section -> HomeArrangeRow in
             let style = layout.style(for: section)
             let configurable = HomeSectionLayoutPolicy.isConfigurable(section)
+            let layoutTitle = configurable ? NSLocalizedString(style.titleKey, comment: "") : ""
+            // 艺术家画成人像卡片时写明,示意图也换成卡片的。
+            let usesArtistCards = section == .topArtists && layout.artistStyle == .portraitCard
             return HomeArrangeRow(
                 id: section.rawValue,
                 title: section.arrangeTitle(playlists: playlistsTitle),
-                detail: configurable ? NSLocalizedString(style.titleKey, comment: "") : "",
-                sketch: section.arrangeSketch(style: style),
+                detail: usesArtistCards
+                    ? layoutTitle + " · " + NSLocalizedString(layout.artistStyle.titleKey, comment: "")
+                    : layoutTitle,
+                sketch: usesArtistCards ? .artistCards : section.arrangeSketch(style: style),
                 tintHex: nil,
                 isVisible: visibility[section] ?? true,
                 wideSpan: spans.span(for: section.rawValue),

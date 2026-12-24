@@ -7623,6 +7623,9 @@
 
 "home_show_library_sections" = "Kategorie-Tabs anzeigen";
 
+"home_artist_style_title" = "Darstellung der Künstler";
+"home_artist_style_round" = "Runde Bilder";
+"home_artist_style_portraitCard" = "Porträtkarten";
 "home_hero_style_title" = "Kartenstil";
 "home_hero_style_carousel" = "3D-Karussell";
 "home_hero_style_featured" = "Empfehlungskarten";

@@ -61,8 +61,10 @@ final class HiddenCoverRedrawTests: XCTestCase {
     }
 
     /// 藏起来、停一会儿、再回来，三段里各释放了几次封面；`busy` 是藏着的那一秒里主线程的处理器时间(毫秒)。
+    /// `whileHidden` 在藏好之后、回来之前做一次。
     private func hide<Cover: View>(
-        _ name: String, by hiding: Hiding = .tab, inList: Bool = false, @ViewBuilder cover: @escaping (Int) -> Cover
+        _ name: String, by hiding: Hiding = .tab, inList: Bool = false, whileHidden change: () -> Void = {},
+        @ViewBuilder cover: @escaping (Int) -> Cover
     ) async throws -> Outcome {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let library = MusicLibrary(storageDirectory: directory)
@@ -93,6 +95,7 @@ final class HiddenCoverRedrawTests: XCTestCase {
         case .push: pages.path = [1]
         }
         let whileHiding = try await releases(during: 1.2)
+        change()
         let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let whileHidden = try await releases(during: 1)
         let busy = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started) / 1_000_000
@@ -143,6 +146,57 @@ final class HiddenCoverRedrawTests: XCTestCase {
         assertSettles(try await hide("artist card") {
             ArtistArtworkView(artist: Artist(id: "card-\($0)", name: "Artist \($0)"), size: 36)
         }, "artist card", layers: 3)
+    }
+
+    /// 人像卡片会记住照片的颜色和形状：照片被放掉时这两样都不能跟着变，不然卡片又去重读照片。
+    func testArtistPortraitCardsSettleBehindAnotherTab() async throws {
+        let files = try await storePortraits(prefix: "portrait")
+        defer { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+        for hiding in Hiding.allCases {
+            assertSettles(try await hide("artist portrait card", by: hiding) {
+                HomeArtistPortraitCard(artist: Artist(id: "portrait-\($0)", name: "Artist \($0)"), side: 60, detail: "3")
+            }, "artist portrait card, \(hiding)", layers: 2)
+            // 只是藏了一下，回来不能当成没有照片。
+            for index in 0..<Self.covers { XCTAssertEqual(portraitHasPicture("portrait-\(index)"), index.isMultiple(of: 2), "\(hiding) \(index)") }
+        }
+    }
+
+    /// 页面藏着的时候照片没了（在设置里清掉封面缓存，服务器又连不上）：回来以后改写首字，不能空着，也照样安静下来。
+    func testArtistPortraitCardsThatLoseTheirPhotoBehindAnotherPageSettleOnTheInitial() async throws {
+        for hiding in Hiding.allCases {
+            let prefix = "lost-portrait-\(hiding)"
+            let files = try await storePortraits(prefix: prefix)
+            defer { files.forEach { try? FileManager.default.removeItem(at: $0) } }
+            let outcome = try await hide("artist portrait card without its photo", by: hiding, whileHidden: {
+                for index in 0..<Self.covers { XCTAssertEqual(portraitHasPicture("\(prefix)-\(index)"), index.isMultiple(of: 2), "\(hiding) \(index)") }
+                files.forEach { try? FileManager.default.removeItem(at: $0) }
+                CachedArtworkView.clearMemoryCache()
+            }) {
+                HomeArtistPortraitCard(artist: Artist(id: "\(prefix)-\($0)", name: "Artist \($0)"), side: 60, detail: "3")
+            }
+            assertSettles(outcome, "artist portrait card without its photo, \(hiding)", layers: 2)
+            for index in 0..<Self.covers { XCTAssertEqual(portraitHasPicture("\(prefix)-\(index)"), false, "\(hiding) \(index)") }
+        }
+    }
+
+    /// 这位的人像卡片认为自己有没有图。
+    private func portraitHasPicture(_ artistID: String) -> Bool? {
+        HomeArtistCardSamples.shared.sample(for: artistID)?.hasPicture
+    }
+
+    /// 给一半的艺术家存上照片，另一半没有。返回存下的文件。
+    private func storePortraits(prefix: String) async throws -> [URL] {
+        let folder = MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("artist")
+        var files: [URL] = []
+        for index in stride(from: 0, to: Self.covers, by: 2) {
+            let photo = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 80)).pngData { context in
+                UIColor(hue: CGFloat(index) / CGFloat(Self.covers), saturation: 0.8, brightness: 0.8, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 60, height: 80))
+            }
+            let stored = await MetadataAssetStore.shared.storeArtistImage(photo, forArtistID: "\(prefix)-\(index)")
+            files.append(folder.appendingPathComponent(try XCTUnwrap(stored)))
+        }
+        return files
     }
 
     func testAnAnimatedCoverSettlesBehindAnotherTab() async throws {

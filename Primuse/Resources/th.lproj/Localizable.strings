@@ -7529,6 +7529,9 @@
 
 "home_show_library_sections" = "แสดงแท็บหมวดหมู่";
 
+"home_artist_style_title" = "รูปแบบศิลปิน";
+"home_artist_style_round" = "รูปวงกลม";
+"home_artist_style_portraitCard" = "การ์ดภาพศิลปิน";
 "home_hero_style_title" = "รูปแบบการ์ด";
 "home_hero_style_carousel" = "แกลเลอรี 3 มิติ";
 "home_hero_style_featured" = "การ์ดแนะนำ";

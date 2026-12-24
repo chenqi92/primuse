@@ -129,7 +129,7 @@ struct HomeFreeformBlockEditorSheet: View {
         }
     }
 
-    // MARK: - 1. 区域卡片展示方案 (8 种图形直选)
+    // MARK: - 1. 区域卡片展示方案 (图形直选)
 
     @ViewBuilder
     private var stylePickerSection: some View {
@@ -137,7 +137,7 @@ struct HomeFreeformBlockEditorSheet: View {
         let supported = HomeFreeformPolicy.supportedStyles(for: activeSource)
         if !supported.isEmpty {
             Section(HomeFreeformText.string("home_freeform_section_style")) {
-                // crash-pattern: allow lazy-grid-in-list 最多八种样式、一次就排完,不会来回估高
+                // crash-pattern: allow lazy-grid-in-list 最多九种样式、一次就排完,不会来回估高
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
                     spacing: 10

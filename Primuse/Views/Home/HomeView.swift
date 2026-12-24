@@ -2280,7 +2280,8 @@ struct HomeView: View {
             if showListeningRanking { HomeListeningRankingSection() }
         case .topArtists:
             if showTopArtists, !model.snapshot.topArtists.isEmpty {
-                HomeDeferredSection { artistsSection(style) }
+                let usesCards = homeLayout.artistStyle == .portraitCard
+                HomeDeferredSection { if usesCards { artistCardsSection(style) } else { artistsSection(style) } }
             }
         case .recentlyAdded:
             if showRecentlyAdded, !model.snapshot.recentlyAddedAlbums.isEmpty || PlaybackSurfaceCountsModel.visibleAlbumCount(in: library) != 0 {
@@ -2439,7 +2440,8 @@ struct HomeView: View {
     private func automaticItemCount(_ section: HomeSectionKind) -> Int {
         let width = HomeEditorBlockMetrics.gridWidth(for: section, canvasWidth: homeCanvasSize.width, isHalf: isHalfOnHome(section))
         return HomeGridPolicy.automaticItemCount(for: section, style: homeLayout.style(for: section), on: canvasTraits.grid,
-                                                 gridWidth: Double(width), coverWidth: Double(coverCardWidth(for: section)))
+                                                 gridWidth: Double(width), coverWidth: Double(coverCardWidth(for: section)),
+                                                 artistStyle: homeLayout.artistStyle)
     }
 
     /// 编辑页里的这一块在首页上只占半栏。
@@ -2599,6 +2601,9 @@ struct HomeView: View {
         if editorMode {
             editorBlockFrame(visible: isSectionVisible(section)) {
                 homeSectionEditBar(section)
+                if section == .topArtists, isSectionVisible(section) {
+                    HomeArtistStylePicker().padding(.horizontal, 20).settingsAnchor("home.artistStyle")
+                }
                 if isSectionVisible(section) {
                     // 编辑的是版面，不是内容：区块里的封面和按钮一律不响应，
                     // 免得一边排版一边误触播放或跳转。
@@ -2760,7 +2765,7 @@ struct HomeView: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                 }
-                .homeEditCapsule()
+                .homeEditCapsule(showsWholeText: showsLayoutTitle)
                 .accessibilityIdentifier("home.edit.layout.booksInProgress")
             } else if HomeSectionLayoutPolicy.isConfigurable(section) {
                 Button {
@@ -2776,11 +2781,11 @@ struct HomeView: View {
                             .font(.caption.weight(.semibold))
                     }
                 }
-                .homeEditCapsule()
+                .homeEditCapsule(showsWholeText: showsLayoutTitle)
                 .accessibilityIdentifier("home.edit.layout." + section.rawValue)
             }
 
-            if section == .continueListening { HomeRecentlyPlayedFilterButton() }
+            if section == .continueListening { HomeRecentlyPlayedFilterButton(showsWholeText: showsLayoutTitle) }
 
             if HomeSectionLayoutPolicy.rowsRange(for: section, style: style) != nil {
                 Button {
@@ -2795,7 +2800,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .homeEditCapsule()
+                .homeEditCapsule(showsWholeText: showsLayoutTitle)
                 .accessibilityIdentifier("home.edit.rows." + section.rawValue)
             }
 
@@ -2813,7 +2818,7 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .homeEditCapsule()
+                .homeEditCapsule(showsWholeText: showsLayoutTitle)
                 .accessibilityIdentifier("home.edit.columns." + section.rawValue)
             }
 
@@ -2830,14 +2835,14 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 }
-                .homeEditCapsule()
+                .homeEditCapsule(showsWholeText: showsLayoutTitle)
                 .accessibilityLabel(Text("home_cover_size_title"))
                 .accessibilityValue(Text(size.shortLabelKey))
                 .accessibilityIdentifier("home.edit.coverSize." + section.rawValue)
             }
 
             if let range {
-                Spacer(minLength: 4)
+                Spacer(minLength: 4).layoutPriority(-1)  // 空白最后分,不然它占走「条目数」要的地方
                 if showsCountLabel {
                     Text("home_count_label")
                         .font(.caption)
@@ -3613,7 +3618,7 @@ struct HomeView: View {
             artwork: album, circular: false, rows: rows, spacing: 14, inset: 20
         )
         // 网格的列数和真内容同一套算法(`HomeSectionGrid`),换上来时格子一样大。
-        let tracks = HomeGridPolicy.tracks(for: section, on: canvasTraits.grid, coverWidth: Double(album))
+        let tracks = HomeGridPolicy.tracks(for: section, on: canvasTraits.grid, coverWidth: Double(album), artistStyle: homeLayout.artistStyle)
         func grid(inset: CGFloat = 0) -> (columns: Int, rows: Int) {
             let columns = max(2, tracks.columnCount(width: Double(contentWidth - inset)))
             return (columns, min(3, max(1, (sectionItemCount(section) + columns - 1) / columns)))
@@ -3701,7 +3706,9 @@ struct HomeView: View {
             // 名次榜:分类胶囊、领奖台与第四名以后的卡片。
             return .init(.card(height: 480))
         case .topArtists:
-            if style == .grid { return coverGrid(circular: true) }
+            let usesCards = homeLayout.artistStyle == .portraitCard
+            if style == .grid { return coverGrid(circular: !usesCards) }
+            if usesCards { return .init(albumRow) }
             return .init(.row(card: CGSize(width: 80, height: 102), artwork: 80, circular: true, rows: rows, spacing: 14, inset: 20))
         case .recentlyAdded:
             switch style {
@@ -5022,47 +5029,6 @@ struct HomeView: View {
             } catch {
                 plog("🏠 top artists catalog read failed (\(error))")
             }
-        }
-    }
-
-    /// 同 `topArtistsForHome`:可见艺人里名字与听过的艺人一字不差的那位(按听的先后、去重),
-    /// 不到 `limit` 位时按艺人列表的顺序补上没出现过的。
-    nonisolated static func catalogTopArtists(
-        reader: LibraryCatalogReader,
-        historyNames: [String],
-        limit: Int
-    ) async throws -> [Artist] {
-        try await reader.read { catalog in
-            let keys = try catalog.artistKeys(visibleOnly: true).keys
-            var result: [Artist] = []
-            var seen = Set<String>()
-            if !historyNames.isEmpty {
-                let visibleKeys = Set(keys)
-                var byName: [String: Artist?] = [:]
-                for name in historyNames {
-                    if byName[name] == nil {
-                        let id = LibraryCatalogReader.artistIDs(forNames: [name]).first
-                        let artist = try id.flatMap { try catalog.artistKey(id: $0) }
-                            .flatMap { visibleKeys.contains($0) ? $0 : nil }
-                            .flatMap { try catalog.artists(keys: [$0], visibleCounts: true).first }
-                        byName[name] = .some(artist?.name == name ? artist : nil)
-                    }
-                    if let artist = byName[name] ?? nil, seen.insert(artist.id).inserted {
-                        result.append(artist)
-                    }
-                }
-            }
-            var start = 0
-            while result.count < limit, start < keys.count {
-                let end = min(keys.count, start + max(limit, 64))
-                for artist in try catalog.artists(keys: keys[start..<end], visibleCounts: true)
-                where seen.insert(artist.id).inserted {
-                    result.append(artist)
-                    if result.count >= limit { break }
-                }
-                start = end
-            }
-            return result
         }
     }
 

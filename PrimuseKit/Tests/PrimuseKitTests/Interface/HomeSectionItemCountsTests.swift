@@ -64,6 +64,15 @@ struct HomeSectionItemCountsTests {
                 }
             }
         }
+        // 艺术家画成人像卡片时一行少几张，补满的数跟着卡片的列数算。
+        func artistCards(_ canvas: HomeGridCanvas, _ width: Double) -> Int {
+            HomeGridPolicy.automaticItemCount(
+                for: .topArtists, style: .grid, on: canvas, gridWidth: width, coverWidth: 140, artistStyle: .portraitCard
+            )
+        }
+        #expect(artistCards(.wide, 827) == 12)
+        #expect(artistCards(.pad, 1140) == 16)
+        #expect(artistCards(.narrow, 353) == 8)
         // 补行补不到上限以外去：一行十二位艺人，两行本来是二十四位。
         #expect(automatic(.topArtists, .pad, width: 1336) == 20)
     }

@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "커버 그리드";
 "home_freeform_style_heroBanner" = "포커스 배너";
 "home_freeform_style_collageCard" = "커버 콜라주";
+"home_freeform_style_artistCards" = "인물 카드";
 "home_freeform_granularity_songs" = "곡";
 "home_freeform_granularity_albums" = "앨범";
 "home_freeform_granularity_summaryCard" = "요약 카드";

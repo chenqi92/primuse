@@ -7392,6 +7392,9 @@
 
 "home_show_library_sections" = "Show Category Tabs";
 
+"home_artist_style_title" = "Artist Style";
+"home_artist_style_round" = "Round Photos";
+"home_artist_style_portraitCard" = "Portrait Cards";
 "home_hero_style_title" = "Card Style";
 "home_hero_style_carousel" = "3D Carousel";
 "home_hero_style_featured" = "Featured Cards";

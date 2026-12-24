@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "カバーグリッド";
 "home_freeform_style_heroBanner" = "注目バナー";
 "home_freeform_style_collageCard" = "コラージュ";
+"home_freeform_style_artistCards" = "ポートレートカード";
 "home_freeform_granularity_songs" = "曲";
 "home_freeform_granularity_albums" = "アルバム";
 "home_freeform_granularity_summaryCard" = "まとめカード";

@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "कवर ग्रिड";
 "home_freeform_style_heroBanner" = "मुख्य बैनर";
 "home_freeform_style_collageCard" = "कवर कोलाज";
+"home_freeform_style_artistCards" = "पोर्ट्रेट कार्ड";
 "home_freeform_granularity_songs" = "गीत";
 "home_freeform_granularity_albums" = "एल्बम";
 "home_freeform_granularity_summaryCard" = "सारांश कार्ड";

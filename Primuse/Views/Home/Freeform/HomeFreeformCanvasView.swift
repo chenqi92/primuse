@@ -633,7 +633,7 @@ struct HomeFreeformBlockSectionView: View {
         let placeholderHeight: CGFloat = {
             switch block.displayStyle {
             case .heroBanner, .collageCard: return 156
-            case .coverCarousel, .coverGrid: return 148
+            case .coverCarousel, .coverGrid, .artistCards: return 148
             case .verticalList, .horizontalList: return 120
             case .colorBlocks, .compactCards: return 92
             }

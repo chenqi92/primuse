@@ -269,6 +269,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "home.forYou", titleKey: "home_section_for_you", iosPage: .home, macPage: .appearance),
         SettingDefinition(id: "home.playlists", titleKey: "home_section_playlists", iosPage: .home, macPage: nil, keywords: ["home_playlists_manage", "home_playlists_choose", "home_playlists_scope_chosen", "首页歌单", "选择歌单", "部分歌单", "歌单标题", "自定义标题", "choose playlists", "section title"], anchor: "home.edit.section.playlists"),
         SettingDefinition(id: "home.topArtists", titleKey: "home_section_top_artists", iosPage: .home, macPage: .appearance),
+        SettingDefinition(id: "home.artistStyle", titleKey: "home_artist_style_title", iosPage: .home, macPage: .appearance, keywords: ["home_artist_style_round", "home_artist_style_portraitCard", "艺人", "艺术家", "歌手", "头像", "圆形", "人像", "卡片", "照片", "样式", "artist", "portrait", "avatar", "round", "circle", "card", "photo", "style"]),
         SettingDefinition(id: "home.recentlyAdded", titleKey: "recent_albums", table: "HomeDiscovery", iosPage: .home, macPage: .appearance),
         SettingDefinition(id: "home.stats", titleKey: "stats_title", iosPage: .home, macPage: nil),
         SettingDefinition(id: "library.backup", titleKey: "library_backup_section", iosPage: .libraryDisplay, macPage: .appearance, keywords: ["备份", "恢复", "导出", "导入", "评分", "星级", "红心", "我喜欢", "歌单", "重新扫描", "backup", "restore", "export", "import", "ratings", "stars", "likes", "playlists"]),

@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "Cover-Raster";
 "home_freeform_style_heroBanner" = "Fokus-Banner";
 "home_freeform_style_collageCard" = "Cover-Collage";
+"home_freeform_style_artistCards" = "Porträtkarten";
 "home_freeform_granularity_songs" = "Titel";
 "home_freeform_granularity_albums" = "Alben";
 "home_freeform_granularity_summaryCard" = "Übersichtskarte";

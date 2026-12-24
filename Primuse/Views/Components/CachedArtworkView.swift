@@ -11,8 +11,8 @@ import AppKit
 
 struct ArtworkImagePreference: Equatable {
     let image: PlatformImage?
-
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.image === rhs.image }
+    var musicKit: (itemID: String?, artwork: MusicKit.Artwork)? // MusicKit 自己画的那张：没有 `image`，只有随封面来的几种颜色
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.image === rhs.image && lhs.musicKit?.itemID == rhs.musicKit?.itemID }
 }
 
 struct ArtworkImagePreferenceKey: PreferenceKey {
@@ -642,9 +642,9 @@ struct CachedArtworkView: View {
     }
 
     private var reportedArtworkImage: ArtworkImagePreference? {
-        guard hasResolvedArtwork else { return nil }
-        // MusicKit 自己绘制的图没有可读像素时保持中性，不能借用被它遮住的下层图片。
-        return ArtworkImagePreference(image: appleMusicArtwork == nil ? displayedImage : nil)
+        // MusicKit 自己绘制的图没有可读像素：把封面本身交出去，不能借用被它遮住的下层图片。
+        if let appleMusicArtwork { return ArtworkImagePreference(image: nil, musicKit: (itemID: filePath, artwork: appleMusicArtwork)) }
+        return displayedImage.map { ArtworkImagePreference(image: $0) }
     }
 
     /// 与 `ArtworkSourceRequestIdentity.key` 为 nil、且不走专辑/艺人路径同义：

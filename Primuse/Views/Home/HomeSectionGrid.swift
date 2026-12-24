@@ -76,6 +76,8 @@ struct HomeSectionGrid<Item: Identifiable, Cell: View>: View {
     let baseCount: Int
     let rowSpacing: CGFloat
     var alignment: HorizontalAlignment = .center
+    /// 「常听艺术家」画成哪一种，列宽跟着它。
+    var artistStyle = HomeArtistStyle.default
     @ViewBuilder let cell: (Item, ArraySlice<Item>) -> Cell
 
     @Environment(\.homeGridCanvas) private var canvas
@@ -83,7 +85,7 @@ struct HomeSectionGrid<Item: Identifiable, Cell: View>: View {
     @State private var width: CGFloat = 0
 
     var body: some View {
-        let tracks = HomeGridPolicy.tracks(for: section, on: canvas, coverWidth: Double(coverWidth))
+        let tracks = HomeGridPolicy.tracks(for: section, on: canvas, coverWidth: Double(coverWidth), artistStyle: artistStyle)
         let shown = items.prefix(tracks.itemCount(
             chosen: chosenCount, base: baseCount, width: Double(width), available: items.count
         ))

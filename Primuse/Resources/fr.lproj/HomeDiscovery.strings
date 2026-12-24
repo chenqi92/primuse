@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "Grille de pochettes";
 "home_freeform_style_heroBanner" = "Carte vedette";
 "home_freeform_style_collageCard" = "Carte mosaïque";
+"home_freeform_style_artistCards" = "Cartes portrait";
 "home_freeform_granularity_songs" = "Morceaux";
 "home_freeform_granularity_albums" = "Albums";
 "home_freeform_granularity_summaryCard" = "Carte résumée";

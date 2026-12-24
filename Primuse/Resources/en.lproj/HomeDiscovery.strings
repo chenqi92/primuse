@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "Cover Wall";
 "home_freeform_style_heroBanner" = "Spotlight Card";
 "home_freeform_style_collageCard" = "Collage Card";
+"home_freeform_style_artistCards" = "Portrait Cards";
 "home_freeform_granularity_songs" = "Song Tracks";
 "home_freeform_granularity_albums" = "Album Releases";
 "home_freeform_granularity_summaryCard" = "Summary Tile";

@@ -34,7 +34,9 @@ public enum HomeLayoutModeSelection: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// 自由首页归纳出的 8 种区域展示方案。
+/// 自由首页归纳出的 8 种区域展示方案,外加只给「常听艺人」用的人像卡片。
+///
+/// 按 rawValue 存盘,不认识的名字(更新的版本加的)读回来是 nil,那一块按它的来源退回默认方案,不会整块丢掉。
 public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     /// 块状磁贴:带主题色调渐变、角落小封面或图标、标题与曲数的圆角色块网格。
     case colorBlocks
@@ -52,6 +54,8 @@ public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiabl
     case heroBanner
     /// 封面拼贴:四宫格/主副封面拼贴卡,把一类数据的代表封面浓缩成一张精选卡片。
     case collageCard
+    /// 人像卡片:横着一排方形卡片,上面一条是从照片里取的颜色,下面是照片(和默认首页的 `HomeArtistStyle.portraitCard` 是同一张卡)。
+    case artistCards
 
     public var id: String { rawValue }
     public var titleKey: String { "home_freeform_style_" + rawValue }
@@ -66,6 +70,7 @@ public enum HomeFreeformDisplayStyle: String, Codable, CaseIterable, Identifiabl
         case .coverGrid: "square.grid.3x2.fill"
         case .heroBanner: "photo.artframe"
         case .collageCard: "square.split.2x2.fill"
+        case .artistCards: "person.crop.square"
         }
     }
 }

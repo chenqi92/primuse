@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "شبكة أغلفة";
 "home_freeform_style_heroBanner" = "بطاقة بارزة";
 "home_freeform_style_collageCard" = "فسيفساء أغلفة";
+"home_freeform_style_artistCards" = "بطاقات بالصور";
 "home_freeform_granularity_songs" = "الأغاني";
 "home_freeform_granularity_albums" = "الألبومات";
 "home_freeform_granularity_summaryCard" = "بطاقة ملخصة";

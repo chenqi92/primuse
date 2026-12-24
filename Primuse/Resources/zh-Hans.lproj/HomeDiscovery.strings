@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "封面网格";
 "home_freeform_style_heroBanner" = "焦点大卡";
 "home_freeform_style_collageCard" = "封面拼贴";
+"home_freeform_style_artistCards" = "人像卡片";
 "home_freeform_granularity_songs" = "歌曲";
 "home_freeform_granularity_albums" = "专辑";
 "home_freeform_granularity_summaryCard" = "精选单卡";

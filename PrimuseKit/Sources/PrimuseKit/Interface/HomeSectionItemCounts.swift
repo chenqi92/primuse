@@ -26,13 +26,13 @@ extension HomeGridPolicy {
     /// 没单独调过条目数时，这一块在首页上此刻摆几项：编辑条上写的就是它。`gridWidth` 是它的网格在首页上多宽。
     public static func automaticItemCount(
         for section: HomeSectionKind, style: HomeSectionLayoutStyle, on canvas: HomeGridCanvas,
-        gridWidth: Double, coverWidth: Double
+        gridWidth: Double, coverWidth: Double, artistStyle: HomeArtistStyle = .default
     ) -> Int {
         let base = HomeSectionLayoutPolicy.defaultItemCount(for: section, style: style, usesPadMetrics: canvas == .pad)
         // 「开始听」的网格连同第一张大卡一起凑整行，不走这里（`ListeningIntentShelfPolicy`）。
         guard style == .grid, section != .startListening,
               let range = HomeSectionLayoutPolicy.itemCountRange(for: section) else { return base }
-        return tracks(for: section, on: canvas, coverWidth: coverWidth)
+        return tracks(for: section, on: canvas, coverWidth: coverWidth, artistStyle: artistStyle)
             .itemCount(chosen: nil, base: base, width: gridWidth, available: range.upperBound)
     }
 }

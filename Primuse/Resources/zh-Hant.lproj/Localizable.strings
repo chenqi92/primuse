@@ -7600,6 +7600,9 @@
 
 "home_show_library_sections" = "顯示分類標籤";
 
+"home_artist_style_title" = "演出者樣式";
+"home_artist_style_round" = "圓形頭像";
+"home_artist_style_portraitCard" = "人像卡片";
 "home_hero_style_title" = "卡片樣式";
 "home_hero_style_carousel" = "立體輪播";
 "home_hero_style_featured" = "精選卡片";

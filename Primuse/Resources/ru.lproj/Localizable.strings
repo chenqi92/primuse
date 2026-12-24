@@ -7529,6 +7529,9 @@
 
 "home_show_library_sections" = "Показывать вкладки категорий";
 
+"home_artist_style_title" = "Стиль исполнителей";
+"home_artist_style_round" = "Круглые фото";
+"home_artist_style_portraitCard" = "Карточки с портретом";
 "home_hero_style_title" = "Стиль карточек";
 "home_hero_style_carousel" = "3D-карусель";
 "home_hero_style_featured" = "Карточки подборки";

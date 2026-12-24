@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "Kapak Izgarası";
 "home_freeform_style_heroBanner" = "Vitrin Kartı";
 "home_freeform_style_collageCard" = "Kapak Kolajı";
+"home_freeform_style_artistCards" = "Portre Kartlar";
 "home_freeform_granularity_songs" = "Şarkılar";
 "home_freeform_granularity_albums" = "Albümler";
 "home_freeform_granularity_summaryCard" = "Özet Kart";

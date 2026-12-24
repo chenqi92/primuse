@@ -88,7 +88,9 @@ public enum HomeGridPolicy {
     /// 默认首页的一块铺成网格时怎么分列。`coverWidth` 是歌单、文件夹那种固定边长的卡片有多宽。
     ///
     /// `.wide` 的最窄宽度按 Duo 内屏的半栏定（扣掉竖栏和留白约 363–435）：半栏里刚好排得下手机那么多列。
-    public static func tracks(for section: HomeSectionKind, on canvas: HomeGridCanvas, coverWidth: Double) -> HomeGridTracks {
+    public static func tracks(
+        for section: HomeSectionKind, on canvas: HomeGridCanvas, coverWidth: Double, artistStyle: HomeArtistStyle = .default
+    ) -> HomeGridTracks {
         switch section {
         case .recentlyAddedSongs:
             switch canvas {
@@ -111,7 +113,9 @@ public enum HomeGridPolicy {
             case .pad: return fitting(150, spacing: 10, on: canvas, atLeast: 3)
             }
         case .topArtists:
-            return fitting(92, spacing: 14, on: canvas)
+            guard artistStyle == .portraitCard else { return fitting(92, spacing: 14, on: canvas) }
+            return fitting(HomeArtistCardLayout.minimumGridSide(isWide: canvas != .narrow),
+                           spacing: HomeArtistCardLayout.gridSpacing, on: canvas)
         case .playlists, .folders:
             return fitting(coverWidth, spacing: 16, on: canvas)
         case .recentlyAdded, .continueSpaces, .startListening, .albumPick, .continueListening, .radio, .booksInProgress,
@@ -152,7 +156,7 @@ public enum HomeGridPolicy {
             case .compactHeight, .wide: return fitting(isSingle ? 300 : 165, spacing: 10, on: canvas)
             case .pad: return fitting(isSingle ? 250 : 220, spacing: 10, on: canvas)
             }
-        case .verticalList, .horizontalList, .coverCarousel, .heroBanner, .collageCard:
+        case .verticalList, .horizontalList, .coverCarousel, .heroBanner, .collageCard, .artistCards:
             return nil
         }
     }

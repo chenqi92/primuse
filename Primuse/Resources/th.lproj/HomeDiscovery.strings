@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "ตารางปก";
 "home_freeform_style_heroBanner" = "การ์ดเด่น";
 "home_freeform_style_collageCard" = "ภาพต่อปก";
+"home_freeform_style_artistCards" = "การ์ดภาพศิลปิน";
 "home_freeform_granularity_songs" = "เพลง";
 "home_freeform_granularity_albums" = "อัลบั้ม";
 "home_freeform_granularity_summaryCard" = "การ์ดสรุป";

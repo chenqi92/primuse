@@ -7529,6 +7529,9 @@
 
 "home_show_library_sections" = "Kategori sekmelerini göster";
 
+"home_artist_style_title" = "Sanatçı stili";
+"home_artist_style_round" = "Yuvarlak fotoğraflar";
+"home_artist_style_portraitCard" = "Portre kartlar";
 "home_hero_style_title" = "Kart stili";
 "home_hero_style_carousel" = "3B Karusel";
 "home_hero_style_featured" = "Öne çıkan kartlar";

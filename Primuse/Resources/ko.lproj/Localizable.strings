@@ -7623,6 +7623,9 @@
 
 "home_show_library_sections" = "카테고리 탭 표시";
 
+"home_artist_style_title" = "아티스트 스타일";
+"home_artist_style_round" = "원형 사진";
+"home_artist_style_portraitCard" = "인물 카드";
 "home_hero_style_title" = "카드 스타일";
 "home_hero_style_carousel" = "3D 캐러셀";
 "home_hero_style_featured" = "추천 카드";

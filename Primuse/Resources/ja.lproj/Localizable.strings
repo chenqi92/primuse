@@ -7624,6 +7624,9 @@
 
 "home_show_library_sections" = "カテゴリタブを表示";
 
+"home_artist_style_title" = "アーティストのスタイル";
+"home_artist_style_round" = "丸い写真";
+"home_artist_style_portraitCard" = "ポートレートカード";
 "home_hero_style_title" = "カードスタイル";
 "home_hero_style_carousel" = "3Dカルーセル";
 "home_hero_style_featured" = "おすすめカード";

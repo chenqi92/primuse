@@ -1,0 +1,97 @@
+import PrimuseKit
+import SwiftUI
+
+extension HomeView {
+    /// 「常听艺术家」画成人像卡片时的样子。标题、位数、横排几行、网格都和圆形头像那一种（`artistsSection`）一样，
+    /// 点进去的也是同一张艺术家页。
+    func artistCardsSection(_ style: HomeSectionLayoutStyle) -> some View {
+        let artists = model.snapshot.topArtists
+        let titleKey: LocalizedStringKey = model.snapshot.topArtistsHasHistory ? "home_top_artists_title" : "tab_artists"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(titleKey)
+                .font(.title3)
+                .fontWeight(.bold)
+                .padding(.horizontal, 20)
+
+            if style == .grid {
+                HomeSectionGrid(
+                    section: .topArtists, items: artists, chosenCount: chosenItemCount(.topArtists),
+                    baseCount: defaultItemCount(.topArtists), rowSpacing: 20, artistStyle: .portraitCard
+                ) { artist, _ in
+                    artistCardLink(artist)
+                }
+                .padding(.horizontal, 20)
+                // iPhone Duo 竖栏:最右一列卡片伸进竖栏,系统的玻璃胶囊浮在上面。
+                .pmCoversExtendUnderVerticalBar()
+            } else {
+                let side = coverCardWidth(for: .topArtists)
+                let shown = artists.prefix(sectionItemCount(.topArtists))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHGrid(
+                        rows: carouselRows(
+                            .topArtists,
+                            height: Self.coverCardHeight(width: side),
+                            itemCount: shown.count
+                        ),
+                        spacing: 14
+                    ) {
+                        ForEach(shown) { artist in
+                            artistCardLink(artist, side: side)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .pmStopsAtVerticalBar()
+            }
+        }
+    }
+
+    private func artistCardLink(_ artist: Artist, side: CGFloat? = nil) -> some View {
+        NavigationLink(value: artist) {
+            HomeArtistPortraitCard(artist: artist, side: side, detail: LibraryCountText.songs(artist.songCount))
+        }
+        .buttonStyle(.pmPressable)
+    }
+
+    /// 同 `topArtistsForHome`:可见艺人里名字与听过的艺人一字不差的那位(按听的先后、去重),
+    /// 不到 `limit` 位时按艺人列表的顺序补上没出现过的。
+    nonisolated static func catalogTopArtists(
+        reader: LibraryCatalogReader,
+        historyNames: [String],
+        limit: Int
+    ) async throws -> [Artist] {
+        try await reader.read { catalog in
+            let keys = try catalog.artistKeys(visibleOnly: true).keys
+            var result: [Artist] = []
+            var seen = Set<String>()
+            if !historyNames.isEmpty {
+                let visibleKeys = Set(keys)
+                var byName: [String: Artist?] = [:]
+                for name in historyNames {
+                    if byName[name] == nil {
+                        let id = LibraryCatalogReader.artistIDs(forNames: [name]).first
+                        let artist = try id.flatMap { try catalog.artistKey(id: $0) }
+                            .flatMap { visibleKeys.contains($0) ? $0 : nil }
+                            .flatMap { try catalog.artists(keys: [$0], visibleCounts: true).first }
+                        byName[name] = .some(artist?.name == name ? artist : nil)
+                    }
+                    if let artist = byName[name] ?? nil, seen.insert(artist.id).inserted {
+                        result.append(artist)
+                    }
+                }
+            }
+            var start = 0
+            while result.count < limit, start < keys.count {
+                let end = min(keys.count, start + max(limit, 64))
+                for artist in try catalog.artists(keys: keys[start..<end], visibleCounts: true)
+                where seen.insert(artist.id).inserted {
+                    result.append(artist)
+                    if result.count >= limit { break }
+                }
+                start = end
+            }
+            return result
+        }
+    }
+}

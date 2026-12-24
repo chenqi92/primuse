@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "Cuadrícula de portadas";
 "home_freeform_style_heroBanner" = "Tarjeta destacada";
 "home_freeform_style_collageCard" = "Mosaico de portadas";
+"home_freeform_style_artistCards" = "Tarjetas con retrato";
 "home_freeform_granularity_songs" = "Canciones";
 "home_freeform_granularity_albums" = "Álbumes";
 "home_freeform_granularity_summaryCard" = "Tarjeta resumen";

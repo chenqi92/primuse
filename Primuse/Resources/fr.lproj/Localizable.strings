@@ -7623,6 +7623,9 @@
 
 "home_show_library_sections" = "Afficher les onglets de catégories";
 
+"home_artist_style_title" = "Affichage des artistes";
+"home_artist_style_round" = "Photos rondes";
+"home_artist_style_portraitCard" = "Cartes portrait";
 "home_hero_style_title" = "Style des cartes";
 "home_hero_style_carousel" = "Carrousel 3D";
 "home_hero_style_featured" = "Cartes à la une";

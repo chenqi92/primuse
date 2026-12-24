@@ -6,7 +6,7 @@ public enum HomeFreeformPolicy {
 
     /// 每种数据源支持的展示形态。
     ///
-    /// 原生复合组件(`classicWidget`)自带专属视图,不切换卡片形态;其余数据源均可自由套用 8 种展示方案。
+    /// 原生复合组件(`classicWidget`)自带专属视图,不切换卡片形态;其余数据源均可自由套用 8 种展示方案,「常听艺人」另有人像卡片。
     public static func supportedStyles(for source: HomeFreeformBlockSource) -> [HomeFreeformDisplayStyle] {
         switch source {
         case .classicWidget:
@@ -35,8 +35,10 @@ public enum HomeFreeformPolicy {
                 return [.horizontalList, .verticalList, .compactCards, .coverCarousel, .coverGrid, .heroBanner, .collageCard, .colorBlocks]
             case .recentlyAddedAlbums, .allPlaylists, .audiobooks, .podcasts:
                 return [.coverCarousel, .coverGrid, .compactCards, .verticalList, .horizontalList, .heroBanner, .collageCard, .colorBlocks]
-            case .favorites, .listeningIntents, .radioStations, .topArtists:
+            case .favorites, .listeningIntents, .radioStations:
                 return [.colorBlocks, .compactCards, .coverCarousel, .coverGrid, .verticalList, .horizontalList, .heroBanner, .collageCard]
+            case .topArtists:
+                return [.colorBlocks, .artistCards, .compactCards, .coverCarousel, .coverGrid, .verticalList, .horizontalList, .heroBanner, .collageCard]
             }
         }
     }
@@ -60,7 +62,7 @@ public enum HomeFreeformPolicy {
     public static func rowsRange(for style: HomeFreeformDisplayStyle) -> ClosedRange<Int>? {
         switch style {
         case .horizontalList: 2...4
-        case .coverCarousel: 1...2
+        case .coverCarousel, .artistCards: 1...2
         default: nil
         }
     }
@@ -108,6 +110,8 @@ public enum HomeFreeformPolicy {
         case .compactCards: 2...16
         case .colorBlocks: 2...18
         case .coverCarousel: 3...24
+        // 首页的艺人一共只取到 20 位。
+        case .artistCards: 3...20
         case .coverGrid: 2...18
         }
     }
@@ -120,7 +124,7 @@ public enum HomeFreeformPolicy {
         case .horizontalList: 12
         case .compactCards: 6
         case .colorBlocks: 6
-        case .coverCarousel: 10
+        case .coverCarousel, .artistCards: 10
         case .coverGrid: 6
         }
     }
@@ -132,7 +136,7 @@ public enum HomeFreeformPolicy {
 
     public static func supportsCoverSize(_ style: HomeFreeformDisplayStyle) -> Bool {
         switch style {
-        case .coverCarousel, .heroBanner, .collageCard: true
+        case .coverCarousel, .artistCards, .heroBanner, .collageCard: true
         default: false
         }
     }

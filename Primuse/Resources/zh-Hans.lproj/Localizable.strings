@@ -7716,6 +7716,9 @@
 
 "home_show_library_sections" = "显示分类标签";
 
+"home_artist_style_title" = "艺术家样式";
+"home_artist_style_round" = "圆形头像";
+"home_artist_style_portraitCard" = "人像卡片";
 "home_hero_style_title" = "卡片样式";
 "home_hero_style_carousel" = "立体轮播";
 "home_hero_style_featured" = "精选卡片";

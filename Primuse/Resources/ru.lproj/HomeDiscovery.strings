@@ -44,6 +44,7 @@
 "home_freeform_style_coverGrid" = "Сетка обложек";
 "home_freeform_style_heroBanner" = "Крупный баннер";
 "home_freeform_style_collageCard" = "Коллаж обложек";
+"home_freeform_style_artistCards" = "Карточки с портретом";
 "home_freeform_granularity_songs" = "Треки";
 "home_freeform_granularity_albums" = "Альбомы";
 "home_freeform_granularity_summaryCard" = "Сводная карточка";
