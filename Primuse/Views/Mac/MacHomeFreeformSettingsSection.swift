@@ -37,8 +37,7 @@ struct MacHomeFreeformModeRow: View {
 
 struct MacHomeFreeformBlocksSettingsGroup: View {
     @AppStorage(HomeFreeformWorkspace.storageKey) private var workspaceRawValue = ""
-    @State private var showsAddSheet = false
-    @State private var editingBlock: HomeFreeformBlock?
+    @State private var blockRequest: HomeBlockSheetRequest?
     @State private var rowHeight: CGFloat = 40
 
     private var workspace: HomeFreeformWorkspace {
@@ -56,7 +55,7 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                         title: HomeFreeformText.string("home_freeform_add_block"),
                         systemImage: "plus"
                     ) {
-                        showsAddSheet = true
+                        blockRequest = HomeBlockSheetRequest(schemeID: scheme.id, block: nil)
                     }
                 }
 
@@ -68,7 +67,7 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                                 Menu {
                                     ForEach(styles) { style in
                                         Button(HomeFreeformText.string(style.titleKey)) {
-                                            mutateScheme {
+                                            mutateScheme(scheme.id) {
                                                 $0.updateBlock(id: block.id) { b in
                                                     b.displayStyle = style
                                                     b.rowCount = HomeFreeformPolicy.defaultRows(for: style)
@@ -92,7 +91,7 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                             Menu {
                                 Picker(HomeFreeformText.string("home_wide_span_label"), selection: Binding(
                                     get: { block.wideSpan },
-                                    set: { span in mutateScheme { $0.updateBlock(id: block.id) { $0.wideSpan = span } } }
+                                    set: { span in mutateScheme(scheme.id) { $0.updateBlock(id: block.id) { $0.wideSpan = span } } }
                                 )) {
                                     ForEach(HomeWideSpan.allCases) { span in
                                         Text(HomeFreeformText.string(span.titleKey)).tag(span)
@@ -107,14 +106,14 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                             .help(HomeFreeformText.string("home_wide_span_label"))
 
                             Button {
-                                editingBlock = block
+                                blockRequest = HomeBlockSheetRequest(schemeID: scheme.id, block: block)
                             } label: {
                                 Image(systemName: "slider.horizontal.3")
                             }
                             .buttonStyle(.borderless)
 
                             Button(role: .destructive) {
-                                mutateScheme { $0.removeBlock(id: block.id) }
+                                mutateScheme(scheme.id) { $0.removeBlock(id: block.id) }
                             } label: {
                                 Image(systemName: "trash")
                                     .foregroundStyle(.secondary)
@@ -124,7 +123,7 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                             MacSTToggle(isOn: Binding(
                                 get: { block.isVisible },
                                 set: { visible in
-                                    mutateScheme { $0.updateBlock(id: block.id) { $0.isVisible = visible } }
+                                    mutateScheme(scheme.id) { $0.updateBlock(id: block.id) { $0.isVisible = visible } }
                                 }
                             ))
                         }
@@ -134,7 +133,7 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                         MacScraperReorderHandle(
                             index: index,
                             sourceCount: scheme.blocks.count,
-                            move: moveBlocks,
+                            move: { moveBlocks(in: scheme.id, $0, $1) },
                             rowStep: max(rowHeight, 24)
                         )
                         .frame(width: 18, height: 22)
@@ -145,28 +144,26 @@ struct MacHomeFreeformBlocksSettingsGroup: View {
                     }
                 }
             }
-            .sheet(isPresented: $showsAddSheet) {
-                HomeFreeformBlockEditorSheet(initialBlock: nil) { newBlock in
-                    mutateScheme { $0.addBlock(newBlock) }
-                }
-            }
-            .sheet(item: $editingBlock) { target in
-                HomeFreeformBlockEditorSheet(initialBlock: target) { updated in
-                    mutateScheme { $0.replaceBlock(updated) }
+            .sheet(item: $blockRequest) { request in
+                HomeFreeformBlockEditorSheet(initialBlock: request.block) { saved in
+                    mutateScheme(request.schemeID) { $0.replaceBlock(saved) }
                 }
             }
         }
     }
 
-    private func mutateScheme(_ transform: (inout HomeFreeformScheme) -> Void) {
-        var next = HomeFreeformWorkspace.decode(workspaceRawValue)
-        next.updateActiveScheme(transform)
-        workspaceRawValue = next.encoded()
+    /// 行上的按钮改画着这一行的那一套,面板存下来的改打开时那一套,都不认「现在用着的那一套」
+    /// (见 `HomeFreeformWorkspace.editing`)。
+    private func mutateScheme(_ id: String, _ transform: (inout HomeFreeformScheme) -> Void) {
+        guard let next = HomeFreeformWorkspace.editing(workspaceRawValue, schemeID: id, transform) else { return }
+        workspaceRawValue = next
     }
 
-    private func moveBlocks(_ source: IndexSet, _ destination: Int) {
-        mutateScheme { scheme in
-            scheme.blocks.move(fromOffsets: source, toOffset: destination)
+    /// 拖到一半换了方案,手柄还是抓着原来那一行:排的仍是它那一套。那一套的区块可能已经被别的设备删掉几块,
+    /// 下标照画面上的来就会越界;对不上的下标跳过。
+    private func moveBlocks(in schemeID: String, _ source: IndexSet, _ destination: Int) {
+        mutateScheme(schemeID) { scheme in
+            scheme.blocks = HomeArrangeOrderPolicy.moving(scheme.blocks, fromOffsets: source, toOffset: destination)
         }
     }
 }

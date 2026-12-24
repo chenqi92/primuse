@@ -128,6 +128,47 @@ final class HomeFaceStagingTests: XCTestCase {
         XCTAssertEqual(scroll.contentSize.height, height, accuracy: 1)
     }
 
+    /// 首页编辑页：操作条第一帧就全在，框里的内容先建看得见的两块，其余不用滑、一块接一块自己补完，每块只建一次。
+    /// 以前十八块一次建全，切回默认首页那一下主线程停两三秒。
+    func testTheEditorShowsEveryBarAtOnceAndFillsThePreviewsInTurn() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        var editor = context(face: "home.editor.test", viewport: 600, width: 390)
+        editor.estimatedHeight = { _ in 400 }
+        editor.stagesPreviews = true
+        let sections: [HomeSectionKind] = [.startListening, .albumPick, .quickAccess, .forYou, .radio, .folders, .topArtists, .stats]
+        var bars: [HomeSectionKind] = []
+        var previews: [HomeSectionKind] = []
+        let content = ScrollView {
+            HomeStagedSections(layout: AnyLayout(HomeSingleColumnSectionsLayout(spacing: 12)), sections: sections,
+                               staging: editor, stagedRow: { section, session in
+                VStack(spacing: 10) {
+                    Color.gray.frame(height: 40).onAppear { bars.append(section) }
+                    HomeStagedSectionSlot(section: section, session: session, isPreview: true) {
+                        Color.blue.frame(height: 300).onAppear { previews.append(section) }
+                    }
+                }
+            })
+            .modifier(HomeScrollContentSpace(bottomPadding: 0))
+        }
+        let controller = UIHostingController(rootView: content)
+        controller.safeAreaRegions = []
+        window.rootViewController = controller
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.isHidden = false
+        controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(Set(bars), Set(sections))
+        XCTAssertEqual(Set(previews), [.startListening, .albumPick])
+        let deadline = ContinuousClock.now + .seconds(15)
+        while previews.count < sections.count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(previews.sorted { $0.rawValue < $1.rawValue }, sections.sorted { $0.rawValue < $1.rawValue })
+        XCTAssertEqual(bars.count, sections.count)
+    }
+
     func testOnlyCoveredPadTapsReuseTheMusicPage() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -174,7 +215,7 @@ final class HomeFaceStagingTests: XCTestCase {
     }
     #endif
 
-    func testOtherWidthOrEditorBuildsEverything() {
+    func testOtherWidthOrStagingTurnedOffBuildsEverything() {
         XCTAssertTrue(HomeFaceStagingSession(context: context(width: 852), sections: order, memory: memory()).deferredOrder.isEmpty)
         XCTAssertTrue(HomeFaceStagingSession(context: context(enabled: false), sections: order, memory: memory()).deferredOrder.isEmpty)
         XCTAssertTrue(HomeFaceStagingSession(context: context(viewport: 0), sections: order, memory: memory()).deferredOrder.isEmpty)

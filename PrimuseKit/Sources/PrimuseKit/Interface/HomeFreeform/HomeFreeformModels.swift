@@ -226,6 +226,27 @@ public struct HomeFreeformCuratedEntry: Codable, Equatable, Hashable, Identifiab
         self.symbolName = symbolName
         self.ruleGroup = ruleGroup
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, targetID, title, subtitle, tintHex, symbolName, ruleGroup
+    }
+
+    /// 种类认不出、没有指向的读不出来，由所在的组跳过这一张；名字、图标这些缺了照样能用。
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(Kind.self, forKey: .kind)
+        let targetID = try container.decode(String.self, forKey: .targetID)
+        self.init(
+            id: container.storedID(forKey: .id) ?? "entry",
+            kind: kind,
+            targetID: targetID,
+            title: (try? container.decode(String.self, forKey: .title)) ?? "",
+            subtitle: try? container.decodeIfPresent(String.self, forKey: .subtitle),
+            tintHex: try? container.decodeIfPresent(String.self, forKey: .tintHex),
+            symbolName: try? container.decodeIfPresent(String.self, forKey: .symbolName),
+            ruleGroup: try? container.decodeIfPresent(SmartPlaylistRuleGroup.self, forKey: .ruleGroup)
+        )
+    }
 }
 
 /// 可套用 8 种自由展示方案的内置动态数据源。
@@ -327,7 +348,7 @@ public enum HomeFreeformBlockSource: Codable, Equatable, Hashable, Sendable {
         switch kind {
         case "customRule":
             let group = (try? container.decode(SmartPlaylistRuleGroup.self, forKey: .group))
-                ?? SmartPlaylistRuleGroup(rules: [], combinator: .and)
+                ?? SmartPlaylistRuleGroup(id: "rules", rules: [], combinator: .and)
             let presetID = try? container.decodeIfPresent(String.self, forKey: .presetID)
             self = .customRule(group: group, granularity: granularity, presetID: presetID)
         case "genre":
@@ -355,8 +376,8 @@ public enum HomeFreeformBlockSource: Codable, Equatable, Hashable, Sendable {
             let name = (try? container.decode(String.self, forKey: .targetName)) ?? ""
             self = .artist(artistID: id, artistName: name, granularity: granularity)
         case "curatedGroup":
-            let entries = (try? container.decode([HomeFreeformCuratedEntry].self, forKey: .entries)) ?? []
-            self = .curatedGroup(entries: entries)
+            let entries = (try? container.decode(ReadableList<HomeFreeformCuratedEntry>.self, forKey: .entries))?.elements ?? []
+            self = .curatedGroup(entries: StoredItemIdentity.distinct(entries, by: \.id))
         case "classicWidget":
             let widget = (try? container.decode(HomeFreeformClassicWidgetKind.self, forKey: .widgetKind)) ?? .listeningStats
             self = .classicWidget(widget)
@@ -480,7 +501,7 @@ public struct HomeFreeformBlock: Codable, Equatable, Hashable, Identifiable, Sen
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let id = (try? container.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        let id = container.storedID(forKey: .id) ?? "block"
         let source = (try? container.decode(HomeFreeformBlockSource.self, forKey: .source)) ?? .dynamicFeed(.recentlyPlayed)
         let rawStyle = try? container.decode(HomeFreeformDisplayStyle.self, forKey: .displayStyle)
         self.init(
@@ -538,18 +559,22 @@ public struct HomeFreeformScheme: Codable, Equatable, Hashable, Identifiable, Se
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let blocks = (try? container.decode(ReadableList<HomeFreeformBlock>.self, forKey: .blocks))?.elements ?? []
         self.init(
-            id: (try? container.decode(String.self, forKey: .id)) ?? UUID().uuidString,
+            id: container.storedID(forKey: .id) ?? "scheme",
             name: (try? container.decode(String.self, forKey: .name)) ?? "",
             showsSpaceFilterBar: (try? container.decode(Bool.self, forKey: .showsSpaceFilterBar)) ?? false,
             showsClassicHero: (try? container.decode(Bool.self, forKey: .showsClassicHero)) ?? false,
             wideArrangement: (try? container.decode(HomeWideArrangement.self, forKey: .wideArrangement)) ?? .automatic,
-            blocks: (try? container.decode([HomeFreeformBlock].self, forKey: .blocks)) ?? []
+            blocks: StoredItemIdentity.distinct(blocks, by: \.id)
         )
     }
 }
 
 /// 自由首页多方案工作区存档(AppStorage + iCloud KVS 同步)。
+///
+/// 读的时候逐项读:一套方案、一块区块读不出来只少那一项,别的方案照样能用、能切;整份都读不出来才算没有方案。
+/// 缺的、重复的编号按位置补成固定的,同一份存档每次读出来都一样。
 public struct HomeFreeformWorkspace: Codable, Equatable, Sendable {
     public static let storageKey = "primuse.home.freeformWorkspace.v1"
 
@@ -573,6 +598,19 @@ public struct HomeFreeformWorkspace: Codable, Equatable, Sendable {
         }
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case activeMode, schemes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let schemes = (try? container.decode(ReadableList<HomeFreeformScheme>.self, forKey: .schemes))?.elements ?? []
+        self.init(
+            activeMode: (try? container.decode(HomeLayoutModeSelection.self, forKey: .activeMode)) ?? .classic,
+            schemes: StoredItemIdentity.distinct(schemes, by: \.id)
+        )
+    }
+
     public var activeFreeformScheme: HomeFreeformScheme? {
         guard case .freeform(let id) = activeMode else { return nil }
         return schemes.first(where: { $0.id == id })
@@ -588,7 +626,7 @@ public struct HomeFreeformWorkspace: Codable, Equatable, Sendable {
               let decoded = try? JSONDecoder().decode(HomeFreeformWorkspace.self, from: data) else {
             return HomeFreeformWorkspace()
         }
-        return HomeFreeformWorkspace(activeMode: decoded.activeMode, schemes: decoded.schemes)
+        return decoded
     }
 
     public func encoded() -> String {

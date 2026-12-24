@@ -334,7 +334,7 @@ struct HomeFreeformSliceDetailView: View {
                 loaded.append(item)
             }
         }
-        return Task.isCancelled ? nil : loaded
+        return Task.isCancelled ? nil : StoredItemIdentity.distinct(loaded, by: \.id)
     }
 
     private func loadContent() async {

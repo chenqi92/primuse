@@ -1639,6 +1639,8 @@ struct HomeView: View {
             isCompactHeight: heightClass.isCompact, width: Double(homeCanvas.width), height: Double(homeCanvas.height))
     }
 
+    private var homeScrollPage: HomeScrollPage { .init(face: activeHomeFilter?.rawValue ?? "overview", scheme: activeFreeformScheme?.id) }
+
     private var homeScrollContent: some View {
         ScrollViewReader { _ in
             ScrollView {
@@ -1702,6 +1704,8 @@ struct HomeView: View {
                 .modifier(HomeScrollContentSpace(bottomPadding: bottomChromeClearance))
                 .pmAnimation(.contentAppear, value: model.isPrepared)
             }
+            // 换一套排版就换一个滚动视图,从顶上开始。沿用旧的会停在老位置,上面的区块要当场全部建出来。
+            .id(homeScrollPage.scheme)
             // 下拉就去问一遍各服务器源有没有新歌,有就在后台同步;编辑版面时不接这个手势。
             .serverCatalogPullToRefresh(isEnabled: !editorMode, shouldRefresh: { homeOverviewPull.shouldRefresh() })
             .homePullToOverview(state: homeOverviewPull, isEnabled: !editorMode && activeHomeFilter != nil) {
@@ -1715,13 +1719,7 @@ struct HomeView: View {
             } action: { _, value in
                 refreshCoordinator.scrollY = value
             }
-            .onChange(of: activeHomeFilter) { _, filter in
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    homeScrollPosition.scrollTo(y: refreshCoordinator.scrollOffsets[filter?.rawValue ?? "overview"] ?? 0)
-                }
-            }
+            .modifier(HomeScrollRestoration(page: homeScrollPage, coordinator: refreshCoordinator, position: $homeScrollPosition))
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             if abs(size.width - homeCanvasSize.width) > 0.5 || abs(size.height - homeCanvasSize.height) > 0.5 { homeCanvasSize = size }
@@ -2192,20 +2190,20 @@ struct HomeView: View {
         let layout = !editorMode && wideSpans != nil
             ? AnyLayout(HomeWideBandsLayout(spacing: 24))
             : AnyLayout(HomeSingleColumnSectionsLayout(spacing: editorMode ? 12 : 24))
-        let face = activeHomeFilter?.rawValue ?? "overview"
+        let face = editorMode ? HomeFaceStaging.editorFace : activeHomeFilter?.rawValue ?? "overview"
         func estimate(_ section: HomeSectionKind) -> CGFloat? {
             guard showsSectionInLoadingSkeleton(section) else { return nil }
-            let width = max(120, homeCanvas.width / (span(section) == false ? 2 : 1) - 40)
+            let width: CGFloat = editorMode ? loadingSkeletonContentWidth : max(120, homeCanvas.width / (span(section) == false ? 2 : 1) - 40)
             return loadingSkeletonBlock(for: section, contentWidth: width).estimatedHeight(contentWidth: width)
         }
         let staging = HomeFaceStaging.Context(
             face: face, scrollOffset: refreshCoordinator.scrollOffsets[face] ?? 0, viewportHeight: homeCanvasSize.height,
-            canvasWidth: homeCanvas.width, isEnabled: !editorMode, estimatedHeight: HomeFaceStaging.loadsOnApproach ? estimate : nil,
-            tabOwner: isPhoneIdiom && !editorMode ? refreshCoordinator : nil
+            canvasWidth: homeCanvas.width, isEnabled: true, estimatedHeight: editorMode || HomeFaceStaging.loadsOnApproach ? estimate : nil,
+            tabOwner: isPhoneIdiom && !editorMode ? refreshCoordinator : nil, stagesPreviews: editorMode
         )
         return HomeStagedSections(layout: layout, sections: editorMode ? editableHomeSections : sectionOrder,
-                                  staging: staging, wideSpan: { editorMode ? nil : span($0) }) { section in
-            homeSectionRow(section, books: books, previewSpan: editorMode && showStartListening ? span(section) : nil)
+                                  staging: staging, wideSpan: { editorMode ? nil : span($0) }, stagedRow: { section, session in
+            homeSectionRow(section, books: books, previewSpan: editorMode && showStartListening ? span(section) : nil, staging: session)
                 // 每块的封面大小各调各的:接着听、书、播客、电台、文件夹几块从环境里读边长。
                 .environment(\.homeCoverCardWidth, coverCardWidth(for: section, in: sectionLayout))
                 // 冷启动第一次出来时自上而下错峰入场(顶上的主视觉算第 0 块);编辑版面时不放。
@@ -2214,7 +2212,7 @@ struct HomeView: View {
                     rise: HomeColdStartEntrance.rise,
                     isActive: revealsEntrance
                 )
-        }
+        })
         .onPreferenceChange(HomeEditorContentSection.self) { sections in
             startListeningPreviewIsHalf = HomeEditorContentSection.startListeningUsesHalfWidth(sections)
         }
@@ -2604,16 +2602,18 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func homeSectionRow(_ section: HomeSectionKind, books: SpokenWordLibrarySnapshot, previewSpan: Bool?) -> some View {
+    private func homeSectionRow(_ section: HomeSectionKind, books: SpokenWordLibrarySnapshot, previewSpan: Bool?, staging: HomeFaceStagingSession) -> some View {
         if editorMode {
             editorBlockFrame(visible: isSectionVisible(section)) {
                 homeSectionEditBar(section)
                 if isSectionVisible(section) {
                     // 编辑的是版面，不是内容：区块里的封面和按钮一律不响应，
                     // 免得一边排版一边误触播放或跳转。
-                    homeSectionContent(section, books: books)
-                        .homeEditorContentSection(section, isFull: previewSpan)
-                        .allowsHitTesting(false)
+                    HomeStagedSectionSlot(section: section, session: staging, isPreview: true) {
+                        homeSectionContent(section, books: books)
+                    }
+                    .homeEditorContentSection(section, isFull: previewSpan)
+                    .allowsHitTesting(false)
                 }
             }
             // 长按打开「调整顺序」面板(整块拖着满页跑太难对准,面板里一屏看完整页的先后)。
@@ -3019,7 +3019,7 @@ struct HomeView: View {
         homeFaceSwitchMotion.begin(from: activeHomeFilter, to: space, spaces: homeFilterSpaces, swipeDirection: swipeDirection,
                                    isRightToLeft: layoutDirection == .rightToLeft, reduceMotion: reduceMotion)
         homeFaceSwipeDirection = swipeDirection
-        refreshCoordinator.scrollOffsets[activeHomeFilter?.rawValue ?? "overview"] = refreshCoordinator.scrollY
+        refreshCoordinator.rememberScroll(on: homeScrollPage)
         if reduceMotion {
             homeFilter = space
             homeSwipeMotion.target = nil

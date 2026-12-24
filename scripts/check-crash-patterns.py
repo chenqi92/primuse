@@ -2294,6 +2294,60 @@ def url_session_closed_under_requests(lines):
                 break
 
 
+LAZY_BLOCK_RE = re.compile(r"(?<![\w.])Lazy[VH](?:Stack|Grid)\b\s*([({])")
+BLOCK_AFTER_CALL_RE = re.compile(r"\s*\{")
+
+
+@rule("home-sections-in-lazy-container",
+      "iPhone、iPad 首页的区块放进懒加载容器(LazyVStack 这些):区块要等数据到了才有高度,滑出去拆掉、滑回来重建,高度来回变可能一直重排、"
+      "卡住主线程;里面的横排和网格还会在异步渲染线程上现建。区块一律经 HomeStagedSections 排:先按估高占位,滑近了建,建好就留着",
+      "推断,没有复现:1.15.2(151)把 iPhone 首页换成懒加载(6bf9bfa75)以后有用户报上下滑卡死(REQ-484),25b1ea0da 撤回;"
+      "从自由排版切回默认首页的卡崩(REQ-496)原因没有定论,147 上同机型同系统也报过类似的,那时还没有懒加载",
+      paths=lambda path: path.startswith("Primuse/"), hints=("HomeSectionKind",))
+def home_sections_in_lazy_container(lines):
+    """认不出:容器和区块列表分在两个文件里的。Mac 首页的区块是 MacHomeSectionKind,不算。"""
+    text = code_text(lines)
+    names = set(re.findall(r"\b(?:let|var)\s+(\w+)\s*:\s*\[HomeSectionKind\]", text))
+    row = r"(?<![\w.])(?:HomeStagedSectionSlot|homeSectionRow|homeSectionContent)\s*\("
+    if names:
+        row += r"|(?<![\w.])ForEach\s*\(\s*(?:self\.)?(?:%s)\b" % "|".join(sorted(names))
+    for lazy in LAZY_BLOCK_RE.finditer(text):
+        opening = lazy.start(1)
+        if text[opening] == "(":
+            block = BLOCK_AFTER_CALL_RE.match(text, closing(lines, opening) + 1)
+            if not block:
+                continue
+            opening = block.end() - 1
+        if re.search(row, text[opening:closing(lines, opening)]):
+            yield line_of(text, lazy.start())
+
+
+PARSED_INT_RE = re.compile(r"\b(?:let|var)\s+(\w+)(?:\s*:\s*Int)?\s*=\s*Int\(")
+NUMBER_FALLBACK_RE = re.compile(r"\s*\?\?\s*-?\d")
+
+
+@rule("parsed-int-arithmetic",
+      "从存档、服务器或文件的文字里读来的整数没查范围就拿去加、乘:一个写坏的超大数字当场溢出陷阱,存在存档里的每次打开都再来一次。"
+      "先限定范围(`(0...9_999).contains(n)`、min、max)再算",
+      "自由排版首页的年代区块:存档里的年代是超大数字时加九溢出,一打开首页就闪退(1.15.2(151) 切换首页版面的闪退 REQ-496 复查,读代码查出)",
+      paths=product_code, hints=("Int(",))
+def parsed_int_arithmetic(lines):
+    """只认 `let n = Int(文字) ?? 数字` 这一种写法,算在字符串插值里的也算;`if let`、`guard let` 取出来再算的认不出。"""
+    text = code_text(lines)
+    for match in PARSED_INT_RE.finditer(text):
+        name, close = match.group(1), closing(lines, match.end() - 1)
+        if not NUMBER_FALLBACK_RE.match(text, close + 1):
+            continue
+        scope = next((end for start, end in enclosing(lines, match.start()) if text[start] == "{"), len(text))
+        # 算式可能写在字符串插值里,`code_text` 把字符串内容去掉了,看原文。
+        rest = "\n".join(strip_comment(line) for line in lines[line_of(text, close) - 1:line_of(text, scope)])
+        rest = rest[rest.find("??"):]
+        used = re.search(r"(?<![\w.])%s\s*[+*-]\s*[\w(]|[\w)]\s*[+*]\s*%s\b" % (name, name), rest)
+        if used and not re.search(r"\bcontains\(\s*%s\b|(?<![\w.])%s\s*[<>]|[<>]=?\s*%s\b|\b(?:min|max)\([^()]*\b%s\b"
+                                  % (name, name, name, name), rest[:used.end()]):
+            yield line_of(text, match.start())
+
+
 # ---------------------------------------------------------------------------
 
 def allowed(rule_id, lines, number):
@@ -2926,6 +2980,12 @@ SELF_TEST = [
      "func note() {\n    defaults.set(row, forKey: Self.checkpointKey)\n}", False),
     ("cold-launch-refresh-in-background", "func startColdLaunchRefresh() {\n    guard !didScheduleColdLaunch else { return }\n}", False),
     ("cold-launch-refresh-in-background", 'await ForegroundLaunchWork.shared.run("server refreshes") { [self] in startLaunchRefreshes() }', False),
+    ("parsed-int-arithmetic", "case .decade:\n    let base = Int(value) ?? 2000\n    return rule(value: \"\\(base)|\\(base + 9)\")", True),
+    ("parsed-int-arithmetic", "func seconds(_ text: String) -> Int {\n    let minutes = Int(text) ?? 0\n    return 60 * minutes\n}", True),
+    ("parsed-int-arithmetic", "case .decade:\n    let base = HomeFreeformPolicy.decadeStart(value) ?? 2000\n    return \"\\(base)|\\(base + 9)\"", False),
+    ("parsed-int-arithmetic", "let page = Int(text) ?? 1\nguard (1...500).contains(page) else { return }\nload(page + 1)", False),
+    ("parsed-int-arithmetic", "let index = Int(text) ?? 0\nreturn index < parts.count ? parts[index] : parts[index - 1]", False),
+    ("parsed-int-arithmetic", "func a() {\n    let count = Int(text) ?? 0\n    show(count)\n}\nfunc b(count: Int) -> Int { count + 1 }", False),
 ]
 
 
@@ -3010,6 +3070,22 @@ def self_test():
         if [f.rule for f in found] != ["chunked-read-without-pool"]:
             failures += 1
             print("自检失败 [chunked-read-without-pool] 期望命中:\n%s\n" % snippet)
+    for expected, path, snippet in (
+        (True, "Primuse/Views/Home/PhoneSections.swift",
+         "struct PhoneSections<Row: View>: View {\n    let sections: [HomeSectionKind]\n    var body: some View {\n"
+         "        LazyVStack(alignment: .leading, spacing: 0) {\n            ForEach(sections, content: cell)\n        }\n    }\n}"),
+        (True, "Primuse/Views/Home/PhoneSections.swift",
+         "func rows(_ order: HomeSectionKind.AllCases) -> some View {\n    LazyVStack { ForEach(order) { homeSectionRow($0, books: books) } }\n}"),
+        (False, "Primuse/Views/Home/PhoneSections.swift",
+         "struct Sections: View {\n    let sections: [HomeSectionKind]\n    var body: some View {\n        layout { ForEach(sections) { row($0) } }\n"
+         "    }\n    var covers: some View { LazyVGrid(columns: columns) { ForEach(songs) { cover($0) } } }\n}"),
+        (False, "Primuse/Views/Mac/MacSections.swift",
+         "let sections: [MacHomeSectionKind]\nvar body: some View { LazyVStack { ForEach(sections) { row($0) } } }\nlet phone: HomeSectionKind"),
+        (False, "PrimuseTests/SectionTests.swift", "let sections: [HomeSectionKind]\nlet view = LazyVStack { ForEach(sections) { row($0) } }"),
+    ):
+        if ([f.rule for f in scan_text(path, snippet)] == ["home-sections-in-lazy-container"]) != expected:
+            failures += 1
+            print("自检失败 [home-sections-in-lazy-container] %s 期望%s命中:\n%s\n" % (path, "" if expected else "不", snippet))
     for path, snippet in (
         ("PrimuseTV/App.swift", "@main\nstruct TVApp: App {\n    init() {\n    }\n}"),
         ("PrimuseTV/App.swift", "@main\nstruct TVApp: App {\n    init() {\n        #if DEBUG\n        signal(SIGPIPE, SIG_IGN)\n        #endif\n    }\n}"),

@@ -145,6 +145,13 @@ public enum HomeFreeformPolicy {
             false
         }
     }
+
+    /// 存下来的年代（「1990」）从哪一年开始。认不出、或者大得不像年份的给 nil：
+    /// 这个数会拿去算「往后九年」，存档里一个写坏的超大数字加九就溢出闪退，而且每次打开首页都会再来一次。
+    public static func decadeStart(_ value: String) -> Int? {
+        guard let year = Int(value), (0...9_990).contains(year) else { return nil }
+        return year
+    }
 }
 
 /// 一键创建分类区块的内置预设模板。
@@ -532,6 +539,22 @@ public extension HomeFreeformWorkspace {
     mutating func updateActiveScheme(_ mutation: (inout HomeFreeformScheme) -> Void) {
         guard case .freeform(let id) = activeMode else { return }
         updateScheme(id: id, mutation)
+    }
+
+    /// 界面上改一套方案里的东西都走这里:拿此刻存着的 `rawValue` 重读,按编号找到动手改的那一套再改,返回要存回去的内容。
+    /// 那一套已经没有了,或者改完没有变化,返回 nil,不用存。
+    ///
+    /// 编辑页、区块面板开着的时候,别的设备可能经 iCloud 换掉或删掉正在用的方案:「现在用着的那一套」不一定还是动手改的
+    /// 那一套,把画面上的整份写回去还会盖掉刚传来的改动。
+    static func editing(
+        _ rawValue: String,
+        schemeID: String,
+        _ mutation: (inout HomeFreeformScheme) -> Void
+    ) -> String? {
+        let stored = decode(rawValue)
+        var edited = stored
+        edited.updateScheme(id: schemeID, mutation)
+        return edited == stored ? nil : edited.encoded()
     }
 }
 

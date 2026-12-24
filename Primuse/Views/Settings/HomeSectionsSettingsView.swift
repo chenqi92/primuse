@@ -51,11 +51,13 @@ enum HomeSectionConfiguration {
         .stats,
     ]
 
+    /// 认不出的那一块（更新的版本加的，经 iCloud 传过来）跳过，其余照用户排的顺序；
+    /// 以前有一个认不出就整份退回默认顺序，下一次调整再把它写回去，排好的顺序就没了。
     static func decode(_ rawValue: String) -> [HomeSectionKind] {
         let stored: [HomeSectionKind]
         if let data = rawValue.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode([HomeSectionKind].self, from: data) {
-            stored = decoded
+           let decoded = try? JSONDecoder().decode(ReadableList<HomeSectionKind>.self, from: data) {
+            stored = decoded.elements
         } else {
             stored = []
         }

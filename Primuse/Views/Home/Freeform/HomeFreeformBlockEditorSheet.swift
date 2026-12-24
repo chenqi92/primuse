@@ -961,8 +961,13 @@ struct HomeFreeformBlockEditorSheet: View {
     }
 
     private func commitSave() {
-        let finalSource = effectiveSource
-        let block = HomeFreeformBlock(
+        onSave(editedBlock)
+        dismiss()
+    }
+
+    /// 存下来的那一块。面板里没有的几项(编号、图标、显示还是隐藏、宽屏占整行还是半栏)照打开时的那一块留着。
+    var editedBlock: HomeFreeformBlock {
+        HomeFreeformBlock(
             id: initialBlock?.id ?? UUID().uuidString,
             title: draftTitle.trimmingCharacters(in: .whitespacesAndNewlines),
             subtitle: draftSubtitle.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -977,10 +982,9 @@ struct HomeFreeformBlockEditorSheet: View {
             coverSize: coverSize,
             sortOrder: sortOrder,
             tapBehavior: tapBehavior,
-            source: finalSource
+            wideSpan: initialBlock?.wideSpan ?? .automatic,
+            source: effectiveSource
         )
-        onSave(block)
-        dismiss()
     }
 }
 #endif

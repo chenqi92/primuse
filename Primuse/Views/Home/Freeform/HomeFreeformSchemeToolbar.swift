@@ -8,6 +8,7 @@ import SwiftUI
 /// 不和切换挤在一个菜单里。纯值与绑定输入,不读取必需的环境对象,满足 toolbar-environment 关卡。
 struct HomeFreeformSchemeMenuButton: View {
     @Binding var workspaceRawValue: String
+    @State private var menuChange = DeferredMenuChange()
 
     private var workspace: HomeFreeformWorkspace {
         HomeFreeformWorkspace.decode(workspaceRawValue)
@@ -21,7 +22,7 @@ struct HomeFreeformSchemeMenuButton: View {
                 HomeFreeformText.string("home_freeform_schemes_header"),
                 selection: Binding(
                     get: { current.activeMode },
-                    set: { mode in mutate { $0.select(mode) } }
+                    set: { mode in select(mode) }
                 )
             ) {
                 Label(HomeFreeformText.string("home_freeform_mode_classic"), systemImage: "house")
@@ -56,9 +57,19 @@ struct HomeFreeformSchemeMenuButton: View {
         .accessibilityIdentifier("interfaceEditor.home.layoutSwitcher")
     }
 
-    private func mutate(_ transform: (inout HomeFreeformWorkspace) -> Void) {
+    /// 换方案会把整张首页（和它顶栏上这颗菜单所在的页面）换掉，iPhone、iPad 上等菜单收起来再换。
+    /// Mac 的菜单先关好才送来选择，不用等。
+    func select(_ mode: HomeLayoutModeSelection) {
+        #if os(iOS)
+        menuChange.run { store(mode) }
+        #else
+        store(mode)
+        #endif
+    }
+
+    private func store(_ mode: HomeLayoutModeSelection) {
         var next = HomeFreeformWorkspace.decode(workspaceRawValue)
-        transform(&next)
+        next.select(mode)
         let encoded = next.encoded()
         guard encoded != workspaceRawValue else { return }
         workspaceRawValue = encoded

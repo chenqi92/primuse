@@ -321,6 +321,31 @@ final class TVMusicPanelTests: XCTestCase {
         XCTAssertNotEqual(TVHomeLayout.storageKey, HomeFreeformWorkspace.storageKey)
     }
 
+    /// 首页顶上这颗菜单跟着版面一起换掉：点下去当场不动，等菜单收好（大约 0.35 秒）再换，只换一次。
+    func testChoosingAHomeLayoutWaitsForTheMenuToClose() async throws {
+        @MainActor final class Stored {
+            var writes: [ContinuousClock.Instant] = []
+            var raw: String { didSet { writes.append(.now) } }
+            init(_ raw: String) { self.raw = raw }
+        }
+        var workspace = HomeFreeformWorkspace()
+        workspace.createScheme(name: "Night")
+        let stored = Stored(workspace.encoded())
+        let picker = TVHomeSchemePicker(rawValue: Binding(get: { stored.raw }, set: { stored.raw = $0 }))
+        let chosen = ContinuousClock.now
+        picker.change { $0.selectClassic() }
+        XCTAssertTrue(stored.writes.isEmpty, "nothing changes while the menu is still closing")
+        while stored.writes.isEmpty, chosen.duration(to: .now) < .seconds(10) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let changed = try XCTUnwrap(stored.writes.first)
+        XCTAssertGreaterThanOrEqual(chosen.duration(to: changed), .milliseconds(350))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(stored.writes.count, 1)
+        XCTAssertEqual(HomeFreeformWorkspace.decode(stored.raw).activeMode, .classic)
+        XCTAssertEqual(HomeFreeformWorkspace.decode(stored.raw).schemes, workspace.schemes)
+    }
+
     func testTVHomeGenresSchemesAndBlockEditorHaveFocus() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

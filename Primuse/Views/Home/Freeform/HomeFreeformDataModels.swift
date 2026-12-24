@@ -120,6 +120,14 @@ enum HomeFreeformSliceDestination: Hashable, Identifiable {
     }
 }
 
+/// 打开一次区块面板:改的是哪一套方案、哪一块,`block` 为空是新增一块。
+/// 面板开着的时候正在用的方案可能被别的设备换掉,存的时候按这里记的编号找,不写进别的方案。
+struct HomeBlockSheetRequest: Identifiable {
+    let id = UUID()
+    let schemeID: String
+    let block: HomeFreeformBlock?
+}
+
 /// 自由首页 8 种展示组件统一消费的卡片/行数据项。
 struct HomeFreeformCardItem: Identifiable {
     enum Payload {
@@ -137,7 +145,7 @@ struct HomeFreeformCardItem: Identifiable {
         case slice(HomeFreeformSliceDestination, songIDs: [String]) // crash-pattern: allow song-id-collection-property bounded up to 300 playable preview song IDs for a freeform slice tile
     }
 
-    let id: String
+    var id: String
     let title: String
     let subtitle: String
     let badge: String?
@@ -150,6 +158,9 @@ struct HomeFreeformCardItem: Identifiable {
 }
 
 /// 单个自由区块在后台求值完成后的有界展示快照。
+///
+/// 卡片的编号在这里错开:老歌单里可能存着重复的歌,精选组里同一张专辑也能放两遍,
+/// 两张卡片编号一样时横滑和网格会把它们当成一张,留下空格子。
 struct HomeFreeformResolvedBlock {
     let headerTitle: String
     let headerSubtitle: String
@@ -161,6 +172,22 @@ struct HomeFreeformResolvedBlock {
     let totalCount: Int
     let builtinDestination: HomeFreeformBuiltinDestination?
     let viewAllSlice: HomeFreeformSliceDestination?
+
+    init(
+        headerTitle: String, headerSubtitle: String, iconName: String, tintHex: String?,
+        items: [HomeFreeformCardItem], playableSongIDs: [String], totalCount: Int,
+        builtinDestination: HomeFreeformBuiltinDestination?, viewAllSlice: HomeFreeformSliceDestination?
+    ) {
+        self.headerTitle = headerTitle
+        self.headerSubtitle = headerSubtitle
+        self.iconName = iconName
+        self.tintHex = tintHex
+        self.items = StoredItemIdentity.distinct(items, by: \.id)
+        self.playableSongIDs = playableSongIDs
+        self.totalCount = totalCount
+        self.builtinDestination = builtinDestination
+        self.viewAllSlice = viewAllSlice
+    }
 }
 
 /// iOS 与 macOS 首页快照向自由区块解析器提供的轻量输入上下文。

@@ -130,8 +130,8 @@ struct SourceScanResumeStateRelistingTests {
         let untouched = idle.reopenAndRelist("/Music/Disc")
         #expect(!untouched)
         #expect(idle.index == Self.index)
-        let finished = SourceScanResumeState(pendingDirectories: [], index: Self.index)
-        let replaced = idle.absorb(finished, folder: "/Music/Disc")
+        let rescanned = SourceScanResumeState(pendingDirectories: [], index: Self.index)
+        let replaced = idle.absorb(rescanned, folder: "/Music/Disc")
         #expect(!replaced)
     }
 

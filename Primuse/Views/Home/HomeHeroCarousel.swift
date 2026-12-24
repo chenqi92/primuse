@@ -637,7 +637,7 @@ private final class HomeHeroCarouselController: UIViewController, UIScrollViewDe
     }
 
     private func layoutCards() {
-        guard !layingOut, !cells.isEmpty, scroll.bounds.width > 0, scroll.bounds.height > 0 else { return }
+        guard !layingOut, !cells.isEmpty, metrics.cardSide > 0, scroll.bounds.width > 0, scroll.bounds.height > 0 else { return }
         // 换回首页时系统会重新布局滚动视图，卡片没动就不再改图层和命中顺序。
         guard needsContentUpdate || lastLayoutBounds != scroll.bounds else { return }
         layingOut = true

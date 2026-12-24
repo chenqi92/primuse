@@ -42,4 +42,17 @@ final class HomeConfigurationDecodeCacheTests: XCTestCase {
         let order = HomeConfigurationDecodeCache.sectionOrder(moved)
         XCTAssertLessThan(order.firstIndex(of: .folders) ?? .max, order.firstIndex(of: .forYou) ?? .max)
     }
+
+    /// 更新的版本加的区块、写坏的一项经 iCloud 传过来：跳过它，其余照用户排的顺序，写回去也不丢。
+    func testAnUnknownSectionKeepsTheRestOfTheOrder() {
+        let front: [HomeSectionKind] = [.stats, .playlists, .folders, .listeningRanking]
+        let mine = front + HomeSectionConfiguration.defaultOrder.filter { !front.contains($0) }
+        var names = mine.map { "\"\($0.rawValue)\"" }
+        names.insert("\"aSectionFromANewerVersion\"", at: 1)
+        names.insert("null", at: 4)
+        let order = HomeSectionConfiguration.decode("[" + names.joined(separator: ",") + "]")
+        XCTAssertEqual(order, mine)
+        XCTAssertEqual(HomeSectionConfiguration.decode(HomeSectionConfiguration.encode(order)), mine)
+        XCTAssertEqual(HomeSectionConfiguration.decode("{\"order\":[]}"), HomeSectionConfiguration.defaultOrder)
+    }
 }

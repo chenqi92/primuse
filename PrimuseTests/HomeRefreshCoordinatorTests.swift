@@ -56,4 +56,34 @@ final class HomeRefreshCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.libraryHighlightsTask)
         XCTAssertNil(coordinator.pendingSignature)
     }
+
+    func testGoingBackToAFaceRestoresWhereItWasLeft() {
+        let coordinator = HomeRefreshCoordinator()
+        let overview = HomeScrollPage(face: "overview")
+        let music = HomeScrollPage(face: "music")
+        coordinator.scrollY = 900
+        coordinator.rememberScroll(on: overview)
+        XCTAssertEqual(coordinator.scrollStart(on: music, comingFrom: overview), 0)
+        coordinator.scrollY = 300
+        coordinator.rememberScroll(on: music)
+        XCTAssertEqual(coordinator.scrollStart(on: overview, comingFrom: music), 900)
+        XCTAssertEqual(coordinator.scrollStart(on: music, comingFrom: overview), 300)
+    }
+
+    /// 记着的位置只对量它的那一套排版有用：换了排版从顶上开始，换回来也是。
+    func testAnotherLayoutStartsAtTheTopAndForgetsTheOldPositions() {
+        let coordinator = HomeRefreshCoordinator()
+        let classic = HomeScrollPage(face: "overview")
+        let evening = HomeScrollPage(face: "overview", scheme: "evening")
+        coordinator.scrollY = 1_400
+        coordinator.rememberScroll(on: evening)
+        // 换页那一次重画读的是新排版自己的键，读不到自由排版留下的位置。
+        XCTAssertNil(coordinator.scrollOffsets[classic.key])
+        XCTAssertEqual(coordinator.scrollStart(on: classic, comingFrom: evening), 0)
+        XCTAssertTrue(coordinator.scrollOffsets.isEmpty)
+        coordinator.scrollY = 700
+        coordinator.rememberScroll(on: classic)
+        XCTAssertEqual(coordinator.scrollStart(on: evening, comingFrom: classic), 0)
+        XCTAssertEqual(coordinator.scrollStart(on: classic, comingFrom: evening), 0)
+    }
 }

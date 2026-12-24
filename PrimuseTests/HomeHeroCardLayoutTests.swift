@@ -27,6 +27,18 @@ final class HomeHeroCardLayoutTests: XCTestCase {
         }
     }
 
+    /// 滚到第几张是拿滚动位置除以这个距离算的:画布刚建出来还极窄时它也不能是零。
+    func testCarouselStepIsNeverZero() {
+        for width in stride(from: CGFloat(0), through: 1_400, by: 1) {
+            for height in [nil, CGFloat(0), 200, 390] {
+                let metrics = HomeHeroCarouselMetrics(viewportWidth: width, compactCanvasHeight: height)
+                XCTAssertGreaterThanOrEqual(metrics.step, 1, "width \(width), height \(String(describing: height))")
+                XCTAssertGreaterThanOrEqual(metrics.cardSide, 0)
+            }
+        }
+        XCTAssertEqual(HomeHeroCarouselMetrics(viewportWidth: 390).step, 109)
+    }
+
     /// 歌曲集合卡「自动」铺四格;「首曲封面」只铺这一组第一首的封面;推荐专辑卡只有选了四格拼贴才拼。
     func testFirstSongCoverShowsOnlyTheFirstSongsArtwork() throws {
         XCTAssertEqual(HomeHeroCoverStyle.automatic.artworkCount(isSongCollection: true), 4)

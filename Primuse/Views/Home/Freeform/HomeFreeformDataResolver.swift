@@ -149,7 +149,7 @@ enum HomeFreeformDataResolver {
         case .mood:
             return SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .mood, op: .contains, value: value)], combinator: .and)
         case .decade:
-            let base = Int(value) ?? 2000
+            let base = HomeFreeformPolicy.decadeStart(value) ?? 2000
             return SmartPlaylistRuleGroup(rules: [SmartPlaylistRule(field: .year, op: .between, value: "\(base)|\(base + 9)")], combinator: .and)
         }
     }

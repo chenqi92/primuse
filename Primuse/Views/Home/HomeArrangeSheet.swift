@@ -382,7 +382,7 @@ struct HomeClassicArrangeSheet: View {
 
 // MARK: - 自由排版
 
-/// 自由排版方案的「调整顺序」面板,改的是正在用的那一套。
+/// 自由排版方案的「调整顺序」面板,列的是正在用的那一套;每一下改的都是画着这一行的那一套。
 struct HomeFreeformArrangeSheet: View {
     let focusedID: String?
 
@@ -416,30 +416,27 @@ struct HomeFreeformArrangeSheet: View {
             onMoveVisible: { source, destination in
                 let visibleIDs = blocks.filter(\.isVisible).map(\.id)
                 let moved = HomeArrangeOrderPolicy.moving(visibleIDs, fromOffsets: source, toOffset: destination)
-                mutateScheme { $0.reorderVisibleBlocks(moved) }
+                mutateScheme(scheme?.id) { $0.reorderVisibleBlocks(moved) }
             },
             onPlace: { id, position in
                 var visibleIDs = blocks.filter(\.isVisible).map(\.id)
                 guard let from = visibleIDs.firstIndex(of: id) else { return }
                 visibleIDs.remove(at: from)
                 visibleIDs.insert(id, at: min(max(position, 0), visibleIDs.count))
-                mutateScheme { $0.reorderVisibleBlocks(visibleIDs) }
+                mutateScheme(scheme?.id) { $0.reorderVisibleBlocks(visibleIDs) }
             },
             onSetVisible: { id, visible in
-                mutateScheme { $0.updateBlock(id: id) { $0.isVisible = visible } }
+                mutateScheme(scheme?.id) { $0.updateBlock(id: id) { $0.isVisible = visible } }
             },
             onSetSpan: { id, span in
-                mutateScheme { $0.updateBlock(id: id) { $0.wideSpan = span } }
+                mutateScheme(scheme?.id) { $0.updateBlock(id: id) { $0.wideSpan = span } }
             }
         )
     }
 
-    private func mutateScheme(_ transform: (inout HomeFreeformScheme) -> Void) {
-        var next = HomeFreeformWorkspace.decode(workspaceRawValue)
-        next.updateActiveScheme(transform)
-        let encoded = next.encoded()
-        guard encoded != workspaceRawValue else { return }
-        workspaceRawValue = encoded
+    private func mutateScheme(_ id: String?, _ transform: (inout HomeFreeformScheme) -> Void) {
+        guard let id, let next = HomeFreeformWorkspace.editing(workspaceRawValue, schemeID: id, transform) else { return }
+        workspaceRawValue = next
     }
 }
 #endif

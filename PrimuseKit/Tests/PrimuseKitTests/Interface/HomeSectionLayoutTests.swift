@@ -205,6 +205,21 @@ struct HomeSectionLayoutTests {
         #expect(legacy.coverSizes.isEmpty)
     }
 
+    @Test("写坏的一项只丢那一项，其余照用户调过的来", arguments: [
+        #"{"styles":{"startListening":"carousel"},"itemCounts":{"radio":"many"},"rows":{"startListening":3},"coverSizes":{"playlists":"small"}}"#,
+        #"{"styles":{"startListening":"carousel"},"itemCounts":[8],"rows":{"startListening":3},"coverSizes":{"playlists":"small"}}"#,
+        #"{"styles":{"startListening":"carousel"},"itemCounts":null,"columns":7,"rows":{"startListening":3},"coverSizes":{"playlists":"small"}}"#,
+    ])
+    func oneBrokenSettingKeepsTheOthers(raw: String) {
+        let configuration = HomeSectionLayoutConfiguration.decode(raw)
+        #expect(configuration.style(for: .startListening) == .carousel)
+        #expect(configuration.rowCount(for: .startListening) == 3)
+        #expect(configuration.coverSize(for: .playlists) == .small)
+        #expect(configuration.itemCounts.isEmpty)
+        #expect(configuration.columns.isEmpty)
+        #expect(HomeSectionLayoutConfiguration.decode(configuration.encoded()) == configuration)
+    }
+
     @Test("首页歌单支持列表、横排和网格，条目数最多可调至三十个")
     func playlistsLayoutAndItemCountBounds() {
         #expect(HomeSectionLayoutPolicy.supportedStyles(for: .playlists) == [.list, .carousel, .grid])

@@ -33,6 +33,7 @@ struct TVHomeMenu<Content: View>: View {
 struct TVHomeSchemePicker: View {
     @Binding var rawValue: String
     var onEdit: (() -> Void)?
+    @State private var menuChange = DeferredMenuChange()
 
     var body: some View {
         let workspace = HomeFreeformWorkspace.decode(rawValue)
@@ -40,17 +41,13 @@ struct TVHomeSchemePicker: View {
         let title = workspace.activeFreeformScheme?.name ?? classic
         TVHomeMenu(title: title, icon: "rectangle.3.group") {
             Button {
-                var next = workspace
-                next.selectClassic()
-                rawValue = next.encoded()
+                change { $0.selectClassic() }
             } label: {
                 Label(classic, systemImage: workspace.isFreeformActive ? "house" : "checkmark")
             }
             ForEach(workspace.schemes) { scheme in
                 Button {
-                    var next = workspace
-                    next.selectScheme(id: scheme.id)
-                    rawValue = next.encoded()
+                    change { $0.selectScheme(id: scheme.id) }
                 } label: {
                     Label(scheme.name, systemImage: scheme.id == workspace.activeFreeformScheme?.id
                           ? "checkmark" : "square.grid.2x2")
@@ -66,6 +63,15 @@ struct TVHomeSchemePicker: View {
         .frame(maxWidth: 460, alignment: onEdit == nil ? .leading : .trailing)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityIdentifier("tv.home.layout")
+    }
+
+    /// 首页顶上这颗菜单跟着版面一起换掉，等它收起来再换；换的那一刻重读存档，不拿菜单打开时的那一份去盖。
+    func change(_ mutation: @escaping @MainActor (inout HomeFreeformWorkspace) -> Void) {
+        menuChange.run {
+            var next = HomeFreeformWorkspace.decode(rawValue)
+            mutation(&next)
+            rawValue = next.encoded()
+        }
     }
 }
 

@@ -27,7 +27,9 @@ struct HomeFreeformCanvasView: View {
     var onOpenSmartPlaylist: (SmartPlaylist) -> Void = { _ in }
     var onOpenSpace: (ListeningSpace) -> Void = { _ in }
     var onOpenLibraryPodcastShow: (String) -> Void = { _ in }
-    var onUpdateScheme: ((HomeFreeformScheme) -> Void)? = nil
+    /// 编辑态里改一处:宿主在动手那一刻重读存档,在里面找到这一套方案再改。画面上的这一份不整套写回去,
+    /// 免得盖掉经 iCloud 刚传来的改动,或者写进已经换过去的另一套方案。
+    var onUpdateScheme: (((inout HomeFreeformScheme) -> Void) -> Void)? = nil
     var onRequestAddBlock: (() -> Void)? = nil
     var onRequestEditBlock: ((HomeFreeformBlock) -> Void)? = nil
 
@@ -93,9 +95,14 @@ struct HomeFreeformCanvasView: View {
     }
 
     private func mutateScheme(_ transform: (inout HomeFreeformScheme) -> Void) {
-        var updated = scheme
-        transform(&updated)
-        onUpdateScheme?(updated)
+        onUpdateScheme?(transform)
+    }
+
+    /// 菜单里点的改动会把挂着菜单的这一块挪走、换掉或删掉,等菜单收起来再做。每次各等各的,连着点两处两处都改。
+    func mutateSchemeFromMenu(_ transform: @escaping @MainActor (inout HomeFreeformScheme) -> Void) {
+        DeferredMenuChange().run {
+            pmWithAnimation(.list) { mutateScheme { transform(&$0) } }
+        }
     }
 
     private var emptyCanvasView: some View {
@@ -273,27 +280,21 @@ struct HomeFreeformCanvasView: View {
                         Label(HomeFreeformText.string("home_freeform_edit_block"), systemImage: "slider.horizontal.3")
                     }
                     Button {
-                        pmWithAnimation(.list) {
-                            mutateScheme { $0.moveBlock(id: block.id, by: -1) }
-                        }
+                        mutateSchemeFromMenu { $0.moveBlock(id: block.id, by: -1) }
                     } label: {
                         Label("home_edit_move_up", systemImage: "arrow.up")
                     }
                     .disabled(blockIndex == 0)
 
                     Button {
-                        pmWithAnimation(.list) {
-                            mutateScheme { $0.moveBlock(id: block.id, by: 1) }
-                        }
+                        mutateSchemeFromMenu { $0.moveBlock(id: block.id, by: 1) }
                     } label: {
                         Label("home_edit_move_down", systemImage: "arrow.down")
                     }
                     .disabled(blockIndex >= scheme.blocks.count - 1)
 
                     Button {
-                        pmWithAnimation(.list) {
-                            mutateScheme { _ = $0.duplicateBlock(id: block.id, copySuffix: " +") }
-                        }
+                        mutateSchemeFromMenu { _ = $0.duplicateBlock(id: block.id, copySuffix: " +") }
                     } label: {
                         Label(HomeFreeformText.string("home_freeform_duplicate_block"), systemImage: "plus.square.on.square")
                     }
@@ -301,9 +302,7 @@ struct HomeFreeformCanvasView: View {
                     Divider()
 
                     Button(role: .destructive) {
-                        pmWithAnimation(.list) {
-                            mutateScheme { $0.removeBlock(id: block.id) }
-                        }
+                        mutateSchemeFromMenu { $0.removeBlock(id: block.id) }
                     } label: {
                         Label("delete", systemImage: "trash")
                     }
@@ -336,14 +335,12 @@ struct HomeFreeformCanvasView: View {
             Menu {
                 ForEach(styles) { style in
                     Button {
-                        pmWithAnimation(.list) {
-                            mutateScheme {
-                                $0.updateBlock(id: block.id) { b in
-                                    b.displayStyle = style
-                                    b.rowCount = HomeFreeformPolicy.defaultRows(for: style)
-                                    b.columnCount = HomeFreeformPolicy.defaultColumns(for: style)
-                                    b.itemLimit = HomeFreeformPolicy.clampedItemLimit(b.itemLimit, style: style)
-                                }
+                        mutateSchemeFromMenu {
+                            $0.updateBlock(id: block.id) { b in
+                                b.displayStyle = style
+                                b.rowCount = HomeFreeformPolicy.defaultRows(for: style)
+                                b.columnCount = HomeFreeformPolicy.defaultColumns(for: style)
+                                b.itemLimit = HomeFreeformPolicy.clampedItemLimit(b.itemLimit, style: style)
                             }
                         }
                     } label: {

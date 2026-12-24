@@ -108,7 +108,8 @@ struct HomeHeroCarouselMetrics {
     }
 
     /// 相邻两张在滚动方向上相隔的距离:手指挪多远,邻居就差不多挪到正中,不像隔着齿轮。
-    var step: CGFloat { (cardSide * 0.56).rounded() }
+    /// 至少一点:紧凑高度、画布又极窄时封面会算成零,拿零去除滚动位置得到的不是数,换成第几张时闪退。
+    var step: CGFloat { max(1, (cardSide * 0.56).rounded()) }
     var spacing: CGFloat { step - cardSide }
     /// 第一张、最后一张也能停在正中。
     var sideMargin: CGFloat { max(0, (viewportWidth - cardSide) / 2) }

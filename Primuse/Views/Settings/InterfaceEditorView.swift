@@ -21,8 +21,7 @@ struct HomeInterfaceEditor: View {
     @AppStorage(HomeFreeformWorkspace.storageKey) private var freeformRawValue = ""
     @State private var showsCustomizeSheet = false
     @State private var arrangeRequest: HomeArrangeSheetRequest?
-    @State private var showsAddBlockSheet = false
-    @State private var editingBlock: HomeFreeformBlock?
+    @State private var blockRequest: HomeBlockSheetRequest?
     @State private var spokenWordBooks = SpokenWordBooksModel()
 
     private var freeformWorkspace: HomeFreeformWorkspace {
@@ -31,7 +30,9 @@ struct HomeInterfaceEditor: View {
 
     var body: some View {
         let workspace = freeformWorkspace
-        Group {
+        // 顶栏和几张面板挂在这一层外面，换方案时只换里面的页面。不用 Group：它的修饰符是分给里面每一种页面的，
+        // 换一次页面，顶栏上那颗菜单、正开着的面板都可能跟着重建。
+        ZStack {
             if let activeScheme = workspace.activeFreeformScheme {
                 freeformEditorBody(scheme: activeScheme)
             } else if let homeModel {
@@ -80,14 +81,9 @@ struct HomeInterfaceEditor: View {
                 HomeClassicArrangeSheet(focusedID: request.focusedID)
             }
         }
-        .sheet(isPresented: $showsAddBlockSheet) {
-            HomeFreeformBlockEditorSheet(initialBlock: nil) { newBlock in
-                mutateActiveScheme { $0.addBlock(newBlock) }
-            }
-        }
-        .sheet(item: $editingBlock) { block in
-            HomeFreeformBlockEditorSheet(initialBlock: block) { updated in
-                mutateActiveScheme { $0.replaceBlock(updated) }
+        .sheet(item: $blockRequest) { request in
+            HomeFreeformBlockEditorSheet(initialBlock: request.block) { saved in
+                mutateScheme(request.schemeID) { $0.replaceBlock(saved) }
             }
         }
     }
@@ -104,11 +100,11 @@ struct HomeInterfaceEditor: View {
                     editorMode: true,
                     cardSurface: Color(uiColor: .secondarySystemBackground),
                     onOpenSlice: { _ in },
-                    onUpdateScheme: { updated in
-                        mutateActiveScheme { $0 = updated }
+                    onUpdateScheme: { mutation in
+                        mutateScheme(scheme.id, mutation)
                     },
-                    onRequestAddBlock: { showsAddBlockSheet = true },
-                    onRequestEditBlock: { editingBlock = $0 }
+                    onRequestAddBlock: { blockRequest = HomeBlockSheetRequest(schemeID: scheme.id, block: nil) },
+                    onRequestEditBlock: { blockRequest = HomeBlockSheetRequest(schemeID: scheme.id, block: $0) }
                 )
                 .padding(.vertical, 12)
             }
@@ -129,10 +125,10 @@ struct HomeInterfaceEditor: View {
         FavoriteCollectionStore.shared.restoreDefaultEntries(library: library)
     }
 
-    private func mutateActiveScheme(_ mutation: (inout HomeFreeformScheme) -> Void) {
-        var next = HomeFreeformWorkspace.decode(freeformRawValue)
-        next.updateActiveScheme(mutation)
-        freeformRawValue = next.encoded()
+    /// 按编号找到那一套方案再改，不认「现在用着的那一套」（见 `HomeFreeformWorkspace.editing`）。
+    private func mutateScheme(_ id: String, _ mutation: (inout HomeFreeformScheme) -> Void) {
+        guard let next = HomeFreeformWorkspace.editing(freeformRawValue, schemeID: id, mutation) else { return }
+        freeformRawValue = next
     }
 }
 

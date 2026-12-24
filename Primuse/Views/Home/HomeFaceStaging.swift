@@ -3,6 +3,7 @@ import PrimuseKit
 
 /// 首页切换时用上次量到的高度给屏幕外的区块占位。普通 iPhone 和 iPad 首次展示也能用加载骨架估高，
 /// 接近视口再构造，滑出后保留，防止高度变化反复触发卸载。折叠屏开合会改变栏数，保留完整排版。
+/// 设置里的首页编辑页始终单栏，各种设备都用估高：操作条当场就在，框里的内容排队一块块建。
 enum HomeFaceStaging {
     @MainActor static var loadsOnApproach: Bool {
         #if os(iOS)
@@ -25,6 +26,9 @@ enum HomeFaceStaging {
     /// 顶上筛选胶囊选中的那一类存在本机的键（`HomeView` 的 `@AppStorage`），空串是「全部」。
     static let storedFilterKey = "primuse.home.filter"
 
+    /// 设置里首页编辑页的名字。框里的内容比真首页窄一圈，量到的位置不能混着用。
+    static let editorFace = "editor"
+
     /// 这一面重建时的情况：哪一面、要恢复到的滚动位置、视口高度和画布宽度。
     struct Context {
         var face: String
@@ -34,6 +38,9 @@ enum HomeFaceStaging {
         var isEnabled: Bool
         var estimatedHeight: (@MainActor (HomeSectionKind) -> CGFloat?)? = nil
         var tabOwner: HomeRefreshCoordinator? = nil
+        /// 首页编辑页：排队的只是每块框里的内容（`HomeStagedSectionSlot.isPreview`），操作条不等；
+        /// 屏幕外的也接着一块块补完，不用等滚到跟前。
+        var stagesPreviews = false
     }
 
     /// 占位离视口下沿还有多远（点，负数是已经露出来了）。不在滚动视图里时当作已经露出来。
@@ -92,6 +99,7 @@ final class HomeFaceStagingSession {
     let canvasWidth: CGFloat
     let viewportHeight: CGFloat
     let isEnabled: Bool
+    let stagesPreviews: Bool
     /// 先占位的区块，按补建先后排。
     let deferredOrder: [HomeSectionKind]
     @ObservationIgnored private var placeholderHeights: [HomeSectionKind: CGFloat]
@@ -111,6 +119,7 @@ final class HomeFaceStagingSession {
             ? context.viewportHeight : CGFloat(HomeLoadingSkeletonPolicy.unmeasuredViewportHeight)
         viewportHeight = viewport
         isEnabled = context.isEnabled
+        stagesPreviews = context.stagesPreviews
         let frames = context.isEnabled && viewport > 0
             ? memory.frames(face: context.face, canvasWidth: context.canvasWidth) : [:]
         let bottom = Double(context.scrollOffset + viewport)
@@ -196,7 +205,7 @@ extension HomeFaceStagingSession {
         try? await Task.sleep(for: .seconds(HomeFaceStaging.transitionDuration))
         guard !Task.isCancelled else { return }
         isPastTransition = true
-        guard !loadsOnApproach else { return }
+        guard !loadsOnApproach || stagesPreviews else { return }
         let builtEarly = released.count
         for section in deferredOrder where !released.contains(section) {
             await UserScrollActivityMonitor.shared.waitUntilSettled()
@@ -220,7 +229,7 @@ struct HomeStagedSections<Row: View>: View {
     let sections: [HomeSectionKind]
     private let staging: HomeFaceStaging.Context
     let wideSpan: (HomeSectionKind) -> Bool?
-    @ViewBuilder let row: (HomeSectionKind) -> Row
+    private let row: (HomeSectionKind, HomeFaceStagingSession) -> Row
     @State private var session: HomeFaceStagingSession?
 
     init(
@@ -234,7 +243,22 @@ struct HomeStagedSections<Row: View>: View {
         self.sections = sections
         self.staging = staging
         self.wideSpan = wideSpan
-        self.row = row
+        self.row = { section, _ in row(section) }
+    }
+
+    /// 首页编辑页用：行里自己决定哪一部分排队（`HomeStagedSectionSlot.isPreview`）。
+    init(
+        layout: AnyLayout,
+        sections: [HomeSectionKind],
+        staging: HomeFaceStaging.Context,
+        wideSpan: @escaping (HomeSectionKind) -> Bool? = { _ in nil },
+        @ViewBuilder stagedRow: @escaping (HomeSectionKind, HomeFaceStagingSession) -> Row
+    ) {
+        self.layout = layout
+        self.sections = sections
+        self.staging = staging
+        self.wideSpan = wideSpan
+        row = stagedRow
     }
 
     var body: some View {
@@ -248,7 +272,7 @@ struct HomeStagedSections<Row: View>: View {
         return layout {
             ForEach(sections) { section in
                 HomeStagedSectionSlot(section: section, session: current) {
-                    row(section)
+                    row(section, current)
                 }
                 .layoutValue(key: HomeWideSpanLayoutKey.self, value: wideSpan(section))
             }
@@ -257,22 +281,26 @@ struct HomeStagedSections<Row: View>: View {
             session = current
             staging.tabOwner?.tabSections = current
         }
-        .task(id: current.face) { await current.buildDeferredSections() }
+        .task(id: ObjectIdentifier(current)) { await current.buildDeferredSections() }
     }
 }
 
-private struct HomeStagedSectionSlot<Content: View>: View {
+/// 一块的位置：还没轮到的先画同高度的空白。真首页上整块排队；首页编辑页里外面的操作条不等，
+/// 框里的内容（`isPreview`）排队。
+struct HomeStagedSectionSlot<Content: View>: View {
     let section: HomeSectionKind
     let session: HomeFaceStagingSession
+    var isPreview = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        if session.isBuilt(section) {
+        let waitsHere = isPreview == session.stagesPreviews
+        if !waitsHere || session.isBuilt(section) {
             content()
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named(HomeFaceStaging.contentSpace))
                 } action: { frame in
-                    session.record(section, frame: frame)
+                    if waitsHere { session.record(section, frame: frame) }
                 }
         } else {
             let viewport = Double(session.viewportHeight)

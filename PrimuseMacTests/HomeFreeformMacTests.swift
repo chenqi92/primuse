@@ -124,6 +124,65 @@ final class HomeFreeformMacTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(6_500))
     }
 
+    /// 抓着手柄拖到一半，别的设备经 iCloud 换了正在用的方案：这一下排的还是抓着的那一套，换过去的那一套先后不动。
+    func testDraggingABlockReordersTheLayoutItWasGrabbedIn() async throws {
+        let suite = "HomeFreeformDrag-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func blocks(_ ids: [String]) -> [HomeFreeformBlock] {
+            ids.map { HomeFreeformBlock(id: $0, source: .dynamicFeed(.recentlyAddedSongs)) }
+        }
+        var workspace = HomeFreeformWorkspace()
+        let evening = workspace.createScheme(name: "Evening", blocks: blocks(["lamp", "tide", "reed"]))
+        let morning = workspace.createScheme(name: "Morning", blocks: blocks(["kite", "fern", "dune"]))
+        workspace.selectScheme(id: evening.id)
+        defaults.set(workspace.encoded(), forKey: HomeFreeformWorkspace.storageKey)
+
+        let host = NSHostingView(rootView: MacHomeFreeformBlocksSettingsGroup().defaultAppStorage(defaults))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 420),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        func findHandles(in view: NSView) -> [ScraperReorderHandleNSView] {
+            if let handle = view as? ScraperReorderHandleNSView { return [handle] }
+            return view.subviews.flatMap { findHandles(in: $0) }
+        }
+        /// 三行的拖动手柄，从上到下；`old` 是要等它从页面上换掉的那一行。
+        func rowHandles(after old: ScraperReorderHandleNSView? = nil) async throws -> [ScraperReorderHandleNSView] {
+            let deadline = ContinuousClock.now + .seconds(10)
+            var found: [ScraperReorderHandleNSView] = []
+            repeat {
+                try await Task.sleep(for: .milliseconds(40))
+                host.layoutSubtreeIfNeeded()
+                found = findHandles(in: host).sorted { $0.index < $1.index }
+            } while (found.count != 3 || found.contains { $0 === old }) && ContinuousClock.now < deadline
+            return found
+        }
+        func mouse(_ type: NSEvent.EventType, y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: 20, y: y), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        let shown = try await rowHandles()
+        XCTAssertEqual(shown.count, 3)
+        let grabbed = try XCTUnwrap(shown.first)
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, y: 300))
+
+        workspace.selectScheme(id: morning.id)
+        defaults.set(workspace.encoded(), forKey: HomeFreeformWorkspace.storageKey)
+        let switched = try await rowHandles(after: grabbed)
+        XCTAssertFalse(switched.contains { $0 === grabbed }, "the page shows the other layout by now")
+        grabbed.mouseDragged(with: try mouse(.leftMouseDragged, y: 100))
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, y: 100))
+
+        let stored = HomeFreeformWorkspace.decode(defaults.string(forKey: HomeFreeformWorkspace.storageKey) ?? "")
+        XCTAssertEqual(stored.schemes.first { $0.id == evening.id }?.blocks.map(\.id), ["tide", "lamp", "reed"])
+        XCTAssertEqual(stored.activeFreeformScheme, morning)
+    }
+
     private func mountMacView<V: View>(
         name: String,
         size: NSSize,

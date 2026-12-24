@@ -552,16 +552,16 @@ public struct HomeSectionLayoutConfiguration: Codable, Equatable, Sendable {
     }
 
     // 老版本存下来的 JSON 没有 itemCounts、columns、coverSizes 字段,缺省解成空字典而不是整份作废;
-    // 老版本读到新加的字段时直接忽略,方案、行数、条目数照常认。
+    // 哪一项写坏了也只丢那一项。老版本读到新加的字段时直接忽略,方案、行数、条目数照常认。
     private enum CodingKeys: String, CodingKey { case styles, itemCounts, rows, columns, coverSizes }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let storedStyles = try container.decodeIfPresent([String: String].self, forKey: .styles) ?? [:]
-        itemCounts = try container.decodeIfPresent([String: Int].self, forKey: .itemCounts) ?? [:]
-        columns = try container.decodeIfPresent([String: Int].self, forKey: .columns) ?? [:]
-        coverSizes = try container.decodeIfPresent([String: String].self, forKey: .coverSizes) ?? [:]
-        var migratedRows = try container.decodeIfPresent([String: Int].self, forKey: .rows) ?? [:]
+        let storedStyles = (try? container.decodeIfPresent([String: String].self, forKey: .styles)) ?? [:]
+        itemCounts = (try? container.decodeIfPresent([String: Int].self, forKey: .itemCounts)) ?? [:]
+        columns = (try? container.decodeIfPresent([String: Int].self, forKey: .columns)) ?? [:]
+        coverSizes = (try? container.decodeIfPresent([String: String].self, forKey: .coverSizes)) ?? [:]
+        var migratedRows = (try? container.decodeIfPresent([String: Int].self, forKey: .rows)) ?? [:]
         // 把老的「双行横排」就地迁成横排 + 2 行,之后写回去的就是新格式。
         var migratedStyles: [String: String] = [:]
         for (key, value) in storedStyles {
