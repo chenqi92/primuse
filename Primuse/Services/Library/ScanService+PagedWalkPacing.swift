@@ -139,6 +139,7 @@ extension ScanService {
             library: library,
             carriesAlbumEnrichment: previewEnrichment == nil && source.type.isSubsonicFamily
         )
+        await waitForCatalogBacklog(sourceID: source.id, library: library)
         try checkScanCommitFence(
             sourceID: source.id,
             generation: generation,
@@ -227,6 +228,44 @@ extension ScanService {
         if keepsBuffer, isCurrentScan(sourceID, generation: buffer.generation) { pagedPreviewBuffers[sourceID] = buffer }
     }
 
+    /// 走查途中又要交一批之前:先交的行里还没写进目录的超过这么多,就等目录写下去再交。
+    /// 不设上限时,首次扫描几十万首会把交出去的整行都留在内存里;这期间改标签、移除歌曲要在主线程上等积压全部写完,
+    /// 可以一直卡到被系统结束(0x8BADF00D)。
+    private static var intermediateCommitBacklogLimit: Int {
+        #if DEBUG
+        if let limit = intermediateCommitBacklogLimitForTesting { return limit }
+        #endif
+        return 2 * LibraryScale.importBatchSize
+    }
+
+    /// 等目录把积压写到上限以内。至多等 30 秒(目录正在整理分组、补建索引时写入排在后面),到时照交,走查不会停在这里。
+    /// 等过之后扫描可能已经换代、源的范围可能变了:调用方交之前照旧过一遍栅栏。
+    func waitForCatalogBacklog(sourceID: String, library: MusicLibrary) async {
+        let limit = Self.intermediateCommitBacklogLimit
+        guard let writes = library.catalogHost?.pendingWrites, writes.pendingCount > limit else { return }
+        let started = ContinuousClock.now
+        let queued = writes.pendingCount
+        await withContinuedProcessingHeartbeat(sourceID: sourceID) {
+            while writes.pendingCount > limit, writes.answersLikeMemory, !Task.isCancelled,
+                  ContinuousClock.now - started < .seconds(30) {
+                _ = await writes.waitUntilAcknowledged(through: writes.lastSequence, timeout: .seconds(1))
+            }
+        }
+        let waited = Int((ContinuousClock.now - started) / .milliseconds(1))
+        plog("scan waited for the catalog ms=\(waited) queued=\(queued) left=\(writes.pendingCount)")
+    }
+
+    /// 文件走查途中的一批交给曲库之前:等积压写到上限以内,再在主线程外算好逐首的派生字段。
+    /// nil:没有要交的行,或者这个源要和服务端已有的行合并,原样提交。调用方交之前照旧过一遍栅栏。
+    func prepareIntermediateRows(
+        _ rows: [Song], of source: MusicSource, library: MusicLibrary
+    ) async -> MusicLibrary.PreparedIncomingSongs? {
+        guard !rows.isEmpty else { return nil }
+        await waitForCatalogBacklog(sourceID: source.id, library: library)
+        guard !source.type.isSubsonicFamily else { return nil }
+        return await library.prepareIncomingSongsOffMain(rows)
+    }
+
     /// 进后台时各源攒着的预览都交掉(走查照常接着攒)。
     func flushPagedPreviewsBeforeSuspension() {
         for sourceID in Array(pagedPreviewBuffers.keys) { flushPagedPreview(sourceID: sourceID) }
@@ -249,6 +288,8 @@ extension ScanService {
     #if DEBUG
     /// 测试:按这个曲库规模决定预览攒多久(不用真造几万首)。
     static var pagedPreviewLibrarySongCountForTesting: Int?
+    /// 测试:没写进目录的行超过这么多就先等。
+    static var intermediateCommitBacklogLimitForTesting: Int?
     /// 测试:系统任务「还在干活」的间隔。
     static var continuedProcessingHeartbeatIntervalForTesting: Duration?
     /// 测试:每次把攒着的预览交给曲库时,按先后记下这一批的歌曲 id。

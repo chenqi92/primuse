@@ -118,9 +118,6 @@ extension SmartPlaylistEngine {
 
     static func resolveAIIdentities(_ identities: [SongIdentity], in library: MusicLibrary) -> [Song] {
         guard !identities.isEmpty else { return [] }
-        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
-            host.flushAuthoritativeWritesSync()
-        }
         var byIndex: [Int: Song] = [:]
         var unresolvedIndices: [Int] = []
         for (idx, identity) in identities.enumerated() {
@@ -131,6 +128,7 @@ extension SmartPlaylistEngine {
             }
         }
         let unresolved = unresolvedIndices.map { identities[$0] }
+        if !unresolved.isEmpty { waitBrieflyForQueuedWrites(in: library) }
         let memoKey = AIIdentityResolutionMemo.Key(unresolved: unresolved, library: library)
         if !unresolvedIndices.isEmpty, let found = AIIdentityResolutionMemo.found(for: memoKey, in: library) {
             for (offset, songID) in found {
@@ -249,7 +247,7 @@ extension SmartPlaylistEngine {
         }
     }
 
-    /// 同 `currentMatchedSongs`,但只给命中的歌的 id,全部命中,不截断也不整行物化:电视的歌单墙、搜索结果按它排队与计数。
+    /// 命中的歌的 id,全部命中,不截断也不整行物化:电视点播智能歌单时按它排队(卡片上的首数与封面用 `currentMatchCard`)。
     /// 目录可读时是后台算好的那份(规则或曲库变了先给上次的、在后台重算;一次都没算过时为空);结果多到缓存没留 id
     /// (见 `catalogMatchCachedIDLimit`)时在目录上同步算一遍 id(只有 id,不是歌曲行);AI 歌单、目录读不了时走内存匹配。
     @MainActor

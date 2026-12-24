@@ -368,137 +368,39 @@ extension MusicLibrary {
 
     // MARK: - Family 7: Automatic artist artwork catalog via catalog
 
-    func applyAutomaticArtistArtworkCatalogWithoutTheModel(
+    /// 换上某个源的歌手图目录,再逐批改这个源里的歌(`refreshDerivedRows`)。调用方取消了、`applyFence` 不再成立时不再等,
+    /// 改行的那一趟照旧做完。
+    func updateAutomaticArtistArtworkCatalogOffMain(
         _ incoming: SourceArtistArtworkCatalog,
-        isCompleteListing: Bool
-    ) -> Bool {
-        guard let lookup = smallStateWritesWithoutTheModel,
-              let host = catalogHost else { return false }
+        isCompleteListing: Bool = true,
+        applyFence: @MainActor () -> Bool = { true }
+    ) async {
+        await whenUsable()
+        await waitForSourceRemoval()
+        guard !Task.isCancelled, applyFence(), hasAuthoritativeCatalog else { return }
         let merged = isCompleteListing ? incoming
             : automaticArtistArtworkCatalogsBySource[incoming.sourceID]?.merging(incoming) ?? incoming
         guard !merged.sourceID.isEmpty,
-              automaticArtistArtworkCatalogsBySource[merged.sourceID] != merged else {
-            return true
-        }
-        host.flushAuthoritativeWritesSync()
-        var catalogs = automaticArtistArtworkCatalogsBySource
-        catalogs[merged.sourceID] = merged
-        let configuration = artistNameConfiguration
-        var memo = AutomaticArtistArtworkMemo()
-        var changedSongs: [Song] = []
-        do {
-            try lookup.catalog.forEachSongBatchInSource(merged.sourceID, batchSize: 1_000) { batch in
-                for var song in batch {
-                    guard admittedOutsideTheModel(song) != nil else { continue }
-                    let previous = song.artistArtworkFileName
-                    Self.applyAutomaticArtistArtwork(
-                        to: &song,
-                        catalogsBySource: catalogs,
-                        artistNameConfiguration: configuration,
-                        memo: &memo
-                    )
-                    if song.artistArtworkFileName != previous {
-                        changedSongs.append(song)
-                    }
-                }
-                return true
-            }
-        } catch {
-            noteCatalogByIDReadFailure(error)
-            return false
-        }
+              automaticArtistArtworkCatalogsBySource[merged.sourceID] != merged else { return }
         automaticArtistArtworkCatalogsBySource[merged.sourceID] = merged
         automaticArtistArtworkCatalogRevision &+= 1
-        commitAutomaticArtistArtworkChangesWithoutTheModel(changedSongs, maintenance: .immediate)
-        return true
-    }
-
-    func updateAutomaticArtistArtworkCatalogOffMainWithoutTheModel(
-        _ incoming: SourceArtistArtworkCatalog,
-        isCompleteListing: Bool,
-        applyFence: @MainActor () -> Bool
-    ) async -> Bool {
-        await whenUsable()
-        guard !Task.isCancelled, applyFence() else { return true }
-        guard hasAuthoritativeCatalog else { return false }
-        let merged = isCompleteListing ? incoming
-            : automaticArtistArtworkCatalogsBySource[incoming.sourceID]?.merging(incoming) ?? incoming
-        guard !merged.sourceID.isEmpty,
-              automaticArtistArtworkCatalogsBySource[merged.sourceID] != merged else { return true }
-
-        while !Task.isCancelled {
-            guard let token = await settledServerSyncRead(),
-                  let lookup = smallStateWritesWithoutTheModel else { return false }
-            let previousCatalogs = automaticArtistArtworkCatalogsBySource
-            var catalogs = previousCatalogs
-            catalogs[merged.sourceID] = merged
-            let configuration = artistNameConfiguration
-            let sourceID = merged.sourceID
-            let catalog = lookup.catalog
-            let exclusions = deviceLocalExcludedSongIdentities
-            let prefix = sourceIdentityResolver?(sourceID)
-
-            let computed = await Task.detached(priority: .utility) { () -> [Song]? in
-                var memo = AutomaticArtistArtworkMemo()
-                var changes: [Song] = []
-                do {
-                    try catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
-                        if Task.isCancelled { return false }
-                        for var song in batch {
-                            if !exclusions.isEmpty,
-                               LibrarySongAdmissionPolicy.verdict(
-                                   for: song, prefix: prefix, tombstones: [], deviceExclusions: exclusions
-                               ) == .blockedByDeviceExclusion {
-                                continue
-                            }
-                            let previous = song.artistArtworkFileName
-                            Self.applyAutomaticArtistArtwork(
-                                to: &song,
-                                catalogsBySource: catalogs,
-                                artistNameConfiguration: configuration,
-                                memo: &memo
-                            )
-                            if song.artistArtworkFileName != previous {
-                                changes.append(song)
-                            }
-                        }
-                        return true
-                    }
-                    return changes
-                } catch {
-                    return nil
-                }
-            }.value
-
-            await waitForSourceRemoval()
-            guard !Task.isCancelled, applyFence() else { return true }
-            guard let changedSongs = computed else { return false }
-            guard serverSyncReadToken() == token,
-                  previousCatalogs == automaticArtistArtworkCatalogsBySource,
-                  configuration == artistNameConfiguration else { continue }
-
-            automaticArtistArtworkCatalogsBySource[merged.sourceID] = merged
-            automaticArtistArtworkCatalogRevision &+= 1
-            commitAutomaticArtistArtworkChangesWithoutTheModel(changedSongs, maintenance: .deferred)
-            return true
+        persistSnapshot()
+        refreshDerivedRows(of: merged.sourceID)
+        var pause = 5
+        while derivedRowRefreshTask != nil, pendingDerivedRowRefresh.sources[merged.sourceID] != nil,
+              !Task.isCancelled, applyFence() {
+            try? await Task.sleep(for: .milliseconds(pause))
+            pause = min(pause * 2, 250)
         }
-        return true
     }
 
-    private func commitAutomaticArtistArtworkChangesWithoutTheModel(
-        _ changedSongs: [Song],
-        maintenance: LibraryMaintenanceDisposition
-    ) {
+    func commitAutomaticArtistArtworkChanges(_ changedSongs: [Song]) {
         let playlistCleanupWasVerified = playlistCleanupIsVerified
-        guard !changedSongs.isEmpty else {
-            persistSnapshot()
-            return
-        }
         lastReplacedSong = changedSongs.count == 1 ? changedSongs.first : nil
         lastReplacedSongIDs = Set(changedSongs.map(\.id))
         songReplacementToken = UUID()
         if !deferredDerivedIndexMaintenancePending {
-            requestLibraryIndexMaintenance(maintenance, rebuildDerivedCollections: false)
+            requestLibraryIndexMaintenance(.deferred, rebuildDerivedCollections: false)
         }
         persistSongChanges(upserts: changedSongs, withoutTheModel: true)
         carryPlaylistCleanupVerification(playlistCleanupWasVerified)
@@ -652,55 +554,24 @@ extension MusicLibrary {
 
     /// 返回 false:目录还没接上或此刻读不了,什么都没改;调用方留着这一份,目录可读时再做(`catalogBecameReadable`)。
     func updateArtistNameConfigurationWithoutTheModel(_ rawValue: ArtistNameConfiguration) -> Bool {
-        guard !isPreparing, catalogAttached, hasAuthoritativeCatalog, let host = catalogHost else { return false }
+        guard !isPreparing, catalogAttached, hasAuthoritativeCatalog else { return false }
         let value = rawValue.normalized()
         let previous = artistNameConfiguration
         guard previous != value else { return true }
-        let artistParsingRulesChanged = previous.separators != value.separators
-            || previous.protectedNames != value.protectedNames
-        var parsingCatalog: LibraryCatalog?
-        if artistParsingRulesChanged {
-            // 拆分规则变了要逐首重写派生 id:冲洗之后目录读不了就先不改设置,免得只换了设置、歌没重写。
-            host.flushAuthoritativeWritesSync()
-            guard let catalog = host.mirror.caughtUpCatalog else { return false }
-            parsingCatalog = catalog
-        }
         artistNameConfiguration = value
         invalidateArtistDisplayNameCache()
-
-        if let catalog = parsingCatalog {
-            if let counts = try? catalog.songCountsBySource(.everything) {
-                let derivedIDMemo = DerivedIDMemo()
-                var artworkMemo = AutomaticArtistArtworkMemo()
-                let catalogs = automaticArtistArtworkCatalogsBySource
-                for sourceID in counts.keys.sorted() {
-                    var batchChanges: [Song] = []
-                    try? catalog.forEachSongBatchInSource(sourceID, batchSize: 1_000) { batch in
-                        for var song in batch {
-                            let prevArtistID = song.artistID
-                            let prevAlbumID = song.albumID
-                            let prevArtwork = song.artistArtworkFileName
-                            Self.fillDerivedIDs(&song, configuration: value, memo: derivedIDMemo)
-                            Self.applyAutomaticArtistArtwork(
-                                to: &song, catalogsBySource: catalogs,
-                                artistNameConfiguration: value, memo: &artworkMemo
-                            )
-                            if song.artistID != prevArtistID
-                                || song.albumID != prevAlbumID
-                                || song.artistArtworkFileName != prevArtwork {
-                                batchChanges.append(song)
-                            }
-                        }
-                        return true
-                    }
-                    if !batchChanges.isEmpty {
-                        persistSongChanges(upserts: batchChanges, withoutTheModel: true)
-                    }
-                }
-            }
+        // 拆分规则变了要逐首改行上的派生 id:在后台一批一批改,改完再换分组的规则(不然每写一批就打断一次整库重建)。
+        // 之前那一趟还没改完的,也等它。
+        if previous.separators != value.separators || previous.protectedNames != value.protectedNames {
+            refreshDerivedRows(everySource: true)
         }
-        host.mirror.updateInputs(catalogInputs())
-        host.flushAuthoritativeWritesSync()
+        if derivedRowRefreshTask == nil || !pendingDerivedRowRefresh.regroups { applyArtistNameRulesToTheGrouping() }
+        return true
+    }
+
+    func applyArtistNameRulesToTheGrouping() {
+        catalogHost?.mirror.updateInputs(catalogInputs())
+        catalogHost?.flushAuthoritativeWritesBriefly()
         catalogCollectionLookups = CatalogCollectionLookups()
         visibleAlbumsRevision &+= 1
         albumArtistCreditsRevision &+= 1
@@ -708,7 +579,6 @@ extension MusicLibrary {
         persistSnapshot()
         invalidateSearchCaches()
         requestLibraryIndexMaintenance(.immediate, rebuildDerivedCollections: false)
-        return true
     }
 
     func updateAlbumArtistFoldersWithoutTheModel(_ value: AlbumArtistFolderIndex) -> Bool {

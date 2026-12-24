@@ -252,6 +252,13 @@ extension MusicLibrary {
         }
     }
 
+    func albums(forGenre genreID: String) -> [Album] {
+        var seen = Set<String>()
+        let ids = songs(forGenre: genreID).compactMap(\.albumID).filter { seen.insert($0).inserted }
+        guard let (_, catalog) = flushedTestInspectionCatalog() else { return [] }
+        return (try? catalog.albums(visibleIDs: ids)) ?? []
+    }
+
     func songs(forPlaylist playlistID: String) -> [Song] {
         guard let (host, _) = flushedTestInspectionCatalog() else { return [] }
         _ = host.revisions.songs
@@ -263,6 +270,12 @@ extension MusicLibrary {
         let disliked = dislikedSongIDs
         guard !disliked.isEmpty else { return musicSongs.map(\.id) }
         return musicSongs.compactMap { disliked.contains($0.id) ? nil : $0.id }
+    }
+
+    /// 菜单读的是目录已经写进去的那一版,不在主线程上等排队的写入:先让写入落下再问。
+    func settledAutomaticReleaseCategories(for album: Album) -> Set<AlbumReleaseCategory> {
+        catalogHost?.flushAuthoritativeWritesSync()
+        return automaticReleaseCategories(for: album)
     }
 
     var releaseCategorySnapshot: AlbumReleaseMetadataIndex {

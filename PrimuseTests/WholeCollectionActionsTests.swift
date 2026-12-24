@@ -155,6 +155,34 @@ final class WholeCollectionActionsTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(Set(ids), Set(streamed))
     }
 
+    /// 命中的歌比一批还多、缓存又没留 id 时:歌单卡片的首数照样对,只拿前面几首,不为它重扫整库;
+    /// 详情页(与整张加进别的歌单)拿到的仍是全部命中的歌,先后不变。
+    func testSmartPlaylistCardStaysSmallWhileThePageStillGetsEveryMatch() async throws {
+        let (library, _) = try makeTwin("whole-collection-smart-card", songs: bigSongs())
+        await library.waitForCatalogMirror()
+        let smart = SmartPlaylist(name: "Tracks", rules: [.init(field: .title, op: .contains, value: "Track")],
+                                  sortField: .title, sortDirection: .ascending)
+        let original = SmartPlaylistEngine.catalogMatchCachedIDLimit
+        SmartPlaylistEngine.catalogMatchCachedIDLimit = 100
+        defer { SmartPlaylistEngine.catalogMatchCachedIDLimit = original }
+        let streamed = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
+        XCTAssertEqual(streamed.count, Self.big)
+
+        let card = SmartPlaylistEngine.currentMatchCard(smart, in: library, history: .shared)
+        XCTAssertEqual(card.count, Self.big)
+        XCTAssertEqual(card.songIDs, Array(streamed.prefix(SmartPlaylistEngine.catalogMatchLeadingIDLimit)))
+        XCTAssertFalse(card.isComplete)
+        let songs = await SmartPlaylistEngine.matchedSongsReportingFailure(smart, in: library, history: .shared)
+        XCTAssertEqual(songs?.map(\.id), streamed, "every match in order, not the first \(LibraryScale.maxMaterializedRows)")
+
+        SmartPlaylistEngine.catalogMatchCachedIDLimit = original
+        library.smartPlaylistCatalogMatchCache.removeAll()
+        _ = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
+        let kept = SmartPlaylistEngine.currentMatchCard(smart, in: library, history: .shared)
+        XCTAssertEqual(kept.songIDs, streamed)
+        XCTAssertTrue(kept.isComplete)
+    }
+
     /// 歌单导出分批写文件:无论分几批,内容与整份一次导出相同;JSON 能被导入端解回;读到一半读不出来时抛错并不留半份文件。
     func testStreamedPlaylistExportMatchesTheWholeExportAndFailsCleanly() throws {
         let sources = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("export-sources"))

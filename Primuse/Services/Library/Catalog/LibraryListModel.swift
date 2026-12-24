@@ -506,3 +506,92 @@ extension LibraryListModel {
         missedPages = missedPages.filter { $0 >= pages.lowerBound - 1 && $0 <= pages.upperBound + 1 }
     }
 }
+
+// MARK: - 整份读的一页
+
+/// 一页的内容什么时候重读:曲库目录提交过(每次提交、变回可读都推进 `songs`)、可见歌曲或专辑换过一版、本机移除过歌。
+struct CatalogPageKey: Equatable {
+    /// 读的是哪一个(流派、音乐源的 id)。
+    let subject: String
+    let songs: MusicLibrary.VisibleSongsVersion
+    let albums: Int
+    let exclusions: UInt64
+    /// 没开目录时 nil。
+    let catalog: UInt64?
+
+    /// 这一刻的键:在 body 里取,目录与可见歌曲的变化都会让页面重新取键。
+    @MainActor
+    init(_ subject: String, library: MusicLibrary) {
+        self.subject = subject
+        songs = library.visibleSongsVersion
+        albums = library.visibleAlbumsRevision
+        exclusions = library.deviceLocalExclusionRevision
+        catalog = library.catalogHost?.revisions.songs
+    }
+}
+
+/// 一页的内容整份从曲库目录读(流派详情页的歌与专辑、电视上收到的歌),读在主线程外:没读到之前页面放占位,读到了就
+/// 一直摆着,目录变了读到新的再换上。视图 body 里只取 `value(for:)`,不同步读目录(PM-D1J4W9、PM-NTWKF2)。
+///
+/// 视图这样接:`let key = page.taskKey(CatalogPageKey(id, library: library))`,`.task(id: key) { await page.load(key, …) }`。
+@MainActor
+@Observable
+final class CatalogPageContent<Value> {
+    /// `value` 是按哪个键读的;nil:还没读到。
+    private(set) var loadedKey: CatalogPageKey?
+    private var value: Value?
+    /// 正在读(或已经有一份、正攒着等下一次读)的那个键,见 `taskKey`。
+    private var reading: CatalogPageKey?
+    @ObservationIgnored private var pace: CatalogResortPace?
+    @ObservationIgnored private var runs = 0
+    @ObservationIgnored private let retryDelay: (Int, Duration) -> Duration
+
+    init(
+        retryDelay: @escaping (Int, Duration) -> Duration = { LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: $0, lastCost: $1) }
+    ) {
+        self.retryDelay = retryDelay
+    }
+}
+
+extension CatalogPageContent {
+    /// 读到的内容。nil:还没读到(页面放占位,不说「没有」);读到的空才是真的没有。
+    func value(for subject: String) -> Value? { loadedKey?.subject == subject ? value : nil }
+
+    /// `.task(id:)` 用的键。正在读的时候目录又变过的不换键,读完再按最新的补一次:每变一次就取消重来的话,扫描期间
+    /// 大流派总也读不完,第一次打开一直转圈。没读出来、隔一会儿再读的那一段不算正在读,目录一变就马上重来。
+    func taskKey(_ latest: CatalogPageKey) -> CatalogPageKey {
+        guard let reading, reading.subject == latest.subject else { return latest }
+        return reading
+    }
+
+    /// 读到为止;页面走了(任务取消)就停,回来时接着读。已经是这一版的不再读。`latest`:真正开始读的那一刻的键。
+    func load(_ key: CatalogPageKey, latest: () -> CatalogPageKey, read: () async -> Value?) async {
+        guard loadedKey != key else { return }
+        runs &+= 1
+        let run = runs
+        defer { stopReading(run) }
+        if loadedKey?.subject == key.subject {
+            // 已经有一份,只是目录又变了:攒一攒再读(扫描时一秒能写好几次)。
+            reading = key
+            do { try await Task.sleep(for: pace?.wait() ?? CatalogResortPace.minimum) } catch { return }
+        }
+        let started = CatalogRetry.cpuTime()
+        var readKey = key
+        let answer = await CatalogRetry.untilAnswered(delay: retryDelay) { () -> Value? in
+            if run == runs { reading = key }
+            readKey = latest()
+            let answer = await read()
+            if answer == nil { stopReading(run) }
+            return answer
+        }
+        guard let answer else { return }
+        pace = CatalogResortPace(cost: CatalogRetry.cpuTime() - started)
+        value = answer
+        loadedKey = readKey
+    }
+
+    /// 上一次(页面走了、取消了的)收尾时不动后来那一次的键。
+    private func stopReading(_ run: Int) {
+        if run == runs, reading != nil { reading = nil }
+    }
+}

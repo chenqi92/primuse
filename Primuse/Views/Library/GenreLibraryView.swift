@@ -445,6 +445,7 @@ struct GenreDetailView: View {
 
     let genre: LibraryGenre
     @State private var selection = SongSelectionModel()
+    @State private var page = CatalogPageContent<GenreContents>()
 
     /// 手机横屏 (纵向紧凑) 才压缩 hero。Mac 没有纵向尺寸等级, 恒为 false。
     private var usesCompactHero: Bool {
@@ -455,9 +456,13 @@ struct GenreDetailView: View {
         #endif
     }
 
+    /// 主线程外读好的那份(`CatalogPageContent`),body 里不读目录;nil:还没读到。
+    private var contents: GenreContents? { page.value(for: genre.id) }
+
     /// IDs only: a broad genre can hold most of a large library, and every
     /// body pass used to copy all of its songs several times.
-    private var songIDs: [String] { library.songIDs(forGenre: genre.id) }
+    private var songIDs: [String] { contents?.songIDs ?? [] }
+    private var albums: [Album] { contents?.albums ?? [] }
 
     /// 风格没有自己的封面, 用它的第一首代表曲 —— 也就是拼贴里最上面那张。
     private var artworkTintSong: Song? {
@@ -476,13 +481,14 @@ struct GenreDetailView: View {
     }
     #endif
 
-    private var albums: [Album] {
-        library.albums(forGenre: genre.id).sorted { lhs, rhs in
-            let lhsYear = lhs.year ?? Int.min
-            let rhsYear = rhs.year ?? Int.min
-            if lhsYear != rhsYear { return lhsYear > rhsYear }
-            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
-        }
+    private func readContents() async -> GenreContents? {
+        guard var contents = await library.genreContentsOffTheMain(genre.id) else { return nil }
+        #if os(iOS)
+        // 墙要的歌: 每张专辑取一首, 最多扫前 600 首。
+        guard let head = await library.visibleSongsOffTheMain(ids: Array(contents.songIDs.prefix(600))) else { return nil }
+        contents.wallSongs = CollectionCoverWall.pool(from: head, focusGroupKey: nil).map(\.element)
+        #endif
+        return contents
     }
 
     /// 详情页正文左右留白。Mac 跟头部(`MacLibraryHeader`)的 36 对齐。
@@ -494,82 +500,96 @@ struct GenreDetailView: View {
         #endif
     }
 
-    private func countLine(albumCount: Int, songCount: Int) -> String {
-        "\(LibraryCountText.albums(albumCount)) · \(LibraryCountText.songs(songCount))"
-    }
-
+    /// 歌还没读到时先用风格卡片上那两个数, 不写成零张零首。
     private var countLine: String {
-        countLine(albumCount: albums.count, songCount: songIDs.count)
+        let albumCount = contents?.albums.count ?? genre.albumCount
+        let songCount = contents?.songIDs.count ?? genre.songCount
+        return "\(LibraryCountText.albums(albumCount)) · \(LibraryCountText.songs(songCount))"
     }
 
     var body: some View {
-        let resolvedAlbums = albums
-        let resolvedSongIDs = songIDs
-        Group {
-            #if os(iOS)
-            ImmersiveLibraryDetailScrollView { insets in
-                hero(insets: insets)
-            } content: {
-                VStack(alignment: .leading, spacing: 28) {
-                    if !resolvedAlbums.isEmpty { albumShelf(resolvedAlbums) }
-                    if !resolvedSongIDs.isEmpty { songSection(resolvedSongIDs) }
-                }
-                .padding(.top, 20)
-                .padding(.bottom, 16)
+        let key = page.taskKey(CatalogPageKey(genre.id, library: library))
+        layout
+            .task(id: key) {
+                await page.load(key, latest: { CatalogPageKey(genre.id, library: library) }) { await readContents() }
             }
-            .navigationTitle("")
-            #else
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    macHero(albumCount: resolvedAlbums.count, songCount: resolvedSongIDs.count)
-
-                    VStack(alignment: .leading, spacing: 28) {
-                        LibraryReviewSection(subject: .genre(genre.id))
-                            .padding(.horizontal, sectionInset)
-                        if !resolvedAlbums.isEmpty { albumShelf(resolvedAlbums) }
-                        if !resolvedSongIDs.isEmpty { songSection(resolvedSongIDs) }
-                    }
-                    .padding(.top, PMSpace.l)
-                }
-                .padding(.bottom, 64)
-            }
-            .background(PMColor.bg.ignoresSafeArea())
-            #endif
-        }
         #if os(iOS)
-        .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            SongSelectionToolbarItems(
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                SongSelectionToolbarItems(
+                    selection: selection,
+                    orderedIDs: { songIDs },
+                    titled: verticalBarEdge != nil
+                )
+            }
+            .libraryDetailTint(from: artworkTintSong)
+            .minimalNavigationDetail()
+            .librarySearchContext {
+                LibrarySearchScope(title: genre.name, songIDs: Set(songIDs), kind: .genre)
+            }
+        #endif
+            .songBatchActions(
                 selection: selection,
                 orderedIDs: { songIDs },
-                titled: verticalBarEdge != nil
+                resolve: { library.song(id: $0) }
             )
+    }
+
+    @ViewBuilder
+    private var layout: some View {
+        #if os(iOS)
+        ImmersiveLibraryDetailScrollView { insets in
+            hero(insets: insets)
+        } content: {
+            VStack(alignment: .leading, spacing: 28) {
+                if !albums.isEmpty { albumShelf(albums) }
+                if songIDs.isEmpty { emptyOrLoading } else { songSection(songIDs) }
+            }
+            .padding(.top, 20)
+            .padding(.bottom, 16)
         }
-        .libraryDetailTint(from: artworkTintSong)
-        .minimalNavigationDetail()
-        .librarySearchContext {
-            LibrarySearchScope(title: genre.name, songIDs: Set(resolvedSongIDs), kind: .genre)
+        .navigationTitle("")
+        #else
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                macHero
+
+                VStack(alignment: .leading, spacing: 28) {
+                    LibraryReviewSection(subject: .genre(genre.id))
+                        .padding(.horizontal, sectionInset)
+                    if !albums.isEmpty { albumShelf(albums) }
+                    if songIDs.isEmpty { emptyOrLoading } else { songSection(songIDs) }
+                }
+                .padding(.top, PMSpace.l)
+            }
+            .padding(.bottom, 64)
         }
+        .background(PMColor.bg.ignoresSafeArea())
         #endif
-        .songBatchActions(
-            selection: selection,
-            orderedIDs: { songIDs },
-            resolve: { library.song(id: $0) }
-        )
+    }
+
+    /// 还没读到时转圈;读到了、真的没有歌才说没有。
+    @ViewBuilder
+    private var emptyOrLoading: some View {
+        if contents == nil {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+        } else {
+            EmptyStateView(titleKey: "no_songs", descriptionKey: "no_songs_desc", systemImage: "guitars")
+        }
     }
 
     #if os(macOS)
     /// 跟专辑、艺人页同一副头部: 代表封面虚化成底图、往下化进页面底色, 左边那张「封面」换成风格的拼贴。
-    private func macHero(albumCount: Int, songCount: Int) -> some View {
+    private var macHero: some View {
         let palette = GenreVisualStyle.palette(for: genre.id)
         return MacLibraryHeader(
             eyebrow: "genre_label",
             title: genre.name,
-            subtitle: countLine(albumCount: albumCount, songCount: songCount),
+            subtitle: countLine,
             iconSystemName: "guitars",
             accent: palette.leading,
             darkAccent: palette.trailing,
-            canPlay: songCount > 0,
+            canPlay: !songIDs.isEmpty,
             onPlay: playAll,
             onShuffle: shuffleAll,
             showsMoreButton: false,
@@ -596,15 +616,18 @@ struct GenreDetailView: View {
         }
     }
 
-    /// 墙要的歌: 每张专辑取一首, 最多扫前 600 首。不够上墙时返回 nil。
+    /// 墙要的歌(`readContents` 挑好的)。不够上墙时返回 nil。
     private var coverWallSongs: [Song]? {
         guard usesCoverWallHeader, !usesCompactHero else { return nil }
-        let pooled = CollectionCoverWall.pool(
-            from: songIDs.lazy.compactMap { library.unobservedVisibleSong(id: $0) },
-            focusGroupKey: nil
-        )
-        guard CoverWallLayoutPolicy.prefersWall(distinctCoverCount: pooled.count) else { return nil }
-        return pooled.map(\.element)
+        guard let contents else { return expectsCoverWall ? [] : nil }
+        return CoverWallLayoutPolicy.prefersWall(distinctCoverCount: contents.wallSongs.count) ? contents.wallSongs : nil
+    }
+
+    /// 歌还没读到时: 专辑够铺一面墙、代表曲又都有封面, 就先按墙的版式放名字和按钮, 封面读到了再淡入, 头图不跳一下。
+    private var expectsCoverWall: Bool {
+        CoverWallLayoutPolicy.prefersWall(distinctCoverCount: genre.albumCount)
+            && !genre.representativeSongIDs.isEmpty
+            && genre.representativeSongIDs.allSatisfy { library.visibleSong(id: $0)?.coverArtFileName?.isEmpty == false }
     }
 
     private func coverWallHero(_ wallSongs: [Song], insets: ImmersiveLibraryDetailInsets) -> some View {
@@ -614,6 +637,7 @@ struct GenreDetailView: View {
                 subtitle: countLine,
                 songs: wallSongs,
                 nowPlaying: player.currentSong,
+                songsAreLoading: contents == nil,
                 wallHeight: horizontalSizeClass == .regular ? 340 : 300,
                 topInset: insets.top
             ) {

@@ -392,6 +392,16 @@ final class LibraryCatalogHost {
         relay.drain()
     }
 
+    /// 主线程上同步要答案、又不值得等积压写完的调用方用(界面、智能歌单、Siri、合并 iCloud 歌单时认歌):至多等 `limit`。
+    /// 刚改的几首几毫秒就写完,读到的与 `flushAuthoritativeWritesSync()` 之后一样;一轮扫描交来几万首时到点返回 false,
+    /// 剩下的在后台接着写,写进去后目录修订号变了,读它的界面、还没认出的歌各自再来一次。
+    @discardableResult
+    func flushAuthoritativeWritesBriefly(limit: DispatchTimeInterval = .milliseconds(250)) -> Bool {
+        let finished = mirror.flushAuthoritativeWrites(waitingAtMost: limit, pendingWrites: pendingWrites)
+        relay.drain()
+        return finished
+    }
+
     func waitUntilAuthoritativeWritesCommitted(throughSequence: UInt64? = nil) async -> Bool {
         let ok = await mirror.waitUntilAuthoritativeWritesCommitted(throughSequence: throughSequence, pendingWrites: pendingWrites)
         relay.drain()
@@ -692,17 +702,39 @@ struct LibraryCatalogSongLookup: Sendable {
     /// 别的设备的歌单成员、播放记录认本机的歌要的候选(CK-b):标题在 `titles` 里或路径在 `paths` 里的歌(含停用源),
     /// 库内顺序,按原文比(与拿整库数组一遍筛的相同)。候选行由目录找(`LibraryCatalog.identityCandidateRowids`:键可信时走
     /// 标题主体键与路径哈希的索引,否则整库读标题、路径两列),命中的才物化;列里 NUL 换成了 U+FFFD,带 U+FFFD 的行物化出
-    /// 原文后再比。要求路上没有改动(调用方先等目录确认);命中超过 `limit` 时为 nil:候选不全,不能拿来认。
+    /// 原文后再比。还在路上的改动算在内(调用方在主线程上,不等积压写完):改过的换成路上那一版,删掉的不给,新来的补在后面。
+    /// 命中超过 `limit` 时为 nil:候选不全,不能拿来认。
     func identityCandidates(
         titles: Set<String>, paths: Set<String>, limit: Int = LibraryScale.maxMaterializedRows
     ) throws -> (songs: [Song], usedIndexes: Bool)? {
-        guard pendingWrites.answersLikeMemory, pendingWrites.pendingCount == 0 else {
-            throw LibraryCatalogReaderError.unavailable
-        }
+        guard pendingWrites.answersLikeMemory else { throw LibraryCatalogReaderError.unavailable }
         guard !titles.isEmpty || !paths.isEmpty else { return ([], true) }
+        func matches(_ song: Song) -> Bool { titles.contains(song.title) || paths.contains(song.filePath) }
+        // 先取快照再读目录,理由同 `songs(titleMatching:)`。
+        let pending = pendingWrites.pendingLookups()
         guard let found = try catalog.identityCandidateRowids(titles: titles, paths: paths, limit: limit) else { return nil }
-        let songs = try catalog.songs(rowids: found.rowids).filter { titles.contains($0.title) || paths.contains($0.filePath) }
-        return (songs, found.usedIndexes)
+        let committed = try catalog.songs(rowids: found.rowids).filter(matches)
+        guard !pending.isEmpty else { return (committed, found.usedIndexes) }
+        var renamedTo: [String: String] = [:]
+        for (newID, state) in pending { if case .renamed(let oldID) = state { renamedTo[oldID] = newID } }
+        var songs: [Song] = [], included = Set<String>()
+        for var song in committed {
+            if case .deleted? = pending[song.id], let newID = renamedTo[song.id] { song.id = newID }
+            switch pending[song.id] {
+            case .present(let current)?:
+                if matches(current), included.insert(current.id).inserted { songs.append(current) }
+            case .deleted?:
+                continue
+            case .renamed?, .unknown?, nil:
+                if included.insert(song.id).inserted { songs.append(song) }
+            }
+        }
+        let late = pending.values.compactMap { state -> Song? in
+            guard case .present(let song) = state, !included.contains(song.id), matches(song) else { return nil }
+            return song
+        }
+        guard songs.count + late.count <= limit else { return nil }
+        return (songs + late.sorted { $0.id < $1.id }, found.usedIndexes)
     }
 
     /// 流式遍历单个音乐源的歌曲(含停用源与在途写入覆盖层),不在内存保留整源数组。
@@ -781,7 +813,31 @@ struct LibraryCatalogSongLookup: Sendable {
 }
 
 extension LibraryCatalogMirror {
+    /// 同 `flushAuthoritativeWritesSync`,但调用方至多等 `limit`;没等完的那一遍照样在工作队列上写完。返回 false:还没写完。
+    /// 上一次没等到的那一遍还在写时马上返回:积压期间界面重画多少次也只等一次。
+    func flushAuthoritativeWrites(waitingAtMost limit: DispatchTimeInterval, pendingWrites: LibraryPendingSongWrites) -> Bool {
+        guard hasPendingSyncWork(pendingWrites: pendingWrites), DispatchQueue.getSpecific(key: Self.workQueueKey) != true else {
+            flushAuthoritativeWritesSync(pendingWrites: pendingWrites)
+            return true
+        }
+        guard briefFlushIsRunning.claim() else { return false }
+        let wasFlushing = isFlushingSync.isSet
+        // 用 `DispatchWorkItem.wait` 而不是信号量:等的人(主线程)会把这一遍的优先级带上来。
+        let work = DispatchWorkItem { [self] in
+            drainAuthoritativeWorkOnWorkQueue(
+                pendingWrites: pendingWrites, skipIdleMaintenance: true,
+                isSyncFlush: true, fromScheduledAsyncDrain: false
+            )
+            briefFlushIsRunning.set(false)
+        }
+        isFlushingSync.set(true)
+        workQueue.async(execute: work)
         let finished = LibraryPasses.whileWaitedOn { work.wait(timeout: .now() + limit) == .success }
+        isFlushingSync.set(wasFlushing)
+        if !wasFlushing { scheduleAuthoritativeDrain(pendingWrites: pendingWrites) }
+        return finished
+    }
+
     func replaceAllAuthoritativeSongsSync(
         _ songs: [Song],
         snapshotImportID: String? = nil,

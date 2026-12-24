@@ -3586,36 +3586,39 @@ extension MetadataBackfillService {
 
     /// Explicit user retry resets both per-song and source-wide automatic retry
     /// budgets. Only rows that still have inspection work and are actually
-    /// blocked are reopened.
+    /// blocked are reopened. 挑哪些要走一遍曲库目录,在主线程外做。
     @discardableResult
     func retryFailed(
         forSource sourceID: String? = nil,
         startImmediately: Bool = true
-    ) -> Int {
+    ) async -> Int {
         guard hasBlockedInspectionRows,
               let stream = makeCatalogSongStream(extraSourceIDs: sourceID.map { [$0] } ?? []) else { return 0 }
         let reasons = makeRowWorkReasons()
         let sourceRetryCounts = sourceTransientFailureCounts
-        var retryIDs = Set<String>()
-        var sourceIDs = Set<String>()
         let scope: LibrarySongScope = sourceID.map { .source($0) } ?? .everything
-        try? stream.forEachSongWithMaintenance(scope: scope, store: maintenance) { song, row in
-            if MetadataBackfillRetrySelectionPolicy.shouldReopen(
-                needsInspection: !reasons(song, row).isEmpty,
-                hasConfirmedFailure: row.flags.contains(.failed),
-                hasFileIssue: row.flags.contains(.sourceIssue),
-                isSessionParked: row.flags.contains(.sessionGivenUp),
-                automaticRetriesExhausted: Self.automaticRetriesExhausted(
-                    retryCount: row.retryCount,
-                    sourceID: song.sourceID,
-                    sourceRetryCounts: sourceRetryCounts
-                )
-            ) {
-                retryIDs.insert(song.id)
-                sourceIDs.insert(song.sourceID)
+        let store = maintenance
+        let (retryIDs, sourceIDs) = await Task.detached(priority: .userInitiated) { () -> (Set<String>, Set<String>) in
+            var retryIDs = Set<String>(), sourceIDs = Set<String>()
+            try? stream.forEachSongWithMaintenance(scope: scope, store: store) { song, row in
+                if MetadataBackfillRetrySelectionPolicy.shouldReopen(
+                    needsInspection: !reasons(song, row).isEmpty,
+                    hasConfirmedFailure: row.flags.contains(.failed),
+                    hasFileIssue: row.flags.contains(.sourceIssue),
+                    isSessionParked: row.flags.contains(.sessionGivenUp),
+                    automaticRetriesExhausted: Self.automaticRetriesExhausted(
+                        retryCount: row.retryCount,
+                        sourceID: song.sourceID,
+                        sourceRetryCounts: sourceRetryCounts
+                    )
+                ) {
+                    retryIDs.insert(song.id)
+                    sourceIDs.insert(song.sourceID)
+                }
+                return true
             }
-            return true
-        }
+            return (retryIDs, sourceIDs)
+        }.value
         guard !retryIDs.isEmpty else { return 0 }
         lastProcessedSnapshotIDs.subtract(retryIDs)
         displayArtworkAttemptedIDs.subtract(retryIDs)
@@ -3649,11 +3652,6 @@ extension MetadataBackfillService {
             }
         }
         return retryIDs.count
-    }
-
-    /// 异步重开被阻塞的检查项,直接走曲库目录流式筛选,不再触发任何整库装载或模型占用。
-    func retryFailedLoadingTheModelIfNeeded(forSource sourceID: String? = nil, startImmediately: Bool = true) async -> Int {
-        retryFailed(forSource: sourceID, startImmediately: startImmediately)
     }
 
     /// 有没有显式重试可能重开的账(确认失败、源出错、本次会话放弃、等着自动重试的)。不读歌曲表:只问账本。

@@ -303,7 +303,7 @@ extension AppServices {
         guard !library.sourceCountLedgerIsLarge else { return [] }
         let store = SpokenWordStore.shared
         if let host = library.catalogHost {
-            host.flushAuthoritativeWritesSync()
+            host.flushAuthoritativeWritesBriefly()
             if let catalog = host.mirror.caughtUpCatalog {
                 let progress = SpokenWordBookProgressIndex.storedProgress(
                     positions: store.positions,
@@ -339,7 +339,7 @@ extension AppServices {
     static func syncCatalogKindSongs(_ kind: LibraryCatalogContentKind, in library: MusicLibrary) -> [Song] {
         guard !library.sourceCountLedgerIsLarge else { return [] }
         if let host = library.catalogHost {
-            host.flushAuthoritativeWritesSync()
+            host.flushAuthoritativeWritesBriefly()
             if let catalog = host.mirror.caughtUpCatalog {
                 var songs: [Song] = []
                 let disabled = library.disabledPlaybackSourceIDs
@@ -525,7 +525,7 @@ extension AppServices {
         let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = entry.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let host = library.catalogHost else { return [] }
-        host.flushAuthoritativeWritesSync()
+        host.flushAuthoritativeWritesBriefly()
         guard let catalog = host.mirror.caughtUpCatalog,
               let keys = try? catalog.albumKeys(visibleOnly: true).keys else { return [] }
         var start = 0
@@ -621,7 +621,7 @@ extension AppServices {
         let bookID = library.currentSpokenWordBookID(for: requestedBookID)
         var songs: [Song] = []
         if let host = library.catalogHost {
-            host.flushAuthoritativeWritesSync()
+            host.flushAuthoritativeWritesBriefly()
             if let catalog = host.mirror.caughtUpCatalog,
                let rowids = try? catalog.bookRowList(bookID: bookID).rowids {
                 var start = rowids.startIndex

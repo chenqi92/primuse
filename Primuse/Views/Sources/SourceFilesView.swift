@@ -867,17 +867,15 @@ struct SourceFolderPage: View {
             sourcesStore: sourcesStore, player: player
         )
         let source = current
-        func songs(under path: String) -> [Song] {
-            operations.catalogSongs(under: path, in: source)
-        }
+        func songs(under path: String) async -> [Song] { await operations.catalogSongs(under: path, in: source) }
         if let spec = env["PRIMUSE_DEBUG_FOLDER_RENAME"], let colon = spec.firstIndex(of: ":"),
            let folder = listing.folders.first(where: { $0.name == String(spec[..<colon]) }) {
-            let before = songs(under: folder.path).map(\.id).sorted()
+            let before = await songs(under: folder.path).map(\.id).sorted()
             do {
                 let newPath = try await operations.rename(
                     folder: folder.path, in: source, to: String(spec[spec.index(after: colon)...])
                 )
-                let after = songs(under: newPath)
+                let after = await songs(under: newPath)
                 plog("🧪 debug folder rename ok ids-kept=\(after.map(\.id).sorted() == before) count=\(after.count) paths=\(after.map(\.filePath).sorted())")
             } catch {
                 plog("🧪 debug folder rename failed: \(error.localizedDescription)")
@@ -887,11 +885,12 @@ struct SourceFolderPage: View {
         }
         if let name = env["PRIMUSE_DEBUG_FOLDER_DELETE"],
            let folder = listing.folders.first(where: { $0.name == name }) {
-            let impact = operations.deletionImpact(folder: folder.path, in: source)
+            let impact = await operations.deletionImpact(folder: folder.path, in: source)
             do {
                 let removed = try await operations.delete(folder: folder.path, in: source)
                 let total = (try? library.catalogHost?.mirror.caughtUpCatalog?.songCountsBySource(.everything)[source.id]) ?? 0
-                plog("🧪 debug folder delete ok removed=\(removed) impact=\(impact) left=\(songs(under: folder.path).count) total=\(total)")
+                let left = await songs(under: folder.path).count
+                plog("🧪 debug folder delete ok removed=\(removed) impact=\(impact) left=\(left) total=\(total)")
             } catch {
                 plog("🧪 debug folder delete failed: \(error.localizedDescription)")
             }

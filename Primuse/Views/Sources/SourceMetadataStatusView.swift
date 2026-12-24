@@ -1369,9 +1369,8 @@ struct SourceMetadataStatusView: View {
     }
 
     private func retryFailedItems() {
-        // 歌曲模型不在内存里时先装回来再重开(有被拦下的账才装),数到的才是真的几首。
         Task {
-            let reopened = await backfill.retryFailedLoadingTheModelIfNeeded(
+            let reopened = await backfill.retryFailed(
                 forSource: source.id,
                 startImmediately: false
             )

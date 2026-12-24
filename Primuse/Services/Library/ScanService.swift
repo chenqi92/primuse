@@ -2955,13 +2955,12 @@ extension ScanService {
                         batchSize: flushBatchSize, sourceName: source.name
                     ) {
                     let batchRows = unpublishedRows
-                    unpublishedRows.removeAll(keepingCapacity: true)
-                    if !batchRows.isEmpty {
-                        let prepared = await library.prepareIncomingSongsOffMain(batchRows)
+                    if let prepared = await prepareIntermediateRows(batchRows, of: source, library: library) {
                         try checkScanCommitFence(
                             sourceID: source.id, generation: generation,
                             expectedScopeFingerprint: scopeFingerprint, expectedScopeDirectories: directories, sourceStore: sourceStore
                         )
+                        unpublishedRows.removeAll(keepingCapacity: true)
                         library.addSongs(
                             prepared, affectedSourceIDs: Set([source.id]), mergeServerCatalogRows: false,
                             indexMaintenance: .deferredIncremental
@@ -3783,9 +3782,8 @@ extension ScanService {
                     let changedRows = unpublishedRows
                     // 逐首的派生字段先在后台算好, 主线程上只做合并。和服务端已有
                     // 行合并的源要按合并结果重算, 照原路提交。
-                    var prepared: MusicLibrary.PreparedIncomingSongs?
-                    if !changedRows.isEmpty, !source.type.isSubsonicFamily {
-                        prepared = await library.prepareIncomingSongsOffMain(changedRows)
+                    let prepared = await prepareIntermediateRows(changedRows, of: source, library: library)
+                    if !changedRows.isEmpty {
                         try checkScanCommitFence(
                             sourceID: source.id,
                             generation: generation,

@@ -98,7 +98,7 @@ extension LibraryCatalog {
     public func visibleAlbumCandidates(titled title: String) throws -> [Album] {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: trimmed))
-        return try reader.read { db in
+        return try pointReadOfGrouping { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
             let filter = splits ? " AND \(Self.visibleAlbumProbe("album.key"))" : ""
             let keys = try Int64.fetchAll(db, sql: """
@@ -219,7 +219,7 @@ extension LibraryCatalog {
     /// 同是可见曲目艺人时是那位曲目艺人、专辑数换成署名给他的可见专辑数;只当过专辑艺人的(「群星」)
     /// 名字取专辑墙上第一张署名给他、带名字的专辑上的写法,歌曲数是这些专辑的可见歌曲数之和。
     public func visibleAlbumArtist(id: String) throws -> Artist? {
-        try reader.read { db in
+        try pointReadOfGrouping { db in
             try albumArtistCredits(id: id, in: db) { _ in }
         }
     }
@@ -320,9 +320,9 @@ extension LibraryCatalog {
     /// 可见专辑自动认出的发行类别(不含手动选的):启用的源里各首的发行类型标签认出的、一首都没有时看标题,
     /// 与内存里 `AlbumReleaseMetadataIndex.categories(albumID:)` 同一条规则(`AlbumReleaseCategoryRule`)。
     /// `albumIDs` 为 nil 时给全部可见专辑;不可见的、目录里没有的不在结果里(调用方当「专辑」,与内存里的
-    /// 默认相同)。nil:还没算齐。
+    /// 默认相同)。nil:还没算齐。菜单只问一张时走按 id 读的连接,整库、成批的仍走连接池。
     public func albumReleaseCategories(albumIDs: [String]? = nil) throws -> [String: Set<AlbumReleaseCategory>]? {
-        try reader.read { db in
+        func answer(_ db: Database) throws -> [String: Set<AlbumReleaseCategory>]? {
             guard try Self.releaseCategoriesComplete(in: db) else { return nil }
             var result: [String: Set<AlbumReleaseCategory>] = [:]
             try Self.forEachVisibleAlbumRelease(albumIDs: albumIDs, in: db) { album in
@@ -330,6 +330,8 @@ extension LibraryCatalog {
             }
             return result
         }
+        guard let albumIDs, albumIDs.count <= Self.pointReadStatementIDs else { return try reader.read(answer) }
+        return try pointReadOfGrouping(answer)
     }
 
     /// 专辑页按发行类别筛:可见专辑里(手动选的,否则自动认出的)类别含 `category` 的那些的专辑键。`overrides`:
@@ -474,7 +476,7 @@ extension LibraryCatalog {
     public func visibleArtistCandidates(named name: String) throws -> [Artist] {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = LibraryCatalogDerivedFields.keyData(LibraryCollationPolicy.key(for: trimmed))
-        return try reader.read { db in
+        return try pointReadOfGrouping { db in
             let splits = try Self.visibleSplitsLibrary(in: db)
             let filter = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
             let keys = try Int64.fetchAll(db, sql: """

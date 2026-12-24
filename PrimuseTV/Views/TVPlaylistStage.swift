@@ -255,7 +255,7 @@ extension TVStore {
         var inProgress: [TVPlaylistProgress] = []
         for point in PlaylistResumeLedger.shared.recent(limit: TVPlaylistProgress.limit + 2) {
             guard let playlist = candidates.first(where: { $0.id == point.playlistID }) else { continue }
-            let ids = playlistTrackIDs(playlist)
+            let ids = await playlistTrackIDsOffTheMain(playlist)
             guard let offer = playlistResumeOffer(playlist.id, songIDs: ids) else { continue }
             if featured == nil, offer.prompts {
                 featured = (playlist, ids, offer)

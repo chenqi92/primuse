@@ -2408,10 +2408,10 @@ extension TVStore {
         )
     }
     private func mapSmart(_ sp: SmartPlaylist) -> TVPlaylist {
-        let matchedIDs = SmartPlaylistEngine.currentMatchedSongIDs(sp, in: library, history: .shared)
-        return TVPlaylist(id: sp.id, name: sp.name, kind: .smart, count: matchedIDs.count,
+        let card = SmartPlaylistEngine.currentMatchCard(sp, in: library, history: .shared)
+        return TVPlaylist(id: sp.id, name: sp.name, kind: .smart, count: card.count,
                           artworkSignature: "smart:\(sp.id):\(libraryContentRevision):\(playHistoryRevision)",
-                          artworkCandidates: matchedIDs.prefix(4).compactMap { library.visibleSong(id: $0) }.map {
+                          artworkCandidates: card.songIDs.prefix(4).compactMap { library.visibleSong(id: $0) }.map {
             TVPlaylistArtworkCandidate(id: $0.id, kind: .song, songID: $0.id,
                                         coverRef: $0.coverArtFileName, sourceID: $0.sourceID)
         })
@@ -4131,7 +4131,7 @@ extension TVStore {
         library.updateCatalogSourceNames(Dictionary(
             sourcesStore.sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
         ))
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        library.catalogHost?.flushAuthoritativeWritesBriefly()
         rebuildLookupCaches()
         publishTopShelf()
     }
@@ -5635,7 +5635,7 @@ extension TVStore {
             guard applyFence(),
                   library.searchFavorites.confirmationRevisions[source.id] == onlineRevision,
                   serverFeedback.favoriteRefreshRevision(sourceID: source.id) == revision else { return }
-            applyServerFavorites(snapshot, source: source)
+            await applyServerFavorites(snapshot, source: source) { applyFence() && self.library.searchFavorites.confirmationRevisions[source.id] == onlineRevision && self.serverFeedback.favoriteRefreshRevision(sourceID: source.id) == revision }
         } catch {
             if OperationCancellationPolicy.isCancellation(error) { return }
             plog("Server favorites source=\(LogRedactionPolicy.digest(source.id)) result=failed \(LogRedactionPolicy.errorSummary(error))")
@@ -5643,12 +5643,12 @@ extension TVStore {
     }
 
     /// 清单不完整（有条目认不出被跳过）时只加不撤：被跳过的那几条里可能就有本机已喜欢的歌。
-    private func applyServerFavorites(_ snapshot: ServerFavoriteSnapshot, source: MusicSource) {
+    private func applyServerFavorites(_ snapshot: ServerFavoriteSnapshot, source: MusicSource, stillWanted: @MainActor () -> Bool) async {
         let incoming = snapshot.itemIDs.compactMap { snapshot.playableSongs[$0] }
         library.admitCollectionOnlySongs(incoming, sourceID: source.id, indexMaintenance: .immediate)
-        library.catalogHost?.flushAuthoritativeWritesSync()
-        let songIDs = serverFavoriteMatchedSongIDs(snapshot: snapshot, source: source)
-        library.searchFavorites.associate(snapshot, sourceID: source.id, library: library) { songIDs.contains($0.id) }
+        guard await library.catalogHost?.catchUpWithQueuedWrites() != false, stillWanted() else { return }
+        guard let songIDs = await serverFavoriteMatchedSongIDs(snapshot: snapshot, source: source), stillWanted() else { return }
+        library.searchFavorites.associate(snapshot, sourceID: source.id, library: library) { [known = Set(songIDs)] in known.contains($0.id) }
         library.replaceLikedSongs(fromSourceID: source.id, with: songIDs)
         library.releaseUnreferencedCollectionOnlySongs(sourceID: source.id)
     }
@@ -5691,7 +5691,7 @@ extension TVStore {
             let snapshot = try await scanner.fetchFnMusicFavorites(source: source, credential: credential)
             guard applyFence(),
                   serverFeedback.favoriteRefreshRevision(sourceID: source.id) == revision else { return }
-            applyServerFavorites(snapshot, source: source)
+            await applyServerFavorites(snapshot, source: source) { applyFence() && self.serverFeedback.favoriteRefreshRevision(sourceID: source.id) == revision }
         } catch {
             if OperationCancellationPolicy.isCancellation(error) { return }
             plog("Server favorites source=\(LogRedactionPolicy.digest(source.id)) result=failed \(LogRedactionPolicy.errorSummary(error))")
@@ -9122,7 +9122,7 @@ extension TVStore {
     /// Song 取出来:不可见的条目在逐首判断时一样被排除。
     func canPlayMedley(playlist: TVPlaylist) -> Bool {
         guard playlist.kind != .smart, playlist.kind != .rated else {
-            return canPlayMedley(songIDs: medleyPlaylistSongIDs(playlist))
+            return playlist.kind == .smart ? canPlaySmartMedley(playlist) : canPlayMedley(songIDs: medleyPlaylistSongIDs(playlist))
         }
         return canPlayMedley(songIDs: library.songIDs(forPlaylist: playlist.id))
     }
@@ -9856,7 +9856,7 @@ extension TVStore {
     private static let containerCodecPassFlushCount = 50
     private static let containerCodecPassFlushInterval: TimeInterval = 20
 
-    static func needsContainerCodecRead(_ song: Song, sourceType: MusicSourceType) -> Bool {
+    nonisolated static func needsContainerCodecRead(_ song: Song, sourceType: MusicSourceType) -> Bool {
         sourceType.readsContainerCodecFromFileHeader
             && !song.isStreamDescriptor
             && ContainerAudioCodecPolicy.isUnread(format: song.fileFormat, audioCodec: song.audioCodec)
@@ -9951,7 +9951,7 @@ extension TVStore {
         guard readingMode.readsAutomatically else { return }
         for source in sourcesStore.sources where isContainerCodecPassSource(source) {
             guard !Task.isCancelled, serverCatalogSceneIsActive else { return }
-            let songIDs = containerCodecCandidateSongIDs(
+            let songIDs = await containerCodecCandidateSongIDs(
                 for: source,
                 unreadableIDs: containerCodecUnreadableSongIDs
             )

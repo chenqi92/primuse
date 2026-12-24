@@ -5148,8 +5148,8 @@ struct SearchView: View {
         playCollection(library.albumSongs(album.id))
     }
 
-    private func resultActions(_ target: SearchResultActionTarget, songs: [PrimuseKit.Song]? = nil) -> some View {
-        SearchResultSongsReader(target: target, resolved: songs) { songs in
+    private func resultActions(_ target: SearchResultActionTarget) -> some View {
+        SearchResultSongsReader(target: target) { songs in
             SearchResultButtons(
                 target: target, count: songs.count, canPlay: songs.contains(where: \.isPlayable),
                 allLiked: !songs.isEmpty && songs.allSatisfy { library.isLiked(songID: $0.id) },
@@ -5168,8 +5168,7 @@ struct SearchView: View {
     }
 
     private func collectionResultRow(_ result: SearchCollectionResult) -> some View {
-        let songs = result.folder == nil ? result.songs(in: library) : []
-        let count = result.folder?.count ?? songs.count
+        let count = result.songCount(in: library)
         return HStack(spacing: 12) {
             #if os(macOS)
             // 压进详情栈的 path: 返回键和标题栏里接着搜都能把它退掉。
@@ -5191,7 +5190,8 @@ struct SearchView: View {
                     folderToAddToPlaylist = $0
                 }
             } else {
-                resultActions(.collection(result), songs: songs)
+                SearchPlaylistButtons(result: result, count: count, onPlay: { addRecentSearch(searchText) },
+                                      add: { songsToAddToPlaylist = $0; showsAddToPlaylist = true })
             }
         }
     }

@@ -1767,7 +1767,7 @@ private struct MacHomeSourceStatusCard: View {
                 indeterminate: scraperService.totalCount == 0
             )
         } else if backfill.failedCount > 0 {
-            PMScrollingButton { backfill.retryFailed() } label: {
+            PMScrollingButton { Task { await backfill.retryFailed() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.clockwise").foregroundStyle(PMColor.bad)
                     Text(String(format: String(localized: "backfill_retry_failed"), backfill.failedCount))

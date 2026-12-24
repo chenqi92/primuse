@@ -29,8 +29,19 @@ final class LibraryPagesU6aReleasedTests: LibraryReleasedTwinTestCase {
         }
         let genresLoaded = picture(library.visibleGenres)
         XCTAssertGreaterThan(genresLoaded.count, 1)
+        func detail(_ genres: [LibraryGenre]) async throws -> [String] {
+            var lines: [String] = []
+            for genre in genres {
+                let read = await library.genreContentsOffTheMain(genre.id)
+                let contents = try XCTUnwrap(read, genre.id)
+                XCTAssertEqual(contents.songIDs.count, genre.songCount, "\(genre.id): the counts shown until the songs arrive")
+                XCTAssertEqual(contents.albums.count, genre.albumCount, "\(genre.id): the counts shown until the songs arrive")
+                lines.append("\(genre.id) songs=\(contents.songIDs) albums=\(contents.albums.map(\.id))")
+            }
+            return lines.sorted()
+        }
         let detailLoaded = library.visibleGenres.map { genre in
-            "\(genre.id) songs=\(library.songIDs(forGenre: genre.id)) albums=\(library.albums(forGenre: genre.id).map(\.id))"
+            "\(genre.id) songs=\(library.songs(forGenre: genre.id).map(\.id)) albums=\(Self.pageOrder(library.albums(forGenre: genre.id)))"
         }.sorted()
 
         let before = try await releaseForReal(library)
@@ -44,11 +55,157 @@ final class LibraryPagesU6aReleasedTests: LibraryReleasedTwinTestCase {
         }
         let genres = try XCTUnwrap(list.readableGenres, "the page's catalog list arrives while released")
         XCTAssertEqual(picture(genres), genresLoaded, "the same genres, counts and card covers")
-        let detail = genres.map { genre in
-            "\(genre.id) songs=\(library.songIDs(forGenre: genre.id)) albums=\(library.albums(forGenre: genre.id).map(\.id))"
-        }.sorted()
-        XCTAssertEqual(detail, detailLoaded, "the genre pages' songs and albums")
+        let detailReleased = try await detail(genres)
+        XCTAssertEqual(detailReleased, detailLoaded, "the genre pages' songs and albums")
         assertNoLoadAndNoArrayRead(library, since: before, "genres while released")
+    }
+
+    /// 流派页的专辑次序:新的年份在前,同年按标题。
+    private static func pageOrder(_ albums: [Album]) -> [String] {
+        albums.sorted { lhs, rhs in
+            let years = (lhs.year ?? Int.min, rhs.year ?? Int.min)
+            if years.0 != years.1 { return years.0 > years.1 }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }.map(\.id)
+    }
+
+    /// 流派页在主线程外读到的歌与专辑,跟从整库歌曲逐首挑出来的一样:库内顺序、停用源里的不在、本机移除的不在。
+    func testGenrePageContentsMatchTheLibraryWithoutDisabledSourcesOrRemovedSongs() async throws {
+        let prefix = "u6a-genre-page"
+        func song(_ id: String, album: String?, year: Int?, source: String) -> Song {
+            Song(id: "\(prefix)-\(id)", title: "Harbour \(id)", albumTitle: album, artistName: "Mira", albumArtistName: "Mira",
+                 trackNumber: 1, duration: 200, fileFormat: .flac, filePath: "/Music/Mira/\(id).flac", sourceID: source,
+                 genre: "Pop", year: year)
+        }
+        let more = [
+            song("old", album: "Old Harbour", year: 1994, source: Self.sourceA),
+            song("paper", album: "Paper Boats", year: 2019, source: Self.sourceA),
+            song("ferry", album: "Night Ferry", year: 2019, source: Self.sourceA),
+            song("undated", album: "No Date", year: nil, source: Self.sourceA),
+            song("single", album: nil, year: 2020, source: Self.sourceA),
+            song("hidden", album: "Hidden Tides", year: 2024, source: Self.sourceB),
+        ]
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: more)
+        await library.waitForCatalogMirror()
+        let genreID = try XCTUnwrap(library.visibleGenres.first { $0.name == "Pop" }?.id)
+
+        func check(_ step: String) async throws -> GenreContents {
+            // 夹具里的「Rock/Pop」是另一个流派:按斜杠拆开要自己打开,默认不拆。
+            let expected = library.visibleSongs.filter { $0.genre == "Pop" }
+            let albumIDs = Set(expected.compactMap(\.albumID))
+            let read = await library.genreContentsOffTheMain(genreID)
+            let contents = try XCTUnwrap(read, step)
+            XCTAssertEqual(contents.songIDs, expected.map(\.id), "\(step): songs")
+            XCTAssertEqual(contents.albums.map(\.id), Self.pageOrder(library.visibleAlbums.filter { albumIDs.contains($0.id) }),
+                           "\(step): albums")
+            return contents
+        }
+        let all = try await check("everything")
+        XCTAssertTrue(all.songIDs.contains("\(prefix)-ferry"))
+        XCTAssertFalse(all.songIDs.contains { $0.hasSuffix("-hidden") || $0.contains("-blueb-") }, "the disabled source stays hidden")
+        let titles = all.albums.map(\.title)
+        XCTAssertEqual(Array(titles.prefix(2)), ["Night Ferry", "Paper Boats"])
+        XCTAssertEqual(Array(titles.suffix(2)), ["Old Harbour", "No Date"])
+
+        _ = try library.removeSongsFromThisDevice([try XCTUnwrap(library.storedSong(id: "\(prefix)-ferry"))])
+        XCTAssertFalse(library.deviceLocalExcludedSongIdentities.isEmpty)
+        await library.waitForCatalogMirror()
+        let remaining = try await check("after removing a song from this device")
+        XCTAssertEqual(remaining.songIDs, all.songIDs.filter { $0 != "\(prefix)-ferry" })
+
+        let unknown = await library.genreContentsOffTheMain("no-such-genre")
+        XCTAssertEqual(unknown?.songIDs, [], "an empty genre is an answer, not a failed read")
+        XCTAssertEqual(unknown?.albums.count, 0)
+    }
+
+    /// 一次还没答的读:页面在等,由用例决定什么时候答、答什么(nil:没读出来)。
+    @MainActor
+    private final class HeldReads {
+        private var waiting: [CheckedContinuation<[String]?, Never>] = []
+        private(set) var started = 0
+        var held: Int { waiting.count }
+
+        func read() async -> [String]? {
+            started += 1
+            return await withCheckedContinuation { waiting.append($0) }
+        }
+
+        func answer(_ value: [String]?) {
+            waiting.removeFirst().resume(returning: value)
+        }
+    }
+
+    /// 目录答得晚、第一次没答出来:一直是「还没读到」,自己再读,读到的空才是真的空;目录又变时旧内容留着,正在读的
+    /// 不被打断;离开页面就停,回来接着读。
+    func testAPageKeepsAskingUntilAnsweredAndKeepsItsContentWhileReadingAgain() async throws {
+        let prefix = "u6a-page"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await library.waitForCatalogMirror()
+        let reads = HeldReads()
+        let page = CatalogPageContent<[String]>(retryDelay: { _, _ in .milliseconds(20) })
+        func latest() -> CatalogPageKey { CatalogPageKey("pop", library: library) }
+        func open() -> Task<Void, Never> {
+            let key = page.taskKey(latest())
+            return Task { await page.load(key, latest: latest) { await reads.read() } }
+        }
+        func settle(_ step: String, _ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertTrue(condition(), step)
+        }
+        func change(_ index: Int) async {
+            library.addSongs([Song(id: "\(prefix)-new-\(index)", title: "Lantern \(index)", albumTitle: "Lanterns", artistName: "Mira",
+                                   trackNumber: index, duration: 200, fileFormat: .flac, filePath: "/Music/Lanterns/\(index).flac",
+                                   sourceID: Self.sourceA, genre: "Pop")], affectedSourceIDs: [Self.sourceA])
+            await library.waitForCatalogMirror()
+        }
+
+        let opened = latest()
+        let first = open()
+        try await settle("the first read starts") { reads.held == 1 }
+        XCTAssertNil(page.value(for: "pop"), "not read yet is not empty")
+        await change(1)
+        XCTAssertNotEqual(latest(), opened)
+        XCTAssertEqual(page.taskKey(latest()), opened, "a commit does not restart the read that is running")
+
+        reads.answer(nil)
+        try await settle("it asks again by itself") { reads.held == 1 && reads.started == 2 }
+        XCTAssertNil(page.value(for: "pop"), "a failed read is not an empty genre")
+        reads.answer([])
+        await first.value
+        XCTAssertEqual(page.value(for: "pop"), [], "an empty answer is an answer")
+        XCTAssertNil(page.value(for: "rock"), "never the content of another page")
+        XCTAssertEqual(page.loadedKey, latest(), "the retry read the current catalogue")
+        XCTAssertEqual(page.taskKey(latest()), latest())
+        await open().value
+        XCTAssertEqual(reads.started, 2, "coming back to the same catalogue reads nothing")
+
+        await change(2)
+        let second = open()
+        try await settle("the changed catalogue is read") { reads.held == 1 }
+        XCTAssertEqual(page.value(for: "pop"), [], "the content stays while a newer version is read")
+        reads.answer(["a"])
+        await second.value
+        XCTAssertEqual(page.value(for: "pop"), ["a"])
+
+        await change(3)
+        let left = open()
+        try await settle("reading before leaving") { reads.held == 1 }
+        left.cancel()
+        let returned = open()
+        try await settle("coming back reads again") { reads.held == 2 }
+        let reading = page.taskKey(latest())
+        await change(4)
+        reads.answer(["late"])
+        await left.value
+        XCTAssertEqual(page.value(for: "pop"), ["a"], "the page that went away does not store its answer")
+        XCTAssertEqual(page.taskKey(latest()), reading, "nor does it disturb the read of the page that came back")
+        reads.answer(["b"])
+        await returned.value
+        XCTAssertEqual(page.value(for: "pop"), ["b"])
+        XCTAssertEqual(page.taskKey(latest()), latest(), "the change made meanwhile is still to be read")
+        XCTAssertNotEqual(page.loadedKey, latest())
+        XCTAssertEqual(reads.held, 0)
     }
 
     func testAmbientSoundsAnswerFromTheCatalogWhileReleased() async throws {

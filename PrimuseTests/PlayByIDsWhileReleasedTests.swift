@@ -294,9 +294,11 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
             list.reset()
             let player = try makePlayer(library, "\(prefix)-\(UUID().uuidString.prefix(4))")
             let tapped = try XCTUnwrap(pageIDs.firstIndex { $0.hasSuffix("-m777") })
+            let genre = await library.genreContentsOffTheMain(genreID)
+            let genreSongIDs = try XCTUnwrap(genre).songIDs
             let requests: [(String, [String], Int, LargeQueueRequestOrder, Bool)] = [
                 ("songs page: tap a song", pageIDs, tapped, .rotatedToStart, false),
-                ("genre: play all", library.songIDs(forGenre: genreID), 0, .asGiven, true),
+                ("genre: play all", genreSongIDs, 0, .asGiven, true),
                 ("playlist group: play all", library.songIDs(forPlaylist: playlistID), 0, .asGiven, true),
             ]
             var result: [String: Planned?] = [:]

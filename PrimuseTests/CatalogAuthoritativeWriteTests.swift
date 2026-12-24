@@ -460,6 +460,61 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         XCTAssertTrue(LibraryCountsModel.hasLocalPodcastEpisodes(in: library))
     }
 
+    /// 改艺人名拆分规则不在主线程上把整座曲库改完:设置当场换上,行在后台一批一批改,连着改两次以最后一次为准。
+    func testArtistNameRulesRewriteTheStoredRowsInBatches() async throws {
+        let library = track(MusicLibrary(storageDirectory: try makeSubdirectory("artist-rules"), artistNameConfiguration: .defaultValue))
+        let songs = (0..<1_200).map {
+            Self.makeSong(id: "s\($0)", title: "T\($0)", artist: "Kai + Rin", albumArtist: nil,
+                          path: "/Music/\($0).flac", source: $0.isMultiple(of: 2) ? "source-a" : "source-b")
+        }
+        library.addSongs(songs, affectedSourceIDs: ["source-a", "source-b"])
+        await library.waitForCatalogMirror()
+        let before = try XCTUnwrap(library.song(id: "s0")?.artistID)
+
+        var split = ArtistNameConfiguration.defaultValue
+        split.separators.append("+")
+        library.updateArtistNameConfiguration(split)
+        XCTAssertEqual(library.artistNameConfiguration, split.normalized())
+        XCTAssertEqual(library.song(id: "s0")?.artistID, before, "the rows are rewritten later, not on this call")
+        library.updateArtistNameConfiguration(.defaultValue)
+        library.updateArtistNameConfiguration(split)
+        await library.waitForCatalogMirror()
+
+        var expected = songs[0]
+        MusicLibrary.fillDerivedIDs(&expected, configuration: split)
+        XCTAssertNotEqual(expected.artistID, before)
+        let stored = songs.map { library.song(id: $0.id)?.artistID }
+        XCTAssertEqual(Set(stored), [expected.artistID])
+        XCTAssertNotNil(library.visibleArtist(named: "Rin"))
+        XCTAssertTrue(library.pendingDerivedRowRefresh.isEmpty)
+    }
+
+    /// 改到一半 App 被结束:下次启动接着改完,不留一半按旧规则算的行。
+    func testAnInterruptedRowRewriteContinuesAtTheNextLaunch() async throws {
+        let dir = try makeSubdirectory("artist-rules-interrupted")
+        let song = Self.makeSong(id: "duo", title: "Harmony", artist: "Kai + Rin", albumArtist: nil, path: "/Music/duo.flac")
+        do {
+            let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+            library.addSongs([song], affectedSourceIDs: ["source-a"])
+            _ = await library.persistNowAndWait()
+            await library.stopCatalogMirror()
+        }
+        var interrupted = DerivedRowRefresh(regroups: true)
+        interrupted.mark("source-a", recomputesIDs: true)
+        let marker = dir.appendingPathComponent("library-derived-rows-pending.json")
+        try JSONEncoder().encode(interrupted).write(to: marker)
+
+        var split = ArtistNameConfiguration.defaultValue
+        split.separators.append("+")
+        let reopened = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: split))
+        await reopened.whenUsable()
+        await reopened.waitForCatalogMirror()
+        var expected = song
+        MusicLibrary.fillDerivedIDs(&expected, configuration: split)
+        XCTAssertEqual(reopened.song(id: "duo")?.artistID, expected.artistID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
     /// 歌词全文补索引每次退到后台起一趟、回来就停:下一趟从上次那一行接着走,不从第一首重来;那一行换了歌才从头。
     func testLyricsTextBackfillContinuesFromTheRowItReached() async throws {
         let suite = "primuse.lyricsTextBackfill.\(UUID().uuidString)"

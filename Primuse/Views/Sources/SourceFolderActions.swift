@@ -259,7 +259,7 @@ struct SourceFolderOperations {
     func delete(folder path: String, in source: MusicSource) async throws -> Int {
         let connector = sourceManager.connector(for: source)
         guard await connector.canMutateDirectories() else { throw SourceFolderMutationError.unsupported }
-        let songs = songs(under: path, in: source)
+        let songs = await catalogSongs(under: path, in: source)
         if let current = player.currentSong, songs.contains(where: { $0.id == current.id }) {
             await player.next()
         }
@@ -286,8 +286,8 @@ struct SourceFolderOperations {
     }
 
     /// 删除前给用户看的影响。
-    func deletionImpact(folder path: String, in source: MusicSource) -> SourceFolderDeletionImpact {
-        let songs = catalogSongs(under: path, in: source)
+    func deletionImpact(folder path: String, in source: MusicSource) async -> SourceFolderDeletionImpact {
+        let songs = await catalogSongs(under: path, in: source)
         let ids = Set(songs.map(\.id))
         let offline = songs.filter {
             sourceManager.offlineAudioSnapshotEntry(for: $0).state == .pinned
@@ -305,22 +305,21 @@ struct SourceFolderOperations {
         )
     }
 
-    func catalogSongs(under path: String, in source: MusicSource) -> [Song] {
-        library.catalogHost?.flushAuthoritativeWritesSync()
-        guard let catalog = library.catalogHost?.mirror.caughtUpCatalog else { return [] }
-        var matched: [Song] = []
-        try? catalog.forEachSong(.everything) { _, song in
-            if song.sourceID == source.id,
-               SourceFolderRelocationPolicy.relocatedPath(song.filePath, from: path, to: path) != nil {
-                matched.append(library.storedSong(id: song.id) ?? song)
+    /// 这个目录下的歌。整个源走一遍,在主线程外做;排队还没写进目录的改动算在内,不用等写完。
+    func catalogSongs(under path: String, in source: MusicSource) async -> [Song] {
+        if library.lookupOutsideTheModel == nil { _ = await library.catalogHost?.catchUpWithQueuedWrites() }
+        guard let lookup = library.lookupOutsideTheModel else { return [] }
+        let sourceID = source.id
+        let found = await Task.detached(priority: .userInitiated) { () -> [Song] in
+            var matched: [Song] = []
+            try? lookup.forEachSong(inSourceID: sourceID) { song in
+                if SourceFolderRelocationPolicy.relocatedPath(song.filePath, from: path, to: path) != nil {
+                    matched.append(song)
+                }
             }
-            return true
-        }
-        return matched
-    }
-
-    private func songs(under path: String, in source: MusicSource) -> [Song] {
-        catalogSongs(under: path, in: source)
+            return matched
+        }.value
+        return zip(library.admittingStoredSongs(found), found).map { $0 ?? $1 }
     }
 }
 
@@ -431,7 +430,7 @@ struct SourceFolderActionsModifier: ViewModifier {
                 SourceFolderDeleteSheet(
                     source: source,
                     folder: folder,
-                    impact: { operations.deletionImpact(folder: folder.path, in: currentSource) },
+                    impact: { await operations.deletionImpact(folder: folder.path, in: currentSource) },
                     perform: {
                         try await SourceFolderActionHold.run(library) {
                             try await operations.delete(folder: folder.path, in: currentSource)
@@ -509,8 +508,8 @@ extension View {
 private struct SourceFolderDeleteSheet: View {
     let source: MusicSource
     let folder: SourceFolderLocation
-    /// 在画的时候算(外面的占用把模型装回来之后才画)。
-    let impact: () -> SourceFolderDeletionImpact
+    /// 页面出来之后算一次,算好才能删(输文件夹名时不再每个字重算)。
+    let impact: () async -> SourceFolderDeletionImpact
     let perform: () async throws -> Int
     let onDeleted: () -> Void
 
@@ -518,9 +517,9 @@ private struct SourceFolderDeleteSheet: View {
     @State private var typedName = ""
     @State private var isDeleting = false
     @State private var errorMessage: String?
+    @State private var foundImpact: SourceFolderDeletionImpact?
 
     var body: some View {
-        let impact = impact()
         NavigationStack {
             List {
                 Section {
@@ -545,30 +544,7 @@ private struct SourceFolderDeleteSheet: View {
                 }
                 .listRowSeparator(.hidden)
 
-                Section {
-                    SourceFolderImpactRow(
-                        systemImage: "music.note.list",
-                        text: String(format: String(localized: "source_folder_delete_impact_songs_format"), impact.songCount)
-                    )
-                    if impact.offlineCount > 0 {
-                        SourceFolderImpactRow(
-                            systemImage: "arrow.down.circle",
-                            text: String(format: String(localized: "source_folder_delete_impact_offline_format"), impact.offlineCount)
-                        )
-                    }
-                    if impact.playlistCount > 0 {
-                        SourceFolderImpactRow(
-                            systemImage: "text.badge.minus",
-                            text: String(format: String(localized: "source_folder_delete_impact_playlists_format"), impact.playlistCount)
-                        )
-                    }
-                    if impact.isScanRoot {
-                        SourceFolderImpactRow(
-                            systemImage: "scope",
-                            text: String(localized: "source_folder_delete_impact_scan_root")
-                        )
-                    }
-                }
+                Section { SourceFolderImpactRows(impact: foundImpact) }
 
                 Section {
                     TextField(folder.title, text: $typedName)
@@ -614,10 +590,11 @@ private struct SourceFolderDeleteSheet: View {
             }
         }
         .interactiveDismissDisabled(isDeleting)
+        .task { foundImpact = await impact() }
     }
 
     private var canDelete: Bool {
-        !isDeleting && typedName.trimmingCharacters(in: .whitespacesAndNewlines) == folder.title
+        !isDeleting && foundImpact != nil && typedName.trimmingCharacters(in: .whitespacesAndNewlines) == folder.title
     }
 
     private func delete() {
@@ -633,6 +610,40 @@ private struct SourceFolderDeleteSheet: View {
                 errorMessage = error.localizedDescription
                 isDeleting = false
             }
+        }
+    }
+}
+
+private struct SourceFolderImpactRows: View {
+    /// nil:还在算。
+    let impact: SourceFolderDeletionImpact?
+
+    var body: some View {
+        if let impact {
+            SourceFolderImpactRow(
+                systemImage: "music.note.list",
+                text: String(format: String(localized: "source_folder_delete_impact_songs_format"), impact.songCount)
+            )
+            if impact.offlineCount > 0 {
+                SourceFolderImpactRow(
+                    systemImage: "arrow.down.circle",
+                    text: String(format: String(localized: "source_folder_delete_impact_offline_format"), impact.offlineCount)
+                )
+            }
+            if impact.playlistCount > 0 {
+                SourceFolderImpactRow(
+                    systemImage: "text.badge.minus",
+                    text: String(format: String(localized: "source_folder_delete_impact_playlists_format"), impact.playlistCount)
+                )
+            }
+            if impact.isScanRoot {
+                SourceFolderImpactRow(
+                    systemImage: "scope",
+                    text: String(localized: "source_folder_delete_impact_scan_root")
+                )
+            }
+        } else {
+            ProgressView().frame(maxWidth: .infinity)
         }
     }
 }

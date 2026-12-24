@@ -124,7 +124,8 @@ enum CatalogSidecarDeletion {
         guard SourceManager.sidecarDeletionSongIDs(deleting: [song], retaining: []).contains(song.id) else {
             return false
         }
-        library.catalogHost?.flushAuthoritativeWritesSync()
+        // 刚扫进来的歌还没写进目录时看不出它们也在用这份歌词、封面:写完再问,等不到就留着文件。
+        if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() { return false }
         guard let reader = LibraryCatalogAccess.reader(for: library) else { return false }
         let targetID = song.id
         let targetSourceID = song.sourceID

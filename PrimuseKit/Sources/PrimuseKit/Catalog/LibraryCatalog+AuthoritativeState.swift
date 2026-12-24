@@ -416,36 +416,42 @@ extension LibraryCatalog {
         batchSize: Int = 1_000,
         _ body: ([Song]) throws -> Bool
     ) throws {
-        let limit = min(max(1, batchSize), LibraryScale.maxMaterializedRows)
-        var lastRowid: Int64 = 0
-        while true {
-            var batch: [Song] = []
-            var nextLastRowid = lastRowid
-            try autoreleasepool { try reader.read { db in
-                guard let sourceKey = try Int64.fetchOne(
-                    db,
-                    sql: "SELECT key FROM source WHERE id = ?",
-                    arguments: [sourceID]
-                ) else { return }
-                let rows = try Row.fetchCursor(
-                    db,
-                    sql: """
-                        SELECT \(LibraryCatalogSongCodec.selectColumns) \(LibraryCatalogSongCodec.selectFrom)
-                        WHERE song.sourceKey = ? AND song.rowid > ? ORDER BY song.rowid LIMIT ?
-                        """,
-                    arguments: [sourceKey, lastRowid, limit]
-                )
-                while let row = try rows.next() {
-                    nextLastRowid = row[LibraryCatalogSongCodec.Column.rowid]
-                    batch.append(try LibraryCatalogSongCodec.decode(row))
-                }
-            } }
-            guard !batch.isEmpty else { return }
-            let keepGoing = try autoreleasepool { try body(batch) }
-            guard keepGoing else { return }
-            lastRowid = nextLastRowid
-            if batch.count < limit { return }
+        var next: Int64? = 0
+        while let rowid = next {
+            let page = try songBatch(inSource: sourceID, after: rowid, limit: batchSize)
+            guard !page.songs.isEmpty, try autoreleasepool(invoking: { try body(page.songs) }) else { return }
+            next = page.next
         }
+    }
+
+    /// 同样的顺序,一次只给一批:`sourceID` 下行号大于 `rowid` 的歌,至多 `limit` 首;`next` 是下一批从哪儿接,nil 是没有了。
+    /// 两批之间要等别的事(写入落库、在后台歇一会儿)的那种用。
+    public func songBatch(
+        inSource sourceID: String, after rowid: Int64, limit: Int
+    ) throws -> (songs: [Song], next: Int64?) {
+        let limit = min(max(1, limit), LibraryScale.maxMaterializedRows)
+        var batch: [Song] = []
+        var last = rowid
+        try autoreleasepool { try reader.read { db in
+            guard let sourceKey = try Int64.fetchOne(
+                db,
+                sql: "SELECT key FROM source WHERE id = ?",
+                arguments: [sourceID]
+            ) else { return }
+            let rows = try Row.fetchCursor(
+                db,
+                sql: """
+                    SELECT \(LibraryCatalogSongCodec.selectColumns) \(LibraryCatalogSongCodec.selectFrom)
+                    WHERE song.sourceKey = ? AND song.rowid > ? ORDER BY song.rowid LIMIT ?
+                    """,
+                arguments: [sourceKey, rowid, limit]
+            )
+            while let row = try rows.next() {
+                last = row[LibraryCatalogSongCodec.Column.rowid]
+                batch.append(try LibraryCatalogSongCodec.decode(row))
+            }
+        } }
+        return (batch, batch.count < limit ? nil : last)
     }
 }
 

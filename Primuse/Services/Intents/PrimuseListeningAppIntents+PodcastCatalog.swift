@@ -325,7 +325,7 @@ extension AppServices {
     ) -> PodcastIntentPlan? {
         var songs: [Song] = []
         if let host = library.catalogHost {
-            host.flushAuthoritativeWritesSync()
+            host.flushAuthoritativeWritesBriefly()
             if let catalog = host.mirror.caughtUpCatalog,
                let fetched = try? catalog.readingOneVersion({ try Self.materializeShowSongs(showID: showID, in: $0) }).value {
                 let disabled = library.disabledPlaybackSourceIDs

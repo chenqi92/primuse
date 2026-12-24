@@ -142,11 +142,8 @@ struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     func songs(in library: MusicLibrary) -> [PrimuseKit.Song] {
         switch target {
         case .playlist(let id): library.playlistSongs(id)
-        case .smartPlaylist(let id):
-            // 曲库目录可读时是后台在目录上算好的那份(算好之前为空,算好后结果行跟着重画)。
-            library.smartPlaylists.first { $0.id == id }.map {
-                SmartPlaylistEngine.currentMatchedSongs($0, in: library, history: PlayHistoryStore.shared)
-            } ?? []
+        case .smartPlaylist:
+            songIDs(in: library).prefix(LibraryScale.maxMaterializedRows).compactMap { library.visibleSong(id: $0) }
         case .folder: folderSongIDs.compactMap { library.song(id: $0) }
         }
     }
@@ -157,10 +154,39 @@ struct SearchCollectionResult: Identifiable, Hashable, Sendable {
     func songIDs(in library: MusicLibrary) -> [String] {
         switch target {
         case .playlist(let id): library.songIDs(forPlaylist: id)
-        case .smartPlaylist(let id):
-            library.smartPlaylists.first { $0.id == id }
+        case .smartPlaylist:
+            smartPlaylist(in: library)
                 .map { SmartPlaylistEngine.currentMatchedSongIDs($0, in: library, history: PlayHistoryStore.shared) } ?? []
         case .folder: folderSongIDs
+        }
+    }
+
+    /// 同 `songIDs(in:)`,在主线程外取:智能歌单命中得多时要重新扫一遍整库。nil:曲库此刻答不了。
+    @MainActor
+    func resolvedSongIDs(in library: MusicLibrary) async -> [String]? {
+        switch target {
+        case .playlist(let id): return await library.playlistMemberIDsOffTheMain(id)
+        case .smartPlaylist:
+            guard let smart = smartPlaylist(in: library) else { return [] }
+            return await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: .shared)
+        case .folder: return await folder?.resolve() ?? []
+        }
+    }
+
+    @MainActor
+    func smartPlaylist(in library: MusicLibrary) -> SmartPlaylist? {
+        guard case .smartPlaylist(let id) = target else { return nil }
+        return library.smartPlaylists.first { $0.id == id }
+    }
+
+    /// 结果行上写的首数。只用数好的数,不为它把整张歌单的歌取出来。
+    @MainActor
+    func songCount(in library: MusicLibrary) -> Int {
+        switch target {
+        case .playlist(let id): library.playlistCountForDisplay(id)
+        case .smartPlaylist:
+            smartPlaylist(in: library).flatMap { SmartPlaylistEngine.summary($0, in: library, history: .shared)?.count } ?? 0
+        case .folder: folder?.count ?? 0
         }
     }
 }
@@ -416,13 +442,8 @@ struct SearchCollectionDetailView: View {
             }
         }
         .task(id: result.id) {
-            if let folder = result.folder {
-                let ids = await folder.resolve()
-                guard !Task.isCancelled else { return }
-                songIDs = ids
-            } else {
-                songIDs = result.songIDs(in: library)
-            }
+            guard let ids = await library.untilTheCatalogAnswers({ await result.resolvedSongIDs(in: library) }) else { return }
+            songIDs = ids
             if let initialLocation, consumedInitialLocationID != initialLocation.id {
                 consumedInitialLocationID = initialLocation.id
                 songLocation.locate(initialLocation.songID)

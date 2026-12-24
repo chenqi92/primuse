@@ -879,4 +879,63 @@ final class PacedCatalogRewriteTests: LibraryReleasedTwinTestCase {
         let covers = try await storedCovers(library)
         XCTAssertEqual(covers, 0)
     }
+
+    /// 扫描交来的写入积压着(这里让目录停着不写):界面、智能歌单、Siri 在主线程上最多等一小会儿,只等一次;
+    /// 专辑菜单、按 id 认歌一点也不等。放开之后照常写完。
+    func testReadersOnTheMainThreadDoNotWaitForAStalledCatalog() async throws {
+        let (library, _) = try await makeFilledLibrary()
+        let host = try XCTUnwrap(library.catalogHost)
+        let album = try XCTUnwrap(library.song(id: "\(Self.idPrefix)0")?.albumID.flatMap { library.visibleAlbum(id: $0) })
+        let categories = library.automaticReleaseCategories(for: album)
+        writer.holdNextWrite()
+        addTeardownBlock { [writer] in writer.resume() }
+        var edited = try XCTUnwrap(library.song(id: "\(Self.idPrefix)10"))
+        edited.lyricsFileName = "queued.lrc"
+        library.replaceSongs([edited])
+        XCTAssertGreaterThan(host.pendingWrites.pendingCount, 0, "fixture: the edit is still queued")
+
+        let started = ContinuousClock.now
+        XCTAssertFalse(host.flushAuthoritativeWritesBriefly(), "the write is held, so the wait ran out")
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - started, .milliseconds(200))
+        let later = ContinuousClock.now
+        for _ in 0..<50 { XCTAssertFalse(host.flushAuthoritativeWritesBriefly()) }
+        XCTAssertEqual(library.automaticReleaseCategories(for: album), categories)
+        let asked = [(edited.id, edited.title), ("another-device", "No Such Track")].map {
+            SongIdentity(songID: $0.0, title: $0.1, artistName: nil, duration: 1, cloudAccountID: nil, filePath: "")
+        }
+        XCTAssertEqual(SmartPlaylistEngine.resolveAIIdentities(asked, in: library).map(\.lyricsFileName), ["queued.lrc"])
+        XCTAssertLessThan(ContinuousClock.now - later, .seconds(2), "a reader waited for the held write")
+
+        writer.resume()
+        let caughtUp = await host.catchUpWithQueuedWrites()
+        XCTAssertTrue(caughtUp)
+        await library.waitForCatalogMirror()
+        XCTAssertTrue(host.flushAuthoritativeWritesBriefly(), "nothing is queued any more")
+        XCTAssertEqual(try host.mirror.caughtUpCatalog?.song(id: edited.id)?.lyricsFileName, "queued.lrc")
+    }
+
+    /// 按标题、路径找别的设备歌单里的歌:还在路上的改动算在内,与写进目录之后找到的一样。
+    func testIdentityCandidatesIncludeTheQueuedWrites() throws {
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("candidates.sqlite").path)
+        defer { catalog.close() }
+        func song(_ id: String, _ title: String) -> Song {
+            Song(id: id, title: title, artistName: "Singer", duration: 180, fileFormat: .flac,
+                 filePath: "/Music/\(id).flac", sourceID: Self.sourceA)
+        }
+        _ = try catalog.apply(upserts: [song("kept", "Harbour"), song("edited", "Harbour"), song("gone", "Harbour"), song("old", "Harbour")])
+        let pending = LibraryPendingSongWrites()
+        let lookup = LibraryCatalogSongLookup(catalog: catalog, pendingWrites: pending, rowCache: LibraryRowCache())
+        func found(titles: Set<String> = [], paths: Set<String> = []) throws -> [String] {
+            try XCTUnwrap(try lookup.identityCandidates(titles: titles, paths: paths)).songs.map(\.id)
+        }
+        XCTAssertEqual(try found(titles: ["Harbour"]), ["kept", "edited", "gone", "old"])
+
+        pending.record(upserts: [song("edited", "Lantern"), song("new", "Harbour")], deletingIDs: ["gone"])
+        pending.record(upserts: [], renaming: ["old": "moved"]) { $0 == "old" }
+        XCTAssertGreaterThan(pending.pendingCount, 0)
+        XCTAssertEqual(try found(titles: ["Harbour"]), ["kept", "moved", "new"])
+        XCTAssertEqual(try found(titles: ["Lantern"]), ["edited"])
+        XCTAssertEqual(try found(paths: ["/Music/new.flac", "/Music/gone.flac"]), ["new"])
+        XCTAssertNil(try lookup.identityCandidates(titles: ["Harbour"], paths: [], limit: 2), "too many to match against")
+    }
 }

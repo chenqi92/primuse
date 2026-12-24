@@ -873,18 +873,18 @@ final class LibraryReleaseCategoryIndexTests: XCTestCase {
     func testReleaseTagChangesPatchAllThreeMetadataWritePaths() async throws {
         let library = try await fixture()
         let album = try album(library)
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.album, .live])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.album, .live])
         var first = try XCTUnwrap(library.song(id: "release-0"))
         first.contentMetadata = nil
         library.replaceSong(first)
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.live])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.live])
         var second = try XCTUnwrap(library.song(id: "release-1"))
         second.contentMetadata = nil
         library.replaceSongs([second], maintenance: .deferred)
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.singleEP])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.singleEP])
         first.contentMetadata = SongContentMetadata(releaseType: "album")
         await library.replaceSongsPreparedOffMain([first], maintenance: .deferred)
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.album])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.album])
         let revision = library.releaseCategoryRevision
         let membership = library.releaseCategoryMembershipRevision
         library.updateLyricsText([first.id: "Unrelated lyrics"])
@@ -899,13 +899,13 @@ final class LibraryReleaseCategoryIndexTests: XCTestCase {
         let library = try await fixture()
         let album = try album(library)
         await library.updateDisabledSourceIDsInBackground(["secondary"])
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.album])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.album])
         await library.updateDisabledSourceIDsInBackground([])
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.album, .live])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.album, .live])
         await library.removeSongsForSource("primary")
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.live])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.live])
         await library.waitForPendingIndex()
-        XCTAssertEqual(library.automaticReleaseCategories(for: album), [.live])
+        XCTAssertEqual(library.settledAutomaticReleaseCategories(for: album), [.live])
     }
 
     func testManualChoiceFollowsRenamedAlbumAndResetRejectsPendingResult() async throws {

@@ -2038,7 +2038,7 @@ final class TVLibraryStateTests: XCTestCase {
         old.coverArtFileName = "/Old/cover.jpg"
         fixture.library.addSongs([old])
         fixture.library.toggleLiked(songID: old.id)
-        fixture.library.updateAutomaticArtistArtworkCatalog(SourceArtistArtworkCatalog(
+        await fixture.library.updateAutomaticArtistArtworkCatalogOffMain(SourceArtistArtworkCatalog(
             sourceID: fixture.source.id,
             index: [
                 "song": SourceSyncIndexedItem(stableKey: "song", path: old.filePath,

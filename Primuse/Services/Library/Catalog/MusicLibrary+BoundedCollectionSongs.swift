@@ -386,6 +386,20 @@ extension MusicLibrary {
         }
     }
 
+    /// `ids` 里全部可见的歌,先后不变、不在的跳过(智能歌单页、整张加进别的歌单):分段在主线程外读,一段至多
+    /// `LibraryScale.maxMaterializedRows` 首。以前在主线程上逐首按 id 读,命中几万首时页面几秒点不动。
+    /// nil:目录此刻答不了,或者任务取消了。
+    func everyVisibleSongOffTheMain(ids: [String]) async -> [Song]? {
+        var songs: [Song] = []
+        songs.reserveCapacity(ids.count)
+        for start in stride(from: 0, to: ids.count, by: LibraryScale.maxMaterializedRows) {
+            let page = Array(ids[start..<min(ids.count, start + LibraryScale.maxMaterializedRows)])
+            guard !Task.isCancelled, let read = await visibleSongsOffTheMain(ids: page) else { return nil }
+            songs.append(contentsOf: read)
+        }
+        return songs
+    }
+
     /// 按 `ids` 的先后读出不在停用源里的行,读够 `limit` 行就停;一批至多 `limit` 个 id(不少于 128 个)。
     private nonisolated static func firstVisibleRows(
         _ ids: [String], limit: Int, disabled: Set<String>, lookup: LibraryCatalogSongLookup

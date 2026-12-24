@@ -3212,6 +3212,8 @@ final class MusicLibrary {
     @ObservationIgnored private var didMigrateLegacyArtistIdentities = false
     var automaticArtistArtworkCatalogsBySource: [String: SourceArtistArtworkCatalog] = [:]
     @ObservationIgnored var automaticArtistArtworkCatalogRevision: UInt64 = 0
+    @ObservationIgnored var derivedRowRefresh: DerivedRowRefresh?
+    @ObservationIgnored var derivedRowRefreshTask: Task<Void, Never>?
     private(set) var artworkOverrideRevision: Int = 0
     var libraryReviewRevision: Int = 0
     private(set) var libraryInsightRevision: Int = 0
@@ -3400,7 +3402,7 @@ final class MusicLibrary {
     @ObservationIgnored var catalogAlbumArtistFoldersReceived = false
     @ObservationIgnored private var catalogSourceNames: [String: String]?
     @ObservationIgnored var catalogCollectionLookups = CatalogCollectionLookups()
-    @ObservationIgnored private var catalogByIDReadFailureCount = 0
+    @ObservationIgnored private(set) var catalogByIDReadFailureCount = 0
     @ObservationIgnored private(set) var catalogRequiresExternalSnapshotRetry = false
     @ObservationIgnored var unreportedExternalSnapshotFailure = false
 
@@ -3975,10 +3977,8 @@ extension MusicLibrary {
     }
 
     func automaticReleaseCategories(for album: Album) -> Set<AlbumReleaseCategory> {
-        _ = releaseCategoryRevision
-        if let host = catalogHost, host.pendingWrites.pendingCount > 0 {
-            host.flushAuthoritativeWritesSync()
-        }
+        // 菜单在界面里取:读目录此刻写着的,不等排队的写入;写进去之后修订号变了再取一次。
+        _ = (releaseCategoryRevision, catalogHost?.revisions.songs, catalogHost?.revisions.everything)
         if let catalog = catalogHost?.mirror.readableCatalog,
            let map = try? catalog.albumReleaseCategories(albumIDs: [album.id]),
            let categories = map[album.id] {
@@ -6025,12 +6025,10 @@ extension MusicLibrary {
         )
         markPortableSnapshotDirty()
         var remainingCounts = Dictionary(uniqueKeysWithValues: affectedSourceIDs.map { ($0, 0) })
-        if let host = catalogHost {
-            host.flushAuthoritativeWritesSync()
-            if let counts = try? host.mirror.caughtUpCatalog?.songCountsBySource(.everything) {
-                for id in affectedSourceIDs { remainingCounts[id] = counts[id] ?? 0 }
-                return remainingCounts
-            }
+        // 刚放回来的几首还在排队:数的时候把路上的算进去,不等积压写完。
+        if let counts = try? lookupOutsideTheModel?.songCountsBySource() {
+            for id in affectedSourceIDs { remainingCounts[id] = counts[id] ?? 0 }
+            return remainingCounts
         }
         for sourceID in affectedSourceIDs {
             remainingCounts[sourceID] = exactSongCount(forSourceID: sourceID)
@@ -7042,36 +7040,6 @@ extension MusicLibrary {
         return eligibleSongs.first(where: { $0.id == songID })
     }
 
-    /// Replaces one source's authoritative directory-artwork topology and
-    /// reapplies it to songs whose artist metadata is already known. Bare
-    /// first-scan rows are resolved later by `replaceSong(s)` after metadata
-
-    func updateAutomaticArtistArtworkCatalog(_ catalog: SourceArtistArtworkCatalog, isCompleteListing: Bool = true) {
-        if applyAutomaticArtistArtworkCatalogWithoutTheModel(catalog, isCompleteListing: isCompleteListing) {
-            return
-        }
-        if deferringUntilReady({ [weak self] in
-            self?.updateAutomaticArtistArtworkCatalog(catalog, isCompleteListing: isCompleteListing)
-        }) { return }
-        if let catalogHost, hasAuthoritativeCatalog {
-            _ = catalogHost.flushAuthoritativeWritesSync()
-            _ = applyAutomaticArtistArtworkCatalogWithoutTheModel(catalog, isCompleteListing: isCompleteListing)
-        }
-    }
-
-    func updateAutomaticArtistArtworkCatalogOffMain(
-        _ catalog: SourceArtistArtworkCatalog,
-        isCompleteListing: Bool = true,
-        applyFence: @MainActor () -> Bool = { true }
-    ) async {
-        if hasAuthoritativeCatalog,
-           await updateAutomaticArtistArtworkCatalogOffMainWithoutTheModel(
-               catalog, isCompleteListing: isCompleteListing, applyFence: applyFence
-           ) { return }
-        guard !Task.isCancelled, applyFence() else { return }
-        updateAutomaticArtistArtworkCatalog(catalog, isCompleteListing: isCompleteListing)
-    }
-
     func applyAutomaticArtistArtwork(to song: inout Song) {
         Self.applyAutomaticArtistArtwork(
             to: &song,
@@ -7369,12 +7337,6 @@ extension MusicLibrary {
         return (try? catalog.creditedAlbumIDs(artistID: artistID)) ?? []
     }
 
-    func songIDs(forGenre genreID: String) -> [String] {
-        _ = visibleSongCollectionRevision
-        if let ids = catalogGenreSongIDs(genreID) { return ids }
-        return genreSongs(genreID).map(\.id)
-    }
-
     func recommendationGenreGroups() -> @Sendable ([String]) -> [[String]] {
         let genres = catalogGenres()
         guard let host = catalogHost, host.revisions.isReadable, let catalog = host.mirror.readableCatalog else {
@@ -7388,29 +7350,6 @@ extension MusicLibrary {
                       let ids = try? catalog.songIDs(atRowids: Array(rowids)) else { return nil }
                 return ids.compactMap { $0 }
             }
-        }
-    }
-
-    func albums(forGenre genreID: String) -> [Album] {
-        _ = visibleAlbumsRevision
-        return genreAlbumsOutsideTheModel(genreID) ?? []
-    }
-
-    private func catalogGenreSongIDs(_ genreID: String) -> [String]? {
-        guard let host = catalogHost, host.revisions.isReadable, let catalog = host.mirror.readableCatalog else { return nil }
-        _ = host.revisions.songs
-        _ = host.revisions.membership
-        _ = host.revisions.everything
-        do {
-            let rowids = try catalog.genreSongRowList(genreID: genreID).rowids
-            let ids = try catalog.songIDs(atRowids: Array(rowids)).compactMap { $0 }
-            guard deviceLocalExcludedSongIdentities.isEmpty else {
-                return ids.filter { containsVisibleSong(id: $0) }
-            }
-            return ids
-        } catch {
-            plog("📚 genre songs catalog read failed (\(error))")
-            return nil
         }
     }
 
@@ -10358,9 +10297,6 @@ extension MusicLibrary {
             return catalogExactIDResolutionIndex(for: identities)
                 ?? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
         }
-        if let host = catalogHost, host.pendingWrites.pendingCount > 0 {
-            host.flushAuthoritativeWritesSync()
-        }
         guard let lookup = lookupOutsideTheModel else {
             return catalogExactIDResolutionIndex(for: identities)
                 ?? IdentityResolutionIndex(songIDByCloudPath: [:], titleCandidates: [:])
@@ -11304,6 +11240,7 @@ extension MusicLibrary {
             await validation.value
         }
         flushDeferredLibraryMaintenance(force: true)
+        await derivedRowRefreshTask?.value
         if let catalogHost {
             _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
             await reconcileDirtyAlbumIDsInCatalog()
@@ -15449,6 +15386,7 @@ extension MusicLibrary: LibraryCatalogOwner {
             await catalogHost.mirror.waitUntilIdle()
         }
         startCatalogIfNeeded()
+        await derivedRowRefreshTask?.value
         _ = await songStoreWriteTask?.value
         _ = await catalogHost.waitUntilAuthoritativeWritesCommitted()
         await catalogHost.mirror.waitUntilIdle()

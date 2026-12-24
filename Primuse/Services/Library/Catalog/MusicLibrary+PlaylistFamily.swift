@@ -557,7 +557,8 @@ extension MusicLibrary {
         disabledSourceIDs = ids
         resetDisabledSourceCaches()
         syncCatalogInputs()
-        catalogHost?.flushAuthoritativeWritesSync()
+        // 主线程上等不起扫描积压的写入:到点没写完时先按现在的目录刷新,写完目录再发一次变化。
+        catalogHost?.flushAuthoritativeWritesBriefly()
         catalogCollectionLookups = CatalogCollectionLookups()
         playlistCollectionRevision &+= 1
         spotlightIndexRevision &+= 1

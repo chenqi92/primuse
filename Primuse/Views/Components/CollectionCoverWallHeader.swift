@@ -15,6 +15,7 @@ struct CollectionCoverWallHeader<Fallback: View>: View {
     private let coverIDs: [String]
     private let coverSongs: [String: Song] // crash-pattern: allow library-array-property bounded distinct cover songs for collection header wall
     private let focusCoverID: String?
+    private let songsAreLoading: Bool
     private let wallHeight: CGFloat
     private let topInset: CGFloat
     private let fallback: Fallback
@@ -29,6 +30,7 @@ struct CollectionCoverWallHeader<Fallback: View>: View {
     /// - Parameters:
     ///   - songs: 集合里的歌，按页面上看到的顺序。只会扫前面一段。
     ///   - nowPlaying: 正在播放的歌。它的封面在这面墙里时会成为焦点。
+    ///   - songsAreLoading: 歌还没读到、多半铺得起一面墙：先按墙的版式放标题，封面到了再淡入。
     ///   - wallHeight: 墙面高度，含压在下沿的标题块。
     ///   - topInset: 页面让头图顶到屏幕上沿时状态栏加导航栏那一截。墙面往上多铺这么高，
     ///     返回键和工具栏按钮浮在墙上；为 0 时墙面从导航栏下面淡入。
@@ -38,6 +40,7 @@ struct CollectionCoverWallHeader<Fallback: View>: View {
         titleSymbol: String? = nil,
         songs: [Song],
         nowPlaying: Song?,
+        songsAreLoading: Bool = false,
         wallHeight: CGFloat,
         topInset: CGFloat = 0,
         @ViewBuilder fallback: () -> Fallback
@@ -45,6 +48,7 @@ struct CollectionCoverWallHeader<Fallback: View>: View {
         self.title = title
         self.subtitle = subtitle
         self.titleSymbol = titleSymbol
+        self.songsAreLoading = songsAreLoading
         self.wallHeight = wallHeight
         self.topInset = max(0, topInset)
         self.fallback = fallback()
@@ -62,7 +66,7 @@ struct CollectionCoverWallHeader<Fallback: View>: View {
     }
 
     private var showsWall: Bool {
-        CoverWallLayoutPolicy.prefersWall(distinctCoverCount: coverIDs.count)
+        songsAreLoading || CoverWallLayoutPolicy.prefersWall(distinctCoverCount: coverIDs.count)
     }
 
     /// 看不见、离开前台、开了「减弱动态效果」、低电量或机身发热时停在当前构图。

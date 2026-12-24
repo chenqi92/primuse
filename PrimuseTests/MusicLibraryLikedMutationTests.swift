@@ -1723,7 +1723,7 @@ final class MusicLibraryDerivedIndexRecoveryTests: XCTestCase {
         XCTAssertEqual(library.song(id: "server")?.artistArtworkFileName, "server/alpha.jpg")
 
         let revision = library.songMutationGenerationForMaintenance
-        library.updateAutomaticArtistArtworkCatalog(catalog)
+        await library.updateAutomaticArtistArtworkCatalogOffMain(catalog)
         XCTAssertEqual(library.songMutationGenerationForMaintenance, revision)
     }
 

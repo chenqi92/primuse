@@ -78,9 +78,8 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) -> [Song]? {
-        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
-            host.flushAuthoritativeWritesSync()
-        }
+        // AI 歌单按 id 认歌,路上的改动已经算在内;认不出时 `resolveAIIdentities` 自己等。
+        if smart.effectiveKind != .ai { waitBrieflyForQueuedWrites(in: library) }
         guard let inputs = inputs(for: smart, in: library, history: history) else {
             return computeMatch(smart, in: library, history: history)
         }
@@ -93,6 +92,12 @@ enum SmartPlaylistEngine {
         }
         library.smartPlaylistMatchCache[smart.id] = CacheEntry(inputs: inputs, songs: songs)
         return finalized(songs, smart: smart)
+    }
+
+    /// 这里在界面里、主线程上同步匹配:刚改的几首等它写进目录;扫描积压着几万首时不等,目录写完修订号变了再算。
+    static func waitBrieflyForQueuedWrites(in library: MusicLibrary) {
+        guard let host = library.catalogHost, host.pendingWrites.pendingCount > 0 else { return }
+        host.flushAuthoritativeWritesBriefly()
     }
 
     /// 随机排序在取用时才洗牌, 与原来每次匹配都重新洗一遍一致。
@@ -175,9 +180,6 @@ enum SmartPlaylistEngine {
         #if DEBUG
         if catalogEvaluationFailsForTesting { return nil }
         #endif
-        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
-            host.flushAuthoritativeWritesSync()
-        }
         if smart.effectiveKind == .ai {
             let identities = smart.aiConfiguration?.selections.map(\.identity) ?? []
             return resolveAIIdentities(identities, in: library)
@@ -315,7 +317,7 @@ enum SmartPlaylistEngine {
     ///
     /// 曲库目录可读时在主线程外流式匹配目录里的可见歌曲,结果与内存匹配相同(目录跟写内存有一小段
     /// 滞后,刚改的歌下一次才算进来,同 P2 的列表);按目录修订号与规则输入缓存。AI 歌单(按身份对回
-    /// 几十首)、目录读不了或读失败时照旧在内存里匹配。
+    /// 几十首)、目录读不了时照旧在内存里匹配;读失败时换句柄再读一次。
     static func matchedSongIDs(
         _ smart: SmartPlaylist,
         in library: MusicLibrary,
@@ -355,11 +357,29 @@ enum SmartPlaylistEngine {
                 try catalogMatch(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog)
             }
         } catch {
-            plog("🎯 SmartPlaylist '\(smart.name)' catalog match failed (\(error)); using the in-memory library")
-            return matchReportingFailure(smart, in: library, history: history)?.map(\.id)
+            plog("🎯 SmartPlaylist '\(smart.name)' catalog match failed (\(error)); reading the caught-up catalog once more")
+            return await rereadMatchedIDs(plan: plan, excludedSourceID: excludedSourceID, in: library)
+                .map { finalized(ids: $0, smart: smart) }
         }
         storeCatalogMatch(result, key: key, for: smart.id, in: library)
         return finalized(ids: result.ids, smart: smart)
+    }
+
+    /// 目录那一遍没读出来时再试一次:换 `computeMatch` 用的那个句柄,整库那一遍同样在主线程外做(以前退回主线程上
+    /// 同步再扫一遍整库,大曲库里界面几秒到几十秒动不了)。又读不出来给 nil。
+    private static func rereadMatchedIDs(
+        plan: EvaluationPlan, excludedSourceID: String?, in library: MusicLibrary
+    ) async -> [String]? {
+        #if DEBUG
+        if catalogEvaluationFailsForTesting { return nil }
+        #endif
+        guard let catalog = library.authoritativeCatalogLookup?.catalog
+            ?? library.lookupOutsideTheModel?.catalog
+            ?? library.catalogHost?.mirror.caughtUpCatalog else { return nil }
+        let result = try? await Task.detached(priority: .userInitiated) {
+            try catalogMatch(plan: plan, excludedSourceID: excludedSourceID, catalog: catalog)
+        }.value
+        return result?.ids
     }
 
     /// 要整份命中歌曲的页面(详情页)按它决定什么时候重取。
@@ -386,13 +406,13 @@ enum SmartPlaylistEngine {
         return .catalog(CatalogMatchKey(inputs: inputs, revisions: host.revisions))
     }
 
-    /// 命中的歌,给要整份歌曲的页面:按 `matchedSongIDs` 的 id 逐首取(与内存匹配给的歌相同)。
+    /// 命中的歌,给要整份歌曲的页面:按 `matchedSongIDs` 的 id 取(与内存匹配给的歌相同)。
     static func matchedSongs(
         _ smart: SmartPlaylist,
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) async -> [Song] {
-        await matchedSongIDs(smart, in: library, history: history).compactMap { library.visibleSong(id: $0) }
+        await library.everyVisibleSongOffTheMain(ids: await matchedSongIDs(smart, in: library, history: history)) ?? []
     }
 
     /// 同 `matchedSongs`,算不出来时给 nil(详情页据此给重试,而不是「没有歌」)。
@@ -401,7 +421,8 @@ enum SmartPlaylistEngine {
         in library: MusicLibrary,
         history: PlayHistoryStore
     ) async -> [Song]? {
-        await matchedSongIDsReportingFailure(smart, in: library, history: history)?.compactMap { library.visibleSong(id: $0) }
+        guard let ids = await matchedSongIDsReportingFailure(smart, in: library, history: history) else { return nil }
+        return await library.everyVisibleSongOffTheMain(ids: ids)
     }
 
     /// 这张智能歌单此刻会不会在曲库目录上匹配(规则歌单、目录可读)。
@@ -430,24 +451,29 @@ enum SmartPlaylistEngine {
         return MatchSummary(count: count, hasPlayable: entry.playableCount > 0)
     }
 
-    /// 同步要整份命中歌曲的地方(搜索结果的卡片与菜单、电视的歌单墙)。目录可读时给后台在目录上
-    /// 算好的那份(规则或曲库变了先给上次的、在后台重算;一次都没算过时为空),算好后读这里的界面
-    /// 跟着重画;结果太大没留 id、AI 歌单、目录读不了时同步在内存里匹配。
-    static func currentMatchedSongs(
+    /// 歌单卡片每次重画都要的首数,和封面、「有没有能放的」看的那几首(电视的歌单墙)。目录可读时取后台算好的那份
+    /// (规则或曲库变了先给上次的、在后台重算;一次都没算过时为空)。结果多到缓存没留整份 id 时只给前面几首:
+    /// 不为一张卡片在主线程上重新匹配一遍整库。AI 歌单、目录读不了时走内存匹配。
+    static func currentMatchCard(
         _ smart: SmartPlaylist,
         in library: MusicLibrary,
         history: PlayHistoryStore
-    ) -> [Song] {
+    ) -> MatchCard {
         guard smart.effectiveKind != .ai,
               let memoryInputs = inputs(for: smart, in: library, history: history),
               let host = library.catalogHost, host.revisions.isReadable else {
-            return match(smart, in: library, history: history)
+            let ids = match(smart, in: library, history: history).map(\.id)
+            return MatchCard(count: ids.count, songIDs: ids)
         }
         guard let entry = cachedCatalogMatch(smart, inputs: memoryInputs, host: host, in: library, history: history) else {
-            return []
+            return MatchCard(count: 0, songIDs: [])
         }
-        guard let ids = entry.ids else { return match(smart, in: library, history: history) }
-        return finalized(ids: ids, smart: smart).compactMap { library.visibleSong(id: $0) }
+        if let cached = entry.ids {
+            let ids = finalized(ids: cached, smart: smart)
+            return MatchCard(count: ids.count, songIDs: ids)
+        }
+        return MatchCard(count: min(max(0, smart.limit ?? Int.max), entry.matchedCount),
+                         songIDs: finalized(ids: entry.leadingIDs, smart: smart))
     }
 
     /// 缓存里这张歌单的目录匹配结果(可能是规则或曲库变了之前的那份);不是眼下这份时在后台重算一次,
@@ -474,7 +500,7 @@ enum SmartPlaylistEngine {
                 if library.smartPlaylistCatalogMatchRefreshes[smart.id] == key {
                     library.smartPlaylistCatalogMatchRefreshes[smart.id] = nil
                 }
-                // 读失败(走了内存)时不留结果,也不催界面重画:免得重画又排一次、一直转。
+                // 读失败时不留结果,也不催界面重画:免得重画又排一次、一直转。
                 if library.smartPlaylistCatalogMatchCache[smart.id]?.key == key {
                     library.smartPlaylistCatalogMatchRevision &+= 1
                 }
@@ -487,6 +513,17 @@ enum SmartPlaylistEngine {
         let count: Int
         let hasPlayable: Bool
     }
+
+    struct MatchCard: Equatable, Sendable {
+        let count: Int
+        // crash-pattern: allow song-id-collection-property 缓存留着整份时是整份(所有歌单合起来不超过 catalogMatchCachedIDLimit 首),否则至多 catalogMatchLeadingIDLimit 首
+        let songIDs: [String]
+        /// `songIDs` 是不是全部命中的歌。
+        var isComplete: Bool { songIDs.count >= count }
+    }
+
+    /// 没留整份 id 的歌单另外记着前面几首。
+    nonisolated static let catalogMatchLeadingIDLimit = 64
 
     /// 缓存里的 id 总数上限:超过时别的歌单只留曲数(下次要 id 时重新流式扫一遍),不常驻整份。
     nonisolated(unsafe) static var catalogMatchCachedIDLimit = 20_000 // 只在测试里改
@@ -501,6 +538,7 @@ enum SmartPlaylistEngine {
         let keepsIDs = result.ids.count <= catalogMatchCachedIDLimit
         cache[smartID] = CatalogCacheEntry(
             key: key, ids: keepsIDs ? result.ids : nil,
+            leadingIDs: Array(result.ids.prefix(catalogMatchLeadingIDLimit)),
             matchedCount: result.ids.count, playableCount: result.playableCount
         )
         var cachedIDs = cache.values.reduce(0) { $0 + ($1.ids?.count ?? 0) }
@@ -545,11 +583,13 @@ enum SmartPlaylistEngine {
         /// 随机排序时存的是没洗牌、没截断的结果;太多时不留(见 `catalogMatchCachedIDLimit`)。
         // crash-pattern: allow song-id-collection-property 所有歌单合起来不超过 catalogMatchCachedIDLimit 首
         let ids: [String]?
+        // crash-pattern: allow song-id-collection-property 至多 catalogMatchLeadingIDLimit 首
+        fileprivate let leadingIDs: [String]
         fileprivate let matchedCount: Int
         fileprivate let playableCount: Int
 
         fileprivate func droppingIDs() -> CatalogCacheEntry {
-            CatalogCacheEntry(key: key, ids: nil, matchedCount: matchedCount, playableCount: playableCount)
+            CatalogCacheEntry(key: key, ids: nil, leadingIDs: leadingIDs, matchedCount: matchedCount, playableCount: playableCount)
         }
     }
 
@@ -559,9 +599,7 @@ enum SmartPlaylistEngine {
     }
 
     private static func candidateSongs(in library: MusicLibrary) -> [Song] {
-        if let host = library.catalogHost, host.pendingWrites.pendingCount > 0 {
-            host.flushAuthoritativeWritesSync()
-        }
+        waitBrieflyForQueuedWrites(in: library)
         let bounded = library.catalogScopedSongs(.visible)
         #if os(tvOS)
         return bounded

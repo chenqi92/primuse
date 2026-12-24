@@ -11,7 +11,7 @@ struct SmartPlaylistMatchTaskID: Equatable {
 /// 算不出来(曲库读失败)时留着上一份好结果,只记下「失败」:没有好结果可显示时页面给重试,不说「没有匹配的歌」。
 final class SmartPlaylistMatchedCache {
     private var token: SmartPlaylistEngine.MatchToken?
-    // crash-pattern: allow library-array-property 这一张智能歌单命中的歌(详情页正显示的那一列)
+    // crash-pattern: allow library-array-property 详情页正显示的这一张智能歌单命中的歌,离开页面即放;命中得多时在主线程外分段读(everyVisibleSongOffTheMain)
     private(set) var songs: [Song] = []
     /// 存过一份(目录上的结果到了)。
     private(set) var hasLoaded = false

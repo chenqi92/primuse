@@ -72,6 +72,7 @@ struct PlaylistDetailView: View {
     @State private var songLocation = SongListLocation()
     @State private var consumedInitialLocationID: String?
     @State private var sortedSongsCache = PlaylistSortedSongsCache()
+    @State var rowsCache = PlaylistRowsCache()
     /// nil = 尚未选择；空串 = 用户选择了歌单顺序，不能用默认排序覆盖。
     @AppStorage var displaySortRawValue: String?
     /// 收藏的顺序就是收藏歌单的账：头部那颗心看它。
@@ -151,14 +152,11 @@ struct PlaylistDetailView: View {
         library.playlist(id: playlist.id)
     }
 
-    /// 歌单里存着的顺序 —— 手动重排改的是它,不跟随下面的显示排序。
-    private var storedSongs: [Song] { library.playlistSongs(playlist.id) }
-
     var isReorderingSongs: Bool { songOrderDraft != nil }
 
     private var reorderEntries: [MusicLibrary.PlaylistEntry] {
         guard let songOrderDraft else { return [] }
-        let entries = Dictionary(library.entries(forPlaylist: playlist.id).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let entries = Dictionary(playlistEntries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return songOrderDraft.ids.compactMap { entries[$0] }
     }
 
@@ -214,15 +212,15 @@ struct PlaylistDetailView: View {
     /// 整张歌单的行: 歌单顺序下置灰的占位留在原位; 选了别的排序时它们没有可比的
     /// 值, 统一排到最后。按加入先后排时占位也有自己的先后, 跟着整张一起倒, 置顶的仍在最上面。
     var orderedEntries: [MusicLibrary.PlaylistEntry] {
-        guard displaySortOrder != nil else { return library.entries(forPlaylist: playlist.id) }
+        guard displaySortOrder != nil else { return playlistEntries }
         if let newestFirst = addedOrderNewestFirst {
-            let entries = library.entries(forPlaylist: playlist.id)
+            let entries = playlistEntries
             guard newestFirst else { return entries }
             return PlaylistPinnedSongsPolicy.pinnedFirst(
                 Array(entries.reversed()), pinned: library.pinnedSongIDs(forPlaylist: playlist.id), id: \.id
             )
         }
-        let pending = library.entries(forPlaylist: playlist.id).filter {
+        let pending = playlistEntries.filter {
             if case .pending = $0 { return true }
             return false
         }
@@ -2294,7 +2292,7 @@ struct PlaylistDetailView: View {
     /// 服务器歌单没有置顶标记, 置顶就是在服务器上把这几首挪到最前(彼此先后不变), 列表换回歌单顺序才看得见。
     private func pinSongs(_ songIDs: [String]) {
         if !allowsManualMembership {
-            let entryIDs = library.entries(forPlaylist: playlist.id).map(\.id)
+            let entryIDs = playlistEntries.map(\.id)
             let listed = PlaylistMemberOrderPolicy.movingToTop(entryIDs, selected: songIDs)
             guard listed != entryIDs, reorderOnServer(listed) else { return }
             displaySortRawValue = ""

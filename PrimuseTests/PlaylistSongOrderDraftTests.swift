@@ -70,6 +70,53 @@ final class PlaylistSongOrderDraftTests: XCTestCase {
 }
 
 @MainActor
+final class PlaylistRowsCacheTests: XCTestCase {
+    /// 歌单页一次重画里只读一遍整张歌单;内容变了就重读;曲库此刻答不全的那次不记。
+    func testRowsAreReadOncePerContentAndAnIncompleteReadIsNotKept() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory, catalogMirroring: .enabled(startDelay: .zero))
+        library.addSongs(["a", "b", "c"].map {
+            Song(id: $0, title: $0, fileFormat: .mp3, filePath: "/Live/\($0).mp3", sourceID: "files")
+        }, affectedSourceIDs: ["files"])
+        await library.waitForCatalogMirror()
+        let playlist = library.createPlaylist(name: "Quay", songIDs: ["c", "a"])
+        let cache = PlaylistRowsCache()
+        var reads = 0
+        func key() -> PlaylistRowsCache.Key { .init(library: library, playlistID: playlist.id) }
+        func read() -> PlaylistRowsCache.Read {
+            reads += 1
+            return PlaylistRowsCache.read(library, playlistID: playlist.id)
+        }
+        func rows() -> [String] { cache.entries(for: key()) { read() }.map(\.id) }
+        func songs() -> [Song] { cache.songs(for: key()) { read() } }
+
+        let stored = library.entries(forPlaylist: playlist.id)
+        XCTAssertEqual(stored.count, 2)
+        let partial = cache.entries(for: key()) { (entries: Array(stored.prefix(1)), isComplete: false) }
+        XCTAssertEqual(partial.count, 1)
+        XCTAssertEqual(rows(), stored.map(\.id), "a read that could not answer everything is asked again")
+        XCTAssertEqual(songs().map(\.id), library.playlistSongs(playlist.id).map(\.id))
+        _ = rows()
+        XCTAssertEqual(reads, 1, "one read serves every use of the same content")
+
+        library.add(songID: "b", toPlaylist: playlist.id)
+        XCTAssertEqual(Set(songs().map(\.id)), ["a", "b", "c"])
+        XCTAssertEqual(rows(), library.entries(forPlaylist: playlist.id).map(\.id))
+        XCTAssertTrue(library.pinSongs(["b"], inPlaylist: playlist.id))
+        XCTAssertEqual(rows().first, "b", "pinning moves the song up at once")
+        var renamed = try XCTUnwrap(library.song(id: "a"))
+        renamed.title = "Mooring"
+        library.replaceSong(renamed)
+        XCTAssertTrue(songs().contains { $0.title == "Mooring" }, "an edited song is read again")
+        library.updateDisabledSourceIDs(["files"])
+        XCTAssertTrue(songs().isEmpty, "songs of a source that was switched off leave at once")
+        await library.stopCatalogMirror()
+    }
+}
+
+@MainActor
 final class FolderPlaylistSongOrderTests: XCTestCase {
     private let source = MusicSource(id: "files", name: "Files", type: .local, extraConfig: "[\"/\"]")
 

@@ -320,7 +320,7 @@ struct TVPlaylistCard: View {
             .contextMenu {
                 TVDeferredMenuContent {
                     Button("medley_play_selection", systemImage: "shuffle") {
-                        pendingMedleyIDs = store.medleyPlaylistSongIDs(playlist)
+                        Task { pendingMedleyIDs = await store.playlistTrackIDsOffTheMain(playlist) }
                     }
                     .disabled(!store.canPlayMedley(playlist: playlist))
                     if store.canEditPlaylistDescription(playlist)

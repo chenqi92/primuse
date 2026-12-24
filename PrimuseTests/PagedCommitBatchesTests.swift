@@ -23,6 +23,8 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         ScanService.pagedPreviewLibrarySongCountForTesting = nil
         ScanService.continuedProcessingHeartbeatIntervalForTesting = nil
         ScanService.pagedPreviewPublishesForTesting = nil
+        ScanService.intermediateCommitBacklogLimitForTesting = nil
+        LibraryCatalogHost.authoritativeWriteHookForTesting = nil
         ConnectorScanner.dateAddedForNewRowsForTesting = nil
         // 扫描结束时，暂存页的清理仍可能在后台占用同一临时目录。
         await withCheckedContinuation { finished in
@@ -618,6 +620,32 @@ final class PagedCommitBatchesTests: IncomingRowsTwinTestCase {
         XCTAssertNil(coalescedRig.scan.pagedPreviewBuffers[server.id], "nothing is left pending after the walk")
     }
 
+    /// 目录写得慢:第一页照交,没写进去的过了上限,下一页就等目录写下去再交;放开之后走完,一首不少。
+    func testAWalkWaitsForASlowCatalogBeforeHandingOverTheNextPage() async throws {
+        let gate = CatalogWriteGate()
+        LibraryCatalogHost.authoritativeWriteHookForTesting = { gate.pass() }
+        let scenario = try await makeFourChangedPagesScenario("s2-backlog")
+        let library = try await launchTrio(scenario.storage, "s2-backlog").released
+        try await waitUntilSmallStateIsWritable(library)
+        ScanService.intermediateCommitBacklogLimitForTesting = 0
+        // 每次交付时目录是不是还停着。第一次交付之前关上,一秒后在别的线程放开。
+        var closedAtPublishes: [Bool] = []
+        ScanService.pagedPreviewPublishesForTesting = { _ in
+            if closedAtPublishes.isEmpty {
+                gate.close()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1) { gate.open() }
+            }
+            closedAtPublishes.append(gate.isClosed)
+        }
+        let rig = makeRig(
+            "s2-backlog", items: scenario.nextItems, enriches: true, library: library, server: scenario.server, capsPageWidth: true
+        )
+        try await runScan(rig, server: scenario.server, library: library)
+        XCTAssertEqual(closedAtPublishes, [true, false, false, false], "pages two to four waited for the catalog")
+        let missing = scenario.nextItems.filter { library.visibleSong(id: "\(scenario.server.id)-\($0.itemID)") == nil }
+        XCTAssertEqual(missing.map(\.itemID), [], "every row landed")
+    }
+
     /// 让指定页一直不回来。默认卡在第四页，第一页已经交了，第二、三页攒着。
     private func startWalkHeldAtThePageThatDoesNotReturn(
         _ name: String, blockAtOffset: Int = 15, onStart: (ScanService, String) -> Void = { _, _ in }
@@ -774,6 +802,16 @@ private final class RecordingContinuation: ScanBackgroundContinuation {
     func finish(scanCompleted: Bool) { isGranted = false }
 }
 #endif
+
+/// 目录每次落一笔写入之前过这里,关上时停住。
+private final class CatalogWriteGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var closed = false
+    var isClosed: Bool { condition.withLock { closed } }
+    func close() { condition.withLock { closed = true } }
+    func open() { condition.withLock { closed = false; condition.broadcast() } }
+    func pass() { condition.withLock { while closed { condition.wait() } } }
+}
 
 private final class CompareCounter: @unchecked Sendable {
     private let lock = NSLock()

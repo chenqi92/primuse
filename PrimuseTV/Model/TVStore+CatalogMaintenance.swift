@@ -19,13 +19,6 @@ extension TVStore {
         return (try? caughtUpCatalog?.songCount(.source(sourceID))) ?? 0
     }
 
-    func forEachStoredSongInSource(_ sourceID: String, _ body: (Song) -> Bool) {
-        guard let catalog = caughtUpCatalog else { return }
-        try? catalog.forEachSong(.source(sourceID)) { _, song in
-            body(song)
-        }
-    }
-
     func storedSongsInSource(_ sourceID: String) async throws -> ([Song], [String: String]) {
         guard await library.settledServerSyncRead() != nil, let catalog = caughtUpCatalog else {
             throw LibraryCatalogReaderError.unavailable
@@ -332,32 +325,19 @@ extension TVStore {
         )
         guard !tvIDByFile.isEmpty else { return }
         let sourceIDs = locallyScannedSourceIDs.sorted()
-        let replacements: [String: String]
-        if let catalog = caughtUpCatalog {
-            replacements = await Task.detached(priority: .userInitiated) {
-                var matched: [String: String] = [:]
-                for sourceID in sourceIDs {
-                    try? catalog.forEachSong(.source(sourceID)) { _, song in
-                        if let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id {
-                            matched[song.id] = tvID
-                        }
-                        return true
-                    }
-                }
-                return matched
-            }.value
-        } else {
+        guard let catalog = caughtUpCatalog else { return }
+        let replacements = await Task.detached(priority: .userInitiated) {
             var matched: [String: String] = [:]
             for sourceID in sourceIDs {
-                forEachStoredSongInSource(sourceID) { song in
+                try? catalog.forEachSong(.source(sourceID)) { _, song in
                     if let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id {
                         matched[song.id] = tvID
                     }
                     return true
                 }
             }
-            replacements = matched
-        }
+            return matched
+        }.value
         guard !replacements.isEmpty, await library.remapSongIDsInBackground(replacements) else { return }
         applySongIDReplacements(replacements, remapLibrary: false)
         plog("TVStore: matched \(replacements.count) phone rows to TV-scanned files after sync")
@@ -491,44 +471,50 @@ extension TVStore {
     func serverFavoriteMatchedSongIDs(
         snapshot: ServerFavoriteSnapshot,
         source: MusicSource
-    ) -> [String] {
-        guard let catalog = caughtUpCatalog else { return [] }
+    ) async -> [String]? {
+        guard let catalog = caughtUpCatalog else { return nil }
         let favorites = Set(snapshot.itemIDs)
-        let isComplete = snapshot.isComplete
-        let sourceType = source.type
-        var matched: [String] = []
-        try? catalog.forEachSongIdentity(.source(source.id)) { _, id, filePath in
-            if !isComplete, library.isLiked(songID: id) {
-                matched.append(id)
-                return true
+        let kept = snapshot.isComplete ? [] : library.likedSongIDSnapshot()
+        let sourceID = source.id, sourceType = source.type
+        return await Task.detached(priority: .utility) { () -> [String]? in
+            var matched: [String] = []
+            do {
+                try catalog.forEachSongIdentity(.source(sourceID)) { _, id, filePath in
+                    if kept.contains(id) || ServerFavoriteWritebackPolicy.songID(
+                        fromConnectorPath: filePath, sourceType: sourceType
+                    ).map(favorites.contains) == true {
+                        matched.append(id)
+                    }
+                    return true
+                }
+            } catch {
+                return nil
             }
-            if ServerFavoriteWritebackPolicy.songID(
-                fromConnectorPath: filePath, sourceType: sourceType
-            ).map(favorites.contains) == true {
-                matched.append(id)
-            }
-            return true
-        }
-        return matched
+            return matched
+        }.value
     }
 
     func containerCodecCandidateSongIDs(
         for source: MusicSource,
         unreadableIDs: Set<String>
-    ) -> [String] {
-        var ids: [String] = []
-        forEachStoredSongInSource(source.id) { song in
-            if Self.needsContainerCodecRead(song, sourceType: source.type),
-               ContainerAudioCodecPolicy.catalogBitRateWarrantsHeaderRead(
-                   bitRateKbps: song.bitRate,
-                   container: song.fileFormat
-               ),
-               !unreadableIDs.contains(song.id) {
-                ids.append(song.id)
+    ) async -> [String] {
+        guard let catalog = caughtUpCatalog else { return [] }
+        let sourceID = source.id, sourceType = source.type
+        return await Task.detached(priority: .utility) { () -> [String] in
+            var ids: [String] = []
+            try? catalog.forEachSong(.source(sourceID)) { _, song in
+                if Self.needsContainerCodecRead(song, sourceType: sourceType),
+                   ContainerAudioCodecPolicy.catalogBitRateWarrantsHeaderRead(
+                       bitRateKbps: song.bitRate,
+                       container: song.fileFormat
+                   ),
+                   !unreadableIDs.contains(song.id) {
+                    ids.append(song.id)
+                }
+                return true
             }
-            return true
-        }
-        return ids
+            return ids
+        }.value
     }
 
     func fetchAutoContinuationSongIDs(
@@ -552,6 +538,20 @@ extension TVStore {
     func smartPlaylistMatchedSongIDs(for playlistID: String) -> [String] {
         guard let sp = library.smartPlaylists.first(where: { $0.id == playlistID }) else { return [] }
         return SmartPlaylistEngine.currentMatchedSongIDs(sp, in: library, history: .shared)
+    }
+
+    /// 同 `playlistTrackIDs`,智能歌单在主线程外匹配:命中得多时缓存没留整份 id,要重新扫一遍整库。
+    func playlistTrackIDsOffTheMain(_ playlist: TVPlaylist) async -> [String] {
+        guard playlist.kind == .smart else { return playlistTrackIDs(playlist) }
+        guard let sp = library.smartPlaylists.first(where: { $0.id == playlist.id }) else { return [] }
+        return await SmartPlaylistEngine.matchedSongIDs(sp, in: library, history: .shared)
+    }
+
+    /// 长按菜单里「混音播放」亮不亮。缓存里只有前面几首、那几首都不能进混音时照样亮着:后面还有没看过的。
+    func canPlaySmartMedley(_ playlist: TVPlaylist) -> Bool {
+        guard let sp = library.smartPlaylists.first(where: { $0.id == playlist.id }) else { return false }
+        let card = SmartPlaylistEngine.currentMatchCard(sp, in: library, history: .shared)
+        return !card.isComplete || canPlayMedley(songIDs: card.songIDs)
     }
 
     #if DEBUG

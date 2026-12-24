@@ -432,6 +432,77 @@ final class DetailPagesCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertTrue(text.contains("港湾夜行"), "Expected popular song row after async catalog load, got: \(text)")
     }
 
+    /// 流派页在目录还没答出来时:名字和卡片上那两个数先摆着,不说「没有歌曲」;目录能答了自己接着读,歌就出来了;
+    /// 读到的是空的才说没有。
+    func testGenrePageWaitsForTheCatalogBeforeShowingSongsOrSayingThereAreNone() async throws {
+        let songs = (1...5).map { index in
+            Song(id: "genre-page-\(index)", title: "纸船夜航 \(index)", albumTitle: "潮汐集", artistName: "林岸", albumArtistName: "林岸",
+                 trackNumber: index, duration: 210, fileFormat: .flac, filePath: "/Music/林岸/潮汐集/\(index).flac",
+                 sourceID: Self.sourceA, genre: "海港民谣", year: 2025)
+        }
+        let (library, _) = try makeLaunchedTwin("genre-page", songs: songs)
+        _ = try await releaseForReal(library)
+        let genre = try XCTUnwrap(library.visibleGenres.first { $0.name == "海港民谣" })
+        let catalog = try XCTUnwrap(library.catalogHost)
+        let sources = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: sources) }
+        func open(_ genre: LibraryGenre) throws -> UIWindow {
+            let services = AppServices.shared
+            return try host(
+                NavigationStack { GenreDetailView(genre: genre) }
+                    .environment(library)
+                    .environment(SourceManager(sourcesProvider: { [] }))
+                    .environment(SourcesStore(storageDirectoryURL: sources))
+                    .environment(services.playerService)
+                    .environment(services.metadataBackfill)
+                    .environment(services.musicIntelligence)
+                    .environment(services.scraperService)
+                    .environment(services.scraperSettingsStore)
+                    .environment(services.playbackSettingsStore)
+                    .environment(services.themeService)
+                    .environment(CoverTintProvider())
+                    .environment(services.batchRemoval)
+                    .environment(\.locale, Locale(identifier: "zh-Hans"))
+                    .environment(\.colorScheme, .light)
+            )
+        }
+        func text(in window: UIWindow, until shown: String) async throws -> String {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while true {
+                try await Task.sleep(for: .milliseconds(400))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let text = try recognizeText(image)
+                if text.contains(shown) || ContinuousClock.now >= deadline {
+                    add(XCTAttachment(image: image))
+                    return text
+                }
+            }
+        }
+
+        // 镜像给不出目录,修订号却说可读:这时的读都答不了。
+        catalog.mirror.setReadable(false)
+        defer { catalog.mirror.setReadable(true) }
+        try await waitUntil("the catalogue stops answering") { !catalog.revisions.isReadable }
+        catalog.revisions.setReadable(true)
+        let window = try open(genre)
+        defer { unhost(window) }
+        let waiting = try await text(in: window, until: "海港民谣")
+        XCTAssertTrue(waiting.contains("海港民谣"), waiting)
+        XCTAssertFalse(waiting.contains("没有歌曲") || waiting.contains("纸船夜航"), waiting)
+
+        catalog.mirror.setReadable(true)
+        let loaded = try await text(in: window, until: "纸船夜航")
+        XCTAssertTrue(loaded.contains("纸船夜航"), loaded)
+        XCTAssertFalse(loaded.contains("没有歌曲"), loaded)
+
+        let empty = try open(LibraryGenre(id: "no-such-genre", name: "空港", songCount: 0, albumCount: 0, representativeSongIDs: []))
+        defer { unhost(empty) }
+        let nothing = try await text(in: empty, until: "没有歌曲")
+        XCTAssertTrue(nothing.contains("没有歌曲"), nothing)
+    }
+
     private func renderHosted<V: View>(_ view: V, size: CGSize) async throws -> UIImage {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

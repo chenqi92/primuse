@@ -310,6 +310,43 @@ final class SearchExperienceTests: XCTestCase {
         XCTAssertFalse(allLiked.canPlay)
     }
 
+    /// 搜到的歌单那一行:能不能放、是不是都喜欢了看出来就停,看不见的歌不算;整组歌点了才取。
+    func testPlaylistResultStopsLookingAsSoonAsItKnowsAndReadsTheSongsOnlyWhenAsked() async throws {
+        let songs = (0..<6).map { i in
+            Song(id: "row-\(i)", title: "Tide \(i)", artistName: "Harbour Choir", fileFormat: .flac,
+                 filePath: "/Tide/\(i).flac", sourceID: "source")
+        }
+        let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ids = songs.map(\.id)
+        var reads: [String] = []
+        func status(_ ids: [String], liked: Set<String>) -> SearchFolderSelection.Status {
+            reads = []
+            return SearchFolderSelection.status(of: ids, liked: liked) { reads.append($0); return byID[$0] }
+        }
+        XCTAssertEqual(status(ids, liked: []), .init(canPlay: true, allLiked: false))
+        XCTAssertEqual(reads, ["row-0"])
+        XCTAssertEqual(status(ids, liked: Set(ids)), .init(canPlay: true, allLiked: true))
+        XCTAssertEqual(reads, ["row-0"])
+        XCTAssertEqual(status(["gone"] + ids, liked: Set(ids)), .init(canPlay: true, allLiked: true), "a hidden song does not count")
+        XCTAssertEqual(status(ids, liked: Set(ids.dropLast())), .init(canPlay: true, allLiked: false))
+        XCTAssertEqual(reads, ["row-0", "row-5"])
+        XCTAssertEqual(status([], liked: []), .init(canPlay: false, allLiked: false))
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MusicLibrary(storageDirectory: directory)
+        library.addSongs(songs, affectedSourceIDs: ["source"])
+        await library.waitForPendingIndex()
+        let playlist = library.createPlaylist(name: "Low tide", songIDs: Array(ids.reversed()))
+        let result = SearchCollectionResult(target: .playlist(playlist.id), title: playlist.name, detail: "")
+        let resolved = await library.untilTheCatalogAnswers { await result.resolvedSongIDs(in: library) }
+        XCTAssertEqual(resolved, library.songIDs(forPlaylist: playlist.id))
+        let read = await library.untilTheCatalogAnswers { await library.everyVisibleSongOffTheMain(ids: Array(ids.reversed()) + ["gone"]) }
+        XCTAssertEqual(read?.map(\.id), Array(ids.reversed()))
+        for _ in 0..<200 where result.songCount(in: library) != ids.count { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(result.songCount(in: library), ids.count)
+    }
+
     func testFolderBatchResolvesServerItemsInBoundedPagesAndPreservesOrder() throws {
         let ids = (0..<1_025).map { "s-\($0)" }
         let batch = BatchAddToPlaylistSheet.FolderBatch(sourceID: "cloud", ids: ids)

@@ -2796,7 +2796,7 @@ struct StorageManagementView: View {
                 }
                 if backfill.failedCount > 0 {
                     Button {
-                        backfill.retryFailed()
+                        Task { await backfill.retryFailed() }
                     } label: {
                         Label(
                             String(format: String(localized: "backfill_retry_failed"), backfill.failedCount),

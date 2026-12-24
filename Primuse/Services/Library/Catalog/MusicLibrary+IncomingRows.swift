@@ -828,36 +828,6 @@ extension MusicLibrary {
         hasher.combine(artistNameConfiguration)
         return UInt64(bitPattern: Int64(hasher.finalize()))
     }
-
-    func genreAlbumsOutsideTheModel(_ genreID: String) -> [Album]? {
-        guard let host = catalogHost, host.revisions.isReadable,
-              host.pendingWrites.answersLikeMemory, let catalog = host.mirror.caughtUpCatalog else { return nil }
-        _ = host.revisions.songs
-        _ = host.revisions.membership
-        _ = host.revisions.everything
-        _ = host.revisions.albums
-        let page = LibraryScale.maxMaterializedRows
-        do {
-            let rowids = Array(try catalog.genreSongRowList(genreID: genreID).rowids)
-            var seen = Set<String>()
-            var albumIDs: [String] = []
-            for start in stride(from: 0, to: rowids.count, by: page) {
-                for raw in try catalog.albumIDs(atRowids: Array(rowids[start..<min(rowids.count, start + page)])) {
-                    guard let albumID = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !albumID.isEmpty, seen.insert(albumID).inserted else { continue }
-                    albumIDs.append(albumID)
-                }
-            }
-            var albums: [Album] = []
-            for start in stride(from: 0, to: albumIDs.count, by: page) {
-                albums += try catalog.albums(visibleIDs: albumIDs[start..<min(albumIDs.count, start + page)])
-            }
-            return albums
-        } catch {
-            noteCatalogByIDReadFailure(error)
-            return nil
-        }
-    }
 }
 
 /// 落地要读的那一份:交来的 id 在曲库里存着的行(带目录行号)、要剪掉的行(库内顺序)、要换到另一份的歌单成员的候选。

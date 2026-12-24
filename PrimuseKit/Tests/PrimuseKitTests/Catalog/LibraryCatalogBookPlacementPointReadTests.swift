@@ -112,4 +112,58 @@ struct LibraryCatalogBookPlacementPointReadTests {
         #expect(overLimitSongs == nil)
         #expect(missingBookSongs == [])
     }
+
+    /// 首页听歌排行、听歌报告、歌手页在主线程上按名字找一张专辑、一位艺人,专辑菜单按 id 问一张的发行类别。
+    @Test("Album and artist lookups by name answer while both pooled readers are held, the same as in the pool")
+    func nameLookupsDoNotWaitForThePool() throws {
+        var rng = CatalogTestRandom(seed: 97)
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let configuration = LibraryGroupingConfiguration(unknownArtist: LibraryGroupingDifferentialTests.unknownArtist)
+        try catalog.setGroupingConfiguration(configuration)
+        try catalog.apply(upserts: (0..<400).map {
+            LibraryGroupingDifferentialTests.makeSong(&rng, serial: $0, configuration: configuration)
+        })
+        // 对照从冻结视图读:它照旧走连接池里自己的那条读连接。
+        let frozen = try catalog.frozenView()
+        defer { frozen.close() }
+        let album = try #require(try frozen.albums(keys: frozen.albumKeys().keys).first { !$0.title.isEmpty })
+        let artist = try #require(try frozen.artists(keys: frozen.artistKeys().keys).first { !$0.name.isEmpty })
+        let credit = try #require(try frozen.albumArtistIndexForReference().artists.first)
+        let expectedAlbums = try frozen.visibleAlbumCandidates(titled: album.title)
+        let expectedArtists = try frozen.visibleArtistCandidates(named: artist.name)
+        let expectedCredit = try frozen.visibleAlbumArtist(id: credit.id)
+        let expectedCategories = try frozen.albumReleaseCategories(albumIDs: [album.id])
+        #expect(expectedAlbums.contains(album) && expectedArtists.contains(artist) && expectedCredit == credit)
+
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        for _ in 0..<LibraryScale.maximumReaderCount {
+            DispatchQueue.global().async {
+                try? catalog.forEachSongIdentity(.everything) { _, _, _ in
+                    entered.signal()
+                    release.wait()
+                    return false
+                }
+            }
+        }
+        for _ in 0..<LibraryScale.maximumReaderCount { entered.wait() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+            for _ in 0..<LibraryScale.maximumReaderCount { release.signal() }
+        }
+
+        let started = ContinuousClock.now
+        let albums = try catalog.visibleAlbumCandidates(titled: album.title)
+        let artists = try catalog.visibleArtistCandidates(named: artist.name)
+        let credited = try catalog.visibleAlbumArtist(id: credit.id)
+        let categories = try catalog.albumReleaseCategories(albumIDs: [album.id])
+        let elapsed = started.duration(to: .now)
+        for _ in 0..<LibraryScale.maximumReaderCount { release.signal() }
+
+        #expect(elapsed < .seconds(4), "a lookup by name waited for a pooled reader")
+        #expect(albums == expectedAlbums)
+        #expect(artists == expectedArtists)
+        #expect(credited == expectedCredit)
+        #expect(categories == expectedCategories)
+    }
 }
