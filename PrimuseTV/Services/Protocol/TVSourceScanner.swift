@@ -1582,7 +1582,7 @@ extension TVSourceScanner {
         var song = incoming
         if let existing {
             if !ServerSongCatalogMergePolicy.contentChanged(existing: existing, incoming: incoming) {
-                song.coverArtFileName = song.coverArtFileName ?? existing.coverArtFileName
+                song.coverArtFileName = song.coverArtFileName ?? ServerChapterFilePolicy.coverToKeep(from: existing, listed: incoming)
                 song.artistArtworkFileName = song.artistArtworkFileName ?? existing.artistArtworkFileName
                 song.lyricsFileName = song.lyricsFileName ?? existing.lyricsFileName
                 song.lyricsText = song.lyricsText ?? existing.lyricsText

@@ -533,6 +533,35 @@ struct LibrarySongTombstoneSignatureTests {
         )
     }
 
+    @Test("A deleted chapter stays away when its book is edited on the server, and returns with a new file")
+    func editedBookRevivesNoChapter() {
+        func revived(_ path: String, _ recorded: LibrarySongTombstoneDetail, size: Int64, _ revision: String) -> Bool {
+            LibrarySongAdmissionPolicy.revocableTombstoneKey(
+                for: .blockedByTombstone(key: "account-1:" + path), detail: recorded, scannedFileSize: size,
+                scannedLastModified: Self.deletedAt.addingTimeInterval(86_400), scannedRevision: revision
+            ) == "account-1:" + path
+        }
+        // 改书名、换封面、给资料库改名,换的是日期和签名;150 之前记下的版本还没有签名那一段。
+        let shelf = "/audiobookshelf/items/li_1/files/11.mp3"
+        for recorded in ["audiobookshelf:1700000000000:1000", "audiobookshelf:1700000000000:1000:abs2-a"] {
+            let deleted = Self.detail(fileSize: 1_000, revision: recorded)
+            #expect(!revived(shelf, deleted, size: 1_000, "audiobookshelf:1700086400000:1000:abs2-b"))
+            #expect(revived(shelf, deleted, size: 2_048, "audiobookshelf:1700086400000:2048:abs2-b"))
+        }
+        // Ting Reader 不给大小:挪了目录、后来才知道时长都不算,时长变了才算。
+        let ting = "/tingreader/books/b1/chapters/c1.mp3"
+        let known = Self.detail(fileSize: 0, lastModified: nil, revision: "tingreader:1111111111111111:1800")
+        #expect(!revived(ting, known, size: 0, "tingreader:2222222222222222:1800"))
+        #expect(!revived(ting, known, size: 0, "tingreader:2222222222222222:0"))
+        #expect(revived(ting, known, size: 0, "tingreader:2222222222222222:2400"))
+        let unknown = Self.detail(fileSize: 0, lastModified: nil, revision: "tingreader:1111111111111111:0")
+        #expect(!revived(ting, unknown, size: 0, "tingreader:1111111111111111:1800"))
+        // 网盘上正好叫这个名字的文件夹里是普通文件:大小没变、换过内容的,照一般规矩放回来。
+        let file = "/tingreader/books/b1/chapters/01.mp3"
+        #expect(revived(file, Self.detail(fileSize: 1_000, lastModified: nil, revision: "etag-1"), size: 1_000, "etag-2"))
+        #expect(!revived(file, Self.detail(fileSize: 1_000, lastModified: nil, revision: "etag-1"), size: 1_000, "etag-1"))
+    }
+
     @Test("A device exclusion verdict never produces a revocable key")
     func deviceExclusionStillNeverRevoked() {
         #expect(
@@ -744,6 +773,36 @@ struct DeviceExclusionReplacedFileTests {
         // 服务器给了修订号就以它为准。
         #expect(LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(
             retained: Self.song(revision: "etag-1"), scanned: Self.song(revision: "etag-2")
+        ))
+    }
+
+    @Test("A chapter removed on the TV stays out while its book is only edited on the server")
+    func editedBookStaysOut() {
+        func chapter(_ path: String, size: Int64 = 0, day: Double = 0, seconds: TimeInterval = 600, _ revision: String) -> Song {
+            Song(
+                id: "chapter", title: "第一章", duration: seconds, fileFormat: .mp3, filePath: path, sourceID: "books",
+                fileSize: size, lastModified: size > 0 ? Self.modified.addingTimeInterval(day * 86_400) : nil, revision: revision
+            )
+        }
+        let shelf = "/audiobookshelf/items/li_1/files/11.mp3"
+        let removed = chapter(shelf, size: 1_000, "audiobookshelf:1800000000000:1000:abs2-a")
+        #expect(!LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(
+            retained: removed, scanned: chapter(shelf, size: 1_000, day: 1, "audiobookshelf:1800086400000:1000:abs2-b")
+        ))
+        #expect(LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(
+            retained: removed, scanned: chapter(shelf, size: 2_048, day: 1, "audiobookshelf:1800086400000:2048:abs2-b")
+        ))
+        let ting = "/tingreader/books/b1/chapters/c1.mp3"
+        let heard = chapter(ting, seconds: 1_800, "tingreader:1111111111111111:1800")
+        #expect(!LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(
+            retained: heard, scanned: chapter(ting, seconds: 1_800, "tingreader:2222222222222222:1800")
+        ))
+        #expect(LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(
+            retained: heard, scanned: chapter(ting, seconds: 2_400, "tingreader:2222222222222222:2400")
+        ))
+        // 网盘上同名文件夹里的普通文件不走这条。
+        #expect(LibrarySongAdmissionPolicy.replacedFileReleasesDeviceExclusion(
+            retained: chapter(ting, size: 1_000, "etag-1"), scanned: chapter(ting, size: 1_000, "etag-2")
         ))
     }
 

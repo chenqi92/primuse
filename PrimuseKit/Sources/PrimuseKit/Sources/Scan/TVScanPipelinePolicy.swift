@@ -199,6 +199,13 @@ public enum TVScanPipelinePolicy {
                 from: existing,
                 in: candidate
             )
+        } else if ServerChapterFilePolicy.applies(to: candidate) {
+            // 服务器上的书改过，音频没换：名字、封面、先后跟着服务器。电视查有没有变化时比的就是行里的版本，
+            // 所以版本和日期也记成这次的，不然这本书以后每次检查都算刚改过。
+            result = ServerSongCatalogMergePolicy.merged(existing: existing, incoming: candidate)
+            result.id = candidate.id
+            result.revision = candidate.revision ?? existing.revision
+            result.lastModified = candidate.lastModified ?? existing.lastModified
         } else {
             result = ISOAlbumMetadataPolicy.refreshingIdentity(of: existing, from: candidate)
             result.id = candidate.id

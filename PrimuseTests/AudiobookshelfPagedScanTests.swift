@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import UIKit
 import XCTest
 @testable import Primuse
 
@@ -256,6 +257,127 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(songCount(rig), 20)
     }
 
+    /// 在服务器上改书名、给资料库改名,音频一个没换:下载好的章节不清,保持离线的不重下,书名照样跟上。
+    /// 平常的刷新和整库重读各来一遍;最后原地换掉一个文件,只有那一章算新的。
+    func testEditingABookOnTheServerKeepsItsDownloadedChapters() async throws {
+        await seedServer()
+        let rig = try makeRig("abs-edited")
+        try await runScan(rig)
+        let ids = (0..<3).map {
+            AudiobookshelfAPIProtocol.songID(sourceID: rig.source.id, itemID: "B2", kind: .file(ino: "B2-\($0)"))
+        }
+        let before = ids.compactMap { rig.library.storedSong(id: $0) }
+        XCTAssertEqual(before.map(\.albumTitle), ["B2", "B2", "B2"])
+        func offlineSignatures(_ songs: [Song]) -> [String] {
+            AlwaysDownloadCoordinator.makeDesiredSongs(selectedPlaylists: [("kept", songs)], sources: [rig.source])
+                .flatMap { [$0.contentSignature, $0.artifactSignature, $0.artifactPath] }
+        }
+        XCTAssertEqual(offlineSignatures(before).count, 9)
+
+        let edits: [(mode: SourceSyncMode, title: String)] = [(.automatic, "纸塔"), (.deep, "纸塔 (修订版)")]
+        for edit in edits {
+            await server.edit("B2", title: edit.title)
+            await server.renameLibrary("lib-books", to: edit.title)
+            let landing = try await land(rig.library) { try await self.runScan(rig, mode: edit.mode) }
+            XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+            XCTAssertEqual(landing.notes.filter { !$0.hasPrefix("pruned") }, [], "\(edit.title): no chapter is a new file")
+            let after = ids.compactMap { rig.library.storedSong(id: $0) }
+            XCTAssertEqual(after.map(\.albumTitle), [edit.title, edit.title, edit.title])
+            XCTAssertEqual(offlineSignatures(after), offlineSignatures(before), "\(edit.title): nothing is downloaded again")
+        }
+
+        await server.edit("B2", replacingFile: 1)
+        let landing = try await land(rig.library) { try await self.runScan(rig) }
+        XCTAssertEqual(landing.notes.filter { !$0.hasPrefix("pruned") }, ["content \(ids[1])@\(before[1].filePath)"])
+        XCTAssertEqual(ids.map { rig.library.storedSong(id: $0)?.fileSize }, [1_000, 2_048, 1_000])
+    }
+
+    /// 选中几章「补全缺失信息」补上的歌手、流派、年份,服务器那边一直空着:书没再动过,平常的刷新和整库重读都留着。
+    /// 补之前书在服务器上改过一次,手机上的行还是最早的版本,从此和服务器的对不上,这不算又改了一次。
+    func testWhatTheListenerFilledInSurvivesARefresh() async throws {
+        await server.addLibrary(id: "lib-books", name: "Books", mediaType: "book", items: [
+            .init(id: "B1", tracks: 2, author: nil, hasCover: true), .init(id: "B2", tracks: 1, author: nil),
+        ])
+        let rig = try makeRig("abs-filled")
+        try await runScan(rig)
+        await server.edit("B1", title: "纸塔")
+        try await runScan(rig)
+        let ids = [("B1", "B1-0"), ("B2", "B2-0")].map {
+            AudiobookshelfAPIProtocol.songID(sourceID: rig.source.id, itemID: $0.0, kind: .file(ino: $0.1))
+        }
+        for id in ids {
+            var filled = try XCTUnwrap(rig.library.storedSong(id: id))
+            XCTAssertNil(filled.artistName)
+            filled.artistName = "夜航"
+            filled.albumArtistName = "夜航"
+            filled.genre = "悬疑"
+            filled.year = 2008
+            rig.library.replaceSong(filled)
+        }
+        await rig.library.waitForPendingIndex()
+        await rig.library.waitForCatalogMirror()
+        for mode in [SourceSyncMode.automatic, .deep] {
+            try await runScan(rig, mode: mode)
+            XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+            for id in ids {
+                let row = try XCTUnwrap(rig.library.storedSong(id: id))
+                XCTAssertEqual([row.artistName, row.albumArtistName, row.genre], ["夜航", "夜航", "悬疑"], "\(mode)")
+                XCTAssertEqual(row.year, 2008, "\(mode)")
+            }
+        }
+    }
+
+    /// 在服务器上撤掉封面:行里不再指着它,手机上按歌曲存着的那张也跟着丢掉,不然没有引用时显示的还是它。
+    /// 用本机封面的那一章不动。平常的刷新和整库重读落地的路不同,各来一遍。
+    func testACoverTakenOffTheServerIsNoLongerShown() async throws {
+        await server.addLibrary(id: "lib-books", name: "Books", mediaType: "book", items: [
+            .init(id: "B1", tracks: 2), .init(id: "B2", tracks: 1),
+        ])
+        let rig = try makeRig("abs-cover")
+        try await runScan(rig)
+        let ids = (0..<2).map {
+            AudiobookshelfAPIProtocol.songID(sourceID: rig.source.id, itemID: "B1", kind: .file(ino: "B1-\($0)"))
+        }
+        let assets = MetadataAssetStore.shared
+        addTeardownBlock { for id in ids { MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: id) } }
+        let theirs = try picture(.red), mine = try picture(.blue)
+        let own = assets.expectedCoverFileName(for: ids[1])
+        var second = try XCTUnwrap(rig.library.storedSong(id: ids[1]))
+        second.coverArtFileName = own
+        rig.library.replaceSong(second)
+        await rig.library.waitForPendingIndex()
+        await rig.library.waitForCatalogMirror()
+        let storedOwn = await assets.cacheCover(mine, forSongID: ids[1])
+        XCTAssertTrue(storedOwn)
+
+        for mode in [SourceSyncMode.automatic, .deep] {
+            await server.edit("B1", hasCover: true)
+            try await runScan(rig)
+            let reference = try XCTUnwrap(rig.library.storedSong(id: ids[0])?.coverArtFileName)
+            let stored = await assets.cacheSourceCover(
+                theirs, songID: ids[0], sourceID: rig.source.id, reference: reference, maximumPixels: 1536
+            )
+            XCTAssertTrue(stored)
+            let key = try XCTUnwrap(SourceArtworkPolicy.cacheID(sourceID: rig.source.id, reference: reference, maximumPixels: 1536))
+            addTeardownBlock { MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: key) }
+            XCTAssertEqual(assets.displayCoverData(songID: ids[0], reference: reference), theirs)
+
+            await server.edit("B1", hasCover: false)
+            try await runScan(rig, mode: mode)
+            XCTAssertNil(rig.library.storedSong(id: ids[0])?.coverArtFileName, "\(mode)")
+            XCTAssertNil(assets.displayCoverData(songID: ids[0], reference: nil), "\(mode): the picture goes with it")
+            XCTAssertEqual(rig.library.storedSong(id: ids[1])?.coverArtFileName, own, "\(mode)")
+            XCTAssertEqual(assets.displayCoverData(songID: ids[1], reference: own), mine, "\(mode): this device's own cover stays")
+        }
+    }
+
+    private func picture(_ color: UIColor) throws -> Data {
+        try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }.pngData())
+    }
+
     func testPodcastWithoutReportedEpisodeCountOnlyExpandsThatShow() async throws {
         await seedServer()
         await server.addLibrary(id: "lib-empty", name: "New", mediaType: "podcast", items: [.init(id: "P0", tracks: 0)])
@@ -482,6 +604,13 @@ actor FakeAudiobookshelfServer {
         var title: String?
         /// 入库先后(毫秒偏移),加库时按顺序给,删掉别的条目也不变。
         var added = 0
+        /// 在服务器上改过几次:每改一次,修改时间往后走一天。
+        var edits = 0
+        /// 原地换过内容的那个文件(第几个)。
+        var replacedFile: Int?
+        /// 服务器上登记的作者,nil 是没填。
+        var author: String? = "Author"
+        var hasCover = false
     }
 
     enum Change: Sendable {
@@ -534,6 +663,18 @@ actor FakeAudiobookshelfServer {
         for i in libraries.indices {
             if let j = libraries[i].items.firstIndex(where: { $0.id == id }) { libraries[i].items[j].title = title }
         }
+    }
+    func edit(_ id: String, title: String? = nil, replacingFile file: Int? = nil, hasCover: Bool? = nil) {
+        for i in libraries.indices {
+            guard let j = libraries[i].items.firstIndex(where: { $0.id == id }) else { continue }
+            libraries[i].items[j].edits += 1
+            if let title { libraries[i].items[j].title = title }
+            if let file { libraries[i].items[j].replacedFile = file }
+            if let hasCover { libraries[i].items[j].hasCover = hasCover }
+        }
+    }
+    func renameLibrary(_ id: String, to name: String) {
+        for i in libraries.indices where libraries[i].id == id { libraries[i].name = name }
     }
     func replace(_ id: String, with replacement: Item) {
         for i in libraries.indices {
@@ -630,8 +771,9 @@ actor FakeAudiobookshelfServer {
             var row = Self.minified(item, library: library)
             var media = row["media"] as? [String: Any] ?? [:]
             let files = (0..<item.tracks).map { index -> [String: Any] in
-                ["ino": "\(id)-\(index)", "index": index + 1, "duration": 60.0,
-                 "metadata": ["filename": "\(index + 1).mp3", "ext": ".mp3", "size": 1_000]]
+                let size = index == item.replacedFile ? 2_048 : 1_000
+                return ["ino": "\(id)-\(index)", "index": index + 1, "duration": 60.0,
+                        "metadata": ["filename": "\(index + 1).mp3", "ext": ".mp3", "size": size]]
             }
             if library.mediaType == "podcast" {
                 media["episodes"] = files.enumerated().map { index, file -> [String: Any] in
@@ -648,15 +790,19 @@ actor FakeAudiobookshelfServer {
     }
 
     private static func minified(_ item: Item, library: Library) -> [String: Any] {
-        var media: [String: Any] = ["metadata": ["title": item.title ?? item.id, "authors": [["id": "au-1", "name": "Author"]]]]
+        var metadata: [String: Any] = ["title": item.title ?? item.id]
+        if let author = item.author { metadata["authors"] = [["id": "au-1", "name": author]] }
+        var media: [String: Any] = ["metadata": metadata]
+        if item.hasCover { media["coverPath"] = "/metadata/items/\(item.id)/cover.jpg" }
         if library.mediaType == "podcast" {
             if item.tracks > 0 { media["numEpisodes"] = item.tracks }
         } else {
             media["numTracks"] = item.tracks
             media["numAudioFiles"] = item.tracks
         }
+        let updatedAt = 1_690_000_000_000 + item.edits * 86_400_000
         return ["id": item.id, "libraryId": library.id, "mediaType": library.mediaType,
-                "addedAt": 1_690_000_000_000 + item.added, "updatedAt": 1_690_000_000_000, "media": media]
+                "addedAt": 1_690_000_000_000 + item.added, "updatedAt": updatedAt, "media": media]
     }
 
     private static func json(_ url: URL, _ object: Any, status: Int = 200) throws -> (Data, URLResponse) {

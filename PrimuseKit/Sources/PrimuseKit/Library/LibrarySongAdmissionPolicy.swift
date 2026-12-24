@@ -233,11 +233,15 @@ public enum LibrarySongAdmissionPolicy {
     ///
     /// iPhone / Mac 不走这条: 那边有逐源的恢复界面, 移除弹窗也承诺过重新扫描不会
     /// 加回来(批量重写标签会改掉签名)。
+    ///
+    /// 有声书服务器的章节另按 `ServerChapterFilePolicy` 认: 书在服务器上改过就换签名,
+    /// 按签名比的话, 移除的章节会跟着书名、封面的改动一次次回来。
     public nonisolated static func replacedFileReleasesDeviceExclusion(
         retained: Song?,
         scanned: Song
     ) -> Bool {
         guard let retained else { return true }
+        if let replaced = ServerChapterFilePolicy.isReplaced(existing: retained, incoming: scanned) { return replaced }
         return signatureComparison(
             recordedFileSize: retained.fileSize,
             recordedLastModified: retained.lastModified,
@@ -258,7 +262,7 @@ public enum LibrarySongAdmissionPolicy {
     /// 2. **远端源**: 删除时记下的签名与扫描到的这一份不同。**刻意不拿"扫描
     ///    时间晚于删除时间"当证据** —— 断点续扫会重放删除之前暂存的目录页,
     ///    陈旧目录可以晚到几天之后才交上来; 它带的是旧签名, 所以按签名比才挡
-    ///    得住。
+    ///    得住。有声书服务器的章节同上按 `ServerChapterFilePolicy` 认, 改过书不算换了文件。
     ///
     /// 两条规则都要求删除那一刻源文件确实被删掉了。「从资料库移除、源文件保留」
     /// 的弹窗承诺过重新扫描不会把它们加回来 —— 用户之后给整个文件夹批量重写
@@ -281,6 +285,9 @@ public enum LibrarySongAdmissionPolicy {
         if isDeviceLocalFilePresent { return key }
         // 规则二。无证据的旧墓碑走不到这里, 维持"永不因扫描撤销"。
         guard let detail else { return nil }
+        if let replaced = ServerChapterFilePolicy.isReplaced(
+            recorded: detail, fileSize: scannedFileSize, revision: scannedRevision
+        ) { return replaced ? key : nil }
         guard signatureComparison(
             recorded: detail,
             fileSize: scannedFileSize,

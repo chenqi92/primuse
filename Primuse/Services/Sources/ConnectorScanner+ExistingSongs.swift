@@ -54,3 +54,21 @@ extension ConnectorScanner {
         return WalkStart(songs: repaired, existing: existing, accumulator: ScanSongAccumulator(repaired), pendingRootRepairs: repairs)
     }
 }
+
+// MARK: - 服务器又列出一首库里已有的歌
+
+extension ConnectorScanner {
+    /// 这首歌的音频换过没有。有声书服务器的章节有自己的认法：书改过名字、换过封面都不算（`ServerChapterFilePolicy`）。
+    func serverFileReplaced(existing: Song, incoming: Song) -> Bool {
+        ServerChapterFilePolicy.isReplaced(existing: existing, incoming: incoming)
+            ?? songContentChanged(existing: existing, incoming: incoming)
+    }
+
+    /// 音频没换的那一行按这次列出来的更新。章节用服务器目录共用的合并：名字、封面、先后跟着服务器，版本留原来的 ——
+    /// 离线副本按版本认文件，版本一换，保持离线的章节就要重新下载。
+    func refreshedServerRow(existing: Song, incoming: Song) -> Song {
+        ServerChapterFilePolicy.applies(to: incoming)
+            ? ServerSongCatalogMergePolicy.merged(existing: existing, incoming: incoming)
+            : refreshServerMetadata(existing: existing, incoming: incoming)
+    }
+}

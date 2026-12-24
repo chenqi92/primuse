@@ -484,7 +484,7 @@ extension MusicLibrary {
                 song, existing: existing, mergeServerCatalogRows: batch.mergeServerCatalogRows,
                 derivedFieldsArePrepared: batch.derivedFieldsArePrepared, memo: memo
             )
-            if merge.serverReplacedArtwork {
+            if merge.serverReplacedArtwork || Self.serverWithdrewArtwork(from: existing, to: merge.row) {
                 // 封面先查歌曲 id 的镜像再查引用,新引用落下之前先失效(同 `addSongs`)。
                 MetadataAssetStore.shared.invalidateCoverCacheSync(forSongID: merge.row.id)
             }
@@ -598,6 +598,13 @@ extension MusicLibrary {
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
         plog("🧠 S7a: incoming rows applied without the song model songs=\(batch.rows.count) new=\(appendedOrder.count) "
              + "changed=\(changedOrder.count) removed=\(removed.count) blocked=\(admission.blockedIDs.count) ms=\(elapsed)")
+    }
+
+    /// 服务器撤掉了书的封面:行里的引用没了,按歌曲 id 存着的那张还在,而没有引用时各处显示的正是它,也要一起丢掉。
+    /// 本机刮到、选过的封面记的是文件名,不算。
+    nonisolated static func serverWithdrewArtwork(from existing: Song?, to landed: Song) -> Bool {
+        guard landed.coverArtFileName == nil, let previous = existing?.coverArtFileName else { return false }
+        return SourceArtworkPolicy.isOpaqueCoverReference(previous)
     }
 
     /// 被手动歌单引用的要删的歌 → 同一首歌的另一份(同 `siblingReplacements(for:)`)。候选是读好的那几行(目录里标题粗筛

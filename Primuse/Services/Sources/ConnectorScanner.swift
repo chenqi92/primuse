@@ -699,11 +699,11 @@ actor ConnectorScanner {
                                         // Same path can either be the same file (skip) or
                                         // a remote replacement (refresh). Decide on size
                                         // first since lastModified isn't always populated.
-                                        if !songContentChanged(existing: existing, incoming: scannedSong.song) {
+                                        if !serverFileReplaced(existing: existing, incoming: scannedSong.song) {
                                             if pendingRootRepairs.contains(existing.id) {
                                                 recordRow(existing, for: existing.id)
                                             } else if connector is any RefreshingMetadataSongConnector {
-                                                let refreshed = refreshServerMetadata(
+                                                let refreshed = refreshedServerRow(
                                                     existing: existing,
                                                     incoming: scannedSong.song
                                                 )
@@ -1735,7 +1735,7 @@ actor ConnectorScanner {
             || cueChanged
     }
 
-    private func refreshServerMetadata(existing: Song, incoming: Song) -> Song {
+    func refreshServerMetadata(existing: Song, incoming: Song) -> Song {
         if existing.userMetadataEditedAt != nil {
             var refreshed = SongUserMetadataPolicy.preservingUserEdits(
                 from: existing,

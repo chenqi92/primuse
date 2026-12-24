@@ -396,6 +396,7 @@ public enum ServerSongCatalogMergePolicy {
             // (or an unclassified legacy asset) takes precedence over the server.
             refreshed.coverArtFileName = reference
         }
+        ServerChapterFilePolicy.followServer(&refreshed, existing: existing, incoming: incoming)
         return refreshed
     }
 
@@ -465,6 +466,7 @@ public enum ServerSongCatalogMergePolicy {
     }
 
     public static func contentChanged(existing: Song, incoming: Song) -> Bool {
+        if let replaced = ServerChapterFilePolicy.isReplaced(existing: existing, incoming: incoming) { return replaced }
         let sizeChanged = incoming.fileSize > 0
             && existing.fileSize > 0
             && incoming.fileSize != existing.fileSize
