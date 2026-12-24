@@ -179,6 +179,28 @@ final class CatalogViewsAndAppShellCleanupTests: XCTestCase {
         XCTAssertTrue(library.isReady)
     }
 
+    /// 退到后台、内存告警那一行:不开诊断模式也说得出占了多少、几份常驻表多大、还有哪几项在跑。
+    func testMemoryLineNamesFootprintResidentRowsAndRunningJobs() throws {
+        let library = try makeCatalogOnlyLibrary(named: "memory-line")
+        library.playlistSongIDs = ["one": ["a", "b"], "two": ["c"]]
+        XCTAssertEqual(library.residentRowSummary, "artistArtworkRows=0 playlistMembers=3 tombstones=0")
+
+        let first = HeavyJobLedger.begin("test.walk")
+        let second = HeavyJobLedger.begin("test.table")
+        let line = MemoryResidencyLog.line("entered background", rows: library.residentRowSummary)
+        for part in ["Memory trim: entered background ", " footprint=", " peak=", " internal=", " compressed=", " graphics=",
+                     " mallocInUse=", " mallocAllocated=", " playlistMembers=3 ", " folderNodes=", "test.walk ", "test.table "] {
+            XCTAssertTrue(line.contains(part), "\(part) missing in: \(line)")
+        }
+        XCTAssertFalse(MemoryResidencyLog.line("playing", rows: "", includesHeap: false).contains("mallocInUse"))
+
+        HeavyJobLedger.end(first)
+        XCTAssertFalse(HeavyJobLedger.runningJobs().contains("test.walk"))
+        XCTAssertTrue(HeavyJobLedger.runningJobs().contains("test.table"))
+        HeavyJobLedger.end(second)
+        XCTAssertFalse(HeavyJobLedger.runningJobs().contains("test.table"))
+    }
+
     func testSidecarDeletionAndCarPlayProjectionUseCatalogOnly() async throws {
         let library = try makeCatalogOnlyLibrary(named: "sidecars-and-carplay")
 

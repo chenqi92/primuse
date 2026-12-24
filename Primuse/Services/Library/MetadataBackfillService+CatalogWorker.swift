@@ -269,6 +269,154 @@ extension MetadataBackfillService {
         }
     }
 
+    // MARK: Album artist verdict
+
+    /// 记在目录里的键:现在这批「专辑艺术家定不了案」的标记是按哪一份曲库判的(`LibraryCatalog.albumCreditVerdictStamp`)。
+    nonisolated static let albumArtistVerdictStampKey = "albumArtistVerdict"
+
+    private enum AlbumArtistVerdict: Sendable {
+        /// 依据没变,目录里的标记就是答案。
+        case current
+        /// 要重走,但此刻轮不到(机器热着、别的整库任务在跑)。
+        case waiting
+        case computed(Set<String>, changed: Bool, stamp: String?)
+    }
+
+    /// 判过的是哪一份、最早什么时候再判。
+    struct AlbumArtistVerdictSchedule {
+        var songGeneration: UInt64?
+        var notBefore = Date.distantPast
+        /// 正在判的那一趟,同时来问的等它。
+        var task: Task<Void, Never>?
+        /// 要重判、但机器热着或别的整库任务在跑:排着队的那一次。
+        var turn: Task<Void, Never>?
+    }
+
+    /// 按 (源, 专辑名) 分组从目录流式判定未确认的专辑艺术家。这是一次性的历史修复,却要把整库走两遍,八十多万首时
+    /// 近一分钟:依据没变就不走(重新启动也认),同时来问的等同一趟,曲库一直在变时按规模拉开间隔。要走时先过整库任务的门,
+    /// 轮不到就排队、不让调用方等:在那之前照目录里的标记。
+    func refreshAlbumArtistVerdictOffMain(ticket: LibraryPassGate.Ticket? = nil) async {
+        if let running = albumArtistSchedule.task { return await running.value }
+        guard maintenance.isReady, ticket != nil || albumArtistSchedule.turn == nil,
+              executionMode != .background, executionMode != .backgroundDuringPlayback,
+              albumArtistSchedule.songGeneration != libraryRowsGeneration,
+              Date().timeIntervalSince(albumArtistSchedule.notBefore) >= 0 else { return }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.judgeAlbumArtists(ticket: ticket)
+        }
+        albumArtistSchedule.task = task
+        await task.value
+        albumArtistSchedule.task = nil
+    }
+
+    /// 轮到了再判一次;判完按新的标记对一次剩余数。
+    private func waitForAlbumArtistVerdictTurn() {
+        guard albumArtistSchedule.turn == nil else { return }
+        albumArtistSchedule.turn = Task { @MainActor [weak self, passGate = self.passGate] in
+            let ticket = await passGate.admit(.passive)
+            guard let self else { return }
+            if let ticket {
+                await self.refreshAlbumArtistVerdictOffMain(ticket: ticket)
+                ticket.finish()
+            }
+            self.albumArtistSchedule.turn = nil
+            if ticket != nil { await self.refreshRemainingCountsOffMain() }
+        }
+    }
+
+    private func judgeAlbumArtists(ticket admitted: LibraryPassGate.Ticket?) async {
+        // 路上的写先落进目录:记下的依据只认目录里的。
+        _ = await library.catalogHost?.catchUpWithQueuedWrites()
+        guard let stream = makeCatalogSongStream() else { return }
+        let generation = libraryRowsGeneration
+        let interval = ListeningIntentEngine.refreshInterval(songCount: publishSpacingSongCount())
+        let startedAt = Date()
+        let (folders, store, unconfirmedSet) = (library.albumArtistFolders, maintenance, albumArtistUnconfirmedIDs)
+        let exclusions = library.deviceLocalExcludedSongIdentities
+        var identities: [String: String] = [:]
+        if !exclusions.isEmpty {
+            for sourceID in backfillableSourceIDs().union(manuallyReadableSourceIDs()) { identities[sourceID] = library.sourceIdentityResolver?(sourceID) }
+        }
+        let (sourceIdentities, passGate) = (identities, self.passGate)
+        let outcome = await Task.detached(priority: .utility) { () -> AlbumArtistVerdict? in
+            // 依据在走之前取:走的途中又变了,记下的就对不上,下次重判。
+            var stamp: String?
+            if store.usesCatalog, stream.pending.isEmpty, await store.flushNow() {
+                stamp = try? stream.catalog.albumCreditVerdictStamp(context: AlbumArtistInferencePolicy.verdictContext(
+                    folders: folders, exclusions: exclusions, sourceIdentities: sourceIdentities
+                ))
+                if let stamp, (try? stream.catalog.maintenanceValue(Self.albumArtistVerdictStampKey)) == stamp { return .current }
+            }
+            guard let ticket = admitted ?? passGate.beginIfFree() else { return .waiting }
+            defer { ticket.finish() }
+            guard let verdict = Self.albumArtistVerdict(in: stream, folders: folders, store: store, ticket: ticket) else { return nil }
+            let changed = unconfirmedSet.members() != verdict
+            if changed, stamp != nil { try? stream.catalog.setMaintenanceValues([Self.albumArtistVerdictStampKey: nil]) }
+            return .computed(verdict, changed: changed, stamp: stamp)
+        }.value
+        if case .waiting? = outcome { return waitForAlbumArtistVerdictTurn() }
+        let elapsed = Date().timeIntervalSince(startedAt)
+        guard let outcome, libraryRowsGeneration == generation else {
+            // 走的途中曲库又动了:这一趟作废。补读、扫描一直在写时不能接着就再走,歇到花掉的二十倍。
+            albumArtistSchedule.notBefore = Date().addingTimeInterval(min(interval, elapsed * 20))
+            return
+        }
+        albumArtistSchedule.songGeneration = generation
+        albumArtistSchedule.notBefore = startedAt.addingTimeInterval(interval)
+        guard case .computed(let verdict, let changed, let stamp) = outcome else { return }
+        plog("📥 Backfill: album artist verdict unconfirmed=\(verdict.count) changed=\(changed) ms=\(Int(elapsed * 1_000))")
+        if changed { albumArtistUnconfirmedIDs.replace(with: verdict) }
+        // 标记先落库,再记按哪一份判的:中途被杀只会多判一次,不会把半截标记当成整份。
+        guard let stamp, await store.flushNow() else { return }
+        await Task.detached(priority: .utility) {
+            try? stream.catalog.setMaintenanceValues([Self.albumArtistVerdictStampKey: stamp])
+        }.value
+    }
+
+    /// 整库走两遍判出来的、还没重读过的那些。nil:走的时候目录答不了,或者 App 退到了后台。
+    private nonisolated static func albumArtistVerdict(
+        in stream: CatalogSongStreamSnapshot, folders: AlbumArtistFolderIndex, store: MetadataBackfillMaintenanceStore,
+        ticket: LibraryPassGate.Ticket
+    ) -> Set<String>? {
+        let job = HeavyJobLedger.begin("backfill.albumArtists")
+        defer { HeavyJobLedger.end(job) }
+        var visited = 0
+        guard let unconfirmed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(
+            streaming: { (body: (Song) -> Void) in
+                var isStopped = false
+                do {
+                    try stream.forEachSong { song in
+                        body(song)
+                        visited += 1
+                        if visited % 1_024 == 0, !ticket.mayContinue { isStopped = true }
+                        return !isStopped
+                    }
+                } catch {
+                    return false
+                }
+                return !isStopped
+            },
+            credit: { (song: Song) in
+                AlbumArtistInferencePolicy.AlbumCredit(
+                    sourceID: song.sourceID, albumTitle: song.albumTitle,
+                    albumArtistName: song.albumArtistName, trackArtistName: song.artistName
+                )
+            },
+            track: { MusicLibrary.albumArtistInferenceTrack($0, folders: folders) }
+        ) else { return nil }
+        let ordered = Array(unconfirmed)
+        var result = Set<String>()
+        for start in stride(from: 0, to: ordered.count, by: maintenanceChunkSize) {
+            guard ticket.mayContinue else { return nil }
+            let chunk = Array(ordered[start..<min(ordered.count, start + maintenanceChunkSize)])
+            for (id, row) in zip(chunk, store.rows(chunk)) where !row.flags.contains(.albumArtistRechecked) {
+                result.insert(id)
+            }
+        }
+        return result
+    }
+
     // MARK: Publishing
 
     /// 发布间隔按曲库的规模拉开(`LibraryPublishTimingPolicy`):按目录里每个源的数(路上的写算在内),半分钟问一次目录。

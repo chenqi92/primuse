@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public extension MusicSourceType {
     /// 只有路径本身不表达用户目录结构的源（按条目 ID 寻址的网盘、服务端曲库、UPnP）
@@ -116,6 +117,28 @@ public final class LibraryFolderIndexReuseCache: @unchecked Sendable {
             storedKey = nil
             storedIndex = nil
             return previous
+        }
+    }
+}
+
+/// 内存里还活着的文件夹索引一共有多少个文件夹。退到后台、内存告警时记进日志:该放的没放掉时看得出来。
+public enum LibraryFolderIndexResidency {
+    private static let nodes = OSAllocatedUnfairLock(initialState: 0)
+
+    public static var nodeCount: Int { nodes.withLock { $0 } }
+
+    /// 每份索引拿着一个,索引真正释放时才减掉。
+    final class Token: Sendable {
+        private let count: Int
+
+        init(nodeCount: Int) {
+            count = nodeCount
+            nodes.withLock { $0 += nodeCount }
+        }
+
+        deinit {
+            let count = count
+            nodes.withLock { $0 -= count }
         }
     }
 }

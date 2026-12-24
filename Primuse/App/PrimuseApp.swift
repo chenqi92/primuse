@@ -937,7 +937,7 @@ private actor ScheduledFileMaintenance {
         // 大曲库这时还没发布。
         let metadataBackfill = await MainActor.run { AppServices.shared.metadataBackfill }
         guard !Task.isCancelled else { return }
-        guard await metadataBackfill.performScheduledArtworkMaintenance() else {
+        guard await metadataBackfill.performDueArtworkMaintenance(every: Self.minimumInterval) else {
             return
         }
         guard !Task.isCancelled else { return }
@@ -1124,15 +1124,11 @@ final class RebuildableMemoryReliefCoordinator {
         CachedArtworkView.purgeDecodedImageCache()
         PlayerBackdropMemoryCache.shared.removeAll()
         AnimatedArtworkFrameCache.applyBudget(
-            DecodedImageCacheBudget.limit(
-                for: .animatedArtwork, inBackground: isDecodedImageBudgetLowered, carPlayActive: false
-            ),
+            DecodedImageCacheBudget.limit(for: .animatedArtwork, inBackground: isDecodedImageBudgetLowered, carPlayActive: false),
             purge: true
         )
         ScrapeReviewImageCache.applyBudgetToAll(
-            DecodedImageCacheBudget.limit(
-                for: .scrapeReview, inBackground: isDecodedImageBudgetLowered, carPlayActive: false
-            ),
+            DecodedImageCacheBudget.limit(for: .scrapeReview, inBackground: isDecodedImageBudgetLowered, carPlayActive: false),
             purge: true
         )
         #if os(iOS)
@@ -1145,6 +1141,9 @@ final class RebuildableMemoryReliefCoordinator {
         Task {
             await ImageCache.shared.clearMemoryCache()
             await ArtworkFetchService.shared.clearMemoryCache()
+            // 搜索 actor 可能正忙着同步索引: 先把已经放掉的还给系统, 它那份放完再还一次。
+            await MusicLibrary.returnFreedMemoryToSystem()
+            await MemoryResidencyLog.note("relieved after memory pressure", library: library, includesHeap: player?.isPlaying != true)
             await LibrarySearchIndex.shared.releaseReadCaches()
             await MusicLibrary.returnFreedMemoryToSystem()
         }
@@ -1308,7 +1307,7 @@ final class RebuildableMemoryReliefCoordinator {
             await ArtworkFetchService.shared.clearMemoryCache()
             await LibrarySearchIndex.shared.releaseReadCaches()
             await MusicLibrary.returnFreedMemoryToSystem()
-            plog("Memory trim: released macOS rebuildable caches while inactive")
+            await MemoryResidencyLog.note("released macOS rebuildable caches while inactive", library: library)
         }
     }
 
@@ -1348,6 +1347,7 @@ final class RebuildableMemoryReliefCoordinator {
             try? await Task.sleep(for: .seconds(BackgroundMemoryTrimPolicy.settleDelay))
             guard !Task.isCancelled, self.trimGeneration == generation, LiveApplicationState.isBackground else { return }
             let current = activity()
+            MemoryResidencyLog.noteNow("entered background", library: self.library)
             // 已解码的图片后台用不上(锁屏、控制中心、蓝牙车机读播放器自己留着的系统封面):
             // 放歌、扫描时也收缩, 后台期间上限一直压着, 回到前台恢复。
             await self.applyDecodedImageCacheBudget(inBackground: true, carPlayActive: current.isCarPlayActive)
@@ -1362,7 +1362,7 @@ final class RebuildableMemoryReliefCoordinator {
                 if !current.isPlaybackActive {
                     await MusicLibrary.returnFreedMemoryToSystem()
                 }
-                plog("Memory trim: shrank decoded image caches; library caches kept for background work")
+                await MemoryResidencyLog.note("shrank decoded image caches; library caches kept", library: self.library, includesHeap: !current.isPlaybackActive)
                 return
             }
             library.releaseRebuildableCachesForBackground()
@@ -1370,7 +1370,7 @@ final class RebuildableMemoryReliefCoordinator {
             // 搜索 actor 可能正忙着同步索引; 先把主线程这边放掉的还了, 它那份放完再还一次。
             await LibrarySearchIndex.shared.releaseReadCaches()
             await MusicLibrary.returnFreedMemoryToSystem()
-            plog("Memory trim: released rebuildable caches before suspension")
+            await MemoryResidencyLog.note("released rebuildable caches before suspension", library: library)
         }
     }
 

@@ -164,7 +164,7 @@ extension LibraryCatalog {
         var lastRowid: Int64 = 0
         while true {
             var batch: [(Int32, Song, LibraryCatalogOfflineEntry)] = []
-            try pool.read { db in
+            try autoreleasepool { try pool.read { db in
                 let (sql, arguments) = try scope.whereClause(in: db)
                 var all = StatementArguments([state.rawValue])
                 all += arguments
@@ -187,11 +187,15 @@ extension LibraryCatalog {
                         LibraryCatalogOfflineEntry(state: state, bytes: row[first], updatedAt: row[first + 1])
                     ))
                 }
-            }
+            } }
             guard let last = batch.last else { return }
-            for (rowid, song, entry) in batch {
-                guard try body(rowid, song, entry) else { return }
+            let keepGoing = try autoreleasepool { () throws -> Bool in
+                for (rowid, song, entry) in batch {
+                    guard try body(rowid, song, entry) else { return false }
+                }
+                return true
             }
+            guard keepGoing else { return }
             lastRowid = Int64(last.0)
             if batch.count < LibraryScale.importBatchSize { return }
         }

@@ -107,8 +107,13 @@ extension LibraryCatalog {
             let hasSongRowChanges = !inserted.isEmpty || !updated.isEmpty || !deleted.isEmpty || !renamedIDs.isEmpty
             let revision = !hasSongRowChanges
                 ? try Self.revision(in: db)
-                : try Self.bumpRevision(in: db, discoveryRelevant: !inserted.isEmpty || !deleted.isEmpty
-                    || !renamedIDs.isEmpty || context.discoveryInputsChanged)
+                : try Self.bumpRevision(
+                    in: db,
+                    discoveryRelevant: !inserted.isEmpty || !deleted.isEmpty || !renamedIDs.isEmpty
+                        || context.discoveryInputsChanged,
+                    albumCreditRelevant: !inserted.isEmpty || !deleted.isEmpty || !renamedIDs.isEmpty
+                        || context.albumCreditInputsChanged
+                )
             if hasSongRowChanges {
                 try Self.bumpSongsContentRevision(in: db)
                 try Self.trimChangeFeed(in: db)
@@ -170,7 +175,7 @@ extension LibraryCatalog {
                 try context.recomputeFileNames(sourceKey: key)
             }
             // 只动文件名列,推荐特征表不读(R2)。
-            try Self.bumpRevision(in: db, discoveryRelevant: false)
+            try Self.bumpRevision(in: db, discoveryRelevant: false, albumCreditRelevant: false)
         }
     }
 
@@ -254,7 +259,8 @@ extension LibraryCatalog {
                 }
             }
             // 可见音乐的成员跟着变;状态没变时推荐特征表不重建(R2)。
-            try Self.bumpRevision(in: db, discoveryRelevant: anyChanged)
+            // 专辑艺术家的判定连停用源的歌一起看。
+            try Self.bumpRevision(in: db, discoveryRelevant: anyChanged, albumCreditRelevant: false)
         }
     }
 
@@ -333,6 +339,8 @@ struct SongWriteContext {
     var recordsChanges = true
     /// 这个事务里改过的行有没有哪一行动了推荐特征表读的那几项或类别(R2;增、删、改名由 `apply` 另算)。
     var discoveryInputsChanged = false
+    /// 同上,专辑艺术家判定读的那几项。
+    var albumCreditInputsChanged = false
 
     init(db: Database) throws {
         self.db = db
@@ -515,6 +523,9 @@ struct SongWriteContext {
         if !discoveryInputsChanged, (existing[Self.existingKindColumn] as Int) != derived.kind
             || !DiscoveryFeatureFields(previous).hasSameTableInputs(as: DiscoveryFeatureFields(row.song)) {
             discoveryInputsChanged = true
+        }
+        if !albumCreditInputsChanged, !AlbumArtistInferencePolicy.readsSameCredit(previous, row.song) {
+            albumCreditInputsChanged = true
         }
 
         let newValues = Self.values(sourceKey: source.key, stored: row.stored, derived: derived)

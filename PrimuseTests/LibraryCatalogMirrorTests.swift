@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import SQLite3
 import XCTest
 @testable import Primuse
 
@@ -13,12 +14,15 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("LibraryCatalogMirror-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // 测试机自己可能正热着或省着电:默认当作没有。
+        LibraryCatalogHost.deviceIsConstrainedForTesting = { false }
     }
 
     override func tearDown() async throws {
         LibraryCatalogHost.importBatchHookForTesting = nil
         LibraryCatalogHost.importBatchSizeForTesting = nil
         LibraryCatalogHost.journalCatchUpMaximumRowsForTesting = nil
+        LibraryCatalogHost.deviceIsConstrainedForTesting = nil
         CatalogUpgradeLaunchSession.overrideIDForTesting = nil
         for mirror in mirrors { await Self.stopAndClose(mirror) }
         mirrors = []
@@ -28,7 +32,7 @@ final class LibraryCatalogMirrorTests: XCTestCase {
 
     /// 登记一个镜像:删目录之前由 `tearDown` 关掉它到目录文件的每一条连接。
     @discardableResult
-    private func closingInTearDown(_ mirror: LibraryCatalogMirror) -> LibraryCatalogMirror {
+    func closingInTearDown(_ mirror: LibraryCatalogMirror) -> LibraryCatalogMirror {
         mirrors.append(mirror)
         return mirror
     }
@@ -41,8 +45,8 @@ final class LibraryCatalogMirrorTests: XCTestCase {
         mirror.lock.withLock { mirror.state.catalog }?.close()
     }
 
-    private var storeURL: URL { directory.appendingPathComponent("library-songs.sqlite") }
-    private var catalogURL: URL { directory.appendingPathComponent("library-catalog.sqlite") }
+    var storeURL: URL { directory.appendingPathComponent("library-songs.sqlite") }
+    var catalogURL: URL { directory.appendingPathComponent("library-catalog.sqlite") }
 
     static func makeSongs(_ count: Int, prefix: String = "song", sources: [String] = ["src-a", "src-b"]) -> [Song] {
         (0..<count).map { index in
@@ -581,13 +585,84 @@ final class LibraryCatalogMirrorTests: XCTestCase {
     }
 
     /// 等空闲维护(补建、验证、重验)做完,免得后台还在跑时拆掉镜像。
-    private func waitForIndexMaintenance(_ mirror: LibraryCatalogMirror, _ catalog: LibraryCatalog) async throws {
+    func waitForIndexMaintenance(_ mirror: LibraryCatalogMirror, _ catalog: LibraryCatalog) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while try catalog.hasPendingIndexMaintenance(), ContinuousClock.now < deadline {
             await mirror.waitForLocalizedIndexVerificationForTesting()
             try await Task.sleep(for: .milliseconds(20))
         }
         await mirror.waitForLocalizedIndexVerificationForTesting()
+    }
+
+    /// 设备热了或开着低电量模式:本地化索引的补建与核对都先放着,列表照样能读;恢复之后自己接着做完,不必重新启动。
+    /// 便宜的那几条不等:省电模式一直开着的人,第一次问时碰巧在滑,过后也要补上。
+    func testIndexMaintenanceWaitsWhileTheDeviceIsConstrained() async throws {
+        let seeded = try LibraryCatalog(path: catalogURL.path)
+        try seeded.apply(upserts: Self.makeSongs(40))
+        try seeded.markAuthoritative(minimumSongsContentRevision: 0)
+        seeded.close()
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(catalogURL.path, &handle), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(handle, "DROP INDEX song_mv", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(handle)
+
+        let constrained = InteractionFlag()
+        constrained.set()
+        let lines = OSAllocatedLogLines()
+        var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
+        environment.resumeDelay = .milliseconds(200)
+        environment.deviceIsConstrained = { constrained.isSet }
+        environment.log = { lines.append($0) }
+        let pending = LibraryPendingSongWrites()
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
+        // 系统大版本变了:本地化索引拆掉,欠着补建与核对。
+        let catalog = try LibraryCatalog(path: catalogURL.path, systemVersion: "Version 99 (Build ZZZ)")
+        mirror.primeInteractionFlags(workAllowed: false, applyAllowed: true)
+        mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: true, pendingWrites: pending)
+        mirror.start()
+        await mirror.waitUntilIdle()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try catalog.hasPendingUnheldSortIndexes(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(try catalog.hasPendingUnheldSortIndexes(), "the plain index does not wait for the constraint to go")
+        try await Task.sleep(for: .milliseconds(900))
+
+        XCTAssertTrue(try catalog.existingLocalizedIndexNames().isEmpty, "nothing expensive is built while constrained")
+        XCTAssertTrue(try catalog.hasPendingIndexMaintenance())
+        XCTAssertEqual(try catalog.songCount(.everything), 40)
+        XCTAssertFalse(lines.values.contains { $0.contains("sortIndexes stage=begin") })
+
+        constrained.set(false)
+        try await waitForIndexMaintenance(mirror, catalog)
+        XCTAssertFalse(try catalog.hasPendingIndexMaintenance(), "the work resumes by itself")
+        XCTAssertEqual(try catalog.existingLocalizedIndexNames().count, 3)
+        XCTAssertTrue(try catalog.quarantinedLocalizedIndexNames().isEmpty)
+        await mirror.stop()
+    }
+
+    /// 核对正跑着,写入这边又把索引建了一遍来要核对:不能同时跑第二趟,也不能就此忘了,那一趟收尾后要自己再来一次。
+    func testARequestMadeWhileTheIndexCheckRunsIsNotLost() async throws {
+        let seeded = try LibraryCatalog(path: catalogURL.path)
+        try seeded.apply(upserts: Self.makeSongs(40))
+        try seeded.markAuthoritative(minimumSongsContentRevision: 0)
+        seeded.close()
+        var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
+        environment.resumeDelay = .milliseconds(200)
+        let pending = LibraryPendingSongWrites()
+        let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
+        let catalog = try LibraryCatalog(path: catalogURL.path, systemVersion: "Version 99 (Build ZZZ)")
+        mirror.lock.withLock { mirror.state.indexVerificationRunning = true }
+        mirror.configureAuthoritativeReady(catalog: catalog, ownerReady: true, pendingWrites: pending)
+        mirror.start()
+        await mirror.waitUntilIdle()
+        XCTAssertEqual(try catalog.existingLocalizedIndexNames().count, 3)
+        XCTAssertTrue(try catalog.needsLocalizedIndexVerification(), "the running check did not cover the new indexes")
+
+        mirror.finishLocalizedIndexVerification(paused: false)
+        try await waitForIndexMaintenance(mirror, catalog)
+        XCTAssertFalse(try catalog.hasPendingIndexMaintenance())
+        await mirror.stop()
     }
 
     /// 写入失败自愈隔离的索引,在空闲维护里由后台一条一条验证后补回来(`requalifyLocalizedIndexesIfNeeded`):

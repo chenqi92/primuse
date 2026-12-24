@@ -14,6 +14,8 @@ import GRDB
 /// 经过这里的写也一律算动,不会拿一份过时的表当成对的。
 extension LibraryCatalog.MetaKey {
     static let discoveryRevision = "discovery.revision"
+    /// 「专辑艺术家定没定案」这一遍读的东西最近一次变了的修订号，记法与上面那个相同。
+    static let albumCreditRevision = "albumCredit.revision"
 }
 
 struct LibraryCatalogDiscoveryRevisionState: Equatable {
@@ -102,9 +104,9 @@ extension LibraryCatalog {
     }
 
     /// 目录修订号从 `previous` 动到 `next` 时记账:这次写动了表读的东西(`relevant`),或上次记账之后有写没经过这里,
-    /// 表的修订号就跟着动到 `next`,记下此刻;否则表的修订号不动。
-    static func noteDiscoveryRevision(previous: Int64, next: Int64, relevant: Bool, in db: Database) throws {
-        let state = LibraryCatalogDiscoveryRevisionState(metaValue: try metaValue(MetaKey.discoveryRevision, in: db))
+    /// 表的修订号就跟着动到 `next`,记下此刻;否则表的修订号不动。`key`:记哪一份。
+    static func noteInputRevision(_ key: String, previous: Int64, next: Int64, relevant: Bool, in db: Database) throws {
+        let state = LibraryCatalogDiscoveryRevisionState(metaValue: try metaValue(key, in: db))
         let updated: LibraryCatalogDiscoveryRevisionState
         if let state, state.tracked == previous, !relevant {
             updated = LibraryCatalogDiscoveryRevisionState(tracked: next, discovery: state.discovery, changedAt: state.changedAt)
@@ -113,6 +115,36 @@ extension LibraryCatalog {
                 tracked: next, discovery: next, changedAt: Date().timeIntervalSinceReferenceDate
             )
         }
-        try setMeta(MetaKey.discoveryRevision, updated.metaValue, in: db)
+        try setMeta(key, updated.metaValue, in: db)
+    }
+
+    // MARK: - Album credit verdict
+
+    /// 「专辑艺术家定没定案」(`AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs`)的依据。判出来的标记本来就落在
+    /// `songMaintenance` 里,只是以前没记「按哪一份曲库判的」,每次启动都把整库走两遍。同一串字表示依据没变:目录文件、这次导入、
+    /// 系统与 App 版本(折叠、判法跟着变)、专辑信息的修订号、有没有歌被要求重读过,再加上目录之外的输入 `context`。
+    /// 导入没做完时 nil。要在开始走之前取:走的途中依据又变了,记下的就对不上,下次重判。
+    public func albumCreditVerdictStamp(context: String) throws -> String? {
+        let stamp = fileStamp()
+        return try reader.read { db in
+            let importState = try Self.metaValue(MetaKey.importState, in: db)
+            guard importState == nil || importState == "complete" else { return nil }
+            let content = try Self.revision(in: db)
+            let state = LibraryCatalogDiscoveryRevisionState(metaValue: try Self.metaValue(MetaKey.albumCreditRevision, in: db))
+            let credits = state.flatMap { $0.tracked == content ? $0.discovery : nil } ?? content
+            let bundle = Bundle.main
+            let parts: [String] = [
+                "album-credit-v1", stamp,
+                try Self.metaValue(MetaKey.importStoreRevision, in: db) ?? "",
+                try Self.metaValue(MetaKey.importedCount, in: db) ?? "",
+                ProcessInfo.processInfo.operatingSystemVersionString,
+                bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+                bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+                String(credits),
+                try Self.metaValue(Self.albumArtistRereadMetaKey, in: db) ?? "0",
+                context,
+            ]
+            return parts.joined(separator: "|")
+        }
     }
 }

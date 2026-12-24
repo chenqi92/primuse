@@ -30,9 +30,7 @@ extension LibraryCatalogVersionRead {
         let rows = try Row.fetchCursor(
             db, sql: "SELECT \(Self.headerColumns) FROM song s WHERE \(whereSQL) ORDER BY s.dateAdded DESC", arguments: arguments
         )
-        while let row = try rows.next() {
-            guard try body(try Self.header(row)) else { return }
-        }
+        try rows.forEachReleasingTemporaries { row in try body(try Self.header(row)) }
     }
 
     /// 这些 id 里在范围内的歌的这几列,顺序不定。按 id 的唯一索引找,范围只作过滤(`whereClause(filterOnly:)`)。

@@ -225,6 +225,8 @@ final class LibraryCatalogHost {
     static var importBatchHookForTesting: (@Sendable (LibraryCatalogImportProgress) -> Bool)?
     /// 测试:覆盖首次升级导入的批大小。
     static var importBatchSizeForTesting: Int?
+    /// 测试:代替设备此刻热不热、是不是低电量(测试机自己可能就在省电)。
+    static var deviceIsConstrainedForTesting: (@Sendable () -> Bool)?
     /// 测试:每次要把排着的写入落进目录之前调一次(在目录的工作队列上);不返回就是写得慢,抛错就是这一次没写成。
     static var authoritativeWriteHookForTesting: (@Sendable () throws -> Void)?
     #endif
@@ -263,7 +265,9 @@ final class LibraryCatalogHost {
         environment.log = log
         environment.interactionGate = { await link.workAllowed() }
         environment.incrementalApplyGate = { await link.incrementalApplyAllowed() }
+        environment.deviceIsConstrained = { LibraryCatalogMirror.currentDeviceIsConstrained() }
         #if DEBUG
+        if let constrained = Self.deviceIsConstrainedForTesting { environment.deviceIsConstrained = constrained }
         if let rows = Self.journalCatchUpMaximumRowsForTesting { environment.journalCatchUpMaximumRows = rows }
         if let hook = Self.importBatchHookForTesting { environment.importBatchHook = hook }
         if let batchSize = Self.importBatchSizeForTesting { environment.importBatchSize = batchSize }
@@ -777,6 +781,7 @@ struct LibraryCatalogSongLookup: Sendable {
 }
 
 extension LibraryCatalogMirror {
+        let finished = LibraryPasses.whileWaitedOn { work.wait(timeout: .now() + limit) == .success }
     func replaceAllAuthoritativeSongsSync(
         _ songs: [Song],
         snapshotImportID: String? = nil,
@@ -800,11 +805,13 @@ extension LibraryCatalogMirror {
                     replacedThrough: replacedThrough, writer: writer
                 )
             } else {
-                try workQueue.sync {
-                    try self.performReplaceAllAuthoritativeSongsOnWorkQueue(
-                        songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
-                        replacedThrough: replacedThrough, writer: writer
-                    )
+                try LibraryPasses.whileWaitedOn {
+                    try workQueue.sync {
+                        try self.performReplaceAllAuthoritativeSongsOnWorkQueue(
+                            songs, snapshotImportID: snapshotImportID, pendingWrites: pendingWrites,
+                            replacedThrough: replacedThrough, writer: writer
+                        )
+                    }
                 }
             }
         }
@@ -850,3 +857,7 @@ extension LibraryCatalogMirror {
         }
     }
 }
+
+    /// 有线程停着等目录(`LibraryPasses.whileWaitedOn`),或者 `isWaitedOn` 说有人在等(停下、排着写入)时马上返回,
+    /// 没歇够的不重新起算,下一次补上。
+                if LibraryPasses.isWaitedOn || isWaitedOn() { return }

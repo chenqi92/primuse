@@ -9,6 +9,13 @@ extension MetadataBackfillService {
         let pending: [String: LibrarySongOverlay.Lookup]
         let admits: @Sendable (Song) -> Bool
 
+        /// 改过、还没写进目录的那几首此刻的样子。
+        var pendingSongs: [Song] {
+            pending.values.compactMap { state in
+                if case .present(let song) = state { song } else { nil }
+            }
+        }
+
         func forEachSong(
             scope: LibrarySongScope = .everything,
             _ visit: (Song) -> Bool
@@ -161,25 +168,18 @@ extension MetadataBackfillService {
     )
     #endif
 
-    /// 「不许为了腾空间删掉」的封面(见 `evictionProtectedCoverRefs()`):整库走一遍,哪个线程都行。nil:走的时候目录答不了。
+    /// 「不许为了腾空间删掉」的封面(见 `evictionProtectedCoverRefs()`):整库看一遍封面那一列,哪个线程都行。nil:此刻目录答不了。
+    /// 还没写进目录的几首另算;它们在目录里的旧封面也一并留着,多留一轮无妨。
     nonisolated static func evictionProtectedCoverRefs(in stream: CatalogSongStreamSnapshot, directIDs: Set<String>) -> Set<String>? {
         #if DEBUG
         let isMain = Thread.isMainThread, catalog = stream.catalog.path
         evictionProtectionWalksOnMainForTesting.withLock { $0?.append((catalog, isMain)) }
         #endif
-        var refs: Set<String> = []
-        do {
-            try stream.forEachSong { song in
-                guard directIDs.contains(song.sourceID) || song.isCueTrack || song.isStreamDescriptor,
-                      let ref = song.coverArtFileName, !ref.isEmpty,
-                      !ref.contains("/"), !ref.contains("://") else { return true }
-                refs.insert(ref)
-                return true
-            }
-            return refs
-        } catch {
-            return nil
+        guard var refs = try? stream.catalog.localCoverReferences(ofSources: directIDs) else { return nil }
+        for song in stream.pendingSongs where directIDs.contains(song.sourceID) || song.isCueTrack || song.isStreamDescriptor {
+            if let ref = song.coverArtFileName, !ref.isEmpty, !ref.contains("/") { refs.insert(ref) }
         }
+        return refs
     }
 
     /// 同上,在全局队列上走(DL9):定期清理在退到后台十几秒后到这里,以前在主线程上走,37 万首的真机上主线程被它卡了
@@ -193,6 +193,25 @@ extension MetadataBackfillService {
                 continuation.resume(returning: evictionProtectedCoverRefs(in: stream, directIDs: directIDs))
             }
         }
+    }
+
+    /// 歌里指着封面库自己的文件、本机却读不到的那些封面。查文件要在主线程外。
+    nonisolated static func unreadableCoverRefs(in stream: CatalogSongStreamSnapshot, store: MetadataAssetStore) -> Set<String> {
+        let references = (try? stream.catalog.localCoverReferences()) ?? []
+        return references.union(stream.pendingSongs.compactMap(\.coverArtFileName)).filter {
+            MetadataAssetStore.isLocalCoverFileName($0) && !store.hasReadableCoverFile(named: $0) && !store.isCoverContentEvicted(named: $0)
+        }
+    }
+
+    /// 定期清理里封面库的那一步,做完就记下:后面的步骤没来得及做,下一次接着做后面的,不从头再来。
+    func performDueArtworkMaintenance(every interval: TimeInterval, now: Date = Date()) async -> Bool {
+        let store = LibraryMaintenanceDefaults.store, key = "primuse.fileMaintenance.artworkCompleted.v1"
+        guard AutomaticMaintenanceCadencePolicy.isDue(
+            lastCompletedAt: store.object(forKey: key) as? Date, now: now, minimumInterval: interval
+        ) else { return true }
+        guard await performScheduledArtworkMaintenance() else { return false }
+        store.set(now, forKey: key)
+        return true
     }
 
     func makeCatalogSongStream(extraSourceIDs: Set<String> = []) -> CatalogSongStreamSnapshot? {

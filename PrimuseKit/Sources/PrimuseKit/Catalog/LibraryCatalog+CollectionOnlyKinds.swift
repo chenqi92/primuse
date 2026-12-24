@@ -76,7 +76,7 @@ extension LibraryCatalog {
             }
             grouping.work.rowsWritten += updated.count
             try grouping.flush()
-            let revision = try Self.bumpRevision(in: db, discoveryRelevant: context.discoveryInputsChanged)
+            let revision = try Self.bumpRevision(in: db, discoveryRelevant: context.discoveryInputsChanged, albumCreditRelevant: false)
             try Self.bumpSongsContentRevision(in: db)
             try Self.trimChangeFeed(in: db)
             let summary = LibraryCatalogChangeSummary(

@@ -788,16 +788,16 @@ struct HomeDiscoveryObserver: View {
         guard !Task.isCancelled else { return }
         #endif
         let canUseCachedIndex = directoryNames.values.allSatisfy(\.isEmpty)
-        if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) {
-            return
-        }
+        if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) { return }
         if model.index != nil {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
         guard !Task.isCancelled else { return }
-        if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) {
-            return
-        }
+        if canUseCachedIndex, await publishCachedIndexIfAvailable(request: request, directoryNames: directoryNames) { return }
+        let urgency: LibraryPassGate.Urgency = model.index == nil ? .awaited : .passive
+        guard let ticket = await requiresIndex ? LibraryPasses.gate.begin() : LibraryPasses.gate.admit(urgency) else { return }
+        defer { ticket.finish() }
+        guard !Task.isCancelled else { return }
         pendingMetadataIDs.removeAll()
         let metadataToken = library.songReplacementToken
         let spokenWordSongIDs = library.spokenWordSongIDs

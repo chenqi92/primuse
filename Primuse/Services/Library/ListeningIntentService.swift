@@ -269,6 +269,17 @@ extension ListeningIntentService {
             } else {
                 resolvedReader = await library?.catalogReaderCaughtUp()
             }
+            // 还没有上一次的结果时界面上是占位,排在前面;有的话等机器不热、别的整库任务走完再算。
+            let ticket = await LibraryPasses.gate.admit(self?.availability == nil ? .awaited : .passive)
+            var asOf = (at: now, generation: generation, disabled: disabledSourceIDs, history: historyCount)
+            let queued = ProcessInfo.processInfo.systemUptime - startedAt
+            if queued > 10, let library {
+                // 排了一阵队,曲库和收听可能又变了:记此刻的(目录追上之后),免得刚走完又当成过期、再走一遍。
+                let current = (at: now.addingTimeInterval(queued), generation: library.musicSongsRevision,
+                               disabled: library.disabledSourceIDs, history: PlayHistoryStore.shared.entries.count)
+                if await library.catalogReaderCaughtUp() != nil { asOf = current }
+            }
+            let (readAt, readGeneration) = (asOf.at, asOf.generation)
             if !Task.isCancelled, let resolvedReader {
                 let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
                 do {
@@ -278,11 +289,11 @@ extension ListeningIntentService {
                             defer { HeavyJobLedger.end(job) }
                             return try Self.lighting(
                                 catalog: catalog,
-                                history: Self.history(entries, now: now),
+                                history: Self.history(entries, now: readAt),
                                 intents: intents,
                                 curatedIntents: curatedIntents,
                                 computesPersonal: computesPersonal,
-                                libraryGeneration: generation,
+                                libraryGeneration: readGeneration,
                                 isCancelled: isCancelled
                             )
                         }
@@ -294,6 +305,7 @@ extension ListeningIntentService {
                     plog("🎯 Listening intents catalog read failed (\(error))")
                 }
             }
+            ticket?.finish()
             let computed = outcome ?? nil
             #if os(iOS)
             await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
@@ -302,8 +314,8 @@ extension ListeningIntentService {
             self.refreshTask = nil
             let result = Task.isCancelled || !self.refreshPauses.isEmpty ? nil : computed
             if let result {
-                self.countedDisabledSourceIDs = disabledSourceIDs
-                self.countedHistoryCount = historyCount
+                self.countedDisabledSourceIDs = asOf.disabled
+                self.countedHistoryCount = asOf.history
                 if self.profileReleaseGeneration == releaseGeneration {
                     self.profile = result.profile
                 }

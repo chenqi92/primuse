@@ -44,7 +44,7 @@ extension LibraryCatalog {
             var batch: [LibraryCatalogFolderRow] = []
             batch.reserveCapacity(Self.folderRowBatchSize)
             var fetched = 0
-            try reader.read { db in
+            try autoreleasepool { try reader.read { db in
                 var sourceIDs: [Int64: String] = [:]
                 let sources = try Row.fetchCursor(db, sql: "SELECT key, id FROM source")
                 while let row = try sources.next() {
@@ -72,10 +72,14 @@ extension LibraryCatalog {
                         rowid: try Self.rowid32(rowid), sourceID: sourceID, folderKey: row[2], filePath: row[3], kind: row[4]
                     ))
                 }
+            } }
+            let keepGoing = try autoreleasepool { () throws -> Bool in
+                for row in batch {
+                    guard try body(row) else { return false }
+                }
+                return true
             }
-            for row in batch {
-                guard try body(row) else { return }
-            }
+            guard keepGoing else { return }
             if fetched < Self.folderRowBatchSize { return }
         }
     }

@@ -12,7 +12,7 @@ import PrimuseKit
 /// - 写成 Caches 下的只读映射文件再映射回来,常驻的只有干净页。文件头记着来源(目录文件、这次导入、折叠用的语言与
 ///   系统、App 版本)、表键、格式、长度与校验和(`DiscoveryFeatureTable.writePersisted`):放掉之后(退后台、内存告警)
 ///   与重新启动之后,对得上就映射回来,不再整库重建;对不上、被截短、写坏的一律不用,重建。写不了文件时退回进程里的一份。
-/// - 在主线程外建;同一个目录同时只建一次,同时来的请求等同一次。
+/// - 在主线程外建;同一个目录同时只建一次,同时来的请求等同一次。被动的界面要建时先过整库任务的门(`LibraryPasses`)。
 /// - 被动的界面(`Freshness.settled`)在目录正一批批写着时可以先用上一份(`DiscoveryTableFreshnessPolicy`),不一批建一次。
 /// - `release()`(退后台、内存告警时 `MusicDiscoveryEngine.releaseFeatureIndex()` 调)放掉在手的那份(文件留着),在建的停下。
 enum MusicDiscoveryCatalogTable {
@@ -22,6 +22,8 @@ enum MusicDiscoveryCatalogTable {
         case current
         /// 被动的界面(首页「为你推荐」、主卡推荐、播放中的提示、车机首页):目录还在一批批写、上一份又不旧时先用上一份。
         case settled
+        /// 同 `.settled`,而且界面上已经有上一份结果:机器热着、别的整库任务在跑时先用上一份,不为它抢着建。
+        case unhurried
     }
 
     struct Key: Equatable, Sendable {
@@ -116,12 +118,15 @@ enum MusicDiscoveryCatalogTable {
     static func table(for catalog: LibraryCatalog, freshness: Freshness = .current) async -> DiscoveryFeatureTable? {
         let id = ObjectIdentifier(catalog)
         var built: DiscoveryFeatureTable?
-        for _ in 0..<3 {
+        var admission: LibraryPassGate.Ticket?
+        var attempts = 0
+        while attempts < 3 {
             guard let key = await Task.detached(priority: .userInitiated, operation: { try? catalog.discoveryTableKey() }).value
             else { return nil }
+            let ticket = freshness == .current ? LibraryPasses.gate.begin() : admission
             let (cached, task) = state.withLock { state -> (DiscoveryFeatureTable?, Task<DiscoveryFeatureTable?, Never>?) in
                 if let entry = state.entry, entry.matches(catalog, key) { return (entry.table, nil) }
-                if freshness == .settled, let entry = state.entry, entry.catalog === catalog {
+                if freshness != .current, let entry = state.entry, entry.catalog === catalog {
                     let age = entry.installedAt.duration(to: .now).components
                     let seconds = Double(age.seconds) + Double(age.attoseconds) / 1e18
                     if DiscoveryTableFreshnessPolicy.mayUsePrevious(
@@ -132,13 +137,31 @@ enum MusicDiscoveryCatalogTable {
                     }
                 }
                 if let building = state.building, building.catalog == id { return (nil, building.task) }
+                guard let ticket else { return (nil, nil) }
                 let generation = state.generation
-                let task = Task.detached(priority: .userInitiated) { build(catalog, expected: key, generation: generation) }
+                let task = Task.detached(priority: freshness == .current ? .userInitiated : .utility) {
+                    defer { ticket.finish() }
+                    return build(catalog, expected: key, generation: generation)
+                }
                 state.building = Building(catalog: id, generation: generation, task: task)
                 return (nil, task)
             }
             if let cached { return cached }
-            guard let task else { return nil }
+            guard let task else {
+                // 被动的界面要建一份:落盘的那份对得上就不用建;不然等轮到自己。在共用的那次建表之外等,用户点的不受影响。
+                let generation = state.withLock { $0.generation }
+                let mapped = await Task.detached(priority: .utility) { mapBack(catalog, expected: key, generation: generation) }.value
+                if let mapped { return mapped }
+                admission = LibraryPasses.gate.beginIfFree()
+                if admission == nil {
+                    if freshness == .unhurried, let entry = state.withLock({ $0.entry }), entry.catalog === catalog { return entry.table }
+                    admission = await LibraryPasses.gate.admit(freshness == .settled ? .awaited : .passive)
+                }
+                guard admission != nil else { return nil }
+                continue
+            }
+            attempts += 1
+            admission = nil
             built = await waitCancellably(for: task)
             guard built != nil, !Task.isCancelled else { return nil }
         }
@@ -214,6 +237,17 @@ enum MusicDiscoveryCatalogTable {
         return Task.isCancelled ? nil : value
     }
 
+    /// 落盘的那份与 `expected` 对得上就映射回来,不读曲库。
+    private static func mapBack(
+        _ catalog: LibraryCatalog, expected: LibraryCatalogDiscoveryKey, generation: UInt64
+    ) -> DiscoveryFeatureTable? {
+        let started = ContinuousClock.now
+        guard let identity = expected.identity,
+              let mapped = DiscoveryFeatureTable.openPersisted(at: fileURL, identity: identity, key: expected.revision),
+              !Task.isCancelled, state.withLock({ $0.generation }) == generation else { return nil }
+        return install(mapped, key: expected, catalog: catalog, generation: generation, mapped: true, started: started)
+    }
+
     /// 落盘的那份与 `expected` 对得上就映射回来;不然在目录的一个版本里建一份(键是那个版本的),写成落盘的文件。
     private static func build(
         _ catalog: LibraryCatalog, expected: LibraryCatalogDiscoveryKey, generation: UInt64
@@ -230,11 +264,8 @@ enum MusicDiscoveryCatalogTable {
             }
         }
         let current = { !Task.isCancelled && state.withLock { $0.generation } == generation }
-        if let identity = expected.identity,
-           let mapped = DiscoveryFeatureTable.openPersisted(at: fileURL, identity: identity, key: expected.revision) {
-            guard current() else { return nil }
-            return install(mapped, key: expected, catalog: catalog, generation: generation, mapped: true, started: started)
-        }
+        if let mapped = mapBack(catalog, expected: expected, generation: generation) { return mapped }
+        guard current() else { return nil }
         let built: (columns: DiscoveryFeatureColumns, key: LibraryCatalogDiscoveryKey)?
         do {
             built = try catalog.discoveryFeatureColumns(isCancelled: { !current() })

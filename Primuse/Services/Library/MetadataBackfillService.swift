@@ -258,9 +258,9 @@ final class MetadataBackfillService {
     /// can confirm and that no earlier reread has settled. Folding the whole
     /// library by folder costs one pass, so it is refreshed on its own slow
     /// schedule off the main actor rather than with every reconciliation.
-    @ObservationIgnored private var albumArtistUnconfirmedIDs: MetadataBackfillFlagSet
-    @ObservationIgnored private var albumArtistVerdictSongGeneration: UInt64?
-    @ObservationIgnored private var albumArtistVerdictComputedAt = Date.distantPast
+    @ObservationIgnored var albumArtistUnconfirmedIDs: MetadataBackfillFlagSet
+    @ObservationIgnored var albumArtistSchedule = AlbumArtistVerdictSchedule()
+    let passGate: LibraryPassGate // 整库任务的门:App 里与别的整库任务共用一道,另给目录的(测试)各用各的
 
     /// Songs whose track-artist field has been inspected. Track artist is
     /// independent from duration and album artist: a valid FLAC STREAMINFO
@@ -633,6 +633,7 @@ final class MetadataBackfillService {
         self.scrollActivityMonitor = .shared
         let appSupport = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
         let directory = storageDirectory ?? appSupport.appendingPathComponent("Primuse", isDirectory: true)
+        self.passGate = storageDirectory == nil ? LibraryPasses.gate : LibraryPassGate()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.failedURL = directory.appendingPathComponent("backfill-failed.json")
         self.incompleteURL = directory.appendingPathComponent("backfill-incomplete.json")
@@ -877,11 +878,6 @@ extension MetadataBackfillService {
     ])
     private static let statePersistenceDebounce: Duration = .seconds(5)
     private static let detailsStatusCellLimit = 4000
-
-    /// 修复一批历史行是一次性的活, 不需要实时性: 库内容没动就不重算, 动过
-    /// 也最多这个间隔算一次。扫描期间每 1.5 s 发布一次库, 跟着代次走会让整
-    /// 场扫描每轮都白折一遍全库。
-    private static let albumArtistVerdictInterval: TimeInterval = 300
 
     // MARK: - Merged SYLT lyrics repair
 
@@ -1135,21 +1131,7 @@ extension MetadataBackfillService {
     func reopenSongsWithUnreadableCoverFiles() async {
         guard let stream = makeCatalogSongStream() else { return }
         let store = artworkStore
-        let missing = await Task.detached(priority: .utility) { () -> Set<String> in
-            var references = Set<String>()
-            try? stream.forEachSong { song in
-                if let reference = song.coverArtFileName,
-                   MetadataAssetStore.isLocalCoverFileName(reference) {
-                    references.insert(reference)
-                }
-                return true
-            }
-            guard !references.isEmpty else { return [] }
-            return references.filter {
-                !store.hasReadableCoverFile(named: $0)
-                    && !store.isCoverContentEvicted(named: $0)
-            }
-        }.value
+        let missing = await Task.detached(priority: .utility) { Self.unreadableCoverRefs(in: stream, store: store) }.value
         guard !missing.isEmpty, !Task.isCancelled else { return }
         plog("📥 Backfill: \(missing.count) cover references have no readable file on this device")
         await clearEvictedArtworkReferences(missing)
@@ -3213,48 +3195,9 @@ extension MetadataBackfillService {
         applyRemainingCounts(result)
     }
 
-    /// 按 (源, 专辑名) 分组从目录流式判定未确认的专辑艺术家,不再建整库数组也不占用歌曲模型。
-    private func refreshAlbumArtistVerdictOffMain() async {
-        guard maintenance.isReady,
-              executionMode != .background, executionMode != .backgroundDuringPlayback,
-              let stream = makeCatalogSongStream() else { return }
-        let generation = libraryRowsGeneration
-        let now = Date()
-        guard albumArtistVerdictSongGeneration != generation else { return }
-        guard albumArtistVerdictSongGeneration == nil || now.timeIntervalSince(albumArtistVerdictComputedAt) >= Self.albumArtistVerdictInterval else { return }
-        let (folders, store, unconfirmedSet) = (library.albumArtistFolders, maintenance, albumArtistUnconfirmedIDs)
-        let outcome = await Task.detached(priority: .utility) { () -> (verdict: Set<String>, changed: Bool)? in
-            var streamFailed = false
-            let unconfirmed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs { body in
-                do {
-                    try stream.forEachSong { song in
-                        body(MusicLibrary.albumArtistInferenceTrack(song, folders: folders))
-                        return true
-                    }
-                } catch {
-                    streamFailed = true
-                }
-            }
-            guard !streamFailed else { return nil }
-            let ordered = Array(unconfirmed)
-            var result = Set<String>()
-            for start in stride(from: 0, to: ordered.count, by: Self.maintenanceChunkSize) {
-                let chunk = Array(ordered[start..<min(ordered.count, start + Self.maintenanceChunkSize)])
-                for (id, row) in zip(chunk, store.rows(chunk)) where !row.flags.contains(.albumArtistRechecked) {
-                    result.insert(id)
-                }
-            }
-            return (result, unconfirmedSet.members() != result)
-        }.value
-        guard let outcome, libraryRowsGeneration == generation else { return }
-        if outcome.changed { albumArtistUnconfirmedIDs.replace(with: outcome.verdict) }
-        albumArtistVerdictSongGeneration = generation
-        albumArtistVerdictComputedAt = now
-    }
-
     /// 返回这一轮的数字落没落地(被顶替、输入变了、目录暂不可读时没落地),以及数出来的快照里还剩几首。
     @discardableResult
-    private func refreshRemainingCountsOffMain(force: Bool = false) async -> RemainingCountLanding {
+    func refreshRemainingCountsOffMain(force: Bool = false) async -> RemainingCountLanding {
         guard libraryAnswersForBackfill, maintenance.isReady else { return .notCounted }
         await refreshAlbumArtistVerdictOffMain()
         guard libraryAnswersForBackfill else { return .notCounted }

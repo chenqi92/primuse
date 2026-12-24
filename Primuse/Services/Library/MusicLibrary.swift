@@ -1481,7 +1481,7 @@ actor LibrarySearchIndex {
     static func yieldAfterIndexBatch(startedAt: TimeInterval) async throws {
         let delay = SearchIndexWorkPacing.delay(
             workSeconds: ProcessInfo.processInfo.systemUptime - startedAt,
-            thermalLevel: ProcessInfo.processInfo.thermalState.rawValue
+            thermalLevel: ProcessInfo.processInfo.thermalState.rawValue, isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
         )
         try await Task.sleep(for: .seconds(delay))
     }

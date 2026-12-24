@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import os
 
 /// 曲库规模的硬上限。目录里的整范围结果只能是行号列表(`LibraryRowList`)或流式遍历;
@@ -19,6 +20,30 @@ public enum LibraryScale {
     public static let pointReaderCacheKiB = 6_144
     /// 映射读的上限:干净的映射页不计入 footprint。
     public static let mmapSize = 512 * 1_024 * 1_024
+    /// 一条语句流式读很多行时,每这么多行放掉一次自动释放对象。
+    static let rowsPerAutoreleasePool = 1_000
+    /// 建索引的那一种占着唯一的写连接:装的人要在有线程停着等它、主线程不应声时马上返回(`LibraryPasses.paceCatalogWalksInBackground`)。
+}
+
+extension Cursor {
+    /// 逐行交给 `body`(返回 false 停下),每 `LibraryScale.rowsPerAutoreleasePool` 行放掉一次自动释放对象。
+    ///
+    /// 整库遍历在后台任务的一次同步调用里走完。`body` 里的大小写折叠、路径拆分、文本比较会留下自动释放对象,
+    /// 中途不放就一直攒到整趟结束:每首几百字节,几十万首就是几百 MB,几趟同时跑还会叠起来。
+    /// 范围可能是整库的流式读都走这里,不要直接写 `while let row = try rows.next()`
+    /// (`scripts/check-crash-patterns.py` 的 `unpooled-catalog-stream` 会拦)。
+    func forEachReleasingTemporaries(_ body: (Element) throws -> Bool) throws {
+        var more = true
+        while more {
+            more = try autoreleasepool { () throws -> Bool in
+                for _ in 0..<LibraryScale.rowsPerAutoreleasePool {
+                    guard let element = try next() else { return false }
+                    guard try body(element) else { return false }
+                }
+                return true
+            }
+        }
+    }
 }
 
 /// 运行时守卫:物化超过上限时 DEBUG 断言, Release 每个调用点只记一次日志。

@@ -250,7 +250,7 @@ extension LibraryCatalog {
         var stringOverrides: [Int: String] = [:]
         var doubleOverrides: [Int: UInt64] = [:]
 
-        while let row = try rows.next() {
+        try rows.forEachReleasingTemporaries { row in
             stringOverrides.removeAll(keepingCapacity: true)
             doubleOverrides.removeAll(keepingCapacity: true)
             if let blob = row.dataNoCopy(atIndex: 16) {
@@ -306,6 +306,7 @@ extension LibraryCatalog {
                 item: item, bookID: placedBookID, displayTitle: displayTitle, bookTitle: bookTitle
             )
             try visit(rowid, entry, rawDuration)
+            return true
         }
     }
 

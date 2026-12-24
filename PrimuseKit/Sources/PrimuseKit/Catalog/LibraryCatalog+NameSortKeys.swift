@@ -255,7 +255,7 @@ extension LibraryCatalog {
         if try metaValue(table.stateKey, in: db) == "keyed" {
             try setMeta(table.generationKey, LibrarySortKey.generation, in: db)
             try removeMeta(table.cursorKey, in: db)
-            _ = try bumpRevision(in: db, discoveryRelevant: false)
+            _ = try bumpRevision(in: db, discoveryRelevant: false, albumCreditRelevant: false)
             return .progress
         }
         let hasNull = try Bool.fetchOne(db, sql: """
@@ -268,7 +268,7 @@ extension LibraryCatalog {
         let startedAt = ProcessInfo.processInfo.systemUptime
         try switchToKeyed(table, in: db)
         // 墙的先后变了(本地化比较换成键):按修订号缓存的键列表作废。
-        _ = try bumpRevision(in: db, discoveryRelevant: false)
+        _ = try bumpRevision(in: db, discoveryRelevant: false, albumCreditRelevant: false)
         return .switched((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
     }
 }

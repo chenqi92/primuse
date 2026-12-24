@@ -825,7 +825,7 @@ extension LibraryCatalog {
                     """,
                 arguments: arguments
             )
-            while let row = try cursor.next() {
+            try cursor.forEachReleasingTemporaries { row in
                 let inferenceDirectory = row[inferenceColumnIndex] as String?
                 if !requiredDirectoryRules.isEmpty {
                     let candidates = SmartPlaylistDirectoryPolicy.candidateDirectories(
@@ -841,9 +841,9 @@ extension LibraryCatalog {
                             normalizedTarget: $0.normalizedTarget
                         )
                     }
-                    guard passesDirectory else { continue }
+                    guard passesDirectory else { return true }
                 }
-                guard try body(try LibraryCatalogSongCodec.decode(row), inferenceDirectory) else { return }
+                return try body(try LibraryCatalogSongCodec.decode(row), inferenceDirectory)
             }
         }
     }

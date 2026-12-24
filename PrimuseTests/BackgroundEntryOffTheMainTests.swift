@@ -247,6 +247,20 @@ final class BackgroundEntryCatalogReadsTests: LibraryReleasedTwinTestCase {
             .filter { $0.catalog == catalog }.map(\.onMain)
         XCTAssertEqual(offTheMain, onTheMain)
         XCTAssertEqual(walks, [false, false], "both walks off the main thread")
+
+        // 封面那一步做完就记下:到下一次该清理之前不再重来,后面的步骤接着做。
+        let defaults = LibraryMaintenanceDefaults.store, key = "primuse.fileMaintenance.artworkCompleted.v1"
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        defaults.removeObject(forKey: key)
+        MetadataBackfillService.evictionProtectionWalksOnMainForTesting.withLock { $0 = [] }
+        let now = Date()
+        for (later, expected) in [(0.0, 1), (3_600, 1), (86_400, 2)] {
+            let done = await backfill.performDueArtworkMaintenance(every: 86_400, now: now.addingTimeInterval(later))
+            XCTAssertTrue(done)
+            let count = (MetadataBackfillService.evictionProtectionWalksOnMainForTesting.withLock { $0 } ?? []).filter { $0.catalog == catalog }.count
+            XCTAssertEqual(count, expected, "\(later) s later")
+        }
     }
 
     /// 一次性修复、封面文件没了之后摘引用:整库走的那几趟都在主线程外(二十万首时一趟就是好几秒),结果照旧。
@@ -294,8 +308,98 @@ final class BackgroundEntryCatalogReadsTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(library.storedSong(id: "dl9w-kept")?.coverArtFileName, kept)
         let walks = (MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 } ?? [])
             .filter { $0.catalog == catalog }.map(\.onMain)
-        XCTAssertGreaterThanOrEqual(walks.count, 3, "the repair, the look for lost covers, and taking them off")
+        XCTAssertEqual(walks.count, 2, "the repair and taking the lost cover off; looking for lost covers reads one column")
         XCTAssertFalse(walks.contains(true), "walked on the main thread: \(walks)")
+    }
+
+    /// 机器热着时不为专辑艺术家把整库走一遍,问的人也不用等;凉下来自己补上。
+    func testAHotDeviceIsNotMadeToJudgeTheWholeLibrary() async throws {
+        let duet = (0..<4).map { index in
+            Song(id: "dl9h-\(index)", title: "Harbor \(index)", albumTitle: "Paper Tides", artistName: "Singer \(index)",
+                 duration: 200, fileFormat: .flac, filePath: "/Music/Paper Tides/\(index).flac", sourceID: Self.sourceA)
+        }
+        let (library, _) = try makeTwin("dl9h", songs: Self.fixture(prefix: "dl9h-other") + duet)
+        await assertShadowMatches(library, "fixture")
+        let catalog = try XCTUnwrap(library.lookupOutsideTheModel?.catalog.path)
+        let backfill = stoppingAtTeardown(MetadataBackfillService(
+            library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+            backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: directory.appendingPathComponent("state-hot"),
+            artworkStore: MetadataAssetStore(storageDirectory: directory.appendingPathComponent("artwork"))
+        ))
+        defer { backfill.stop() }
+        let deadline = Date().addingTimeInterval(10)
+        while !backfill.maintenance.isReady, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        while let walk = backfill.oneTimeRepairs.walk { await walk.value }
+        await library.waitForCatalogMirror()
+
+        MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 = [] }
+        defer { MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 = nil } }
+        func walks() -> Int {
+            (MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 } ?? []).filter { $0.catalog == catalog }.count
+        }
+        backfill.passGate.update { $0.isHot = true }
+        for _ in 0..<3 { await backfill.refreshAlbumArtistVerdictOffMain() }
+        XCTAssertEqual(walks(), 0, "the device is hot")
+        XCTAssertTrue(backfill.albumArtistUnconfirmedIDs.members().isEmpty)
+        let turn = try XCTUnwrap(backfill.albumArtistSchedule.turn, "queued once")
+        backfill.passGate.update { $0.isHot = false }
+        await turn.value
+        XCTAssertGreaterThanOrEqual(walks(), 2)
+        XCTAssertTrue(backfill.albumArtistUnconfirmedIDs.members().isSuperset(of: duet.map(\.id)))
+        XCTAssertEqual(backfill.passGate.load.running, 0)
+        XCTAssertEqual(backfill.passGate.load.waiting, 0)
+    }
+
+    /// 专辑艺术家定没定案要把整库走两遍(八十多万首时近一分钟)。依据没变时重新打开 App 不再走;只换了歌词也不走;
+    /// 同时来问的只走一趟;专辑信息一变就重判。
+    func testAnUnchangedLibraryIsNotJudgedAgainAfterARelaunch() async throws {
+        let duet = (0..<4).map { index in
+            Song(id: "dl9j-\(index)", title: "Harbor \(index)", albumTitle: "Paper Tides", artistName: "Singer \(index)",
+                 duration: 200, fileFormat: .flac, filePath: "/Music/Paper Tides/\(index).flac", sourceID: Self.sourceA)
+        }
+        let (library, _) = try makeTwin("dl9j", songs: Self.fixture(prefix: "dl9j-other") + duet)
+        await assertShadowMatches(library, "fixture")
+        let catalog = try XCTUnwrap(library.lookupOutsideTheModel?.catalog.path)
+        defer { MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 = nil } }
+
+        /// 新开一个补读服务(相当于重新打开 App),问 `asking` 次,数整库走了几遍。
+        func relaunch(_ name: String, asking: Int = 1) async throws -> (walks: Int, unconfirmed: Set<String>) {
+            let backfill = stoppingAtTeardown(MetadataBackfillService(
+                library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
+                backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: directory.appendingPathComponent("state-\(name)"),
+                artworkStore: MetadataAssetStore(storageDirectory: directory.appendingPathComponent("artwork"))
+            ))
+            defer { backfill.stop() }
+            let deadline = Date().addingTimeInterval(10)
+            while !backfill.maintenance.isReady, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            while let walk = backfill.oneTimeRepairs.walk { await walk.value }
+            await library.waitForCatalogMirror()
+            MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 = [] }
+            let asked = (0..<asking).map { _ in Task { @MainActor in await backfill.refreshAlbumArtistVerdictOffMain() } }
+            for task in asked { await task.value }
+            let walks = (MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 } ?? []).filter { $0.catalog == catalog }
+            return (walks.count, backfill.albumArtistUnconfirmedIDs.members())
+        }
+
+        let first = try await relaunch("first", asking: 3)
+        XCTAssertEqual(first.walks, 2, "three callers at once share one judgement")
+        XCTAssertTrue(first.unconfirmed.isSuperset(of: duet.map(\.id)))
+        let second = try await relaunch("second")
+        XCTAssertEqual(second.walks, 0, "nothing changed since the first launch")
+        XCTAssertEqual(second.unconfirmed, first.unconfirmed)
+
+        var song = try XCTUnwrap(library.storedSong(id: duet[0].id))
+        song.lyricsText = "a small boat"
+        library.replaceSongs([song])
+        let third = try await relaunch("third")
+        XCTAssertEqual(third.walks, 0, "the verdict does not read lyrics")
+
+        song.albumTitle = "Quiet Compass"
+        library.replaceSongs([song])
+        let fourth = try await relaunch("fourth")
+        XCTAssertEqual(fourth.walks, 2)
+        XCTAssertFalse(fourth.unconfirmed.contains(song.id), "alone in its album now")
+        XCTAssertTrue(fourth.unconfirmed.isSuperset(of: duet.dropFirst().map(\.id)))
     }
 }
 

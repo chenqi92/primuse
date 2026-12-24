@@ -91,9 +91,9 @@ extension LibraryCatalogVersionRead {
         )
         var strings: [Int: String] = [:]
         var doubles: [Int: UInt64] = [:]
-        while let row = try rows.next() {
+        try rows.forEachReleasingTemporaries { row in
             // 与整首解码的 JOIN 一样:源表里没有的源键不算这一行。
-            guard let sourceID = sourceIDs[row[11]] else { continue }
+            guard let sourceID = sourceIDs[row[11]] else { return true }
             strings.removeAll(keepingCapacity: true)
             doubles.removeAll(keepingCapacity: true)
             if let blob = row.dataNoCopy(atIndex: 13) {
@@ -116,7 +116,7 @@ extension LibraryCatalogVersionRead {
                 albumTitle: text(7, Column.albumTitle), artistID: text(8, Column.artistID),
                 artistName: text(9, Column.artistName), genre: text(10, Column.genre), year: row[12] as Int?
             )
-            guard try body(fields) else { return }
+            return try body(fields)
         }
     }
 
@@ -142,7 +142,7 @@ extension LibraryCatalogVersionRead {
         )
         var strings: [Int: String] = [:]
         var doubles: [Int: UInt64] = [:]
-        while let row = try rows.next() {
+        try rows.forEachReleasingTemporaries { row in
             strings.removeAll(keepingCapacity: true)
             if let blob = row.dataNoCopy(atIndex: 5) {
                 var reader = ExtraReader(blob)
@@ -152,8 +152,7 @@ extension LibraryCatalogVersionRead {
                   let title = strings[Column.title] ?? (row[1] as String?),
                   let filePath = row[4] as String? else { throw LibraryCatalogError.corruptRow }
             let duration = SongFiniteNumbers.duration((row[3] as Double?) ?? 0)
-            guard try body(id, title, strings[Column.artistName] ?? (row[2] as String?), duration > 0 || !filePath.isEmpty)
-            else { return }
+            return try body(id, title, strings[Column.artistName] ?? (row[2] as String?), duration > 0 || !filePath.isEmpty)
         }
     }
 }

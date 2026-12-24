@@ -264,6 +264,10 @@ extension AlbumRecommendationService {
                         }
                     }
                     let unknown = String(localized: "unknown_artist")
+                    // 候选表在手时只重排,不走整库。
+                    let ticket = reusableIndex == nil
+                        ? await LibraryPasses.gate.admit(self?.recommendations == nil ? .awaited : .passive) : nil
+                    defer { ticket?.finish() }
                     let fromCatalog = try await withTaskCancellationHandler {
                         try await resolvedReader.read(qos: .utility) { catalog -> RefreshResult? in
                             let job = HeavyJobLedger.begin("albums.recommend")

@@ -140,6 +140,8 @@ struct LibraryCatalogMirrorEnvironment: Sendable {
     var journalCatchUpMaximumRowsPerRevision = 4_096
     var interactionGate: @Sendable () async -> Bool = { true }
     var incrementalApplyGate: @Sendable () async -> Bool = { true }
+    /// 设备热了或者开着低电量模式(`LibraryCatalogMirror.currentDeviceIsConstrained`):最费处理器的闲时活等一等。
+    var deviceIsConstrained: @Sendable () -> Bool = { false }
     var incrementalApplyMaximumPause: Duration = .seconds(1)
     var synchronousGroupingRebuildMaximumSongs = LibraryScale.maxMaterializedRows
     var log: @Sendable (String) -> Void = { _ in }
@@ -334,11 +336,13 @@ extension LibraryCatalogMirror {
                     isSyncFlush: true, fromScheduledAsyncDrain: false
                 )
             } else {
-                workQueue.sync {
-                    self.drainAuthoritativeWorkOnWorkQueue(
-                        pendingWrites: pendingWrites, skipIdleMaintenance: true,
-                        isSyncFlush: true, fromScheduledAsyncDrain: false
-                    )
+                LibraryPasses.whileWaitedOn {
+                    workQueue.sync {
+                        self.drainAuthoritativeWorkOnWorkQueue(
+                            pendingWrites: pendingWrites, skipIdleMaintenance: true,
+                            isSyncFlush: true, fromScheduledAsyncDrain: false
+                        )
+                    }
                 }
             }
         }

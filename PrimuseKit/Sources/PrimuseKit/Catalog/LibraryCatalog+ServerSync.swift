@@ -44,7 +44,7 @@ extension LibraryCatalog {
             )
             var strings: [Int: String] = [:]
             var doubles: [Int: UInt64] = [:]
-            while let row = try rows.next() {
+            try rows.forEachReleasingTemporaries { row in
                 strings.removeAll(keepingCapacity: true)
                 if let blob = row.dataNoCopy(atIndex: 3) {
                     var reader = ExtraReader(blob)
@@ -54,7 +54,7 @@ extension LibraryCatalog {
                       let filePath = strings[Column.filePath] ?? (row[1] as String?) else { throw LibraryCatalogError.corruptRow }
                 let flags = (row[2] as Int?) ?? 0
                 let albumID: String? = strings[Column.id] == nil ? (row[4] as String?) : nil
-                guard try body(id, filePath, (flags & LibraryCatalogSongFlags.cueTrack) != 0, albumID) else { return }
+                return try body(id, filePath, (flags & LibraryCatalogSongFlags.cueTrack) != 0, albumID)
             }
         }
     }
@@ -74,9 +74,7 @@ extension LibraryCatalog {
                 WHERE s.sourceKey = ? AND s.kind = ? AND b.bookID IS NOT NULL AND s.sourceKey IN (\(Self.enabledSourcesSQL))
                 ORDER BY s.rowid
                 """, arguments: [sourceKey, LibraryCatalogContentKind.spokenWord.rawValue])
-            while let row = try rows.next() {
-                guard try body(row[0], row[1]) else { return }
-            }
+            try rows.forEachReleasingTemporaries { row in try body(row[0], row[1]) }
         }
     }
 

@@ -421,7 +421,7 @@ extension LibraryCatalog {
         while true {
             var batch: [Song] = []
             var nextLastRowid = lastRowid
-            try reader.read { db in
+            try autoreleasepool { try reader.read { db in
                 guard let sourceKey = try Int64.fetchOne(
                     db,
                     sql: "SELECT key FROM source WHERE id = ?",
@@ -439,9 +439,10 @@ extension LibraryCatalog {
                     nextLastRowid = row[LibraryCatalogSongCodec.Column.rowid]
                     batch.append(try LibraryCatalogSongCodec.decode(row))
                 }
-            }
+            } }
             guard !batch.isEmpty else { return }
-            guard try body(batch) else { return }
+            let keepGoing = try autoreleasepool { try body(batch) }
+            guard keepGoing else { return }
             lastRowid = nextLastRowid
             if batch.count < limit { return }
         }

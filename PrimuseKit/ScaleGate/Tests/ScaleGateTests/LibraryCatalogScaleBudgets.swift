@@ -40,6 +40,12 @@ enum LibraryCatalogScaleBudgets {
     static let peakGrowthMiB = 128.0
     /// 迁移(导入 + 建索引 + 分组重建)过程中 footprint 的峰值增长:内存以一批为界,与曲库大小无关。
     static let migrationPeakGrowthMiB = 128.0
+    /// 一趟整库遍历(补读计数、判定专辑艺术家、按路径归类)的 footprint 峰值增长,50 万首;跟着涨的只有每张专辑
+    /// 几十字节的记录与页缓存。2026-12-23 按每首的大小推算定的:临时对象或等判定的歌攒到整趟结束时,10 万首就要
+    /// 多出 100 MiB 上下。实测远低于它时往下收,不往上放。
+    static let wholePassPeakGrowthMiB = 160.0
+    /// 缩小规模跑时的下限:两条连接的页缓存加一两批歌。
+    static let wholePassPeakGrowthFloorMiB = 64.0
 
     // MARK: Latency (ms) — scale independent
 

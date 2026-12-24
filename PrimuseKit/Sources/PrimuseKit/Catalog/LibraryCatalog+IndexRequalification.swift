@@ -2,15 +2,15 @@ import Foundation
 import GRDB
 
 /// 写入失败后的自愈(`healLocalizedIndexesAfterCorruptWrite`)一次拆掉并隔离全部六条本地化索引,因为错误里没有索引名、
-/// 验证又要扫表几十秒。真机上只有两条(`album_title`、`song_sort_album`)真的不一致,另外四条留在隔离名单里要等到
+/// 验证又要逐行核对几十秒。真机上只有两条(`album_title`、`song_sort_album`)真的不一致,另外四条留在隔离名单里要等到
 /// 系统或语言变了,也就是几个月;没有 `song_sort_title` 之类的索引,整库按歌名排序在 Mac 上慢到 4.7 s,手机上更慢。
 ///
 /// 所以自愈隔离下来的索引在后台再得到一次机会(重验),一条一条:
 ///   a. 一个写事务:从隔离名单拿掉、建索引、记成「已建、未验证」(`requalifyCurrent`)、次数加一;
-///   b. 另开的一条只读连接上对它所在的表跑 `integrity_check`,只看点名这条索引的发现(与 `verifyLocalizedIndexesIfNeeded` 同一套归属);
+///   b. 另开的一条只读连接上一批一批逐行核对这条索引(与 `verifyLocalizedIndexesIfNeeded` 同一套办法),让路时记下走到哪一行;
 ///   c. 一个写事务:`requalifyCurrent` 还是它才处理(期间被自愈拆掉了就什么也不做);验证不过就拆掉并隔离(定论,
 ///      这个身份下不再给机会),不论过不过都从重验名单拿掉、清掉 `requalifyCurrent`。
-/// 被杀在 a 与 c 之间:`requalifyCurrent` 还记着、索引在,下一轮从 b 接着做;被杀在 a 之前:什么也没变。
+/// 被杀或让路在 a 与 c 之间:`requalifyCurrent` 还记着、索引在,下一轮从 b 停下的那一行接着做;被杀在 a 之前:什么也没变。
 ///
 /// 一个索引在同一个身份下最多重验两次(`maximumRequalificationAttempts`):验证过了、之后又因一笔新标题让写入失败的索引
 /// 不会无限重建。验证(`verifyLocalizedIndexesIfNeeded`)隔离的索引是已知不可用,不进名单。
@@ -24,6 +24,8 @@ extension LibraryCatalog.MetaKey {
     static let requalifyAttempts = "localizedIndexes.requalify.attempts"
     /// 已建好、还没验证完的那一条;写入因索引损坏失败时它是头号嫌疑。
     static let requalifyCurrent = "localizedIndexes.requalify.current"
+    /// 正在重验的那一条核对到了哪一行(`LibraryCatalog.saveIndexCheckCursor`)。
+    static let requalifyCursor = "localizedIndexes.requalify.cursor"
 }
 
 extension LibraryCatalog {
@@ -47,6 +49,7 @@ extension LibraryCatalog {
         public let restored: Bool
         /// 建索引的毫秒数;被杀后接着做的那条没有这一步,为 0。
         public let buildMilliseconds: Double
+        /// 核对用掉的毫秒数,不含两批之间让出的。
         public let checkMilliseconds: Double
         /// 没通过时 SQLite 的说明(不含标题、路径),通过时为 "-"。
         public let detail: String
@@ -111,6 +114,7 @@ extension LibraryCatalog {
         try removeMeta(MetaKey.requalifyNames, in: db)
         try removeMeta(MetaKey.requalifyAttempts, in: db)
         try removeMeta(MetaKey.requalifyCurrent, in: db)
+        try removeMeta(MetaKey.requalifyCursor, in: db)
     }
 
     /// 自愈新隔离的这些索引进重验名单;已经重验过两次的是定论,不再给机会。
@@ -168,12 +172,14 @@ extension LibraryCatalog {
 
     /// 把自愈隔离下来的本地化索引一条一条补回来并验证(见文件开头的 a、b、c)。返回这一轮处理完的每一条。
     ///
-    /// 两条索引之间看 `isCancelled`,让路了就返回已做的;每一步都已落盘,下一轮空闲接着做。验证要对表跑 `integrity_check`
-    /// (几十万首的歌曲表几十秒,不能中途打断),所以和验证一样只在后台队列上调用。
+    /// 两条索引之间、核对的两批之间看 `isCancelled`,让路了就返回已做的;每一步都已落盘,下一轮空闲接着做。
+    /// `pace` 与 `verifyLocalizedIndexesIfNeeded` 的相同。走完一遍要很久,所以和验证一样只在后台队列上调用。
     /// `afterBuild` 在 a 提交之后、b 之前调用,它抛错就带着错退出,与此时被杀一样(测试用它模拟)。
     @discardableResult
     public func requalifyLocalizedIndexesIfNeeded(
+        batchRows: Int = LibraryScale.importBatchSize,
         isCancelled: () -> Bool = { false },
+        pace: (TimeInterval) -> Void = { _ in },
         afterBuild: (String) throws -> Void = { _ in },
         onResult: (LocalizedIndexRequalification) -> Void = { _ in },
         onQuarantined: (LocalizedIndexQuarantine) -> Void = { _ in }
@@ -200,13 +206,18 @@ extension LibraryCatalog {
             case .check(let target):
                 name = target
             }
-            let checkStartedAt = ProcessInfo.processInfo.systemUptime
-            let finding = try checkRequalifiedIndex(name)
-            let checkMilliseconds = (ProcessInfo.processInfo.systemUptime - checkStartedAt) * 1_000
+            // b:对不上的第一条发现;期间被自愈拆掉了的索引不核对,由 c 判断。
+            var finding: String?
+            let worked = try checkLocalizedIndexes(
+                [name], cursorKey: MetaKey.requalifyCursor, batchRows: batchRows, isCancelled: isCancelled, pace: pace,
+                onInconsistent: { _, detail in finding = detail }
+            )
+            // 核对到一半让路了:位置记着,下一轮接着。
+            guard let worked else { break }
             guard let restored = try settleRequalification(of: name, finding: finding) else { continue }
             let result = LocalizedIndexRequalification(
                 name: name, restored: restored, buildMilliseconds: buildMilliseconds,
-                checkMilliseconds: checkMilliseconds, detail: finding ?? "-"
+                checkMilliseconds: worked * 1_000, detail: finding ?? "-"
             )
             results.append(result)
             onResult(result)
@@ -231,25 +242,12 @@ extension LibraryCatalog {
             try Self.setMeta(MetaKey.indexQuarantineIdentity, try Self.collationIdentity(in: db), in: db)
             // IF NOT EXISTS:索引已经在(别的路径补上了)就什么也不做,照样验证。
             try db.execute(sql: index.sql)
+            try Self.removeMeta(MetaKey.requalifyCursor, in: db)
             state.current = name
             state.attempts[name, default: 0] += 1
             try Self.saveRequalificationState(state, in: db)
             return .built
         }
-    }
-
-    /// b:对这条索引所在的表跑 `integrity_check`(另开的只读连接,不占连接池,见 `integrityCheckMessages`),
-    /// 返回点名这条索引的第一条发现;没有返回 nil。它看的是 WAL 快照,不挡写入。索引不在了(被自愈拆掉)也返回 nil,由 c 判断。
-    private func checkRequalifiedIndex(_ name: String) throws -> String? {
-        let target = try pool.read { db -> IndexVerificationTarget? in
-            guard let row = try Row.fetchOne(
-                db, sql: "SELECT tbl_name, rootpage FROM sqlite_master WHERE type = 'index' AND name = ?", arguments: [name]
-            ) else { return nil }
-            return IndexVerificationTarget(name: name, table: row["tbl_name"], rootPage: row["rootpage"])
-        }
-        guard let target else { return nil }
-        let messages = try integrityCheckMessages(table: target.table)
-        return Self.attribute(messages, to: [target]).failed[name]
     }
 
     /// c:`current` 还是它才处理。返回 nil:被别处改动了(自愈拆掉了它),什么也不记;true:通过;false:没通过、已隔离。
@@ -258,6 +256,7 @@ extension LibraryCatalog {
             var state = try Self.requalificationState(in: db)
             guard state.current == name else { return nil }
             state.current = nil
+            try Self.removeMeta(MetaKey.requalifyCursor, in: db)
             // 索引不在了(不该发生:自愈拆它时会清掉 current):只清记号,它留在名单里,下一轮重建(次数照算)。
             guard try Self.presentLocalizedIndexNames(in: db).contains(name) else {
                 try Self.saveRequalificationState(state, in: db)

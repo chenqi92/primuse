@@ -318,6 +318,11 @@ struct LibraryCatalogMaintenanceTests {
         ))
     }
 
+    private static func credit(_ track: AlbumArtistInferencePolicy.Track) -> AlbumArtistInferencePolicy.AlbumCredit {
+        .init(sourceID: track.sourceID, albumTitle: track.albumTitle, albumArtistName: track.albumArtistName,
+              trackArtistName: track.trackArtistName)
+    }
+
     @Test("The streaming album-artist verdict equals the whole-library verdict")
     func streamingVerdictMatches() {
         var rng = CatalogTestRandom(seed: 4_106)
@@ -338,8 +343,116 @@ struct LibraryCatalogMaintenanceTests {
                 )
             }
             let whole = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(for: tracks)
-            let streamed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs { body in tracks.forEach(body) }
+            let streamed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(
+                streaming: Self.rows(tracks), credit: Self.credit, track: { $0 }
+            )
             #expect(streamed == whole)
+        }
+    }
+
+    @Test("The streaming album-artist verdict lets go of an album once it is judged")
+    func streamingVerdictHoldsFewTracks() {
+        // 一万首、每张专辑十首、每首歌手都不同:每一首都可能定不了案。
+        let tracks = (0..<10_000).map { index in
+            AlbumArtistInferencePolicy.Track(
+                id: "t\(index)", sourceID: "s1", directory: "Album \(index / 10)", albumTitle: "Album \(index / 10)",
+                albumArtistName: nil, trackArtistName: "Sample Artist \(index)", year: nil, discNumber: 1, trackNumber: index % 10 + 1
+            )
+        }
+        var most = 0
+        let streamed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(
+            streaming: Self.rows(tracks), credit: Self.credit, track: { $0 }, mostHeld: &most
+        )
+        #expect(streamed == AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(for: tracks))
+        #expect(streamed?.count == tracks.count)
+        #expect(most <= 10)
+        // 两遍之间有歌被删:等不齐的专辑照剩下的判,不会漏。
+        var passes = 0
+        let shrunk = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(streaming: { body in
+            passes += 1
+            return Self.rows(passes == 1 ? tracks : Array(tracks.dropLast()))(body)
+        }, credit: Self.credit, track: { $0 })
+        #expect(shrunk == Set(tracks.dropLast().map(\.id)))
+    }
+
+    @Test("Albums whose tracks are scattered over the library wait in a small form")
+    func scatteredAlbumsWaitInASmallForm() {
+        // 同一万首,但按「所有专辑的第一首、第二首……」交出来:每张专辑都要等到最后一轮才收齐。
+        let (albums, perAlbum) = (1_000, 10)
+        let tracks = (0..<(albums * perAlbum)).map { index in
+            let album = index % albums, number = index / albums + 1
+            return AlbumArtistInferencePolicy.Track(
+                id: "t\(index)", sourceID: album % 2 == 0 ? "s1" : "s2", directory: "Shelf/Album \(album)/CD\(number % 2 + 1)",
+                albumTitle: album % 3 == 0 ? " Album \(album) " : "Album \(album)", albumArtistName: number % 4 == 0 ? "Mira Sol" : nil,
+                trackArtistName: number % 2 == 0 ? "Mira Sol" : "Kieran Vale \(album % 7)", year: album % 5 == 0 ? nil : 1990 + album % 30,
+                discNumber: nil, trackNumber: number, serverAlbumID: album % 11 == 0 ? "server-\(album)" : nil, trackTitle: "Album \(album)"
+            )
+        }
+        var most = 0
+        let streamed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(
+            streaming: Self.rows(tracks), credit: Self.credit, track: { $0 }, mostHeld: &most
+        )
+        #expect(streamed == AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(for: tracks))
+        #expect((streamed?.count ?? 0) > tracks.count / 2)
+        #expect(most > tracks.count / 2)
+        #expect(MemoryLayout<AlbumArtistInferencePolicy.HeldTracks.Entry>.stride <= 40)
+        // 收着的那一小份里,判定用得到的每一项都和原来一样。
+        var held = AlbumArtistInferencePolicy.HeldTracks()
+        let entries = tracks.map { held.pack($0) }
+        #expect(zip(entries, tracks).allSatisfy { entry, track in
+            let view = held.view(entry)
+            return entry.id == track.id && view.effectiveArtist == track.effectiveArtist && view.year == track.year
+                && view.inferredDiscNumber == track.inferredDiscNumber && view.trackNumber == track.trackNumber
+                && view.hasExplicitAlbumArtist == track.hasExplicitAlbumArtist
+        })
+    }
+
+    @Test("One album title holding thousands of tracks gets the same verdict", arguments: [
+        ["Kieran Vale", "Mira Sol"], // 两位各一半:定不了案。
+        ["Kieran Vale", "Kieran Vale & Mira Sol"], // 合唱并进独唱:定了。
+        ["Kieran Vale", "Kieran Vale & Mira Sol", "Odd Lantern"], // 并完还剩两位。
+        ["Kieran Vale", "Kieran Vale", "Kieran Vale", "Mira Sol"], // 过半:定了。
+    ])
+    func oneTitleForThousandsOfTracks(artists: [String]) {
+        let tracks = (0..<20_000).map { index in
+            AlbumArtistInferencePolicy.Track(
+                id: "t\(index)", sourceID: "s1", directory: "Loose \(index % 40)", albumTitle: "[Unknown Album]",
+                albumArtistName: nil, trackArtistName: artists[index % artists.count], year: nil, discNumber: nil, trackNumber: index + 1
+            )
+        }
+        let streamed = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(
+            streaming: Self.rows(tracks), credit: Self.credit, track: { $0 }
+        )
+        #expect(streamed == AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(for: tracks))
+        let isOpen = artists == ["Kieran Vale", "Mira Sol"] || artists.contains("Odd Lantern")
+        #expect(streamed?.count == (isOpen ? tracks.count : 0))
+    }
+
+    @Test("A walk told to stop gives no verdict instead of judging what it holds", arguments: [1, 2])
+    func stoppedWalkGivesNoVerdict(stoppedPass: Int) {
+        let tracks = (0..<1_000).map { index in
+            AlbumArtistInferencePolicy.Track(
+                id: "t\(index)", sourceID: "s1", directory: nil, albumTitle: "Album \(index % 100)",
+                albumArtistName: nil, trackArtistName: "Sample Artist \(index)", year: nil, discNumber: nil, trackNumber: index / 100 + 1
+            )
+        }
+        var passes = 0
+        let verdict = AlbumArtistInferencePolicy.unconfirmedAlbumArtistTrackIDs(streaming: { body in
+            passes += 1
+            guard passes == stoppedPass else { return Self.rows(tracks)(body) }
+            tracks.prefix(950).forEach(body)
+            return false
+        }, credit: Self.credit, track: { $0 })
+        #expect(verdict == nil)
+        #expect(passes == stoppedPass)
+    }
+
+    private static func rows(
+        _ tracks: [AlbumArtistInferencePolicy.Track]
+    ) -> ((AlbumArtistInferencePolicy.Track) -> Void) -> Bool {
+        { body in
+            tracks.forEach(body)
+            return true
         }
     }
 }

@@ -95,9 +95,10 @@ extension LibraryCatalog {
                 unknownArtistName, trailing,
                 ReleaseDateBrowseLayoutBuilder.earliestPlausibleYear, currentYear + 1,
             ])
-        while let row = try cursor.next() {
+        try cursor.forEachReleasingTemporaries { row in
             let key: Int64 = row[0]
             try body(try Self.rowid32(key), row)
+            return true
         }
         return revision
     }

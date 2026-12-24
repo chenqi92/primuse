@@ -72,9 +72,12 @@ extension HomeView {
         playedAlbumKeys: Set<String>,
         seeds: HomeHeroCarouselSeeds,
         albumLimit: Int,
-        includingExternalSongs: Bool
+        includingExternalSongs: Bool,
+        urgency: LibraryPassGate.Urgency = .awaited
     ) async throws -> CatalogLibraryHighlights {
         try await reader.readCancellable(qos: .utility) { catalog, cancellation in
+        guard let ticket = await LibraryPasses.gate.admit(urgency) else { throw CancellationError() }
+        defer { ticket.finish() }
             let job = HeavyJobLedger.begin("home.highlights")
             defer { HeavyJobLedger.end(job) }
             let latestLimit = 60

@@ -9,6 +9,15 @@ struct SearchIndexWorkPacingTests {
         }
     }
 
+    @Test func lowPowerModeHalvesTheDutyCycleAndNeverShortensAThermalWait() {
+        #expect(SearchIndexWorkPacing.delay(workSeconds: 0.2, thermalLevel: 0, isLowPower: true)
+            == SearchIndexWorkPacing.delay(workSeconds: 0.2, thermalLevel: 1))
+        for level in 1...3 {
+            #expect(SearchIndexWorkPacing.delay(workSeconds: 0.2, thermalLevel: level, isLowPower: true)
+                == SearchIndexWorkPacing.delay(workSeconds: 0.2, thermalLevel: level))
+        }
+    }
+
     @Test func thermalPressureLowersTheDutyCycleAndWaitsStayBounded() {
         let delays = (0...3).map { SearchIndexWorkPacing.delay(workSeconds: 0.2, thermalLevel: $0) }
         #expect(zip(delays, delays.dropFirst()).allSatisfy { $0.0 < $0.1 })

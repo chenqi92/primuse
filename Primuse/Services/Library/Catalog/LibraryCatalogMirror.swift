@@ -27,6 +27,9 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         /// 整库重建分组期间给读者的冻结视图(开始那一刻的目录);nil 时读者读实时目录。
         var frozenView: LibraryCatalog?
         var readable = false
+        #if DEBUG
+        var heldUnreadableForTesting = false
+        #endif
         var directOperations: [DirectOperation] = []
         var applyingDirectOperations = false
         var directDrainScheduled = false
@@ -52,6 +55,8 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         var walMaintenanceNotBefore = Date.distantPast
         /// 本地化索引的验证正在自己的后台队列上跑(`scheduleLocalizedIndexVerification`),同一时间只跑一个。
         var indexVerificationRunning = false
+        /// 核对跑着的时候又有人来要过。
+        var indexVerificationRequested = false
     }
 
     /// 只在工作队列上读写(供首次升级追平 Case C2 使用)。
@@ -77,6 +82,10 @@ final class LibraryCatalogMirror: @unchecked Sendable {
     /// 正在重新问用户还在不在互动(见 `refreshInteractionFlags()`)。
     let isAskingInteraction = InteractionFlag()
     let isFlushingSync = InteractionFlag()
+    /// 有时限的冲洗(`flushAuthoritativeWrites(waitingAtMost:)`)还没写完。
+    let briefFlushIsRunning = InteractionFlag()
+    /// 后台里歇多久按它算(`restWhileInBackground`)。只在工作队列上读写。
+    var backgroundPacer = BackgroundCPUPacer()
     var progress = Progress()
     /// `announceReadability()` 用:上一次发出去的可读状态,与发事件一起串行。
     private let readabilityAnnouncements = NSLock()
@@ -165,6 +174,11 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         lock.withLock { state.readable && !state.poisoned ? state.frozenView ?? state.catalog : nil }
     }
 
+    /// 正在写的那一份,不是重建分组期间给读者看的冻结视图:逐批改写歌曲行的那种要看到此刻的行。
+    var liveCatalog: LibraryCatalog? {
+        lock.withLock { state.readable && !state.poisoned && !state.stopped ? state.catalog : nil }
+    }
+
     /// 专辑的发行类别在目录里算齐了。
     var releaseCategoriesComplete: Bool {
         lock.withLock { state.releaseCategoriesComplete == true }
@@ -195,6 +209,13 @@ final class LibraryCatalogMirror: @unchecked Sendable {
     }
 
     var readsAreFrozen: Bool { lock.withLock { state.frozenView != nil } }
+    /// 停用的源还没写进目录,或读者正用重建前冻着的那一份:此刻读目录,刚停用的源的歌还在里面。
+    var stillShowsDisabledSources: Bool {
+        lock.withLock {
+            guard state.authoritative, !state.stopped, !state.poisoned, let inputs = state.inputs else { return false }
+            return state.frozenView != nil || state.appliedFastInputs?.disabledSourceIDs != inputs.disabledSourceIDs
+        }
+    }
 
     var statistics: LibraryCatalogMirrorStatistics { lock.withLock { state.statistics } }
     var mirroredStoreRevision: Int64? { lock.withLock { state.mirroredRevision } }
@@ -318,6 +339,9 @@ final class LibraryCatalogMirror: @unchecked Sendable {
 
     func setReadable(_ readable: Bool) {
         let changed = lock.withLock { () -> Bool in
+            #if DEBUG
+            if readable, state.heldUnreadableForTesting { return false }
+            #endif
             guard state.readable != readable else { return false }
             state.readable = readable
             if !readable { state.statistics.unreadableSpells += 1 }
@@ -325,6 +349,14 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         }
         if changed { announceReadability() }
     }
+
+    #if DEBUG
+    /// 测试用:一直读不了,直到传 false。只 `setReadable(false)` 不够:工作队列应用完一份迟到的配置会把它改回可读。
+    func holdUnreadableForTesting(_ held: Bool) {
+        lock.withLock { state.heldUnreadableForTesting = held }
+        setReadable(!held)
+    }
+    #endif
 
     func announceReadability() {
         readabilityAnnouncements.withLock {
@@ -362,7 +394,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         if isStopped { throw LibraryCatalogError.cancelled }
     }
 
-    // MARK: - Grouping, Sort Indexes & Release Category Maintenance
+    // MARK: - Grouping & Release Category Maintenance (sort indexes: LibraryCatalogMirror+IndexVerification.swift)
 
     func runGroupingRebuild(catalog: LibraryCatalog) throws {
         let startedAt = ProcessInfo.processInfo.systemUptime
@@ -377,50 +409,10 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         thawReads(reason: "grouping")
     }
 
-    func runPendingSortIndexes(catalog: LibraryCatalog) throws -> Bool {
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        environment.log("📚 catalog sortIndexes stage=begin")
-        // 每条本地化索引补回来记一行;最后一条回来时多记累计毫秒(跨几次让路,杀掉重开的不算),与打开时拆索引那行对照。
-        var lastBuilt: LibraryCatalog.LocalizedIndexBuild?
-        let done = try catalog.buildPendingSortIndexes(isCancelled: { [self] in
-            bulkWorkShouldYield()
-        }, onIndexBuilt: { [self] built in
-            lastBuilt = built
-            environment.log(String(
-                format: "📚 catalog localized index back name=%@ ms=%.0f remaining=%d",
-                built.name, built.milliseconds, built.remaining
-            ))
-        }, onNameKeysSwitched: { [self] switched in
-            // 专辑墙或艺人列表的排序键补齐、索引换成了键的索引(旧的本地化索引已拆)。墙的先后变了:读者重读。
-            environment.log(String(
-                format: "📚 catalog name sort keys switched table=%@ ms=%.0f", switched.table, switched.milliseconds
-            ))
-            events(.invalidatedAll(reason: "name sort keys"))
-        }, onMatchKeysVerified: { [self] verified in
-            environment.log(String(
-                format: "🎵 S7c: match keys verified rows=%d rewritten=%d ms=%.0f",
-                verified.rows, verified.rewritten, verified.milliseconds
-            ))
-        })
-        if done, let lastBuilt {
-            environment.log(String(
-                format: "📚 catalog localized indexes all back total ms=%.0f", lastBuilt.cumulativeMilliseconds
-            ))
-        }
-        // 补建完(或本来就不缺)再验证:按系统比较建的索引可能内部不一致,验证不过的拆掉并隔离,不会再用也不再补建。
-        // 验证不在这条工作队列上做(见 `scheduleLocalizedIndexVerification`)。
-        if done { scheduleLocalizedIndexVerification(catalog: catalog) }
-        environment.log(String(
-            format: "📚 catalog sortIndexes stage=%@ ms=%.0f", done ? "done" : "deferred",
-            (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
-        ))
-        return done
-    }
-
     func runReleaseCategoryBackfill(catalog: LibraryCatalog) throws -> Bool {
         let startedAt = ProcessInfo.processInfo.systemUptime
         environment.log("📚 catalog releaseCategories stage=begin")
-        let done = try catalog.backfillReleaseCategories(isCancelled: { [self] in bulkWorkShouldYield() })
+        let done = try catalog.backfillReleaseCategories(isCancelled: restThenCheckYield)
         environment.log(String(
             format: "📚 catalog releaseCategories stage=%@ ms=%.0f", done ? "done" : "paused",
             (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
@@ -431,13 +423,15 @@ final class LibraryCatalogMirror: @unchecked Sendable {
 
     func noteReleaseCategoryState(_ catalog: LibraryCatalog) {
         let complete = (try? catalog.releaseCategoriesAreComplete(checkingRows: lock.withLock { state.releaseCategoriesComplete == nil })) ?? false
-        let became = lock.withLock { () -> Bool in
+        let event = lock.withLock { () -> LibraryCatalogMirrorEvent? in
             let previous = state.releaseCategoriesComplete
-            guard previous != true else { return false }
+            guard previous != true else { return nil }
             state.releaseCategoriesComplete = complete
-            return previous != true && complete
+            guard complete else { return nil }
+            // 「还不知道」变成「齐了」不是变化:当成整个目录变了,每次打开首页的文件夹索引都要整库多建一遍。
+            return previous == nil ? .releaseCategoriesConfirmed : .invalidatedAll(reason: "release categories")
         }
-        if became { events(.invalidatedAll(reason: "release categories")) }
+        if let event { events(event) }
     }
 
     private func appliedDisabledSources(in catalog: LibraryCatalog) throws -> Set<String> {
@@ -608,10 +602,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         } else if isStopped {
             return true
         }
-        return lock.withLock {
-            !state.directOperations.isEmpty
-                || (state.inputs != nil && state.inputs?.grouping != target)
-        }
+        return lock.withLock { state.inputs != nil && state.inputs?.grouping != target } || queuedWritesInterruptGroupingRebuild()
     }
 
     func hasPendingSyncWork(pendingWrites: LibraryPendingSongWrites) -> Bool {
@@ -712,6 +703,8 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 try freezeReadsOrMakeUnreadable(catalog)
                 try catalog.setGroupingConfiguration(inputs.grouping, isCancelled: { [self] in
                     shouldCancelGroupingRebuild(target: inputs.grouping, startedDuringSyncFlush: startedDuringSyncFlush)
+                }, restBetweenBatches: { [self] in
+                    restWhileInBackground { groupingRebuildIsWaitedOn(target: inputs.grouping) }
                 })
                 if isAuthoritative {
                     noteReleaseCategoryState(catalog)
@@ -731,8 +724,9 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         }
         if let folderParents {
             let folderIndex = folderParents.index
-            var applied = Set(try catalog.mirrorMetadata(MetaKey.folderParentSources)
+            let recorded = Set(try catalog.mirrorMetadata(MetaKey.folderParentSources)
                 .flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? [])
+            var applied = recorded
             var deferredAnySource = false
             for sourceID in applied.union(folderIndex.parentsBySource.keys).sorted() {
                 let parents = folderIndex.parentsBySource[sourceID]
@@ -751,8 +745,10 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 invalidated = true
             }
             if !deferredAnySource {
-                let encoded = String(decoding: try JSONEncoder().encode(applied.sorted()), as: UTF8.self)
-                try catalog.setMirrorMetadata([MetaKey.folderParentSources: encoded])
+                if applied != recorded {
+                    let encoded = String(decoding: try JSONEncoder().encode(applied.sorted()), as: UTF8.self)
+                    try catalog.setMirrorMetadata([MetaKey.folderParentSources: encoded])
+                }
                 lock.withLock {
                     if state.folderIndexGeneration == folderParents.generation {
                         state.folderIndex = nil
@@ -864,7 +860,9 @@ extension LibraryCatalogMirror {
         }
     }
 
-    func scheduleDeferredMaintenanceRetry() {
+    /// 欠着的闲时活过一会儿再问。还不能做(用户在滑、App 在后台,或者设备热、低电量而只欠本地化索引那几件)就隔得一次比一次久,
+    /// 至多半分钟问一次:省电模式开一整天、后台放一整天歌,也不必每秒醒来一次。
+    func scheduleDeferredMaintenanceRetry(after requestedDelay: Duration? = nil) {
         let shouldSchedule = lock.withLock { () -> Bool in
             guard !state.stopped, !state.poisoned, state.authoritative, !state.maintenanceRetryScheduled else {
                 return false
@@ -873,7 +871,7 @@ extension LibraryCatalogMirror {
             return true
         }
         guard shouldSchedule else { return }
-        let delay = max(Duration.milliseconds(200), environment.resumeDelay)
+        let delay = requestedDelay ?? max(Duration.milliseconds(200), environment.resumeDelay)
         Task.detached(priority: .utility) { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self else { return }
@@ -885,10 +883,10 @@ extension LibraryCatalogMirror {
             }
             guard canDrain else { return }
             self.primeInteractionFlags(workAllowed: workAllowed, applyAllowed: applyAllowed)
-            if workAllowed {
+            if workAllowed, !self.environment.deviceIsConstrained() || self.owesMaintenanceWhileConstrained() {
                 self.scheduleAuthoritativeDrain(pendingWrites: nil)
             } else {
-                self.scheduleDeferredMaintenanceRetry()
+                self.scheduleDeferredMaintenanceRetry(after: min(.seconds(30), delay * 2))
             }
         }
     }

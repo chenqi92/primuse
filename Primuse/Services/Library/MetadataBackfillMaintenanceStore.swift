@@ -504,13 +504,14 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         flushQueue.asyncAfter(deadline: .now() + delay) { [self] in flushOnQueue() }
     }
 
-    /// 马上落库并等它落完(退后台、测试)。
-    func flushNow() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    /// 马上落库并等它落完(退后台、测试)。返回调用前的改动是不是都已经在目录里。
+    @discardableResult
+    func flushNow() async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             flushQueue.async { [self] in
                 lock.withLock { state.flushScheduled = true }
                 flushOnQueue()
-                continuation.resume()
+                continuation.resume(returning: lock.withLock { state.catalog != nil && state.flushFailures == 0 })
             }
         }
     }

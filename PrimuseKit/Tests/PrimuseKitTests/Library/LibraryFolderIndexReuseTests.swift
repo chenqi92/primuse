@@ -316,4 +316,15 @@ struct LibraryFolderIndexReuseTests {
         #expect(keyA.hashValue == keyCopy.hashValue)
         #expect(keyA != keyMutated)
     }
+
+    /// 日志里的数:别的用例同时也在建小索引,这里用一份比它们都大的来认。
+    @Test("Folders of an index count as resident until the index is really gone")
+    func residentFoldersFollowTheIndex() {
+        let folders = 20_000
+        var held: LibraryFolderIndex? = index((0..<folders).map { "/Folder \($0)/track.flac" })
+        #expect((held?.nodeCount ?? 0) > folders)
+        #expect(LibraryFolderIndexResidency.nodeCount > folders)
+        held = nil
+        #expect(LibraryFolderIndexResidency.nodeCount < folders)
+    }
 }

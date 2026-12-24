@@ -184,6 +184,9 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
         Task {
             await TVArtworkLoader.shared.clearMemoryCaches()
             await TVArtworkPaletteLoader.shared.clearMemoryCache()
+            // 搜索 actor 可能正忙着同步索引:先把已经放掉的还给系统,它那份放完再还一次。
+            await MusicLibrary.returnFreedMemoryToSystem()
+            await MemoryResidencyLog.note("relieved after memory pressure", library: store.library, includesHeap: !store.isPlaying)
             await LibrarySearchIndex.shared.releaseReadCaches()
             await MusicLibrary.returnFreedMemoryToSystem()
         }
@@ -229,6 +232,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
             try? await Task.sleep(for: .seconds(BackgroundMemoryTrimPolicy.settleDelay))
             guard !Task.isCancelled, self.memoryTrimGeneration == generation,
                   UIApplication.shared.applicationState == .background else { return }
+            MemoryResidencyLog.noteNow("entered background", library: self.store.library)
             self.applyDecodedImageBudget(inBackground: true, purge: true)
             TVDecodedArtworkCache.shared.clear()
             URLCache.shared.removeAllCachedResponses()
@@ -244,7 +248,8 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
                 if !self.store.backgroundMemoryTrimActivity.isPlaybackActive {
                     await MusicLibrary.returnFreedMemoryToSystem()
                 }
-                plog("TV memory trim: shrank decoded image caches; library caches kept for playback")
+                await MemoryResidencyLog.note("shrank decoded image caches; library caches kept for playback",
+                                              library: self.store.library, includesHeap: !self.store.isPlaying)
                 return
             }
             self.store.library.releaseRebuildableCachesForBackground()
@@ -256,7 +261,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
             // 搜索 actor 可能正忙着同步索引;先把主线程这边放掉的还了,它那份放完再还一次。
             await LibrarySearchIndex.shared.releaseReadCaches()
             await MusicLibrary.returnFreedMemoryToSystem()
-            plog("TV memory trim: released rebuildable caches before suspension")
+            await MemoryResidencyLog.note("released rebuildable caches before suspension", library: self.store.library)
         }
     }
 

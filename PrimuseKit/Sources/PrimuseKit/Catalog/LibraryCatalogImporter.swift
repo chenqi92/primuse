@@ -326,7 +326,7 @@ extension LibraryCatalog {
         sqlite3_db_release_memory(db.sqliteConnection)
         // 隔离中的本地化索引不建(它在这套系统上排不出一致的先后);建了新的索引就要重新验证一遍。
         let quarantined = try quarantinedIndexNames(in: db)
-        try removeMeta(MetaKey.indexVerifiedIdentity, in: db)
+        try forgetIndexVerification(in: db)
         for index in indexes where !quarantined.contains(index.name) {
             try LibraryCatalogImportProfile.measure("createIndexes.\(index.name)") { try db.execute(sql: index.sql) }
         }
@@ -353,6 +353,19 @@ extension LibraryCatalog {
         // 专辑墙、艺人列表的键还没补齐(或旧版写进来的行没补、系统升级后要重算)也算:同一条空闲维护去做。
         // 标题主体的键还没验证过(`LibraryCatalog+MatchKeys.swift`)也算。
         return try hasPendingNameSortKeyWork() || hasPendingMatchKeyWork()
+    }
+
+    /// 上面那些里,设备热、省着电时也照做的(`buildPendingSortIndexes` 的 `holdsLocalizedIndexes`)还有没有:
+    /// 名字的键、标题主体的键、标题的二进制键索引与普通的后台索引。只欠本地化的那几条,或者导入还没收尾,是 false。
+    public func hasPendingUnheldSortIndexes() throws -> Bool {
+        if try hasPendingNameSortKeyWork() || hasPendingMatchKeyWork() { return true }
+        return try pool.read { db -> Bool in
+            guard try Self.metaValue(MetaKey.importState, in: db) != "running",
+                  try Self.metaValue(MetaKey.sortIndexesDeferred, in: db) != "1" else { return false }
+            let existing = try Set(String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
+            return !LibraryCatalogSchema.plainBackgroundIndexNames.union([LibraryCatalogSchema.keyedTitleIndexName])
+                .isSubset(of: existing)
+        }
     }
 
     /// 这一条排序的覆盖索引此刻能不能用。待建记号没立,都在;立着,看那一条本身在不在:缺的那几种排序
@@ -385,10 +398,12 @@ extension LibraryCatalog {
     /// `LibraryCatalogSchema.localizedIndexes` 的顺序;被杀或取消后,下次只补还缺的(已建好的不重做),
     /// 建一条时写连接被占着(10 万首约 0.8 s,50 万首约 4–5 s)。导入或批量写入还没收尾时不建,返回 false。
     /// 全部建好返回 true。索引内容与迁移时一起建的完全一样,不改排序结果、不改修订号。
+    /// `holdsLocalizedIndexes`:此刻不建那几条最费的(每一行都要回调系统的本地化比较);别的照做,返回 false,下次再来。
     /// `onIndexBuilt` 在每条建好(已提交)后调用,给日志;它抛错就带着错退出,已建好的留着,与中途被杀一样(测试用它模拟)。
     @discardableResult
     public func buildPendingSortIndexes(
         isCancelled: () -> Bool = { false },
+        holdsLocalizedIndexes: () -> Bool = { false },
         onIndexBuilt: (LocalizedIndexBuild) throws -> Void = { _ in },
         onNameKeysSwitched: (NameSortKeySwitch) throws -> Void = { _ in },
         onMatchKeysVerified: (MatchKeyVerification) throws -> Void = { _ in }
@@ -405,8 +420,14 @@ extension LibraryCatalog {
                 !existing.contains($0.name) && !quarantined.contains($0.name)
             }
         }
+        var isHeld = false
         for (position, index) in missing.enumerated() {
             if isCancelled() { return false }
+            // 本地化的几条排在最后:留着它们,前面的都已经建好了。
+            if LibraryCatalogSchema.localizedIndexNames.contains(index.name), holdsLocalizedIndexes() {
+                isHeld = true
+                break
+            }
             let startedAt = ProcessInfo.processInfo.systemUptime
             let built: Bool? = try pool.write { db in
                 guard try Self.metaValue(MetaKey.importState, in: db) != "running",
@@ -417,7 +438,7 @@ extension LibraryCatalog {
                 // 新建的本地化索引还没验证过:去掉「已验证」记号,与建索引同一个事务(被杀就一起回滚)。
                 // 标题的二进制键索引与普通的后台索引没有可验证的(没有本地化比较),不动这个记号(也不碰隔离与重验)。
                 if !isKeyedTitle, !LibraryCatalogSchema.plainBackgroundIndexNames.contains(index.name) {
-                    try Self.removeMeta(MetaKey.indexVerifiedIdentity, in: db)
+                    try Self.forgetIndexVerification(in: db)
                 }
                 // 用连接平常的页缓存建(见 `createIndexesProfiled`:页缓存大了内存峰值随曲库变大)。
                 // IF NOT EXISTS:别的打开方已经补上了就什么也不做。
@@ -440,7 +461,7 @@ extension LibraryCatalog {
         }
         try pool.write { db in try Self.notePendingSortIndexes(in: db) }
         // 索引都回来之后,歌单占位按标题主体找歌用的键验证一遍(每批一个写事务,让路了下一轮接着做)。
-        return try runMatchKeyWork(isCancelled: isCancelled, onVerified: onMatchKeysVerified)
+        return try runMatchKeyWork(isCancelled: isCancelled, onVerified: onMatchKeysVerified) && !isHeld
     }
 
     /// 从 v3 升上来、专辑的发行类别还欠补算(`backfillReleaseCategories`)。

@@ -123,7 +123,8 @@ final class HomeHeroRecommendationModel {
         let theme = self.theme
         guard let candidates = await MusicDiscoveryEngine.catalogHeroSongCandidates(
             in: library, rankedLimit: HomeHeroRecommendationPolicy.rankedSongLimit, theme: theme,
-            minimumCount: configuration.songCount, day: day, round: round, previous: previousSongs, now: now
+            minimumCount: configuration.songCount, day: day, round: round, previous: previousSongs, now: now,
+            freshness: force ? .current : .settled
         ) else { return }
         guard operation == generation, !Task.isCancelled else { return }
         var seenAlbums = Set<String>()

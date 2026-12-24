@@ -186,14 +186,20 @@ public final class LibraryCatalog: @unchecked Sendable {
                 // 缺的索引由后台一条一条补(`buildPendingSortIndexes`,每条一个事务,补到哪算到哪)。
                 // 没补齐之前依赖这些索引的查询照样给出正确的先后,只是整表排序(见 `sortIndexIsAvailable`)。
                 let startedAt = ProcessInfo.processInfo.systemUptime
+                // 只是小版本升级:已经判定「这个曲库里的名字排不出一致先后」的索引带到新身份下,不重建。
+                let unfit = try Self.unfitIndexNames(
+                    afterChangingTo: identifier, systemVersion: systemVersion, in: db
+                )
                 let count = try Self.dropLocalizedIndexes(in: db)
-                // 隔离名单和「已验证」记号都是按旧身份记的:新身份下这些索引重新有一次机会(补建之后再验证一遍)。
+                // 其余的隔离与「已验证」记号都是按旧身份记的:新身份下这些索引重新有一次机会(补建之后再验证一遍)。
                 try Self.clearIndexQuarantine(in: db)
                 try Self.setMeta(MetaKey.sortIndexesPending, "1", in: db)
                 try Self.setMeta(MetaKey.collationLocale, identifier, in: db)
                 try Self.setMeta(MetaKey.collationSystem, systemVersion, in: db)
+                if !unfit.isEmpty { try Self.quarantineIndexes(unfit, in: db) }
                 dropped = LocalizedIndexDrop(
                     droppedCount: count,
+                    keptOut: unfit,
                     previous: "\(stored ?? "-") / \(storedSystem ?? "-")",
                     current: "\(identifier) / \(systemVersion)",
                     milliseconds: (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
@@ -319,6 +325,8 @@ public final class LibraryCatalog: @unchecked Sendable {
     public struct LocalizedIndexDrop: Sendable, Equatable {
         /// 真正拆掉的索引条数(导入中途被杀的库里它们本来就不在,可以是 0)。
         public let droppedCount: Int
+        /// 早就判定在这个曲库里不可用、升级之后也不重建的索引名。
+        public let keptOut: [String]
         /// 旧的语言标识 / 系统版本。
         public let previous: String
         /// 新的语言标识 / 系统版本。
@@ -378,14 +386,18 @@ public final class LibraryCatalog: @unchecked Sendable {
     }
 
     /// `discoveryRelevant`:这次写动没动推荐特征表读的东西(R2,`LibraryCatalog+DiscoveryRevision`)。拿不准的一律 true。
+    /// `albumCreditRelevant`:动没动专辑艺术家判定读的东西(`albumCreditVerdictStamp`),同样拿不准的一律 true。
     @discardableResult
-    static func bumpRevision(in db: Database, discoveryRelevant: Bool = true) throws -> Int64 {
+    static func bumpRevision(
+        in db: Database, discoveryRelevant: Bool = true, albumCreditRelevant: Bool = true
+    ) throws -> Int64 {
         let previous = try revision(in: db)
         let next = previous &+ 1
         try setMeta(MetaKey.revision, String(next), in: db)
         // 标题主体的键随修订号接力(见 `LibraryCatalog+MatchKeys.swift`):旧版的写不做这一步,记号就对不上。
         try advanceMatchKeyChain(previous: previous, next: next, in: db)
-        try noteDiscoveryRevision(previous: previous, next: next, relevant: discoveryRelevant, in: db)
+        try noteInputRevision(MetaKey.discoveryRevision, previous: previous, next: next, relevant: discoveryRelevant, in: db)
+        try noteInputRevision(MetaKey.albumCreditRevision, previous: previous, next: next, relevant: albumCreditRelevant, in: db)
         return next
     }
 

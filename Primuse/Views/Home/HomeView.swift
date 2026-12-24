@@ -3900,7 +3900,7 @@ struct HomeView: View {
     ) {
         guard showsMusicHomeSnapshot, isHomeVisible, isSceneActive, !playerCoversContent else { return }
         refreshCoordinator.libraryHighlightsTask?.cancel()
-        let heroSeeds = currentHeroSeeds(for: signature)
+        let (heroSeeds, showsCovers) = (currentHeroSeeds(for: signature), !model.snapshot.heroCoverSongs.isEmpty)
         let baseKey = HomeHighlightsBase.LibraryKey(
             searchRevision: library.searchRevision,
             replacementToken: library.songReplacementToken,
@@ -3928,7 +3928,7 @@ struct HomeView: View {
                         playedAlbumKeys: playedAlbumKeys,
                         seeds: heroSeeds,
                         albumLimit: Self.recentlyAddedAlbumPoolLimit,
-                        includingExternalSongs: signature.showsExternalAlbums
+                        includingExternalSongs: signature.showsExternalAlbums, urgency: showsCovers ? .passive : .awaited
                     )
                     let resolvedRecentSongs = recentSongs.isEmpty
                         ? Array(highlights.latestAdded.prefix(30))
@@ -4004,7 +4004,7 @@ struct HomeView: View {
         guard showsMusicHomeSnapshot, isHomeVisible, isSceneActive, !playerCoversContent else { return }
         refreshCoordinator.recommendationTask?.cancel()
         refreshCoordinator.recommendationTask = Task { @MainActor in
-            let fromCatalog = input == nil ? await MusicDiscoveryEngine.catalogDailyRecommendations(in: library, limit: 12) : nil
+            let fromCatalog = input == nil ? await MusicDiscoveryEngine.catalogDailyRecommendations(in: library, limit: 12, freshness: model.snapshot.forYouResults.isEmpty ? .settled : .unhurried) : nil
             let worker = Task.detached(priority: .utility) {
                 let startedAt = Date()
                 let results = input.map { MusicDiscoveryEngine.dailyRecommendations(from: $0.makeInput(), limit: 12, isCancelled: { Task.isCancelled }) }

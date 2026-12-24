@@ -152,7 +152,7 @@ enum CatalogAuthoritativeBootstrapPlan {
         // 与「launch services … library=」的耗时、补齐时的累计毫秒对照。
         if let drop = catalog.localizedIndexDropAtOpen {
             log("📚 catalog localized indexes dropped count=\(drop.droppedCount) ms=\(Int(drop.milliseconds)) "
-                + "from=[\(drop.previous)] to=[\(drop.current)]; rebuilt in the background")
+                + "from=[\(drop.previous)] to=[\(drop.current)] keptOut=[\(drop.keptOut.joined(separator: ","))]; rebuilt in the background")
         }
 
         do {

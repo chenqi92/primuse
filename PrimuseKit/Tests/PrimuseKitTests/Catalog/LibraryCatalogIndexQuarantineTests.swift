@@ -12,6 +12,7 @@ import Testing
 @Suite("Library catalog localized index quarantine", .serialized)
 struct LibraryCatalogIndexQuarantineTests {
     static let newSystem = "Version 99 (Build ZZZ)"
+    static let minorUpdate = "Version 99.0.1 (Build ZZZ1)"
     static let allLocalized = LibraryCatalogSchema.localizedIndexes.map(\.name)
 
     /// 与 GRDB 自带的 `localizedCompare` 同名、先后相反的比较。
@@ -136,7 +137,6 @@ struct LibraryCatalogIndexQuarantineTests {
         let first = try #require(try catalog.verifyLocalizedIndexesIfNeeded())
         #expect(first.quarantined.isEmpty)
         #expect(first.indexCount == Self.allLocalized.count)
-        #expect(first.otherFindings == 0)
         #expect(try Self.present(catalog) == LibraryCatalogSchema.localizedIndexNames)
         #expect(try !catalog.needsLocalizedIndexVerification())
         #expect(try catalog.verifyLocalizedIndexesIfNeeded() == nil)
@@ -160,7 +160,58 @@ struct LibraryCatalogIndexQuarantineTests {
         #expect(try !reopened.needsLocalizedIndexVerification())
     }
 
-    @Test("The quarantine survives a reopen with the same identity and is cleared by an identity change")
+    @Test("A minor system update keeps the indexes this library cannot use out: they are neither rebuilt nor checked again")
+    func minorUpdateDoesNotRebuildUnfitIndexes() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 87, count: 150)
+        let path = fixture.temporary.path
+        fixture.temporary.catalog.close()
+        // 在这个系统上补建出来的文件名索引按平常的比较;再用反向的比较打开,艺人、专辑两条验证不过。
+        do {
+            let catalog = try LibraryCatalog(path: path, systemVersion: Self.newSystem)
+            #expect(try catalog.buildPendingSortIndexes())
+            catalog.close()
+        }
+        let unfit: Set<String>
+        do {
+            let catalog = try Self.openInconsistent(path, systemVersion: Self.newSystem)
+            unfit = Set(try #require(try catalog.verifyLocalizedIndexesIfNeeded()).quarantined)
+            #expect(unfit == Self.usesLocalizedCompare)
+            catalog.close()
+        }
+
+        do {
+            let updated = try Self.openInconsistent(path, systemVersion: Self.minorUpdate)
+            let drop = try #require(updated.localizedIndexDropAtOpen)
+            #expect(drop.droppedCount == Self.allLocalized.count - unfit.count, "only the healthy index was there")
+            #expect(Set(drop.keptOut) == unfit)
+            #expect(try updated.quarantinedLocalizedIndexNames() == unfit)
+            var built: [String] = []
+            #expect(try updated.buildPendingSortIndexes(onIndexBuilt: { built.append($0.name) }))
+            #expect(Set(built) == Set(Self.allLocalized).subtracting(unfit), "the unusable indexes are not built again")
+            let verification = try #require(try updated.verifyLocalizedIndexesIfNeeded())
+            #expect(verification.indexCount == built.count)
+            #expect(verification.quarantined.isEmpty)
+            #expect(try !updated.hasPendingIndexMaintenance())
+            for name in unfit { #expect(try !updated.sortIndexIsAvailable(named: name)) }
+            #expect(try updated.songCount(.everything) == fixture.songs.count)
+            updated.close()
+        }
+
+        // 换了语言:比较器真的变了,全部重新有一次机会。
+        let relocated = try LibraryCatalog(path: path, locale: Locale(identifier: "sv_SE"), systemVersion: Self.minorUpdate)
+        #expect(relocated.localizedIndexDropAtOpen?.keptOut.isEmpty == true)
+        #expect(try relocated.quarantinedLocalizedIndexNames().isEmpty)
+        #expect(try relocated.hasPendingSortIndexes())
+    }
+
+    @Test("The major version is read from the system version string", arguments: [
+        ("Version 27.3.1 (Build 24C101)", "27"), ("版本27.3（版号24C69）", "27"), ("Version 99 (Build ZZZ)", "99"), ("unknown", nil),
+    ] as [(String, String?)])
+    func majorVersion(string: String, expected: String?) {
+        #expect(LibraryCatalog.majorVersion(string) == expected)
+    }
+
+    @Test("The quarantine survives a reopen with the same identity and is cleared by a new major system version")
     func quarantineIsScopedToTheIdentity() throws {
         let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 83, count: 150)
         let path = fixture.temporary.path
@@ -187,7 +238,7 @@ struct LibraryCatalogIndexQuarantineTests {
             same.close()
         }
 
-        // 系统版本变了:名单作废,全部拆掉重来,补建之后验证一遍(这次用正常的比较,全部通过)。
+        // 系统大版本变了:名单作废,全部拆掉重来,补建之后验证一遍(这次用正常的比较,全部通过)。
         let changed = try LibraryCatalog(path: path, systemVersion: Self.newSystem)
         #expect(changed.localizedIndexDropAtOpen != nil)
         #expect(try changed.quarantinedLocalizedIndexNames().isEmpty)
@@ -232,9 +283,180 @@ struct LibraryCatalogIndexQuarantineTests {
         #expect(try !changed.hasPendingIndexMaintenance())
     }
 
+    @Test("A check that is stopped again and again continues where it left off, also after a relaunch")
+    func aStoppedCheckContinues() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 88, count: 205)
+        let path = fixture.temporary.path
+        try Self.forgetVerification(fixture.temporary.catalog)
+        fixture.temporary.catalog.close()
+
+        // 每批 10 首、每次只做 3 批就让路,每次都像重新启动一样另开目录。最后不满的一批之后不再让出。
+        let expectedBatches = fixture.songs.count / 10
+        var batches = 0
+        var attempts = 0
+        var verification: LibraryCatalog.LocalizedIndexVerification?
+        while verification == nil, attempts < 30 {
+            attempts += 1
+            let catalog = try LibraryCatalog(path: path)
+            #expect(try catalog.needsLocalizedIndexVerification())
+            var done = 0
+            verification = try catalog.verifyLocalizedIndexesIfNeeded(
+                batchRows: 10, isCancelled: { done >= 3 }, pace: { _ in done += 1 }
+            )
+            batches += done
+            catalog.close()
+        }
+        // 从头来的话每次都停在第三批,永远做不完。
+        #expect(verification?.quarantined.isEmpty == true)
+        #expect(batches == expectedBatches)
+        #expect(attempts == expectedBatches / 3 + 1)
+        let catalog = try LibraryCatalog(path: path)
+        #expect(try !catalog.needsLocalizedIndexVerification())
+
+        // 补建过一条索引:以前走到哪都不作数,从头核对。
+        try Self.forgetVerification(catalog)
+        var paced = 0
+        #expect(try catalog.verifyLocalizedIndexesIfNeeded(
+            batchRows: 10, isCancelled: { paced >= 12 }, pace: { _ in paced += 1 }
+        ) == nil)
+        try catalog.pool.write { db in
+            try db.execute(sql: "DROP INDEX song_sort_artist")
+            try LibraryCatalog.notePendingSortIndexes(in: db)
+        }
+        #expect(try catalog.buildPendingSortIndexes())
+        paced = 0
+        #expect(try catalog.verifyLocalizedIndexesIfNeeded(batchRows: 10, pace: { _ in paced += 1 }) != nil)
+        #expect(paced == expectedBatches)
+    }
+
+    /// 205 首时重建之后还要存一次位置,175 首时直接走到头:两处都要看得出来。
+    @Test("An index rebuilt while the check runs is not marked as verified from the middle", arguments: [175, 205])
+    func aRebuildDuringTheCheckStartsOver(count: Int) throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 93, count: count)
+        let catalog = fixture.temporary.catalog
+        try Self.forgetVerification(catalog)
+        var paced = 0
+        let interrupted = try catalog.verifyLocalizedIndexesIfNeeded(batchRows: 10, pace: { _ in
+            paced += 1
+            guard paced == 15 else { return }
+            do {
+                try catalog.pool.write { db in
+                    try db.execute(sql: "DROP INDEX song_sort_artist")
+                    try LibraryCatalog.notePendingSortIndexes(in: db)
+                }
+                let rebuilt = try catalog.buildPendingSortIndexes()
+                #expect(rebuilt)
+            } catch {
+                Issue.record(error)
+            }
+        })
+        #expect(interrupted == nil)
+        #expect(try catalog.needsLocalizedIndexVerification(), "the first rows were never looked up in the new index")
+        paced = 0
+        #expect(try catalog.verifyLocalizedIndexesIfNeeded(batchRows: 10, pace: { _ in paced += 1 }) != nil)
+        #expect(paced == count / 10, "checked again from the first row")
+        #expect(try !catalog.hasPendingIndexMaintenance())
+    }
+
+    @Test("An index found inconsistent is quarantined at once, even when the check is stopped right after")
+    func findingsSurviveAStop() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 89, count: 120)
+        let path = fixture.temporary.path
+        try Self.forgetVerification(fixture.temporary.catalog)
+        fixture.temporary.catalog.close()
+
+        let catalog = try Self.openInconsistent(path)
+        var paced = 0
+        var events: [String] = []
+        #expect(try catalog.verifyLocalizedIndexesIfNeeded(
+            batchRows: 40, isCancelled: { paced >= 1 }, pace: { _ in paced += 1 }, onQuarantined: { events.append($0.name) }
+        ) == nil)
+        #expect(Set(events) == Self.usesLocalizedCompare)
+        #expect(try catalog.quarantinedLocalizedIndexNames() == Self.usesLocalizedCompare)
+        // 剩下的那条接着核对,不为已经拆掉的再走一遍。
+        let rest = try #require(try catalog.verifyLocalizedIndexesIfNeeded(batchRows: 40, pace: { _ in paced += 1 }))
+        #expect(rest.indexCount == Self.allLocalized.count - events.count)
+        #expect(rest.quarantined.isEmpty)
+        #expect(paced == 3)
+        #expect(try !catalog.hasPendingIndexMaintenance())
+    }
+
+    @Test("The row by row check agrees with SQLite's integrity check and looks each row up by the whole key")
+    func rowByRowCheckMatchesIntegrityCheck() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 90, count: 90)
+        let path = fixture.temporary.path
+        fixture.temporary.catalog.close()
+        for reversingStandard in [false, true] {
+            let catalog = try Self.openInconsistent(path, reversingStandard: reversingStandard)
+            let messages = try catalog.integrityCheckMessages(table: "song")
+            let reported = Self.allLocalized.filter { name in messages.contains { $0.hasSuffix("index \(name)") } }
+            #expect(!reported.isEmpty)
+            let batch = try catalog.pool.read { db in
+                try LibraryCatalog.checkIndexEntries(of: Self.allLocalized, after: 0, limit: 1_000, in: db)
+            }
+            #expect(batch.lastRowid == nil)
+            #expect(Set(batch.inconsistent.map(\.name)) == Set(reported), "\(messages.prefix(6))")
+            catalog.close()
+        }
+
+        let catalog = try LibraryCatalog(path: path)
+        #expect(LibraryCatalog.keyColumns(ofLocalizedIndex: "song_sort_fileName").count == 2)
+        let plan = try catalog.pool.read { db in
+            try Row.fetchAll(
+                db, sql: "EXPLAIN QUERY PLAN " + LibraryCatalog.indexEntryCheckSQL(Self.allLocalized), arguments: [0, 50]
+            ).map { row -> String in row["detail"] }
+        }
+        // 每条索引都按整个键加行号去找,不是扫索引。
+        for name in Self.allLocalized {
+            let line = plan.first { $0.contains("INDEX \(name) ") }
+            let equalities = (line ?? "").components(separatedBy: "=?").count - 1
+            #expect(line?.hasPrefix("SEARCH") == true && line?.contains("rowid=?") == true, "\(plan)")
+            #expect(equalities == LibraryCatalog.keyColumns(ofLocalizedIndex: name).count + 1, "\(plan)")
+        }
+        #expect(!plan.contains { $0.hasPrefix("SCAN song") }, "\(plan)")
+    }
+
+    @Test("Leftover entries of deleted rows are found by comparing the totals")
+    func leftoverEntriesAreFound() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 91, count: 40)
+        let path = fixture.temporary.path
+        fixture.temporary.catalog.close()
+        let catalog = try Self.openInconsistent(path)
+        // 表达式索引找不到旧条目时系统的 SQLite 不报错,旧条目留在索引里(有的版本报错、整个回滚,那就没有多出来的)。
+        try? catalog.pool.write { db in
+            try db.execute(sql: "UPDATE song SET artistName = 'Probe ' || rowid, albumTitle = 'Probe ' || rowid")
+        }
+        let end = try catalog.pool.read { db in try Int64.fetchOne(db, sql: "SELECT max(rowid) FROM song") ?? 0 }
+        let messages = try catalog.integrityCheckMessages(table: "song")
+        let batch = try catalog.pool.read { db in
+            try LibraryCatalog.checkIndexEntries(of: Self.allLocalized, after: end, limit: 10, in: db)
+        }
+        let miscounted = Set(Self.allLocalized.filter { messages.contains("wrong # of entries in index \($0)") })
+        #expect(batch.lastRowid == nil)
+        #expect(Set(batch.inconsistent.map(\.name)) == miscounted, "\(messages.suffix(6))")
+    }
+
+    @Test("Holding the localized indexes builds everything else and leaves them pending")
+    func holdingTheLocalizedIndexes() throws {
+        let fixture = try LibraryCatalogSortParityTests.makeFixture(seed: 92, count: 60)
+        let path = fixture.temporary.path
+        fixture.temporary.catalog.close()
+        let catalog = try LibraryCatalog(path: path, systemVersion: Self.newSystem)
+        try catalog.pool.write { db in try db.execute(sql: "DROP INDEX \(LibraryCatalogSchema.keyedTitleIndexName)") }
+        var built: [String] = []
+        #expect(try catalog.hasPendingUnheldSortIndexes())
+        #expect(try !catalog.buildPendingSortIndexes(holdsLocalizedIndexes: { true }, onIndexBuilt: { built.append($0.name) }))
+        #expect(built == [LibraryCatalogSchema.keyedTitleIndexName])
+        #expect(try !catalog.hasPendingUnheldSortIndexes(), "only the held indexes are left")
+        #expect(try catalog.hasPendingSortIndexes())
+        #expect(try Self.present(catalog).isEmpty)
+        #expect(try catalog.buildPendingSortIndexes())
+        #expect(try Self.present(catalog) == LibraryCatalogSchema.localizedIndexNames)
+    }
+
     /// 后台线程把结果交回测试线程用的盒子(先写、再发信号、之后才读,不会同时碰)。
     private final class CheckResult: @unchecked Sendable {
-        var messages: [String]?
+        var worked: TimeInterval?
     }
 
     @Test("The index check runs on its own connection and does not wait for the pooled readers")
@@ -263,14 +485,17 @@ struct LibraryCatalogIndexQuarantineTests {
         let result = CheckResult()
         let finished = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
-            result.messages = try? catalog.integrityCheckMessages(table: "song")
+            result.worked = try? catalog.checkLocalizedIndexes(
+                LibraryCatalogSchema.localizedIndexNames, cursorKey: LibraryCatalog.MetaKey.indexVerifyCursor, batchRows: 1_000,
+                isCancelled: { false }, pace: { _ in }, onInconsistent: { _, _ in }
+            )
             finished.signal()
         }
         let outcome = finished.wait(timeout: .now() + 20)
         for _ in 0..<readers { release.signal() }
         holders.wait()
         #expect(outcome == .success, "the check waited for a pooled reader")
-        #expect(result.messages == ["ok"])
+        #expect(result.worked != nil)
     }
 
     @Test("A write that hits SQLITE_CORRUPT heals the catalog and succeeds on the retry; the catalog stays readable")

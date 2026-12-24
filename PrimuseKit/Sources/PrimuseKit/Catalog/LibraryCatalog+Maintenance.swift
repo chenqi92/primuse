@@ -320,12 +320,16 @@ extension LibraryCatalog {
                 """)
             let delete = try db.cachedStatement(sql: "DELETE FROM songMaintenance WHERE songID = ?")
             var setsSessionFlags = false
+            var reopensAlbumArtists = false
             for (songID, delta) in changes where !delta.isNoop {
                 guard !songID.utf8.contains(0) else { throw LibraryCatalogError.invalidIdentifier(songID) }
                 let existing = try Row.fetchOne(select, arguments: [songID]).map(Self.maintenanceRow)
                 let updated = delta.applied(to: existing ?? .empty)
                 if !delta.setFlags.isDisjoint(with: .session) { setsSessionFlags = true }
                 guard updated != existing else { continue }
+                if existing?.flags.contains(.albumArtistRechecked) == true, !updated.flags.contains(.albumArtistRechecked) {
+                    reopensAlbumArtists = true
+                }
                 if updated.isEmpty {
                     if existing != nil { try delete.execute(arguments: [songID]) }
                 } else {
@@ -336,6 +340,7 @@ extension LibraryCatalog {
                 }
             }
             if setsSessionFlags { try Self.setMeta(Self.maintenanceSessionMetaKey, "1", in: db) }
+            if reopensAlbumArtists { try Self.noteAlbumArtistsReopened(in: db) }
         }
     }
 
@@ -357,6 +362,15 @@ extension LibraryCatalog {
             arguments: [mask]
         )
         try db.execute(sql: "UPDATE songMaintenance SET flags = flags & ~? WHERE \(term)", arguments: [mask])
+        if flags.contains(.albumArtistRechecked) { try noteAlbumArtistsReopened(in: db) }
+    }
+
+    /// 有歌的「专辑艺术家重读过」被收回了几回。收回之后同一份曲库也可能判出不同的结果,`albumCreditVerdictStamp` 带着它。
+    static let albumArtistRereadMetaKey = "maintenance.albumArtistReread"
+
+    private static func noteAlbumArtistsReopened(in db: Database) throws {
+        let count = try metaValue(albumArtistRereadMetaKey, in: db).flatMap(Int.init) ?? 0
+        try setMeta(albumArtistRereadMetaKey, String(count + 1), in: db)
     }
 
     /// 启动时调一次:清掉上次启动留下的本次有效的位。上次没落过这些位就什么都不做。返回清没清。
@@ -411,7 +425,8 @@ extension LibraryCatalog {
         var lastRowid = Int64(afterRowid)
         while true {
             var batch: [(Int32, Song, LibraryCatalogMaintenanceRow)] = []
-            try pool.read { db in
+            // 每一批读与回调各放掉一次自动释放对象(同 `forEachSong`):补读的计数与选批一走就是整库。
+            try autoreleasepool { try pool.read { db in
                 let (sql, arguments) = try scope.whereClause(in: db)
                 var batchArguments = arguments
                 batchArguments += [lastRowid, LibraryScale.importBatchSize]
@@ -436,11 +451,15 @@ extension LibraryCatalog {
                     } ?? .empty
                     batch.append((try Self.rowid32(rowid), try LibraryCatalogSongCodec.decode(row), maintenance))
                 }
-            }
+            } }
             guard let last = batch.last else { return }
-            for (rowid, song, maintenance) in batch {
-                guard try body(rowid, song, maintenance) else { return }
+            let keepGoing = try autoreleasepool { () throws -> Bool in
+                for (rowid, song, maintenance) in batch {
+                    guard try body(rowid, song, maintenance) else { return false }
+                }
+                return true
             }
+            guard keepGoing else { return }
             lastRowid = Int64(last.0)
             if batch.count < LibraryScale.importBatchSize { return }
         }

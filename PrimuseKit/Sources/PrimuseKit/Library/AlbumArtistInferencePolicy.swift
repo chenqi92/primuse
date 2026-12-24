@@ -131,27 +131,17 @@ public enum AlbumArtistInferencePolicy {
 
     /// An album artist says something only when it is not the track artist
     /// standing in for a missing tag.
-    fileprivate static func isExplicit(_ albumArtist: String?, beside trackArtist: String?) -> Bool {
+    static func isExplicit(_ albumArtist: String?, beside trackArtist: String?) -> Bool {
         guard let albumArtist else { return false }
-        return trackArtist.map { albumArtist.caseInsensitiveCompare($0) != .orderedSame } ?? true
-    }
-
-    static func matchesSingleTitle(_ trackTitle: String?, albumTitle: String?) -> Bool {
-        guard let title = trimmed(trackTitle), let album = trimmed(albumTitle) else { return false }
-        if title == album { return true }
-        guard let prefix = album.range(of: title, options: [.anchored, .caseInsensitive, .widthInsensitive]) else {
-            return false
-        }
-        if prefix.upperBound == album.endIndex { return true }
-        let suffix = album[prefix.upperBound...]
-        return suffix.wholeMatch(of: #/(?i)\h*(?:[-–—]\h*single|[(（](?:single|单曲|單曲)[)）])/#) != nil
+        guard let trackArtist else { return true }
+        return albumArtist != trackArtist && albumArtist.caseInsensitiveCompare(trackArtist) != .orderedSame
     }
 
     /// `ArtistIdentityPolicy.groupingKey` remembered per spelling for one
     /// library-wide pass; the same few thousand artist names repeat across
     /// hundreds of thousands of tracks, and each key builds a Locale and
     /// folds the string.
-    private struct GroupingKeys {
+    struct GroupingKeys {
         private var keyBySpelling: [String: String] = [:]
         private var creditsBySpelling: [String: Set<String>] = [:]
 
@@ -421,33 +411,36 @@ public enum AlbumArtistInferencePolicy {
     /// cannot change any grouping, and sweeping the whole library for that
     /// would cost one file read per song.
     public static func unconfirmedAlbumArtistTrackIDs(for tracks: [Track]) -> Set<String> {
-        var result: Set<String> = []
         var groupingKeys = GroupingKeys()
+        return unconfirmedAlbumArtistTrackIDs(for: tracks, keys: &groupingKeys)
+    }
+
+    static func unconfirmedAlbumArtistTrackIDs(for tracks: [Track], keys groupingKeys: inout GroupingKeys) -> Set<String> {
+        var result: Set<String> = []
         // Every source takes part, and the folder is not part of the key.
         // Unlike an inference this only asks for the file to be read again, so
         // it is scoped the way albums themselves are grouped — two tracks with
         // one album title are one album whether or not they sit side by side.
         for scope in scopes(for: tracks, restrictedTo: nil, byDirectory: false)
-        where scope.count >= 2 {
-            guard !scope.contains(where: \.hasExplicitAlbumArtist) else { continue }
-            var keys: Set<String> = []
-            for track in scope {
-                guard let value = track.effectiveArtist else { continue }
-                keys.insert(groupingKeys.key(value))
-            }
-            guard keys.count >= 2, target(for: scope, keys: &groupingKeys) == nil else { continue }
-            // A duet folded into the solo credit beside it settles the album as
-            // firmly as a majority does: rereading cannot change the grouping.
-            let folded = creditContainmentTargets(for: scope, keys: &groupingKeys)
-            var settled: Set<String> = []
-            for track in scope {
-                guard let value = folded[track.id] ?? track.effectiveArtist else { continue }
-                settled.insert(groupingKeys.key(value))
-            }
-            guard settled.count >= 2 else { continue }
+        where isUnconfirmed(scope, keys: &groupingKeys) {
             for track in scope { result.insert(track.id) }
         }
         return result
+    }
+
+    /// Whether the tracks of one album title leave its album artist open. It
+    /// keeps no copy of the tracks: one title can hold a whole library.
+    static func isUnconfirmed<Scope: Collection>(_ scope: Scope, keys: inout GroupingKeys) -> Bool
+    where Scope.Element: AlbumCreditTrack {
+        guard scope.count >= 2, !scope.contains(where: \.hasExplicitAlbumArtist) else { return false }
+        var artists: Set<String> = []
+        for track in scope {
+            if let value = track.effectiveArtist { artists.insert(keys.key(value)) }
+        }
+        guard artists.count >= 2, target(for: scope, keys: &keys) == nil else { return false }
+        // A duet folded into the solo credit beside it settles the album as
+        // firmly as a majority does: rereading cannot change the grouping.
+        return artists.count - creditFolds(for: scope, keys: &keys).count >= 2
     }
 
     /// Tracks grouped by source, album title and — for an inference, which
@@ -490,11 +483,11 @@ public enum AlbumArtistInferencePolicy {
     ///
     /// `explicitTagsOnly` drops the majority vote, leaving only the verdict a
     /// scope can reach without the folder having vouched for it.
-    private static func target(
-        for scope: [Track],
+    private static func target<Scope: Collection>(
+        for scope: Scope,
         explicitTagsOnly: Bool = false,
         keys: inout GroupingKeys
-    ) -> String? {
+    ) -> String? where Scope.Element: AlbumCreditTrack {
         // One tally over the whole scope: it decides both how strong a key is
         // and which spelling of that key the scope actually uses.
         var tally = Tally()
@@ -507,18 +500,15 @@ public enum AlbumArtistInferencePolicy {
             }
         }
 
-        var explicitKeys: [String] = []
+        var explicitKey: String?
         for track in scope where track.hasExplicitAlbumArtist {
             guard let value = track.effectiveArtist else { continue }
             let key = keys.key(value)
-            if !explicitKeys.contains(key) { explicitKeys.append(key) }
+            // Two different tags settle nothing, however many more follow.
+            if let explicitKey, explicitKey != key { return nil }
+            explicitKey = key
         }
-        if explicitKeys.count == 1 {
-            return tally.spelling(forKey: explicitKeys[0])
-        }
-        if explicitKeys.count > 1 {
-            return nil
-        }
+        if let explicitKey { return tally.spelling(forKey: explicitKey) }
         if explicitTagsOnly {
             guard tally.keyOrder.count == 1, missingCount == 0 else { return nil }
             return tally.spelling(forKeyAt: 0)
@@ -753,14 +743,26 @@ public enum AlbumArtistInferencePolicy {
         for scope: [Track],
         keys: inout GroupingKeys
     ) -> [String: String] {
+        let folds = creditFolds(for: scope, keys: &keys)
+        guard !folds.isEmpty else { return [:] }
+        var result: [String: String] = [:]
+        for track in scope {
+            guard let value = track.effectiveArtist, let target = folds[keys.key(value)] else { continue }
+            result[track.id] = target
+        }
+        return result
+    }
+
+    /// Grouping key of a credit → the spelling of the credit it folds into.
+    private static func creditFolds<Scope: Collection>(
+        for scope: Scope,
+        keys: inout GroupingKeys
+    ) -> [String: String] where Scope.Element: AlbumCreditTrack {
         guard !scope.contains(where: \.hasExplicitAlbumArtist) else { return [:] }
         var tally = Tally()
-        var tracksByKey: [String: [Track]] = [:]
         for track in scope {
             guard let value = track.effectiveArtist else { continue }
-            let key = keys.key(value)
-            tally.add(value, key: key)
-            tracksByKey[key, default: []].append(track)
+            tally.add(value, key: keys.key(value))
         }
         guard tally.keyOrder.count >= 2 else { return [:] }
 
@@ -769,57 +771,83 @@ public enum AlbumArtistInferencePolicy {
             guard let spelling = tally.spelling(forKey: key) else { continue }
             credits[key] = keys.credits(spelling)
         }
-        func contains(_ key: String, _ other: String) -> Bool {
-            guard let own = credits[key], let inner = credits[other] else { return false }
-            return inner.count < own.count && inner.isSubset(of: own)
-        }
-        // A one-artist credit contains nothing, so only the collaborations are
-        // compared: a catch-all title such as 「[Unknown Album]」 can hold
-        // thousands of artists and only a handful of duets.
+        // A one-artist credit contains nothing, so only the collaborations look
+        // for credits inside theirs.
         let collaborations = tally.keyOrder.filter { (credits[$0]?.count ?? 0) >= 2 }
         guard !collaborations.isEmpty else { return [:] }
-        var nonBases: Set<String> = []
-        for key in collaborations where tally.keyOrder.contains(where: { contains(key, $0) }) {
-            nonBases.insert(key)
-        }
+        let index = CreditIndex(credits, order: tally.keyOrder)
+        let nonBases = Set(collaborations.filter { !index.credits(inside: $0, limit: 1).isEmpty })
         var targetByKey: [String: String] = [:]
         for key in collaborations where nonBases.contains(key) {
-            var fitting: String?
-            var ambiguous = false
-            for other in tally.keyOrder where !nonBases.contains(other) && contains(key, other) {
-                if fitting == nil { fitting = other } else { ambiguous = true; break }
-            }
-            if !ambiguous, let fitting { targetByKey[key] = fitting }
+            let fitting = index.credits(inside: key, limit: 2, leavingOut: nonBases)
+            if fitting.count == 1 { targetByKey[key] = fitting[0] }
         }
         guard !targetByKey.isEmpty else { return [:] }
 
-        var result: [String: String] = [:]
-        var takenNumbers: [String: Set<DiscTrack>] = [:]
-        for key in tally.keyOrder {
-            guard let target = targetByKey[key],
-                  let moving = tracksByKey[key],
-                  let staying = tracksByKey[target],
-                  let spelling = tally.spelling(forKey: target) else { continue }
-            let movingYears = Set(moving.compactMap(\.year))
-            let stayingYears = Set(staying.compactMap(\.year))
-            if !movingYears.isEmpty, !stayingYears.isEmpty, movingYears.isDisjoint(with: stayingYears) {
-                continue
-            }
-            var taken = takenNumbers[target] ?? Set(staying.compactMap(DiscTrack.init))
-            let incoming = moving.compactMap(DiscTrack.init)
-            guard taken.isDisjoint(with: incoming) else { continue }
-            taken.formUnion(incoming)
-            takenNumbers[target] = taken
-            for track in moving { result[track.id] = spelling }
+        // Years and track numbers of the credits a fold touches, nothing else.
+        let involved = Set(targetByKey.keys).union(targetByKey.values)
+        var years: [String: Set<Int>] = [:]
+        var numbers: [String: Set<DiscTrack>] = [:]
+        for track in scope {
+            guard let value = track.effectiveArtist else { continue }
+            let key = keys.key(value)
+            guard involved.contains(key) else { continue }
+            if let year = track.year { years[key, default: []].insert(year) }
+            if let number = DiscTrack(track) { numbers[key, default: []].insert(number) }
         }
-        return result
+        var folds: [String: String] = [:]
+        for key in tally.keyOrder {
+            guard let target = targetByKey[key], let spelling = tally.spelling(forKey: target) else { continue }
+            if let moving = years[key], let staying = years[target], moving.isDisjoint(with: staying) { continue }
+            let incoming = numbers[key] ?? []
+            guard incoming.isDisjoint(with: numbers[target] ?? []) else { continue }
+            // Taken now: the next credit folding into the same one must not collide with it either.
+            numbers[target, default: []].formUnion(incoming)
+            folds[key] = spelling
+        }
+        return folds
+    }
+
+    /// Finds the credits of a scope whose artists lie strictly inside another
+    /// credit's. Every credit is filed once, under the artist of its own the
+    /// fewest credits name, so a duet is compared with the few credits filed
+    /// under its artists and not with the whole scope: one catch-all title can
+    /// hold tens of thousands of duets.
+    private struct CreditIndex {
+        private let artists: [String: Set<String>]
+        private var filed: [String: [String]] = [:]
+
+        init(_ artists: [String: Set<String>], order: [String]) {
+            self.artists = artists
+            var uses: [String: Int] = [:]
+            for names in artists.values {
+                for name in names { uses[name, default: 0] += 1 }
+            }
+            for key in order {
+                guard let rarest = artists[key]?.min(by: { uses[$0, default: 0] < uses[$1, default: 0] }) else { continue }
+                filed[rarest, default: []].append(key)
+            }
+        }
+
+        func credits(inside key: String, limit: Int, leavingOut excluded: Set<String> = []) -> [String] {
+            guard let own = artists[key] else { return [] }
+            var found: [String] = []
+            for name in own {
+                for other in filed[name] ?? [] where !excluded.contains(other) {
+                    guard let inner = artists[other], inner.count < own.count, inner.isSubset(of: own) else { continue }
+                    found.append(other)
+                    if found.count == limit { return found }
+                }
+            }
+            return found
+        }
     }
 
     private struct DiscTrack: Hashable {
         let disc: Int
         let track: Int
 
-        init?(_ track: Track) {
+        init?(_ track: some AlbumCreditTrack) {
             guard let number = track.trackNumber, number > 0 else { return nil }
             self.disc = track.inferredDiscNumber ?? 1
             self.track = number
@@ -904,7 +932,7 @@ public enum AlbumArtistInferencePolicy {
 
     // MARK: - Track values
 
-    fileprivate static func trimmed(_ value: String?) -> String? {
+    static func trimmed(_ value: String?) -> String? {
         guard let value else { return nil }
         // Almost no tag has blanks around it. Hand that one back as it is:
         // `trimmingCharacters` returns a fresh copy every time, and a library-wide

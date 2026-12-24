@@ -804,16 +804,15 @@ public final class LibraryFolderIndex: Sendable {
 
     /// 目录版分区(按源的顺序),按 id 找节点时一起查。
     private let catalogPartitions: [LibraryFolderCatalogMembers]
+    private let residency: LibraryFolderIndexResidency.Token
 
-    fileprivate init(
-        sourceOrder: [String],
-        partitions: [String: LibraryFolderSourcePartition]
-    ) {
+    fileprivate init(sourceOrder: [String], partitions: [String: LibraryFolderSourcePartition]) {
         self.sourceOrder = sourceOrder
         self.partitions = partitions
         self.sourceNodeIDs = sourceOrder.compactMap { partitions[$0]?.sourceNodeID }
         self.songCount = partitions.values.reduce(0) { $0 + $1.songCount }
         self.nodeCount = partitions.values.reduce(0) { $0 + $1.nodes.count }
+        self.residency = .init(nodeCount: nodeCount)
         self.catalogPartitions = sourceOrder.compactMap { partitions[$0]?.catalogMembers }
     }
 

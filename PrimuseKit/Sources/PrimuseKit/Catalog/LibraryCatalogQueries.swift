@@ -419,9 +419,7 @@ extension LibraryCatalog {
                 sql: "SELECT s.rowid, s.id, s.filePath FROM song s WHERE \(sql) ORDER BY s.rowid",
                 arguments: arguments
             )
-            while let row = try rows.next() {
-                guard try body(try Self.rowid32(row[0]), row[1], row[2]) else { return }
-            }
+            try rows.forEachReleasingTemporaries { row in try body(try Self.rowid32(row[0]), row[1], row[2]) }
         }
     }
 
@@ -438,9 +436,7 @@ extension LibraryCatalog {
                 sql: "SELECT s.rowid, s.title FROM song s WHERE \(sql) ORDER BY s.rowid",
                 arguments: arguments
             )
-            while let row = try rows.next() {
-                guard try body(try Self.rowid32(row[0]), row[1]) else { return }
-            }
+            try rows.forEachReleasingTemporaries { row in try body(try Self.rowid32(row[0]), row[1]) }
         }
     }
 
@@ -458,9 +454,7 @@ extension LibraryCatalog {
                 sql: "SELECT s.rowid, s.title, s.filePath FROM song s WHERE \(sql) ORDER BY s.rowid",
                 arguments: arguments
             )
-            while let row = try rows.next() {
-                guard try body(try Self.rowid32(row[0]), row[1], row[2]) else { return }
-            }
+            try rows.forEachReleasingTemporaries { row in try body(try Self.rowid32(row[0]), row[1], row[2]) }
         }
     }
 
@@ -610,17 +604,9 @@ public struct LibraryCatalogVersionRead {
                 """,
             arguments: arguments
         )
-        // 每千首放掉一次自动释放对象(同上面按批读的那一版):一条语句流式读完整个范围,中途不放就攒到这一遍结束。
-        var more = true
-        while more {
-            more = try autoreleasepool { () throws -> Bool in
-                for _ in 0..<1_000 {
-                    guard let row = try rows.next() else { return false }
-                    let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
-                    guard try body(try LibraryCatalog.rowid32(rowid), try LibraryCatalogSongCodec.decode(row)) else { return false }
-                }
-                return true
-            }
+        try rows.forEachReleasingTemporaries { row in
+            let rowid: Int64 = row[LibraryCatalogSongCodec.Column.rowid]
+            return try body(try LibraryCatalog.rowid32(rowid), try LibraryCatalogSongCodec.decode(row))
         }
     }
 

@@ -58,7 +58,7 @@ extension LibraryCatalog {
             try grouping.flush()
         }
         try Self.setMeta(MetaKey.groupingFingerprint, configuration.fingerprint, in: db)
-        if grouping.work.rowsWritten > 0 { try Self.bumpRevision(in: db) }
+        if grouping.work.rowsWritten > 0 { try Self.bumpRevision(in: db, albumCreditRelevant: false) }
         return true
     }
 
@@ -257,7 +257,7 @@ extension LibraryCatalog {
                     try Self.removeMeta(MetaKey.groupingRebuildCursor, in: db)
                     let generation = (try Self.metaValue(MetaKey.groupingGeneration, in: db).flatMap(Int64.init) ?? 0) + 1
                     try Self.setMeta(MetaKey.groupingGeneration, String(generation), in: db)
-                    try Self.bumpRevision(in: db)
+                    try Self.bumpRevision(in: db, albumCreditRelevant: false)
                 } }
                 // 接着做的重建前半段可能是按别的仅歌单 id 算的类别。
                 try reconcileCollectionOnlyKinds()
@@ -486,7 +486,7 @@ extension LibraryCatalog {
                 try grouping.flush()
             }
             // 只动推断专辑艺人用的目录列与分组表,歌曲行读进推荐特征表的那几项与类别都不变(R2)。
-            try Self.bumpRevision(in: db, discoveryRelevant: false)
+            try Self.bumpRevision(in: db, discoveryRelevant: false, albumCreditRelevant: false)
         }
     }
 }

@@ -434,7 +434,7 @@ extension LibraryCatalog {
             FROM album a
             """
         func visit(_ rows: RowCursor) throws {
-            while let row = try rows.next() {
+            try rows.forEachReleasingTemporaries { row in
                 let explicit = AlbumReleaseCategoryRule.Flags(rawValue: (row[4] as Int?) ?? 0)
                 let title = AlbumReleaseCategoryRule.Flags(rawValue: row[2])
                 let visibleCount: Double = row[5]
@@ -443,6 +443,7 @@ extension LibraryCatalog {
                     automatic: AlbumReleaseCategoryRule.categories(explicit: explicit, title: title),
                     songCount: splits ? Int(visibleCount) : row[3]
                 ))
+                return true
             }
         }
         guard let albumIDs else {
@@ -934,16 +935,12 @@ extension LibraryCatalog {
     ) throws {
         try reader.read { db in
             let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
-            let rows = try Row.fetchCursor(
-                db,
-                sql: """
-                    SELECT s.id, source.id, s.albumID, s.artistID, s.coverArtFileName, s.filePath, s.extra, s.kind
-                    FROM song s JOIN source ON source.key = s.sourceKey
-                    WHERE \(sql) ORDER BY s.rowid
-                    """,
-                arguments: arguments
-            )
-            while let row = try rows.next() {
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT s.id, source.id, s.albumID, s.artistID, s.coverArtFileName, s.filePath, s.extra, s.kind
+                FROM song s JOIN source ON source.key = s.sourceKey
+                WHERE \(sql) ORDER BY s.rowid
+                """, arguments: arguments)
+            try rows.forEachReleasingTemporaries { row in
                 var strings: [Int: String] = [:]
                 if let blob = row.dataNoCopy(atIndex: 6) {
                     var extra = ExtraReader(blob)
@@ -952,7 +949,7 @@ extension LibraryCatalog {
                     try LibraryCatalogSongCodec.decodeRareFields(&extra, into: &rare, strings: &strings, doubles: &doubles)
                 }
                 guard let id = strings[LibraryCatalogSongCodec.Column.id] ?? (row[0] as String?),
-                      let filePath = strings[LibraryCatalogSongCodec.Column.filePath] ?? (row[5] as String?) else { continue }
+                      let filePath = strings[LibraryCatalogSongCodec.Column.filePath] ?? (row[5] as String?) else { return true }
                 try body(LibraryArtworkPreviewSongRow(
                     id: id, sourceID: row[1],
                     albumID: strings[LibraryCatalogSongCodec.Column.albumID] ?? row[2],
@@ -960,6 +957,7 @@ extension LibraryCatalog {
                     coverArtFileName: strings[LibraryCatalogSongCodec.Column.coverArtFileName] ?? row[4],
                     filePath: filePath, isMusic: (row[7] as Int) == LibraryCatalogContentKind.music.rawValue
                 ))
+                return true
             }
         }
     }

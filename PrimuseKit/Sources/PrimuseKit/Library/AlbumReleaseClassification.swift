@@ -42,8 +42,69 @@ public enum AlbumReleaseClassification {
     private static let albumType = try! NSRegularExpression(pattern: #"\balbum\b|录音室专辑|錄音室專輯"#, options: .caseInsensitive)
 
     static func indicatesCompilation(title: String?, releaseType: String?) -> Bool {
-        let marker = #/(?i)\b(?:compilation|soundtrack|original score|ost)\b|合[辑輯]|原[声聲]|配[乐樂]/#
-        return releaseType?.contains(marker) == true || title?.contains(marker) == true
+        hasCompilationMarker(releaseType) || hasCompilationMarker(title)
+    }
+
+    /// 正则字面量每次执行到都要重新解析、编译一遍，整库遍历时每首同名单曲都会走到这里。先扫一遍字符，
+    /// 一定没有标记的直接答，只有可能有的才交给正则，判断结果不变。
+    private static func hasCompilationMarker(_ text: String?) -> Bool {
+        guard let text, mayHaveCompilationMarker(text) else { return false }
+        return text.contains(#/(?i)\b(?:compilation|soundtrack|original score|ost)\b|合[辑輯]|原[声聲]|配[乐樂]/#)
+    }
+
+    /// 宁可多放行：返回 false 时正则一定不匹配。
+    static func mayHaveCompilationMarker(_ text: String) -> Bool {
+        var copy = text
+        let (hasLatinMarker, isASCII) = copy.withUTF8 { bytes in
+            (mayHaveLatinCompilationMarker(bytes), bytes.allSatisfy { $0 < 0x80 })
+        }
+        if hasLatinMarker { return true }
+        if isASCII { return false }
+        var previous: UInt32 = 0
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x8F91, 0x8F2F: if previous == 0x5408 { return true } // 合[辑輯]
+            case 0x58F0, 0x8072: if previous == 0x539F { return true } // 原[声聲]
+            case 0x4E50, 0x6A02: if previous == 0x914D { return true } // 配[乐樂]
+            // 兼容汉字里有与「樂」规范等价的写法，交给正则认。
+            case 0xF900...0xFAFF, 0x2F800...0x2FA1F: return true
+            default: break
+            }
+            previous = scalar.value
+        }
+        return false
+    }
+
+    private static let latinCompilationMarkers = ["compilation", "soundtrack", "original score", "ost"].map { Array($0.utf8) }
+
+    private static func mayHaveLatinCompilationMarker(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        func isWordByte(_ byte: UInt8) -> Bool {
+            switch byte {
+            case 0x30...0x39, 0x41...0x5A, 0x5F, 0x61...0x7A: true
+            default: false
+            }
+        }
+        for start in bytes.indices {
+            let first = bytes[start] | 0x20
+            guard first == 0x63 || first == 0x73 || first == 0x6F else { continue } // c s o
+            // 两个英文字母、数字之间不是词的边界。
+            if start > 0, isWordByte(bytes[start - 1]) { continue }
+            for marker in latinCompilationMarkers where marker[0] == first {
+                var offset = 1
+                while offset < marker.count, start + offset < bytes.count {
+                    let byte = bytes[start + offset]
+                    // 忽略大小写时可能与英文字母相等的非英文字符（İ、ı、ſ、开尔文符号）都以这几个字节开头。
+                    if byte == 0xC4 || byte == 0xC5 || byte == 0xE2 { return true }
+                    let folded = (0x41...0x5A).contains(byte) ? byte | 0x20 : byte
+                    guard folded == marker[offset] else { break }
+                    offset += 1
+                }
+                guard offset == marker.count else { continue }
+                let end = start + offset
+                if end == bytes.count || !isWordByte(bytes[end]) { return true }
+            }
+        }
+        return false
     }
 
     private static let singleTitle = try! NSRegularExpression(pattern: #"(?:^|[\s\-–—(（\[])\b(?:single|ep)\b(?:$|[\s)）\]])|(?:单曲|單曲|迷你专辑|迷你專輯)$"#, options: .caseInsensitive)
@@ -62,6 +123,45 @@ public enum AlbumReleaseClassification {
 
     private static func matches(_ expression: NSRegularExpression, _ text: String) -> Bool {
         expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+}
+
+/// 「歌名就是专辑名」的判断。整库判定专辑艺术家、分组重建、逐首写入都会对每首歌问一遍，
+/// 绝大多数歌名与专辑名第一个字就不同，先逐字比，认得准的不同直接答，认不准的才交给 Foundation 与正则。
+extension AlbumArtistInferencePolicy {
+    static func matchesSingleTitle(_ trackTitle: String?, albumTitle: String?) -> Bool {
+        guard let title = trimmed(trackTitle), let album = trimmed(albumTitle) else { return false }
+        if title == album { return true }
+        if isCertainlyNotPrefix(title, of: album) { return false }
+        guard let prefix = album.range(of: title, options: [.anchored, .caseInsensitive, .widthInsensitive]) else {
+            return false
+        }
+        if prefix.upperBound == album.endIndex { return true }
+        let suffix = album[prefix.upperBound...]
+        // 下面的写法只会以这几个字符收尾；正则字面量每次执行都要重新编译，收尾对不上的不必建。
+        guard let last = suffix.unicodeScalars.last, "eE)）".unicodeScalars.contains(last) else { return false }
+        return suffix.wholeMatch(of: #/(?i)\h*(?:[-–—]\h*single|[(（](?:single|单曲|單曲)[)）])/#) != nil
+    }
+
+    /// `title` 一定不是 `album` 的开头（忽略大小写与全角半角）。只比两边都认得准的字符，碰到别的就返回 false。
+    static func isCertainlyNotPrefix(_ title: String, of album: String) -> Bool {
+        var albumScalars = album.unicodeScalars.makeIterator()
+        for scalar in title.unicodeScalars {
+            guard let wanted = plainValue(scalar) else { return false }
+            guard let next = albumScalars.next() else { return true }
+            guard let found = plainValue(next) else { return false }
+            if wanted != found { return true }
+        }
+        return false
+    }
+
+    /// 折叠后只等于自己的字符：ASCII 可见字符（字母折成小写）与基本区汉字。
+    private static func plainValue(_ scalar: Unicode.Scalar) -> UInt32? {
+        switch scalar.value {
+        case 0x41...0x5A: return scalar.value | 0x20
+        case 0x20...0x7E, 0x4E00...0x9FFF: return scalar.value
+        default: return nil
+        }
     }
 }
 
