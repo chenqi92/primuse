@@ -46,6 +46,8 @@ public struct AudiobookshelfCatalogDelta: Sendable {
     /// Includes removed books and shows. Only expand replacements after a complete, consistent listing.
     public let affectedItems: Set<String>
     public let replacements: [Replacement]
+    /// 清单里有、服务端却给不出内容的书。本机原有的行不动,别的书照常更新。
+    public let unreadBooks: [AudiobookshelfUnreadBooks.Book]
     fileprivate let upgrades: AudiobookshelfInventory?
 
     public var hasSignatureUpgrades: Bool { upgrades != nil }
@@ -155,6 +157,7 @@ fileprivate final class AudiobookshelfInventory: Sendable {
         let signature: String?
         let trackCount: Int
         let previousCount: Int
+        let title: String?
     }
 
     func upgradedSignatures(for ids: Set<String>) throws -> [String: String] {
@@ -185,14 +188,14 @@ fileprivate final class AudiobookshelfInventory: Sendable {
                 """)
             let migrated = db.changesCount > 0
             let rows = try Row.fetchCursor(db, sql: """
-                SELECT r.id, r.library, r.signature, r.tracks, coalesce(l.tracks,0) AS prior
+                SELECT r.id, r.library, r.signature, r.tracks, coalesce(l.tracks,0) AS prior, r.title
                 FROM remoteItems r LEFT JOIN localItems l ON r.id=l.id
                 WHERE (l.id IS NULL AND r.tracks!=0)
                    OR (r.signature!=l.signature AND NOT EXISTS (SELECT 1 FROM upgrades WHERE id=r.id))
                    OR (r.tracks!=l.tracks AND (r.tracks>=0 OR r.book=0))
                    OR (r.versioned=0 AND r.tracks!=0)
                 UNION ALL
-                SELECT l.id, NULL, NULL, 0, l.tracks
+                SELECT l.id, NULL, NULL, 0, l.tracks, NULL
                 FROM localItems l LEFT JOIN remoteItems r ON l.id=r.id WHERE r.id IS NULL
                 """)
             var changes = [Change]()
@@ -205,7 +208,7 @@ fileprivate final class AudiobookshelfInventory: Sendable {
                 }
                 budget -= max(count, prior)
                 changes.append(Change(id: row["id"], libraryID: row["library"], signature: row["signature"],
-                                      trackCount: count, previousCount: prior))
+                                      trackCount: count, previousCount: prior, title: row["title"]))
             }
             return (changes, migrated)
         }
@@ -274,6 +277,8 @@ extension AudiobookshelfServiceClient {
         var replacements = [AudiobookshelfCatalogDelta.Replacement]()
         var count = changes.reduce(localCount) { $0 - $1.previousCount }
         var budget = LibraryScale.maxMaterializedRows
+        var unread = [AudiobookshelfUnreadBooks.Book]()
+        var unreadRun = AudiobookshelfUnreadRun()
         let pending = changes.filter { $0.libraryID != nil && $0.trackCount != 0 }
         var start = 0
         while start < pending.count {
@@ -289,9 +294,15 @@ extension AudiobookshelfServiceClient {
             let batch = pending[start..<end]
             start = end
             let details = try await expandedCatalogItems(ids: batch.map(\.id))
-            guard details.missingCount == 0 else { throw AudiobookshelfDeltaError.unstableListing }
+            try unreadRun.note(details)
             for row in batch {
-                guard let item = details.items[row.id], let signature = row.signature,
+                // 一本读不出来就整次作废,会退回整库走查,而且每次刷新都这样:跳过它,别的照常更新。
+                guard let item = details.items[row.id] else {
+                    unread.append(.init(id: row.id, title: row.title ?? ""))
+                    count += row.previousCount
+                    continue
+                }
+                guard let signature = row.signature,
                       let library = libraries.first(where: { $0.id == row.libraryID }),
                       item.libraryID.isEmpty || item.libraryID == library.id,
                       item.mediaType.rawValue == library.mediaType.rawValue, item.mediaIsComplete,
@@ -307,8 +318,8 @@ extension AudiobookshelfServiceClient {
             let after = try await inventory(libraries: libraries, blockSize: blockSize, progress: nil)
             guard after.revision == snapshot.revision else { throw AudiobookshelfDeltaError.unstableListing }
         }
-        let affected = Set(changes.map(\.id))
+        let affected = Set(changes.map(\.id)).subtracting(unread.map(\.id))
         return .init(revision: snapshot.revision, trackCount: count, affectedItems: affected, replacements: replacements,
-                     upgrades: migrated ? snapshot.store : nil)
+                     unreadBooks: unread, upgrades: migrated ? snapshot.store : nil)
     }
 }

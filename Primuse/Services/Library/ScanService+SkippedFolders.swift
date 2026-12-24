@@ -38,3 +38,27 @@ extension ScanService.ScanState {
         return state
     }
 }
+
+extension ScanService {
+    /// Audiobookshelf 扫完了,但有书服务端给不出内容、跳过了:源卡片上说是哪几本。没扫完的不说,卡片上有别的话要讲。
+    func noteBooksLeftUnread(by source: MusicSource, generation: Int) {
+        guard source.type == .audiobookshelf, isCurrentScan(source.id, generation: generation) else { return }
+        let state = scanStates[source.id] ?? ScanState()
+        guard !state.isScanning, !state.hasPendingWork, state.failureMessage == nil else { return }
+        let books = AudiobookshelfUnreadBooks(sourceID: source.id).books
+        guard let first = books.first else { return }
+        plog("📚 \(source.name): scan finished; \(books.count) unreadable item(s) skipped")
+        scanStates[source.id] = state.notingUnreadableBooks(first: first.title, count: books.count)
+    }
+}
+
+extension ScanService.ScanState {
+    func notingUnreadableBooks(first title: String, count: Int) -> Self {
+        guard count > 0, reconciliationMessage == nil else { return self }
+        var state = self
+        state.reconciliationMessage = count == 1
+            ? String(format: String(localized: "scan_skipped_unreadable_book_format"), title)
+            : String(format: String(localized: "scan_skipped_unreadable_books_format"), title, count)
+        return state
+    }
+}

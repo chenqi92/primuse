@@ -128,6 +128,8 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
     var recentItems = AudiobookshelfRecentItems()
     var progressReader = AudiobookshelfProgressReader()
     var eventHints: Set<String> = []
+    /// 服务端给不出来、扫描跳过的书。
+    let unreadBooks: AudiobookshelfUnreadBooks
     /// 分页走查的布局与精简清单缓存(见 `AudiobookshelfSource+CatalogPaging.swift`)。
     let catalogPaging: AudiobookshelfCatalogPaging.Configuration
     var catalogLayout: AudiobookshelfCatalogLayout?
@@ -150,6 +152,7 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
         catalogPaging: AudiobookshelfCatalogPaging.Configuration = .standard
     ) {
         self.sourceID = sourceID
+        self.unreadBooks = AudiobookshelfUnreadBooks(sourceID: sourceID)
         self.excludedLibraryIDs = excludedLibraryIDs
         self.catalogPaging = catalogPaging
         self.serverBaseURL = AudiobookshelfAPIProtocol.serverBaseURL(
@@ -529,8 +532,20 @@ extension AudiobookshelfSource: ServerCatalogChangeDetectingConnector {
             isScanning: false,
             itemCount: Int64(snapshot.itemCount),
             lastCompletedScanAt: nil,
-            contentRevision: snapshot.contentRevision
+            contentRevision: snapshot.contentRevision,
+            changedItemCount: await readableAgainCount()
         )
+    }
+
+    /// 清单没变时,上次读不出来的书也该再试:隔一天只问那几本,有一本能读了才值得增量刷新一次。
+    private func readableAgainCount() async -> Int? {
+        let due = unreadBooks.dueForRetry()
+        guard !due.isEmpty else { return nil }
+        let readable = await client.readableItemIDs(among: due.map(\.id))
+        plog("📚 abs asked again for \(due.count) unread item(s): readable=\(readable.count)")
+        guard readable.isEmpty else { return readable.count }
+        unreadBooks.noteRetry()
+        return nil
     }
 }
 

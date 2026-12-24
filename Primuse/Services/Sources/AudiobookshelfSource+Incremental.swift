@@ -132,6 +132,11 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
             else { throw AudiobookshelfDeltaError.unstableListing }
         }
         eventHints.subtract(hints)
+        unreadBooks.replace(with: delta.unreadBooks)
+        if !delta.unreadBooks.isEmpty {
+            let items = delta.unreadBooks.prefix(8).map { String($0.id.prefix(8)) }.joined(separator: ",")
+            plog("⚠️ abs refresh skipped \(delta.unreadBooks.count) unreadable item(s) items=\(items)")
+        }
         observedLibraries = libraries.map(\.descriptor)
         return SongCatalogChanges(
             upserts: upserts, authoritativeSongIDs: nil, hierarchyItems: upserts.flatMap(\.providerHierarchyItems),

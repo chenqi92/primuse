@@ -7,6 +7,8 @@ struct AudiobookshelfCatalogLayout: Sendable {
     let libraries: [AudiobookshelfLibrary]
     var itemCounts: [Int]
     let revision: String
+    /// 连着很多页一本都读不出来就停下(见 `AudiobookshelfUnreadRun`)。
+    var unreadRun = AudiobookshelfUnreadRun()
     private var blocks: [AudiobookshelfCatalogBlockKey: [AudiobookshelfCatalogItem]] = [:]
     private var blockOrder: [AudiobookshelfCatalogBlockKey] = []
 
@@ -79,7 +81,10 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         try await connect()
         let started = ContinuousClock.now
         var layout = try await currentCatalogLayout()
-        if offset == 0 { progressReader = AudiobookshelfProgressReader() }
+        if offset == 0 {
+            progressReader = AudiobookshelfProgressReader()
+            unreadBooks.replace(with: [])
+        }
         let widest = min(pageSize, await client.catalogExpansionPageLimit)
         // 库的条目数与布局对不上(服务端正在入库或删书):更新布局再定一次位,这一页记成「这一轮不删」。
         // 不抛「目录变了」:服务端连续入库时每页都会对不上,连续几次换修订没存下一页,走查就会把暂存作废从头来。
@@ -119,6 +124,8 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         let chosen = window.filter { seen.insert($0.id).inserted }
         if chosen.count != window.count { libraryMoved = true }
         let expansion = try await client.expandedCatalogItems(for: chosen)
+        try catalogLayout?.unreadRun.note(expansion)
+        noteUnread(expansion, among: chosen)
         var songs: [ConnectorScannedSong] = []
         for row in chosen {
             guard let item = row.needsExpandedFetch ? expansion.items[row.id] : row else { continue }
@@ -138,6 +145,17 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
             nextOffset: nextOffset,
             withholdsRemovals: libraryMoved || expansion.missingCount > 0
         )
+    }
+
+    /// 服务端给不出来的书:记下来,扫描完告诉用户是哪几本。日志只写条目 id 的开头和错误种类。
+    private func noteUnread(_ expansion: AudiobookshelfExpansion, among rows: [AudiobookshelfCatalogItem]) {
+        guard !expansion.unreadIDs.isEmpty else { return }
+        let unread = Set(expansion.unreadIDs)
+        let books = rows.filter { unread.contains($0.id) }
+            .map { AudiobookshelfUnreadBooks.Book(id: $0.id, title: $0.title) }
+        unreadBooks.add(books)
+        let items = books.prefix(8).map { String($0.id.prefix(8)) }.joined(separator: ",")
+        plog("⚠️ abs skipped \(books.count) unreadable item(s) reason=\(expansion.unreadReason) items=\(items)")
     }
 
     // MARK: - Layout

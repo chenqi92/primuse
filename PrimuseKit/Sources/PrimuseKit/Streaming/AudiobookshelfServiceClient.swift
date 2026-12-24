@@ -843,7 +843,7 @@ public actor AudiobookshelfServiceClient {
     }
 
     /// 批量缺失的条目限并发补取，鉴权失败和取消立即终止。
-    func expandedItems(ids: [String], expected: [String: ExpectedMedia]) async throws -> ExpansionOutcome {
+    func expandedItems(ids: [String], expected: [String: ExpectedMedia], usesBatch: Bool = true) async throws -> ExpansionOutcome {
         func complete(_ item: AudiobookshelfCatalogItem) -> Bool {
             guard !item.needsExpandedFetch else { return false }
             guard let listing = expected[item.id] else { return true }
@@ -851,7 +851,7 @@ public actor AudiobookshelfServiceClient {
         }
         var outcome = ExpansionOutcome()
         var remaining = ids
-        if !batchExpandUnavailable {
+        if usesBatch, !batchExpandUnavailable {
             var missed: [String] = []
             var start = 0
             while start < ids.count {

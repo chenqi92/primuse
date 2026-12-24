@@ -3149,7 +3149,7 @@ extension ScanService {
                 scopeFingerprint: scopeFingerprint,
                 identityScopeFingerprint: identityScopeFingerprint
             )
-            if handled { return }
+            if handled { return noteBooksLeftUnread(by: source, generation: generation) }
             guard scanFenceIsValid() else { return }
         }
 
@@ -3177,7 +3177,7 @@ extension ScanService {
                 identityScopeFingerprint: identityScopeFingerprint,
                 checkpoint: activeCheckpoint
             )
-            if handled { return }
+            if handled { return noteBooksLeftUnread(by: source, generation: generation) }
             guard scanFenceIsValid() else { return }
             // `unavailable` sends the scan back to the connector's own walk.
             // Subsonic's legacy album walk has no strong, immutable revision

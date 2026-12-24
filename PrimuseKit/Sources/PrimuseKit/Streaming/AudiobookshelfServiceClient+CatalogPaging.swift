@@ -148,8 +148,7 @@ extension AudiobookshelfServiceClient {
     typealias ExpectedMedia = (type: AudiobookshelfCatalogItem.MediaType, minimum: Int)
 
     /// 展开结果有时不再带 numTracks 或 numEpisodes。旧版的 numAudioFiles 包含排除项，不能当作可播放轨数。
-    public func expandedCatalogItems(for rows: [AudiobookshelfCatalogItem]) async throws
-        -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
+    public func expandedCatalogItems(for rows: [AudiobookshelfCatalogItem]) async throws -> AudiobookshelfExpansion {
         var ids: [String] = []
         var seen = Set<String>()
         var expected: [String: ExpectedMedia] = [:]
@@ -163,21 +162,123 @@ extension AudiobookshelfServiceClient {
         return try await expandedCatalogItems(ids: ids, expected: expected)
     }
 
-    /// 精简行换成完整形态(批量接口每批 50 个,不支持时逐条)。一条都没取回来、又有错误时抛那个错误;
-    /// 部分没取回来时 `missingCount` 是没取回来的条数。
-    public func expandedCatalogItems(ids: [String], expectedEpisodes: [String: Int] = [:]) async throws
-        -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
+    /// 精简行换成完整形态(批量接口每批 50 个,不支持时逐条)。没取回来的列在 `unreadIDs` 里。
+    /// 一条都没取回来时先看服务端还在不在:不在就抛出那个错误;还在,就是这几本自己的问题,当成没读到。
+    public func expandedCatalogItems(ids: [String], expectedEpisodes: [String: Int] = [:]) async throws -> AudiobookshelfExpansion {
         try await expandedCatalogItems(ids: ids, expected: expectedEpisodes.mapValues { (.podcast, $0) })
     }
 
-    private func expandedCatalogItems(ids: [String], expected: [String: ExpectedMedia]) async throws
-        -> (items: [String: AudiobookshelfCatalogItem], missingCount: Int) {
-        guard !ids.isEmpty else { return ([:], 0) }
-        let outcome = try await expandedItems(ids: ids, expected: expected)
-        if outcome.items.isEmpty, let error = outcome.lastError { throw error }
-        let missing = ids.reduce(into: 0) { count, id in
-            if outcome.items[id] == nil { count += 1 }
+    private func expandedCatalogItems(ids: [String], expected: [String: ExpectedMedia]) async throws -> AudiobookshelfExpansion {
+        guard !ids.isEmpty else { return AudiobookshelfExpansion(items: [:], unreadIDs: [], unreadError: nil) }
+        var outcome = try await expandedItems(ids: ids, expected: expected)
+        var unread = ids.filter { outcome.items[$0] == nil }
+        var triedAgain = false
+        // 大书一页一本:这一本取不回来,不能让整个库停在这一页。服务端断了才停。
+        while !unread.isEmpty, let error = outcome.lastError {
+            guard Self.mayConcernOnlyTheseItems(error), try await answersOtherRequests() else {
+                if outcome.items.isEmpty { throw error }
+                break
+            }
+            // 明确答复了给不出来的不用再取。超时、断线可能只是网络抖了一下,服务端既然还在,单独再取一次。
+            guard !Self.isAnswerAboutItem(error), !triedAgain else { break }
+            triedAgain = true
+            let second = try await expandedItems(ids: unread, expected: expected, usesBatch: false)
+            outcome.items.merge(second.items) { _, new in new }
+            outcome.lastError = second.lastError
+            unread = unread.filter { outcome.items[$0] == nil }
         }
-        return (outcome.items, missing)
+        return AudiobookshelfExpansion(items: outcome.items, unreadIDs: unread, unreadError: outcome.lastError)
+    }
+
+    /// 上一次给不出来的书,现在哪几本读得出来了。每本只问一次。
+    public func readableItemIDs(among ids: [String]) async -> Set<String> {
+        await withTaskGroup(of: String?.self) { group in
+            var pending = ids.makeIterator()
+            for _ in 0..<Self.expandedFetchConcurrency {
+                guard let id = pending.next() else { break }
+                group.addTask { await self.isReadable(id) ? id : nil }
+            }
+            var readable = Set<String>()
+            while let answer = await group.next() {
+                if let answer { readable.insert(answer) }
+                if let id = pending.next() { group.addTask { await self.isReadable(id) ? id : nil } }
+            }
+            return readable
+        }
+    }
+
+    private func isReadable(_ id: String) async -> Bool {
+        guard let item = try? await item(id: id) else { return false }
+        return item.id == id && !item.needsExpandedFetch
+    }
+
+    /// 拿一个很小的请求问服务端还在不在。取消照旧往外抛。
+    private func answersOtherRequests() async throws -> Bool {
+        do {
+            _ = try await libraries()
+            return true
+        } catch {
+            try Task.checkCancellation()
+            return false
+        }
+    }
+
+    /// 限流和「暂时不可用」说的是整个服务端,跳过会漏掉好好的书;地址、登录的问题也轮不到某一本。
+    private static func mayConcernOnlyTheseItems(_ error: any Error) -> Bool {
+        switch error as? AudiobookshelfServiceError {
+        case .badServerResponse(let status)?: return status != 429 && status != 503
+        case .invalidResponse?: return true
+        case .missingCredential?, .invalidURL?, .authenticationFailed?: return false
+        case nil: return error is URLError
+        }
+    }
+
+    /// 服务端明确答复了这一条给不出来,再取一次也一样。网关的 502、504 和 408 是没等到答复,不算。
+    private static func isAnswerAboutItem(_ error: any Error) -> Bool {
+        switch error as? AudiobookshelfServiceError {
+        case .badServerResponse(let status)?: return ![408, 502, 504].contains(status)
+        case .invalidResponse?: return true
+        default: return false
+        }
+    }
+}
+
+/// 一批条目换成完整形态的结果。
+public struct AudiobookshelfExpansion: Sendable {
+    public let items: [String: AudiobookshelfCatalogItem]
+    /// 服务端连得上、却没给出完整内容的条目。走查跳过它们、保留原有的行,不让一本书挡住整个库。
+    public let unreadIDs: [String]
+    public let unreadError: (any Error)?
+
+    public var missingCount: Int { unreadIDs.count }
+
+    /// 写日志用的错误种类:不带地址、书名。
+    public var unreadReason: String {
+        guard let unreadError else { return "incomplete" }
+        switch unreadError {
+        case AudiobookshelfServiceError.badServerResponse(let status): return "http \(status)"
+        case AudiobookshelfServiceError.invalidResponse: return "answer not readable"
+        case let error as URLError: return "network \(error.code.rawValue)"
+        default: return "other"
+        }
+    }
+}
+
+/// 连着很多批一本都读不出来,是服务端自己出了问题:停下来报错,不把整个库当成没读到走完。
+public struct AudiobookshelfUnreadRun: Sendable {
+    public static let limit = 25
+    private var length = 0
+
+    public init() {}
+
+    public mutating func note(_ expansion: AudiobookshelfExpansion) throws {
+        guard expansion.items.isEmpty, !expansion.unreadIDs.isEmpty else {
+            length = 0
+            return
+        }
+        length += 1
+        guard length >= Self.limit else { return }
+        length = 0
+        throw expansion.unreadError ?? AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
     }
 }

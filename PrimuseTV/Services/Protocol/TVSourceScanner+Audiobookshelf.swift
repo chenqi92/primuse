@@ -8,9 +8,15 @@ extension TVSourceScanner {
             let excluded = Set(source.excludedServerLibraryIDs)
             let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
             let snapshot = try await client.catalogChangeStatus(libraries: libraries)
+            // 清单没变时,上次读不出来的书也该再试:隔一天只问那几本,有一本能读了才值得刷新一次。
+            let unread = AudiobookshelfUnreadBooks(sourceID: source.id)
+            let due = unread.dueForRetry().map(\.id)
+            let readable = due.isEmpty ? [] : await client.readableItemIDs(among: due)
+            if !due.isEmpty, readable.isEmpty { unread.noteRetry() }
             return ServerCatalogScanStatus(
                 isScanning: false, itemCount: Int64(snapshot.itemCount),
-                lastCompletedScanAt: nil, contentRevision: snapshot.contentRevision
+                lastCompletedScanAt: nil, contentRevision: snapshot.contentRevision,
+                changedItemCount: readable.isEmpty ? nil : readable.count
             )
         }
     }
@@ -23,6 +29,7 @@ extension TVSourceScanner {
         let excluded = Set(source.excludedServerLibraryIDs)
         let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
         let hints = audiobookEventHints[source.id] ?? []
+        let unread = AudiobookshelfUnreadBooks(sourceID: source.id)
         if !reread, !existing.isEmpty {
             let delta: AudiobookshelfCatalogDelta?
             do {
@@ -35,6 +42,8 @@ extension TVSourceScanner {
                 delta = nil
             }
             if let delta {
+                unread.replace(with: delta.unreadBooks)
+                if !delta.unreadBooks.isEmpty { plog("⚠️ TV abs refresh skipped \(delta.unreadBooks.count) unreadable item(s)") }
                 for start in stride(from: 0, to: existing.count, by: 500) {
                     try Task.checkCancellation()
                     let slice = existing[start...].prefix(500)
@@ -66,6 +75,8 @@ extension TVSourceScanner {
 
         // Bound expansion by the number of tracks, not the number of books.
         let progress = await client.progressByItem()
+        unread.replace(with: [])
+        var unreadRun = AudiobookshelfUnreadRun()
         for library in libraries {
             var walk = CatalogWalkDriftTracker()
             var received = 0, page = 0
@@ -86,7 +97,13 @@ extension TVSourceScanner {
                     )
                     let rows = Array(block.rows[start..<(start + n)])
                     let details = try await client.expandedCatalogItems(for: rows)
-                    if details.missingCount != 0 { catalogDriftObserved = true }
+                    try unreadRun.note(details)
+                    if details.missingCount != 0 {
+                        catalogDriftObserved = true
+                        let missed = Set(details.unreadIDs)
+                        unread.add(rows.filter { missed.contains($0.id) }.map { .init(id: $0.id, title: $0.title) })
+                        plog("⚠️ TV abs skipped \(missed.count) unreadable item(s) reason=\(details.unreadReason)")
+                    }
                     for row in rows where walk.admit(row.id) {
                         guard let item = row.needsExpandedFetch ? details.items[row.id] : row else { continue }
                         if let count = row.reportedSongCount, count != item.reportedSongCount { catalogDriftObserved = true }

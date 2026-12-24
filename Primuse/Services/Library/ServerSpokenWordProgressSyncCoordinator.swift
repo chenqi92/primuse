@@ -393,7 +393,9 @@ actor AudiobookshelfProgressReader {
             start = end
             let items: [String: AudiobookshelfCatalogItem]
             do {
-                items = try await client.expandedCatalogItems(ids: batch).items
+                let expansion = try await client.expandedCatalogItems(ids: batch)
+                if expansion.items.isEmpty, let error = expansion.unreadError { throw error }
+                items = expansion.items
             } catch {
                 try Task.checkCancellation()
                 if error is CancellationError || (error as? URLError)?.code == .cancelled
