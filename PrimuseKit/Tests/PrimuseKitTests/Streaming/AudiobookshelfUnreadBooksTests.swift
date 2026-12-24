@@ -83,6 +83,31 @@ struct AudiobookshelfUnreadBooksTests {
         }
     }
 
+    /// 内网明文连接由 App 自己收发:抛的不是 `URLError`,断在半路的读取请求还会自动再发一次。
+    private struct Dropped: Error {}
+
+    private static func plainClient(_ server: Server) -> AudiobookshelfServiceClient {
+        @Sendable func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            for attempt in 0..<2 {
+                do {
+                    return try server.answer(request)
+                } catch let error as URLError where error.code != .timedOut {
+                    guard attempt == 0, request.httpBody == nil, error.code == .networkConnectionLost else { throw Dropped() }
+                    try await Task.sleep(for: .milliseconds(1))
+                }
+            }
+            throw Dropped()
+        }
+        return AudiobookshelfServiceClient(
+            sourceID: UUID().uuidString, host: "books.invalid", port: nil, useSSL: false, basePath: nil,
+            username: "", secret: "fixture", authType: .apiKey,
+            transport: AudiobookshelfRequestTransport(
+                data: send, download: { _ in throw URLError(.unsupportedURL) },
+                restartPatience: Array(repeating: .milliseconds(1), count: 8)
+            )
+        )
+    }
+
     private static func client(_ server: Server) -> AudiobookshelfServiceClient {
         AudiobookshelfServiceClient(
             sourceID: UUID().uuidString, host: "books.invalid", port: nil, useSSL: true, basePath: nil,
@@ -108,7 +133,7 @@ struct AudiobookshelfUnreadBooksTests {
     @Test("超时的书单独再取一次,第二次给出来就照常读到")
     func aSlowBookIsAskedAgain() async throws {
         let server = Server()
-        server.state.withLock { $0.answers["slow"] = .fails(.timedOut); $0.recoversAfter["slow"] = 2 }
+        server.state.withLock { $0.answers["slow"] = .fails(.timedOut); $0.recoversAfter["slow"] = 1 }
         let result = try await Self.client(server).expandedCatalogItems(ids: ["slow"])
         #expect(result.unreadIDs.isEmpty)
         #expect(result.items["slow"]?.audioFiles.count == 1)
@@ -121,7 +146,7 @@ struct AudiobookshelfUnreadBooksTests {
         let result = try await Self.client(server).expandedCatalogItems(ids: ["huge"])
         #expect(result.unreadIDs == ["huge"])
         #expect(result.unreadReason == "network \(URLError.Code.timedOut.rawValue)")
-        #expect(server.state.withLock { $0.asked["huge"] ?? 0 } == 4)
+        #expect(server.state.withLock { $0.asked["huge"] ?? 0 } == 2)
     }
 
     @Test("同一页里别的书照常读到")
@@ -141,26 +166,36 @@ struct AudiobookshelfUnreadBooksTests {
         await #expect(throws: URLError.self) { _ = try await Self.client(server).expandedCatalogItems(ids: ["a"]) }
     }
 
-    @Test("问到它服务端就整个退出:等服务端回来,认出是哪一本,同一页别的书照常读到")
-    func aBookThatStopsTheServerIsFoundAndSkipped() async throws {
+    @Test("问到它服务端就整个退出:等服务端回来,认出是哪一本,同一页别的书照常读到", arguments: [false, true])
+    func aBookThatStopsTheServerIsFoundAndSkipped(overPlainHTTP: Bool) async throws {
         let server = Server()
         server.state.withLock { $0.answers["bad"] = .stopsServer }
-        let result = try await Self.client(server).expandedCatalogItems(ids: ["a", "bad", "b"])
+        let client = overPlainHTTP ? Self.plainClient(server) : Self.client(server)
+        let result = try await client.expandedCatalogItems(ids: ["a", "bad", "b"])
         #expect(Set(result.items.keys) == ["a", "b"])
         #expect(result.unreadIDs == ["bad"])
         #expect(result.stoppingIDs == ["bad"])
         #expect(result.unreadReason == "server stopped")
-        #expect(server.state.withLock { $0.stops["bad"] ?? 0 } <= 4, "asking stops the server for everyone, so it is asked only until it is clear")
+        #expect(server.state.withLock { $0.stops["bad"] } == 2, "asking stops the server for everyone: twice is enough to know")
     }
 
-    @Test("大书一页一本,正好是它:认出来以后走查接着往下走")
-    func aBookThatStopsTheServerAloneOnItsPage() async throws {
+    @Test("大书一页一本,正好是它:认出来以后走查接着往下走", arguments: [false, true])
+    func aBookThatStopsTheServerAloneOnItsPage(overPlainHTTP: Bool) async throws {
         let server = Server()
         server.state.withLock { $0.answers["bad"] = .stopsServer }
-        let result = try await Self.client(server).expandedCatalogItems(ids: ["bad"])
+        let client = overPlainHTTP ? Self.plainClient(server) : Self.client(server)
+        let result = try await client.expandedCatalogItems(ids: ["bad"])
         #expect(result.items.isEmpty && result.stoppingIDs == ["bad"])
-        let next = try await Self.client(server).expandedCatalogItems(ids: ["a"])
+        #expect(server.state.withLock { $0.stops["bad"] } == 2)
+        let next = try await client.expandedCatalogItems(ids: ["a"])
         #expect(next.unreadIDs.isEmpty)
+    }
+
+    @Test("服务端断了就停下,不管连接层抛的是哪种错误")
+    func aLostServerStopsTheWalkOverPlainHTTP() async throws {
+        let server = Server()
+        server.state.withLock { $0.isGone = true }
+        await #expect(throws: Dropped.self) { _ = try await Self.plainClient(server).expandedCatalogItems(ids: ["a"]) }
     }
 
     @Test("限流和暂时不可用说的是整个服务端,不能当成某一本坏了", arguments: [429, 503])

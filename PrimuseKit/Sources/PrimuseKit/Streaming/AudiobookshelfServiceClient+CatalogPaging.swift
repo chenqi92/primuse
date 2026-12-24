@@ -190,29 +190,27 @@ extension AudiobookshelfServiceClient {
         // 大书一页一本:这一本取不回来,不能让整个库停在这一页。服务端真断了才停。
         while !unread.isEmpty, let error = pending {
             pending = nil
-            switch try await condition(after: error) {
-            case .gone:
+            let state = try await condition(after: error)
+            if state == .gone {
                 if outcome.items.isEmpty { throw error }
-            case .answering:
-                // 明确答复了给不出来的不用再取。超时、断线可能只是网络抖了一下,服务端既然还在,单独再取一次。
-                guard !Self.isAnswerAboutItem(error), !askedAgain else { break }
+            } else if Self.isAnswerAboutItem(error) {
+                // 明确答复了给不出来的,再取一次也一样。
+            } else if state == .answering, !askedAgain {
+                // 超时、断线可能只是网络抖了一下,服务端既然还在,单独再取一次。
                 askedAgain = true
                 let second = try await expandedItems(ids: unread, expected: expected, usesBatch: false)
                 outcome.items.merge(second.items) { _, new in new }
                 (pending, outcome.lastError) = (second.firstError, second.lastError)
-            case .cameBack:
-                // 问完它就断、过一会儿又回来:有一本让服务端整个退出(它碰到坏数据就这样)。一本一本地问,
-                // 找出是哪本,同一页里别的书不受牵连。
+            } else {
+                // 一问就断,过一会儿又好了:有一本让服务端整个退出(它碰到坏数据就这样)。一本一本地问,找出是哪本,
+                // 同一页里别的书不受牵连。
                 for id in unread {
-                    let one = try await expandedItems(ids: [id], expected: expected, usesBatch: false)
+                    let one = try await expandedItems(ids: [id], expected: expected)
                     outcome.items.merge(one.items) { _, new in new }
                     guard one.items.isEmpty, let again = one.firstError else { continue }
                     outcome.lastError = again
-                    switch try await condition(after: again) {
-                    case .gone: throw again
-                    case .cameBack: stopping.insert(id)
-                    case .answering: break
-                    }
+                    if try await condition(after: again) == .gone { throw again }
+                    if !Self.isAnswerAboutItem(again), (again as? URLError)?.code != .timedOut { stopping.insert(id) }
                 }
             }
             unread = unread.filter { outcome.items[$0] == nil }
@@ -222,11 +220,11 @@ extension AudiobookshelfServiceClient {
 
     private enum ServerCondition { case answering, cameBack, gone }
 
-    /// 出错以后服务端怎么样了。请求送到了、随后断开的,可能是它正在重启:等它一会儿。没送到的(断网、连不上)不等。
+    /// 出错以后服务端怎么样了。请求断在半路或者连不上了,可能是它正在重启:等它一会儿。明摆着没有网络的不等。
     private func condition(after error: any Error) async throws -> ServerCondition {
         guard Self.mayConcernOnlyTheseItems(error) else { return .gone }
         if try await answersOtherRequests() { return .answering }
-        guard Self.reachedServer(error) else { return .gone }
+        guard !Self.meansNoNetwork(error) else { return .gone }
         for pause in transport.restartPatience {
             try await Task.sleep(for: pause)
             if try await answersOtherRequests() { return .cameBack }
@@ -234,9 +232,9 @@ extension AudiobookshelfServiceClient {
         return .gone
     }
 
-    private static func reachedServer(_ error: any Error) -> Bool {
-        if let error = error as? URLError { return [.networkConnectionLost, .timedOut, .badServerResponse, .cannotParseResponse].contains(error.code) }
-        return error is AudiobookshelfServiceError
+    private static func meansNoNetwork(_ error: any Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .cannotFindHost, .dnsLookupFailed].contains(code)
     }
 
     /// 上一次给不出来的书,现在哪几本读得出来了。每本只问一次。
@@ -278,12 +276,12 @@ extension AudiobookshelfServiceClient {
         case .badServerResponse(let status)?: return status != 429 && status != 503
         case .invalidResponse?: return true
         case .missingCredential?, .invalidURL?, .authenticationFailed?: return false
-        case nil: return error is URLError
+        case nil: return true // 传输层的错误:内网明文连接由 App 自己收发,抛的不是 `URLError`。
         }
     }
 
     /// 服务端明确答复了这一条给不出来,再取一次也一样。网关的 502、504 和 408 是没等到答复,不算。
-    private static func isAnswerAboutItem(_ error: any Error) -> Bool {
+    static func isAnswerAboutItem(_ error: any Error) -> Bool {
         switch error as? AudiobookshelfServiceError {
         case .badServerResponse(let status)?: return ![408, 502, 504].contains(status)
         case .invalidResponse?: return true

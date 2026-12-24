@@ -853,8 +853,7 @@ public actor AudiobookshelfServiceClient {
             var start = 0
             while start < ids.count {
                 try Task.checkCancellation()
-                let end = min(start + Self.expandedBatchSize, ids.count)
-                let chunk = Array(ids[start..<end])
+                let end = min(start + Self.expandedBatchSize, ids.count), chunk = Array(ids[start..<end])
                 do {
                     var seen = Set<String>()
                     for item in try await batchItems(ids: chunk) where chunk.contains(item.id) {
@@ -870,6 +869,7 @@ public actor AudiobookshelfServiceClient {
                         missed += ids[start...]
                         break
                     }
+                    guard Self.isAnswerAboutItem(error) else { return outcome } // 断在半路:先看服务端还在不在,不马上逐本再问。
                     missed += chunk
                 }
                 start = end
