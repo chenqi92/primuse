@@ -397,9 +397,9 @@ public actor BaiduPanStreamResolver: StreamResolver {
         redirected.url = destinationURL
         redirected.httpMethod = original.httpMethod
         redirected.setValue(nil, forHTTPHeaderField: "Host")
-        redirected.setValue(nil, forHTTPHeaderField: "Authorization")
-        redirected.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
-        redirected.setValue(nil, forHTTPHeaderField: "Cookie")
+        for name in HTTPMediaRedirectRequestPolicy.credentialHeaders {
+            redirected.setValue(nil, forHTTPHeaderField: name)
+        }
         redirected.setValue(
             original.value(forHTTPHeaderField: "User-Agent") ?? Self.userAgent,
             forHTTPHeaderField: "User-Agent"

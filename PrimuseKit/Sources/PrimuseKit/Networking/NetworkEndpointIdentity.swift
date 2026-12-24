@@ -113,6 +113,10 @@ public enum HTTPRedirectRequestPolicy {
 /// credentials to an object-storage or CDN endpoint.
 public enum HTTPMediaRedirectRequestPolicy {
     public static let maximumRedirects = HTTPRedirectRequestPolicy.maximumRedirects
+    /// 换了主机的那一跳不带的头。最后两个是 FN Connect 网关的访问码:经网关打开的源,播放头里就有它。
+    static let credentialHeaders = [
+        "Authorization", "Proxy-Authorization", "Cookie", "Referer", "x-access-code", "x-access-source",
+    ]
 
     public static func redirectedRequest(
         from original: URLRequest,
@@ -146,10 +150,7 @@ public enum HTTPMediaRedirectRequestPolicy {
         var redirected = original
         redirected.url = destinationURL
         redirected.setValue(nil, forHTTPHeaderField: "Host")
-        redirected.setValue(nil, forHTTPHeaderField: "Authorization")
-        redirected.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
-        redirected.setValue(nil, forHTTPHeaderField: "Cookie")
-        redirected.setValue(nil, forHTTPHeaderField: "Referer")
+        for name in credentialHeaders { redirected.setValue(nil, forHTTPHeaderField: name) }
         redirected.timeoutInterval = min(
             original.timeoutInterval,
             HTTPMediaRedirectRetryPolicy.requestTimeout
@@ -186,6 +187,21 @@ public enum HTTPMediaRedirectRetryPolicy {
         [401, 403, 404, 408, 425, 429, 500, 502, 503, 504].contains(statusCode)
     }
 
+    /// 转到别的主机之后被拒、换一条新直链可能就好的回应。限流和写明 `Retry-After` 的
+    /// 要照对方说的等,不算在内。
+    public static func wantsFreshRedirect(after response: URLResponse, to request: URLRequest) -> Bool {
+        guard let http = response as? HTTPURLResponse, isOutside(http.url, of: request) else { return false }
+        return http.statusCode != 429
+            && http.value(forHTTPHeaderField: "Retry-After") == nil
+            && isRetryable(statusCode: http.statusCode)
+    }
+
+    /// `url` 已经不在 `request` 要去的那台服务器上。
+    static func isOutside(_ url: URL?, of request: URLRequest) -> Bool {
+        guard let url, let requestedURL = request.url else { return false }
+        return !HTTPRedirectSecurityPolicy.allows(from: requestedURL, to: url)
+    }
+
     public static func isRetryable(error: Error) -> Bool {
         if error is CancellationError { return false }
         let nsError = error as NSError
@@ -203,4 +219,84 @@ public enum HTTPMediaRedirectRetryPolicy {
             return false
         }
     }
+}
+
+/// 核心包自己建会话取音频时逐跳跟跳转,规则和手机、Mac 的 `TrustedHTTPTransport` 一样:每一跳都按
+/// `HTTPMediaRedirectRequestPolicy` 重建请求(换了主机就去掉登录头,不从 https 退回明文);转过去的那台
+/// 主机拒绝、超时或断线时,从原来的地址重新要一次直链,只有这一次。会话不能自己跟着跳,代理要用
+/// `HTTPMediaRedirectStoppingDelegate`。
+enum HTTPMediaRedirectFollower {
+    static func response<Payload: Sendable>(
+        for request: URLRequest,
+        discard: @Sendable (Payload) -> Void = { _ in },
+        load: @Sendable (URLRequest) async throws -> (Payload, URLResponse)
+    ) async throws -> (Payload, URLResponse) {
+        let skipsPrompt = request.url.map { !StreamResolverHTTPTransport.requiresPlainHTTPTransport($0) } ?? false
+        attempts: for attempt in 1...HTTPMediaRedirectRetryPolicy.maximumAttempts {
+            let canAskAgain = attempt < HTTPMediaRedirectRetryPolicy.maximumAttempts
+            var current = request
+            for _ in 0...HTTPMediaRedirectRequestPolicy.maximumRedirects {
+                try Task.checkCancellation()
+                let result: (Payload, URLResponse)
+                do {
+                    result = try await StreamResolverHTTPTransport.$skipsCleartextPrompt.withValue(skipsPrompt) { [current] in
+                        try await load(current)
+                    }
+                } catch where canAskAgain
+                    && HTTPMediaRedirectRetryPolicy.isOutside(current.url, of: request)
+                    && HTTPMediaRedirectRetryPolicy.isRetryable(error: error) {
+                    continue attempts
+                }
+                guard let http = result.1 as? HTTPURLResponse else { return result }
+                if let next = HTTPMediaRedirectRequestPolicy.redirectedRequest(from: current, response: http) {
+                    discard(result.0)
+                    current = next
+                    continue
+                }
+                guard canAskAgain,
+                      HTTPMediaRedirectRetryPolicy.wantsFreshRedirect(after: http, to: request) else { return result }
+                discard(result.0)
+                continue attempts
+            }
+            throw URLError(.httpTooManyRedirects)
+        }
+        throw URLError(.httpTooManyRedirects)
+    }
+}
+
+extension StreamResolverHTTPTransport {
+    /// 跟着跳转去公网明文地址时不另外弹明文许可。只给从局域网服务器转出来的那几跳用:它们已经不带登录信息,
+    /// 电视播放器自己跟过去也不问。
+    @TaskLocal static var skipsCleartextPrompt = false
+}
+
+/// 会话不自己跟跳转,每一跳都交给 `HTTPMediaRedirectFollower`。
+final class HTTPMediaRedirectStoppingDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+#if os(tvOS)
+    // 证书和电视端其他取流会话走同一套信任规则。
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await TVServerTrustPolicy.disposition(for: challenge)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await TVServerTrustPolicy.disposition(for: challenge)
+    }
+#endif
 }

@@ -65,6 +65,29 @@ final class TVPlaybackPrefetchTests: XCTestCase {
         song.fileSize = 1_001
         XCTAssertNotEqual(TVPlaybackPrefetchStore.key(for: song), original)
     }
+
+    /// 转到别的主机的那一跳都不带登录信息。播放和预取缩到 6 秒,没回应就重新要直链;读标签不会再要,保留自己的时限。
+    func testMediaRedirectDropsTheLoginAndOnlyTagReadsKeepTheirTimeout() async throws {
+        let url = try XCTUnwrap(URL(string: "https://music.example.com/song.m4a"))
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.setValue("Bearer fixture", forHTTPHeaderField: "Authorization")
+        let redirect = try XCTUnwrap(HTTPURLResponse(
+            url: url, statusCode: 302, httpVersion: nil, headerFields: ["Location": "https://cdn.example.net/signed"]
+        ))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: request)
+        for (keepsTimeout, timeout) in [(false, HTTPMediaRedirectRetryPolicy.requestTimeout), (true, 12)] {
+            let next: URLRequest? = await withCheckedContinuation { continuation in
+                TVMediaRangeSessionDelegate(keepsTimeout: keepsTimeout).urlSession(
+                    session, task: task, willPerformHTTPRedirection: redirect, newRequest: request
+                ) { continuation.resume(returning: $0) }
+            }
+            XCTAssertEqual(next?.url?.host, "cdn.example.net")
+            XCTAssertNil(next?.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(next?.timeoutInterval, timeout)
+        }
+    }
 }
 
 private actor RecordingByteRangeReader: ByteRangeReader {

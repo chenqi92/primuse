@@ -344,6 +344,7 @@ enum TVMediaRedirectHandler {
         response: HTTPURLResponse,
         newRequest request: URLRequest,
         allowNonReadFallback: Bool = false,
+        keepsTimeout: Bool = false,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         guard let current = task.currentRequest ?? task.originalRequest else {
@@ -368,9 +369,10 @@ enum TVMediaRedirectHandler {
         let method = (current.httpMethod ?? "GET").uppercased()
         if !allowNonReadFallback || method == "GET" || method == "HEAD" {
             guard redirectCount < HTTPMediaRedirectRequestPolicy.maximumRedirects,
-                  let redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(from: current, response: response) else {
+                  var redirected = HTTPMediaRedirectRequestPolicy.redirectedRequest(from: current, response: response) else {
                 completionHandler(nil); return
             }
+            if keepsTimeout { redirected.timeoutInterval = current.timeoutInterval }
             task.taskDescription = String(redirectCount + 1); completionHandler(redirected); return
         }
         completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
@@ -489,7 +491,12 @@ enum TVWAVPrefixFetcher {
     }
 }
 
-private final class TVMediaRangeSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+/// 按段读音频的会话代理,证书和跳转都与播放同一套。读标签时传 `keepsTimeout`:它不像播放那样会重新要一次
+/// 直链,转过去的那一跳就不缩到 6 秒,慢一点的网盘也等得到。
+final class TVMediaRangeSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let keepsTimeout: Bool
+    init(keepsTimeout: Bool = false) { self.keepsTimeout = keepsTimeout }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         await TVServerTrust.disposition(for: challenge)
     }
@@ -501,7 +508,9 @@ private final class TVMediaRangeSessionDelegate: NSObject, URLSessionTaskDelegat
         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        TVMediaRedirectHandler.handleRedirect(task: task, response: response, newRequest: request, completionHandler: completionHandler)
+        TVMediaRedirectHandler.handleRedirect(
+            task: task, response: response, newRequest: request, keepsTimeout: keepsTimeout, completionHandler: completionHandler
+        )
     }
 }
 #endif

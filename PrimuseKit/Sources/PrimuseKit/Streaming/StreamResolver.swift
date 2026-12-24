@@ -411,8 +411,8 @@ public enum StreamResolverHTTPTransport {
                         if Self.requiresPlainHTTPTransport(url) {
                             let endpoint = NetworkEndpointIdentity(url: url)?.key
                             guard let endpoint else { throw URLError(.badURL) }
-                            let alreadyTrusted = TVServerCertificateTrustStore
-                                .isInsecureHTTPTrustedSync(endpoint: endpoint)
+                            let alreadyTrusted = Self.skipsCleartextPrompt
+                                || TVServerCertificateTrustStore.isInsecureHTTPTrustedSync(endpoint: endpoint)
                             let approved: Bool
                             if alreadyTrusted {
                                 approved = true

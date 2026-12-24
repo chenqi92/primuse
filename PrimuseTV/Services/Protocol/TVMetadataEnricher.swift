@@ -58,9 +58,7 @@ private actor TVResolvedStreamMetadataReader: ByteRangeReader {
             return (Data(), knownContentLength ?? 0)
         }
         var request = URLRequest(url: resolved.url)
-        for (key, value) in resolved.headers {
-            request.setValue(value, forHTTPHeaderField: key)
-        }
+        for (key, value) in resolved.headers { request.setValue(value, forHTTPHeaderField: key) }
         request.setValue(range, forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.timeoutInterval = 12
@@ -68,7 +66,8 @@ private actor TVResolvedStreamMetadataReader: ByteRangeReader {
         let (data, response) = try await StreamResolverHTTPTransport.data(
             for: request,
             session: session,
-            maximumBytes: Int(clamping: length)
+            maximumBytes: Int(clamping: length),
+            redirectMode: resolved.headers[FnMusicAPIProtocol.authxHeaderField] != nil ? .fnMusic : .media
         )
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else {
@@ -151,8 +150,8 @@ actor TVMetadataReaderPool {
         configuration.timeoutIntervalForResource = 20
         configuration.httpMaximumConnectionsPerHost = MetadataReadingDeviceProfile.current
             .maximumWorkers(offlineSource: false)
-        // 与播放/歌词同一套证书策略(TVServerTrust);没有 delegate 时自签 WebDAV 读标签会报 -1202。
-        self.session = session ?? URLSession(configuration: configuration, delegate: TVInsecureTLSDelegate(), delegateQueue: nil)
+        // 证书与跳转都和播放同一套:没有 delegate 时自签 WebDAV 读标签会报 -1202;转到网盘的那一跳不带这个源的登录信息。
+        self.session = session ?? URLSession(configuration: configuration, delegate: TVMediaRangeSessionDelegate(keepsTimeout: true), delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }

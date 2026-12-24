@@ -370,7 +370,10 @@ final class DLNAMediaServerTests: XCTestCase {
         let (_, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 3))
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
     }
+}
 
+/// 道理鱼把音频转到网盘直链:手机和 Mac 的分段读取、整首下载都跟得过去,登录信息只留在道理鱼。
+final class DaoLiYuMediaRedirectTests: XCTestCase {
     func testDaoLiYuMediaRedirectsKeepTokenAtOrigin() async throws {
         let host = "daoliyu-\(UUID().uuidString.lowercased()).invalid"
         let relay = "relay-\(UUID().uuidString.lowercased()).invalid"
@@ -475,6 +478,7 @@ final class DLNAMediaServerTests: XCTestCase {
                 XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
                 XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
                 XCTAssertFalse(request.httpShouldHandleCookies)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "Primuse/1.0")
             }
         }
         let cdnRangeRequests = fixture.requests.filter {

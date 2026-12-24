@@ -1920,9 +1920,12 @@ final class TVPlaybackCoordinator {
         let wentOffline = TVOfflineFlag()
         let download = Task { @MainActor [weak self] in
             guard let self else { throw CancellationError() }
-            let (url, response) = try await self.performDecodedDownload(
-                request, source: source, budget: budget, requestID: requestID
-            )
+            var (url, response) = try await self.performDecodedDownload(request, source: source, budget: budget, requestID: requestID)
+            if HTTPMediaRedirectRetryPolicy.wantsFreshRedirect(after: response, to: request) {
+                // 网盘拒绝了这条直链:扔掉它回的内容,重新要一条再下一次。
+                try? FileManager.default.removeItem(at: url)
+                (url, response) = try await self.performDecodedDownload(request, source: source, budget: budget, requestID: requestID)
+            }
             return TVDecodedDownloadResult(url: url, response: response)
         }
         let watcher = Task {
@@ -1939,11 +1942,7 @@ final class TVPlaybackCoordinator {
         }
         defer { watcher.cancel() }
         do {
-            let result = try await withTaskCancellationHandler {
-                try await download.value
-            } onCancel: {
-                download.cancel()
-            }
+            let result = try await withTaskCancellationHandler { try await download.value } onCancel: { download.cancel() }
             return (result.url, result.response)
         } catch {
             if wentOffline.isSet {

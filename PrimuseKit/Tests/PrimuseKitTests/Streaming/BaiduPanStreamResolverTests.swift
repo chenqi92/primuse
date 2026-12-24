@@ -26,6 +26,9 @@ struct BaiduPanStreamResolverTests {
         // Simulate CFNetwork stripping User-Agent and Referer on cross-origin redirect.
         var strippedCFNetworkRequest = URLRequest(url: cdnURL)
         strippedCFNetworkRequest.setValue("PrimuseTV/1.0 CFNetwork/3826.500", forHTTPHeaderField: "User-Agent")
+        // 自定义的头系统照样带过去;经 FN Connect 打开的源会有网关的访问码。
+        let accessCode = FnMusicAPIProtocol.accessCodeHeaders("4321")
+        for (name, value) in accessCode { strippedCFNetworkRequest.setValue(value, forHTTPHeaderField: name) }
 
         let redirected = try #require(
             BaiduPanStreamResolver.redirectedRequest(
@@ -40,6 +43,8 @@ struct BaiduPanStreamResolverTests {
         #expect(redirected.value(forHTTPHeaderField: "Range") == "bytes=0-1023")
         #expect(redirected.value(forHTTPHeaderField: "Authorization") == nil)
         #expect(redirected.value(forHTTPHeaderField: "Cookie") == nil)
+        #expect(!accessCode.isEmpty)
+        for name in accessCode.keys { #expect(redirected.value(forHTTPHeaderField: name) == nil) }
     }
 
     @Test("Multi-hop Baidu dispatcher 302 redirect preserves User-Agent and Referer until CDN target")

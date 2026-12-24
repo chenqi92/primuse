@@ -159,6 +159,8 @@ final class InsecureHTTPHostPolicyTests: XCTestCase {
         request.httpMethod = "GET"
         request.setValue("Basic secret", forHTTPHeaderField: "Authorization")
         request.setValue("session=secret", forHTTPHeaderField: "Cookie")
+        let accessCode = FnMusicAPIProtocol.accessCodeHeaders("4321")
+        for (name, value) in accessCode { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue("bytes=0-262143", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.timeoutInterval = 30
@@ -180,6 +182,8 @@ final class InsecureHTTPHostPolicyTests: XCTestCase {
         XCTAssertEqual(redirected.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
         XCTAssertNil(redirected.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(redirected.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertFalse(accessCode.isEmpty)
+        for name in accessCode.keys { XCTAssertNil(redirected.value(forHTTPHeaderField: name), name) }
         XCTAssertEqual(
             redirected.timeoutInterval,
             HTTPMediaRedirectRetryPolicy.requestTimeout
@@ -240,6 +244,61 @@ final class InsecureHTTPHostPolicyTests: XCTestCase {
         XCTAssertTrue(HTTPMediaRedirectRetryPolicy.isRetryable(error: URLError(.networkConnectionLost)))
         XCTAssertFalse(HTTPMediaRedirectRetryPolicy.isRetryable(error: URLError(.cancelled)))
         XCTAssertFalse(HTTPMediaRedirectRetryPolicy.isRetryable(error: URLError(.secureConnectionFailed)))
+    }
+
+    /// 只有转过去的那台主机没给成才重新要直链,而且只要一次;除了交出去的那份,落下来的内容都要收拾掉。
+    func testMediaRedirectFollowerAsksForOneFreshLinkOnlyAfterTheOutsideHostFailed() async throws {
+        /// 状态 0 表示没有回应。`own` 是原来那台服务器的回答,`outside` 是转过去那台每次的回答,不够时重复最后一个。
+        final class Script: @unchecked Sendable {
+            let own: Int, outside: [Int], headers: [String: String]
+            var asked = 0, loads = 0, discarded = 0
+            init(own: Int = 302, outside: [Int] = [206], headers: [String: String] = [:]) {
+                self.own = own
+                self.outside = outside
+                self.headers = headers
+            }
+            func answer(_ request: URLRequest) throws -> (Int, URLResponse) {
+                let isOwn = request.url?.host == "music.example.com"
+                if isOwn { asked += 1 }
+                let status = isOwn ? own : outside[min(asked, outside.count) - 1]
+                guard status > 0 else { throw URLError(.timedOut) }
+                loads += 1
+                return (loads, HTTPURLResponse(
+                    url: request.url!, statusCode: status, httpVersion: nil,
+                    headerFields: isOwn ? ["Location": "https://cdn.example.net/signed"] : headers
+                )!)
+            }
+        }
+        let request = URLRequest(url: try XCTUnwrap(URL(string: "https://music.example.com/song.flac")))
+        func check(_ script: Script, asked: Int, status: Int?, line: UInt = #line) async {
+            let result = try? await HTTPMediaRedirectFollower.response(
+                for: request, discard: { _ in script.discarded += 1 }
+            ) { try script.answer($0) }
+            XCTAssertEqual(script.asked, asked, line: line)
+            XCTAssertEqual((result?.1 as? HTTPURLResponse)?.statusCode, status, line: line)
+            XCTAssertEqual(script.loads - script.discarded, status == nil ? 0 : 1, line: line)
+        }
+
+        await check(Script(), asked: 1, status: 206)
+        await check(Script(outside: [403, 206]), asked: 2, status: 206)
+        await check(Script(outside: [403, 403]), asked: 2, status: 403)
+        await check(Script(outside: [0, 206]), asked: 2, status: 206)
+        await check(Script(outside: [0, 0]), asked: 2, status: nil)
+        await check(Script(outside: [429]), asked: 1, status: 429)
+        await check(Script(outside: [503], headers: ["Retry-After": "30"]), asked: 1, status: 503)
+        await check(Script(outside: [302], headers: ["Location": "/again"]), asked: 1, status: nil)
+        await check(Script(own: 403), asked: 1, status: 403)
+        await check(Script(own: 0), asked: 1, status: nil)
+
+        let stopped = Script(outside: [206])
+        let task = Task {
+            try await HTTPMediaRedirectFollower.response(for: request) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try stopped.answer($0)
+            }
+        }
+        _ = await task.result
+        XCTAssertEqual(stopped.loads, 1)
     }
 
     func testRequiresTrustOnlyForPublicCleartextHTTP() throws {

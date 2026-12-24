@@ -59,7 +59,10 @@ final class HomeUnfoldedPhoneTests: XCTestCase {
         layout.setStyle(.grid, for: .recentlyAdded)
         layout.setStyle(.grid, for: .topArtists)
         defaults.set(layout.encoded(), forKey: HomeSectionLayoutConfiguration.storageKey)
-        defaults.set(HomeSectionConfiguration.encode([.recentlyAdded, .topArtists]), forKey: HomeSectionConfiguration.orderKey)
+        // 所有区块都写上,要看的两块排最前:没写的会补回各自默认的位置,编辑页里隐藏的区块也占一条,会把它们挤到屏幕外。
+        let front: [HomeSectionKind] = [.recentlyAdded, .topArtists]
+        let order = front + HomeSectionConfiguration.defaultOrder.filter { !front.contains($0) }
+        defaults.set(HomeSectionConfiguration.encode(order), forKey: HomeSectionConfiguration.orderKey)
 
         model = HomeView.Model()
         model.snapshot.hasContent = true

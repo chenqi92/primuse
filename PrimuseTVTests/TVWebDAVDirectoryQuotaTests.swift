@@ -411,6 +411,115 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
         XCTAssertEqual(server.requests.last?.value(forHTTPHeaderField: "Authorization"), "Basic " + Data("reader:fixture".utf8).base64EncodedString())
     }
 
+    /// 音频转到别的主机时,按段读标签也跟过去,那边收不到这个源的登录信息。局域网地址的跳转由会话跟,
+    /// 用户放行过的公网 HTTP 地址由明文通道跟,两条都要通。
+    func testRealTagReadFollowsAMediaRedirectWithoutTheLogin() async throws {
+        let key = "primuse.tv.insecure-http-endpoints.v1"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { if let previous { UserDefaults.standard.set(previous, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } }
+        // IPv4 映射的 IPv6 回环地址按公网地址处理,不用真的连外网。
+        for host in ["127.0.0.1", "::ffff:127.0.0.1"] {
+            let fixture = try await Self.startRedirectingSource(host: host)
+            defer { fixture.server.stop(); fixture.drive.stop() }
+            let endpoint = try XCTUnwrap(NetworkEndpointIdentity(scheme: "http", host: host, port: fixture.source.port))
+            UserDefaults.standard.set([endpoint.key], forKey: key)
+            let pool = TVMetadataReaderPool(source: fixture.source, credential: SourceCredential(username: "reader", password: "fixture"))
+            let head = try await pool.read(path: "/song.flac", size: Int64(Self.redirectedAudio.count), offset: 0, length: 4)
+            await pool.closeAll()
+            XCTAssertEqual(head, Self.redirectedAudio.prefix(4), host)
+            assertLoginStayedAtTheSource(fixture, requests: 1)
+        }
+    }
+
+    /// 要先整首下载才能播的格式:网盘拒绝了第一条直链就重新要一条,登录信息同样不带过去。
+    @MainActor
+    func testRealWholeFileDownloadAsksForOneFreshLinkWhenTheDriveRefuses() async throws {
+        let fixture = try await Self.startRedirectingSource(refusals: 1)
+        defer { fixture.server.stop(); fixture.drive.stop() }
+        let suite = "TVMediaRedirect.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        try sources.addDurably(fixture.source)
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
+                            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        addTeardownBlock { @MainActor in
+            let catalog = store.caughtUpCatalog?.live
+            await library.stopCatalogMirror()
+            catalog?.close()
+        }
+        let song = Song(id: UUID().uuidString, title: "Paper Lantern", fileFormat: .flac, filePath: "/song.flac",
+                        sourceID: fixture.source.id, fileSize: Int64(Self.redirectedAudio.count))
+        let file = await store.coordinator.readingMedleyAnalysisFile(for: song) { try Data(contentsOf: $0) }
+        XCTAssertEqual(file, Self.redirectedAudio)
+        assertLoginStayedAtTheSource(fixture, requests: 2)
+    }
+
+    /// 道理鱼在局域网、直链在公网明文地址:播放前的检查逐跳跟过去,不另外弹明文许可,登录信息只留在道理鱼;
+    /// 第一条直链被拒就重新要一条。
+    @MainActor
+    func testRealDaoLiYuCheckReachesTheDriveWithoutTheLoginOrAPrompt() async throws {
+        let fixture = try await Self.startRedirectingSource(driveHost: "[::ffff:127.0.0.1]", refusals: 1)
+        defer { fixture.server.stop(); fixture.drive.stop() }
+        // 真弹了许可就当场拒绝,让用例失败,不一直等着。
+        let refusal = Task { @MainActor in
+            while !Task.isCancelled {
+                TVServerCertificateTrustStore.shared.resolvePendingInsecureHTTPRequest(approved: false)
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        defer { refusal.cancel() }
+        let client = DaoLiYuServiceClient(sourceID: fixture.source.id, host: "127.0.0.1", port: fixture.source.port, useSSL: false,
+                                          basePath: nil, username: "reader", password: "fixture")
+        let stream = try await client.resolvedStream(trackPath: DaoLiYuAPIProtocol.trackPath(id: "trk_1", fileExtension: "flac"))
+        XCTAssertEqual(stream.headers["Authorization"], "Bearer TOKEN")
+        assertLoginStayedAtTheSource(fixture, requests: 2)
+        XCTAssertTrue(fixture.drive.requests.allSatisfy {
+            $0.value(forHTTPHeaderField: "User-Agent") == stream.headers["User-Agent"]
+        }, "链接按要它时的客户端标识签发,转过去不能换")
+    }
+
+    private static let redirectedAudio = Data("fLaC-paper-lantern".utf8)
+    private typealias RedirectingSource = (source: MusicSource, server: TVWebDAVHTTPServer, drive: TVWebDAVHTTPServer)
+
+    /// 源把音频转到另一台主机,那台主机先拒绝 `refusals` 次再给。
+    private static func startRedirectingSource(
+        host: String = "127.0.0.1", driveHost: String = "127.0.0.1", refusals: Int = 0
+    ) async throws -> RedirectingSource {
+        let audio = redirectedAudio
+        let attempts = TVDirectoryAttemptCounter()
+        let drive = try TVWebDAVHTTPServer { request in
+            guard attempts.next() > refusals else { return (403, [:], Data()) }
+            let bounds = (request.value(forHTTPHeaderField: "Range") ?? "").dropFirst(6).split(separator: "-").compactMap { Int($0) }
+            guard bounds.count == 2 else { return (200, ["Content-Type": "audio/flac"], audio) }
+            return (206, ["Content-Range": "bytes \(bounds[0])-\(bounds[1])/\(audio.count)", "Content-Type": "audio/flac"],
+                    audio.subdata(in: bounds[0]..<(bounds[1] + 1)))
+        }
+        let drivePort = try await drive.start()
+        let server = try TVWebDAVHTTPServer { request in
+            if request.httpMethod == "POST" { return (200, ["Content-Type": "application/json"], Data(#"{"token":"TOKEN"}"#.utf8)) }
+            return (302, ["Location": "http://\(driveHost):\(drivePort)/signed.flac"], Data())
+        }
+        let port = try await server.start()
+        return (MusicSource(name: "Redirect fixture", type: .webdav, host: host, port: Int(port),
+                            useSsl: false, username: "reader", basePath: "/Music"), server, drive)
+    }
+
+    private func assertLoginStayedAtTheSource(_ fixture: RedirectingSource, requests: Int, line: UInt = #line) {
+        let asked = fixture.server.requests.filter { $0.httpMethod == "GET" }
+        XCTAssertEqual(asked.count, requests, line: line)
+        XCTAssertEqual(fixture.drive.requests.count, requests, line: line)
+        XCTAssertTrue(asked.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") != nil }, line: line)
+        XCTAssertTrue(fixture.drive.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil }, line: line)
+    }
+
     func testRealRedirectPreservesPROPFINDAndRejectsForeignEndpoint() async throws {
         let foreign = try TVWebDAVHTTPServer { _ in TVWebDAVHTTPServer.listing() }
         let foreignPort = try await foreign.start()

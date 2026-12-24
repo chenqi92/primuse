@@ -144,19 +144,23 @@ struct PlayerPaneToggle: View {
     ) -> some View {
         let width = inToolColumn ? size * 0.47 : min(19, size * 0.46)
         let stroke = width * (inToolColumn ? 0.115 : 0.075)
-        return RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
-            .strokeBorder(lineWidth: stroke)
-            .frame(width: width, height: width * (inToolColumn ? 0.8 : 0.76))
-            .overlay(alignment: .trailing) {
-                Rectangle().frame(width: stroke).padding(.trailing, width * 0.29)
-            }
-            .overlay {
-                Image(systemName: isShowing ? "chevron.forward" : "chevron.backward")
-                    .font(.system(size: width * 0.44, weight: inToolColumn ? .bold : .medium))
-                    .padding(.trailing, width * 0.29)
-            }
-            .foregroundStyle(inToolColumn ? NowPlayingBarColumnIcon.ink(appearance) : appearance.secondary)
+        // 边框、竖线和箭头先拼成一整个形状再上色：颜色是半透明的，一笔一笔叠着画，交界处会深一块。
+        return Rectangle()
+            .fill(inToolColumn ? NowPlayingBarColumnIcon.ink(appearance) : appearance.secondary)
             .frame(width: size, height: size)
+            .mask {
+                RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+                    .strokeBorder(lineWidth: stroke)
+                    .frame(width: width, height: width * (inToolColumn ? 0.8 : 0.76))
+                    .overlay(alignment: .trailing) {
+                        Rectangle().frame(width: stroke).padding(.trailing, width * 0.29)
+                    }
+                    .overlay {
+                        Image(systemName: isShowing ? "chevron.forward" : "chevron.backward")
+                            .font(.system(size: width * 0.44, weight: inToolColumn ? .bold : .medium))
+                            .padding(.trailing, width * 0.29)
+                    }
+            }
             .contentShape(Rectangle())
             .accessibilityHidden(true)
     }
