@@ -145,7 +145,12 @@ enum LaunchDiagnostics {
         safeModeState.isActive = decision.safeModeActive
         if let previous {
             previousAbort = AbortReport(
-                details: summary(for: previous, consecutiveAborts: decision.consecutiveAborts),
+                details: summary(
+                    for: previous,
+                    consecutiveAborts: decision.consecutiveAborts,
+                    relaunchedAt: Date(),
+                    relaunchedBuild: "\(bundleValue("CFBundleShortVersionString")) (\(bundleValue("CFBundleVersion")))"
+                ),
                 consecutiveAborts: decision.consecutiveAborts
             )
         }
@@ -266,14 +271,21 @@ enum LaunchDiagnostics {
 
     // MARK: - 回执正文
 
-    static func summary(for sentinel: Sentinel, consecutiveAborts: Int) -> String {
+    /// `relaunchedAt` 与 `relaunchedBuild` 是读到这份记录的进程何时启动、是哪个构建。前台闪退后
+    /// 系统一两秒就会自己重新拉起 App；卡死后被终止、用户自己重开都隔得更久；构建变了说明中间更新过。
+    /// 心跳两秒一次，主线程没卡住时间隔最多偏大两秒。正文只写事实，不替看报告的人下结论。
+    static func summary(
+        for sentinel: Sentinel, consecutiveAborts: Int, relaunchedAt: Date, relaunchedBuild: String
+    ) -> String {
         let alive = max(0, sentinel.lastSeenAt.timeIntervalSince(sentinel.startedAt))
+        let gap = max(0, relaunchedAt.timeIntervalSince(sentinel.lastSeenAt))
         var lines = [
             "Primuse \(sentinel.version) (\(sentinel.build))  \(sentinel.device)  \(sentinel.system)",
             "Launch aborted about \(String(format: "%.1f", alive))s after start"
                 + (sentinel.safeMode ? " (safe mode)." : ".")
                 + " Consecutive: \(consecutiveAborts).",
             "Last stage: \(sentinel.steps.last?.stage ?? "?")",
+            "Next process: \(relaunchedBuild) started \(String(format: "%.1f", gap))s after the last heartbeat.",
         ]
         if let footprint = sentinel.footprintBytes {
             lines.append("Memory footprint at last heartbeat: \(megabytes(footprint)).")
@@ -309,6 +321,10 @@ enum LaunchDiagnostics {
         // 不走 `AppServices.shared`：那会在 `didFinishLaunching` 里把整张服务图
         // 提前构造出来，正好是这时候最不该做的事。目录自己算。
         Task.detached(priority: .utility) {
+            // 用户发来的诊断包只带日志，不带下面拷出去的这份回执。
+            if let summary {
+                plog("Previous launch aborted: " + summary.split(separator: "\n").joined(separator: " | "))
+            }
             guard let directory = retrievalDirectory() else { return }
             let logURL = FileLogger.shared.logFileURL
             let reports = diagnosticReportURLs(limit: exportedReportLimit)

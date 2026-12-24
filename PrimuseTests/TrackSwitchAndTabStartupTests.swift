@@ -199,7 +199,7 @@ final class TrackSwitchAndTabStartupTests: XCTestCase {
         ) {
             Color.black.overlay(alignment: .top) { PlayerSheetGrabber(color: .gray) }
         }
-        let host = UIHostingController(rootView: root)
+        let host = UIHostingController(rootView: root.environment(AppServices.shared.playerService))
         window.rootViewController = host
         window.isHidden = false
         defer {
@@ -822,7 +822,8 @@ extension TrackSwitchAndTabStartupTests {
         XCTAssertEqual(decoded.steps.count, 4)
         XCTAssertEqual(decoded.steps[1].at.timeIntervalSince(decoded.startedAt), 0.34, accuracy: 0.005)
 
-        let summary = LaunchDiagnostics.summary(for: decoded, consecutiveAborts: 1)
+        let summary = LaunchDiagnostics.summary(for: decoded, consecutiveAborts: 1, relaunchedAt: base.addingTimeInterval(3), relaunchedBuild: "1.15.2 (152)")
+        XCTAssertTrue(summary.contains("Next process: 1.15.2 (152) started 1.2s after the last heartbeat."), summary)
         XCTAssertTrue(summary.contains("+  0.34s  homeFirstFrame"), summary)
         XCTAssertTrue(summary.contains("+  1.28s  deferredStartup"), summary)
         XCTAssertTrue(summary.contains("+  1.79s  playbackRestored"), summary)
