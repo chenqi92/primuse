@@ -297,15 +297,9 @@ private struct ScrapeReviewFieldRow<OriginalCover: View>: View {
         })
     }
     private var index: Int { pages.firstIndex(of: page.wrappedValue) ?? 0 }
-    @ScaledMetric(relativeTo: .body) private var textHeight: CGFloat = 70
-    @ScaledMetric(relativeTo: .body) private var lyricsHeight: CGFloat = 182
     private var height: CGFloat {
-        #if os(tvOS)
         // 文字页多一行副标题（专辑、年份、时长），留出一行的高度；都含上下各 16 的内边距。
         switch field { case .cover: 316; case .lyrics: 366; default: 138 }
-        #else
-        switch field { case .cover: 184; case .lyrics: lyricsHeight; default: textHeight }
-        #endif
     }
 
     var body: some View {
@@ -323,25 +317,7 @@ private struct ScrapeReviewFieldRow<OriginalCover: View>: View {
                     stepButton(1)
                 }
             }
-            #if os(tvOS)
             content(page.wrappedValue).id(page.wrappedValue)
-            #elseif os(iOS)
-            TabView(selection: page) {
-                ForEach(pages, id: \.self) { item in content(item).tag(item) }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: height)
-            #else
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) {
-                    ForEach(pages, id: \.self) { item in content(item).containerRelativeFrame(.horizontal).id(item) }
-                }.scrollTargetLayout()
-            }
-            .frame(height: height)
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: Binding<ReviewPage?>(get: { page.wrappedValue }, set: { if let next = $0 { page.wrappedValue = next } }))
-            #endif
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scrape.review." + field.rawValue)
@@ -356,9 +332,6 @@ private struct ScrapeReviewFieldRow<OriginalCover: View>: View {
                 .font(.body.weight(.semibold)).frame(minWidth: 36, minHeight: 34)
                 .contentShape(Rectangle())
         }
-        #if !os(tvOS)
-        .buttonStyle(.borderless)
-        #endif
         .accessibilityLabel(delta < 0 ? Text("scrape_review_previous") : Text("scrape_review_next"))
         .accessibilityIdentifier("scrape.review." + field.rawValue + (delta < 0 ? ".previous" : ".next"))
         .disabled(!pages.indices.contains(index + delta))
@@ -378,9 +351,6 @@ private struct ScrapeReviewFieldRow<OriginalCover: View>: View {
                 if field == .lyrics, let lyrics = lyricChoice(option) {
                     Button("scrape_lyrics_preview") { showLyrics(lyrics) }.font(.caption)
                         .accessibilityIdentifier("scrape.review.lyrics.preview")
-                    #if !os(tvOS)
-                    .buttonStyle(.borderless)
-                    #endif
                 }
             }
             // 这一项属于哪一首（「当前」是资料库里这首歌自己的），时长对着看就分得清。
@@ -762,7 +732,6 @@ private struct ScrapeReviewCoverFlow<OriginalCover: View>: View {
     let images: ScrapeReviewImages
     @ViewBuilder var originalCover: () -> OriginalCover
 
-    @State private var scrolled: ReviewPage?
     @State private var width: CGFloat = 0
     @State private var coverMeta: [ReviewPage: ScrapeReviewCoverMeta] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -776,50 +745,40 @@ private struct ScrapeReviewCoverFlow<OriginalCover: View>: View {
         let side = side
         let step = (side * 0.66).rounded()
         let reducesMotion = reduceMotion
-        let centered = scrolled ?? page
-        let centerIndex = pages.firstIndex(of: centered) ?? 0
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: step - side) {
-                    ForEach(Array(pages.enumerated()), id: \.element) { offset, item in
-                        card(item, side: side, isCentered: item == centered, isTrailingSide: offset > centerIndex)
-                            .visualEffect { content, geometry in
-                                scrapeCoverFlowEffect(
-                                    content,
-                                    offsetFromCenter: scrapeReviewOffsetFromCenter(geometry),
-                                    step: step,
-                                    reduceMotion: reducesMotion
-                                )
-                            }
-                            .zIndex(-Double(abs(offset - centerIndex)))
-                            .onTapGesture { select(item) }
-                            .id(item)
+        let centerIndex = pages.firstIndex(of: page) ?? 0
+        ScrollView(.horizontal) {
+            HStack(spacing: step - side) {
+                ForEach(Array(pages.enumerated()), id: \.element) { offset, item in
+                    // 每张的位置都占着，画出来的只有中间附近几张，再远的本来就淡到看不见。
+                    Group {
+                        if abs(offset - centerIndex) <= 4 {
+                            card(item, side: side, isCentered: item == page, isTrailingSide: offset > centerIndex)
+                        } else {
+                            Color.clear
+                        }
                     }
+                    .frame(width: side, height: side)
+                    .visualEffect { content, geometry in
+                        scrapeCoverFlowEffect(
+                            content,
+                            offsetFromCenter: scrapeReviewOffsetFromCenter(geometry),
+                            step: step,
+                            reduceMotion: reducesMotion
+                        )
+                    }
+                    .zIndex(-Double(abs(offset - centerIndex)))
+                    .onTapGesture { select(item) }
+                    .id(item)
                 }
-                .scrollTargetLayout()
             }
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
-            .contentMargins(.horizontal, max(0, (width + scrapeReviewPageInset * 2 - side) / 2), for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $scrolled, anchor: .center)
-            .padding(.horizontal, -scrapeReviewPageInset)
             .frame(height: side + 24)
-            .onChange(of: scrolled) { _, new in
-                if let new, new != page { page = new }
-            }
-            .onChange(of: page) { _, new in
-                guard scrolled != new else { return }
-                withAnimation(.snappy(duration: 0.3)) { scrolled = new }
-            }
-            // scrollPosition 的初值不会把横向滚动视图滚过去，量到宽度后再滚一次。
-            .task(id: width > 0) {
-                guard width > 0 else { return }
-                await Task.yield()
-                proxy.scrollTo(page, anchor: .center)
-                scrolled = page
-            }
         }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .contentMargins(.horizontal, max(0, (width + scrapeReviewPageInset * 2 - side) / 2), for: .scrollContent)
+        .selectsCentered($page, of: pages, pitch: Double(step), width: width, kind: .scrapeReview)
+        .padding(.horizontal, -scrapeReviewPageInset)
+        .frame(height: side + 24)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityAdjustableAction { direction in
             let next = (pages.firstIndex(of: page) ?? 0) + (direction == .increment ? 1 : -1)
@@ -937,6 +896,8 @@ private struct ScrapeReviewTextStrip: View {
     let currentContext: ScrapeReviewContext
 
     @State private var width: CGFloat = 0
+    @State private var settler = ScrollSettler(.scrapeReview, keepsAligned: true)
+    @Environment(\.layoutDirection) private var direction
     /// 卡片的常规宽度，跟着文字大小放大；再大也给下一张留出一截露边。
     @ScaledMetric(relativeTo: .body) private var preferredCardWidth: CGFloat = 228
 
@@ -956,23 +917,37 @@ private struct ScrapeReviewTextStrip: View {
             }
             .scrollIndicators(.hidden)
             .contentMargins(.horizontal, scrapeReviewPageInset, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
+            .settlesOnSlots(settler, grid) { move in
+                bring(move.slot, proxy)
+            }
             .scrapeReviewEdgeFade()
             .padding(.horizontal, -scrapeReviewPageInset)
             // 量到宽度、卡片定了宽以后再把选中的那张滚到中间。
             .task(id: width > 0) {
                 guard width > 0 else { return }
                 await Task.yield()
-                proxy.scrollTo(page, anchor: .center)
+                reveal(page, proxy)
             }
             #if os(macOS)
             // 上一个 / 下一个和方向键换了选中项，把它滚到看得见的地方。
             .onChange(of: page) { _, new in
-                withAnimation(PMMotion.list.animation) { proxy.scrollTo(new, anchor: .center) }
+                reveal(new, proxy, animation: PMMotion.list.animation)
             }
             #endif
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private var grid: ScrollRestGrid { ScrollRestGrid(spacing: Double(Self.spacing), count: pages.count) }
+
+    /// 把选中的那张露到中间附近，露出来的第一张照样贴边。
+    private func reveal(_ item: ReviewPage, _ proxy: ScrollViewProxy, animation: Animation? = nil) {
+        guard let index = pages.firstIndex(of: item) else { return }
+        settler.place(settler.slot(centering: index), on: grid, animation: animation) { bring($0.slot, proxy) }
+    }
+
+    private func bring(_ slot: Int, _ proxy: ScrollViewProxy) {
+        if pages.indices.contains(slot) { proxy.scrollTo(pages[slot], anchor: .leadingEdge(direction)) }
     }
 
     private func chip(_ item: ReviewPage, width: CGFloat) -> some View {
@@ -1047,7 +1022,6 @@ private struct ScrapeReviewLyricsCarousel: View {
     let currentContext: ScrapeReviewContext
     let showLyrics: (ScrapeReviewLyrics) -> Void
 
-    @State private var scrolled: ReviewPage?
     @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -1057,45 +1031,35 @@ private struct ScrapeReviewLyricsCarousel: View {
         let step = cardWidth + scrapeReviewPageInset
         // 卡片高度跟着内容走（每张都按这么多行占位），字放大到辅助字号时少露几行。
         let previewLines = dynamicTypeSize.isAccessibilitySize ? 3 : 5
-        let centered = scrolled ?? page
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: scrapeReviewPageInset) {
-                    ForEach(pages, id: \.self) { item in
-                        card(item, isCentered: item == centered, previewLines: previewLines)
-                            .frame(width: cardWidth)
-                            .visualEffect { content, geometry in
-                                scrapeLyricsCarouselEffect(
-                                    content,
-                                    offsetFromCenter: scrapeReviewOffsetFromCenter(geometry),
-                                    step: step
-                                )
-                            }
-                            .id(item)
+        let centerIndex = pages.firstIndex(of: page) ?? 0
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: scrapeReviewPageInset) {
+                ForEach(Array(pages.enumerated()), id: \.element) { offset, item in
+                    // 每张的位置都占着，只排选中的和左右两张。
+                    Group {
+                        if abs(offset - centerIndex) <= 2 {
+                            card(item, isCentered: item == page, previewLines: previewLines)
+                        } else {
+                            Color.clear
+                        }
                     }
+                    .frame(width: cardWidth)
+                    .visualEffect { content, geometry in
+                        scrapeLyricsCarouselEffect(
+                            content,
+                            offsetFromCenter: scrapeReviewOffsetFromCenter(geometry),
+                            step: step
+                        )
+                    }
+                    .id(item)
                 }
-                .scrollTargetLayout()
-            }
-            .scrollIndicators(.hidden)
-            .contentMargins(.horizontal, scrapeReviewPageInset, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $scrolled, anchor: .center)
-            .scrapeReviewEdgeFade()
-            .padding(.horizontal, -scrapeReviewPageInset)
-            .onChange(of: scrolled) { _, new in
-                if let new, new != page { page = new }
-            }
-            .onChange(of: page) { _, new in
-                guard scrolled != new else { return }
-                withAnimation(.snappy(duration: 0.3)) { scrolled = new }
-            }
-            .task(id: width > 0) {
-                guard width > 0 else { return }
-                await Task.yield()
-                proxy.scrollTo(page, anchor: .center)
-                scrolled = page
             }
         }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, scrapeReviewPageInset, for: .scrollContent)
+        .selectsCentered($page, of: pages, pitch: Double(step), width: width, kind: .scrapeReview)
+        .scrapeReviewEdgeFade()
+        .padding(.horizontal, -scrapeReviewPageInset)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityAdjustableAction { direction in
             let next = (pages.firstIndex(of: page) ?? 0) + (direction == .increment ? 1 : -1)

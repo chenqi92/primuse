@@ -214,11 +214,11 @@ struct HomeForYouSection: View {
                             cardEntry(entry, presentation)
                         }
                     }
-                    .padding(.horizontal, 20)
                     .scrollTargetLayout()
                 }
+                .contentMargins(.horizontal, 20, for: .scrollContent)
                 .pmStopsAtVerticalBar()
-                .scrollTargetBehavior(.viewAligned)
+                .settlesOnCards(presentation.entries.map(\.id), spacing: 14)
             }
 
             if !editorMode {

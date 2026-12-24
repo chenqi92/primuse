@@ -255,6 +255,7 @@ private struct LibrarySectionRailColumn: View {
     /// 亮起的那一格。换分类时导航栈那一拍关了动画(`pageToSection`),这里下一拍再滑过去。
     @State private var shownSelection: LibrarySection?
     @State private var position = ScrollPosition()
+    @State private var settler = ScrollSettler(.sectionRail)
     @State private var offset: CGFloat = 0
 
     private var pitch: CGFloat { CGFloat(layout.pitch) }
@@ -269,7 +270,6 @@ private struct LibrarySectionRailColumn: View {
             .padding(.vertical, CGFloat(LibrarySectionRailLayoutPolicy.inset))
         }
         .scrollPosition($position)
-        .scrollTargetBehavior(LibrarySectionRailSnap(layout: layout))
         .scrollDisabled(!layout.scrolls)
         .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -277,26 +277,24 @@ private struct LibrarySectionRailColumn: View {
         } action: { _, newValue in
             offset = newValue
         }
+        // 手指松开后按整格停,露出来的格子总是完整的。
+        .settlesOnSlots(settler, layout.rests, axis: .vertical, cards: false) { move in
+            position.scrollTo(y: CGFloat(move.offset))
+        }
         .frame(width: width, height: CGFloat(layout.height))
         .mask { edgeFade }
         .clipShape(Capsule())
         .modifier(LibrarySectionRailSurface())
         .onAppear {
             shownSelection = selection
-            position.scrollTo(y: targetOffset(for: selection))
-        }
-        // 刚建出来时内容可能还没排好,下一拍再停一次。
-        .task {
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            position.scrollTo(y: targetOffset(for: shownSelection))
+            scroll(to: selection)
         }
         .onChange(of: selection) { _, next in
             slide(to: next)
         }
         // 空当变了(格数、格距跟着变):按新排法把当前分类重新停到中间。
         .onChange(of: layout) { _, _ in
-            position.scrollTo(y: targetOffset(for: shownSelection))
+            scroll(to: shownSelection)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("library.sectionRail")
@@ -325,23 +323,24 @@ private struct LibrarySectionRailColumn: View {
         .animation(PMMotion.control.animation, value: showsBottom)
     }
 
-    private func targetOffset(for section: LibrarySection?) -> CGFloat {
+    /// 刚建出来时内容可能还没排好,`ScrollSettler` 会记着,排好了再停过去。
+    private func scroll(to section: LibrarySection?, animation: Animation? = nil) {
         let index = section.flatMap { sections.firstIndex(of: $0) }
-        return CGFloat(LibrarySectionRailLayoutPolicy.offset(selectedIndex: index, layout: layout))
+        let first = LibrarySectionRailLayoutPolicy.firstVisibleIndex(selectedIndex: index, layout: layout)
+        settler.place(first, on: layout.rests, animation: animation) { move in
+            position.scrollTo(y: CGFloat(move.offset))
+        }
     }
 
     private func slide(to next: LibrarySection?) {
         Task { @MainActor in
-            let target = targetOffset(for: next)
             guard let animation = PMMotion.selection.resolved(reduceMotion: reduceMotion) else {
                 shownSelection = next
-                position.scrollTo(y: target)
+                scroll(to: next)
                 return
             }
-            withAnimation(animation) {
-                shownSelection = next
-                position.scrollTo(y: target)
-            }
+            withAnimation(animation) { shownSelection = next }
+            scroll(to: next, animation: animation)
         }
     }
 
@@ -368,17 +367,6 @@ private struct LibrarySectionRailColumn: View {
         .accessibilityLabel(Text(section.title))
         .accessibilityAddTraits(section == selection ? .isSelected : [])
         .accessibilityIdentifier("library.sectionRail." + section.rawValue)
-    }
-}
-
-/// 手指松开后按整格停,露出来的格子总是完整的。
-private struct LibrarySectionRailSnap: ScrollTargetBehavior {
-    let layout: LibrarySectionRailLayoutPolicy.Layout
-
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        target.rect.origin.y = CGFloat(
-            LibrarySectionRailLayoutPolicy.snappedOffset(Double(target.rect.origin.y), layout: layout)
-        )
     }
 }
 

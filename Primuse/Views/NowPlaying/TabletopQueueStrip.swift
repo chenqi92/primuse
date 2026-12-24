@@ -36,74 +36,96 @@ private struct TabletopQueueStripScroller: View {
     let width: CGFloat
 
     @Environment(MusicLibrary.self) private var library
-    /// 此刻停在中间的那一张（队列条目的身份）。
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 停在中间、或者正滑向中间的那一张（队列条目的身份）。
     @State private var focusedID: UUID?
-    /// 手指还在拖、或者还在惯性滑：这期间换了歌也不去抢滚动位置。
+    @State private var settler = ScrollSettler(.tabletopStrip, keepsAligned: true)
+    /// 手指还在拖、或者松手后还在滑：这期间换了歌也不去抢滚动位置。换歌时自己挪过去的不算。
     @State private var isScrolling = false
-    /// 可见区域的中线（内容坐标）。每张按离它多远缩放；还没滚过时按停在中间的那张算。
-    @State private var visibleMidX: CGFloat?
+    /// 划到、点到的那首没放成几次了。
+    @State private var missedPlays = 0
 
-    private var currentID: UUID? {
-        items.first(where: \.isCurrent)?.id
+    /// 这一排此刻是哪几张、当前是哪一张。变了就重新摆。
+    private struct Lineup: Equatable {
+        let ids: [UUID]
+        let currentID: UUID?
+    }
+
+    private var lineup: Lineup {
+        Lineup(ids: items.map(\.id), currentID: items.first(where: \.isCurrent)?.id)
     }
 
     var body: some View {
         let side = CGFloat(metrics.coverSide)
-        let pitch = side + CGFloat(metrics.spacing)
-        let currentID = currentID
-        let centeredIndex = items.firstIndex { $0.id == (focusedID ?? currentID) } ?? 0
-        let midX = visibleMidX ?? CGFloat(centeredIndex) * pitch + side / 2
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: CGFloat(metrics.spacing)) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    // 按离中线的远近缩小、变淡：居中那张是当前曲，两侧的越远越小。
-                    let distance = CGFloat(index) * pitch + side / 2 - midX
-                    cover(item, side: side, scale: TabletopQueueStripPolicy.scale(
-                        forDistance: Double(distance),
-                        metrics: metrics
-                    ))
-                    .onAppear {
-                        if !item.isCurrent {
-                            player.noteUpNextEntryShown(item.id)
-                        }
+        let metrics = metrics
+        let lineup = lineup
+        let grid = ScrollRestGrid(pitch: metrics.coverSide + metrics.spacing, count: items.count)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                // 最多十来张，一次排好：惰性容器跳到中间时前面几张的位置是估的，会停偏。
+                HStack(spacing: CGFloat(metrics.spacing)) {
+                    ForEach(items) { item in
+                        cover(item, side: side)
+                            // 按离中线的远近缩小、变淡：居中那张是当前曲，两侧的越远越小。
+                            .visualEffect { content, geometry in
+                                tabletopStripEffect(content, geometry: geometry, metrics: metrics)
+                            }
+                            .onScrollVisibilityChange(threshold: 0.1) { isShown in
+                                if isShown, !item.isCurrent { player.noteUpNextEntryShown(item.id) }
+                            }
                     }
                 }
+                // 上下留出阴影，滚动区照内容的高度裁。
+                .frame(height: side + 16)
             }
-            .scrollTargetLayout()
-        }
-        .scrollIndicators(.hidden)
-        .scrollTargetBehavior(.viewAligned)
-        .scrollPosition(id: $focusedID, anchor: .center)
-        // 第一张和最后一张也能停到正中间。
-        .contentMargins(.horizontal, max(0, (width - side) / 2), for: .scrollContent)
-        .frame(height: side + 16)
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.visibleRect.midX
-        } action: { _, midX in
-            visibleMidX = midX
-        }
-        .onScrollPhaseChange { _, phase in
-            isScrolling = phase != .idle
-            guard phase == .idle,
-                  let focusedID, focusedID != currentID,
-                  let item = items.first(where: { $0.id == focusedID }) else { return }
-            play(item)
-        }
-        .onChange(of: currentID, initial: true) { _, id in
-            // 按了上一首 / 下一首、放完自动换歌：把新的当前曲挪回中间。第一次出现直接放好。
-            guard !isScrolling, let id, focusedID != id else { return }
-            if focusedID == nil {
-                focusedID = id
-            } else {
-                pmWithAnimation(.selection) { focusedID = id }
+            .scrollIndicators(.hidden)
+            // 第一张和最后一张也能停到正中间。
+            .contentMargins(.horizontal, max(0, (width - side) / 2), for: .scrollContent)
+            .frame(height: side + 16)
+            .settlesOnSlots(settler, grid) { move in
+                proxy.center(move.slot, of: lineup.ids)
+            } report: { change in
+                switch change {
+                case .moving(let byHand):
+                    isScrolling = byHand
+                case .passing:
+                    break
+                case .settled(let slot, let byHand):
+                    isScrolling = false
+                    // 手指划到哪一张停下才放那一首；连按几次下一首时，路过的不算。
+                    guard byHand, let slot, items.indices.contains(slot) else { return }
+                    focusedID = items[slot].id
+                    if !items[slot].isCurrent { play(items[slot]) }
+                }
             }
+            .onChange(of: lineup, initial: true) { _, _ in follow(proxy, on: grid) }
+            .onChange(of: missedPlays) { _, _ in follow(proxy, on: grid) }
         }
     }
 
-    private func cover(_ item: TabletopQueueStripItem, side: CGFloat, scale: Double) -> some View {
+    /// 按了上一首 / 下一首、放完自动换歌：把新的当前曲挪回中间。第一次出现直接放好，那时还没排好版，
+    /// 由 `ScrollSettler` 记着补上。滑过去放的那首已经在中间，前后换了几张也让它留在原处。
+    private func follow(_ proxy: ScrollViewProxy, on grid: ScrollRestGrid) {
+        let lineup = lineup
+        guard !isScrolling, let id = lineup.currentID, let slot = lineup.ids.firstIndex(of: id) else { return }
+        let previous = focusedID.flatMap { lineup.ids.firstIndex(of: $0) }
+        focusedID = id
+        func center(_ slot: Int, animation: Animation? = nil) {
+            settler.place(slot, on: grid, animation: animation) { proxy.center($0.slot, of: lineup.ids) }
+        }
+        guard let previous, previous != slot,
+              let animation = PMMotion.selection.resolved(reduceMotion: reduceMotion) else { return center(slot) }
+        // 换歌时前面几张也跟着换：先让刚才那张留在正中，下一拍再滑到新的这张。
+        center(previous)
+        Task {
+            // 这一拍里又换了一首、或者手指按上去了，就不滑了。
+            if !isScrolling, focusedID == id { center(slot, animation: animation) }
+        }
+    }
+
+    private func cover(_ item: TabletopQueueStripItem, side: CGFloat) -> some View {
         let song = item.song
         let artist = library.artistDisplayName(for: song) ?? song.albumTitle ?? ""
-        let emphasis = (scale - metrics.sideScale) / max(0.0001, 1 - metrics.sideScale)
         return Button {
             guard !item.isCurrent else { return }
             play(item)
@@ -122,8 +144,6 @@ private struct TabletopQueueStripScroller: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .scaleEffect(scale)
-        .opacity(0.5 + 0.5 * emphasis)
         .accessibilityLabel(Text(verbatim: artist.isEmpty ? song.title : "\(song.title), \(artist)"))
         .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
     }
@@ -141,10 +161,23 @@ private struct TabletopQueueStripScroller: View {
             if entries.indices.contains(player.currentIndex),
                entries[player.currentIndex].id != item.id,
                !isScrolling {
-                pmWithAnimation(.selection) { focusedID = entries[player.currentIndex].id }
+                missedPlays += 1
             }
         }
     }
+}
+
+/// 离正中越远越小、越淡。写成自由函数：`visualEffect` 的闭包不继承视图的 MainActor 隔离。
+private func tabletopStripEffect(
+    _ content: EmptyVisualEffect, geometry: GeometryProxy, metrics: TabletopQueueStripPolicy.Metrics
+) -> some VisualEffect {
+    let middle = geometry.size.width / 2
+    let distance = middle - (geometry.bounds(of: .scrollView(axis: .horizontal))?.midX ?? middle)
+    let scale = TabletopQueueStripPolicy.scale(forDistance: Double(distance), metrics: metrics)
+    let emphasis = (scale - metrics.sideScale) / max(0.0001, 1 - metrics.sideScale)
+    return content
+        .scaleEffect(CGFloat(scale))
+        .opacity(0.5 + 0.5 * emphasis)
 }
 
 /// 封面条里的一张：队列条目的身份、它此刻在队列里的下标、歌本身。

@@ -500,7 +500,7 @@ private struct HomeQuickAccessCarousel<Item: Identifiable, Cell: View>: View {
             .scrollTargetLayout()
         }
         .contentMargins(.horizontal, CGFloat(HomeQuickAccessCarouselMetrics.inset), for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
+        .settlesOnCards(stride(from: 0, to: cells.count, by: max(1, rows)).map { cells[$0].id }, spacing: HomeQuickAccessCarouselMetrics.spacing)
         .pmStopsAtVerticalBar()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             HomeQuickAccessCarouselWidthMemo.lastViewportWidth = width

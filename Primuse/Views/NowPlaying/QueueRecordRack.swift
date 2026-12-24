@@ -143,7 +143,8 @@ private struct QueueRecordRack: View {
                     && size.width >= 326 && size.height >= 216 && size.height <= size.width * 1.1
                 let shelf = CGSize(width: sideBySide ? size.width * 0.58 : size.width, height: size.height)
                 let layout = QueueRecordRackLayout(
-                    width: shelf.width, height: shelf.height, reducedMotion: reduceMotion
+                    width: shelf.width, height: shelf.height, reducedMotion: reduceMotion,
+                    inSheet: isSheet && order.count > 1
                 )
                 QueueRackBrowser(player: player, order: order, current: entry, layout: layout, size: shelf,
                                  isSheet: isSheet, sideBySide: sideBySide)
@@ -154,15 +155,19 @@ private struct QueueRecordRack: View {
     }
 }
 
-private struct QueueRackSnap: ScrollTargetBehavior {
-    let stride: CGFloat
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let last = max(0, context.contentSize.height - context.containerSize.height)
-        target.rect.origin.y = min(last, max(0, (target.rect.minY / stride).rounded() * stride))
+/// 嵌在播放页里时向播放页的收起手势登记。收起手势和滚动同时收到拖动:不登记的话往下拉一张,整页也跟着下来,
+/// 拉过一截就收起了。只有一张时没有可翻的,往下拉照旧收起;转轮里没停在「接下来」那一面时也不登记,免得挡住停着的那一页。
+private struct QueueRackDragRegion: View {
+    let count: Int
+    @Environment(\.nowPlayingEdgeSwipeZone) private var zone
+    @Environment(\.queueParksAtCurrent) private var parks
+
+    var body: some View {
+        if count > 1, !parks, let zone { NowPlayingRecordRackRegion(minimizeDrag: zone.minimizeDrag) }
     }
 }
 
-/// 空白滚动区域提供原生惯性和吸附，封套按可见深度独立排布。
+/// 空白滚动区域只收手势、给位置，封套按可见深度独立排布。松手停到哪一张、换歌时定位都交给 `ScrollSettler`。
 private struct QueueRackBrowser: View {
     let player: AudioPlayerService
     let order: QueueRackOrder
@@ -176,14 +181,17 @@ private struct QueueRackBrowser: View {
     @Environment(\.layoutDirection) private var direction
     @Environment(\.rackShowsTransport) private var showsTransport
     @State private var scroll = ScrollPosition()
+    @State private var settler = ScrollSettler(.queueRack)
     @State private var position: Double?
     @State private var scrolling = false
 
+    /// 手还在拨时可以略过头,见 `QueueRecordRackLayout.give`。
     private var location: Double {
-        min(Double(order.count - 1), max(0, position ?? Double(order.current)))
+        let give = scrolling ? QueueRecordRackLayout.give : 0
+        return min(Double(order.count - 1) + give, max(-give, position ?? Double(order.current)))
     }
 
-    private var focused: Int { Int(location.rounded()) }
+    private var focused: Int { max(0, min(order.count - 1, Int(location.rounded()))) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -196,7 +204,12 @@ private struct QueueRackBrowser: View {
                 .overlay(alignment: .bottom) { if !sideBySide { footer } }
             if sideBySide { sheetDetails }
         }
-        .background { if !isSheet && showsTransport == nil { QueueRackBackdrop() } }
+        .background {
+            if !isSheet {
+                if showsTransport == nil { QueueRackBackdrop() }
+                QueueRackDragRegion(count: order.count)
+            }
+        }
         .environment(\.colorScheme, .dark)
         .onChange(of: current.id, initial: true) { _, _ in center(order.current, animated: false) }
         .onChange(of: order.current) { _, _ in center(order.current, animated: false) }
@@ -212,14 +225,13 @@ private struct QueueRackBrowser: View {
     private var scrollSurface: some View {
         ScrollView(.vertical) {
             Color.clear
-                .frame(height: size.height + layout.stride * Double(order.count - 1))
+                .frame(height: size.height + layout.scrollOffset(index: 0, count: order.count))
                 .contentShape(Rectangle())
         }
         .contentMargins(.vertical, 0, for: .scrollContent)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
-        .scrollTargetBehavior(QueueRackSnap(stride: layout.stride))
         .scrollPosition($scroll)
         .onScrollGeometryChange(for: Double.self) { geometry in
             layout.location(offset: geometry.contentOffset.y + geometry.contentInsets.top, count: order.count)
@@ -227,12 +239,20 @@ private struct QueueRackBrowser: View {
             // 弹窗从整屏过渡到半屏时也会改变 contentOffset，只有手势或定位动画才在翻唱片。
             if scrolling { position = value }
         }
-        .onScrollPhaseChange { _, phase, context in
-            if phase == .idle, scrolling {
-                let offset = context.geometry.contentOffset.y + context.geometry.contentInsets.top
-                position = layout.location(offset: offset, count: order.count).rounded()
+        // 点状态栏、键盘或读屏翻页会停进 `QueueRecordRackLayout.lead` 那一段空的里,也由它摆回最近的一张。
+        .settlesOnSlots(settler, layout.rests(count: order.count), axis: .vertical, cards: false) { move in
+            scroll.scrollTo(y: CGFloat(move.offset))
+        } report: { change in
+            switch change {
+            case .moving:
+                scrolling = true
+            case .passing:
+                break
+            case .settled(let slot, _):
+                guard scrolling else { return }
+                if let slot { position = Double(order.count - 1 - slot) }
+                scrolling = false
             }
-            if phase != .tracking { scrolling = phase != .idle }
         }
         .onTapGesture { point in tap(point) }
         .accessibilityElement(children: .ignore)
@@ -413,9 +433,9 @@ private struct QueueRackBrowser: View {
     private func center(_ index: Int, animated: Bool = true) {
         let index = max(0, min(order.count - 1, index))
         let animation: Animation? = animated && !layout.reducedMotion ? .snappy(duration: 0.3) : nil
-        withAnimation(animation) {
-            if animation == nil { position = Double(index) }
-            scroll.scrollTo(y: layout.scrollOffset(index: index, count: order.count))
+        if animation == nil { withAnimation(nil) { position = Double(index) } }
+        settler.place(order.count - 1 - index, on: layout.rests(count: order.count), animation: animation) { move in
+            scroll.scrollTo(y: CGFloat(move.offset))
         }
     }
 

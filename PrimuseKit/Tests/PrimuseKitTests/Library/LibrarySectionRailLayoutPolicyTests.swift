@@ -79,7 +79,7 @@ struct LibrarySectionRailLayoutPolicyTests {
         #expect(Policy.firstVisibleIndex(selectedIndex: 4, layout: layout) == 3)
         #expect(Policy.firstVisibleIndex(selectedIndex: 5, layout: layout) == 3)
         #expect(Policy.firstVisibleIndex(selectedIndex: nil, layout: layout) == 0)
-        #expect(Policy.offset(selectedIndex: 3, layout: layout) == 2 * 38)
+        #expect(layout.rests.offset(of: Policy.firstVisibleIndex(selectedIndex: 3, layout: layout)) == 2 * 38)
 
         let all = try #require(Policy.layout(available: 400, itemCount: 6))
         #expect(Policy.firstVisibleIndex(selectedIndex: 5, layout: all) == 0)
@@ -88,11 +88,13 @@ struct LibrarySectionRailLayoutPolicyTests {
     @Test("松手后停在最近的整格上,不越过两头")
     func snapsToWholeItems() throws {
         let layout = try #require(Policy.layout(available: 124, itemCount: 6))
-        #expect(Policy.snappedOffset(20, layout: layout) == 38)
-        #expect(Policy.snappedOffset(18, layout: layout) == 0)
-        #expect(Policy.snappedOffset(-40, layout: layout) == 0)
-        #expect(Policy.snappedOffset(1000, layout: layout) == layout.maximumOffset)
-        #expect(Policy.snappedOffset(.nan, layout: layout) == 0)
+        func rest(_ offset: Double) -> Double? { layout.rests.rest(near: offset, limit: layout.maximumOffset)?.offset }
+        #expect(rest(20) == 38)
+        #expect(rest(18) == 0)
+        #expect(rest(-40) == 0)
+        #expect(rest(1000) == layout.maximumOffset)
+        #expect(rest(.nan) == nil)
+        #expect(layout.rests.offset(of: layout.rests.count - 1) == layout.maximumOffset)
     }
 }
 

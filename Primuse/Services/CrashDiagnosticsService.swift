@@ -46,6 +46,7 @@ final class CrashDiagnosticsService: NSObject {
     /// 与 `DesktopLyricsInteraction.lockObserver`、`CloudKVSSync.observerToken`
     /// 同一个写法。
     private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var foregroundObserver: NSObjectProtocol?
     private var lastMemoryPressureHandledAt: Date?
     private nonisolated let directoryOverride: URL?
     private nonisolated let reportQueue = DispatchQueue(
@@ -67,16 +68,43 @@ final class CrashDiagnosticsService: NSObject {
         if let memoryWarningObserver {
             NotificationCenter.default.removeObserver(memoryWarningObserver)
         }
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
     }
 
     func register() {
         guard !isRegistered else { return }
         isRegistered = true
         startMemoryPressureMonitoring()
+        #if os(iOS)
+        startForegroundReturnLogging()
+        #endif
         guard collectsSystemReports else { return }
         MXMetricManager.shared.add(self)
         crashLog.notice("CrashDiagnosticsService subscribed to MetricKit payloads")
     }
+
+    #if os(iOS)
+    // MARK: - 回到前台
+
+    /// 记下回来时界面上有什么。系统刚要把界面亮出来时就写：崩溃或卡死通常在一两秒内，等停稳了再写就没有这一行了。
+    private func startForegroundReturnLogging() {
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let now = Date().timeIntervalSinceReferenceDate
+                let trace = ForegroundReturnRecorder.shared.returned(
+                    at: now, isPlaying: AppServices.shared.playerService.isPlaying
+                )
+                plog(trace.line(at: now))
+            }
+        }
+    }
+    #endif
 
     // MARK: - 内存压力
 
@@ -279,6 +307,112 @@ extension CrashDiagnosticsService: MXMetricManagerSubscriber {
         enqueueReports(payloads.map { $0.jsonRepresentation() })
     }
 }
+
+#if os(iOS)
+/// 各处界面报上来的近况，回到前台时合成一行日志，见 `ForegroundReturnTrace`。
+/// 只在状态变化时记进内存，不逐帧记；页面和歌词用弱引用，拆掉了就不再算在内。
+@MainActor
+final class ForegroundReturnRecorder {
+    static let shared = ForegroundReturnRecorder()
+
+    /// 一处松手后停到整格、程序也会自己定位的滚动区。由它的 `ScrollSettler` 拿着，每次要求定位（含松手后的对齐）前报一次。
+    @MainActor
+    final class Scroller {
+        private let kind: ForegroundReturnTrace.Scroller
+        fileprivate private(set) var last: ForegroundReturnTrace.ScrollRequest?
+
+        init(_ kind: ForegroundReturnTrace.Scroller) {
+            self.kind = kind
+        }
+
+        func requested() {
+            let now = Date().timeIntervalSinceReferenceDate
+            last = .init(
+                scroller: kind, time: now,
+                inBackground: UIApplication.shared.applicationState == .background
+            )
+            let recorder = ForegroundReturnRecorder.shared
+            recorder.track(self)
+            recorder.logScroll(kind.rawValue, at: now)
+        }
+    }
+
+    private struct Tracked {
+        weak var scroller: Scroller?
+    }
+
+    var isPlayerPresented = false
+    var isPlayerResident = false
+    var hinge: ScreenChangeTransitionPolicy.HingeSequencer.HingeStatus?
+    private var tracked: [Tracked] = []
+    private var scrollLog = ForegroundScrollLogWindow()
+    private weak var lyrics: NowPlayingLyricsPresentation?
+    private var lyricsLineCount = 0
+    private var lyricsAreLazy = false
+
+    private func track(_ scroller: Scroller) {
+        guard !tracked.contains(where: { $0.scroller === scroller }) else { return }
+        tracked.removeAll { $0.scroller == nil }
+        tracked.append(Tracked(scroller: scroller))
+    }
+
+    private func logScroll(_ name: String, at time: TimeInterval) {
+        guard let elapsed = scrollLog.elapsedMilliseconds(at: time) else { return }
+        plog("foreground scroll \(name) +\(elapsed)ms")
+    }
+
+    /// 歌词要重新对准当前句。列表不停整格，但回到前台后常会跟着定位一次，和别处的先后要能对上。
+    func lyricsPrepared(_ presentation: NowPlayingLyricsPresentation, lineCount: Int, isLazy: Bool) {
+        lyrics = presentation
+        lyricsLineCount = lineCount
+        lyricsAreLazy = isLazy
+        logScroll("lyrics/\(lineCount)\(isLazy ? "/lazy" : "")", at: Date().timeIntervalSinceReferenceDate)
+    }
+
+    /// 回到前台：给出当时的界面，并开始记接下来几秒里的定位。
+    func returned(at time: TimeInterval, isPlaying: Bool) -> ForegroundReturnTrace {
+        scrollLog.open(at: time)
+        let lyricsState = lyrics.map {
+            ForegroundReturnTrace.Lyrics(isVisible: $0.isVisible, lineCount: lyricsLineCount, isLazy: lyricsAreLazy)
+        }
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return ForegroundReturnTrace(
+            player: isPlayerPresented ? .open : isPlayerResident ? .standby : .closed,
+            isPlaying: isPlaying, lyrics: lyricsState,
+            page: window?.rootViewController.map { Self.page(under: $0) },
+            window: window.map { Self.state(of: $0) }, hinge: hinge,
+            scrolls: tracked.compactMap { $0.scroller?.last }
+        )
+    }
+
+    private static func state(of window: UIWindow) -> ForegroundReturnTrace.Window {
+        let insets = window.safeAreaInsets
+        return .init(
+            width: Double(window.bounds.width), height: Double(window.bounds.height),
+            insets: [insets.top, insets.left, insets.bottom, insets.right].map { Double($0) }
+        )
+    }
+
+    /// 只顺着正选中的标签往下看，页面再多也只看前面两百个控制器。
+    private static func page(under root: UIViewController) -> ForegroundReturnTrace.Page {
+        var tab: Int?
+        var depth = 0
+        var pending = [root]
+        var visited = 0
+        while let controller = pending.popLast(), visited < 200 {
+            visited += 1
+            if let tabs = controller as? UITabBarController {
+                if tab == nil, tabs.selectedIndex != NSNotFound { tab = tabs.selectedIndex }
+                if let selected = tabs.selectedViewController { pending.append(selected) }
+                continue
+            }
+            if let navigation = controller as? UINavigationController { depth = max(depth, navigation.viewControllers.count) }
+            pending.append(contentsOf: controller.children)
+        }
+        return .init(tab: tab, depth: depth, hasSheet: root.presentedViewController != nil)
+    }
+}
+#endif
 
 /// Settings UI 用的简表条目 —— 由 reports() 返回。
 struct DiagnosticReport: Identifiable, Sendable {

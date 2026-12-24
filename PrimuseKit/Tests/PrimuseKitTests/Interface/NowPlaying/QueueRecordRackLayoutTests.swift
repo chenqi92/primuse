@@ -4,6 +4,10 @@ import Testing
 
 @Suite("播放队列唱片架")
 struct QueueRecordRackLayoutTests {
+    private func restingIndex(_ rack: QueueRecordRackLayout, offset: Double, count: Int) -> Int? {
+        rack.rests(count: count).rest(near: offset, limit: rack.scrollOffset(index: 0, count: count)).map { count - 1 - $0.slot }
+    }
+
     @Test("Duo 外屏唱片架上方完整居中显示正在播放的封面")
     func artworkAboveSheet() throws {
         let canvas = CGSize(width: 466, height: 678)
@@ -49,6 +53,48 @@ struct QueueRecordRackLayoutTests {
             let expected = list.rowsBeforeCurrent + [QueuePresentationOccurrence(queueIndex: 3, roundOffset: 0)] + list.upcoming
             #expect((0..<order.count).compactMap { order.occurrence(at: $0) } == expected)
             #expect(order.current == list.rowsBeforeCurrent.count)
+        }
+    }
+
+    @Test("弹出页里的唱片架停在队尾也不在滚动区最顶上，再拉到底也到不了")
+    func sheetNeverRestsAtTheTop() {
+        for (width, height) in [(382.0, 544.0), (326, 216), (394, 330), (620, 1_180)] {
+            let sheet = QueueRecordRackLayout(width: width, height: height, inSheet: true)
+            let pane = QueueRecordRackLayout(width: width, height: height)
+            #expect(sheet.stride == pane.stride && sheet.side == pane.side)
+            for count in [2, 16, 500_000] {
+                let last = sheet.scrollOffset(index: count - 1, count: count)
+                // 一次拖动最多和屏幕一样长，13 英寸 iPad 是 1,376 点。
+                #expect(last - 1_376 > 0)
+                #expect(pane.scrollOffset(index: count - 1, count: count) == 0)
+                #expect(restingIndex(sheet, offset: last - 900, count: count) == count - 1)
+                for index in [0, count / 2, count - 1] {
+                    let offset = sheet.scrollOffset(index: index, count: count)
+                    #expect(abs(sheet.location(offset: offset, count: count) - Double(index)) < 1e-7)
+                    #expect(restingIndex(sheet, offset: offset, count: count) == index)
+                }
+            }
+        }
+    }
+
+    @Test("拨过头尾时略微倾过去就顶住，松手停在头尾那一张")
+    func pastEitherEnd() {
+        for inSheet in [false, true] {
+            let rack = QueueRecordRackLayout(width: 382, height: 544, inSheet: inSheet)
+            let first = rack.scrollOffset(index: 0, count: 5), last = rack.scrollOffset(index: 4, count: 5)
+            var previous = 0.0
+            for pull in stride(from: 10.0, through: 1_200, by: 70) {
+                let past = rack.location(offset: last - pull, count: 5) - 4
+                #expect(past > previous && past < QueueRecordRackLayout.give)
+                #expect(abs(rack.location(offset: first + pull, count: 5) + past) < 1e-7)
+                #expect(restingIndex(rack, offset: last - pull, count: 5) == 4)
+                #expect(restingIndex(rack, offset: first + pull, count: 5) == 0)
+                previous = past
+            }
+            #expect(restingIndex(rack, offset: first - rack.stride * 1.4, count: 5) == 1)
+            #expect(restingIndex(rack, offset: first - rack.stride * 1.6, count: 5) == 2)
+            #expect(restingIndex(rack, offset: -.infinity, count: 5) == 4)
+            #expect(restingIndex(rack, offset: .infinity, count: 5) == 0)
         }
     }
 

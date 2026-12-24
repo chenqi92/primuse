@@ -243,6 +243,25 @@ struct NowPlayingDismissGesturePolicyTests {
             translationY: 20
         ) == nil)
     }
+
+    @Test("A pull on the record rack turns records, wherever on the page it starts")
+    func recordRackKeepsVerticalDrags() {
+        // Duo inner display held sideways: the queue pane is inside the top 62 % that closes the player.
+        let limit = 626 * 0.62
+        for startY in [120.0, 250, 380] {
+            func axis(_ startsOnRecordRack: Bool, x: Double, y: Double, edge: Double = 640) -> NowPlayingDismissGesturePolicy.Axis? {
+                NowPlayingDismissGesturePolicy.recognizedAxis(
+                    startY: startY, startDistanceFromLeadingEdge: edge, translationTowardCenter: x, translationY: y,
+                    verticalStartMaximumY: limit, startsOnRecordRack: startsOnRecordRack
+                )
+            }
+            #expect(axis(false, x: 2, y: 40) == .vertical)
+            #expect(axis(true, x: 2, y: 40) == nil)
+            #expect(axis(true, x: 2, y: 400) == nil)
+            #expect(axis(true, x: 2, y: -40) == nil)
+            #expect(axis(true, x: 40, y: 4, edge: 12) == .horizontal)
+        }
+    }
 }
 
 @Suite("Player overlay residency")

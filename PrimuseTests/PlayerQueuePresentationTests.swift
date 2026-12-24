@@ -827,6 +827,158 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertFalse(host.childForStatusBarStyle.map { String(describing: type(of: $0)).contains("Strip") } ?? false)
     }
 
+    /// 唱片架往下拉是「下一首」:从它上面起手的上下拖动不带着整页收起,旁边照旧能收,左边沿侧滑也照旧。
+    func testPullOnTheRecordRackLeavesThePlayerOpen() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        // Duo 内屏横握,右栏的唱片架。
+        let page = UIView(frame: CGRect(x: 0, y: 0, width: 890, height: 626))
+        let rack = UIView(frame: CGRect(x: 445, y: 80, width: 380, height: 510))
+        window.addSubview(page)
+        page.addSubview(rack)
+        let drag = NowPlayingMinimizeDragActivity()
+        drag.recordRacks.add(rack)
+        func axis(from start: CGPoint, _ translations: [CGSize]) -> NowPlayingDismissGesturePolicy.Axis? {
+            drag.startLocation = nil
+            drag.axis = nil
+            for translation in translations {
+                _ = drag.update(start: start, translation: translation, width: 890, height: 626, isRTL: false,
+                                isAwayFromPlayer: false, showsLyrics: false)
+            }
+            return drag.axis
+        }
+        let pull = [CGSize(width: 0, height: 14), CGSize(width: 2, height: 90), CGSize(width: 2, height: 240)]
+        XCTAssertNil(axis(from: CGPoint(x: 640, y: 200), pull))
+        XCTAssertNil(axis(from: CGPoint(x: 640, y: 100), pull))
+        XCTAssertNil(axis(from: CGPoint(x: 640, y: 200), [CGSize(width: 0, height: -60), CGSize(width: 0, height: 120)]))
+        XCTAssertEqual(axis(from: CGPoint(x: 220, y: 200), pull), .vertical)
+        XCTAssertEqual(axis(from: CGPoint(x: 640, y: 60), pull), .vertical)
+        // 播放页展开、收起是直接挪图层:挪开时认挪到的地方,回来以后认原处。
+        page.layer.position.y += 300
+        XCTAssertEqual(axis(from: CGPoint(x: 640, y: 200), pull), .vertical)
+        page.layer.position.y -= 300
+        XCTAssertNil(axis(from: CGPoint(x: 640, y: 200), pull))
+        rack.removeFromSuperview()
+        XCTAssertEqual(axis(from: CGPoint(x: 640, y: 200), pull), .vertical)
+    }
+
+    /// 真的唱片架:嵌在播放页里时往下拉归它(转轮没停在这一面、只有一首时照旧收起播放页);弹出来时停在最后一首
+    /// 也不在滚动区最顶上,再往下拉不会被弹出页当成收起,只有一首时照旧能收。
+    func testRecordRackKeepsVerticalDragsInThePlayerAndInASheet() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("QueueRack-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let suite = "QueueRack-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let rackWasOn = UserDefaults.standard.object(forKey: QueueView.recordRackKey)
+        UserDefaults.standard.set(true, forKey: QueueView.recordRackKey)
+        defer { UserDefaults.standard.set(rackWasOn, forKey: QueueView.recordRackKey) }
+
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory.appendingPathComponent("library")))
+        let sources = SourceManager(sourcesProvider: { [] })
+        let settings = PlaybackSettingsStore(defaults: defaults)
+        settings.lockScreenLyricsEnabled = false
+        let player = AudioPlayerService(
+            playbackSettings: settings,
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in }
+        )
+        let songs = (1...3).map {
+            Song(id: "rack-\($0)", title: "Track \($0)", artistName: "Artist", duration: 180, fileFormat: .flac, filePath: "", sourceID: "s")
+        }
+        player.queueEntries = songs.map { QueueEntry(song: $0) }
+        player.currentIndex = 2
+        player.currentSong = songs[2]
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        var window = UIWindow(windowScene: scene)
+        func takeDown() {
+            window.rootViewController?.presentedViewController?.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        defer { takeDown() }
+        final class Root: UIViewController {
+            var appeared = false
+            override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); appeared = true }
+        }
+        func settles(_ condition: () -> Bool) async throws -> Bool {
+            for _ in 0..<150 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+            return condition()
+        }
+        // 每次一个新窗口;弹出的队列和 App 里一样真的弹出来,不当窗口的根页面:底下那页露面以后才弹,弹完了才量。
+        func show(isEmbedded: Bool, parks: Bool = false) async throws -> NowPlayingMinimizeDragActivity {
+            takeDown()
+            window = UIWindow(windowScene: scene)
+            let drag = NowPlayingMinimizeDragActivity()
+            let host = UIHostingController(
+                rootView: QueueView(player: player, isEmbedded: isEmbedded)
+                    .queueSheetPresentation()
+                    .environment(\.queueParksAtCurrent, parks)
+                    .environment(\.nowPlayingEdgeSwipeZone, NowPlayingEdgeSwipeZone(
+                        containerWidth: window.bounds.width, isRightToLeft: false, minimizeDrag: drag
+                    ))
+                    .environment(library)
+                    .environment(sources)
+            )
+            let page: UIViewController = isEmbedded ? host : Root()
+            window.rootViewController = page
+            window.isHidden = false
+            window.layoutIfNeeded()
+            guard let root = page as? Root else { return drag }
+            let appeared = try await settles { root.appeared }
+            root.present(host, animated: false)
+            let opened = try await settles { !host.isBeingPresented && host.transitionCoordinator == nil && host.view.window != nil }
+            XCTAssertTrue(appeared && opened, "page appeared \(appeared), sheet opened \(opened)")
+            return drag
+        }
+        func rackOffset() -> CGFloat? {
+            func scrollView(in view: UIView) -> UIScrollView? {
+                if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height + 1 { return scroll }
+                return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+            }
+            return scrollView(in: window).map { $0.contentOffset.y + $0.adjustedContentInset.top }
+        }
+        // 从正中往下拉,整页跟不跟着下来。
+        func closes(_ drag: NowPlayingMinimizeDragActivity) -> Bool {
+            drag.startLocation = nil
+            return drag.update(
+                start: CGPoint(x: window.bounds.midX, y: window.bounds.midY), translation: CGSize(width: 0, height: 60),
+                width: window.bounds.width, height: window.bounds.height, isRTL: false,
+                isAwayFromPlayer: false, showsLyrics: false
+            ) == .vertical
+        }
+
+        let pane = try await show(isEmbedded: true)
+        let claimed = try await settles { !closes(pane) && rackOffset().map { abs(Double($0)) < 1 } == true }
+        XCTAssertTrue(claimed, "offset \(String(describing: rackOffset()))")
+        let parked = try await show(isEmbedded: true, parks: true)
+        let laidOut = try await settles { rackOffset() != nil }
+        XCTAssertTrue(laidOut)
+        XCTAssertTrue(closes(parked))
+        _ = try await show(isEmbedded: false)
+        let clear = try await settles { rackOffset().map { abs(Double($0) - QueueRecordRackLayout.sheetLead) < 1 } == true }
+        XCTAssertTrue(clear, "offset \(String(describing: rackOffset()))")
+
+        // 只剩一首:没有可翻的,播放页和弹出页都照旧往下拉收起;再加一首又归唱片架。
+        player.currentIndex = 0
+        player.currentSong = songs[0]
+        player.queueEntries = [QueueEntry(song: songs[0])]
+        let still = try await settles { rackOffset() == nil }
+        XCTAssertTrue(still, "offset \(String(describing: rackOffset()))")
+        player.queueEntries.append(QueueEntry(song: songs[1]))
+        let padded = try await settles { rackOffset().map { Double($0) > QueueRecordRackLayout.sheetLead + 1 } == true }
+        XCTAssertTrue(padded, "offset \(String(describing: rackOffset()))")
+        player.queueEntries.removeLast()
+        let single = try await show(isEmbedded: true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(closes(single))
+        player.queueEntries.append(QueueEntry(song: songs[1]))
+        let turns = try await settles { !closes(single) && rackOffset().map { $0 > 1 } == true }
+        XCTAssertTrue(turns, "offset \(String(describing: rackOffset()))")
+    }
+
     func testCardShadowStaysClearBehindTheCoverAndFallsDownwards() async throws {
         let spec = LyricsArtworkShadow(opacity: 1, radius: 8, y: 5)
         let result = await LyricsCoverShadowSpriteCache.cardShadow(side: 96, cornerRadius: 6, shadow: spec, scale: 2)

@@ -20,6 +20,8 @@ public enum LibrarySectionRailLayoutPolicy {
         public var height: Double { Double(visibleCount) * pitch + 2 * LibrarySectionRailLayoutPolicy.inset }
         /// 最远能滑到哪(第一格露在最上面时为 0)。
         public var maximumOffset: Double { Double(max(0, itemCount - visibleCount)) * pitch }
+        /// 松手后能停的位置:哪一格露在最上面。
+        public var rests: ScrollRestGrid { ScrollRestGrid(pitch: pitch, count: max(0, itemCount - visibleCount) + 1) }
     }
 
     /// 胶囊上下的内边距,选中底色不贴着胶囊的圆头。
@@ -51,18 +53,6 @@ public enum LibrarySectionRailLayoutPolicy {
         guard layout.scrolls, let selectedIndex else { return 0 }
         let centered = selectedIndex - (layout.visibleCount - 1) / 2
         return min(max(0, centered), layout.itemCount - layout.visibleCount)
-    }
-
-    /// 让选中的那格露在中间时的滑动位置。
-    public static func offset(selectedIndex: Int?, layout: Layout) -> Double {
-        Double(firstVisibleIndex(selectedIndex: selectedIndex, layout: layout)) * layout.pitch
-    }
-
-    /// 手指松开后按格停:停在离落点最近的整格上,不越过两头。
-    public static func snappedOffset(_ proposed: Double, layout: Layout) -> Double {
-        guard layout.pitch > 0, proposed.isFinite else { return 0 }
-        let snapped = (proposed / layout.pitch).rounded() * layout.pitch
-        return min(layout.maximumOffset, max(0, snapped))
     }
 }
 

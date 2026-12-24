@@ -41,6 +41,9 @@ struct ImmersiveEffectDrawer: View {
     private var screenWakeRequiresCharging = PlayerAppearancePreferences.playerScreenWakeRequiresChargingByDefault
     /// 停在转轮正中的那一格（三遍连着数，见 `ImmersiveEffectWheelLoop`）。
     @State private var centeredSlot: Int?
+    /// 点中的那一格，还没交给转轮。
+    @State private var pickedSlot: Int?
+    @State private var settler = ScrollSettler(.effectDrawer, keepsAligned: true)
     @State private var settleTask: Task<Void, Never>?
     /// 转轮第一次出现时已经按打开时的那一格摆好；之后再出现（转屏换了横竖转轮）就按当时停着的那格摆。
     @State private var hasPlacedWheel = false
@@ -113,7 +116,7 @@ struct ImmersiveEffectDrawer: View {
                 for step in steps {
                     guard !Task.isCancelled, let slot = centeredSlot ?? initialSlot else { return }
                     let next = min(max(slot + step, 0), loop.slotCount - 1)
-                    withAnimation(.easeInOut(duration: 0.35)) { centeredSlot = next }
+                    pickedSlot = next
                     try? await Task.sleep(for: .seconds(0.45))
                 }
             }
@@ -415,7 +418,7 @@ struct ImmersiveEffectDrawer: View {
         }
     }
 
-    /// 两个方向的转轮共用的滚动行为：居中那格跟着 `centeredSlot` 走、按卡片对齐停下，
+    /// 两个方向的转轮共用的滚动行为：`centeredSlot` 跟着居中那格走、按卡片对齐停下，
     /// 出现时摆到该停的那格，滚停在前后两遍里就换回中间那一遍。
     private func wheelScroller<Cards: View>(
         vertical: Bool,
@@ -426,49 +429,59 @@ struct ImmersiveEffectDrawer: View {
         let axis: Axis.Set = vertical ? .vertical : .horizontal
         let marginEdges: Edge.Set = vertical ? .vertical : .horizontal
         return ScrollViewReader { proxy in
-            ScrollView(axis, showsIndicators: false) {
-                stack
-                    .scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $centeredSlot, anchor: .center)
-            .contentMargins(marginEdges, margin, for: .scrollContent)
-            .onScrollPhaseChange { _, phase in
-                guard phase == .idle else { return }
-                recenterOnHomeCopy(proxy)
-            }
-            .onAppear { placeWheel(proxy) }
+            ScrollView(axis, showsIndicators: false) { stack }
+                .contentMargins(marginEdges, margin, for: .scrollContent)
+                .settlesOnSlots(settler, wheelGrid, axis: vertical ? .vertical : .horizontal) { move in
+                    proxy.scrollTo(move.slot, anchor: .center)
+                } report: { change in
+                    switch change {
+                    case .moving:
+                        break
+                    case .passing(let slot):
+                        // 划着的时候说明文字跟着经过的那张换，效果等停下才应用。
+                        if slot != centeredSlot { centeredSlot = slot }
+                    case .settled(let slot, let byHand):
+                        let stopped = byHand ? slot ?? centeredSlot : centeredSlot
+                        if stopped != centeredSlot { centeredSlot = stopped }
+                        recenterOnHomeCopy(from: stopped, proxy)
+                    }
+                }
+                .onAppear { placeWheel(proxy) }
+                .onChange(of: pickedSlot) { _, slot in
+                    guard let slot else { return }
+                    pickedSlot = nil
+                    turnWheel(to: slot, proxy: proxy, animation: PMMotion.selection.resolved(reduceMotion: reduceMotion))
+                }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// 转轮出现时摆到该停的那一格：第一次是打开时的当前效果，之后（转屏换了横竖转轮）是当时停着的那格。
     ///
-    /// `scrollPosition` 的初值不一定会被第一次布局照着滚过去，那样转轮就停在第一张「原生」上，
-    /// 得从头一张张翻回当前效果；这里按格子明确滚一次。本来就停在那格时什么也不变，不会先显示第一张再跳。
+    /// 不摆的话转轮停在第一张「原生」上，得从头一张张翻回当前效果。
     private func placeWheel(_ proxy: ScrollViewProxy) {
         let target = hasPlacedWheel ? (centeredSlot ?? initialSlot) : initialSlot
         hasPlacedWheel = true
         guard let target else { return }
-        jumpWheel(to: target, proxy: proxy)
+        settler.restart()
+        turnWheel(to: target, proxy: proxy)
     }
 
     /// 滚停在前后两遍里时，换回中间那一遍的同一张：卡片一模一样，不加动画看不出换过，
     /// 下一次滑动前后又各有一整遍的余量。
-    private func recenterOnHomeCopy(_ proxy: ScrollViewProxy) {
-        guard let slot = centeredSlot, let home = loop.recenteredSlot(for: slot) else { return }
-        jumpWheel(to: home, proxy: proxy)
+    private func recenterOnHomeCopy(from slot: Int?, _ proxy: ScrollViewProxy) {
+        guard let slot, let home = loop.recenteredSlot(for: slot) else { return }
+        turnWheel(to: home, proxy: proxy)
     }
 
-    /// 不加动画地把某一格摆到正中。滚动位置和滚动本身一起改：只改位置时第一次布局可能不照着滚，
-    /// 只滚不改位置时说明文字要等滚动回报才跟上。
-    private func jumpWheel(to slot: Int, proxy: ScrollViewProxy) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            centeredSlot = slot
-            proxy.scrollTo(slot, anchor: .center)
-        }
+    private var wheelGrid: ScrollRestGrid {
+        ScrollRestGrid(spacing: Double(Self.cardSpacing), count: loop.slotCount)
+    }
+
+    /// 把某一格转到正中。说明文字马上跟着换，不等滚动回报。
+    private func turnWheel(to slot: Int, proxy: ScrollViewProxy, animation: Animation? = nil) {
+        withAnimation(animation) { centeredSlot = slot }
+        settler.place(slot, on: wheelGrid, animation: animation) { proxy.scrollTo($0.slot, anchor: .center) }
     }
 
     private func card(atSlot slot: Int, layout: ImmersiveEffectDrawerLayout) -> some View {
@@ -541,7 +554,7 @@ struct ImmersiveEffectDrawer: View {
             secondsSinceCenterChange: 0
         )
         if applies { selection = effect }
-        pmWithAnimation(.selection) { centeredSlot = slot }
+        pickedSlot = slot
         onPick?(effect)
         if !appliesOnSettle { onClose() }
     }

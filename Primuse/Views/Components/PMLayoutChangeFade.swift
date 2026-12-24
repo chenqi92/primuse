@@ -480,6 +480,7 @@ final class PMScreenChangeTracker {
             return
         }
         lastMotionDegrees = reading?.degrees
+        ForegroundReturnRecorder.shared.hinge = reading?.status
         handle(sequencer.hingeChanged(to: reading?.status, at: time), inRootEvaluation: false)
     }
 

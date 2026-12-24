@@ -210,6 +210,9 @@ extension NowPlayingLyricsPresentation {
 
     // 逐字行首次创建还要加载字体并测量换行。先单独建立第一行，后续小批排版，全部就绪后才定位。
     func prepareHiddenRows(count: Int, usesLazyRows: Bool = false) async {
+        #if os(iOS)
+        ForegroundReturnRecorder.shared.lyricsPrepared(self, lineCount: count, isLazy: usesLazyRows)
+        #endif
         guard var prepared = hiddenRowLimit else { return }
         // 惰性列表只需放行一次。切歌时若直接给出全部行，首屏逐字排版仍会和封面动画抢主线程。
         if usesLazyRows, !isVisible, count > 0 {
@@ -405,6 +408,7 @@ struct PlayerOverlayMount: View {
             isResident = true
         }
         .onChange(of: isPresented, initial: true) { _, presented in
+            ForegroundReturnRecorder.shared.isPlayerPresented = presented
             if presented {
                 #if DEBUG
                 if FrameHitchMonitor.shared.isRunning { plog("🩺 player open page=\(isResident ? "resident" : "fresh")") }
@@ -421,6 +425,7 @@ struct PlayerOverlayMount: View {
             if !allows, !isPresented { isResident = false }
         }
         .onChange(of: isResident) { _, resident in
+            ForegroundReturnRecorder.shared.isPlayerResident = resident
             if !resident { preparation = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: MiniPlayerView.willTraverse)) { note in

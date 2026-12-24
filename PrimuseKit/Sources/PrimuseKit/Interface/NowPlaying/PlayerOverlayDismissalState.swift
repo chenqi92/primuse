@@ -114,12 +114,17 @@ public enum NowPlayingDismissGesturePolicy {
     /// Chooses one dismissal axis for the lifetime of a drag. The caller must
     /// retain the returned value until the gesture ends so a diagonal drag
     /// cannot alternate between two interactive offsets.
+    ///
+    /// `startsOnRecordRack`: the drag began on the queue's record rack, where
+    /// pulling down is "next song". Such a drag never closes the player; the
+    /// swipe from the leading edge still does.
     public static func recognizedAxis(
         startY: Double,
         startDistanceFromLeadingEdge: Double,
         translationTowardCenter: Double,
         translationY: Double,
-        verticalStartMaximumY: Double = topStartMaximumY
+        verticalStartMaximumY: Double = topStartMaximumY,
+        startsOnRecordRack: Bool = false
     ) -> Axis? {
         if topInteractiveTranslation(
             startY: startY,
@@ -127,7 +132,7 @@ public enum NowPlayingDismissGesturePolicy {
             translationY: translationY,
             maximumStartY: verticalStartMaximumY
         ) != nil {
-            return .vertical
+            return startsOnRecordRack ? nil : .vertical
         }
         if leadingInteractiveTranslation(
             startDistanceFromLeadingEdge: startDistanceFromLeadingEdge,

@@ -2,10 +2,10 @@ import XCTest
 
 @MainActor
 final class QueueRecordRackUITests: XCTestCase {
-    private func launch(layout: String, sheet: Bool = false) -> XCUIApplication {
+    private func launch(layout: String, sheet: Bool = false, landscape: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = landscape ? .landscapeRight : .portrait
         app.launchEnvironment = [
             "PRIMUSE_VISUAL_EVIDENCE": "nowPlayingTransition", "PRIMUSE_EVIDENCE_ALBUM_TRACK": "0",
             "PRIMUSE_NO_NOTIFICATION_PROMPT": "1", "PRIMUSE_DIAGNOSTIC_LOGGING": "off"
@@ -22,8 +22,12 @@ final class QueueRecordRackUITests: XCTestCase {
             "-primuse.player.carousel.swipeHintShown", "YES", "-playerBarToolColumn", "YES"
         ]
         if sheet { app.launchArguments += ["-playerQueueRecordRack", "YES"] }
+        if landscape {
+            app.launchArguments += ["-primuse.interface.orientation", "automatic", "-primuse.player.entersFullscreenInLandscape", "NO"]
+        }
         addTeardownBlock { @MainActor in
             app.terminate()
+            XCUIDevice.shared.orientation = .portrait
             XCUIDevice.shared.press(.home)
         }
         app.launch()
@@ -34,6 +38,102 @@ final class QueueRecordRackUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: .init(dx: left ? 0.59 : 0.18, dy: 0.42))
         let end = app.coordinate(withNormalizedOffset: .init(dx: left ? 0.18 : 0.59, dy: 0.42))
         start.press(forDuration: 0.06, thenDragTo: end, withVelocity: 450, thenHoldForDuration: 0.05)
+    }
+
+    /// 在唱片架上竖着拨一下:往下是下一首,往上是上一首。
+    private func turn(_ rack: XCUIElement, down: Bool) {
+        let high = rack.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.16))
+        let low = rack.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.62))
+        (down ? high : low).press(forDuration: 0.06, thenDragTo: down ? low : high, withVelocity: 500, thenHoldForDuration: 0.1)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.9))
+    }
+
+    /// 往下翻到队尾,回来说翻动了几次。
+    private func turnToLastRecord(_ rack: XCUIElement) -> Int {
+        for turns in 0..<20 {
+            let before = rack.value as? String
+            turn(rack, down: true)
+            if rack.value as? String == before { return turns }
+        }
+        return 0
+    }
+
+    func testSheetStaysUpPastTheLastRecord() {
+        for landscape in [false, true] {
+            let app = launch(layout: "|", sheet: true, landscape: landscape)
+            let rack = app.descendants(matching: .any)["queue.rack"].firstMatch
+            let style = app.buttons["queue.style"].firstMatch
+            XCTAssertTrue(rack.waitForExistence(timeout: 35))
+            XCTAssertTrue(style.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertGreaterThan(turnToLastRecord(rack), 0)
+            let last = rack.value as? String
+            let resting = rack.frame
+            for _ in 0..<2 {
+                turn(rack, down: true)
+                XCTAssertTrue(style.exists && style.isHittable, "landscape \(landscape)")
+                XCTAssertEqual(rack.value as? String, last)
+                XCTAssertEqual(rack.frame.minY, resting.minY, accuracy: 1)
+            }
+            turn(rack, down: false)
+            XCTAssertNotEqual(rack.value as? String, last)
+            XCTAssertEqual(rack.frame.minY, resting.minY, accuracy: 1)
+            app.terminate()
+        }
+    }
+
+    /// 展开的 Duo 横握:在右栏唱片架上竖着拨只翻唱片,整页不跟着下来,翻到队尾再拉也一样;从左半边往下拉照旧收起。
+    func testDuoLandscapePaneTurnsRecordsWithoutClosingThePlayer() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4",
+                          "Requires an unfolded iPhone Duo")
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.welape.yuanyin")
+        app.launchEnvironment = [
+            "PRIMUSE_VISUAL_EVIDENCE": "nowPlayingTransition", "PRIMUSE_EVIDENCE_ALBUM_TRACK": "0",
+            "PRIMUSE_EVIDENCE_LONG_QUEUE": "1", "PRIMUSE_EVIDENCE_MINI_PLAYER": "1", "PRIMUSE_OPEN_PAGE": "home",
+            "PRIMUSE_DEBUG_PLAYER_MODE": "queue", "PRIMUSE_NO_NOTIFICATION_PROMPT": "1", "PRIMUSE_DIAGNOSTIC_LOGGING": "off"
+        ]
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-primuse.hasSeenOnboarding", "YES",
+            "-primuse.iCloudSyncEnabled", "NO", "-primuse.launch.safeModeLatched", "NO",
+            "-primuse.launch.consecutiveAborts", "0", "-primuse.navigation.mode.v1", "standard",
+            "-primuse.interface.orientation", "automatic", "-primuse.player.entersFullscreenInLandscape", "NO",
+            "-primuse.player.artworkStyle", "card", "-primuse.playback.autoplayOnLaunch", "NO",
+            "-playerBarToolColumn", "YES", "-playerSecondaryPaneHidden", "NO", "-playerQueueRecordRack", "YES"
+        ]
+        addTeardownBlock { @MainActor in
+            app.terminate()
+            XCUIDevice.shared.orientation = .portrait
+            XCUIDevice.shared.press(.home)
+        }
+        XCUIDevice.shared.orientation = .landscapeRight
+        app.launch()
+        try XCTSkipUnless(min(app.frame.width, app.frame.height) > 500, "Unfold the Duo")
+        let mini = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '正在播放:'")).firstMatch
+        let launchAlert = app.alerts["上次启动没有完成"]
+        if launchAlert.waitForExistence(timeout: 3) { launchAlert.buttons["关闭"].tap() }
+        XCTAssertTrue(mini.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        mini.coordinate(withNormalizedOffset: .init(dx: 0.2, dy: 0.5)).tap()
+        let rack = app.descendants(matching: .any)["queue.rack"].firstMatch
+        let style = app.buttons["queue.style"].firstMatch
+        XCTAssertTrue(rack.waitForExistence(timeout: 10))
+        XCTAssertTrue(style.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let canvas = app.windows.firstMatch
+        XCTAssertGreaterThan(rack.frame.midX, canvas.frame.midX)
+        let resting = rack.frame
+        XCTAssertGreaterThan(turnToLastRecord(rack), 0)
+        let last = rack.value as? String
+        for _ in 0..<2 {
+            turn(rack, down: true)
+            XCTAssertTrue(style.exists && style.isHittable)
+            XCTAssertEqual(rack.value as? String, last)
+            XCTAssertEqual(rack.frame.minY, resting.minY, accuracy: 1)
+        }
+        turn(rack, down: false)
+        XCTAssertNotEqual(rack.value as? String, last)
+        let start = canvas.coordinate(withNormalizedOffset: .init(dx: 0.25, dy: 0.3))
+        let end = canvas.coordinate(withNormalizedOffset: .init(dx: 0.25, dy: 0.92))
+        start.press(forDuration: 0.06, thenDragTo: end, withVelocity: 600, thenHoldForDuration: 0.05)
+        XCTAssertTrue(mini.wait(for: \.isHittable, toEqual: true, timeout: 8))
     }
 
     func testTwoPagesKeepMovingInEitherDirection() {

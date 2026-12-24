@@ -51,9 +51,18 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
     public let top: Double
     public let reducedMotion: Bool
     public let compact: Bool
+    /// 队尾上方垫着的一段。弹出页看到滚动区停在最顶上，就把往下拉当成收起、往上推当成拉高；
+    /// 这里的顶上是队尾，往下拉是「下一首」。垫上以后滚动区停不到最顶上，这两下都只翻唱片，拉高、收起用标题栏和把手。
+    /// 只有一张时没有可翻的，不垫。
+    public let lead: Double
+    /// 比一次从头拖到尾的距离长，最大的 iPad 上也拉不穿。
+    public static let sheetLead = 2_000.0
+    /// 翻过头时最多再倾这么多格，松手弹回。不到半格，选中的还是头尾那一张。
+    public static let give = 0.25
 
-    public init(width: Double, height: Double, reducedMotion: Bool = false) {
+    public init(width: Double, height: Double, reducedMotion: Bool = false, inSheet: Bool = false) {
         self.reducedMotion = reducedMotion
+        lead = inSheet ? Self.sheetLead : 0
         let w = max(width, 1), h = max(height, 1)
         compact = h < 330
         side = min(460, w * 0.86, h * (compact ? 0.76 : 0.68))
@@ -64,12 +73,21 @@ public struct QueueRecordRackLayout: Equatable, Sendable {
 
     /// 顶部是队尾。从唱片箱向自己拉出下一张，往上推则退回上一张。
     public func scrollOffset(index: Int, count: Int) -> Double {
-        Double(max(0, count - 1 - index)) * stride
+        lead + Double(max(0, count - 1 - index)) * stride
     }
 
+    /// 停在第几张，拨动途中是小数。头尾之外越拉越紧，见 `give`。
     public func location(offset: Double, count: Int) -> Double {
         let last = Double(max(0, count - 1))
-        return min(last, max(0, last - offset / stride))
+        let position = last - (offset - lead) / stride
+        let inside = min(last, max(0, position))
+        let past = Self.give * (1 - 1 / (1 + abs(position - inside) / Self.give))
+        return position < inside ? inside - past : inside + past
+    }
+
+    /// 松手后能停的位置。从顶上的队尾数起，第 0 格是最后一张。
+    public func rests(count: Int) -> ScrollRestGrid {
+        ScrollRestGrid(origin: lead, pitch: stride, count: count)
     }
 
     public func visible(at position: Double, count: Int) -> Range<Int> {

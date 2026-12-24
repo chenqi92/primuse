@@ -7,8 +7,13 @@ final class NowPlayingMinimizeDragActivity {
     typealias Policy = NowPlayingDismissGesturePolicy
     var startLocation: CGPoint?
     var axis: Policy.Axis?
+    #if os(iOS)
+    /// 嵌在播放页里的唱片架(`NowPlayingRecordRackRegion`):在那儿往下拉是翻到下一首,不带着整页收起。
+    let recordRacks = NSHashTable<UIView>.weakObjects()
+    #endif
     private(set) var maximumStartY = Policy.topStartMaximumY
     private var leadingDistance = 0.0
+    private var startsOnRecordRack = false
     private var ignoresDrag = false
 
     func update(
@@ -24,6 +29,7 @@ final class NowPlayingMinimizeDragActivity {
             leadingDistance = onPanel ? .infinity : Policy.distanceFromLeadingEdge(
                 startX: start.x, containerWidth: width, layoutIsRightToLeft: isRTL
             )
+            startsOnRecordRack = isOnRecordRack(start)
             ignoresDrag = false
         }
         if ignoresDrag || axis != nil { return axis }
@@ -35,11 +41,44 @@ final class NowPlayingMinimizeDragActivity {
         axis = Policy.recognizedAxis(
             startY: start.y, startDistanceFromLeadingEdge: leadingDistance,
             translationTowardCenter: Policy.translationTowardCenter(translationX: translation.width, layoutIsRightToLeft: isRTL),
-            translationY: translation.height, verticalStartMaximumY: maximumStartY
+            translationY: translation.height, verticalStartMaximumY: maximumStartY,
+            startsOnRecordRack: startsOnRecordRack
         )
         return axis
     }
+
+    /// 起手时才量。整页展开、拉下来又弹回都是直接挪图层,SwiftUI 报过的屏幕位置可能停在半路上。
+    private func isOnRecordRack(_ point: CGPoint) -> Bool {
+        #if os(iOS)
+        recordRacks.allObjects.contains { $0.window != nil && $0.convert($0.bounds, to: nil).contains(point) }
+        #else
+        false
+        #endif
+    }
 }
+
+extension NowPlayingMinimizeDragActivity: Equatable {
+    nonisolated static func == (lhs: NowPlayingMinimizeDragActivity, rhs: NowPlayingMinimizeDragActivity) -> Bool {
+        lhs === rhs
+    }
+}
+
+#if os(iOS)
+/// 垫在唱片架底下的空视图,只用来让收起手势认出唱片架占着哪块地方。
+struct NowPlayingRecordRackRegion: UIViewRepresentable {
+    let minimizeDrag: NowPlayingMinimizeDragActivity
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        minimizeDrag.recordRacks.add(view)
+    }
+}
+#endif
 
 /// 控件跟着整页移动，松手仍可能落在原按钮里。拖动先取消子控件的点击，
 /// 外层的 simultaneousGesture 继续收起页面；不延迟下一次独立点按。
@@ -61,6 +100,8 @@ struct NowPlayingEdgeSwipeZone: Equatable {
     /// 整个播放页的宽度，和侧滑收起手势用的是同一个（`.global` 坐标）。
     var containerWidth: CGFloat
     var isRightToLeft: Bool
+    /// 收起手势本身。唱片架在它那里登记(`recordRacks`)。
+    let minimizeDrag: NowPlayingMinimizeDragActivity
 
     func contains(globalX x: CGFloat) -> Bool {
         NowPlayingInteractionPolicy.startsAtLeadingEdge(

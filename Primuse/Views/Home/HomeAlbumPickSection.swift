@@ -111,7 +111,7 @@ struct HomeAlbumPickSection: View {
             .scrollTargetLayout()
         }
         .contentMargins(.horizontal, 16, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
+        .settlesOnCards(shown.map(\.id), spacing: 12)
     }
 
     private func card(_ pick: AlbumRecommendation, album: Album, inCarousel: Bool = false) -> some View {

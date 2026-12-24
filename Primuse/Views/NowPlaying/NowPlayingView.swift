@@ -4725,7 +4725,7 @@ struct NowPlayingView: View {
                     .modifier(NowPlayingLyricsCheck(song: player.currentSong, lines: lyrics, linesSongID: lyricsSongID, topInset: topSafeArea + 28))
                     #endif
                     .environment(\.nowPlayingEdgeSwipeZone, suppressesPlayerMinimizeGesture ? nil
-                        : NowPlayingEdgeSwipeZone(containerWidth: geo.size.width, isRightToLeft: layoutDirection == .rightToLeft))
+                        : NowPlayingEdgeSwipeZone(containerWidth: geo.size.width, isRightToLeft: layoutDirection == .rightToLeft, minimizeDrag: minimizeDragActivity))
                     .pmGesture(
                         playerMinimizeDragGesture(
                             containerWidth: geo.size.width,

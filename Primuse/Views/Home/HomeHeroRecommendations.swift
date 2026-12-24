@@ -249,7 +249,7 @@ struct HomeHeroRecommendationSection: View {
                                 .accessibilityIdentifier("home.hero.recommendation.album.\(album.id)")
                             }
                         } else {
-                            ForEach(Array(HomeHeroRecommendationTheme.allCases.enumerated()), id: \.element) { index, theme in
+                            ForEach(Array(HomeHeroRecommendationTheme.allCases.enumerated()), id: \.element.rawValue) { index, theme in
                                 let songs = shownSongs(for: theme)
                                 NavigationLink(value: HomeHeroRecommendationDestination.songs(theme)) {
                                     HomeHeroRecommendationCard(
@@ -270,13 +270,12 @@ struct HomeHeroRecommendationSection: View {
                     .padding(.bottom, 12)
                 }
                 .contentMargins(.horizontal, 20, for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned)
                 .onScrollGeometryChange(for: Int.self) { geometry in
                     let step = metrics.cardWidth + 14
                     let center = geometry.visibleRect.midX - metrics.cardWidth / 2
                     return Int((center / step).rounded())
                 } action: { _, index in centerIndex = index }
-                .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
+                .settlesOnCards(content == .albums ? albums.map(\.id) : HomeHeroRecommendationTheme.allCases.map(\.rawValue), spacing: 14) { scrolling = $0 }
                 .pmHorizontalClipExtendingUnderVerticalBar()
                 .accessibilityIdentifier("home.hero.featured.cards")
             }
