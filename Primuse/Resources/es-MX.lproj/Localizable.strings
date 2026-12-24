@@ -5894,6 +5894,7 @@
 "server_playlist_append_partial_message %lld %lld" = "Se agregaron %1$lld canciones. %2$lld canciones no coinciden con ninguna pista del servidor y no se agregaron.";
 "server_playlist_removed_locally" = "Se eliminó de esta playlist solo en este dispositivo.";
 "server_playlist_append_footer" = "Las canciones se agregan a la playlist en el servidor. Para quitarlas, edita la playlist en el servidor.";
+"playlist_add_songs_server_scope_format" = "Esta playlist está en %@. Solo se pueden agregar canciones de ese servidor.";
 
 // MARK: - Apple TV scraping
 "tv_scrape_match_title" = "Obtener metadatos";

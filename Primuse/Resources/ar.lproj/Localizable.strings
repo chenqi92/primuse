@@ -5894,6 +5894,7 @@
 "server_playlist_append_partial_message %lld %lld" = "تمت إضافة %1$lld أغنية. تعذّرت مطابقة %2$lld أغنية مع مقطع على الخادم فلم تُضَف.";
 "server_playlist_removed_locally" = "أُزيلت من قائمة التشغيل على هذا الجهاز فقط.";
 "server_playlist_append_footer" = "تُضاف الأغاني إلى قائمة التشغيل على الخادم. لإزالتها، عدّل القائمة على الخادم.";
+"playlist_add_songs_server_scope_format" = "قائمة التشغيل هذه موجودة على %@. يمكن إضافة الأغاني من هذا الخادم فقط.";
 
 // MARK: - Apple TV scraping
 "tv_scrape_match_title" = "جلب البيانات الوصفية";

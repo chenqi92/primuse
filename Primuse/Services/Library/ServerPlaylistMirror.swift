@@ -26,12 +26,16 @@ enum ServerPlaylistMirror {
     /// 眼下的明细比(#449); 只放内存, 冷启动后到第一次同步之前没有, 那时只比成员。
     private static var appliedTrackMultisets: [String: ServerPlaylistReorderPolicy.TrackMultiset] = [:]
 
+    /// 每张镜像落过几次明细。要等很久才能落的那一份据此认出途中已经换上了更新的。
+    private static var landings: [String: UInt64] = [:]
+
     static func appliedTrackMultiset(for localID: String) -> ServerPlaylistReorderPolicy.TrackMultiset? {
         appliedTrackMultisets[localID]
     }
 
     /// 成员照着这份明细整份换过时记下; 只换了封面、或沿用了旧成员时这份明细就不是镜像的依据了。
     fileprivate static func recordApplied(_ serverPlaylist: ServerPlaylist, localID: String, replacedMembers: Bool) {
+        landings[localID, default: 0] &+= 1
         if serverPlaylist.isReadOnly { readOnlyPlaylistIDs.insert(localID) }
         else { readOnlyPlaylistIDs.remove(localID) }
         if serverPlaylist.canRenameWithReadOnlyTracks { renamableReadOnlyIDs.insert(localID) }
@@ -500,6 +504,48 @@ enum ServerPlaylistMirror {
             applyEntry(serverPlaylist, index: resolvedItemIDs)
         }
 
+        /// 同 `apply`, 但对照全在主线程外: 歌单里只要有一首本地对不上, 就得走完整个源, 几十万首时主线程会停几秒。
+        /// 目录还欠着歌没写时等它写完(对着缺歌的目录落会把成员换成占位), 读不了时隔一会儿再对。扫描途中要等多久说不准,
+        /// 调用方不该一直等着; 等的时候整轮同步换上了更新的一份、歌单删掉了, 手里这份就不落了。
+        @discardableResult
+        func applyOffMain(_ serverPlaylist: ServerPlaylist) -> Task<Void, Never> {
+            let localID = ServerPlaylistIdentity.playlistID(sourceID: source.id, serverPlaylistID: serverPlaylist.id)
+            let landing = ServerPlaylistMirror.landings[localID]
+            let context = "\(ServerPlaylistMirror.logContext(sourceID: source.id, sourceType: source.type)) playlist=\(LogRedactionPolicy.digest(serverPlaylist.id)) stage=refresh"
+            return Task {
+                var delays = Self.offMainRetryDelays[...]
+                while true {
+                    if let entries = await entriesOffMain(for: serverPlaylist) {
+                        guard ServerPlaylistMirror.landings[localID] == landing, library.playlist(id: localID)?.isDeleted == false else {
+                            plog("\(context) result=skipped reason=superseded")
+                            return
+                        }
+                        applyPreparedEntries(entries)
+                        return
+                    }
+                    guard library.catalogHost?.mirror.isStopped != true, let delay = delays.popFirst() else {
+                        plog("\(context) result=dropped reason=catalog-unavailable")
+                        return
+                    }
+                    plog("\(context) result=retrying reason=catalog-unavailable")
+                    try? await Task.sleep(for: delay)
+                }
+            }
+        }
+
+        /// 目录写完了歌、只是读不了时隔多久再对一次; 都不成就留给下一轮同步。
+        private static let offMainRetryDelays: [Duration] = [.seconds(2), .seconds(10), .seconds(60)]
+
+        /// nil: 目录此刻答不了。
+        private func entriesOffMain(for serverPlaylist: ServerPlaylist) async -> [PreparedSnapshot.Entry]? {
+            guard library.isUsable || library.hasAuthoritativeCatalog else { return nil }
+            if let host = library.catalogHost, await !host.waitUntilWritten(through: host.pendingWrites.lastSequence) { return nil }
+            guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
+            let wanted = await Self.missingIDs(in: [serverPlaylist], queried: [])
+            guard let index = try? await reader.serverItemIndex(sourceID: source.id, wanting: wanted) else { return nil }
+            return await Self.prepareBatch([serverPlaylist], sourceID: source.id, sourceType: source.type, index: index)
+        }
+
         /// 同步途中逐张读回来时用, 调用方已经过了闸(扫描仍是当前这一轮、源没被停用)。
         /// 对照还没按批查回之前先排着, 不在主线程上走目录。
         func enqueue(_ serverPlaylist: ServerPlaylist) {
@@ -690,6 +736,19 @@ enum ServerPlaylistMirror {
         ))
         // 新建的落地器没有整源对照, 只为这一张引用到的曲目对一遍。
         ProgressiveApplier(source: source, library: library).apply(serverPlaylist)
+    }
+
+    /// 同 `applyAppended`, 对照在主线程外做, 给出去的任务落完才结束。服务器已经写成了, 调用方取消、不等都照样落地。
+    @discardableResult
+    static func applyAppendedOffMain(
+        _ serverPlaylist: ServerPlaylist,
+        source: MusicSource,
+        library: MusicLibrary
+    ) -> Task<Void, Never> {
+        recordWrite(localID: ServerPlaylistIdentity.playlistID(
+            sourceID: source.id, serverPlaylistID: serverPlaylist.id
+        ))
+        return ProgressiveApplier(source: source, library: library).applyOffMain(serverPlaylist)
     }
 
     /// 服务器明细每一项在这张镜像里是哪个成员(歌或置灰占位), 与明细逐位对应, 规则和落地时相同。

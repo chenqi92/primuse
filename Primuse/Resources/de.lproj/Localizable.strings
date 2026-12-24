@@ -5988,6 +5988,7 @@
 "server_playlist_append_partial_message %lld %lld" = "%1$lld Titel hinzugefügt. %2$lld Titel konnten keinem Titel auf dem Server zugeordnet werden und wurden nicht hinzugefügt.";
 "server_playlist_removed_locally" = "Nur auf diesem Gerät aus der Playlist entfernt.";
 "server_playlist_append_footer" = "Titel werden der Playlist auf dem Server hinzugefügt. Zum Entfernen die Playlist auf dem Server bearbeiten.";
+"playlist_add_songs_server_scope_format" = "Diese Playlist liegt auf „%@“. Es können nur Titel von diesem Server hinzugefügt werden.";
 
 // MARK: - Apple TV scraping
 "tv_scrape_match_title" = "Metadaten abrufen";

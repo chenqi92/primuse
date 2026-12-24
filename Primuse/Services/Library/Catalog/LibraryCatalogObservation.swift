@@ -7,7 +7,7 @@ struct LibraryCatalogChange: Sendable {
     let insertedRowids: ContiguousArray<Int32>
     let updatedRowids: ContiguousArray<Int32>
     let deletedRowids: ContiguousArray<Int32>
-    /// 这次写入涉及的源;nil 表示可能涉及任何源(删除、配置变更、导入)。
+    /// 这次写入涉及的源;nil 表示可能涉及任何源(删除、改名、配置变更、导入)。
     let touchedSourceIDs: Set<String>?
     /// 导入、整库分组重建、对账、换配置:任何查询结果都可能变了。
     let invalidatesEverything: Bool
@@ -184,7 +184,8 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
                 insertedRowids: summary.insertedRowids,
                 updatedRowids: summary.updatedRowids,
                 deletedRowids: summary.deletedRowids,
-                touchedSourceIDs: summary.deletedRowids.isEmpty ? touchedSourceIDs : nil,
+                // 有行变了却一个源都没给(同一批里还有改名、删除),是说不清动了哪个源,不是一个都没动。
+                touchedSourceIDs: summary.deletedRowids.isEmpty && !touchedSourceIDs.isEmpty ? touchedSourceIDs : nil,
                 invalidatesEverything: false,
                 catalogRevision: summary.revision
             )

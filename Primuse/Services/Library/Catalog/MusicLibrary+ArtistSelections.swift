@@ -52,16 +52,22 @@ struct ArtistSelectionQuery: LibraryListQuery {
     let artistID: String?
     let search: String
     var libraryScope: LibrarySongScope = .visible
+    /// 只列这一组(专辑、艺人、歌单成员)里落在 `libraryScope` 内的歌。
+    var group: LibrarySongPickerGroup? = nil
 
     func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows {
         var rows: LibraryRowList
-        if let artistID {
+        if let group {
+            rows = try catalog.songPickerRowList(group, scope: libraryScope)
+        } else if let artistID {
             rows = try catalog.artistSelectionRowList(artistID: artistID)
         } else {
             rows = try catalog.rowList(libraryScope)
         }
         if let query = LibraryFindPolicy.query(search) {
-            rows = try catalog.songRowList(rows, matching: query)
+            rows = group == nil
+                ? try catalog.songRowList(rows, matching: query)
+                : try catalog.songPickerRowList(rows, matching: query)
         }
         return LibraryListRows(ids: rows.rowids, sections: [], revision: rows.revision)
     }
@@ -71,7 +77,14 @@ struct ArtistSelectionQuery: LibraryListQuery {
     }
 
     func isAffected(by change: LibraryCatalogChange) -> Bool {
-        change.invalidatesEverything || change.changesMembership || !change.updatedRowids.isEmpty
+        if change.invalidatesEverything { return true }
+        // 限定在一个源上时,别的源在扫描不用重查。
+        if let sourceID = libraryScope.sourceID, let touched = change.touchedSourceIDs, !touched.contains(sourceID) { return false }
+        // 歌单成员是给定的几行,没在查找时歌改了内容也还是这几行;多过一批上限的连增删都不重查(`songPickerRowList` 照原样给)。
+        if case .rows(let rowids)? = group, LibraryFindPolicy.query(search) == nil {
+            return change.changesMembership && rowids.count <= LibraryScale.maxMaterializedRows
+        }
+        return change.changesMembership || !change.updatedRowids.isEmpty
     }
 }
 

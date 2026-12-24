@@ -57,6 +57,7 @@ func buildFavoriteCollectionEditorContent(
 /// 可见艺人按艺人列表的先后(`artistKeys(visibleOnly: true)`,同 `visibleArtists`),去掉已收藏的,再按搜索词筛 ——
 /// 同 `buildFavoriteCollectionEditorContent` 用的 `QuickAccessCandidatePolicy.filtered`(同样的字段、同样的比较)。
 /// 不搜索时只看键(已收藏的几个按 id 换成键去掉),不物化;搜索时分批物化来看字段。候选按页物化。
+/// 歌单页「添加歌曲」的专辑、艺人也用它;往服务器歌单加时给 `sourceID`,只列在那个源上有音乐的。
 struct FavoriteCandidateCatalogQuery: LibraryListQuery {
     enum Kind: Sendable {
         case albums
@@ -66,9 +67,10 @@ struct FavoriteCandidateCatalogQuery: LibraryListQuery {
     let kind: Kind
     let pinnedIDs: Set<String>
     let query: String
+    var sourceID: String? = nil
 
     func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows {
-        let list = kind == .albums ? try catalog.albumKeys(visibleOnly: true) : try catalog.artistKeys(visibleOnly: true)
+        let list = try candidates(catalog)
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             let pinned = kind == .albums ? try catalog.albumKeys(forIDs: pinnedIDs) : try catalog.artistKeys(forIDs: pinnedIDs)
@@ -99,7 +101,19 @@ struct FavoriteCandidateCatalogQuery: LibraryListQuery {
         }
     }
 
-    func isAffected(by change: LibraryCatalogChange) -> Bool { true }
+    func isAffected(by change: LibraryCatalogChange) -> Bool {
+        guard let sourceID, !change.invalidatesEverything, let touched = change.touchedSourceIDs else { return true }
+        return touched.contains(sourceID)
+    }
+
+    private func candidates(_ catalog: LibraryCatalog) throws -> LibraryCatalogKeyList {
+        switch (kind, sourceID) {
+        case (.albums, nil): try catalog.albumKeys(visibleOnly: true)
+        case (.artists, nil): try catalog.artistKeys(visibleOnly: true)
+        case (.albums, let sourceID?): try catalog.albumKeys(withMusicFrom: sourceID)
+        case (.artists, let sourceID?): try catalog.artistKeys(withMusicFrom: sourceID)
+        }
+    }
 
     /// 一批键的 id 与搜索要看的字段,先后不变(物化不到的键跳过)。
     private func fields(

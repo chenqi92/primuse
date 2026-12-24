@@ -96,7 +96,7 @@ struct LibraryCatalogMirrorInputs: Equatable, Sendable {
 
 /// 目录的变化,发给读接口(行缓存失效)与主线程上的修订号。
 enum LibraryCatalogMirrorEvent: Sendable {
-    /// 一次增量写入。`touchedSourceIDs` 只含这次写入的歌所在的源(删除的行不知道源,算全局)。
+    /// 一次增量写入。`touchedSourceIDs` 只含这次写入的歌所在的源(删除的行不知道源,算全局;空的也算全局)。
     case applied(LibraryCatalogChangeSummary, touchedSourceIDs: Set<String>)
     /// 导入、整库分组重建、对账、换配置:整个目录都可能变了。
     case invalidatedAll(reason: String)

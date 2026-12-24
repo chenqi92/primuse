@@ -7,38 +7,7 @@ import PrimuseKit
 /// List 版；两端都是「先选目标、再确认」，避免误触一下就把几百首歌灌进去。
 struct BatchAddToPlaylistSheet: View {
     let songs: [Song] // crash-pattern: allow library-array-property bounded user-selected batch of songs to append to a playlist
-    struct FolderBatch: Identifiable {
-        let id = UUID()
-        let sourceID: String
-        let ids: [String]
-
-        /// 本地歌单只用 ID。确认写入服务器后才分批核对来源、转换路径,仍一次提交并按原顺序追加。
-        nonisolated func serverItems(
-            type: MusicSourceType, restored: Set<String>, read: ([String]) throws -> [Song?]
-        ) throws -> (items: [String], skipped: Int) {
-            var items: [String] = []
-            var firstPath: String?
-            var skipped = 0
-            for start in stride(from: 0, to: ids.count, by: 256) {
-                try Task.checkCancellation()
-                let page = ids[start..<min(start + 256, ids.count)].filter { !restored.contains($0) }
-                if page.isEmpty { continue }
-                let songs = try read(page)
-                guard songs.count == page.count else { throw LibraryCatalogReaderError.unavailable }
-                for song in songs {
-                    guard let song, song.sourceID == sourceID else { throw LibraryCatalogReaderError.unavailable }
-                    if firstPath == nil { firstPath = song.filePath }
-                    if let item = ServerPlaylistWritebackPolicy.songID(fromConnectorPath: song.filePath, sourceType: type) {
-                        items.append(item)
-                    } else {
-                        skipped += 1
-                    }
-                }
-            }
-            if items.isEmpty, let firstPath { throw SourceError.fileNotFound(firstPath) }
-            return (items, skipped)
-        }
-    }
+    typealias FolderBatch = ServerPlaylistAppendBatch
     var folderBatch: FolderBatch? = nil
     private var songCount: Int { folderBatch?.ids.count ?? songs.count }
 
@@ -143,19 +112,11 @@ struct BatchAddToPlaylistSheet: View {
             do {
                 let skippedCount: Int
                 if let batch = folderBatch {
-                    guard let source = sourcesStore.source(id: batch.sourceID), source.isEnabled, !source.isDeleted,
-                          ServerPlaylistWritebackPolicy.supports(source.type),
-                          let lookup = library.lookupOutsideTheModel else { throw LibraryCatalogReaderError.unavailable }
+                    guard let source = sourcesStore.source(id: batch.sourceID) else { throw LibraryCatalogReaderError.unavailable }
                     skippedCount = try await ServerPlaylistAppendService.append(
-                        ids: batch.ids, to: playlistID, source: source, library: library
-                    ) { restored, serverID in
-                        let prepared = try await Task.detached(priority: .userInitiated) { [type = source.type] in
-                            try batch.serverItems(type: type, restored: restored) { try lookup.songs(ids: $0) }
-                        }.value
-                        try Task.checkCancellation()
-                        let playlist = try await sourceManager.appendPlaylistItems(prepared.items, to: serverID, source: source)
-                        return (playlist, prepared.skipped)
-                    }
+                        ids: batch.ids, toMirrorPlaylist: playlistID, source: source, library: library,
+                        sourceManager: sourceManager
+                    )
                 } else {
                     skippedCount = try await ServerPlaylistAppendService.append(
                         songs, toMirrorPlaylist: playlistID, library: library, sourcesStore: sourcesStore,

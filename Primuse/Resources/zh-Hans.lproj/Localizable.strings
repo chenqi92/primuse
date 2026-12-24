@@ -6081,6 +6081,7 @@
 "server_playlist_append_partial_message %lld %lld" = "已加入 %1$lld 首；另有 %2$lld 首在服务器上找不到对应曲目，没有加入。";
 "server_playlist_removed_locally" = "已仅从本机的这张歌单移除。";
 "server_playlist_append_footer" = "歌曲会加进服务器上的这个歌单；要移出请到服务器上编辑。";
+"playlist_add_songs_server_scope_format" = "这个歌单在「%@」上，只能添加这台服务器里的歌曲。";
 
 // MARK: - Apple TV 刮削
 "tv_scrape_match_title" = "刮削数据";

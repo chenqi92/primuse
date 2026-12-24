@@ -171,7 +171,7 @@ enum ServerPlaylistAppendService {
         }
         let (refreshed, skippedCount) = try await write(restorable, serverID)
         try library.setMirrorSongs(hidden, hidden: false, in: playlistID)
-        ServerPlaylistMirror.applyAppended(refreshed, source: source, library: library)
+        await showAppended(refreshed, source: source, library: library)
         plog("Server playlists source=\(LogRedactionPolicy.digest(source.id)) playlist=\(LogRedactionPolicy.digest(refreshed.id)) stage=append result=complete tracks=\(ids.count - skippedCount) skipped=\(skippedCount)")
         return skippedCount
     }

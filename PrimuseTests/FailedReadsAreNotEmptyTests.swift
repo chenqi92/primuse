@@ -247,6 +247,28 @@ final class FailedReadsAreNotEmptyTests: XCTestCase {
         XCTAssertEqual(list.key, "a", "the key that failed before can be read once the catalog answers")
     }
 
+    /// 查找词刚打就清掉:查找的那一份还没读完,已经不要了,读完也不能盖到整份列表上。
+    func testGoingBackToTheShownListDropsTheReadThatWasStillRunning() async throws {
+        let box = CatalogBox()
+        box.set(try makeCatalog())
+        let reader = LibraryCatalogReader(catalog: { box.get() })
+        let list = SongList()
+        list.update("", reader: reader, revisions: nil, query: query)
+        await waitUntil { list.key == "" }
+        let whole = try XCTUnwrap(list.model)
+
+        list.update("a", reader: reader, revisions: nil, query: query)
+        list.update("", reader: reader, revisions: nil, query: query)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(list.key, "")
+        XCTAssertTrue(list.model === whole)
+
+        list.update("a", reader: reader, revisions: nil, query: query)
+        await waitUntil { list.key == "a" }
+        XCTAssertEqual(list.key, "a", "the same search still works afterwards")
+        list.reset()
+    }
+
     func testAlbumPageSaysEmptyOnlyWhenTheCatalogSaidZero() {
         typealias Key = AlbumGridCatalogKey
         XCTAssertTrue(Key.libraryHasNoAlbums(readableCount: 0, hasCatalog: true, listCount: nil))

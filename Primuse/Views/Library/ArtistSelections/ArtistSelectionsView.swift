@@ -492,15 +492,30 @@ private struct ArtistSelectionEditor: View {
     }
 }
 
+/// 列表眼下列着的整列行号,连同它是按哪个查找词列出来的。
+struct ArtistSelectionListedRows: Equatable, Sendable {
+    let search: String
+    let rowids: ContiguousArray<Int32>
+}
+
 struct ArtistSelectionSongBrowser: View {
     let library: MusicLibrary
     let artistID: String?
     @Binding var search: String
     var libraryScope: LibrarySongScope = .visible
+    /// 只列这一组里的歌(见 `ArtistSelectionQuery.group`)。
+    var group: LibrarySongPickerGroup? = nil
     var selected: ((String) -> Bool)? = nil
     var alreadyIncluded: ((String) -> Bool)? = nil
+    /// 每次换了列着的行就告诉一次:换了查找、换了组、曲库变过重查。
+    var onRows: ((ArtistSelectionListedRows) -> Void)? = nil
     let pick: (Song) -> Void
     @State private var list: LibraryListModel<ArtistSelectionQuery>?
+
+    private struct Request: Equatable {
+        let search: String
+        let group: LibrarySongPickerGroup?
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -538,12 +553,12 @@ struct ArtistSelectionSongBrowser: View {
                 Spacer()
             }
         }
-        .task(id: search) {
+        .task(id: Request(search: search, group: group)) {
             if !search.isEmpty { try? await Task.sleep(for: .milliseconds(180)) }
             guard !Task.isCancelled,
                   let reader = await library.untilTheCatalogAnswers({ library.readableCatalogReader }) else { return }
             let next = LibraryListModel(
-                query: ArtistSelectionQuery(artistID: artistID, search: search, libraryScope: libraryScope),
+                query: ArtistSelectionQuery(artistID: artistID, search: search, libraryScope: libraryScope, group: group),
                 reader: reader, revisions: library.catalogHost?.revisions, pageSize: 64, prefetchDistance: 64
             )
             await next.reload()
@@ -551,8 +566,19 @@ struct ArtistSelectionSongBrowser: View {
             list?.deactivate()
             list = next
             next.activate(initialReload: false)
+            report(next)
+        }
+        // 换一次查找就换一个列表,每个列表的代数都从头数起,只盯代数会漏掉换列表那一下:那一下在上面当场告诉,
+        // 这里只管同一个列表后来重查过的。
+        .onChange(of: list?.listGeneration) {
+            if let list { report(list) }
         }
         .onDisappear { list?.deactivate() }
+    }
+
+    private func report(_ list: LibraryListModel<ArtistSelectionQuery>) {
+        guard let onRows, !list.isLoading else { return }
+        onRows(ArtistSelectionListedRows(search: list.query.search, rowids: list.rowids))
     }
 }
 

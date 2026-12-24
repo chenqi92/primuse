@@ -268,6 +268,12 @@ extension LibraryListModel {
 
     var rowsRevision: Int64 { rows.revision }
 
+    /// 眼下列着的整列行号。
+    var rowids: ContiguousArray<Int32> {
+        _ = listGeneration
+        return rows.ids
+    }
+
     /// 离开页面休眠:停掉监听与在途分页请求,已物化项修剪到仅保留首屏前 `maxItems` 条,不占额外内存。
     func parkKeepingFirstPage(maxItems: Int = 256) {
         deactivate()

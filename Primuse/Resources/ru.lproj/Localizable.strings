@@ -5894,6 +5894,7 @@
 "server_playlist_append_partial_message %lld %lld" = "Добавлено песен: %1$lld. Ещё %2$lld не удалось сопоставить с треками на сервере, они не добавлены.";
 "server_playlist_removed_locally" = "Удалено из этого плейлиста только на этом устройстве.";
 "server_playlist_append_footer" = "Треки добавляются в плейлист на сервере. Чтобы удалить их, отредактируйте плейлист на сервере.";
+"playlist_add_songs_server_scope_format" = "Этот плейлист находится на сервере «%@». Добавить можно только песни с этого сервера.";
 
 // MARK: - Apple TV scraping
 "tv_scrape_match_title" = "Найти метаданные";

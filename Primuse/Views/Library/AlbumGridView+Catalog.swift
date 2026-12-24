@@ -284,7 +284,11 @@ extension LibraryCatalogBrowseList {
         warmHost: LibraryCatalogHost? = nil
     ) {
         isAway = false
-        guard next != key, next != pendingKey, next != failedKey else { return }
+        if next == key {
+            dropSupersededRead()
+            return
+        }
+        guard next != pendingKey, next != failedKey else { return }
         // 换了一组条件:旧的失败记录作废(回到那组条件时要能重读)。
         failedKey = nil
         if lastRequest?.key != next { failureCount = 0 }
@@ -319,6 +323,19 @@ extension LibraryCatalogBrowseList {
             warmHost?.warmPool.storeBrowseModel(model, for: next)
             if let previous, previous !== model { previous.deactivate() }
         }
+    }
+
+    /// 又回到正显示着的这组条件(查找词刚打就清掉):别的条件还在读、等着重读的都作废,不然它读完会盖上来,
+    /// 查找框空着、列的却是查到的那几项。
+    private func dropSupersededRead() {
+        guard pendingKey != nil || failedKey != nil else { return }
+        pendingTask?.cancel()
+        pendingTask = nil
+        pendingKey = nil
+        retryTask?.cancel()
+        retryTask = nil
+        failedKey = nil
+        failureCount = 0
     }
 
     /// 读失败之后用户点了重试:按同一组条件马上再读一次,失败的次数重新数。
