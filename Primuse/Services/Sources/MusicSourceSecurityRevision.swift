@@ -62,7 +62,9 @@ enum MusicSourceSecurityRevision {
     private static let stateFileName = "source_security_revisions.json"
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cachedState: PersistedState?
-    private static let unavailableRevision = UUID().uuidString
+    /// 没登记长期目录名的源在这个进程里用的临时目录名。登记由 `SourceManager` 做,电视上没有它,所以电视上的
+    /// 源都用这个;不改成长期的名字:电视换账号时不通知这里,固定下来会把旧账号的文件当成新账号的。
+    static let unavailableNamespace = SourceFileCacheLayout.unavailableNamespacePrefix + UUID().uuidString
 
     private static var stateURL: URL {
         #if os(tvOS)
@@ -92,10 +94,9 @@ enum MusicSourceSecurityRevision {
     static func cacheNamespace(for sourceID: String) -> String {
         lock.withLock {
             do {
-                return try loadStateIfNeeded().cacheNamespacesBySourceID[sourceID]
-                    ?? "unavailable-\(unavailableRevision)"
+                return try loadStateIfNeeded().cacheNamespacesBySourceID[sourceID] ?? unavailableNamespace
             } catch {
-                return "unavailable-\(unavailableRevision)"
+                return unavailableNamespace
             }
         }
     }
@@ -183,7 +184,7 @@ enum MusicSourceSecurityRevision {
                     // A missing/corrupt/unreadable state must never collapse to
                     // a previously trusted epoch. A per-process fail-closed
                     // value makes existing durable provenance mismatch.
-                    return "unavailable-\(unavailableRevision)"
+                    return unavailableNamespace
                 }
             }
         }
@@ -211,7 +212,7 @@ enum MusicSourceSecurityRevision {
                         try loadStateIfNeeded().effectiveRevision(for: source.id)
                     )
                 } catch {
-                    return "unavailable-\(unavailableRevision)"
+                    return unavailableNamespace
                 }
             }
         }

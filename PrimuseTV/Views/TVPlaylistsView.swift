@@ -254,6 +254,7 @@ struct TVPlaylistCard: View {
     @Environment(TVStore.self) private var store
     let playlist: TVPlaylist
     @State private var pendingMedleyIDs: [String]?
+    @State private var tapRead = TVTapRead()
     @State private var showsDetail = false
     @State private var showsRename = false
     @State private var showsDescription = false
@@ -320,7 +321,7 @@ struct TVPlaylistCard: View {
             .contextMenu {
                 TVDeferredMenuContent {
                     Button("medley_play_selection", systemImage: "shuffle") {
-                        Task { pendingMedleyIDs = await store.playlistTrackIDsOffTheMain(playlist) }
+                        tapRead.start { await store.playlistDetailIDs(playlist) } then: { pendingMedleyIDs = $0 }
                     }
                     .disabled(!store.canPlayMedley(playlist: playlist))
                     if store.canEditPlaylistDescription(playlist)
@@ -367,7 +368,7 @@ struct TVPlaylistCard: View {
         .onDisappear {
             if showsRename || showsDescription || showsDetail { onModalPresentationChanged(false) }
         }
-        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs, onStarted: action))
+        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedleyIDs, tapRead: tapRead, onStarted: action))
         .accessibilityLabel(Text(playlist.name))
         .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
     }
@@ -484,6 +485,7 @@ struct TVPlaylistNameView: View {
             .frame(width: 900, alignment: .leading)
             .tvPanel(radius: 22)
         }
+        // crash-pattern: allow swallowed-exit-command 正在保存时有意不让退出，存完就能退
         .onExitCommand { if !saving { dismiss() } }
         .task(id: serverID) {
             guard let serverID, editing == nil, navidrome == nil else { return }
@@ -763,6 +765,7 @@ private struct TVPlaylistDescriptionView: View {
             }.padding(40).frame(width: 1000).tvPanel(radius: 22)
         }
         .onAppear { text = store.library.playlist(id: playlist.id)?.descriptionText ?? "" }
+        // crash-pattern: allow swallowed-exit-command 正在保存时有意不让退出，存完就能退
         .onExitCommand { if !saving { dismiss() } }
     }
 }

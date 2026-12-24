@@ -66,10 +66,11 @@ struct TVMedleyButton: View {
     @Environment(TVStore.self) private var store
     // crash-pattern: allow song-id-collection-property 单张专辑/歌单/流派详情页触发串烧的有界 ID
     private let staticSongIDs: [String]?
-    private let resolveSongIDs: (() -> [String])?
+    private let resolveSongIDs: (@MainActor () async -> [String]?)?
     private let explicitAvailability: Bool?
     var onStarted: () -> Void = {}
     @State private var pendingIDs: [String]?
+    @State private var tapRead = TVTapRead()
 
     init(songIDs: [String], onStarted: @escaping () -> Void = {}) {
         self.staticSongIDs = songIDs
@@ -78,7 +79,8 @@ struct TVMedleyButton: View {
         self.onStarted = onStarted
     }
 
-    init(isAvailable: Bool, resolveSongIDs: @escaping () -> [String], onStarted: @escaping () -> Void = {}) {
+    /// `resolveSongIDs` 按下才读,nil 是目录此刻答不了(见 `TVTapRead`)。
+    init(isAvailable: Bool, resolveSongIDs: @escaping @MainActor () async -> [String]?, onStarted: @escaping () -> Void = {}) {
         self.staticSongIDs = nil
         self.resolveSongIDs = resolveSongIDs
         self.explicitAvailability = isAvailable
@@ -92,23 +94,26 @@ struct TVMedleyButton: View {
 
     var body: some View {
         TVPillButton(title: String(localized: "medley_play_selection"), systemImage: "rectangle.stack.badge.play") {
-            pendingIDs = resolveSongIDs?() ?? staticSongIDs ?? []
+            if let resolveSongIDs { tapRead.start(resolveSongIDs) { pendingIDs = $0 } } else { pendingIDs = staticSongIDs ?? [] }
         }
         .disabled(!canStart)
         .accessibilityIdentifier("tv.medley.start")
-        .modifier(TVMedleyConfirmation(pendingIDs: $pendingIDs, onStarted: onStarted))
+        .modifier(TVMedleyConfirmation(pendingIDs: $pendingIDs, tapRead: tapRead, onStarted: onStarted))
     }
 }
 
 struct TVMedleyConfirmation: ViewModifier {
     @Environment(TVStore.self) private var store
     @Binding var pendingIDs: [String]?
+    /// 这一页按下才读的那一份:离开这一页就作废。
+    var tapRead: TVTapRead?
     var onStarted: () -> Void = {}
     @State private var showsConfirmation = false
 
     func body(content: Content) -> some View {
         content
             .onAppear { _ = TVMedleyNetworkState.shared }
+            .onDisappear { tapRead?.cancel() }
             .onChange(of: pendingIDs) { _, ids in
                 guard let ids else { return }
                 if store.medleyNeedsDataUsageConfirmation(songIDs: ids) { showsConfirmation = true }

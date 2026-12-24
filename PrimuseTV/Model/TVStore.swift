@@ -1040,6 +1040,8 @@ final class TVStore {
     @ObservationIgnored private var credentialUsabilityMemoExpiry: TimeInterval = 0
     /// `refreshVisibilityOffMain()` 正在后台算的隐藏集合。
     @ObservationIgnored private var pendingOffMainHiddenSourceIDs: Set<String>?
+    /// 正等着它把停用的源藏起来的那个目录,见 `rereadOnceTheCatalogHidesDisabledSources()`。
+    @ObservationIgnored weak var catalogStillHidingSources: LibraryCatalogHost?
 
     // 局域网「扫码直传」接收端(绕开 iCloud)。二维码内容随端点就绪更新。
     @ObservationIgnored let configServer = TVConfigServer()
@@ -3365,17 +3367,15 @@ extension TVStore {
 
     /// 应用手机快照后重载,并把「TV 本机扫的、手机快照里没有的源」的歌合并回来,
     /// 避免整库覆盖冲掉 TV 扫描结果(song id 确定性派生,addSongs 自动去重)。
-    private func reloadMerging(before: [Song], installed plan: LibrarySnapshotSync.TVPayloadInstallPlan) async {
+    func reloadMerging(before: [Song], installed plan: LibrarySnapshotSync.TVPayloadInstallPlan) async {
         scanner.invalidateFnMusicClients()
         await library.reloadFromDiskInBackground()
         sourcesStore.reloadFromDisk()
-        let beforeCanonicalCount = library.catalogTotalSongCount()
-        if await canonicalizeLegacySongIDs() {
-            let afterCanonicalCount = library.catalogTotalSongCount()
-            if afterCanonicalCount < beforeCanonicalCount {
-                plog("TVStore: collapsed \(beforeCanonicalCount - afterCanonicalCount) phone-ID duplicates after sync")
-            }
-        }
+        // 快照里的歌装之前已经换成本机的 id,曲库不用再改;播放记录、队列和歌词照着认。
+        applySongIDReplacements(plan.replacedSongIDs, remapLibrary: false, lyrics: plan.replacedLyricsSongIDs)
+        plog("TVStore: snapshot named \(plan.replacedSongIDs.count) songs by another id; written once under this TV's own")
+        // 以前同步到一半留下的重复行收一次;平常两步都只读不写。
+        _ = await canonicalizeLegacySongIDs()
         await adoptTVSongIDsForLocallyScannedFiles(before: before)
         // 按批问哪些不在了,不在主线程上逐首点读;答不了就照旧整份补回(按 id 合并,已在的原样再写一次)。
         let absent = await library.absentSongIDsOutsideTheModel(among: before.lazy.map(\.id))
@@ -4124,6 +4124,7 @@ extension TVStore {
         library.catalogHost?.flushAuthoritativeWritesBriefly()
         rebuildLookupCaches()
         publishTopShelf()
+        rereadOnceTheCatalogHidesDisabledSources()
     }
 
     /// 资料库里不显示的源:停用 / 删除 / 电视端解析不了的类型(如 Mac 本机资料库)/
@@ -4330,11 +4331,6 @@ extension TVStore {
         let fromThis = allSongCountsBySource()[id] ?? 0
         let visibleFromThis = library.visibleSongCount(forSourceID: id)
         plog("🔀 TV setSourceEnabled \(id)→\(enabled); 该源歌曲 全量=\(fromThis) 可见=\(visibleFromThis); 总可见=\(library.catalogVisibleSongCount())")
-    }
-
-    /// 这个源在这台 Apple TV 上是否经 iCloud 同步。
-    func sourceSyncsViaICloud(_ id: String) -> Bool {
-        sourcesStore.syncsViaICloud(id)
     }
 
     /// 打开 / 关掉一个源在这台 Apple TV 上的 iCloud 同步(规则见 `SourcesStore.setSyncsViaICloud`)。
@@ -7080,12 +7076,14 @@ extension TVStore {
     /// 单曲所属专辑重建随机队列而丢失语音请求的范围与顺序。
     @discardableResult
     func playResolvedQueue(songIDs: [String], shuffled: Bool, startingAt songID: String? = nil,
-                           playlistID: String? = nil, preparedSongloft: Bool = false, book: Bool = false, resumeBook: Bool = false) -> Bool {
+                           playlistID: String? = nil, preparedSongloft: Bool = false, book: Bool = false, resumeBook: Bool = false,
+                           alreadyVisible: Bool = false) -> Bool {
         // 专辑 / 歌单 / 全部播放 / Siri 都从这里进:用户自己开始播放,挂着的深链作废。
         pendingDeepLink = nil
         guard !hasPendingSnapshotRecovery else { return false }
         if !preparedSongloft, prepareSongloftQueue(songIDs, playlistID: playlistID, shuffled: shuffled, selected: songID, book: book, resumeBook: resumeBook) { return true }
-        var resolved = songIDs.filter(isVisibleSong)
+        // `alreadyVisible`:刚在主线程外筛过(`visibleIDsOffTheMain`),几十万首不在这里逐首再查。
+        var resolved = alreadyVisible ? songIDs : songIDs.filter(isVisibleSong)
         guard !resolved.isEmpty else { return false }
         endMedley()
         // 随机时连着放的歌(#335)排在一起;整张列表随机(没点名哪一首)时, 列表里缺的那首
@@ -7193,15 +7191,6 @@ extension TVStore {
         } else {
             guard library.updatePlaylistDescription(id: playlist.id, description: text) else { throw CancellationError() }
         }
-    }
-
-    /// 全部播放 / 随机播放整个可见曲库(库多为散曲、没有真正专辑,所以播放范围用整库)。
-    @discardableResult
-    func playAll(shuffle: Bool) -> Bool {
-        // 整库播放是替人挑歌, 不含不喜欢的歌(#193)。
-        let disliked = library.dislikedSongIDs
-        let ids = disliked.isEmpty ? songIDs : songIDs.filter { !disliked.contains($0) }
-        return playResolvedQueue(songIDs: ids, shuffled: shuffle)
     }
 
     func next(isManualSkip: Bool = true) {
@@ -8856,12 +8845,10 @@ extension TVStore {
         } catch { plog("TV playback session restore failed: \(error.localizedDescription)") }
     }
 
-    nonisolated static func scanFileIdentity(_ song: Song) -> String {
-        [song.sourceID, song.filePath, song.cueSheetPath ?? "",
-         song.cueStartTime.map { String($0) } ?? ""].joined(separator: "\u{0}")
-    }
+    nonisolated static func scanFileIdentity(_ song: Song) -> String { TVSnapshotSongIDMatcher.fileIdentity(of: song) }
 
-    func applySongIDReplacements(_ replacements: [String: String], remapLibrary: Bool = true) {
+    /// `lyrics`:要把歌词也接过来的那些;不给就是全部。
+    func applySongIDReplacements(_ replacements: [String: String], remapLibrary: Bool = true, lyrics: [String: String]? = nil) {
         guard !replacements.isEmpty else { return }
         if remapLibrary { library.remapSongIDs(replacements) }
         PlayHistoryStore.shared.remapSongIDs(replacements)
@@ -8874,7 +8861,7 @@ extension TVStore {
         nowPlaying.songID = replacements[nowPlaying.songID] ?? nowPlaying.songID
         refreshUpNext()
         Task {
-            for (old, canonical) in replacements {
+            for (old, canonical) in lyrics ?? replacements {
                 await MetadataAssetStore.shared.preserveLyricsAlias(fromSongID: old, toSongID: canonical)
             }
         }
@@ -9219,12 +9206,12 @@ extension TVStore {
     @discardableResult
     func playMedley(songIDs: [String]) -> Bool {
         guard !hasPendingSnapshotRecovery else { return false }
-        var originals: [String: Song] = [:]
-        var slices: [String: Song] = [:]
+        var originals: [String: Song] = [:], slices: [String: Song] = [:]
         var ids: [String] = []
         var chosenRangeIDs: Set<String> = []
         let length = MedleySegmentPolicy.sliceLength(automatic: medleyAutomaticLength, seconds: medleySegmentSeconds)
-        for id in songIDs where originals[id] == nil {
+        for (examined, id) in songIDs.enumerated() where originals[id] == nil {
+            if TVMedleyBound.stops(examined: examined, accepted: ids.count) { break }
             guard let raw = library.song(id: id), canIncludeInMedley(raw) else { continue }
             let segment: MedleySegment?
             if medleyPrefersPlaybackRange, supportsPlaybackRange(for: raw),

@@ -1455,8 +1455,6 @@ struct TVImmersivePlayerView: View {
     private func restartLyricObservation() {
         lyricObservationTask?.cancel()
         lyricObservationTask = nil
-        galleryLoadTask?.cancel()
-        galleryLoadTask = nil
         guard presentationActivity.isRenderingActive, !isKaraokeActive else { return }
         // 进全屏、换歌、从队列回来时当场定好当前句，不带过渡。等观察任务头一回报要晚几帧，
         // 那几帧舞台会先摆出歌词第一行（不少 LRC 是「歌名 - 歌手」），再和真正的当前句叠着淡入淡出。

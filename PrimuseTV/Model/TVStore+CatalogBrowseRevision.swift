@@ -148,21 +148,22 @@ enum TVTabBarFocusTarget: Hashable {
 
 extension TVStore {
     /// 沉浸式播放页封面画廊的后台有界抽样（至多 `limit` 首），避免主线程同步扫描整库歌曲表。
-    func gallerySongsOffTheMain(excludingSongID currentID: String, limit: Int = 14) async -> [TVSong] {
+    /// nil:曲库目录此刻答不了(启动、扫描入库、重建分组)或任务取消了,不是「没有带封面的歌」。
+    func gallerySongsOffTheMain(excludingSongID currentID: String, limit: Int = 14) async -> [TVSong]? {
         guard limit > 0 else { return [] }
         let sampled: [Song]?
         if let reader = readableCatalogReader {
             sampled = try? await reader.read { dbCatalog in
-                Self.sampleGallerySongs(in: dbCatalog, excludingSongID: currentID, limit: limit)
+                try Self.sampleGallerySongs(in: dbCatalog, excludingSongID: currentID, limit: limit)
             }
         } else if let catalog = caughtUpCatalog {
             sampled = await Task.detached(priority: .userInitiated) {
-                Self.sampleGallerySongs(in: catalog, excludingSongID: currentID, limit: limit)
+                try? Self.sampleGallerySongs(in: catalog, excludingSongID: currentID, limit: limit)
             }.value
         } else {
             sampled = nil
         }
-        guard let sampled, !Task.isCancelled else { return [] }
+        guard let sampled, !Task.isCancelled else { return nil }
         let mapper = songMapper
         return sampled.map(mapper.map)
     }
@@ -171,15 +172,14 @@ extension TVStore {
         in catalog: LibraryCatalog,
         excludingSongID currentID: String,
         limit: Int
-    ) -> [Song] {
-        var eligibleCount = 0
-        try? catalog.forEachSong(.visibleMusic) { _, song in
-            if song.id != currentID,
-               !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                eligibleCount += 1
-            }
-            return true
+    ) throws -> [Song] {
+        // 每换一首歌、曲库每变一次都会来抽一遍:只在行号上挑,不把整个曲库的歌取出来两遍。
+        var eligible = try catalog.rowidsWithCover(.visibleMusic)
+        let current = try catalog.rowids(forIDs: [currentID]).compactMap { $0 }.first
+        if let current, let index = eligible.firstIndex(of: current) {
+            eligible.remove(at: index)
         }
+        let eligibleCount = eligible.count
         guard eligibleCount > 0 else { return [] }
         let cappedLimit = min(limit, eligibleCount)
         let seedText = currentID.isEmpty ? "primuse" : currentID
@@ -203,20 +203,7 @@ extension TVStore {
                 if wantedIndices.count == cappedLimit { break }
             }
         }
-        var byIndex: [Int: Song] = [:]
-        var currentEligibleIndex = 0
-        try? catalog.forEachSong(.visibleMusic) { _, song in
-            guard song.id != currentID,
-                  !(song.coverArtFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) else {
-                return true
-            }
-            if wantedSet.contains(currentEligibleIndex) {
-                byIndex[currentEligibleIndex] = song
-            }
-            currentEligibleIndex += 1
-            return byIndex.count < wantedIndices.count
-        }
-        return wantedIndices.compactMap { byIndex[$0] }
+        return try catalog.songs(rowids: wantedIndices.map { eligible[$0] })
     }
 }
 

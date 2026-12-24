@@ -433,6 +433,7 @@ private struct TVHomeSlice: View {
     @State private var loaded = false
     @State private var failed = false
     @State private var retry = 0
+    @State private var tapRead = TVTapRead()
 
     private struct Request: Hashable {
         let block: HomeFreeformBlock
@@ -516,6 +517,7 @@ private struct TVHomeSlice: View {
                 if !Task.isCancelled { failed = true }
             }
         }
+        .onDisappear { tapRead.cancel() }
     }
 
     @ViewBuilder private func layout(_ items: [TVHomeItem]) -> some View {
@@ -581,7 +583,7 @@ private struct TVHomeSlice: View {
             else { links.album(album, id) }
         case .playlist(let list):
             if play {
-                if store.play(playlist: list) { links.player() }
+                tapRead.play(list, in: store, started: links.player)
             } else { links.open(.playlist(list), id) }
         case .song(let song):
             let ids = items.compactMap { $0.song?.id }
@@ -747,6 +749,7 @@ struct TVHomeClassicHeroView: View {
     @Environment(TVStore.self) private var store
     @FocusState private var menuFocused: Bool
     @State private var pendingMedley: [String]?
+    @State private var tapRead = TVTapRead()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -799,7 +802,7 @@ struct TVHomeClassicHeroView: View {
         }
         .frame(minHeight: 420)
         .padding(.bottom, 10)
-        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, onStarted: openPlayer))
+        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, tapRead: tapRead, onStarted: openPlayer))
     }
 
     private func pullQuote(_ text: String) -> some View {
@@ -842,17 +845,18 @@ struct TVHomeClassicHeroView: View {
                 TVPillButton(title: String(localized: "album_pick_another"), systemImage: "arrow.triangle.2.circlepath",
                              action: { AlbumRecommendationService.shared.showAnother() })
                     .disabled(!AlbumRecommendationService.shared.canShowAnother)
-                TVHomeMoreMenu(focus: $menuFocused, pendingMedley: $pendingMedley, player: openPlayer) {
+                TVHomeMoreMenu(focus: $menuFocused, pendingMedley: $pendingMedley, tapRead: tapRead, player: openPlayer) {
                     Button("album_pick_dismiss", systemImage: "hand.thumbsdown") {
                         AlbumRecommendationService.shared.dismiss(albumID: pick.albumID)
                     }
                 }
             } else {
                 TVPillButton(title: PMString("ext.tv.home.playAll"), systemImage: "play.fill",
-                             action: { if store.playAll(shuffle: false) { openPlayer() } })
+                             action: { tapRead.playAll(in: store, shuffled: false, started: openPlayer) })
                 TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle",
-                             action: { if store.playAll(shuffle: true) { openPlayer() } })
-                TVMedleyButton(isAvailable: store.canPlayLibraryMedley, resolveSongIDs: { store.songIDs }, onStarted: openPlayer)
+                             action: { tapRead.playAll(in: store, shuffled: true, started: openPlayer) })
+                TVMedleyButton(isAvailable: store.canPlayLibraryMedley,
+                               resolveSongIDs: { await store.library.visibleMusicIDsOffTheMain() }, onStarted: openPlayer)
             }
         }
     }

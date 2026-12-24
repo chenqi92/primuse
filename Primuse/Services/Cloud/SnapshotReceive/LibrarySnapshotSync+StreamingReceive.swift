@@ -97,19 +97,29 @@ extension LibrarySnapshotSync {
         byteLimit: Int = .max,
         encoder: JSONEncoder = makeSnapshotEncoder()
     ) throws -> Data? {
-        var cleanHead = head
-        cleanHead.songs = []
-        let encodedHead = try encoder.encode(cleanHead)
-        guard encodedHead.count <= byteLimit - songBytes.count else { return nil }
-        let headReader = try TopLevelJSONArrayReader(data: encodedHead, key: "songs")
-        let prefix = Data(encodedHead[..<(headReader.arrayRange.lowerBound + 1)])
-        let suffix = Data(encodedHead[(headReader.arrayRange.upperBound - 1)...])
-        let output = LibraryCatalogExportOutput(head: prefix)
+        let envelope = try snapshotEnvelope(head: head, encoder: encoder)
+        guard envelope.prefix.count + envelope.suffix.count <= byteLimit - songBytes.count else { return nil }
+        let output = LibraryCatalogExportOutput(head: envelope.prefix)
         if !songBytes.isEmpty {
             output.append(songBytes)
         }
-        output.append(suffix)
+        output.append(envelope.suffix)
         return try output.finish()
+    }
+
+    /// 不带歌的快照编好后从 `"songs":[` 处分成前后两半,中间接各首歌的 JSON。
+    nonisolated static func snapshotEnvelope(
+        head: MusicLibrary.Snapshot,
+        encoder: JSONEncoder
+    ) throws -> (prefix: Data, suffix: Data) {
+        var cleanHead = head
+        cleanHead.songs = []
+        let encodedHead = try encoder.encode(cleanHead)
+        let headReader = try TopLevelJSONArrayReader(data: encodedHead, key: "songs")
+        return (
+            Data(encodedHead[..<(headReader.arrayRange.lowerBound + 1)]),
+            Data(encodedHead[(headReader.arrayRange.upperBound - 1)...])
+        )
     }
 
     nonisolated static func appendEncodedSongPage(

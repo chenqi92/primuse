@@ -260,20 +260,26 @@ struct TVTransferReceiveView: View {
 
 }
 
-private struct TVReceivedMusicView: View {
+struct TVReceivedMusicView: View {
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// 收到的歌在主线程外读(`CatalogPageContent`):刚收完歌还在入库时打开,body 里同步读要一直等目录。
+    @State private var page = CatalogPageContent<[Song]>()
 
-    private var songs: [Song] {
-        // crash-pattern: allow catalog-read-in-view-body 待改:刚收完歌、还在入库时打开会等目录;挪到主线程外读要补加载态
-        store.library.catalogScopedSongs(.source(TVLocalTransferSource.sourceID))
-    }
+    private var latestKey: CatalogPageKey { CatalogPageKey(TVLocalTransferSource.sourceID, library: store.library) }
 
     var body: some View {
-        // 这一行要过一遍整个曲库,同一次刷新里空判断和列表都要用,只算一次。
-        let songs = self.songs
+        let key = page.taskKey(latestKey)
+        let received = page.value(for: TVLocalTransferSource.sourceID)
+        let songs = received ?? []
         ZStack {
+            // 读歌的任务挂在底色上:跟着这一页来去,列表外面不多套一层。
             TVColor.bg.ignoresSafeArea()
+                .task(id: key) {
+                    await page.load(key, latest: { latestKey }) {
+                        await store.library.catalogScopedSongsOffTheMain(.source(TVLocalTransferSource.sourceID))
+                    }
+                }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     Text(TVTransferText.string("library")).tvFont(size: 38, weight: .bold, relativeTo: .title2)
@@ -284,7 +290,11 @@ private struct TVReceivedMusicView: View {
                             .foregroundStyle(focused ? TVColor.onBrand : TVColor.text)
                             .background(focused ? TVColor.brand : TVColor.surface, in: .rect(cornerRadius: 14))
                     }
-                    if songs.isEmpty { Text(TVTransferText.string("emptySelection")).foregroundStyle(TVColor.textMuted) }
+                    if received == nil {
+                        ProgressView().tint(TVColor.brand).frame(maxWidth: .infinity, minHeight: 300)
+                    } else if songs.isEmpty {
+                        Text(TVTransferText.string("emptySelection")).foregroundStyle(TVColor.textMuted)
+                    }
                     TVPagedList(songs, alignment: .leading, spacing: 24) { _, song, onFocusChanged in
                         TVFocusButton(scale: 1.01, lift: 0, action: {
                             if store.currentSongID == song.id { store.togglePlayPause() }

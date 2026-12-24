@@ -414,11 +414,8 @@ private struct SongBatchActionsModifier: ViewModifier {
                     ) { moreActions(includesAddToQueue: true) }
                 }
             }
-            .onExitCommand {
-                if selection.isActive {
-                    selection.deactivate()
-                }
-            }
+            // 没在多选时不接 Esc，留给外层的页面。
+            .onExitCommand(perform: selection.isActive ? { selection.deactivate() } : nil)
             .modifier(MacSongSelectAllShortcut(selection: selection, orderedIDs: orderedIDs))
         #endif
     }

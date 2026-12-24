@@ -90,6 +90,12 @@ extension LibrarySnapshotSync {
         let files: [URL: Data]
         let radioStationsToMerge: Data?
         let replacesRadioStations: Bool
+        /// 快照里的歌曲 id → 这台设备的 id,只含两边不同的;播放记录、队列照它认歌。
+        // crash-pattern: allow song-id-collection-property 一次安装内的对照表,只含两边 id 不同的歌,装完随计划一起放掉
+        var replacedSongIDs: [String: String] = [:]
+        /// 上面那些里,这份快照带来了歌词的。
+        // crash-pattern: allow song-id-collection-property 上面那张表里快照带了歌词的部分,歌词总量有上限
+        var replacedLyricsSongIDs: [String: String] = [:]
     }
 
     nonisolated func hasTVRadioStations(destinationDirectory: URL? = nil) -> Bool {
@@ -166,6 +172,8 @@ extension LibrarySnapshotSync {
     /// reconcile small user state, and append retained local songs without materializing `[Song]`.
     /// `excludedSourceIDs`: sources the TV keeps in its list but whose songs it cleared on this device
     /// (recently deleted, then cleared). Their songs are dropped from LAN and Cloud payloads alike.
+    /// A row for a file this device scanned itself, sent under the sender's id, is not written a second time:
+    /// the own row stays and everything in the snapshot that names the sender's id is renamed.
     nonisolated func prepareTVPayloadInstall(
         _ payload: LANSyncPayload,
         credentialReference: Data?,
@@ -201,11 +209,10 @@ extension LibrarySnapshotSync {
                 return nil
             }
             let mergedSourcesData: Data?
-            let knownSourceIDs: Set<String>
+            let knownSources: [MusicSource]
             if keepsExistingSources {
                 mergedSourcesData = nil
-                let existingSources = try localSourceData.map { try decoder.decode([MusicSource].self, from: $0) } ?? []
-                knownSourceIDs = Set(existingSources.map(\.id))
+                knownSources = try localSourceData.map { try decoder.decode([MusicSource].self, from: $0) } ?? []
             } else {
                 guard let sourcesGz = payload.sourcesGz,
                       let sourceData = Self.gunzip(sourcesGz, maxOutputBytes: Self.maxSourcesRawBytes),
@@ -215,13 +222,38 @@ extension LibrarySnapshotSync {
                           pinnedLocalSourceIDs: Self.deviceSettings(in: root).optedOutSourceIDs
                       ) else { return nil }
                 mergedSourcesData = merged.data
-                knownSourceIDs = Set(try decoder.decode([MusicSource].self, from: merged.data).map(\.id))
+                knownSources = try decoder.decode([MusicSource].self, from: merged.data)
             }
-            let admittedSourceIDs = knownSourceIDs.subtracting(excludedSourceIDs)
+            let admittedSourceIDs = Set(knownSources.map(\.id)).subtracting(excludedSourceIDs)
             let incomingReader = try TopLevelJSONArrayReader(data: incomingRaw, key: "songs")
             var incomingHead = try decoder.decode(MusicLibrary.Snapshot.self, from: incomingReader.objectWithEmptyArray())
 
             let effectivePageSize = max(1, pageSize)
+            let catalogForPreserved: LibraryCatalog?
+            if !preservingSourceIDs.isEmpty,
+               let preservingCatalogURL,
+               FileManager.default.fileExists(atPath: preservingCatalogURL.path) {
+                catalogForPreserved = try? LibraryCatalog(path: preservingCatalogURL.path)
+            } else {
+                catalogForPreserved = nil
+            }
+
+            var preservedIDs = Set(preservingSongs.lazy.map(\.id))
+            var ownSourceIDs = Set(preservingSongs.lazy.map(\.sourceID))
+            if let catalogForPreserved {
+                for sourceID in preservingSourceIDs.sorted() {
+                    try catalogForPreserved.forEachSongIdentity(.source(sourceID)) { _, songID, _ in
+                        preservedIDs.insert(songID)
+                        return true
+                    }
+                }
+                ownSourceIDs.formUnion(preservingSourceIDs)
+            }
+            var matcher = TVSnapshotSongIDMatcher(
+                sourceTypes: Dictionary(knownSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first }),
+                ownSourceIDs: ownSourceIDs
+            )
+
             var allIncomingIDs = Set<String>()
             var keptIncomingIDs = Set<String>()
             var droppedIncoming = false
@@ -235,6 +267,7 @@ extension LibrarySnapshotSync {
                         allIncomingIDs.insert(song.id)
                         if admittedSourceIDs.contains(song.sourceID) {
                             keptIncomingIDs.insert(song.id)
+                            matcher.note(song) { preservedIDs.contains($0) }
                         } else if !fromCloud, !keepsExistingSources, !excludedSourceIDs.contains(song.sourceID) {
                             return .rejected
                         } else {
@@ -251,54 +284,63 @@ extension LibrarySnapshotSync {
                 break
             }
 
-            let catalogForPreserved: LibraryCatalog?
-            if !preservingSourceIDs.isEmpty,
-               let preservingCatalogURL,
-               FileManager.default.fileExists(atPath: preservingCatalogURL.path) {
-                catalogForPreserved = try? LibraryCatalog(path: preservingCatalogURL.path)
-            } else {
-                catalogForPreserved = nil
-            }
-
-            var preservedIDs = Set(preservingSongs.map(\.id))
             var hasRetainedToAppend = preservingSongs.contains {
                 !keptIncomingIDs.contains($0.id) && admittedSourceIDs.contains($0.sourceID)
             }
+            if matcher.awaitsFiles { for song in preservingSongs { matcher.match(own: song) } }
             if let catalogForPreserved {
                 for sourceID in preservingSourceIDs.sorted() {
                     try catalogForPreserved.forEachSongIdentity(.source(sourceID)) { _, songID, _ in
-                        preservedIDs.insert(songID)
                         if !keptIncomingIDs.contains(songID), admittedSourceIDs.contains(sourceID) {
                             hasRetainedToAppend = true
                         }
-                        return true
+                        return !hasRetainedToAppend
+                    }
+                    guard matcher.awaitsFiles else { continue }
+                    try catalogForPreserved.forEachSongBatchInSource(sourceID, batchSize: effectivePageSize) { batch in
+                        for song in batch { matcher.match(own: song) }
+                        return matcher.awaitsFiles
                     }
                 }
             }
+            let replacedSongIDs = matcher.replacements
+            Self.renameSongIDs(in: &incomingHead, replacedSongIDs)
 
             if let existingLibraryData {
                 let existingReader = try TopLevelJSONArrayReader(data: existingLibraryData, key: "songs")
-                let existingHead = try decoder.decode(
+                var existingHead = try decoder.decode(
                     MusicLibrary.Snapshot.self,
                     from: existingReader.objectWithEmptyArray()
                 )
+                Self.renameSongIDs(in: &existingHead, replacedSongIDs)
                 Self.mergingSnapshotHeadUserState(
                     local: existingHead,
                     into: &incomingHead,
-                    locallyRetainedSongIDs: preservedIDs.subtracting(allIncomingIDs)
+                    locallyRetainedSongIDs: preservedIDs.subtracting(allIncomingIDs).subtracting(replacedSongIDs.values)
                 )
             }
 
             let finalLibraryData: Data
-            if droppedIncoming || hasRetainedToAppend {
-                let songOutput = LibraryCatalogExportOutput(head: Data())
+            if droppedIncoming || hasRetainedToAppend || !replacedSongIDs.isEmpty {
+                // 小状态已经定了,前半、歌、后半一遍写成;不先攒一份歌再整份抄一遍。
+                let envelope = try Self.snapshotEnvelope(head: incomingHead, encoder: encoder)
+                let songOutput = LibraryCatalogExportOutput(head: envelope.prefix)
+                var appendedIDs = keptIncomingIDs
                 var hasWrittenSong = false
                 var rewritePages = incomingReader.pages(maximumCount: effectivePageSize)
                 while true {
                     let hasMore: Bool = try autoreleasepool {
                         guard let pageData = try rewritePages.next() else { return false }
                         let decoded = try decoder.decode([Song].self, from: pageData)
-                        let kept = decoded.filter { admittedSourceIDs.contains($0.sourceID) }
+                        let kept = decoded.compactMap { song -> Song? in
+                            guard admittedSourceIDs.contains(song.sourceID) else { return nil }
+                            guard let id = replacedSongIDs[song.id] else { return song }
+                            // 本机扫到的那一行随后接上;来的这份不再写一遍。
+                            guard !preservedIDs.contains(id), appendedIDs.insert(id).inserted else { return nil }
+                            var renamed = song
+                            renamed.id = id
+                            return renamed
+                        }
                         try Self.appendEncodedSongPage(
                             kept,
                             to: songOutput,
@@ -310,7 +352,6 @@ extension LibrarySnapshotSync {
                     if !hasMore { break }
                 }
 
-                var appendedIDs = keptIncomingIDs
                 if !preservingSongs.isEmpty {
                     var start = 0
                     while start < preservingSongs.count {
@@ -346,20 +387,14 @@ extension LibrarySnapshotSync {
                     }
                 }
 
-                let rewrittenSongs = try songOutput.finish()
-                guard let spliced = try Self.spliceSnapshotHeadWithSongBytes(
-                    head: incomingHead,
-                    songBytes: rewrittenSongs,
-                    encoder: encoder
-                ) else { return nil }
-                finalLibraryData = spliced
+                songOutput.append(envelope.suffix)
+                finalLibraryData = try songOutput.finish()
             } else if existingLibraryData != nil {
                 let innerStart = incomingReader.arrayRange.lowerBound + 1
                 let innerEnd = incomingReader.arrayRange.upperBound - 1
-                let rawSongs = innerStart < innerEnd ? Data(incomingRaw[innerStart..<innerEnd]) : Data()
                 guard let spliced = try Self.spliceSnapshotHeadWithSongBytes(
                     head: incomingHead,
-                    songBytes: rawSongs,
+                    songBytes: innerStart < innerEnd ? incomingRaw[innerStart..<innerEnd] : Data(),
                     encoder: encoder
                 ) else { return nil }
                 finalLibraryData = spliced
@@ -383,9 +418,13 @@ extension LibrarySnapshotSync {
                 root: root,
                 hasExistingRadioStations: hasExistingRadioStations
             ) else { return nil }
+            var replacedLyricsSongIDs: [String: String] = [:]
             if let gz = payload.lyricsGz {
                 guard let raw = Self.gunzip(gz, maxOutputBytes: Self.maxLyricsBlobRawBytes) else { return nil }
                 let lyrics = try JSONDecoder().decode([String: String].self, from: raw)
+                replacedLyricsSongIDs = replacedSongIDs.filter {
+                    lyrics[MetadataAssetStore.shared.expectedLyricsFileName(for: $0.key)] != nil
+                }
                 for (name, encoded) in lyrics {
                     guard Self.isSafeLyricsFileName(name),
                           let destination = Self.safeChildURL(
@@ -395,13 +434,17 @@ extension LibrarySnapshotSync {
                           ),
                           let bytes = Data(base64Encoded: encoded),
                           bytes.count <= Self.maxSingleLyricsFileBytes else { return nil }
+                    // 每份快照都带着同样的歌词,没变的不重写。
+                    if (try? Data(contentsOf: destination, options: .mappedIfSafe)) == bytes { continue }
                     files[destination] = bytes
                 }
             }
             return TVPayloadInstallPlan(
                 files: files,
                 radioStationsToMerge: radio.radioStationsToMerge,
-                replacesRadioStations: radio.replacesRadioStations
+                replacesRadioStations: radio.replacesRadioStations,
+                replacedSongIDs: replacedSongIDs,
+                replacedLyricsSongIDs: replacedLyricsSongIDs
             )
         } catch {
             plog("TV snapshot transaction failed: \(error.localizedDescription)")

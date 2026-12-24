@@ -1,4 +1,5 @@
 import CloudKit
+import CryptoKit
 import Foundation
 import PrimuseKit
 import UIKit
@@ -299,6 +300,71 @@ final class StreamingSnapshotReceiveTests: XCTestCase {
         XCTAssertEqual(Set(installed.playlists.map(\.id)), ["phone-pl", "tv-local-pl"])
         XCTAssertEqual(installed.playlistSongIDs?["tv-local-pl"], [tvOnlySongs[0].id, tvOnlySongs[4].id])
         XCTAssertEqual(installed.deletedSongIdentities, ["nas-main:/removed-on-tv.flac"])
+    }
+
+    /// 接收端自己扫过的文件换了个 id 又在快照里出现:不附第二行,引用它的歌单、最近播放和封面改用接收端的 id。
+    func testTVPayloadInstallKeepsOneRowForAFileKnownUnderAnotherID() throws {
+        let dest = rootDirectory.appendingPathComponent("tv-own-rows", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        let server = MusicSource(id: "music-server", name: "Server", type: .daoliyu)
+        let drive = MusicSource(id: "cloud-drive", name: "Drive", type: .oneDrive)
+        let digest = { (value: String) in
+            SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        let phoneRows = (0..<8).map { index -> Song in
+            var song = Self.makeSong(index: index, sourceID: index < 5 ? server.id : drive.id)
+            song.id = index < 5 ? digest("server-item-\(index)") : "phone-path-\(index)"
+            return song
+        }
+        // 接收端有前四首服务器歌曲和两首网盘歌曲,另有一首只有它有。
+        var ownRows = [0, 1, 2, 3, 5, 6].map { index -> Song in
+            var song = phoneRows[index]
+            song.id = index < 5 ? String(song.id.prefix(32)) : "tv-file-\(index)"
+            song.genre = "own"
+            return song
+        }
+        ownRows.append(Self.makeSong(index: 40, sourceID: drive.id))
+        let catalogURL = dest.appendingPathComponent("library-catalog.sqlite")
+        try LibraryCatalog(path: catalogURL.path).apply(upserts: ownRows)
+
+        let assets = MetadataAssetStore.shared
+        var phone = MusicLibrary.Snapshot(songs: phoneRows, playlists: [
+            Playlist(id: "mix", name: "Mix", syncRevision: 3, pinnedSongIDs: [phoneRows[5].id]),
+        ])
+        phone.playlistSongIDs = ["mix": [phoneRows[0].id, phoneRows[5].id, phoneRows[4].id, phoneRows[7].id]]
+        phone.recentPlaybackSongIDs = [phoneRows[6].id, phoneRows[1].id]
+        phone.artworkCacheReferences = [assets.expectedCoverFileName(for: phoneRows[4].id): "cover"]
+        // 接收端的歌单还是旧版本,里面多一首手机已经去掉的歌:按手机的为准,不能因为 id 不同又加回来。
+        var local = MusicLibrary.Snapshot(songs: [], playlists: [Playlist(id: "mix", name: "Mix", syncRevision: 2)])
+        local.playlistSongIDs = ["mix": [ownRows[0].id, ownRows[2].id, ownRows[6].id]]
+        local.separateSongStore = true
+
+        let encoder = LibrarySnapshotSync.makeSnapshotEncoder()
+        for pageSize in [3, 100] {
+            let plan = try XCTUnwrap(LibrarySnapshotSync.shared.prepareTVPayloadInstall(
+                LANSyncPayload(
+                    libraryGz: try XCTUnwrap(LibrarySnapshotSync.gzip(Self.encodeSnapshot(phone))),
+                    sourcesGz: try XCTUnwrap(LibrarySnapshotSync.gzip(encoder.encode([server, drive])))
+                ),
+                credentialReference: nil, preservingCatalogURL: catalogURL, preservingSourceIDs: [server.id, drive.id],
+                localSources: [server, drive], existingLibraryData: try Self.encodeSnapshot(local),
+                hasExistingRadioStations: false, destinationDirectory: dest, pageSize: pageSize
+            ))
+            let installed = try Self.decodeSnapshot(
+                XCTUnwrap(plan.files[dest.appendingPathComponent("library-cache.json")])
+            )
+            let shortened = String(phoneRows[4].id.prefix(32))
+            // 接收端自己的行按源逐个接在后面。
+            let own = [4, 5, 6, 0, 1, 2, 3].map { ownRows[$0].id }
+            XCTAssertEqual(installed.songs.map(\.id), [shortened, phoneRows[7].id] + own)
+            XCTAssertEqual(installed.songs.filter { $0.genre == "own" }.count, 6)
+            XCTAssertEqual(plan.replacedSongIDs.count, 7)
+            XCTAssertEqual(installed.playlistSongIDs?["mix"],
+                           [ownRows[0].id, "tv-file-5", shortened, phoneRows[7].id, ownRows[6].id])
+            XCTAssertEqual(installed.playlists.first?.pinnedSongIDs, ["tv-file-5"])
+            XCTAssertEqual(installed.recentPlaybackSongIDs, ["tv-file-6", ownRows[1].id])
+            XCTAssertEqual(installed.artworkCacheReferences?[assets.expectedCoverFileName(for: shortened)], "cover")
+        }
     }
 
     // MARK: - 4. Streaming catalog import + portable artwork restoration

@@ -96,6 +96,14 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await self.store.library.whenReady()
+            Task.detached(priority: .background) {
+                let removed = SourceFileCacheLayout.removeAbandonedNamespaces(
+                    caches: FileManager.default.primuseDirectoryURL(for: .cachesDirectory),
+                    temporary: FileManager.default.temporaryDirectory,
+                    currentNamespace: MusicSourceSecurityRevision.unavailableNamespace
+                )
+                if removed > 0 { plog("🧹 TV removed \(removed) source cache folders left by earlier launches") }
+            }
             for _ in 0..<150 where !PodcastStore.shared.isLoaded {
                 try? await Task.sleep(for: .milliseconds(200))
             }
@@ -471,7 +479,9 @@ private struct TVWindowAppearanceModifier: ViewModifier {
                 if phase == .active { apply(preference) }
             }
             .task(id: activeScheme) {
-                guard let activeScheme, !Task.isCancelled else { return }
+                // 单元测试的宿主里不换:系统会弹「已更改图标」盖住整个 App,之后的界面用例都拿不到焦点。
+                guard let activeScheme, !Task.isCancelled,
+                      ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
                 await AppIconService.shared.syncTVIcon(to: activeScheme)
             }
     }

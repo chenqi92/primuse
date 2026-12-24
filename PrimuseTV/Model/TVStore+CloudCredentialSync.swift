@@ -35,6 +35,11 @@ enum TVCloudCredentialSyncSource {
 }
 
 extension TVStore {
+    /// 这个源在这台 Apple TV 上是否经 iCloud 同步。
+    func sourceSyncsViaICloud(_ id: String) -> Bool {
+        sourcesStore.syncsViaICloud(id)
+    }
+
     static let installedCredentialSnapshotTagKey = "tv.installedCredentialSnapshotTag"
     static let lastLANCredentialInstallKey = "tv.lastLANCredentialInstallAt"
 

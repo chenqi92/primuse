@@ -37,13 +37,16 @@ extension TVImmersivePlayerView {
         }
     }
 
+    /// 没读出来就隔一会儿再读,这期间留着上一份:当成「没有封面」的话画廊一直空着,到下次换歌才有。
     @MainActor
     func scheduleGallerySongsLoad() {
         let excludingSongID = store.nowPlaying.songID
         galleryLoadTask?.cancel()
         galleryLoadTask = Task { @MainActor in
-            let fetched = await store.gallerySongsOffTheMain(excludingSongID: excludingSongID, limit: 14)
-            guard !Task.isCancelled, store.nowPlaying.songID == excludingSongID else { return }
+            let fetched = await CatalogRetry.untilAnswered {
+                await store.gallerySongsOffTheMain(excludingSongID: excludingSongID, limit: 14)
+            }
+            guard let fetched, !Task.isCancelled, store.nowPlaying.songID == excludingSongID else { return }
             gallerySongs = fetched
         }
     }

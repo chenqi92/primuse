@@ -109,4 +109,50 @@ struct SourceFileCacheLayoutTests {
         #expect(!SourceFileCacheLayout.isStagedDeletion(entryName: "primuse-deleting-S1"))
         #expect(!SourceFileCacheLayout.isStagedDeletion(entryName: "S1"))
     }
+
+    /// 电视上每次启动换一个临时目录名,以前的都留在盘上。只删别的进程留下的那几个。
+    @Test func foldersLeftByEarlierLaunchesAreRemovedAndNothingElse() throws {
+        let fileManager = FileManager.default
+        let base = fileManager.temporaryDirectory.appendingPathComponent("abandoned-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: base) }
+        let caches = base.appendingPathComponent("Caches", isDirectory: true)
+        let temporary = base.appendingPathComponent("tmp", isDirectory: true)
+        let current = SourceFileCacheLayout.unavailableNamespacePrefix + UUID().uuidString
+        func abandoned() -> String { SourceFileCacheLayout.unavailableNamespacePrefix + UUID().uuidString }
+        @discardableResult
+        func file(_ root: URL, _ path: String) throws -> URL {
+            let url = root.appendingPathComponent(path)
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: url)
+            return url
+        }
+        let stale = [
+            try file(caches, "primuse_cloud_cache/drive/\(abandoned())/dlink_cache.json"),
+            try file(caches, "primuse_cloud_cache/drive/\(abandoned())/dlink_cache.json"),
+            try file(caches, "primuse_s3_cache/bucket/\(abandoned())/a.flac"),
+            try file(temporary, "primuse_media_server_cache_server/\(abandoned())/a.flac"),
+            try file(temporary, "primuse_upnp_cache/box/\(abandoned())/a.flac"),
+        ]
+        let kept = [
+            try file(caches, "primuse_cloud_cache/drive/\(current)/dlink_cache.json"),
+            try file(caches, "primuse_cloud_cache/drive/s0123abcd/dlink_cache.json"),
+            try file(caches, "primuse_cloud_cache/drive/unavailable-notes/a.txt"),
+            try file(caches, "primuse_cloud_cache/drive/\(abandoned())"),
+            try file(caches, "primuse_cloud_cache/\(abandoned())/other.json"),
+            try file(caches, "primuse_audio_cache/drive/\(abandoned())/a.flac"),
+            try file(caches, "Primuse/\(abandoned())/a.json"),
+        ]
+        let elsewhere = try file(base, "elsewhere/keep.txt")
+        let link = caches.appendingPathComponent("primuse_cloud_cache/drive/\(abandoned())")
+        try fileManager.createSymbolicLink(at: link, withDestinationURL: elsewhere.deletingLastPathComponent())
+
+        #expect(SourceFileCacheLayout.removeAbandonedNamespaces(
+            caches: caches, temporary: temporary, currentNamespace: current
+        ) == stale.count)
+        for url in stale { #expect(!fileManager.fileExists(atPath: url.deletingLastPathComponent().path)) }
+        for url in kept + [elsewhere] { #expect(fileManager.fileExists(atPath: url.path), "\(url.path)") }
+        #expect(SourceFileCacheLayout.removeAbandonedNamespaces(
+            caches: caches, temporary: temporary, currentNamespace: current
+        ) == 0)
+    }
 }

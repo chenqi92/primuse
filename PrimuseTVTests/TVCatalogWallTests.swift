@@ -26,7 +26,7 @@ final class TVCatalogWallTests: XCTestCase {
         let sources = SourcesStore(storageDirectoryURL: directory)
         let source = MusicSource(id: "tv-wall-source", name: "Fixture", type: .local)
         try sources.addDurably(source)
-        let disabled = MusicSource(id: "tv-wall-disabled", name: "Disabled", type: .local)
+        let disabled = MusicSource(id: "tv-wall-disabled", name: "Disabled", type: .local, isEnabled: false)
         if withDisabledSource { try sources.addDurably(disabled) }
         let library = MusicLibrary(
             disabledSourceIDs: withDisabledSource ? [disabled.id] : [],
@@ -851,6 +851,130 @@ extension TVCatalogWallTests {
         XCTAssertEqual(search.albums.map(\.id), [albumID])
         XCTAssertEqual(search.songs.map(\.song.id), [song.id])
 
+        await library.stopCatalogMirror()
+    }
+
+    /// 由测试决定什么时候答的读。
+    @MainActor
+    private final class HeldReads {
+        private var waiting: [String: CheckedContinuation<[String]?, Never>] = [:]
+        var answered: [String] = []
+        var count = 0
+
+        func read(_ name: String) async -> [String]? { await withCheckedContinuation { waiting[name] = $0 } }
+        func read(answeringAt turn: Int) -> [String]? { count += 1; return count == turn ? ["late"] : nil }
+
+        func answer(_ name: String) async {
+            for _ in 0..<500 where waiting[name] == nil { try? await Task.sleep(for: .milliseconds(2)) }
+            waiting.removeValue(forKey: name)?.resume(returning: [name])
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// 卡片按下才读歌:只有最后按的那一下、而且还停在那一页时才算数,迟到的不开播也不打开页面。
+    func testLateAnswerCountsOnlyForTheLatestTapOnThePageStillInFront() async throws {
+        let pages = TVPlayerPresentationCenter(), reads = HeldReads(), album = UUID()
+        pages.pushHost(UUID())
+        let shelf = TVTapRead(pages: pages), wall = TVTapRead(pages: pages)
+        func tap(_ page: TVTapRead, _ name: String) { page.start { await reads.read(name) } then: { reads.answered += $0 } }
+        tap(shelf, "first")
+        tap(shelf, "second")
+        tap(wall, "third")
+        for name in ["second", "first"] { await reads.answer(name) }
+        XCTAssertEqual(reads.answered, [], "another tap replaced them, on this page or on another one")
+        await reads.answer("third")
+        XCTAssertEqual(reads.answered, ["third"])
+        tap(wall, "left")
+        wall.cancel()
+        await reads.answer("left")
+        tap(wall, "covered")
+        pages.pushHost(album)
+        await reads.answer("covered")
+        XCTAssertEqual(reads.answered, ["third"], "the page was left, or another page covers it")
+        tap(wall, "uncovered")
+        pages.popHost(album)
+        await reads.answer("uncovered")
+        XCTAssertEqual(reads.answered, ["third", "uncovered"], "a page closing underneath the tap changes nothing")
+        tap(wall, "player")
+        pages.present()
+        await reads.answer("player")
+        tap(shelf, "in player")
+        await reads.answer("in player")
+        XCTAssertEqual(reads.answered, ["third", "uncovered", "in player"])
+    }
+
+    func testTapKeepsTryingBrieflyAndNeverTakesNoAnswerForNoSongs() async throws {
+        let log = HeldReads()
+        let slot = TVTapRead(pages: TVPlayerPresentationCenter(), tries: 4, delay: { _ in .milliseconds(1) })
+        slot.start { log.read(answeringAt: 3) } then: { log.answered += $0 }
+        for _ in 0..<500 where log.answered.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        XCTAssertEqual(log.answered, ["late"])
+        XCTAssertEqual(log.count, 3)
+        slot.start { log.read(answeringAt: 0) } then: { log.answered += $0 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(log.count, 7, "it stops asking")
+        XCTAssertEqual(log.answered, ["late"], "and stays on the page without calling it empty")
+        XCTAssertEqual((1...6).map(TVTapRead.pace), [250, 500, 1000, 2000, 2000, 2000].map { Duration.milliseconds($0) })
+    }
+
+    /// 流派、整库的歌在主线程外读:与同步读的同一份,超过 5,000 首也不截断;停用的源、本机移除的不在里面;
+    /// 目录答不了是 nil。等的时候离开了就不开播。
+    func testTappedCollectionsReadTheSameSongsOffTheMainAndPlayOnlyWhileStillWanted() async throws {
+        let fixture = try await makeFixture(withDisabledSource: true)
+        defer { fixture.cleanup() }
+        let library = fixture.library, store = fixture.store
+        library.addSongs((0..<5460).map { index in
+            Song(id: "drift-\(index)", title: "Paper Tide \(index)", albumTitle: "Low Water", artistName: "Mira Vale",
+                 duration: 180, fileFormat: .flac, filePath: "/Drift/\(index).flac",
+                 sourceID: index % 26 == 25 ? "tv-wall-disabled" : "tv-wall-source", genre: "Drift")
+        }, affectedSourceIDs: ["tv-wall-source", "tv-wall-disabled"])
+        await library.waitForCatalogMirror()
+        let genres = try await library.loadCatalogGenres()
+        for genre in genres where genre.name != "Drift" {
+            let ids = await library.genreSongIDsOffTheMain(genre.id)
+            XCTAssertEqual(ids, library.genreSongs(genre.id).map(\.id), genre.name)
+        }
+        let everything = await library.visibleMusicIDsOffTheMain()
+        XCTAssertEqual(everything, store.songIDs)
+        let drift = try XCTUnwrap(genres.first { $0.name == "Drift" }).id
+        XCTAssertEqual(library.genreSongs(drift).count, 5000)
+        store.sourcesStore.setEnabledOnThisDevice("tv-wall-source", false)
+        library.updateDisabledSourceIDs(["tv-wall-source", "tv-wall-disabled"])
+        let disabled = await library.visibleIDsOffTheMain(["drift-0", "drift-1"])
+        XCTAssertEqual(disabled, [], "the source was turned off a moment ago")
+        store.sourcesStore.setEnabledOnThisDevice("tv-wall-source", true)
+        library.updateDisabledSourceIDs(["tv-wall-disabled"])
+        await library.waitForCatalogMirror()
+        let removed = try XCTUnwrap(library.song(id: "drift-3"))
+        _ = try library.removeSongsFromThisDevice([removed])
+        let expected = (0..<5460).filter { $0 % 26 != 25 && $0 != 3 }.map { "drift-\($0)" }
+        let ids = await library.genreSongIDsOffTheMain(drift)
+        XCTAssertEqual(ids, expected)
+        let host = try XCTUnwrap(library.catalogHost)
+        host.mirror.setReadable(false)
+        for _ in 0..<500 where host.revisions.isReadable { try await Task.sleep(for: .milliseconds(10)) }
+        host.revisions.setReadable(true)
+        let unanswered = await library.genreSongIDsOffTheMain(drift)
+        XCTAssertNil(unanswered, "a catalogue that cannot answer is not an empty genre")
+
+        var started = 0
+        let slot = TVTapRead(pages: TVPlayerPresentationCenter(), tries: 1000, delay: { _ in .milliseconds(5) })
+        slot.play(expected, in: store, shuffled: false, startingAt: "drift-5100") { started += 1 }
+        slot.cancel()
+        slot.playAll(in: store, shuffled: false) { started += 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        slot.cancel()
+        host.mirror.setReadable(true)
+        for _ in 0..<500 where !host.revisions.isReadable { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(started, 0)
+        XCTAssertNil(store.currentSongID, "the page was left before the catalogue answered")
+        slot.play(expected, in: store, shuffled: false, startingAt: "drift-5100") { started += 1 }
+        for _ in 0..<1000 where started == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(started, 1)
+        XCTAssertEqual(store.currentSongID, "drift-5100")
+        store.pausePlayback()
+        store.engine.stop()
         await library.stopCatalogMirror()
     }
 }

@@ -69,6 +69,7 @@ struct TVHomeSpotlight: View {
     @State private var selectedChartSlideID: String?
     @State private var visible = false
     @State private var pendingMedley: [String]?
+    @State private var tapRead = TVTapRead()
     @FocusState private var menuFocused: Bool
     @FocusState private var stageFocus: String?
     @Namespace private var spotlightScope
@@ -214,7 +215,7 @@ struct TVHomeSpotlight: View {
             moveRecommendation(by: 1, candidates: recommendationIDs, current: album.id)
         })
         .onChange(of: snapshot.hero.id) { _, _ in selectedAlbum = nil }
-        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, onStarted: links.player))
+        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, tapRead: tapRead, onStarted: links.player))
     }
 
     // MARK: - 听歌榜优先：封面与排行
@@ -357,7 +358,7 @@ struct TVHomeSpotlight: View {
             moveChart(by: 1, slideIDs: chartSlides.map(\.id), current: activeSlide.id)
         })
         .onChange(of: chartsBoard?.period) { _, _ in selectedChartSlideID = nil }
-        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, onStarted: links.player))
+        .modifier(TVMedleyConfirmation(pendingIDs: $pendingMedley, tapRead: tapRead, onStarted: links.player))
     }
 
     // MARK: - 信息胶囊与动作栏
@@ -396,8 +397,8 @@ struct TVHomeSpotlight: View {
                     if store.playResolvedQueue(songIDs: store.albumPlaybackSongIDs(albumID), shuffled: false) {
                         links.player()
                     }
-                } else if store.playAll(shuffle: false) {
-                    links.player()
+                } else {
+                    tapRead.playAll(in: store, shuffled: false, started: links.player)
                 }
             }
             .accessibilityIdentifier("tv.home.play")
@@ -430,8 +431,8 @@ struct TVHomeSpotlight: View {
                 let queue = chartPlayQueue(for: slide)
                 if !queue.isEmpty {
                     if store.playResolvedQueue(songIDs: queue, shuffled: false) { links.player() }
-                } else if store.playAll(shuffle: false) {
-                    links.player()
+                } else {
+                    tapRead.playAll(in: store, shuffled: false, started: links.player)
                 }
             }
             .accessibilityIdentifier("tv.home.play")
@@ -476,7 +477,7 @@ struct TVHomeSpotlight: View {
     }
 
     private func moreMenu(pick: AlbumRecommendation?, chartSlide: TVHomeChartSlide?) -> some View {
-        TVHomeMoreMenu(focus: $menuFocused, pendingMedley: $pendingMedley, player: links.player) {
+        TVHomeMoreMenu(focus: $menuFocused, pendingMedley: $pendingMedley, tapRead: tapRead, player: links.player) {
             if let chartSlide, let chartsBoard {
                 Button(chartSlide.category.chartTitle, systemImage: "list.number") {
                     links.open(.ranking(chartsBoard.period, chartSlide.category), "home.more")
@@ -617,6 +618,8 @@ struct TVHomeMoreMenu<Content: View>: View {
     @Environment(TVStore.self) private var store
     let focus: FocusState<Bool>.Binding
     @Binding var pendingMedley: [String]?
+    /// 归放这个菜单的那一页管:离开那一页就作废。
+    let tapRead: TVTapRead
     let player: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -624,10 +627,10 @@ struct TVHomeMoreMenu<Content: View>: View {
         Menu {
             TVDeferredMenuContent {
                 Button(PMString("ext.tv.home.shuffle"), systemImage: "shuffle") {
-                    if store.playAll(shuffle: true) { player() }
+                    tapRead.playAll(in: store, shuffled: true, started: player)
                 }
                 Button("medley_play_selection", systemImage: "waveform.path.ecg") {
-                    pendingMedley = store.songIDs
+                    tapRead.start { await store.library.visibleMusicIDsOffTheMain() } then: { pendingMedley = $0 }
                 }
                 .disabled(!store.canPlayLibraryMedley)
                 content()

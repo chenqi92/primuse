@@ -1055,10 +1055,10 @@ final class TVSourceScanner {
     @ObservationIgnored var catalogDriftObserved = false
     @ObservationIgnored var audiobookEventHints: [String: Set<String>] = [:]
     @ObservationIgnored var songloftBaselines: [String: TVSongloftBaseline] = [:]
-    private let metadataInspections: TVMetadataInspectionStore
+    let metadataInspections: TVMetadataInspectionStore
     @ObservationIgnored var readingEnvironment: (Bool) -> MetadataReadingEnvironment
-    @ObservationIgnored private let readingMode: () -> MetadataReadingMode
-    @ObservationIgnored private let readMetadata: @Sendable (
+    @ObservationIgnored let readingMode: () -> MetadataReadingMode
+    @ObservationIgnored let readMetadata: @Sendable (
         Song, SidecarDirectoryIndex<TVDirEntry>, TVMetadataReaderPool
     ) async -> TVMetadataEnrichmentResult
     @ObservationIgnored private var metadataScheduler: MetadataReadScheduler<Int, TVMetadataEnrichmentResult>?
@@ -1346,46 +1346,6 @@ extension TVSourceScanner {
             onSkeletonBatch: onSkeletonBatch,
             onMetadataBatch: onMetadataBatch
         )
-    }
-
-    func prepareDeferredMetadata(sourceID: String, index: [String: SourceSyncIndexedItem]) async {
-        await metadataInspections.observeCommittedIndex(sourceID: sourceID, index: index)
-    }
-
-    /// Inventory already contains sidecar references; no directory walk is needed here.
-    @discardableResult
-    func enrichDeferredMetadata(
-        songs: [Song], source: MusicSource, credential: SourceCredential?,
-        apply: @escaping TVScanBatchHandler
-    ) async throws -> Set<String> {
-        let pool = TVMetadataReaderPool(source: source, credential: credential)
-        var batch: [Song] = []
-        var failedIDs: Set<String> = []
-        do {
-            for song in songs {
-                try Task.checkCancellation()
-                if await metadataInspections.isCurrent(song) { continue }
-                let result = await readMetadata(song, SidecarDirectoryIndex<TVDirEntry>([]), pool)
-                try Task.checkCancellation()
-                if result.status != .enriched || !result.inspectionComplete { failedIDs.insert(song.id) }
-                if result.status == .enriched {
-                    batch.append(result.song)
-                    await metadataInspections.record(result.song, complete: result.inspectionComplete)
-                }
-                if batch.count >= 16 {
-                    try await apply(batch)
-                    batch.removeAll(keepingCapacity: true)
-                }
-            }
-            if !batch.isEmpty { try await apply(batch) }
-            await metadataInspections.flush()
-            await pool.closeAll()
-            return failedIDs
-        } catch {
-            await metadataInspections.flush()
-            await pool.closeAll()
-            throw error
-        }
     }
 
     /// Temporary source-compatibility wrapper for callers migrating to the
@@ -3229,7 +3189,7 @@ extension TVSourceScanner {
         return (byID, byLocation)
     }
 
-    private nonisolated static func processCPUTime() -> TimeInterval? {
+    nonisolated static func processCPUTime() -> TimeInterval? {
         var usage = rusage()
         guard getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
         return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)

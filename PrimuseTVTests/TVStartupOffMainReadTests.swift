@@ -13,7 +13,7 @@ import XCTest
 final class TVStartupOffMainReadTests: XCTestCase {
     private static let sourceID = "tv-offmain-source"
 
-    private struct Fixture {
+    struct Fixture {
         let library: MusicLibrary
         let store: TVStore
         let directory: URL
@@ -21,7 +21,7 @@ final class TVStartupOffMainReadTests: XCTestCase {
         let cleanup: () -> Void
     }
 
-    private func makeFixture(songs: [Song]) async throws -> Fixture {
+    func makeFixture(songs: [Song]) async throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TVStartupOffMainReadTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -51,7 +51,7 @@ final class TVStartupOffMainReadTests: XCTestCase {
     }
 
     /// 每张专辑一位艺人、四首歌(同名专辑不同艺人会被合并成一张,专辑数随分组整理变,这里不要它)。
-    private func musicSongs(_ count: Int, prefix: String = "music") -> [Song] {
+    func musicSongs(_ count: Int, prefix: String = "music") -> [Song] {
         (0..<count).map { index in
             Song(
                 id: "\(prefix)-\(index)", title: "Track \(index)", albumTitle: "Album \(index / 4)",
@@ -878,6 +878,51 @@ final class TVStartupOffMainReadTests: XCTestCase {
         XCTAssertEqual(noMusicCount, 0)
         XCTAssertFalse(spokenStore.canPlayLibraryMedley)
         await spokenOnly.library.stopCatalogMirror()
+    }
+
+    /// 目录正忙时停用音乐源:页面先重读的那一遍,停用的源的歌还在。目录把它们藏起来之后还要再重读一遍,
+    /// 不然首页区块和智能歌单卡片一直留着停用的源。
+    func testPagesRereadAfterABusyCatalogHidesADisabledSource() async throws {
+        let fixture = try await makeFixture(songs: musicSongs(4))
+        defer { fixture.cleanup() }
+        let library = fixture.library
+        let store = fixture.store
+        let second = MusicSource(id: "tv-offmain-second", name: "Second", type: .local)
+        try store.sourcesStore.addDurably(second)
+        library.addSongs((0..<3).map { index in
+            Song(id: "second-\(index)", title: "Second \(index)", albumTitle: "Second", artistName: "Someone",
+                 trackNumber: index + 1, duration: 200, fileFormat: .flac, filePath: "/Second/\(index).flac", sourceID: second.id)
+        }, affectedSourceIDs: [second.id])
+        let date = Date(timeIntervalSince1970: 1_790_000_000)
+        library.applyRemoteSmartPlaylist(SmartPlaylist(id: "tv-offmain-smart", name: "Everything", createdAt: date, updatedAt: date))
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        store.refreshVisibility()
+        try await waitForSmartPlaylistCount(7, in: store)
+
+        // 目录的工作队列被占着。放行有上限:万一主线程上有人同步等它,用例失败而不是一直挂着。
+        let mirror = try XCTUnwrap(library.catalogHost).mirror
+        let release = DispatchSemaphore(value: 0)
+        mirror.workQueue.async { _ = release.wait(timeout: .now() + .seconds(20)) }
+        store.setSourceEnabled(second.id, false)
+        XCTAssertTrue(mirror.stillShowsDisabledSources, "fixture: the catalog is still busy")
+        XCTAssertEqual(store.smartPlaylists.first?.count, 7, "fixture: the page reread before the source was hidden")
+        let revision = store.libraryContentRevision
+
+        release.signal()
+        try await waitForSmartPlaylistCount(4, in: store)
+        XCTAssertGreaterThan(store.libraryContentRevision, revision, "home sections reread only when this moves")
+        XCTAssertFalse(mirror.stillShowsDisabledSources)
+        XCTAssertNil(store.catalogStillHidingSources)
+        await library.stopCatalogMirror()
+    }
+
+    private func waitForSmartPlaylistCount(_ count: Int, in store: TVStore, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while store.smartPlaylists.first?.count != count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(store.smartPlaylists.first?.count, count, line: line)
     }
 }
 #endif

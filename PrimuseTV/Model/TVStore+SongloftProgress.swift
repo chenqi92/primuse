@@ -3,13 +3,6 @@ import Foundation
 import PrimuseKit
 
 extension TVStore {
-    @discardableResult
-    func play(playlist: TVPlaylist) -> Bool {
-        let ids = playlistTrackIDs(playlist)
-        let excluded = playlist.id == MusicLibrary.dislikedSongsPlaylistID ? [] : library.dislikedSongIDs
-        return playResolvedQueue(songIDs: ids.skippingDisliked(excluded), shuffled: shuffleEnabled, playlistID: playlist.id)
-    }
-
     /// Only an explicit playlist or a book on the shelf owns a progress cursor.
     func prepareSongloftQueue(_ ids: [String], playlistID: String?, shuffled: Bool, selected: String?,
                               book: Bool, resumeBook: Bool) -> Bool {

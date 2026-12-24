@@ -418,15 +418,21 @@ extension LibraryCatalogMirror {
         let existingIDs = try catalog.readingOneVersion { try $0.songIDSet(.everything) }.value
         let stale = existingIDs.subtracting(songs.map(\.id))
         if !stale.isEmpty { _ = try catalog.apply(upserts: [], deletingIDs: stale) }
+        var inserted = 0, updated = 0, unchanged = 0
         let step = max(1, chunkSize)
         let total = songs.count
         for start in stride(from: 0, to: total, by: step) {
             let end = min(total, start + step)
             try autoreleasepool {
-                _ = try catalog.apply(upserts: Array(songs[start..<end]))
+                let summary = try catalog.apply(upserts: Array(songs[start..<end]))
+                inserted += summary.insertedRowids.count
+                updated += summary.updatedRowids.count
+                unchanged += summary.unchangedCount
             }
             onProgress?(end, total, .importingSongs)
         }
+        // 没变的行不写盘。装一次快照写多少,看前三个数。
+        plog("📚 catalog replaced: inserted=\(inserted) updated=\(updated) deleted=\(stale.count) unchanged=\(unchanged)")
         if try catalog.groupingNeedsRebuild {
             onProgress?(total, total, .rebuildingGroups)
             try catalog.rebuildGrouping()

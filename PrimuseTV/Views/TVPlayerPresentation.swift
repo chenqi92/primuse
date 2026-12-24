@@ -75,6 +75,19 @@ extension TVPlayerPresentationCenter {
         isPresented && presenterID == hostID
     }
 
+    /// 某一刻开着哪几层整页,播放页开着的话是哪一次弹出的。
+    struct Layers {
+        fileprivate let hosts: [UUID]
+        fileprivate let player: UUID?
+    }
+
+    var layers: Layers { Layers(hosts: stack.hosts, player: stack.isPresented ? sessionID : nil) }
+
+    /// 从那一刻起又盖上来了别的整页或播放页:那时按下的那一页已经不在眼前。只是收掉了几层不算。
+    func isCovered(since before: Layers) -> Bool {
+        stack.hosts.contains { !before.hosts.contains($0) } || (stack.isPresented && sessionID != before.player)
+    }
+
     /// 把栈里的状态抄到被观察的属性上;值没变就不写,免得读它的视图白白重算。
     private func publish() {
         if isPresented != stack.isPresented { isPresented = stack.isPresented }

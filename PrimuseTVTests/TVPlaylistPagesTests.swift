@@ -308,8 +308,8 @@ final class TVPlaylistPagesTests: XCTestCase {
             XCTAssertEqual(list.earlier, running, "Pressing while it runs does not start another")
             let movedOn = try await list.run()
             XCTAssertFalse(movedOn)
-            XCTAssertEqual(list.pauses, 9)
-            XCTAssertEqual(list.steps, ["scroll 4969", "focus 4969", "scroll 4969", "focus 4969", "scroll 4969", "focus 4969"])
+            XCTAssertEqual(list.pauses, 3 * TVPlaylistEarlierRow.Transfer.attempts)
+            XCTAssertEqual(list.steps, (0..<TVPlaylistEarlierRow.Transfer.attempts).flatMap { _ in ["scroll 4969", "focus 4969"] })
             XCTAssertNil(list.earlier.transfer, "Nothing keeps running while focus rests on the row")
             list.press()
             XCTAssertNotEqual(list.earlier.transfer, running.transfer, "A retry has to run again")
@@ -329,7 +329,7 @@ final class TVPlaylistPagesTests: XCTestCase {
     }
 
     func testTransferNeverTakesFocusBackOnceItHasMovedOn() async throws {
-        for pause in 1...9 {
+        for pause in 1...(3 * TVPlaylistEarlierRow.Transfer.attempts) {
             let list = EarlierRowDriver(revealing: 5_000, count: 20_001)
             list.arrive(fromRow: true)
             let movedOn = try await list.run(leavingAtPause: pause)

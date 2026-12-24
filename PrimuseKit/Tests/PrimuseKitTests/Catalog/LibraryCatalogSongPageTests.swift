@@ -4,6 +4,28 @@ import Testing
 
 @Suite("Library catalog song pages")
 struct LibraryCatalogSongPageTests {
+    @Test("Rows with a cover are the streamed songs that have one, in library order")
+    func rowsWithCoverMatchStreaming() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("catalog-covers-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalog = try LibraryCatalog(path: directory.appendingPathComponent("c.sqlite").path)
+        var rng = CatalogTestRandom(seed: 5_302)
+        var songs = (0..<400).map { CatalogSongFactory.randomSong(&rng, index: $0, exotic: false).withoutAppliedPlaybackRange }
+        for index in songs.indices { songs[index].coverArtFileName = index % 3 == 0 ? nil : (index % 5 == 0 ? "" : "cover-\(index).jpg") }
+        try catalog.apply(upserts: songs)
+        try catalog.setSourceEnabled(false, sourceID: "src-nas")
+        for scope in [LibrarySongScope.everything, .visible, .visibleMusic] {
+            var expected: [Int32] = []
+            try catalog.forEachSong(scope) { rowid, song in
+                if song.coverArtFileName?.isEmpty == false { expected.append(rowid) }
+                return true
+            }
+            #expect(!expected.isEmpty)
+            #expect(Array(try catalog.rowidsWithCover(scope)) == expected)
+        }
+    }
+
     @Test("Pages walk the same rows in the same order as the streaming visit, per scope")
     func pagesMatchStreaming() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("catalog-pages-\(UUID().uuidString)")

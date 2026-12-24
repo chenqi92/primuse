@@ -11,7 +11,7 @@ enum TVDiscoveryText {
 struct TVBrowseDestination: Identifiable {
     let id: String
     let title: String
-    // crash-pattern: allow song-id-collection-property 单个流派或环境音详情页的有界曲目 ID 列表
+    // crash-pattern: allow song-id-collection-property 正打开的那一个流派、榜单或环境音的歌,只存 id,关掉这一页就放掉
     let songIDs: [String]
     /// 环境音那一份:每段单独循环着放,不给随机与串烧。
     var isAmbient = false
@@ -25,6 +25,7 @@ struct TVSongCollectionView: View {
     var openPlayer: () -> Void = {}
 
     @FocusState private var focusedSongID: String?
+    @State private var tapRead = TVTapRead()
 
     var body: some View {
         ZStack {
@@ -42,7 +43,9 @@ struct TVSongCollectionView: View {
                         TVPillButton(title: PMString("ext.tv.home.shuffle"), systemImage: "shuffle") {
                             play(shuffled: true)
                         }
-                        TVMedleyButton(songIDs: destination.songIDs, onStarted: finishPlayback)
+                        // 串烧要把每一首整首取出来,一个流派几万首时只取前面这一截。
+                        TVMedleyButton(songIDs: Array(destination.songIDs.prefix(LibraryScale.maxMaterializedRows)),
+                                       onStarted: finishPlayback)
                     }
                     Spacer(minLength: 0)
                 }
@@ -52,7 +55,10 @@ struct TVSongCollectionView: View {
                     TVPagedSongIDList(
                         songIDs: destination.songIDs,
                         spacing: 14,
-                        action: finishPlayback,
+                        playInList: { song in
+                            play(shuffled: store.shuffleEnabled, startingAt: song.id)
+                            return false
+                        },
                         focusBinding: $focusedSongID
                     )
                         .padding(18)
@@ -63,10 +69,11 @@ struct TVSongCollectionView: View {
             .foregroundStyle(TVColor.text)
         }
         .onExitCommand { dismiss() }
+        .onDisappear { tapRead.cancel() }
     }
 
-    private func play(shuffled: Bool) {
-        if store.playResolvedQueue(songIDs: destination.songIDs, shuffled: shuffled) { finishPlayback() }
+    private func play(shuffled: Bool, startingAt songID: String? = nil) {
+        tapRead.play(destination.songIDs, in: store, shuffled: shuffled, startingAt: songID, started: finishPlayback)
     }
 
     /// 开播了:打开播放页,这一页留着。
@@ -86,6 +93,8 @@ struct TVGenreBrowser: View {
 
     /// 流派在主线程外取(两条整库聚合查询),取到之前显示上一次的内容;没有上一次时是进度条,不是「没有流派」。
     @State private var shelf = TVGenreShelfCache.shared.last
+    /// 按了一格、歌还在读:又按了别的、离开这一页都作废。
+    @State private var tapRead = TVTapRead()
 
     private struct LoadKey: Hashable {
         let genres: UInt64
@@ -129,6 +138,7 @@ struct TVGenreBrowser: View {
                 delay = min(delay * 2, .seconds(4))
             }
         }
+        .onDisappear { tapRead.cancel() }
     }
 
     @ViewBuilder
@@ -147,8 +157,10 @@ struct TVGenreBrowser: View {
             ) { _, genre, focusChanged in
                 let previewSongs = shelf.previews[genre.id] ?? []
                 TVFocusButton(radius: 18, scale: 1.03, lift: 0, action: {
-                    let ids = store.library.genreSongs(genre.id).map(\.id)
-                    onOpen(TVBrowseDestination(id: genre.id, title: genre.name, songIDs: ids))
+                    tapRead.start { await store.library.genreSongIDsOffTheMain(genre.id) } then: { ids in
+                        // 读到空的(刚停用了源、刚删光)就停在这里,不打开一张空页。
+                        if !ids.isEmpty { onOpen(TVBrowseDestination(id: genre.id, title: genre.name, songIDs: ids)) }
+                    }
                 }, onFocusChanged: focusChanged,
                    focusBinding: focusBinding, focusID: Self.focusID(genre.id)) { focused in
                     VStack(alignment: .leading, spacing: 18) {

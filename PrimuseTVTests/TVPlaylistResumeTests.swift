@@ -36,6 +36,13 @@ final class TVPlaylistResumeTests: XCTestCase {
         await library.waitForPendingIndex()
         playlistID = library.createPlaylist(name: "通勤路上", songIDs: songs.map(\.id)).id
 
+        // 首页卡片点了直接放整张:照歌单的先后,跳过不喜欢的。
+        let card = try XCTUnwrap(store.normalPlaylists.first { $0.id == playlistID })
+        library.toggleDisliked(songID: "resume-1")
+        let playable = await store.playlistPlaybackIDs(card)
+        XCTAssertEqual(playable, ["resume-0", "resume-2", "resume-3"])
+        library.toggleDisliked(songID: "resume-1")
+
         recorder.begin(playlistID: playlistID)
         XCTAssertEqual(store.playlistResumeSelect("resume-2", requested: 0), 0)
         recorder.progress(songID: "resume-2", position: 95, duration: 240, force: true)

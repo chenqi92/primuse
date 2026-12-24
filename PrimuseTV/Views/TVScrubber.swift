@@ -135,15 +135,13 @@ struct TVScrubber: View {
                 cancelScrubPreview()
             }
         }
-        .onPlayPauseCommand {
-            if commitScrubIfNeeded() { return }
-        }
-        .onExitCommand {
-            if scrubTime != nil {
-                onInteraction()
-                cancelScrubPreview()
-            }
-        }
+        // 只在搓动预览时接这两个键。装着处理闭包就等于收下按键，外层再也收不到：
+        // 平时按返回要关播放页，按播放键要暂停或继续。
+        .onPlayPauseCommand(perform: isScrubbing ? { commitScrubIfNeeded() } : nil)
+        .onExitCommand(perform: isScrubbing ? {
+            onInteraction()
+            cancelScrubPreview()
+        } : nil)
         .onTapGesture {
             if !commitScrubIfNeeded() {
                 onFinish()

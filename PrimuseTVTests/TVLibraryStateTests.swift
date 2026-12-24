@@ -480,7 +480,6 @@ final class TVLibraryStateTests: XCTestCase {
         let spokenWord = SpokenWordStore.shared
         spokenWord.setSpokenWordFolder(true, sourceID: fixture.source.id, path: "/Audiobooks")
         defer { spokenWord.setSpokenWordFolder(false, sourceID: fixture.source.id, path: "/Audiobooks") }
-
         // 标签 600ms 去抖后通知重分;分流变了而可见顺序没变,音乐列表也要跟着重建。
         let deadline = Date().addingTimeInterval(8)
         while store.songs.contains(where: { $0.id == chapter.id }), Date() < deadline {
@@ -489,7 +488,8 @@ final class TVLibraryStateTests: XCTestCase {
         XCTAssertTrue(fixture.library.spokenWordSongIDs.contains(chapter.id))
         XCTAssertFalse(store.songs.contains { $0.id == chapter.id })
         XCTAssertTrue(store.songs.contains { $0.id == track.id })
-        XCTAssertTrue(store.playAll(shuffle: true))
+        let ids = await store.wholeLibraryPlaybackIDs()
+        XCTAssertTrue(store.playResolvedQueue(songIDs: try XCTUnwrap(ids), shuffled: true, alreadyVisible: true))
         XCTAssertEqual(store.nowPlaying.songID, track.id)
         XCTAssertFalse(store.queueUpNextIDs.contains(chapter.id))
         store.engine.stop()

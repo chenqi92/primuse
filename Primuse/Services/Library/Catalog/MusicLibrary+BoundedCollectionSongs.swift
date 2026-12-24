@@ -456,17 +456,39 @@ extension MusicLibrary {
                     pendingSnapshot: pendingSnapshot
                 ) { _ in true }.songs
             }
-            let rows = try lookup.catalog.songs(rowids: slice)
-            return rows.compactMap { row in
-                switch pendingSnapshot[row.id] ?? .unknown {
-                case .deleted: return nil
-                case .present(let newer): return admittedOutsideTheModel(newer)
-                case .unknown, .renamed: return admittedOutsideTheModel(row)
-                }
-            }
+            return storedSongs(fromRows: try lookup.catalog.songs(rowids: slice), pending: pendingSnapshot)
         } catch {
             noteCatalogByIDReadFailure(error)
             return []
+        }
+    }
+
+    /// `catalogScopedSongs`,行在主线程外读(视图 body 里不能同步读,理由同 `albumSongsOffTheMain`)。nil 与空的意思也同它。
+    func catalogScopedSongsOffTheMain(_ scope: LibrarySongScope, limit: Int = LibraryScale.maxMaterializedRows) async -> [Song]? {
+        let capped = max(0, min(limit, LibraryScale.maxMaterializedRows))
+        guard capped > 0, catalogHost != nil else { return [] }
+        guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        let pending = lookup.pendingWrites.pendingLookups()
+        let catalog = lookup.catalog
+        do {
+            let rows = try await Self.readOffTheMain { try catalog.songs(rowids: catalog.rowList(scope).rowids.prefix(capped)) }
+            return scope.includesDisabledSources
+                ? storedSongs(fromRows: rows, pending: pending)
+                : currentSongs(fromRows: rows, pending: pending) { _ in true }.songs
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
+    /// 目录读出的行套上待写登记与本机移除(停用源里的也留着)。
+    private func storedSongs(fromRows rows: [Song], pending: [String: LibrarySongOverlay.Lookup]) -> [Song] {
+        rows.compactMap { row in
+            switch pending[row.id] ?? .unknown {
+            case .deleted: return nil
+            case .present(let newer): return admittedOutsideTheModel(newer)
+            case .unknown, .renamed: return admittedOutsideTheModel(row)
+            }
         }
     }
 

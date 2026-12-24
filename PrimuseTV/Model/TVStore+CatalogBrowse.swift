@@ -204,13 +204,6 @@ extension TVStore {
         return ids
     }
 
-    /// 沉浸式播放页封面画廊的有界抽样(至多 `limit` 首,流式两趟,不构建整库数组)。
-    func gallerySongs(excludingSongID currentID: String, limit: Int = 14) -> [TVSong] {
-        guard limit > 0, let catalog = caughtUpCatalog else { return [] }
-        let mapper = songMapper
-        return Self.sampleGallerySongs(in: catalog, excludingSongID: currentID, limit: limit).map(mapper.map)
-    }
-
     // MARK: - Album, Artist, and Song Browse Walls
 
     var libraryBrowseRevision: Int { libraryContentRevision }

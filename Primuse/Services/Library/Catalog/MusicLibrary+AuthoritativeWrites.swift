@@ -326,12 +326,7 @@ extension MusicLibrary {
             let subject = review.subject.kind == .song
                 ? LibraryReviewSubject.song(replacements[review.subject.entityID] ?? review.subject.entityID)
                 : review.subject
-            let remapped = LibraryReview(
-                subject: subject, rating: review.rating, comment: review.comment,
-                updatedAt: review.updatedAt, deletedAt: review.deletedAt,
-                ratingModifiedAt: review.ratingModifiedAt, commentModifiedAt: review.commentModifiedAt,
-                serverRatingTarget: review.serverRatingTarget, ratingFromServer: review.ratingFromServer
-            )
+            let remapped = review.moved(to: subject)
             remappedReviews[subject.storageKey] = remappedReviews[subject.storageKey].map {
                 LibraryReviewReconciliationPolicy.winner(local: $0, remote: remapped)
             } ?? remapped

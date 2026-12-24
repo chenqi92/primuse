@@ -354,7 +354,8 @@ enum TVPlaylistRowsFocus {
 /// tries the same row, instead of adding another page and skipping the rows in between.
 struct TVPlaylistEarlierRow: Equatable {
     struct Transfer: Equatable {
-        static let attempts = 3
+        /// 约一秒半。设备忙着扫描、解封面时上面那一页排出来要多等一会儿;焦点离开「更早」那一行就停,不会抢焦点。
+        static let attempts = 10
         let target: Int
         /// Tells a retry from the transfer that failed.
         let serial: Int

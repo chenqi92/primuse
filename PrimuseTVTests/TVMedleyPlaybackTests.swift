@@ -95,6 +95,31 @@ final class TVMedleyPlaybackTests: XCTestCase {
         await f.cleanup()
     }
 
+    /// 整个曲库交过来也只取前五百首,顺序不变;开头放不了串烧的跳过去接着找。
+    func testMedleyOfAWholeLibraryStopsAtItsBound() async throws {
+        let f = try await Fixture()
+        let library = (0..<900).map { index in
+            Song(id: "medley-many-\(index)", title: "Paper Lantern \(index)", artistName: "Mira Vale", duration: 60,
+                 fileFormat: .wav, filePath: "/many-\(index).wav", sourceID: TVLocalTransferSource.sourceID,
+                 mvPath: index < 40 ? "/many-\(index).mp4" : nil)
+        }
+        f.library.addSongs(library, pruneMissingSongs: false)
+        await f.library.waitForPendingIndex()
+        f.store.reload()
+        XCTAssertTrue(f.store.playMedley(songIDs: library.map(\.id)))
+        XCTAssertEqual(f.store.queueSongIDs, library[40..<(40 + TVMedleyBound.songs)].map(\.id))
+        await f.cleanup()
+    }
+
+    func testMedleyLooksFurtherWhileNothingFits() {
+        XCTAssertFalse(TVMedleyBound.stops(examined: 0, accepted: 0))
+        XCTAssertFalse(TVMedleyBound.stops(examined: 1_999, accepted: 1))
+        XCTAssertTrue(TVMedleyBound.stops(examined: 2_000, accepted: 1))
+        XCTAssertFalse(TVMedleyBound.stops(examined: 19_999, accepted: 0))
+        XCTAssertTrue(TVMedleyBound.stops(examined: 20_000, accepted: 0))
+        XCTAssertTrue(TVMedleyBound.stops(examined: 500, accepted: TVMedleyBound.songs))
+    }
+
     func testAutomaticLengthIsTheDefaultChoice() async throws {
         let f = try await Fixture(fixedLength: false)
         XCTAssertTrue(f.store.medleyAutomaticLength)

@@ -1,5 +1,4 @@
 #if os(tvOS)
-import CryptoKit
 import Foundation
 import PrimuseKit
 
@@ -320,19 +319,21 @@ extension TVStore {
         return nil
     }
 
+    /// 目录里同一个文件还留着手机那一行的(以前同步到一半中断),并到本机扫到的那一行。装快照时已经按文件认过,
+    /// 平常一行也对不上,只读不写。对照表在主线程外建。
     func adoptTVSongIDsForLocallyScannedFiles(before: [Song]) async {
-        let tvIDByFile = Dictionary(
-            before.lazy
-                .filter { self.locallyScannedSourceIDs.contains($0.sourceID) }
-                .map { (Self.scanFileIdentity($0), $0.id) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        guard !tvIDByFile.isEmpty else { return }
-        let sourceIDs = locallyScannedSourceIDs.sorted()
-        guard let catalog = caughtUpCatalog else { return }
+        let sourceIDs = locallyScannedSourceIDs
+        guard !before.isEmpty, !sourceIDs.isEmpty, let catalog = caughtUpCatalog else { return }
         let replacements = await Task.detached(priority: .userInitiated) {
+            let tvIDByFile = Dictionary(
+                before.lazy
+                    .filter { sourceIDs.contains($0.sourceID) }
+                    .map { (Self.scanFileIdentity($0), $0.id) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            guard !tvIDByFile.isEmpty else { return [String: String]() }
             var matched: [String: String] = [:]
-            for sourceID in sourceIDs {
+            for sourceID in sourceIDs.sorted() {
                 try? catalog.forEachSong(.source(sourceID)) { _, song in
                     if let tvID = tvIDByFile[Self.scanFileIdentity(song)], tvID != song.id {
                         matched[song.id] = tvID
@@ -347,6 +348,8 @@ extension TVStore {
         plog("TVStore: matched \(replacements.count) phone rows to TV-scanned files after sync")
     }
 
+    /// 目录里还用整串 id 的行改成电视的短 id。改动排进目录的写队列,这里等它落定再返回:
+    /// 不等的话紧接着读目录的人看到的还是旧行(以前装完快照比前后总数,数到的一直是没删之前的,那行日志从没出现过)。
     func canonicalizeLegacySongIDs() async -> Bool {
         while !Task.isCancelled {
             let generation = library.songMutationGenerationForMaintenance
@@ -360,10 +363,13 @@ extension TVStore {
             }.value
             guard !Task.isCancelled else { return false }
             guard generation == library.songMutationGenerationForMaintenance else { continue }
+            guard !plan.replacements.isEmpty else { return true }
             guard await library.remapSongIDsInBackground(plan.replacements) else { return false }
             locallyScannedSourceIDs.formUnion(plan.sourceIDs)
             applySongIDReplacements(plan.replacements, remapLibrary: false)
             defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
+            _ = await library.catalogHost?.waitUntilAuthoritativeWritesCommitted()
+            plog("TVStore: collapsed \(plan.replacements.count) rows still under a phone id")
             return true
         }
         return false
@@ -387,13 +393,12 @@ extension TVStore {
     ) -> (replacements: [String: String], sourceIDs: Set<String>) {
         var replacements: [String: String] = [:]
         var sources = Set<String>()
-        let hex = Array("0123456789abcdef".utf8)
-        for raw in songs where raw.id.utf8.count == 64 {
-            considerLegacySongID(
-                id: raw.id, sourceID: raw.sourceID, filePath: raw.filePath,
-                sourceTypes: sourceTypes, hex: hex,
-                replacements: &replacements, sources: &sources
-            )
+        for raw in songs {
+            guard let short = TVSnapshotSongIDMatcher.shortenedID(
+                raw.id, sourceID: raw.sourceID, filePath: raw.filePath, sourceType: sourceTypes[raw.sourceID]
+            ) else { continue }
+            replacements[raw.id] = short
+            sources.insert(raw.sourceID)
         }
         return (replacements, sources)
     }
@@ -404,40 +409,16 @@ extension TVStore {
     ) -> (replacements: [String: String], sourceIDs: Set<String>) {
         var replacements: [String: String] = [:]
         var sources = Set<String>()
-        let hex = Array("0123456789abcdef".utf8)
         try? catalog.forEachSong(.everything) { _, raw in
-            if raw.id.utf8.count == 64 {
-                considerLegacySongID(
-                    id: raw.id, sourceID: raw.sourceID, filePath: raw.filePath,
-                    sourceTypes: sourceTypes, hex: hex,
-                    replacements: &replacements, sources: &sources
-                )
+            if let short = TVSnapshotSongIDMatcher.shortenedID(
+                raw.id, sourceID: raw.sourceID, filePath: raw.filePath, sourceType: sourceTypes[raw.sourceID]
+            ) {
+                replacements[raw.id] = short
+                sources.insert(raw.sourceID)
             }
             return true
         }
         return (replacements, sources)
-    }
-
-    nonisolated private static func considerLegacySongID(
-        id: String,
-        sourceID: String,
-        filePath: String,
-        sourceTypes: [String: MusicSourceType],
-        hex: [UInt8],
-        replacements: inout [String: String],
-        sources: inout Set<String>
-    ) {
-        let canonical = TVScanPipelinePolicy.canonicalSongID(id)
-        guard canonical != id else { return }
-        let type = sourceTypes[sourceID]
-        if type != .fnMusic && type != .daoliyu && type != .songloft && type != .audiobookshelf
-            && type != .synologyAudioStation && type != .tingReader {
-            let digest = SHA256.hash(data: Data("\(sourceID):\(filePath)".utf8))
-            let encoded = String(decoding: digest.flatMap { [hex[Int($0 >> 4)], hex[Int($0 & 15)]] }, as: UTF8.self)
-            guard id == encoded else { return }
-        }
-        replacements[id] = canonical
-        sources.insert(sourceID)
     }
 
     /// 服务器曲库自动刷新记下的源身份。和手机同一口径带上连接器的字段版本：
@@ -549,6 +530,22 @@ extension TVStore {
         guard playlist.kind == .smart else { return playlistTrackIDs(playlist) }
         guard let sp = library.smartPlaylists.first(where: { $0.id == playlist.id }) else { return [] }
         return await SmartPlaylistEngine.matchedSongIDs(sp, in: library, history: .shared)
+    }
+
+    /// 目录正忙(扫描在写、在重建)时,停用、移除音乐源只等一小会儿就让页面重读,读到的还是藏起来之前的内容;首页区块和
+    /// 智能歌单卡片只跟着 `libraryContentRevision` 重读,目录换好之后再推进一次,不然停用的源的歌一直留在上面。
+    func rereadOnceTheCatalogHidesDisabledSources() {
+        guard let host = library.catalogHost, host.mirror.stillShowsDisabledSources,
+              catalogStillHidingSources !== host else { return }
+        catalogStillHidingSources = host
+        host.revisions.addListener { [weak self, weak host] change in
+            guard let self, let host else { return false }
+            guard change.invalidatesEverything, !host.mirror.stillShowsDisabledSources else { return true }
+            catalogStillHidingSources = nil
+            libraryContentRevision &+= 1
+            publishTopShelf()
+            return false
+        }
     }
 
     /// 长按菜单里「混音播放」亮不亮。缓存里只有前面几首、那几首都不能进混音时照样亮着:后面还有没看过的。

@@ -43,9 +43,9 @@ final class TVSnapshotInstallReadTests: XCTestCase {
         XCTAssertNil(unsettled)
 
         // 目录读不了。
-        library.catalogHost?.mirror.setReadable(false)
+        library.catalogHost?.mirror.holdUnreadableForTesting(true)
         let unreadable = await store.locallyScannedSongs(settle: .milliseconds(300))
-        library.catalogHost?.mirror.setReadable(true)
+        library.catalogHost?.mirror.holdUnreadableForTesting(false)
         XCTAssertNil(unreadable)
 
         // 第二个源读到一半解码出错:以前收下第一个源的歌就当整份,`tv-b` 随后被整库替换删掉。
@@ -786,9 +786,9 @@ final class TVSnapshotInstallReadTests: XCTestCase {
         XCTAssertEqual(read, try LibrarySnapshotSync.portableArtworkEligibleNamesFromCatalog(catalog))
         XCTAssertGreaterThanOrEqual(read?.count ?? 0, 3)
         // Later batches do not read the catalog again.
-        library.catalogHost?.mirror.setReadable(false)
+        library.catalogHost?.mirror.holdUnreadableForTesting(true)
         let later = await store.applyLANStage(.artwork(batch, index: 1, count: 1), requestSerial: 2)
-        library.catalogHost?.mirror.setReadable(true)
+        library.catalogHost?.mirror.holdUnreadableForTesting(false)
         XCTAssertTrue(later)
     }
 

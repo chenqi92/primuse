@@ -294,6 +294,8 @@ final class TVImmersiveGalleryAnimationTests: XCTestCase {
         }
         library.addSongs(songs)
         await library.waitForPendingIndex()
+        // 画廊的封面从曲库目录读:目录还没答得了的话要隔两秒才再问,等它准备好再量动画。
+        await library.waitForCatalogMirror()
         let store = TVStore(sourcesStore: sources, library: library,
                             defaults: defaults, sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
         store.reload()

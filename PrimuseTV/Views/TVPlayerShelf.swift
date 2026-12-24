@@ -263,6 +263,8 @@ struct TVPlayerShelf: View, @MainActor Equatable {
     /// 货架正在收起(播放页把它禁用了)时不再往里放焦点。任务里读环境值只读得到任务开始
     /// 那一拍的,所以另存一份跟着变的。
     @State private var acceptsFocus = true
+    /// 按了艺人、流派卡片,歌还在读:又按了别的、换了栏、收起货架都作废。
+    @State private var tapRead = TVTapRead()
 
     private let cardWidth: CGFloat = 220
     /// 横向 ScrollView 竖直方向会吃满剩余高度,得给定行高,货架才贴在屏幕底部。
@@ -307,7 +309,7 @@ struct TVPlayerShelf: View, @MainActor Equatable {
             )
             .ignoresSafeArea()
         }
-        .onExitCommand { onClose(false) }
+        .onExitCommand { close(false) }
         // 换歌(自然播完或在货架里点了别的)后内容跟着换;焦点不动,免得正在挑的时候被拽走。
         .task(id: store.currentSongID ?? store.nowPlaying.songID) {
             let previousTab = tab
@@ -336,11 +338,13 @@ struct TVPlayerShelf: View, @MainActor Equatable {
             focusedItemID = itemsByTab[tab]?.first?.id
         }
         .task(id: tab) {
+            tapRead.cancel()
             renderedCount = TVLongListPagingPolicy.pageSize
             if !availableTabs.isEmpty { await loadItems(for: tab) }
         }
         .onChange(of: focusedItemID) { _, _ in onInteraction() }
         .onChange(of: isEnabled, initial: true) { _, enabled in acceptsFocus = enabled }
+        .onDisappear { tapRead.cancel() }
         .onChange(of: focusedTabID) { previous, focused in
             guard let focused, let item = TVPlayerShelfTab(rawValue: focused) else { return }
             onInteraction()
@@ -447,20 +451,30 @@ struct TVPlayerShelf: View, @MainActor Equatable {
 
     // MARK: 卡片
 
+    private func close(_ startedPlayback: Bool) {
+        tapRead.cancel()
+        onClose(startedPlayback)
+    }
+
+    /// 刚在主线程外读出来的一组歌。
+    private func play(_ songIDs: [String]) {
+        if store.playResolvedQueue(songIDs: songIDs, shuffled: store.shuffleEnabled, alreadyVisible: true) { close(true) }
+    }
+
     @ViewBuilder
     private func card(_ item: TVPlayerShelfItem, onFocusChanged: @escaping (Bool) -> Void) -> some View {
         switch item {
         case let .queueSong(_, _, song):
             songCard(song, id: item.id, isCurrent: false, onFocusChanged: onFocusChanged) {
-                onClose(item.playFromUpNext(in: store))
+                close(item.playFromUpNext(in: store))
             }
         case let .song(song):
             songCard(song, id: item.id, isCurrent: song.id == context.songID,
                      onFocusChanged: onFocusChanged) {
                 if song.id == context.songID {
-                    onClose(false)
+                    close(false)
                 } else if store.play(song, in: songIDs(in: tab, fallback: song.id)) {
-                    onClose(true)
+                    close(true)
                 }
             }
         case let .album(album):
@@ -469,7 +483,7 @@ struct TVPlayerShelf: View, @MainActor Equatable {
                 width: cardWidth,
                 subtitleOverride: album.id == context.albumID
                     ? PMString("ext.tv.nowPlaying.eyebrow") : nil,
-                action: { onClose(true) },
+                action: { close(true) },
                 onFocusChanged: onFocusChanged,
                 focusBinding: $focusedItemID,
                 focusID: item.id
@@ -524,10 +538,7 @@ struct TVPlayerShelf: View, @MainActor Equatable {
     ) -> some View {
         let isCurrent = context.artistIDs.contains(artist.id)
         return TVFocusButton(ring: false, action: {
-            Task {
-                guard let rows = await store.artistSongsOffTheMain(artist.id) else { return }
-                if store.playResolvedQueue(songIDs: rows.map(\.id), shuffled: store.shuffleEnabled) { onClose(true) }
-            }
+            tapRead.start { await store.artistSongsOffTheMain(artist.id)?.map(\.id) } then: { play($0) }
         }, onFocusChanged: onFocusChanged, focusBinding: $focusedItemID, focusID: id) { focused in
             VStack(alignment: .leading, spacing: 0) {
                 TVArtistArtworkView(artist: artist, size: cardWidth)
@@ -552,8 +563,7 @@ struct TVPlayerShelf: View, @MainActor Equatable {
     ) -> some View {
         let isCurrent = genre.id == context.genreID
         return TVFocusButton(ring: false, action: {
-            let ids = store.library.genreSongs(genre.id).map(\.id)
-            if store.playResolvedQueue(songIDs: ids, shuffled: store.shuffleEnabled) { onClose(true) }
+            tapRead.start { await store.library.genreSongIDsOffTheMain(genre.id) } then: { play($0) }
         }, onFocusChanged: onFocusChanged, focusBinding: $focusedItemID, focusID: id) { focused in
             VStack(alignment: .leading, spacing: 0) {
                 genreMosaic(genre)

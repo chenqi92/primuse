@@ -76,4 +76,41 @@ public enum SourceFileCacheLayout {
     public static func isStagedDeletion(entryName: String) -> Bool {
         entryName.hasPrefix(stagedDeletionPrefix)
     }
+
+    /// 源还没有登记长期目录名时,连接器把文件放在 `<源 ID>/unavailable-<UUID>` 里,这个 UUID 每个进程一换。
+    /// 换了进程就再也没有人按那个名字找过来,里面的东西只占地方。
+    public static let unavailableNamespacePrefix = "unavailable-"
+
+    /// 别的进程留下的那种目录。`currentNamespace` 是这个进程自己正用着的。
+    public static func isAbandonedNamespace(entryName: String, currentNamespace: String) -> Bool {
+        guard entryName != currentNamespace, entryName.hasPrefix(unavailableNamespacePrefix) else { return false }
+        return UUID(uuidString: String(entryName.dropFirst(unavailableNamespacePrefix.count))) != nil
+    }
+
+    /// 删掉以前的进程留下的临时目录,返回删了几个。只看 `roots` 下属于某个源的那一层;音频缓存不在其中,
+    /// 别的名字、普通文件和符号链接一律不碰。
+    @discardableResult
+    public static func removeAbandonedNamespaces(caches: URL, temporary: URL, currentNamespace: String) -> Int {
+        let fileManager = FileManager.default
+        func directories(in parent: URL) -> [URL] {
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+            let children = (try? fileManager.contentsOfDirectory(at: parent, includingPropertiesForKeys: Array(keys))) ?? []
+            return children.filter {
+                guard let values = try? $0.resourceValues(forKeys: keys) else { return false }
+                return values.isDirectory == true && values.isSymbolicLink != true
+            }
+        }
+        var removed = 0
+        for root in roots {
+            let location = root.location == .caches ? caches : temporary
+            let parent = root.isSourcePrefix ? location : location.appendingPathComponent(root.name, isDirectory: true)
+            for source in directories(in: parent) where sourceID(entryName: source.lastPathComponent, root: root) != nil {
+                for namespace in directories(in: source)
+                where isAbandonedNamespace(entryName: namespace.lastPathComponent, currentNamespace: currentNamespace) {
+                    if (try? fileManager.removeItem(at: namespace)) != nil { removed += 1 }
+                }
+            }
+        }
+        return removed
+    }
 }

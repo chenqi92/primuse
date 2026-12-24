@@ -11,21 +11,55 @@ enum TVPlaybackMetadataPolicy {
 actor TVMetadataInspectionStore {
     static let shared = TVMetadataInspectionStore()
 
-    private struct Entry: Codable {
+    private struct Entry: Codable, Equatable {
         let metadata: String
         let sidecars: String?
     }
-    private let url: URL
-    private var entries: [String: Entry]
-    private var flushTask: Task<Void, Never>?
-    /// 上次落盘之后有没有新记录。扫描收尾和进后台都会显式 flush,没新东西就不重写整份文件。
-    private var isDirty = false
 
-    init(url: URL? = nil) {
+    /// 追加文件里的一行:一首歌最新的记录。
+    private struct Line: Codable {
+        let k: String
+        let m: String
+        let s: String?
+    }
+
+    /// 攒够这么多首就追加一次,不等定时器。
+    static let batchSize = 16
+    /// 追加文件至少攒到这么多行才并回整份;整份更大时按它的四分之一算。
+    static let minimumLinesToCompact = 2_000
+
+    private let url: URL
+    private let logURL: URL
+    private let flushDelay: Duration
+    /// 整份(两万首约 3 MB)加上后来追加的。第一次用到时才读,不在建它的那个线程上读。
+    private lazy var entries: [String: Entry] = loadEntries()
+    /// 还没落盘的那几条的键。
+    private var pendingKeys: Set<String> = []
+    private var loggedLineCount = 0
+    private var flushTask: Task<Void, Never>?
+    private(set) var writeCount = 0
+    private(set) var bytesWritten = 0
+
+    init(url: URL? = nil, flushDelay: Duration = .seconds(10)) {
+        self.flushDelay = flushDelay
         self.url = url ?? FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
             .appendingPathComponent("Primuse/tv-metadata-inspections.json")
-        entries = (try? Data(contentsOf: self.url))
-            .flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
+        logURL = self.url.appendingPathExtension("log")
+    }
+
+    /// 整份缺了只剩追加的(或反过来)也照用:每条都带着歌自己的签名,对不上的重读一次。
+    private func loadEntries() -> [String: Entry] {
+        let decoder = JSONDecoder()
+        var loaded = (try? Data(contentsOf: url))
+            .flatMap { try? decoder.decode([String: Entry].self, from: $0) } ?? [:]
+        guard let log = try? Data(contentsOf: logURL) else { return loaded }
+        for bytes in log.split(separator: 0x0A) {
+            loggedLineCount += 1
+            // 写到一半被结束的那一行读不懂,跳过;它之后的一批另起一行,不受影响。
+            guard let line = try? decoder.decode(Line.self, from: bytes) else { continue }
+            loaded[line.k] = Entry(metadata: line.m, sidecars: line.s)
+        }
+        return loaded
     }
 
     func isCurrent(_ song: Song, sidecars: SidecarDirectoryIndex<TVDirEntry>? = nil) async -> Bool {
@@ -49,15 +83,20 @@ actor TVMetadataInspectionStore {
         return await isCurrent(reconciled, sidecars: sidecars)
     }
 
+    /// 读完一首记一条。攒够一批就追加到文件末尾,不到一批的隔几秒也写下去,进程随时被结束最多重读这一批。
     func record(_ song: Song, sidecars: SidecarDirectoryIndex<TVDirEntry>? = nil, complete: Bool) {
         guard complete else { return }
-        entries[key(song)] = Entry(metadata: signature(song),
-            sidecars: sidecars.map { Self.sidecarSignature(song, sidecars: $0) } ?? entries[key(song)]?.sidecars)
-        isDirty = true
+        let id = key(song)
+        let entry = Entry(metadata: signature(song),
+                          sidecars: sidecars.map { Self.sidecarSignature(song, sidecars: $0) } ?? entries[id]?.sidecars)
+        guard entries[id] != entry else { return }
+        entries[id] = entry
+        pendingKeys.insert(id)
+        if pendingKeys.count.isMultiple(of: Self.batchSize) { return flush() }
         guard flushTask == nil else { return }
-        flushTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            await self?.flush()
+        flushTask = Task { [weak self, flushDelay] in
+            do { try await Task.sleep(for: flushDelay) } catch { return }
+            await self?.flushOnTimer()
         }
     }
 
@@ -69,21 +108,63 @@ actor TVMetadataInspectionStore {
                 let id = TVScanPipelinePolicy.hash32(sourceID + "\u{0}" + songID)
                 guard entries[id]?.sidecars != observed else { continue }
                 entries[id] = Entry(metadata: "", sidecars: observed)
-                isDirty = true
+                pendingKeys.insert(id)
             }
         }
     }
 
-    /// 定时器到点、扫描收尾(含取消)与 App 进后台时调用。电视切走后进程很快被挂起,
-    /// 不等定时器的话最后几秒读过的歌下次会重读一遍。
+    private func flushOnTimer() {
+        guard !Task.isCancelled else { return }
+        flush()
+    }
+
+    /// 把还没落盘的几条追加上去。整源扫描收尾(含取消)与 App 进后台时也会调用:电视切走后进程很快被挂起,
+    /// 不等定时器的话最后几秒读过的歌下次会重读一遍。没有新记录时什么都不写。
     func flush() {
         flushTask?.cancel()
-        defer { flushTask = nil }
-        guard isDirty else { return }
-        isDirty = false
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        flushTask = nil
+        guard !pendingKeys.isEmpty else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if loggedLineCount + pendingKeys.count > max(Self.minimumLinesToCompact, entries.count / 4) {
+                try compact()
+            } else {
+                try appendPending()
+            }
+            // 写不下去就留着,下一批再试。
+            pendingKeys.removeAll()
+        } catch {
+            plog("⚠️ TV metadata inspections not saved: \(error.localizedDescription)")
+        }
+    }
+
+    /// 前后各一个换行:上一次写到一半的残行不会和这一批连在一起。
+    private func appendPending() throws {
+        let encoder = JSONEncoder()
+        var chunk = Data([0x0A])
+        for key in pendingKeys {
+            guard let entry = entries[key] else { continue }
+            chunk.append(try encoder.encode(Line(k: key, m: entry.metadata, s: entry.sidecars)))
+            chunk.append(0x0A)
+        }
+        if !FileManager.default.fileExists(atPath: logURL.path) { try Data().write(to: logURL) }
+        let handle = try FileHandle(forWritingTo: logURL)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: chunk)
+        loggedLineCount += pendingKeys.count
+        writeCount += 1
+        bytesWritten += chunk.count
+    }
+
+    /// 并成一份新的整份,再丢掉追加的。两步之间被结束也没关系:追加的重放一遍,内容不比整份新。
+    private func compact() throws {
+        let data = try JSONEncoder().encode(entries)
+        try data.write(to: url, options: .atomic)
+        try? FileManager.default.removeItem(at: logURL)
+        loggedLineCount = 0
+        writeCount += 1
+        bytesWritten += data.count
     }
 
     private func key(_ song: Song) -> String {
