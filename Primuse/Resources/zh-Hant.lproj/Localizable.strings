@@ -7115,7 +7115,7 @@
 "player_controls_spoken_slot_automatic" = "自動";
 "player_controls_spoken_slot_automatic_sides" = "有文字稿時左邊放文字稿、右邊放目錄（Podcast 是節目說明）；沒有時空著，上一章 / 下一章照舊在它們自己的位置。";
 "player_controls_spoken_slot_automatic_part_row" = "上一章 / 下一章，跟下面「上一章 / 下一章」開關走。";
-"player_controls_spoken_slot_footer" = "點一行換按鈕，也可以留空或選「自動」。留空的格不佔位置，其餘的鍵自動排開，播放鍵仍在正中。擺進這幾格的按鈕不再在功能塊或右上角重複出現；手機橫向、iPad 橫向按各自的版面擺放。設定經 iCloud 同步。";
+"player_controls_spoken_slot_footer" = "點一行換按鈕，也可以留空或選「自動」。兩側都留空時其餘的鍵往兩邊排開，只空一側時左右仍然對稱，播放鍵始終在正中。擺進這幾格的按鈕不再在功能塊或右上角重複出現；手機橫向、iPad 橫向按各自的版面擺放。設定經 iCloud 同步。";
 "player_controls_spoken_slot_picker_footer" = "選已經在另一格的按鈕，兩格會對調。「自動」和原來的擺法一樣。";
 "player_controls_spoken_source" = "顯示音樂來源";
 "player_controls_spoken_source_footer" = "有不止一個音樂來源時，播放頁最下面那行寫出這本書來自哪個來源。";

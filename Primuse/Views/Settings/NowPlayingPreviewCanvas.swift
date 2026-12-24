@@ -54,6 +54,11 @@ struct NowPlayingPreviewCanvas: Equatable {
         NowPlayingBarMetrics.capacity(forWidth: NowPlayingPreviewCanvasPolicy.barRowWidth(for: policy))
     }
 
+    /// 传输键一行的大小(同 `NowPlayingView.transportSizes`)。
+    var transportSizes: NowPlayingTransportRowPolicy.Sizes {
+        NowPlayingTransportRowPolicy.sizes(isFoldable: policy.shape == .foldable, height: policy.height)
+    }
+
     /// 贴着屏幕上沿那一排圆钮(全屏歌词顶上那排)两侧要让开遮挡区多少(同 `NowPlayingView.portraitInsets`
     /// 的 immersiveTopRow)。没有遮挡区时都是 0。
     var topRowClearance: (leading: CGFloat, trailing: CGFloat) {

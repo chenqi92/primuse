@@ -310,36 +310,33 @@ private struct LandscapePreviewDetailColumn: View {
     @ViewBuilder
     private var transportRow: some View {
         let spoken = surface == .audiobook || surface == .podcast
-        HStack(spacing: 0) {
-            if showsEdges, surface.isMusic {
-                edge(.leadingEdge)
-                Spacer(minLength: 0)
-            }
-            PreviewSkipGlyph(forward: false, tint: appearance.primary, fixedSymbol: spoken ? "gobackward.15" : nil)
-            Spacer(minLength: 0)
-            PreviewPlayGlyph(tint: appearance.primary, diameter: expandedHeight > 0 ? 64 : 56)
-            Spacer(minLength: 0)
-            PreviewSkipGlyph(forward: true, tint: appearance.primary, fixedSymbol: spoken ? "goforward.30" : nil)
-            if showsEdges, surface.isMusic {
-                Spacer(minLength: 0)
-                edge(.trailingEdge)
-            }
+        let sizes = context.canvas.transportSizes
+        NowPlayingTransportRowLayout(fitsSides: showsEdges) {
+            edge(.leadingEdge)
+            PreviewSkipGlyph(forward: false, tint: appearance.primary, fixedSymbol: spoken ? "gobackward.15" : nil, scale: sizes.scale)
+            PreviewPlayGlyph(tint: appearance.primary, diameter: CGFloat(sizes.playDiameter)).transportPlayKey()
+            PreviewSkipGlyph(forward: true, tint: appearance.primary, fixedSymbol: spoken ? "goforward.30" : nil, scale: sizes.scale)
+            edge(.trailingEdge)
         }
     }
 
-    /// 传输键两端那一格(和竖屏同一份配置)。
+    /// 传输键两端那一格(和竖屏同一份配置)。放不下、有声内容、空着又不在挑按钮时不占位。
+    @ViewBuilder
     private func edge(_ slot: NowPlayingControlSlot) -> some View {
         let cover = NowPlayingControlLayout.decode(storage)
         let lyrics = NowPlayingLyricsPageControls.decode(lyricsStorage)
         let showsLyrics = surface == .lyrics
         let layout = showsLyrics ? lyrics.resolvedLayout(cover: cover) : cover
         let target: NowPlayingPreviewSlot = showsLyrics ? .lyrics(.slot(slot)) : .cover(.slot(slot))
-        return PreviewSlotCell(target: target, context: context, isEditable: !showsLyrics || lyrics.usesOwnButtons) {
-            PreviewActionGlyph(
-                action: layout.action(in: slot),
-                showsPlaceholder: context.showsPlaceholder(for: target),
-                appearance: appearance
-            )
+        let action = layout.action(in: slot)
+        if showsEdges, surface.isMusic, action != nil || context.showsPlaceholder(for: target) {
+            PreviewSlotCell(target: target, context: context, isEditable: !showsLyrics || lyrics.usesOwnButtons) {
+                PreviewActionGlyph(
+                    action: action,
+                    showsPlaceholder: context.showsPlaceholder(for: target),
+                    appearance: appearance
+                )
+            }
         }
     }
 }

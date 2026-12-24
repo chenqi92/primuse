@@ -173,8 +173,7 @@ public struct SpokenWordResolvedControls: Equatable, Sendable {
     public var headerShowsLike: Bool
     public var headerShowsMore: Bool
 
-    /// 两侧至少一边有按钮。竖版按这个排出两侧:空着的那一边不留空位,两半各自把键平均排开,
-    /// 播放键仍在正中;两边都空就都不占位。
+    /// 两侧至少一边有按钮。只空一边时那一边照样留出一格,快退、快进左右对称;两边都空就都不占位。
     public var hasSideKeys: Bool {
         leadingSide != nil || trailingSide != nil
     }

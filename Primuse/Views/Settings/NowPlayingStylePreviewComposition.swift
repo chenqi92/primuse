@@ -692,15 +692,12 @@ private struct TabletopPreviewControls: View {
                 .padding(.horizontal, padding)
                 .padding(.top, compact ? 2 : 10)
             Spacer(minLength: 0)
-            HStack(spacing: 0) {
+            let sizes = compact ? NowPlayingTransportRowPolicy.foldableShort : context.canvas.transportSizes
+            NowPlayingTransportRowLayout {
                 edge(.leadingEdge, layout: layout, editable: editable, target: target)
-                Spacer(minLength: 0)
-                PreviewSkipGlyph(forward: false, tint: appearance.primary)
-                Spacer(minLength: 0)
-                PreviewPlayGlyph(tint: appearance.primary, diameter: compact ? 56 : 64)
-                Spacer(minLength: 0)
-                PreviewSkipGlyph(forward: true, tint: appearance.primary)
-                Spacer(minLength: 0)
+                PreviewSkipGlyph(forward: false, tint: appearance.primary, scale: sizes.scale)
+                PreviewPlayGlyph(tint: appearance.primary, diameter: CGFloat(sizes.playDiameter)).transportPlayKey()
+                PreviewSkipGlyph(forward: true, tint: appearance.primary, scale: sizes.scale)
                 edge(.trailingEdge, layout: layout, editable: editable, target: target)
             }
             .padding(.horizontal, padding - 12)
@@ -730,6 +727,7 @@ private struct TabletopPreviewControls: View {
         }
     }
 
+    @ViewBuilder
     private func edge(
         _ slot: NowPlayingControlSlot,
         layout: NowPlayingControlLayout,
@@ -737,12 +735,15 @@ private struct TabletopPreviewControls: View {
         target: (NowPlayingControlPosition) -> NowPlayingPreviewSlot
     ) -> some View {
         let slotTarget = target(.slot(slot))
-        return PreviewSlotCell(target: slotTarget, context: context, isEditable: editable) {
-            PreviewActionGlyph(
-                action: layout.action(in: slot),
-                showsPlaceholder: context.showsPlaceholder(for: slotTarget),
-                appearance: appearance
-            )
+        let action = layout.action(in: slot)
+        if action != nil || context.showsPlaceholder(for: slotTarget) {
+            PreviewSlotCell(target: slotTarget, context: context, isEditable: editable) {
+                PreviewActionGlyph(
+                    action: action,
+                    showsPlaceholder: context.showsPlaceholder(for: slotTarget),
+                    appearance: appearance
+                )
+            }
         }
     }
 }

@@ -7044,7 +7044,7 @@
 "player_controls_spoken_slot_automatic" = "Otomatik";
 "player_controls_spoken_slot_automatic_sides" = "Döküm varsa solda döküm, sağda içindekiler ya da bölüm notları. Yoksa boş kalır; önceki ve sonraki bölüm kendi yerinde durur.";
 "player_controls_spoken_slot_automatic_part_row" = "Önceki / sonraki bölüm, aşağıdaki Önceki / Sonraki Bölüm anahtarına göre.";
-"player_controls_spoken_slot_footer" = "Düğmesini değiştirmek, boş bırakmak ya da Otomatik seçmek için bir satıra dokunun. Boş yerler yer kaplamaz; diğer düğmeler yayılır, Oynat ortada kalır. Buraya konan düğmeler kutucuklarda ya da sağ üstte tekrarlanmaz; yatay iPhone ve iPad bunları kendi düzenine göre yerleştirir. iCloud ile eşzamanlanır.";
+"player_controls_spoken_slot_footer" = "Düğmesini değiştirmek, boş bırakmak ya da Otomatik seçmek için bir satıra dokunun. İki yan da boşsa diğer düğmeler yayılır; yalnızca biri boşsa sıra simetrik kalır. Oynat her zaman ortadadır. Buraya konan düğmeler kutucuklarda ya da sağ üstte tekrarlanmaz; yatay iPhone ve iPad bunları kendi düzenine göre yerleştirir. iCloud ile eşzamanlanır.";
 "player_controls_spoken_slot_picker_footer" = "Başka bir yerde zaten olan bir düğmeyi seçmek ikisinin yerini değiştirir. Otomatik, özgün düzeni korur.";
 "player_controls_spoken_source" = "Müzik Kaynağını Göster";
 "player_controls_spoken_source_footer" = "Birden fazla müzik kaynağı varsa oynatıcının en alt satırı kitabın hangi kaynaktan geldiğini gösterir.";

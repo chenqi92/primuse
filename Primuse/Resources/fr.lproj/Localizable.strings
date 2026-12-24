@@ -7138,7 +7138,7 @@
 "player_controls_spoken_slot_automatic" = "Automatique";
 "player_controls_spoken_slot_automatic_sides" = "Avec une transcription : la transcription à gauche, la table des matières ou les notes à droite. Sans transcription, vide ; chapitre précédent et suivant restent à leur place.";
 "player_controls_spoken_slot_automatic_part_row" = "Chapitre précédent / suivant, selon le réglage « Chapitre précédent / suivant » ci-dessous.";
-"player_controls_spoken_slot_footer" = "Touchez une ligne pour changer le bouton, laisser la place vide ou choisir Automatique. Les places vides ne prennent pas de place ; les autres boutons se répartissent et Lecture reste au centre. Les boutons placés ici ne sont pas répétés dans les tuiles ni en haut à droite ; l’iPhone et l’iPad en paysage les disposent selon leur propre mise en page. Synchronisé avec iCloud.";
+"player_controls_spoken_slot_footer" = "Touchez une ligne pour changer le bouton, laisser la place vide ou choisir Automatique. Si les deux côtés sont vides, les autres boutons s’écartent ; si un seul est vide, la rangée reste symétrique. Lecture est toujours au centre. Les boutons placés ici ne sont pas répétés dans les tuiles ni en haut à droite ; l’iPhone et l’iPad en paysage les disposent selon leur propre mise en page. Synchronisé avec iCloud.";
 "player_controls_spoken_slot_picker_footer" = "Choisir un bouton déjà placé ailleurs échange les deux emplacements. Automatique conserve la disposition d’origine.";
 "player_controls_spoken_source" = "Afficher la source musicale";
 "player_controls_spoken_source_footer" = "Avec plusieurs sources musicales, la dernière ligne du lecteur indique de quelle source vient le livre.";

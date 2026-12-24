@@ -118,22 +118,22 @@ struct RadioPreviewScreen: View {
 
                 HStack(spacing: 38) {
                     Image(systemName: skipStyle.symbol(forward: false))
-                        .font(skipStyle.compactFont(pairedWith: radioPlayStyle))
+                        .font(skipStyle.compactFont(pairedWith: radioPlayStyle, scale: canvas.transportSizes.scale))
                         .frame(width: 44, height: 44)
                     ZStack {
                         Image(systemName: "play.circle.fill")
-                            .font(.system(size: 68))
+                            .font(.system(size: CGFloat(canvas.transportSizes.scaled(68))))
                             .opacity(0)
                         NowPlayingPlayPauseFace(
                             style: PlayerAppearancePreferences.playButtonStyle(rawValue: playButtonStyleRawValue),
                             showsPause: true,
-                            diameter: 68,
+                            diameter: CGFloat(canvas.transportSizes.scaled(68)),
                             tint: appearance.primary,
                             stops: true
                         )
                     }
                     Image(systemName: skipStyle.symbol(forward: true))
-                        .font(skipStyle.compactFont(pairedWith: radioPlayStyle))
+                        .font(skipStyle.compactFont(pairedWith: radioPlayStyle, scale: canvas.transportSizes.scale))
                         .frame(width: 44, height: 44)
                 }
                 .foregroundStyle(appearance.primary)

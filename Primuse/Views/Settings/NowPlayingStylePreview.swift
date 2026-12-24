@@ -445,6 +445,8 @@ struct PreviewSkipGlyph: View {
     let forward: Bool
     let tint: Color
     let fixedSymbol: String?
+    /// 这块画布上整行收小的比例。
+    let scale: Double
 
     @AppStorage(PlayerAppearancePreferences.skipButtonStyleKey)
     private var skipButtonStyleRawValue = NowPlayingSkipButtonStyle.standard.rawValue
@@ -454,11 +456,13 @@ struct PreviewSkipGlyph: View {
         forward: Bool,
         tint: Color,
         fixedSymbol: String? = nil,
+        scale: Double = 1,
         playStyleKey: String = PlayerAppearancePreferences.playButtonStyleKey
     ) {
         self.forward = forward
         self.tint = tint
         self.fixedSymbol = fixedSymbol
+        self.scale = scale
         _playButtonStyleRawValue = AppStorage(
             wrappedValue: NowPlayingPlayButtonStyle.filledCircle.rawValue,
             playStyleKey
@@ -468,10 +472,9 @@ struct PreviewSkipGlyph: View {
     var body: some View {
         let skip = PlayerAppearancePreferences.skipButtonStyle(rawValue: skipButtonStyleRawValue)
         let playStyle = PlayerAppearancePreferences.playButtonStyle(rawValue: playButtonStyleRawValue)
+        let fontStyle: NowPlayingSkipButtonStyle = fixedSymbol == nil ? skip : .standard
         Image(systemName: fixedSymbol ?? skip.symbol(forward: forward))
-            .font(fixedSymbol == nil
-                ? skip.font(pairedWith: playStyle)
-                : NowPlayingSkipButtonStyle.standard.font(pairedWith: playStyle))
+            .font(fontStyle.font(pairedWith: playStyle, scale: scale))
             .foregroundStyle(tint)
             .frame(width: 56, height: 56)
             .accessibilityHidden(true)
@@ -613,39 +616,15 @@ struct MusicPortraitPreviewScreen: View {
         layout.action(in: slot) != nil || (slotsEditable && context.showsPlaceholder(for: previewTarget(.slot(slot))))
     }
 
-    /// 传输键一行,排法同 `NowPlayingView.musicTransportRow`:左右两半各自排开,播放键在正中。
+    /// 传输键一行,大小与排法同 `NowPlayingView.musicTransportRow`。
     private var transportRow: some View {
-        let hasLeading = arranges(.leadingEdge)
-        let hasTrailing = arranges(.trailingEdge)
-        let keepsCompact = !hasLeading && !hasTrailing
-        return HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Spacer()
-                if hasLeading {
-                    slot(.slot(.leadingEdge), style: .edge)
-                    Spacer()
-                } else if keepsCompact {
-                    Color.clear.frame(width: 44, height: 44)
-                    Spacer()
-                }
-                PreviewSkipGlyph(forward: false, tint: appearance.primary)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-            PreviewPlayGlyph(tint: appearance.primary, diameter: context.canvas.isPhone && context.canvas.policy.isRegularWidth ? 64 : 56)
-            HStack(spacing: 0) {
-                Spacer()
-                PreviewSkipGlyph(forward: true, tint: appearance.primary)
-                Spacer()
-                if hasTrailing {
-                    slot(.slot(.trailingEdge), style: .edge)
-                    Spacer()
-                } else if keepsCompact {
-                    Color.clear.frame(width: 44, height: 44)
-                    Spacer()
-                }
-            }
-            .frame(maxWidth: .infinity)
+        let sizes = context.canvas.transportSizes
+        return NowPlayingTransportRowLayout {
+            if arranges(.leadingEdge) { slot(.slot(.leadingEdge), style: .edge) }
+            PreviewSkipGlyph(forward: false, tint: appearance.primary, scale: sizes.scale)
+            PreviewPlayGlyph(tint: appearance.primary, diameter: CGFloat(sizes.playDiameter)).transportPlayKey()
+            PreviewSkipGlyph(forward: true, tint: appearance.primary, scale: sizes.scale)
+            if arranges(.trailingEdge) { slot(.slot(.trailingEdge), style: .edge) }
         }
     }
 

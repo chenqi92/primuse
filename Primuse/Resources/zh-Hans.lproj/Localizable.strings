@@ -7231,7 +7231,7 @@
 "player_controls_spoken_slot_automatic" = "自动";
 "player_controls_spoken_slot_automatic_sides" = "有文字稿时左边放文字稿、右边放目录（播客是节目说明）；没有时空着，上一章 / 下一章照旧在它们自己的位置。";
 "player_controls_spoken_slot_automatic_part_row" = "上一章 / 下一章，跟下面「上一章 / 下一章」开关走。";
-"player_controls_spoken_slot_footer" = "点一行换按钮，也可以留空或选「自动」。留空的格不占位置，其余的键自动排开，播放键仍在正中。摆进这几格的按钮不再在功能块或右上角重复出现；手机横屏、iPad 横屏按各自的版面摆放。设置经 iCloud 同步。";
+"player_controls_spoken_slot_footer" = "点一行换按钮，也可以留空或选「自动」。两侧都留空时其余的键往两边排开，只空一侧时左右仍然对称，播放键始终在正中。摆进这几格的按钮不再在功能块或右上角重复出现；手机横屏、iPad 横屏按各自的版面摆放。设置经 iCloud 同步。";
 "player_controls_spoken_slot_picker_footer" = "选已经在另一格的按钮，两格会对调。「自动」和原来的摆法一样。";
 "player_controls_spoken_source" = "显示音乐源";
 "player_controls_spoken_source_footer" = "有不止一个音乐源时，播放页最下面那行写出这本书来自哪个源。";

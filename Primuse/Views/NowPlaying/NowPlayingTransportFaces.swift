@@ -150,16 +150,17 @@ extension NowPlayingSkipButtonStyle {
         playStyle == .largePlain ? 1.2 : 1
     }
 
-    /// 和播放键配对后的字号(播放页传输键一行、设置里的预览)。
-    func font(pairedWith playStyle: NowPlayingPlayButtonStyle) -> Font {
-        let scale = Self.pairingScale(with: playStyle)
-        return scale == 1 ? font : font(scale: scale)
+    /// 和播放键配对后的字号(播放页传输键一行、设置里的预览)。`scale` 是这块画布上整行收小的比例
+    /// (`NowPlayingTransportRowPolicy.Sizes`),只有 iPhone Duo 的矮窗口不是 1。
+    func font(pairedWith playStyle: NowPlayingPlayButtonStyle, scale: Double = 1) -> Font {
+        let total = Self.pairingScale(with: playStyle) * CGFloat(scale)
+        return total == 1 ? font : font(scale: total)
     }
 
-    /// 电台那一对按同样的比例放大。
-    func compactFont(pairedWith playStyle: NowPlayingPlayButtonStyle) -> Font {
-        let scale = Self.pairingScale(with: playStyle)
-        return scale == 1 ? compactFont : font(scale: 0.72 * scale)
+    /// 电台那一对按同样的比例放大、收小。
+    func compactFont(pairedWith playStyle: NowPlayingPlayButtonStyle, scale: Double = 1) -> Font {
+        let total = Self.pairingScale(with: playStyle) * CGFloat(scale)
+        return total == 1 ? compactFont : font(scale: 0.72 * total)
     }
 
     /// 同一种字号按比例缩小(设置里的小样)。`.title` 按 28 点算。
@@ -170,6 +171,62 @@ extension NowPlayingSkipButtonStyle {
         case .filledCircle: .system(size: 40 * scale)
         case .outlinedCircle: .system(size: 40 * scale, weight: .light)
         }
+    }
+}
+
+/// 播放页传输键那一行:把几颗键摆到 `NowPlayingTransportRowPolicy.centers` 算好的位置上,整行宽度都给它。
+/// 子视图按先后就是从前侧到后侧,播放键用 `transportPlayKey()` 标出来,它前后紧挨着的是上一首 / 下一首,
+/// 再往外是两侧的键;空着的那一格不放子视图。播放页与设置里的预览共用。从右往左的界面由系统整体镜像。
+struct NowPlayingTransportRowLayout: Layout {
+    /// 这一行放得下两侧的键。手机横屏右栏太窄、两侧让了出来时为假。
+    var fitsSides = true
+    /// 有值时按全屏歌词底下那一排摆:三颗键按这个间距收在正中,两侧的键贴着两头。
+    var dockSpacing: Double?
+
+    fileprivate struct PlayKey: LayoutValueKey {
+        static let defaultValue = false
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let height = sizes.map(\.height).max() ?? 0
+        if let width = proposal.width, width.isFinite {
+            return CGSize(width: width, height: height)
+        }
+        return CGSize(width: sizes.map(\.width).reduce(0, +), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let play = subviews.firstIndex(where: { $0[PlayKey.self] }),
+              play > 0, play + 1 < subviews.count else { return }
+        let widths: [Double] = subviews.map { Double($0.sizeThatFits(.unspecified).width) }
+        let width = Double(bounds.width)
+        let skip = max(widths[play - 1], widths[play + 1])
+        let leading = Array(widths[..<(play - 1)])
+        let trailing = Array(widths[(play + 2)...])
+        let centers = if let dockSpacing {
+            NowPlayingTransportRowPolicy.dockCenters(
+                width: width, play: widths[play], skip: skip, spacing: dockSpacing, leading: leading, trailing: trailing
+            )
+        } else {
+            NowPlayingTransportRowPolicy.centers(
+                width: width, play: widths[play], skip: skip, leading: leading, trailing: trailing, fitsSides: fitsSides
+            )
+        }
+        for (subview, center) in zip(subviews, centers) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + CGFloat(center), y: bounds.midY),
+                anchor: .center,
+                proposal: .unspecified
+            )
+        }
+    }
+}
+
+extension View {
+    /// 标出这一行正中的播放键,挂在最外层(`NowPlayingTransportRowLayout`)。
+    func transportPlayKey() -> some View {
+        layoutValue(key: NowPlayingTransportRowLayout.PlayKey.self, value: true)
     }
 }
 

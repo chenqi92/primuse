@@ -33,10 +33,14 @@ struct ImmersiveLyricsPreviewScreen: View {
 
     private var controls: NowPlayingImmersiveLyricsControls { .decode(immersiveStorage) }
 
+    /// 看歌词时普通播放页那一套。
+    private var lyricsLayout: NowPlayingControlLayout {
+        NowPlayingLyricsPageControls.decode(lyricsStorage).resolvedLayout(cover: .decode(storage))
+    }
+
     /// 「跟歌名旁」跟的是看歌词时歌名旁那一格。
     private var followedHeader: NowPlayingControlAction? {
-        let lyricsLayout = NowPlayingLyricsPageControls.decode(lyricsStorage).resolvedLayout(cover: .decode(storage))
-        return NowPlayingImmersiveLyricsControls.followedHeaderAction(lyricsLayout.action(in: .header))
+        NowPlayingImmersiveLyricsControls.followedHeaderAction(lyricsLayout.action(in: .header))
     }
 
     private func shownAction(in slot: NowPlayingImmersiveLyricsSlot) -> NowPlayingControlAction? {
@@ -57,6 +61,9 @@ struct ImmersiveLyricsPreviewScreen: View {
         let bottomInset = max(canvas.bottomSafeArea, 12) + 8
         let topCells = [NowPlayingImmersiveLyricsSlot.topPrimary, .topSecondary].filter(showsCell)
         let dockEdges = showsCell(.dockLeading) || showsCell(.dockTrailing)
+        // 普通播放页两端也空着时,三颗键跟它排在同一处(同 `NowPlayingView.playbackDock`)。
+        let matchesPage = !dockEdges && lyricsLayout.action(in: .leadingEdge) == nil
+            && lyricsLayout.action(in: .trailingEdge) == nil
         let accent = nowPlayingPreviewAccent(
             appearance: appearance,
             theme: theme,
@@ -112,19 +119,19 @@ struct ImmersiveLyricsPreviewScreen: View {
                 VStack(spacing: 14) {
                     PreviewProgressBar(fillTint: accent, timeTint: appearance.tertiary)
                         .padding(.horizontal, 6)
-                    HStack(spacing: 10) {
+                    // 间距比播放页的 10 多 4:这里上一首 / 下一首的格子窄 8。
+                    NowPlayingTransportRowLayout(dockSpacing: matchesPage ? nil : 14) {
                         if dockEdges {
                             dockEdge(.dockLeading)
                         }
-                        Spacer(minLength: 0)
-                        PreviewSkipGlyph(forward: false, tint: appearance.primary)
-                        dockPlayButton
-                        PreviewSkipGlyph(forward: true, tint: appearance.primary)
-                        Spacer(minLength: 0)
+                        PreviewSkipGlyph(forward: false, tint: appearance.primary, scale: canvas.transportSizes.scale)
+                        dockPlayButton.transportPlayKey()
+                        PreviewSkipGlyph(forward: true, tint: appearance.primary, scale: canvas.transportSizes.scale)
                         if dockEdges {
                             dockEdge(.dockTrailing)
                         }
                     }
+                    .padding(.horizontal, matchesPage ? -20 : 0)
                     .frame(height: 68)
                 }
                 .frame(maxWidth: 520)
@@ -162,18 +169,20 @@ struct ImmersiveLyricsPreviewScreen: View {
     @ViewBuilder
     private var dockPlayButton: some View {
         let style = PlayerAppearancePreferences.playButtonStyle(rawValue: playButtonStyleRawValue)
+        let sizes = context.canvas.transportSizes
+        let diameter = CGFloat(sizes.scaled(68))
         if style == .filledCircle {
             ZStack {
                 Circle().fill(appearance.primary)
                 Image(systemName: "pause.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: CGFloat(sizes.scaled(26)), weight: .semibold))
                     .foregroundStyle(appearance.backgroundBase)
             }
-            .frame(width: 68, height: 68)
+            .frame(width: diameter, height: diameter)
             .accessibilityHidden(true)
         } else {
-            NowPlayingPlayPauseFace(style: style, showsPause: true, diameter: 68 * 0.86, tint: appearance.primary)
-                .frame(width: 68, height: 68)
+            NowPlayingPlayPauseFace(style: style, showsPause: true, diameter: diameter * 0.86, tint: appearance.primary)
+                .frame(width: diameter, height: diameter)
                 .accessibilityHidden(true)
         }
     }
@@ -835,13 +844,13 @@ struct AudiobookPreviewScreen: View {
         .frame(minHeight: 44)
     }
 
-    /// 和播放页一样左右两半各自排开,空着的那一边不留空位;编辑时两格都画出虚线框好点。
+    /// 和播放页一样左右两半各自排开,只空一边时那一边留出一格;编辑时两格都画出虚线框好点。
     private func transportRow(controls: SpokenWordResolvedControls, isShort: Bool) -> some View {
-        let diameter: CGFloat = isShort ? 64 : 72
+        let diameter = CGFloat(context.canvas.transportSizes.scaled(isShort ? 64 : 72))
         let editable = context.slotMode == .editable
         return HStack(spacing: 0) {
             HStack(spacing: 0) {
-                if editable || controls.leadingSide != nil {
+                if editable || controls.hasSideKeys {
                     sideKey(.leadingSide, action: controls.leadingSide)
                 }
                 Spacer(minLength: 0)
@@ -867,7 +876,7 @@ struct AudiobookPreviewScreen: View {
                 Spacer(minLength: 0)
                 skipGlyph(player.spokenWordSkipForwardSymbol)
                 Spacer(minLength: 0)
-                if editable || controls.trailingSide != nil {
+                if editable || controls.hasSideKeys {
                     sideKey(.trailingSide, action: controls.trailingSide)
                 }
             }
@@ -877,8 +886,9 @@ struct AudiobookPreviewScreen: View {
 
     private func skipGlyph(_ symbol: String) -> some View {
         let playStyle = PlayerAppearancePreferences.playButtonStyle(rawValue: playButtonStyleRawValue)
+        let size = 28 * NowPlayingSkipButtonStyle.pairingScale(with: playStyle) * CGFloat(context.canvas.transportSizes.scale)
         return Image(systemName: symbol)
-            .font(.system(size: 28 * NowPlayingSkipButtonStyle.pairingScale(with: playStyle), weight: .light))
+            .font(.system(size: size, weight: .light))
             .foregroundStyle(style.primary)
             .frame(width: 56, height: 56)
             .accessibilityHidden(true)
@@ -1124,62 +1134,37 @@ struct PodcastPreviewScreen: View {
             .frame(width: width, height: 44)
     }
 
-    /// 快退快进两边各一颗上一章 / 下一章,外面两格按「播放页按钮」摆。和播放页一样左右两半各自排开,
-    /// 空着的格不留空位;三颗键时两头各留一个键位的空白。编辑时两格都画出虚线框好点。
+    /// 快退快进两边各一颗上一章 / 下一章,外面两格按「播放页按钮」摆,大小与排法同 `NowPlayingView.spokenWordTransportRow`。
+    /// 编辑时两格都画出虚线框好点。
     private func transportRow(controls: SpokenWordResolvedControls) -> some View {
         let editable = context.slotMode == .editable
-        let showsLeading = editable || controls.leadingSide != nil
-        let showsTrailing = editable || controls.trailingSide != nil
-        let keepsCompact = !showsLeading && !showsTrailing && !controls.showsInnerChapters
-        return HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if showsLeading {
-                    Spacer(minLength: 0)
-                    sideKey(.leadingSide, action: controls.leadingSide)
-                }
-                if controls.showsInnerChapters {
-                    Spacer(minLength: 0)
-                    chapterButton("backward.end.fill")
-                } else if keepsCompact {
-                    Spacer(minLength: 0)
-                    Color.clear.frame(width: 44, height: 44)
-                }
-                Spacer(minLength: 0)
-                PreviewSkipGlyph(
-                    forward: false,
-                    tint: appearance.primary,
-                    fixedSymbol: player.spokenWordSkipBackwardSymbol,
-                    playStyleKey: PlayerAppearancePreferences.podcastPlayButtonStyleKey
-                )
-                Spacer(minLength: 0)
+        let sizes = context.canvas.transportSizes
+        let styleKey = PlayerAppearancePreferences.podcastPlayButtonStyleKey
+        return NowPlayingTransportRowLayout {
+            if editable || controls.leadingSide != nil {
+                sideKey(.leadingSide, action: controls.leadingSide)
             }
-            .frame(maxWidth: .infinity)
-            PreviewPlayGlyph(
+            if controls.showsInnerChapters { chapterButton("backward.end.fill") }
+            PreviewSkipGlyph(
+                forward: false,
                 tint: appearance.primary,
-                styleKey: PlayerAppearancePreferences.podcastPlayButtonStyleKey
+                fixedSymbol: player.spokenWordSkipBackwardSymbol,
+                scale: sizes.scale,
+                playStyleKey: styleKey
             )
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                PreviewSkipGlyph(
-                    forward: true,
-                    tint: appearance.primary,
-                    fixedSymbol: player.spokenWordSkipForwardSymbol,
-                    playStyleKey: PlayerAppearancePreferences.podcastPlayButtonStyleKey
-                )
-                Spacer(minLength: 0)
-                if controls.showsInnerChapters {
-                    chapterButton("forward.end.fill")
-                    Spacer(minLength: 0)
-                } else if keepsCompact {
-                    Color.clear.frame(width: 44, height: 44)
-                    Spacer(minLength: 0)
-                }
-                if showsTrailing {
-                    sideKey(.trailingSide, action: controls.trailingSide)
-                    Spacer(minLength: 0)
-                }
+            PreviewPlayGlyph(tint: appearance.primary, diameter: CGFloat(sizes.playDiameter), styleKey: styleKey)
+                .transportPlayKey()
+            PreviewSkipGlyph(
+                forward: true,
+                tint: appearance.primary,
+                fixedSymbol: player.spokenWordSkipForwardSymbol,
+                scale: sizes.scale,
+                playStyleKey: styleKey
+            )
+            if controls.showsInnerChapters { chapterButton("forward.end.fill") }
+            if editable || controls.trailingSide != nil {
+                sideKey(.trailingSide, action: controls.trailingSide)
             }
-            .frame(maxWidth: .infinity)
         }
         .accessibilityHidden(true)
     }

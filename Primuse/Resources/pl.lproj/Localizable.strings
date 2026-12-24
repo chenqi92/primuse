@@ -7044,7 +7044,7 @@
 "player_controls_spoken_slot_automatic" = "Automatycznie";
 "player_controls_spoken_slot_automatic_sides" = "Gdy jest transkrypcja: po lewej transkrypcja, po prawej spis treści lub notatki odcinka. Bez niej puste; poprzedni i następny rozdział zostają na swoim miejscu.";
 "player_controls_spoken_slot_automatic_part_row" = "Poprzedni / następny rozdział, zgodnie z przełącznikiem „Poprzedni / następny rozdział” poniżej.";
-"player_controls_spoken_slot_footer" = "Stuknij wiersz, aby zmienić przycisk, zostawić puste miejsce albo wybrać „Automatycznie”. Puste miejsca nie zajmują przestrzeni; pozostałe przyciski rozkładają się, a przycisk odtwarzania zostaje na środku. Przyciski umieszczone tutaj nie powtarzają się w kafelkach ani w prawym górnym rogu; iPhone i iPad w poziomie układają je po swojemu. Synchronizuje się z iCloud.";
+"player_controls_spoken_slot_footer" = "Stuknij wiersz, aby zmienić przycisk, zostawić puste miejsce albo wybrać „Automatycznie”. Gdy obie strony są puste, pozostałe przyciski rozsuwają się; gdy pusta jest tylko jedna, rząd pozostaje symetryczny. Przycisk odtwarzania jest zawsze na środku. Przyciski umieszczone tutaj nie powtarzają się w kafelkach ani w prawym górnym rogu; iPhone i iPad w poziomie układają je po swojemu. Synchronizuje się z iCloud.";
 "player_controls_spoken_slot_picker_footer" = "Wybranie przycisku, który jest już w innym miejscu, zamienia je miejscami. „Automatycznie” zachowuje pierwotny układ.";
 "player_controls_spoken_source" = "Pokazuj źródło muzyki";
 "player_controls_spoken_source_footer" = "Gdy źródeł muzyki jest więcej niż jedno, ostatni wiersz odtwarzacza pokazuje, z którego źródła pochodzi książka.";

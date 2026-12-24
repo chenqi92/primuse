@@ -1710,7 +1710,7 @@ struct NowPlayingView: View {
     private var configuredArtworkStyle = NowPlayingArtworkStyle.card.rawValue
     @AppStorage(DuoMusicStyle.storageKey) private var storedDuoStyle = DuoMusicStyle.defaultStyle.rawValue
     private var duoStyle: DuoMusicStyle {
-        guard isPhoneCanvas && (usesExpandedLandscapeCanvas || centersOnFullScreen) else { return .standard }
+        guard isFoldableCanvas else { return .standard }
         return DuoMusicStyle.resolve(storedDuoStyle, isDuo: true, isMusic: !usesSpokenWordTransport
             && !player.isLiveRadio && !player.isMusicVideoPlaybackActive && !player.currentItemIsAmbient)
     }
@@ -3618,7 +3618,9 @@ struct NowPlayingView: View {
         } textColumn: {
             lyricsScrollView(collapsesChromeOnScroll: false, canvasFontScale: duoStyle == .cinema && !showLyrics ? 1.18 : 1)
         } controls: { padding in
-            tabletopControls(padding: padding, bottom: bottom, spokenControls: spokenControls, height: geometry.bottomHeight, compact: compact)
+            // 上面挤着封面条时下半屏很满,按下半屏的高度取;否则和内屏竖着一样。
+            tabletopControls(padding: padding, bottom: bottom, spokenControls: spokenControls, height: geometry.bottomHeight, compact: compact,
+                             sizes: transportSizes(height: compact ? geometry.bottomHeight : geometry.size.height))
         } pane: {
             tabletopPane(context: context, showsTextTab: !top.hasTextColumn && !showLyrics)
         }
@@ -3632,7 +3634,7 @@ struct NowPlayingView: View {
         padding: CGFloat,
         bottom: TabletopPanePolicy.BottomHalf,
         spokenControls: SpokenWordResolvedControls?,
-        height: CGFloat, compact: Bool
+        height: CGFloat, compact: Bool, sizes: NowPlayingTransportRowPolicy.Sizes
     ) -> some View {
         // 下半屏放不下封面条时音量条先让位(与手机横屏骨架的让步顺序一致),音量键照样能调。
         let showsVolumeRow = showsPlayerVolumeBar && !(bottom.showsQueueStrip && height < 560)
@@ -3661,7 +3663,7 @@ struct NowPlayingView: View {
                 .padding(.horizontal, padding)
                 .padding(.top, compact ? 2 : 10)
             if flexible { Spacer(minLength: 0) }
-            portraitTransportRow(spokenControls: spokenControls, playDiameter: flexible && !compact ? 64 : 56)
+            portraitTransportRow(spokenControls: spokenControls, sizes: sizes)
                 .matchedLayoutElement(.transport, in: layoutNamespace)
                 .padding(.top, compact ? 2 : 10)
                 .padding(.horizontal, padding - 12)
@@ -3807,6 +3809,18 @@ struct NowPlayingView: View {
     /// iPhone Duo 内屏的两个方向都使用常规宽高。
     private var usesExpandedLandscapeCanvas: Bool {
         isPhoneCanvas && sizeClass == .regular && !heightClass.isCompact
+    }
+
+    /// iPhone Duo 的内外屏。
+    private var isFoldableCanvas: Bool {
+        isPhoneCanvas && (usesExpandedLandscapeCanvas || centersOnFullScreen)
+    }
+
+    /// 传输键一行在这块画布上的大小。横着的 iPhone Duo 都不高,传 0;竖版里拿不到画布高度的地方不传,
+    /// 内屏按高画布、外屏按矮画布算。普通 iPhone 与 iPad 不看高度。
+    private func transportSizes(height: CGFloat? = nil) -> NowPlayingTransportRowPolicy.Sizes {
+        let assumed: CGFloat = usesExpandedLandscapeCanvas ? .infinity : 0
+        return NowPlayingTransportRowPolicy.sizes(isFoldable: isFoldableCanvas, height: Double(height ?? assumed))
     }
 
     private func playerMinimizeDragGesture(
@@ -5430,7 +5444,9 @@ struct NowPlayingView: View {
     /// 电台竖版(和桌面半折的下半屏)台标下面那几样:台名、正在播的节目、直播标签,上一台 / 播放 / 下一台,
     /// 音量与最下面那一排。
     private func liveRadioDetails(controlGap: CGFloat, showsVolumeRow: Bool) -> some View {
-        VStack(spacing: 0) {
+        let sizes = transportSizes()
+        let skipFont = skipButtonStyle.compactFont(pairedWith: playButtonStyle, scale: sizes.scale)
+        return VStack(spacing: 0) {
             VStack(spacing: 8) {
                 Text(player.currentRadioStation?.name ?? player.currentSong?.title ?? "")
                     .font(.title2.weight(.bold))
@@ -5460,9 +5476,9 @@ struct NowPlayingView: View {
 
             // 播放键与上一台 / 下一台跟「播放页样式与按钮」里的样式走,和音乐页同一套(#329)。
             HStack(spacing: 38) {
-                radioStationSkipButton(forward: false, font: skipButtonStyle.compactFont(pairedWith: playButtonStyle), side: 44)
-                radioPlayStopButton(diameter: 68)
-                radioStationSkipButton(forward: true, font: skipButtonStyle.compactFont(pairedWith: playButtonStyle), side: 44)
+                radioStationSkipButton(forward: false, font: skipFont, side: 44)
+                radioPlayStopButton(diameter: CGFloat(sizes.scaled(68)))
+                radioStationSkipButton(forward: true, font: skipFont, side: 44)
             }
             .foregroundStyle(appearance.primary)
             .padding(.top, 20)
@@ -5542,6 +5558,7 @@ struct NowPlayingView: View {
             Image(systemName: skipButtonStyle.symbol(forward: forward))
                 .font(font)
                 .frame(width: side, height: side)
+                .contentShape(Rectangle())
         }
         .disabled(!player.canSwitchRadioStation)
         .accessibilityLabel(Text(label))
@@ -5567,6 +5584,8 @@ struct NowPlayingView: View {
                     stops: true
                 )
             }
+            .frame(minWidth: 56, minHeight: 56)
+            .contentShape(Rectangle())
         }
         .accessibilityLabel(Text((player.isPlaying || player.isLoading) ? "radio_stop" : "a11y_play"))
         .modifier(NowPlayingControlDragCancellation())
@@ -5798,32 +5817,14 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 上一台 / 播放 / 下一台，键的大小和音乐横屏一样。电台两端没有随机 / 循环那两格；右栏放得下时两头各留一个键位的
-    /// 空白，三颗键不散到右栏两边，放不下时在这一行里平均排开(同 `musicTransportRow`)。
+    /// 上一台 / 播放 / 下一台，键的大小与位置和音乐横屏两端都空着时一样。
     private func liveRadioLandscapeTransportRow(reservesEmptySides: Bool) -> some View {
-        let font = skipButtonStyle.font(pairedWith: playButtonStyle)
-        return HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Spacer()
-                if reservesEmptySides {
-                    transportKeySpace
-                    Spacer()
-                }
-                radioStationSkipButton(forward: false, font: font, side: 56)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-            radioPlayStopButton(diameter: Self.compactLandscapePlayDiameter)
-            HStack(spacing: 0) {
-                Spacer()
-                radioStationSkipButton(forward: true, font: font, side: 56)
-                Spacer()
-                if reservesEmptySides {
-                    transportKeySpace
-                    Spacer()
-                }
-            }
-            .frame(maxWidth: .infinity)
+        let sizes = transportSizes(height: 0)
+        let font = skipButtonStyle.font(pairedWith: playButtonStyle, scale: sizes.scale)
+        return NowPlayingTransportRowLayout(fitsSides: reservesEmptySides) {
+            radioStationSkipButton(forward: false, font: font, side: 56)
+            radioPlayStopButton(diameter: CGFloat(sizes.playDiameter)).transportPlayKey()
+            radioStationSkipButton(forward: true, font: font, side: 56)
         }
         .foregroundStyle(appearance.primary)
         .frame(height: CGFloat(NowPlayingCompactLandscapeLayoutPolicy.primaryTransportDiameter))
@@ -6804,14 +6805,10 @@ struct NowPlayingView: View {
         spokenControls: SpokenWordResolvedControls?
     ) -> some View {
         let menuSurface = NowPlayingControlSurface.compactLandscape(showsTransportEdges: !compactLandscapeHidesModeToggles)
+        let sizes = transportSizes(height: 0)
         Group {
             if let spokenControls {
-                spokenWordTransportRow(
-                    spokenControls,
-                    playDiameter: Self.compactLandscapePlayDiameter,
-                    minimumGap: nil,
-                    reservesEmptySides: showsEdgeToggles
-                ) { slot, action in
+                spokenWordTransportRow(spokenControls, sizes: sizes, fitsSides: showsEdgeToggles) { slot, action in
                     spokenWordSlotKey(
                         action,
                         slot: slot,
@@ -6822,14 +6819,11 @@ struct NowPlayingView: View {
                     )
                 }
             } else {
-                musicTransportRow(playDiameter: isPlayerSplit ? 64 : Self.compactLandscapePlayDiameter, showsEdges: showsEdgeToggles)
+                musicTransportRow(sizes: sizes, showsEdges: showsEdgeToggles)
             }
         }
         .frame(height: CGFloat(NowPlayingCompactLandscapeLayoutPolicy.primaryTransportDiameter))
     }
-
-    /// 手机横屏传输键一行的播放键,和竖屏普通播放页一样大。
-    private static let compactLandscapePlayDiameter: CGFloat = 56
 
     /// 「导出歌词 / 文字稿」能给哪几种格式(#362)。只看手上这份有没有带时间的行,不逐行查字:
     /// 菜单每次重画都要算,真没有字时导出那一步再说。
@@ -6946,8 +6940,9 @@ struct NowPlayingView: View {
         return skipButtonStyle.glyphSymbol(forward: forward)
     }
 
-    /// 播放页传输键一行的播放 / 暂停键:加载中转圈,其余按样式画。`diameter` 是键的边长。
-    private func transportPlayPauseFace(diameter: CGFloat) -> some View {
+    /// 播放页传输键一行的播放 / 暂停键:加载中转圈,其余按样式画。`diameter` 是键的边长;
+    /// `minimumTarget` 是点按范围的下限(无框的三角、两竖比手指小),极简歌词页那颗小键不给,免得把旁边的挤开。
+    private func transportPlayPauseFace(diameter: CGFloat, minimumTarget: CGFloat? = nil) -> some View {
         ZStack {
             // Anchor sizing so the button doesn't reflow.
             Image(systemName: "play.circle.fill")
@@ -6968,6 +6963,8 @@ struct NowPlayingView: View {
                 .pmFadeTransition(motion: .control)
             }
         }
+        .frame(minWidth: minimumTarget, minHeight: minimumTarget)
+        .contentShape(Rectangle())
     }
 
     private var transportBackwardLabel: String {
@@ -7067,8 +7064,8 @@ struct NowPlayingView: View {
         .accessibilityLabel(Text(label))
     }
 
-    private var playerPlayButton: some View {
-        let diameter = CGFloat(NowPlayingCompactLandscapeLayoutPolicy.primaryTransportDiameter)
+    private func playerPlayButton(sizes: NowPlayingTransportRowPolicy.Sizes) -> some View {
+        let diameter = CGFloat(sizes.scaled(NowPlayingCompactLandscapeLayoutPolicy.primaryTransportDiameter))
         // 实心圆用前景色填充，图标反过来用背景底色，深浅两种外观下都是高对比。
         let glyphTint = appearance.backgroundBase
         let style = playButtonStyle
@@ -7089,7 +7086,7 @@ struct NowPlayingView: View {
                         .pmFadeTransition(motion: .control)
                 } else if style == .filledCircle {
                     Image(systemName: player.isPlaying || player.isLoading ? "pause.fill" : "play.fill")
-                        .font(.system(size: 26, weight: .semibold))
+                        .font(.system(size: CGFloat(sizes.scaled(26)), weight: .semibold))
                         .foregroundStyle(glyphTint)
                         .contentTransition(.symbolEffect(.replace))
                         // symbolEffect 管不到 ProgressView 这一跳, 用透明度接上。
@@ -7478,7 +7475,7 @@ struct NowPlayingView: View {
                 : nil
             Group {
                 if let spokenControls {
-                    spokenWordTransportRow(spokenControls, playDiameter: 60, minimumGap: nil) { slot, action in
+                    spokenWordTransportRow(spokenControls, sizes: NowPlayingTransportRowPolicy.wideColumn) { slot, action in
                         spokenWordSlotKey(
                             action,
                             slot: slot,
@@ -7491,7 +7488,7 @@ struct NowPlayingView: View {
                         )
                     }
                 } else {
-                    musicTransportRow(playDiameter: 60)
+                    musicTransportRow(sizes: NowPlayingTransportRowPolicy.wideColumn)
                 }
             }
             .padding(.top, 14)
@@ -7951,8 +7948,8 @@ struct NowPlayingView: View {
                         // 传输键一排在进度条与底排之间上下居中(#336):高屏上 controlGap 原来上面给满、
                         // 底排只给一半,播放键看着偏下。总留白不变,上下各分 0.75。上面多的 12 是进度条
                         // 下面那行时间的余量,和底排键自己的内边距差不多抵平。歌名、进度条的位置不动(#329)。
-                        NowPlayingDeferredContent(.controls(height: usesExpandedLandscapeCanvas ? 64 : 56)) {
-                            portraitTransportRow(spokenControls: spokenPortraitControls, playDiameter: usesExpandedLandscapeCanvas ? 64 : 56)
+                        NowPlayingDeferredContent(.controls(height: 56)) {
+                            portraitTransportRow(spokenControls: spokenPortraitControls, sizes: transportSizes(height: geo.size.height))
                         }
                         .matchedLayoutElement(.transport, in: layoutNamespace)
                         .padding(.top, 12 + controlGap * 0.75 + volumeSlack * 0.3)
@@ -8465,6 +8462,7 @@ struct NowPlayingView: View {
                     audiobookTransportRow(
                         style: style,
                         isShort: isShort,
+                        sizes: transportSizes(height: geo.size.height),
                         controls: controls
                     )
                         .matchedLayoutElement(.transport, in: layoutNamespace)
@@ -8708,12 +8706,14 @@ struct NowPlayingView: View {
     private func audiobookTransportRow(
         style: AudiobookPlayerStyle,
         isShort: Bool,
+        sizes: NowPlayingTransportRowPolicy.Sizes,
         controls: SpokenWordResolvedControls
     ) -> some View {
-        let diameter: CGFloat = isShort ? 64 : 72
+        let diameter = CGFloat(sizes.scaled(isShort ? 64 : 72))
         let showsPause = player.isPlaying || player.isLoading
         let sideKeyFont = Font.system(size: 22, weight: .light)
-        // 播放键左右两半各自排开:两侧的键贴着两头,空着的那一边不留空位,播放键仍在正中(#320)。
+        // 播放键左右两半各自排开:两侧的键贴着两头。只空一边时那一边照样留出一格,快退、快进左右对称;
+        // 两边都空才各自排到半边正中。
         return HStack(spacing: 0) {
             HStack(spacing: 0) {
                 if let action = controls.leadingSide {
@@ -8726,9 +8726,11 @@ struct NowPlayingView: View {
                         height: 56
                     )
                     .pmFadeTransition(motion: .control)
+                } else if controls.trailingSide != nil {
+                    transportKeySpace
                 }
                 Spacer(minLength: 0)
-                audiobookSkipButton(forward: false, style: style)
+                audiobookSkipButton(forward: false, scale: sizes.scale, style: style)
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
@@ -8777,7 +8779,7 @@ struct NowPlayingView: View {
                 : String(localized: "a11y_play"))
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                audiobookSkipButton(forward: true, style: style)
+                audiobookSkipButton(forward: true, scale: sizes.scale, style: style)
                 Spacer(minLength: 0)
                 if let action = controls.trailingSide {
                     spokenWordSlotKey(
@@ -8789,6 +8791,8 @@ struct NowPlayingView: View {
                         height: 56
                     )
                     .pmFadeTransition(motion: .control)
+                } else if controls.leadingSide != nil {
+                    transportKeySpace
                 }
             }
             .frame(maxWidth: .infinity)
@@ -8799,14 +8803,14 @@ struct NowPlayingView: View {
     }
 
     /// 快退 15 / 快进 30 秒(秒数随设置);长按跳章、跳集。
-    private func audiobookSkipButton(forward: Bool, style: AudiobookPlayerStyle) -> some View {
+    private func audiobookSkipButton(forward: Bool, scale: Double, style: AudiobookPlayerStyle) -> some View {
         Button {
             if forward { transportForward() } else { transportBackward() }
         } label: {
             // 和播放键、书名一样亮,跟音乐页的上一首 / 下一首、播客的快退快进同一层级(#329)。
             Image(systemName: forward ? transportForwardSymbol : transportBackwardSymbol)
                 .font(.system(
-                    size: 28 * NowPlayingSkipButtonStyle.pairingScale(with: playButtonStyle),
+                    size: 28 * NowPlayingSkipButtonStyle.pairingScale(with: playButtonStyle) * CGFloat(scale),
                     weight: .light
                 ))
                 .foregroundStyle(style.primary)
@@ -8844,14 +8848,12 @@ struct NowPlayingView: View {
     /// 有声内容(`spokenControls`)两端是上一章 / 下一章,外面再各一格按「播放页按钮」摆
     /// (默认有文字稿时最左边文字稿、最右边目录),见 `spokenWordTransportRow`。
     @ViewBuilder
-    private func portraitTransportRow(spokenControls: SpokenWordResolvedControls?, playDiameter: CGFloat = 56) -> some View {
+    private func portraitTransportRow(
+        spokenControls: SpokenWordResolvedControls?,
+        sizes: NowPlayingTransportRowPolicy.Sizes
+    ) -> some View {
         if let spokenControls {
-            // 七颗键在 375 宽的手机上要挤一挤:间隙最小可以是 0(键本身的 44/56 宽已经留出了图标间距)。
-            spokenWordTransportRow(
-                spokenControls,
-                playDiameter: 56,
-                minimumGap: spokenControls.hasSideKeys && spokenControls.showsInnerChapters ? 0 : nil
-            ) { slot, action in
+            spokenWordTransportRow(spokenControls, sizes: sizes) { slot, action in
                 spokenWordSlotKey(
                     action,
                     slot: slot,
@@ -8861,99 +8863,52 @@ struct NowPlayingView: View {
                 )
             }
         } else {
-            musicTransportRow(playDiameter: playDiameter)
+            musicTransportRow(sizes: sizes)
         }
     }
 
-    /// 音乐的传输键一行(随机 · 上一首 · 播放 · 下一首 · 循环),两端按「播放页按钮」摆。
-    /// 和有声内容一样左右两半各自排开:空着的那一端不占位,播放键仍在正中(#320);两端都空时
-    /// 各留一个键位的空白,三颗键不散到屏幕两边。两头外侧也各留一道间隙,宽屏上两端的键不贴着屏幕边。
+    /// 音乐的传输键一行(随机 · 上一首 · 播放 · 下一首 · 循环),两端按「播放页按钮」摆,位置见
+    /// `NowPlayingTransportRowPolicy.centers`:两端都空时上一首 / 下一首往外挪一截,只空一端时左右照样对称。
     /// `showsEdges` 为假(手机横屏右栏放不下两端)时两端不摆、也不留空位。
-    private func musicTransportRow(playDiameter: CGFloat, showsEdges: Bool = true) -> some View {
+    private func musicTransportRow(sizes: NowPlayingTransportRowPolicy.Sizes, showsEdges: Bool = true) -> some View {
         let hasLeading = showsEdges && musicControlLayout.action(in: .leadingEdge) != nil
         let hasTrailing = showsEdges && musicControlLayout.action(in: .trailingEdge) != nil
-        let keepsCompact = showsEdges && !hasLeading && !hasTrailing
-        return HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Spacer()
-                if hasLeading {
-                    controlSlot(.leadingEdge, style: .edge)
-                    Spacer()
-                } else if keepsCompact {
-                    transportKeySpace
-                    Spacer()
-                }
-                transportSkipButton(forward: false)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-            transportPlayButton(diameter: playDiameter)
-            HStack(spacing: 0) {
-                Spacer()
-                transportSkipButton(forward: true)
-                Spacer()
-                if hasTrailing {
-                    controlSlot(.trailingEdge, style: .edge)
-                    Spacer()
-                } else if keepsCompact {
-                    transportKeySpace
-                    Spacer()
-                }
-            }
-            .frame(maxWidth: .infinity)
+        return NowPlayingTransportRowLayout(fitsSides: showsEdges) {
+            if hasLeading { controlSlot(.leadingEdge, style: .edge).pmFadeTransition(motion: .control) }
+            transportSkipButton(forward: false, scale: sizes.scale)
+            transportPlayButton(diameter: CGFloat(sizes.playDiameter), minimumTarget: 56).transportPlayKey()
+            transportSkipButton(forward: true, scale: sizes.scale)
+            if hasTrailing { controlSlot(.trailingEdge, style: .edge).pmFadeTransition(motion: .control) }
         }
+        .pmAnimation(.control, value: hasLeading)
+        .pmAnimation(.control, value: hasTrailing)
         .modifier(NowPlayingControlDragCancellation())
     }
 
-    /// 有声内容的传输键一行:播放键左右两半各自把键平均排开 —— 空着的格不占位、不在一头留个空洞,
-    /// 播放键始终在正中(#320)。两侧都空、也没有紧挨快退快进的上一章 / 下一章时,两头各留一个键位的空白,
-    /// 三颗键不散到屏幕两边;`reservesEmptySides` 为假(手机横屏右栏太窄、两侧让了出来)时不留。
+    /// 有声内容的传输键一行,和音乐同一种排法;快退快进外面还可以有一对上一章 / 下一章,再外面才是两侧那两格。
+    /// `fitsSides` 为假(手机横屏右栏太窄、两侧让了出来)时三颗键平均排开。
     private func spokenWordTransportRow<SideKey: View>(
         _ controls: SpokenWordResolvedControls,
-        playDiameter: CGFloat,
-        minimumGap: CGFloat?,
-        reservesEmptySides: Bool = true,
+        sizes: NowPlayingTransportRowPolicy.Sizes,
+        fitsSides: Bool = true,
         @ViewBuilder sideKey: @escaping (SpokenWordControlSlot, SpokenWordSlotAction) -> SideKey
     ) -> some View {
-        let keepsCompact = reservesEmptySides && !controls.hasSideKeys && !controls.showsInnerChapters
-        return HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if let action = controls.leadingSide {
-                    Spacer(minLength: 0)
-                    sideKey(.leadingSide, action)
-                        .pmFadeTransition(motion: .control)
-                }
-                if controls.showsInnerChapters {
-                    Spacer(minLength: minimumGap)
-                    SpokenWordPartButton(forward: false, color: appearance.routePickerTint)
-                } else if keepsCompact {
-                    Spacer(minLength: minimumGap)
-                    transportKeySpace
-                }
-                Spacer(minLength: minimumGap)
-                transportSkipButton(forward: false)
-                Spacer(minLength: minimumGap)
+        NowPlayingTransportRowLayout(fitsSides: fitsSides) {
+            if let action = controls.leadingSide {
+                sideKey(.leadingSide, action).pmFadeTransition(motion: .control)
             }
-            .frame(maxWidth: .infinity)
-            transportPlayButton(diameter: playDiameter)
-            HStack(spacing: 0) {
-                Spacer(minLength: minimumGap)
-                transportSkipButton(forward: true)
-                Spacer(minLength: minimumGap)
-                if controls.showsInnerChapters {
-                    SpokenWordPartButton(forward: true, color: appearance.routePickerTint)
-                    Spacer(minLength: minimumGap)
-                } else if keepsCompact {
-                    transportKeySpace
-                    Spacer(minLength: minimumGap)
-                }
-                if let action = controls.trailingSide {
-                    sideKey(.trailingSide, action)
-                        .pmFadeTransition(motion: .control)
-                    Spacer(minLength: 0)
-                }
+            if controls.showsInnerChapters {
+                SpokenWordPartButton(forward: false, color: appearance.routePickerTint)
             }
-            .frame(maxWidth: .infinity)
+            transportSkipButton(forward: false, scale: sizes.scale)
+            transportPlayButton(diameter: CGFloat(sizes.playDiameter), minimumTarget: 56).transportPlayKey()
+            transportSkipButton(forward: true, scale: sizes.scale)
+            if controls.showsInnerChapters {
+                SpokenWordPartButton(forward: true, color: appearance.routePickerTint)
+            }
+            if let action = controls.trailingSide {
+                sideKey(.trailingSide, action).pmFadeTransition(motion: .control)
+            }
         }
         .pmAnimation(.control, value: controls.leadingSide)
         .pmAnimation(.control, value: controls.trailingSide)
@@ -8961,7 +8916,7 @@ struct NowPlayingView: View {
         .modifier(NowPlayingControlDragCancellation())
     }
 
-    /// 一个键位大小的空白(只在三颗键时用来收拢,见 `spokenWordTransportRow`)。
+    /// 一个键位大小的空白(有声书那一行只空一侧时留着,见 `audiobookTransportRow`)。
     private var transportKeySpace: some View {
         Color.clear
             .frame(width: 44, height: 44)
@@ -8969,26 +8924,27 @@ struct NowPlayingView: View {
     }
 
     /// 快退 / 快进(有声内容)或上一首 / 下一首。长按有声内容跳章,音乐按住快进快退。
-    private func transportSkipButton(forward: Bool) -> some View {
+    private func transportSkipButton(forward: Bool, scale: Double) -> some View {
         Button { if forward { transportForward() } else { transportBackward() } } label: {
             // 播放键选了「大号无框」时跟着放大(#338)。
             Image(systemName: forward ? transportForwardSymbol : transportBackwardSymbol)
-                .font(skipButtonStyle.font(pairedWith: playButtonStyle)).foregroundStyle(appearance.primary)
+                .font(skipButtonStyle.font(pairedWith: playButtonStyle, scale: scale)).foregroundStyle(appearance.primary)
                 .contentTransition(.symbolEffect(.replace))
+                .frame(width: 56, height: 56)
+                .contentShape(Rectangle())
         }
-        .frame(width: 56, height: 56)
         .accessibilityLabel(forward ? transportForwardLabel : transportBackwardLabel)
         .bookJumpMenu(isEnabled: usesSpokenWordTransport) { bookJumpItems(forward: forward) }
         .modifier(transportHoldScrubGesture(forward: forward))
     }
 
-    private func transportPlayButton(diameter: CGFloat) -> some View {
+    private func transportPlayButton(diameter: CGFloat, minimumTarget: CGFloat? = nil) -> some View {
         Button {
             guard !player.isLoading else { return }
             PMHaptics.transportTapped()
             player.togglePlayPause()
         } label: {
-            transportPlayPauseFace(diameter: diameter)
+            transportPlayPauseFace(diameter: diameter, minimumTarget: minimumTarget)
         }
         .disabled(player.showsLoadingIndicator)
         .accessibilityLabel(player.isPlaying || player.isLoading
@@ -9198,35 +9154,31 @@ struct NowPlayingView: View {
             PlaybackProgressBar(fillTint: themedControlAccent, usesArtworkColors: !usesAudiobookPlayerDesign)
                 .padding(.horizontal, floats ? 0 : 6)
 
-            HStack(spacing: CGFloat(NowPlayingCompactLandscapeLayoutPolicy.transportSpacing)) {
-                // 播放键两侧按「全屏歌词」那份配置;只摆了一侧时另一侧留同样大的空位,播放键仍在正中。
-                let dockActions = immersiveLyricsActions
-                let showsDockEdges = dockActions[.dockLeading] != nil || dockActions[.dockTrailing] != nil
-                if showsDockEdges {
-                    dockEdgeControl(dockActions[.dockLeading])
-                }
-
-                Spacer(minLength: 0)
-
-                dockSkipButton(forward: false, floats: floats)
-
-                playerPlayButton
-
-                dockSkipButton(forward: true, floats: floats)
-
-                Spacer(minLength: 0)
-
-                if showsDockEdges {
-                    dockEdgeControl(dockActions[.dockTrailing])
-                }
+            // 播放键两侧按「全屏歌词」那份配置,播放键恒在正中。三颗键收在中间;普通播放页两端也空着时
+            // 按它的排法挪开(抵掉这一块两侧缩进的 20),手机上进出全屏歌词三颗键不左右挪。
+            let dockActions = immersiveLyricsActions
+            let sizes = transportSizes(height: floats ? 0 : nil)
+            let page = musicControlLayout
+            let pageHasEdges = usesSpokenWordTransport || page.action(in: .leadingEdge) != nil || page.action(in: .trailingEdge) != nil
+            let dockHasEdges = dockActions[.dockLeading] != nil || dockActions[.dockTrailing] != nil
+            let matchesPage = !floats && !pageHasEdges && !dockHasEdges
+            NowPlayingTransportRowLayout(
+                dockSpacing: matchesPage ? nil : NowPlayingCompactLandscapeLayoutPolicy.transportSpacing
+            ) {
+                if let action = dockActions[.dockLeading] { controlButton(action, style: .edge) }
+                dockSkipButton(forward: false, floats: floats, scale: sizes.scale)
+                playerPlayButton(sizes: sizes).transportPlayKey()
+                dockSkipButton(forward: true, floats: floats, scale: sizes.scale)
+                if let action = dockActions[.dockTrailing] { controlButton(action, style: .edge) }
             }
+            .padding(.horizontal, matchesPage ? -20 : 0)
             .frame(height: CGFloat(NowPlayingCompactLandscapeLayoutPolicy.primaryTransportDiameter))
         }
         .modifier(NowPlayingDockPlate(isFloating: floats, strokeTint: appearance.primary.opacity(0.10)))
     }
 
     @ViewBuilder
-    private func dockSkipButton(forward: Bool, floats: Bool) -> some View {
+    private func dockSkipButton(forward: Bool, floats: Bool, scale: Double) -> some View {
         let symbol = forward ? transportForwardSymbol : transportBackwardSymbol
         let label = forward ? transportForwardLabel : transportBackwardLabel
         Group {
@@ -9240,7 +9192,7 @@ struct NowPlayingView: View {
                     if forward { transportForward() } else { transportBackward() }
                 } label: {
                     Image(systemName: symbol)
-                        .font(skipButtonStyle.font(pairedWith: playButtonStyle))
+                        .font(skipButtonStyle.font(pairedWith: playButtonStyle, scale: scale))
                         .foregroundStyle(appearance.primary)
                         .contentTransition(.symbolEffect(.replace))
                         .frame(
@@ -9283,17 +9235,6 @@ struct NowPlayingView: View {
     private static let plainDockLyricsFadeHeight: CGFloat = 56
     /// 歌词淡完的地方离进度条上沿还留这么多,最后一行不贴着进度条。
     private static let plainDockLyricsGap: CGFloat = 16
-
-    @ViewBuilder
-    private func dockEdgeControl(_ action: NowPlayingControlAction?) -> some View {
-        if let action {
-            controlButton(action, style: .edge)
-        } else {
-            Color.clear
-                .frame(width: 44, height: 44)
-                .accessibilityHidden(true)
-        }
-    }
 
     private func lyricsArtworkSlot(
         size: CGFloat,

@@ -6906,7 +6906,7 @@
 "player_controls_spoken_slot_automatic" = "Automatic";
 "player_controls_spoken_slot_automatic_sides" = "With a transcript: the transcript on the left, contents or show notes on the right. Without one, empty; previous and next chapter stay in their own spots.";
 "player_controls_spoken_slot_automatic_part_row" = "Previous / next chapter, following the Previous / Next Chapter switch below.";
-"player_controls_spoken_slot_footer" = "Tap a row to change its button, leave it empty, or choose Automatic. Empty spots take no space; the other buttons spread out and Play stays centered. Buttons placed here aren’t repeated in the tiles or at the top right; landscape iPhone and iPad arrange them for their own layouts. Syncs with iCloud.";
+"player_controls_spoken_slot_footer" = "Tap a row to change its button, leave it empty, or choose Automatic. Leave both sides empty and the other buttons spread out; leave one side empty and the row stays symmetrical. Play is always centered. Buttons placed here aren’t repeated in the tiles or at the top right; landscape iPhone and iPad arrange them for their own layouts. Syncs with iCloud.";
 "player_controls_spoken_slot_picker_footer" = "Choosing a button that’s already in another spot swaps the two. Automatic keeps the original arrangement.";
 "player_controls_spoken_source" = "Show Music Source";
 "player_controls_spoken_source_footer" = "With more than one music source, the bottom line of the player shows which source the book comes from.";

@@ -7138,7 +7138,7 @@
 "player_controls_spoken_slot_automatic" = "Automatisch";
 "player_controls_spoken_slot_automatic_sides" = "Mit Transkript: links das Transkript, rechts Inhalt oder Shownotes. Ohne Transkript leer; vorheriges und nächstes Kapitel bleiben an ihrem Platz.";
 "player_controls_spoken_slot_automatic_part_row" = "Vorheriges / nächstes Kapitel, folgt dem Schalter „Vorheriges / nächstes Kapitel“ unten.";
-"player_controls_spoken_slot_footer" = "Tippe auf eine Zeile, um die Taste zu ändern, den Platz leer zu lassen oder „Automatisch“ zu wählen. Leere Plätze nehmen keinen Raum ein; die übrigen Tasten verteilen sich, die Wiedergabetaste bleibt in der Mitte. Tasten hier erscheinen nicht noch einmal bei den Kacheln oder oben rechts; iPhone und iPad im Querformat ordnen sie für ihr eigenes Layout an. Wird über iCloud synchronisiert.";
+"player_controls_spoken_slot_footer" = "Tippe auf eine Zeile, um die Taste zu ändern, den Platz leer zu lassen oder „Automatisch“ zu wählen. Sind beide Seiten leer, rücken die übrigen Tasten weiter auseinander; ist nur eine leer, bleibt die Reihe symmetrisch. Die Wiedergabetaste ist immer in der Mitte. Tasten hier erscheinen nicht noch einmal bei den Kacheln oder oben rechts; iPhone und iPad im Querformat ordnen sie für ihr eigenes Layout an. Wird über iCloud synchronisiert.";
 "player_controls_spoken_slot_picker_footer" = "Wählst du eine Taste, die schon an einer anderen Stelle liegt, werden die beiden getauscht. „Automatisch“ behält die ursprüngliche Anordnung.";
 "player_controls_spoken_source" = "Musikquelle anzeigen";
 "player_controls_spoken_source_footer" = "Bei mehr als einer Musikquelle zeigt die unterste Zeile des Players, aus welcher Quelle das Buch stammt.";
