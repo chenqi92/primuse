@@ -118,3 +118,59 @@ public enum AutomaticUploadTimeBudget {
         return needed <= left ? .go : .giveBack(needed: needed, left: left)
     }
 }
+
+/// 后台里的长活做一段歇一段，别让处理器一直占满。
+///
+/// iOS 在后台按整个 App 算：一分钟里用掉 48 秒处理器时间（八成）就直接结束进程，放着的歌也一起停。
+/// 每做完一段问一次 `restNeeded`，歇够再做下一段，平均就落在 `share` 以下；同一段时间里别的活（放歌、
+/// 建索引）用掉的也算在内，因为系统也是合在一起算的。
+public struct BackgroundCPUPacer: Sendable {
+    /// 系统的上限是八成；留出放歌和别的零活的份。
+    public static let backgroundShare = 0.5
+
+    public let share: Double
+    private var markedUptime: TimeInterval
+    private var markedCPU: TimeInterval
+
+    public init(
+        share: Double = BackgroundCPUPacer.backgroundShare,
+        uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        cpu: TimeInterval = BackgroundCPUPacer.processCPUSeconds()
+    ) {
+        self.share = min(max(share, 0.05), 1)
+        markedUptime = uptime
+        markedCPU = cpu
+    }
+
+    /// 从上次 `restart` 到现在用掉的处理器时间，要歇多少秒才摊到 `share` 以下。
+    public func restNeeded(
+        uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        cpu: TimeInterval = BackgroundCPUPacer.processCPUSeconds()
+    ) -> TimeInterval {
+        let used = max(0, cpu - markedCPU)
+        let elapsed = max(0, uptime - markedUptime)
+        return max(0, used / share - elapsed)
+    }
+
+    /// 这一段从多久以前算起。隔得久的（上次干完活之后闲了很久、或者一直在前台）不该再算进来，先 `restart`。
+    public func age(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+        max(0, uptime - markedUptime)
+    }
+
+    /// 开始下一段（歇完之后）。
+    public mutating func restart(
+        uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        cpu: TimeInterval = BackgroundCPUPacer.processCPUSeconds()
+    ) {
+        markedUptime = uptime
+        markedCPU = cpu
+    }
+
+    /// 这个进程到现在一共用了多少秒处理器时间（所有线程，用户态加内核态）。
+    public static func processCPUSeconds() -> TimeInterval {
+        var usage = rusage()
+        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
+        return Double(usage.ru_utime.tv_sec) + Double(usage.ru_stime.tv_sec)
+            + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+    }
+}

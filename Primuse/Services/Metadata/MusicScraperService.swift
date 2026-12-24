@@ -1575,8 +1575,7 @@ extension MusicScraperService {
                         )
                     } else {
                         // 正在离开前台，写回没能开始：记成被打断，不悄悄丢掉。
-                        recordBatchWriteback(.failed(.interrupted), detail: nil,
-                                             songID: pending.songID, title: pending.title, runID: runID)
+                        recordBatchWriteback(.failed(.interrupted), detail: nil, songID: pending.songID, title: pending.title, runID: runID)
                     }
                 }
                 pendingSongUpdates.removeAll(keepingCapacity: true)
@@ -1593,6 +1592,7 @@ extension MusicScraperService {
                 if let batch = songFeed.takeNewBatch() { remoteMetadataSeeds = Self.preferredRemoteMetadataSeeds(in: batch) }
                 guard !Task.isCancelled else { return }
                 await waitForSidecarBacklog()
+                await LibraryPasses.restInBackground()
                 guard !Task.isCancelled else { return }
                 var completedCurrentSong = false
                 defer {

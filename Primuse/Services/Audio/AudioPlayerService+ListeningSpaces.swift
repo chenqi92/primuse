@@ -1,8 +1,5 @@
 import Foundation
 import PrimuseKit
-#if os(iOS)
-import UIKit
-#endif
 
 /// The music queue the listener last left. The active queue has its own playback session.
 @MainActor
@@ -27,9 +24,7 @@ final class MusicSessionMemoryStore {
     @ObservationIgnored private var writeTask: Task<Void, Never>?
     @ObservationIgnored private var pendingWrite: Memory?
     @ObservationIgnored private var hasPendingWrite = false
-    #if os(iOS)
-    @ObservationIgnored private var backgroundWrite: UIBackgroundTaskIdentifier = .invalid
-    #endif
+    @ObservationIgnored private var backgroundWrite: BackgroundTimeAssertion?
 
     init(defaults: UserDefaults = .standard, url: URL? = nil) {
         self.defaults = defaults
@@ -297,11 +292,7 @@ extension MusicSessionMemoryStore {
         pendingWrite = memory
         hasPendingWrite = true
         guard writeTask == nil else { return }
-        #if os(iOS)
-        backgroundWrite = UIApplication.shared.beginBackgroundTask(withName: "Recent music queue") { [weak self] in
-            Task { @MainActor in self?.endBackgroundWrite() }
-        }
-        #endif
+        backgroundWrite = BackgroundTimeAssertion("Recent music queue")
         // There is at most one in-flight write and one latest pending value.
         writeTask = Task { [weak self] in
             guard let self else { return }
@@ -338,19 +329,14 @@ extension MusicSessionMemoryStore {
                 if succeeded { self.defaults.removeObject(forKey: Self.key) }
             }
             self.writeTask = nil
-            #if os(iOS)
             self.endBackgroundWrite()
-            #endif
         }
     }
 
-    #if os(iOS)
     private func endBackgroundWrite() {
-        guard backgroundWrite != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundWrite)
-        backgroundWrite = .invalid
+        backgroundWrite?.end()
+        backgroundWrite = nil
     }
-    #endif
 
     func waitForPendingPersistence() async {
         await loadTask?.value
@@ -846,9 +832,7 @@ final class QueueBookmarkStore {
     private(set) var isBusy = false
     @ObservationIgnored private let files: QueueBookmarkFiles
     @ObservationIgnored private var loadTask: Task<Void, Never>?
-    #if os(iOS)
-    @ObservationIgnored private var backgroundWrite: UIBackgroundTaskIdentifier = .invalid
-    #endif
+    @ObservationIgnored private var backgroundWrite: BackgroundTimeAssertion?
 
     init(directory: URL = PlaybackSessionStore().url.deletingLastPathComponent().appendingPathComponent("queue-bookmarks")) {
         let files = QueueBookmarkFiles(directory: directory)
@@ -876,19 +860,12 @@ final class QueueBookmarkStore {
     }
 
     private func beginWrite() {
-        #if os(iOS)
-        backgroundWrite = UIApplication.shared.beginBackgroundTask(withName: "Queue bookmark") { [weak self] in
-            Task { @MainActor in self?.endWrite() }
-        }
-        #endif
+        backgroundWrite = BackgroundTimeAssertion("Queue bookmark")
     }
 
     private func endWrite() {
-        #if os(iOS)
-        guard backgroundWrite != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundWrite)
-        backgroundWrite = .invalid
-        #endif
+        backgroundWrite?.end()
+        backgroundWrite = nil
     }
 
     func remove(id: UUID) async throws {

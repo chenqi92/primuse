@@ -52,6 +52,7 @@ struct HomeAlbumPickSection: View {
         }
         .pmAnimation(.contentAppear, value: shown.map(\.id))
         .task(id: library.searchRevision) {
+            guard await AppBackgroundFlag.unopenedLaunch.waitUntilCleared() else { return }
             service.setVisibleCount(count)
             service.refresh(library: library)
         }

@@ -64,9 +64,11 @@ actor AppleMusicMediaLibraryGate {
 
     /// MusicItemCollection 的下标本身就可能同步查询系统媒体库，连取元素也放在门内。
     /// 按读过的条目推进游标，即使这一批全是视频或重复项也能继续。
+    /// 整库投影一读就是几万首：在后台时两批之间歇够再读（不占着门），不然一直占满处理器会被系统结束。
     nonisolated static func readBatch<Items: RandomAccessCollection & Sendable, Value: Sendable>(
         _ items: Items, from cursor: Int?, projecting project: @Sendable (Items.Element) -> Value?
     ) async throws -> (values: [Value], next: Int?, count: Int) where Items.Index == Int {
+        await LibraryPasses.restInBackground()
         try Task.checkCancellation()
         return try await run {
             try Task.checkCancellation()

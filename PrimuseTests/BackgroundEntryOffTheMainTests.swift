@@ -314,16 +314,32 @@ final class BackgroundEntryCatalogReadsTests: LibraryReleasedTwinTestCase {
 
     /// 机器热着时不为专辑艺术家把整库走一遍,问的人也不用等;凉下来自己补上。
     func testAHotDeviceIsNotMadeToJudgeTheWholeLibrary() async throws {
+        try await assertTheVerdictWaits("dl9h", for: "the device is hot") { gate in { isHot in gate.update { $0.isHot = isHot } } }
+    }
+
+    /// 系统把 App 直接在后台启动:没有「进了后台」的通知,启动第一秒来问的也不走;打开 App 时补上一趟。
+    func testALaunchInTheBackgroundDoesNotJudgeTheWholeLibrary() async throws {
+        let background = AppBackgroundState()
+        try await assertTheVerdictWaits("dl9b", for: "the app was launched in the background") { gate in
+            LibraryPasses.follow(background, with: gate)
+            return { background.set($0) }
+        }
+    }
+
+    /// `holding` 给出「拦住 / 放开」的开关。
+    private func assertTheVerdictWaits(
+        _ name: String, for reason: String, holding: (LibraryPassGate) -> (Bool) -> Void
+    ) async throws {
         let duet = (0..<4).map { index in
-            Song(id: "dl9h-\(index)", title: "Harbor \(index)", albumTitle: "Paper Tides", artistName: "Singer \(index)",
+            Song(id: "\(name)-\(index)", title: "Harbor \(index)", albumTitle: "Paper Tides", artistName: "Singer \(index)",
                  duration: 200, fileFormat: .flac, filePath: "/Music/Paper Tides/\(index).flac", sourceID: Self.sourceA)
         }
-        let (library, _) = try makeTwin("dl9h", songs: Self.fixture(prefix: "dl9h-other") + duet)
+        let (library, _) = try makeTwin(name, songs: Self.fixture(prefix: "\(name)-other") + duet)
         await assertShadowMatches(library, "fixture")
         let catalog = try XCTUnwrap(library.lookupOutsideTheModel?.catalog.path)
         let backfill = stoppingAtTeardown(MetadataBackfillService(
             library: library, sourceManager: SourceManager(sourcesProvider: { [] }),
-            backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: directory.appendingPathComponent("state-hot"),
+            backfillableSourceIDs: { [Self.sourceA] }, storageDirectory: directory.appendingPathComponent("state-\(name)"),
             artworkStore: MetadataAssetStore(storageDirectory: directory.appendingPathComponent("artwork"))
         ))
         defer { backfill.stop() }
@@ -337,12 +353,13 @@ final class BackgroundEntryCatalogReadsTests: LibraryReleasedTwinTestCase {
         func walks() -> Int {
             (MetadataBackfillService.songWalksOnMainForTesting.withLock { $0 } ?? []).filter { $0.catalog == catalog }.count
         }
-        backfill.passGate.update { $0.isHot = true }
+        let hold = holding(backfill.passGate)
+        hold(true)
         for _ in 0..<3 { await backfill.refreshAlbumArtistVerdictOffMain() }
-        XCTAssertEqual(walks(), 0, "the device is hot")
+        XCTAssertEqual(walks(), 0, reason)
         XCTAssertTrue(backfill.albumArtistUnconfirmedIDs.members().isEmpty)
         let turn = try XCTUnwrap(backfill.albumArtistSchedule.turn, "queued once")
-        backfill.passGate.update { $0.isHot = false }
+        hold(false)
         await turn.value
         XCTAssertGreaterThanOrEqual(walks(), 2)
         XCTAssertTrue(backfill.albumArtistUnconfirmedIDs.members().isSuperset(of: duet.map(\.id)))

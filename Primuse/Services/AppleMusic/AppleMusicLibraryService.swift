@@ -79,13 +79,8 @@ final class AppleMusicLibraryService {
     /// canonical cache changes. Playlist reconciliation can then resolve each
     /// relationship without JSON-decoding every library song again.
     private var canonicalLibraryTrackIdentityIndex = AppleMusicTrackIdentityIndex()
-    /// 同一套索引，但建自曲库里存着的行(见 `librarySongIdentityIndex()`)。
-    @ObservationIgnored private var librarySongIdentityCache: (
-        generation: UInt64,
-        catalogRevision: Int64,
-        identities: [AppleMusicTrackIdentity],
-        index: AppleMusicTrackIdentityIndex
-    )?
+    /// 同一套索引，但建自曲库里存着的行。
+    @ObservationIgnored private let libraryRows = AppleMusicLibraryRowIndex()
     /// MusicKit artwork objects cannot be reconstructed from their persisted
     /// `musicKit://` URL. Keep the official playlist artwork beside the song
     /// cache so the shared playlist resolver can render it with ArtworkImage.
@@ -288,7 +283,7 @@ extension AppleMusicLibraryService {
                 invalidateAccountCaches()
                 appleMusic.clearCatalogSearchResults()
                 sync()
-            } else if syncTask == nil, let modifiedAt = await deviceLibraryModificationDate(),
+            } else if syncTask == nil, !AppBackgroundFlag.flag.isSet, let modifiedAt = await deviceLibraryModificationDate(),
                       shouldRefreshDeviceLibrary(modifiedAt: modifiedAt) {
                 sync()
             } else if !Self.usesCompleteDeviceLibrary,
@@ -332,7 +327,11 @@ extension AppleMusicLibraryService {
                 guard !Task.isCancelled, let self else { return }
                 self.deviceLibraryRefreshTask?.cancel()
                 self.deviceLibraryRefreshTask = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                    do {
+                        try await Task.sleep(for: .milliseconds(500))
+                        // 在后台时不读整库,回到前台再比修改时间。这时还有一轮在跑的话,回前台那次检查会跳过,所以在这里等。
+                        while AppBackgroundFlag.flag.isSet { try await Task.sleep(for: .seconds(5)) }
+                    } catch { return }
                     guard let self else { return }
                     let modifiedAt = await self.deviceLibraryModificationDate()
                     guard !Task.isCancelled else { return }
@@ -978,7 +977,7 @@ extension AppleMusicLibraryService {
 
     func resolveLibraryActionSong(_ song: PrimuseKit.Song) async throws -> PrimuseKit.Song {
         try Task.checkCancellation()
-        let canonical = canonicalLibrarySong(for: song)
+        let canonical = await settledCanonicalLibrarySong(for: song)
         if let existing = library.song(id: canonical.id) { return existing }
         guard song.sourceID == Self.systemSourceID else { throw CocoaError(.fileNoSuchFile) }
         guard appleMusic.authState == .authorized else { throw CatalogSaveError.notAuthorized }
@@ -1382,71 +1381,16 @@ extension AppleMusicLibraryService {
         if let exact = library.song(id: song.id), exact.sourceID == Self.systemSourceID {
             return exact
         }
-        guard let canonicalID = librarySongIdentityIndex().canonicalID(
-            for: Self.trackIdentity(song)
-        ) else { return song }
-        return library.song(id: canonicalID) ?? song
+        guard let rowID = libraryRows.rowID(for: AppleMusicLibraryRowIndex.identity(song), in: library) else { return song }
+        return library.song(id: rowID) ?? song
     }
 
-    /// 曲库里 Apple Music 各行的身份索引:按曲库代数与目录修订号缓存,合并待提交写缓冲。
-    private func librarySongIdentityIndex() -> AppleMusicTrackIdentityIndex {
-        let generation = library.songMutationGenerationForMaintenance
-        let catalogRevision = library.catalogHost?.revisions.catalogRevision ?? -1
-        let pending = library.catalogHost?.pendingWrites.pendingLookups() ?? [:]
-        let hasPendingWrites = !pending.isEmpty || (library.catalogHost?.pendingWrites.pendingCount ?? 0) > 0
-        if !hasPendingWrites,
-           let cached = librarySongIdentityCache,
-           cached.generation == generation,
-           cached.catalogRevision == catalogRevision {
-            return cached.index
-        }
-        guard let catalog = library.authoritativeCatalogLookup?.catalog
-                ?? library.lookupOutsideTheModel?.catalog
-                ?? library.catalogHost?.mirror.caughtUpCatalog else {
-            if !pending.isEmpty {
-                let pendingIdentities = pending.values.compactMap { entry -> AppleMusicTrackIdentity? in
-                    guard case .present(let song) = entry, song.sourceID == Self.systemSourceID else { return nil }
-                    return Self.trackIdentity(song)
-                }
-                return AppleMusicTrackIdentityIndex(pendingIdentities)
-            }
-            return librarySongIdentityCache?.index ?? AppleMusicTrackIdentityIndex([])
-        }
-        var seenIDs = Set<String>()
-        var identities: [AppleMusicTrackIdentity] = []
-        do {
-            try catalog.forEachSong(.source(Self.systemSourceID)) { _, song in
-                switch pending[song.id] ?? .unknown {
-                case .deleted:
-                    seenIDs.insert(song.id)
-                    return true
-                case .present(let updated):
-                    seenIDs.insert(song.id)
-                    if updated.sourceID == Self.systemSourceID {
-                        identities.append(Self.trackIdentity(updated))
-                    }
-                    return true
-                case .unknown, .renamed:
-                    seenIDs.insert(song.id)
-                    identities.append(Self.trackIdentity(song))
-                    return true
-                }
-            }
-        } catch {
-            return librarySongIdentityCache?.index ?? AppleMusicTrackIdentityIndex([])
-        }
-        for (id, entry) in pending where !seenIDs.contains(id) {
-            if case .present(let song) = entry, song.sourceID == Self.systemSourceID {
-                identities.append(Self.trackIdentity(song))
-            }
-        }
-        let index = librarySongIdentityCache.flatMap {
-            $0.identities == identities ? $0.index : nil
-        } ?? AppleMusicTrackIdentityIndex(identities)
-        if !hasPendingWrites {
-            librarySongIdentityCache = (generation, catalogRevision, identities, index)
-        }
-        return index
+    /// 用户点了喜欢、加歌单、刮削时用:索引还没跟上曲库就等它跟上再答。
+    func settledCanonicalLibrarySong(for song: PrimuseKit.Song) async -> PrimuseKit.Song {
+        guard song.sourceID == Self.systemSourceID, library.song(id: song.id) == nil,
+              let rowID = await libraryRows.settledRowID(for: AppleMusicLibraryRowIndex.identity(song), in: library)
+        else { return canonicalLibrarySong(for: song) }
+        return library.song(id: rowID) ?? song
     }
 
     nonisolated static func trackIdentity(_ song: MusicKit.Song) -> AppleMusicTrackIdentity {
@@ -1570,17 +1514,6 @@ extension AppleMusicLibraryService {
         if Int64(value) != nil || UInt64(value) != nil { return "decimal" }
         if !value.isEmpty, value.count <= 16, value.allSatisfy(\.isHexDigit) { return "hex" }
         return "opaque"
-    }
-
-    private nonisolated static func trackIdentity(_ song: PrimuseKit.Song) -> AppleMusicTrackIdentity {
-        AppleMusicTrackIdentity(
-            itemID: song.id,
-            alternateIDs: [song.filePath],
-            title: song.title,
-            artist: song.artistName,
-            album: song.albumTitle,
-            duration: song.duration > 0 ? song.duration : nil
-        )
     }
 
     /// `PlayParameters` intentionally exposes no Swift properties, but is

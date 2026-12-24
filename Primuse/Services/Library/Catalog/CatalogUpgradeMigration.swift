@@ -125,6 +125,7 @@ struct LibraryCatalogMirrorStatistics: Sendable, Equatable {
     var overflows = 0
     var failures = 0
     var memoryReleases = 0
+    var backgroundRests = 0
 }
 
 struct LibraryCatalogMirrorEnvironment: Sendable {
@@ -145,6 +146,9 @@ struct LibraryCatalogMirrorEnvironment: Sendable {
     var incrementalApplyMaximumPause: Duration = .seconds(1)
     var synchronousGroupingRebuildMaximumSongs = LibraryScale.maxMaterializedRows
     var log: @Sendable (String) -> Void = { _ in }
+    /// App 此刻在不在后台(工作队列上来问),以及在后台时按已经用掉的处理器时间要歇多少秒。见 `restWhileInBackground`。
+    var isAppInBackground: @Sendable () -> Bool = { false }
+    var backgroundRest: @Sendable (BackgroundCPUPacer) -> TimeInterval = { $0.restNeeded() }
     var importBatchHook: (@Sendable (LibraryCatalogImportProgress) -> Bool)?
     /// 一时的写入错误重试前的等待,每个元素一次重试;用完还失败才停下。
     var writeRetryBackoff: [Duration] = [.milliseconds(200), .seconds(1), .seconds(5)]
@@ -774,7 +778,9 @@ extension LibraryCatalogMirror {
                     Task { @MainActor in
                         tracker.update(.migrating(imported: reportedTotal, total: reportedTotal, phase: .rebuildingGroups))
                     }
-                    try catalog.rebuildGrouping(isCancelled: { [self] in self.isStopped })
+                    try catalog.rebuildGrouping(isCancelled: { [self] in self.isStopped }, restBetweenBatches: { [self] in
+                        self.restWhileInBackground { self.isStopped }
+                    })
                     self.lock.withLock { self.state.statistics.groupingRebuilds += 1 }
                 }
 
@@ -871,7 +877,10 @@ extension LibraryCatalogMirror {
                 }
                 if let hook, !hook(report) { killed.set(true) }
             },
-            isCancelled: { [self] in killed.isSet || self.isStopped }
+            isCancelled: { [self] in
+                self.restWhileInBackground { self.isStopped }
+                return killed.isSet || self.isStopped
+            }
         )
         guard !killed.isSet, result.isComplete else { throw LibraryCatalogError.cancelled }
         lock.withLock { state.statistics.importsCompleted += 1 }
@@ -894,7 +903,10 @@ extension LibraryCatalogMirror {
                 }
                 if let hook, !hook(report) { killed.set(true) }
             },
-            isCancelled: { [self] in killed.isSet || self.isStopped }
+            isCancelled: { [self] in
+                self.restWhileInBackground { self.isStopped }
+                return killed.isSet || self.isStopped
+            }
         )
         guard !killed.isSet, result.isComplete else { throw LibraryCatalogError.cancelled }
         lock.withLock { state.statistics.importsCompleted += 1 }

@@ -1,10 +1,12 @@
 import Foundation
+import GRDB
+import os
 import Testing
 @testable import PrimuseKit
 
 /// 整库流式读边走边放自动释放对象。每行在当前的自动释放池里留一个对象,数同时还活着多少:
 /// 只应该有一批那么多。中途不放时它们一直攒到整趟结束,活着的数目就是歌曲总数。
-@Suite("Whole-library streams release temporaries as they go")
+@Suite("Whole-library streams release temporaries as they go", .serialized)
 struct LibraryCatalogPooledStreamingTests {
     private final class ProbeLedger {
         private final class Probe: NSObject {
@@ -59,6 +61,36 @@ struct LibraryCatalogPooledStreamingTests {
         try stream(ledger)
         #expect(ledger.rows == songCount, name, sourceLocation: sourceLocation)
         #expect(ledger.peak <= limit, name, sourceLocation: sourceLocation)
+    }
+
+    /// App 退到后台时在这里歇着走:每两批之间恰好问一次,而且那一刻读事务已经放掉(写得进去、日志收得回来)。
+    @Test("Whole-song walks pause between batches, outside the read")
+    func walksPauseBetweenBatches() throws {
+        let temporary = try Self.catalog()
+        defer { withExtendedLifetime(temporary) {} }
+        let catalog = temporary.catalog
+        let walker = ObjectIdentifier(Thread.current)
+        let pauses = OSAllocatedUnfairLock(initialState: 0)
+        LibraryCatalogWalks.betweenBatches.withLock {
+            $0 = {
+                // 别的用例同时在走的不算。
+                guard ObjectIdentifier(Thread.current) == walker else { return }
+                pauses.withLock { $0 += 1 }
+                let truncated = try? catalog.pool.writeWithoutTransaction { db -> Int? in
+                    try db.execute(sql: "UPDATE song SET title = title WHERE rowid = 1")
+                    return try Int.fetchOne(db, sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+                }
+                #expect(truncated == 0, "no read transaction is held while pausing")
+            }
+        }
+        defer { LibraryCatalogWalks.betweenBatches.withLock { $0 = nil } }
+
+        try catalog.forEachSong(.everything) { _, _ in true }
+        #expect(pauses.withLock { $0 } == 2)
+        try catalog.forEachSongMaintenance(.everything) { _, _, _ in true }
+        #expect(pauses.withLock { $0 } == 4)
+        try catalog.forEachSongBatchInSource(Self.sourceID, batchSize: 1_500) { _ in true }
+        #expect(pauses.withLock { $0 } == 7)
         var walked: [Int32] = []
         try catalog.forEachSongIdentityInPages(.everything) { rowid, _, _ in walked.append(rowid); return true }
         #expect(walked.count == Self.songCount && walked == walked.sorted() && Set(walked).count == walked.count)
@@ -67,6 +99,37 @@ struct LibraryCatalogPooledStreamingTests {
         try catalog.pool.write { try $0.execute(sql: "DELETE FROM catalogMeta WHERE key = 'matchKeys.verified'") }
         #expect(try catalog.songs(matchingCoreTitles: ["sample track 7"], scope: .everything)?.titlesRead == Self.songCount)
         #expect(pauses.withLock { $0 } == 11)
+    }
+
+    /// 建索引是一条语句,没有「两批之间」:建的途中也要问要不要歇,问完照样建成。
+    @Test("Building an index pauses while it runs")
+    func indexBuildsPauseOnTheWay() throws {
+        let temporary = try Self.catalog()
+        defer { withExtendedLifetime(temporary) {} }
+        let index = try #require(LibraryCatalogSchema.localizedIndexes.first)
+        let builder = OSAllocatedUnfairLock<ObjectIdentifier?>(initialState: nil)
+        let pauses = OSAllocatedUnfairLock(initialState: 0)
+        LibraryCatalogWalks.betweenBatches.withLock {
+            $0 = {
+                // 别的用例同时在走的不算。
+                guard builder.withLock({ $0 }) == ObjectIdentifier(Thread.current) else { return }
+                pauses.withLock { $0 += 1 }
+            }
+        }
+        defer { LibraryCatalogWalks.betweenBatches.withLock { $0 = nil } }
+
+        try temporary.catalog.pool.write { db in
+            try db.execute(sql: "DROP INDEX IF EXISTS \(index.name)")
+            builder.withLock { $0 = ObjectIdentifier(Thread.current) }
+            defer { builder.withLock { $0 = nil } }
+            try LibraryCatalogWalks.createIndex(index.sql, in: db)
+            let duringTheBuild = pauses.withLock { $0 }
+            #expect(duringTheBuild > 0)
+            // 建完就不再问了。
+            _ = try Int.fetchOne(db, sql: "SELECT SUM(LENGTH(title)) FROM song")
+            #expect(pauses.withLock { $0 } == duringTheBuild)
+        }
+        #expect(try temporary.catalog.sortIndexIsAvailable(named: index.name))
     }
 
     @Test("Row streams keep at most one batch of temporaries")

@@ -158,6 +158,7 @@ private enum BackgroundScanResumeTask {
         task.expirationHandler = { drain.expire() }
 
         Task { @MainActor in
+            BackgroundWakeLedger.shared.wakeBegan()
             guard !completion.isCompleted else { return }
             let backfill = AppServices.shared.metadataBackfill
             backfill.beginSystemBackgroundProcessing(identifier: processingSession)
@@ -203,9 +204,7 @@ private enum BackgroundScanResumeTask {
                     scraperService: services.scraperService
                 )
             },
-            waitForScans: {
-                await AppServices.shared.scanService.waitForActiveScansToComplete()
-            },
+            waitForScans: { await AppServices.shared.scanService.waitForActiveScansToComplete() },
             cancelScans: { AppServices.shared.scanService.cancelAllActiveScans() },
             startPeriodicQuickSync: {
                 let services = AppServices.shared
@@ -216,9 +215,7 @@ private enum BackgroundScanResumeTask {
                     scraperService: services.scraperService
                 )
             },
-            hasPendingScrape: {
-                AppServices.shared.scraperService.hasPendingBackgroundContinuation
-            },
+            hasPendingScrape: { AppServices.shared.scraperService.hasPendingBackgroundContinuation },
             resumeScrape: {
                 let services = AppServices.shared
                 services.scraperService.resumePendingScrape(
@@ -289,12 +286,13 @@ private enum BackgroundScanResumeTask {
     static func submitUploadWakeIfNeeded(scanService: ScanService, syncEnabled: Bool) {
         guard syncEnabled, !scanService.hasScheduledBackgroundResume else { return }
         Task { @MainActor in
-            guard await LibrarySnapshotSync.shared.shouldAttemptAutomaticUploadOffTheMain(),
-                  !scanService.hasScheduledBackgroundResume else { return }
+            let isOwed = await LibrarySnapshotSync.shared.shouldAttemptAutomaticUploadOffTheMain()
+            let earliestWake = BackgroundWakeLedger.shared.earliestUpload(isOwed: isOwed)
+            guard isOwed, !scanService.hasScheduledBackgroundResume else { return }
             let request = BGProcessingTaskRequest(identifier: ScanService.backgroundTaskIdentifier)
             request.requiresNetworkConnectivity = true
             request.requiresExternalPower = false
-            request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
+            request.earliestBeginDate = earliestWake
             try? BGTaskScheduler.shared.submit(request)
         }
     }
@@ -2049,11 +2047,11 @@ struct PrimuseApp: App {
                     // CloudKit sync started first so any
                     // newly-synced sources participate. Backfill
                     // starts after — it'll see the merged song set.
-                    await CloudAccountMigrationService.runIfNeeded(
-                        sourcesStore: sourcesStore,
-                        sourceManager: sourceManager,
-                        library: musicLibrary
-                    )
+                    // In a launch nobody has opened yet it waits: it asks every
+                    // OAuth provider who the account is.
+                    await ForegroundLaunchWork.shared.run("cloud account migration") {
+                        await CloudAccountMigrationService.runIfNeeded(sourcesStore: sourcesStore, sourceManager: sourceManager, library: musicLibrary)
+                    }
                     #if os(iOS)
                     // Submit durable work, but do not execute it merely because
                     // the scene is interactive. Background/BGProcessing owns
@@ -2107,8 +2105,9 @@ struct PrimuseApp: App {
                     // 点的歌, 行为退化为「点啥热啥」, 总体盘可控。
                     // 预热本身交给 SourceManager 持有: 它和播放器的 prefetch
                     // 共用同一张单飞表, 取消自动缓存 / 切歌都能真正停下来。
+                    // 在后台启动、也没在放歌的,等到有人用了再预热。
                     Task.detached(priority: .background) {
-                        try? await Task.sleep(for: .seconds(1))
+                        await AppBackgroundFlag.unattendedLaunch.waitWhileSet(after: .seconds(1))
                         guard !Task.isCancelled else { return }
                         await MainActor.run {
                             // 1. currentSong (resume): 排在最前, 用户立刻按 play

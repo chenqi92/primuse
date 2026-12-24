@@ -63,7 +63,7 @@ final class NowPlayingLibraryActions {
             try Task.checkCancellation()
             if case .like(let desired) = action,
                song.sourceID == AppleMusicLibraryService.systemSourceID,
-               Self.libraryRowID(for: song, library: library) == nil {
+               library.song(id: await AppServices.shared.appleMusicLibrary.settledCanonicalLibrarySong(for: song).id) == nil {
                 // 还不在曲库的目录歌：喜欢不等同步，Apple Music 收下就算数；还在等同步时再点一下就是取消。
                 if desired {
                     try await likeCatalogSong(song)

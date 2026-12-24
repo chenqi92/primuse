@@ -265,6 +265,8 @@ final class LibraryCatalogHost {
         environment.log = log
         environment.interactionGate = { await link.workAllowed() }
         environment.incrementalApplyGate = { await link.incrementalApplyAllowed() }
+        AppBackgroundFlag.startObserving()
+        environment.isAppInBackground = { AppBackgroundFlag.flag.isSet }
         environment.deviceIsConstrained = { LibraryCatalogMirror.currentDeviceIsConstrained() }
         #if DEBUG
         if let constrained = Self.deviceIsConstrainedForTesting { environment.deviceIsConstrained = constrained }
@@ -914,6 +916,46 @@ extension LibraryCatalogMirror {
     }
 }
 
+extension LibraryCatalogMirror {
+    /// 整库的活在两批之间调用(工作队列上,没有开着的写事务)。App 在后台时歇到这一段摊薄到上限以下:iOS 在一分钟里
+    /// 用满 48 秒处理器时间就结束 App,放着的歌一起停。前台不歇。
+    ///
     /// 有线程停着等目录(`LibraryPasses.whileWaitedOn`),或者 `isWaitedOn` 说有人在等(停下、排着写入)时马上返回,
     /// 没歇够的不重新起算,下一次补上。
+    /// 起算时刻过了两分钟的不算数:那是上一趟活留下的,中间用掉的(前台翻页、放歌)与这趟无关,系统也只看一分钟。
+    func restWhileInBackground(wakingWhen isWaitedOn: () -> Bool) {
+        let isInBackground = environment.isAppInBackground()
+        if !isInBackground || backgroundPacer.age() > 120 { backgroundPacer.restart() }
+        guard isInBackground else { return }
+        let rest = environment.backgroundRest(backgroundPacer)
+        if rest > 0 {
+            let count = lock.withLock { () -> Int in
+                state.statistics.backgroundRests += 1
+                return state.statistics.backgroundRests
+            }
+            if count % 100 == 1 {
+                environment.log(String(format: "📚 catalog work rests in the background count=%d seconds=%.1f", count, rest))
+            }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(rest))
+            while ContinuousClock.now < deadline, environment.isAppInBackground() {
                 if LibraryPasses.isWaitedOn || isWaitedOn() { return }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        backgroundPacer.restart()
+    }
+
+    /// 空闲整理的两步之间:先歇够,再答要不要让路。
+    func restThenCheckYield() -> Bool {
+        restWhileInBackground(wakingWhen: bulkWorkShouldYield)
+        return bulkWorkShouldYield()
+    }
+
+    /// 有人在等这次整库重新分组:停下、同步冲洗(调用方可能是主线程)、排着写入,或者分组输入又换了。
+    func groupingRebuildIsWaitedOn(target: LibraryGroupingConfiguration) -> Bool {
+        if isStopped || isFlushingSync.isSet { return true }
+        return lock.withLock {
+            !state.directOperations.isEmpty || (state.inputs != nil && state.inputs?.grouping != target)
+        }
+    }
+}

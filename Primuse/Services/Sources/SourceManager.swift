@@ -1763,7 +1763,7 @@ actor SourceConnectionRouter {
         if let timeout = handshakeTimeout(candidate.kind, candidates.map(\.kind)) {
             do {
                 try await Self.withHandshakeTimeout(seconds: timeout) {
-                    try await self.establish(at: index)
+                    try await LibraryPasses.$pageRest.withValue(nil) { try await self.establish(at: index) } // 握手有时限,不在里面歇
                 }
             } catch is HandshakeDeadlineExceeded {
                 // Record the cooldown before tearing the login down: another
@@ -15702,7 +15702,7 @@ extension SourceManager {
     private func schedulePlaybackAvailabilityPathPass() {
         playbackAvailabilityPathTask?.cancel()
         playbackAvailabilityPathTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            await AppBackgroundFlag.unattendedLaunch.waitWhileSet(after: .seconds(1))
             guard !Task.isCancelled else { return }
             await self?.runPlaybackAvailabilityPass(sourceIDs: nil)
         }
@@ -15807,7 +15807,7 @@ extension SourceManager {
         playbackAvailabilityRecheckTask = Task { @MainActor [weak self] in
             while !Task.isCancelled,
                   let delay = self?.nextPlaybackAvailabilityRecheckDelay() {
-                try? await Task.sleep(for: .seconds(delay))
+                await AppBackgroundFlag.unattendedLaunch.waitWhileSet(after: .seconds(delay))
                 guard !Task.isCancelled, let due = self?.playbackSourceIDsDueForRecheck() else { break }
                 guard !due.isEmpty else { continue }
                 await self?.runPlaybackAvailabilityPass(sourceIDs: due)

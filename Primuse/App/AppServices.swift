@@ -2064,7 +2064,6 @@ final class AppServices {
         #endif
         serverRatingSync.resume()
         folderMarks.start()
-        PendingTagWritebackStore.shared.scheduleAutomaticRetry(after: .seconds(45))
         let startedAt = ProcessInfo.processInfo.systemUptime
 
         #if os(iOS)
@@ -2164,18 +2163,9 @@ final class AppServices {
         alwaysDownload.start()
         sourceManager.sweepInterruptedCacheDeletions()
         sourceManager.scheduleQuarantinedAudioCachePrune(priority: .background)
-        // 先让用账号绑定的 Plex 源跟上服务器的新地址，再去查服务器目录。
-        plexServerLinks.startColdLaunchRefresh()
-        serverCatalogAutoRefresh.startColdLaunchRefresh()
-        // 服务器上新建的歌单不该等到用户想起来去手动扫一次曲库才出现(#142)。
-        serverMirrorRefresh.startColdLaunchRefresh()
+        await ForegroundLaunchWork.shared.run("server refreshes") { [self] in startLaunchRefreshes() }
         // 「保持同步」的歌单:成员一变、回到前台、启动完成后都按差异对齐服务端歌单。
         PlaylistServerLinkSync.shared.start(library: musicLibrary, sourcesStore: sourcesStore, sourceManager: sourceManager)
-        Task {
-            // 只等「可用」,不为它装歌曲模型;模型不在内存里时这一轮对不了,不进冷却(见 `refresh`)。
-            await musicLibrary.whenUsable()
-            await tingReaderProgressSync.refresh()
-        }
         #if os(iOS) || os(macOS)
         // 收藏区跟着专辑 / 艺人的收藏调整顺序；改成「收藏」那一版的迁移也在这里做一次，再接上 iCloud。
         let collectionSources = sourcesStore
@@ -2183,10 +2173,7 @@ final class AppServices {
             library: musicLibrary,
             sources: { [weak collectionSources] in collectionSources?.sources ?? [] }
         )
-        // 电台清单订阅：等启动忙完再查哪些到期了，别和首屏抢网络。
-        RadioSubscriptionService.shared.startAfterLaunch()
-        scraperSettingsStore.refreshSubscriptionsAfterLaunch()
-        // 播客：订阅读盘、按店面判定能用哪些入口，再刷新到期的节目。
+        // 播客：订阅读盘、按店面判定能用哪些入口；到期的节目在 `startLaunchRefreshes` 里刷新。
         PodcastAvailabilityService.shared.start()
         PodcastStore.shared.nowPlayingEpisodeID = { [weak self] in self?.playerService.currentSong?.id }
         PodcastStore.shared.loadIfNeeded()
@@ -2204,21 +2191,8 @@ final class AppServices {
             }
         }
         #endif
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(8))
-            PodcastStore.shared.refreshAllIfDue()
-        }
         #endif
         schedulePendingSourceCloudCleanupPropagation(delay: .seconds(1))
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            // 只等「可用」:排上的收尾自己占用歌曲模型(见 `enqueuePostScanMaintenance`),没有排着的就不为它装模型。
-            await self.musicLibrary.whenUsable()
-            self.scanService.resumePostScanMaintenance(
-                sourceManager: self.sourceManager, library: self.musicLibrary,
-                sourceStore: self.sourcesStore, scraperService: self.scraperService
-            )
-        }
         didFinishDeferredStartup = true
         #if os(macOS)
         resumePendingLocalImportScanIfNeeded()
@@ -2663,7 +2637,8 @@ final class AppServices {
     private func scheduleSiriCatalogRefresh(after delay: TimeInterval) {
         siriCatalogRefreshTask?.cancel()
         siriCatalogRefreshTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            // 在后台启动的不为 Siri 建议去挑歌:上次交给系统的那份还在。
+            await AppBackgroundFlag.unopenedLaunch.waitWhileSet(after: .seconds(delay))
             guard !Task.isCancelled, let self else { return }
             guard let force = self.siriCatalogRefreshSchedule.begin(
                 at: ProcessInfo.processInfo.systemUptime

@@ -225,8 +225,7 @@ final class SpotlightIndexService {
     /// Keep opportunistic full-library indexing out of the interactive
     /// foreground. The scene lifecycle resumes it in the background.
     private var isSynchronizationSuspended = true
-    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    private var backgroundAssertionGeneration: UUID?
+    private var backgroundTime: BackgroundTimeAssertion?
     #else
     private var isSynchronizationSuspended = false
     #endif
@@ -406,25 +405,16 @@ final class SpotlightIndexService {
     private func beginBackgroundTaskIfNeeded() {
         #if os(iOS)
         guard UIApplication.shared.applicationState == .background,
-              backgroundTaskID == .invalid else { return }
-        let generation = UUID()
-        backgroundAssertionGeneration = generation
-        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "primuse.spotlight") { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.backgroundAssertionGeneration == generation else { return }
-                self.suspendSynchronization()
-            }
-        }
+              backgroundTime == nil else { return }
+        let assertion = BackgroundTimeAssertion("primuse.spotlight") { [weak self] in self?.suspendSynchronization() }
+        backgroundTime = assertion.isExpired ? nil : assertion
         #endif
     }
 
     private func endBackgroundTaskIfHeld() {
         #if os(iOS)
-        guard backgroundTaskID != .invalid else { return }
-        let identifier = backgroundTaskID
-        backgroundTaskID = .invalid
-        backgroundAssertionGeneration = nil
-        UIApplication.shared.endBackgroundTask(identifier)
+        backgroundTime?.end()
+        backgroundTime = nil
         #endif
     }
 

@@ -839,7 +839,7 @@ final class MetadataBackfillService {
     }
     @ObservationIgnored private var mergedLyricsRepairTask: Task<Void, Never>?
     @ObservationIgnored private var didAttemptMergedLyricsRepair = false
-    @ObservationIgnored private var batchSelectionCursor = BatchSelectionCursor()
+    @ObservationIgnored var batchSelectionCursor = BatchSelectionCursor()
 }
 
 extension MetadataBackfillService {
@@ -5038,8 +5038,7 @@ extension MetadataBackfillService {
             guard !Task.isCancelled else { return }
             guard executionLimits.workerCount > 0 else { break }
             guard let representative = sourceSongs.first else { continue }
-            guard isStillEligible(representative),
-                  canDispatchUnderCurrentNetworkPolicy(representative) else { continue }
+            guard isStillEligible(representative), canDispatchUnderCurrentNetworkPolicy(representative) else { continue }
             if let connector = try? await sourceManager.auxiliaryConnector(for: representative) {
                 let paths = sourceSongs.map(\.filePath)
                 await connector.prefetchMetadata(paths: paths)
@@ -5067,6 +5066,7 @@ extension MetadataBackfillService {
             priority: executionMode == .backgroundDuringPlayback && !hasContinuedProcessingTime ? .background : .utility,
             read: { [self] song in
                 await yieldWhilePlaybackLoads(from: song.sourceID)
+                await LibraryPasses.restInBackground()
                 return await processOne(song)
             }
         ) { [self] song, outcome in
@@ -7520,7 +7520,7 @@ extension MetadataBackfillService {
         }
     }
 
-    private func makeBatchSelectionInput(
+    func makeBatchSelectionInput(
         limit: Int,
         allowedSourceIDs: Set<String>?
     ) -> BatchSelectionInput {
@@ -7606,6 +7606,19 @@ extension MetadataBackfillService {
         var sourceIDs: Set<String> = []
         var disabledSourceIDs: Set<String> = []
         var songCount = 0
+        /// 从目录选批走过的行里,排在后面的优先级各从哪一行之后开始有;一首都没见过的没有这一项。
+        var laterStarts: [Int: Int] = [:]
+
+        mutating func noteLater(_ later: Int, startingAfter row: Int) {
+            guard later > priority else { return }
+            laterStarts[later] = min(laterStarts[later] ?? row, row)
+        }
+
+        mutating func advanceToTheNextPresentPriority() {
+            repeat { priority += 1 } while priority < 3 && laterStarts[priority] == nil
+            offset = laterStarts[priority] ?? 0
+            previousSongID = nil
+        }
     }
 
     nonisolated static func selectBatch(_ input: BatchSelectionInput) -> [Song] {
@@ -7673,31 +7686,6 @@ extension MetadataBackfillService {
             cursor.previousSongID = nil
         }
         return selection
-    }
-
-    /// Selection and its cursor are prepared away from the UI actor. Each read rechecks the live row.
-    func pickNextBatchOffMain(
-        limit: Int, allowedSourceIDs: Set<String>?
-    ) async -> [Song] {
-        let input = makeBatchSelectionInput(limit: limit, allowedSourceIDs: allowedSourceIDs)
-        let (cursor, catalog) = (batchSelectionCursor, catalogBatchSelection())
-        let result = await Task.detached(priority: .utility) {
-            var next = cursor
-            let selection = Self.selectBatch(input, cursor: &next, catalog: catalog)
-            return (selection, next)
-        }.value
-        guard !Task.isCancelled else { return [] }
-        batchSelectionCursor = result.1
-        if !result.0.isEmpty { return result.0 }
-        // One fresh pass catches rows changed behind the cursor and retryable reads.
-        // It also keeps the existing repeated-snapshot stall guard effective.
-        let (fresh, retryCatalog) = (makeBatchSelectionInput(limit: limit, allowedSourceIDs: allowedSourceIDs), catalogBatchSelection())
-        let retry = await Task.detached(priority: .utility) {
-            var next = BatchSelectionCursor()
-            return (Self.selectBatch(fresh, cursor: &next, catalog: retryCatalog), next)
-        }.value
-        batchSelectionCursor = retry.1
-        return retry.0
     }
 
     private func isStillEligible(_ song: Song) -> Bool {

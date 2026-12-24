@@ -116,7 +116,8 @@ final class WordLyricsAlignmentRuntimeGate: Sendable {
                 return override
             }
             #if canImport(UIKit) && !os(tvOS)
-            return state.isForegroundActive
+            // 还没人登记过生命周期时 `isForegroundActive` 是默认值;直接在后台启动的也得照实说不行。
+            return state.isForegroundActive && !AppBackgroundFlag.state.isSet
             #else
             return true
             #endif
@@ -130,7 +131,7 @@ final class WordLyricsAlignmentRuntimeGate: Sendable {
                 foreground = override
             } else {
                 #if canImport(UIKit) && !os(tvOS)
-                foreground = state.isForegroundActive
+                foreground = state.isForegroundActive && !AppBackgroundFlag.state.isSet
                 #else
                 foreground = true
                 #endif
@@ -154,15 +155,19 @@ final class WordLyricsAlignmentRuntimeGate: Sendable {
         #if canImport(UIKit) && !os(tvOS)
         // `beginBackgroundTask` / `endBackgroundTask` are nonisolated; only `UIApplication.shared` is not.
         let application = lock.withLock { $0.application }
-        var taskID: UIBackgroundTaskIdentifier = .invalid
-        if let application {
-            taskID = application.beginBackgroundTask(withName: "PrimuseLyricCoreML") {}
-        }
-        defer {
-            if let application, taskID != .invalid {
-                application.endBackgroundTask(taskID)
+        // Expiration must hand the assertion back itself: the prediction may still be running.
+        let assertion = OSAllocatedUnfairLock(initialState: UIBackgroundTaskIdentifier.invalid)
+        let release: @Sendable () -> Void = {
+            let held = assertion.withLock { held in
+                defer { held = .invalid }
+                return held
             }
+            if held != .invalid { application?.endBackgroundTask(held) }
         }
+        if let started = application?.beginBackgroundTask(withName: "PrimuseLyricCoreML", expirationHandler: release) {
+            assertion.withLock { $0 = started }
+        }
+        defer { release() }
         #endif
         return try body()
     }

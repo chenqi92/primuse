@@ -241,7 +241,7 @@ extension LibraryCatalog {
             try Self.setMeta(MetaKey.indexQuarantineNames, quarantined.sorted().joined(separator: ","), in: db)
             try Self.setMeta(MetaKey.indexQuarantineIdentity, try Self.collationIdentity(in: db), in: db)
             // IF NOT EXISTS:索引已经在(别的路径补上了)就什么也不做,照样验证。
-            try db.execute(sql: index.sql)
+            try LibraryCatalogWalks.createIndex(index.sql, in: db)
             try Self.removeMeta(MetaKey.requalifyCursor, in: db)
             state.current = name
             state.attempts[name, default: 0] += 1

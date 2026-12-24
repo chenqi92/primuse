@@ -213,4 +213,41 @@ final class AppleMusicRefreshWithoutTheModelTests: IncomingRowsTwinTestCase {
         MusicLibrary.incomingRowsRefusalsForTesting = []
         try await assertEverythingEqualAfterLoading(trio, songIDs: fixture.songs.map(\.id) + incoming.map(\.id), "reads and loads")
     }
+
+    /// 播放页每次重绘都问「这首目录歌在曲库里是哪一行」:别的源入库、读标签时索引不动(以前每次都在主线程上把整个
+    /// Apple Music 源重新解码一遍),这个源自己多了一首才跟着换。
+    func testTheLibraryRowIndexFollowsOnlyTheAppleMusicRows() async throws {
+        let fixture = fixture("s7i")
+        let (library, _) = try makeLaunchedTwin("s7i", songs: fixture.songs)
+        await library.waitForPendingIndex()
+        await library.waitForCatalogMirror()
+        func playing(_ n: Int) -> AppleMusicTrackIdentity {
+            AppleMusicTrackIdentity(
+                itemID: "100\(n)", title: "AM \(n)", artist: "AM Artist", album: "AM Album", duration: 200 + Double(n)
+            )
+        }
+        let rows = AppleMusicLibraryRowIndex()
+        let first = await rows.settledRowID(for: playing(1), in: library)
+        XCTAssertEqual(first, fixture.stored[0].id)
+        let absent = await rows.settledRowID(for: playing(7), in: library)
+        XCTAssertNil(absent)
+
+        let revisions = try XCTUnwrap(library.catalogHost?.revisions)
+        let settled = rows.revision
+        let sibling = fixture.sibling.sourceID
+        let token = revisions.token(forSourceID: sibling)
+        library.updateLyricsText([fixture.sibling.id: "words from another source"])
+        for _ in 0..<500 where revisions.token(forSourceID: sibling) == token { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotEqual(revisions.token(forSourceID: sibling), token, "the other source's change arrived")
+        XCTAssertEqual(rows.revision, settled, "another source's rows leave the index alone")
+
+        var added = fixture.fetched[0]
+        (added.id, added.title, added.filePath, added.duration) = ("s7i-am-7", "AM 7", "s7i-item-7", 207)
+        library.addSongs([added], affectedSourceIDs: [Self.appleMusic], pruneMissingSongs: false)
+        for _ in 0..<500 where await rows.settledRowID(for: playing(7), in: library) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(rows.rowID(for: playing(7), in: library), added.id)
+        XCTAssertEqual(rows.rowID(for: playing(1), in: library), fixture.stored[0].id)
+    }
 }

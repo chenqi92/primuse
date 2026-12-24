@@ -421,6 +421,7 @@ extension LibraryCatalog {
             let page = try songBatch(inSource: sourceID, after: rowid, limit: batchSize)
             guard !page.songs.isEmpty, try autoreleasepool(invoking: { try body(page.songs) }) else { return }
             next = page.next
+            if next != nil { LibraryCatalogWalks.pauseBetweenBatches() }
         }
     }
 

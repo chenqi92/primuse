@@ -231,10 +231,10 @@ struct HomeForYouSection: View {
         .homeAlbumDestination($openedAlbum)
         .task(id: AlbumPoolRefreshKey(includesAlbums: unit.includesAlbums, libraryRevision: library.searchRevision)) {
             // 情景推荐那一块关着时没人替这里算专辑候选;算过的五分钟内直接复用。
-            if unit.includesAlbums { AlbumRecommendationService.shared.refresh(library: library) }
+            if unit.includesAlbums, await AppBackgroundFlag.unopenedLaunch.waitUntilCleared() { AlbumRecommendationService.shared.refresh(library: library) }
         }
         .task(id: presentation.key) {
-            guard !editorMode, presentation.isReadyToAsk else { return }
+            guard !editorMode, presentation.isReadyToAsk, await AppBackgroundFlag.unopenedLaunch.waitUntilCleared() else { return }
             await feed.refresh(
                 key: presentation.key,
                 candidates: results.map(\.song),

@@ -97,4 +97,49 @@ struct LibraryCatalogGroupingRebuildTests {
             #expect(resumed == expected, "checkpoint \(stop):\n\(Differential.describeDifference(resumed, expected))")
         }
     }
+
+    @Test("Rests fall between batches with no write transaction open, and do not change the result")
+    func restsHoldNoWriteLock() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        try catalog.apply(upserts: (0..<40).map {
+            Differential.song("\($0)", path: "/a/\($0).flac", album: "集\($0 % 7)", artist: "歌手\($0 % 5)", track: $0)
+        })
+        try catalog.rebuildGrouping()
+        let expected = try Differential.catalogSnapshot(catalog)
+
+        // 另一条连接不等锁:歇着的时候要是有写事务开着,它马上报忙。
+        var configuration = Configuration()
+        configuration.busyMode = .immediateError
+        let other = try DatabaseQueue(path: temporary.path, configuration: configuration)
+        let rests = OSAllocatedUnfairLock(initialState: 0)
+        let blocked = OSAllocatedUnfairLock(initialState: 0)
+        try catalog.rebuildGrouping(restBetweenBatches: {
+            rests.withLock { $0 += 1 }
+            do {
+                try other.writeWithoutTransaction { db in try db.execute(sql: "BEGIN IMMEDIATE; ROLLBACK") }
+            } catch {
+                blocked.withLock { $0 += 1 }
+            }
+        })
+        #expect(rests.withLock { $0 } >= 6, "every phase is followed by a rest")
+        #expect(blocked.withLock { $0 } == 0)
+        #expect(try Differential.catalogSnapshot(catalog) == expected)
+
+        // 歇着的时候叫停:不再做下一批,之后接着做得到同样的结果。
+        let stopped = OSAllocatedUnfairLock(initialState: false)
+        rests.withLock { $0 = 0 }
+        #expect(throws: LibraryCatalogError.cancelled) {
+            try catalog.rebuildGrouping(isCancelled: { stopped.withLock { $0 } }, restBetweenBatches: {
+                let count = rests.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if count == 3 { stopped.withLock { $0 = true } }
+            })
+        }
+        #expect(rests.withLock { $0 } == 3)
+        try catalog.rebuildGrouping()
+        #expect(try Differential.catalogSnapshot(catalog) == expected)
+    }
 }

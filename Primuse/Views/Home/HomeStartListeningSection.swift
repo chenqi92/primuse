@@ -116,7 +116,7 @@ struct StartListeningShelf: View {
         }
         .pmAnimation(.contentAppear, value: items.map(\.id))
         .task(id: library.searchRevision) {
-            service.refresh(library: library)
+            if await AppBackgroundFlag.unopenedLaunch.waitUntilCleared() { service.refresh(library: library) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { service.refresh(library: library) }

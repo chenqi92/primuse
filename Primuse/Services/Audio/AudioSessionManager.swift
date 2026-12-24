@@ -62,6 +62,8 @@ final class AudioSessionManager: NSObject {
     }
 
     func requirePlaybackSession(reacquiringLocalRouteFocus: Bool = false) throws {
+        // 在后台启动的 App 从锁屏、车机放起歌来,就是有人在用。
+        AppBackgroundFlag.unattendedLaunch.set(false)
         // setActive 是同步的跨进程调用, 蓝牙 / AirPlay 路由下可能耗时很久,
         // 而它跑在主 actor 上。先标出区间, 设备上才能把卡顿归因到会话激活。
         let signpost = PrimuseSignposts.hitch.beginInterval("player.sessionActivate")

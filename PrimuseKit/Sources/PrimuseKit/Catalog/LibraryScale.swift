@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 import os
 
 /// 曲库规模的硬上限。目录里的整范围结果只能是行号列表(`LibraryRowList`)或流式遍历;
@@ -22,7 +23,27 @@ public enum LibraryScale {
     public static let mmapSize = 512 * 1_024 * 1_024
     /// 一条语句流式读很多行时,每这么多行放掉一次自动释放对象。
     static let rowsPerAutoreleasePool = 1_000
+}
+
+/// 整库一批一批读整首歌的那几个流式遍历(`forEachSong` 等),两批之间插一句;建一条索引也是整库走一遍,途中同样插一句。
+public enum LibraryCatalogWalks {
+    /// App 启动时装一次,没装就什么都不做。在走的那个线程上同步调,可以在里面歇一会儿(此刻读事务已经放掉;建索引时在写事务里,不能碰曲库):
+    /// 不管哪个任务起的遍历,退到后台都在这一处让出处理器。
     /// 建索引的那一种占着唯一的写连接:装的人要在有线程停着等它、主线程不应声时马上返回(`LibraryPasses.paceCatalogWalksInBackground`)。
+    public static let betweenBatches = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+
+    static func pauseBetweenBatches() { betweenBatches.withLock { $0 }?() }
+
+    /// 建一条索引。它是一条语句,几十万首的曲库上要连着跑几十秒,中间没有「两批之间」:
+    /// 每执行一万条虚拟机指令(约一千行)问一次要不要歇,退到后台时照样让出处理器。歇着时写事务还开着,已经排好的不白做。
+    static func createIndex(_ sql: String, in db: Database) throws {
+        sqlite3_progress_handler(db.sqliteConnection, 10_000, { _ in
+            LibraryCatalogWalks.pauseBetweenBatches()
+            return 0
+        }, nil)
+        defer { sqlite3_progress_handler(db.sqliteConnection, 0, nil, nil) }
+        try db.execute(sql: sql)
+    }
 }
 
 /// `LibraryCatalog` 打开以来按批走过的行数,分开计:整首歌都解出来的、只读标题的、只读 id 与路径的。

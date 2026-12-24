@@ -1,8 +1,5 @@
 import Foundation
 import PrimuseKit
-#if os(iOS) || os(tvOS)
-import UIKit
-#endif
 
 extension PalveniConnectService {
     /// 设置里的「刷新」:重读节点,也忘掉「这个网络下直连不通」的记录,下一次连接马上再试
@@ -34,7 +31,7 @@ extension PalveniConnectService {
         Task { await endpoints.setActive(false) }
         guard client != nil else { return }
         let grace = Self.tunnelIdleGrace
-        let assertion = PalveniConnectBackgroundAssertion.begin { [weak self] in
+        let assertion = BackgroundTimeAssertion("primuse.palveni-connect.idle") { [weak self] in
             self?.idleCloseTask?.cancel()
         }
         idleCloseAssertion = assertion
@@ -80,35 +77,5 @@ extension PalveniConnectService {
     private func endIdleCloseAssertion() {
         idleCloseAssertion?.end()
         idleCloseAssertion = nil
-    }
-}
-
-/// 关隧道那一小段要的后台时间。macOS 不挂起进程,不用申请。
-@MainActor
-final class PalveniConnectBackgroundAssertion {
-    private(set) var isExpired = false
-    #if os(iOS) || os(tvOS)
-    private var identifier: UIBackgroundTaskIdentifier = .invalid
-    #endif
-
-    static func begin(onExpiration: @escaping @MainActor () -> Void) -> PalveniConnectBackgroundAssertion {
-        let assertion = PalveniConnectBackgroundAssertion()
-        #if os(iOS) || os(tvOS)
-        assertion.identifier = UIApplication.shared.beginBackgroundTask(withName: "primuse.palveni-connect.idle") {
-            MainActor.assumeIsolated {
-                assertion.isExpired = true
-                onExpiration()
-            }
-        }
-        #endif
-        return assertion
-    }
-
-    func end() {
-        #if os(iOS) || os(tvOS)
-        guard identifier != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(identifier)
-        identifier = .invalid
-        #endif
     }
 }

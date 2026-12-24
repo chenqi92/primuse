@@ -509,6 +509,7 @@ extension LibraryCatalog {
             guard keepGoing else { return }
             lastRowid = Int64(last.0)
             if batch.count < LibraryScale.importBatchSize { return }
+            LibraryCatalogWalks.pauseBetweenBatches()
         }
         walkedRowCounts.withLock { [count = batch.count] in $0.songs += count }
     }

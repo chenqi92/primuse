@@ -13417,7 +13417,7 @@ struct NowPlayingView: View {
         isResolvingScrapeTarget = true
         Task { @MainActor in
             defer { isResolvingScrapeTarget = false }
-            let canonical = AppServices.shared.appleMusicLibrary.canonicalLibrarySong(for: displayedSong)
+            let canonical = await AppServices.shared.appleMusicLibrary.settledCanonicalLibrarySong(for: displayedSong)
             if canonical.id != displayedSong.id {
                 _ = await MetadataAssetStore.shared.preserveLyricsAlias(
                     fromSongID: displayedSong.id,
@@ -13481,7 +13481,7 @@ struct NowPlayingView: View {
         Task { @MainActor in
             defer { isResolvingScrapeTarget = false }
             await MetadataAssetStore.shared.liftUserLyricsClear(forSongID: displayedSong.id)
-            let song = AppServices.shared.appleMusicLibrary.canonicalLibrarySong(for: displayedSong)
+            let song = await AppServices.shared.appleMusicLibrary.settledCanonicalLibrarySong(for: displayedSong)
             if song.id != displayedSong.id {
                 await MetadataAssetStore.shared.liftUserLyricsClear(forSongID: song.id)
             }

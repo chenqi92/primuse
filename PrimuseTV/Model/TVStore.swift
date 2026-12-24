@@ -1131,7 +1131,7 @@ final class TVStore {
     @ObservationIgnored private var scanCatalogDeletionHold: (sourceID: String, hold: TVCatalogDeletionHold?)?
     /// 在电视上点了喜欢、已经加进 Apple Music 资料库,还在等 iPhone / Mac 同步进曲库的目录歌(按目录 ID)。
     private(set) var pendingAppleMusicLikes: [String: PendingAppleMusicLike] = [:]
-    @ObservationIgnored var appleMusicIdentityIndexCache: (revision: Int, index: AppleMusicTrackIdentityIndex)?
+    @ObservationIgnored let appleMusicLibraryRows = AppleMusicLibraryRowIndex()
     var sourceAuthenticationFailures: Set<String> = []
 
     // 内网自动发现(Bonjour),与 iOS/macOS 同一实现。
@@ -1384,7 +1384,7 @@ extension TVStore {
 
     private static let pendingAppleMusicLikesKey = "tv.pendingAppleMusicLikes"
     /// 等这么久 iPhone 还没把歌同步过来(多半没开同步 Apple Music 资料库),就不再等了。
-    private static let pendingAppleMusicLikeLifetime: TimeInterval = 30 * 24 * 3600
+    static let pendingAppleMusicLikeLifetime: TimeInterval = 30 * 24 * 3600
     static let playlistArtworkCandidateLimit = 16
 
     // MARK: - TV 可播放性判断 + 手动凭据
@@ -2167,7 +2167,7 @@ extension TVStore {
     }
 
     func isAppleMusicLiked(_ target: AppleMusicLikeTarget) -> Bool {
-        if let rowID = appleMusicLibraryRowID(for: target) { return library.isLiked(songID: rowID) }
+        if let rowID = appleMusicLibraryRowID(for: target), library.isLiked(songID: rowID) { return true }
         return pendingAppleMusicLikes[target.itemID] != nil
     }
 
@@ -2179,8 +2179,10 @@ extension TVStore {
             return
         }
         if let rowID = appleMusicLibraryRowID(for: target) {
+            // 心形可能是等着补标的那次点亮的(`isAppleMusicLiked`):再点一下是取消,不是补上喜欢。
+            let unlikes = isAppleMusicLiked(target)
             setPendingAppleMusicLike(nil, for: target.itemID)
-            library.toggleLiked(songID: rowID)
+            if library.isLiked(songID: rowID) == unlikes { library.toggleLiked(songID: rowID) }
             rebuildLookupCaches()
             return
         }
@@ -2212,24 +2214,12 @@ extension TVStore {
     /// iPhone / Mac 把加进资料库的歌同步过来之后,补上当时在电视上点的喜欢。
     private func resolvePendingAppleMusicLikes() {
         guard !pendingAppleMusicLikes.isEmpty, canMutateLibrary else { return }
-        let cutoff = Date().addingTimeInterval(-Self.pendingAppleMusicLikeLifetime)
-        // 刚装完快照时查找表的修订号可能还没跟上,这里现建一份,不用缓存。
-        appleMusicIdentityIndexCache = nil
-        var resolved = false
-        for (itemID, pending) in pendingAppleMusicLikes {
-            if let rowID = appleMusicLibraryRowID(for: pending.target) {
-                library.setLiked(songID: rowID, isLiked: true, propagatesServerMutation: true)
-                setPendingAppleMusicLike(nil, for: itemID)
-                resolved = true
-            } else if pending.requestedAt < cutoff {
-                setPendingAppleMusicLike(nil, for: itemID)
-            }
-        }
-        appleMusicIdentityIndexCache = nil
-        if resolved { rebuildLookupCaches() }
+        // 刚装完快照时「曲库变了」的通知可能还没到,先当查找表落后,等它在主线程外重建好再对。
+        appleMusicLibraryRows.invalidate()
+        Task { await matchPendingAppleMusicLikes() }
     }
 
-    private func setPendingAppleMusicLike(_ pending: PendingAppleMusicLike?, for itemID: String) {
+    func setPendingAppleMusicLike(_ pending: PendingAppleMusicLike?, for itemID: String) {
         guard pending != nil || pendingAppleMusicLikes[itemID] != nil else { return }
         pendingAppleMusicLikes[itemID] = pending
         defaults.set(try? JSONEncoder().encode(pendingAppleMusicLikes), forKey: Self.pendingAppleMusicLikesKey)
@@ -4247,7 +4237,7 @@ extension TVStore {
 
     /// 重建 song(_:)/album(_:) 的单条查询索引。曲库可见集变化后调用一次,
     /// 之后单条查询为 O(1),不再每次访问都全量 map 整库。
-    private func rebuildLookupCaches() {
+    func rebuildLookupCaches() {
         let startedAt = ProcessInfo.processInfo.systemUptime
         let sourceTypes = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first })
         let revision = LookupRevision(

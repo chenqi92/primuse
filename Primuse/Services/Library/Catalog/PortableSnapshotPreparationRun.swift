@@ -34,6 +34,8 @@ final class PortableSnapshotPreparationRun {
         var checkpointInterval: Duration = .seconds(8)
         /// 把收尾拼出的整份写到这里(自动上传留着的快照),不再另写临时文件。
         let outputURL: URL
+        /// 每做完一页叫一次:在后台时歇一会儿,别把处理器占满(REQ-498);nil 不歇。
+        var restBetweenPages: (@Sendable () async -> Void)?
     }
 
     /// 自动上传在歌没变、只有小状态变了时给的新鲜小状态头(DL8)。
@@ -72,6 +74,8 @@ final class PortableSnapshotPreparationRun {
         var finishMilliseconds: Int?
         var checkpointMilliseconds: Int?
         var restoreMilliseconds: Int?
+        /// 页与页之间一共歇了多少毫秒(不算进下面做了多少)。
+        var restedMilliseconds = 0
         /// 这一次做了多少毫秒;加上之前各次的。
         var workMilliseconds = 0
         var totalWorkMilliseconds = 0
@@ -239,7 +243,7 @@ final class PortableSnapshotPreparationRun {
 
     func run() async -> Outcome {
         let outcome = await runPasses()
-        timing.workMilliseconds = Self.milliseconds(since: startedAt)
+        timing.workMilliseconds = max(0, Self.milliseconds(since: startedAt) - timing.restedMilliseconds)
         timing.totalWorkMilliseconds = previousWorkMilliseconds + timing.workMilliseconds
         return outcome
     }
@@ -314,6 +318,7 @@ final class PortableSnapshotPreparationRun {
                 }
                 position = pages.position
                 if let failed = periodicCheckpoint() { return failed }
+                await restBetweenPages()
             }
         }
     }
@@ -342,6 +347,7 @@ final class PortableSnapshotPreparationRun {
                 notePage(started: pageStarted, pages: pages)
                 position = pages.position
                 if let failed = periodicCheckpoint() { return failed }
+                await restBetweenPages()
             }
         }
     }
@@ -520,6 +526,16 @@ final class PortableSnapshotPreparationRun {
         return saveCheckpoint() ? nil : .finished(nil)
     }
 
+    /// 歇着的时间不算在检查点的间隔里,不会因为歇得久就多写几份。
+    private func restBetweenPages() async {
+        guard let rest = resumable?.restBetweenPages else { return }
+        let restStarted = ContinuousClock.now
+        await rest()
+        let rested = ContinuousClock.now - restStarted
+        lastCheckpoint = lastCheckpoint.advanced(by: rested)
+        timing.restedMilliseconds += Int(rested / .milliseconds(1))
+    }
+
     /// 存下此刻的状态(总在页与页之间)。成功为 true。
     @discardableResult
     func saveCheckpoint() -> Bool {
@@ -571,7 +587,7 @@ final class PortableSnapshotPreparationRun {
             writer.dictionary(state.artists.firstNameByID)
             writer.dictionary(state.artists.thumbnailByID)
             let written = try writer.finish()
-            timing.workMilliseconds = Self.milliseconds(since: startedAt)
+            timing.workMilliseconds = max(0, Self.milliseconds(since: startedAt) - timing.restedMilliseconds)
             timing.totalWorkMilliseconds = previousWorkMilliseconds + timing.workMilliseconds
             try store.commit(PortableSnapshotPreparationStore.Header(
                 identity: identity, pass: pass,

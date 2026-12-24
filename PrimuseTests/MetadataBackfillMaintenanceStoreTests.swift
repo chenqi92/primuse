@@ -55,6 +55,31 @@ final class MetadataBackfillMaintenanceStoreTests: XCTestCase {
         XCTAssertEqual(try next(), [])
     }
 
+    /// 三遍(音乐 / 有声 / 只补技术信息)里,前面走过时一首都没见过的优先级不再整库空走一遍;选出来的与先后不变。
+    @MainActor
+    func testAPriorityNoRowNeedsIsNotWalkedAgain() throws {
+        let catalog = try makeCatalog()
+        _ = try catalog.apply(upserts: ["a", "book", "b"].map { bareSong($0, source: "local") })
+        let selection = MetadataBackfillService.CatalogBatchSelection(catalog: catalog, pending: [:], admits: { _ in true })
+        var input = localBatch(limit: 1)
+        input.spokenWordSongIDs = ["book"]
+        var cursor = MetadataBackfillService.BatchSelectionCursor()
+        for expected in [["a"], ["b"], ["book"], []] {
+            let next = try MetadataBackfillService.selectBatchFromCatalog(input, from: selection, cursor: &cursor)
+            XCTAssertEqual(next.map(\.id), expected)
+        }
+        XCTAssertEqual(Array(cursor.laterStarts.keys), [1], "spoken word was seen on the music pass, technical details never")
+        XCTAssertEqual(cursor.priority, 3)
+
+        cursor = MetadataBackfillService.BatchSelectionCursor()
+        cursor.noteLater(2, startingAfter: 60)
+        cursor.noteLater(2, startingAfter: 41)
+        cursor.advanceToTheNextPresentPriority()
+        XCTAssertEqual([cursor.priority, cursor.offset], [2, 41])
+        cursor.advanceToTheNextPresentPriority()
+        XCTAssertEqual([cursor.priority, cursor.offset], [3, 0])
+    }
+
     @MainActor
     func testLocalBackfillAppliesPendingSourceMovesInCatalogOrder() throws {
         let catalog = try makeCatalog()

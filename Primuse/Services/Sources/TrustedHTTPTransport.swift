@@ -222,7 +222,9 @@ enum TrustedHTTPTransport {
         session: URLSession,
         maxBytes: Int = PlainHTTPClient.defaultMaxBytes
     ) async throws -> (Data, URLResponse) {
-        try await data(
+        // 整份读取(`LibraryPasses.readingServerPages`)在后台时两页之间歇着;别的请求没有设,不问。
+        await LibraryPasses.pageRest?()
+        return try await data(
             for: request,
             session: session,
             maxBytes: maxBytes,

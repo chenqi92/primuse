@@ -486,11 +486,10 @@ struct SourceSyncIndexTests {
         // Only path + name per song plus a little per folder: well under half the plain text.
         #expect(arena * 2 < plain)
         // Iterating hands out one shared string per folder path.
+        // Keep every string alive: a released one can hand its address to the next folder's.
+        var paths = index.values.filter { !$0.isDirectory }.map { $0.parentPath! }
         var parents = Set<UnsafeRawPointer>()
-        for item in index.values where !item.isDirectory {
-            var parent = item.parentPath!
-            parent.withUTF8 { parents.insert(UnsafeRawPointer($0.baseAddress!)) }
-        }
+        for i in paths.indices { paths[i].withUTF8 { _ = parents.insert(UnsafeRawPointer($0.baseAddress!)) } }
         #expect(parents.count == 4)
     }
 

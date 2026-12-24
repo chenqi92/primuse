@@ -1724,7 +1724,7 @@ extension ScanService {
                     checkpoint: checkpoints[source.id] ?? checkpoint
                 )
             } else if source.type != .appleMusic {
-                await scanConnectorSource(
+                await LibraryPasses.readingServerPages { await self.scanConnectorSource(
                     source: source,
                     generation: generation,
                     directories: normalizedDirs,
@@ -1738,7 +1738,7 @@ extension ScanService {
                     checkpoint: folderRoots == nil ? checkpoints[source.id] ?? checkpoint : nil,
                     folderRoots: folderRoots,
                     folderAncestors: folderAncestors
-                )
+                ) }
             } else {
                 // Apple Music 不走文件 scan, 走 AppleMusicLibraryService.sync()
                 // 拉 user library (用户在 Settings 里手动点同步)。这里 noop。
@@ -2347,8 +2347,11 @@ extension ScanService {
         let deferredNetworkScanDate = nextAutomaticResumeDate(
             at: now, sourceStore: sourceStore, networkSourcesOnly: true
         )
-        guard hasScanWork || backfillPending || scrapePending
-                || localImportPending || periodicDate != nil || deferredScanDate != nil else {
+        // 欠着、却每次醒来都没有进展的越排越远;没到期的定时刷新、失败后的续扫按自己的时刻。都没有时为 nil。
+        guard let earliestWake = BackgroundWakeLedger.shared.earliestResume(
+            scannedRows: hasScanWork ? resumableScannedRows : nil, tagReading: backfillPending, scraping: scrapePending,
+            localImport: localImportPending, dates: [periodicDate, deferredScanDate].compactMap { $0 }, now: now
+        ) else {
             // A request submitted by an older build (or before the last item
             // completed) otherwise survives indefinitely and can wake a clean
             // library only to discover that there is no work left.
@@ -2367,12 +2370,7 @@ extension ScanService {
             || (backfillPending && backfillRequiresNetworkConnectivity)
             || scrapePending || periodicDate != nil || deferredNetworkScanDate != nil
         request.requiresExternalPower = false
-        let immediateWork = hasScanWork || backfillPending || scrapePending
-            || localImportPending
-        let earliestUsefulWake = Date(timeIntervalSinceNow: 60)
-        request.earliestBeginDate = immediateWork
-            ? earliestUsefulWake
-            : [periodicDate, deferredScanDate].compactMap { $0 }.map { max($0, earliestUsefulWake) }.min()
+        request.earliestBeginDate = earliestWake
         do {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundTaskIdentifier)
             try BGTaskScheduler.shared.submit(request)
@@ -6220,13 +6218,13 @@ extension ScanService {
             if source.type.isServerLibrary, let sourceManager {
                 let mirrorModel = ServerMirrorSongModelAccess(library: library)
                 defer { mirrorModel.end() }
-                await ServerPlaylistSyncService.sync(
-                    source: source, sourceManager: sourceManager, library: library, applyFence: fence, songModel: mirrorModel
-                )
-                guard fence() else { throw CancellationError() }
-                await self.serverFavoriteSyncHandler?(source, fence)
-                guard fence() else { throw CancellationError() }
-                await self.serverRadioSyncHandler?(source, fence)
+                try await LibraryPasses.readingServerPages {
+                    await ServerPlaylistSyncService.sync(source: source, sourceManager: sourceManager, library: library, applyFence: fence, songModel: mirrorModel)
+                    guard fence() else { throw CancellationError() }
+                    await self.serverFavoriteSyncHandler?(source, fence)
+                    guard fence() else { throw CancellationError() }
+                    await self.serverRadioSyncHandler?(source, fence)
+                }
             }
             guard fence() else { throw CancellationError() }
         }

@@ -468,7 +468,7 @@ extension AppServices {
         }
 
         if displayedSong.sourceID == AppleMusicLibraryIdentity.sourceID {
-            let song = appleMusicLibrary.canonicalLibrarySong(for: displayedSong)
+            let song = await appleMusicLibrary.settledCanonicalLibrarySong(for: displayedSong)
             if song.id != displayedSong.id {
                 _ = await MetadataAssetStore.shared.preserveLyricsAlias(
                     fromSongID: displayedSong.id,

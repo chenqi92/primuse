@@ -5,23 +5,6 @@ import PrimuseKit
 import UIKit
 import UniformTypeIdentifiers
 
-@MainActor
-private final class TVScopedBackgroundTask {
-    private var identifier: UIBackgroundTaskIdentifier = .invalid
-    init(enabled: Bool, name: String) {
-        guard enabled else { return }
-        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            Task { @MainActor in self?.end() }
-        }
-    }
-    func end() {
-        guard identifier != .invalid else { return }
-        let active = identifier
-        identifier = .invalid
-        UIApplication.shared.endBackgroundTask(active)
-    }
-}
-
 /// 播放受阻的可展示原因(在正在播放页提示用户)。
 enum TVPlaybackIssue: Equatable {
     case unsupported(String)         // 源类型在 tvOS 不支持(展示名)
@@ -539,9 +522,9 @@ final class TVPlaybackCoordinator {
         // Keep the store alive for the whole asynchronous playback setup. A queued
         // task may otherwise outlive TVStore and turn an `unowned` access into a trap.
         guard let store, isCurrent(requestID, store: store) else { return }
-        let backgroundTask = TVScopedBackgroundTask(enabled: publishesPresentation, name: "primuse.tv.track-transition")
+        let backgroundTask = publishesPresentation ? BackgroundTimeAssertion("primuse.tv.track-transition") : nil
         defer {
-            backgroundTask.end()
+            backgroundTask?.end()
             if isCurrent(requestID, store: store), let issue = playbackIssue {
                 engine.failPreparation(issue.message)
             }

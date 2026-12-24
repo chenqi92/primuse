@@ -2001,7 +2001,7 @@ final class AppleMusicLibrarySongIdentityTests: XCTestCase {
 
         let first = song("i.first", title: "First")
         library.addSongs([first], affectedSourceIDs: [first.sourceID])
-        for _ in 0..<500 where library.song(id: first.id) == nil {
+        for _ in 0..<500 where await service.settledCanonicalLibrarySong(for: song("1001", title: "First")).id != first.id {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(service.canonicalLibrarySong(for: song("1001", title: "First")).id, first.id)
@@ -2010,7 +2010,7 @@ final class AppleMusicLibrarySongIdentityTests: XCTestCase {
 
         let second = song("i.second", title: "Second")
         library.addSongs([first, second], affectedSourceIDs: [second.sourceID])
-        for _ in 0..<500 where library.song(id: second.id) == nil {
+        for _ in 0..<500 where await service.settledCanonicalLibrarySong(for: catalogSecond).id != second.id {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(service.canonicalLibrarySong(for: catalogSecond).id, second.id)

@@ -251,30 +251,34 @@ extension TVStore {
     }
 
     func appleMusicLibraryRowID(for target: AppleMusicLikeTarget) -> String? {
-        let index: AppleMusicTrackIdentityIndex
-        if let cached = appleMusicIdentityIndexCache, cached.revision == libraryContentRevision {
-            index = cached.index
-        } else {
-            var tracks: [AppleMusicTrackIdentity] = []
-            forEachStoredSongInSource(AppleMusicLibraryIdentity.sourceID) { song in
-                tracks.append(AppleMusicTrackIdentity(
-                    itemID: song.id,
-                    alternateIDs: [song.filePath],
-                    title: song.title,
-                    artist: song.artistName,
-                    album: song.albumTitle,
-                    duration: song.duration > 0 ? song.duration : nil
-                ))
-                return true
+        guard let rowID = appleMusicLibraryRows.rowID(for: Self.identity(of: target), in: library),
+              library.song(id: rowID) != nil else { return nil }
+        return rowID
+    }
+
+    func matchPendingAppleMusicLikes() async {
+        let cutoff = Date().addingTimeInterval(-Self.pendingAppleMusicLikeLifetime)
+        var resolved = false
+        for (itemID, pending) in pendingAppleMusicLikes {
+            let rowID = await appleMusicLibraryRows.settledRowID(for: Self.identity(of: pending.target), in: library)
+            guard canMutateLibrary else { return }
+            guard pendingAppleMusicLikes[itemID] != nil else { continue }
+            if let rowID, library.song(id: rowID) != nil {
+                library.setLiked(songID: rowID, isLiked: true, propagatesServerMutation: true)
+                setPendingAppleMusicLike(nil, for: itemID)
+                resolved = true
+            } else if pending.requestedAt < cutoff {
+                setPendingAppleMusicLike(nil, for: itemID)
             }
-            index = AppleMusicTrackIdentityIndex(tracks)
-            appleMusicIdentityIndexCache = (libraryContentRevision, index)
         }
-        guard let rowID = index.canonicalID(for: AppleMusicTrackIdentity(
+        if resolved { rebuildLookupCaches() }
+    }
+
+    static func identity(of target: AppleMusicLikeTarget) -> AppleMusicTrackIdentity {
+        AppleMusicTrackIdentity(
             itemID: target.itemID, title: target.title, artist: target.artist,
             album: target.album, duration: target.duration
-        )), library.song(id: rowID) != nil else { return nil }
-        return rowID
+        )
     }
 
     /// 一次分段直传里各批封面共用的对照表,整库只读一遍。曲库换了、会话结束就换一份新的:

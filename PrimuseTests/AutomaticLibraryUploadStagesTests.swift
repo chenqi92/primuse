@@ -361,6 +361,41 @@ final class AutomaticLibraryUploadStagesTests: AutomaticLibraryUploadTestCase {
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(10), "did not wait for the transfer")
     }
 
+    // MARK: - Processor use in the background
+
+    /// REQ-498:后台不限时间的整理(空闲处理任务、放着歌退到后台)每一页之后都按用掉的处理器时间歇一次,交出的字节不变;
+    /// 前台、只有二十几秒的后台时间不歇。
+    func testAnUnlimitedBackgroundPreparationRestsAfterEveryPage() async throws {
+        let songs = Self.fixture(prefix: "r498")
+        let (library, storage) = try makeLaunchedTwin("r498", songs: songs)
+        let sync = try await prepareSync(for: library, storage: storage)
+        let expected = try await expectedPayload(of: library, storage: storage)
+        let clock = forceStages()
+        let pages = (songs.count + 1) / 2 * 2
+
+        func upload(inBackground: Bool, trigger: String, budget: AutomaticUploadBudget) async -> Int {
+            useFreshBookkeeping()
+            sync.base.removeKeptPayload()
+            cloud = FakeUploadDatabase()
+            LibrarySnapshotSync.uploadDatabaseForTesting = cloud
+            clock.reset()
+            LibrarySnapshotSync.isAppInBackgroundForTesting = inBackground
+            LibrarySnapshotSync.preparationRestsForTesting = []
+            let uploaded = await sync.uploadAutomaticallyIfNeeded(trigger: trigger, budget: budget)
+            XCTAssertTrue(uploaded, "\(trigger): \(events())")
+            XCTAssertEqual(cloud.uploadedPayloads, [expected], "\(trigger): the same bytes")
+            return LibrarySnapshotSync.preparationRestsForTesting?.count ?? -1
+        }
+        let processing = await upload(inBackground: true, trigger: "background-processing", budget: .unlimited)
+        XCTAssertEqual(processing, pages, "the system's processing task")
+        let playing = await upload(inBackground: true, trigger: "background", budget: .unlimited)
+        XCTAssertEqual(playing, pages, "in the background while music plays")
+        let foreground = await upload(inBackground: false, trigger: "lifecycle", budget: .unlimited)
+        XCTAssertEqual(foreground, 0, "in front")
+        let shortGrant = await upload(inBackground: true, trigger: "background", budget: clock.budget)
+        XCTAssertEqual(shortGrant, 0, "a short background grant")
+    }
+
     // MARK: - Small libraries, explicit uploads, released and never-loaded, a failed catalog read
 
     /// 小曲库(导出不到 8 MiB)照以前一路做完:不留导出、不存检查点、不交给系统的长时操作。

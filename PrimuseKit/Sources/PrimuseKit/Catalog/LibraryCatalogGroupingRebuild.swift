@@ -5,10 +5,11 @@ import SQLite3
 
 extension LibraryCatalog {
     /// 换分组输入。与上次重建时的指纹相同(仅歌单的歌不算,见 `reconcileCollectionOnlyKinds`)就只改仅歌单那几行,
-    /// 否则整库重建(可取消、可续)。
+    /// 否则整库重建(可取消、可续;`restBetweenBatches` 见 `rebuildGrouping`)。
     public func setGroupingConfiguration(
         _ configuration: LibraryGroupingConfiguration,
-        isCancelled: @Sendable () -> Bool = { false }
+        isCancelled: @Sendable () -> Bool = { false },
+        restBetweenBatches: () -> Void = {}
     ) throws {
         replaceGroupingConfiguration(configuration)
         if try pool.write({ db in
@@ -18,7 +19,7 @@ extension LibraryCatalog {
             try reconcileCollectionOnlyKinds()
             return
         }
-        try rebuildGrouping(isCancelled: isCancelled)
+        try rebuildGrouping(isCancelled: isCancelled, restBetweenBatches: restBetweenBatches)
     }
 
     /// 只有专辑推断从 v2 变到 v3 时，按行号分批找出可能误合并的标题。不同歌手被
@@ -102,7 +103,12 @@ extension LibraryCatalog {
     /// → 艺人 → 统计/书。每批一个写事务,批间检查取消;进度记在 meta,被杀或取消后下次从断点继续。
     /// 每批按标题边界切,内存以一批(约 `LibraryScale.importBatchSize` 行,或最大的单个标题)为界。
     /// `isCancelled` 会在按标题多核分片时从工作线程上调用(经 `checkCancelled` 串行化),所以是 `@Sendable` 的。
-    public func rebuildGrouping(isCancelled: @Sendable () -> Bool = { false }) throws {
+    /// `restBetweenBatches` 只在两批之间、没有开着的写事务时在调用方的线程上调用:要歇一歇就歇在这里。`isCancelled`
+    /// 里不能歇,按标题那一步在写事务里也会问它,歇着的时候别的写入进不来,App 被挂起时还占着写锁。
+    public func rebuildGrouping(
+        isCancelled: @Sendable () -> Bool = { false },
+        restBetweenBatches: () -> Void = {}
+    ) throws {
         let configuration = groupingConfiguration
         let fingerprint = configuration.fingerprint
         var (phase, cursor): (RebuildPhase, String) = try pool.write { db in
@@ -147,6 +153,7 @@ extension LibraryCatalog {
         }
         typealias Profile = LibraryCatalogImportProfile
         while true {
+            restBetweenBatches()
             if checkCancelled() { throw LibraryCatalogError.cancelled }
             switch phase {
             case .rows:
@@ -157,7 +164,7 @@ extension LibraryCatalog {
                         \(LibraryCatalogSongCodec.selectFrom) WHERE song.rowid > ? ORDER BY song.rowid LIMIT ?
                         """, arguments: [lastRowid, LibraryScale.importBatchSize])
                     guard let last = rows.last else {
-                        for index in LibraryCatalogSchema.linkIndexes { try db.execute(sql: index.sql) }
+                        for index in LibraryCatalogSchema.linkIndexes { try LibraryCatalogWalks.createIndex(index.sql, in: db) }
                         return try advance(to: .authority, in: db)
                     }
                     let lastRowidValue: Int64 = last[LibraryCatalogSongCodec.Column.rowid]
@@ -198,7 +205,7 @@ extension LibraryCatalog {
                         )
                         try db.execute(sql: "UPDATE source SET hasDirectoryAuthority = ? WHERE key = ?", arguments: [authority ? 1 : 0, key])
                     }
-                    for index in LibraryCatalogSchema.linkIndexes { try db.execute(sql: index.sql) }
+                    for index in LibraryCatalogSchema.linkIndexes { try LibraryCatalogWalks.createIndex(index.sql, in: db) }
                     try db.execute(sql: """
                         DELETE FROM album; DELETE FROM albumSourceStat; DELETE FROM albumArtistCredit;
                         DROP TABLE IF EXISTS \(Self.albumAssignmentTable);
@@ -224,7 +231,7 @@ extension LibraryCatalog {
                     if cursor.isEmpty { try db.execute(sql: "DROP INDEX IF EXISTS \(LibraryCatalogSchema.albumIndex.name)") }
                     let maximum = try Int64.fetchOne(db, sql: "SELECT max(rowid) FROM song") ?? 0
                     guard lastRowid < maximum else {
-                        try db.execute(sql: LibraryCatalogSchema.albumIndex.sql)
+                        try LibraryCatalogWalks.createIndex(LibraryCatalogSchema.albumIndex.sql, in: db)
                         try db.execute(sql: "DROP TABLE IF EXISTS \(Self.albumAssignmentTable)")
                         return try advance(to: .artists, in: db)
                     }

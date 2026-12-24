@@ -557,7 +557,7 @@ enum LibraryCatalogSchema {
             }
         }
         for index in indexes {
-            try db.execute(sql: index.sql)
+            try LibraryCatalogWalks.createIndex(index.sql, in: db)
         }
     }
 

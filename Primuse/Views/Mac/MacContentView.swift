@@ -904,7 +904,7 @@ struct MacContentView: View {
         isResolvingLyricsScrapeTarget = true
         Task { @MainActor in
             defer { isResolvingLyricsScrapeTarget = false }
-            let song = AppServices.shared.appleMusicLibrary.canonicalLibrarySong(for: displayedSong)
+            let song = await AppServices.shared.appleMusicLibrary.settledCanonicalLibrarySong(for: displayedSong)
             if song.id != displayedSong.id {
                 _ = await MetadataAssetStore.shared.preserveLyricsAlias(
                     fromSongID: displayedSong.id,

@@ -1,5 +1,6 @@
 import Foundation
 import MusicKit
+import Observation
 import PrimuseKit
 
 /// Apple Music 目录里和一首歌、一张专辑挨着的东西:相似艺人与本人的热门曲、按歌名歌手对上的
@@ -161,5 +162,137 @@ enum AppleMusicCatalogNeighbors {
 
     static func candidate(_ song: MusicKit.Song) -> AppleMusicCatalogContinuationPolicy.Candidate {
         .init(id: song.id.rawValue, title: song.title, artist: song.artistName)
+    }
+}
+
+/// 曲库里 Apple Music 各行的身份索引:正在放的目录歌在曲库里是哪一行。播放页、迷你条、车机每次重绘都会问好几遍。
+/// 只跟这个源自己的行走,别的源扫描入库、读标签都不动它;在主线程外重建,建好之前用旧的那份,
+/// 还没落库的几行按批次补进去。
+@MainActor
+@Observable
+final class AppleMusicLibraryRowIndex {
+    /// 索引换了一份或刚落后时加一:读过它的页面据此重算一次。
+    private(set) var revision = 0
+    @ObservationIgnored private var index = AppleMusicTrackIdentityIndex()
+    @ObservationIgnored private var hasBuilt = false
+    @ObservationIgnored private var isStale = true
+    @ObservationIgnored private var rebuildsAtOnce = false
+    @ObservationIgnored private var overlaidSequence: UInt64?
+    @ObservationIgnored private var rebuild: Task<Void, Never>?
+    @ObservationIgnored private weak var revisions: LibraryCatalogRevisions?
+
+    init() {}
+}
+
+extension AppleMusicLibraryRowIndex {
+    /// 还没落库的行多于这个数(整库同步正在入库)时不逐行补,等落库后那次重建。
+    nonisolated private static let overlaidRowLimit = 1_000
+    /// 这个源正一批一批入库时,两次重建之间至少隔这么久。
+    nonisolated private static let rebuildInterval: Duration = .seconds(2)
+
+    /// 此刻的答案,不等重建。
+    func rowID(for identity: AppleMusicTrackIdentity, in library: MusicLibrary) -> String? {
+        _ = revision
+        refresh(in: library)
+        return index.canonicalID(for: identity)
+    }
+
+    /// 查不到时等索引跟上曲库再查一次:用户点了喜欢、刮削,不能因为索引落后就当曲库里没有这首。
+    func settledRowID(for identity: AppleMusicTrackIdentity, in library: MusicLibrary) async -> String? {
+        // 正在跑的那一趟可能起步早于最近的改动,落空时再等一趟。
+        for _ in 0..<2 {
+            if let found = rowID(for: identity, in: library) { return found }
+            guard let running = rebuild else { return nil }
+            rebuildsAtOnce = true
+            await running.value
+        }
+        return rowID(for: identity, in: library)
+    }
+
+    /// 曲库刚被整份换过,通知还没到:当作落后。
+    func invalidate() {
+        isStale = true
+    }
+
+    private func refresh(in library: MusicLibrary) {
+        guard let host = library.catalogHost else { return }
+        if revisions !== host.revisions { follow(host.revisions) }
+        if isStale, rebuild == nil,
+           let catalog = library.authoritativeCatalogLookup?.catalog
+            ?? library.lookupOutsideTheModel?.catalog ?? host.mirror.caughtUpCatalog {
+            startRebuild(from: catalog)
+        }
+        overlayUnwrittenRows(host.pendingWrites)
+    }
+
+    private func follow(_ revisions: LibraryCatalogRevisions) {
+        self.revisions = revisions
+        isStale = true
+        revisions.addListener { [weak self] change in
+            guard let self else { return false }
+            guard change.invalidatesEverything
+                    || change.touchedSourceIDs?.contains(AppleMusicLibraryIdentity.sourceID) != false,
+                  !self.isStale else { return true }
+            self.isStale = true
+            self.revision &+= 1
+            return true
+        }
+    }
+
+    private func startRebuild(from catalog: LibraryCatalog) {
+        let waits = hasBuilt
+        rebuild = Task { [weak self] in
+            let start = ContinuousClock.now
+            while waits, self?.rebuildsAtOnce == false, start.duration(to: .now) < Self.rebuildInterval {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            self?.isStale = false
+            let fresh = await Task.detached(priority: .utility) { () -> AppleMusicTrackIdentityIndex? in
+                var index = AppleMusicTrackIdentityIndex()
+                do {
+                    try catalog.forEachSong(.source(AppleMusicLibraryIdentity.sourceID)) { _, song in
+                        index.upsert(Self.identity(song))
+                        return true
+                    }
+                    return index
+                } catch {
+                    return nil
+                }
+            }.value
+            guard let self else { return }
+            self.rebuild = nil
+            self.rebuildsAtOnce = false
+            guard let fresh else {
+                self.isStale = true
+                return
+            }
+            self.index = fresh
+            self.hasBuilt = true
+            self.overlaidSequence = nil
+            self.revision &+= 1
+        }
+    }
+
+    private func overlayUnwrittenRows(_ pending: LibraryPendingSongWrites) {
+        let sequence = pending.lastSequence
+        guard sequence != overlaidSequence else { return }
+        let count = pending.pendingCount
+        guard count > 0, count <= Self.overlaidRowLimit else { return }
+        overlaidSequence = sequence
+        for case .present(let song) in pending.pendingLookups().values
+        where song.sourceID == AppleMusicLibraryIdentity.sourceID {
+            index.upsert(Self.identity(song))
+        }
+    }
+
+    nonisolated static func identity(_ song: PrimuseKit.Song) -> AppleMusicTrackIdentity {
+        AppleMusicTrackIdentity(
+            itemID: song.id,
+            alternateIDs: [song.filePath],
+            title: song.title,
+            artist: song.artistName,
+            album: song.albumTitle,
+            duration: song.duration > 0 ? song.duration : nil
+        )
     }
 }

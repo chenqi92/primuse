@@ -328,7 +328,9 @@ extension LibraryCatalog {
         let quarantined = try quarantinedIndexNames(in: db)
         try forgetIndexVerification(in: db)
         for index in indexes where !quarantined.contains(index.name) {
-            try LibraryCatalogImportProfile.measure("createIndexes.\(index.name)") { try db.execute(sql: index.sql) }
+            try LibraryCatalogImportProfile.measure("createIndexes.\(index.name)") {
+                try LibraryCatalogWalks.createIndex(index.sql, in: db)
+            }
         }
     }
 
@@ -442,7 +444,9 @@ extension LibraryCatalog {
                 }
                 // 用连接平常的页缓存建(见 `createIndexesProfiled`:页缓存大了内存峰值随曲库变大)。
                 // IF NOT EXISTS:别的打开方已经补上了就什么也不做。
-                try LibraryCatalogImportProfile.measure("sortIndexes.\(index.name)") { try db.execute(sql: index.sql) }
+                try LibraryCatalogImportProfile.measure("sortIndexes.\(index.name)") {
+                    try LibraryCatalogWalks.createIndex(index.sql, in: db)
+                }
                 // 切换:新索引建好的同一个事务里拆旧的标题索引,要么都发生要么都没发生。
                 if isKeyedTitle { try Self.dropLegacyTitleIndex(in: db) }
                 return true

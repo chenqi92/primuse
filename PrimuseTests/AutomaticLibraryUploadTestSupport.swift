@@ -33,6 +33,8 @@ class AutomaticLibraryUploadTestCase: LibraryReleasedTwinTestCase {
         LibrarySnapshotSync.keptStageMinimumBytesForTesting = nil
         LibrarySnapshotSync.longLivedTransferMinimumBytesForTesting = nil
         LibrarySnapshotSync.transferFollowUpForTesting = nil
+        LibrarySnapshotSync.isAppInBackgroundForTesting = nil
+        LibrarySnapshotSync.preparationRestsForTesting = nil
         PortableSnapshotPreparationTesting.pageDidDecode = nil
         AutomaticTransferWatch.shared.forgetEverythingForTesting()
         for suite in defaultsSuites { UserDefaults.standard.removePersistentDomain(forName: suite) }

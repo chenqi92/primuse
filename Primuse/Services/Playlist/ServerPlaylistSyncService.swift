@@ -22,7 +22,9 @@ enum ServerPlaylistSyncService {
         library: MusicLibrary,
         applyFence: ServerMirrorApplyFence = { true },
         songModel: ServerMirrorSongModelAccess? = nil,
-        automaticRefresh: Bool = false
+        automaticRefresh: Bool = false,
+        readLedger: ServerPlaylistReadLedger = .shared,
+        now: Date = Date()
     ) async -> SyncResult {
         var result = SyncResult()
         guard source.type.isServerLibrary else { return result }
@@ -33,11 +35,15 @@ enum ServerPlaylistSyncService {
         // 整源对照等第一张带曲目的歌单读回来才建: 源上没有歌单就不必为几十万首建一份。
         let applier = ServerPlaylistMirror.ProgressiveApplier(source: source, library: library)
         defer { applier.finish() }
+        // 只有自动刷新按服务端清单跳过没变过的歌单; 扫描收尾照旧整份读, 用户重新扫描一次就是最新的。
+        let scope = MusicSourceSecurityRevision.scopedFingerprint(for: source)
+        let unchanged = automaticRefresh
+            ? await readLedger.unchangedPlaylists(of: source, scope: scope, library: library, now: now) : [:]
         guard !Task.isCancelled, applyFence() else { return result }
         do {
             // 进度回调只在这次读取期间被调用, 读完就不再持有闸门。
             snapshot = try await withoutActuallyEscaping(applyFence) { fence in
-                try await sourceManager.fetchServerPlaylists(for: source) { @MainActor playlist in
+                try await sourceManager.fetchServerPlaylists(for: source, unchanged: unchanged) { @MainActor playlist in
                     // 自动刷新逐张让出时间，避免滑动期间接着解析下一张大歌单。
                     if automaticRefresh { await UserScrollActivityMonitor.shared.waitUntilSettled() }
                     guard !Task.isCancelled, fence() else { return }
@@ -64,6 +70,7 @@ enum ServerPlaylistSyncService {
         }
         // 对照在主线程外算; 算的这一会儿源可能被停用或被新一轮扫描接手, 回来再过一次闸。
         var prepared = await ServerPlaylistMirror.prepareOffMain(snapshot: snapshot, source: source, library: library)
+        await LibraryPasses.pageRest?()
         // 落地会改一批歌单、牵动首页和歌单页：算好时正赶上交互（滑动、播放页转场），等停稳再落。
         await UserScrollActivityMonitor.shared.waitUntilSettled()
         guard !Task.isCancelled, applyFence() else {
@@ -93,6 +100,10 @@ enum ServerPlaylistSyncService {
 
         result = ServerPlaylistMirror.apply(prepared, snapshot: snapshot, source: source, library: library,
                                             readRevision: applier.readRevision)
+        await readLedger.recordApplied(
+            ServerPlaylistMirror.fullyApplied(prepared, library: library), snapshot: snapshot,
+            source: source, scope: scope, library: library, readAt: now
+        )
         return result
     }
 }
@@ -1032,140 +1043,6 @@ final class ServerFavoriteSyncService {
             format: String(localized: "server_favorite_update_failed_message"),
             error.localizedDescription
         ))
-    }
-}
-
-/// 一轮服务端镜像刷新等待曲库目录可用(不再装载内存歌曲模型)。
-@MainActor
-final class ServerMirrorSongModelAccess {
-    private weak var library: MusicLibrary?
-
-    init(library: MusicLibrary?) { self.library = library }
-
-    func acquire(step: String, sourceID: String, reason: String) async {
-        guard let library else { return }
-        await library.whenUsable()
-    }
-
-    func end() {}
-}
-
-/// 把服务端镜像(歌单 /「喜欢」/ 电台)的刷新从曲库扫描里拆出来。
-///
-/// 这三样原本只在 `ScanService` 的扫描收尾里跑, 而扫描只在曲库真的变了、目录探针
-/// (`ServerCatalogAutoRefreshPolicy`) 判定需要重扫时才会自动发生 —— 用户在服务器上
-/// 只新建了一个歌单、没加歌, 就一直看不到(#142)。
-///
-/// 曲库没变也该能看到服务器上新建的歌单, 所以这里按源单独刷一次: 冷启动一次,
-/// 回到前台且过了冷却再一次。只发歌单 / 收藏 / 电台这几个小请求, 不遍历曲库,
-/// 也不改任何扫描状态。
-@MainActor
-final class ServerMirrorRefreshCoordinator {
-    /// 一次刷新要按歌单逐个拉明细, 比目录探针的一个请求贵, 冷却也给得更长。
-    static let cooldown: TimeInterval = 30 * 60
-    /// 与目录探针一样避开首屏: 启动这几秒的网络留给正在播的那首歌。
-    private let launchDelay: Duration
-
-    private let sourcesStore: SourcesStore
-    private let sourceManager: SourceManager
-    private let library: MusicLibrary
-    private let scanService: ScanService
-    private let refreshMirrors: (MusicSource, @escaping ServerMirrorApplyFence, ServerMirrorSongModelAccess) async -> Void
-
-    /// 发起时间, 不是成功时间: 连不上的服务器也要按冷却退避, 否则每次切回前台
-    /// 都要在超时上等一轮。
-    private var lastRefreshStartedAt: [String: Date] = [:]
-    private var runningTask: Task<Void, Never>?
-    private var didScheduleColdLaunch = false
-
-    init(
-        sourcesStore: SourcesStore,
-        sourceManager: SourceManager,
-        library: MusicLibrary,
-        scanService: ScanService,
-        launchDelay: Duration = .seconds(6),
-        refreshMirrors: @escaping (MusicSource, @escaping ServerMirrorApplyFence, ServerMirrorSongModelAccess) async -> Void
-    ) {
-        self.sourcesStore = sourcesStore
-        self.sourceManager = sourceManager
-        self.library = library
-        self.scanService = scanService
-        self.launchDelay = launchDelay
-        self.refreshMirrors = refreshMirrors
-    }
-
-    func startColdLaunchRefresh() {
-        guard !didScheduleColdLaunch else { return }
-        didScheduleColdLaunch = true
-        start(after: launchDelay)
-    }
-
-    func applicationDidBecomeActive() {
-        // 冷启动那一轮还没排上就别插队, 它自己会跑。
-        guard didScheduleColdLaunch else { return }
-        start(after: .zero)
-    }
-
-    private func start(after delay: Duration) {
-        guard runningTask == nil else { return }
-        runningTask = Task(priority: .utility) { @MainActor [weak self] in
-            if delay > .zero {
-                try? await Task.sleep(for: delay)
-            }
-            guard let self else { return }
-            // 清干净再返回: 漏掉一次就再也没有下一轮了。
-            defer { self.runningTask = nil }
-            guard !Task.isCancelled else { return }
-            // 库还在准备时 `library.songs` 是空的, 服务端歌单会被整份判成
-            // "一首都对不上"而不建 —— 等发布完再对。AM-a: 歌曲模型不在内存里时不先占用:各步读完网络、
-            // 落地真要整库数组时才经 `songModel` 占用(被放掉了就装回来),这一轮做完放手。
-            guard self.sourcesStore.sources.contains(where: { self.isDue($0, now: Date()) }) else { return }
-            if !self.library.isUsable { await self.library.whenUsable() }
-            let songModel = ServerMirrorSongModelAccess(library: self.library)
-            defer { songModel.end() }
-            await self.refreshDueSources(songModel: songModel)
-        }
-    }
-
-    private func refreshDueSources(songModel: ServerMirrorSongModelAccess) async {
-        for source in sourcesStore.sources {
-            guard !Task.isCancelled else { return }
-            guard isDue(source, now: Date()) else { continue }
-            // 用户正在滑动、播放页正在展开收起、封面和歌词正在互换时，等停稳再开始这个源（最多 15 秒）。
-            // 只是开着播放页不算：照常刷新，不取消已经开始的那一轮。
-            await UserScrollActivityMonitor.shared.waitUntilSettled()
-            let now = Date()
-            guard !Task.isCancelled, isDue(source, now: now) else { continue }
-            lastRefreshStartedAt[source.id] = now
-
-            // 刷新期间源被停用 / 删除 / 改了凭据, 或者扫描接手了这个源, 拿回来的
-            // 快照就不该再落地 —— 与扫描收尾用的是同一道闸。
-            let scopeFingerprint = MusicSourceSecurityRevision.scopedFingerprint(for: source)
-            let sourceID = source.id
-            let applyFence: ServerMirrorApplyFence = { [weak self] in
-                guard let self, !Task.isCancelled,
-                      let current = self.sourcesStore.source(id: sourceID),
-                      current.isEnabled,
-                      !current.isDeleted,
-                      MusicSourceSecurityRevision.scopedFingerprint(for: current) == scopeFingerprint,
-                      self.scanService.scanStates[sourceID]?.isScanning != true else { return false }
-                return true
-            }
-            guard applyFence() else { continue }
-            await refreshMirrors(source, applyFence, songModel)
-        }
-    }
-
-    private func isDue(_ source: MusicSource, now: Date) -> Bool {
-        guard source.type.isServerLibrary, source.isEnabled, !source.isDeleted else { return false }
-        // 还没扫过的源本地没有歌可对, 歌单只会被判成"对不上"而不建。等它先扫一次。
-        guard source.lastScannedAt != nil || source.songCount > 0 else { return false }
-        // 扫描收尾会做同一件事, 别和它抢。
-        guard scanService.scanStates[source.id]?.isScanning != true else { return false }
-        // 当前网络路径下这个源的每个地址都探测失败过, 现在去连只会白等一轮超时。
-        guard !sourceManager.unreachablePlaybackSourceIDs.contains(source.id) else { return false }
-        guard let last = lastRefreshStartedAt[source.id] else { return true }
-        return now.timeIntervalSince(last) >= Self.cooldown
     }
 }
 

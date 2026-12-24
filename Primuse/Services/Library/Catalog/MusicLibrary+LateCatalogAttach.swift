@@ -170,7 +170,6 @@ extension MusicLibrary {
     /// 内存里,也不拿早先读到的行盖掉这期间改过的标签。false:目录此刻读不了、不能写。
     private func rewriteDerivedRows(in sourceID: String, recomputesIDs: Bool, host: LibraryCatalogHost) async -> Bool {
         guard await host.waitUntilWritten(through: host.pendingWrites.lastSequence) else { return false }
-        var pacer = BackgroundCPUPacer()
         var next: Int64? = 0
         while let rowid = next {
             guard let catalog = host.mirror.liveCatalog, let lookup = smallStateWritesWithoutTheModel else { return false }
@@ -184,7 +183,7 @@ extension MusicLibrary {
             }.value
             guard let page else { return false }
             next = page.next
-            pacer = await LibraryPasses.restInBackground(after: pacer)
+            await LibraryPasses.restInBackground()
             guard !page.ids.isEmpty else { continue }
             await waitForSourceRemoval()
             guard let lookup = smallStateWritesWithoutTheModel else { return false }

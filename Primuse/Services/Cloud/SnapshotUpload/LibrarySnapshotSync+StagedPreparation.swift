@@ -1,5 +1,9 @@
 import Foundation
+import os
 import PrimuseKit
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - The automatic upload's export and preparation, stage by stage (DL7, DL8)
 
@@ -129,7 +133,8 @@ extension LibrarySnapshotSync {
                 automaticAttempt.withLock { $0.gaveBack = reason }
                 return reason
             },
-            outputURL: keptPayloadURL
+            outputURL: keptPayloadURL,
+            restBetweenPages: restBetweenPages(budget: budget)
         )
         guard let run = PortableSnapshotPreparationRun(
             data: exportData, cloudSources: cloudSources, excludedSourceIDs: excluded, assetStore: .shared,
@@ -190,7 +195,7 @@ extension LibrarySnapshotSync {
                 }
                 noteAutomaticUpload(
                     "stage saved: snapshot bytes=\(prepared.data.count) songs=\(prepared.eligibleSongCount)"
-                        + " ms=\(Self.milliseconds(since: run.startedAt)) preparationMs=\(total)"
+                        + " ms=\(Self.milliseconds(since: run.startedAt)) preparationMs=\(total) restedMs=\(run.timing.restedMilliseconds)"
                         + " disk=\(Self.megabytes(keptUploadDiskBytes))",
                     event: "saved: snapshot"
                 )
@@ -255,6 +260,41 @@ extension LibrarySnapshotSync {
         guard !Task.isCancelled else { return .failure(.cancelled) }
         noteAutomaticUploadStage(.transfer, payload: prepared)
         return .success(PreparedLibraryUpload(snapshot: prepared, fingerprint: fingerprint, keptFileURL: keptFileURL))
+    }
+
+    #if DEBUG
+    /// 测试:当作在后台或前台;设成空数组之后按先后记下每一页之后要歇多少秒(只在真的要歇的场合记)。
+    nonisolated(unsafe) static var isAppInBackgroundForTesting: Bool?
+    nonisolated(unsafe) static var preparationRestsForTesting: [TimeInterval]?
+    #endif
+
+    /// App 在后台、又不限时间地一路整理时(空闲处理任务、放着歌退到后台),每一页之后歇够(REQ-498):几万首的整理
+    /// 会把一个核心连着占满几十秒,系统在后台看到一分钟用掉 48 秒就直接结束 App。前台、用户等着的显式上传、
+    /// 本来就只有二十几秒的后台时间都不歇。取消会当场叫醒,接着由页与页之间那一问停下。
+    private func restBetweenPages(budget: AutomaticUploadBudget) -> @Sendable () async -> Void {
+        let pacer = OSAllocatedUnfairLock(initialState: BackgroundCPUPacer())
+        return { [self] in
+            defer { pacer.withLock { $0.restart() } }
+            guard budget.leftMilliseconds() == nil, !automaticAttempt.withLock({ $0.joinedByExplicit }),
+                  await Self.isAppInBackground() else { return }
+            let rest = pacer.withLock { $0.restNeeded() }
+            #if DEBUG
+            Self.preparationRestsForTesting?.append(rest)
+            #endif
+            guard rest > 0 else { return }
+            try? await Task.sleep(for: .seconds(rest))
+        }
+    }
+
+    @MainActor private static func isAppInBackground() -> Bool {
+        #if DEBUG
+        if let isAppInBackgroundForTesting { return isAppInBackgroundForTesting }
+        #endif
+        #if os(iOS)
+        return UIApplication.shared.applicationState == .background
+        #else
+        return false
+        #endif
     }
 
     /// 剩下的时间放不放得下估计要 `estimate` 毫秒的一段(显式上传加入了这一次时不看时间:用户等着真结果)。

@@ -57,7 +57,10 @@ final class PlaylistServerLinkSync {
         observers.append(center.addObserver(forName: becameActive, object: nil, queue: nil) { [weak self] _ in
             Task { @MainActor in self?.applicationDidBecomeActive() }
         })
-        enqueueAllLinks(after: Self.launchDelay)
+        // 在后台启动的留到第一次打开;期间改了成员的歌单照常马上对(`playlistsDidChange`)。
+        Task { @MainActor [weak self] in
+            await ForegroundLaunchWork.shared.run("playlist links") { self?.enqueueAllLinks(after: Self.launchDelay) }
+        }
     }
 
     /// 刚建立的关联马上对一次(关联到已有歌单、选了镜像时要删掉服务器上多的)。

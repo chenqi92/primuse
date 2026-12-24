@@ -49,7 +49,7 @@ final class PalveniConnectService {
     @ObservationIgnored var hasStarted = false
     @ObservationIgnored var backgroundedAt: Date?
     @ObservationIgnored var idleCloseTask: Task<Void, Never>?
-    @ObservationIgnored var idleCloseAssertion: PalveniConnectBackgroundAssertion?
+    @ObservationIgnored var idleCloseAssertion: BackgroundTimeAssertion?
 
     init(
         defaults: UserDefaults = .standard,

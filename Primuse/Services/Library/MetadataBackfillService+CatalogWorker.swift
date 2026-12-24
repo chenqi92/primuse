@@ -79,7 +79,8 @@ extension MetadataBackfillService {
         }
     }
 
-    /// 同 `selectBatch(_:cursor:)`,歌从目录按库内顺序流式来:三遍按优先级,每一遍从游标(行号)往下;源集合、停用源、
+    /// 同 `selectBatch(_:cursor:)`,歌从目录按库内顺序流式来:三遍按优先级,每一遍从游标(行号)往下;前面几遍里一首都没见过的
+    /// 优先级不再走(大曲库空走一遍是几十秒),见过的从第一首见到的地方走起;源集合、停用源、
     /// 查询范围内的歌数变了,从数组切到目录,或者游标停的那一行不在了、换了歌,都从头选。
     nonisolated static func selectBatchFromCatalog(
         _ input: BatchSelectionInput, from selection: CatalogBatchSelection, cursor: inout BatchSelectionCursor
@@ -151,8 +152,13 @@ extension MetadataBackfillService {
                         currentSong = song
                     }
                     guard input.admits(currentSong), selection.admits(currentSong),
-                          selectionPriority(currentSong, input: input, row: store.overlaid(stored, for: currentSong.id, in: walk)) == cursor.priority
-                    else { return true }
+                          let priority = selectionPriority(
+                              currentSong, input: input, row: store.overlaid(stored, for: currentSong.id, in: walk)
+                          ) else { return true }
+                    guard priority == cursor.priority else {
+                        cursor.noteLater(priority, startingAfter: Int(rowid) - 1)
+                        return true
+                    }
                     picked.append(currentSong)
                     if picked.count == limit {
                         reachedLimit = true
@@ -181,18 +187,52 @@ extension MetadataBackfillService {
                         guard !seenPending.contains(id),
                               case .present(let added)? = selection.pending[id],
                               input.admits(added), selection.admits(added),
-                              selectionPriority(added, input: input, row: store.row(id)) == cursor.priority
+                              let priority = selectionPriority(added, input: input, row: store.row(id))
                         else { continue }
+                        guard priority == cursor.priority else {
+                            cursor.noteLater(priority, startingAfter: 0)
+                            continue
+                        }
                         picked.append(added)
                         if picked.count == limit { return picked }
                     }
                 }
             }
-            cursor.priority += 1
-            cursor.offset = 0
-            cursor.previousSongID = nil
+            cursor.advanceToTheNextPresentPriority()
         }
         return picked
+    }
+
+    /// Selection and its cursor are prepared away from the UI actor. Each read rechecks the live row.
+    func pickNextBatchOffMain(
+        limit: Int, allowedSourceIDs: Set<String>?
+    ) async -> [Song] {
+        let startsFresh = batchSelectionCursor.priority == 0 && batchSelectionCursor.offset == 0
+        let generation = libraryRowsGeneration
+        guard let first = await selectBatchOffMain(limit: limit, allowedSourceIDs: allowedSourceIDs) else { return [] }
+        if !first.isEmpty { return first }
+        // 这一次就是从头走的,走完一首都没有,曲库也没变:再走一遍还是没有。
+        if startsFresh, batchSelectionCursor.usesCatalog, batchSelectionCursor.priority == 3,
+           generation == libraryRowsGeneration { return [] }
+        // One fresh pass catches rows changed behind the cursor and retryable reads.
+        // It also keeps the existing repeated-snapshot stall guard effective.
+        batchSelectionCursor = BatchSelectionCursor()
+        return await selectBatchOffMain(limit: limit, allowedSourceIDs: allowedSourceIDs) ?? []
+    }
+
+    /// 从此刻的游标往下选一批。nil:调用方取消了(正在走的那一遍也跟着停)。
+    private func selectBatchOffMain(limit: Int, allowedSourceIDs: Set<String>?) async -> [Song]? {
+        let input = makeBatchSelectionInput(limit: limit, allowedSourceIDs: allowedSourceIDs)
+        let (cursor, catalog) = (batchSelectionCursor, catalogBatchSelection())
+        let walk = Task.detached(priority: .utility) {
+            var next = cursor
+            let selection = Self.selectBatch(input, cursor: &next, catalog: catalog)
+            return (selection, next)
+        }
+        let result = await withTaskCancellationHandler { await walk.value } onCancel: { walk.cancel() }
+        guard !Task.isCancelled else { return nil }
+        batchSelectionCursor = result.1
+        return result.0
     }
 
     // MARK: Remaining counts
