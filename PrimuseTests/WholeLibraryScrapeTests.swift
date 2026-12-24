@@ -683,19 +683,18 @@ final class WholeLibraryScrapeTests: LibraryReleasedTwinTestCase {
         VisibleSongIDPager.batchSize = 3
         VisibleSongIDPager.failsReadAt = { $0 >= 3 }
         let unreadable = await MusicScraperService.artworkScope(
-            of: [], orSongIDs: .memory(fixture.ids), in: fixture.library, keepsAlbum: { _ in true }, keepsArtist: { _ in true }
+            of: [], orSongIDs: .memory(fixture.ids), in: fixture.library, keepsAlbum: { _ in true }
         )
         XCTAssertNil(unreadable)
         VisibleSongIDPager.failsReadAt = nil
         let read = await MusicScraperService.artworkScope(
-            of: [], orSongIDs: .memory(fixture.ids), in: fixture.library, keepsAlbum: { _ in true }, keepsArtist: { _ in true }
+            of: [], orSongIDs: .memory(fixture.ids), in: fixture.library, keepsAlbum: { _ in true }
         )
-        let scope = try XCTUnwrap(read)
-        XCTAssertEqual(scope.albums.map(\.title), ["Album 0"])
-        XCTAssertEqual(scope.artists.map(\.name), ["Solo Artist"])
+        let albums = try XCTUnwrap(read)
+        XCTAssertEqual(albums.map(\.title), ["Album 0"])
         let unchecked = await MusicScraperService.artworkScope(
             of: [], orSongIDs: .memory(fixture.ids), in: fixture.library,
-            keepsAlbum: { _ in throw LibraryCatalogReaderError.unavailable }, keepsArtist: { _ in true }
+            keepsAlbum: { _ in throw LibraryCatalogReaderError.unavailable }
         )
         XCTAssertNil(unchecked, "an album that cannot be checked is not an album without a cover")
     }

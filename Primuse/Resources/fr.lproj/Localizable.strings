@@ -1262,7 +1262,6 @@
 "storage_export_log" = "Exporter le journal";
 "storage_export_log_footer" = "Exportez primuse_debug.log via la feuille de partage (AirDrop / e-mail / enregistrer dans Fichiers). Sert à transmettre les journaux au développeur. Rotation automatique au-delà de 10 Mo.";
 "scraping_album_covers" = "Récupération des pochettes d'album…";
-"scraping_artist_images" = "Récupération des images d'artiste…";
 "sync" = "Synchronisation";
 "services_integrations" = "Services et intégrations";
 "icloud_sync_title" = "Synchronisation iCloud";
@@ -6039,6 +6038,11 @@
 "scrape_parts_all" = "Tags, pochette et paroles";
 "scrape_parts_lyrics_only" = "Paroles uniquement";
 "scrape_parts_cover_only" = "Pochette uniquement";
+"scrape_replace_covers" = "Remplacer les pochettes existantes";
+"scrape_replace_covers_message_format" = "Primuse cherche de nouvelles pochettes en ligne et remplace les pochettes actuelles de %d titres. Les titres d’un même album partagent la même image. Les titres sans résultat gardent leur pochette ; les tags et les paroles ne changent pas. Cette action est irréversible.";
+"scrape_replace_covers_writes_source" = "« Écriture des pochettes » est activée : les nouvelles pochettes sont aussi écrites dans les sources musicales qui l’autorisent, à côté des titres ou, selon vos réglages, dans les fichiers audio.";
+"scrape_replace_covers_server_songs" = "Les titres des serveurs musicaux utilisent la pochette fournie par le serveur et ne sont pas modifiés.";
+"scrape_replace_covers_confirm" = "Remplacer";
 
 "plex_account_section" = "Compte Plex";
 "plex_signin_button" = "Se connecter avec Plex";

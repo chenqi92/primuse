@@ -3395,7 +3395,6 @@
 "scraper_warn_script_too_large" = "Uno o más scripts exceden el límite de tamaño de tiempo de ejecución y es posible que no se ejecuten.";
 "scraper_warn_tls_trust_domains" = "Esta configuración declara dominios de confianza TLS. La omisión de certificado aún requiere una solicitud explícita de confianza del usuario.";
 "scraping_album_covers" = "Obteniendo portadas de álbumes…";
-"scraping_artist_images" = "Obteniendo imágenes de artistas...";
 "scrobble_api_secret" = "Secreto API";
 "scrobble_clear_queue" = "Borrar cola";
 "scrobble_clear_queue_confirm" = "¿Borrar todas las escuchas pendientes?";
@@ -5945,6 +5944,11 @@
 "scrape_parts_all" = "Etiquetas, portada y letras";
 "scrape_parts_lyrics_only" = "Solo letras";
 "scrape_parts_cover_only" = "Solo portada";
+"scrape_replace_covers" = "Reemplazar portadas existentes";
+"scrape_replace_covers_message_format" = "Primuse busca portadas nuevas en línea y reemplaza las portadas actuales de %d canciones. Las canciones del mismo álbum comparten la misma imagen. Las que no tengan resultados conservan su portada; las etiquetas y las letras no cambian. Esta acción no se puede deshacer.";
+"scrape_replace_covers_writes_source" = "«Guardar portada en el origen» está activado, así que las portadas nuevas también se escriben en las fuentes de música que lo permiten: junto a las canciones o, según tus ajustes, dentro de los archivos de audio.";
+"scrape_replace_covers_server_songs" = "Las canciones de servidores de música usan la portada del servidor y no se cambian.";
+"scrape_replace_covers_confirm" = "Reemplazar";
 
 "plex_account_section" = "Cuenta de Plex";
 "plex_signin_button" = "Iniciar sesión con Plex";

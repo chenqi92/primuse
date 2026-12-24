@@ -31,7 +31,7 @@ struct AlbumDetailView: View {
 
     @AppStorage("album.showsTrackArtwork") private var showsTrackArtwork = true
 
-    @State private var showNoScraperSourceAlert = false
+    @State private var scrapeNotice: ScrapeStartNotice?
     @State private var showArtworkEditor = false
     @State private var coverReadAlbumID: String?
     @State private var coverReadToast = PMToastPresenter()
@@ -309,7 +309,7 @@ struct AlbumDetailView: View {
             orderedIDs: { orderedSongIDs },
             resolve: { library.song(id: $0) }
         )
-        .scraperSourceRequiredAlert(isPresented: $showNoScraperSourceAlert)
+        .scrapeStartAlert($scrapeNotice) { scraperService.replaceCovers(songs: $0, in: library) }
         // 平时挂在工具栏的「⋯」上（见 iosBody）；系统竖栏的溢出菜单和 Mac 头部菜单
         // 没有本页的视图可挂，才由整页弹。
         .confirmationDialog(
@@ -1058,13 +1058,13 @@ struct AlbumDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func scrapeAlbum(parts: ScrapeParts) {
-        guard scraperSettings.hasEnabledSource(for: parts) else {
-            showNoScraperSourceAlert = true
-            return
-        }
+    private func scrapeAlbum(parts: ScrapeParts, replacing: Bool = false) {
+        guard scraperSettings.hasEnabledSource(for: parts) else { return scrapeNotice = .noSource }
+        if replacing { return scrapeNotice = .replaceCovers(CoverReplacementRequest(selected: songs, in: sourcesStore)) }
         scraperService.scrapeMissingMetadata(songs: songs, in: library, parts: parts)
     }
+
+    private var canReplaceCovers: Bool { !scraperService.isScraping && SongBatchSelectionResolver.canReplaceCovers(songs, in: sourcesStore) }
 
     /// header 右上角"更多"按钮的菜单内容。播放 / 队列 / 离线 / 前往艺术家。
     private var albumMoreMenu: AnyView {
@@ -1108,13 +1108,11 @@ struct AlbumDetailView: View {
                 scrapeAlbum(parts: .all)
             },
             .init(icon: "text.quote", title: String(localized: "scrape_parts_lyrics_only"),
-                  enabled: !songs.isEmpty && !scraperService.isScraping) {
-                scrapeAlbum(parts: .lyrics)
-            },
+                  enabled: !songs.isEmpty && !scraperService.isScraping) { scrapeAlbum(parts: .lyrics) },
             .init(icon: "photo", title: String(localized: "scrape_parts_cover_only"),
-                  enabled: !songs.isEmpty && !scraperService.isScraping) {
-                scrapeAlbum(parts: .cover)
-            },
+                  enabled: !songs.isEmpty && !scraperService.isScraping) { scrapeAlbum(parts: .cover) },
+            .init(icon: "arrow.triangle.2.circlepath", title: String(localized: "scrape_replace_covers"),
+                  enabled: canReplaceCovers) { scrapeAlbum(parts: .cover, replacing: true) },
             .init(icon: "arrow.uturn.backward", title: String(localized: "restore_file_tags"),
                   enabled: hasUserEditedSongs) {
                 showsRestoreFileTagsConfirmation = true

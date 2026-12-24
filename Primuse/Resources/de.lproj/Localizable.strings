@@ -1262,7 +1262,6 @@
 "storage_export_log" = "Protokoll exportieren";
 "storage_export_log_footer" = "Exportiere primuse_debug.log über das Teilen-Menü (AirDrop / Mail / in Dateien sichern). Dient zum Übermitteln von Protokollen an den Entwickler. Wird ab 10 MB automatisch rotiert.";
 "scraping_album_covers" = "Album-Cover werden geladen …";
-"scraping_artist_images" = "Künstlerbilder werden geladen …";
 "sync" = "Synchronisieren";
 "services_integrations" = "Dienste und Integrationen";
 "icloud_sync_title" = "iCloud-Synchronisierung";
@@ -6039,6 +6038,11 @@
 "scrape_parts_all" = "Tags, Cover und Liedtexte";
 "scrape_parts_lyrics_only" = "Nur Liedtexte";
 "scrape_parts_cover_only" = "Nur Cover";
+"scrape_replace_covers" = "Vorhandene Cover ersetzen";
+"scrape_replace_covers_message_format" = "Primuse sucht online nach neuen Covern und ersetzt die aktuellen Cover von %d Titeln. Titel desselben Albums erhalten dasselbe Bild. Titel ohne Treffer behalten ihr Cover, Tags und Liedtexte bleiben unverändert. Das lässt sich nicht rückgängig machen.";
+"scrape_replace_covers_writes_source" = "„Cover-Rückschreibung“ ist eingeschaltet. Die neuen Cover werden daher auch in Musikquellen geschrieben, die das erlauben: neben die Titel oder je nach Einstellung in die Audiodateien.";
+"scrape_replace_covers_server_songs" = "Titel von Musikservern verwenden das Cover des Servers und werden nicht geändert.";
+"scrape_replace_covers_confirm" = "Ersetzen";
 
 "plex_account_section" = "Plex-Account";
 "plex_signin_button" = "Mit Plex anmelden";

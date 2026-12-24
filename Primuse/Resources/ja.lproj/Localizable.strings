@@ -1263,7 +1263,6 @@
 "storage_export_log" = "ログを書き出す";
 "storage_export_log_footer" = "primuse_debug.log を共有シート経由で書き出します（AirDrop／メール／ファイルに保存）。開発者にログを渡す際に使用します。10 MB を超えると自動的にローテーションされます。";
 "scraping_album_covers" = "アルバムのアートワークを取得中…";
-"scraping_artist_images" = "アーティストの画像を取得中…";
 "sync" = "同期";
 "services_integrations" = "サービスと連携";
 "icloud_sync_title" = "iCloud 同期";
@@ -6040,6 +6039,11 @@
 "scrape_parts_all" = "タグ・アートワーク・歌詞";
 "scrape_parts_lyrics_only" = "歌詞のみ";
 "scrape_parts_cover_only" = "アートワークのみ";
+"scrape_replace_covers" = "既存のアートワークを置き換える";
+"scrape_replace_covers_message_format" = "新しいアートワークをオンラインで探し、%d 曲の現在のアートワークを置き換えます。同じアルバムの曲には同じ画像を使います。見つからなかった曲はそのまま残り、タグと歌詞は変わりません。この操作は取り消せません。";
+"scrape_replace_covers_writes_source" = "「カバー書き戻し」がオンのため、新しいアートワークは書き込み可能なミュージックソースにも書き込まれます。保存先は曲と同じ場所、または設定に応じてオーディオファイルの中です。";
+"scrape_replace_covers_server_songs" = "ミュージックサーバーの曲はサーバーが提供するアートワークを使うため、置き換えません。";
+"scrape_replace_covers_confirm" = "置き換える";
 
 "plex_account_section" = "Plex アカウント";
 "plex_signin_button" = "Plex でサインイン";

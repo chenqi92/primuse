@@ -1,9 +1,10 @@
 import Foundation
 import PrimuseKit
 
-/// 批量刮削第二阶段(专辑封面、艺人图)的范围。
+/// 批量刮削第二阶段(专辑封面)的范围。歌手照片只在显示时现取、不存盘,批量刮削从不去取,所以不列进目标:
+/// 列了只会每一轮都多报一句「未获取」。
 ///
-/// 整串留在内存里的只有目标的 id(`artworkTargetIDs`,续跑认的就是它);专辑、艺人一页一页在主线程外读,用完即放,
+/// 整串留在内存里的只有目标的 id(`artworkTargetIDs`,续跑认的就是它);专辑一页一页在主线程外读,用完即放,
 /// 不随曲库变大。有没有封面按一小组专辑一起核对,不逐张各读一次。
 extension MusicScraperService {
     /// 一次一起核对几张专辑。
@@ -13,13 +14,18 @@ extension MusicScraperService {
     /// 补封面时一次取几个目标。
     nonisolated static let artworkTargetPage = 500
 
-    nonisolated static func albumArtworkTargetID(_ albumID: String) -> String { "album:\(albumID)" }
+    nonisolated static let albumArtworkTargetPrefix = "album:"
 
-    nonisolated static func artistArtworkTargetID(_ artistID: String) -> String { "artist:\(artistID)" }
+    nonisolated static func albumArtworkTargetID(_ albumID: String) -> String { albumArtworkTargetPrefix + albumID }
+
+    /// 断点里记着的封面目标。旧版本还记了歌手照片,续跑时去掉。
+    nonisolated static func albumArtworkTargets(in recorded: [String]?) -> [String]? {
+        recorded?.filter { $0.hasPrefix(albumArtworkTargetPrefix) }
+    }
 
     // MARK: 挑目标
 
-    /// 新的一轮要补的目标 id:这一轮的歌所属的专辑在前、艺人在后。`includingCovered`:已经有图的也算(重新刮削)。
+    /// 新的一轮要补的目标 id:这一轮的歌所属的专辑。`includingCovered`:已经有封面的也算(重新刮削)。
     ///
     /// nil:读不出来(已提示)或被取消,不是「没有要补的」。
     static func artworkTargets(
@@ -35,14 +41,6 @@ extension MusicScraperService {
                     if !includingCovered { covered = try await albumsWithArtwork(slice.map(\.id), in: library) }
                     for album in slice where !covered.contains(album.id) { targetIDs.append(albumArtworkTargetID(album.id)) }
                 }
-            }
-            while let artists = try await pager.nextArtists() {
-                let missing: [String] = try await MusicLibrary.scrapeRead { _ in
-                    artists
-                        .filter { includingCovered || !MetadataAssetStore.shared.hasArtistImage(forArtistID: $0.id) }
-                        .map { MusicScraperService.artistArtworkTargetID($0.id) }
-                }
-                targetIDs.append(contentsOf: missing)
             }
             return targetIDs
         } catch {
@@ -189,14 +187,14 @@ extension MusicScraperService {
 
     /// 一页目标(至多 `artworkTargetPage` 个)此刻的样子:要去搜封面的专辑,其余当场就有结论的各有几个。三者加起来就是这一页。
     ///
-    /// 艺人只看音乐源给的头像在不在:Apple 目录里的歌手照片只在显示时现取、不存盘,批量补全不去取。已经不在库里的专辑
-    /// 看存过的封面,重新刮削时换不成新的,算没有。`skipsCovered`:续跑的目标是上次挑的,这段时间里已经有了封面的不再搜。
+    /// 已经不在库里的专辑看存过的封面,重新刮削时换不成新的,算没有。`skipsCovered`:续跑的目标是上次挑的,这段时间里
+    /// 已经有了封面的不再搜。
     /// nil:读不出来(已提示)或被取消。
     static func artworkTargetBatch(
         _ targetIDs: [String], in library: MusicLibrary, overwriteCover: Bool, skipsCovered: Bool
     ) async -> (albums: [Album], available: Int, unavailable: Int)? {
         do {
-            let albumIDs = targetIDs.filter { $0.hasPrefix("album:") }.map { String($0.dropFirst(6)) }
+            let albumIDs = targetIDs.compactMap(albumID(ofArtworkTarget:))
             let found = try await albumsStillVisible(albumIDs, in: library)
             var batch: (albums: [Album], available: Int, unavailable: Int) = try await MusicLibrary.scrapeRead { _ in
                 var byTarget = Dictionary(
@@ -207,7 +205,8 @@ extension MusicScraperService {
                 for targetID in targetIDs {
                     if let album = byTarget.removeValue(forKey: targetID) {
                         albums.append(album)
-                    } else if MusicScraperService.hasStoredArtwork(targetID: targetID, overwriteCover: overwriteCover) {
+                    } else if !overwriteCover, let albumID = MusicScraperService.albumID(ofArtworkTarget: targetID),
+                              MetadataAssetStore.shared.hasAlbumCover(forAlbumID: albumID) {
                         available += 1
                     }
                 }
@@ -228,15 +227,9 @@ extension MusicScraperService {
         }
     }
 
-    /// 不用联网就有结论的目标有没有图。
-    nonisolated private static func hasStoredArtwork(targetID: String, overwriteCover: Bool) -> Bool {
-        if targetID.hasPrefix("album:") {
-            return !overwriteCover && MetadataAssetStore.shared.hasAlbumCover(forAlbumID: String(targetID.dropFirst(6)))
-        }
-        if targetID.hasPrefix("artist:") {
-            return MetadataAssetStore.shared.hasArtistImage(forArtistID: String(targetID.dropFirst(7)))
-        }
-        return false
+    nonisolated private static func albumID(ofArtworkTarget targetID: String) -> String? {
+        guard targetID.hasPrefix(albumArtworkTargetPrefix) else { return nil }
+        return String(targetID.dropFirst(albumArtworkTargetPrefix.count))
     }
 
     /// 这些专辑里此刻还在库里的。这一阶段能走几个小时,目录偶尔有一会儿答不了:隔一两秒再读两次,还是不行才算读不出来。
@@ -259,9 +252,9 @@ extension MusicScraperService {
     /// 测试用:把整个范围一次收齐。真的一轮不收成数组,只留目标的 id(`artworkTargets`)。
     static func artworkScope(
         of songs: [Song], orSongIDs ids: ScrapeIDList?, in library: MusicLibrary,
-        keepsAlbum: @MainActor (String) async throws -> Bool, keepsArtist: @escaping @Sendable (String) -> Bool
-    ) async -> (albums: [Album], artists: [Artist])? {
-        guard library.catalogHost != nil else { return ([], []) }
+        keepsAlbum: @MainActor (String) async throws -> Bool
+    ) async -> [Album]? {
+        guard library.catalogHost != nil else { return [] }
         do {
             var pager = try await ArtworkScopePager(of: songs, orSongIDs: ids, in: library)
             var albums: [Album] = []
@@ -271,9 +264,7 @@ extension MusicScraperService {
                     if keeps { albums.append(album) }
                 }
             }
-            var artists: [Artist] = []
-            while let page = try await pager.nextArtists() { artists.append(contentsOf: page.filter { keepsArtist($0.id) }) }
-            return (albums, artists)
+            return albums
         } catch {
             reportArtworkReadFailure(error, "batch scrape artwork scope read", in: library)
             return nil
@@ -282,39 +273,33 @@ extension MusicScraperService {
     #endif
 }
 
-/// 这一轮的歌所属的专辑与艺人,一页一页给,一页至多 `LibraryScale.maxMaterializedRows` 个,都在主线程外读。
+/// 这一轮的歌所属的专辑,一页一页给,一页至多 `LibraryScale.maxMaterializedRows` 个,都在主线程外读。
 ///
 /// 「整库」只在这一轮的歌覆盖了全部可见音乐时才成立,那时只拿行号,不攒归属;否则按这批歌的归属取,不能当成「库里前
-/// 5,000 张专辑」。艺人按名字对得上的也算(同名的可能排在任何位置),所以艺人表总是走完。读不出来就抛错。
+/// 5,000 张专辑」。读不出来就抛错。
 @MainActor
 struct ArtworkScopePager {
     private let catalog: LibraryCatalog
-    /// nil:整库。
-    private let targets: ArtworkScopeTargets?
+    let isWholeVisibleLibrary: Bool
     /// 整库时的专辑行号;非整库时是空的,专辑按 `albumIDs` 取。
     private let albumKeys: ContiguousArray<Int32>
     private let albumIDs: [String]
-    /// 走到艺人才读:核对专辑可能要好一会儿。
-    private var artistKeys: ContiguousArray<Int32>?
     private var albumOffset = 0
-    private var artistOffset = 0
 
     init(of songs: [Song], orSongIDs ids: ScrapeIDList?, in library: MusicLibrary) async throws {
         guard let catalog = library.catalogHost?.mirror.caughtUpCatalog else { throw LibraryCatalogReaderError.unavailable }
         self.catalog = catalog
         if try await Self.coversAllVisibleMusic(songs, orSongIDs: ids, in: library, catalog: catalog) {
-            targets = nil
+            isWholeVisibleLibrary = true
             albumKeys = try await MusicLibrary.scrapeRead { _ in try catalog.albumKeys(visibleOnly: true).keys }
             albumIDs = []
         } else {
-            let read = try await Self.readTargets(of: songs, orSongIDs: ids, in: library)
-            targets = read
+            let targets = try await Self.readTargets(of: songs, orSongIDs: ids, in: library)
+            isWholeVisibleLibrary = false
             albumKeys = []
-            albumIDs = try await MusicLibrary.scrapeRead { _ in read.albumIDs.sorted() }
+            albumIDs = try await MusicLibrary.scrapeRead { _ in targets.albumIDs.sorted() }
         }
     }
-
-    var isWholeVisibleLibrary: Bool { targets == nil }
 
     /// 下一页专辑;走完为 nil。
     mutating func nextAlbums() async throws -> [Album]? {
@@ -327,27 +312,6 @@ struct ArtworkScopePager {
         let page: [Album] = try await MusicLibrary.scrapeRead { _ in
             if isWhole { return try catalog.albums(keys: keys[range], visibleCounts: true) }
             return try catalog.albums(visibleIDs: ids[range])
-        }
-        return page
-    }
-
-    /// 艺人表下一页里属于这一轮的(可能一位都没有);走完为 nil。表里就是全部可见的艺人,没列出来的按 id 也查不到
-    /// (`LibraryCatalog.visibleArtist(id:)` 是同一个口径),不再逐位另查。
-    mutating func nextArtists() async throws -> [Artist]? {
-        try Task.checkCancellation()
-        let catalog = self.catalog, targets = self.targets
-        let keys: ContiguousArray<Int32>
-        if let known = artistKeys {
-            keys = known
-        } else {
-            keys = try await MusicLibrary.scrapeRead { _ in try catalog.artistKeys(visibleOnly: true).keys }
-            artistKeys = keys
-        }
-        guard artistOffset < keys.count else { return nil }
-        let range = artistOffset..<min(keys.count, artistOffset + LibraryScale.maxMaterializedRows)
-        artistOffset = range.upperBound
-        let page: [Artist] = try await MusicLibrary.scrapeRead { _ in
-            try catalog.artists(keys: keys[range], visibleCounts: true).filter { targets?.includes($0) ?? true }
         }
         return page
     }
@@ -376,7 +340,7 @@ struct ArtworkScopePager {
         return selected >= musicCount
     }
 
-    /// 这一轮的歌各属哪张专辑、哪位艺人。数组入口按交来的歌算;按 id 的一批一批读,只留归属。
+    /// 这一轮的歌各属哪张专辑。数组入口按交来的歌算;按 id 的一批一批读,只留归属。
     private static func readTargets(
         of songs: [Song], orSongIDs ids: ScrapeIDList?, in library: MusicLibrary
     ) async throws -> ArtworkScopeTargets {
@@ -393,11 +357,9 @@ struct ArtworkScopePager {
     }
 }
 
-/// 这一轮的歌所属的专辑与艺人(id 与名字),一批一批累加;只留归属,不留歌。
+/// 这一轮的歌所属的专辑,一批一批累加;只留归属,不留歌。
 struct ArtworkScopeTargets: Sendable {
     private(set) var albumIDs = Set<String>()
-    private(set) var artistIDs = Set<String>()
-    private(set) var artistNames = Set<String>()
 
     /// 一批歌(几千首)的归属,在主线程外算。
     static func offTheMain(_ songs: [Song]) async -> ArtworkScopeTargets {
@@ -408,24 +370,99 @@ struct ArtworkScopeTargets: Sendable {
         }.value
     }
 
-    /// 歌上记着这位艺人的 id,或名字对得上(不分大小写、去掉首尾空白)。
-    func includes(_ artist: Artist) -> Bool {
-        artistIDs.contains(artist.id) || artistNames.contains(Self.nameKey(artist.name))
-    }
-
     mutating func absorb(_ songs: [Song]) {
         albumIDs.formUnion(songs.compactMap(\.albumID))
-        artistIDs.formUnion(songs.compactMap(\.artistID))
-        artistNames.formUnion(songs.compactMap(\.artistName).map(Self.nameKey).filter { !$0.isEmpty })
     }
 
     mutating func merge(_ other: ArtworkScopeTargets) {
         albumIDs.formUnion(other.albumIDs)
-        artistIDs.formUnion(other.artistIDs)
-        artistNames.formUnion(other.artistNames)
+    }
+}
+
+// MARK: - 换掉选中歌曲的封面
+
+extension MusicScraperService {
+    /// 用户选了几首、点名要换封面:已有的封面也换掉,标签和歌词不动。「只补封面」照旧只管还没有封面的歌。
+    @discardableResult
+    func replaceCovers(songs: [Song], in library: MusicLibrary) -> BatchScrapeStartResult {
+        startScraping(songs: songs, in: library, forceRescrape: true, parts: .cover)
     }
 
-    private static func nameKey(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    /// 「重新刮削 + 只要封面」只有点名换封面的那一轮:整库重新刮削要的是全部内容。这两项断点里都记着,续跑也认得。
+    nonisolated static func replacesCovers(parts: ScrapeParts, forceRescrape: Bool) -> Bool {
+        forceRescrape && parts == .cover
+    }
+
+    /// 点名换封面时,封面规则里的「只补缺失」不拦它;规则设成跳过的照旧不刮。首选的源不变。
+    nonisolated static func settingsForBatch(parts: ScrapeParts, forceRescrape: Bool) -> ScraperSettings {
+        var settings = ScraperSettings.load()
+        if replacesCovers(parts: parts, forceRescrape: forceRescrape), settings.fieldRules[.cover].mode == .fillMissing {
+            settings.fieldRules[.cover].mode = .overwrite
+        }
+        return settings
+    }
+}
+
+/// 换封面的这一轮里每张专辑先找到的那张图(只记文件名):同一张专辑后面的歌直接用它。各搜各的会配到单曲、
+/// 精选集的封面,一张专辑又花成几种。专辑名是「未知专辑」这类占位词的不算同一张。
+struct ReplacedAlbumCovers: Sendable {
+    /// 断点里至多带着最近这么多张专辑:断点每做 10 首写一次,不跟着选的专辑数变大。
+    static let maximumSaved = 500
+
+    let isActive: Bool
+    private var references: [String: String]
+    /// 最近记下的专辑,先记的在前。
+    private var recentAlbumIDs: [String]
+
+    /// `saved`:断点里带着的那些。续跑时同一张专辑剩下的歌接着用同一张图,不再各找各的。
+    init(isActive: Bool, saved: [String: String]? = nil) {
+        let known = isActive ? saved ?? [:] : [:]
+        self.isActive = isActive
+        references = known
+        recentAlbumIDs = Array(known.keys)
+    }
+
+    /// 记进断点的那些。
+    var saved: [String: String] { recentAlbumIDs.reduce(into: [:]) { $0[$1] = references[$1] } }
+
+    private func key(for song: Song) -> String? {
+        guard isActive, let albumID = song.albumID, !albumID.isEmpty,
+              AlbumArtworkMatchPolicy.searchableName(
+                song.albumTitle, placeholders: ArtworkFetchService.albumSearchPlaceholders
+              ) != nil else { return nil }
+        return albumID
+    }
+
+    func data(for song: Song) async -> Data? {
+        guard let key = key(for: song), let reference = references[key] else { return nil }
+        return await MetadataAssetStore.shared.coverData(named: reference)
+    }
+
+    /// 同一张专辑已经找到一张:不再去搜,直接给这一首。
+    static func result(
+        for song: Song, sharing cover: Data
+    ) -> (result: MusicScraperService.ProcessedResult?, scope: MusicScraperService.ScrapeScope) {
+        (MusicScraperService.ProcessedResult(song: song, coverData: cover, lyricsLines: nil),
+         MusicScraperService.ScrapeScope(considered: [.cover], fetched: [.cover], overwrites: [.cover]))
+    }
+
+    /// 在线没找到、只读出歌曲文件自己那张时,已经有封面的歌保持原样:换封面不把它退回文件里的那张。
+    func keepingCurrentCover(
+        _ result: MusicScraperService.ProcessedResult?, presence: ScrapeAssetReferenceState
+    ) -> MusicScraperService.ProcessedResult? {
+        guard isActive, let result, result.coverReadFromFile, presence.hasLocalCopy else { return result }
+        return MusicScraperService.ProcessedResult(
+            song: result.song, coverData: nil, lyricsLines: result.lyricsLines,
+            unavailableParts: result.unavailableParts, retryAfter: result.retryAfter
+        )
+    }
+
+    /// `song`:已经存下在线找到的新封面的那一行。返回 false:这张专辑用的就是这张图,没有新记的。
+    @discardableResult
+    mutating func remember(_ song: Song) -> Bool {
+        guard let key = key(for: song), let reference = song.coverArtFileName, references[key] != reference else { return false }
+        if references.updateValue(reference, forKey: key) == nil { recentAlbumIDs.append(key) }
+        if recentAlbumIDs.count > Self.maximumSaved { recentAlbumIDs.removeFirst() }
+        return true
     }
 }

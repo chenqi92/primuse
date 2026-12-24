@@ -69,18 +69,77 @@ extension ScraperSettingsStore {
     }
 }
 
-private struct ScraperSourceRequiredAlert: ViewModifier {
-    @Binding var isPresented: Bool
+/// 等确认的一次「替换已有封面」。换掉的封面找不回来,动手前先说清楚换几首、写不写进音乐源。
+struct CoverReplacementRequest {
+    /// 真的会换的那几首:服务端曲库的封面由服务器管,刮削不换它们。
+    let songs: [Song] // crash-pattern: allow library-array-property bounded selected songs awaiting the replacement confirmation
+    let skipsServerSongs: Bool
+
+    @MainActor
+    init(selected: [Song], in sources: SourcesStore) {
+        let serverSources = Set(sources.allSources.filter { $0.type.isServerLibrary }.map(\.id))
+        songs = selected.filter { !serverSources.contains($0.sourceID) }
+        skipsServerSongs = songs.count < selected.count
+    }
+
+    var message: String {
+        var parts: [String] = []
+        if !songs.isEmpty {
+            parts.append(String(format: String(localized: "scrape_replace_covers_message_format"), songs.count))
+            if MusicScraperService.sidecarSettings().coverEnabled {
+                parts.append(String(localized: "scrape_replace_covers_writes_source"))
+            }
+        }
+        if skipsServerSongs { parts.append(String(localized: "scrape_replace_covers_server_songs")) }
+        return parts.joined(separator: "\n\n")
+    }
+}
+
+/// 批量刮削动手之前要说的话,一次只有一种。
+enum ScrapeStartNotice {
+    case noSource
+    case replaceCovers(CoverReplacementRequest)
+}
+
+/// 没有启用刮削源的提示和换封面前的确认共用一个弹窗,不给页面多套一层。
+private struct ScrapeStartAlert: ViewModifier {
+    @Binding var notice: ScrapeStartNotice?
+    let replaceCovers: ([Song]) -> Void
     @Environment(\.openScraperSettings) private var openScraperSettings
 
     func body(content: Content) -> some View {
-        content.alert("scraper_no_source_title", isPresented: $isPresented) {
-            Button("scraper_no_source_open_settings") {
-                openScraperSettings()
+        content.alert(title, isPresented: Binding(
+            get: { notice != nil },
+            set: { if !$0 { notice = nil } }
+        ), presenting: notice) { notice in
+            switch notice {
+            case .noSource:
+                Button("scraper_no_source_open_settings") {
+                    openScraperSettings()
+                }
+                Button("cancel", role: .cancel) {}
+            case .replaceCovers(let request):
+                Button("cancel", role: .cancel) {}
+                if !request.songs.isEmpty {
+                    Button("scrape_replace_covers_confirm", role: .destructive) {
+                        replaceCovers(request.songs)
+                    }
+                }
             }
-            Button("cancel", role: .cancel) {}
-        } message: {
-            Text("scraper_no_source_message")
+        } message: { notice in
+            message(for: notice)
+        }
+    }
+
+    private var title: LocalizedStringKey {
+        if case .replaceCovers? = notice { return "scrape_replace_covers" }
+        return "scraper_no_source_title"
+    }
+
+    private func message(for notice: ScrapeStartNotice) -> Text {
+        switch notice {
+        case .noSource: Text("scraper_no_source_message")
+        case .replaceCovers(let request): Text(verbatim: request.message)
         }
     }
 }
@@ -88,6 +147,16 @@ private struct ScraperSourceRequiredAlert: ViewModifier {
 extension View {
     /// 未启用任何刮削源时的统一提示 —— 说明原因并给出「前往设置」入口。
     func scraperSourceRequiredAlert(isPresented: Binding<Bool>) -> some View {
-        modifier(ScraperSourceRequiredAlert(isPresented: isPresented))
+        scrapeStartAlert(Binding(
+            get: { isPresented.wrappedValue ? .noSource : nil },
+            set: { isPresented.wrappedValue = $0 != nil }
+        )) { _ in }
+    }
+
+    /// 同上,另外能在替换已有封面之前问一声;用户确认后才拿那几首歌调 `replaceCovers`。
+    func scrapeStartAlert(
+        _ notice: Binding<ScrapeStartNotice?>, replaceCovers: @escaping ([Song]) -> Void
+    ) -> some View {
+        modifier(ScrapeStartAlert(notice: notice, replaceCovers: replaceCovers))
     }
 }

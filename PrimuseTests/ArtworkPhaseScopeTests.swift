@@ -3,8 +3,8 @@ import PrimuseKit
 import XCTest
 @testable import Primuse
 
-/// 批量刮削第二阶段(专辑封面、艺人图):目标不止前 `LibraryScale.maxMaterializedRows` 张专辑,不属于这一轮的不带进来,
-/// 读不出来、停下、续跑时数目都对得上。
+/// 批量刮削第二阶段(专辑封面):目标不止前 `LibraryScale.maxMaterializedRows` 张专辑,不属于这一轮的不带进来,
+/// 从不获取的歌手照片不列进来,读不出来、停下、续跑时数目都对得上。
 ///
 /// 全程不联网:只开 lrclib(它不提供封面),断点都停在歌的末尾,歌的那一阶段一首都不走;曲库是现造的。
 @MainActor
@@ -95,12 +95,10 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         let missing = try XCTUnwrap(read)
         let bare = albums.filter { !$0.title.hasPrefix(String(format: "Pier %05d", cap)) }
         XCTAssertEqual(bare.count, cap)
-        XCTAssertEqual(missing.filter { $0.hasPrefix("album:") }, bare.map { album($0) }, "every bare album once, in wall order")
-        XCTAssertEqual(missing.filter { $0.hasPrefix("artist:") }.count, 1)
-        XCTAssertEqual(missing.last?.hasPrefix("artist:"), true, "albums first, then artists")
+        XCTAssertEqual(missing, bare.map { album($0) }, "every bare album once, in wall order, and no artist")
 
         let all = await targets(ids, in: library)
-        XCTAssertEqual(all?.count, cap + 2, "a rescrape takes the covered album too")
+        XCTAssertEqual(all?.count, cap + 1, "a rescrape takes the covered album too")
     }
 
     /// 选了比音乐还多的有声书章节:不是整库,别的专辑不带进来。
@@ -115,11 +113,10 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(chaptersOnly, [])
         let withOneSong = await targets(chapters.map(\.id) + [music[0].id], in: library)
         let tide = try XCTUnwrap(albums.first { $0.title.hasPrefix("Tide") })
-        XCTAssertEqual(withOneSong?.filter { $0.hasPrefix("album:") }, [album(tide)])
-        XCTAssertEqual(withOneSong?.filter { $0.hasPrefix("artist:") }.count, 1)
+        XCTAssertEqual(withOneSong, [album(tide)])
     }
 
-    /// 两位艺人的同名专辑:只选了一位的歌,另一位的专辑和他本人都不算。
+    /// 两位艺人的同名专辑:只选了一位的歌,另一位的专辑不算。
     func testAlbumsWithTheSameTitleStaySeparate() async throws {
         let songs = [
             song(0, album: "Same Title", artist: "Quay"), song(1, album: "Same Title", artist: "Quay"),
@@ -129,29 +126,15 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         let albums = try await visibleAlbums(of: library)
         XCTAssertEqual(albums.count, 2, "fixture: two albums with one title")
         let quay = try XCTUnwrap(albums.first { $0.artistName?.hasPrefix("Quay") == true })
-        let row = try XCTUnwrap(library.catalogScopedSongs(.visibleMusic).first { $0.id == songs[0].id })
-        let artistID = try XCTUnwrap(row.artistID)
         let read = await targets([songs[0].id, songs[1].id], in: library)
-        XCTAssertEqual(read, [album(quay), MusicScraperService.artistArtworkTargetID(artistID)])
+        XCTAssertEqual(read, [album(quay)])
     }
 
-    /// 艺人按 id 或名字认:不分大小写、不管首尾空白,差一个字就不是;空名字谁都不认。
-    func testArtistsMatchByIDOrByName() {
-        var named = song(0, album: "Tide")
-        named.artistID = "by-id"
-        named.artistName = "  Ada Quill "
-        var blank = song(1, album: "Tide")
-        blank.artistID = nil
-        blank.artistName = "   "
-        var targets = ArtworkScopeTargets()
-        targets.absorb([named])
-        var other = ArtworkScopeTargets()
-        other.absorb([blank])
-        targets.merge(other)
-        XCTAssertTrue(targets.includes(Artist(id: "by-id", name: "Someone")))
-        XCTAssertTrue(targets.includes(Artist(id: "x", name: "ADA QUILL")))
-        XCTAssertFalse(targets.includes(Artist(id: "x", name: "Ada Quills")))
-        XCTAssertFalse(targets.includes(Artist(id: "x", name: "  ")))
+    /// 旧版本的断点里还记着歌手照片:只留专辑,先后不变;没有记过目标的仍要重新挑。
+    func testArtistsOfAnEarlierCheckpointAreDropped() {
+        XCTAssertEqual(MusicScraperService.albumArtworkTargets(in: ["album:b", "artist:x", "album:a"]), ["album:b", "album:a"])
+        XCTAssertEqual(MusicScraperService.albumArtworkTargets(in: ["artist:x"]), [])
+        XCTAssertNil(MusicScraperService.albumArtworkTargets(in: nil))
     }
 
     /// 本机移除过的歌还在这一轮的 id 里:它的专辑不带进来,其余的一张不少。
@@ -395,7 +378,7 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         XCTAssertTrue(reached(), what)
     }
 
-    /// 旧断点里带着目标:照那一份补,这段时间里有了封面的算有,已经不在库里的算没有,总数一个不差,做完清断点。
+    /// 旧断点里带着目标:照那一份补,这段时间里有了封面的算有,已经不在库里的算没有,旧版本记的歌手照片不算;做完清断点。
     func testAResumedPhaseAccountsForEverySavedTarget() async throws {
         let run = try await makeRun("art-resume", songs: [song(0, album: "Stored"), song(1, album: "Bare"), song(2, album: "Unlisted")])
         let albums = try await visibleAlbums(of: run.library)
@@ -411,9 +394,9 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         await service.waitUntilScrapeIdle()
         let completion = try XCTUnwrap(service.lastCompletion)
         XCTAssertEqual(completion.processedSongCount, 3)
-        XCTAssertEqual(completion.artworkTotalCount, 4, "the saved targets, not a new scope")
+        XCTAssertEqual(completion.artworkTotalCount, 3, "the saved albums, not a new scope and no artist")
         XCTAssertEqual(completion.artworkAvailableCount, 1)
-        XCTAssertEqual(completion.artworkUnavailableCount, 3)
+        XCTAssertEqual(completion.artworkUnavailableCount, 2)
         XCTAssertEqual(service.processedCount, service.totalCount)
         XCTAssertTrue(service.artworkTargetIDs.isEmpty, "a finished run does not keep its targets in memory")
         XCTAssertFalse(FileManager.default.fileExists(atPath: run.checkpointURL.path))
@@ -449,7 +432,7 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         VisibleSongIDPager.batchSize = LibraryScale.maxMaterializedRows
         service.resumePendingScrape(in: run.library)
         await service.waitUntilScrapeIdle()
-        XCTAssertEqual(service.lastCompletion?.artworkTotalCount, 8, "seven albums and one artist")
+        XCTAssertEqual(service.lastCompletion?.artworkTotalCount, 7, "one target per album")
         XCTAssertFalse(service.hasPendingScrape)
     }
 
@@ -459,7 +442,7 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         let run = try await makeRun("art-page-fails", songs: (0..<(page + 100)).map { song($0, album: "Dock \($0)") })
         let read = await targets(run.songIDs, in: run.library, includingCovered: false)
         let picked = try XCTUnwrap(read)
-        XCTAssertEqual(picked.count, page + 101, "fixture: more than one page of targets")
+        XCTAssertEqual(picked.count, page + 100, "fixture: more than one page of targets")
         try writeCheckpoint(run, artworkTargetIDs: picked)
 
         let first = launch(run)
@@ -504,8 +487,8 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         VisibleSongIDPager.batchSize = LibraryScale.maxMaterializedRows
         service.resumePendingScrape(in: run.library)
         await service.waitUntilScrapeIdle()
-        XCTAssertEqual(service.lastCompletion?.artworkTotalCount, 8, "seven albums and one artist")
-        XCTAssertEqual(service.lastCompletion?.artworkUnavailableCount, 8)
+        XCTAssertEqual(service.lastCompletion?.artworkTotalCount, 7, "one target per album")
+        XCTAssertEqual(service.lastCompletion?.artworkUnavailableCount, 7)
         XCTAssertFalse(service.hasPendingScrape)
     }
 
@@ -522,19 +505,19 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
 
         first.cancelPreservingCheckpoint(reason: .backgroundTimeExpired)
         let stoppedAt = first.artworkProcessedCount
-        XCTAssertLessThan(stoppedAt, 401, "fixture: stopped in the middle")
+        XCTAssertLessThan(stoppedAt, 400, "fixture: stopped in the middle")
         XCTAssertEqual(first.artworkAvailableCount + first.artworkUnavailableCount, stoppedAt)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(first.artworkProcessedCount, stoppedAt, "a stopped phase counts nothing more")
         XCTAssertNil(first.lastCompletion)
-        XCTAssertEqual(try run.savedCheckpoint().artworkTargetIDs?.count, 401)
+        XCTAssertEqual(try run.savedCheckpoint().artworkTargetIDs?.count, 400)
 
         let second = launch(run)
         defer { second.cancel() }
         second.resumePendingScrape(in: run.library)
         await second.waitUntilScrapeIdle()
-        XCTAssertEqual(second.lastCompletion?.artworkTotalCount, 401)
-        XCTAssertEqual(second.lastCompletion?.artworkUnavailableCount, 401)
+        XCTAssertEqual(second.lastCompletion?.artworkTotalCount, 400)
+        XCTAssertEqual(second.lastCompletion?.artworkUnavailableCount, 400)
         XCTAssertFalse(FileManager.default.fileExists(atPath: run.checkpointURL.path))
     }
 
@@ -547,7 +530,7 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         try await wait("some albums are done") { service.artworkProcessedCount >= 5 }
         service.cancel()
         let stoppedAt = service.artworkProcessedCount
-        XCTAssertLessThan(stoppedAt, 401, "fixture: stopped in the middle")
+        XCTAssertLessThan(stoppedAt, 400, "fixture: stopped in the middle")
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(service.artworkProcessedCount, stoppedAt)
         XCTAssertNil(service.lastCompletion)
@@ -601,10 +584,10 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         let pickedAt = ContinuousClock.now
         let picking = load.lap()
         let picked = try XCTUnwrap(read)
-        XCTAssertEqual(picked.count, expected.albums + expected.artists)
+        XCTAssertEqual(picked.count, expected.albums)
         var hasher = Hasher()
         for id in picked { hasher.combine(id) }
-        XCTAssertEqual(hasher.finalize(), expected.hash, "every album without a cover and every artist once, in library order")
+        XCTAssertEqual(hasher.finalize(), expected.hash, "every album without a cover once, in library order")
 
         _ = load.lap()
         let walkingAt = ContinuousClock.now
@@ -620,17 +603,17 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
         let walking = load.lap()
         load.stop()
         XCTAssertEqual(albums, expected.albums)
-        XCTAssertEqual(settled, expected.artists)
+        XCTAssertEqual(settled, 0, "every target is still a visible album without a cover")
 
         func ms(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Int { Int((end - start) / .milliseconds(1)) }
-        let line = "ARTWORK_SCOPE songs=\(count) perAlbum=\(perAlbum) albumTargets=\(expected.albums) artistTargets=\(expected.artists) "
+        let line = "ARTWORK_SCOPE songs=\(count) perAlbum=\(perAlbum) albumTargets=\(expected.albums) "
             + "pick=\(ms(started, pickedAt))ms[\(picking)] walk=\(ms(walkingAt, walkedAt))ms[\(walking)]"
         plog(line)
         print(line)
     }
 
-    /// 直接从目录算的答案:双号的专辑没有封面,艺人都没有图。
-    private func expectedTargets(of library: MusicLibrary) async throws -> (albums: Int, artists: Int, hash: Int) {
+    /// 直接从目录算的答案:双号的专辑没有封面。
+    private func expectedTargets(of library: MusicLibrary) async throws -> (albums: Int, hash: Int) {
         let catalog = try XCTUnwrap(library.catalogHost?.mirror.caughtUpCatalog)
         return try await Task.detached {
             let page = LibraryScale.maxMaterializedRows
@@ -645,13 +628,7 @@ final class ArtworkPhaseScopeTests: LibraryReleasedTwinTestCase {
                     albums += 1
                 }
             }
-            let artistKeys = try catalog.artistKeys(visibleOnly: true).keys
-            for start in stride(from: 0, to: artistKeys.count, by: page) {
-                for artist in try catalog.artists(keys: artistKeys[start..<min(artistKeys.count, start + page)]) {
-                    hasher.combine("artist:\(artist.id)")
-                }
-            }
-            return (albums, artistKeys.count, hasher.finalize())
+            return (albums, hasher.finalize())
         }.value
     }
 }

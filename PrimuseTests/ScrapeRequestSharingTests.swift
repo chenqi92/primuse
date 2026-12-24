@@ -327,3 +327,258 @@ private final class SharingURLProtocol: URLProtocol, @unchecked Sendable {
 
     override func stopLoading() {}
 }
+
+/// 选中几首、点名换封面：已有的封面换掉，标签不动；同一张专辑只找一张图，几首歌都用它。
+@MainActor
+final class SelectedCoverReplacementTests: XCTestCase {
+    private static let warm = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGM4IScHRwzEcQCxYxBBO0tjggAAAABJRU5ErkJggg==")!
+    private static let cool = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGOQszkBRwzEcQDM4xIhBMI9HwAAAABJRU5ErkJggg==")!
+    private static let defaultsKeys = [ScraperSettings.defaultsKey, MusicScraperService.sidecarCoverWriteEnabledKey]
+    private var previousDefaults: [Any?] = []
+
+    override func setUp() async throws {
+        previousDefaults = Self.defaultsKeys.map { UserDefaults.standard.object(forKey: $0) }
+        UserDefaults.standard.set(false, forKey: MusicScraperService.sidecarCoverWriteEnabledKey)
+        var settings = ScraperSettings.load()
+        for index in settings.sources.indices { settings.sources[index].isEnabled = settings.sources[index].type == .itunes }
+        settings.onlyFillMissingFields = true
+        settings.fieldRules = ScrapeFieldRules()
+        // 封面规则设成「只补缺失」也拦不住点名的替换。
+        settings.fieldRules[.cover].mode = .fillMissing
+        settings.save()
+    }
+
+    override func tearDown() async throws {
+        for (key, value) in zip(Self.defaultsKeys, previousDefaults) {
+            if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        previousDefaults = []
+    }
+
+    /// DSF 放在能按范围读的源上：刮削时不去取音频文件。
+    private func song(_ title: String, track: Int, sourceID: String) -> Song {
+        Song(id: UUID().uuidString, title: title, albumTitle: CoverReplacementProbe.album(of: title), artistName: "Paper Harbor",
+             albumArtistName: "Paper Harbor", trackNumber: track, discNumber: 1, duration: 200, fileFormat: .dsf,
+             filePath: "/Quiet Windows/\(track).dsf", sourceID: sourceID, genre: "Folk", year: 1999,
+             coverArtFileName: "/Quiet Windows/cover.jpg")
+    }
+
+    private func makeFixture(
+        _ probe: CoverReplacementProbe, titles: [String] = ["Harbor Light", "Paper Moon", "Tin Roof"]
+    ) async throws -> (MusicScraperService, MusicLibrary, [Song]) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let source = MusicSource(id: UUID().uuidString, name: "Cover fixture", type: .webdav)
+        let pictures = ["https://art.example/Harbor-Light": Self.warm, "https://art.example/Paper-Moon": Self.cool,
+                        "https://art.example/Tin-Roof": Self.cool, "https://art.example/Lantern-Street": Self.cool]
+        let service = MusicScraperService(
+            sourceManager: SourceManager(sourcesProvider: { [source] }),
+            metadataService: MetadataService(scraperManager: ScraperManager(
+                scraperFactory: { _ in probe }, imageDownloader: { url, _ in pictures[url] }
+            )),
+            checkpointDirectory: root.appendingPathComponent("checkpoint"), scrapeRetrySleep: { _ in }
+        )
+        let songs = titles.enumerated().map { song($1, track: $0 + 1, sourceID: source.id) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root.appendingPathComponent("library")))
+        library.addSongs(songs)
+        await library.waitForCatalogMirror()
+        let stored = try songs.map { try XCTUnwrap(library.storedSong(id: $0.id)) }
+        return (service, library, stored)
+    }
+
+    func testReplacingTheCoversOfOneAlbumGivesEverySongTheSamePictureAndLeavesTagsAlone() async throws {
+        let probe = CoverReplacementProbe()
+        let (service, library, songs) = try await makeFixture(probe)
+        defer { service.cancel() }
+        guard case .started = service.replaceCovers(songs: songs, in: library) else { return XCTFail("not started") }
+        await service.waitUntilScrapeIdle()
+        await library.waitForCatalogMirror()
+
+        for original in songs {
+            let updated = try XCTUnwrap(library.storedSong(id: original.id))
+            XCTAssertEqual(StoredArtworkOrigin.resolve(updated.coverArtFileName), .selected)
+            let picture = await MetadataAssetStore.shared.coverData(named: updated.coverArtFileName)
+            XCTAssertEqual(picture, Self.warm, "every song of the album gets the picture found first")
+            XCTAssertEqual([updated.title, updated.albumTitle, updated.artistName, updated.genre, updated.lyricsFileName],
+                           [original.title, original.albumTitle, original.artistName, original.genre, original.lyricsFileName])
+            XCTAssertEqual(updated.year, original.year)
+            XCTAssertEqual(updated.trackNumber, original.trackNumber)
+        }
+        let queries = await probe.queries
+        XCTAssertEqual(queries, ["Harbor Light"], "the album is looked up once")
+        XCTAssertEqual(service.lastCompletion?.updatedCount, songs.count)
+        XCTAssertEqual(service.lastCompletion?.artworkTotalCount, 0, "the album page follows its songs")
+    }
+
+    /// 换到一半离开 App、再回来接着换：同一张专辑剩下的歌用已经换上的那张图，不重新各找各的。
+    func testAnInterruptedReplacementKeepsTheAlbumOnOnePicture() async throws {
+        let probe = CoverReplacementProbe()
+        await probe.hold("Lantern Street")
+        let (service, library, songs) = try await makeFixture(
+            probe, titles: ["Harbor Light", "Lantern Street", "Paper Moon", "Tin Roof"]
+        )
+        defer { service.cancel() }
+        // 续跑按可见集找断点里的歌。
+        await library.waitForPendingIndex()
+        guard case .started = service.replaceCovers(songs: songs, in: library) else { return XCTFail("not started") }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while await probe.queries.last != "Lantern Street", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        service.cancelPreservingCheckpoint(reason: .backgroundTimeExpired)
+        await probe.release()
+
+        // 盘上那份断点记着这张专辑用的图；停在第一首之后。
+        var checkpoint = try JSONDecoder().decode(
+            MusicScraperService.ScrapeCheckpoint.self, from: Data(contentsOf: service.scrapeCheckpointURL)
+        )
+        XCTAssertEqual(checkpoint.replacedAlbumCovers?.count, 1)
+        checkpoint.nextSongIndex = 1
+        checkpoint.updatedCount = 1
+        service.scrapeCheckpoint = checkpoint
+        service.resumePendingScrape(in: library)
+        await service.waitUntilScrapeIdle()
+        await library.waitForCatalogMirror()
+
+        XCTAssertEqual(service.lastCompletion?.processedSongCount, songs.count)
+        let queries = await probe.queries
+        XCTAssertEqual(queries.filter { $0 != "Lantern Street" }, ["Harbor Light"], "the album is not looked up again")
+        for original in songs.dropFirst(2) {
+            let updated = try XCTUnwrap(library.storedSong(id: original.id))
+            let picture = await MetadataAssetStore.shared.coverData(named: updated.coverArtFileName)
+            XCTAssertEqual(picture, Self.warm, "\(original.title) gets the picture its album already has")
+        }
+    }
+
+    /// 断点只带最近找到的那些专辑，不跟着选的专辑数变大；别的刮削不带。
+    func testTheCheckpointCarriesABoundedNumberOfAlbumPictures() {
+        let limit = ReplacedAlbumCovers.maximumSaved
+        var covers = ReplacedAlbumCovers(isActive: true)
+        for index in 0...limit {
+            var row = song("Harbor Light", track: 1, sourceID: "s")
+            row.albumID = "album-\(index)"
+            row.coverArtFileName = "cover-\(index)"
+            XCTAssertTrue(covers.remember(row))
+            XCTAssertFalse(covers.remember(row), "the same picture is not news")
+        }
+        XCTAssertEqual(covers.saved.count, limit)
+        XCTAssertNil(covers.saved["album-0"], "the oldest one goes first")
+        XCTAssertEqual(covers.saved["album-\(limit)"], "cover-\(limit)")
+        XCTAssertEqual(ReplacedAlbumCovers(isActive: true, saved: covers.saved).saved, covers.saved)
+        XCTAssertTrue(ReplacedAlbumCovers(isActive: false, saved: covers.saved).saved.isEmpty)
+    }
+
+    /// 动手前先问一声：写明真的会换几首，封面写回开着时说明会写进音乐源；服务端曲库的歌不在里面，也说一声。
+    func testTheConfirmationCountsOnlyTheSongsThatChangeAndSaysWhenSourceFilesAreWritten() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sources = SourcesStore(storageDirectoryURL: root, publishesKeychainOptOuts: false)
+        sources.add(MusicSource(id: "files", name: "Files", type: .webdav))
+        sources.add(MusicSource(id: "server", name: "Server", type: .navidrome))
+        let files = [song("Harbor Light", track: 1, sourceID: "files"), song("Paper Moon", track: 2, sourceID: "files")]
+        let served = song("Tin Roof", track: 3, sourceID: "server")
+        let replaces = String(format: String(localized: "scrape_replace_covers_message_format"), files.count)
+        let writes = String(localized: "scrape_replace_covers_writes_source")
+        let skips = String(localized: "scrape_replace_covers_server_songs")
+        XCTAssertTrue(replaces.contains("2"))
+
+        let mixed = CoverReplacementRequest(selected: files + [served], in: sources)
+        XCTAssertEqual(mixed.songs.map(\.id), files.map(\.id))
+        XCTAssertEqual(mixed.message, [replaces, skips].joined(separator: "\n\n"))
+
+        UserDefaults.standard.set(true, forKey: MusicScraperService.sidecarCoverWriteEnabledKey)
+        XCTAssertEqual(CoverReplacementRequest(selected: files, in: sources).message, [replaces, writes].joined(separator: "\n\n"))
+        let onlyServed = CoverReplacementRequest(selected: [served], in: sources)
+        XCTAssertTrue(onlyServed.songs.isEmpty, "nothing to replace, so there is nothing to confirm")
+        XCTAssertEqual(onlyServed.message, skips)
+        XCTAssertFalse(SongBatchSelectionResolver.canReplaceCovers([served], in: sources))
+        XCTAssertTrue(SongBatchSelectionResolver.canReplaceCovers(files + [served], in: sources))
+    }
+
+    /// 「只补封面」照旧不动已有的封面，也不再多报一项从来不会去取的歌手照片。
+    func testFillingMissingCoversKeepsExistingOnesAndCountsNoArtistPhoto() async throws {
+        let probe = CoverReplacementProbe()
+        let (service, library, songs) = try await makeFixture(probe)
+        defer { service.cancel() }
+        guard case .started = service.scrapeMissingMetadata(songs: songs, in: library, parts: .cover) else {
+            return XCTFail("not started")
+        }
+        await service.waitUntilScrapeIdle()
+        for original in songs {
+            XCTAssertEqual(library.storedSong(id: original.id)?.coverArtFileName, original.coverArtFileName)
+        }
+        let queries = await probe.queries
+        XCTAssertEqual(queries, [])
+        XCTAssertEqual(service.lastCompletion?.artworkTotalCount, 0)
+        XCTAssertEqual(service.lastCompletion?.artworkUnavailableCount, 0)
+        XCTAssertEqual(MusicScraperService.albumArtworkTargets(in: ["album:a", "artist:b"]), ["album:a"],
+                       "a checkpoint of an earlier version may still list artists")
+    }
+
+    func testOnlyAnExplicitCoverReplacementOverridesTheFillMissingRule() {
+        XCTAssertEqual(MusicScraperService.settingsForBatch(parts: .cover, forceRescrape: true).fieldRules[.cover].mode, .overwrite)
+        XCTAssertEqual(MusicScraperService.settingsForBatch(parts: .all, forceRescrape: true).fieldRules[.cover].mode, .fillMissing)
+        XCTAssertEqual(MusicScraperService.settingsForBatch(parts: .cover, forceRescrape: false).fieldRules[.cover].mode, .fillMissing)
+        var settings = ScraperSettings.load()
+        settings.fieldRules[.cover].mode = .skip
+        settings.save()
+        XCTAssertEqual(MusicScraperService.settingsForBatch(parts: .cover, forceRescrape: true).fieldRules[.cover].mode, .skip)
+    }
+
+    func testReplacementKeepsTheCurrentCoverWhenOnlyTheFilesOwnPictureTurnsUp() async throws {
+        let covers = ReplacedAlbumCovers(isActive: true)
+        let own = MusicScraperService.ProcessedResult(song: song("Harbor Light", track: 1, sourceID: "s"), coverData: Self.warm,
+                                                      lyricsLines: nil, coverReadFromFile: true)
+        XCTAssertNil(covers.keepingCurrentCover(own, presence: .present)?.coverData)
+        XCTAssertEqual(covers.keepingCurrentCover(own, presence: .absent)?.coverData, Self.warm, "a song without a cover still gets it")
+        XCTAssertEqual(ReplacedAlbumCovers(isActive: false).keepingCurrentCover(own, presence: .present)?.coverData, Self.warm)
+    }
+
+    /// 没有专辑名的歌归在同一个「未知专辑」里，各找各的，不互相用。
+    func testSongsWithoutAnAlbumDoNotShareAPicture() async throws {
+        let stored = await MetadataAssetStore.shared.storeAttributedCover(Self.warm, songID: nil, origin: .selected)
+        var first = song("Harbor Light", track: 1, sourceID: "s")
+        first.albumID = "album"
+        first.coverArtFileName = try XCTUnwrap(stored)
+        var second = song("Paper Moon", track: 2, sourceID: "s")
+        second.albumID = "album"
+        var covers = ReplacedAlbumCovers(isActive: true)
+        covers.remember(first)
+        let shared = await covers.data(for: second)
+        XCTAssertEqual(shared, Self.warm)
+
+        first.albumTitle = nil
+        second.albumTitle = nil
+        var untitled = ReplacedAlbumCovers(isActive: true)
+        untitled.remember(first)
+        let none = await untitled.data(for: second)
+        XCTAssertNil(none)
+    }
+}
+
+/// 每首歌都搜得到、各有各的封面的源的替身，记下搜了哪几首。
+private actor CoverReplacementProbe: MusicScraper {
+    let type = MusicScraperType.itunes
+    private(set) var queries: [String] = []
+    private var heldTitle: String?
+
+    /// 除了「Lantern Street」，都在同一张专辑里。
+    static func album(of title: String) -> String { title == "Lantern Street" ? "Night Ferry" : "Quiet Windows" }
+
+    /// 停在这首的搜索上，直到放行或者搜它的那一轮被停下。
+    func hold(_ title: String) { heldTitle = title }
+    func release() { heldTitle = nil }
+
+    func search(query: String, artist: String?, album: String?, limit: Int) async throws -> ScraperSearchResult {
+        queries.append(query)
+        while heldTitle == query, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+        return .init(items: [.init(externalId: query.replacingOccurrences(of: " ", with: "-"), source: .itunes, title: query,
+                                   artist: "Paper Harbor", album: Self.album(of: query), durationMs: 200_000)], source: .itunes)
+    }
+    func getDetail(externalId: String) async throws -> ScraperDetail? { nil }
+    func getCoverArt(externalId: String) async throws -> [ScraperCoverResult] {
+        [ScraperCoverResult(source: .itunes, coverUrl: "https://art.example/\(externalId)")]
+    }
+    func getLyrics(externalId: String) async throws -> ScraperLyricsResult? { nil }
+}

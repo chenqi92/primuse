@@ -1501,8 +1501,8 @@ extension MusicScraperService {
         )
         beginBackgroundTaskIfNeeded()
         let (isPaged, openedIDs) = (pagedSongIDs != nil, pagedSongIDs?.pages)
-        let isFreshRun = resumeCheckpoint == nil, resumeIndex = resumeCheckpoint?.resumeIndex ?? 0
-        let resumedArtworkTargetIDs = resumeCheckpoint?.artworkTargetIDs
+        let isFreshRun = resumeCheckpoint == nil, resumeIndex = resumeCheckpoint?.resumeIndex ?? 0, savedAlbumCovers = resumeCheckpoint?.replacedAlbumCovers
+        let resumedArtworkTargetIDs = Self.albumArtworkTargets(in: resumeCheckpoint?.artworkTargetIDs)
 
         scrapingTask = Task {
             var deferredForSourceFailure = false
@@ -1535,9 +1535,10 @@ extension MusicScraperService {
             let runSongIDs = isPaged ? await scrapeIDListForRun(opened: openedIDs) : nil
             guard !Task.isCancelled else { return }
 
-            let settings = ScraperSettings.load()
+            let settings = Self.settingsForBatch(parts: parts, forceRescrape: forceRescrape)
             let coverRule = settings.fieldRules.request(parts: .cover, overwriteByDefault: forceRescrape || !settings.onlyFillMissingFields)
             let overwriteCover = coverRule.overwrites.contains(.cover)
+            var replacedAlbumCovers = ReplacedAlbumCovers(isActive: Self.replacesCovers(parts: parts, forceRescrape: forceRescrape), saved: savedAlbumCovers)
             var remoteMetadataSeeds = Self.preferredRemoteMetadataSeeds(in: currentSongs)
             var songFeed = ScrapeSongFeed(pendingSongs: requestedPendingSongs.map(Self.uniqueSongs) ?? currentSongs, idList: runSongIDs,
                                           library: library, resumeIndex: resumeIndex)
@@ -1624,12 +1625,14 @@ extension MusicScraperService {
                         for: song, parts: parts, settings: settings,
                         forceRescrape: forceRescrape, embedsLyrics: runEmbedsLyrics
                     )
-                    let (result, scope) = try await processedSongForBatchScoped(
-                        song,
-                        forceRescrape: forceRescrape,
-                        remoteIdentitySeed: remoteIdentitySeed,
-                        parts: parts, settings: settings, sourceCopy: sourceCopy
+                    let isServerLibrary = await sourceManager.isServerLibrarySource(for: song)
+                    // 服务端曲库的封面由服务器管，别的源里同一张专辑换到的图也不给它。
+                    let sharedCover = isServerLibrary ? nil : await replacedAlbumCovers.data(for: song)
+                    let (processed, scope) = try await processedSongForBatchScoped(
+                        song, forceRescrape: forceRescrape, remoteIdentitySeed: remoteIdentitySeed,
+                        parts: parts, settings: settings, sourceCopy: sourceCopy, sharedCover: sharedCover
                     )
+                    let result = replacedAlbumCovers.keepingCurrentCover(processed, presence: scope.assets.cover)
                     guard !Task.isCancelled else { return }
 
                     processedCount += 1
@@ -1637,15 +1640,13 @@ extension MusicScraperService {
                     // 才指过去；存不下的不改引用、记成保存失败。只有技术参数变了的照常保存，但不算更新。
                     // 同单曲刮削:文件型源刮到的值要记用户编辑,否则回填读标签会换回(#173)。
                     // 重新刮削是用户明确要换掉：刮到的歌词算用户选的版本，清空过的也照写；只补缺失的不钉住、不解除清空。
-                    let isServerLibrary = await sourceManager.isServerLibrarySource(for: song)
                     let applied = await applyScrapedResult(
-                        result, scope: scope, to: song, parts: parts,
-                        coverOrigin: overwriteCover ? .selected : .scraped,
-                        stampsUserEdit: !isServerLibrary,
-                        lyricsOrigin: forceRescrape ? .user : .automatic
+                        result, scope: scope, to: song, parts: parts, coverOrigin: overwriteCover ? .selected : .scraped,
+                        stampsUserEdit: !isServerLibrary, lyricsOrigin: forceRescrape ? .user : .automatic
                     )
                     guard !Task.isCancelled else { return }
                     recordBatchSongOutcome(applied, for: song, unavailable: result?.unavailableParts ?? [])
+                    if applied.storedCover != nil, applied.writesBackCover, replacedAlbumCovers.remember(applied.song) { scrapeCheckpoint?.replacedAlbumCovers = replacedAlbumCovers.saved }
 
                     if applied.persists {
                         pendingSongUpdates.append(applied.song)
@@ -1727,13 +1728,14 @@ extension MusicScraperService {
             publishPendingSongBatch()
             finishScrapeSongPhaseCheckpoint()
 
-            // Phase 2: Scrape album and artist covers
+            // Phase 2: Scrape album covers
             guard !Task.isCancelled else { return }
-            // 只补歌词的一轮不碰专辑 / 艺人封面。
+            // 只补歌词的一轮不碰专辑封面。
             if parts.contains(.cover), coverRule.fields.contains(.cover) {
-                let finished = await scrapeAlbumAndArtistArtworkPhase(
-                    songs: currentSongs, songIDs: runSongIDs, library: library, overwriteCover: overwriteCover,
-                    resumedTargetIDs: resumedArtworkTargetIDs
+                // 点名换这几首的封面时，专辑封面照旧只补没有的：歌换好了专辑页就跟着换。
+                let finished = await scrapeAlbumArtworkPhase(
+                    songs: currentSongs, songIDs: runSongIDs, library: library,
+                    overwriteCover: overwriteCover && !replacedAlbumCovers.isActive, resumedTargetIDs: resumedArtworkTargetIDs
                 )
                 // 歌都做完了，封面的范围没读出来：断点停在歌的末尾留着，续跑直接接这一阶段。
                 guard finished else {
@@ -1749,16 +1751,13 @@ extension MusicScraperService {
         return .started(runID: runID, songCount: logicalSongCount)
     }
 
-    /// 第二阶段：补专辑封面和艺人图。从批量刮削的任务里拆出来，阶段之后还要等这一轮的写回。
+    /// 第二阶段：补专辑封面。从批量刮削的任务里拆出来，阶段之后还要等这一轮的写回。
     /// 返回 false：范围或哪一页专辑读不出来（已提示），或途中被停下 —— 这一阶段没做完，断点留着，不能当成做完。
     ///
     /// 手里只有整串目标的 id，专辑用到哪一页读哪一页。续跑照上次挑的那一份，不再重新走一遍范围。
-    private func scrapeAlbumAndArtistArtworkPhase(
-        songs: [Song],
-        songIDs pagedSongIDs: ScrapeIDList? = nil,
-        library: MusicLibrary,
-        overwriteCover: Bool,
-        resumedTargetIDs: [String]?
+    private func scrapeAlbumArtworkPhase(
+        songs: [Song], songIDs pagedSongIDs: ScrapeIDList?, library: MusicLibrary,
+        overwriteCover: Bool, resumedTargetIDs: [String]?
     ) async -> Bool {
         let generation = scrapingGeneration
         // 做完、停下都放掉这一串(断点里自己带着);已经换了新的一轮时不动它的。
@@ -1776,13 +1775,13 @@ extension MusicScraperService {
         totalCount += targetIDs.count
         updateArtworkCheckpoint(forceWrite: true)
         var savedTally = tally
-        plog("🎨 Scraping artwork for \(targetIDs.count) albums and artists...")
+        plog("🎨 Scraping artwork for \(targetIDs.count) albums...")
 
         // 新的一轮刚按「缺不缺」挑过；续跑的目标是上次挑的，这段时间里可能已经有了。
         let skipsCovered = resumedTargetIDs != nil && !overwriteCover
         for start in stride(from: 0, to: targetIDs.count, by: Self.artworkTargetPage) {
             let page = Array(targetIDs[start..<min(targetIDs.count, start + Self.artworkTargetPage)])
-            currentSongTitle = String(localized: page[0].hasPrefix("album:") ? "scraping_album_covers" : "scraping_artist_images")
+            currentSongTitle = String(localized: "scraping_album_covers")
             let read = await Self.artworkTargetBatch(page, in: library, overwriteCover: overwriteCover, skipsCovered: skipsCovered)
             guard !Task.isCancelled else { return false }
             guard let batch = read else {
@@ -1812,7 +1811,7 @@ extension MusicScraperService {
         return true
     }
 
-    /// 一批结果一次记上，几百位艺人只刷新一次进度。这一阶段里断点只有分项计数还会变（迟到的写回）：它没变就不重写
+    /// 一批结果一次记上，几百张已有封面的专辑只刷新一次进度。这一阶段里断点只有分项计数还会变（迟到的写回）：它没变就不重写
     /// 那份文件；id 文件还没写成的照旧催它再写。
     private func recordArtworkResults(available: Int, unavailable: Int, savedTally: inout BatchScrapeTally) {
         guard available + unavailable > 0 else { return }
@@ -1939,8 +1938,9 @@ extension MusicScraperService {
     func processedSongForBatchScoped(
         _ song: Song, forceRescrape: Bool, remoteIdentitySeed: Song? = nil, parts: ScrapeParts = .all,
         settings: ScraperSettings = .load(), sourceCopy: ScrapeSourceCopyTargets = ScrapeSourceCopyTargets(),
-        sleep: ((TimeInterval) async throws -> Void)? = nil
+        sharedCover: Data? = nil, sleep: ((TimeInterval) async throws -> Void)? = nil
     ) async throws -> (result: ProcessedResult?, scope: ScrapeScope) {
+        if let sharedCover { return ReplacedAlbumCovers.result(for: song, sharing: sharedCover) }
         for attempt in 0..<3 {
             try Task.checkCancellation()
             var scope = ScrapeScope()
@@ -3829,7 +3829,7 @@ extension MusicScraperService {
         return (wrote ? .written : .notAttempted, nil)
     }
 
-    private nonisolated static func sidecarSettings() -> (coverEnabled: Bool, lyricsEnabled: Bool, timeout: TimeInterval) {
+    nonisolated static func sidecarSettings() -> (coverEnabled: Bool, lyricsEnabled: Bool, timeout: TimeInterval) {
         let defaults = UserDefaults.standard
         let coverEnabled = defaults.object(forKey: sidecarCoverWriteEnabledKey) == nil
             ? true
@@ -3905,7 +3905,7 @@ extension MusicScraperService.BatchScrapeCompletion {
     /// 有没有能点开看的失败清单。
     var hasFailureDetails: Bool { tally.hasFailures }
 
-    /// 提示条的语气：全没成、部分没成、成了、什么都没找到。专辑、艺人图在线没找到不算失败。
+    /// 提示条的语气：全没成、部分没成、成了、什么都没找到。专辑封面在线没找到不算失败。
     var hasAnyFailure: Bool {
         failedCount > 0 || tally.writebackFailed > 0 || tally.hasFailures
     }

@@ -34,6 +34,8 @@ extension MusicScraperService {
         /// id 文件写成之后，因源不可用挪到最后的歌，按挪的先后；读 id 文件时照样挪。
         // crash-pattern: allow song-id-collection-property at most one song per provider outage in a run
         var deferredToEnd: [String]?
+        /// 点名换封面的一轮:最近几张专辑(id)已经找到的那张图(`ReplacedAlbumCovers.saved`),续跑时剩下的歌接着用。
+        var replacedAlbumCovers: [String: String]?
 
         var hasPersistedSongCounts: Bool {
             updatedCount != nil && skippedCount != nil && failedCount != nil

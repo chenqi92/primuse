@@ -270,7 +270,7 @@ private struct SongBatchActionsModifier: ViewModifier {
     @State private var pendingMedleySongs: [Song]? // crash-pattern: allow library-array-property bounded selected songs awaiting medley data confirmation
     /// 选中的歌全都来自没有删除能力的源时，改为提供「仅从本机移除」。
     @State private var noDeletableSourceFallback: [Song]? // crash-pattern: allow library-array-property bounded selected songs offered for local-only removal
-    @State private var showNoScraperSourceAlert = false
+    @State private var scrapeNotice: ScrapeStartNotice?
     @State private var queueFeedback: String?
     @State private var queueFeedbackTask: Task<Void, Never>?
     @State private var serverMediaShareTarget: ServerMediaShareTarget?
@@ -364,7 +364,7 @@ private struct SongBatchActionsModifier: ViewModifier {
                     songs.count
                 ))
             }
-            .scraperSourceRequiredAlert(isPresented: $showNoScraperSourceAlert)
+            .scrapeStartAlert($scrapeNotice) { if case .started = scraperService.replaceCovers(songs: $0, in: library) { selection.deactivate() } }
             .onAppear(perform: registerBatchCommands)
             .onChange(of: selection.isActive) { _, _ in registerBatchCommands() }
             .onDisappear {
@@ -422,7 +422,6 @@ private struct SongBatchActionsModifier: ViewModifier {
             .modifier(MacSongSelectAllShortcut(selection: selection, orderedIDs: orderedIDs))
         #endif
     }
-
 
     @ViewBuilder
     private func moreActions(includesAddToQueue: Bool) -> some View {
@@ -514,6 +513,9 @@ private struct SongBatchActionsModifier: ViewModifier {
                 Button("scrape_parts_all", systemImage: "wand.and.stars") { startScrape(parts: .all) }
                 Button("scrape_parts_lyrics_only", systemImage: "text.quote") { startScrape(parts: .lyrics) }
                 Button("scrape_parts_cover_only", systemImage: "photo") { startScrape(parts: .cover) }
+                if large || SongBatchSelectionResolver.canReplaceCovers(songs, in: sourcesStore) {
+                    Button("scrape_replace_covers", systemImage: "arrow.triangle.2.circlepath") { startScrape(parts: .cover, replacing: true) }
+                }
             } label: {
                 Label("scrape_missing_metadata", systemImage: "wand.and.stars")
             }
@@ -756,12 +758,10 @@ private struct SongBatchActionsModifier: ViewModifier {
         }
     }
 
-    private func startScrape(parts: ScrapeParts) {
-        guard scraperSettings.hasEnabledSource(for: parts) else {
-            showNoScraperSourceAlert = true
-            return
-        }
+    private func startScrape(parts: ScrapeParts, replacing: Bool = false) {
+        guard scraperSettings.hasEnabledSource(for: parts) else { return scrapeNotice = .noSource }
         withSelectedSongs { songs in
+            if replacing { return scrapeNotice = .replaceCovers(CoverReplacementRequest(selected: songs, in: sourcesStore)) }
             scraperService.scrapeMissingMetadata(songs: songs, in: library, parts: parts)
             selection.deactivate()
         }

@@ -255,6 +255,11 @@ enum SongBatchSelectionResolver {
         }
     }
 
+    /// 服务端曲库的封面由服务器管,刮削不换它们:给的全是这种歌时不列「替换已有封面」。
+    static func canReplaceCovers(_ songs: [Song], in sources: SourcesStore) -> Bool {
+        songs.contains { sources.source(id: $0.sourceID)?.type.isServerLibrary != true }
+    }
+
     static func withSongs(
         selection: SongSelectionModel,
         orderedIDs: () -> [String],

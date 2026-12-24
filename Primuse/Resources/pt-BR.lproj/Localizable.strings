@@ -3395,7 +3395,6 @@
 "scraper_warn_script_too_large" = "Um ou mais scripts excedem o limite de tamanho de tempo de execução e podem falhar na execução.";
 "scraper_warn_tls_trust_domains" = "Esta configuração declara domínios confiáveis ​​TLS. O desvio de certificado ainda requer um prompt explícito de confiança do usuário.";
 "scraping_album_covers" = "Buscando capas de álbuns…";
-"scraping_artist_images" = "Buscando imagens do artista...";
 "scrobble_api_secret" = "Segredo API";
 "scrobble_clear_queue" = "Limpar fila";
 "scrobble_clear_queue_confirm" = "Limpar todas as escutas pendentes?";
@@ -5945,6 +5944,11 @@
 "scrape_parts_all" = "Tags, capa e letras";
 "scrape_parts_lyrics_only" = "Somente letras";
 "scrape_parts_cover_only" = "Somente capa";
+"scrape_replace_covers" = "Substituir capas existentes";
+"scrape_replace_covers_message_format" = "O Primuse busca novas capas on-line e substitui as capas atuais de %d músicas. As músicas do mesmo álbum usam a mesma imagem. As que não tiverem resultado mantêm a capa; as tags e as letras não mudam. Esta ação não pode ser desfeita.";
+"scrape_replace_covers_writes_source" = "“Salvar capa na origem” está ativado, então as novas capas também são gravadas nas fontes de música que permitem isso: ao lado das músicas ou, conforme seus ajustes, dentro dos arquivos de áudio.";
+"scrape_replace_covers_server_songs" = "Músicas de servidores de música usam a capa do servidor e não são alteradas.";
+"scrape_replace_covers_confirm" = "Substituir";
 
 "plex_account_section" = "Conta Plex";
 "plex_signin_button" = "Entrar com o Plex";

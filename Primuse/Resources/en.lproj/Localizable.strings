@@ -1001,7 +1001,6 @@
 "storage_export_log" = "Export Log";
 "storage_export_log_footer" = "Export primuse_debug.log via ShareSheet (AirDrop / mail / save to Files). Used for handing logs to the developer. Auto-rotates above 10 MB.";
 "scraping_album_covers" = "Fetching album covers...";
-"scraping_artist_images" = "Fetching artist images...";
 
 // MARK: - iCloud Sync
 "sync" = "Sync";
@@ -5808,6 +5807,11 @@
 "scrape_parts_all" = "Tags, Artwork & Lyrics";
 "scrape_parts_lyrics_only" = "Lyrics Only";
 "scrape_parts_cover_only" = "Artwork Only";
+"scrape_replace_covers" = "Replace Existing Artwork";
+"scrape_replace_covers_message_format" = "Primuse looks up new artwork online and replaces the current artwork of %d songs. Songs from the same album share one picture. Songs without a match keep their artwork, and tags and lyrics don't change. This cannot be undone.";
+"scrape_replace_covers_writes_source" = "Cover Write-Back is on, so the new artwork is also written to music sources that allow it: next to the songs or, depending on your settings, into the audio files.";
+"scrape_replace_covers_server_songs" = "Songs from music servers use the server's cover art and aren't changed.";
+"scrape_replace_covers_confirm" = "Replace";
 
 "plex_account_section" = "Plex Account";
 "plex_signin_button" = "Sign In with Plex";

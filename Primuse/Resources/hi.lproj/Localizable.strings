@@ -3395,7 +3395,6 @@
 "scraper_warn_script_too_large" = "एक या अधिक स्क्रिप्ट रनटाइम आकार सीमा से अधिक हो जाती हैं और चलने में विफल हो सकती हैं।";
 "scraper_warn_tls_trust_domains" = "यह कॉन्फ़िगरेशन टीएलएस ट्रस्ट डोमेन घोषित करता है। प्रमाणपत्र बायपास के लिए अभी भी एक स्पष्ट उपयोगकर्ता विश्वास संकेत की आवश्यकता है।";
 "scraping_album_covers" = "एल्बम कवर लाए जा रहे हैं...";
-"scraping_artist_images" = "कलाकार छवियाँ लायी जा रही हैं...";
 "scrobble_api_secret" = "API गुप्त";
 "scrobble_clear_queue" = "कतार साफ़ करें";
 "scrobble_clear_queue_confirm" = "सभी लंबित सुने साफ़ करें?";
@@ -5945,6 +5944,11 @@
 "scrape_parts_all" = "टैग, आर्टवर्क और बोल";
 "scrape_parts_lyrics_only" = "केवल बोल";
 "scrape_parts_cover_only" = "केवल आर्टवर्क";
+"scrape_replace_covers" = "मौजूदा आर्टवर्क बदलें";
+"scrape_replace_covers_message_format" = "Primuse ऑनलाइन नए आर्टवर्क खोजकर %d गानों का मौजूदा आर्टवर्क बदल देगा। एक ही एल्बम के गानों में एक ही तस्वीर रहेगी। जिन गानों के लिए कुछ नहीं मिलेगा, उनका आर्टवर्क वैसा ही रहेगा; टैग और बोल नहीं बदलेंगे। इसे पूर्ववत नहीं किया जा सकता।";
+"scrape_replace_covers_writes_source" = "\"कवर स्रोत में वापस लिखना\" चालू है, इसलिए नया आर्टवर्क उन म्यूज़िक सोर्स में भी लिखा जाएगा जिनमें लिखा जा सकता है: गानों के पास या आपकी सेटिंग के अनुसार ऑडियो फ़ाइलों में।";
+"scrape_replace_covers_server_songs" = "म्यूज़िक सर्वर के गाने सर्वर का दिया कवर इस्तेमाल करते हैं और नहीं बदलेंगे।";
+"scrape_replace_covers_confirm" = "बदलें";
 
 "plex_account_section" = "Plex खाता";
 "plex_signin_button" = "Plex से साइन इन करें";

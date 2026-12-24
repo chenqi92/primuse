@@ -976,7 +976,6 @@
 "storage_export_log" = "匯出記錄";
 "storage_export_log_footer" = "匯出 primuse_debug.log 用 ShareSheet 分享 (AirDrop／郵件／儲存到檔案 等)，給開發者排查問題。記錄超過 10 MB 會自動滾動。";
 "scraping_album_covers" = "正在取得專輯封面...";
-"scraping_artist_images" = "正在取得演出者圖片...";
 "sync" = "同步";
 "services_integrations" = "服務與整合";
 "icloud_sync_title" = "iCloud 同步";
@@ -6016,6 +6015,11 @@
 "scrape_parts_all" = "標籤、封面和歌詞";
 "scrape_parts_lyrics_only" = "只補歌詞";
 "scrape_parts_cover_only" = "只補封面";
+"scrape_replace_covers" = "替換已有封面";
+"scrape_replace_covers_message_format" = "將在線上尋找新封面，換掉這 %d 首歌曲現在的封面；同一張專輯的歌曲共用一張。沒找到的保持原樣，標籤和歌詞不變。此操作無法復原。";
+"scrape_replace_covers_writes_source" = "「封面寫回」已打開，新封面也會寫進可寫入的音樂來源：放在歌曲旁邊，或按設定嵌入音訊檔案。";
+"scrape_replace_covers_server_songs" = "音樂伺服器上的歌曲使用伺服器提供的封面，不會替換。";
+"scrape_replace_covers_confirm" = "替換";
 
 "plex_account_section" = "Plex 帳號";
 "plex_signin_button" = "使用 Plex 帳號登入";

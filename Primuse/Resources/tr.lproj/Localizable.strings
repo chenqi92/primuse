@@ -2243,7 +2243,6 @@
 "metadata_status_state_retry" = "Yeniden Denemek Bekleniyor";
 "library_recommendations_empty_title" = "Henüz önerilecek bir şey yok";
 "manage_dirs" = "Dizinleri Yönet";
-"scraping_artist_images" = "Sanatçı görselleri getiriliyor...";
 "relay_import_downloading" = "Güvenli bir şekilde indiriliyor…";
 "tag_editor_footer" = "Yukarıdaki durum, etiketlerin, kapak görselinin ve şarkı sözlerinin kaynağa geri yazılıp yazılmadığını gösterir. Başarıyla kaydedilen düzenlemeler Primuse arşivinde de kalır.";
 "artist_most_played_albums" = "En Çok Çalınan Albümler";
@@ -5945,6 +5944,11 @@
 "scrape_parts_all" = "Etiketler, kapak ve şarkı sözleri";
 "scrape_parts_lyrics_only" = "Yalnızca şarkı sözleri";
 "scrape_parts_cover_only" = "Yalnızca kapak";
+"scrape_replace_covers" = "Mevcut kapakları değiştir";
+"scrape_replace_covers_message_format" = "Primuse yeni kapakları çevrimiçi arar ve %d şarkının mevcut kapağını değiştirir. Aynı albümdeki şarkılar aynı görseli kullanır. Sonuç bulunamayan şarkıların kapağı kalır; etiketler ve şarkı sözleri değişmez. Bu işlem geri alınamaz.";
+"scrape_replace_covers_writes_source" = "\"Kapak Geri Yazma\" açık olduğundan yeni kapaklar buna izin veren müzik kaynaklarına da yazılır: şarkıların yanına veya ayarlarınıza göre ses dosyalarının içine.";
+"scrape_replace_covers_server_songs" = "Müzik sunucularındaki şarkılar sunucunun sağladığı kapağı kullanır ve değiştirilmez.";
+"scrape_replace_covers_confirm" = "Değiştir";
 
 "plex_account_section" = "Plex Hesabı";
 "plex_signin_button" = "Plex ile Giriş Yap";
