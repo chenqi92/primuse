@@ -9354,4 +9354,9 @@
 "playlist_page_continue_eyebrow" = "이어 듣기";
 "playlist_page_album_count_format" = "앨범 %lld장에서";
 "playlist_page_in_progress" = "듣던 중인 재생 목록";
+"playlist_page_liked_section" = "즐겨찾기";
+"playlist_card_style" = "카드 스타일";
+"playlist_card_style_sleeve" = "레코드 슬리브";
+"playlist_card_style_disc" = "디스크";
+"playlist_card_style_mosaic" = "커버 콜라주";
 "playlist_page_progress_format" = "%2$lld곡 중 %1$lld번째";

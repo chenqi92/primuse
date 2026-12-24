@@ -1201,7 +1201,7 @@
 "ext.tv.comments.scroll.resume" = "继续滚动";
 "ext.tv.comments.scroll.reducedMotion" = "已开启「减弱动态效果」或旁白，评论以列表显示";
 "ext.tv.playlists.rated" = "星级精选";
-"ext.tv.playlists.collection" = "我的私藏";
+"ext.tv.playlists.collection" = "个性私藏";
 "ext.tv.dsp.limiter" = "限幅器";
 "ext.tv.dsp.frequency" = "频率";
 "ext.tv.dsp.gain" = "增益";

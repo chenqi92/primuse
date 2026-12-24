@@ -1201,7 +1201,7 @@
 "ext.tv.comments.scroll.resume" = "繼續捲動";
 "ext.tv.comments.scroll.reducedMotion" = "已開啟「減少動態效果」或旁白，評論以列表顯示";
 "ext.tv.playlists.rated" = "星級精選";
-"ext.tv.playlists.collection" = "我的私藏";
+"ext.tv.playlists.collection" = "個性私藏";
 "ext.tv.dsp.limiter" = "限幅器";
 "ext.tv.dsp.frequency" = "頻率";
 "ext.tv.dsp.gain" = "增益";

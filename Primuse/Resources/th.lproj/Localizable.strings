@@ -9260,4 +9260,9 @@
 "playlist_page_continue_eyebrow" = "ฟังต่อ";
 "playlist_page_album_count_format" = "จาก %lld อัลบั้ม";
 "playlist_page_in_progress" = "เพลย์ลิสต์ที่ฟังค้างไว้";
+"playlist_page_liked_section" = "รายการโปรด";
+"playlist_card_style" = "รูปแบบการ์ด";
+"playlist_card_style_sleeve" = "ซองแผ่นเสียง";
+"playlist_card_style_disc" = "แผ่นดิสก์";
+"playlist_card_style_mosaic" = "คอลลาจภาพปก";
 "playlist_page_progress_format" = "เพลงที่ %1$lld จาก %2$lld";

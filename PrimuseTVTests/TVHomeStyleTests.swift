@@ -833,8 +833,10 @@ final class TVHomeStyleTests: XCTestCase {
         let actions = targets.filter {
             $0.rect.minY > open.rect.maxY && $0.rect.height < 100 && $0.rect.minX > hosted.window.bounds.midX
         }.sorted { $0.rect.minX < $1.rect.minX }
-        XCTAssertEqual(actions.count, 2)
-        let create = try XCTUnwrap(actions.first)
+        // 「卡片样式」加在最左边，「新建歌单」和「查看全部」还在原来的位置。
+        XCTAssertEqual(actions.count, 3)
+        let styleMenu = try XCTUnwrap(actions.first)
+        let create = try XCTUnwrap(actions.dropFirst().first)
         func move(to target: (item: any UIFocusItem, rect: CGRect)) async throws {
             hosted.host.target = target.item
             hosted.host.setNeedsFocusUpdate()
@@ -848,14 +850,31 @@ final class TVHomeStyleTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(current.rect.minY, TVTabBar.height, "Covered by tab bar: \(current.rect)")
             XCTAssertTrue(hosted.window.bounds.contains(current.rect), "Clipped focus: \(current.rect)")
         }
-        try await move(to: create)
-        // 横排滚进视口后才创建海报的焦点项。
-        let posters = focusTargets(in: hosted.window).filter {
-            $0.rect.height > TVPlaylistShelfMetrics.cardWidth && $0.rect.minY < hosted.window.bounds.maxY
+        func button(at place: CGRect) throws -> (item: any UIFocusItem, rect: CGRect) {
+            try XCTUnwrap(focusTargets(in: hosted.window).first {
+                abs($0.rect.midX - place.midX) < 2 && abs($0.rect.height - place.height) < 2
+            })
         }
-        try await move(to: XCTUnwrap(posters.min { $0.rect.minX < $1.rect.minX }))
-        let header = try XCTUnwrap(focusTargets(in: hosted.window).first { abs($0.rect.midX - create.rect.midX) < 2 })
-        try await move(to: header)
+        try await move(to: create)
+        // 横排滚进视口后才创建卡片的焦点项。
+        let cardHeight = TVPlaylistCardMetrics(shelf: .default).height
+        let posters = focusTargets(in: hosted.window).filter {
+            abs($0.rect.height - cardHeight) < 2 && $0.rect.minY < hosted.window.bounds.maxY
+                && $0.rect.maxX <= hosted.window.bounds.maxX
+        }
+        try await move(to: XCTUnwrap(posters.min {
+            ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX)
+        }))
+        try await move(to: button(at: create.rect))
+        // 换样式时下面几排整个换掉，焦点留在选样式的按钮上。
+        try await move(to: button(at: styleMenu.rect))
+        env.defaults.set(TVPlaylistCardStyle.disc.rawValue, forKey: TVPlaylistCardStyle.storageKey)
+        try await Task.sleep(for: .milliseconds(650))
+        let focused = try XCTUnwrap(hosted.focusSystem.focusedItem)
+        XCTAssertTrue(try button(at: styleMenu.rect).item === focused)
+        XCTAssertTrue(focusTargets(in: hosted.window).contains {
+            abs($0.rect.height - TVPlaylistCardMetrics(shelf: .disc).height) < 2
+        })
     }
 
     func testReleaseDateShownOnAlbumCardsKeepsTagPrecision() {

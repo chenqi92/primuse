@@ -9446,5 +9446,10 @@
 "playlist_open" = "打开歌单";
 "playlist_page_continue_eyebrow" = "继续听";
 "playlist_page_album_count_format" = "来自 %lld 张专辑";
-"playlist_page_in_progress" = "听到一半的歌单";
+"playlist_page_in_progress" = "歌单续播";
+"playlist_page_liked_section" = "超赞歌单";
+"playlist_card_style" = "卡片样式";
+"playlist_card_style_sleeve" = "封套";
+"playlist_card_style_disc" = "碟片";
+"playlist_card_style_mosaic" = "拼贴";
 "playlist_page_progress_format" = "第 %1$lld / %2$lld 首";

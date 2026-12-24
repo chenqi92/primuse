@@ -122,7 +122,7 @@ struct TVPlaylistTintTile: View {
 /// 就是那一张（`TVPlaylistArtworkView`）；「我喜欢」、星级这类一首都没有时画取色字形（`TVPlaylistPoster`）。
 struct TVPlaylistMosaic: View {
     @Environment(TVStore.self) private var store
-    let playlist: TVPlaylist
+    @TVDrawnPlaylist var playlist: TVPlaylist
     let side: CGFloat
 
     var body: some View {

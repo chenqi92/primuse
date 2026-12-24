@@ -9260,4 +9260,9 @@
 "playlist_page_continue_eyebrow" = "Продолжить слушать";
 "playlist_page_album_count_format" = "Из %lld альбомов";
 "playlist_page_in_progress" = "Недослушанные плейлисты";
+"playlist_page_liked_section" = "Избранное";
+"playlist_card_style" = "Стиль карточек";
+"playlist_card_style_sleeve" = "Конверт пластинки";
+"playlist_card_style_disc" = "Диск";
+"playlist_card_style_mosaic" = "Коллаж обложек";
 "playlist_page_progress_format" = "Трек %1$lld из %2$lld";

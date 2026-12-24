@@ -9330,5 +9330,10 @@
 "playlist_open" = "打開播放清單";
 "playlist_page_continue_eyebrow" = "繼續聽";
 "playlist_page_album_count_format" = "來自 %lld 張專輯";
-"playlist_page_in_progress" = "聽到一半的播放清單";
+"playlist_page_in_progress" = "歌單續播";
+"playlist_page_liked_section" = "超讚歌單";
+"playlist_card_style" = "卡片樣式";
+"playlist_card_style_sleeve" = "封套";
+"playlist_card_style_disc" = "碟片";
+"playlist_card_style_mosaic" = "拼貼";
 "playlist_page_progress_format" = "第 %1$lld / %2$lld 首";

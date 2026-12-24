@@ -61,6 +61,11 @@ private enum TVHomeCoverRenderer {
     }
 }
 
+extension Notification.Name {
+    /// 解好的图刚全放掉（退到后台、内存告警）。自己还留着一张的视图，没人看着时跟着放手。
+    static let primuseTVDecodedArtworkDidClear = Notification.Name("primuse.tv.decodedArtworkDidClear")
+}
+
 @MainActor
 final class TVDecodedArtworkCache {
     static let shared = TVDecodedArtworkCache()
@@ -197,6 +202,7 @@ final class TVDecodedArtworkCache {
 
     func clear() {
         resetAllRevisions()
+        NotificationCenter.default.post(name: .primuseTVDecodedArtworkDidClear, object: self)
     }
 
     private func resetAllRevisions() {

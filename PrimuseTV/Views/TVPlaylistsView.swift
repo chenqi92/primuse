@@ -14,6 +14,7 @@ struct TVPrivatePlaylistsView: View {
     /// 「不喜欢的歌」在歌单页列不列(长按卡片可以藏,设置里再打开)。
     @AppStorage(DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
     private var showsDislikedPlaylist = DislikedSongsPlaylistPolicy.showsInPlaylistListByDefault
+    @AppStorage(TVPlaylistCardStyle.storageKey) private var cardStyle = TVPlaylistCardStyle.default.rawValue
     @FocusState private var focusedFilter: Int?
     @FocusState private var isOrderMenuFocused: Bool
     @FocusState private var isCreateFocused: Bool
@@ -31,6 +32,7 @@ struct TVPrivatePlaylistsView: View {
             GeometryReader { geo in
                 let contentW = geo.size.width - TVSpace.pageH * 2
                 let cell = (contentW - gap * CGFloat(cols - 1)) / CGFloat(cols)
+                let metrics = TVPlaylistCardMetrics(style: .resolved(cardStyle), width: cell)
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 30) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -57,6 +59,7 @@ struct TVPrivatePlaylistsView: View {
                             if filter != 2, store.normalPlaylists.lazy.filter({ $0.kind == .normal }).count >= 2 {
                                 orderMenu
                             }
+                            TVPlaylistCardStyleMenu(look: .chip)
                             createButton
                         }
                         // 焦点区撑满整行:顶栏「歌单」在页面中部,只有胶囊宽度时往下的搜索
@@ -73,11 +76,7 @@ struct TVPrivatePlaylistsView: View {
                             LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: gap, alignment: .top), count: cols),
                                       alignment: .leading, spacing: gap) {
                                 ForEach(playlists) { p in
-                                    TVPlaylistCard(
-                                        playlist: p,
-                                        width: cell,
-                                        action: openPlayer
-                                    )
+                                    TVPlaylistCard(playlist: p, metrics: metrics, action: openPlayer)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,109 +247,29 @@ extension PlaylistListOrder {
     }
 }
 
-/// 歌单海报：上面是这张歌单里四张专辑的封面拼成的方块（自选封面、服务端封面或不到四张时就是那一张），
-/// 下面一条取色的标题栏，写名字、首数，听到一半的再写一句「继续听」。长按管理歌单，按下进入曲目详情。
+/// 一张歌单：封套、碟片或者封面拼贴（`TVPlaylistCardStyle`）。按下进入曲目详情，长按管理歌单。
 struct TVPlaylistCard: View {
     @Environment(TVStore.self) private var store
-    let playlist: TVPlaylist
+    @TVDrawnPlaylist var playlist: TVPlaylist
+    let metrics: TVPlaylistCardMetrics
     @State private var pendingMedleyIDs: [String]?
     @State private var tapRead = TVTapRead()
     @State private var showsDetail = false
     @State private var showsRename = false
     @State private var showsDescription = false
-    var width: CGFloat = 300
     var action: () -> Void = {}
     var onModalPresentationChanged: (Bool) -> Void = { _ in }
 
-    /// 标题栏的高度。
-    static let bandHeight: CGFloat = 96
-
     var body: some View {
-        let (tint, _) = store.playlistTints(playlist)
-        let ink: Color = tint.tvPrefersDarkText ? Color(hex: "#1b1816") : .white
+        // 首数和「继续听」在这里算好：焦点每动一下只重画那张卡片，不再去查歌单。
+        let caption = self.caption
         VStack(alignment: .leading, spacing: 0) {
-            Button { showsDetail = true } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    ZStack {
-                        TVPlaylistMosaic(playlist: playlist, side: width)
-                        if playlist.kind == .smart {
-                            VStack {
-                                HStack {
-                                    Spacer()
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "sparkles").font(.system(size: 20))
-                                        Text(PMString("ext.tv.playlists.smart")).tvFont(.meta, weight: .medium)
-                                    }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(.black.opacity(0.5), in: Capsule())
-                                }
-                                Spacer()
-                            }
-                            .padding(12)
-                        }
-                        if playlist.kind == .disliked {
-                            LinearGradient(colors: [Color.gray.opacity(0.75), .clear],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                            Image(systemName: "hand.thumbsdown.fill").font(.system(size: 64))
-                                .foregroundStyle(.white.opacity(0.92))
-                        }
-                    }
-                    .frame(width: width, height: width)
-                    .clipped()
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: playlist.name)
-                            .tvFont(size: 26, weight: .heavy, design: .serif, relativeTo: .headline)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(verbatim: subtitle)
-                            .tvFont(.caption)
-                            .monospacedDigit()
-                            .opacity(0.86)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(ink)
-                    .padding(.horizontal, 18)
-                    .frame(width: width, height: Self.bandHeight, alignment: .leading)
-                    .background(tint)
-                }
-                .frame(width: width, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-            .buttonStyle(.card)
-            .contextMenu {
-                TVDeferredMenuContent {
-                    Button("medley_play_selection", systemImage: "shuffle") {
-                        tapRead.start { await store.playlistDetailIDs(playlist) } then: { pendingMedleyIDs = $0 }
-                    }
-                    .disabled(!store.canPlayMedley(playlist: playlist))
-                    if store.canEditPlaylistDescription(playlist)
-                        || !(store.library.playlist(id: playlist.id)?.descriptionText ?? "").isEmpty {
-                        Button("library_insight_editor_summary", systemImage: "text.alignleft") {
-                            showsDescription = true
-                        }
-                    }
-                    if playlist.kind == .disliked {
-                        Button("disliked_playlist_hide_from_list", systemImage: "eye.slash") {
-                            UserDefaults.standard.set(false, forKey: DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
-                        }
-                    }
-                    let serverEdit = SongloftPlaylistTarget.find(playlist.id, in: store.sourcesStore) != nil
-                    let canRenameOnServer = store.library.playlist(id: playlist.id).flatMap {
-                        NavidromePlaylistRename.find($0, in: store.sourcesStore)
-                    } != nil
-                    if serverEdit || canRenameOnServer || store.canRename(playlist) {
-                        Button(serverEdit ? String(localized: "edit") : String(localized: "playlist_rename"), systemImage: "pencil") {
-                            showsRename = true
-                        }
-                    }
-                }
-            }
-            .accessibilityLabel(Text(playlist.name))
-            .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
-
+            button(tone: playlist.cardTone, caption: caption)
+                .contextMenu { TVDeferredMenuContent { menuItems } }
+                .accessibilityLabel(Text(playlist.name))
+                .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: metrics.width, alignment: .leading)
         .tvFullScreenCover(isPresented: $showsDetail) {
             TVPlaylistDetailView(playlist: playlist, openPlayer: action)
         }
@@ -373,11 +292,64 @@ struct TVPlaylistCard: View {
         .accessibilityValue(Text(PMString("ext.tv.songsCount", playlist.count)))
     }
 
-    /// 「26 首」，听到一半的写成「26 首 · 继续听」（只看本机的记录和第一首，不为每张卡读整张歌单）。
-    private var subtitle: String {
-        let count = PMString("ext.tv.songsCount", playlist.count)
-        guard let point = PlaylistResumeLedger.shared.point(for: playlist.id), hasProgress(point) else { return count }
-        return count + " · " + String(localized: "playlist_page_continue_eyebrow")
+    /// 封套和碟片自己画焦点：系统的 `.card` 会在后面垫一块圆角底，转开的封套、圆的碟片后面会露出来。
+    @ViewBuilder
+    private func button(tone: TVPlaylistCardTone, caption: TVPlaylistCardCaption) -> some View {
+        switch metrics.style {
+        case .sleeve:
+            TVFocusButton(ring: false, action: { showsDetail = true }) { focused in
+                TVPlaylistSleeveCard(name: playlist.name, tone: tone, caption: caption, metrics: metrics, focused: focused)
+            }
+        case .disc:
+            TVFocusButton(ring: false, action: { showsDetail = true }) { focused in
+                TVPlaylistDiscCard(name: playlist.name, tone: tone, caption: caption, metrics: metrics, focused: focused)
+            }
+        case .mosaic:
+            Button { showsDetail = true } label: {
+                TVPlaylistMosaicCard(playlist: playlist, caption: caption, metrics: metrics)
+            }
+            .buttonStyle(.card)
+        }
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        Button("medley_play_selection", systemImage: "shuffle") {
+            tapRead.start { await store.playlistDetailIDs(playlist) } then: { pendingMedleyIDs = $0 }
+        }
+        .disabled(!store.canPlayMedley(playlist: playlist))
+        if store.canEditPlaylistDescription(playlist)
+            || !(store.library.playlist(id: playlist.id)?.descriptionText ?? "").isEmpty {
+            Button("library_insight_editor_summary", systemImage: "text.alignleft") {
+                showsDescription = true
+            }
+        }
+        if playlist.kind == .disliked {
+            Button("disliked_playlist_hide_from_list", systemImage: "eye.slash") {
+                UserDefaults.standard.set(false, forKey: DislikedSongsPlaylistPolicy.showsInPlaylistListKey)
+            }
+        }
+        let serverEdit = SongloftPlaylistTarget.find(playlist.id, in: store.sourcesStore) != nil
+        let canRenameOnServer = store.library.playlist(id: playlist.id).flatMap {
+            NavidromePlaylistRename.find($0, in: store.sourcesStore)
+        } != nil
+        if serverEdit || canRenameOnServer || store.canRename(playlist) {
+            Button(serverEdit ? String(localized: "edit") : String(localized: "playlist_rename"), systemImage: "pencil") {
+                showsRename = true
+            }
+        }
+    }
+
+    /// 「26 首」，听到一半的再写一句「继续听」（只看本机的记录和第一首，不为每张卡读整张歌单）。
+    private var caption: TVPlaylistCardCaption {
+        let symbol: String? = switch playlist.kind {
+        case .smart: "sparkles"
+        case .disliked: "hand.thumbsdown.fill"
+        case .normal, .liked, .rated: nil
+        }
+        let point = PlaylistResumeLedger.shared.point(for: playlist.id)
+        return TVPlaylistCardCaption(symbol: symbol, count: PMString("ext.tv.songsCount", playlist.count),
+                                     isInProgress: point.map { hasProgress($0) } ?? false)
     }
 
     private func hasProgress(_ point: PlaylistResumePoint) -> Bool {

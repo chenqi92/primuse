@@ -9260,4 +9260,9 @@
 "playlist_page_continue_eyebrow" = "सुनना जारी रखें";
 "playlist_page_album_count_format" = "%lld एल्बम से";
 "playlist_page_in_progress" = "अधूरी प्लेलिस्ट";
+"playlist_page_liked_section" = "पसंदीदा";
+"playlist_card_style" = "कार्ड शैली";
+"playlist_card_style_sleeve" = "रिकॉर्ड कवर";
+"playlist_card_style_disc" = "डिस्क";
+"playlist_card_style_mosaic" = "कवर कोलाज";
 "playlist_page_progress_format" = "%2$lld में से ट्रैक %1$lld";

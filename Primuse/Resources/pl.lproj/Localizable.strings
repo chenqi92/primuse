@@ -9260,4 +9260,9 @@
 "playlist_page_continue_eyebrow" = "Słuchaj dalej";
 "playlist_page_album_count_format" = "Z %lld albumów";
 "playlist_page_in_progress" = "Rozpoczęte playlisty";
+"playlist_page_liked_section" = "Ulubione";
+"playlist_card_style" = "Styl kart";
+"playlist_card_style_sleeve" = "Okładka płyty";
+"playlist_card_style_disc" = "Płyta CD";
+"playlist_card_style_mosaic" = "Kolaż okładek";
 "playlist_page_progress_format" = "Utwór %1$lld z %2$lld";

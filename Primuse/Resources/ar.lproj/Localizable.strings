@@ -9260,4 +9260,9 @@
 "playlist_page_continue_eyebrow" = "متابعة الاستماع";
 "playlist_page_album_count_format" = "من %lld ألبومًا";
 "playlist_page_in_progress" = "قوائم لم تكتمل";
+"playlist_page_liked_section" = "المفضلة";
+"playlist_card_style" = "نمط البطاقات";
+"playlist_card_style_sleeve" = "غلاف أسطوانة";
+"playlist_card_style_disc" = "قرص";
+"playlist_card_style_mosaic" = "كولاج أغلفة";
 "playlist_page_progress_format" = "المقطع %1$lld من %2$lld";

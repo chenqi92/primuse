@@ -215,11 +215,11 @@ struct TVPlaylistFeature: Equatable {
     let offer: PlaylistResumePolicy.Offer?
     let resumeTitle: String?
     let wall: TVPlaylistWallScan
-    /// 主舞台下面「听到一半的歌单」那一排（不含舞台上这一张），至多 `TVPlaylistProgress.limit` 张。
+    /// 主舞台下面「歌单续播」那一排（不含舞台上这一张），至多 `TVPlaylistProgress.limit` 张。
     let inProgress: [TVPlaylistProgress]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.playlist.id == rhs.playlist.id && lhs.playlist.count == rhs.playlist.count
+        lhs.playlist.id == rhs.playlist.id && lhs.playlist.name == rhs.playlist.name && lhs.playlist.count == rhs.playlist.count
             && lhs.offer == rhs.offer && lhs.resumeTitle == rhs.resumeTitle && lhs.wall == rhs.wall
             && lhs.playlist.artworkSignature == rhs.playlist.artworkSignature && lhs.inProgress == rhs.inProgress
     }
@@ -233,7 +233,7 @@ extension TVPlaylistFeature {
     }
 }
 
-/// 「听到一半的歌单」里的一张：听到第几首、一共几首。
+/// 「歌单续播」里的一张：听到第几首、一共几首。
 struct TVPlaylistProgress: Identifiable, Equatable {
     static let limit = 6
     let playlist: TVPlaylist
@@ -242,14 +242,14 @@ struct TVPlaylistProgress: Identifiable, Equatable {
     var id: String { playlist.id }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.playlist.id == rhs.playlist.id && lhs.index == rhs.index && lhs.total == rhs.total
+        lhs.playlist.id == rhs.playlist.id && lhs.playlist.name == rhs.playlist.name && lhs.index == rhs.index && lhs.total == rhs.total
             && lhs.playlist.artworkSignature == rhs.playlist.artworkSignature
     }
 }
 
 extension TVStore {
     /// 主舞台：最近几张记着进度的歌单里，第一张还在、那首还在、值得问一句的；都不是就放「我喜欢」。
-    /// 顺带排出「听到一半的歌单」，再在主线程外读舞台那张的封面墙。
+    /// 顺带排出「歌单续播」，再在主线程外读舞台那张的封面墙。
     func playlistFeature(candidates: [TVPlaylist], liked: TVPlaylist) async -> TVPlaylistFeature {
         var featured: (TVPlaylist, [String], PlaylistResumePolicy.Offer)?
         var inProgress: [TVPlaylistProgress] = []

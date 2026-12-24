@@ -9260,4 +9260,9 @@
 "playlist_page_continue_eyebrow" = "Продовжити слухати";
 "playlist_page_album_count_format" = "З %lld альбомів";
 "playlist_page_in_progress" = "Недослухані плейлисти";
+"playlist_page_liked_section" = "Обране";
+"playlist_card_style" = "Стиль карток";
+"playlist_card_style_sleeve" = "Конверт платівки";
+"playlist_card_style_disc" = "Диск";
+"playlist_card_style_mosaic" = "Колаж обкладинок";
 "playlist_page_progress_format" = "Трек %1$lld з %2$lld";

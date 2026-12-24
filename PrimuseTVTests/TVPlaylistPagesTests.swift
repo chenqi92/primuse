@@ -4,7 +4,7 @@ import XCTest
 import PrimuseKit
 @testable import PrimuseTV
 
-/// 歌单页拼贴海报的样子：用带封面的虚构曲库把一级页、详情页和「查看全部」各画一遍，每一页都要有焦点。
+/// 歌单页：用带封面的虚构曲库把一级页、「查看全部」按三种卡片样式各画一遍，再画详情页，每一页都要有焦点。
 @MainActor
 final class TVPlaylistPagesTests: XCTestCase {
     func testPosterPagesShowTheCoverWallAndHaveFocus() async throws {
@@ -62,11 +62,18 @@ final class TVPlaylistPagesTests: XCTestCase {
         PlaylistResumeLedger.shared.save(PlaylistResumePoint(playlistID: commute, songID: songs[11].id, position: 133,
                                                              duration: 240))
 
-        try await checkPage(TVPlaylistsView(focusRequest: 1), named: "PosterIndex", store: store, defaults: defaults)
+        for style in TVPlaylistCardStyle.allCases {
+            defaults.set(style.rawValue, forKey: TVPlaylistCardStyle.storageKey)
+            // 封套和碟片不用等封面从磁盘解出来。
+            let settling: Duration = style == .mosaic ? .seconds(6) : .seconds(3)
+            try await checkPage(TVPlaylistsView(focusRequest: 1), named: "PosterIndex-\(style.rawValue)",
+                                store: store, defaults: defaults, settling: settling)
+            try await checkPage(TVPrivatePlaylistsView(), named: "PosterAll-\(style.rawValue)",
+                                store: store, defaults: defaults, settling: settling)
+        }
         let playlist = try XCTUnwrap(store.normalPlaylists.first { $0.id == commute })
         try await checkPage(TVPlaylistDetailView(playlist: playlist, openPlayer: {}), named: "PosterDetail",
                             store: store, defaults: defaults)
-        try await checkPage(TVPrivatePlaylistsView(), named: "PosterAll", store: store, defaults: defaults)
     }
 
     // MARK: - Entering the page from the tab bar
@@ -572,7 +579,7 @@ final class TVPlaylistPagesTests: XCTestCase {
     }
 
     private func checkPage<Page: View>(_ page: Page, named name: String, store: TVStore,
-                                       defaults: UserDefaults) async throws {
+                                       defaults: UserDefaults, settling: Duration = .seconds(6)) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -589,7 +596,7 @@ final class TVPlaylistPagesTests: XCTestCase {
             previous?.makeKeyAndVisible()
         }
         // 封面要从磁盘解图、取色：多等一会儿再拍（编译机负载高时解图更慢）。
-        try await Task.sleep(for: .seconds(6))
+        try await Task.sleep(for: settling)
         host.view.layoutIfNeeded()
         for _ in 0..<40 {
             if UIFocusSystem.focusSystem(for: host.view)?.focusedItem != nil { break }
