@@ -280,17 +280,21 @@ struct SpokenWordBooksRefresh: ViewModifier {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
             }
-            if let shelf = await SpokenWordCatalogShelf.shelf(collection, in: library, store: store) {
-                guard !Task.isCancelled else { return }
-                await model.refresh(
-                    catalogShelf: shelf,
-                    positions: store.positions,
-                    finishedAt: store.finishedAt,
-                    archived: store.archivedBookIDs,
-                    inputs: inputs(ready: true, catalog: content)
-                )
-                return
+            // 这一次没读出来:分好的书架留着,还没分好过的显示占位,隔一会儿再读,不等曲库下一次变化。
+            let shelf = await library.untilTheCatalogAnswers { () -> LibraryCatalog.SpokenWordCatalogShelfResult? in
+                if let shelf = await SpokenWordCatalogShelf.shelf(collection, in: library, store: store) { return shelf }
+                if !Task.isCancelled, !model.isSettled { await regroup([], inputs(ready: false)) }
+                return nil
             }
+            guard let shelf else { return }
+            await model.refresh(
+                catalogShelf: shelf,
+                positions: store.positions,
+                finishedAt: store.finishedAt,
+                archived: store.archivedBookIDs,
+                inputs: inputs(ready: true, catalog: content)
+            )
+            return
         }
         // 模型不在、目录也答不了:分好的书架留着,不发一份空书架;还没分好过的照旧按未就绪分一次,显示占位。
         guard !model.isSettled else { return }

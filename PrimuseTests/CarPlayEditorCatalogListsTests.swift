@@ -142,6 +142,32 @@ final class CarPlayEditorCatalogListsTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "released, catalog unreadable")
     }
 
+    /// 预览的一份没读出来:隔一会儿让页面再要一次,不一直转圈(首页投影的代没变,别的时候不会再问)。
+    func testCarPlayEditorPreviewAsksAgainAfterAReadThatFailed() async throws {
+        let prefix = "editor-retry"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: CarPlayReleasedListsTests.carPlayFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let host = try XCTUnwrap(library.catalogHost)
+        // 镜像给不出目录,修订号却已经说可读:这时的读都抛「答不了」。
+        host.mirror.setReadable(false)
+        defer { host.mirror.setReadable(true) }
+        try await waitUntil("the catalog is gone") { !host.revisions.isReadable }
+        host.revisions.setReadable(true)
+
+        let lists = CarPlayEditorPreviewLists()
+        XCTAssertNil(lists.items(.songs, generation: 1, library: library))
+        await lists.waitForAnswers()
+        let shown = lists.revision
+        XCTAssertNil(lists.items(.songs, generation: 1, library: library), "not read is not \"no songs\"")
+        await lists.waitForAnswers()
+
+        host.mirror.setReadable(true)
+        try await waitUntil("the preview is redrawn") { lists.revision != shown }
+        _ = lists.items(.songs, generation: 1, library: library)
+        await lists.waitForAnswers()
+        XCTAssertFalse(try XCTUnwrap(lists.items(.songs, generation: 1, library: library)).isEmpty)
+    }
+
     func testCarPlayEditorListsAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let name = "editor-lists-unloaded"
         let unloaded = try await launchWithoutTheSongModel(name)

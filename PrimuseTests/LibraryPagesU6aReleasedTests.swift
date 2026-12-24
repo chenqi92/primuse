@@ -208,6 +208,48 @@ final class LibraryPagesU6aReleasedTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(reads.held, 0)
     }
 
+    /// 目录说可读、这一次却没读出来(计数、流派):隔一会儿自己再读,不等下一次目录变化 —— 曲库不再变的话那一下不会来,
+    /// 资料库入口与流派页就一直停在占位上。离开流派页再回来也从头读。
+    func testCountsAndGenresThatCouldNotBeReadAreReadAgainWithoutACatalogChange() async throws {
+        let prefix = "u6a-retry"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let host = try XCTUnwrap(library.catalogHost)
+        func settle(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        // 镜像给不出目录,修订号却已经说可读:这时的读都抛「答不了」。
+        host.mirror.setReadable(false)
+        defer { host.mirror.setReadable(true) }
+        try await settle { !host.revisions.isReadable }
+        host.revisions.setReadable(true)
+        XCTAssertTrue(host.revisions.isReadable)
+        XCTAssertNil(host.mirror.readableCatalog)
+
+        let counts = LibraryCountsModel(host: host)
+        let left = GenreCatalogList()
+        left.activate(host: host)
+        let genres = GenreCatalogList()
+        genres.activate(host: host)
+        defer { genres.deactivate() }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(counts.counts, "not counted is not zero")
+        XCTAssertNil(genres.genres)
+        left.deactivate()
+
+        host.mirror.setReadable(true)
+        try await settle { counts.counts != nil && genres.genres != nil }
+        XCTAssertEqual(counts.counts?.visibleSongCount, library.visibleSongs.count)
+        XCTAssertFalse(try XCTUnwrap(genres.genres).isEmpty)
+
+        XCTAssertNil(left.genres, "a page that went away stops reading")
+        left.activate(host: host)
+        defer { left.deactivate() }
+        try await settle { left.genres != nil }
+        XCTAssertEqual(left.genres, genres.genres, "and reads again when it comes back")
+    }
+
     func testAmbientSoundsAnswerFromTheCatalogWhileReleased() async throws {
         let prefix = "u6a-ambient"
         let rain = (1...3).map { index in

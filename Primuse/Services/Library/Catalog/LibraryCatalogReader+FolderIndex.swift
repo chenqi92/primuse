@@ -93,6 +93,9 @@ extension MusicLibrary {
         return host.reader
     }
 
+    /// 曲库归目录管、目录此刻又读不了(启动那一会儿):这时读到的空不是「没有」。
+    var isWaitingForTheCatalog: Bool { catalogHost != nil && readableCatalogReader == nil }
+
     /// 文件夹索引复用键里的目录修订号:目录不可读时为 0。
     var folderIndexCatalogRevision: Int64 {
         guard let host = catalogHost, host.revisions.isReadable else { return 0 }

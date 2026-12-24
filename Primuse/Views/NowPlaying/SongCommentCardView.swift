@@ -378,6 +378,8 @@ struct SongCommentSkeletonList: View {
                 pulse = true
             }
         }
+        // 归零后再回来才会重新动起来,不会停在一张静止的骨架上。
+        .onDisappear { pulse = false }
     }
 }
 

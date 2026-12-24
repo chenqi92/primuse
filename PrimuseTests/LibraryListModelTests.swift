@@ -286,6 +286,121 @@ final class LibraryListModelTests: XCTestCase {
         XCTAssertEqual(model.loadedGeneration, generation, "A prefetched page must not invalidate unrelated rows")
     }
 
+    /// 像界面那样挂着几行:读到的东西说变了就记下,下一帧从上到下再读一遍。
+    @MainActor
+    private final class MountedRows {
+        private let model: LibraryListModel<SlowPageQuery>
+        private var changed: Set<Int> = []
+        private(set) var songs: [Int: Song] = [:]
+        private(set) var reads = 0
+
+        init(_ model: LibraryListModel<SlowPageQuery>) { self.model = model }
+
+        func mount(_ indices: Range<Int>) { for index in indices { read(index) } }
+
+        func frame() {
+            let due = changed.sorted()
+            changed = []
+            for index in due { read(index) }
+        }
+
+        private func read(_ index: Int) {
+            reads += 1
+            songs[index] = withObservationTracking { model.item(at: index) } onChange: { [weak self] in
+                MainActor.assumeIsolated { _ = self?.changed.insert(index) }
+            }
+        }
+    }
+
+    /// 有一首所在的那一页要等放行才读得完,别的照常。
+    private struct SlowPageQuery: LibraryListQuery {
+        let heldRow = OSAllocatedUnfairLock<Int32?>(initialState: nil)
+        var songs = LibrarySongListQuery(.sorted(.title, .visibleMusic))
+
+        func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows { try songs.fetchRows(catalog) }
+
+        func materialize(_ ids: [Int32], catalog: LibraryCatalog, rowCache: LibraryRowCache) throws -> [Int32: Song] {
+            while let held = heldRow.withLock({ $0 }), ids.contains(held) { Thread.sleep(forTimeInterval: 0.005) }
+            return try songs.materialize(ids, catalog: catalog, rowCache: rowCache)
+        }
+
+        func isAffected(by change: LibraryCatalogChange) -> Bool { songs.isAffected(by: change) }
+    }
+
+    private func mountedList(_ query: SlowPageQuery = SlowPageQuery()) async -> LibraryListModel<SlowPageQuery> {
+        let model = LibraryListModel(
+            query: query, reader: host.reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 5, debounce: .milliseconds(10)
+        )
+        await model.reload()
+        model.activate(initialReload: false)
+        return model
+    }
+
+    /// 走几帧,每帧之间让读完的页回来。
+    private func frames(_ count: Int, _ rows: MountedRows) async {
+        for _ in 0..<count {
+            try? await Task.sleep(for: .milliseconds(16))
+            rows.frame()
+        }
+    }
+
+    /// 拖着滚动条连跳几处:滚走了但还没拆掉的行,不能和屏幕上的行互相挤掉对方刚读好的几页,没完没了地重读。
+    func testRowsLeftBehindByAJumpDoNotKeepTheListReading() async throws {
+        let model = await mountedList()
+        defer { model.deactivate() }
+        let rows = MountedRows(model)
+        for position in [0, 25, 12, 50] {
+            rows.mount(position..<(position + 3))
+            model.prefetch(visibleRange: position..<(position + 3))
+            await frames(8, rows)
+        }
+        await waitUntil { rows.frame(); return (50..<53).allSatisfy { rows.songs[$0] != nil } }
+        await frames(10, rows)
+        let reads = rows.reads, pages = model.materializedGeneration
+        await frames(30, rows)
+        XCTAssertEqual(rows.reads, reads, "rows are still being asked again and again")
+        XCTAssertEqual(model.materializedGeneration, pages, "pages are still being read again and again")
+        XCTAssertTrue((50..<53).allSatisfy { rows.songs[$0] != nil }, "the rows on screen show their songs")
+    }
+
+    /// 滚走了的行又被重画一次:屏幕上那几行等着的一页照样读完,不留一片占位。
+    func testAnOldRowDoesNotCancelThePageAPlaceholderIsWaitingFor() async throws {
+        let query = SlowPageQuery()
+        let model = await mountedList(query)
+        defer { model.deactivate(); query.heldRow.withLock { $0 = nil } }
+        let rows = MountedRows(model)
+        let held = try XCTUnwrap(model.rowid(at: 52))
+        query.heldRow.withLock { $0 = held }
+        rows.mount(52..<53)
+        XCTAssertNil(rows.songs[52])
+        for index in [0, 12, 25, 37, 0, 25] { _ = await model.waitForItem(at: index) }
+        XCTAssertTrue(model.isLoadingItem(at: 52), "the page is still on its way")
+        query.heldRow.withLock { $0 = nil }
+        await waitUntil { rows.frame(); return rows.songs[52] != nil }
+        XCTAssertNotNil(rows.songs[52], "nobody would ask for that page again")
+    }
+
+    /// 改了标题:屏幕上的行、窗口外还挂着的行都换成新的。
+    func testMountedRowsShowAChangedSongEvenOutsideTheWindow() async throws {
+        let model = await mountedList()
+        defer { model.deactivate() }
+        let rows = MountedRows(model)
+        rows.mount(2..<3)
+        await waitUntil { rows.frame(); return rows.songs[2] != nil }
+        rows.mount(30..<31)
+        model.prefetch(visibleRange: 30..<32)
+        await waitUntil { rows.frame(); return rows.songs[30] != nil }
+        var changed = [try XCTUnwrap(rows.songs[2]), try XCTUnwrap(rows.songs[30])]
+        for index in changed.indices { changed[index].genre = "Renamed" }
+        try write(changed)
+        await host.mirror.waitUntilIdle()
+        await settleRevisions()
+        await waitUntil { rows.frame(); return rows.songs[2]?.genre == "Renamed" && rows.songs[30]?.genre == "Renamed" }
+        XCTAssertEqual(rows.songs[2]?.genre, "Renamed")
+        XCTAssertEqual(rows.songs[30]?.genre, "Renamed")
+    }
+
     func testPlaceholderEndsWhenTheCatalogReturnsAMissingRow() async throws {
         let ids = try await host.reader.songRowList(order: .title).rowids
         let rows = LibraryRowList(rowids: [try XCTUnwrap(ids.first), Int32.max], revision: 0)
@@ -299,6 +414,234 @@ final class LibraryListModelTests: XCTestCase {
         XCTAssertNil(model.item(at: 1))
         XCTAssertFalse(model.isLoadingItem(at: 1))
         XCTAssertFalse(model.isLoadingItem(at: 2))
+    }
+
+    // MARK: 读不出来、被打断
+
+    /// 曲库不动(没有下一次目录变化)时,一次没读出来的行号也要自己再读到,不能停在占位或「没有」上。
+    func testRowsThatCouldNotBeReadAreReadAgainWithoutACatalogChange() async throws {
+        let (reader, readable) = try switchableReader(readable: false)
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)), reader: reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 5, debounce: .milliseconds(10), retryDelay: { _ in .milliseconds(30) }
+        )
+        model.activate()
+        defer { model.deactivate() }
+        await waitUntil { model.lastError != nil }
+        XCTAssertNotNil(model.lastError)
+        XCTAssertEqual(model.count, 0)
+
+        readable.withLock { $0 = true }
+        await waitUntil { model.count == 57 }
+        XCTAssertEqual(model.count, 57)
+        XCTAssertNil(model.lastError)
+    }
+
+    /// 页面走了就不再重读。
+    func testALeftPageStopsReadingAgain() async throws {
+        let (reader, readable) = try switchableReader(readable: false)
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)), reader: reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 5, debounce: .milliseconds(10), retryDelay: { _ in .milliseconds(30) }
+        )
+        model.activate()
+        await waitUntil { model.lastError != nil }
+        model.deactivate()
+        readable.withLock { $0 = true }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.count, 0)
+
+        // 回来时按「上次没读出来」重读。
+        model.resumeFromPark()
+        defer { model.deactivate() }
+        await waitUntil { model.count == 57 }
+        XCTAssertEqual(model.count, 57)
+    }
+
+    /// 离开再回来:行和停着的位置都还在,不从加载占位重来;离开期间改过的行换成新的,加进来的也补上。
+    func testAPageLeftAndReopenedKeepsItsRowsAndCatchesUp() async throws {
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.scope(.visible)), reader: host.reader, revisions: host.revisions,
+            pageSize: 10, prefetchDistance: 10, debounce: .milliseconds(10)
+        )
+        model.activate()
+        await waitUntil { !model.isLoading }
+        let shown = await model.waitForItem(at: 30)
+        var song = try XCTUnwrap(shown)
+        model.deactivate()
+
+        model.resumeFromPark()
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.count, 57)
+        XCTAssertEqual(model.cachedItem(at: 30)?.id, song.id, "the rows are still there on the first frame")
+        model.deactivate()
+
+        song.title = "Renamed while away"
+        try write([song] + LibraryCatalogMirrorTests.makeSongs(2, prefix: "away"))
+        await host.mirror.waitUntilIdle()
+        await settleRevisions()
+        XCTAssertNotEqual(model.cachedItem(at: 30)?.title, song.title, "nobody listens while the page is away")
+
+        model.resumeFromPark()
+        defer { model.deactivate() }
+        XCTAssertFalse(model.isLoading, "old rows stay until the new ones are read")
+        XCTAssertEqual(model.count, 57)
+        await waitUntil { model.count == 59 && model.materializedItems.contains { $0.title == song.title } }
+        XCTAssertEqual(model.count, 59)
+        XCTAssertTrue(model.materializedItems.contains { $0.id == song.id && $0.title == song.title })
+        XCTAssertFalse(model.materializedItems.contains { $0.id == song.id && $0.title != song.title })
+    }
+
+    /// 先 `reload()` 再开始跟踪的列表(文件夹、最近加入):那一次没读出来也要自己补上,不能一直是「0 首」。
+    func testAListLoadedBeforeItIsTrackedAlsoReadsAgain() async throws {
+        let (reader, readable) = try switchableReader(readable: false)
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)), reader: reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 5, debounce: .milliseconds(10), retryDelay: { _ in .milliseconds(30) }
+        )
+        await model.reload()
+        XCTAssertNotNil(model.lastError)
+        model.activate(initialReload: false)
+        defer { model.deactivate() }
+
+        readable.withLock { $0 = true }
+        await waitUntil { model.count == 57 }
+        XCTAssertEqual(model.count, 57)
+        XCTAssertNil(model.lastError)
+    }
+
+    /// 走开的列表(页面留着、休眠槽)不再重读没读出来的那几页;回来时重新取,占位行照样补上。
+    func testALeftListStopsReadingItsMissingPagesAndReadsThemOnReturn() async throws {
+        let (reader, readable) = try switchableReader(readable: true)
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)), reader: reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 0, debounce: .milliseconds(10),
+            retryDelay: { _ in
+                reads.withLock { $0 += 1 }
+                return .milliseconds(20)
+            }
+        )
+        model.activate()
+        await waitUntil { model.cachedItem(at: 0) != nil }
+        readable.withLock { $0 = false }
+        XCTAssertNil(model.item(at: 30))
+        await waitUntil { reads.withLock { $0 } >= 2 }
+        XCTAssertGreaterThanOrEqual(reads.withLock { $0 }, 2, "the open page keeps asking")
+
+        model.deactivate()
+        try await Task.sleep(for: .milliseconds(100))
+        let whenLeft = reads.withLock { $0 }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(reads.withLock { $0 }, whenLeft, "nobody reads for a page that is gone")
+
+        readable.withLock { $0 = true }
+        model.resumeFromPark()
+        defer { model.deactivate() }
+        await waitUntil { model.cachedItem(at: 30) != nil }
+        XCTAssertNotNil(model.cachedItem(at: 30))
+    }
+
+    /// 离开期间改过的行,回来时第一次没读出来:过一会儿照样换成新的,不一直显示旧标题。
+    func testKeptRowsAreRefreshedEvenWhenTheFirstReadFails() async throws {
+        let (reader, readable) = try switchableReader(readable: true)
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.scope(.visible)), reader: reader, revisions: host.revisions,
+            pageSize: 10, prefetchDistance: 10, debounce: .milliseconds(10), retryDelay: { _ in .milliseconds(30) }
+        )
+        model.activate()
+        await waitUntil { !model.isLoading }
+        let shown = await model.waitForItem(at: 5)
+        var song = try XCTUnwrap(shown)
+        model.deactivate()
+
+        song.title = "Renamed while away"
+        try write([song])
+        await host.mirror.waitUntilIdle()
+        await settleRevisions()
+
+        readable.withLock { $0 = false }
+        model.resumeFromPark()
+        defer { model.deactivate() }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNotEqual(model.cachedItem(at: 5)?.title, song.title)
+        readable.withLock { $0 = true }
+        await waitUntil { model.materializedItems.contains { $0.title == song.title } }
+        XCTAssertTrue(model.materializedItems.contains { $0.id == song.id && $0.title == song.title })
+    }
+
+    /// 占位行只来要一次:那一页没读出来时由模型自己重读,读到后通知占位行。
+    func testAPageThatCouldNotBeReadFillsItsPlaceholdersLater() async throws {
+        let (reader, readable) = try switchableReader(readable: true)
+        let model = LibraryListModel(
+            query: LibrarySongListQuery(.sorted(.title, .visibleMusic)), reader: reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 0, debounce: .milliseconds(10), retryDelay: { _ in .milliseconds(30) }
+        )
+        model.activate()
+        defer { model.deactivate() }
+        await waitUntil { model.cachedItem(at: 0) != nil }
+
+        readable.withLock { $0 = false }
+        let refreshed = OSAllocatedUnfairLock(initialState: false)
+        let placeholder = withObservationTracking {
+            model.item(at: 30)
+        } onChange: {
+            refreshed.withLock { $0 = true }
+        }
+        XCTAssertNil(placeholder)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(model.cachedItem(at: 30))
+        XCTAssertTrue(model.isLoadingItem(at: 30), "a page that could not be read is still being loaded")
+
+        readable.withLock { $0 = true }
+        await waitUntil { model.cachedItem(at: 30) != nil }
+        XCTAssertNotNil(model.cachedItem(at: 30))
+        XCTAssertTrue(refreshed.withLock { $0 }, "the row that is still showing a placeholder is told")
+    }
+
+    /// 扫描期间目录一直在变:第一次读到的行号先用上,不因为中途又变了就作废、继续停在加载占位上。
+    func testTheFirstRowsAreShownEvenWhenTheCatalogChangedMeanwhile() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let model = LibraryListModel(
+            query: GatedSongQuery(gate: gate), reader: host.reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 5, debounce: .seconds(60)
+        )
+        model.activate()
+        defer { model.deactivate() }
+        try write(LibraryCatalogMirrorTests.makeSongs(2, prefix: "meanwhile"))
+        await host.mirror.waitUntilIdle()
+        await settleRevisions()
+        XCTAssertTrue(model.isLoading)
+
+        gate.signal()
+        await waitUntil { !model.isLoading }
+        XCTAssertFalse(model.isLoading, "the first answer is shown; the reload that is queued corrects it")
+        XCTAssertGreaterThanOrEqual(model.count, 57)
+    }
+
+    private struct GatedSongQuery: LibraryListQuery {
+        let gate: DispatchSemaphore
+        private var songs: LibrarySongListQuery { LibrarySongListQuery(.sorted(.title, .visibleMusic)) }
+
+        func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows {
+            gate.wait()
+            defer { gate.signal() }
+            return try songs.fetchRows(catalog)
+        }
+
+        func materialize(_ ids: [Int32], catalog: LibraryCatalog, rowCache: LibraryRowCache) throws -> [Int32: Song] {
+            try songs.materialize(ids, catalog: catalog, rowCache: rowCache)
+        }
+
+        func isAffected(by change: LibraryCatalogChange) -> Bool { true }
+    }
+
+    private func switchableReader(readable: Bool) throws -> (LibraryCatalogReader, OSAllocatedUnfairLock<Bool>) {
+        let catalog = try XCTUnwrap(host.mirror.readableCatalog)
+        let isReadable = OSAllocatedUnfairLock(initialState: readable)
+        // 行缓存用曲库自己的那一份:写库时由它按行号失效。
+        let reader = LibraryCatalogReader(catalog: { isReadable.withLock { $0 } ? catalog : nil }, rowCache: host.reader.rowCache)
+        return (reader, isReadable)
     }
 
     func testVisibleRangePrefetchPopulatesAheadWithoutBumpingLoadedGeneration() async throws {

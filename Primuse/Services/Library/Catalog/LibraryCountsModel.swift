@@ -19,8 +19,9 @@ final class LibraryCountsModel {
     /// 上一次整库计数在读连接上花的时间;决定连续写入期间下一次至少隔多久。
     @ObservationIgnored private var lastRefreshCost: Duration?
     @ObservationIgnored private var dirty = false
+    @ObservationIgnored private let retry = CatalogRetryTimer()
 
-    private init(host: LibraryCatalogHost) {
+    init(host: LibraryCatalogHost) {
         self.host = host
         if host.revisions.isReadable,
            let catalog = host.mirror.readableCatalog,
@@ -62,10 +63,11 @@ extension LibraryCountsModel {
     }
 
     func refreshNow() async {
-        await refresh()
+        _ = await refresh()
     }
 
     private func catalogDidChange() {
+        retry.cancel()
         guard task == nil else {
             dirty = true
             return
@@ -81,19 +83,23 @@ extension LibraryCountsModel {
     private func scheduleRefresh(after delay: Duration) {
         task = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
-            await self?.refresh()
+            let started = CatalogRetry.cpuTime()
+            let isSettled = await self?.refresh() ?? true
             guard let self else { return }
             self.task = nil
             self.lastRefreshAt = .now
             if self.dirty {
                 self.dirty = false
                 self.catalogDidChange()
+            } else if !isSettled {
+                self.retry.failed(cost: CatalogRetry.cpuTime() - started) { [weak self] in self?.catalogDidChange() }
             }
         }
     }
 
-    private func refresh() async {
-        guard let host, host.revisions.isReadable else { return }
+    /// 目录可读却没数出来时为 false,隔一会儿再数;目录不可读时等它变回可读(那时会收到变化)。
+    private func refresh() async -> Bool {
+        guard let host, host.revisions.isReadable else { return true }
         do {
             let (next, cost) = try await host.reader.read { catalog -> (LibraryCatalogCountsSnapshot, Duration) in
                 let started = ContinuousClock.now
@@ -101,8 +107,11 @@ extension LibraryCountsModel {
             }
             lastRefreshCost = cost
             if counts != next { counts = next }
+            retry.succeeded()
+            return true
         } catch {
             plog("📚 catalog counts refresh failed: \(error)")
+            return false
         }
     }
 }

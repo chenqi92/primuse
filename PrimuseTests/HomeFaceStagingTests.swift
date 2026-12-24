@@ -201,4 +201,35 @@ final class HomeFaceStagingTests: XCTestCase {
         session.record(.forYou, frame: CGRect(x: 0, y: 900, width: 393, height: 300), memory: memory)
         XCTAssertTrue(memory.frames(face: "music", canvasWidth: 393).isEmpty)
     }
+
+    // MARK: 切走再回来
+
+    func testAPageThatWentAwayAnimatesAgainWhenItComesBack() {
+        var page = RenderingVisibility()
+        XCTAssertFalse(page.isVisible)
+        page.appear(sceneActive: true)
+        XCTAssertTrue(page.isVisible)
+        page.disappear()
+        XCTAssertFalse(page.isVisible)
+
+        // 页面还挂着但不在屏幕上:去后台再回来不能让它在看不见的地方播动画。
+        page.sceneChanged(active: false)
+        page.sceneChanged(active: true)
+        XCTAssertFalse(page.isVisible, "a hidden tab does not animate because the app came back to the foreground")
+
+        page.appear(sceneActive: true)
+        XCTAssertTrue(page.isVisible, "coming back starts the placeholder again")
+    }
+
+    func testAVisiblePageStopsInTheBackgroundAndGoesOnAfterwards() {
+        var page = RenderingVisibility()
+        page.appear(sceneActive: false)
+        XCTAssertFalse(page.isVisible)
+        page.sceneChanged(active: true)
+        XCTAssertTrue(page.isVisible)
+        page.sceneChanged(active: false)
+        XCTAssertFalse(page.isVisible)
+        page.sceneChanged(active: true)
+        XCTAssertTrue(page.isVisible)
+    }
 }

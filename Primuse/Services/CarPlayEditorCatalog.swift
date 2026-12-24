@@ -27,6 +27,7 @@ final class CarPlayEditorCatalog {
     /// 从目录取首页时同一时刻只读一份:读的途中又要重来(扫描期间目录一秒动几回),读完再按最新的来一次。
     @ObservationIgnored private var catalogRefreshRunning = false
     @ObservationIgnored private var catalogRefreshPending = false
+    @ObservationIgnored private let catalogRetry = CatalogRetryTimer()
     @ObservationIgnored nonisolated(unsafe) private var memoryPressureObserver: NSObjectProtocol?
 
     init() {
@@ -189,6 +190,7 @@ extension CarPlayEditorCatalog {
         generation &+= 1
         task?.cancel()
         task = nil
+        catalogRetry.succeeded()
         forYouHoldTask?.cancel()
         forYouHoldTask = nil
         isLoading = false
@@ -530,7 +532,7 @@ extension CarPlayEditorCatalog {
             + ":\(forYouCarry.map { "\($0.day)/\($0.localIDs.joined(separator: ","))" } ?? "-")"
     }
 
-    /// 首页从目录取(`CarPlayHomeCatalog`),在主线程外;答不出时留着上一份、不记版本,目录再动时重来。
+    /// 首页从目录取(`CarPlayHomeCatalog`),在主线程外;答不出时留着上一份、不记版本,目录再动或隔一会儿时重来。
     private func refreshFromTheCatalog(
         _ library: MusicLibrary, wanted: Set<CarPlayLayoutBlockKind>, now: Date, intelligentOrder: [String],
         recentSongs: [Song], intents: [CarPlayHomeItem], sourceVersion: String
@@ -569,10 +571,15 @@ extension CarPlayEditorCatalog {
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             var prepared = request
             if request.wantsRanking { prepared.ranking = await Self.listeningRanks() }
+            let startedCPU = CatalogRetry.cpuTime()
             let result = await CarPlayHomeCatalog.shared.snapshot(prepared, library: library)
             guard let self, !Task.isCancelled, expected == self.generation else { return }
             self.isLoading = false
-            guard let result else { return }
+            guard let result else {
+                self.catalogRetry.failed(cost: CatalogRetry.cpuTime() - startedCPU) { [weak self] in self?.refresh() }
+                return
+            }
+            self.catalogRetry.succeeded()
             self.answered = true
             self.snapshot = result.fromTheCatalog(self.revision &+ 1)
             self.cachedVersion = sourceVersion

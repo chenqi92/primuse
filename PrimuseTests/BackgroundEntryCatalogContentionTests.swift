@@ -170,6 +170,37 @@ final class HomeFolderPinsOffTheBodyTests: XCTestCase {
         XCTAssertEqual(model.homeNodes(pinsRawValue: "", displayCount: 3)?.map(\.id), expected)
         XCTAssertEqual(model.pinResolutionsForTesting, 2, "a new index without a resolution is resolved again")
     }
+
+    /// 目录页在等第一份索引时,扫描每提交一批不让它从头再建(以前一直取消重来,页面一直转圈);换了音乐源才重来。
+    /// 建好之后内容变了照旧补一次;首页的索引被内存告警放掉后不当成还没建过。
+    func testAScanDoesNotRestartTheFirstFolderIndex() {
+        func request(_ step: Int, sources: [String] = ["a"]) -> HomeDiscoveryModel.Request {
+            HomeDiscoveryModel.Request(
+                collection: step, playlists: step, hierarchy: step, names: step,
+                sources: sources.map {
+                    LibraryFolderSourceDescriptor(sourceID: $0, displayName: $0, scanRoots: ["/Music"], pathSemantics: .hierarchical)
+                },
+                catalogMembership: UInt64(step)
+            )
+        }
+        let model = HomeDiscoveryModel()
+        for requiresIndex in [true, false] {
+            XCTAssertTrue(model.awaitsFirstIndex(requiresIndex: requiresIndex))
+            XCTAssertEqual(model.rebuildContent(request(1), requiresIndex: requiresIndex),
+                           model.rebuildContent(request(2), requiresIndex: requiresIndex), "a scan batch keeps the build running")
+            XCTAssertNotEqual(model.rebuildContent(request(1), requiresIndex: requiresIndex),
+                              model.rebuildContent(request(1, sources: ["a", "b"]), requiresIndex: requiresIndex))
+        }
+        let index = LibraryFolderIndexBuilder.build(sources: request(1).sources, songs: [])
+        model.publish(index: index, songs: [:], covers: [:], request: request(1), metadataToken: UUID(), directoryNames: [:])
+        XCTAssertFalse(model.awaitsFirstIndex(requiresIndex: true))
+        XCTAssertEqual(model.rebuildContent(request(2), requiresIndex: true), request(2), "what changed meanwhile is built next")
+
+        model.releaseRebuildableIndex()
+        XCTAssertNil(model.index)
+        XCTAssertFalse(model.awaitsFirstIndex(requiresIndex: false), "Home keeps its cards and rebuilds when something changes")
+        XCTAssertTrue(model.awaitsFirstIndex(requiresIndex: true), "an open folder page needs it back")
+    }
 }
 
 /// 诊断模式抓主线程栈:走到异步函数的帧时顺着异步上下文链抄出等着它的调用方(原来栈停在执行器那一帧,看不出是谁)。

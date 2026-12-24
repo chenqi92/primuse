@@ -740,6 +740,7 @@ private struct MacRadioLevelBars: View {
         .frame(height: 14)
         .accessibilityHidden(true)
         .onAppear { phase = true }
+        .onDisappear { phase = false }
     }
 }
 

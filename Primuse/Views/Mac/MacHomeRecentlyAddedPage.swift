@@ -4,7 +4,7 @@ import PrimuseKit
 
 /// Mac 首页「最近添加」的「查看全部」(UB):从曲库目录按页列出,顺序与成员同首页那一排
 /// (`MacHomeRecentlyAddedQuery`,每首歌按自己的加入时间、「显示外部专辑」开关),歌曲模型在不在内存里都马上打开,
-/// 首页快照不必留着全部专辑。只在曲库目录答不了时显示加载(`MacHomeCollectionLoading`)。
+/// 首页快照不必留着全部专辑。只在还没读到过时显示加载(`MacHomeCollectionLoading`);读到过的,重读失败、打开专辑再回来都照旧摆着。
 struct MacHomeRecentlyAddedPage: View {
     let includingExternalSongs: Bool
     /// 首页快照里的总张数:第一页行号到之前标题旁先显示它。
@@ -24,7 +24,7 @@ struct MacHomeRecentlyAddedPage: View {
                     onBack: onBack
                 )
 
-                if let list, list.lastError == nil, !list.isLoading || list.count > 0 {
+                if let list, hasRows(list) {
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: 5),
                         alignment: .leading,
@@ -53,19 +53,24 @@ struct MacHomeRecentlyAddedPage: View {
         .background(PMColor.bg.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
         .task(id: includingExternalSongs) { start() }
-        .onDisappear {
-            list?.deactivate()
-            list = nil
-        }
+        .onDisappear { list?.deactivate() }
+    }
+
+    private func hasRows(_ list: LibraryListModel<MacHomeRecentlyAddedQuery>) -> Bool {
+        list.count > 0 || (list.lastError == nil && !list.isLoading)
     }
 
     private var shownTotal: Int {
-        guard let list, list.lastError == nil, !list.isLoading else { return knownTotal }
+        guard let list, hasRows(list) else { return knownTotal }
         return list.count
     }
 
-    /// 换了「显示外部专辑」就换一份列表。没有曲库目录时不建(页面显示加载)。
+    /// 换了「显示外部专辑」就换一份列表,没换时接着用离开前那份。没有曲库目录时不建(页面显示加载)。
     private func start() {
+        if let list, list.query.includingExternalSongs == includingExternalSongs {
+            list.resumeFromPark()
+            return
+        }
         list?.deactivate()
         guard let host = library.catalogHost else {
             list = nil

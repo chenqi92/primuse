@@ -9,7 +9,7 @@ import Foundation
 ///   排序值由页面给,与它的内存排序同一份),每首歌在比较器读到的列上与内存里相同:
 ///   - 标题、文件名、播放次数、来源、已下载只读 id、标题、路径、所在源:按文件夹列取(`folderOrderRecords`,
 ///     建索引时排一个目录用的同一条查询),不物化整首歌;
-///   - 其余排序要整首歌:`songLimit` 首以内按行号分段物化,超过时返回 nil,调用方占用歌曲模型照内存排。
+///   - 其余排序要整首歌:`songLimit` 首以内按行号分段物化;超过时不物化,让目录排好行号再挑(`orderedByCatalog`)。
 /// - 目录读失败时抛出(调用方当「答不了」,不当成空文件夹);`isCancelled` 为真时抛 `CancellationError`。
 ///
 /// 边界同 `LibraryFolderCatalogSongOrder`:标题或路径含 NUL 的歌,列里存的是替换过的串,按文件夹列排的顺序比的是它。
@@ -45,26 +45,17 @@ public enum LibrarySongListFolderOrder {
                 readPlayCounts: readPlayCounts, ascending: listOrder.isAscending, scope: .everything,
                 folderRows: rowids, isCancelled: isCancelled
             ).rowids
-            var ids: [String] = []
-            var kept = ContiguousArray<Int32>()
-            for start in stride(from: 0, to: ordered.count, by: chunkSize) {
-                if isCancelled() { throw CancellationError() }
-                let chunk = ordered[start..<min(ordered.count, start + chunkSize)]
-                let page = try catalog.songIDs(atRowids: Array(chunk))
-                for (rowid, id) in zip(chunk, page) {
-                    if let id {
-                        ids.append(id)
-                        kept.append(rowid)
-                    }
-                }
-            }
-            return .init(ids: ids, rowids: kept)
+            return try withIDs(ordered, catalog: catalog, isCancelled: isCancelled)
         }
         let entries: [(rowid: Int32, song: Song)]
         if readsFolderColumnsOnly(listOrder) {
             entries = try folderColumnSongs(rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled)
         } else {
-            guard rowids.count <= songLimit else { return nil }
+            guard rowids.count <= songLimit else {
+                return try orderedByCatalog(
+                    rowids, sourceID: nodeID.sourceID, order: listOrder, catalog: catalog, isCancelled: isCancelled
+                )
+            }
             entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
         }
         if isCancelled() { throw CancellationError() }
@@ -80,6 +71,44 @@ public enum LibrarySongListFolderOrder {
             orderedRowids.append(rowid)
         }
         return LibraryFolderCatalogSongOrder.Ordered(ids: ids, rowids: orderedRowids)
+    }
+
+    /// 文件夹里的歌多到不能整首物化时:让目录按同一套比较器把这个源排成行号(每行 4 字节),挑出属于这个文件夹的。
+    /// 比较器是全序(最后按 id),整个源排好再挑,与只排这个文件夹的先后相同(`LibraryCatalogSortParityTests`)。
+    static func orderedByCatalog(
+        _ rowids: [Int32], sourceID: String, order: LibrarySongSortOrder, catalog: LibraryCatalog, isCancelled: () -> Bool
+    ) throws -> LibraryFolderCatalogSongOrder.Ordered {
+        var wanted = RowidBits(maximum: Int(rowids.max() ?? 0))
+        for rowid in rowids { wanted.insert(rowid) }
+        if isCancelled() { throw CancellationError() }
+        var ordered = ContiguousArray<Int32>()
+        ordered.reserveCapacity(rowids.count)
+        for rowid in try catalog.songRowList(order: order, scope: .source(sourceID)).rowids where wanted.contains(rowid) {
+            ordered.append(rowid)
+        }
+        return try withIDs(ordered, catalog: catalog, isCancelled: isCancelled)
+    }
+
+    /// 排好的行号配上 id;两步之间删掉的行跳过。
+    private static func withIDs(
+        _ ordered: ContiguousArray<Int32>, catalog: LibraryCatalog, isCancelled: () -> Bool
+    ) throws -> LibraryFolderCatalogSongOrder.Ordered {
+        var ids: [String] = []
+        var kept = ContiguousArray<Int32>()
+        ids.reserveCapacity(ordered.count)
+        kept.reserveCapacity(ordered.count)
+        for start in stride(from: 0, to: ordered.count, by: chunkSize) {
+            if isCancelled() { throw CancellationError() }
+            let chunk = ordered[start..<min(ordered.count, start + chunkSize)]
+            let page = try catalog.songIDs(atRowids: Array(chunk))
+            for (rowid, id) in zip(chunk, page) {
+                if let id {
+                    ids.append(id)
+                    kept.append(rowid)
+                }
+            }
+        }
+        return .init(ids: ids, rowids: kept)
     }
 
     /// 比较器只读到 id、标题、路径、所在源的排序(见 `SongListSnapshotBuilder.isOrderedBefore` 与 `fileNameKeys`;

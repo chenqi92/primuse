@@ -117,10 +117,8 @@ struct SpokenWordShelfPreparingStatus: View {
 /// 很快就分好组时只铺空白, 免得骨架闪一下。
 private struct SpokenWordShelfSkeleton: View {
     @Environment(MusicLibrary.self) private var library
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("spokenWord.shelf.layout") private var layout = SpokenWordShelfLayout.bookshelf
     @State private var isVisible = false
-    @State private var isDimmed = false
 
     /// 和 `SpokenWordShelfContent` 的网格一致。
     private var gridColumns: [GridItem] {
@@ -139,8 +137,7 @@ private struct SpokenWordShelfSkeleton: View {
             if isVisible {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        bar(width: 72, height: 18)
-                            .opacity(isDimmed ? 0.55 : 1)
+                        LoadingSkeletonGroup { bar(width: 72, height: 18) }
                         Spacer(minLength: 12)
                         // 和真书架标题那一行同一个位置,换成真书架时不挪。
                         if !library.isReady {
@@ -148,14 +145,13 @@ private struct SpokenWordShelfSkeleton: View {
                         }
                     }
                     .frame(minHeight: 44)
-                    Group {
+                    LoadingSkeletonGroup {
                         if layout.isGrid {
                             grid
                         } else {
                             rows
                         }
                     }
-                    .opacity(isDimmed ? 0.55 : 1)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("library_preparing"))
                 }
@@ -167,8 +163,6 @@ private struct SpokenWordShelfSkeleton: View {
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
             isVisible = true
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { isDimmed = true }
         }
     }
 

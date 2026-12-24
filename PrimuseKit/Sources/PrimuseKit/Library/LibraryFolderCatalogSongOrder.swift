@@ -7,7 +7,8 @@ import Foundation
 /// - 曲目顺序(整夹有声除外)、原文件名、标题、标题语言优先只读 id、标题、曲号、碟号、路径和所在源:按行号分段取这几列
 ///   (`folderOrderRecords`,建索引时排一个目录用的同一条查询),拼成只带这几列的歌,不物化整首歌。
 /// - 按艺人、专辑、加入时间、来源日期、格式排,和整夹都是有声(按书架的章节顺序)时要整首歌:`songLimit` 首以内
-///   按行号分段物化;超过时返回 nil,调用方占用歌曲模型照内存排。
+///   按行号分段物化;超过时不物化:列表排序由目录排好行号再挑(`LibrarySongListFolderOrder.orderedByCatalog`),
+///   整夹有声的按曲目顺序排(书架的章节顺序要整夹的歌一起看)。
 /// - 目录读失败时抛出(调用方当「答不了」,不当成空文件夹);`isCancelled` 为真时抛 `CancellationError`。
 ///
 /// 代价:每段一条按行号的 `IN` 查询(段长 `chunkSize`),只带几列时每首约几百字节,排完即放;排序本身与内存里相同。
@@ -40,16 +41,29 @@ public enum LibraryFolderCatalogSongOrder {
     ) throws -> Ordered? {
         let rowids = try self.rowids(in: nodeID, scope: scope, index: index, catalog: catalog, isCancelled: isCancelled)
         var entries: [(rowid: Int32, song: Song)]
+        var spokenWordSongIDs = spokenWordSongIDs
         if readsFolderColumnsOnly(order) {
             entries = try folderColumnSongs(rowids, sourceID: nodeID.sourceID, catalog: catalog, isCancelled: isCancelled)
             // 整夹都是有声:内存里按书架的章节顺序排(`LibraryFolderTrackOrder.shelfOrderedIDs`),那要整首歌。
             if case .trackOrder = order, entries.count > 1, !spokenWordSongIDs.isEmpty,
                entries.allSatisfy({ spokenWordSongIDs.contains($0.song.id) }) {
-                guard rowids.count <= songLimit else { return nil }
-                entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
+                if rowids.count <= songLimit {
+                    entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
+                } else {
+                    spokenWordSongIDs = []
+                }
             }
         } else {
-            guard rowids.count <= songLimit else { return nil }
+            if rowids.count > songLimit, case .sorted(let listOrder) = order {
+                if listOrder.criterion == .genre {
+                    return try catalog.folderGenreOrdered(
+                        in: nodeID, scope: scope, index: index, ascending: listOrder.isAscending, isCancelled: isCancelled
+                    )
+                }
+                return try LibrarySongListFolderOrder.orderedByCatalog(
+                    rowids, sourceID: nodeID.sourceID, order: listOrder, catalog: catalog, isCancelled: isCancelled
+                )
+            }
             entries = try wholeSongs(rowids, catalog: catalog, isCancelled: isCancelled)
         }
         if isCancelled() { throw CancellationError() }

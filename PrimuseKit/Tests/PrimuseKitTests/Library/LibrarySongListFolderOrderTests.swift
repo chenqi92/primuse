@@ -5,7 +5,7 @@ import Testing
 /// 歌曲页「目录」版式的文件夹在曲库目录上排(`LibrarySongListFolderOrder`,6c 单元 4 U9b):每个节点、自己的歌与整棵子树、
 /// 曲目顺序与列表的每一种排序(两个方向)、空的与带值的排序值,都与模型在内存里时页面给的
 /// (整页列表 `SongListSnapshotBuilder` 排好、再按文件夹的成员筛,`LibraryFolderIndex.orderedSongIDs`)逐首相同;
-/// 行号与 id 一一对应;要整首歌而超过上限时答 nil。
+/// 行号与 id 一一对应;要整首歌而超过上限时由目录排行号,先后不变。
 @Suite("Songs page folder order from the catalog", .serialized)
 struct LibrarySongListFolderOrderTests {
     /// 再补上列表排序要比的那几列(时长、年份、码率、位深、服务端播放次数),各有相等与缺失的。
@@ -96,17 +96,18 @@ struct LibrarySongListFolderOrderTests {
         }
     }
 
-    @Test("Orders that need whole songs answer nil past the limit; folder-column orders and track order do not")
-    func songLimit() throws {
-        var library = LibraryFolderCatalogIndexTests.randomLibrary(seed: 5)
-        library.songs = Self.decorated(library.songs, seed: 5)
+    /// 以前按艺人、专辑这些排、文件夹又比上限大时答 nil,页面就一直转圈(整库歌曲模型已经不会再装进内存)。
+    @Test("Every order still answers past the limit, in the same order", arguments: Array(UInt64(3)...UInt64(8)))
+    func songLimit(seed: UInt64) throws {
+        var library = LibraryFolderCatalogIndexTests.randomLibrary(seed: seed)
+        library.songs = Self.decorated(library.songs, seed: seed)
         let temporary = try LibraryFolderCatalogIndexTests.makeCatalog(library)
         let built = try LibraryFolderIndexBuilder.build(
             sources: library.configured,
             catalog: LibraryFolderCatalogInput(catalog: temporary.catalog, kinds: nil, ordersSpokenWordLikeShelf: false)
         )
         let root = try #require(built.sourceNodeIDs.first { (built.rowids(in: $0, scope: .descendants)?.count ?? 0) > 3 })
-        let input = Self.sortValues(library.songs, seed: 5)
+        let input = Self.sortValues(library.songs, seed: seed)
         let expected = try LibrarySongListFolderOrder.ordered(
             in: root, scope: .descendants, index: built, listOrder: .playCountDescending, sortValues: input,
             catalog: temporary.catalog
@@ -121,10 +122,14 @@ struct LibrarySongListFolderOrderTests {
             in: root, scope: .descendants, index: built, listOrder: nil, catalog: temporary.catalog, songLimit: 3
         ) != nil)
         for order in LibrarySongSortOrder.allCases {
-            let answered = try LibrarySongListFolderOrder.ordered(
-                in: root, scope: .descendants, index: built, listOrder: order, catalog: temporary.catalog, songLimit: 3
+            let whole = try LibrarySongListFolderOrder.ordered(
+                in: root, scope: .descendants, index: built, listOrder: order, catalog: temporary.catalog
             )
-            #expect((answered == nil) == !LibrarySongListFolderOrder.readsFolderColumnsOnly(order), "\(order)")
+            let answered = try #require(try LibrarySongListFolderOrder.ordered(
+                in: root, scope: .descendants, index: built, listOrder: order, catalog: temporary.catalog, songLimit: 3
+            ))
+            #expect(answered.ids == whole?.ids, "\(order)")
+            #expect(try temporary.catalog.songIDs(rowids: answered.rowids) == answered.ids, "\(order): rowids line up")
         }
         #expect(throws: CancellationError.self) {
             try LibrarySongListFolderOrder.ordered(

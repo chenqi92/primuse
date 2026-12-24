@@ -46,6 +46,7 @@ final class ListeningIntentService {
     @ObservationIgnored private var refreshPauses: Set<HomeRecommendationPause> = []
     @ObservationIgnored private var settleRefresh: Task<Void, Never>?
     @ObservationIgnored private var deferredRefresh: Task<Void, Never>?
+    @ObservationIgnored private let lightingRetry = CatalogRetryTimer()
     @ObservationIgnored private var smartPlaylistCountTask: Task<Void, Never>?
     @ObservationIgnored private var smartPlaylistCountsKey: String?
     /// 上次点亮时停用着的音乐源。停用、重新启用是用户自己的操作,不等五分钟的节流,马上重数。
@@ -190,6 +191,7 @@ extension ListeningIntentService {
             }
             deferredRefresh?.cancel()
             deferredRefresh = nil
+            lightingRetry.cancel()
         } else if refreshPauses.remove(reason) != nil,
                   refreshPauses.isEmpty, let library {
             refreshAfterInteractionSettles(library: library)
@@ -249,6 +251,7 @@ extension ListeningIntentService {
         }
         deferredRefresh?.cancel()
         deferredRefresh = nil
+        lightingRetry.cancel()
         let mayUseSaved = availability == nil && !forcesNextCuration
         forcesNextRefresh = false
 
@@ -260,6 +263,7 @@ extension ListeningIntentService {
         let computesPersonal = Self.computesPersonalIntents
         let (releaseGeneration, parked) = (profileReleaseGeneration, parkedLighting)
         let startedAt = ProcessInfo.processInfo.systemUptime
+        let startedCPU = CatalogRetry.cpuTime()
         refreshTask = Task { @MainActor [weak self, weak library] in
             #if os(iOS)
             await UserScrollActivityMonitor.shared.waitUntilSettled(maximumHold: 3)
@@ -325,6 +329,14 @@ extension ListeningIntentService {
             guard let self else { return }
             self.refreshTask = nil
             let result = Task.isCancelled || !self.refreshPauses.isEmpty ? nil : computed
+            if result != nil {
+                self.lightingRetry.succeeded()
+            } else if self.availability == nil, !Task.isCancelled, self.refreshPauses.isEmpty {
+                // 曲库这一次没读出来、首页还摆着占位:隔一会儿再点亮,不等曲库下一次变化。
+                self.lightingRetry.failed(cost: CatalogRetry.cpuTime() - startedCPU) { [weak self] in
+                    if let self, let library = self.library { self.refresh(library: library) }
+                }
+            }
             if let result {
                 parked.finishedWalkWasUsed()
                 self.countedDisabledSourceIDs = asOf.disabled
@@ -793,12 +805,14 @@ extension ListeningIntentService {
         }
     }
 
-    /// 「查看歌曲」:按曲库顺序列出匹配的歌(最多 `songListLimit` 首)和总数。
-    func matchingSongIDs(for intent: ListeningIntent, library: MusicLibrary) async -> (ids: [String], total: Int) {
+    /// 「查看歌曲」:按曲库顺序列出匹配的歌(最多 `songListLimit` 首)和总数。曲库这会儿读不出来时为 nil,不当成没有歌。
+    func matchingSongIDs(for intent: ListeningIntent, library: MusicLibrary) async -> (ids: [String], total: Int)? {
         switch intent.source {
         case .smartPlaylist(let playlistID):
             guard let smart = library.smartPlaylists.first(where: { $0.id == playlistID }) else { return ([], 0) }
-            let ids = await SmartPlaylistEngine.matchedSongIDs(smart, in: library, history: .shared)
+            guard let ids = await SmartPlaylistEngine.matchedSongIDsReportingFailure(smart, in: library, history: .shared) else {
+                return nil
+            }
             return (Array(ids.prefix(Self.songListLimit)), ids.count)
         case .builtIn, .scene, .personal:
             let entries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
@@ -810,9 +824,9 @@ extension ListeningIntentService {
             } else {
                 reader = await library.catalogReaderCaughtUp()
             }
-            guard let reader else { return ([], 0) }
+            guard let reader else { return nil }
             do {
-                return try await reader.read { catalog in
+                return try await reader.read { catalog -> (ids: [String], total: Int) in
                     guard let matched = try ListeningIntentEngine.matchingSongIDs(
                         for: intent, catalog: catalog, scope: .visibleMusic,
                         history: Self.history(entries, now: now), limit: limit
@@ -822,7 +836,7 @@ extension ListeningIntentService {
                 }
             } catch {
                 plog("🎯 Listening intent songs catalog read failed (\(error))")
-                return ([], 0)
+                return nil
             }
         }
     }

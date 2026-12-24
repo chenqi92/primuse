@@ -286,6 +286,34 @@ final class SpokenWordCatalogShelfTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "progress while released")
     }
 
+    /// 目录说可读、这一次却没读出书架:占位期间离开再回来、曲库再没有变化,也会自己读出来(以前占位一直不消失)。
+    func testAShelfThatCouldNotBeReadSettlesAfterLeavingAndComingBack() async throws {
+        let songs = Self.shelfFixture(prefix: "shelf-retry")
+        let (library, _) = try makeLaunchedTwin("shelf-retry", songs: songs)
+        await assertShadowMatches(library, "fixture")
+        let expected = await expected(from: library)
+        _ = try await releaseForReal(library)
+        let catalog = try XCTUnwrap(library.catalogHost)
+        catalog.mirror.setReadable(false)
+        defer { catalog.mirror.setReadable(true) }
+        try await waitUntil("the catalog goes away") { !catalog.revisions.isReadable }
+        catalog.revisions.setReadable(true)
+
+        let model = SpokenWordBooksModel()
+        let first = try host(Color.clear.spokenWordBooksRefresh(.books, model: model).environment(library))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(model.isSettled, "could not be read is not an empty shelf")
+        unhost(first)
+
+        let back = try host(Color.clear.spokenWordBooksRefresh(.books, model: model).environment(library))
+        defer { unhost(back) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(model.isSettled)
+        catalog.mirror.setReadable(true)
+        try await waitUntil("the shelf settles by itself") { model.isSettled }
+        XCTAssertEqual(model.snapshot.activeEntries.map(\.book), expected.books)
+    }
+
     /// 播客页「在本页里找」在模型不在内存里时由后台按目录找。
     private func assertCatalogFind(_ library: MusicLibrary, _ step: String) async throws {
         for (text, matches) in [("Local Episode 2", true), ("zz-no-such-episode", false)] {

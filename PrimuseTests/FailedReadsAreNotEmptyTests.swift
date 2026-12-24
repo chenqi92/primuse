@@ -55,6 +55,95 @@ final class FailedReadsAreNotEmptyTests: XCTestCase {
     private typealias SongList = LibraryCatalogBrowseList<LibrarySongListQuery, String>
     private var query: LibrarySongListQuery { LibrarySongListQuery(.sorted(.title, .visibleMusic)) }
 
+    // MARK: 共同的规矩:没读出来就再读,页面走了就停
+
+    func testAReadThatCouldNotAnswerIsRepeatedUntilItDoes() async {
+        var reads = 0
+        var waits: [Int] = []
+        let value = await CatalogRetry.untilAnswered(delay: { failures, _ in waits.append(failures); return .milliseconds(5) }) { () -> [String]? in
+            reads += 1
+            return reads < 4 ? nil : []
+        }
+        XCTAssertEqual(value, [], "an empty answer is an answer")
+        XCTAssertEqual(reads, 4)
+        XCTAssertEqual(waits, [1, 2, 3], "the delay grows with every failed read")
+    }
+
+    @MainActor
+    private final class Counter {
+        var value = 0
+        var waits: [Int] = []
+    }
+
+    func testAPageThatWentAwayGetsNoAnswerAndReadsAgainWhenItComesBack() async {
+        let reads = Counter()
+        let left = Task { @MainActor in
+            await CatalogRetry.untilAnswered(delay: { _, _ in .seconds(60) }) { () -> Int? in
+                reads.value += 1
+                return nil
+            }
+        }
+        await waitUntil { reads.value == 1 }
+        left.cancel()
+        let nothing = await left.value
+        XCTAssertNil(nothing)
+        XCTAssertEqual(reads.value, 1, "no read after the page is gone")
+
+        // 读完之前页面已经走了:结果不能用(读的可能是别的页面的内容)。
+        let late = Task { @MainActor in
+            await CatalogRetry.untilAnswered { () -> Int? in
+                try? await Task.sleep(for: .seconds(5))
+                return 1
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(20))
+        late.cancel()
+        let discarded = await late.value
+        XCTAssertNil(discarded)
+
+        let back = await CatalogRetry.untilAnswered { () -> Int? in 7 }
+        XCTAssertEqual(back, 7)
+    }
+
+    /// 自己跟着目录刷新的首页、计数、流派:没读出来就再刷新,间隔越来越长;页面走了(取消)不再刷新,读到了从头数。
+    func testAFailedRefreshIsScheduledAgainUntilThePageLeaves() async {
+        let refreshes = Counter()
+        let timer = CatalogRetryTimer { failures, _ in refreshes.waits.append(failures); return .milliseconds(10) }
+        func refresh() {
+            refreshes.value += 1
+            if refreshes.value < 3 { timer.failed(cost: .zero, then: refresh) } else { timer.succeeded() }
+        }
+        timer.failed(cost: .zero, then: refresh)
+        await waitUntil { refreshes.value == 3 }
+        XCTAssertEqual(refreshes.waits, [1, 2, 3])
+
+        timer.failed(cost: .zero, then: refresh)
+        timer.cancel()
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(refreshes.value, 3, "the page is gone")
+        XCTAssertEqual(refreshes.waits, [1, 2, 3, 1], "a read that worked starts the delays over")
+    }
+
+    /// 没读出来的那一次花了多少处理器时间要交给间隔(整库的读隔得久);只是等着的不算。
+    func testTheNextAttemptKnowsWhatTheFailedReadCost() async {
+        var costs: [Duration] = []
+        var reads = 0
+        _ = await CatalogRetry.untilAnswered(delay: { _, cost in costs.append(cost); return .milliseconds(1) }) { () -> Int? in
+            reads += 1
+            guard reads < 3 else { return reads }
+            if reads == 1 {
+                let until = CatalogRetry.cpuTime() + .milliseconds(120)
+                while CatalogRetry.cpuTime() < until {}
+            } else {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            return nil
+        }
+        XCTAssertEqual(costs.count, 2)
+        XCTAssertGreaterThanOrEqual(costs.first ?? .zero, .milliseconds(120))
+        XCTAssertLessThan(costs.last ?? .seconds(9), .milliseconds(700), "a read that only waited cost next to nothing")
+    }
+
     // MARK: F1: album grid list
 
     func testFailedReadRetriesByItselfAndRecoversWhenTheCatalogCanAnswer() async throws {
@@ -92,6 +181,51 @@ final class FailedReadsAreNotEmptyTests: XCTestCase {
         XCTAssertEqual(list.model?.count, 5)
         XCTAssertFalse(list.hasGivenUp)
         XCTAssertNil(list.failedKey)
+    }
+
+    /// 页面上没有重试可点的列表(发行日期、编辑收藏、CarPlay 选内容):没读出来就一直隔一段再读,不停在加载占位上。
+    func testAListWithoutARetryButtonKeepsReadingUntilItIsAnswered() async throws {
+        let box = CatalogBox()
+        let reader = LibraryCatalogReader(catalog: { box.get() })
+        let list = SongList()
+        list.update("k", reader: reader, revisions: nil, query: query)
+        await waitUntil { list.failedKey == "k" }
+        XCTAssertEqual(list.failedKey, "k")
+        XCTAssertFalse(list.hasGivenUp, "nobody can tap retry, so it never stops asking")
+
+        box.set(try makeCatalog())
+        await waitUntil { list.model != nil }
+        XCTAssertEqual(list.model?.count, 5)
+        XCTAssertNil(list.failedKey)
+        list.reset()
+    }
+
+    /// 没读出来就离开了:看不见的时候不重读,回来同一组条件马上再读(不认成「这组条件读过了」)。
+    func testAListWithoutARetryButtonStopsReadingWhileItsPageIsAway() async throws {
+        let box = CatalogBox()
+        let reader = LibraryCatalogReader(catalog: { box.get() })
+        let list = SongList()
+        list.update("k", reader: reader, revisions: nil, query: query)
+        await waitUntil { list.failedKey == "k" }
+        list.pageLeft()
+        box.set(try makeCatalog())
+        try await Task.sleep(for: .milliseconds(2_500))
+        XCTAssertNil(list.model, "nothing is read while the page is not on screen")
+        XCTAssertNil(list.failedKey)
+
+        list.update("k", reader: reader, revisions: nil, query: query)
+        await waitUntil { list.model != nil }
+        XCTAssertEqual(list.model?.count, 5)
+
+        // 还在读的时候离开、离开以后才没读出来:也不再重读。
+        let empty = CatalogBox()
+        let other = SongList()
+        other.update("k", reader: LibraryCatalogReader(catalog: { empty.get() }), revisions: nil, query: query)
+        other.pageLeft()
+        await waitUntil { other.failureCount == 1 }
+        XCTAssertNil(other.failedKey)
+        list.reset()
+        other.reset()
     }
 
     func testAnOldFailureDoesNotBlockReadingThatKeyAgainLater() async throws {

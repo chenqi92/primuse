@@ -10,19 +10,21 @@ import AppKit
 ///
 /// 按排序与范围持有一个 `LibraryListModel`(整列行号,按页物化),外加页头要的计数。换排序、
 /// 换来源时新的一份取好之前照旧显示上一份,与内存路径「新快照排好之前显示旧顺序」一致。
-/// 目录读失败时记下那个键,页面退回内存路径(`failedKey`)。
+/// 目录读失败时记下那个键(`failedKey`),隔一会儿自己放开、页面再取一次。
 @MainActor
 @Observable
 final class SongListCatalogList {
 
     private var current: Entry?
     private(set) var summary: Summary?
-    /// 这个键在目录上取失败了;页面对这个键走内存路径。
+    /// 这个键刚才在目录上没取出来,正等着再取(见 `retryLater`)。
     private(set) var failedKey: Key?
     /// 换过一份列表就加一。
     private(set) var swapRevision = 0
 
     @ObservationIgnored private var pending: Entry?
+    /// 有几处在等 `pending` 取好。
+    @ObservationIgnored private var pendingWaiters = 0
     @ObservationIgnored private var summaryBaseScope: LibrarySongScope?
     @ObservationIgnored private var summaryListScope: LibrarySongScope?
     @ObservationIgnored private var reader: LibraryCatalogReader?
@@ -34,13 +36,30 @@ final class SongListCatalogList {
     @ObservationIgnored private(set) var selectionIDs: [String]?
     @ObservationIgnored private var selectionTask: Task<Void, Never>?
     @ObservationIgnored private var wantsSelectionIDs = false
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var failureCount = 0
+    @ObservationIgnored private let retryDelay: @Sendable (Int) -> Duration
     /// 多选用的 id 取好之后回调(页面拿它修剪已选项)。
     @ObservationIgnored var selectionIDsDidLoad: (@MainActor ([String]) -> Void)?
 
-    init() {}
+    init(retryDelay: @escaping @Sendable (Int) -> Duration = { LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: $0) }) {
+        self.retryDelay = retryDelay
+    }
 }
 
 extension SongListCatalogList {
+    /// 没读出来不是「没有歌」:隔一会儿放开这个键,页面看到它又能用了就再取一次。
+    private func retryLater(_ key: Key) {
+        failedKey = key
+        failureCount += 1
+        retryTask?.cancel()
+        retryTask = Task { [weak self, delay = retryDelay(failureCount)] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.failedKey == key else { return }
+            self.failedKey = nil
+        }
+    }
+
     struct Key: Equatable, Sendable {
         let order: LibrarySongSortOrder
         /// 列表的范围(Mac 选了来源筛选时只是那一个源)。
@@ -180,6 +199,8 @@ extension SongListCatalogList {
     func prepare(key: Key, host: LibraryCatalogHost) async -> Bool {
         attach(host)
         if current?.key == key { return true }
+        // 还没轮到就被取代的那一次不去读:紧跟着的那一次会读。
+        guard !Task.isCancelled else { return false }
         if pending?.key != key {
             #if os(macOS)
             // Mac 的查找框每敲一个字就变(iOS 那边页面已经等停手才换词):停一小会儿再扫目录。
@@ -192,24 +213,31 @@ extension SongListCatalogList {
                 if current?.key == key { return true }
             }
             #endif
-            pending?.model.deactivate()
+            cancelPending()
             let model = host.songList(key.content, find: key.find, sourceRanking: SongListCatalogPolicy.sourceRanking)
             model.activate()
             pending = Entry(key: key, model: model)
         }
+        guard let waited = pending?.model else { return false }
+        pendingWaiters += 1
         while let entry = pending, entry.key == key, entry.model.isLoading {
             do {
                 try await Task.sleep(for: .milliseconds(16))
             } catch {
+                // 等的人走了:没有别人在等的那一份不留着,不然回来时当成「正在取」,谁也不去换上它。
+                if pending?.model === waited {
+                    pendingWaiters -= 1
+                    if pendingWaiters == 0 { cancelPending() }
+                }
                 return false
             }
         }
+        if pending?.model === waited { pendingWaiters -= 1 }
         guard let entry = pending, entry.key == key else { return current?.key == key }
         if let error = entry.model.lastError {
             plog("📚 catalog song list failed order=\(key.order.rawValue): \(error)")
-            entry.model.deactivate()
-            pending = nil
-            failedKey = key
+            cancelPending()
+            retryLater(key)
             return false
         }
         if summaryBaseScope != key.baseScope || summaryListScope != key.scope {
@@ -219,6 +247,8 @@ extension SongListCatalogList {
         if let prev = current, prev.model !== entry.model { prev.model.deactivate() }
         current = entry
         pending = nil
+        pendingWaiters = 0
+        failureCount = 0
         if failedKey != nil { failedKey = nil }
         swapRevision &+= 1
         rowModels.removeAll()
@@ -238,6 +268,7 @@ extension SongListCatalogList {
     func cancelPending() {
         pending?.model.deactivate()
         pending = nil
+        pendingWaiters = 0
     }
 
     /// 目录不可读了:全部放掉。
@@ -249,6 +280,7 @@ extension SongListCatalogList {
         summaryBaseScope = nil
         summaryListScope = nil
         failedKey = nil
+        retryTask?.cancel()
         summaryTask?.cancel()
         selectionTask?.cancel()
         selectionIDs = nil
@@ -465,6 +497,14 @@ enum SongListCatalogPolicy {
         case .downloaded:
             return false
         }
+    }
+
+    /// 这次取列表算不算用户换的排序。换排序时列表的键跟着变,同一轮更新里紧接着会再来取一次、不带「用户换的」:
+    /// 排的还是用户正在等的那个顺序(`sortingBy`),就仍算那一次,进度提示不收掉。
+    static func isUserSort(
+        requested: Bool, order: LibrarySongSortOrder, sortingBy waiting: LibrarySongSortOrder?
+    ) -> Bool {
+        requested || waiting == order
     }
 
     /// 「来源」排序的排名:Mac 的内存排序带着源名,按源名;iOS 的内存排序值是空的(`songListSortValues`),

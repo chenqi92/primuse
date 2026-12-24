@@ -99,14 +99,12 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
         store.add(MusicSource(id: Self.sourceA, name: "Music", type: .webdav))
         let model = HomeDiscoveryModel()
-        let services = AppServices.shared
         func screen(covered: Bool) -> some View {
-            NavigationStack { HomeFolderBrowser(showsInlineBack: true) }
-                .environment(model).environment(library).environment(store)
-                .environment(services.playerService).environment(services.sourceManager)
-                .environment(services.scanService).environment(services.themeService)
-                .environment(\.scenePhase, .active)
-                .environment(\.playerCoversContent, covered)
+            withFolderPageServices(
+                NavigationStack { HomeFolderBrowser(showsInlineBack: true) }, model: model, library: library, sources: store
+            )
+            .environment(\.scenePhase, .active)
+            .environment(\.playerCoversContent, covered)
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -125,6 +123,21 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertNotNil(model.index?.nodeID(containingSongID: "return-blue-1"))
     }
 
+    /// 目录页连同它列出的歌曲行要的服务,和 App 里注入的一样:少一个,行一出现测试进程就退出。
+    private func withFolderPageServices(
+        _ page: some View, model: HomeDiscoveryModel, library: MusicLibrary, sources: SourcesStore
+    ) -> some View {
+        let services = AppServices.shared
+        return page
+            .environment(model).environment(library).environment(sources)
+            .environment(services.playerService).environment(services.sourceManager)
+            .environment(services.scanService).environment(services.themeService)
+            .environment(services.batchRemoval).environment(services.metadataBackfill)
+            .environment(services.scraperService).environment(services.scraperSettingsStore)
+            .environment(services.musicIntelligence).environment(services.playbackSettingsStore)
+            .environment(services.coverTintProvider)
+    }
+
     /// 停在目录页退到后台再回来:页面用的索引留着,回来不清空、不整库重建。后台的内存告警照样放,回前台页面自己重建;
     /// 离开目录页后退后台照旧放。
     func testFolderPageKeepsItsIndexThroughTheBackground() async throws {
@@ -133,24 +146,28 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
         store.add(MusicSource(id: Self.sourceA, name: "Music", type: .webdav))
         let model = HomeDiscoveryModel()
-        let services = AppServices.shared
         let folder = LibraryFolderNodeID(sourceID: Self.sourceA, kind: .source, normalizedRelativePath: "")
         func screen(_ phase: ScenePhase, showsFolder: Bool = true) -> some View {
-            NavigationStack {
-                if showsFolder { HomeFolderBrowser(nodeID: folder) } else { Color.clear }
-            }
-            .environment(model).environment(library).environment(store)
-            .environment(services.playerService).environment(services.sourceManager)
-            .environment(services.scanService).environment(services.themeService)
+            withFolderPageServices(
+                NavigationStack {
+                    if showsFolder { HomeFolderBrowser(nodeID: folder) } else { Color.clear }
+                },
+                model: model, library: library, sources: store
+            )
             .environment(\.scenePhase, phase)
             .environment(\.playerCoversContent, false)
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
+        let previous = scene.keyWindow
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
         let controller = UIHostingController(rootView: screen(.active))
         window.rootViewController = controller
-        window.isHidden = false
-        defer { unhost(window) }
+        window.makeKeyAndVisible()
+        defer {
+            AccessibilityTreeForTests.tearDown(window)
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
         func move(through phases: [ScenePhase]) {
             for phase in phases {
                 controller.rootView = screen(phase)
@@ -158,6 +175,15 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
             }
         }
         try await waitUntil("the folder page loads", timeout: .seconds(4)) { model.index?.node(withID: folder) != nil }
+        // 歌曲行真画出来了才往下走:行还没出现就结束的话,缺哪个服务都看不出来。
+        let titles = Self.fixture(prefix: "background").filter { $0.sourceID == Self.sourceA }.map(\.title)
+        try await waitUntil("the folder page lists its songs") {
+            window.layoutIfNeeded()
+            return AccessibilityTreeForTests.first(in: window) { element in
+                guard let label = element.accessibilityLabel else { return false }
+                return titles.contains { label.contains($0) }
+            } != nil
+        }
         let shown = try XCTUnwrap(model.index)
 
         move(through: [.inactive, .background])
@@ -457,6 +483,87 @@ final class HomeFolderBrowserReleasedTests: LibraryReadyCatalogFixture {
         HomeFolderSongs.selectBatch(in: node, index: index, library: library) { batch.value = $0 }
         try await Task.sleep(for: .seconds(1))
         XCTAssertNil(batch.value, "the album metadata sheet is not opened")
+    }
+
+    /// 打开文件夹时目录暂时答不了:页面转圈,目录能答了就排出来,不用等下一次目录变化;途中离开(任务取消)不算答过,
+    /// 回来重新排,排好的不再转圈。
+    func testAnOpenedFolderWaitsForTheCatalogAndReadsAgainAfterLeaving() async throws {
+        let prefix = "folder-wait"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let index = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
+        let node = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-blue-1"))
+        let model = HomeDiscoveryModel()
+        model.bindLibrary(library)
+        let list = HomeFolderSongList()
+        // 索引还没建好:不记成「这个文件夹是空的」。
+        await list.refresh(HomeFolderSongList.key(nodeID: node, order: .trackOrder, model: model, library: library),
+                           model: model, library: library)
+        XCTAssertNil(list.nodeID)
+        XCTAssertTrue(list.isPending(node, hasIndex: true), "not an empty folder in the frame the index arrives")
+        model.publish(
+            index: index, songs: [:], covers: [:],
+            request: HomeDiscoveryModel.Request(collection: 0, playlists: 0, hierarchy: 0, names: 0, sources: []),
+            metadataToken: UUID(), directoryNames: [:], spokenWordSongIDs: library.spokenWordSongIDs
+        )
+        let key = HomeFolderSongList.key(nodeID: node, order: .trackOrder, model: model, library: library)
+        let revisions = try XCTUnwrap(library.catalogHost?.revisions)
+        revisions.setReadable(false)
+        defer { revisions.setReadable(true) }
+
+        let left = Task { await list.refresh(key, model: model, library: library) }
+        try await waitUntil("the folder is loading") { list.isPending(node) }
+        left.cancel()
+        await left.value
+        XCTAssertTrue(list.ids(for: node).isEmpty)
+        XCTAssertTrue(list.isPending(node), "leaving is not an answer: not shown as an empty folder")
+
+        let back = Task { await list.refresh(key, model: model, library: library) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(list.isPending(node))
+        revisions.setReadable(true)
+        await back.value
+        XCTAssertFalse(list.isPending(node), "the spinner ends")
+        XCTAssertFalse(list.ids(for: node).isEmpty)
+    }
+
+    /// 扫描期间目录一直在变:正在排的那一次不因此重来(页面的键停住),排完先显示,再按最新的补一次。
+    func testAFolderBeingSortedIsNotStartedOverByEveryCatalogChange() async throws {
+        let prefix = "folder-scan"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let index = LibraryHubPinsReleasedTests.memoryFolderIndex(library)
+        let node = try XCTUnwrap(index.nodeID(containingSongID: "\(prefix)-blue-1"))
+        let model = HomeDiscoveryModel()
+        model.bindLibrary(library)
+        model.publish(
+            index: index, songs: [:], covers: [:],
+            request: HomeDiscoveryModel.Request(collection: 0, playlists: 0, hierarchy: 0, names: 0, sources: []),
+            metadataToken: UUID(), directoryNames: [:], spokenWordSongIDs: library.spokenWordSongIDs
+        )
+        let list = HomeFolderSongList()
+        let revisions = try XCTUnwrap(library.catalogHost?.revisions)
+        let key = list.pageKey(nodeID: node, order: .trackOrder, model: model, library: library)
+        XCTAssertEqual(key, HomeFolderSongList.key(nodeID: node, order: .trackOrder, model: model, library: library))
+        // 目录这会儿答不了,这一次就停在「正在排」上。
+        revisions.setReadable(false)
+        defer { revisions.setReadable(true) }
+        let sorting = Task { await list.refresh(key, model: model, library: library) }
+        try await waitUntil("the folder is being sorted") { list.isPending(node) }
+
+        revisions.apply(.everything(revision: revisions.catalogRevision))
+        XCTAssertNotEqual(HomeFolderSongList.key(nodeID: node, order: .trackOrder, model: model, library: library), key)
+        XCTAssertEqual(list.pageKey(nodeID: node, order: .trackOrder, model: model, library: library), key,
+                       "a scan does not cancel the sort the page is waiting for")
+        XCTAssertNotEqual(list.pageKey(nodeID: node, order: .sorted(.title), model: model, library: library), key,
+                          "another order starts at once")
+
+        revisions.setReadable(true)
+        await sorting.value
+        XCTAssertFalse(list.isPending(node, hasIndex: true))
+        XCTAssertFalse(list.ids(for: node).isEmpty)
+        XCTAssertNotEqual(list.pageKey(nodeID: node, order: .trackOrder, model: model, library: library), key,
+                          "then the page asks for the newest content")
     }
 
     /// 超过 300 首的目录在同一份 `HomeFolderSongList` 内完整列出并按页物化,滚动或定位到 300 首之后预取目标页即可就地显示。

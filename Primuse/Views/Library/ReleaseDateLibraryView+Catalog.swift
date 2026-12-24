@@ -5,7 +5,7 @@ import PrimuseKit
 /// - 歌曲模型在内存里:照旧是 `ReleaseDateLibraryView`(内存里的专辑分组),一行不改。
 /// - 不在内存里而曲库目录答得出:从目录给同样的年代、年份、先后、计数与分布图(`ReleaseDateCatalogQuery`),
 ///   专辑按页物化,不装模型。
-/// - 目录答不了(读不了、读失败):显示加载并替这一页占用模型,装回来就是内存那一份 —— 不拿空数组说「没有专辑」。
+/// - 目录答不了(读不了、读失败):显示加载(已经有一份的照旧显示),读失败的由列表自己隔一段再读 —— 不拿空数组说「没有专辑」。
 struct ReleaseDatePage: View {
     @Environment(MusicLibrary.self) private var library
     @State private var catalogList = ReleaseDateCatalogList()
@@ -21,6 +21,7 @@ struct ReleaseDatePage: View {
                     findText: $findText, collapsedDecades: $collapsedDecades
                 )
                 .task(id: key) { updateCatalogList(key) }
+                .onDisappear { catalogList.pageLeft() }
             } else if library.catalogHost == nil, library.isReady {
                 ReleaseDateLibraryView()
             } else {
@@ -30,11 +31,10 @@ struct ReleaseDatePage: View {
         }
     }
 
-    /// 目录此刻给得出这一页;读失败的那组条件改走占用(见 `body`)。
+    /// 目录此刻给得出这一页。读失败不影响它:失败的那组条件由列表自己重读,眼前的一份先留着。
     private var catalogKey: ReleaseDateCatalogKey? {
         guard let host = library.catalogHost, host.revisions.isReadable else { return nil }
-        let key = ReleaseDateCatalogKey(find: findText.trimmingCharacters(in: .whitespacesAndNewlines))
-        return catalogList.failedKey == key ? nil : key
+        return ReleaseDateCatalogKey(find: findText.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func updateCatalogList(_ key: ReleaseDateCatalogKey) {

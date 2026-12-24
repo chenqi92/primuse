@@ -794,18 +794,24 @@ struct FavoriteCollectionEditor: View {
         }
     }
 
+    /// 目录答不了、没读出来时隔一会儿再来,不停在「正在加载」上;换了条件、关掉这一页时停。
     private func rebuildContent() async {
-        let fromTheCatalog = catalogCandidates.update(pins: selection.pins, query: searchText, library: library)
-        guard fromTheCatalog else { isBuilding = true; return }
+        isBuilding = true
+        guard let built = await library.untilTheCatalogAnswers({ await readContent() }) else { return }
+        content = built
+        isBuilding = false
+    }
+
+    private func readContent() async -> FavoriteCollectionEditorContent? {
+        guard catalogCandidates.update(pins: selection.pins, query: searchText, library: library) else { return nil }
         let query = searchText
         let currentPins = selection.pins
-        isBuilding = true
-        guard let listed = await library.playlistsOffTheMain(), !Task.isCancelled else { return }
+        guard let listed = await library.playlistsOffTheMain(), !Task.isCancelled else { return nil }
         let liked = FavoriteCollectionResolver.likedSongsPlaylist(in: library)
         let playlistsSnapshot = [liked] + listed.filter { $0.id != MusicLibrary.likedSongsPlaylistID }
         guard let songCounts = await library.songCountsOffTheMain(forPlaylists: playlistsSnapshot.map(\.id)),
-              !Task.isCancelled else { return }
-        let built = await Task.detached(priority: .userInitiated) {
+              !Task.isCancelled else { return nil }
+        return await Task.detached(priority: .userInitiated) {
             buildFavoriteCollectionEditorContent(
                 pins: currentPins,
                 albums: [],
@@ -815,9 +821,6 @@ struct FavoriteCollectionEditor: View {
                 query: query
             )
         }.value
-        guard !Task.isCancelled else { return }
-        content = built
-        isBuilding = false
     }
 
     private func playlistSubtitle(_ playlist: Playlist) -> String {

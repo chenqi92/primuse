@@ -62,20 +62,48 @@ extension View {
     }
 }
 
+/// 一块画面此刻该不该播动效:页面在屏幕上,而且场景在前台。
+/// 切到别的标签后页面还挂着,回到前台时它也会收到场景变化,不能只凭场景在前台就当成看得见。
+struct RenderingVisibility: Equatable {
+    private(set) var isOnScreen = false
+    private(set) var isSceneActive = false
+
+    var isVisible: Bool { isOnScreen && isSceneActive }
+
+    mutating func appear(sceneActive: Bool) {
+        isOnScreen = true
+        isSceneActive = sceneActive
+    }
+
+    mutating func disappear() { isOnScreen = false }
+
+    mutating func sceneChanged(active: Bool) { isSceneActive = active }
+}
+
 private struct RenderingVisibilityModifier: ViewModifier {
     let action: (Bool) -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @State private var visibility = RenderingVisibility()
 
     func body(content: Content) -> some View {
         #if os(macOS)
         content.background(MacRenderingVisibilityObserver(action: action))
         #else
         content
-            .onAppear { action(scenePhase == .active) }
-            .onChange(of: scenePhase) { _, phase in action(phase == .active) }
-            .onDisappear { action(false) }
+            .onAppear { report { $0.appear(sceneActive: scenePhase == .active) } }
+            .onChange(of: scenePhase) { _, phase in report { $0.sceneChanged(active: phase == .active) } }
+            .onDisappear { report { $0.disappear() } }
         #endif
     }
+
+    #if !os(macOS)
+    private func report(_ change: (inout RenderingVisibility) -> Void) {
+        var next = visibility
+        change(&next)
+        visibility = next
+        action(next.isVisible)
+    }
+    #endif
 }
 
 #if os(macOS)

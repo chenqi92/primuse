@@ -10,8 +10,10 @@ private final class MacHomeRefreshCoordinator {
     var computeTask: Task<Void, Never>?
     /// 上一次真正做完整库重算的时刻, 给资料库版本驱动的刷新做节流。
     var lastRefreshAt: Date?
+    let retry = CatalogRetryTimer()
 
     func cancelAll() {
+        retry.cancel()
         debounceTask?.cancel()
         computeTask?.cancel()
         debounceTask = nil
@@ -107,7 +109,6 @@ struct MacHomeView: View {
     final class Model {
         var snapshot = MacHomeDashboardSnapshot()
         var isPrepared = false
-        var needsSongModel = false
         @ObservationIgnored let spokenWordBooks = SpokenWordBooksModel()
         @ObservationIgnored let diagnostics = MacHomePerformanceDiagnostics()
         @ObservationIgnored var signature: DerivedSignature?
@@ -765,11 +766,10 @@ struct MacHomeView: View {
         refreshDerivedFromCatalog(signature: signature, refresh: refresh, startedAt: startedAt)
     }
 
-    /// 歌曲模型不在内存里(放掉了):从曲库目录读首页这几块(`MacHomeDashboardSnapshot.fromCatalog`),不装模型、
-    /// 不读整库数组;推荐先摆上一份(按 id 换成目录里的歌),再在目录建的特征表上算今天的(R2,与装着时相同)。目录这会儿不可读时留着上一份;
-    /// 读失败时首页替自己占用模型(`needsSongModel`),装回来后按整库数组重算。
+    /// 从曲库目录读首页这几块(`MacHomeDashboardSnapshot.fromCatalog`);推荐先摆上一份(按 id 换成目录里的歌),再在目录建的特征表上
+    /// 算今天的(R2)。目录这会儿不可读时留着上一份,变回可读时重算;读失败时隔一会儿再读,不停在骨架上。
     private func refreshDerivedFromCatalog(signature: DerivedSignature, refresh: Int, startedAt: TimeInterval) {
-        let diagnostics = model.diagnostics
+        let (diagnostics, startedCPU) = (model.diagnostics, CatalogRetry.cpuTime())
         guard let reader = library.readableCatalogReader else {
             diagnostics.mark("refresh_skip", "refresh=\(refresh) reason=catalog_unreadable")
             diagnostics.refreshStage = "idle"
@@ -789,7 +789,7 @@ struct MacHomeView: View {
             if diagnostics.refreshSequence == refresh { diagnostics.refreshStage = "idle" }
             guard var snapshot = result else {
                 refreshCoordinator.computeTask = nil
-                model.needsSongModel = true
+                refreshCoordinator.retry.failed(cost: CatalogRetry.cpuTime() - startedCPU) { refreshDerivedIfNeeded() }
                 return
             }
             // 推荐先摆这次进程里上一份;一份都没有(这次启动没装模型)时取存着的上一次那组(UB)。
@@ -799,7 +799,7 @@ struct MacHomeView: View {
             }
             model.snapshot = snapshot
             model.isPrepared = true
-            model.needsSongModel = false
+            refreshCoordinator.retry.succeeded()
             model.signature = signature
             model.recommendationSignature = signature
             diagnostics.mark("snapshot_ready", "refresh=\(refresh) source=catalog total_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - startedAt))")

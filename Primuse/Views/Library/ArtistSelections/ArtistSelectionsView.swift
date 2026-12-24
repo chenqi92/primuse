@@ -512,7 +512,7 @@ struct ArtistSelectionSongBrowser: View {
                 #endif
                 .padding(.horizontal)
             if let list, !list.isLoading {
-                if list.lastError != nil {
+                if list.lastError != nil, list.count == 0 {
                     Spacer()
                     Button("retry") { Task { await list.reload() } }
                     Spacer()

@@ -1450,7 +1450,7 @@ struct ListeningIntentSongsView: View {
     @Environment(MetadataBackfillService.self) private var backfill
     @State private var songIDs: [String] = [] // crash-pattern: allow song-id-collection-property bounded up to 1000 preview song IDs for an intent
     @State private var total = 0
-    @State private var isLoading = true
+    @State private var loadedIntentID: String? // 列出来的是哪个意图的;列过的回来时照旧摆着,在后台重列。
 
     private var service: ListeningIntentService { .shared }
 
@@ -1461,7 +1461,7 @@ struct ListeningIntentSongsView: View {
                 #if os(macOS)
                 if let onBack { macHeader(onBack: onBack) }
                 #endif
-                if isLoading {
+                if loadedIntentID != intent.id {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                         .padding(.top, 48)
@@ -1516,11 +1516,10 @@ struct ListeningIntentSongsView: View {
         }
         // 停用或重新启用音乐源时重新列一遍,停用的源里的歌不留在这里。
         .task(id: "\(intent.id)|\(library.disabledSourceIDs.sorted())") {
-            isLoading = true
-            let result = await service.matchingSongIDs(for: intent, library: library)
-            songIDs = result.ids
-            total = result.total
-            isLoading = false
+            guard let result = await library.untilTheCatalogAnswers({
+                await service.matchingSongIDs(for: intent, library: library)
+            }) else { return }
+            (songIDs, total, loadedIntentID) = (result.ids, result.total, intent.id)
         }
         #if os(iOS)
         .navigationTitle(service.title(for: intent))

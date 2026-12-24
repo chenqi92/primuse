@@ -524,7 +524,7 @@ struct HomeFolderBrowser: View {
     private var directSongIDs: [String] { songList.ids(for: currentNodeID) }
 
     private var directSongsKey: HomeFolderSongList.Key {
-        HomeFolderSongList.key(nodeID: currentNodeID, order: songOrder, model: model, library: library)
+        songList.pageKey(nodeID: currentNodeID, order: songOrder, model: model, library: library)
     }
 
     private func refreshDirectSongIDs(_ key: HomeFolderSongList.Key) async {
@@ -759,7 +759,7 @@ struct HomeFolderBrowser: View {
         folderBody
         .overlay {
             let empty = nodeID == nil ? children.isEmpty : (node?.displayedChildCount(in: model.index) ?? 0) == 0
-            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (empty && songList.isPending(nodeID)) {
+            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (empty && songList.isPending(nodeID, hasIndex: model.index != nil)) {
                 ProgressView()
             } else if empty && (node?.descendantSongCount ?? 0) == 0 {
                 ContentUnavailableView(
@@ -1052,7 +1052,7 @@ struct HomeFolderBrowser: View {
             viewportHeight: macListViewportHeight
         ))
         .overlay {
-            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (folders.isEmpty && songList.isPending(nodeID)) {
+            if (model.index == nil && !LibraryHubCatalogCountsModel.isKnownEmpty(library)) || (folders.isEmpty && songList.isPending(nodeID, hasIndex: model.index != nil)) {
                 ProgressView()
             } else if folders.isEmpty && songIDs.isEmpty {
                 ContentUnavailableView(

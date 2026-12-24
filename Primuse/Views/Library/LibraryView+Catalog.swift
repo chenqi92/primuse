@@ -110,6 +110,7 @@ final class GenreCatalogList {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var lastRefreshAt: ContinuousClock.Instant?
     @ObservationIgnored private var dirty = false
+    @ObservationIgnored private let retry = CatalogRetryTimer()
 
     init() {}
 }
@@ -153,9 +154,11 @@ extension GenreCatalogList {
         task?.cancel()
         task = nil
         dirty = false
+        retry.succeeded()
     }
 
     private func catalogDidChange() {
+        retry.cancel()
         guard task == nil else {
             dirty = true
             return
@@ -166,6 +169,7 @@ extension GenreCatalogList {
         task = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard !Task.isCancelled else { return }
+            let started = CatalogRetry.cpuTime()
             let didRead = await self?.refresh() ?? false
             guard let self, !Task.isCancelled else { return }
             self.task = nil
@@ -175,10 +179,13 @@ extension GenreCatalogList {
             if self.dirty {
                 self.dirty = false
                 self.catalogDidChange()
+            } else if !didRead, self.host?.revisions.isReadable == true {
+                self.retry.failed(cost: CatalogRetry.cpuTime() - started) { [weak self] in self?.catalogDidChange() }
             }
         }
     }
 
+    /// 读到了为 true。没读到(目录变回可读时会收到变化;可读却读失败的隔一会儿再读)时为 false。
     private func refresh() async -> Bool {
         guard let host, host.revisions.isReadable else { return false }
         do {
@@ -192,10 +199,12 @@ extension GenreCatalogList {
                 }
             }
             if genres != next { genres = next }
+            retry.succeeded()
+            return true
         } catch {
             plog("🏷️ catalog genres failed: \(error)")
+            return false
         }
-        return true
     }
 }
 

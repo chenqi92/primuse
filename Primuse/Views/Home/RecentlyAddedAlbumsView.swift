@@ -89,19 +89,22 @@ struct RecentlyAddedAlbumsView: View {
         #endif
         .task(id: "\(library.catalogHost?.revisions.everything ?? 0)-\(library.searchRevision)-\(showsExternalAlbums)") {
             let includesExternal = showsExternalAlbums
-            guard let reader = PlaybackCatalogAccess.reader(for: library) else {
-                isPrepared = true
-                return
-            }
-            let sorted: [Album] = (try? await reader.read { catalog -> [Album] in
-                let keys = try catalog.recentlyAddedAlbumBrowseKeys(
-                    scope: .visible, includingExternalSongs: includesExternal
-                ).keys
-                return try catalog.albums(keys: keys.prefix(LibraryScale.maxMaterializedRows), visibleCounts: true)
-            }) ?? []
-            guard !Task.isCancelled else { return }
+            guard let sorted = await library.untilTheCatalogAnswers({
+                await Self.read(library, includesExternal: includesExternal)
+            }) else { return }
             albums = sorted
             isPrepared = true
+        }
+    }
+
+    /// 曲库这会儿读不出来时为 nil:不当成没有专辑,也不拿空的换掉已经摆着的。
+    static func read(_ library: MusicLibrary, includesExternal: Bool) async -> [Album]? {
+        guard let reader = PlaybackCatalogAccess.reader(for: library) else { return nil }
+        return try? await reader.read { catalog -> [Album] in
+            let keys = try catalog.recentlyAddedAlbumBrowseKeys(
+                scope: .visible, includingExternalSongs: includesExternal
+            ).keys
+            return try catalog.albums(keys: keys.prefix(LibraryScale.maxMaterializedRows), visibleCounts: true)
         }
     }
 }

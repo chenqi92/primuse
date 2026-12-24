@@ -904,6 +904,8 @@ private struct SpinnerArc: View {
                 value: spin
             )
             .onAppear { spin = !reduceMotion }
+            // 归零后再回来才会重新转起来。
+            .onDisappear { spin = false }
     }
 }
 #endif

@@ -137,6 +137,22 @@ public enum LibraryIndexMaintenancePolicy {
         let doublings = min(max(waits, 1), 6) - 1
         return .seconds(min(60, 2 << doublings))
     }
+
+    /// The longest pause between two attempts at a read that keeps failing.
+    public static let catalogRetryMaximumDelay: Duration = .seconds(300)
+
+    /// The same pause for a page that asks again after a failed read, stretched
+    /// by what that read cost. Some of them walk the whole library (850,000
+    /// songs: a 24 s feature table, a 37 s pass over the intents); repeated
+    /// every minute at most, a read that keeps failing would run for a third
+    /// of the time. Twice the cost after the first failure and one step more
+    /// with each further one, so a single miss recovers soon.
+    public static func catalogUnavailableRetryDelay(afterWaits waits: Int, lastCost: Duration) -> Duration {
+        let standard = catalogUnavailableRetryDelay(afterWaits: waits)
+        guard lastCost > .zero else { return standard }
+        let scaled = min(lastCost, catalogRetryMaximumDelay) * (2 * min(max(waits, 1), 60))
+        return max(standard, min(scaled, catalogRetryMaximumDelay))
+    }
 }
 
 /// Serial, restartable work which must not extend a catalogue scan's lifetime.

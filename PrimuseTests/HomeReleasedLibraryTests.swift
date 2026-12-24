@@ -181,6 +181,103 @@ final class HomeReleasedLibraryTests: LibraryReleasedTwinTestCase {
         XCTAssertNotEqual(service.availability, first)
     }
 
+    /// 曲库说可读、这一次却没读出来:「最近添加的专辑」和意图的「查看歌曲」答 nil(页面接着转圈、隔一会儿再读),不答「没有」;
+    /// 首页的意图自己隔一会儿再点亮,不等曲库下一次变化 —— 以前一直停在占位上。
+    func testUnreadableHomePagesAreNotEmptyAndRecoverByThemselves() async throws {
+        let (library, _) = try makeLaunchedTwin("home-unreadable", songs: Self.fixture(prefix: "home-unreadable"))
+        await assertShadowMatches(library, "fixture")
+        let host = try XCTUnwrap(library.catalogHost)
+        let suite = "HomeUnreadable.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: ListeningIntentService.aiCurationKey)
+        let service = ListeningIntentService(defaults: defaults)
+        func settle(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        host.mirror.setReadable(false)
+        defer { host.mirror.setReadable(true) }
+        try await settle { !host.revisions.isReadable }
+        host.revisions.setReadable(true)
+
+        let albums = await RecentlyAddedAlbumsView.read(library, includesExternal: true)
+        XCTAssertNil(albums)
+        let songs = await service.matchingSongIDs(for: .builtIn(.anything), library: library)
+        XCTAssertNil(songs)
+        service.refresh(library: library)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(service.availability)
+
+        host.mirror.setReadable(true)
+        try await settle { service.availability != nil }
+        XCTAssertNotNil(service.availability, "lit without another library change")
+        let readAlbums = await RecentlyAddedAlbumsView.read(library, includesExternal: true)
+        XCTAssertFalse(try XCTUnwrap(readAlbums).isEmpty)
+        let readSongs = await service.matchingSongIDs(for: .builtIn(.anything), library: library)
+        XCTAssertGreaterThan(try XCTUnwrap(readSongs).total, 0)
+    }
+
+    /// 自由版首页的「全部」页算到一半就离开:不把算了一半(或一张都没有)的当成整组记住;回来重新算,给出整组。
+    func testALeftFreeformPageDoesNotKeepAHalfResolvedGroup() async throws {
+        let (library, _) = try makeLaunchedTwin("home-freeform", songs: Self.fixture(prefix: "home-freeform"))
+        await assertShadowMatches(library, "fixture")
+        let group = SmartPlaylistRuleGroup(rules: [], combinator: .and)
+        let entries = (1...3).map { index in
+            HomeFreeformCuratedEntry(id: "entry-\(index)", kind: .customRule, targetID: "custom-\(index)", title: "Shelf \(index)", ruleGroup: group)
+        }
+        let left = Task { @MainActor in
+            await HomeFreeformSliceDetailView.curatedItems(entries, sortOrder: .title, library: library)
+        }
+        left.cancel()
+        let nothing = await left.value
+        XCTAssertNil(nothing, "leaving is not an empty group")
+        let back = await HomeFreeformSliceDetailView.curatedItems(entries, sortOrder: .title, library: library)
+        XCTAssertEqual(back?.count, entries.count)
+    }
+
+    /// 启动时首页先摆出上次的样子,那会儿目录还读不了:自由版的一块读出来的空不当成「没有」(那样这一块就一直不见了),
+    /// 能读了再来给出内容;不读目录的内容照旧给。
+    func testAFreeformBlockIsNotEmptyBeforeTheCatalogCanBeRead() async throws {
+        let songs = Self.fixture(prefix: "home-block")
+        let (library, _) = try makeLaunchedTwin("home-block", songs: songs)
+        await assertShadowMatches(library, "fixture")
+        let host = try XCTUnwrap(library.catalogHost)
+        let store = RadioStationsStore(storeURL: FileManager.default.temporaryDirectory.appendingPathComponent("home-block-\(UUID().uuidString).json"))
+        let group = SmartPlaylistRuleGroup(rules: [], combinator: .and)
+        let added = HomeFreeformBlock(title: "Fresh", source: .dynamicFeed(.recentlyAddedSongs))
+        let curated = HomeFreeformBlock(title: "Shelf", source: .curatedGroup(entries: [
+            HomeFreeformCuratedEntry(id: "entry-1", kind: .customRule, targetID: "custom-1", title: "Shelf 1", ruleGroup: group),
+        ]))
+        func answer(_ block: HomeFreeformBlock, _ snapshot: HomeFreeformSnapshotContext = .init()) async -> HomeFreeformResolvedBlock? {
+            await HomeFreeformBlockSectionView.answer(block, library: library, snapshot: snapshot, books: nil, radioStore: store)
+        }
+        func settle(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertTrue(condition())
+        }
+        host.mirror.setReadable(false)
+        defer { host.mirror.setReadable(true) }
+        try await settle { library.isWaitingForTheCatalog }
+
+        let early = await answer(added)
+        XCTAssertNil(early, "nothing read yet is not \"no songs\"")
+        let earlyGroup = await answer(curated)
+        XCTAssertNil(earlyGroup, "a shelf is not \"0 songs\" either")
+        var saved = HomeFreeformSnapshotContext()
+        saved.recentlyAddedSongs = Array(songs.prefix(2))
+        let shown = await answer(added, saved)
+        XCTAssertEqual(shown?.items.count, 2, "what the saved home already has is shown at once")
+
+        host.mirror.setReadable(true)
+        try await settle { !library.isWaitingForTheCatalog }
+        let ready = await answer(added)
+        XCTAssertFalse(try XCTUnwrap(ready).items.isEmpty)
+        let readyGroup = await answer(curated)
+        XCTAssertEqual(readyGroup?.items.count, 1)
+    }
+
     /// 换了一次刷新(调用方的 Task 被取消)时,整库那一趟停下、抛 `CancellationError`,不交回半截的结果。
     /// 两条池读连接先被占着,取消落在这一趟排队等连接的时候;放开后它一开头就看到取消。
     /// 改之前:遍历看不到取消,照样走完整库、交回结果。

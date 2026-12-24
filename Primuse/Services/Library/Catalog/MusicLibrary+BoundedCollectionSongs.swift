@@ -262,13 +262,7 @@ extension MusicLibrary {
     /// 读到为止:目录暂时答不了时隔一段再读(间隔同 `retryWhenTheCatalogMayAnswer`);视图的 `.task(id:)` 换了键就
     /// 取消这一轮,取消时 nil。
     func untilTheCatalogAnswers<Value>(_ read: () async -> Value?) async -> Value? {
-        var waits = 0
-        while !Task.isCancelled {
-            if let songs = await read() { return Task.isCancelled ? nil : songs }
-            waits += 1
-            try? await Task.sleep(for: LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: waits))
-        }
-        return nil
+        await CatalogRetry.untilAnswered(read)
     }
 
     private func albumSongs(fromRows rows: [Song], albumID: String, pending: [String: LibrarySongOverlay.Lookup]) -> [Song] {
@@ -879,5 +873,82 @@ extension MusicLibrary {
             return [artist]
         }
         return []
+    }
+}
+
+/// 页面读曲库目录的共同规矩:没读出来(目录暂时答不了、读失败)不是答案,也不是值得记住的失败,隔一段再读,
+/// 直到读到,或者页面走了、换了要读的东西(任务取消,给 nil)。取消的读不当成读过,下次出现要重新读。
+/// 没读出来的那一次越费,隔得越久(参数:已经失败过几次、上一次花了多少),整库的读反复失败时手机不会一直发烫。
+@MainActor
+enum CatalogRetry {
+    static func untilAnswered<Value>(
+        delay: (Int, Duration) -> Duration = { LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: $0, lastCost: $1) },
+        _ read: () async -> Value?
+    ) async -> Value? {
+        var waits = 0
+        while !Task.isCancelled {
+            let started = cpuTime()
+            if let value = await read() { return Task.isCancelled ? nil : value }
+            waits += 1
+            try? await Task.sleep(for: delay(waits, cpuTime() - started))
+        }
+        return nil
+    }
+
+    /// 进程到此刻用掉的处理器时间,前后一减就是一次读花了多少。不用墙上时间:进程挂起、排队等连接也算进去的话,
+    /// 从后台回来的第一次重读要白等几分钟。
+    static func cpuTime() -> Duration {
+        .nanoseconds(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID))
+    }
+}
+
+/// 已经排好一份、只是曲库内容又变了时隔多久再排:至少攒 300 毫秒;一次要排好几秒的(整个源几十万首)按上一次的开销
+/// 拉长(`LibraryDerivedRefreshPolicy.catalogStatisticsInterval`),扫描每一两秒落一批时不会一直在排。
+struct CatalogResortPace {
+    static let minimum: Duration = .milliseconds(300)
+
+    let cost: Duration
+    var finishedAt = ContinuousClock.now
+
+    func wait(now: ContinuousClock.Instant = .now) -> Duration {
+        let interval = LibraryDerivedRefreshPolicy.catalogStatisticsInterval(minimum: Self.minimum, lastCost: cost)
+        return max(Self.minimum, finishedAt.advanced(by: interval) - now)
+    }
+}
+
+/// 自己跟着曲库目录刷新的模型(计数、流派、Mac 首页):一次没读出来就隔一会儿再刷新,不等下一次目录变化 ——
+/// 曲库不再变的话那一下永远不来,页面一直停在占位上。目录变了或读到了就取消等着的这一次。
+@MainActor
+final class CatalogRetryTimer {
+    private let delay: (Int, Duration) -> Duration
+    private var task: Task<Void, Never>?
+    private var failures = 0
+
+    init(
+        delay: @escaping (Int, Duration) -> Duration = { LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: $0, lastCost: $1) }
+    ) {
+        self.delay = delay
+    }
+
+    /// `cost`:没读出来的那一次花了多少处理器时间(`CatalogRetry.cpuTime`)。
+    func failed(cost: Duration, then refresh: @escaping @MainActor () -> Void) {
+        failures += 1
+        task?.cancel()
+        let wait = delay(failures, cost)
+        task = Task {
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            refresh()
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    func succeeded() {
+        cancel()
+        failures = 0
     }
 }

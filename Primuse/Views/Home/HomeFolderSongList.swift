@@ -23,7 +23,11 @@ final class HomeFolderSongList {
     private(set) var rows: LibraryListModel<LibrarySongListQuery>?
     /// 模型不在内存里时正在排、还没有这个文件夹的结果:页面先转圈,不画成空文件夹。
     private(set) var pendingNodeID: LibraryFolderNodeID?
+    /// 正在排的那一次(攒着等的不算);排的时候页面的键停在这一份上,见 `pageKey`。
+    private var sorting: Key?
     @ObservationIgnored private var publishedKey: Key?
+    /// 目录内容再变时隔多久重排一次。
+    @ObservationIgnored private var pace: CatalogResortPace?
 
     init() {}
 }
@@ -54,14 +58,26 @@ extension HomeFolderSongList {
         )
     }
 
+    /// 页面照哪个键取(`.task(id:)`)。正在排的时候目录又变过的不换键,排完再按最新的补一次:每变一次就取消重来的话,
+    /// 扫描期间大文件夹总也排不完,第一次打开一直转圈,后面的一直在白排。还没有这个文件夹的结果时,索引换了也先排完手上这一次。
+    func pageKey(
+        nodeID: LibraryFolderNodeID?, order: HomeFolderSongOrder, model: HomeDiscoveryModel, library: MusicLibrary
+    ) -> Key {
+        let latest = Self.key(nodeID: nodeID, order: order, model: model, library: library)
+        guard let sorting, sorting.nodeID == nodeID, sorting.order == order,
+              latest.index != nil, latest.index == sorting.index || self.nodeID != nodeID else { return latest }
+        return sorting
+    }
+
     /// Empty until the open folder's own list is ready, never the previous one's.
     func ids(for nodeID: LibraryFolderNodeID?) -> [String] {
         self.nodeID == nodeID ? ids : []
     }
 
-    /// 这个文件夹的歌还在排(第一次),页面上转圈。
-    func isPending(_ nodeID: LibraryFolderNodeID?) -> Bool {
-        nodeID != nil && pendingNodeID == nodeID && self.nodeID != nodeID
+    /// 这个文件夹的歌还在排(第一次),页面上转圈。`hasIndex`:索引已经有了,那就一定会排,排的任务还没跑起来的那一帧也算,
+    /// 不闪一下空文件夹。
+    func isPending(_ nodeID: LibraryFolderNodeID?, hasIndex: Bool = false) -> Bool {
+        nodeID != nil && (hasIndex || pendingNodeID == nodeID) && self.nodeID != nodeID
     }
 
     /// 第 `position` 行(从 0 起)那首:取按页物化的那一份,这一页还没到时是 nil。
@@ -77,21 +93,30 @@ extension HomeFolderSongList {
         rows?.prefetch(around: position)
     }
 
-    /// 排这个文件夹的歌并发布。答不了(目录读不了或任务取消)时保留原样。
+    /// 排这个文件夹的歌并发布。目录暂时答不了时隔一会儿再排(页面在转圈);任务取消时保留原样,回来重新排。
     func refresh(_ key: Key, model: HomeDiscoveryModel, library: MusicLibrary) async {
         guard let nodeID = key.nodeID, let index = model.index else {
-            publish(key, nodeID: key.nodeID, ids: [], rows: nil)
+            // 索引还没建好:不记成「这个文件夹是空的」,索引到了从头排(到了还没排好时 `isPending` 为真)。
+            publish(key, nodeID: nil, ids: [], rows: nil)
+            publishedKey = nil
             return
         }
         if key.revision == nil, let publishedKey, publishedKey.nodeID == nodeID, publishedKey.order == key.order {
             // 同一个文件夹、同一种顺序,只是这个源在目录里有改动:攒一攒再排(扫描、补全时一秒能写好几次)。
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            let wait = publishedKey.index == key.index ? pace?.wait() : nil
+            do { try await Task.sleep(for: wait ?? CatalogResortPace.minimum) } catch { return }
         }
         if self.nodeID != nodeID { pendingNodeID = nodeID }
-        guard let answer = await HomeFolderSongs.ordered(
-            in: nodeID, scope: .displayed, index: index, order: key.order,
-            spokenWordSongIDs: model.spokenWordSongIDs, library: library, wait: .page
-        ), !Task.isCancelled else { return }
+        sorting = key
+        defer { if sorting == key { sorting = nil } }
+        let started = CatalogRetry.cpuTime()
+        guard let answer = await library.untilTheCatalogAnswers({
+            await HomeFolderSongs.ordered(
+                in: nodeID, scope: .displayed, index: index, order: key.order,
+                spokenWordSongIDs: model.spokenWordSongIDs, library: library, wait: .page
+            )
+        }) else { return }
+        pace = CatalogResortPace(cost: CatalogRetry.cpuTime() - started)
         if self.nodeID == nodeID, ids == answer.ids, (rows != nil) == (answer.rowids != nil) {
             publishedKey = key
             pendingNodeID = nil

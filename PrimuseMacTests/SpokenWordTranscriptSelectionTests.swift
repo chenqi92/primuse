@@ -211,7 +211,9 @@ final class MacGenreLibraryViewRegressionTests: XCTestCase {
 
         host.layoutSubtreeIfNeeded()
         let loadDeadline = ContinuousClock.now + .seconds(5)
-        while renderedGenres != ["Jazz", "Rock"], ContinuousClock.now < loadDeadline {
+        // 列表画出来的那一拍,转圈可能还没从视图树里拆掉;给它同样的期限。
+        while renderedGenres != ["Jazz", "Rock"] || collectViewClasses(in: host).contains("NSProgressIndicator"),
+              ContinuousClock.now < loadDeadline {
             try await Task.sleep(for: .milliseconds(25))
             host.layoutSubtreeIfNeeded()
             window.displayIfNeeded()

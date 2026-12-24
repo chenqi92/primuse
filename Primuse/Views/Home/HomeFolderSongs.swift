@@ -30,19 +30,10 @@ extension HomeFolderSongs {
         do {
             let limit = max(catalogSongLimit, LibraryScale.maxMaterializedRows)
             let answer = try await reader.readCancellable { catalog, cancellation -> LibraryFolderCatalogSongOrder.Ordered? in
-                if let ordered = try LibraryFolderCatalogSongOrder.ordered(
+                try LibraryFolderCatalogSongOrder.ordered(
                     in: nodeID, scope: scope, index: index, order: order, spokenWordSongIDs: spokenWordSongIDs,
                     catalog: catalog, songLimit: limit, isCancelled: { cancellation.isCancelled }
-                ) {
-                    return ordered
-                }
-                if let listOrder = order.listOrder, listOrder.criterion == .genre {
-                    return try catalog.folderGenreOrdered(
-                        in: nodeID, scope: scope, index: index, ascending: listOrder.isAscending,
-                        isCancelled: { cancellation.isCancelled }
-                    )
-                }
-                return nil
+                )
             }
             guard let answer else { return nil }
             return Ordered(ids: answer.ids, rowids: answer.rowids)
@@ -137,5 +128,20 @@ extension HomeFolderSongs {
             start = end
         }
         return songs
+    }
+}
+
+extension HomeDiscoveryModel {
+    /// 页面还没有目录可画,第一份索引没建出来就得接着建。首页自己的索引被内存告警放掉后不算:有放掉前的卡片可画,
+    /// 不必马上重建(正开着的目录页要用,照样算)。
+    func awaitsFirstIndex(requiresIndex: Bool) -> Bool {
+        index == nil && (requiresIndex || !hasPublishedIndex)
+    }
+
+    /// 建索引的任务跟着哪些内容重来。第一份建好之前只跟音乐源:整库建一次要好几秒,扫描期间曲库每提交一批就取消重来,
+    /// 目录页会一直转圈,已经建了一半的也白做;建好之后全都跟,差的那点马上补上。
+    func rebuildContent(_ request: Request, requiresIndex: Bool) -> Request {
+        guard awaitsFirstIndex(requiresIndex: requiresIndex) else { return request }
+        return Request(collection: 0, playlists: 0, hierarchy: 0, names: 0, sources: request.sources)
     }
 }

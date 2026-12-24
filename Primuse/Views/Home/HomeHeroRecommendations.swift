@@ -229,7 +229,7 @@ struct HomeHeroRecommendationSection: View {
                 ContentUnavailableView("library_recommendations_empty_title", systemImage: "sparkles")
             } else if content == .albums && albums.isEmpty {
                 if !isInteractive || catalog.albums.isLoading || catalog.albums.revision == 0 {
-                    HomeHeroFeaturedSkeleton(metrics: metrics)
+                    LoadingSkeletonGroup { HomeHeroFeaturedSkeleton(metrics: metrics) }
                 } else {
                     ContentUnavailableView("library_recommendations_empty_title", systemImage: "sparkles")
                 }
@@ -324,7 +324,7 @@ private struct HomeHeroRecommendationRefresh: ViewModifier {
     @State private var handledRefreshRound = 0
 
     private var refreshKey: String {
-        "\(models.map { $0.theme.rawValue }.joined(separator: ","))#\(day)#\(refreshRound)#\(contentKind.rawValue)#\(songCount)#\(albumCount)#\(isEnabled && scenePhase == .active)#\(library.isReady)\(library.isUsable)#\(library.musicSongCount)#\(MusicDiscoveryEngine.catalogForYouRevision(library))#\(intelligence.settingsStore.revision)#\(intelligence.regionAvailability.revision)"
+        "\(models.map { $0.theme.rawValue }.joined(separator: ","))#\(day)#\(refreshRound)#\(contentKind.rawValue)#\(songCount)#\(albumCount)#\(isEnabled && scenePhase == .active)#\(library.isReady)\(library.isUsable)#\(HomeHeroRecommendationModel.catalogKey(for: models, in: library))#\(intelligence.settingsStore.revision)#\(intelligence.regionAvailability.revision)"
     }
 
     func body(content: Content) -> some View {
@@ -336,7 +336,7 @@ private struct HomeHeroRecommendationRefresh: ViewModifier {
                 let force = refreshRound != handledRefreshRound
                 for model in models {
                     guard !Task.isCancelled else { return }
-                    await model.refresh(
+                    await model.refreshUntilAnswered(
                         configuration: .init(content: contentKind, songCount: songCount, albumCount: albumCount),
                         library: library, intelligence: intelligence, force: force
                     )
@@ -595,7 +595,7 @@ struct HomeHeroCoverWallSection: View {
             if isInteractive && (PlaybackSurfaceCountsModel.musicSongCount(in: library) == 0 || (model.revision > 0 && !model.isLoading && items.isEmpty)) {
                 ContentUnavailableView("library_recommendations_empty_title", systemImage: "sparkles")
             } else if items.isEmpty {
-                HomeHeroCoverWallSkeleton(metrics: metrics)
+                LoadingSkeletonGroup { HomeHeroCoverWallSkeleton(metrics: metrics) }
             } else {
                 wall(items, queue: songs, count: content == .albums ? albums.count : songs.count)
             }

@@ -656,9 +656,9 @@ struct ArtistListView: View {
         macCatalogKey.flatMap { macCatalogArtists.resolvedModel(for: $0, host: library.catalogHost) }
     }
 
-    /// 目录那一份已经取到行号(与第一页),而且没有读错。读错时这一页照旧用内存模型。
+    /// 目录那一份已经取到行号(与第一页)。后来有一次没读出来的照旧显示手上这一份,由列表自己再读。
     private var showsCatalogArtistList: Bool {
-        guard let model = catalogArtistList, !model.isLoading, model.lastError == nil else { return false }
+        guard let model = catalogArtistList, !model.isLoading, model.lastError == nil || model.count > 0 else { return false }
         return model.count == 0 || model.item(at: 0) != nil
     }
 

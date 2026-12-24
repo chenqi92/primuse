@@ -191,8 +191,10 @@ final class LibraryListModel<Query: LibraryListQuery> {
     private(set) var isLoading = true
     /// 行号整体换过就加一(滚动位置、选择据此对账)。
     private(set) var listGeneration: UInt64 = 0
-    /// 有新的一页物化好了就加一。
+    /// 有新的一页物化好了就加一。行不看它:行只看自己那一页,见 `item(at:)`。
     private(set) var loadedGeneration: UInt64 = 0
+    /// 已经给出去的内容可能旧了、又重新取过一遍就加一:有内容的行据此再要一次。
+    private var contentGeneration: UInt64 = 0
     /// 任意分页写入 `loaded` 时加一（供按物化窗口派生的探针订阅，不触发已渲染行重绘）。
     private(set) var materializedGeneration: UInt64 = 0
     private(set) var lastError: String?
@@ -204,13 +206,20 @@ final class LibraryListModel<Query: LibraryListQuery> {
     @ObservationIgnored private var loaded: [Int32: Query.Item] = [:]
     @ObservationIgnored private var requestedPages: Set<Int> = []
     @ObservationIgnored private var missedPages: Set<Int> = []
+    /// 曲库改过已经给出去的行,几页还在重新取。
+    @ObservationIgnored private var refreshesContent = false
     @ObservationIgnored private var focusIndex = 0
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
     @ObservationIgnored private var pageTasks: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var keptRowsTask: Task<Void, Never>?
+    /// 连着几次没读出整列行号;读出来就归零。
+    @ObservationIgnored private var failedReloads = 0
     let pageSize: Int
     let prefetchDistance: Int
     let debounce: Duration
+    /// 目录答不了时隔多久再读一次(参数是已经失败过几次)。
+    let retryDelay: @Sendable (Int) -> Duration
 
     init(
         query: Query,
@@ -218,7 +227,8 @@ final class LibraryListModel<Query: LibraryListQuery> {
         revisions: LibraryCatalogRevisions?,
         pageSize: Int = 200,
         prefetchDistance: Int = 150,
-        debounce: Duration = .milliseconds(250)
+        debounce: Duration = .milliseconds(250),
+        retryDelay: @escaping @Sendable (Int) -> Duration = { LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: $0) }
     ) {
         self.query = query
         self.reader = reader
@@ -226,12 +236,13 @@ final class LibraryListModel<Query: LibraryListQuery> {
         self.pageSize = max(1, pageSize)
         self.prefetchDistance = max(0, prefetchDistance)
         self.debounce = debounce
+        self.retryDelay = retryDelay
     }
 }
 
 extension LibraryListModel {
     /// 开始跟踪目录变化并取第一次行号。重复调用无效。
-    /// `initialReload` 为 false:调用方已经 `reload()` 过,只开始跟踪变化。
+    /// `initialReload` 为 false:调用方已经 `reload()` 过,只开始跟踪变化;那一次没读出来的话隔一会儿再读。
     func activate(initialReload: Bool = true) {
         guard listenerID == nil else { return }
         listenerID = revisions?.addListener { [weak self] change in
@@ -239,7 +250,11 @@ extension LibraryListModel {
             self.catalogDidChange(change)
             return true
         }
-        if initialReload { scheduleReload(after: .zero) }
+        if initialReload {
+            scheduleReload(after: .zero)
+        } else if lastError != nil {
+            scheduleReload(after: retryDelay(max(1, failedReloads)))
+        }
     }
 
     func deactivate() {
@@ -247,6 +262,8 @@ extension LibraryListModel {
         listenerID = nil
         reloadTask?.cancel()
         reloadTask = nil
+        keptRowsTask?.cancel()
+        keptRowsTask = nil
     }
 
     var rowsRevision: Int64 { rows.revision }
@@ -270,10 +287,10 @@ extension LibraryListModel {
             && lastError == nil
             && revisions?.isReadable == true
             && revisions?.catalogRevision == rows.revision
+        if !unchanged, listenerID == nil { refreshKeptRows() }
         activate(initialReload: !unchanged)
-        if requestedPages.isEmpty && !rows.ids.isEmpty {
-            prefetch(around: focusIndex)
-        }
+        // 离开时没读出来的那几页已经退回「没要过」,这里重新取;要过的不会重复取。
+        prefetch(around: focusIndex)
     }
 
     /// 第 `index` 行的行号(歌曲)或键(专辑、艺人)。
@@ -282,7 +299,7 @@ extension LibraryListModel {
         return rows.ids.indices.contains(index) ? rows.ids[index] : nil
     }
 
-    /// Reads an already-materialized item without subscribing to `loadedGeneration`
+    /// Reads an already-materialized item without subscribing to its page
     /// or scheduling page loads (used for right-click menus and viewport visibility checks).
     func cachedItem(at index: Int) -> Query.Item? {
         guard rows.ids.indices.contains(index) else { return nil }
@@ -294,7 +311,10 @@ extension LibraryListModel {
         _ = listGeneration
         guard rows.ids.indices.contains(index) else { return nil }
         if let item = loaded[rows.ids[index]] {
-            _ = loadedGeneration
+            // 只看自己那一页:以前任何一页读完所有的行都重来一遍,滚走了的行把窗口拉回去、挤掉屏幕上刚读好的几页,
+            // 屏幕上的再要一遍又挤掉它,每帧重读两三百首停不下来,看着就是一直在加载。
+            _ = contentGeneration
+            access(keyPath: \.[loadingPage: index / pageSize])
             if abs(index - focusIndex) > pageSize / 2 { prefetch(around: index) }
             return item
         }
@@ -324,7 +344,8 @@ extension LibraryListModel {
         let lower = max(0, focusIndex - prefetchDistance)
         let upper = min(rows.ids.count - 1, focusIndex + prefetchDistance)
         let pages = (lower / pageSize)...(upper / pageSize)
-        trimLoaded(keeping: pages)
+        // 这里不知道哪些行在屏幕上:有占位行等着的那几页接着读完。
+        trimLoaded(keeping: pages, sparing: missedPages.filter { pageTasks[$0] != nil })
         for page in pages where !requestedPages.contains(page) {
             loadPage(page)
         }
@@ -378,6 +399,7 @@ extension LibraryListModel {
             if change.invalidatesEverything {
                 loaded.removeAll()
                 missedPages.formUnion(requestedPages)
+                refreshesContent = true
             } else {
                 var invalidatedLoaded = false
                 for rowid in change.updatedRowids {
@@ -386,9 +408,13 @@ extension LibraryListModel {
                 for rowid in change.deletedRowids {
                     if loaded.removeValue(forKey: rowid) != nil { invalidatedLoaded = true }
                 }
-                if invalidatedLoaded { missedPages.formUnion(requestedPages) }
+                if invalidatedLoaded {
+                    missedPages.formUnion(requestedPages)
+                    refreshesContent = true
+                }
             }
             resetPageRequests()
+            if keptRowsTask != nil { refreshKeptRows() }
         }
         guard query.isAffected(by: change) else {
             if requestedPages.isEmpty { prefetch(around: focusIndex) }
@@ -402,10 +428,8 @@ extension LibraryListModel {
         reloadGeneration &+= 1
         let generation = reloadGeneration
         reloadTask = Task { [weak self] in
-            if delay > .zero {
-                try? await Task.sleep(for: delay)
-                guard !Task.isCancelled else { return }
-            }
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
             await self?.performReload(generation: generation)
         }
     }
@@ -414,13 +438,19 @@ extension LibraryListModel {
         let query = query
         do {
             let next = try await reader.read { try query.fetchRows($0) }
-            guard generation == reloadGeneration else { return }
+            // 第一次的结果总是先用上:扫描期间目录一直在变,每次都等「最新的一次」就永远停在加载占位上;
+            // 后面排着的那次重查会补成最新的。
+            guard generation == reloadGeneration || isLoading else { return }
             apply(next)
+            failedReloads = 0
             lastError = nil
         } catch {
             guard generation == reloadGeneration else { return }
             lastError = String(describing: error)
             isLoading = false
+            // 没读出来不是答案:页面还开着就过一会儿再读,不等下一次目录变化(曲库不动时那次变化不会来)。
+            failedReloads += 1
+            if listenerID != nil { scheduleReload(after: retryDelay(failedReloads)) }
         }
     }
 
@@ -444,14 +474,51 @@ extension LibraryListModel {
         prefetch(around: focusIndex)
     }
 
+    /// 停着的时候收不到曲库变化:留着的行(至多几页)重新取一遍换上,改过标题、封面的不再显示旧的,也不退回占位。
+    private func refreshKeptRows() {
+        keptRowsTask?.cancel()
+        keptRowsTask = nil
+        let ids = Array(loaded.keys)
+        guard !ids.isEmpty else { return }
+        let query = query
+        let cache = reader.rowCache
+        let retryDelay = retryDelay
+        keptRowsTask = Task { [weak self, reader] in
+            var failures = 0
+            while true {
+                let items = try? await reader.readCancellable { catalog, cancellation in
+                    try cancellation.check()
+                    return try query.materialize(ids, catalog: catalog, rowCache: cache)
+                }
+                guard !Task.isCancelled else { return }
+                if let items {
+                    self?.replaceKeptRows(items)
+                    return
+                }
+                // 没读出来就一直是旧标题:行号没变的话谁也不会再来换。隔一会儿再读,离开时(`deactivate`)停。
+                failures += 1
+                guard self != nil else { return }
+                try? await Task.sleep(for: retryDelay(failures))
+                guard !Task.isCancelled else { return }
+            }
+        }
+    }
+
+    private func replaceKeptRows(_ items: [Int32: Query.Item]) {
+        keptRowsTask = nil
+        for (rowid, item) in items where loaded[rowid] != nil { loaded[rowid] = item }
+        contentGeneration &+= 1
+        loadedGeneration &+= 1
+    }
+
     private func resetPageRequests() {
         for task in pageTasks.values { task.cancel() }
         pageTasks.removeAll()
         requestedPages.removeAll()
     }
 
-    private func cancelDistantPages(keeping pages: ClosedRange<Int>) {
-        for (page, task) in pageTasks where page < pages.lowerBound - 1 || page > pages.upperBound + 1 {
+    private func cancelDistantPages(keeping pages: ClosedRange<Int>, sparing awaited: Set<Int> = []) {
+        for (page, task) in pageTasks where (page < pages.lowerBound - 1 || page > pages.upperBound + 1) && !awaited.contains(page) {
             task.cancel()
             pageTasks[page] = nil
             requestedPages.remove(page)
@@ -469,41 +536,72 @@ extension LibraryListModel {
         let listGeneration = self.listGeneration
         let query = query
         let cache = reader.rowCache
+        let retryDelay = retryDelay
         pageTasks[page] = Task { [weak self, reader] in
-            let items = try? await reader.readCancellable { catalog, cancellation in
-                try cancellation.check()
-                return try query.materialize(ids, catalog: catalog, rowCache: cache)
-            }
-            // 同一页可能在离开后又被请求过，旧任务不能移除新任务或发布旧结果。
-            guard let self, !Task.isCancelled else { return }
-            guard listGeneration == self.listGeneration, let items else {
-                self.pageTasks[page] = nil
-                self.requestedPages.remove(page)
-                return
-            }
-            for (rowid, item) in items { self.loaded[rowid] = item }
-            self.withMutation(keyPath: \.[loadingPage: page]) {
-                self.pageTasks[page] = nil
-            }
-            if !items.isEmpty {
-                self.materializedGeneration &+= 1
-            }
-            if self.missedPages.remove(page) != nil {
-                self.loadedGeneration &+= 1
+            var failures = 0
+            while true {
+                let items = try? await reader.readCancellable { catalog, cancellation in
+                    try cancellation.check()
+                    return try query.materialize(ids, catalog: catalog, rowCache: cache)
+                }
+                // 同一页可能在离开后又被请求过，旧任务不能移除新任务或发布旧结果。
+                guard !Task.isCancelled else { return }
+                if let items {
+                    self?.finishPage(page, items: items, listGeneration: listGeneration)
+                    return
+                }
+                // 没读出来:占位行还在屏幕上,不会自己再来要这一页。隔一会儿再读,页面走了就停。
+                failures += 1
+                guard self?.keepsReading(page) == true else { return }
+                try? await Task.sleep(for: retryDelay(failures))
+                guard !Task.isCancelled, self?.keepsReading(page) == true else { return }
             }
         }
     }
 
-    private func trimLoaded(keeping pages: ClosedRange<Int>) {
+    /// 没读出来的那一页还要不要接着读:页面走开了(没在跟踪变化)就不读,退回「没要过」,回来时重新取。
+    /// 不通知占位行 —— 它们一重画又会来要这一页。
+    private func keepsReading(_ page: Int) -> Bool {
+        guard listenerID == nil else { return true }
+        pageTasks[page] = nil
+        requestedPages.remove(page)
+        return false
+    }
+
+    private func finishPage(_ page: Int, items: [Int32: Query.Item], listGeneration: UInt64) {
+        guard listGeneration == self.listGeneration else {
+            pageTasks[page] = nil
+            requestedPages.remove(page)
+            return
+        }
+        for (rowid, item) in items { loaded[rowid] = item }
+        withMutation(keyPath: \.[loadingPage: page]) {
+            pageTasks[page] = nil
+        }
+        if !items.isEmpty {
+            materializedGeneration &+= 1
+        }
+        if missedPages.remove(page) != nil {
+            loadedGeneration &+= 1
+        }
+        // 自己那一页没有重新取的行(在窗口外)也要换成新的:等这一批都到了再叫,免得先退回占位。
+        if refreshesContent, pageTasks.isEmpty {
+            refreshesContent = false
+            contentGeneration &+= 1
+        }
+    }
+
+    private func trimLoaded(keeping pages: ClosedRange<Int>, sparing awaited: Set<Int> = []) {
         let budget = (pages.count + 2) * pageSize
         guard loaded.count > budget else { return }
-        cancelDistantPages(keeping: pages)
+        cancelDistantPages(keeping: pages, sparing: awaited)
         let lower = max(0, (pages.lowerBound - 1) * pageSize)
         let upper = min(rows.ids.count, (pages.upperBound + 2) * pageSize)
         let keep = Set(rows.ids[lower..<upper])
         loaded = loaded.filter { keep.contains($0.key) }
-        requestedPages = requestedPages.filter { $0 >= pages.lowerBound - 1 && $0 <= pages.upperBound + 1 }
-        missedPages = missedPages.filter { $0 >= pages.lowerBound - 1 && $0 <= pages.upperBound + 1 }
+        let kept = { (page: Int) in awaited.contains(page) || (page >= pages.lowerBound - 1 && page <= pages.upperBound + 1) }
+        requestedPages = requestedPages.filter(kept)
+        missedPages = missedPages.filter(kept)
     }
 }
 

@@ -194,6 +194,22 @@ struct LibraryIndexMaintenancePolicyTests {
         #expect(LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: .max) == .seconds(60))
     }
 
+    @Test("A failed read of the whole library waits longer before the next attempt")
+    func costlyCatalogReadsRetryLessOften() {
+        func delay(_ waits: Int, _ cost: Duration) -> Duration {
+            LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: waits, lastCost: cost)
+        }
+        // A read that failed at once keeps the usual pauses.
+        let quick = (1...6).map { delay($0, .milliseconds(5)) }
+        #expect(quick == [.seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(32), .seconds(60)])
+        #expect(delay(3, .zero) == .seconds(8))
+        // The feature table of 850,000 songs.
+        let costly = (1...3).map { delay($0, .seconds(24)) }
+        #expect(costly == [.seconds(48), .seconds(96), .seconds(144)])
+        #expect(delay(40, .seconds(24)) == .seconds(300))
+        #expect(delay(.max, .seconds(100_000)) == .seconds(300))
+    }
+
     @Test("preparation generations advance by one and wrap past Int.max")
     func preparationGenerationWrapsAtIntMax() {
         #expect(LibraryIndexMaintenancePolicy.nextPreparationGeneration(current: 0) == 1)

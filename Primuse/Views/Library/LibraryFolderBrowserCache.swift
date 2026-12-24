@@ -27,9 +27,6 @@ final class LibraryFolderBrowserCache {
     @ObservationIgnored private(set) var catalog: CatalogContext?
     /// 目录排好了一份(或换了读法)就加一:读文件夹的歌的界面跟着重画。
     private(set) var catalogRevision = 0
-    /// 目录答不了眼前这种排法(要整首歌而文件夹比物化上限大,或读失败):页面占用歌曲模型照内存排。
-    /// 换了排法或索引才清掉(模型装回来时不清,免得刚放手又放掉、再装)。
-    private(set) var catalogNeedsModel = false
     @ObservationIgnored private var catalogAnswers: [CatalogSlot: CatalogAnswer] = [:]
     /// 最近用过的在后面,超过 `catalogSlotLimit` 时从前面丢。
     @ObservationIgnored private var catalogSlotOrder: [CatalogSlot] = []
@@ -41,6 +38,8 @@ final class LibraryFolderBrowserCache {
     /// 「播放全部」在排的那一次;连点只播最后一次。
     @ObservationIgnored private var playAllTask: Task<Void, Never>?
     @ObservationIgnored private var catalogTasks: [CatalogKey: Task<Void, Never>] = [:]
+    /// 每个位置正在排(或攒着等排)的那一次。
+    @ObservationIgnored private var catalogSorting: [CatalogSlot: CatalogKey] = [:]
     /// 整个文件夹按曲目顺序的 id(同原来按目录建的索引直接读出的),按键记一份,不在每次重画时再读。
     /// 跟着列表排序时排好之前也先给它(成员相同)。
     @ObservationIgnored private var catalogTrackActionIDs: [CatalogKey: [String]] = [:]
@@ -83,7 +82,6 @@ extension LibraryFolderBrowserCache {
         revision &+= 1
         // 目录那条路:索引换了(扫描、删歌、改名、换源),各文件夹按新索引重排;排好之前照旧给上一份。
         catalogTrackActionIDs.removeAll()
-        if catalog != nil, catalogNeedsModel { catalogNeedsModel = false }
     }
 
     func node(withID id: LibraryFolderNodeID) -> LibraryFolderNode? {
@@ -112,9 +110,8 @@ extension LibraryFolderBrowserCache {
         }
         if !Self.catalogServes(followsListSort: follows, order: sortOrder.libraryOrder) {
             if catalog != nil { setCatalog(nil) }
-        } else if catalog != nil {
-            if !follows, catalogNeedsModel { catalogNeedsModel = false }
-            if changed { catalogRevision &+= 1 }
+        } else if catalog != nil, changed {
+            catalogRevision &+= 1
         }
         if changed {
             onSortSelectionChanged?(sortOrder, follows)
@@ -216,6 +213,11 @@ extension LibraryFolderBrowserCache {
         let sortRevision: UUID?
         /// 跟着列表排序时:这个源在目录里的令牌(这个源的行增删、内容改了就变,改到排序的列要重排)。曲目顺序只随索引变。
         let sourceToken: UInt64?
+
+        /// 同一个位置、同一种排法;索引、目录内容可能又更新过。
+        func sortsLike(_ other: CatalogKey) -> Bool {
+            nodeID == other.nodeID && scope == other.scope && listOrder == other.listOrder && sortRevision == other.sortRevision
+        }
     }
 
     /// 页面上一个位置(哪个文件夹、它自己的歌还是整棵子树)。
@@ -229,6 +231,8 @@ extension LibraryFolderBrowserCache {
         let ids: [String]
         /// 文件夹自己的歌:按页物化的行(行号与 `ids` 一一对应)。整棵子树那一份不画行,为 nil。
         let rows: LibraryListModel<LibrarySongListQuery>?
+        /// 目录内容再变时隔多久重排一次。
+        let pace: CatalogResortPace
     }
 
     /// 同时留着几个文件夹的答案(推入的几层页面、Mac 眼前那一层,各自的歌与整棵子树)。开着的页面还在读的不算在内
@@ -284,17 +288,12 @@ extension LibraryFolderBrowserCache {
     }
 
     /// 页面在模型在不在、目录可不可读、排序、排序值变了时交来;nil = 照内存的做法。
-    /// 「要模型」在模型又放掉了(页面不在眼前或进了后台时才放得掉)、或换了排法时清掉,再试一次目录。
     func setCatalog(_ context: CatalogContext?) {
-        let previous = catalog
         catalog = context
-        if let context, catalogNeedsModel,
-           previous.map({ $0.listOrder != context.listOrder || $0.sortRevision != context.sortRevision }) ?? true {
-            catalogNeedsModel = false
-        }
         if context == nil {
             for task in catalogTasks.values { task.cancel() }
             catalogTasks.removeAll()
+            catalogSorting.removeAll()
             catalogTrackActionIDs.removeAll()
             for answer in catalogAnswers.values { answer.rows?.deactivate() }
             catalogAnswers.removeAll()
@@ -409,58 +408,67 @@ extension LibraryFolderBrowserCache {
     }
 
     /// 在主线程外排这个文件夹(`LibrarySongListFolderOrder`);自己的歌另外建按页物化的行。排好换上、旧的那份放掉。
-    /// 同一个位置只是目录内容变了(扫描、补全一秒能写好几次):先攒 300 毫秒再排;排出来与眼前相同就只换键。
+    /// 同一个位置只是目录内容变了(扫描、补全一秒能写好几次):先攒一攒再排(`CatalogResortPace`);排出来与眼前相同就只换键。
     private func scheduleCatalogAnswer(
         _ key: CatalogKey, index: LibraryFolderIndex, context: CatalogContext, replacing previous: CatalogKey?
     ) {
-        guard catalogTasks[key] == nil, !catalogNeedsModel else { return }
-        cancelOtherTasks(for: CatalogSlot(nodeID: key.nodeID, scope: key.scope), keeping: key)
-        let debounce = previous.map {
-            $0.folderRevision == key.folderRevision && $0.listOrder == key.listOrder && $0.sortRevision == key.sortRevision
-        } ?? false
+        guard catalogTasks[key] == nil else { return }
+        let slot = CatalogSlot(nodeID: key.nodeID, scope: key.scope)
+        // 正在排的那一次排出来还能用就让它排完,换上之后再按最新的补一次。目录每变一次就取消重来的话,扫描期间
+        // 大文件夹总也排不完:第一次打开一直转圈,后面的一直在白排。
+        if let running = catalogSorting[slot], catalogTasks[running] != nil, isUsable(running, for: key) { return }
+        cancelOtherTasks(for: slot, keeping: key)
+        let resorts = previous.map { $0.folderRevision == key.folderRevision && $0.sortsLike(key) } ?? false
+        let lastPace = key.scope == .visible ? catalogAnswers[slot]?.pace : nil
+        let wait: Duration? = resorts ? (lastPace?.wait() ?? CatalogResortPace.minimum) : nil
         let sortValues = context.sortValues
         let counts = key.listOrder?.criterion == .playCount ? LibrarySongPlayCounts(history: .shared) : nil
         let host = context.host
         let songLimit = Self.catalogSongLimit
+        catalogSorting[slot] = key
         catalogTasks[key] = Task { @MainActor [weak self] in
-            if debounce {
-                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            if let wait {
+                do { try await Task.sleep(for: wait) } catch { return }
             }
+            guard let key = self?.latestKey(for: key) else { return }
+            defer { self?.finishSorting(key) }
+            let started = CatalogRetry.cpuTime()
             let folderScope: LibraryFolderSongScope = key.scope == .visible ? .direct : .descendants
-            let answer: LibraryFolderCatalogSongOrder.Ordered?
-            do {
-                answer = try await host.reader.readCancellable { catalog, cancellation in
-                    try LibrarySongListFolderOrder.ordered(
-                        in: key.nodeID, scope: folderScope, index: index, listOrder: key.listOrder,
-                        sortValues: sortValues, catalog: catalog, songLimit: songLimit,
-                        readPlayCounts: counts.map { snapshot in
-                            { ids in try snapshot.read?(ids) ?? snapshot.counts }
-                        },
-                        isCancelled: { cancellation.isCancelled }
-                    )
+            // 没读出来时隔一会儿再读(「答不了」不当成空文件夹,也不记住这次失败);换了排法或索引时这一次被取消。
+            let read = await CatalogRetry.untilAnswered { () -> LibraryFolderCatalogSongOrder.Ordered?? in
+                guard self != nil else { return .some(nil) }
+                do {
+                    let ordered = try await host.reader.readCancellable { catalog, cancellation in
+                        try LibrarySongListFolderOrder.ordered(
+                            in: key.nodeID, scope: folderScope, index: index, listOrder: key.listOrder,
+                            sortValues: sortValues, catalog: catalog, songLimit: songLimit,
+                            readPlayCounts: counts.map { snapshot in
+                                { ids in try snapshot.read?(ids) ?? snapshot.counts }
+                            },
+                            isCancelled: { cancellation.isCancelled }
+                        )
+                    }
+                    return .some(ordered)
+                } catch {
+                    if !(error is CancellationError) { plog("⚠️ Songs page folder order from the catalog failed: \(error)") }
+                    return nil
                 }
-            } catch is CancellationError {
-                return
-            } catch {
-                plog("⚠️ Songs page folder order from the catalog failed, using the song model: \(error)")
-                answer = nil
             }
             guard let self, !Task.isCancelled else { return }
-            guard let answer else {
-                // 要整首歌而文件夹太大,或读失败:页面占用模型照内存排(「答不了」不当成空文件夹)。
-                self.catalogTasks[key] = nil
-                if self.catalog != nil, !self.catalogNeedsModel { self.catalogNeedsModel = true }
+            guard let answer = read ?? nil else {
+                // 照这份索引排不出来;排的时候索引、目录又变过的话,页面重画时照新的再排。
+                if let context = self.catalog, self.catalogKey(for: slot, context: context) != key { self.catalogRevision &+= 1 }
                 return
             }
-            let slot = CatalogSlot(nodeID: key.nodeID, scope: key.scope)
-            guard let liveContext = self.catalog, self.catalogKey(for: slot, context: liveContext) == key else {
+            let pace = CatalogResortPace(cost: CatalogRetry.cpuTime() - started)
+            guard let liveContext = self.catalog, self.isUsable(key, for: self.catalogKey(for: slot, context: liveContext)) else {
                 self.catalogTasks[key] = nil
                 return
             }
             if let current = self.catalogAnswers[slot], current.ids == answer.ids {
                 // 与眼前的相同(同样的歌、同样的先后,行号也就相同):只换键,行照旧。
                 self.catalogTasks[key] = nil
-                self.store(CatalogAnswer(key: key, ids: current.ids, rows: current.rows), in: slot, keepingRows: true)
+                self.store(CatalogAnswer(key: key, ids: current.ids, rows: current.rows, pace: pace), in: slot, keepingRows: true)
                 return
             }
             var rows: LibraryListModel<LibrarySongListQuery>?
@@ -475,12 +483,38 @@ extension LibraryFolderBrowserCache {
                 rows = list
             }
             self.catalogTasks[key] = nil
-            guard let finalContext = self.catalog, self.catalogKey(for: slot, context: finalContext) == key else {
+            guard let finalContext = self.catalog, self.isUsable(key, for: self.catalogKey(for: slot, context: finalContext)) else {
                 rows?.deactivate()
                 return
             }
-            self.store(CatalogAnswer(key: key, ids: answer.ids, rows: rows), in: slot, keepingRows: false)
+            self.store(CatalogAnswer(key: key, ids: answer.ids, rows: rows, pace: pace), in: slot, keepingRows: false)
         }
+    }
+
+    /// 照 `sorted` 排出来的给不给得了现在要的 `wanted`:只是目录内容又变过的先用上(页面重画时再补);还什么都没有时,
+    /// 照上一份索引排的也先用上。整棵子树那份只给「播放全部」等动作,要的就是最新的,不将就。
+    private func isUsable(_ sorted: CatalogKey, for wanted: CatalogKey) -> Bool {
+        if sorted == wanted { return true }
+        guard wanted.scope == .visible, sorted.sortsLike(wanted) else { return false }
+        return sorted.folderRevision == wanted.folderRevision
+            || catalogAnswers[CatalogSlot(nodeID: wanted.nodeID, scope: wanted.scope)] == nil
+    }
+
+    /// 攒着等的这一会儿目录又变过:按此刻的键排,免得排好马上又要再排一次。
+    private func latestKey(for key: CatalogKey) -> CatalogKey {
+        guard key.scope == .visible, let context = catalog, let task = catalogTasks[key] else { return key }
+        let slot = CatalogSlot(nodeID: key.nodeID, scope: key.scope)
+        let live = catalogKey(for: slot, context: context)
+        guard live != key, live.sortsLike(key), live.folderRevision == key.folderRevision, catalogTasks[live] == nil else { return key }
+        catalogTasks[key] = nil
+        catalogTasks[live] = task
+        catalogSorting[slot] = live
+        return live
+    }
+
+    private func finishSorting(_ key: CatalogKey) {
+        let slot = CatalogSlot(nodeID: key.nodeID, scope: key.scope)
+        if catalogSorting[slot] == key { catalogSorting[slot] = nil }
     }
 
     private func cancelOtherTasks(for slot: CatalogSlot, keeping key: CatalogKey?) {

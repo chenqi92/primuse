@@ -1019,9 +1019,7 @@ enum SidebarItem: String, Hashable, Identifiable, CaseIterable {
 /// 其余是带小封面的行),装好后原地换成内容。比一个转圈更像「页面已经在了,内容马上到」。
 private struct LibraryPreparingView: View {
     var section: LibrarySection? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = false
-    @State private var isDimmed = false
 
     private enum Shape { case grid, rows(circular: Bool) }
 
@@ -1037,10 +1035,8 @@ private struct LibraryPreparingView: View {
         ZStack(alignment: .top) {
             Color(.systemBackground).ignoresSafeArea()
             if isVisible {
-                skeleton
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .opacity(isDimmed ? 0.55 : 1)
+                // 呼吸跟着时钟走:切到别的页面再回来接着动,不会停在变暗的那一帧。
+                LoadingSkeletonGroup { skeleton.padding(.horizontal, 16).padding(.top, 12) }
                     .pmFadeTransition(motion: .contentAppear)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("library_preparing"))
@@ -1054,8 +1050,6 @@ private struct LibraryPreparingView: View {
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
             isVisible = true
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { isDimmed = true }
         }
     }
 

@@ -111,6 +111,7 @@ final class CarPlayEditorPreviewLists {
     @ObservationIgnored private weak var answeredHost: LibraryCatalogHost?
     /// 搜索要整份按标题排好的歌(与「添加内容」同一份先后),这一代排过就留着。
     @ObservationIgnored private var sortedSongs: (generation: Int, keys: ContiguousArray<Int32>)?
+    @ObservationIgnored private let retry = CatalogRetryTimer()
 
     init() {}
 }
@@ -183,15 +184,23 @@ extension CarPlayEditorPreviewLists {
         let reader = host.reader
         let sorted = sortedSongs?.generation == generation ? sortedSongs?.keys : nil
         Task { @MainActor [weak self] in
+            let startedCPU = CatalogRetry.cpuTime()
             let read = try? await reader.read { catalog in
                 try Self.read(request, catalog: catalog, names: names, sortedSongs: sorted)
             }
             guard let self else { return }
             if self.reading[request] == generation { self.reading[request] = nil }
-            guard self.answeredHost === host, let read else { return }
+            guard self.answeredHost === host else { return }
+            guard let read else {
+                // 没读出来:隔一会儿让预览重画、再要一次,不然一直转圈(目录不动时这一代不会再变)。
+                self.retry.failed(cost: CatalogRetry.cpuTime() - startedCPU) { [weak self] in self?.revision &+= 1 }
+                return
+            }
             if let keys = read.sortedSongs { self.sortedSongs = (generation, keys) }
             if (self.answers[request]?.generation ?? Int.min) <= generation {
                 self.answers[request] = (generation, read.answer)
+                // 这一下就会重画:等着的那次重读不用留(没读出来的那几份会跟着再要一次)。
+                self.retry.succeeded()
                 self.revision &+= 1
             }
         }
@@ -230,9 +239,13 @@ extension CarPlayEditorPreviewLists {
             return (songItems(try listedSongs(members, limit: pageLimit)), nil)
         case .albumSongs(let albumID):
             let rowids = try catalog.albumSongRowList(albumID: albumID).rowids
-            // 整张专辑排了才知道前 60 首;一张专辑超过物化上限时答不出(预览摆转圈)。
-            guard rowids.count <= LibraryScale.maxMaterializedRows else { throw LibraryCatalogReaderError.unavailable }
-            return (songItems(Array(AlbumTrackOrder.sorted(try catalog.songs(rowids: rowids)).prefix(pageLimit))), nil)
+            // 整张专辑排了才知道前 60 首;比物化上限大的分段取,每段并进前 60 首里再排。
+            var first: [Song] = []
+            for start in stride(from: 0, to: rowids.count, by: LibraryScale.maxMaterializedRows) {
+                let end = min(rowids.count, start + LibraryScale.maxMaterializedRows)
+                first = Array(AlbumTrackOrder.sorted(first + (try catalog.songs(rowids: rowids[start..<end]))).prefix(pageLimit))
+            }
+            return (songItems(first), nil)
         case .folderSongs(let ids):
             return (songItems(try listedSongs(ids, limit: folderSongLimit)), nil)
         case .search(let query):

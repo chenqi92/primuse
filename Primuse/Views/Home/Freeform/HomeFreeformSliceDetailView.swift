@@ -131,7 +131,7 @@ struct HomeFreeformSliceDetailView: View {
             }
         }
         #endif
-        .task(id: "\(destination.id)-\(library.searchRevision)") {
+        .task(id: "\(destination.id)-\(library.searchRevision)-\(library.readableCatalogReader != nil)") {
             await loadContent()
         }
     }
@@ -323,10 +323,25 @@ struct HomeFreeformSliceDetailView: View {
         .padding(.horizontal, 20)
     }
 
+    /// 任务取消(离开了页面、曲库又变了)时为 nil:只算了一半的几张卡不当成整组。
+    static func curatedItems(
+        _ entries: [HomeFreeformCuratedEntry], sortOrder: HomeFreeformSortOrder, library: MusicLibrary
+    ) async -> [HomeFreeformCardItem]? {
+        var loaded: [HomeFreeformCardItem] = []
+        for entry in entries {
+            guard !Task.isCancelled else { return nil }
+            if let item = await HomeFreeformDataResolver.resolveCuratedEntry(entry, sortOrder: sortOrder, library: library) {
+                loaded.append(item)
+            }
+        }
+        return Task.isCancelled ? nil : loaded
+    }
+
     private func loadContent() async {
+        // 目录还读不了:读出来的空不算「没有内容」,原来的照旧摆着;能读了键会变、再来一次。
+        guard !library.isWaitingForTheCatalog else { return }
         var ids: [String] = []
         var initialGranularity: HomeFreeformContentGranularity = .songs
-        curatedItems = []
 
         switch destination {
         case .ruleSlice(let title, let group, let sort, let granularity, _):
@@ -382,14 +397,8 @@ struct HomeFreeformSliceDetailView: View {
         case .blockAll(let block):
             switch block.source {
             case .curatedGroup(let entries):
-                var loaded: [HomeFreeformCardItem] = []
-                for entry in entries {
-                    if let item = await HomeFreeformDataResolver.resolveCuratedEntry(
-                        entry, sortOrder: block.sortOrder, library: library
-                    ) {
-                        loaded.append(item)
-                    }
-                }
+                // 重算期间原来那几张照旧摆着,不闪成「没有内容」。
+                guard let loaded = await Self.curatedItems(entries, sortOrder: block.sortOrder, library: library) else { return }
                 curatedItems = loaded
                 isPrepared = true
                 return
@@ -441,13 +450,11 @@ struct HomeFreeformSliceDetailView: View {
         }
 
         guard !Task.isCancelled else { return }
+        curatedItems = []
         songs = materialized
         albums = loadedAlbums
-        if initialGranularity == .albums && !loadedAlbums.isEmpty {
-            mode = .albums
-        } else {
-            mode = .songs
-        }
+        // 只在第一次按这一块的设置选;回来时留在用户选的那一栏。
+        if !isPrepared { mode = initialGranularity == .albums && !loadedAlbums.isEmpty ? .albums : .songs }
         isPrepared = true
     }
 }

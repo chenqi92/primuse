@@ -643,9 +643,9 @@ final class LibraryFolderNavigationTests: XCTestCase {
         XCTAssertLessThanOrEqual(folderBuilds - settledBuilds, 2, "An untouched toolbar must settle")
         let lists = allViews(in: window).compactMap { $0 as? UIScrollView }
         let scroll = try XCTUnwrap(lists.max { $0.contentSize.height < $1.contentSize.height })
-        let height = scroll.contentSize.height
+        let height = scroll.contentSize.height // 行高边滚边量,总高会差一点:停在末尾要按此刻的总高算
         for fraction: CGFloat in [0, 0.42, 0.85, 0.2, 0.65, 1] {
-            scroll.setContentOffset(CGPoint(x: 0, y: fraction * (height - scroll.bounds.height)), animated: false)
+            scroll.setContentOffset(CGPoint(x: 0, y: fraction * (scroll.contentSize.height - scroll.bounds.height)), animated: false)
             try await Task.sleep(for: .milliseconds(25))
             XCTAssertEqual(scroll.contentSize.height, height, accuracy: height * 0.02)
         }

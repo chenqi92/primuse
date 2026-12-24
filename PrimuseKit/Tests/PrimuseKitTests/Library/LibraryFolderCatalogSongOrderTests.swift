@@ -4,7 +4,7 @@ import Testing
 
 /// 「目录」页的歌曲先后在曲库目录上排(`LibraryFolderCatalogSongOrder`,6c 单元 4 U9a):每个节点、页面列出的与整棵子树、
 /// 「目录」页提供的每一种顺序,都与模型在内存里时按可见歌排的(`LibraryFolderBrowsePolicy.sortedSongs`)逐首相同 ——
-/// 目录版与内存版分区(Apple Music 虚拟集合)、整夹有声(书架顺序)、建完之后删掉的行;要整首歌而超过上限时答 nil。
+/// 目录版与内存版分区(Apple Music 虚拟集合)、整夹有声(书架顺序)、建完之后删掉的行;要整首歌而超过上限时由目录排行号,先后不变。
 @Suite("Folder song order from the catalog", .serialized)
 struct LibraryFolderCatalogSongOrderTests {
     static let orders: [HomeFolderSongOrder] = [
@@ -123,10 +123,11 @@ struct LibraryFolderCatalogSongOrderTests {
         )
     }
 
-    @Test("Orders that need whole songs answer nil past the limit; folder-column orders do not")
-    func songLimit() throws {
-        var library = LibraryFolderCatalogIndexTests.randomLibrary(seed: 3)
-        library.songs = Self.decorated(library.songs, seed: 3)
+    /// 以前按艺人、专辑这些排、文件夹又比上限大时答 nil,页面就一直转圈,「播放」点了也没反应。
+    @Test("Every order still answers past the limit, in the same order", arguments: Array(UInt64(3)...UInt64(8)))
+    func songLimit(seed: UInt64) throws {
+        var library = LibraryFolderCatalogIndexTests.randomLibrary(seed: seed)
+        library.songs = Self.decorated(library.songs, seed: seed)
         let temporary = try LibraryFolderCatalogIndexTests.makeCatalog(library)
         let built = try LibraryFolderIndexBuilder.build(
             sources: library.configured,
@@ -134,12 +135,26 @@ struct LibraryFolderCatalogSongOrderTests {
         )
         let root = try #require(built.sourceNodeIDs.first { (built.rowids(in: $0, scope: .descendants)?.count ?? 0) > 3 })
         for order in Self.orders {
-            let answered = try LibraryFolderCatalogSongOrder.ordered(
+            let whole = try LibraryFolderCatalogSongOrder.ordered(
+                in: root, scope: .descendants, index: built, order: order, spokenWordSongIDs: [], catalog: temporary.catalog
+            )
+            let answered = try #require(try LibraryFolderCatalogSongOrder.ordered(
                 in: root, scope: .descendants, index: built, order: order, spokenWordSongIDs: [], catalog: temporary.catalog,
                 songLimit: 3
-            )
-            #expect((answered == nil) == !LibraryFolderCatalogSongOrder.readsFolderColumnsOnly(order), "\(order)")
+            ))
+            #expect(answered.ids == whole?.ids, "\(order)")
+            #expect(try temporary.catalog.songIDs(rowids: answered.rowids) == answered.ids, "\(order): rowids line up")
         }
+        // 整夹都是有声、又比上限大:照样给出整夹的歌(按曲目顺序),不是「答不了」。
+        let everything = Set(library.songs.map(\.id))
+        let spoken = try #require(try LibraryFolderCatalogSongOrder.ordered(
+            in: root, scope: .descendants, index: built, order: .trackOrder, spokenWordSongIDs: everything,
+            catalog: temporary.catalog, songLimit: 3
+        ))
+        let track = try LibraryFolderCatalogSongOrder.ordered(
+            in: root, scope: .descendants, index: built, order: .trackOrder, spokenWordSongIDs: [], catalog: temporary.catalog
+        )
+        #expect(spoken.ids == track?.ids)
         #expect(throws: CancellationError.self) {
             _ = try LibraryFolderCatalogSongOrder.ordered(
                 in: root, scope: .descendants, index: built, order: .trackOrder, spokenWordSongIDs: [],

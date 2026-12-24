@@ -409,10 +409,9 @@ struct HomeRecentlyAddedSongsView: View {
         .task(id: listKey) {
             await reloadList(for: listKey)
         }
-        .onDisappear {
-            list?.deactivate()
-            list = nil
-        }
+        // 点进专辑、换到别的标签页时列表留着,只停下来:回来还在原处,离开期间曲库变了才在后台重读。
+        .onAppear { list?.resumeFromPark() }
+        .onDisappear { list?.deactivate() }
         // 列表刷新或回收原歌曲行时，保留分享页和它打开的系统面板。
         .sheet(item: $sharedSong) { song in
             SongShareSheet(song: song)

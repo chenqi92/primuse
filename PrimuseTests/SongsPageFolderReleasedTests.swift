@@ -131,7 +131,6 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
                 }
                 XCTAssertFalse(cache.isCatalogPending(node))
             }
-            XCTAssertFalse(cache.catalogNeedsModel, "\(order?.rawValue ?? "track"): the catalog answers")
         }
         return picture
     }
@@ -230,7 +229,7 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertTrue(probe())
         assertNoLoadAndNoArrayRead(library, since: before, "songs page folders while released")
 
-        // 要整首歌才能排(按艺人)而文件夹比上限大:答「要模型」(页面占用模型照内存排),不答空文件夹,也不自己去装。
+        // 要整首歌才能排(按艺人)而文件夹比上限大:由目录排行号,先后不变;以前停在「要模型」上,页面一直转圈。
         let limit = LibraryFolderBrowserCache.catalogSongLimit
         LibraryFolderBrowserCache.catalogSongLimit = 2
         defer { LibraryFolderBrowserCache.catalogSongLimit = limit }
@@ -239,15 +238,60 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         held.followsListSort = true
         held.setCatalog(LibraryFolderBrowserCache.CatalogContext(host: host, listOrder: .artist, sortValues: .empty, sortRevision: nil))
         XCTAssertEqual(held.orderedSongIDs(in: nodes[0], scope: .visible, listCache: SongListCache()), [])
-        try await waitUntil("needs the model") { held.catalogNeedsModel }
         XCTAssertTrue(held.isCatalogPending(nodes[0]), "still pending: not an empty folder")
-        // 标题这类按文件夹列排的不受上限所限。
+        try await waitUntil("artist order past the limit") { held.hasCatalogAnswer(in: nodes[0], scope: .visible) }
+        XCTAssertFalse(held.isCatalogPending(nodes[0]), "the spinner ends")
+        XCTAssertEqual(held.orderedSongIDs(in: nodes[0], scope: .visible, listCache: SongListCache()), leafVisible(.artist))
         held.setCatalog(LibraryFolderBrowserCache.CatalogContext(host: host, listOrder: .title, sortValues: .empty, sortRevision: nil))
-        XCTAssertFalse(held.catalogNeedsModel, "a different order tries the catalog again")
         _ = held.orderedSongIDs(in: nodes[0], scope: .visible, listCache: SongListCache())
         try await waitUntil("title order answered") { held.hasCatalogAnswer(in: nodes[0], scope: .visible) }
         XCTAssertEqual(held.orderedSongIDs(in: nodes[0], scope: .visible, listCache: SongListCache()), leafVisible(.title))
         assertNoLoadAndNoArrayRead(library, since: before, "the cache itself never loads the model")
+    }
+
+    /// 扫描期间目录一直在变:第一次打开的文件夹照样排得出来,不是每变一次就取消重来、一直转圈;停下来以后按最新的补一次。
+    func testAFolderIsSortedWhileTheCatalogKeepsChanging() async throws {
+        let prefix = "u9b-scan"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.extra(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        _ = try await releaseForReal(library)
+        let index = try await catalogIndex(library)
+        let revisions = try XCTUnwrap(library.catalogHost).revisions
+        let node = try probeNodes(index, prefix: prefix)[0]
+        let cache = LibraryFolderBrowserCache()
+        cache.publish(index)
+        cache.followsListSort = true
+        cache.setCatalog(LibraryFolderBrowserCache.CatalogContext(
+            host: try XCTUnwrap(library.catalogHost), listOrder: .title, sortValues: .empty, sortRevision: nil
+        ))
+        let listCache = SongListCache()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while cache.isCatalogPending(node), ContinuousClock.now < deadline {
+            // 又落了一批,页面跟着重画。
+            revisions.apply(.everything(revision: revisions.catalogRevision))
+            _ = cache.orderedSongIDs(in: node, scope: .visible, listCache: listCache)
+            for _ in 0..<3 { await Task.yield() }
+        }
+        XCTAssertFalse(cache.isCatalogPending(node), "the first order is shown while the scan goes on")
+        XCTAssertFalse(cache.orderedSongIDs(in: node, scope: .visible, listCache: listCache).isEmpty)
+
+        try await waitUntil("the newest content") {
+            _ = cache.orderedSongIDs(in: node, scope: .visible, listCache: listCache)
+            return cache.hasCatalogAnswer(in: node, scope: .visible)
+        }
+        cache.setCatalog(nil)
+    }
+
+    /// 一次要排好几秒的文件夹,曲库再变时隔得久;排得快的照旧攒 300 毫秒。
+    func testACostlyFolderIsSortedLessOften() {
+        let finished = ContinuousClock.now
+        func wait(_ cost: Duration, after elapsed: Duration) -> Duration {
+            CatalogResortPace(cost: cost, finishedAt: finished).wait(now: finished.advanced(by: elapsed))
+        }
+        XCTAssertEqual(wait(.milliseconds(3), after: .zero), .milliseconds(300))
+        XCTAssertEqual(wait(.seconds(2), after: .seconds(5)), .seconds(35))
+        XCTAssertEqual(wait(.seconds(2), after: .seconds(90)), .milliseconds(300))
+        XCTAssertEqual(wait(.seconds(30), after: .zero), .seconds(60), "never longer than a minute")
     }
 
     /// 一层层推进去的文件夹页比留答案的上限多、跟着列表按标题排:每次变化后每一页都重画、读自己的歌与成员。

@@ -214,6 +214,7 @@ final class HomeDiscoveryModel {
     /// 冷启动时索引建好之前，首页文件夹区照它画。
     private(set) var homePreview: HomeFolderPreview?
     @ObservationIgnored private var homePreviewLoadStarted = false
+    @ObservationIgnored private(set) var hasPublishedIndex = false
     @ObservationIgnored private var savedHomePreview: HomeFolderPreview?
     @ObservationIgnored private var previewSourceNames: [String: String] = [:]
     @ObservationIgnored private var previewChildCounts: [LibraryFolderNodeID: Int] = [:]
@@ -315,6 +316,7 @@ extension HomeDiscoveryModel {
         self.index = index
         self.spokenWordSongIDs = spokenWordSongIDs
         homePreview = nil
+        hasPublishedIndex = true
         previewSourceNames = [:]
         previewChildCounts = [:]
         preparedRequest = request
@@ -660,6 +662,7 @@ struct HomeDiscoveryObserver: View {
         let content: HomeDiscoveryModel.Request
         let isActive: Bool
         let needsIndex: Bool
+        let isReadable: Bool
     }
 
     private struct ProviderInput: Sendable {
@@ -682,8 +685,9 @@ struct HomeDiscoveryObserver: View {
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
             .task(id: RefreshRequest(
-                content: request, isActive: scenePhase == .active && !isSuspended,
-                needsIndex: requiresIndex && model.index == nil
+                content: model.rebuildContent(request, requiresIndex: requiresIndex),
+                isActive: scenePhase == .active && !isSuspended,
+                needsIndex: requiresIndex && model.index == nil, isReadable: library.readableCatalogReader != nil
             )) {
                 isObserverVisible = true
                 guard scenePhase == .active, !isSuspended else { return }
@@ -692,7 +696,11 @@ struct HomeDiscoveryObserver: View {
                 if model.index != nil, completedRequest == currentRequest, completedMetadataToken == currentToken {
                     return
                 }
-                await rebuild()
+                // 目录没读出来不算建过:页面还在转圈就隔一会儿再建,不等下一次曲库变化。
+                _ = await CatalogRetry.untilAnswered { () -> Bool? in
+                    await rebuild()
+                    return model.awaitsFirstIndex(requiresIndex: requiresIndex) ? nil : true
+                }
                 if !Task.isCancelled, model.index != nil {
                     completedRequest = currentRequest
                     completedMetadataToken = library.songReplacementToken
@@ -722,19 +730,9 @@ struct HomeDiscoveryObserver: View {
                 if structureChanged {
                     model.nameRevision &+= 1
                 } else if let currentIndex = model.index {
-                    let currentKey = LibraryFolderIndexReuseKey(
-                        songsRevision: library.musicSongsRevision,
-                        collectionRevision: library.visibleSongCollectionRevision,
-                        replacementToken: token,
-                        virtualCollectionRevision: library.playlistCollectionRevision,
-                        hierarchyRevision: scanService.folderHierarchyRevision,
-                        sources: request.sources,
-                        catalogRevision: library.folderIndexCatalogRevision
-                    )
+                    let currentKey = folderIndexReuseKey(replacementToken: token, request: request)
                     HomeDiscoveryFolderIndexCache.shared.rekey(
-                        currentIndex,
-                        from: currentKey.replacingToken(previousToken),
-                        to: currentKey
+                        currentIndex, from: currentKey.replacingToken(previousToken), to: currentKey
                     )
                     completedMetadataToken = token
                 }
@@ -881,7 +879,7 @@ struct HomeDiscoveryObserver: View {
         let built = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled,
               scenePhase == .active || HomeDiscoveryModel.isApplicationForegroundActive,
-              self.request == request,
+              self.request == request || model.awaitsFirstIndex(requiresIndex: requiresIndex),
               case let (builtIndex, prewarmed, resolvedPins)? = built else {
             if let built {
                 Task.detached(priority: .utility) { withExtendedLifetime(built) {} }
@@ -889,7 +887,7 @@ struct HomeDiscoveryObserver: View {
             return
         }
         HomeFolderIndexPass.parked.finishedWalkWasUsed()
-        if canUseCachedIndex {
+        if canUseCachedIndex, self.request == request {
             HomeDiscoveryFolderIndexCache.shared.store(
                 builtIndex,
                 for: reuseKey,
@@ -935,7 +933,7 @@ struct HomeDiscoveryObserver: View {
         // 取消或请求换了也算处理过：调用方别再拿过期的输入去建一份。
         guard !Task.isCancelled,
               scenePhase == .active || HomeDiscoveryModel.isApplicationForegroundActive,
-              self.request == request else {
+              self.request == request || model.awaitsFirstIndex(requiresIndex: requiresIndex) else {
             Task.detached(priority: .utility) { withExtendedLifetime((cachedIndex, prewarmed, resolvedPins)) {} }
             return true
         }

@@ -232,7 +232,7 @@ extension LibraryCatalogSongCodec {
 }
 
 /// 行号集合的位图(行号从 1 起、大致连续,比 `Set<Int32>` 省得多)。
-private struct RowidBits {
+struct RowidBits {
     private var words: [UInt64]
 
     init(maximum: Int) {

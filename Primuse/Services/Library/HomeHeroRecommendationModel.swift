@@ -54,11 +54,15 @@ final class HomeHeroRecommendationModel {
     private(set) var providerName: String?
     private(set) var isLoading = false
     private(set) var revision = 0
+    /// 完整挑出来过一次,或按上次存的还原过。
+    private(set) var hasAnswered = false
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let recommendationLoader: ((AIRecommendationRequest) async -> AIRecommendationOutcome)?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loadedSettingsRevision: UInt64?
     @ObservationIgnored private var loadedRegionRevision: UInt64?
+    /// 上一次 `refresh` 时曲库目录答不了(不是「没有可推荐的」,也不是被取消)。
+    @ObservationIgnored private var missedCatalog = false
     private static let cacheKey = "primuse.home.heroRecommendations.v2"
 
     init(
@@ -81,6 +85,7 @@ final class HomeHeroRecommendationModel {
         guard !Task.isCancelled else { return }
         generation &+= 1
         let operation = generation
+        missedCatalog = false
         let day = HomeHeroRecommendationPolicy.dayStamp(now)
         let key = Self.cacheKey + "." + configuration.content.rawValue + "." + theme.rawValue
         let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
@@ -108,6 +113,7 @@ final class HomeHeroRecommendationModel {
                 isLoading = false
                 loadedSettingsRevision = settingsRevision
                 loadedRegionRevision = regionRevision
+                if !hasAnswered { hasAnswered = true }
                 return
             }
         }
@@ -125,7 +131,10 @@ final class HomeHeroRecommendationModel {
             in: library, rankedLimit: HomeHeroRecommendationPolicy.rankedSongLimit, theme: theme,
             minimumCount: configuration.songCount, day: day, round: round, previous: previousSongs, now: now,
             freshness: force ? .current : .settled
-        ) else { return }
+        ) else {
+            missedCatalog = operation == generation && !Task.isCancelled
+            return
+        }
         guard operation == generation, !Task.isCancelled else { return }
         var seenAlbums = Set<String>()
         let availableAlbums = candidates.compactMap { song -> Album? in
@@ -208,6 +217,7 @@ final class HomeHeroRecommendationModel {
         loadedSettingsRevision = settingsRevision
         loadedRegionRevision = regionRevision
         revision &+= 1
+        if !hasAnswered { hasAnswered = true }
         let result = Snapshot(day: day, round: round, content: configuration.content.rawValue, count: count,
                               songIDs: songIDs, albumIDs: chosenAlbumIDs, providerName: source,
                               usesAI: usesAI, routingSignature: routingSignature)
@@ -216,6 +226,23 @@ final class HomeHeroRecommendationModel {
 }
 
 extension HomeHeroRecommendationModel {
+    /// 挑到为止:目录暂时答不了时隔一会儿再挑,占位不会因为错过这一次就一直留着。视图换了键或离开时取消。
+    func refreshUntilAnswered(
+        configuration: Configuration, library: MusicLibrary, intelligence: MusicIntelligenceService, force: Bool = false
+    ) async {
+        _ = await library.untilTheCatalogAnswers { () -> Bool? in
+            await self.refresh(configuration: configuration, library: library, intelligence: intelligence, force: force)
+            return self.missedCatalog ? nil : true
+        }
+    }
+
+    /// 刷新键里跟着曲库内容变的那一段。第一次还没挑完时不跟:大曲库第一次要先建一整份特征表,扫描期间
+    /// 目录每提交一批就取消重来,占位会一直等下去;挑完之后键跟着变,再按最新的目录补一次。
+    static func catalogKey(for models: [HomeHeroRecommendationModel], in library: MusicLibrary) -> String {
+        if models.contains(where: { !$0.hasAnswered }) { return "first#\(library.musicSongCount > 0)" }
+        return "\(library.musicSongCount)#\(MusicDiscoveryEngine.catalogForYouRevision(library))"
+    }
+
     struct AlbumSongsKey: Equatable {
         let albumIDs: [String]
         let version: MusicLibrary.VisibleSongsVersion

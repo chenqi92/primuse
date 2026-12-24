@@ -448,7 +448,7 @@ struct HomeFreeformCanvasView: View {
 }
 
 /// 单个自由区块的异步数据求值与渲染宿主。
-private struct HomeFreeformBlockSectionView: View {
+struct HomeFreeformBlockSectionView: View {
     let block: HomeFreeformBlock
     let snapshot: HomeFreeformSnapshotContext
     let books: SpokenWordLibrarySnapshot?
@@ -484,6 +484,7 @@ private struct HomeFreeformBlockSectionView: View {
             block.sortOrder.rawValue,
             String(block.hashValue),
             String(library.searchRevision),
+            String(library.readableCatalogReader != nil),
             String(library.playlistCollectionRevision),
             String(PlayHistoryStore.shared.revision),
             String(LibraryFavoritesStore.shared.revision),
@@ -544,16 +545,26 @@ private struct HomeFreeformBlockSectionView: View {
         }
         .task(id: refreshKey) {
             if case .classicWidget = block.source { return }
-            let next = await HomeFreeformDataResolver.resolve(
-                block: block,
-                library: library,
-                snapshot: snapshot,
-                books: books,
-                radioStore: radioStore
-            )
-            guard !Task.isCancelled else { return }
+            guard let next = await Self.answer(
+                block, library: library, snapshot: snapshot, books: books, radioStore: radioStore
+            ), !Task.isCancelled else { return }
             resolved = next
         }
+    }
+
+    /// 这一块的内容。目录还读不了时,读出来的空(和精选组里每张「0 首」)不算答案,给 nil:占位或原来那份照旧摆着,
+    /// 能读了键会变、再来一次 —— 不然启动时先摆出来的首页上,这一块一直不见。
+    static func answer(
+        _ block: HomeFreeformBlock, library: MusicLibrary, snapshot: HomeFreeformSnapshotContext,
+        books: SpokenWordLibrarySnapshot?, radioStore: RadioStationsStore
+    ) async -> HomeFreeformResolvedBlock? {
+        let waited = library.isWaitingForTheCatalog
+        let next = await HomeFreeformDataResolver.resolve(
+            block: block, library: library, snapshot: snapshot, books: books, radioStore: radioStore
+        )
+        guard waited else { return next }
+        if case .curatedGroup = block.source { return nil }
+        return next.items.isEmpty ? nil : next
     }
 
     @ViewBuilder

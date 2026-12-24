@@ -179,7 +179,8 @@ struct CarPlayContentPicker: View {
         if !key.query.isEmpty {
             do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
         }
-        guard let host = AppServices.shared.musicLibrary.catalogHost, host.revisions.isReadable else { return }
+        let library = AppServices.shared.musicLibrary
+        guard let host = await library.untilTheCatalogAnswers({ library.readableCatalogReader == nil ? nil : library.catalogHost }) else { return }
         catalogList.update(key, host: host, query: CarPlayPickerCatalogQuery(kind: key.kind, query: key.query, songOrder: songOrder))
     }
 

@@ -17016,7 +17016,6 @@ private struct LyricsLoadingSkeleton: View {
     let layoutDirection: LayoutDirection
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     @State private var isVisible = false
     @State private var isPulsing = false
 
@@ -17054,6 +17053,7 @@ private struct LyricsLoadingSkeleton: View {
             withAnimation(.easeOut(duration: 0.28)) { isVisible = true }
             isPulsing = true
         }
+        .onDisappear { isPulsing = false }
     }
 
     private func pulseAnimation(index: Int) -> Animation? {

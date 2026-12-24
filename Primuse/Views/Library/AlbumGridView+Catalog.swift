@@ -209,7 +209,8 @@ enum AlbumGridIntroFill {
 
 /// 一组页面条件对应的目录列表(专辑页、艺人页)。条件变了先在后台把新列表取好,再换下旧的
 /// (打字搜索时不闪成转圈);读目录失败的那组条件记下来(`failedKey`),页面据此显示「读取失败」。
-/// 带 `retryDelays` 时失败后按这些间隔自动重读,用完了停下来等用户点重试(`retry()`)。
+/// 带 `retryDelays` 时失败后按这些间隔自动重读,用完了停下来等用户点重试(`retry()`)。不带时(页面上没有重试可点)
+/// 一直隔一段再读,读到为止,不停在加载占位上;隔多久按没读出来的那次花了多少算,页面离开(`pageLeft()`)就停、回来再读。
 @MainActor
 @Observable
 final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Sendable> {
@@ -227,9 +228,10 @@ final class LibraryCatalogBrowseList<Query: LibraryListQuery, Key: Hashable & Se
     @ObservationIgnored private let pageSize: Int
     /// 目录变了等多久再重查(要整表重排的列表放长一点:连着变的时候停下来才排一次)。
     @ObservationIgnored private let debounce: Duration
-    @ObservationIgnored private let retryDelays: [Duration]
+    @ObservationIgnored private let retryDelays: [Duration]?
+    @ObservationIgnored private var isAway = false
 
-    init(pageSize: Int = 120, debounce: Duration = .milliseconds(250), retryDelays: [Duration] = []) {
+    init(pageSize: Int = 120, debounce: Duration = .milliseconds(250), retryDelays: [Duration]? = nil) {
         self.pageSize = pageSize
         self.debounce = debounce
         self.retryDelays = retryDelays
@@ -248,6 +250,7 @@ extension LibraryCatalogBrowseList {
     }
 
     func update(_ next: Key, host: LibraryCatalogHost, query: @autoclosure () -> Query) {
+        isAway = false
         if next != key,
            host.revisions.isReadable,
            let warm: LibraryListModel<Query> = host.warmPool.browseModel(for: next),
@@ -280,6 +283,7 @@ extension LibraryCatalogBrowseList {
         query: Query,
         warmHost: LibraryCatalogHost? = nil
     ) {
+        isAway = false
         guard next != key, next != pendingKey, next != failedKey else { return }
         // 换了一组条件:旧的失败记录作废(回到那组条件时要能重读)。
         failedKey = nil
@@ -294,6 +298,7 @@ extension LibraryCatalogBrowseList {
             pageSize: pageSize, prefetchDistance: pageSize, debounce: debounce
         )
         pendingTask = Task { [weak self, weak warmHost] in
+            let startedCPU = CatalogRetry.cpuTime()
             await model.reload()
             guard let self, !Task.isCancelled, self.pendingKey == next else { return }
             self.pendingKey = nil
@@ -301,7 +306,7 @@ extension LibraryCatalogBrowseList {
                 plog("📚 catalog browse list read failed (\(error))")
                 self.failedKey = next
                 self.failureCount += 1
-                self.scheduleRetry()
+                self.scheduleRetry(cost: CatalogRetry.cpuTime() - startedCPU)
                 return
             }
             model.activate(initialReload: false)
@@ -325,11 +330,26 @@ extension LibraryCatalogBrowseList {
     }
 
     /// 自动重读用完了,只能等用户点重试。
-    var hasGivenUp: Bool { failedKey != nil && failureCount > retryDelays.count }
+    var hasGivenUp: Bool {
+        guard failedKey != nil, let retryDelays else { return false }
+        return failureCount > retryDelays.count
+    }
 
-    private func scheduleRetry() {
-        guard failureCount <= retryDelays.count, let request = lastRequest, failedKey == request.key else { return }
-        let delay = retryDelays[failureCount - 1]
+    /// 页面离开了:不带 `retryDelays` 的不在看不见的地方一直重读;没读出来的那组条件不记着,回来 `update` 时重新读。
+    func pageLeft() {
+        guard retryDelays == nil else { return }
+        isAway = true
+        guard let waiting = retryTask else { return }
+        waiting.cancel()
+        retryTask = nil
+        failedKey = nil
+    }
+
+    private func scheduleRetry(cost: Duration) {
+        guard !hasGivenUp, let request = lastRequest, failedKey == request.key else { return }
+        guard !isAway else { failedKey = nil; return }
+        let delay = retryDelays.map { $0[failureCount - 1] }
+            ?? LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: failureCount, lastCost: cost)
         retryTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, self.failedKey == request.key else { return }

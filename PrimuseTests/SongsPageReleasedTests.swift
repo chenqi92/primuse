@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -27,6 +28,24 @@ final class SongsPageReleasedTests: LibraryReleasedTwinTestCase {
         for order in LibrarySongSortOrder.allCases {
             XCTAssertEqual(SongListCatalogPolicy.supports(order), order.criterion != .downloaded, order.rawValue)
         }
+    }
+
+    /// 换排序时页面连着取两次:先是用户换的那次,紧跟着键变了再来一次。第二次不能把进度提示收掉,
+    /// 换上列表之后再来的、或排的是别的顺序的才不算用户换的。
+    func testTheSecondRequestOfOneSortKeepsTheSortProgress() {
+        var progress = SongListSortProgressState()
+        XCTAssertFalse(SongListCatalogPolicy.isUserSort(requested: false, order: .artist, sortingBy: progress.order))
+        XCTAssertTrue(SongListCatalogPolicy.isUserSort(requested: true, order: .artist, sortingBy: progress.order))
+        progress.begin(generation: 1, order: .artist)
+        XCTAssertTrue(SongListCatalogPolicy.isUserSort(requested: false, order: .artist, sortingBy: progress.order))
+        XCTAssertFalse(SongListCatalogPolicy.isUserSort(requested: false, order: .album, sortingBy: progress.order))
+
+        progress.begin(generation: 2, order: .artist)
+        XCTAssertFalse(progress.reveal(generation: 1), "the first request no longer reveals anything")
+        XCTAssertTrue(progress.reveal(generation: 2), "the second one shows the progress")
+        XCTAssertTrue(progress.markPublished(generation: 2))
+        XCTAssertTrue(progress.finish(generation: 2))
+        XCTAssertFalse(SongListCatalogPolicy.isUserSort(requested: false, order: .artist, sortingBy: progress.order))
     }
 
     /// 模型在内存里时按内存路径排出、筛出的 id(计数有并列、有 0、有不在音乐里的歌),放掉之后目录那一份逐个相同;
@@ -87,6 +106,71 @@ final class SongsPageReleasedTests: LibraryReleasedTwinTestCase {
             list.reset()
         }
         assertNoLoadAndNoArrayRead(library, since: before, "play-count order and find while released")
+    }
+
+    /// 目录这一次没读出来:键先记成失败(页面显示加载中),隔一会儿自己放开,再取就换上;不会一直记着这次失败。
+    func testAFailedCatalogReadIsReleasedAgainSoThePageReadsItOnceMore() async throws {
+        let prefix = "songs-retry"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let host = try XCTUnwrap(library.catalogHost)
+        let fails = OSAllocatedUnfairLock(initialState: true)
+        var counts = LibrarySongPlayCounts(revision: UUID(), counts: [:])
+        counts.read = { _ in
+            if fails.withLock({ $0 }) { throw LibraryCatalogReaderError.unavailable }
+            return [:]
+        }
+        let key = SongListCatalogList.Key(order: .playCount, scope: .visibleMusic, baseScope: .visibleMusic, playCounts: counts)
+        let list = SongListCatalogList(retryDelay: { _ in .milliseconds(80) })
+
+        let first = await list.prepare(key: key, host: host)
+        XCTAssertFalse(first)
+        XCTAssertEqual(list.failedKey, key)
+        XCTAssertFalse(list.hasCurrent)
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while list.failedKey != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(list.failedKey, "the page may read this list again without a new sort or a catalog change")
+
+        fails.withLock { $0 = false }
+        let second = await list.prepare(key: key, host: host)
+        XCTAssertTrue(second)
+        XCTAssertNil(list.failedKey)
+        XCTAssertGreaterThan(list.count, 0)
+        list.reset()
+    }
+
+    /// 换排序换到一半离开:那一份没人等了就不算「正在取」,回来时重新取好换上,不停在旧顺序或加载占位上。
+    func testAListWhosePageLeftWhileItLoadedIsReadAgainOnReturn() async throws {
+        let prefix = "songs-left"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let host = try XCTUnwrap(library.catalogHost)
+        let gate = DispatchSemaphore(value: 0)
+        var counts = LibrarySongPlayCounts(revision: UUID(), counts: [:])
+        counts.read = { _ in
+            gate.wait()
+            defer { gate.signal() }
+            return [:]
+        }
+        let key = SongListCatalogList.Key(order: .playCount, scope: .visibleMusic, baseScope: .visibleMusic, playCounts: counts)
+        let list = SongListCatalogList()
+        defer { list.reset() }
+
+        let leaving = Task { @MainActor in await list.prepare(key: key, host: host) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !list.isCurrentOrPending(key), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(list.isCurrentOrPending(key))
+        leaving.cancel()
+        let left = await leaving.value
+        XCTAssertFalse(left)
+        XCTAssertFalse(list.isCurrentOrPending(key), "nobody waits for it, so the page has to ask again")
+
+        gate.signal()
+        let returned = await list.prepare(key: key, host: host)
+        XCTAssertTrue(returned)
+        XCTAssertEqual(list.currentKey, key)
+        XCTAssertGreaterThan(list.count, 0)
     }
 
     /// iOS 的内存排序值是空的,「来源」排序比的是源 id;目录在 iOS 上也按源 id 排名(源名与 id 先后相反时也是),
