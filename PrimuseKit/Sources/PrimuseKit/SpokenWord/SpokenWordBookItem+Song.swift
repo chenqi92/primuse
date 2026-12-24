@@ -42,9 +42,14 @@ extension SpokenWordBookItem {
     /// modification time, and taking the earlier date keeps it in its place.
     /// A modification time before 2000 is a server that did not report one.
     static func addedDate(dateAdded: Date, fileModified: Date?) -> Date {
-        guard let fileModified, fileModified.timeIntervalSince1970 >= 946_684_800 else { return dateAdded }
+        guard let fileModified,
+              fileModified.timeIntervalSinceReferenceDate >= earliestReportedModification else { return dateAdded }
         return min(dateAdded, fileModified)
     }
+
+    /// 2000-01-01 UTC, as the catalog stores dates. Shared with `LibraryCatalog.recentPodcastShows`,
+    /// which picks each show's newest episode by the same date in SQL.
+    static let earliestReportedModification: TimeInterval = 946_684_800 - Date.timeIntervalBetween1970AndReferenceDate
 }
 
 extension SpokenWordBookGroupingRules.Assignment {

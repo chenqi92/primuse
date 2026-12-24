@@ -26,6 +26,7 @@ struct HomeFreeformCanvasView: View {
     var onOpenPlaylist: (Playlist) -> Void = { _ in }
     var onOpenSmartPlaylist: (SmartPlaylist) -> Void = { _ in }
     var onOpenSpace: (ListeningSpace) -> Void = { _ in }
+    var onOpenLibraryPodcastShow: (String) -> Void = { _ in }
     var onUpdateScheme: ((HomeFreeformScheme) -> Void)? = nil
     var onRequestAddBlock: (() -> Void)? = nil
     var onRequestEditBlock: ((HomeFreeformBlock) -> Void)? = nil
@@ -166,7 +167,8 @@ struct HomeFreeformCanvasView: View {
             onOpenArtist: onOpenArtist,
             onOpenPlaylist: onOpenPlaylist,
             onOpenSmartPlaylist: onOpenSmartPlaylist,
-            onOpenSpace: onOpenSpace
+            onOpenSpace: onOpenSpace,
+            onOpenLibraryPodcastShow: onOpenLibraryPodcastShow
         )
         #if os(iOS)
         if block.source == .dynamicFeed(.allPlaylists) {
@@ -463,6 +465,7 @@ private struct HomeFreeformBlockSectionView: View {
     let onOpenPlaylist: (Playlist) -> Void
     let onOpenSmartPlaylist: (SmartPlaylist) -> Void
     let onOpenSpace: (ListeningSpace) -> Void
+    let onOpenLibraryPodcastShow: (String) -> Void
 
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
@@ -489,6 +492,7 @@ private struct HomeFreeformBlockSectionView: View {
             String(snapshot.recentlyAddedAlbums.count),
             String(snapshot.recentlyAddedSongs.count),
             String(snapshot.forYouResults.count),
+            HomeFreeformDataResolver.podcastRevision(for: block, library: library),
         ].joined(separator: "|")
     }
 
@@ -731,6 +735,8 @@ private struct HomeFreeformBlockSectionView: View {
             onOpenBuiltin(.audiobooks)
         case .podcastShow:
             onOpenBuiltin(.podcasts)
+        case .libraryPodcastShow(let showID):
+            onOpenLibraryPodcastShow(showID)
         case .radio:
             onOpenBuiltin(.radio)
         case .song, .listeningIntent:

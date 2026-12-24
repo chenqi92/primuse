@@ -962,7 +962,7 @@ struct HomeFreeformSectionStyleRenderer: View {
 
     private func isRadioOrPodcast(_ item: HomeFreeformCardItem) -> Bool {
         switch item.payload {
-        case .radio, .podcastShow: true
+        case .radio, .podcastShow, .libraryPodcastShow: true
         default: false
         }
     }

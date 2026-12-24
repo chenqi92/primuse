@@ -280,18 +280,18 @@ struct MacHomeView: View {
                 scheme: freeformScheme,
                 snapshot: HomeFreeformSnapshotContext(macSnapshot: model.snapshot),
                 books: spokenWordBooks.snapshot,
-                editorMode: false,
                 usesWideMetrics: true,
                 horizontalInset: 0,
                 cardSurface: PMColor.bgElev,
                 onOpenSlice: { activeFreeformSlice = $0 },
                 onOpenBuiltin: { builtin in
-                    if builtin == .recentlyPlayed {
-                        openSection(.recentlyPlayed)
-                    } else if builtin == .recentlyAddedAlbums {
-                        openSection(.recentlyAdded)
+                    switch builtin {
+                    case .recentlyPlayed: openSection(.recentlyPlayed)
+                    case .recentlyAddedAlbums: openSection(.recentlyAdded)
+                    default: builtin.selectMacSidebarSection()
                     }
-                }
+                },
+                onOpenLibraryPodcastShow: { MacSpokenWordBookDestination(bookID: $0, collection: .localPodcasts).openInDetailStack() }
             )
         } else {
             // 每个区块自己淡入: 骨架换内容、推荐/电台这些异步算完才出现的区块都只动透明度。

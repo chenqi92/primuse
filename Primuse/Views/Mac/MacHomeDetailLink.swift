@@ -2,7 +2,7 @@
 import SwiftUI
 import PrimuseKit
 
-/// 首页卡片上进专辑、艺人、歌单的那一下。macOS 26 起是 value 式 `NavigationLink`;
+/// 首页卡片上进专辑、艺人、歌单、资料库播客节目的那一下。macOS 26 起是 value 式 `NavigationLink`;
 /// macOS 15 上是点按面,由详情栈收到通知后压栈(标题栏、播放页进专辑也走这条),原因见 `PMScrollingButton`。
 struct MacHomeDetailLink<Label: View>: View {
     private enum Target {
@@ -10,6 +10,7 @@ struct MacHomeDetailLink<Label: View>: View {
         case artist(Artist)
         case playlist(Playlist)
         case smartPlaylist(SmartPlaylist)
+        case libraryPodcastShow(MacSpokenWordBookDestination)
     }
 
     private let target: Target
@@ -35,6 +36,11 @@ struct MacHomeDetailLink<Label: View>: View {
         self.label = label()
     }
 
+    init(libraryPodcastShowID showID: String, @ViewBuilder label: () -> Label) {
+        target = .libraryPodcastShow(MacSpokenWordBookDestination(bookID: showID, collection: .localPodcasts))
+        self.label = label()
+    }
+
     var body: some View {
         if PMScrollingControls.usesButtons {
             switch target {
@@ -49,6 +55,9 @@ struct MacHomeDetailLink<Label: View>: View {
                     .buttonStyle(.plain)
             case .smartPlaylist(let playlist):
                 NavigationLink(value: playlist) { label }
+                    .buttonStyle(.plain)
+            case .libraryPodcastShow(let destination):
+                NavigationLink(value: destination) { label }
                     .buttonStyle(.plain)
             }
         } else {
@@ -66,6 +75,8 @@ struct MacHomeDetailLink<Label: View>: View {
             NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: playlist)
         case .smartPlaylist(let playlist):
             NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: playlist)
+        case .libraryPodcastShow(let destination):
+            destination.openInDetailStack()
         }
     }
 }

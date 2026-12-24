@@ -808,20 +808,12 @@ enum HomeFreeformDataResolver {
 
         case .podcasts:
             PodcastStore.shared.loadIfNeeded()
-            let allShows = PodcastStore.shared.shows
-            let shows = Array(allShows.prefix(limit))
+            let subscribed = PodcastStore.shared.shows
+            let libraryShows = HomeLibraryPodcastShows.shared(for: library).shows ?? []
             return HomeFreeformResolvedBlock(
                 headerTitle: title, headerSubtitle: block.subtitle, iconName: icon, tintHex: block.tintHex,
-                items: shows.map { show in
-                    HomeFreeformCardItem(
-                        id: "podcast:\(show.id)", title: show.title,
-                        subtitle: show.author ?? String(localized: "listening_space_podcast"),
-                        badge: nil, tintHex: block.tintHex, symbolName: "antenna.radiowaves.left.and.right",
-                        coverSongs: [], remoteArtworkURL: show.artworkURL,
-                        payload: .podcastShow(showID: show.id, title: show.title, artworkURL: show.artworkURL)
-                    )
-                },
-                playableSongIDs: [], totalCount: allShows.count,
+                items: podcastItems(subscribed: subscribed, library: libraryShows, limit: limit, tintHex: block.tintHex),
+                playableSongIDs: [], totalCount: subscribed.count + libraryShows.count,
                 builtinDestination: .podcasts, viewAllSlice: nil
             )
 

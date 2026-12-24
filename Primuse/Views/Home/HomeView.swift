@@ -2142,7 +2142,6 @@ struct HomeView: View {
                         scheme: freeformScheme,
                         snapshot: HomeFreeformSnapshotContext(iosSnapshot: model.snapshot),
                         books: snapshot,
-                        editorMode: false,
                         usesWideMetrics: usesPadMetrics,
                         isCompactHeight: heightClass.isCompact,
                         horizontalInset: 20,
@@ -2154,7 +2153,8 @@ struct HomeView: View {
                         onOpenArtist: { pushedFreeformRoute = .artist($0) },
                         onOpenPlaylist: { pushedFreeformRoute = .playlist($0) },
                         onOpenSmartPlaylist: { pushedFreeformRoute = .smartPlaylist($0) },
-                        onOpenSpace: openSpace
+                        onOpenSpace: openSpace,
+                        onOpenLibraryPodcastShow: { podcastNavigation.pushedLocalShowID = $0 }
                     )
                     #endif
                 }

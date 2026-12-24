@@ -90,7 +90,9 @@ struct MacDetailContainer: View {
                         .pmPageEnter()
                 }
                 .navigationDestination(for: MacSpokenWordBookDestination.self) { destination in
-                    SpokenWordBookDetailView(bookID: destination.bookID, onMacInlineBack: popDetail)
+                    SpokenWordBookDetailView(
+                        bookID: destination.bookID, collection: destination.collection, onMacInlineBack: popDetail
+                    )
                         .macLibraryPage(.spokenWordBook)
                         .navigationBarBackButtonHidden(true)
                         .pmPageEnter()
@@ -173,6 +175,8 @@ struct MacDetailContainer: View {
                 withTransaction(transaction) { path.append(playlist) }
             } else if let playlist = note.object as? SmartPlaylist {
                 withTransaction(transaction) { path.append(playlist) }
+            } else if let destination = note.object as? MacSpokenWordBookDestination {
+                withTransaction(transaction) { path.append(destination) }
             }
         }
     }
@@ -383,9 +387,16 @@ private struct MacSourceDetailView: View {
     }
 }
 
-/// 详情栈里的一本有声书。单独一个类型, 免得和别处以 String 压栈的目的地撞上。
+/// 详情栈里的一本有声书, 或资料库里的一档播客节目。单独一个类型, 免得和别处以 String 压栈的目的地撞上。
 struct MacSpokenWordBookDestination: Hashable {
     let bookID: String
+    var collection: SpokenWordCollection = .books
+
+    /// 压进此刻这一栏的详情栈, 返回仍回到原来那一页。与歌单同一条通知, 由容器按传来的类型分别处理。
+    @MainActor
+    func openInDetailStack() {
+        NotificationCenter.default.post(name: .primuseDetailOpenPlaylist, object: self)
+    }
 }
 
 /// 详情栈里的艺人「全部歌曲」页。压进 `NavigationPath` 才能在其中点击专辑/艺人后正常入栈并返回。

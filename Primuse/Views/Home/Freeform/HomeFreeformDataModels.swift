@@ -131,6 +131,8 @@ struct HomeFreeformCardItem: Identifiable {
         case radio(RadioStation)
         case audiobook(bookID: String, title: String)
         case podcastShow(showID: String, title: String, artworkURL: URL?)
+        /// 资料库里的播客节目(自己的文件、Audiobookshelf 这类媒体服务的播客库)。
+        case libraryPodcastShow(showID: String)
         case listeningIntent(ListeningIntent)
         case slice(HomeFreeformSliceDestination, songIDs: [String]) // crash-pattern: allow song-id-collection-property bounded up to 300 playable preview song IDs for a freeform slice tile
     }
@@ -354,7 +356,58 @@ enum HomeFreeformPlaybackCoordinator {
             if let latest = episodes.first {
                 PodcastPlaybackLauncher.play(latest, continuing: Array(episodes.dropFirst()), player: player) { _ in }
             }
+
+        case .libraryPodcastShow(let showID):
+            // 和节目页的「播放」同一个起点与顺序;读这档节目的期间又点了别的就不抢。
+            let request = player.queueRequestToken
+            Task {
+                let found = await SpokenWordCatalogShelf.resolveBookSongs(id: showID, preferred: .localPodcasts, in: library)
+                guard let found, request == player.queueRequestToken else { return }
+                let queue = LocalPodcastPlayback.queue(
+                    for: found.book, songs: found.songs, settings: LocalPodcastShowSettingsStore.shared.settings(for: showID)
+                )
+                if !queue.isEmpty { await player.play(queue: queue, startingAt: 0) }
+            }
         }
+    }
+}
+
+// MARK: - 「播客」区块
+
+extension HomeFreeformDataResolver {
+    /// 「播客」区块的卡片:订阅的节目在前(先后同订阅列表),资料库里的节目按最新一集接在后面,一共至多 `limit` 张。
+    static func podcastItems(
+        subscribed: [PodcastShow], library shows: [HomeLibraryPodcastShow], limit: Int, tintHex: String?
+    ) -> [HomeFreeformCardItem] {
+        let counts = HomePodcastShelfPolicy.split(subscribed: subscribed.count, library: shows.count, limit: limit)
+        let fallbackSubtitle = String(localized: "listening_space_podcast")
+        let subscribedItems = subscribed.prefix(counts.subscribed).map { show -> HomeFreeformCardItem in
+            HomeFreeformCardItem(
+                id: "podcast:\(show.id)", title: show.title, subtitle: show.author ?? fallbackSubtitle,
+                badge: nil, tintHex: tintHex, symbolName: "antenna.radiowaves.left.and.right",
+                coverSongs: [], remoteArtworkURL: show.artworkURL,
+                payload: .podcastShow(showID: show.id, title: show.title, artworkURL: show.artworkURL)
+            )
+        }
+        let libraryItems = shows.prefix(counts.library).map { show -> HomeFreeformCardItem in
+            let author = show.newestEpisode.albumArtistName ?? show.newestEpisode.artistName
+            return HomeFreeformCardItem(
+                id: "libraryPodcast:\(show.id)", title: show.title, subtitle: author ?? fallbackSubtitle,
+                badge: nil, tintHex: tintHex, symbolName: "antenna.radiowaves.left.and.right",
+                coverSongs: [show.newestEpisode],
+                payload: .libraryPodcastShow(showID: show.id)
+            )
+        }
+        return subscribedItems + libraryItems
+    }
+
+    /// 「播客」区块另外要跟着变的:订阅是启动后才从盘上读进来的,资料库节目在后台读好才有。
+    /// 视图求值时调,登记对两者的观察;别的区块不算,免得跟着曲库重画。
+    static func podcastRevision(for block: HomeFreeformBlock, library: MusicLibrary) -> String {
+        guard block.source == .dynamicFeed(.podcasts) else { return "" }
+        let model = HomeLibraryPodcastShows.shared(for: library)
+        model.follow()
+        return "\(PodcastStore.shared.isLoaded):\(PodcastStore.shared.shows.hashValue):\(model.generation)"
     }
 }
 #endif

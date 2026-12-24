@@ -539,6 +539,32 @@ extension MusicLibrary {
         }
     }
 
+    /// 资料库里的播客节目,按最新一集从新到旧,至多 `limit` 档,各带最新的一集(首页播客那一块用)。读目录在全局队列上做,
+    /// 结果留在 `HomeLibraryPodcastShows` 里。nil:此刻答不了(目录还没跟上、读不出),调用方留着上一份。
+    func recentPodcastShowsOffTheMain(limit: Int) async -> [(show: LibraryCatalogPodcastShow, newestEpisode: Song)]? {
+        guard let catalog = catalogHost?.mirror.caughtUpCatalog,
+              let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
+        // 本机移除的单集目录里还有:多要几集,最新那集不在这台设备上时往下找。
+        let candidates = deviceLocalExcludedSongIdentities.isEmpty ? 1 : 4
+        do {
+            let (shows, stored) = try await Self.readOffTheMain { () -> ([LibraryCatalogPodcastShow], [Song?]) in
+                let shows = try catalog.recentPodcastShows(limit: limit, episodesPerShow: candidates)
+                guard !shows.isEmpty else { return ([], []) }
+                let songs = try lookup.songs(ids: shows.flatMap(\.newestEpisodeIDs))
+                return (shows, songs)
+            }
+            var episodes: [String: Song] = [:]
+            for case let song? in admittingStoredSongs(stored) where isVisibleOutsideTheModel(song) { episodes[song.id] = song }
+            return shows.compactMap { show -> (show: LibraryCatalogPodcastShow, newestEpisode: Song)? in
+                guard let newest = show.newestEpisodeIDs.lazy.compactMap({ episodes[$0] }).first else { return nil }
+                return (show: show, newestEpisode: newest)
+            }
+        } catch {
+            noteCatalogByIDReadFailure(error)
+            return nil
+        }
+    }
+
     var localPodcastBookIDs: [String: String] {
         guard let host = catalogHost, let catalog = host.mirror.caughtUpCatalog else { return [:] }
         _ = host.revisions.books

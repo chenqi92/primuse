@@ -92,3 +92,82 @@ extension LibraryCatalogVersionRead {
         return placements
     }
 }
+
+// MARK: - 首页的资料库节目
+
+/// 资料库里的一档播客节目(自己的文件标成播客的,或 Audiobookshelf 这类媒体服务的播客库):首页播客那一块要的几样。
+public struct LibraryCatalogPodcastShow: Sendable, Equatable, Identifiable {
+    /// 节目 id,与节目页、播客页「资料库节目」用的同一个。
+    public let id: String
+    public let title: String?
+    /// 可见的单集有几集。
+    public let episodeCount: Int
+    /// 最新的几集(歌曲 id),新的在前。
+    public let newestEpisodeIDs: [String]
+
+    public init(id: String, title: String?, episodeCount: Int, newestEpisodeIDs: [String]) {
+        self.id = id
+        self.title = title
+        self.episodeCount = episodeCount
+        self.newestEpisodeIDs = newestEpisodeIDs
+    }
+}
+
+extension LibraryCatalog {
+    /// 资料库节目按最新一集的日期从新到旧,至多 `limit` 档,每档带最新的 `episodesPerShow` 集。停用源里的单集、有声书不算。
+    ///
+    /// 日期与节目页的单集列表同一条规则(`SpokenWordBookItem.addedDate`):入库时间与文件修改时间里较早的那个;
+    /// Audiobookshelf 的单集入库时把 `dateAdded` 记成发布日期,所以这里就是按发布日期排。
+    /// 只沿类别索引看播客单集,不碰音乐;每档再按节目索引取它自己的几集。
+    public func recentPodcastShows(limit: Int, episodesPerShow: Int = 1) throws -> [LibraryCatalogPodcastShow] {
+        guard limit > 0 else { return [] }
+        return try reader.read { db in
+            let podcast = LibraryCatalogContentKind.podcast.rawValue
+            let scope = LibrarySongScope(kinds: [.podcast])
+            let date = """
+                CASE WHEN s.lastModified >= \(SpokenWordBookItem.earliestReportedModification)
+                     THEN min(s.dateAdded, s.lastModified) ELSE s.dateAdded END
+                """
+
+            let (scopeSQL, scopeArguments) = try scope.whereClause(in: db)
+            var arguments = scopeArguments
+            arguments += [limit]
+            let shows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT b.bookID, count(*), max(\(date)) AS newest
+                    FROM song s CROSS JOIN songBook b ON b.songRowid = s.rowid
+                    WHERE \(scopeSQL) AND b.kind = \(podcast) AND b.bookID IS NOT NULL
+                    GROUP BY b.bookID
+                    ORDER BY newest DESC, b.bookID
+                    LIMIT ?
+                    """,
+                arguments: arguments
+            )
+
+            let (filterSQL, filterArguments) = try scope.whereClause(in: db, filterOnly: true)
+            return try shows.map { row in
+                let showID: String = row[0]
+                var arguments: StatementArguments = [showID]
+                arguments += filterArguments
+                arguments += [max(1, episodesPerShow)]
+                let episodeIDs = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT s.id FROM songBook b CROSS JOIN song s ON s.rowid = b.songRowid
+                        WHERE b.bookID = ? AND b.kind = \(podcast) AND \(filterSQL)
+                        ORDER BY \(date) DESC, s.rowid DESC
+                        LIMIT ?
+                        """,
+                    arguments: arguments
+                )
+                let title = try String.fetchOne(
+                    db, sql: "SELECT title FROM book WHERE id = ? AND kind = \(podcast)", arguments: [showID]
+                )
+                return LibraryCatalogPodcastShow(
+                    id: showID, title: title, episodeCount: row[1], newestEpisodeIDs: episodeIDs
+                )
+            }
+        }
+    }
+}
