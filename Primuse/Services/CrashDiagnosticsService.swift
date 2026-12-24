@@ -315,7 +315,7 @@ extension CrashDiagnosticsService: MXMetricManagerSubscriber {
 final class ForegroundReturnRecorder {
     static let shared = ForegroundReturnRecorder()
 
-    /// 一处松手后停到整格、程序也会自己定位的滚动区。由它的 `ScrollSettler` 拿着，每次要求定位（含松手后的对齐）前报一次。
+    /// 一处松手后停到整格、程序也会自己定位的滚动区。由它的 `ScrollSettler`、`QueueRackScroller` 拿着，每次要求定位（含松手后的对齐）前报一次。
     @MainActor
     final class Scroller {
         private let kind: ForegroundReturnTrace.Scroller

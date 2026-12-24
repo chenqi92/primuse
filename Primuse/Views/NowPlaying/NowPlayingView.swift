@@ -1834,7 +1834,7 @@ struct NowPlayingView: View {
     /// 页面上那颗按钮此刻用不了时点出来的说明。
     @State private var controlNotice: NowPlayingControlNotice?
     @State private var showQueue = false
-    @State private var rackSheetSize: CGSize = .zero
+    @State private var rackSheet = QueueRackSheetFrame()
     @State private var commentServerStore = CommentAPIServerStore.shared
     /// 「评分与评论」开着时,评论页最上面是自己的评论;没配评论服务也照样有评论入口。
     @AppStorage(LibraryReviewPreferences.enabledKey) private var ownCommentsEnabled = false
@@ -5035,7 +5035,7 @@ struct NowPlayingView: View {
         // 照 App 的外观画;音乐的播放队列默认也是,设置里打开「播放队列跟随播放页深色」时跟播放页走。
         playerObservingLyrics.sheet(isPresented: $showQueue) {
             QueueView(player: player)
-                .environment(\.queueRackSheetSize, $rackSheetSize)
+                .environment(\.queueRackSheetFrame, rackSheet)
                 .queueSheetPresentation()
                 .playerQueuePresentation()
         }
@@ -9521,7 +9521,7 @@ struct NowPlayingView: View {
         return GeometryReader { geometry in
             if let slot = anchors[placement] {
                 let fitted = showQueue && placement == .cover
-                    ? QueueRecordRackLayout.artworkAboveSheet(in: geometry.size, sheet: rackSheetSize) : nil
+                    ? QueueRecordRackLayout.artworkAboveSheet(in: geometry.size, sheet: rackSheet.size) : nil
                 let anchor = fitted == nil ? slot : LyricsArtworkAnchor(
                     bounds: slot.bounds, cornerRadius: 12, shadow: .init(opacity: 0.24, radius: 14, y: 6), showsVideoPreparation: false)
                 let rect = fitted ?? (anchor.fillsPage ? CGRect(origin: .zero, size: geometry.size) : geometry[anchor.bounds])
