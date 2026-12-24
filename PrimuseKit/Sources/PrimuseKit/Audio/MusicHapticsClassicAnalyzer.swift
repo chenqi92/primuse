@@ -2,15 +2,15 @@ import Foundation
 
 /// Mapping behind the Classic Music Haptics style: the original onset and bass feel.
 ///
-/// Classic keeps an always-on texture that follows the weighted band energy and the song's
-/// macro dynamics, and adds plain kick, snare, bass-attack and hi-hat taps picked from raw
-/// spectral flux. It runs on the original 20 ms analysis hop and has no harmonic/percussive
+/// Outside quiet passages, Classic keeps an always-on texture that follows the weighted band energy
+/// and the song's macro dynamics, and adds plain kick, snare, bass-attack and hi-hat taps picked from
+/// raw spectral flux. It runs on the original 20 ms analysis hop and has no harmonic/percussive
 /// separation, beat-gap gate, decaying bodies, sub-hop timing or genre adaptation. It never
 /// reads neural guidance.
 ///
-/// `MusicHapticsAnalyzer` owns one instance and hands it the shared window RMS and FFT
-/// magnitudes, so this type only holds the mapping state. Use it from the analyzer's
-/// serialized queue.
+/// `MusicHapticsAnalyzer` owns one instance and hands it the shared window RMS, FFT magnitudes
+/// and the restraint of the passage, so this type only holds the mapping state.
+/// Use it from the analyzer's serialized queue.
 struct MusicHapticsClassicAnalyzer {
     /// Original analysis cadence. Shorter caller hops are accumulated; the windows in between
     /// repeat the current texture without new taps.
@@ -137,14 +137,16 @@ struct MusicHapticsClassicAnalyzer {
         return makeFrame(transients: [], isSilent: state.isSilent)
     }
 
-    /// Maps one non-silent analysis hop to the always-on texture and at most one tap.
+    /// Maps one non-silent analysis hop to the always-on texture and at most one tap. `restraint` keeps
+    /// both still in passages that are quiet for the song.
     mutating func analyze(
         magnitudes: [Float],
         activeRMS: Float,
         sampleRate: Double,
         fftSize: Int,
         deltaTime dt: TimeInterval,
-        userIntensity: Float
+        userIntensity: Float,
+        restraint: MusicHapticsRestraint
     ) -> MusicHapticsFrame {
         let params = MusicHapticsStyle.classic.parameters
         let reading = readBands(magnitudes: magnitudes, activeRMS: activeRMS, sampleRate: sampleRate, fftSize: fftSize, dt: dt)
@@ -168,9 +170,11 @@ struct MusicHapticsClassicAnalyzer {
         let weightedEnergy = reading.normLow * params.continuousBassWeight
             + reading.normMid * params.continuousMidWeight
             + reading.normHigh * params.continuousHighWeight
-        let rawContinuous = clamp(weightedEnergy * params.continuousGain * macroRatio * userIntensity, min: 0, max: 1)
+        let ungatedContinuous = clamp(weightedEnergy * params.continuousGain * macroRatio * userIntensity, min: 0, max: 1)
+        let rawContinuous = ungatedContinuous * restraint.texturePresence
         let envTau = rawContinuous >= state.continuousIntensity ? params.attackTimeSeconds : params.releaseTimeSeconds
         state.continuousIntensity += (rawContinuous - state.continuousIntensity) * smoothingAlpha(dt: dt, tau: envTau)
+        if state.continuousIntensity < 0.01 && rawContinuous < 0.01 { state.continuousIntensity = 0 }
 
         let targetSharpness = clamp(
             params.continuousSharpnessBase + reading.centroid * params.continuousSharpnessSpectralScale,
@@ -182,7 +186,7 @@ struct MusicHapticsClassicAnalyzer {
         decayBeatConfidence(dt: dt)
         var transients: [MusicHapticsTransient] = []
         if hadPrevious {
-            if let tap = pickTap(reading, params: params, userIntensity: userIntensity) {
+            if let tap = pickTap(reading, params: params, userIntensity: userIntensity, restraint: restraint) {
                 transients.append(tap)
             }
             let fluxAlpha = smoothingAlpha(dt: dt, tau: 0.38)
@@ -257,7 +261,8 @@ private extension MusicHapticsClassicAnalyzer {
     mutating func pickTap(
         _ r: BandReading,
         params: MusicHapticsStyleParameters,
-        userIntensity: Float
+        userIntensity: Float,
+        restraint: MusicHapticsRestraint
     ) -> MusicHapticsTransient? {
         let now = state.elapsedTime
         let lowRatio = state.lowFlux.onsetRatio(r.lowFlux)
@@ -306,7 +311,7 @@ private extension MusicHapticsClassicAnalyzer {
             candidatePriority = 1
         }
 
-        guard let tap = candidate, tap.intensity >= 0.08 else { return nil }
+        guard let candidate, let tap = restraint.softened(candidate, userIntensity: userIntensity) else { return nil }
         let sinceLast = now - state.lastTransientTime
         let spacingOK = sinceLast >= params.transientMinSpacingSeconds
             || (candidatePriority >= 3 && priority(of: state.lastTransientKind) <= 1 && sinceLast >= 0.025)

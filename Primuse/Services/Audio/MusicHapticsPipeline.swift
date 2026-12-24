@@ -221,14 +221,19 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
         var cadence = MusicHapticsTapCadence()
         var loggedCadence = false
         var loggedStall = false
+        // One line per song once its loud level is known: that is what quiet passages are measured against.
+        var loggedSong: UInt64?
+        var isFirstPass = true
 
         while !isStopped {
             ring.waitForSamples(timeoutMilliseconds: 40)
             if isStopped { break }
 
             let snapshot = runtimeBox.takeSnapshot()
-            if snapshot.needsReset {
-                analyzer.reset()
+            // The worker before this one can still have taken the request meant for it.
+            if snapshot.needsReset || isFirstPass {
+                isFirstPass = false
+                analyzer.reset(songLoudness: snapshot.songLoudness)
                 neuralPredictor.reset()
                 hops.reset()
             }
@@ -315,6 +320,12 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
                     generation: generation
                 )
             }
+            let loudness = analyzer.songLoudness
+            runtimeBox.updateSongLoudness(loudness, generation: snapshot.songGeneration)
+            if loudness.isSettled, loggedSong != snapshot.songGeneration {
+                loggedSong = snapshot.songGeneration
+                plog("MusicHaptics: loud parts of this song at \(loudness.loudDecibels) dB, style \(snapshot.configuration.style.rawValue)")
+            }
         }
 
         driver.stop(generation: generation)
@@ -322,6 +333,10 @@ final class MusicHapticsAnalysisWorker: @unchecked Sendable {
 }
 
 /// Lock-protected configuration, latency, and reset handoff between `@MainActor` and the analysis worker.
+///
+/// Every pause, seek and return to the foreground ends in a new worker with a new analyzer. What was
+/// heard of the song's loudness stays here in between and goes on where playback does: quiet passages are
+/// still recognized afterwards, and the wait for the loud parts of a soft song does not start over.
 final class MusicHapticsRuntimeBox: @unchecked Sendable {
     struct Snapshot: Sendable {
         let configuration: MusicHapticsConfiguration
@@ -329,13 +344,19 @@ final class MusicHapticsRuntimeBox: @unchecked Sendable {
         let needsReset: Bool
         /// The style moved between Classic and the other styles since the previous snapshot.
         let switchedMapping: Bool
+        /// The current song's loudness so far, for the analyzer to go on from after a reset.
+        let songLoudness: MusicHapticsSongLoudness
+        let songGeneration: UInt64
     }
 
     private let lock = NSLock()
     private var configuration = MusicHapticsConfiguration()
     private var audioOutputDelay: TimeInterval = 0
     private var resetRequested = false
+    /// Where in the song the requested analysis goes on; nil where it was.
+    private var resumePosition: TimeInterval?
     private var mappingSwitched = false
+    private var songs = MusicHapticsSongMemory()
 
     /// Moving between Classic and the other styles restarts analysis in the same snapshot that
     /// carries the new style, so the worker never analyzes one hop with the other mapping's state.
@@ -355,21 +376,43 @@ final class MusicHapticsRuntimeBox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func requestReset() {
+    /// Analysis restarts and goes on `position` seconds into the same song; nil where it was.
+    func requestReset(at position: TimeInterval?) {
         lock.lock()
         resetRequested = true
+        if let position { resumePosition = position }
+        lock.unlock()
+    }
+
+    /// Another song starts, nil when nothing follows. Analysis restarts with what is known about it.
+    func startSong(id: String?) {
+        lock.lock()
+        songs.startSong(id: id)
+        resetRequested = true
+        resumePosition = nil
+        lock.unlock()
+    }
+
+    func updateSongLoudness(_ loudness: MusicHapticsSongLoudness, generation: UInt64) {
+        lock.lock()
+        songs.update(loudness, generation: generation)
         lock.unlock()
     }
 
     func takeSnapshot() -> Snapshot {
         lock.lock()
+        // Only now: until here a stopped worker may still have handed in what it heard before a seek.
+        if let resumePosition { songs.resumeSong(at: resumePosition) }
         let snap = Snapshot(
             configuration: configuration,
             audioOutputDelay: audioOutputDelay,
             needsReset: resetRequested,
-            switchedMapping: mappingSwitched
+            switchedMapping: mappingSwitched,
+            songLoudness: songs.current,
+            songGeneration: songs.generation
         )
         resetRequested = false
+        resumePosition = nil
         mappingSwitched = false
         lock.unlock()
         return snap

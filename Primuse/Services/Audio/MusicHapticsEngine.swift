@@ -21,6 +21,8 @@ import UIKit
 ///   hi-hat transients paired with `30–80 ms` non-sustained decaying envelopes.
 /// - **Classic style (opt-in)**: The original always-on texture and plain taps through the same tap,
 ///   silence gate, resets and driver, without the neural model.
+/// - **Quiet passages stay still in every style**: They are told by the song's own loud parts, which
+///   `MusicHapticsRuntimeBox` keeps from one worker to the next while the song goes on.
 /// - **Zero overhead when off**: No tap, no worker, no `CHHapticEngine` when disabled or unsupported.
 @MainActor
 @Observable
@@ -28,9 +30,13 @@ final class MusicHapticsEngine {
     private(set) var isActive: Bool = false
 
     @ObservationIgnored private var configuration = MusicHapticsConfiguration()
-    @ObservationIgnored private var trackGenreHint: MusicHapticsGenreHint = .unknown
+    @ObservationIgnored private(set) var track = MusicHapticsTrackInfo()
     @ObservationIgnored private(set) var isPlaybackEligible = false
     @ObservationIgnored private weak var audioEngine: AudioEngine?
+    /// Where in the current song the player is, in seconds.
+    @ObservationIgnored private var playerClock: @MainActor () -> TimeInterval = { 0 }
+    /// What the clock told when the song changed. Until it moves on, it still belongs to the song before.
+    @ObservationIgnored private var staleClock: TimeInterval?
     #if os(iOS)
     @ObservationIgnored private var tappedNode: AVAudioNode?
     @ObservationIgnored private var audioRing: MusicHapticsAudioRing?
@@ -136,8 +142,9 @@ extension MusicHapticsEngine {
     /// ~100 ms batches; `MusicHapticsHopScheduler` copes with either and the cadence is logged.
     private static let requestedTapFrames: AVAudioFrameCount = 512
 
-    func attach(to audioEngine: AudioEngine) {
+    func attach(to audioEngine: AudioEngine, playerClock: @escaping @MainActor () -> TimeInterval) {
         self.audioEngine = audioEngine
+        self.playerClock = playerClock
         audioEngine.onMusicHapticsLifecycleEvent = { [weak self] event in
             self?.handleAudioEngineEvent(event)
         }
@@ -148,23 +155,41 @@ extension MusicHapticsEngine {
     func updateConfiguration(_ newConfiguration: MusicHapticsConfiguration) {
         let changed = configuration != newConfiguration
         configuration = newConfiguration
-        #if os(iOS)
-        var effective = newConfiguration
-        effective.genreHint = trackGenreHint
-        runtimeBox.setConfiguration(effective)
-        #endif
+        applyConfigurationToWorker()
         if changed {
             reconcilePipeline()
         }
     }
 
-    func updateTrackGenre(_ genreTag: String?) {
-        let hint = MusicHapticsGenreHint.classify(genreTag: genreTag)
-        guard trackGenreHint != hint else { return }
-        trackGenreHint = hint
+    /// Genre of the current song, how loud it is and how far playback turns it down. All of it can
+    /// arrive or change while the song plays.
+    func updateTrack(_ info: MusicHapticsTrackInfo) {
+        guard track != info else { return }
+        track = info
+        applyConfigurationToWorker()
+    }
+
+    /// Another song starts: its quiet and loud passages are its own, so what was heard of the previous
+    /// one no longer counts.
+    func startSong(id: String?) {
+        staleClock = playerClock()
+        #if os(iOS)
+        audioRing?.reset()
+        runtimeBox.startSong(id: id)
+        dropPendingHaptics()
+        #endif
+    }
+
+    /// Where analysis goes on when it starts over.
+    var songPosition: TimeInterval {
+        let time = playerClock()
+        return time == staleClock ? 0 : time
+    }
+
+    private func applyConfigurationToWorker() {
         #if os(iOS)
         var effective = configuration
-        effective.genreHint = hint
+        effective.track = track
         runtimeBox.setConfiguration(effective)
         #endif
     }
@@ -176,20 +201,29 @@ extension MusicHapticsEngine {
     }
 
     /// Resets adaptive analysis history and silences continuous/scheduled haptics immediately
-    /// on track changes, seeks, speed/varispeed changes, or audio route switches.
+    /// on seeks, speed/varispeed changes, or audio route switches. How loud the song has been so
+    /// far is kept and goes on from where playback is.
     func handleDiscontinuity() {
         #if os(iOS)
         audioRing?.reset()
-        runtimeBox.requestReset()
-        neuralPredictor.reset()
-        driver.silenceImmediate()
+        runtimeBox.requestReset(at: songPosition)
+        dropPendingHaptics()
         #endif
     }
 
-    /// Plays a brief tactile preview showcasing beat-gap rhythm clarity for Settings.
+    #if os(iOS)
+    /// What the model and the haptics queue still hold belongs to the audio before.
+    private func dropPendingHaptics() {
+        neuralPredictor.reset()
+        driver.silenceImmediate()
+    }
+    #endif
+
+    /// Plays a brief tactile preview showcasing beat-gap rhythm clarity for Settings. While the music
+    /// is being felt it shows the new setting itself; over a passage that stays still, the preview does.
     func playPreviewPulse(style: MusicHapticsStyle, intensity: Double) {
         #if os(iOS)
-        guard Self.isHardwareSupported, !isActive else { return }
+        guard Self.isHardwareSupported else { return }
         driver.playPreviewPulse(
             style: style,
             intensity: Float(MusicHapticsConfiguration.clampedIntensity(intensity))
@@ -263,11 +297,9 @@ extension MusicHapticsEngine {
         tappedNode = node
         audioRing = ring
         tappedSampleRate = format.sampleRate
-        var effective = configuration
-        effective.genreHint = trackGenreHint
-        runtimeBox.setConfiguration(effective)
+        applyConfigurationToWorker()
         runtimeBox.setAudioOutputDelay(audioEngine?.hapticsOutputDelaySeconds ?? 0)
-        runtimeBox.requestReset()
+        runtimeBox.requestReset(at: songPosition)
         // Classic never consults the model; it loads lazily if the listener switches style later.
         if !configuration.style.usesClassicMapping {
             neuralPredictor.prepareIfAvailable()
@@ -302,6 +334,7 @@ extension MusicHapticsEngine {
 
     private func tearDownPipeline() {
         #if os(iOS)
+        let wasRunning = analysisWorker != nil
         pipelineGeneration &+= 1
         analysisWorker?.stop()
         analysisWorker = nil
@@ -311,7 +344,8 @@ extension MusicHapticsEngine {
         }
         tappedNode = nil
         audioRing = nil
-        driver.stop()
+        // With nothing running, all the driver can be playing is the preview of the setting just changed.
+        if wasRunning { driver.stop() }
         if isActive { isActive = false }
         #endif
     }

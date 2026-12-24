@@ -161,6 +161,17 @@ public struct EQRenderConfiguration: Sendable, Equatable {
         return EQRenderConfiguration(filters: filters, preampDB: min(0, requestedPreamp, safety))
     }
 
+    /// How far this curve moves the level of a whole song, headroom included. Most of a song's level
+    /// sits in the bass and the low mids, so the curve's average there stands for it.
+    public func songLevelChangeDB(sampleRate: Double) -> Double {
+        let frequencies: [Double] = [70, 140, 280]
+        var response = 0.0
+        for frequency in frequencies {
+            for filter in filters { response += filter.gainDB(frequency: frequency, sampleRate: sampleRate) }
+        }
+        return preampDB + response / Double(frequencies.count)
+    }
+
     static func graphicFilters(bands: [Float], sampleRate: Double) -> [EQBiquad] {
         zip(bands, PrimuseConstants.eqBandFrequencies).compactMap { gain, frequency in
             guard Double(frequency) < sampleRate * 0.5, gain != 0 else { return nil }

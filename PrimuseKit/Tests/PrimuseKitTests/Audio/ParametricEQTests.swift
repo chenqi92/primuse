@@ -152,6 +152,20 @@ struct ParametricEQTests {
         #expect(EQRenderConfiguration.make(preset: invalid, sampleRate: rate, enabled: true) == nil)
     }
 
+    @Test("A treble boost only costs a song its headroom, a bass boost gives most of it back")
+    func songLevelFollowsTheBass() throws {
+        let treble = try #require(EQRenderConfiguration.make(preset: .treble, sampleRate: 48_000, enabled: true))
+        #expect(treble.preampDB < -6)
+        #expect(abs(treble.songLevelChangeDB(sampleRate: 48_000) - treble.preampDB) < 0.2)
+
+        let bass = try #require(EQRenderConfiguration.make(preset: .bass, sampleRate: 48_000, enabled: true))
+        #expect(bass.preampDB < -6)
+        #expect(bass.songLevelChangeDB(sampleRate: 48_000) > -3)
+        #expect(bass.songLevelChangeDB(sampleRate: 48_000) < -1)
+
+        #expect(EQRenderConfiguration.flat.songLevelChangeDB(sampleRate: 48_000) == 0)
+    }
+
     @Test func headroomCoversResonanceAndPreservesImportedAttenuation() throws {
         let peq = ParametricEQ(preamp: -20, filters: [PEQFilter(kind: .highShelf, frequency: 17_000, gain: 8, q: 8)])
         let preset = EQPreset(name: "Shelf", bands: [], parametric: peq)

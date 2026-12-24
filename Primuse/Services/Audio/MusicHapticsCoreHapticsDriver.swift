@@ -24,6 +24,7 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
     private var consecutiveSilentFrames = 0
     private var pendingTransients: [ScheduledTransient] = []
     private var activeGeneration: UInt64?
+    private var recentFeel = MusicHapticsRecentFeel()
     private var previewToken: UInt64 = 0
 
     func start(generation: UInt64) {
@@ -173,6 +174,7 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
             }
         }
 
+        recentFeel.note(frame, at: targetHostSeconds)
         let nowHostSeconds = AVAudioTime.seconds(forHostTime: mach_absolute_time())
         let continuousAtTime = scheduleTime(
             forTargetHostSeconds: targetHostSeconds,
@@ -181,7 +183,7 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
         )
 
         // Layer A: Controlled Harmonic Swell (rests cleanly at 0 during beat gaps).
-        if frame.isSilent || frame.continuousIntensity < 0.015 {
+        if frame.isSilent || frame.continuousIntensity < MusicHapticsRecentFeel.faintestTexture {
             consecutiveSilentFrames += 1
             if isContinuousActive {
                 if lastSentIntensity > 0 {
@@ -348,6 +350,7 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
         lastSentIntensity = -1
         lastSentSharpness = -1
         consecutiveSilentFrames = 0
+        recentFeel = MusicHapticsRecentFeel()
         if isEngineRunning {
             engine?.stop(completionHandler: nil)
             isEngineRunning = false
@@ -356,6 +359,7 @@ final class CoreHapticsOutputDriver: @unchecked Sendable {
     }
 
     private func playPreviewOnQueue(style: MusicHapticsStyle, intensity: Float) {
+        guard !recentFeel.isFelt(at: AVAudioTime.seconds(forHostTime: mach_absolute_time())) else { return }
         let clamped = min(1, max(0.15, intensity))
         guard let engine = ensureEngineOnQueue() else { return }
         if !isEngineRunning {

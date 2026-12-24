@@ -26,23 +26,36 @@ extension AudioPlayerService {
     }
 
     func configureMusicHaptics() {
-        musicHapticsEngine.attach(to: audioEngine)
+        musicHapticsEngine.attach(to: audioEngine, playerClock: { [weak self] in self?.currentTime ?? 0 })
         musicHapticsEngine.updateConfiguration(playbackSettings.musicHapticsConfiguration)
-        musicHapticsEngine.updateTrackGenre(currentSong?.genre)
         syncMusicHapticsState()
         observeMusicHapticsSettings()
         observeMusicHapticsTrack()
     }
 
     func syncMusicHapticsState() {
-        musicHapticsEngine.updateTrackGenre(currentSong?.genre)
+        musicHapticsEngine.updateTrack(musicHapticsTrackInfo)
         musicHapticsEngine.setPlaybackEligible(canRunMusicHaptics)
     }
 
     func notifyMusicHapticsTrackChanged() {
-        musicHapticsEngine.updateTrackGenre(currentSong?.genre)
-        musicHapticsEngine.handleDiscontinuity()
+        musicHapticsEngine.updateTrack(musicHapticsTrackInfo)
+        musicHapticsEngine.startSong(id: currentSong?.id)
         syncMusicHapticsState()
+    }
+
+    /// Music Haptics tells quiet from loud by the song's own loud parts. A ReplayGain tag says from the
+    /// first note how loud those are. ReplayGain and the equalizer turn the whole song up or down before it
+    /// is analyzed, which must not make it pass for a quiet one, and a crossfade mixes the song before into
+    /// it, which must not count at all.
+    private var musicHapticsTrackInfo: MusicHapticsTrackInfo {
+        let replayGainDB: Double = replayGainPlaybackInfo.appliedGainDB ?? 0
+        return MusicHapticsTrackInfo(
+            genreHint: MusicHapticsGenreHint.classify(genreTag: currentSong?.genre),
+            trackGainDB: currentSong?.replayGainTrackGain,
+            programGainDB: replayGainDB + equalizerService.songLevelChangeDB,
+            isBlending: isCrossfading
+        )
     }
 
     private func observeMusicHapticsSettings() {
@@ -64,7 +77,7 @@ extension AudioPlayerService {
 
     private func observeMusicHapticsTrack() {
         withObservationTracking {
-            _ = currentSong?.genre
+            _ = musicHapticsTrackInfo
             // Changing the classification need not change the track or its genre.
             _ = currentItemIsSpokenWord
             _ = currentItemIsAmbient

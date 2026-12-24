@@ -5,6 +5,7 @@ import Foundation
 ///
 /// `classic` is opt-in and brings back the original onset and bass mapping
 /// (`MusicHapticsClassicAnalyzer`): an always-on texture plus plain taps, without neural guidance.
+/// Every style stays still while a song is quiet; the livelier ones let more hits through when it is loud.
 public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
     case balanced
     case bassFocus
@@ -40,6 +41,7 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 hiHatGain: 0.34,
                 bassAttackGain: 0.56,
                 transientMinSpacingSeconds: 0.055,
+                tapHoldBack: 0.75,
                 attackTimeSeconds: 0.035,
                 releaseTimeSeconds: 0.095
             )
@@ -63,6 +65,7 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 hiHatGain: 0.18,
                 bassAttackGain: 0.78,
                 transientMinSpacingSeconds: 0.062,
+                tapHoldBack: 0.80,
                 attackTimeSeconds: 0.032,
                 releaseTimeSeconds: 0.125
             )
@@ -86,6 +89,7 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 hiHatGain: 0.48,
                 bassAttackGain: 0.64,
                 transientMinSpacingSeconds: 0.045,
+                tapHoldBack: 0.50,
                 attackTimeSeconds: 0.022,
                 releaseTimeSeconds: 0.065
             )
@@ -109,6 +113,7 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 hiHatGain: 0.18,
                 bassAttackGain: 0.36,
                 transientMinSpacingSeconds: 0.080,
+                tapHoldBack: 1.00,
                 attackTimeSeconds: 0.050,
                 releaseTimeSeconds: 0.135
             )
@@ -132,11 +137,12 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 hiHatGain: 0.42,
                 bassAttackGain: 0.72,
                 transientMinSpacingSeconds: 0.050,
+                tapHoldBack: 0.55,
                 attackTimeSeconds: 0.028,
                 releaseTimeSeconds: 0.115
             )
         case .classic:
-            // The original default profile. Classic has no beat-gap gate, decaying bodies or
+            // The original default profile. Classic has no beat-gap gate, decaying bodies, thinning or
             // punch layer; the punch values only let the Settings preview stand in a bass attack.
             MusicHapticsStyleParameters(
                 continuousGain: 0.72,
@@ -157,6 +163,7 @@ public enum MusicHapticsStyle: String, Codable, Sendable, CaseIterable, Hashable
                 hiHatGain: 0.34,
                 bassAttackGain: 0.58,
                 transientMinSpacingSeconds: 0.060,
+                tapHoldBack: 0,
                 attackTimeSeconds: 0.042,
                 releaseTimeSeconds: 0.175
             )
@@ -185,6 +192,9 @@ public struct MusicHapticsStyleParameters: Equatable, Sendable {
     public let hiHatGain: Float
     public let bassAttackGain: Float
     public let transientMinSpacingSeconds: TimeInterval
+    /// How strongly the after-feel of recent taps holds back the next one: 0 lets every hit through,
+    /// higher values thin dense passages to their strongest hits.
+    public let tapHoldBack: Float
     public let attackTimeSeconds: TimeInterval
     public let releaseTimeSeconds: TimeInterval
 }
@@ -308,7 +318,8 @@ public struct MusicHapticsConfiguration: Equatable, Sendable {
     public var isEnabled: Bool
     public var intensity: Double
     public var style: MusicHapticsStyle
-    public var genreHint: MusicHapticsGenreHint
+    /// What is known about the song these settings are used for.
+    public var track: MusicHapticsTrackInfo
 
     public init(
         isEnabled: Bool = false,
@@ -319,12 +330,63 @@ public struct MusicHapticsConfiguration: Equatable, Sendable {
         self.isEnabled = isEnabled
         self.intensity = Self.clampedIntensity(intensity)
         self.style = style
-        self.genreHint = genreHint
+        self.track = MusicHapticsTrackInfo(genreHint: genreHint)
     }
+
+    public var genreHint: MusicHapticsGenreHint { track.genreHint }
 
     public static func clampedIntensity(_ value: Double) -> Double {
         guard value.isFinite else { return defaultIntensity }
         return min(intensityRange.upperBound, max(intensityRange.lowerBound, value))
+    }
+}
+
+/// What is known about a song without listening to it: its genre, how loud ReplayGain says it is mastered,
+/// how far playback turns it up or down, and whether it plays alone.
+public struct MusicHapticsTrackInfo: Equatable, Sendable {
+    public let genreHint: MusicHapticsGenreHint
+    /// Level the song has on average; nil for a song without a ReplayGain tag.
+    public let averageLevel: Float?
+    /// Gain playback applies to the whole song before Music Haptics hear it. Always above 0.
+    public let programVolume: Float
+    /// The song before is still fading out underneath this one.
+    public let isBlending: Bool
+
+    /// - Parameters:
+    ///   - trackGainDB: The song's ReplayGain track gain, whether or not playback applies it.
+    ///   - programGainDB: How far playback turns the whole song up or down right now, with ReplayGain
+    ///     and the equalizer.
+    ///   - isBlending: Whether a crossfade from the song before is under way.
+    public init(
+        genreHint: MusicHapticsGenreHint = .unknown,
+        trackGainDB: Double? = nil,
+        programGainDB: Double? = nil,
+        isBlending: Bool = false
+    ) {
+        self.genreHint = genreHint
+        self.averageLevel = Self.level(trackGainDB: trackGainDB)
+        self.programVolume = Self.volume(gainDB: programGainDB)
+        self.isBlending = isBlending
+    }
+
+    /// Level the song's loudest hits reach going by its tag, about 6 dB above its average. The tag only
+    /// ever lowers what is expected of an unknown song: it can tell that a song is mastered quietly, not
+    /// that it goes beyond full scale.
+    var loudLevel: Float? {
+        averageLevel.map { min(MusicHapticsRestraint.fullScaleLoudLevel, max(0.03, $0 * 2.1)) }
+    }
+
+    /// A track gain of 0 dB stands for an average of -18 LUFS. A gain of exactly 0 is taken for a tag nobody
+    /// measured.
+    private static func level(trackGainDB gain: Double?) -> Float? {
+        guard let gain, gain.isFinite, gain != 0, abs(gain) <= 40 else { return nil }
+        return Float(pow(10, (-18 - gain) / 20))
+    }
+
+    private static func volume(gainDB gain: Double?) -> Float {
+        guard let gain, gain.isFinite else { return 1 }
+        let bounded: Double = min(12, max(-40, gain))
+        return Float(pow(10, bounded / 20))
     }
 }
 
@@ -497,6 +559,28 @@ public struct MusicHapticsFrame: Equatable, Sendable {
         self.harmonicSwell = min(1, max(0, harmonicSwell))
         self.percussiveRatio = min(1, max(0, percussiveRatio))
         self.neuralGuidanceActive = neuralGuidanceActive
+    }
+}
+
+/// Remembers when the music was last felt. The Settings preview stays out of its way, and plays when the
+/// music holds still.
+public struct MusicHapticsRecentFeel: Sendable {
+    /// Continuous layer below this is not played.
+    public static let faintestTexture: Float = 0.015
+    private static let fadesAfter: TimeInterval = 2
+    private var lastFelt: TimeInterval?
+
+    public init() {}
+
+    /// The haptics of `frame` play at `hostSeconds`.
+    public mutating func note(_ frame: MusicHapticsFrame, at hostSeconds: TimeInterval) {
+        guard !frame.transients.isEmpty || frame.continuousIntensity >= Self.faintestTexture else { return }
+        lastFelt = max(lastFelt ?? hostSeconds, hostSeconds)
+    }
+
+    public func isFelt(at hostSeconds: TimeInterval) -> Bool {
+        guard let lastFelt else { return false }
+        return hostSeconds - lastFelt < Self.fadesAfter
     }
 }
 

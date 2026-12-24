@@ -190,7 +190,8 @@ struct MusicHapticsAnalyzerTests {
         for _ in 0..<12 {
             _ = hatAnalyzer.analyzeWindow(quietBed, sampleRate: sampleRate, deltaTime: hopDuration, configuration: config)
         }
-        let hatBurst = makeHiHatBurst(amplitude: 0.38, count: 2048, seed: 55)
+        // As loud as in a full-scale master: a soft one could belong to a quiet intro, which stays still.
+        let hatBurst = makeHiHatBurst(amplitude: 1.0, count: 2048, seed: 55)
         let hatFrame = hatAnalyzer.analyzeWindow(hatBurst, sampleRate: sampleRate, deltaTime: hopDuration, configuration: config)
         let hat = hatFrame.transients.first
         #expect(hat?.kind == .hiHat)
@@ -205,7 +206,7 @@ struct MusicHapticsAnalyzerTests {
     @Test("Ballad/ambient adaptation suppresses noisy hi-hat ticks while classical preserves dynamic swell")
     func genreAdaptiveProfiles() {
         let quietBed = makeSine(frequency: 330, amplitude: 0.015, count: 2048)
-        let hatBurst = makeHiHatBurst(amplitude: 0.38, count: 2048, seed: 77)
+        let hatBurst = makeHiHatBurst(amplitude: 1.0, count: 2048, seed: 77)
 
         let balladAnalyzer = MusicHapticsAnalyzer(fftSize: 2048)
         let balladCfg = MusicHapticsConfiguration(isEnabled: true, intensity: 0.85, style: .balanced, genreHint: .balladAcoustic)
@@ -405,19 +406,25 @@ struct MusicHapticsAnalyzerTests {
     ])
     func steadyPadSettlesToSilence(style: MusicHapticsStyle) {
         // Off the FFT bin centers, so the magnitudes ripple the way real sustained notes do.
-        let pad = synthesizeTrack(
-            seconds: 5.0,
-            bed: [(110, 0.12), (164.8, 0.10), (220, 0.09), (440, 0.05)],
-            bedStartsAt: 0.2
-        )
-        for hint in [MusicHapticsGenreHint.unknown, .classicalOrchestral] {
+        func play(gain: Float, hint: MusicHapticsGenreHint) -> [StreamedFrame] {
+            let pad = synthesizeTrack(
+                seconds: 5.0,
+                bed: [(110, 0.12 * gain), (164.8, 0.10 * gain), (220, 0.09 * gain), (440, 0.05 * gain)],
+                bedStartsAt: 0.2
+            )
             let config = MusicHapticsConfiguration(isEnabled: true, intensity: 0.85, style: style, genreHint: hint)
-            let frames = stream(pad, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in config }
-
+            return stream(pad, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in config }
+        }
+        // As loud as the loud parts of each: orchestral recordings leave far more headroom.
+        for frames in [play(gain: 2.7, hint: .unknown), play(gain: 1, hint: .classicalOrchestral)] {
             #expect(maxContinuous(frames, from: 0, to: 1.0) > 0.03)
             #expect(maxContinuous(frames, from: 2.5) < 0.001)
             #expect(frames.filter { $0.time >= 2.5 }.flatMap(\.frame.transients).isEmpty)
         }
+        // At -18 dBFS it is as good as a quiet intro for a song nothing is known about.
+        let soft = play(gain: 1, hint: .unknown)
+        #expect(maxContinuous(soft, from: 0) == 0)
+        #expect(soft.flatMap(\.frame.transients).isEmpty)
     }
 
     @Test("Over a sustained chord every kick is felt and nothing buzzes in between")
@@ -660,7 +667,7 @@ struct MusicHapticsAnalyzerTests {
     func classicIntensityAndSilence() {
         let track = synthesizeTrack(
             seconds: 1.8,
-            bed: [(binCenter(3), 0.35), (binCenter(9), 0.12)],
+            bed: [(binCenter(3), 0.60), (binCenter(9), 0.25)],
             bedEndsAt: 1.0
         )
         let strong = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in

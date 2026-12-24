@@ -15,13 +15,15 @@ import Accelerate
 /// - **Beat-Gap Gate & Genre Adaptation**: Suppresses continuous rumble between beats so rhythmic
 ///   grooves stay crisp against clean silence gaps, while adapting spacing, swell affinity, and
 ///   hi-hat density across Pop/EDM, Rock/Hip-Hop, Classical/Acoustic, and Ballad/Ambient tracks.
-/// - **Restraint (`MusicHapticsRestraint`)**: Keeps quiet passages still, lets held chords settle, and
-///   ignores the ripple of steady sound so haptics start with the hits of the louder parts.
+/// - **Restraint (`MusicHapticsRestraint`)**: Keeps passages still that are quiet next to the song's own
+///   loud parts, in every style, lets held chords settle, ignores the ripple of steady sound, and thins
+///   dense passages to their strongest hits.
 /// - **Seamless Neural Guidance Fusion**: Optionally fuses causal `PrimuseMusicHaptics` Core ML
 ///   predictions when available, falling back seamlessly to 100% DSP when absent.
 /// - **Classic style**: `MusicHapticsStyle.classic` reuses this window copy, RMS and FFT but maps
 ///   them with `MusicHapticsClassicAnalyzer` and ignores neural guidance. Switching between the
-///   classic and the other styles resets all state so neither mapping resumes from stale history.
+///   classic and the other styles resets all state but the song's loudness, so neither mapping
+///   resumes from stale history.
 ///
 /// Owners must call `analyzeWindow` from a single serialized queue or task.
 public final class MusicHapticsAnalyzer: @unchecked Sendable {
@@ -140,9 +142,13 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         #endif
     }
 
+    /// How loud the song has been so far. Hand it to `reset`, `resumed(at:)` where the same song goes on.
+    public var songLoudness: MusicHapticsSongLoudness { restraint.songLoudness }
+
     /// Resets all adaptive envelopes, HPSS ring history, flux baselines, and tempo tracking.
-    /// Call on track change, seek, pause, interruption, or playback rate change.
-    public func reset() {
+    /// Call on track change, seek, pause, interruption, or playback rate change; without
+    /// `songLoudness` what follows is taken for a song nothing has been heard of.
+    public func reset(songLoudness: MusicHapticsSongLoudness = MusicHapticsSongLoudness()) {
         elapsedTime = 0
         hasPreviousSpectrum = false
         rollingEnergyRef = 0.05
@@ -185,7 +191,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         lastStrongBeatTime = -10
         for i in 0..<halfSize { magnitudes[i] = 0 }
         hpss.reset()
-        restraint.reset()
+        restraint.reset(songLoudness: songLoudness)
         melRing.reset()
         classic.reset()
     }
@@ -233,11 +239,13 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
 
         let usesClassicMapping = configuration.style.usesClassicMapping
         if usesClassicMapping != lastWindowUsedClassicMapping {
-            reset()
+            reset(songLoudness: songLoudness)
             lastWindowUsedClassicMapping = usesClassicMapping
         }
         if usesClassicMapping {
-            return analyzeClassicWindow(samples, sampleRate: sampleRate, deltaTime: deltaTime, userIntensity: userIntensity)
+            return analyzeClassicWindow(
+                samples, sampleRate: sampleRate, deltaTime: deltaTime, track: configuration.track, userIntensity: userIntensity
+            )
         }
 
         let dt = deltaTime.isFinite && deltaTime > 0 ? min(deltaTime, 0.25) : 0.01
@@ -307,7 +315,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         let refAlpha = smoothingAlpha(dt: dt, tau: refTau)
         rollingEnergyRef = max(0.010, min(0.65, rollingEnergyRef + (activeRMS - rollingEnergyRef) * refAlpha))
         let normScale = max(rollingEnergyRef * 1.12, 0.016)
-        let presence = restraint.presence(activeRMS: activeRMS, hint: configuration.genreHint, dt: dt)
+        restraint.follow(activeRMS: activeRMS, kickRise: hpssFeatures.subKickFlux, track: configuration.track, dt: dt)
 
         let normLow = perceptualCurve(rawLowEnergy / (normScale * 0.92))
         let normMid = perceptualCurve(rawMidEnergy / (normScale * 0.85))
@@ -375,7 +383,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         let gatedSwell = clamp(swellSignal * beatGapGate * postTransientDuck, min: 0, max: 1)
 
         let rawContinuous = clamp(
-            restraint.boundedSwell(gatedSwell, dt: dt) * presence * params.continuousGain * userIntensity,
+            restraint.boundedSwell(gatedSwell, dt: dt) * restraint.texturePresence * params.continuousGain * userIntensity,
             min: 0,
             max: 1
         )
@@ -569,7 +577,8 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
                 candidatePriority = 1
             }
 
-            if let transient = candidate?.scaled(by: presence), transient.intensity >= 0.08 {
+            if let candidate,
+               let transient = restraint.passing(candidate, params: params, userIntensity: userIntensity) {
                 let sinceLast = elapsedTime - lastTransientTime
                 let prevPriority = priority(of: lastTransientKind)
                 let minSpacing = params.transientMinSpacingSeconds * activeGenreProfile.spacingMultiplier
@@ -578,6 +587,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
 
                 if spacingOK {
                     emittedTransients.append(transient)
+                    restraint.felt(candidate, userIntensity: userIntensity)
                     lastTransientTime = elapsedTime
                     lastTransientKind = transient.kind
                     switch transient.kind {
@@ -681,11 +691,12 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
     // MARK: - Classic Style
 
     /// Original onset and bass mapping on its 20 ms hop, sharing this analyzer's window copy,
-    /// RMS and FFT. Neural guidance never reaches it.
+    /// RMS, FFT and quiet-passage gate. Neural guidance never reaches it.
     private func analyzeClassicWindow(
         _ samples: UnsafeBufferPointer<Float>,
         sampleRate: Double,
         deltaTime: TimeInterval,
+        track: MusicHapticsTrackInfo,
         userIntensity: Float
     ) -> MusicHapticsFrame {
         guard let dt = classic.takeAnalysisStep(deltaTime: deltaTime) else {
@@ -698,16 +709,22 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
             computeRMS(buffer: inputBuffer, start: fftSize - tailCount, count: tailCount)
         )
         if activeRMS < MusicHapticsClassicAnalyzer.silenceRMSThreshold {
+            restraint.decayForSilence(dt: dt)
             return classic.decayForSilence(deltaTime: dt)
         }
         computeMagnitudeSpectrum()
+        // Only the kick band is separated here. Its rise spans two 10 ms hops, hence the smaller share:
+        // a soft intro has to stay as still as in the other styles.
+        let lowBands = hpss.process(magnitudes: magnitudes, binWidth: sampleRate / Double(fftSize), maxFrequencyHz: 200)
+        restraint.follow(activeRMS: activeRMS, kickRise: lowBands.subKickFlux * 0.65, track: track, dt: dt)
         return classic.analyze(
             magnitudes: magnitudes,
             activeRMS: activeRMS,
             sampleRate: sampleRate,
             fftSize: fftSize,
             deltaTime: dt,
-            userIntensity: userIntensity
+            userIntensity: userIntensity,
+            restraint: restraint
         )
     }
 

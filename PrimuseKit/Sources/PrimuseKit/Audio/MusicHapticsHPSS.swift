@@ -248,12 +248,163 @@ public final class MusicHapticsHPSS: @unchecked Sendable {
     }
 }
 
-/// Decides when the analyzer should hold back (#626): quiet passages stay still, a held chord
-/// settles instead of droning, and only rises that stand out from their band count as hits.
+/// How loud a song has been so far (#626). It outlives pauses, seeks and changes of haptic style, so a
+/// quiet verse is still quiet after a resume; a different song starts over.
 ///
-/// `MusicHapticsAnalyzer` normalizes every level against the last few seconds, which on its own
-/// turns a soft intro and the ripple of a steady chord into full-strength haptics. The classic
-/// style is an always-on texture by design and does not go through here.
+/// Music Haptics hears a song as it plays and cannot look ahead. The loudest few percent heard so far
+/// stand for the song's loud parts. Until one has come by, the song is expected to reach full scale like
+/// nearly every master does, which keeps the first quiet minute of an unknown song still. Whatever says
+/// that this is as loud as the song gets wears that expectation down: loud kicks that the music keeps up
+/// with do within seconds, soft but steady kicks in about half a minute, and time alone in about a minute.
+public struct MusicHapticsSongLoudness: Equatable, Sendable {
+    /// One bin per decibel from -60 dB to full scale.
+    private static let binCount = 61
+    /// The loudest 3 % of what was heard, and at least a second of it, set the song's loud level.
+    private static let loudShare: Float = 0.03
+    private static let minimumLoudSeconds: Float = 1
+    /// What was heard is forgotten slowly enough for a loud part to outlast minutes of quiet.
+    private static let memorySeconds: TimeInterval = 90
+    private static let settledSeconds: Float = 75
+    /// The expectation of a louder part fades over the last stretch of evidence.
+    private static let fadeSeconds: Float = 30
+    /// Music that was skipped counts for half of what hearing it would have, and never for more than this.
+    private static let skippedShare: Float = 0.5
+    private static let skippedLimit: Float = 40
+
+    private var secondsAtLevel = [Float](repeating: 0, count: MusicHapticsSongLoudness.binCount)
+    private(set) var heardSeconds: Float = 0
+    private var evidenceSeconds: Float = 0
+    /// Where in the song analysis is, and how far into the song it has been.
+    private var position: TimeInterval = 0
+    private var reached: TimeInterval = 0
+
+    public init() {}
+
+    /// The song is known well enough to be judged by its own loud parts alone.
+    public var isSettled: Bool { evidenceSeconds >= Self.settledSeconds }
+
+    /// The loud parts' level next to full scale, for the log.
+    public var loudDecibels: Int { Int((20 * log10f(max(loudLevel, 0.001))).rounded()) }
+
+    /// Goes on at `position` of the same song: after a pause, a seek, or a while in the background that
+    /// nobody felt. Playing a quiet intro again does not make it a quiet song, so evidence only grows with
+    /// music not heard before. The longer the part that was skipped, the less likely is an intro here.
+    public func resumed(at position: TimeInterval) -> MusicHapticsSongLoudness {
+        guard position.isFinite, position >= 0 else { return self }
+        var copy = self
+        copy.position = position
+        if position > reached {
+            let worth = Float(position - reached) * Self.skippedShare
+            copy.evidenceSeconds = max(evidenceSeconds, min(Self.skippedLimit, evidenceSeconds + worth))
+            copy.reached = position
+        }
+        return copy
+    }
+
+    /// How much a part louder than everything so far is still expected: 1 at the start, 0 once settled.
+    /// `lent` is evidence that counts for now only.
+    func expectation(lent: Float) -> Float {
+        min(1, max(0, (Self.settledSeconds - evidenceSeconds - lent) / Self.fadeSeconds))
+    }
+
+    /// This part of the song was heard before and says nothing new.
+    var isRepeating: Bool { position < reached }
+
+    /// Level of the song's loud parts so far; 0 during its first second.
+    var loudLevel: Float { level(ofLoudest: Self.loudShare) }
+
+    /// Level that the loudest `share` of the song so far stayed above.
+    func level(ofLoudest share: Float) -> Float {
+        let needed = max(Self.minimumLoudSeconds, heardSeconds * share)
+        var seconds: Float = 0
+        for bin in secondsAtLevel.indices.reversed() {
+            seconds += secondsAtLevel[bin]
+            if seconds >= needed {
+                return powf(10, (Float(bin - Self.binCount + 1) + 0.5) / 20)
+            }
+        }
+        return 0
+    }
+
+    /// Takes in one hop. A hop of music counts as `worth` seconds of evidence per second.
+    mutating func hear(_ level: Float, dt: TimeInterval, worth: Float) {
+        guard level.isFinite else { return }
+        let kept = Float(exp(-dt / Self.memorySeconds))
+        for bin in secondsAtLevel.indices { secondsAtLevel[bin] *= kept }
+        heardSeconds = heardSeconds * kept + Float(dt)
+        let top = Float(Self.binCount - 1)
+        let bin = Int(min(top, max(0, 20 * log10f(max(level, 1e-6)) + top)))
+        secondsAtLevel[bin] += Float(dt)
+        addEvidence(Float(moveOn(by: dt)) * worth)
+    }
+
+    /// Goes on through something that says nothing about how loud the song gets.
+    mutating func pass(dt: TimeInterval) {
+        _ = moveOn(by: dt)
+    }
+
+    mutating func addEvidence(_ seconds: Float) {
+        evidenceSeconds = min(Self.settledSeconds, evidenceSeconds + max(0, seconds))
+    }
+
+    /// The song's loud parts have been heard.
+    mutating func settle() {
+        evidenceSeconds = Self.settledSeconds
+    }
+
+    /// Returns how much of `dt` is new, not heard before.
+    private mutating func moveOn(by dt: TimeInterval) -> TimeInterval {
+        position += dt
+        let new = min(dt, max(0, position - reached))
+        reached = max(reached, position)
+        return new
+    }
+}
+
+/// Loudness of the current song and of the ones heard last, so a song that comes back is judged by its
+/// own loud parts from the first note.
+public struct MusicHapticsSongMemory: Sendable {
+    private static let capacity = 40
+
+    public private(set) var current = MusicHapticsSongLoudness()
+    /// Counts songs, so loudness measured for the previous one is never taken for this one's.
+    public private(set) var generation: UInt64 = 0
+    private var currentID: String?
+    private var heard: [(id: String, loudness: MusicHapticsSongLoudness)] = []
+
+    public init() {}
+
+    /// Puts the current song's loudness aside and starts the next one, nil when nothing follows.
+    public mutating func startSong(id: String?) {
+        if let currentID, current.isSettled {
+            heard.removeAll { $0.id == currentID }
+            heard.append((id: currentID, loudness: current))
+            if heard.count > Self.capacity { heard.removeFirst(heard.count - Self.capacity) }
+        }
+        generation &+= 1
+        currentID = id
+        current = heard.last { $0.id == id }?.loudness.resumed(at: 0) ?? MusicHapticsSongLoudness()
+    }
+
+    /// The current song goes on at `position`.
+    public mutating func resumeSong(at position: TimeInterval) {
+        current = current.resumed(at: position)
+    }
+
+    /// Takes the newest measurement. One made for an earlier `generation` belongs to another song.
+    public mutating func update(_ loudness: MusicHapticsSongLoudness, generation: UInt64) {
+        guard generation == self.generation else { return }
+        current = loudness
+    }
+}
+
+/// Decides when the analyzer should hold back (#626): passages that are quiet next to the song's own loud
+/// parts stay still, a held chord settles instead of droning, only rises that stand out from their band
+/// count as hits, and a dense run of hits thins out to its strongest ones.
+///
+/// `MusicHapticsAnalyzer` normalizes every level against the last few seconds, which on its own turns a
+/// soft intro and the ripple of a steady chord into full-strength haptics. Classic keeps its texture and
+/// plain taps and only takes `texturePresence` and `softened` from here.
 struct MusicHapticsRestraint {
     /// Bands whose percussive rise is large enough in this hop to be a hit.
     struct ProminentBands: Equatable {
@@ -263,31 +414,83 @@ struct MusicHapticsRestraint {
         let crispHigh: Bool
     }
 
-    /// Loudness a typical master is expected to reach, assumed until the song has been heard.
-    private static let expectedLoudness: Float = 0.16
+    /// Level the strongest hits of a full-scale master reach, expected until the song has been heard.
+    static let fullScaleLoudLevel: Float = 0.58
     /// Acoustic and orchestral recordings are mastered with far more headroom.
-    private static let expectedAcousticLoudness: Float = 0.064
-    /// Relative to the loud parts, haptics are off below the first value and full above the second.
-    private static let quietRatio: Float = 0.35
-    private static let fullRatio: Float = 0.65
+    private static let acousticShare: Float = 0.4
+    /// A ReplayGain tag tells how loud the song gets. Waiting for that wears the expectation down at a third
+    /// of the usual pace, and half of it stays however long the quiet lasts. Not all of it: some tags are wrong.
+    private static let taggedWaitWorth: Float = 0.33
+    private static let taggedShare: Float = 0.5
+    /// Next to the loud parts, haptics are off below the first share (-7.5 dB) and full above the second.
+    private static let quietShare: Float = 0.42
+    private static let fullShare: Float = 0.75
     /// Smallest percussive rise, as a share of everything recently sounding in the band. Steady
     /// tones and distorted walls ripple below it, drums and plucked notes land well above.
     private static let prominentRiseShare: Float = 0.28
+    /// Weakest tap that can still be felt.
+    private static let faintestTap: Float = 0.08
 
-    private var loudness: Float = 0
-    private var loudReference: Float?
+    /// Loud kicks that may be the band coming in, or just an accent in an intro that goes on quietly. Only
+    /// what follows tells the two apart. Until then the kicks count for now, and everything is measured
+    /// against them.
+    private struct Entrance {
+        /// The music has to stay up this long for the kicks to be believed, which also gives the song's own
+        /// loud level something to rest on.
+        static let believedAfter: TimeInterval = 4
+        /// Back down for this much longer than it was up, and the kicks count for nothing.
+        static let droppedAfter: TimeInterval = 2
+
+        var evidence: Float = 0
+        /// Level the kicks reached, and that of the loudest parts before them.
+        var level: Float = 0
+        var before: Float = 0
+        var timeUp: TimeInterval = 0
+        var timeBack: TimeInterval = 0
+
+        /// Louder than anything before the kicks, and not far below them.
+        var staysUpAbove: Float { max(before * 1.3, level * 0.5) }
+    }
+
+    private(set) var songLoudness = MusicHapticsSongLoudness()
+    /// Share of their strength taps keep right now: how close this passage comes to the song's loud parts,
+    /// times how firmly this song is felt at all.
+    var presence: Float { section * touch }
+    private var section: Float = 0
+    private var touch: Float = 1
+    /// The same for the continuous layer, which songs that never get loud go without.
+    private(set) var texturePresence: Float = 0
+    private var level: Float = 0
+    /// Mean power of `level` over the last several seconds.
+    private var passagePower: Float = 0
+    private var soundingTime: TimeInterval = 0
+    private var timeSinceKick: TimeInterval = 1
+    /// Seconds of evidence the latest kick has counted for so far.
+    private var kickEvidence: Float = 0
+    private var entrance = Entrance()
+    /// Recent kicks, each fading over a couple of seconds.
+    private var kickSteadiness: Float = 0
+    /// Strength of recent taps, each fading over a third of a second or so.
+    private var afterFeel: Float = 0
     private var adaptedSwell: Float = 0
     private var subKickLevel: Float = 0
     private var punchBodyLevel: Float = 0
     private var snareSnapLevel: Float = 0
     private var crispHighLevel: Float = 0
 
-    mutating func reset() {
+    mutating func reset(songLoudness: MusicHapticsSongLoudness) {
         self = MusicHapticsRestraint()
+        self.songLoudness = songLoudness
     }
 
     mutating func decayForSilence(dt: TimeInterval) {
-        loudness *= 1 - Self.smoothing(dt, tau: 0.35)
+        fadeRecentHits(dt: dt)
+        songLoudness.pass(dt: dt)
+        level *= 1 - Self.smoothing(dt, tau: 0.6)
+        passagePower *= 1 - Self.smoothing(dt, tau: 8)
+        followEntrance(dt: dt)
+        section = 0
+        texturePresence = 0
         adaptedSwell *= 1 - Self.smoothing(dt, tau: 3.0)
         let bandDecay = 1 - Self.smoothing(dt, tau: 0.25)
         subKickLevel *= bandDecay
@@ -296,21 +499,62 @@ struct MusicHapticsRestraint {
         crispHighLevel *= bandDecay
     }
 
-    /// How much of the haptics this moment earns in `0...1`, judged against the loud parts of the
-    /// same song. A drop counts at once; a song that stays soft regains its haptics over ~40 s.
-    mutating func presence(activeRMS: Float, hint: MusicHapticsGenreHint, dt: TimeInterval) -> Float {
-        loudness = activeRMS >= loudness
-            ? activeRMS
-            : loudness + (activeRMS - loudness) * Self.smoothing(dt, tau: 0.35)
+    /// Takes in one analysis hop and settles how much of the haptics this moment earns, judged against
+    /// the loud parts of the same song. `kickRise` is the percussive rise of the 28–125 Hz band.
+    mutating func follow(activeRMS: Float, kickRise: Float, track: MusicHapticsTrackInfo, dt: TimeInterval) {
+        fadeRecentHits(dt: dt)
+        soundingTime += dt
+        let heard = activeRMS / track.programVolume
+        level = heard >= level ? heard : level + (heard - level) * Self.smoothing(dt, tau: 0.6)
 
-        let previous = loudReference ?? Self.expectedLoudness(for: hint)
-        let reference = previous
-            + (loudness - previous) * Self.smoothing(dt, tau: loudness > previous ? 0.8 : 40)
-        loudReference = reference
+        let usual = Self.usualLoudLevel(for: track.genreHint)
+        let expected = track.loudLevel ?? usual
+        if track.isBlending {
+            // Two songs at once tell nothing about either of them.
+            songLoudness.pass(dt: dt)
+        } else {
+            learn(kickRise: kickRise / track.programVolume, expected: expected, track: track, dt: dt)
+        }
 
-        let ratio = loudness / max(reference, 0.0001)
-        let position = min(1, max(0, (ratio - Self.quietRatio) / (Self.fullRatio - Self.quietRatio)))
-        return position * position * (3 - 2 * position)
+        let awaited = expected * songLoudness.expectation(lent: entrance.evidence)
+        let promised = (track.loudLevel ?? 0) * Self.taggedShare
+        let loud = max(songLoudness.loudLevel, awaited, promised, entrance.level * 0.85, 0.003)
+        section = Self.eased((level / loud - Self.quietShare) / (Self.fullShare - Self.quietShare))
+        // A song that never gets loud is felt gently, unless it has a beat.
+        let quietness = Self.clamped(1 - loud / (usual * Self.quietShare))
+        let beat = Self.clamped((kickSteadiness - 1) / 1.5)
+        touch = 1 - quietness * (0.8 - 0.55 * beat)
+        texturePresence = section * Self.clamped((touch - 0.6) / 0.4)
+    }
+
+    /// The tap at the strength this moment leaves it, nil when that is too faint.
+    func softened(_ tap: MusicHapticsTransient, userIntensity: Float) -> MusicHapticsTransient? {
+        let strength = tap.intensity * presence
+        // Turning the intensity down asks for weaker taps, not for fewer.
+        let turnedDown = min(1, userIntensity / Float(MusicHapticsConfiguration.defaultIntensity))
+        guard strength > 0, strength >= Self.faintestTap * turnedDown else { return nil }
+        // Being gentle with a soft song stops where a tap could no longer be felt.
+        let felt = max(strength, min(Self.faintestTap, tap.intensity * section))
+        return tap.scaled(by: felt / tap.intensity)
+    }
+
+    /// The same, and nil as well when the after-feel of the taps before it drowns this one.
+    func passing(
+        _ tap: MusicHapticsTransient,
+        params: MusicHapticsStyleParameters,
+        userIntensity: Float
+    ) -> MusicHapticsTransient? {
+        // Weighed next to how strong its kind gets in this style, or kicks would leave no other hits.
+        let kindShare = params.gain(of: tap.kind) / params.kickGain
+        let bar = afterFeel * params.tapHoldBack * kindShare * userIntensity
+        guard tap.intensity * presence >= bar else { return nil }
+        return softened(tap, userIntensity: userIntensity)
+    }
+
+    /// A tap that went out leaves an after-feel. The next one has to stand out against it, so a dense
+    /// passage is felt as its strongest hits, not as one buzz.
+    mutating func felt(_ tap: MusicHapticsTransient, userIntensity: Float) {
+        afterFeel += tap.intensity * presence / max(userIntensity, 0.001)
     }
 
     /// Passes entrances and crescendos, and lets a swell that stops growing fade to nothing.
@@ -336,17 +580,98 @@ struct MusicHapticsRestraint {
         return bands
     }
 
-    private static func expectedLoudness(for hint: MusicHapticsGenreHint) -> Float {
+    /// What this hop says about how loud the song gets.
+    private mutating func learn(kickRise: Float, expected: Float, track: MusicHapticsTrackInfo, dt: TimeInterval) {
+        let waitWorth = track.averageLevel == nil ? 1 : Self.taggedWaitWorth
+        songLoudness.hear(level, dt: dt, worth: waitWorth)
+        passagePower += (level * level - passagePower) * Self.smoothing(dt, tau: 8)
+        // Within 3 dB of the average its tag tells, a song has come to its louder parts.
+        if let average = track.averageLevel, passagePower >= average * average * 0.5 { songLoudness.settle() }
+
+        followEntrance(dt: dt)
+        // Right after a reset every band rises at once, which says nothing about drums.
+        if soundingTime >= 0.25 { weighKick(rise: kickRise, expected: expected, waitWorth: waitWorth) }
+    }
+
+    /// Kicks say how loud this song's drums get. A few at full strength settle that this is a loud part,
+    /// soft ones take about half a minute. A passage that towers over most of the song so far and comes near
+    /// a loud part's level looks like a band coming in after a quiet intro, where the first kick already
+    /// counts until `followEntrance` knows better.
+    private mutating func weighKick(rise: Float, expected: Float, waitWorth: Float) {
+        // A soft kick stands well out of what sounds around it; the low notes of a piano mostly don't.
+        let softRise = min(level * 0.5, expected * 0.1)
+        if timeSinceKick >= 0.2, rise >= max(softRise, level * 0.2, 0.002) {
+            timeSinceKick = 0
+            kickSteadiness += 1
+            kickEvidence = 0
+            if !songLoudness.isRepeating { songLoudness.addEvidence(0.75 * waitWorth) }
+        }
+        // A kick is worth its strongest rise, which follows a few hops after it is first noticed.
+        guard timeSinceKick <= 0.08 else { return }
+        let share = rise / expected
+        var evidence = 25 * Self.eased((share - 0.20) / 0.15)
+        if songLoudness.heardSeconds >= 4,
+           level >= max(2 * songLoudness.level(ofLoudest: 0.5), 0.4 * expected) {
+            evidence = max(evidence, 50 * Self.eased((share - 0.10) / 0.10))
+        }
+        guard evidence > kickEvidence else { return }
+        if entrance.evidence == 0 { entrance.before = songLoudness.loudLevel }
+        entrance.evidence += evidence - kickEvidence
+        entrance.level = max(entrance.level, level)
+        kickEvidence = evidence
+    }
+
+    /// Keeps what the first loud kicks said once the music has stayed up with them, and takes it back when
+    /// it has fallen back to what it was.
+    private mutating func followEntrance(dt: TimeInterval) {
+        guard entrance.evidence > 0 else { return }
+        if level >= entrance.staysUpAbove { entrance.timeUp += dt } else { entrance.timeBack += dt }
+        if entrance.timeUp >= Entrance.believedAfter {
+            songLoudness.addEvidence(entrance.evidence)
+            entrance = Entrance()
+        } else if entrance.timeBack > entrance.timeUp + Entrance.droppedAfter {
+            entrance = Entrance()
+        }
+    }
+
+    private mutating func fadeRecentHits(dt: TimeInterval) {
+        timeSinceKick += dt
+        kickSteadiness *= 1 - Self.smoothing(dt, tau: 2.5)
+        afterFeel *= 1 - Self.smoothing(dt, tau: 0.35)
+    }
+
+    private static func usualLoudLevel(for hint: MusicHapticsGenreHint) -> Float {
         switch hint {
         case .classicalOrchestral, .balladAcoustic:
-            return expectedAcousticLoudness
+            return fullScaleLoudLevel * acousticShare
         case .unknown, .electronicDance, .pop, .rockHipHop:
-            return expectedLoudness
+            return fullScaleLoudLevel
         }
     }
 
     private static func smoothing(_ dt: TimeInterval, tau: TimeInterval) -> Float {
         Float(1 - exp(-dt / tau))
+    }
+
+    private static func clamped(_ value: Float) -> Float {
+        min(1, max(0, value))
+    }
+
+    private static func eased(_ value: Float) -> Float {
+        let position = clamped(value)
+        return position * position * (3 - 2 * position)
+    }
+}
+
+private extension MusicHapticsStyleParameters {
+    func gain(of kind: MusicHapticsTransient.Kind) -> Float {
+        switch kind {
+        case .kick: kickGain
+        case .punch: punchGain
+        case .snare: snareGain
+        case .bassAttack: bassAttackGain
+        case .hiHat: hiHatGain
+        }
     }
 }
 

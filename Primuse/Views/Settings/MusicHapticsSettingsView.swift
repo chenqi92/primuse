@@ -48,6 +48,9 @@ struct MusicHapticsSettingsView: View {
                 Section {
                     Toggle("music_haptics_enabled", isOn: $settings.musicHapticsEnabled.pmAnimated())
                         .settingsAnchor("playback.musicHaptics")
+                        .onChange(of: settings.musicHapticsEnabled) { _, isOn in
+                            if isOn { playPreview() }
+                        }
                 }
                 .disabled(isHighFidelity)
 
@@ -72,12 +75,7 @@ struct MusicHapticsSettingsView: View {
                             } maximumValueLabel: {
                                 Text("music_haptics_intensity_strong").font(.caption2)
                             } onEditingChanged: { editing in
-                                if !editing {
-                                    player.musicHapticsEngine.playPreviewPulse(
-                                        style: settings.musicHapticsStyle,
-                                        intensity: settings.musicHapticsIntensity
-                                    )
-                                }
+                                if !editing { playPreview() }
                             }
                         }
                     }
@@ -93,10 +91,7 @@ struct MusicHapticsSettingsView: View {
                                     isSelected: settings.musicHapticsStyle == style
                                 ) {
                                     settings.musicHapticsStyle = style
-                                    player.musicHapticsEngine.playPreviewPulse(
-                                        style: style,
-                                        intensity: settings.musicHapticsIntensity
-                                    )
+                                    playPreview()
                                 }
                             }
                         }
@@ -111,6 +106,13 @@ struct MusicHapticsSettingsView: View {
         }
         .navigationTitle("music_haptics_title")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func playPreview() {
+        player.musicHapticsEngine.playPreviewPulse(
+            style: playbackSettings.musicHapticsStyle,
+            intensity: playbackSettings.musicHapticsIntensity
+        )
     }
 
     private func styleTile(

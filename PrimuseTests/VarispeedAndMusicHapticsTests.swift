@@ -183,11 +183,15 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
 
     /// A player with Music Haptics turned on in its own settings. Its audio engine is never
     /// started, so nothing reaches the audio output or the Taptic Engine.
-    private func makeHapticsPlayer(style: MusicHapticsStyle = .balanced) -> AudioPlayerService {
+    private func makeHapticsPlayer(
+        style: MusicHapticsStyle = .balanced,
+        appliesReplayGain: Bool = false
+    ) -> AudioPlayerService {
         let defaults = makeIsolatedDefaults()
         var seeded = PlaybackSettings()
         seeded.musicHapticsEnabled = true
         seeded.musicHapticsStyle = style
+        seeded.replayGainEnabled = appliesReplayGain
         seeded.save(defaults: defaults)
         return AudioPlayerService(
             playbackSettings: PlaybackSettingsStore(
@@ -408,7 +412,118 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
         XCTAssertEqual(player.playbackSettings.musicHapticsStyle, .classic)
     }
 
+    // MARK: - How loud the song is
+
+    /// Quiet passages are told by the song's own loud parts. A ReplayGain tag says how loud those are.
+    /// What ReplayGain and the equalizer take off the whole song is known too, so a song that is only
+    /// turned down is not taken for a quiet one.
+    func testMusicHapticsKnowHowLoudTheSongIsAndHowFarItIsTurnedDown() async throws {
+        let player = makeHapticsPlayer(appliesReplayGain: true)
+        let equalizer = player.equalizerService
+        let previousPreset = equalizer.currentPreset
+        let wasEqualizing = equalizer.isEnabled
+        defer {
+            player.currentSong = nil
+            equalizer.applyPreset(previousPreset)
+            equalizer.isEnabled = wasEqualizing
+        }
+        equalizer.isEnabled = false
+        player.currentSong = hapticsFixture("Paper Boats", genre: "Pop", path: "/Fixtures/Music/Paper Boats.mp3")
+        XCTAssertEqual(player.musicHapticsEngine.track, MusicHapticsTrackInfo(genreHint: .pop))
+
+        var tagged = hapticsFixture("Heavy Weather", genre: "Pop", path: "/Fixtures/Music/Heavy Weather.mp3")
+        tagged.replayGainTrackGain = -6
+        player.currentSong = tagged
+        XCTAssertNotNil(player.musicHapticsEngine.track.averageLevel)
+
+        _ = await player.targetProgramVolume(
+            for: tagged,
+            url: URL(fileURLWithPath: "/unused.mp3"),
+            allowFileRead: false,
+            isDSDCarrier: false,
+            directProcessorFormatUnsupported: false
+        )
+        try await settle { player.musicHapticsEngine.track.programVolume < 1 }
+        XCTAssertEqual(player.musicHapticsEngine.track.programVolume, 0.501, accuracy: 0.001)
+
+        equalizer.isEnabled = true
+        equalizer.applyPreset(.treble)
+        XCTAssertLessThan(equalizer.songLevelChangeDB, -5)
+        let expected = 0.501 * Float(pow(10, equalizer.songLevelChangeDB / 20))
+        try await settle { player.musicHapticsEngine.track.programVolume < 0.4 }
+        XCTAssertEqual(player.musicHapticsEngine.track.programVolume, expected, accuracy: 0.002)
+    }
+
+    /// While the song before fades out underneath, its drums must not pass for the new song's.
+    func testMusicHapticsKnowWhileTwoSongsBlend() async throws {
+        let player = makeHapticsPlayer()
+        defer {
+            player.isCrossfading = false
+            player.currentSong = nil
+        }
+        player.currentSong = hapticsFixture("Harbour Bells", genre: "Rock", path: "/Fixtures/Music/Harbour Bells.mp3")
+        XCTAssertFalse(player.musicHapticsEngine.track.isBlending)
+
+        player.isCrossfading = true
+        player.currentSong = hapticsFixture("Slow Lantern", genre: "Rock", path: "/Fixtures/Music/Slow Lantern.mp3")
+        XCTAssertTrue(player.musicHapticsEngine.track.isBlending)
+
+        player.isCrossfading = false
+        try await settle { !player.musicHapticsEngine.track.isBlending }
+        XCTAssertFalse(player.musicHapticsEngine.track.isBlending)
+    }
+
+    /// After a pause or a seek analysis goes on where playback does. Right after a song change the player
+    /// still tells the time of the song before, which must not pass for a start deep inside the new one.
+    func testMusicHapticsGoOnFromThePlaybackPosition() {
+        let player = makeHapticsPlayer()
+        defer { player.currentSong = nil }
+        player.currentSong = hapticsFixture("Paper Boats", genre: "Pop", path: "/Fixtures/Music/Paper Boats.mp3")
+        player.currentTime = 187.5
+        XCTAssertEqual(player.musicHapticsEngine.songPosition, 187.5)
+
+        player.currentSong = hapticsFixture("Heavy Weather", genre: "Pop", path: "/Fixtures/Music/Heavy Weather.mp3")
+        XCTAssertEqual(player.musicHapticsEngine.songPosition, 0)
+        player.currentTime = 0.4
+        XCTAssertEqual(player.musicHapticsEngine.songPosition, 0.4)
+    }
+
     #if os(iOS)
+    /// Every pause, seek and return to the foreground starts a new analysis. It goes on with what was
+    /// heard of the song, and only another song starts from nothing.
+    func testRuntimeBoxKeepsTheSongsLoudnessUntilAnotherSongStarts() {
+        let analyzer = MusicHapticsAnalyzer(fftSize: 2048)
+        let step = 2 * Double.pi * 70 / 48_000
+        let tone = (0..<2048).map { Float(0.6 * sin(step * Double($0))) }
+        let configuration = MusicHapticsConfiguration(isEnabled: true)
+        _ = analyzer.analyzeWindow(tone, sampleRate: 48_000, deltaTime: 0.01, configuration: configuration)
+        let heard = analyzer.songLoudness
+        XCTAssertNotEqual(heard, MusicHapticsSongLoudness())
+
+        let box = MusicHapticsRuntimeBox()
+        box.startSong(id: "paper-boats")
+        let first = box.takeSnapshot()
+        XCTAssertTrue(first.needsReset)
+        XCTAssertEqual(first.songLoudness, MusicHapticsSongLoudness())
+        box.updateSongLoudness(heard, generation: first.songGeneration)
+
+        box.requestReset(at: 40)
+        // The worker that was just stopped may still hand in what it heard before the seek.
+        box.updateSongLoudness(heard, generation: first.songGeneration)
+        let resumed = box.takeSnapshot()
+        XCTAssertTrue(resumed.needsReset)
+        XCTAssertEqual(resumed.songLoudness, heard.resumed(at: 40))
+        XCTAssertNotEqual(resumed.songLoudness, heard)
+        XCTAssertEqual(box.takeSnapshot().songLoudness, resumed.songLoudness)
+
+        // The same for the previous song's loudness after the next one has started.
+        box.startSong(id: "heavy-weather")
+        box.updateSongLoudness(heard, generation: resumed.songGeneration)
+        let next = box.takeSnapshot()
+        XCTAssertTrue(next.needsReset)
+        XCTAssertEqual(next.songLoudness, MusicHapticsSongLoudness())
+    }
+
     /// Moving between Classic and the other styles restarts analysis and drops the old mapping's
     /// scheduled taps once, in the same snapshot that carries the new style. Other changes don't.
     func testRuntimeBoxRestartsAnalysisOnlyWhenTheMappingChanges() {
@@ -442,7 +557,7 @@ final class VarispeedAndMusicHapticsTests: XCTestCase {
         XCTAssertTrue(outOfClassic.switchedMapping)
 
         // A seek or track change restarts analysis without counting as a mapping switch.
-        box.requestReset()
+        box.requestReset(at: 12)
         let seek = box.takeSnapshot()
         XCTAssertTrue(seek.needsReset)
         XCTAssertFalse(seek.switchedMapping)

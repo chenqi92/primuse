@@ -90,6 +90,13 @@ extension EqualizerService {
         )
     }
 
+    /// 整首歌经过均衡器后响了或轻了多少(dB),关着时为 0。音乐触感靠它分清「歌本身就轻」和「只是被均衡器压低」。
+    var songLevelChangeDB: Double {
+        // `renderConfiguration` 不进观察,读一下曲线,换预设、拖频段时观察它的一方才会重算。
+        guard isEnabled, currentPreset.isValid, let renderConfiguration else { return 0 }
+        return renderConfiguration.songLevelChangeDB(sampleRate: graphSampleRate)
+    }
+
     /// 均衡器页要说明「整体调低了多少 dB」时的正数;压得太少不值一提时为 nil。
     var headroomLoweredDB: Float? {
         preampDB <= -0.1 ? -preampDB : nil
