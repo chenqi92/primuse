@@ -640,3 +640,110 @@ private func eightTrackSheet(lastIndex: String) -> String {
     )
     #expect(resolvedWithVideoSidecars == CueAudioFileMatch(fileName: "Disc.flac", usedFallback: true))
 }
+
+@Test func cueRepeatedTrackNumbersNeverCollapseIntoOneTrack() throws {
+    // 最后一轨误写成 07:以前两轨算成同一个身份,进了曲库只剩一轨。
+    let typo = eightTrackSheet(lastIndex: "INDEX 01 23:10:45").replacingOccurrences(of: "TRACK 08", with: "TRACK 07")
+    let tracks = try #require(CueSheetParser.parse(text: typo)?.files.first?.tracks)
+    #expect(tracks.map(\.number) == Array(1...8))
+    #expect(Set(tracks.map(\.identityKey)).count == 8)
+    #expect(tracks[7].title == "Sample Track 8")
+    #expect(tracks[6].endTime == tracks[7].startTime)
+
+    func numbers(_ declared: [Int]) throws -> [Int] {
+        let body = declared.enumerated().map { "  TRACK \($1) AUDIO\n    INDEX 01 0\($0):00:00" }.joined(separator: "\n")
+        return try #require(CueSheetParser.parse(text: "FILE \"Sample.wav\" WAVE\n" + body)?.files.first?.tracks).map(\.number)
+    }
+    #expect(try numbers([1, 2, 3, 3, 5]) == [1, 2, 3, 4, 5])
+    #expect(try numbers([1, 2, 3, 3, 4]) == [1, 2, 3, 5, 4])
+    #expect(try numbers([1, 2, 3, 1, 2, 3]) == [1, 2, 3, 4, 5, 6])
+    #expect(try numbers([2, 3, 9]) == [2, 3, 9])
+    #expect(try numbers([Int.max, Int.max]) == [Int.max, Int.max])
+
+    // 同一个文件分几条 FILE 写的一起算,别的文件各有各的轨号。
+    let split = try #require(CueSheetParser.parse(text: #"""
+    FILE "Sample.wav" WAVE
+      TRACK 01 AUDIO
+        INDEX 01 00:00:00
+    FILE "disc\SAMPLE.WAV" WAVE
+      TRACK 01 AUDIO
+        INDEX 01 04:00:00
+    FILE "Other.wav" WAVE
+      TRACK 01 AUDIO
+        INDEX 01 00:00:00
+    """#))
+    #expect(split.files.map { $0.tracks.map(\.number) } == [[1], [2], [1]])
+}
+
+@Test func cueDamagedTrackLinesOpenTheirOwnTrackInsteadOfOverwritingThePreviousOne() throws {
+    let whole = eightTrackSheet(lastIndex: "INDEX 01 23:10:45")
+    for line in ["TRACK 08", "TRACK 08AUDIO", "TRACK 08. AUDIO", "TRACK O8 AUDIO"] {
+        let text = whole.replacingOccurrences(of: "TRACK 08 AUDIO", with: line)
+        let tracks = try #require(CueSheetParser.parse(text: text)?.files.first?.tracks)
+        #expect(tracks.map(\.number) == Array(1...8), "\(line)")
+        #expect(tracks[6].title == "Sample Track 7", "\(line)")
+        #expect(tracks[6].startTime == 20.0 * 60 + 5 + 50.0 / 75.0, "\(line)")
+        #expect(tracks[7].title == "Sample Track 8", "\(line)")
+        #expect(tracks[7].type == "AUDIO", "\(line)")
+    }
+    let data = try #require(CueSheetParser.parse(
+        text: whole.replacingOccurrences(of: "TRACK 08 AUDIO", with: "TRACK 08 MODE1/2352")
+    )?.files.first?.tracks)
+    #expect(data[7].type == "MODE1/2352")
+    // 以 Track 开头的说明文字不是一轨,也不打断它所在的那一轨。
+    let noted = try #require(CueSheetParser.parse(
+        text: whole.replacingOccurrences(of: "  TRACK 08 AUDIO", with: "Track titles typed by hand\r\n  TRACK 08 AUDIO")
+    )?.files.first?.tracks)
+    #expect(noted.count == 8)
+}
+
+@Test func cueLastTrackSurvivesLeftoverBytesAfterAStringTerminator() throws {
+    for lastIndex in ["INDEX 01 23:10:45\u{0}7", "INDEX 01 23:10:45\u{0}\u{0}:50:12", "INDEX 01 23:10:45\u{1A}AUDIO"] {
+        let sheet = try #require(CueSheetParser.parse(data: Data(eightTrackSheet(lastIndex: lastIndex).utf8)))
+        #expect(sheet.files.first?.tracks[7].startTime == 23.0 * 60 + 10 + 45.0 / 75.0, "\(lastIndex.debugDescription)")
+    }
+}
+
+@Test func cueSheetsInWesternOrDamagedEncodingsKeepEveryTrack() throws {
+    let whole = eightTrackSheet(lastIndex: "INDEX 01 23:10:45")
+    // 「é」后面是引号,UTF-8、GB18030 都读不出来:以前整张表作废,一轨都不剩。
+    let western = try #require(whole.replacingOccurrences(of: "Sample Track 3", with: "Sample Café").data(using: .windowsCP1252))
+    let westernTracks = try #require(CueSheetParser.parse(data: western)?.files.first?.tracks)
+    #expect(westernTracks.count == 8)
+    #expect(westernTracks[2].title == "Sample Café")
+    #expect(westernTracks[7].startTime == 23.0 * 60 + 10 + 45.0 / 75.0)
+    // 挪文件之前核对 CUE 引用用的那条路不猜编码,认不出来就当没法核对。
+    #expect(CueSheetParser.referencedFileNames(data: western) == nil)
+
+    // 中文表里有一个标题在半个字处被截断:只坏那一行。
+    let marked = whole.replacingOccurrences(of: "Sample Track", with: "试听曲").replacingOccurrences(of: "试听曲 3", with: "试听@@")
+    var chinese = try #require(marked.data(using: TextEncodingRepair.gb18030))
+    let cut = try #require(chinese.range(of: Data("@@".utf8)))
+    chinese.replaceSubrange(cut, with: Data([0xC9]))
+    let chineseTracks = try #require(CueSheetParser.parse(data: chinese)?.files.first?.tracks)
+    #expect(chineseTracks.count == 8)
+    #expect(chineseTracks[0].title == "试听曲 1")
+    #expect(chineseTracks[7].title == "试听曲 8")
+
+    // 没有 BOM 的 UTF-16,以及末尾多出一个字节的。
+    for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian] {
+        var wide = try #require(whole.data(using: encoding))
+        #expect(CueSheetParser.parse(data: wide)?.files.first?.tracks.count == 8)
+        wide.append(0)
+        #expect(CueSheetParser.parse(data: wide)?.files.first?.tracks.count == 8)
+    }
+}
+
+@Test func cueScanWarningTellsWhichTracksAreMissingWithoutLeakingNames() throws {
+    let whole = try #require(CueSheetParser.parse(text: eightTrackSheet(lastIndex: "INDEX 01 23:10:45")))
+    #expect(whole.audioTracksWithoutStart.isEmpty)
+    #expect(whole.scanWarning(path: "/Music/Sample.cue", byteCount: 900, listedSize: 900) == nil)
+    #expect(whole.scanWarning(path: "/Music/Sample.cue", byteCount: 900, listedSize: -1) == nil)
+    #expect(whole.scanWarning(path: "/Music/Sample.cue", byteCount: 500, listedSize: 900)?.contains("bytes=500/900") == true)
+
+    let missing = try #require(CueSheetParser.parse(text: eightTrackSheet(lastIndex: "INDEX 00 23:10:45")))
+    #expect(missing.audioTracksWithoutStart == [8])
+    let warning = try #require(missing.scanWarning(path: "/Music/Sample.cue", byteCount: 900, listedSize: 900))
+    #expect(warning.contains("audioTracks=8 withoutStart=8 bytes=900/900"))
+    #expect(!warning.contains("Sample"))
+}

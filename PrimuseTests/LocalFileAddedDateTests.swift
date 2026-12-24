@@ -274,6 +274,54 @@ final class LocalFileAddedDateTests: XCTestCase {
         XCTAssertEqual(editedStream.dateAdded, firstScan)
     }
 
+    /// 表这一次读不出内容(正在写、写坏了):它切的分轨照旧留着;表删掉了才并回一首。
+    func testUnreadableLocalSheetKeepsTheTracksItCut() async throws {
+        let root = temp
+        try writeMP3("Disc", to: root.appendingPathComponent("Disc.mp3"), fileDate: oldFileDate)
+        let sheet = root.appendingPathComponent("Disc.cue")
+        let cue = "FILE \"Disc.mp3\" MP3\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n"
+            + "  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:00:30\n"
+        try Data(cue.utf8).write(to: sheet)
+        let local = LocalFileSource(sourceID: UUID().uuidString, basePath: root)
+        let initial = try await scan(local, at: firstScan).songs
+        XCTAssertEqual(initial.filter(\.isCueTrack).count, 2)
+        try Data("half written".utf8).write(to: sheet, options: .atomic)
+        let unreadable = try await scan(local, at: secondScan, existing: initial).songs
+        XCTAssertEqual(Set(unreadable.map(\.id)), Set(initial.map(\.id)))
+        try FileManager.default.removeItem(at: sheet)
+        let unsplit = try await scan(local, at: secondScan, existing: unreadable).songs
+        XCTAssertEqual(unsplit.map(\.isCueTrack), [false])
+    }
+
+    /// 一张整轨配了两份表,其中一份这一次读不出内容:切法不同的,两份切的分轨都留着;切点相同的两份平时只算一份,不变成两套。
+    func testAnUnreadableSecondLocalSheetNeitherDropsNorDoublesTracks() async throws {
+        func cue(_ seconds: [Int]) -> Data {
+            var text = "FILE \"Disc.mp3\" MP3\n"
+            for (offset, second) in seconds.enumerated() {
+                text += String(format: "  TRACK %02d AUDIO\n", offset + 1)
+                text += "    TITLE \"Sample \(offset + 1)\"\n" + String(format: "    INDEX 01 00:%02d:00\n", second)
+            }
+            return Data(text.utf8)
+        }
+        for (label, secondCuts, count) in [("Other cuts", [0, 20], 5), ("Same cuts", [0, 10, 30], 3)] {
+            let root = temp.appendingPathComponent(label)
+            try writeMP3("Disc", to: root.appendingPathComponent("Disc.mp3"), fileDate: oldFileDate)
+            let sheets = ["Disc.cue", "Disc.second.cue"].map { root.appendingPathComponent($0) }
+            try cue([0, 10, 30]).write(to: sheets[0])
+            try cue(secondCuts).write(to: sheets[1])
+            let local = LocalFileSource(sourceID: UUID().uuidString, basePath: root)
+            let initial = try await scan(local, at: firstScan).songs
+            XCTAssertEqual(initial.map(\.isCueTrack), Array(repeating: true, count: count), label)
+            for sheet in sheets {
+                let content = try Data(contentsOf: sheet)
+                try Data("half written".utf8).write(to: sheet, options: .atomic)
+                let rescan = try await scan(local, at: secondScan, existing: initial).songs
+                XCTAssertEqual(rescan.map(\.id).sorted(), initial.map(\.id).sorted(), "\(label), \(sheet.lastPathComponent)")
+                try content.write(to: sheet, options: .atomic)
+            }
+        }
+    }
+
     func testImmediateRescanOfNewLocalSourceDoesNotReparseBareFiles() async throws {
         let music = temp.appendingPathComponent("Music")
         try writeMP3("Embedded One", to: music.appendingPathComponent("01 - File One.mp3"), fileDate: oldFileDate)

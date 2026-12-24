@@ -726,9 +726,9 @@ enum TVMetadataEnricher {
         }
 
         if song.isCueTrack {
-            if song.cueEndTime == nil, let start = song.cueStartTime,
-               duration.isFinite, duration > start {
-                output.duration = duration - start
+            // 最后一轨的时长与手机端一个算法：文件头里的长度写成 0、写得过大时按文件大小算。
+            if song.cueEndTime == nil, let start = song.cueStartTime, duration.isFinite {
+                output.duration = AudioDurationPolicy.cueTrackDuration(of: song, start: start, fileDuration: duration, bitRateKbps: metadata.bitRate)
             }
         } else if duration > 0 {
             output.duration = duration

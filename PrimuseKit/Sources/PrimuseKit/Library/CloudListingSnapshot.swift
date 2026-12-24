@@ -6,6 +6,9 @@ public struct CloudListingSnapshot: Sendable {
     private let previous: [String: String]
     public private(set) var current = [String: String]()
     private static let limit = 16_384
+    /// .cue 的解析、认行规则改了就加一：列表没变的文件夹平时不再看，里面少掉的那一轨会一直少着。只有带 .cue 的文件夹
+    /// 跟着再看一遍，原文有缓存，不用重新下载。
+    private static let cueRules = "cue.2"
 
     public init?(source: MusicSourceType, baseline: SourceSyncState?, deep: Bool) {
         switch source {
@@ -52,6 +55,7 @@ public struct CloudListingSnapshot: Sendable {
             guard let bytes = try? encoder.encode(file) else { return false }
             hash.update(data: bytes)
         }
+        if files.contains(where: { $0.name.lowercased().hasSuffix(".cue") }) { hash.update(data: Data(Self.cueRules.utf8)) }
         let key = "listing.v1." + Data(SHA256.hash(data: Data(directory.utf8))).base64EncodedString()
         let value = Data(hash.finalize()).base64EncodedString()
         current[key] = value

@@ -144,7 +144,7 @@ public enum ISOAlbumMetadataPolicy {
         // The final INDEX has no end time. Durations alone cannot rule out a reordered sheet.
         var byNumber: [Int: CueTrack] = [:]
         for (track, other) in zip(internalTracks, audio) {
-            guard track.number == other.number, byNumber[track.number] == nil,
+            guard track.number == other.number, !other.hasInferredNumber, byNumber[track.number] == nil,
                   let start = other.startTime else { return [:] }
             if let end = other.endTime {
                 guard let duration = track.endTime.map({ $0 - (track.startTime ?? 0) }),

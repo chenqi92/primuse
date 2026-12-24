@@ -51,6 +51,19 @@ struct ScanStartIndexTests {
         return start
     }
 
+    @Test("A CUE image losing only some of its tracks is reported, a deleted one is not")
+    func partlyRemovedCueImages() {
+        var start = ScanStartIndex(sourceID: Self.source, matchesOriginalPaths: true)
+        for song in Self.library() where song.sourceID == Self.source { start.append(song, isLibraryRow: true) }
+        #expect(start.partlyRemovedCueImages(removing: []).isEmpty)
+        #expect(start.partlyRemovedCueImages(removing: ["cue-1", "cue-2", "cue-3"]).isEmpty)
+        #expect(start.partlyRemovedCueImages(removing: ["legacy"]).isEmpty)
+        let images = start.partlyRemovedCueImages(removing: ["cue-3", "legacy", "sacd-1"])
+        #expect(images.map(\.path) == ["/Music/Album.iso", "/Music/Live/image.flac"])
+        #expect(images.map(\.removed) == [1, 1])
+        #expect(images.map(\.kept) == [1, 2])
+    }
+
     @Test("The catalog answers every start-of-scan question like the array")
     func catalogMatchesArray() throws {
         let temporary = try TemporaryCatalog()
@@ -122,6 +135,47 @@ struct ScanStartIndexTests {
             _ = catalogLookup[song.id]
         }
         #expect(fromCatalog.pointReads == reads, "rows of the directory came with it")
+    }
+
+    /// 网盘的路径只是一个文件 ID,看不出在哪个文件夹;同步索引丢了的时候,整轨的分轨只能按开始索引找回来。
+    @Test("CUE tracks are found by their image's path whether or not it names a folder")
+    func cueTracksByPath() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        func disc(_ prefix: String, image: String, sheet: String) -> [Song] {
+            (1...3).map { track in
+                Song(id: "\(prefix)-\(track)", title: "Sample \(track)", fileFormat: .wav, filePath: image, sourceID: Self.source,
+                     cueSheetPath: sheet, cueStartTime: Double(track - 1) * 200)
+            }
+        }
+        let byID = disc("id", image: "5501234", sheet: "5501235"), byPath = disc("path", image: "/Music/a.wav", sheet: "/Music/a.cue")
+        let whole = Song(id: "whole", title: "Whole", fileFormat: .wav, filePath: "5509999", sourceID: Self.source)
+        let resumed = disc("resumed", image: "5507777", sheet: "5507778")
+        try catalog.apply(upserts: byID + byPath + [whole])
+        let start = try Self.startIndex(catalog, excluded: [], resumed: resumed, hidden: [])
+        let fromCatalog = ScanExistingSongsFromCatalog(start: start, overrides: resumed, catalog: catalog, pendingWrites: LibraryPendingSongWrites())
+        let lookup = ScanExistingSongs(catalog: fromCatalog)
+        let array = ScanExistingSongs(resumed + byID + byPath + [whole], sourceID: Self.source, matchesOriginalPaths: true)
+        try lookup.prepareDirectory("folder-9")
+        let answers: [(path: String, tracks: [Song])] = [
+            ("5501234", byID), ("/Music/a.wav", byPath), ("5507777", resumed), ("5509999", []), ("none", []),
+        ]
+        for (path, expected) in answers {
+            #expect(lookup.cueTracks(atPath: path, sourceID: Self.source).map(\.id) == expected.map(\.id), "\(path)")
+            #expect(array.cueTracks(atPath: path, sourceID: Self.source).map(\.id) == expected.map(\.id), "\(path)")
+        }
+        // 走进文件夹以后预读到的行不再点查。
+        try lookup.prepareDirectory("/Music")
+        let reads = fromCatalog.pointReads
+        #expect(lookup.cueTracks(atPath: "/Music/a.wav", sourceID: Self.source).count == 3)
+        #expect(fromCatalog.pointReads == reads)
+        // 走查把整张盘挪了路径,之后按新路径找。
+        for var track in byID {
+            track.filePath = "5508888"
+            fromCatalog.overrideStartState(track)
+        }
+        #expect(lookup.cueTracks(atPath: "5508888", sourceID: Self.source).map(\.id) == byID.map(\.id))
+        #expect(lookup.cueTracks(atPath: "5501234", sourceID: Self.source).isEmpty)
     }
 
     @Test("Root repairs before the walk count as the start state")

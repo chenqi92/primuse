@@ -210,6 +210,270 @@ final class FolderRescanMoveTests: XCTestCase {
         XCTAssertTrue(ids.isSubset(of: Set(env.library.songs.map(\.id))))
     }
 
+    /// 一张八轨的整轨镜像:先找到,再扫一遍、自动刷新一遍、读过标签、单独重扫、完整重扫,一直是八轨,还是原来那几行,
+    /// 读标签补上的专辑艺术家和最后一轨的时长也不丢。
+    func testEveryTrackOfADiscSurvivesRescansAnAutomaticRefreshAndTheTagRead() async throws {
+        let env = try makeFixture(type: .smb)
+        await env.files.set(["Disc": disc(tracks: 8)])
+        await env.scan()
+        let first = tracks(env)
+        XCTAssertEqual(first.compactMap(\.trackNumber), Array(1...8))
+        let tags = MetadataService.SongMetadata(title: "Sample", albumArtist: "Sample Band", duration: 1_592.72, sampleRate: 44_100, bitDepth: 16)
+        env.library.replaceSongs(first.map {
+            MetadataBackfillService.mergeSong(bare: $0, metadata: tags, restrictsToBareRows: false, sourceFileName: "Sample.wav")
+        })
+        await env.library.waitForPendingIndex()
+        func check(_ step: String) {
+            let rows = tracks(env)
+            XCTAssertEqual(rows.map(\.id), first.map(\.id), step)
+            XCTAssertEqual(rows.map(\.title), first.map(\.title), step)
+            XCTAssertEqual(rows.compactMap(\.albumArtistName), Array(repeating: "Sample Band", count: 8), step)
+            XCTAssertEqual(rows.last?.duration ?? 0, 192.72, accuracy: 0.01, step)
+        }
+        check("tags read")
+        await env.scan()
+        check("second scan")
+        await env.scan(context: .foregroundResume)
+        check("automatic refresh")
+        await env.scan("Disc")
+        check("folder rescan")
+        await env.scan(mode: .deep)
+        check("full rescan")
+    }
+
+    /// 表里没写专辑名、整轨的标签里有:重扫后八轨还在同一张专辑里。旧版本把前七轨退回没有专辑、只有重读过的最后一轨有,
+    /// 那样留下来的曲库重扫一次也合回一张。
+    func testTracksOfOneDiscStayInOneAlbumWhenTheSheetNamesNone() async throws {
+        let env = try makeFixture(type: .smb)
+        await env.files.set(["Disc": disc(tracks: 8, album: nil)])
+        await env.scan()
+        let bare = tracks(env)
+        XCTAssertEqual(bare.count, 8)
+        XCTAssertTrue(bare.allSatisfy { $0.albumTitle == nil })
+        let tags = MetadataService.SongMetadata(title: "Sample", albumTitle: "Tagged Album", albumArtist: "Tagged Band", duration: 1_592.72)
+        func read(_ songs: some Sequence<Song>) -> [Song] {
+            songs.map { MetadataBackfillService.mergeSong(bare: $0, metadata: tags, restrictsToBareRows: false, sourceFileName: "Sample.wav") }
+        }
+        let onlyLastRead: [Song] = Array(bare.prefix(7)) + read(bare.suffix(1))
+        for (step, rows) in [("every track read", read(bare)), ("only the last track read", onlyLastRead)] {
+            env.library.replaceSongs(rows)
+            await env.library.waitForPendingIndex()
+            await env.scan(context: .foregroundResume)
+            let rescanned = tracks(env)
+            XCTAssertEqual(rescanned.map(\.id), bare.map(\.id), step)
+            XCTAssertEqual(rescanned.compactMap(\.albumTitle), Array(repeating: "Tagged Album", count: 8), step)
+            XCTAssertEqual(Set(rescanned.map(\.albumID)).count, 1, step)
+        }
+    }
+
+    /// 整源扫描停在一个列不出来的文件夹上;用户单独重扫专辑的文件夹,最后一轨回来了。之后整源续扫收尾时不能又把它删掉。
+    func testTrackFoundByAFolderRescanSurvivesThePausedWholeScan() async throws {
+        let env = try makeFixture(type: .smb)
+        let single = ["Single.flac": Data(count: 512)]
+        await env.files.set(["Disc": disc(tracks: 7), "Stuck": single])
+        await env.scan()
+        XCTAssertEqual(tracks(env).count, 7)
+        await env.files.setFailing(["/Music/Stuck"])
+        await env.scan(expectsFailure: true)
+        XCTAssertEqual(env.service.checkpoints[env.source.id]?.directoryState?.pendingDirectories, ["/Music/Stuck"])
+
+        await env.files.set(["Disc": disc(tracks: 8), "Stuck": single])
+        await env.scan("Disc")
+        XCTAssertEqual(tracks(env).compactMap(\.trackNumber), Array(1...8))
+        XCTAssertEqual(env.service.checkpoints[env.source.id]?.directoryState?.pendingDirectories, ["/Music/Stuck"])
+
+        await env.files.setFailing([])
+        await env.scan(context: .foregroundResume)
+        XCTAssertNil(env.service.checkpoints[env.source.id])
+        XCTAssertEqual(tracks(env).compactMap(\.trackNumber), Array(1...8), "the resumed scan must not undo the folder rescan")
+        XCTAssertTrue(env.library.songs.contains { $0.filePath == "/Music/Stuck/Single.flac" })
+        XCTAssertEqual(Set(env.service.libraryFolderSyncIndex(for: env.source.id)["path:/music/disc/sample.wav"]?.songIDs ?? []),
+                       Set(tracks(env).map(\.id)))
+        let requests = await env.files.listings
+        XCTAssertEqual(requests, ["/Music/Disc", "/Music/Stuck"], "the paused scan only lists what is still missing")
+    }
+
+    /// 停着的整源扫描还差一个文件夹时,用户单独重扫了整个扫描目录:续扫只剩收尾,不把整棵树再列一遍。没列出来的重扫不算数。
+    func testRescanningTheScanRootLeavesThePausedScanNothingToList() async throws {
+        let env = try makeFixture(type: .smb)
+        let folders = ["Disc": disc(tracks: 7), "Stuck": ["Single.flac": Data(count: 512)]]
+        await env.files.set(folders)
+        await env.scan()
+        await env.files.setFailing(["/Music/Stuck"])
+        await env.scan(expectsFailure: true)
+        await env.scan("", expectsFailure: true)
+        XCTAssertEqual(env.service.checkpoints[env.source.id]?.directoryState?.pendingDirectories, ["/Music/Stuck"],
+                       "a rescan that failed changed nothing and leaves the paused scan as it was")
+
+        await env.files.setFailing([])
+        await env.files.set(folders.merging(["Disc": disc(tracks: 8)]) { _, new in new })
+        await env.scan("")
+        XCTAssertEqual(env.service.checkpoints[env.source.id]?.directoryState?.pendingDirectories, [])
+        let listed = await env.files.listings
+        XCTAssertEqual(Set(listed), ["/Music", "/Music/Disc", "/Music/Stuck"])
+        await env.scan(context: .foregroundResume)
+        XCTAssertNil(env.service.checkpoints[env.source.id])
+        let requests = await env.files.listings
+        XCTAssertEqual(requests, listed)
+        XCTAssertEqual(tracks(env).compactMap(\.trackNumber), Array(1...8))
+        XCTAssertEqual(env.library.songs.count, 9)
+    }
+
+    /// 停着的整源扫描断点里还带着当时读到的行。之后补上了 .cue、改过表的文件夹单独重扫过,续扫收尾不能把旧的写回去,
+    /// 也不能把已经拆开的整轨放回来。
+    func testThePausedScanDoesNotWriteBackWhatFolderRescansReplaced() async throws {
+        let env = try makeFixture(type: .smb)
+        var unsplit = disc(tracks: 8)
+        unsplit["Sample.cue"] = nil
+        let single = ["Single.flac": Data(count: 512)]
+        await env.files.set(["Disc": unsplit, "Edited": disc(tracks: 7), "Stuck": single])
+        await env.files.setFailing(["/Music/Stuck"])
+        await env.scan(expectsFailure: true)
+        await env.library.waitForPendingIndex()
+        XCTAssertEqual(env.library.songs.count, 8)
+        var paused = try XCTUnwrap(env.service.checkpoints[env.source.id])
+        paused.songs = env.library.songs
+        env.service.checkpoints[env.source.id] = paused
+
+        await env.files.set(["Disc": disc(tracks: 8), "Edited": disc(tracks: 7, album: "Renamed Album"), "Stuck": single])
+        await env.scan("Disc")
+        await env.scan("Edited")
+        XCTAssertEqual(env.service.checkpoints[env.source.id]?.songs.count, 0)
+        await env.files.setFailing([])
+        await env.scan(context: .foregroundResume)
+        XCTAssertNil(env.service.checkpoints[env.source.id])
+        let albums = Dictionary(grouping: env.library.songs.filter(\.isCueTrack)) { $0.albumTitle ?? "" }
+        XCTAssertEqual(albums.mapValues(\.count), ["Sample Album": 8, "Renamed Album": 7])
+        XCTAssertEqual(env.library.songs.count, 16)
+    }
+
+    /// 刮削或改标签把曲库里的轨号整张挪了一号:重扫后八轨还是八轨,喜欢、改过的轨号都在原来那一行上。
+    func testRescanKeepsEveryTrackAfterItsNumberWasEdited() async throws {
+        let env = try makeFixture(type: .smb)
+        await env.files.set(["Disc": disc(tracks: 8)])
+        await env.scan()
+        let first = tracks(env)
+        let liked = try XCTUnwrap(first.last)
+        env.library.setLiked(songID: liked.id, isLiked: true, propagatesServerMutation: false)
+        env.library.replaceSongs(first.map { song in
+            var edited = song
+            edited.trackNumber = song.trackNumber.map { $0 + 1 }
+            edited.userMetadataEditedAt = Date(timeIntervalSince1970: 1_700_000_100)
+            return edited
+        })
+        await env.library.waitForPendingIndex()
+        for folder in [nil, "Disc"] as [String?] {
+            await env.scan(folder)
+            let rows = tracks(env)
+            XCTAssertEqual(rows.map(\.id), first.map(\.id))
+            XCTAssertEqual(rows.map(\.title), first.map(\.title))
+            XCTAssertEqual(rows.compactMap(\.trackNumber), Array(2...9))
+            XCTAssertTrue(env.library.isLiked(songID: liked.id))
+        }
+    }
+
+    /// 旧版本已经弄坏的曲库:轨号整张加了一,重扫以后每一行挪到了下一轨的切点上、标题还是原来的,最后一轨没有了,扫描索引里
+    /// 第一行记了两次。重扫一次八轨都回来,各是各的名字,喜欢还在原来那一首上;再扫也不变。
+    func testLibraryDamagedByAnEarlierVersionGetsEveryTrackBack() async throws {
+        let env = try makeFixture(type: .smb)
+        await env.files.set(["Disc": disc(tracks: 8)])
+        await env.scan()
+        let first = tracks(env)
+        XCTAssertEqual(first.count, 8)
+        let damaged = (0..<7).map { offset -> Song in
+            var row = first[offset]
+            row.cueStartTime = first[offset + 1].cueStartTime
+            row.cueEndTime = first[offset + 1].cueEndTime
+            row.trackNumber = offset + 2
+            row.userMetadataEditedAt = Date(timeIntervalSince1970: 1_700_000_100)
+            return row
+        }
+        env.library.replaceSongs(damaged)
+        env.library.addSongs(damaged, affectedSourceIDs: [env.source.id], pruneMissingSongs: true)
+        await env.library.waitForPendingIndex()
+        XCTAssertEqual(tracks(env).map(\.title), first.prefix(7).map(\.title))
+        XCTAssertEqual(tracks(env).map(\.cueStartTime), first.dropFirst().map(\.cueStartTime))
+        let liked = first[6]
+        env.library.setLiked(songID: liked.id, isLiked: true, propagatesServerMutation: false)
+        var state = try XCTUnwrap(env.service.syncStates[env.source.id])
+        let key = "path:/music/disc/sample.wav"
+        var entry = try XCTUnwrap(state.index[key])
+        entry.songIDs = [damaged[0].id] + damaged.map(\.id)
+        state.index[key] = entry
+        try await env.service.persistSyncState(state)
+        for step in ["first rescan", "second rescan"] {
+            await env.scan()
+            let rows = tracks(env)
+            XCTAssertEqual(rows.map(\.title), first.map(\.title), step)
+            XCTAssertEqual(rows.map(\.id), first.map(\.id), step)
+            XCTAssertEqual(rows.map(\.cueStartTime), first.map(\.cueStartTime), step)
+            XCTAssertTrue(env.library.isLiked(songID: liked.id), step)
+        }
+    }
+
+    /// 网盘的文件路径只是一个 ID。换了设备、改了扫描目录之后扫描索引是空的,这时又下载不了 .cue:八轨照旧留着,
+    /// 不把整轨另当成一首歌;旧索引没了也认得出改过轨号的那几行。
+    func testTracksOnAnIDAddressedDriveSurviveALostIndexAndAnUnreadableSheet() async throws {
+        let env = try makeFixture(type: .aliyunDrive)
+        await env.files.set(["Disc": disc(tracks: 8)])
+        await env.scan()
+        let first = tracks(env)
+        XCTAssertEqual(first.compactMap(\.trackNumber), Array(1...8))
+        XCTAssertFalse(first.contains { $0.filePath.contains("/") })
+        env.library.replaceSongs(first.map { song in
+            var edited = song
+            edited.trackNumber = song.trackNumber.map { $0 + 1 }
+            edited.userMetadataEditedAt = Date(timeIntervalSince1970: 1_700_000_100)
+            return edited
+        })
+        await env.library.waitForPendingIndex()
+        for refusal in [CloudDriveError.downloadQuotaExceeded(service: "Sample", detail: ""), CloudDriveError.permissionDenied(.fileRead), nil] {
+            var state = try XCTUnwrap(env.service.syncStates[env.source.id])
+            state.index = SourceSyncIndex()
+            state.indexBaselineLost = true
+            try await env.service.persistSyncState(state)
+            try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: env.source.id))
+            await env.files.refuseReads(with: refusal)
+            await env.scan()
+            XCTAssertEqual(env.library.songs.map(\.isCueTrack), Array(repeating: true, count: 8), "\(String(describing: refusal))")
+            XCTAssertEqual(tracks(env).map(\.id), first.map(\.id), "\(String(describing: refusal))")
+            XCTAssertEqual(tracks(env).map(\.title), first.map(\.title), "\(String(describing: refusal))")
+        }
+    }
+
+    /// 服务器不肯给一份 .cue:新的一张盘先当成一首歌收进来,源卡片上说清楚;能读了以后重扫就拆开,提示也没了。
+    func testTheSourceCardSaysWhenACUESheetCouldNotBeRead() async throws {
+        let env = try makeFixture(type: .smb)
+        await env.files.set(["Disc": disc(tracks: 8)])
+        await env.files.refuseReads(with: SourceError.authenticationFailed)
+        let message = String(format: String(localized: "scan_refused_cue_sheets_format"), 1)
+        for folder in [nil, "Disc"] as [String?] {
+            await env.scan(folder)
+            XCTAssertEqual(env.library.songs.map(\.isCueTrack), [false])
+            XCTAssertEqual(env.service.scanStates[env.source.id]?.reconciliationMessage, message)
+        }
+        await env.files.refuseReads(with: nil)
+        await env.scan()
+        XCTAssertEqual(tracks(env).count, 8)
+        XCTAssertEqual(env.library.songs.count, 8)
+        XCTAssertNil(env.service.scanStates[env.source.id]?.reconciliationMessage)
+    }
+
+    private func tracks(_ env: Fixture) -> [Song] {
+        env.library.songs.filter(\.isCueTrack).sorted { ($0.cueStartTime ?? 0) < ($1.cueStartTime ?? 0) }
+    }
+
+    /// 每轨 200 秒的整轨镜像和它的表,表里没写艺术家;最后一行后面照有些抓轨软件的写法补一个 NUL。名字都是虚构的。
+    private func disc(tracks count: Int, album: String? = "Sample Album") -> [String: Data] {
+        var lines = (album.map { ["TITLE \"\($0)\""] } ?? []) + ["FILE \"Sample.wav\" WAVE"]
+        for track in 1...count {
+            let start = (track - 1) * 200
+            lines += [String(format: "  TRACK %02d AUDIO", track), "    TITLE \"Sample Track \(track)\"",
+                      String(format: "    INDEX 01 %02d:%02d:00", start / 60, start % 60)]
+        }
+        return ["Sample.cue": Data((lines.joined(separator: "\r\n") + "\u{0}").utf8), "Sample.wav": Data(count: 4_096)]
+    }
+
     private func cue(_ label: String) -> Data {
         Data("""
         TITLE "Paper Kites"
@@ -238,7 +502,7 @@ final class FolderRescanMoveTests: XCTestCase {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             library = MusicLibrary(storageDirectory: root.appendingPathComponent("Library"))
             store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("Sources"))
-            let connector = Files(sourceID: source.id)
+            let connector = Files(sourceID: source.id, addressesByID: type.usesOpaqueDirectoryIdentifiers)
             files = connector
             service = ScanService(
                 fileManager: TestFileManager(root: root), connectorProvider: { _ in connector },
@@ -249,13 +513,22 @@ final class FolderRescanMoveTests: XCTestCase {
             service.folderTagRereadHandler = { ids, _, _ in MetadataTagRereadProgress(total: ids.count) }
         }
 
-        func scan(_ folder: String? = nil, mode: SourceSyncMode = .automatic) async {
-            let request = folder.map { SourceFolderRescanRequest(directoryCandidates: ["/Music/" + $0, "/Music"]) }
+        func scan(
+            _ folder: String? = nil, mode: SourceSyncMode = .automatic,
+            context: BaiduSnapshotExecutionContext = .userInitiatedForeground, expectsFailure: Bool = false
+        ) async {
+            // 空串是扫描目录本身。
+            let request = folder.map { SourceFolderRescanRequest(directoryCandidates: $0.isEmpty ? ["/Music"] : ["/Music/" + $0, "/Music"]) }
             XCTAssertTrue(service.scanSource(
-                source, mode: mode, sourceManager: manager, library: library, sourceStore: store, folderRescan: request
+                source, mode: mode, snapshotExecutionContext: context, sourceManager: manager, library: library,
+                sourceStore: store, folderRescan: request
             ))
             await service.waitForActiveScansToComplete()
-            XCTAssertNil(service.scanStates[source.id]?.failureMessage)
+            if expectsFailure {
+                XCTAssertNotNil(service.scanStates[source.id]?.failureMessage)
+            } else {
+                XCTAssertNil(service.scanStates[source.id]?.failureMessage)
+            }
         }
 
     }
@@ -271,25 +544,46 @@ final class FolderRescanMoveTests: XCTestCase {
     private actor Files: MusicSourceConnector {
         enum Condition { case normal, denied, missingOnce, noVersion, differentVersion }
         let sourceID: String
+        /// 网盘按 ID 寻址:文件夹和文件的路径都只是一个 ID(这里用不带斜杠的名字代替)。
+        let addressesByID: Bool
         private var folders: [String: [String: Data]] = [:]
         private var condition = Condition.normal
+        private var failing: Set<String> = []
+        private var refusal: (any Error)?
         private(set) var listings: [String] = []
         private(set) var reads = 0
 
-        init(sourceID: String) { self.sourceID = sourceID }
+        init(sourceID: String, addressesByID: Bool = false) {
+            self.sourceID = sourceID
+            self.addressesByID = addressesByID
+        }
         func set(_ folders: [String: [String: Data]], condition: Condition = .normal) {
             self.folders = folders
             self.condition = condition
             listings = []
             reads = 0
         }
+        /// 这些文件夹一直列不出来(服务器出错),别的照常;不随 `set` 清掉。
+        func setFailing(_ paths: Set<String>) { failing = paths }
+        /// 列得出文件夹,文件的内容一个都不给;给 nil 恢复正常。
+        func refuseReads(with error: (any Error)?) { refusal = error }
         func connect() async throws {}
         func disconnect() async {}
         func listFiles(at path: String) async throws -> [RemoteFileItem] {
             listings.append(path)
+            if failing.contains(path) { throw HTTPResponseFailure(statusCode: 500) }
             if path == "/Music" {
                 return folders.keys.sorted().map {
-                    RemoteFileItem(name: $0, path: path + "/" + $0, isDirectory: true, size: 0, modifiedDate: nil)
+                    RemoteFileItem(name: $0, path: addressesByID ? "folder-" + $0 : path + "/" + $0, isDirectory: true, size: 0, modifiedDate: nil,
+                                   providerID: addressesByID ? "folder-" + $0 : nil, parentPath: addressesByID ? path : nil)
+                }
+            }
+            if addressesByID {
+                let name = String(path.dropFirst("folder-".count))
+                guard let files = folders[name] else { throw SourceError.pathNotFound(path) }
+                return files.keys.sorted().map {
+                    RemoteFileItem(name: $0, path: name + "-" + $0, isDirectory: false, size: Int64(files[$0]?.count ?? 0),
+                                   modifiedDate: Date(timeIntervalSince1970: 1_700_000_000), providerID: name + "-" + $0, parentPath: path)
                 }
             }
             if path == "/Music/Old" {
@@ -304,8 +598,10 @@ final class FolderRescanMoveTests: XCTestCase {
             }
         }
         func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
-            let parent = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-            guard let data = folders[parent]?[(path as NSString).lastPathComponent] else { throw SourceError.fileNotFound(path) }
+            if let refusal { throw refusal }
+            let parts = addressesByID ? path.split(separator: "-", maxSplits: 1).map(String.init)
+                : [((path as NSString).deletingLastPathComponent as NSString).lastPathComponent, (path as NSString).lastPathComponent]
+            guard parts.count == 2, let data = folders[parts[0]]?[parts[1]] else { throw SourceError.fileNotFound(path) }
             reads += 1
             return data.dropFirst(Int(offset)).prefix(Int(length))
         }

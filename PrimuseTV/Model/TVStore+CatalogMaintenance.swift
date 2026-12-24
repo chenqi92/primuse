@@ -48,6 +48,63 @@ extension TVStore {
         }
     }
 
+    /// 单独重扫一个文件夹开始时，把它放回这个源停着的整源扫描：扫到一半就停下的话，已经入库的歌不在那次扫描的进度里，续扫要
+    /// 重新列一遍，见 `SourceScanResumeState.reopenAndRelist`。
+    nonisolated static func relistInPausedScans(
+        _ folder: String, source: MusicSource, connection: String, sessionURL: URL
+    ) async {
+        await updatePausedScans(source: source, connection: connection, sessionURL: sessionURL) { state, roots in
+            var changed = false
+            for part in TVFolderRescanPolicy.folders(folder, within: roots) {
+                if state.reopenAndRelist(part) { changed = true }
+            }
+            return changed
+        }
+    }
+
+    /// 单独重扫走完、入库了：把它列到的换进停着的整源扫描，续扫不用再列这个文件夹，见 `SourceScanResumeState.absorb`。
+    nonisolated static func foldIntoPausedScans(
+        _ folder: String, listed: SourceScanResumeState, source: MusicSource, connection: String, sessionURL: URL
+    ) async {
+        await updatePausedScans(source: source, connection: connection, sessionURL: sessionURL) { state, roots in
+            var changed = false
+            for part in TVFolderRescanPolicy.folders(folder, within: roots) {
+                if state.absorb(listed, folder: part) { changed = true }
+            }
+            return changed
+        }
+    }
+
+    /// 改这个源停着的整源扫描的进度（全量、增量各有一份断点）。用不上的断点不碰；`change` 答没有变就不写；改完还是原来的
+    /// 修改时间，能不能续扫照它判断。
+    private nonisolated static func updatePausedScans(
+        source: MusicSource, connection: String, sessionURL: URL,
+        _ change: @escaping @Sendable (_ state: inout SourceScanResumeState, _ roots: [String]) -> Bool
+    ) async {
+        let checkpoints = sessionURL.deletingLastPathComponent().appendingPathComponent("scan-checkpoints", isDirectory: true)
+        let urls = [".json", "-incremental.json"].map {
+            checkpoints.appendingPathComponent(TVScanPipelinePolicy.hash32(source.id) + $0)
+        }
+        let lastScannedAt = source.lastScannedAt
+        await Task.detached(priority: .utility) {
+            for url in urls {
+                guard let savedAt = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      TVStore.canResumeScanCheckpoint(lastScannedAt: lastScannedAt, checkpointModifiedAt: savedAt),
+                      let data = try? Data(contentsOf: url),
+                      var checkpoint = try? JSONDecoder().decode(ScanCheckpoint.self, from: data),
+                      checkpoint.connectionIdentity == connection, change(&checkpoint.state, checkpoint.roots),
+                      let updated = try? JSONEncoder().encode(checkpoint) else { continue }
+                do {
+                    try updated.write(to: url, options: .atomic)
+                    try FileManager.default.setAttributes([.modificationDate: savedAt], ofItemAtPath: url.path)
+                    plog("📂 TV folder rescan: paused scan updated, \(checkpoint.state.pendingDirectories.count) folder(s) left")
+                } catch {
+                    plog("⚠️ TV folder rescan could not update the paused scan: \(LogRedactionPolicy.errorSummary(error))")
+                }
+            }
+        }.value
+    }
+
     /// 入库和断点恢复已经处理了列到的行。只用 ID 和路径核对范围、仅歌单曲目和缺失证词。
     nonisolated static func scanPruningPlan(
         _ listed: [Song], sourceID: String, catalog: LibraryCatalog, folders: [String]?,

@@ -6804,6 +6804,7 @@
 "scan_skipped_unreadable_folders_format" = "Skanowanie zakończone. Nie udało się odczytać folderów: %d — pominięto je; utwory z nich, które są już w bibliotece, zostają.";
 "scan_skipped_unreadable_book_format" = "Skanowanie zakończone. Serwer nie zwrócił zawartości „%@” — pominięto ją; to, co już jest w bibliotece, zostaje. Przeskanuj ją ponownie na serwerze, a pojawi się tu automatycznie.";
 "scan_skipped_unreadable_books_format" = "Skanowanie zakończone. Serwer nie zwrócił zawartości „%1$@” i innych pozycji (łącznie: %2$d) — pominięto je; to, co już jest w bibliotece, zostaje. Przeskanuj je ponownie na serwerze, a pojawią się tu automatycznie.";
+"scan_refused_cue_sheets_format" = "Skanowanie zakończone. Nie udało się odczytać plików CUE lub obrazów płyt: %d, więc tym razem nie zostały podzielone na utwory; utwory już w bibliotece zostają. Sprawdź, czy konto tego źródła może odczytać te pliki, a potem zeskanuj ponownie.";
 "scan_download_quota_deferred_reads_format" = "Skanowanie zakończone. %@: niewystarczający transfer pobierania, więc tym razem pliki CUE i obrazy płyt nie zostały podzielone na utwory; utwory już w bibliotece zostają. Dokup transfer lub pakiet, a potem zeskanuj ponownie, aby to dokończyć.";
 "catalog_prune_mode_title" = "Utwory usunięte na serwerze";
 "catalog_prune_mode_confirm" = "Usuń po potwierdzeniu";

@@ -1,5 +1,11 @@
 import Foundation
 
+/// 一份 .cue 只读回来一截。照残缺的内容解析会少最后几轨，扫描把它当成这一次没读出来，沿用上次的分轨。
+public struct CueSheetTruncatedRead: Error, Equatable, Sendable {
+    public let byteCount: Int
+    public let expectedByteCount: Int64
+}
+
 /// 重扫时整轨 CUE 要读的两样远端内容按文件版本留一份: .cue 原文, 以及它指向的 WAV
 /// 是不是 DTS。文件没变就不再下载; 原文每轮照旧重新解析, 解析规则改了不会被旧结果卡住。
 /// 只是缓存: 读不到、版本对不上、写不进去都当没有, 回到下载。
@@ -38,6 +44,8 @@ public actor CueSheetScanCache {
         let path: String
         let version: FileVersion
         let data: Data
+        /// 请求的长度越过了列表里的大小，拿到的是整份。旧版本只按列表里的大小读，没有这一项。
+        var coversWholeFile: Bool?
     }
 
     private struct ProbeEntry: Codable {
@@ -74,11 +82,54 @@ public actor CueSheetScanCache {
         return Int64(byteCount) == min(listedSize, requestedLength)
     }
 
-    public func sheet(path: String, version: FileVersion?) -> Data? {
+    /// 读 .cue 时请求多少字节。`readsPastEnd`：读取器要得比文件还长也只回到末尾为止（`MusicSourceType.clipsReadsPastFileEnd`），
+    /// 就至少要 64KB——正好按列表里的大小要的话，列表比文件慢一步时会把末尾截掉，少的就是最后几轨。别的源只按列表里的大小要。
+    public static func requestLength(listedSize: Int64, readsPastEnd: Bool = true) -> Int64 {
+        let limit = Int64(maximumSheetBytes)
+        if !readsPastEnd, listedSize > 0 { return min(limit, listedSize) }
+        return min(limit, max(64 * 1024, min(listedSize, limit) + 1024))
+    }
+
+    /// 读一份 .cue，`read` 拿到的是要从头读多少字节。比列表里的大小少就再读一次；本来就要得比文件长的，这一次再多要一个
+    /// 字节，按区间缓存的读取器不会拿刚才那半份来答。两次一样长说明列表里的大小本来就不准（加密盘、网关），照读到的算。
+    /// 一个字节都没有、或者两次长短不一还是不全，抛 `CueSheetTruncatedRead`。
+    public static func wholeSheet(
+        listedSize: Int64,
+        requestedLength: Int64,
+        read: @Sendable (Int64) async throws -> Data
+    ) async throws -> Data {
+        let expected = listedSize > 0 ? min(listedSize, requestedLength) : 0
+        var data = try await read(requestedLength)
+        if !data.isEmpty, Int64(data.count) < expected {
+            let first = data.count
+            data = try await read(requestedLength > listedSize ? requestedLength + 1 : requestedLength)
+            if data.count == first { return data }
+        }
+        guard Int64(data.count) >= expected else {
+            throw CueSheetTruncatedRead(byteCount: data.count, expectedByteCount: expected)
+        }
+        return data
+    }
+
+    /// `trustsListedSize`：列表里的大小准、按它读回来的就是整份的源（网盘），或者以前也一直多要一截的扫描（群晖）。旧版本
+    /// 留下的原文照用，不为了核对再花一次下载。
+    public func sheet(path: String, version: FileVersion?, trustsListedSize: Bool = false) -> Data? {
         guard let version,
               let entry: SheetEntry = read(sheetURL(for: path)),
-              entry.path == path, entry.version == version else { return nil }
+              entry.path == path, entry.version == version,
+              trustsListedSize || entry.coversWholeFile == true || Self.endsWithIndexLine(entry.data) else { return nil }
         return entry.data
+    }
+
+    /// 旧版本留下的原文以完整的一行 INDEX 收尾才接着用；不是的话可能是被截断的半份，重读一次。
+    private static func endsWithIndexLine(_ data: Data) -> Bool {
+        let bytes: [UInt8] = data.suffix(128).filter { $0 != 0 }
+        let tail = String(decoding: bytes, as: UTF8.self)
+        guard let line = tail.split(whereSeparator: \.isNewline).last(where: { !$0.allSatisfy(\.isWhitespace) }) else { return false }
+        let fields = line.split(whereSeparator: \.isWhitespace)
+        guard fields.count == 3, fields[0].uppercased() == "INDEX" else { return false }
+        let time = fields[2].split(separator: ":", omittingEmptySubsequences: false)
+        return time.count == 3 && time.allSatisfy { $0.count >= 2 && $0.allSatisfy(\.isNumber) }
     }
 
     /// 不论版本,上一轮扫描留下的这张 .cue 原文。播放时给曲库里没带回放增益的 CUE 分轨补增益用:
@@ -92,7 +143,10 @@ public actor CueSheetScanCache {
         guard let version, data.count <= Self.maximumSheetBytes,
               Self.isCompleteRead(byteCount: data.count, listedSize: version.size, requestedLength: requestedLength)
         else { return }
-        write(SheetEntry(path: path, version: version, data: data), to: sheetURL(for: path))
+        write(
+            SheetEntry(path: path, version: version, data: data, coversWholeFile: requestedLength > version.size ? true : nil),
+            to: sheetURL(for: path)
+        )
     }
 
     public func wavIsDTS(path: String, version: FileVersion?) -> Bool? {

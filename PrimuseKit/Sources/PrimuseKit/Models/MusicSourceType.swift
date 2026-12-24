@@ -612,6 +612,16 @@ public enum MusicSourceType: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    /// 按段读文件时要得比文件还长，也只回到文件末尾为止的源：文件协议按偏移读，WebDAV 对整份应答也认。列表里的大小可能比
+    /// 文件慢一步，读 .cue 这类要读全的小文件时靠多要一截。网盘的下载节点不行：阿里云对象存储遇到超出末尾的区间，直接回
+    /// 200 和整个文件，读取器按「不认区间」报错。
+    public var clipsReadsPastFileEnd: Bool {
+        switch self {
+        case .smb, .nfs, .sftp, .ftp, .webdav, .infiniCloud: return true
+        default: return false
+        }
+    }
+
     public var supportsRangeStreaming: Bool {
         category == .cloudDrive
             || isMediaServer

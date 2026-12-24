@@ -6804,6 +6804,7 @@
 "scan_skipped_unreadable_folders_format" = "Tarama tamamlandı. Okunamayan %d klasör atlandı; bunlardan arşivde zaten olan şarkılar korunuyor.";
 "scan_skipped_unreadable_book_format" = "Tarama tamamlandı. Sunucu “%@” içeriğini veremediği için atlandı; arşivde zaten olanlar korunuyor. Sunucuda yeniden taradığınızda buraya kendiliğinden eklenir.";
 "scan_skipped_unreadable_books_format" = "Tarama tamamlandı. Sunucu “%1$@” ve diğerlerinin (toplam %2$d) içeriğini veremediği için atlandı; arşivde zaten olanlar korunuyor. Sunucuda yeniden taradığınızda buraya kendiliğinden eklenirler.";
+"scan_refused_cue_sheets_format" = "Tarama tamamlandı. %d CUE dosyası veya disk görüntüsü okunamadığı için bu kez parçalara ayrılmadı; arşivdeki şarkılar korunuyor. Bu kaynağın hesabının bu dosyaları okuyabildiğini kontrol edin, ardından yeniden tarayın.";
 "scan_download_quota_deferred_reads_format" = "Tarama tamamlandı. %@ indirme trafiği yetersiz olduğu için CUE dosyaları ve disk görüntüleri bu kez parçalara ayrılmadı; arşivdeki şarkılar korunuyor. İndirme trafiği veya paket satın alın, ardından tamamlamak için yeniden tarayın.";
 "catalog_prune_mode_title" = "Sunucuda silinen parçalar";
 "catalog_prune_mode_confirm" = "Doğrulandıktan sonra kaldır";

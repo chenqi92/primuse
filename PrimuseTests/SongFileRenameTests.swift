@@ -66,6 +66,38 @@ final class SongFileRenameTests: XCTestCase {
         XCTAssertEqual(final.resumeState?.index["path:/music/broken.iso"]?.songIDs, saved.map(\.id))
     }
 
+    /// 群晖扫描:.cue 这一轮下载不下来时沿用曲库里的分轨,不把整轨另算成一首;整轨的文件头也读不到时,
+    /// 最后一轨的时长按无损音频估,不会估成几个小时。
+    func testSynologyScanKeepsCueTracksWhileTheSheetCannotBeRead() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SynologyCueSheetProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let sourceID = UUID().uuidString
+        let cache = CueSheetScanCache.directory(sourceID: sourceID)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        func scan(host: String, existing: [Song]) async throws -> [Song] {
+            let api = SynologyAPI(host: host, port: 443, useSsl: true, session: session)
+            let login = await api.login(account: "qa", password: "fixture")
+            XCTAssertTrue(login.success)
+            let scanner = SynologyScanner(api: api, sourceID: sourceID)
+            var terminal: SynologyScanner.ScanUpdate?
+            for try await update in await scanner.scan(directories: ["/Music"], existingSongs: existing) {
+                terminal = update
+            }
+            return try XCTUnwrap(terminal).songs
+        }
+        let first = try await scan(host: "synology-sheet.invalid", existing: [])
+        let tracks = first.filter(\.isCueTrack).sorted { ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+        XCTAssertEqual(tracks.map(\.title), ["Sample Track 1", "Sample Track 2", "Sample Track 3"])
+        XCTAssertEqual(try XCTUnwrap(tracks.last).duration, 192.72, accuracy: 0.01)
+
+        try? FileManager.default.removeItem(at: cache)
+        let rescanned = try await scan(host: "synology-sheet-refused.invalid", existing: first)
+        XCTAssertEqual(Set(rescanned.map(\.id)), Set(first.map(\.id)))
+        XCTAssertTrue(rescanned.allSatisfy(\.isCueTrack))
+    }
+
     func testRenamedIdentityRemainsReservedAcrossSnapshotUpdatesAndRepeatedCollisions() {
         let songs = [
             Song(id: "original", title: "First", fileFormat: .flac, filePath: "/renamed.flac", sourceID: "source"),
@@ -669,6 +701,48 @@ private final class SynologyMovedFilesProtocol: URLProtocol, @unchecked Sendable
         let body = try! JSONSerialization.data(withJSONObject: ["success": true, "data": payload])
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                                               headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+/// 一张三轨的整轨镜像。名字里带 refused 的那台主机不给 .cue;整轨的文件头两台都读不到。
+private final class SynologyCueSheetProtocol: URLProtocol, @unchecked Sendable {
+    private static let sheet = Data("""
+    FILE "Sample.wav" WAVE
+      TRACK 01 AUDIO
+        TITLE "Sample Track 1"
+        INDEX 01 00:00:00
+      TRACK 02 AUDIO
+        TITLE "Sample Track 2"
+        INDEX 01 11:40:00
+      TRACK 03 AUDIO
+        TITLE "Sample Track 3"
+        INDEX 01 23:20:00
+    """.utf8)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        var status = 200
+        let body: Data
+        if query.first(where: { $0.name == "api" })?.value == "SYNO.FileStation.Download" {
+            let isSheet = query.first(where: { $0.name == "path" })?.value == "/Music/Sample.cue"
+            let isServed = isSheet && url.host?.contains("refused") == false
+            status = isServed ? 200 : 404
+            body = isServed ? Self.sheet : Data()
+        } else {
+            let files: [[String: Any]] = [
+                ["name": "Sample.wav", "path": "/Music/Sample.wav", "isdir": false, "additional": ["size": 280_955_852]],
+                ["name": "Sample.cue", "path": "/Music/Sample.cue", "isdir": false, "additional": ["size": Self.sheet.count]]
+            ]
+            let payload: [String: Any] = url.path == "/webapi/auth.cgi" ? ["sid": "fixture"] : ["total": files.count, "files": files]
+            body = try! JSONSerialization.data(withJSONObject: ["success": true, "data": payload])
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }

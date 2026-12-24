@@ -316,6 +316,10 @@ actor SynologyScanner {
                 }
                 let isSTRM = PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext)
                 guard PrimuseConstants.supportedAudioExtensions.contains(ext) || isStem || isSTRM else { continue }
+                // .cue 这一轮没读出来：它切的分轨照旧留着，不当成没了，也不把整轨另算成一首。
+                let retained = cueListing.unreadSheets.isEmpty ? [] : existing.cueTracks(atPath: item.path, sourceID: sourceID)
+                    .filter { $0.cueSheetPath.map(cueListing.unreadSheets.contains) == true }
+                encounteredSongIDs.formUnion(retained.map(\.id))
                 if let descriptors = cueTracksByAudioPath[item.path], !descriptors.isEmpty {
                     let cueSongs = await buildCueSongs(
                         from: item,
@@ -323,7 +327,7 @@ actor SynologyScanner {
                         lyricCandidates: cueTrackLyricCandidates,
                         cueImageCount: cueTracksByAudioPath.count
                     )
-                    recordSyncItem(item, parentPath: path, songIDs: cueSongs.map(\.id), in: &syncIndex)
+                    recordSyncItem(item, parentPath: path, songIDs: (cueSongs + retained).map(\.id), in: &syncIndex)
                     for var song in cueSongs {
                         pendingMetadataInspectedSongIDs.insert(song.id)
                         encounteredSongIDs.insert(song.id)
@@ -341,6 +345,10 @@ actor SynologyScanner {
                         scannedCount: count, mutationCount: mutationCount, totalCount: totalCount,
                         currentFile: item.name, songs: carriesSnapshot ? allSongs.songs : [], resumeState: resumeState
                     ))
+                    continue
+                }
+                if !retained.isEmpty {
+                    recordSyncItem(item, parentPath: path, songIDs: retained.map(\.id), in: &syncIndex)
                     continue
                 }
                 if ext == "iso" {
@@ -550,7 +558,7 @@ actor SynologyScanner {
 
     private struct CueListing {
         var tracks: [String: [CueTrackDescriptor]] = [:]
-        var invalidDiscPaths: Set<String> = []
+        var invalidDiscPaths: Set<String> = [], unreadSheets: Set<String> = []
     }
 
     private func loadCueTracks(from items: [SynologyAPI.FileItem]) async throws -> CueListing {
@@ -574,7 +582,7 @@ actor SynologyScanner {
                         try await api.downloadFileRange(path: cueItem.path, offset: offset, length: Int(length))
                     }) else { continue }
                     parsed = sheet
-                } catch where ISOAudioReader.isDiscFormatError(error) {
+                } catch where ISOAudioReader.isDiscFormatError(error) || ConnectorScanner.concernsOnlyOneFile(error, sourceType: .synology) {
                     result.invalidDiscPaths.insert(cueItem.path)
                     plog("Skipping Synology ISO track scan for \(cueItem.path): \(error)")
                     continue
@@ -587,8 +595,12 @@ actor SynologyScanner {
                 }
                 cue = ISOAlbumMetadataPolicy.merging(tagged, imageFileName: cueItem.name, sidecars: externalSheets)
             } else {
-                guard let data = await cueSheetData(for: cueItem),
-                      let parsed = CueSheetParser.parse(data: data) else { continue }
+                guard let data = await cueSheetData(for: cueItem), let parsed = CueSheetParser.parse(data: data) else {
+                    plog("⚠️ CUE sheet id=\(RemoteLocationFingerprint.key(cueItem.path)) could not be read this time; its known tracks stay")
+                    result.unreadSheets.insert(cueItem.path)
+                    continue
+                }
+                if let warning = parsed.scanWarning(path: cueItem.path, byteCount: data.count, listedSize: cueItem.size) { plog("⚠️ \(warning)") }
                 cue = parsed
                 externalSheets.append(.init(name: cueItem.name, sheet: parsed))
             }
@@ -627,34 +639,22 @@ actor SynologyScanner {
 
     private func cueSheetData(for item: SynologyAPI.FileItem) async -> Data? {
         let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedTime, revision: nil)
-        if let cached = await cueSheetCache.sheet(path: item.path, version: version) { return cached }
-        let readSize = min(max(Int(clamping: item.size), 64 * 1024), CueSheetScanCache.maximumSheetBytes)
-        guard let data = try? await api.downloadFileHead(path: item.path, maxBytes: readSize) else { return nil }
-        await cueSheetCache.storeSheet(data, path: item.path, version: version, requestedLength: Int64(readSize))
+        if let cached = await cueSheetCache.sheet(path: item.path, version: version, trustsListedSize: true) { return cached }
+        let requestedLength = CueSheetScanCache.requestLength(listedSize: item.size)
+        guard let data = try? await CueSheetScanCache.wholeSheet(listedSize: item.size, requestedLength: requestedLength, read: { [api] in
+            try await api.downloadFileHead(path: item.path, maxBytes: Int($0))
+        }) else { return nil }
+        await cueSheetCache.storeSheet(data, path: item.path, version: version, requestedLength: requestedLength)
         return data
     }
 
     private func wavContainsDTS(_ item: SynologyAPI.FileItem) async -> Bool {
-        let version = CueSheetScanCache.FileVersion(
-            size: item.size,
-            modifiedDate: item.modifiedTime,
-            revision: nil
-        )
-        if let cached = await cueSheetCache.wavIsDTS(path: item.path, version: version) {
-            return cached
-        }
+        let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedTime, revision: nil)
+        if let cached = await cueSheetCache.wavIsDTS(path: item.path, version: version) { return cached }
         let readSize = min(Int(clamping: item.size), 256 * 1024)
-        guard let prefix = try? await api.downloadFileHead(path: item.path, maxBytes: readSize) else {
-            return false
-        }
+        guard let prefix = try? await api.downloadFileHead(path: item.path, maxBytes: readSize) else { return false }
         let isDTS = FFmpegAudioDecoder.dataContainsDTSSync(prefix)
-        await cueSheetCache.storeWAVIsDTS(
-            isDTS,
-            path: item.path,
-            version: version,
-            prefixByteCount: prefix.count,
-            requestedLength: Int64(readSize)
-        )
+        await cueSheetCache.storeWAVIsDTS(isDTS, path: item.path, version: version, prefixByteCount: prefix.count, requestedLength: Int64(readSize))
         return isDTS
     }
 

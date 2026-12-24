@@ -6875,6 +6875,7 @@
 "scan_skipped_unreadable_folders_format" = "掃描完成，有 %d 個資料夾讀不出來，已略過；裡面原有的歌曲照舊保留。";
 "scan_skipped_unreadable_book_format" = "掃描完成。伺服器給不出《%@》的內容，已略過；原有的內容照舊保留。在伺服器上重新掃描它以後，這裡會自動補上。";
 "scan_skipped_unreadable_books_format" = "掃描完成。伺服器給不出《%1$@》等 %2$d 項的內容，已略過；原有的內容照舊保留。在伺服器上重新掃描它們以後，這裡會自動補上。";
+"scan_refused_cue_sheets_format" = "掃描完成，有 %d 個 CUE 分軌表或整盤映像讀不出來，這次沒有拆成單曲；原有的歌曲照舊保留。請確認這個音樂來源登入的帳號能讀取這些檔案，再掃描一次。";
 "scan_download_quota_deferred_reads_format" = "掃描完成。%@下載流量不足，分軌 CUE 和整盤映像這次沒有拆開，原有的歌曲照舊保留；補充下載流量或開通方案後再掃描一次即可補上。";
 "catalog_prune_mode_title" = "伺服器刪掉的歌";
 "catalog_prune_mode_confirm" = "確認後移除";

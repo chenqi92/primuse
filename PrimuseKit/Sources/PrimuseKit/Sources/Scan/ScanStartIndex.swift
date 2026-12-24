@@ -88,6 +88,23 @@ public struct ScanStartIndex: Sendable {
         for position in ids.indices where flags[position] & Self.libraryRow != 0 { try body(ids[position]) }
     }
 
+    /// 要删的这些里面，同一张整轨镜像还留着别的分轨的 CUE 分轨：路径、删几轨、留几轨，按路径排。整张一起没了是文件没了，
+    /// 不在这里；只少几轨多半是哪一步没认出来，扫描据此记一行日志。没有 CUE 分轨要删时不看整张表。
+    public func partlyRemovedCueImages(removing ids: Set<String>) -> [(path: String, removed: Int, kept: Int)] {
+        var removed: [String: Int] = [:]
+        for id in ids {
+            guard let row = position(of: id), isLibraryRow(at: row), isCueTrack(at: row) else { continue }
+            removed[paths[row], default: 0] += 1
+        }
+        guard !removed.isEmpty else { return [] }
+        var kept: [String: Int] = [:]
+        for row in self.ids.indices where isLibraryRow(at: row) && isCueTrack(at: row) {
+            guard removed[paths[row]] != nil, !ids.contains(self.ids[row]) else { continue }
+            kept[paths[row], default: 0] += 1
+        }
+        return kept.keys.sorted().map { (path: $0, removed: removed[$0] ?? 0, kept: kept[$0] ?? 0) }
+    }
+
     /// 走查开始前改过路径的行(旧根目录修正):之后「原路径」按改过的答,与修正过的数组建出来的相同。
     public mutating func overridePath(id: String, filePath: String) {
         guard let position = positionByID[id].map(Int.init) else { return }
@@ -102,6 +119,15 @@ public struct ScanStartIndex: Sendable {
                 positionByOriginalPath[path] = positionByOriginalPath[path] == nil ? Int32(other) : -1
             }
         }
+    }
+}
+
+public extension ScanExistingSongs {
+    /// 扫描开始时这个路径上的 CUE 分轨，按切点先后。
+    func cueTracks(atPath path: String, sourceID: String) -> [Song] {
+        let tracks = catalog?.cueTracks(atPath: path)
+            ?? startingSongs.filter { $0.sourceID == sourceID && $0.filePath == path && $0.isCueTrack }
+        return tracks.sorted { ($0.cueStartTime ?? 0, $0.id) < ($1.cueStartTime ?? 0, $1.id) }
     }
 }
 
@@ -127,6 +153,8 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
     private var discTracksByPath: [String: [Song]] = [:]
     /// 开始时光盘镜像分轨所在的路径 → 位置(第一次问时从标记建,只收分轨,很少)。
     private var discPositionsByPath: [String: [Int]]?
+    /// 同上，CUE 分轨所在的整轨路径 → 位置。
+    private var cuePositionsByPath: [String: [Int]]?
     public private(set) var failure: Error?
     /// 点查过几次(诊断与测试)。
     public private(set) var pointReads = 0
@@ -189,6 +217,8 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
     /// 走查开始前改过的行(旧根目录修正):开始时的样子按改过的算。
     public func overrideStartState(_ song: Song) {
         overrides[song.id] = song
+        // 开始时没有的歌不在位置表里，加多少首都不用重建。
+        if let known = start.originalFilePath(forID: song.id), known != song.filePath { cuePositionsByPath = nil }
         start.overridePath(id: song.id, filePath: song.filePath)
         discPositionsByPath = nil
         discTracksByPath = [:]
@@ -259,19 +289,18 @@ public final class ScanExistingSongsFromCatalog: @unchecked Sendable {
         discTracksByPath = [:]
     }
 
-    /// 偶尔同步索引丢失或还指向旧 ID。先用当前目录预读的行，超出预读上限的目录再按整轨路径点查。
-    public func preparedCueTracks(atPath path: String) -> [Song] {
-        if directoryRows.count < LibraryScale.maxMaterializedRows {
-            return directoryRows.values.filter { $0.isCueTrack && $0.filePath == path }
+    /// 开始时这个路径上的 CUE 分轨，按开始时的先后。同步索引丢了、或者还指向旧 ID 时按整轨路径找回它们。按开始索引找，
+    /// 不按预读的目录找：网盘的路径只是一个文件 ID，看不出在哪个目录里。预读到的行照样不用再查。
+    public func cueTracks(atPath path: String) -> [Song] {
+        if cuePositionsByPath == nil {
+            var positions: [String: [Int]] = [:]
+            for position in start.paths.indices where start.isCueTrack(at: position) {
+                positions[start.paths[position], default: []].append(position)
+            }
+            cuePositionsByPath = positions
         }
-        do {
-            let rows = try catalog.rowList(sourceID: sourceID, filePath: path)
-            let ids = try catalog.songIDs(atRowids: Array(rows.rowids.prefix(LibraryScale.maxMaterializedRows)))
-            return ids.compactMap { $0.flatMap(startSong) }.filter { $0.isCueTrack && $0.filePath == path }
-        } catch {
-            if failure == nil { failure = error }
-            return []
-        }
+        return (cuePositionsByPath?[path] ?? []).compactMap { startSong(start.ids[$0]) }
+            .filter { $0.isCueTrack && $0.filePath == path }
     }
 
     public func checkFailure() throws {

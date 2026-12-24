@@ -87,6 +87,7 @@ struct ISOAlbumMetadataPolicyTests {
             ("02", "01", "03:00:00", ""),
             ("01", "02", "03:20:00", "TRACK 03 AUDIO"),
             ("01", "01", "03:20:00", ""),
+            ("01", "O2", "03:20:00", ""),
             ("01", "03", "03:20:00", "")
         ] {
             let cue = try #require(CueSheetParser.parse(text: """

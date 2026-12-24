@@ -14,6 +14,8 @@ actor ConnectorScanner {
 
     let connector: any MusicSourceConnector
     let sourceID: String
+    /// 协议不同，读文件的脾气也不同（见 `MusicSourceType.clipsReadsPastFileEnd`、`concernsOnlyOneFile`）。
+    let sourceType: MusicSourceType?
     private let metadataService = MetadataService()
     var cloudListings: CloudListingSnapshot?
     private var completedSyncIndex = SourceSyncIndex()
@@ -21,6 +23,8 @@ actor ConnectorScanner {
     private var completedMissingStableKeys: [String: Int] = [:]
     /// 这一轮跳过的、读不了的子文件夹数（见 `ScanUnreadableDirectoryPolicy`）。
     private(set) var skippedUnreadableDirectoryCount = 0
+    /// 这一轮服务器不肯给内容的 .cue 和光盘镜像数（见 `wasRefused`），扫完源卡片据此说明。
+    private(set) var refusedSheetCount = 0
     /// IDs returned by server-catalog scanners whose API already supplied the
     /// title and other useful metadata. ScanService drains this alongside scan
     /// snapshots so MetadataBackfillService does not repeat the same inspection
@@ -37,8 +41,8 @@ actor ConnectorScanner {
     /// re-encodes its ids (Navidrome 0.64) must not turn them into new songs.
     private let carriesServerSongIdentities: Bool
     /// 没变过的 .cue 和整轨 WAV 的 DTS 判定不再每轮重扫都下载。
-    private let cueSheetCache: CueSheetScanCache
-    private let refreshCueSheets: Bool
+    let cueSheetCache: CueSheetScanCache
+    let refreshCueSheets: Bool
     /// 同账号别的设备读好标签的行(见 `PeerScanSeedStore`)。新文件、还没读过的行文件
     /// 没变时直接用它,不再生成要补读的裸行。
     private let peerSeeds: PeerScanSeedLookup?
@@ -60,6 +64,7 @@ actor ConnectorScanner {
     init(
         connector: any MusicSourceConnector,
         sourceID: String,
+        sourceType: MusicSourceType? = nil,
         refreshCueSheets: Bool = false,
         carriesServerSongIdentities: Bool = false,
         peerSeeds: PeerScanSeedLookup? = nil,
@@ -67,6 +72,7 @@ actor ConnectorScanner {
     ) {
         self.connector = connector
         self.sourceID = sourceID
+        self.sourceType = sourceType
         self.refreshCueSheets = refreshCueSheets
         self.carriesServerSongIdentities = carriesServerSongIdentities
         self.cueSheetCache = CueSheetScanCache(directory: CueSheetScanCache.directory(sourceID: sourceID))
@@ -333,7 +339,7 @@ actor ConnectorScanner {
                 if cueListing.invalidDiscPaths.contains(item.path) {
                     let tracks = retainedDiscTracks(item, priorEntry: oldEntry) { existing.discTracks(atPath: $0) }
                     for song in tracks { putSong(song) }
-                    recordSyncItem(item, songIDs: tracks.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &index)
+                    recordSyncItem(item, songIDs: tracks.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &index)
                     continue
                 }
                 if ext == "iso", cueTracks[item.path]?.isEmpty != false { continue }
@@ -379,7 +385,7 @@ actor ConnectorScanner {
                     var cueSongs = buildCueSongs(
                         from: cueImage, descriptors: descriptors, sidecarIndex: sidecarIndex, cueImageCount: cueTracks.count
                     )
-                    reuseCueSongIdentities(in: &cueSongs, entry: oldEntry, existing: existing)
+                    reuseCueSongIdentities(in: &cueSongs, entry: oldEntry, existing: existing, sheets: cueListing.sheets)
                     for song in cueSongs {
                         if let old = baselineSong(song.id) {
                             putSong(carriedOverCueTrack(existing: old, rebuilt: song, cueImage: cueImage))
@@ -391,12 +397,12 @@ actor ConnectorScanner {
                     changedCount += 1
                     continue
                 }
-                if cueListing.skippedQuotaCueSheet {
-                    let retained = retainedCueTracks(item, directory: directory, priorEntry: oldEntry, existing: existing)
+                if !cueListing.sheets.isEmpty {
+                    let retained = retainedCueTracks(item, sheets: cueListing.sheets, priorEntry: oldEntry, existing: existing)
                     if !retained.isEmpty {
                         let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
                         for song in retained { putSong(song) }
-                        recordSyncItem(cueImage, songIDs: retained.map(\.id), seenEpoch: scanEpoch, pendingCueRead: true, in: &index)
+                        recordSyncItem(cueImage, songIDs: retained.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &index)
                         continue
                     }
                 }
@@ -428,7 +434,7 @@ actor ConnectorScanner {
                     putSong(adoptingPeerSeed(onto: incoming) ?? incoming)
                     changedCount += 1
                 }
-                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &index)
+                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &index)
             }
 
             if requiresCompleteListings,
@@ -508,6 +514,7 @@ actor ConnectorScanner {
         completedReconciliation = nil
         completedMissingStableKeys = [:]
         skippedUnreadableDirectoryCount = 0
+        refusedSheetCount = 0
         pendingMetadataInspectedSongIDs.removeAll(keepingCapacity: true)
         pendingChangedSongs.removeAll(keepingCapacity: true)
         downloadQuotaExhausted = false
@@ -1013,7 +1020,7 @@ actor ConnectorScanner {
                                         let tracks = retainedDiscTracks(item, priorEntry: priorEntry) { existingByID.discTracks(atPath: $0) }
                                         let ids = tracks.map(\.id)
                                         walk.insertSongIDs(ids)
-                                        recordSyncItem(item, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &walk)
+                                        recordSyncItem(item, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &walk)
                                         for song in tracks where existingByID[song.id] != song {
                                             if let index = allSongs.index(ofID: song.id) { allSongs[index] = song }
                                             recordRow(song, for: song.id)
@@ -1091,7 +1098,7 @@ actor ConnectorScanner {
                                         var cueSongs = buildCueSongs(
                                             from: cueImage, descriptors: descriptors, sidecarIndex: sidecarIndex, cueImageCount: cueTracksByAudioPath.count
                                         )
-                                        reuseCueSongIdentities(in: &cueSongs, entry: priorEntry, existing: existingByID)
+                                        reuseCueSongIdentities(in: &cueSongs, entry: priorEntry, existing: existingByID, sheets: cueListing.sheets)
                                         recordSyncItem(cueImage, songIDs: cueSongs.map(\.id), seenEpoch: scanEpoch, in: &walk)
                                         for cueSong in cueSongs {
                                             walk.insertSongID(cueSong.id)
@@ -1110,13 +1117,13 @@ actor ConnectorScanner {
                                         }
                                         continue
                                     }
-                                    if cueListing.skippedQuotaCueSheet {
-                                        let retained = retainedCueTracks(item, directory: directory, priorEntry: priorEntry, existing: existingByID)
+                                    if !cueListing.sheets.isEmpty {
+                                        let retained = retainedCueTracks(item, sheets: cueListing.sheets, priorEntry: priorEntry, existing: existingByID)
                                         if !retained.isEmpty {
                                             let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
                                             let ids = retained.map(\.id)
                                             walk.insertSongIDs(ids)
-                                            recordSyncItem(cueImage, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: true, in: &walk)
+                                            recordSyncItem(cueImage, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &walk)
                                             for song in retained where existingByID[song.id] != song {
                                                 if let idx = allSongs.index(ofID: song.id) { allSongs[idx] = song }
                                                 recordRow(song, for: song.id)
@@ -1126,7 +1133,7 @@ actor ConnectorScanner {
                                     }
 
                                     walk.insertSongID(songID)
-                                    recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &walk)
+                                    recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.awaitsReread, in: &walk)
 
                                     if let existing = existingByID[songID] {
                                         // Same path can either be unchanged (skip) or a
@@ -1410,36 +1417,7 @@ actor ConnectorScanner {
         let track: CueTrack
     }
 
-    private func retainedDiscTracks(
-        _ item: RemoteFileItem, priorEntry: SourceSyncIndexedItem?, tracksAtPath: (String) -> [Song]?
-    ) -> [Song] {
-        let oldPath = priorEntry?.path ?? item.path
-        guard oldPath != item.path, let movedTracks = tracksAtPath(oldPath) else { return tracksAtPath(item.path) ?? [] }
-        return movedTracks.map { track in
-            var moved = track
-            moved.filePath = item.path
-            if moved.cueSheetPath == oldPath { moved.cueSheetPath = item.path }
-            return moved
-        }
-    }
-
-    private func retainedCueTracks(
-        _ item: RemoteFileItem, directory: String, priorEntry: SourceSyncIndexedItem?, existing: ScanExistingSongs
-    ) -> [Song] {
-        let oldPath = priorEntry?.path ?? item.path
-        let candidateIDs = (priorEntry?.songIDs).flatMap { $0.isEmpty ? nil : $0 }
-            ?? existing.songIDs(under: directory) { $0 == oldPath || $0 == item.path }
-        return candidateIDs.compactMap { existing[$0] }.filter { $0.isCueTrack && !$0.isDiscImageTrack }.map { track in
-            var retained = track
-            retained.filePath = item.path
-            if item.size > 0 { retained.fileSize = item.size }
-            retained.lastModified = track.lastModified ?? item.modifiedDate
-            retained.revision = item.revision ?? track.revision
-            return retained
-        }
-    }
-
-    private func fetchScanRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+    func fetchScanRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         if downloadQuotaExhausted {
             throw CloudDriveError.downloadQuotaExceeded(service: "", detail: "")
         }
@@ -1457,7 +1435,10 @@ actor ConnectorScanner {
     private struct CueListing {
         var tracks: [String: [CueTrackDescriptor]] = [:]
         var invalidDiscPaths: Set<String> = []
-        var skippedQuotaCueSheet = false
+        /// 这一轮没读出来的 .cue，它们切的分轨沿用曲库里的。
+        var sheets = UnreadCueSheets()
+        /// 有没读到内容、下一轮值得再读的 .cue 或光盘镜像。
+        var awaitsReread = false
     }
 
     private func loadCueTracks(from siblings: [RemoteFileItem]) async throws -> CueListing {
@@ -1470,6 +1451,7 @@ actor ConnectorScanner {
         }.sorted {
             Self.lowercasedExtension($0.name) < Self.lowercasedExtension($1.name)
         }
+        result.sheets.listed = Set(ordered.map(\.path))
         for cueItem in ordered {
             let cue: CueSheet
             if Self.lowercasedExtension(cueItem.name) == "iso" {
@@ -1488,23 +1470,28 @@ actor ConnectorScanner {
                     result.invalidDiscPaths.insert(cueItem.path)
                     plog("Skipping ISO track scan for \(cueItem.path): \(error)")
                     continue
-                } catch where Self.stopsRemoteReads(error) {
+                } catch where Self.leavesSheetUnread(error, path: cueItem.path, sourceType: sourceType) {
                     result.invalidDiscPaths.insert(cueItem.path)
-                    result.skippedQuotaCueSheet = true
+                    result.awaitsReread = true
+                    if Self.wasRefused(error) { refusedSheetCount += 1 }
                     continue
                 }
             } else {
                 let data: Data
                 do {
                     data = try await cueSheetData(for: cueItem)
-                } catch where Self.stopsRemoteReads(error) {
-                    result.skippedQuotaCueSheet = true
+                } catch where Self.leavesSheetUnread(error, path: cueItem.path, sourceType: sourceType) {
+                    result.sheets.unread.insert(cueItem.path)
+                    result.awaitsReread = true
+                    if Self.wasRefused(error) { refusedSheetCount += 1 }
                     continue
                 }
                 guard let parsed = CueSheetParser.parse(data: data) else {
                     plog("⚠️ CUE: unable to parse '\(cueItem.name)'")
+                    result.sheets.broken.insert(cueItem.path)
                     continue
                 }
+                if let warning = parsed.scanWarning(path: cueItem.path, byteCount: data.count, listedSize: cueItem.size) { plog("⚠️ \(warning)") }
                 cue = parsed
                 externalSheets.append(.init(name: cueItem.name, sheet: parsed))
             }
@@ -1537,15 +1524,6 @@ actor ConnectorScanner {
             }
         }
         return result
-    }
-
-    private func cueSheetData(for item: RemoteFileItem) async throws -> Data {
-        let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedDate, revision: item.revision)
-        if !refreshCueSheets, let cached = await cueSheetCache.sheet(path: item.path, version: version) { return cached }
-        let requestedLength = min(item.size > 0 ? item.size : 64 * 1024, Int64(CueSheetScanCache.maximumSheetBytes))
-        let data = try await fetchScanRange(path: item.path, offset: 0, length: requestedLength)
-        await cueSheetCache.storeSheet(data, path: item.path, version: version, requestedLength: requestedLength)
-        return data
     }
 
     private func wavContainsDTS(_ item: RemoteFileItem) async -> Bool {
@@ -1657,11 +1635,10 @@ actor ConnectorScanner {
     /// keeps what was read into it and only follows the image's path,
     /// identity and sidecars; otherwise the rebuilt track replaces it.
     private func carriedOverCueTrack(existing: Song, rebuilt cueSong: Song, cueImage: RemoteFileItem) -> Song {
-        if songContentChanged(existing: existing, incoming: cueSong) {
-            var replacement = cueSong
-            replacement.dateAdded = existing.dateAdded
-            return SongUserMetadataPolicy.preservingUserEdits(from: existing, in: replacement)
-        }
+        let isReplaced = cueSong.isDiscImageTrack
+            ? songContentChanged(existing: existing, incoming: cueSong)
+            : !CueTrackRescanPolicy.keepsStoredRow(existing: existing, rebuilt: cueSong)
+        if isReplaced { return CueTrackRescanPolicy.replacement(existing: existing, rebuilt: cueSong) }
         var refreshed = ISOAlbumMetadataPolicy.refreshingIdentity(of: existing, from: cueSong)
         refreshed.filePath = cueSong.filePath
         refreshed.fileSize = cueSong.fileSize
@@ -2327,7 +2304,8 @@ actor ConnectorScanner {
     ) throws {
         guard connector is any StableProviderSongIdentityConnector,
               let stableKey = item.providerID else { return }
-        if observedPaths[stableKey] != nil {
+        // 续扫重新列一个走过的文件夹时，同一个文件在原处再出现一次，不是撞了 ID。
+        if let seen = observedPaths[stableKey], seen != item.path {
             throw BaiduSnapshotDiffError.duplicateStableKey(stableKey)
         }
         observedPaths[stableKey] = item.path

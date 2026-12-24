@@ -205,10 +205,9 @@ extension ConnectorScanner {
         song.filePath = incoming.filePath
         song.cueSheetPath = incoming.cueSheetPath
         if stored.isCueTrack {
-            if songContentChanged(existing: song, incoming: incoming) {
-                song = incoming
+            if !CueTrackRescanPolicy.keepsStoredRow(existing: song, rebuilt: incoming) {
+                song = CueTrackRescanPolicy.replacement(existing: song, rebuilt: incoming)
                 song.id = stored.id
-                song.dateAdded = stored.dateAdded
             }
             song.adoptCueSheetReplayGain(from: incoming)
         }
@@ -222,43 +221,127 @@ extension ConnectorScanner {
         return SongUserMetadataPolicy.preservingUserEdits(from: stored, in: song)
     }
 
-    func reuseCueSongIdentities(in incoming: inout [Song], entry: SourceSyncIndexedItem?, existing: ScanExistingSongs) {
-        guard let path = incoming.first?.filePath else { return }
-        func trackKey(_ song: Song) -> String? {
-            song.isoAudioTrack?.key ?? (song.sacdTrackNumber ?? song.trackNumber).map(String.init)
+    /// 一份 .cue 的原文：没变过的用上次留下的，要重新下载的读全了才算（见 `CueSheetScanCache.wholeSheet`）。
+    func cueSheetData(for item: RemoteFileItem) async throws -> Data {
+        let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedDate, revision: item.revision)
+        let readsPastEnd = sourceType?.clipsReadsPastFileEnd == true
+        if !refreshCueSheets,
+           let cached = await cueSheetCache.sheet(path: item.path, version: version, trustsListedSize: !readsPastEnd) { return cached }
+        func read(_ requestedLength: Int64) async throws -> Data {
+            let data = try await CueSheetScanCache.wholeSheet(listedSize: item.size, requestedLength: requestedLength) { [self] length in
+                try await self.fetchScanRange(path: item.path, offset: 0, length: length)
+            }
+            await cueSheetCache.storeSheet(data, path: item.path, version: version, requestedLength: requestedLength)
+            return data
         }
-        var storedTracks: [Song] = []
+        do {
+            return try await read(CueSheetScanCache.requestLength(listedSize: item.size, readsPastEnd: readsPastEnd))
+        } catch where readsPastEnd && item.size > 0 && Self.refusesReadPastEnd(error) {
+            return try await read(CueSheetScanCache.requestLength(listedSize: item.size, readsPastEnd: false))
+        }
+    }
+
+    func retainedDiscTracks(
+        _ item: RemoteFileItem, priorEntry: SourceSyncIndexedItem?, tracksAtPath: (String) -> [Song]?
+    ) -> [Song] {
+        let oldPath = priorEntry?.path ?? item.path
+        guard oldPath != item.path, let movedTracks = tracksAtPath(oldPath) else { return tracksAtPath(item.path) ?? [] }
+        return movedTracks.map { track in
+            var moved = track
+            moved.filePath = item.path
+            if moved.cueSheetPath == oldPath { moved.cueSheetPath = item.path }
+            return moved
+        }
+    }
+
+    /// 曲库里这张整轨镜像现有的分轨：扫描索引里记着的，不够 `expected` 条再加上路径对得上的。索引可能比曲库旧，
+    /// 只看索引会漏掉后来才找到的那一轨；旧版本还会把同一条记两次，只算一条。
+    private func storedCueTracks(
+        atPath path: String, entry: SourceSyncIndexedItem?, existing: ScanExistingSongs, expected: Int
+    ) -> [Song] {
+        var tracks: [Song] = []
+        var known: Set<String> = []
         if let entry {
-            for id in entry.songIDs where canReuseIndexedID(id, for: entry, existing: existing) {
-                if let song = existing[id], song.isCueTrack { storedTracks.append(song) }
+            for id in entry.songIDs where !known.contains(id) && canReuseIndexedID(id, for: entry, existing: existing) {
+                guard let song = existing[id], song.isCueTrack else { continue }
+                tracks.append(song)
+                known.insert(id)
             }
         }
-        if storedTracks.count < incoming.count, existing.count > 0,
-           !(connector is any StableProviderSongIdentityConnector) {
-            let atPath = existing.catalog?.preparedCueTracks(atPath: path)
-                ?? existing.startingSongs.filter { $0.sourceID == sourceID && $0.filePath == path && $0.isCueTrack }
-            let known = Set(storedTracks.map(\.id))
-            storedTracks.append(contentsOf: atPath.filter { !known.contains($0.id) })
-        }
-        let prior = Dictionary(grouping: storedTracks, by: trackKey)
-        let counts = Dictionary(grouping: incoming.indices, by: { trackKey(incoming[$0]) })
-        for index in incoming.indices {
-            let song = incoming[index]
-            let key = trackKey(song)
-            let matches = prior[key] ?? []
-            let exact = matches.filter { $0.cueSheetPath == song.cueSheetPath && $0.cueStartTime == song.cueStartTime }
-            let stored = exact.count == 1 ? exact.first
-                : (matches.count == 1 && counts[key]?.count == 1 ? matches.first : nil)
-            if let stored {
-                incoming[index].id = stored.id
-                incoming[index].dateAdded = stored.dateAdded
-            } else if !(connector is any StableProviderSongIdentityConnector) {
-                // 旧位置重新放入一张盘时，移动过的分轨仍占用按旧路径生成的 ID。
-                incoming[index].id = PathSongIdentityPolicy.unoccupiedID(
-                    generatedID: song.id, path: song.filePath, existingPath: existing.originalFilePath(forID:),
-                    collisionID: { hash("\(song.id):file-rename:\($0)") }
-                )
+        guard tracks.count < expected, existing.count > 0,
+              !(connector is any StableProviderSongIdentityConnector) else { return tracks }
+        return tracks + existing.cueTracks(atPath: path, sourceID: sourceID).filter { !known.contains($0.id) }
+    }
+
+    /// 没读出来的表切的一条分轨原样留着，只跟上整轨文件现在的路径、大小和版本。
+    private nonisolated static func keeping(
+        _ track: Song, sheet: String, path: String, size: Int64, modified: Date?, revision: String?
+    ) -> Song {
+        var kept = track
+        kept.filePath = path
+        kept.cueSheetPath = sheet
+        if size > 0 { kept.fileSize = size }
+        kept.lastModified = track.lastModified ?? modified
+        kept.revision = revision ?? track.revision
+        return kept
+    }
+
+    /// 读出来的 .cue 都没说到这张镜像：曲库里由没读出来的表切的分轨原样留着（见 `UnreadCueSheets.sheetToKeep`）。
+    func retainedCueTracks(
+        _ item: RemoteFileItem, sheets: UnreadCueSheets, priorEntry: SourceSyncIndexedItem?, existing: ScanExistingSongs
+    ) -> [Song] {
+        var tracks = storedCueTracks(atPath: item.path, entry: priorEntry, existing: existing, expected: .max)
+        if tracks.isEmpty, connector is any StableProviderSongIdentityConnector {
+            // 按条目 ID 认文件的源平时不按路径找分轨；扫描索引丢了的时候只剩这一个线索，不找整张就被当成没了。
+            for path in Set([item.path, priorEntry?.path ?? item.path]).sorted() {
+                tracks += existing.cueTracks(atPath: path, sourceID: sourceID)
             }
+        }
+        return tracks.filter { !$0.isDiscImageTrack }
+            .sorted { ($0.cueStartTime ?? 0, $0.id) < ($1.cueStartTime ?? 0, $1.id) }
+            .compactMap { track in
+                guard let sheet = sheets.sheetToKeep(for: track, imagePath: item.path) else { return nil }
+                return Self.keeping(track, sheet: sheet, path: item.path, size: item.size,
+                                    modified: item.modifiedDate, revision: item.revision)
+            }
+    }
+
+    /// 照 CUE 重建的分轨接上曲库里原来那一行的 ID（见 `CueTrackRescanPolicy.storedRows`），一个 ID 只给一轨。
+    func reuseCueSongIdentities(
+        in incoming: inout [Song], entry: SourceSyncIndexedItem?, existing: ScanExistingSongs, sheets: UnreadCueSheets
+    ) {
+        guard let image = incoming.first else { return }
+        let path = image.filePath
+        let storedTracks = storedCueTracks(
+            atPath: path, entry: entry, existing: existing, expected: sheets.isEmpty ? incoming.count : .max
+        )
+        let rows = CueTrackRescanPolicy.storedRows(for: incoming, among: storedTracks)
+        CueTrackRescanPolicy.shareImageTags(in: &incoming, stored: rows)
+        let followsPath = !(connector is any StableProviderSongIdentityConnector)
+        var taken = Set(rows.compactMap { $0?.id })
+        for (index, row) in rows.enumerated() {
+            if let row {
+                incoming[index].id = row.id
+                incoming[index].dateAdded = row.dateAdded
+                continue
+            }
+            // 旧位置重新放入一张盘时，移动过的分轨仍占用按旧路径生成的 ID；这张镜像里别的轨接走的 ID 也不能再给。
+            let generatedID = incoming[index].id
+            incoming[index].id = PathSongIdentityPolicy.unoccupiedID(
+                generatedID: generatedID, path: path,
+                existingPath: { id in taken.contains(id) ? "" : followsPath ? existing.originalFilePath(forID: id) : nil },
+                collisionID: { hash("\(generatedID):file-rename:\($0)") }
+            )
+            taken.insert(incoming[index].id)
+        }
+        // 同一张镜像的另一份 .cue 这一轮没读出来：它切的分轨照旧留着。
+        for track in storedTracks where !taken.contains(track.id) {
+            guard let sheet = sheets.unreadSheet(cutting: track, imagePath: path) else { continue }
+            incoming.append(Self.keeping(track, sheet: sheet, path: path, size: image.fileSize,
+                                         modified: image.lastModified, revision: image.revision))
+        }
+        if storedTracks.count > incoming.count {
+            plog("⚠️ CUE image id=\(RemoteLocationFingerprint.key(path)) builds \(incoming.count) track(s), library holds \(storedTracks.count)")
         }
     }
 }

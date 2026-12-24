@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 public struct CueSheet: Equatable, Sendable {
@@ -54,6 +53,8 @@ public struct CueTrack: Equatable, Sendable {
     public var replayGainTrackPeak: Double?
     public var replayGainAlbumGain: Double?
     public var replayGainAlbumPeak: Double?
+    /// 表里的轨号写坏或写重了，这个号是推出来的：够把每一轨分开，不够拿去和镜像自己的轨对号。
+    public var hasInferredNumber = false
     public var identityKey: String { isoAudioTrack?.key ?? String(number) }
 
     public init(
@@ -121,6 +122,28 @@ public extension CueSheet {
         guard winners.count < sheets.count else { return tracks }
         let kept = Set(winners.values.map(\.cuePath))
         return tracks.filter { kept.contains($0.cuePath) }
+    }
+
+    /// 切点相同的两份表里有一份这一轮没读出来、它切的分轨还留着（`kept`）时，读出来的那份只补还没有的几轨，不再照样建一套：
+    /// 平时只算一份的，不能因为少读了一份就每一轨都出现两次。切法不同的表各留各的。
+    static func tracks<T: ScannedCueTrack>(_ tracks: [T], notCutBy kept: [Song]) -> [T] {
+        guard !kept.isEmpty else { return tracks }
+        let sheets = Dictionary(grouping: tracks, by: \.cuePath)
+        var repeated: Set<CueSegment> = []
+        for rows in Dictionary(grouping: kept, by: \.cueSheetPath).values {
+            for (path, sheet) in sheets {
+                // 表里最后一轨没有终点，入库的那一行可能已经填上整轨的总长。
+                let isSameTimeline = rows.allSatisfy { row in
+                    sheet.contains { item in
+                        item.track.startTime == row.cueStartTime
+                            && (item.track.endTime == nil || item.track.endTime == row.cueEndTime)
+                    }
+                }
+                guard isSameTimeline else { continue }
+                for row in rows { repeated.insert(CueSegment(key: path, start: row.cueStartTime, end: nil)) }
+            }
+        }
+        return tracks.filter { !repeated.contains(CueSegment(key: $0.cuePath, start: $0.track.startTime, end: nil)) }
     }
 
     /// SACD tracks have independent extracted timelines; an external CUE's whole-image
@@ -288,15 +311,15 @@ public struct CueTrackIdentity: Equatable, Sendable {
 /// It deliberately ignores unknown directives while preserving the pieces a
 /// library/player needs: FILE, TRACK AUDIO, TITLE/PERFORMER/SONGWRITER and
 /// INDEX 01. UTF-8 (with or without BOM), UTF-16 and legacy GB18030 sheets are
-/// accepted because Chinese NAS libraries commonly contain all three.
+/// accepted because Chinese NAS libraries commonly contain all three. Western
+/// sheets and sheets with a few damaged characters are read line by line.
 public enum CueSheetParser {
     /// 行首尾除了空白和换行，还去掉控制字符：有的工具在文件末尾补 NUL 或 Ctrl-Z、在行里留 BOM，
     /// 粘在最后一行 INDEX 后面会让最后一轨读不出起点。
     private static let lineTrimCharacters = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
 
     public static func parse(data: Data) -> CueSheet? {
-        guard let text = decode(data: data) else { return nil }
-        return parse(text: text)
+        parse(text: decode(data: data) ?? decodeLineByLine(data))
     }
 
     /// Includes FILE declarations in incomplete sheets, before their track indexes have been written.
@@ -357,12 +380,11 @@ public enum CueSheetParser {
                 currentTrackIndex = carriedTrack == nil ? nil : 0
 
             case "TRACK":
-                guard let fileIndex = currentFileIndex else { continue }
-                let fields = remainder.split(whereSeparator: { $0.isWhitespace })
-                guard fields.count >= 2, let number = Int(fields[0]) else { continue }
-                sheet.files[fileIndex].tracks.append(
-                    CueTrack(number: number, type: String(fields[1]).uppercased())
-                )
+                guard let fileIndex = currentFileIndex,
+                      let entry = trackEntry(remainder, after: sheet.files[fileIndex].tracks.last?.number) else { continue }
+                var track = CueTrack(number: entry.number, type: entry.type)
+                track.hasInferredNumber = entry.isInferred
+                sheet.files[fileIndex].tracks.append(track)
                 currentTrackIndex = sheet.files[fileIndex].tracks.count - 1
 
             case "TITLE", "PERFORMER", "SONGWRITER":
@@ -386,7 +408,7 @@ public enum CueSheetParser {
                 guard let fileIndex = currentFileIndex, let trackIndex = currentTrackIndex else { continue }
                 let fields = remainder.split(whereSeparator: { $0.isWhitespace })
                 guard fields.count >= 2, Int(fields[0]) == 1,
-                      let time = indexTime(String(fields[1])) else { continue }
+                      let time = indexTime(untilControlCharacter(fields[1])) else { continue }
                 sheet.files[fileIndex].tracks[trackIndex].startTime = time
 
             case "REM":
@@ -417,6 +439,8 @@ public enum CueSheetParser {
             }
         }
 
+        separateRepeatedNumbers(in: &sheet)
+
         // A track ends at the next INDEX 01 only when both entries refer to
         // the same physical FILE. The last track's end is filled from the
         // decoded image duration by the scanner.
@@ -445,6 +469,59 @@ public enum CueSheetParser {
             file.tracks.contains { $0.type == "AUDIO" && $0.startTime != nil }
         }
         return !requiresPlayableTrack || hasPlayableTrack ? sheet : nil
+    }
+
+    /// `TRACK 08 AUDIO` 的轨号和类型。漏写类型、轨号后面粘着别的字符，或者轨号写坏了但看得出是音轨的，
+    /// 也当成新的一轨：跳过这一行的话，它下面的 TITLE 和 INDEX 会盖到前一轨上，前一轨错位、这一轨没了。
+    private static func trackEntry(
+        _ remainder: String, after previous: Int?
+    ) -> (number: Int, type: String, isInferred: Bool)? {
+        let fields = remainder.split(whereSeparator: { $0.isWhitespace })
+        guard let first = fields.first else { return nil }
+        if fields.count >= 2, let number = Int(first) { return (number, fields[1].uppercased(), false) }
+        let digits = first.prefix { $0.isASCII && $0.isNumber }
+        if let number = Int(digits) {
+            let attached = String(first.dropFirst(digits.count).filter(\.isLetter))
+            let type = fields.count >= 2 ? fields[1].uppercased() : attached.isEmpty ? "AUDIO" : attached.uppercased()
+            return (number, type, false)
+        }
+        guard fields.count == 2, fields[1].uppercased() == "AUDIO" else { return nil }
+        return ((previous ?? 0) &+ 1, "AUDIO", true)
+    }
+
+    /// 同一个文件里写重了的轨号（…07、07）往后挪到没人用的号上。分轨的身份按轨号算，两轨同号进了曲库只剩一轨，
+    /// 丢的多半是最后一轨。没写重的表一个号都不动，已经入库的分轨身份不变。
+    private static func separateRepeatedNumbers(in sheet: inout CueSheet) {
+        let limit = 100_000
+        var fileIndices: [String: [Int]] = [:]
+        for index in sheet.files.indices {
+            let name = (sheet.files[index].name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+            fileIndices[name.lowercased(), default: []].append(index)
+        }
+        for indices in fileIndices.values {
+            var used = Set(indices.flatMap { sheet.files[$0].tracks.map(\.number) })
+            var highest = used.filter { $0 < limit }.max() ?? 0
+            var placed: Set<Int> = []
+            for file in indices {
+                for track in sheet.files[file].tracks.indices {
+                    let entry = sheet.files[file].tracks[track]
+                    guard entry.type == "AUDIO", entry.startTime != nil,
+                          !placed.insert(entry.number).inserted, (0..<limit).contains(entry.number) else { continue }
+                    let following = entry.number + 1
+                    let number = used.contains(following) ? highest + 1 : following
+                    sheet.files[file].tracks[track].number = number
+                    sheet.files[file].tracks[track].hasInferredNumber = true
+                    used.insert(number)
+                    placed.insert(number)
+                    highest = max(highest, number)
+                }
+            }
+        }
+    }
+
+    /// 时间后面粘着 NUL 和残留字节的（按 C 字符串写文件、没截断旧内容），只看控制字符之前的部分。
+    private static func untilControlCharacter(_ field: Substring) -> String {
+        String(String.UnicodeScalarView(field.unicodeScalars.prefix { !lineTrimCharacters.contains($0) }))
     }
 
     /// `-7.21 dB`、`+1.5`、`0.988812` 这类写法;增益限在常见范围内,写坏了的不要。
@@ -532,17 +609,41 @@ public enum CueSheetParser {
     }
 
     private static func decode(data: Data) -> String? {
+        let wide = data.count.isMultiple(of: 2) ? data : data.dropLast()
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
-            return String(data: data, encoding: .utf16)
+            return String(data: wide, encoding: .utf16)
+        }
+        // 没有 BOM 的 UTF-16 按 UTF-8 也「读得出来」，只是字符之间夹着 NUL，一条指令都认不出。
+        if let encoding = MediaImportText.utf16EncodingWithoutByteOrderMark(data) {
+            return String(data: wide, encoding: encoding)
         }
         if var utf8 = String(data: data, encoding: .utf8) {
             if utf8.first == "\u{FEFF}" { utf8.removeFirst() }
             return utf8
         }
-        let gb18030 = CFStringConvertEncodingToNSStringEncoding(
-            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
-        )
-        return String(data: data, encoding: String.Encoding(rawValue: gb18030))
+        return String(data: data, encoding: TextEncodingRepair.gb18030)
+    }
+
+    /// 整份按 UTF-8、GB18030 都读不出来的表：用的是西文编码，或者只有一两个字坏了（标题在半个字处被截断、
+    /// 后来补的一行换了编码）。逐行认，坏的只是那一行里的字，不让整张表的分轨都没了。
+    private static func decodeLineByLine(_ data: Data) -> String {
+        let gb18030 = TextEncodingRepair.gb18030
+        let rows: [Data] = data.split(whereSeparator: { $0 == 0x0A || $0 == 0x0D })
+        let legacyRows = rows.filter { String(data: $0, encoding: .utf8) == nil }
+        let chineseRows = legacyRows.filter { String(data: $0, encoding: gb18030) != nil }
+        // 西文里带重音的字母后面多半是空格、引号或行尾，按 GB18030 大多读不出来；中文表读不出来的只有坏掉的那一两行。
+        let isChinese = chineseRows.count * 2 > legacyRows.count
+        let encodings: [String.Encoding] = isChinese ? [.utf8, gb18030, .windowsCP1252] : [.utf8, .windowsCP1252]
+        var lines: [String] = []
+        lines.reserveCapacity(rows.count)
+        for row in rows {
+            var line: String?
+            for encoding in encodings where line == nil {
+                line = String(data: row, encoding: encoding)
+            }
+            lines.append(line ?? String(decoding: row, as: UTF8.self))
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -595,5 +696,204 @@ public extension CueSheet {
             startTime: song.cueStartTime,
             number: song.trackNumber
         )
+    }
+}
+
+/// 重扫又遇到一张整轨镜像时，照 CUE 重建出来的每一轨是曲库里的哪一行，那一行要不要换掉。
+public enum CueTrackRescanPolicy {
+    private struct Identity: Hashable {
+        var sheet: String?
+        var start: TimeInterval?
+        var number: String?
+        var id: String?
+    }
+
+    /// 给重建的每一轨找回曲库里的那一行，一行只给一轨，找不到的是 nil。先看切点，最后才看轨号：用户改标签、
+    /// 刮削都会改掉曲库里的轨号，只按轨号认时，整张挪过一号的专辑里会有两轨抢同一行，最后一轨从曲库里消失，
+    /// 再扫多少次都一样。
+    public static func storedRows(for incoming: [Song], among stored: [Song]) -> [Song?] {
+        var rows = [Song?](repeating: nil, count: incoming.count)
+        var used: Set<String> = []
+        // 旧版本会把同一行在扫描索引里记两次，只算一行。
+        var listed: Set<String> = []
+        let stored = stored.filter { listed.insert($0.id).inserted }
+
+        func claim(by identity: (Song) -> Identity?) {
+            var wanted: [Identity: [Int]] = [:]
+            for index in incoming.indices where rows[index] == nil {
+                if let key = identity(incoming[index]) { wanted[key, default: []].append(index) }
+            }
+            var offered: [Identity: [Song]] = [:]
+            for row in stored where !used.contains(row.id) {
+                if let key = identity(row) { offered[key, default: []].append(row) }
+            }
+            for (key, indices) in wanted {
+                guard indices.count == 1, let index = indices.first,
+                      let candidates = offered[key], candidates.count == 1, let row = candidates.first else { continue }
+                rows[index] = row
+                used.insert(row.id)
+            }
+        }
+
+        for (index, row) in displacedRows(among: stored, in: incoming) {
+            rows[index] = row
+            used.insert(row.id)
+        }
+        claim { Identity(sheet: $0.cueSheetPath, start: $0.cueStartTime, number: number(of: $0)) }
+        // 曲库里或表里的轨号改过。光盘镜像的每一轨各有自己的时间轴，不能只看切点。
+        claim { $0.isDiscImageTrack ? nil : Identity(sheet: $0.cueSheetPath, start: $0.cueStartTime) }
+        // 表里挪了切点，还是原来那一轨。
+        claim { Identity(id: $0.id) }
+        // 表改了名或换了一份，切点还在原处。
+        claim { $0.isDiscImageTrack ? nil : Identity(start: $0.cueStartTime) }
+        claim { song in number(of: song).map { Identity(number: $0) } }
+        return rows
+    }
+
+    /// 旧版本只按轨号认行：轨号整张改过的专辑一重扫，每一行就挪到隔壁那一轨的切点上，标题却还是原来那一轨的，最后一轨的
+    /// 名字再也见不到。ID 和标题都说是这一轨、切点却落在另一轨上的，先照 ID 认回来；先看切点的话，错开的样子会一直留着。
+    /// 标题也改过的，分不清是错开了还是用户后来自己改对的，不动。
+    private static func displacedRows(among stored: [Song], in incoming: [Song]) -> [(index: Int, row: Song)] {
+        var tracksByID: [String: Int] = [:]
+        var tracksByCut: [Identity: Int] = [:]
+        for index in incoming.indices where !incoming[index].isDiscImageTrack {
+            tracksByID[incoming[index].id] = index
+            tracksByCut[Identity(sheet: incoming[index].cueSheetPath, start: incoming[index].cueStartTime)] = index
+        }
+        func withoutDigits(_ title: String) -> String { title.filter { !$0.isNumber } }
+        return stored.compactMap { row -> (index: Int, row: Song)? in
+            guard let index = tracksByID[row.id], incoming[index].title == row.title,
+                  let present = tracksByCut[Identity(sheet: row.cueSheetPath, start: row.cueStartTime)], present != index
+            else { return nil }
+            // 两轨的标题一样、或者只差编号（表里没写 TITLE）时，标题说明不了什么；只差编号的，改过标签的行才算错开了。
+            let title = incoming[present].title
+            guard title != row.title, row.userMetadataEditedAt != nil || withoutDigits(title) != withoutDigits(row.title)
+            else { return nil }
+            return (index, row)
+        }
+    }
+
+    /// CUE 没写的专辑名、专辑艺术家是读整轨的标签补上的，一张表切出来的每一轨都该一样，读过的补给还没有的。旧版本重扫会把
+    /// 前几轨退回没读过的样子，之后只重读时长为 0 的最后一轨，同一张盘就分到了两处；新找到的一轨也不用等读过才归队。
+    /// 整轨文件换过的不补，等重读新的标签。`stored` 是 `storedRows` 给每一轨找回的那一行。
+    public static func shareImageTags(in incoming: inout [Song], stored: [Song?]) {
+        var tracksBySheet: [String?: [Int]] = [:]
+        for index in incoming.indices where !incoming[index].isDiscImageTrack {
+            tracksBySheet[incoming[index].cueSheetPath, default: []].append(index)
+        }
+        let fields: [WritableKeyPath<Song, String?>] = [\.albumTitle, \.albumArtistName]
+        for tracks in tracksBySheet.values {
+            for field in fields {
+                let unstated = tracks.filter { incoming[$0][keyPath: field] == nil }
+                var values: Set<String> = []
+                for index in unstated {
+                    guard let row = stored[index], row.userMetadataEditedAt == nil, sameImage(row, incoming[index]),
+                          let value = row[keyPath: field], !value.isEmpty else { continue }
+                    values.insert(value)
+                }
+                guard values.count == 1, let value = values.first else { continue }
+                for index in unstated { incoming[index][keyPath: field] = value }
+            }
+        }
+    }
+
+    /// 两行指的整轨文件没有换过；表和切点不管。
+    private static func sameImage(_ stored: Song, _ rebuilt: Song) -> Bool {
+        var aligned = rebuilt
+        aligned.cueSheetPath = stored.cueSheetPath
+        aligned.cueStartTime = stored.cueStartTime
+        aligned.cueEndTime = stored.cueEndTime
+        return !ServerSongCatalogMergePolicy.contentChanged(existing: stored, incoming: aligned)
+    }
+
+    /// 这一轨没有变：整轨文件没换、切点没动，CUE 里写明的文字也没改。CUE 没写、读标签时补上的专辑和专辑艺术家，
+    /// 还有用户改过的标题都不算变化；算了的话每次重扫都会丢掉读到的内容，最后一轨的时长也退回 0。
+    public static func keepsStoredRow(existing: Song, rebuilt: Song) -> Bool {
+        !ServerSongCatalogMergePolicy.contentChanged(existing: existing, incoming: rebuilt)
+            && !TVScanPipelinePolicy.cueSheetTextChanged(existing: existing, candidate: rebuilt)
+    }
+
+    /// 换成重建的那一行时留下来的：入库时间、用户改过的标签。整轨文件和切点都没动、只是表改了名或改了字的，
+    /// 最后一轨的时长也先留着，不用等整轨重读。
+    public static func replacement(existing: Song, rebuilt: Song) -> Song {
+        var row = rebuilt
+        row.dateAdded = existing.dateAdded
+        var sameSheet = rebuilt
+        sameSheet.cueSheetPath = existing.cueSheetPath
+        if row.duration <= 0, !ServerSongCatalogMergePolicy.contentChanged(existing: existing, incoming: sameSheet) {
+            row.duration = existing.duration
+        }
+        return SongUserMetadataPolicy.preservingUserEdits(from: existing, in: row)
+    }
+
+    private static func number(of song: Song) -> String? {
+        song.isoAudioTrack?.key ?? (song.sacdTrackNumber ?? song.trackNumber).map(String.init)
+    }
+}
+
+/// 一个文件夹里这一轮没读出来的 .cue。它们切的分轨沿用曲库里的，不当成没了。
+public struct UnreadCueSheets: Sendable, Equatable {
+    /// 没读到内容的：下载流量用完、没有权限、只读回来一截。下一轮还会再读。
+    public var unread: Set<String> = []
+    /// 读到了、内容解析不了的。等文件自己变了再读。
+    public var broken: Set<String> = []
+    /// 文件夹里现在有的全部 .cue。
+    public var listed: Set<String> = []
+
+    public init(unread: Set<String> = [], broken: Set<String> = [], listed: Set<String> = []) {
+        self.unread = unread
+        self.broken = broken
+        self.listed = listed
+    }
+
+    public var isEmpty: Bool { unread.isEmpty && broken.isEmpty }
+
+    /// 切出这条分轨的表这一轮没读出来时，答那份表现在的路径。整个文件夹挪过位置时表的路径跟着变了，按文件名认。
+    public func unreadSheet(cutting track: Song, imagePath: String) -> String? {
+        guard let sheet = track.cueSheetPath else { return nil }
+        if unread.contains(sheet) || broken.contains(sheet) { return sheet }
+        guard track.filePath != imagePath else { return nil }
+        let name = (sheet as NSString).lastPathComponent
+        return unread.union(broken).first { ($0 as NSString).lastPathComponent == name }
+    }
+
+    /// 读出来的表都没说到这张镜像时，这条分轨归哪份表，答 nil 就是不留了。切出它的表没读出来就留；那份表已经不在文件夹
+    /// 里、又有别的表没读到内容时也留——可能只是改了名，读到了才知道。别的表只是内容坏了，不耽误表删掉以后并回一首。
+    public func sheetToKeep(for track: Song, imagePath: String) -> String? {
+        if let current = unreadSheet(cutting: track, imagePath: imagePath) { return current }
+        guard !unread.isEmpty, let sheet = track.cueSheetPath, !listed.contains(sheet) else { return nil }
+        return sheet
+    }
+}
+
+public extension CueSheet {
+    /// 写了 TRACK、却没有可用起点的音轨，按表里的轨号列出。这些轨进不了曲库。
+    var audioTracksWithoutStart: [Int] {
+        files.flatMap(\.tracks).filter { $0.type == "AUDIO" && $0.startTime == nil }.map(\.number)
+    }
+
+    /// 有轨进不了曲库、或者读到的比列表里少时扫描日志里的一行，都正常是 nil。只有短编号、轨号和字节数，不写文件名和曲名。
+    func scanWarning(path: String, byteCount: Int, listedSize: Int64) -> String? {
+        let missing = audioTracksWithoutStart
+        guard !missing.isEmpty || Int64(byteCount) < listedSize else { return nil }
+        let declared = files.flatMap(\.tracks).filter { $0.type == "AUDIO" }.count
+        return "CUE sheet id=\(RemoteLocationFingerprint.key(path)) audioTracks=\(declared)"
+            + " withoutStart=\(missing.prefix(20).map(String.init).joined(separator: ",")) bytes=\(byteCount)/\(listedSize)"
+    }
+}
+
+public extension AudioDurationPolicy {
+    /// 一条 CUE 分轨的时长。最后一轨没有下一轨的切点，要用整轨的总长去减。WAV 文件头里的长度写成 0 或写得过大、
+    /// 远端只读到开头一段时，总长改按文件大小和码率算；还是比这一轨的起点短就留着已经知道的时长，不写成 0。
+    static func cueTrackDuration(
+        of track: Song, start: TimeInterval, fileDuration: TimeInterval, bitRateKbps: Int?
+    ) -> TimeInterval {
+        if let end = track.cueEndTime { return max(0, end - start) }
+        var total = fileDuration
+        if track.fileFormat == .wav, track.fileSize > 0, let bitRate = bitRateKbps ?? track.bitRate, bitRate > 0 {
+            let bySize = Double(track.fileSize) * 8 / (Double(bitRate) * 1000)
+            if total <= start || total > bySize * 1.02 + 1 { total = bySize }
+        }
+        return total > start ? total - start : max(0, track.duration)
     }
 }

@@ -6898,6 +6898,7 @@
 "scan_skipped_unreadable_folders_format" = "Scan abgeschlossen. %d Ordner konnten nicht gelesen werden und wurden übersprungen; Titel daraus, die schon in der Mediathek sind, bleiben erhalten.";
 "scan_skipped_unreadable_book_format" = "Scan abgeschlossen. Der Server konnte „%@“ nicht liefern, der Eintrag wurde übersprungen; was davon schon in der Mediathek ist, bleibt erhalten. Scanne ihn auf dem Server neu, dann wird er hier automatisch ergänzt.";
 "scan_skipped_unreadable_books_format" = "Scan abgeschlossen. Der Server konnte „%1$@“ und weitere (insgesamt %2$d) nicht liefern, sie wurden übersprungen; was davon schon in der Mediathek ist, bleibt erhalten. Scanne sie auf dem Server neu, dann werden sie hier automatisch ergänzt.";
+"scan_refused_cue_sheets_format" = "Scan abgeschlossen. %d CUE-Dateien oder Disc-Images konnten nicht gelesen werden und wurden daher diesmal nicht in Titel aufgeteilt; Titel in der Mediathek bleiben erhalten. Prüfe, ob das Konto dieser Quelle die Dateien lesen darf, und scanne dann erneut.";
 "scan_download_quota_deferred_reads_format" = "Scan abgeschlossen. %@: Nicht genügend Download-Kontingent, daher wurden CUE-Dateien und Disc-Images diesmal nicht in Titel aufgeteilt; Titel in der Mediathek bleiben erhalten. Buche Download-Volumen oder ein Paket hinzu und scanne dann erneut.";
 "catalog_prune_mode_title" = "Auf dem Server gelöschte Titel";
 "catalog_prune_mode_confirm" = "Nach Bestätigung entfernen";

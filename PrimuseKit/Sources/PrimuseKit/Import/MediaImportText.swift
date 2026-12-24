@@ -62,19 +62,7 @@ public enum MediaImportText {
                 return String(data: data.dropFirst(prefix.count), encoding: encoding)
             }
         }
-        // 无 BOM 的 UTF-16 不能先试 UTF-8：夹着 NUL 的 ASCII 仍然是合法 UTF-8。
-        let sample = Array(data.prefix(128))
-        if sample.count >= 8, sample.count.isMultiple(of: 2) {
-            let pairs = sample.count / 2
-            let evenZeros = stride(from: 0, to: sample.count, by: 2).filter { sample[$0] == 0 }.count
-            let oddZeros = stride(from: 1, to: sample.count, by: 2).filter { sample[$0] == 0 }.count
-            if oddZeros > pairs / 2, evenZeros < pairs / 4 {
-                return String(data: data, encoding: .utf16LittleEndian)
-            }
-            if evenZeros > pairs / 2, oddZeros < pairs / 4 {
-                return String(data: data, encoding: .utf16BigEndian)
-            }
-        }
+        if let encoding = utf16EncodingWithoutByteOrderMark(data) { return String(data: data, encoding: encoding) }
         if let text = String(data: data, encoding: .utf8) { return text }
         #if canImport(Darwin)
         let gb18030 = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
@@ -82,6 +70,18 @@ public enum MediaImportText {
            let text = String(data: data, encoding: String.Encoding(rawValue: gb18030)) { return text }
         #endif
         return String(data: data, encoding: .windowsCP1252) ?? String(data: data, encoding: .isoLatin1)
+    }
+
+    /// 无 BOM 的 UTF-16 不能先试 UTF-8：夹着 NUL 的 ASCII 仍然是合法 UTF-8。
+    static func utf16EncodingWithoutByteOrderMark(_ data: Data) -> String.Encoding? {
+        let sample = Array(data.prefix(128))
+        guard sample.count >= 8, sample.count.isMultiple(of: 2) else { return nil }
+        let pairs = sample.count / 2
+        let evenZeros = stride(from: 0, to: sample.count, by: 2).filter { sample[$0] == 0 }.count
+        let oddZeros = stride(from: 1, to: sample.count, by: 2).filter { sample[$0] == 0 }.count
+        if oddZeros > pairs / 2, evenZeros < pairs / 4 { return .utf16LittleEndian }
+        if evenZeros > pairs / 2, oddZeros < pairs / 4 { return .utf16BigEndian }
+        return nil
     }
 
     public static func normalizedURL(_ raw: String, allowsBareHost: Bool = false, allowsPodcastScheme: Bool = false, allowsCredentials: Bool = false) -> URL? {

@@ -19,6 +19,9 @@ final class ConnectorScannerPruneTests: XCTestCase {
         private var signedOut: Set<String> = []
         private var timeouts: [String: Int] = [:]
         private var contents: [String: Data] = [:]
+        private var readErrors: [String: any Error] = [:]
+        private var readLimits: [String: [Int]] = [:]
+        private var pastEndError: (any Error)?
         private var quotaExhausted = false
         private(set) var readAttempts = 0
         private(set) var listed: [String] = []
@@ -38,15 +41,28 @@ final class ConnectorScannerPruneTests: XCTestCase {
             return listings[path] ?? []
         }
 
-        func read(_ path: String) throws -> Data {
+        func read(_ path: String, length: Int64) throws -> Data {
             readAttempts += 1
             if quotaExhausted {
                 throw CloudDriveError.downloadQuotaExceeded(service: "123 云盘", detail: "自用下载流量不足，请购买自用下载流量或套餐")
             }
+            if let error = readErrors[path] { throw error }
             guard let data = contents[path] else { throw SourceError.fileNotFound(path) }
-            return data
+            if let pastEndError, length > data.count { throw pastEndError }
+            var limit = Int(length)
+            if var limits = readLimits[path], !limits.isEmpty {
+                limit = limits.removeFirst()
+                readLimits[path] = limits
+            }
+            return data.prefix(limit)
         }
 
+        /// 读这个文件一直失败;给 nil 恢复正常。
+        func failReads(of path: String, with error: (any Error)?) { readErrors[path] = error }
+        /// 要的区间超出文件末尾时整个请求按这个错误失败(网盘的下载节点),不切到末尾为止。
+        func refuseReadsPastTheEnd(with error: any Error) { pastEndError = error }
+        /// 接下来几次读这个文件依次只回来这么多字节,之后照常。
+        func cutReads(of path: String, to counts: [Int]) { readLimits[path] = counts }
         func set(_ path: String, _ items: [RemoteFileItem]) { listings[path] = items }
         func fail(_ path: String) { failing.insert(path) }
         func remove(_ path: String) { missing.insert(path) }
@@ -65,7 +81,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         func connect() async throws {}
         func disconnect() async {}
         func listFiles(at path: String) async throws -> [RemoteFileItem] { try await tree.list(path) }
-        func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data { try await tree.read(path) }
+        func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data { try await tree.read(path, length: length) }
         func fileMutationRootPath() async throws -> String? { mutationRoot }
         func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
         func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
@@ -102,14 +118,16 @@ final class ConnectorScannerPruneTests: XCTestCase {
         var terminalScannedCount = 0
         var index = SourceSyncIndex()
         var failed = false
+        /// 服务器不肯给内容的 .cue、光盘镜像数,源卡片据此说一句。
+        var refusedSheets = 0
     }
 
     private func walk(
-        _ tree: Tree, sourceID: String, existing: [Song], identityIndex: SourceSyncIndex,
+        _ tree: Tree, sourceID: String, sourceType: MusicSourceType? = nil, existing: [Song], identityIndex: SourceSyncIndex,
         mutationRoot: String?, carriesSnapshot: Bool
     ) async -> Walk {
         let scanner = ConnectorScanner(
-            connector: TreeConnector(tree: tree, sourceID: sourceID, mutationRoot: mutationRoot), sourceID: sourceID
+            connector: TreeConnector(tree: tree, sourceID: sourceID, mutationRoot: mutationRoot), sourceID: sourceID, sourceType: sourceType
         )
         var result = Walk()
         do {
@@ -135,6 +153,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         }
         result.changes.append(contentsOf: await scanner.takePendingChangedSongs())
         result.index = await scanner.syncIndexSnapshot()
+        result.refusedSheets = await scanner.refusedSheetCount
         return result
     }
 
@@ -150,11 +169,11 @@ final class ConnectorScannerPruneTests: XCTestCase {
 
     /// 跑一轮扫描,返回终态快照与有没有报错。同时按文件走查的提交口径核对一遍(见类型说明)。
     private func scan(
-        _ tree: Tree, sourceID: String, existing: [Song] = [], identityIndex: SourceSyncIndex = SourceSyncIndex(),
+        _ tree: Tree, sourceID: String, type: MusicSourceType? = nil, existing: [Song] = [], identityIndex: SourceSyncIndex = SourceSyncIndex(),
         mutationRoot: String? = nil, file: StaticString = #filePath, line: UInt = #line
-    ) async -> (songs: [Song], failed: Bool, index: SourceSyncIndex, changes: [Song]) {
+    ) async -> (songs: [Song], failed: Bool, index: SourceSyncIndex, changes: [Song], refusedSheets: Int) {
         let full = await walk(
-            tree, sourceID: sourceID, existing: existing, identityIndex: identityIndex,
+            tree, sourceID: sourceID, sourceType: type, existing: existing, identityIndex: identityIndex,
             mutationRoot: mutationRoot, carriesSnapshot: true
         )
         if let outcome = full.outcome {
@@ -168,7 +187,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
             XCTAssertEqual(outcome == .incomplete, full.failed, file: file, line: line)
 
             let bare = await walk(
-                tree, sourceID: sourceID, existing: existing, identityIndex: identityIndex,
+                tree, sourceID: sourceID, sourceType: type, existing: existing, identityIndex: identityIndex,
                 mutationRoot: mutationRoot, carriesSnapshot: false
             )
             XCTAssertFalse(bare.carriedSnapshot, "a file walk asked not to carry snapshots must not build one", file: file, line: line)
@@ -182,7 +201,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
             )
             XCTAssertEqual(bare.changes.map(\.id), full.changes.map(\.id), file: file, line: line)
         }
-        return (full.snapshot, full.failed, full.index, full.changes)
+        return (full.snapshot, full.failed, full.index, full.changes, full.refusedSheets)
     }
 
     func testUnchangedRescanKeepsEverySongInOrder() async throws {
@@ -440,6 +459,248 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertEqual(result.changes.first { $0.id == legacy.id }?.filePath, "/home/moved.flac")
     }
 
+    /// 一张八轨的整轨表,最后一行后面照有些抓轨软件的写法补一个 NUL。名字都是虚构的。
+    private static func discSheet(tracks: Int = 8, titled prefix: String = "Sample Track") -> Data {
+        var lines = ["TITLE \"Sample Album\"", "FILE \"Sample.wav\" WAVE"]
+        for track in 1...tracks {
+            let start = (track - 1) * 200
+            lines += [String(format: "  TRACK %02d AUDIO", track), "    TITLE \"\(prefix) \(track)\"",
+                      String(format: "    INDEX 01 %02d:%02d:00", start / 60, start % 60)]
+        }
+        return Data((lines.joined(separator: "\r\n") + "\u{0}").utf8)
+    }
+
+    /// `/disc` 里一张整轨镜像和它的表,`/other` 里一首不相干的歌。
+    private func discTree(sheet: Data, listedSheetSize: Int? = nil) async -> Tree {
+        let tree = Tree([
+            "/": [Self.directory("/disc"), Self.directory("/other")],
+            "/disc": [Self.file("/disc/Sample.wav", size: 280_955_852),
+                      Self.file("/disc/Sample.cue", size: Int64(listedSheetSize ?? sheet.count))],
+            "/other": [Self.file("/other/a.flac")],
+        ])
+        await tree.write("/disc/Sample.cue", sheet)
+        return tree
+    }
+
+    private func discTracks(_ songs: [Song]) -> [Song] {
+        songs.filter(\.isCueTrack).sorted { ($0.cueStartTime ?? 0) < ($1.cueStartTime ?? 0) }
+    }
+
+    /// 一张 .cue 这一轮读不出来:它切的八轨原样留着,别的文件夹照常扫完,不会停在这里、下次又从这里开始;服务器不肯给的
+    /// 记下数,源卡片上说一句。断网不算:文件夹留给下一次扫描,已有的歌一首不动。
+    func testUnreadableSheetKeepsItsTracksAndTheRestOfTheScanGoesOn() async throws {
+        let refused = RemoteMetadataHTTPStatusError(service: "WebDAV", statusCode: 403)
+        let failures: [(String, MusicSourceType, any Error)] = [
+            ("refused or open elsewhere", .smb, SourceError.authenticationFailed),
+            ("cannot be opened", .smb, SourceError.connectionFailed("SMB")),
+            ("gone", .webdav, SourceError.fileNotFound("/disc/Sample.cue")),
+            ("empty reply", .smb, RemoteLocationUnreadableError(path: "/disc/Sample.cue", operation: "read")),
+            ("no permission", .nfs, POSIXError(.EACCES)),
+            ("forbidden", .webdav, refused),
+        ]
+        for (label, type, error) in failures {
+            let tree = await discTree(sheet: Self.discSheet())
+            let sourceID = "prune-unread-\(UUID().uuidString)"
+            defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+            let initial = await scan(tree, sourceID: sourceID, type: type)
+            XCTAssertEqual(discTracks(initial.songs).map(\.title), (1...8).map { "Sample Track \($0)" }, label)
+            XCTAssertEqual(initial.refusedSheets, 0, label)
+
+            try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID))
+            await tree.failReads(of: "/disc/Sample.cue", with: error)
+            await tree.set("/other", [Self.file("/other/a.flac"), Self.file("/other/b.flac")])
+            for index in [initial.index, SourceSyncIndex()] {
+                let rescan = await scan(tree, sourceID: sourceID, type: type, existing: initial.songs, identityIndex: index)
+                XCTAssertFalse(rescan.failed, label)
+                XCTAssertEqual(rescan.refusedSheets, 1, label)
+                XCTAssertEqual(discTracks(rescan.songs).map(\.id), discTracks(initial.songs).map(\.id), label)
+                XCTAssertFalse(rescan.songs.contains { $0.filePath == "/disc/Sample.wav" && !$0.isCueTrack }, label)
+                XCTAssertTrue(rescan.songs.contains { $0.filePath == "/other/b.flac" }, label)
+            }
+            let changedFolders = try await ConnectorScanner(
+                connector: TreeConnector(tree: tree, sourceID: sourceID), sourceID: sourceID, sourceType: type
+            ).reconcileChangedDirectories(["/disc"], deletedStableKeys: [], existingSongs: initial.songs,
+                                          existingIndex: initial.index, scanEpoch: 2)
+            XCTAssertTrue(changedFolders.removedSongIDs.isEmpty, label)
+
+            await tree.failReads(of: "/disc/Sample.cue", with: URLError(.timedOut))
+            let offline = await scan(tree, sourceID: sourceID, type: type, existing: initial.songs, identityIndex: initial.index)
+            XCTAssertTrue(offline.failed, "a dropped connection still leaves the folder for the next scan")
+            XCTAssertTrue(Set(offline.songs.map(\.id)).isSuperset(of: initial.songs.map(\.id)))
+        }
+    }
+
+    /// FTP 断了线报的也是「连接失败」,说的不是这一个文件:文件夹留给下一次扫描,新的一张盘不会先当成一首很长的歌入库。
+    /// SMB 才拿这两样说一个打不开的文件;WebDAV 跳到别处才被拒的可能是下载地址过期。
+    func testADroppedConnectionIsNotTakenForAnUnreadableSheet() async throws {
+        let lost = FTPSource.sourceError(for: FTPClientError.connectionClosed, path: "/disc/Sample.cue", isDirectory: false)
+        let redirected = RemoteMetadataHTTPStatusError(service: "WebDAV", statusCode: 403, followedRedirect: true)
+        let failures: [(MusicSourceType, any Error)] = [
+            (.ftp, lost), (.ftp, SourceError.authenticationFailed), (.webdav, redirected),
+        ]
+        for (type, error) in failures {
+            let tree = await discTree(sheet: Self.discSheet())
+            await tree.failReads(of: "/disc/Sample.cue", with: error)
+            let sourceID = "prune-lost-\(UUID().uuidString)"
+            defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+            let first = await scan(tree, sourceID: sourceID, type: type)
+            XCTAssertTrue(first.failed, "\(error)")
+            XCTAssertFalse(first.songs.contains { $0.filePath == "/disc/Sample.wav" }, "\(error)")
+            XCTAssertEqual(first.refusedSheets, 0)
+            XCTAssertFalse(ConnectorScanner.concernsOnlyOneFile(error, sourceType: type))
+        }
+        XCTAssertTrue(ConnectorScanner.concernsOnlyOneFile(lost, sourceType: .smb))
+        XCTAssertFalse(ConnectorScanner.concernsOnlyOneFile(lost, sourceType: nil))
+    }
+
+    /// 网盘的下载节点遇到超出文件末尾的区间不切,直接回整个文件,读取器按「不认区间」报错:.cue 只按列表里的大小要,
+    /// 整个文件夹不会因此失败。读回来的就是整份,没变就不再下载,哪怕最后一行不是 INDEX。
+    func testCloudDriveSheetIsReadAtItsListedSizeAndReused() async throws {
+        let sheet = Self.discSheet() + Data("\r\nREM DISCID 0C1D2E3F\r\n".utf8)
+        for type in [MusicSourceType.aliyunDrive, .pan115, .openList, .s3] {
+            let tree = await discTree(sheet: sheet)
+            await tree.refuseReadsPastTheEnd(with: CloudDriveError.apiError(200, "Server ignored byte-range request"))
+            let sourceID = "prune-exact-\(UUID().uuidString)"
+            defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+            // 旧版本按列表里的大小读过、留下的原文。
+            let item = Self.file("/disc/Sample.cue", size: Int64(sheet.count))
+            await CueSheetScanCache(directory: CueSheetScanCache.directory(sourceID: sourceID)).storeSheet(
+                sheet, path: item.path,
+                version: CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedDate, revision: item.revision),
+                requestedLength: item.size
+            )
+            await tree.failReads(of: item.path, with: CloudDriveError.downloadQuotaExceeded(service: "Sample", detail: ""))
+            let reused = await scan(tree, sourceID: sourceID, type: type)
+            XCTAssertEqual(discTracks(reused.songs).count, 8, "\(type): the kept sheet needs no download")
+
+            try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID))
+            await tree.failReads(of: item.path, with: nil)
+            let result = await scan(tree, sourceID: sourceID, type: type)
+            XCTAssertFalse(result.failed, "\(type)")
+            XCTAssertEqual(discTracks(result.songs).compactMap(\.trackNumber), Array(1...8), "\(type)")
+        }
+    }
+
+    /// WebDAV 后面接着网盘的下载节点时,超出末尾的区间也可能整个被拒,或者应答对不上:按列表里的大小再要一次。
+    func testWebDAVSheetFallsBackToItsListedSizeWhenALongerReadIsRefused() async throws {
+        let answers: [any Error] = [
+            RemoteMetadataHTTPStatusError(service: "WebDAV", statusCode: 416),
+            RemoteMetadataHTTPStatusError(service: "WebDAV", statusCode: 403, followedRedirect: true),
+            MetadataRangeReadError.invalidRangeResponse,
+        ]
+        for answer in answers {
+            let tree = await discTree(sheet: Self.discSheet())
+            await tree.refuseReadsPastTheEnd(with: answer)
+            let sourceID = "prune-fallback-\(UUID().uuidString)"
+            defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+            let result = await scan(tree, sourceID: sourceID, type: .webdav)
+            XCTAssertFalse(result.failed, "\(answer)")
+            XCTAssertEqual(discTracks(result.songs).count, 8, "\(answer)")
+        }
+        XCTAssertFalse(ConnectorScanner.refusesReadPastEnd(RemoteMetadataHTTPStatusError(service: "WebDAV", statusCode: 404)))
+        XCTAssertFalse(ConnectorScanner.refusesReadPastEnd(URLError(.timedOut)))
+    }
+
+    /// 表的内容坏了,分轨也留着;表删掉了才并回一首,和原来一样。
+    func testBrokenSheetKeepsItsTracksUntilTheSheetIsDeleted() async throws {
+        let tree = await discTree(sheet: Self.discSheet())
+        let sourceID = "prune-broken-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+        let initial = await scan(tree, sourceID: sourceID)
+        await tree.write("/disc/Sample.cue", Data("half written".utf8))
+        await tree.set("/disc", [Self.file("/disc/Sample.wav", size: 280_955_852), Self.file("/disc/Sample.cue", size: 12)])
+        let broken = await scan(tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index)
+        XCTAssertEqual(discTracks(broken.songs).map(\.id), discTracks(initial.songs).map(\.id))
+
+        await tree.set("/disc", [Self.file("/disc/Sample.wav", size: 280_955_852)])
+        let unsplit = await scan(tree, sourceID: sourceID, existing: broken.songs, identityIndex: broken.index)
+        XCTAssertEqual(unsplit.songs.filter { $0.filePath == "/disc/Sample.wav" }.map(\.isCueTrack), [false])
+    }
+
+    /// 一个文件夹里两张盘,还有一份一直解析不了的旧表:第一张盘的表删掉了就并回一首,不因为那份旧表一直留着;第二张盘不受影响。
+    /// 旧表是没读到内容(不是内容坏了)时说不准它是不是改了名的那一份,读到之前先留着。
+    func testABrokenSheetOnlyKeepsTheTracksItCut() async throws {
+        func sheet(_ image: String) -> Data {
+            Data(String(decoding: Self.discSheet(tracks: 3), as: UTF8.self).replacingOccurrences(of: "Sample.wav", with: image).utf8)
+        }
+        let discs = [Self.file("/disc/One.wav", size: 90_000_000), Self.file("/disc/Two.wav", size: 80_000_000)]
+        let two = Self.file("/disc/Two.cue", size: Int64(sheet("Two.wav").count)), old = Self.file("/disc/Old.cue", size: 12)
+        for refused in [false, true] {
+            let tree = Tree([
+                "/": [Self.directory("/disc")],
+                "/disc": discs + [Self.file("/disc/One.cue", size: Int64(sheet("One.wav").count)), two, old],
+            ])
+            await tree.write("/disc/One.cue", sheet("One.wav"))
+            await tree.write("/disc/Two.cue", sheet("Two.wav"))
+            await tree.write("/disc/Old.cue", Data("half written".utf8))
+            if refused { await tree.failReads(of: "/disc/Old.cue", with: SourceError.authenticationFailed) }
+            let sourceID = "prune-discs-\(UUID().uuidString)"
+            defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+            let initial = await scan(tree, sourceID: sourceID, type: .smb)
+            XCTAssertEqual(discTracks(initial.songs).count, 6)
+
+            await tree.set("/disc", discs + [two, old])
+            let rescan = await scan(tree, sourceID: sourceID, type: .smb, existing: initial.songs, identityIndex: initial.index)
+            XCTAssertFalse(rescan.failed)
+            XCTAssertEqual(rescan.songs.filter { $0.filePath == "/disc/One.wav" }.map(\.isCueTrack), refused ? [true, true, true] : [false])
+            XCTAssertEqual(rescan.songs.filter { $0.filePath == "/disc/Two.wav" }.map(\.isCueTrack), [true, true, true])
+        }
+    }
+
+    /// 读回来的 .cue 断在半路:再读一次;还是不全就沿用原来的分轨。照半份内容解析会少最后几轨。
+    func testSheetCutOffInTransitNeverDropsTheLastTracks() async throws {
+        let sheet = Self.discSheet()
+        let tree = await discTree(sheet: sheet)
+        let sourceID = "prune-cut-\(UUID().uuidString)"
+        let cache = CueSheetScanCache.directory(sourceID: sourceID)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        await tree.cutReads(of: "/disc/Sample.cue", to: [sheet.count / 2])
+        let initial = await scan(tree, sourceID: sourceID, type: .smb)
+        XCTAssertEqual(discTracks(initial.songs).count, 8, "the second read brings the whole sheet")
+
+        // scan() 每次走两遍,每遍读两次都不全。
+        let short = [sheet.count / 2, sheet.count / 2 + 9]
+        for existing in [initial.songs, []] {
+            try? FileManager.default.removeItem(at: cache)
+            await tree.cutReads(of: "/disc/Sample.cue", to: short + short)
+            let rescan = await scan(tree, sourceID: sourceID, type: .smb, existing: existing,
+                                    identityIndex: existing.isEmpty ? SourceSyncIndex() : initial.index)
+            XCTAssertFalse(rescan.failed)
+            XCTAssertEqual(rescan.refusedSheets, 0, "a sheet cut off in transit is no reason to send the user looking at permissions")
+            XCTAssertEqual(discTracks(rescan.songs).map(\.id), discTracks(existing).map(\.id), "no album with its end missing")
+        }
+    }
+
+    /// 列表里 .cue 的大小比文件慢一步:正好按那个大小读会截掉末尾,少的就是最后一轨,再刷新也一样。
+    func testSheetIsReadPastAListedSizeThatLagsBehindTheFile() async throws {
+        let sheet = Self.discSheet()
+        let tree = await discTree(sheet: sheet, listedSheetSize: sheet.count - 30)
+        let sourceID = "prune-lag-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+        let result = await scan(tree, sourceID: sourceID, type: .smb)
+        XCTAssertEqual(discTracks(result.songs).compactMap(\.trackNumber), Array(1...8))
+    }
+
+    /// 同一张镜像配了两份切法不同的表,其中一份这一轮没读出来:两份切的分轨都留着。
+    func testTracksOfAnUnreadSecondSheetStayBesideTheReadableOne() async throws {
+        let tree = await discTree(sheet: Self.discSheet())
+        let second = Self.discSheet(tracks: 3, titled: "Sample Medley")
+        await tree.write("/disc/Medley.cue", second)
+        await tree.set("/disc", [Self.file("/disc/Sample.wav", size: 280_955_852),
+                                 Self.file("/disc/Sample.cue", size: Int64(Self.discSheet().count)),
+                                 Self.file("/disc/Medley.cue", size: Int64(second.count))])
+        let sourceID = "prune-second-\(UUID().uuidString)"
+        let cache = CueSheetScanCache.directory(sourceID: sourceID)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let initial = await scan(tree, sourceID: sourceID, type: .smb)
+        XCTAssertEqual(discTracks(initial.songs).count, 11)
+        try? FileManager.default.removeItem(at: cache)
+        await tree.failReads(of: "/disc/Medley.cue", with: SourceError.authenticationFailed)
+        let rescan = await scan(tree, sourceID: sourceID, type: .smb, existing: initial.songs, identityIndex: initial.index)
+        XCTAssertFalse(rescan.failed, "a failed folder keeps every row anyway and would prove nothing")
+        XCTAssertEqual(Set(discTracks(rescan.songs).map(\.id)), Set(discTracks(initial.songs).map(\.id)))
+    }
+
     func testDownloadQuotaExhaustedShortCircuitsCueReadsRetainsTracksAndRecoversOnReconcile() async throws {
         func cueData(_ imageName: String, _ t1: String, _ t2: String) -> Data {
             Data("""
@@ -480,6 +741,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
 
         let quotaScan = await scan(tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index)
         XCTAssertFalse(quotaScan.failed)
+        XCTAssertEqual(quotaScan.refusedSheets, 0, "the card already says the drive is out of traffic")
         // scan() 内部跑了快照与非快照两遍,每遍对三个未缓存 CUE 目录只发 1 次范围读请求。
         let attempts = await tree.readAttempts
         XCTAssertEqual(attempts, 2)
@@ -575,6 +837,10 @@ final class ScanFolderFailureMappingTests: XCTestCase {
         var earlier = ScanService.ScanState()
         earlier.reconciliationMessage = "pending removal"
         XCTAssertEqual(earlier.notingDeferredDownloadQuotaReads(service: "123 云盘").reconciliationMessage, "pending removal")
+        XCTAssertEqual(ScanService.ScanState().notingRefusedSheets(3).reconciliationMessage,
+                       String(format: String(localized: "scan_refused_cue_sheets_format"), 3))
+        XCTAssertEqual(earlier.notingRefusedSheets(3).reconciliationMessage, "pending removal")
+        XCTAssertNil(ScanService.ScanState().notingRefusedSheets(0).reconciliationMessage)
     }
 
     func testSMBListingRefusalSkipsTheFolderButOtherRefusalsStayAuthenticationFailures() {

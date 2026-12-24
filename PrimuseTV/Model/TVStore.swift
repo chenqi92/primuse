@@ -1736,10 +1736,10 @@ extension TVStore {
               library.song(id: request.songID)?.sourceID == request.source.id else { return }
         resumePlayback()
     }
-    private struct ScanCheckpoint: Codable, Sendable {
+    struct ScanCheckpoint: Codable, Sendable {
         let connectionIdentity: String
         let roots: [String]
-        let state: SourceScanResumeState
+        var state: SourceScanResumeState
         let localImportDate: Date?
     }
     var canMutateLibrary: Bool {
@@ -4876,8 +4876,7 @@ extension TVStore {
               ),
               let lister = makeLister(for: source) else { return .unavailable }
         let before = sourceSongCount(sourceID)
-        guard await runScan(source: source, lister: lister, dirs: [directory],
-                            mode: .incremental, folder: directory) else { return .busy }
+        guard await runScan(source: source, lister: lister, dirs: [directory], mode: .incremental, folder: directory) else { return .busy }
         let outcome: FolderRescanOutcome
         switch scanner.phase {
         case .done: outcome = .completed
@@ -5167,6 +5166,7 @@ extension TVStore {
                 + (mode == .incremental ? "-incremental" : "") + ".json")
         let roots = TVScanPipelinePolicy.normalizedScanRoots(dirs)
         let connection = Self.connectionIdentity(source)
+        if let folder { await Self.relistInPausedScans(folder, source: source, connection: connection, sessionURL: sessionStore.url) }
         let (saved, checkpointModifiedAt) = await Task.detached(priority: .utility) {
             let data = try? Data(contentsOf: checkpointURL)
             let saved = data.flatMap { try? JSONDecoder().decode(ScanCheckpoint.self, from: $0) }
@@ -5198,9 +5198,7 @@ extension TVStore {
             }.value
         }
         let result = await scanner.scan(
-            source: source,
-            lister: lister,
-            dirs: dirs,
+            source: source, lister: lister, dirs: dirs,
             credential: cred,
             existingSongs: existingSourceSongs
                 + library.locallyRemovedEntries(forSourceID: source.id).map(\.song).filter(SourceFileDeletionPolicy.isFileSegment),
@@ -5280,6 +5278,7 @@ extension TVStore {
                 includesMetadata: !rereadMetadata && !TVSourceScanner.serverCatalogTypes.contains(source.type)
             )
             enqueueSnapshotUpload()
+            if let folder { await Self.foldIntoPausedScans(folder, listed: result.resumeState, source: source, connection: connection, sessionURL: sessionStore.url) }
             return true
         } catch {
             if let pruningRecovery,

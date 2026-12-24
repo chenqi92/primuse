@@ -13,6 +13,35 @@ struct AudioDurationPolicyTests {
         #expect(abs(duration - 316.768) < 0.001)
     }
 
+    @Test("An uncompressed disc image is not estimated as a lossy file")
+    func uncompressedFallbackEstimate() {
+        // 26:32.72 的 44.1kHz/16bit 整轨,按 192 kbps 估会变成三个多小时。
+        for format in [AudioFormat.wav, .aiff, .aif] {
+            let duration = AudioDurationPolicy.fallbackEstimate(fileSize: 280_955_852, format: format)
+            #expect(abs(duration - 1_592.72) < 0.01)
+        }
+    }
+
+    @Test("The last CUE track keeps a sensible length when the image header does not")
+    func lastCueTrackDuration() {
+        func track(end: TimeInterval?, known: TimeInterval = 0, format: AudioFormat = .wav) -> Song {
+            Song(id: "track", title: "Sample Track 8", duration: known, fileFormat: format, filePath: "/Sample.wav",
+                 sourceID: "source", fileSize: 280_955_852, cueSheetPath: "/Sample.cue", cueStartTime: 1_390, cueEndTime: end)
+        }
+        func duration(_ song: Song, image: TimeInterval, bitRate: Int? = 1_411) -> TimeInterval {
+            AudioDurationPolicy.cueTrackDuration(of: song, start: 1_390, fileDuration: image, bitRateKbps: bitRate)
+        }
+        #expect(abs(duration(track(end: nil), image: 1_592.72) - 202.72) < 0.001)
+        #expect(duration(track(end: 1_500), image: 0) == 110)
+        // 长度写成 0(只量到开头一段)、写成 0xFFFFFFFF:都按文件大小算。
+        #expect(abs(duration(track(end: nil), image: 1.5) - 202.72) < 1)
+        #expect(abs(duration(track(end: nil), image: 24_347.9) - 202.72) < 1)
+        // 算不出来时留着已经知道的,不退回 0。
+        #expect(duration(track(end: nil, known: 200), image: 0, bitRate: nil) == 200)
+        #expect(duration(track(end: nil, known: 200, format: .flac), image: 0) == 200)
+        #expect(duration(track(end: nil, format: .flac), image: 0) == 0)
+    }
+
     @Test("Standalone DTS uses a parsed bitrate when available")
     func standaloneDTSUsesParsedBitRate() throws {
         let duration = try #require(AudioDurationPolicy.provisionalStandaloneDTSDuration(

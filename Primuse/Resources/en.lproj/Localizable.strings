@@ -6667,6 +6667,7 @@
 "scan_skipped_unreadable_folders_format" = "Scan finished. %d folders couldn’t be read and were skipped; songs already in the library from them are kept.";
 "scan_skipped_unreadable_book_format" = "Scan finished. The server couldn’t provide “%@”, so it was skipped; anything from it already in the library is kept. Rescan it on the server and it will be added here automatically.";
 "scan_skipped_unreadable_books_format" = "Scan finished. The server couldn’t provide “%1$@” and others (%2$d in total), so they were skipped; anything from them already in the library is kept. Rescan them on the server and they will be added here automatically.";
+"scan_refused_cue_sheets_format" = "Scan finished. %d CUE sheets or disc images couldn’t be read, so they weren’t split into tracks this time; songs already in the library are kept. Check that this source’s account can read those files, then scan again.";
 "scan_download_quota_deferred_reads_format" = "Scan finished. %@ is out of download traffic, so CUE sheets and disc images weren’t split into tracks this time; songs already in the library are kept. Add download traffic or a plan, then scan again to finish them.";
 "catalog_prune_mode_title" = "Songs Deleted on the Server";
 "catalog_prune_mode_confirm" = "Remove After Confirming";

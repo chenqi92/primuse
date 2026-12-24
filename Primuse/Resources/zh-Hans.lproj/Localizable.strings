@@ -6991,6 +6991,7 @@
 "scan_skipped_unreadable_folders_format" = "扫描完成，有 %d 个文件夹读不出来，已跳过；里面原有的歌曲照旧保留。";
 "scan_skipped_unreadable_book_format" = "扫描完成。服务器给不出《%@》的内容，已跳过；原有的内容照旧保留。在服务器上重新扫描它以后，这里会自动补上。";
 "scan_skipped_unreadable_books_format" = "扫描完成。服务器给不出《%1$@》等 %2$d 项的内容，已跳过；原有的内容照旧保留。在服务器上重新扫描它们以后，这里会自动补上。";
+"scan_refused_cue_sheets_format" = "扫描完成，有 %d 个 CUE 分轨表或整盘镜像读不出来，这次没有拆成单曲；原有的歌曲照旧保留。请确认这个音乐源登录的账号能读取这些文件，再扫描一次。";
 "scan_download_quota_deferred_reads_format" = "扫描完成。%@下载流量不足，分轨 CUE 和整盘镜像这次没有拆开，原有的歌曲照旧保留；补充下载流量或开通套餐后再扫描一次即可补上。";
 "catalog_prune_mode_title" = "服务端删掉的歌";
 "catalog_prune_mode_confirm" = "确认后移除";

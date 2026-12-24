@@ -57,6 +57,46 @@ extension ConnectorScanner {
         ScanSourceWideFailurePolicy.action(for: sourceWideFailure(error), during: .fileRead) == .stopRemoteReads
     }
 
+    /// 一张 .cue、一个光盘镜像没读出来，是不是只当成「这个文件这一轮没读到」：它的分轨沿用曲库里的，文件夹里别的照常扫。
+    /// 下载流量用完，或者问题只在这一个文件上（文件没了、没有读权限、别的程序占着、只读回来一截）都算。断网、限流、
+    /// 令牌失效照旧往上抛，由文件夹那一层处理。
+    nonisolated static func leavesSheetUnread(_ error: Error, path: String, sourceType: MusicSourceType?) -> Bool {
+        if stopsRemoteReads(error) { return true }
+        guard concernsOnlyOneFile(error, sourceType: sourceType) else { return false }
+        plog("⚠️ CUE sheet id=\(RemoteLocationFingerprint.key(path)) could not be read this time; its known tracks stay (\(type(of: error)))")
+        return true
+    }
+
+    /// 文件夹刚刚才列成功，所以 SMB 读文件时答的「登录被拒」「连接失败」说的是这个文件：没有权限、被占用、打不开它都这么答，
+    /// 断了线、超时另有说法。登录真的失效时，下一次列文件夹会再遇到，照旧停下。别的协议答这两样说的就是登录和连接本身
+    /// （FTP 断了线也是「连接失败」），留给文件夹那一层。
+    nonisolated static func concernsOnlyOneFile(_ error: Error, sourceType: MusicSourceType?) -> Bool {
+        guard !Task.isCancelled, !OperationCancellationPolicy.isCancellation(error),
+              !ScanDirectoryFailureKind.isNetworkFailure(error) else { return false }
+        if error is CueSheetTruncatedRead || isMissingPathError(error) || ScanDirectoryFailureKind.isUnreadable(error) { return true }
+        if let failure = error as? HTTPResponseFailure { return failure.statusCode == 404 || failure.statusCode == 410 }
+        // WebDAV 服务器自己答的「不让读」「没有」；跳到别处才被拒的可能是下载地址过期，不算。
+        if let answer = error as? RemoteMetadataHTTPStatusError { return !answer.followedRedirect && [403, 404, 410].contains(answer.statusCode) }
+        switch error {
+        case SourceError.authenticationFailed, SourceError.connectionFailed: return sourceType == .smb
+        case CloudDriveError.permissionDenied(.fileRead): return true
+        default: return MetadataWriteFailurePolicy.denial(error) != nil
+        }
+    }
+
+    /// 服务器不肯给这个文件，扫完要告诉用户去看读取权限。只读回来一截的下一次多半就好了，流量用完另有一句话，都不算。
+    nonisolated static func wasRefused(_ error: Error) -> Bool {
+        !(error is CueSheetTruncatedRead) && !stopsRemoteReads(error)
+    }
+
+    /// 要的区间比文件长、整个请求被拒，或者应答对不上这个区间：WebDAV 后面接着网盘的下载节点时会这样。没这个文件、没登录、
+    /// 太频繁不算，按列表里的大小再要一次也一样。
+    nonisolated static func refusesReadPastEnd(_ error: Error) -> Bool {
+        if case MetadataRangeReadError.invalidRangeResponse = error { return true }
+        guard let status = (error as? RemoteMetadataHTTPStatusError)?.statusCode else { return false }
+        return (400..<500).contains(status) && ![401, 404, 410, 429].contains(status)
+    }
+
     nonisolated static func isMissingPathError(_ error: Error) -> Bool {
         ScanDirectoryFailureKind.isMissingPath(error)
     }

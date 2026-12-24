@@ -62,6 +62,13 @@ public enum TVFolderRescanPolicy {
         let prefix = directory.hasSuffix("/") ? directory : directory + "/"
         return filePath.hasPrefix(prefix)
     }
+
+    /// 单独重扫的文件夹对停着的整源扫描（选中的是 `roots`）来说是哪几个：在选中的范围里就是它自己；比选中的还靠上时只算
+    /// 选中的那几个，没选的文件夹不能因此进到整源扫描里。
+    public static func folders(_ folder: String, within roots: [String]) -> [String] {
+        if roots.contains(where: { $0 == folder || contains(filePath: folder, inDirectory: $0) }) { return [folder] }
+        return roots.filter { contains(filePath: $0, inDirectory: folder) }
+    }
 }
 
 /// Pure policy shared by the tvOS streaming scanner and its regression tests.

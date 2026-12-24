@@ -15,17 +15,16 @@ public enum AudioDurationPolicy {
     ) -> TimeInterval {
         guard fileSize > 0 else { return 0 }
 
-        let assumedBitRate: Double
-        switch format {
-        case .dts:
-            // The common full-rate DTS core used by standalone .dts files is
-            // 1,536 kbps. Treating it like a 192 kbps lossy file inflates the
-            // displayed duration by exactly 8x until playback resolves it.
-            assumedBitRate = 1_536_000
-        case .flac:
-            assumedBitRate = 900_000
-        default:
-            assumedBitRate = 192_000
+        let assumedBitRate: Double = switch format {
+        // The common full-rate DTS core used by standalone .dts files is
+        // 1,536 kbps. Treating it like a 192 kbps lossy file inflates the
+        // displayed duration by exactly 8x until playback resolves it.
+        case .dts: 1_536_000
+        case .flac: 900_000
+        // Uncompressed CD audio. At 192 kbps a disc image reads as seven
+        // times its length, and so does the last track of its CUE sheet.
+        case .wav, .aiff, .aif: 1_411_200
+        default: 192_000
         }
         return Double(fileSize) * 8.0 / assumedBitRate
     }

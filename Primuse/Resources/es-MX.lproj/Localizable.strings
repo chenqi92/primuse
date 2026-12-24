@@ -6804,6 +6804,7 @@
 "scan_skipped_unreadable_folders_format" = "Escaneo terminado. No se pudieron leer %d carpetas y se omitieron; las canciones de ellas que ya estaban en la biblioteca se conservan.";
 "scan_skipped_unreadable_book_format" = "Escaneo terminado. El servidor no pudo entregar «%@» y se omitió; lo que ya estaba en la biblioteca se conserva. Vuelve a escanearlo en el servidor y se agregará aquí automáticamente.";
 "scan_skipped_unreadable_books_format" = "Escaneo terminado. El servidor no pudo entregar «%1$@» y otros (%2$d en total) y se omitieron; lo que ya estaba en la biblioteca se conserva. Vuelve a escanearlos en el servidor y se agregarán aquí automáticamente.";
+"scan_refused_cue_sheets_format" = "Escaneo terminado. No se pudieron leer %d hojas CUE o imágenes de disco, así que esta vez no se dividieron en pistas; las canciones que ya estaban en la biblioteca se conservan. Verifica que la cuenta de esta fuente pueda leer esos archivos y vuelve a escanear.";
 "scan_download_quota_deferred_reads_format" = "Escaneo terminado. %@ no tiene tráfico de descarga suficiente, así que esta vez no se dividieron en pistas las hojas CUE ni las imágenes de disco; las canciones que ya estaban en la biblioteca se conservan. Compra tráfico de descarga o un plan y vuelve a escanear para completarlas.";
 "catalog_prune_mode_title" = "Canciones borradas en el servidor";
 "catalog_prune_mode_confirm" = "Quitar tras confirmar";

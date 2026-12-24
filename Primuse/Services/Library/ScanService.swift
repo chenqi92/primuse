@@ -3100,6 +3100,7 @@ extension ScanService {
         let scanner = ConnectorScanner(
             connector: connector,
             sourceID: source.id,
+            sourceType: source.type,
             refreshCueSheets: mode == .deep,
             carriesServerSongIdentities: source.type.isSubsonicFamily,
             peerSeeds: peerSeeds,
@@ -3284,6 +3285,7 @@ extension ScanService {
                     existingCatalog: catalogStart, library: library,
                     sourceStore: sourceStore, scraperService: scraperService, sourceManager: sourceManager
                 )
+                await noteFinishedScan(of: scanner, source: source, generation: generation)
             } catch {
                 guard scanFenceIsValid() else { return }
                 if OperationCancellationPolicy.isCancellation(error) {
@@ -3389,7 +3391,7 @@ extension ScanService {
                         snapshotExecutionContext: snapshotExecutionContext,
                         checkpoint: checkpoints[source.id] ?? activeCheckpoint
                     ) {
-                        return
+                        return await noteFinishedScan(of: scanner, source: source, generation: generation)
                     }
                     break quickSyncLoop
                 } catch let error where OperationCancellationPolicy.isCancellation(error) {
@@ -3925,7 +3927,7 @@ extension ScanService {
                 let decision = await known.deletionDecision(
                     walkedIDs: walkedSongIDs, snapshot: lastSongs,
                     previousCounts: workingState?.missingCatalogSongIDs ?? [:],
-                    previousRevision: workingState?.deletionEvidenceRevision
+                    previousRevision: workingState?.deletionEvidenceRevision, resumed: resumableDirectoryState != nil
                 )
                 try checkScanCommitFence(
                     sourceID: source.id, generation: generation, expectedScopeFingerprint: scopeFingerprint,
@@ -4030,10 +4032,7 @@ extension ScanService {
                 syncState: candidateState,
                 source: source
             )
-            if isCurrentScan(source.id, generation: generation),
-               let noted = await (scanStates[source.id] ?? ScanState()).notingFinishedScan(of: scanner, source: source) {
-                scanStates[source.id] = noted
-            }
+            await noteFinishedScan(of: scanner, source: source, generation: generation)
         } catch let error where OperationCancellationPolicy.isCancellation(error) {
             // Scan was cancelled (e.g. source deleted) — clean up silently.
             // Skip the write if a newer scan already took over this source,
@@ -5364,6 +5363,7 @@ extension ScanService {
             currentFile: rootName,
             lastPublishedAt: &progressTimestamp
         )
+        if local == nil { relistInPausedScan(roots, sourceID: source.id) }
         try await completeScan(
             sourceID: source.id,
             generation: generation,
@@ -5371,10 +5371,7 @@ extension ScanService {
             pruneMissingSongs: !removedIDs.isEmpty,
             folderRemovedSongIDs: removedIDs,
             folderTagRereadIDs: rereadIDs,
-            expectedScopeFingerprint: Self.scopeFingerprint(
-                for: source,
-                directories: directories
-            ),
+            expectedScopeFingerprint: Self.scopeFingerprint(for: source, directories: directories),
             expectedScopeDirectories: directories,
             library: library,
             sourceStore: sourceStore,
@@ -5383,6 +5380,7 @@ extension ScanService {
             syncState: candidateState,
             source: source
         )
+        if local == nil { await foldIntoPausedScan(index, listed: listed, roots: roots, epoch: nextScanEpoch, source: source) }
     }
 
     @concurrent

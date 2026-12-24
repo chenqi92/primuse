@@ -7349,7 +7349,7 @@ extension MetadataBackfillService {
 
         let mergedDuration: TimeInterval = if bare.isCueTrack,
                                               let start = bare.cueStartTime {
-            max(0, (bare.cueEndTime ?? metadata.duration) - start)
+            AudioDurationPolicy.cueTrackDuration(of: bare, start: start, fileDuration: metadata.duration, bitRateKbps: metadata.bitRate)
         } else if bare.isCueTrack {
             bare.duration
         } else {

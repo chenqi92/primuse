@@ -795,7 +795,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let inventory = try await Self.buildScanInventory(
             sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
         )
-        let cueTracksByAudioPath = try await loadCueTracks(from: inventory.cueURLs)
+        let (cueTracksByAudioPath, unreadSheets) = try await loadCueTracks(from: inventory.cueURLs)
         var cueImageCountByDirectory: [String: Int] = [:]
         for audioPath in cueTracksByAudioPath.keys {
             cueImageCountByDirectory[(audioPath as NSString).deletingLastPathComponent, default: 0] += 1
@@ -843,25 +843,22 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                             continue
                         }
 
+                        // .cue 还在、这一次却读不出来：它切的分轨照旧留着，不当成没了，也不把整轨另算成一首。
+                        let kept = unreadSheets.isEmpty || ext == "iso" ? [] : cueTracksAtPath(item.path).filter { $0.cueSheetPath.map(unreadSheets.contains) == true }
+                        for track in kept { continuation.yield(ConnectorScannedSong(song: track, displayName: track.title, titleMetadataInspected: false)) }
                         if let tracks = cueTracksByAudioPath[item.path], !tracks.isEmpty {
-                            let descriptors = CueSheet.distinctTracks(forImage: tracks)
+                            let descriptors = CueSheet.distinctTracks(forImage: CueSheet.tracks(tracks, notCutBy: kept))
                             let directory = (item.path as NSString).deletingLastPathComponent
-                            let trackLyrics = Self.cueTrackLyrics(
-                                for: item, descriptors: descriptors, index: inventory.cueDirectoryIndexes[directory],
-                                cueImageCount: cueImageCountByDirectory[directory] ?? 1
-                            )
-                            let expectedRevision = Self.cueRevision(
-                                audioRevision: item.revision,
-                                cueRevisions: descriptors.map(\.cueRevision) + trackLyrics.values.flatMap(\.values).compactMap(\.revision)
-                            )
-                            let existingTracks = cueTracksAtPath(item.path)
+                            let trackLyrics = Self.cueTrackLyrics(for: item, descriptors: descriptors, index: inventory.cueDirectoryIndexes[directory],
+                                                                  cueImageCount: cueImageCountByDirectory[directory] ?? 1)
+                            let expectedRevision = Self.cueRevision(audioRevision: item.revision, cueRevisions:
+                                descriptors.map(\.cueRevision) + trackLyrics.values.flatMap(\.values).compactMap(\.revision))
+                            let existingTracks = cueTracksAtPath(item.path).filter { track in !kept.contains { $0.id == track.id } }
                             if ext != "iso", existingTracks.count == descriptors.count,
                                existingTracks.allSatisfy({ $0.revision == expectedRevision }),
                                Set(existingTracks.map(\.id)) == Set(descriptors.map { $0.songID(sourceID: self.sourceID, audioPath: item.path) }) {
-                                let descriptorsByID = Dictionary(
-                                    descriptors.map { ($0.songID(sourceID: self.sourceID, audioPath: item.path), $0) },
-                                    uniquingKeysWith: { first, _ in first }
-                                )
+                                let descriptorsByID = Dictionary(descriptors.map { ($0.songID(sourceID: self.sourceID, audioPath: item.path), $0) },
+                                                                 uniquingKeysWith: { first, _ in first })
                                 for var track in existingTracks {
                                     if let descriptor = descriptorsByID[track.id] { track.applyReplayGain(from: descriptor.track) }
                                     continuation.yield(ConnectorScannedSong(song: track, displayName: track.title, titleMetadataInspected: false))
@@ -881,7 +878,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                             continue
                         }
 
-                        if ext == "iso" { continue }
+                        if ext == "iso" || !kept.isEmpty { continue }
                         if let existing = existingSong(physicalID),
                            Self.fingerprintMatches(existing: existing, item: item) {
                             if titleRepair.runsRepair, MetadataTitleResolutionPolicy.shouldRepairLegacyLocalFileTitle(
@@ -1175,9 +1172,10 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         }
     }
 
-    /// 先读分轨表，避免把已有分轨的整轨文件另算成一首歌。
-    private func loadCueTracks(from cueURLs: [URL]) async throws -> [String: [CueTrackDescriptor]] {
+    /// 先读分轨表，避免把已有分轨的整轨文件另算成一首歌。读不出来、解析不了的 .cue 一并交回去。
+    private func loadCueTracks(from cueURLs: [URL]) async throws -> (tracks: [String: [CueTrackDescriptor]], unreadSheets: Set<String>) {
         var result: [String: [CueTrackDescriptor]] = [:]
+        var unreadSheets: Set<String> = []
         var externalSheets: [URL: [ISOAlbumMetadataPolicy.Sidecar]] = [:]
         var siblingNamesByDir: [URL: [String]] = [:]
         for cueURL in cueURLs.sorted(by: { $0.pathExtension.lowercased() < $1.pathExtension.lowercased() }) {
@@ -1194,7 +1192,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             } else {
                 guard (values.fileSize ?? 0) <= 1024 * 1024,
                       let data = try? Data(contentsOf: cueURL, options: .mappedIfSafe),
-                      let parsed = CueSheetParser.parse(data: data) else { continue }
+                      let parsed = CueSheetParser.parse(data: data) else { unreadSheets.insert(relativePath(for: cueURL)); continue }
                 cue = parsed
                 externalSheets[cueURL.deletingLastPathComponent(), default: []]
                     .append(.init(name: cueURL.lastPathComponent, sheet: parsed))
@@ -1236,7 +1234,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 }
             }
         }
-        return result
+        return (result, unreadSheets)
     }
 
     /// Each CUE sheet's per-track lyric files beside `item`, keyed by the
