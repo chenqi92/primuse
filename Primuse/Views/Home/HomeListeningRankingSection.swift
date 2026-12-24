@@ -394,7 +394,7 @@ struct HomeListeningRankingSection: View {
         let artworkSize: CGFloat = usesPadMetrics ? 128 : heightClass.value(108, compact: 84)
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 16) {
-                ForEach(Array(ranks.prefix(count).enumerated()), id: \.element.id) { position, rank in
+                ForEach(Array(ranks.prefix(count).enumerated()), id: \.element.id) { @Sendable position, rank in LazyItemCell {
                     rankAction(rank) {
                         ListeningRankShelfCard(
                             position: position, title: rankTitle(rank), subtitle: rank.subtitle,
@@ -405,7 +405,7 @@ struct HomeListeningRankingSection: View {
                     }
                     .buttonStyle(.pmPressable)
                     .contextMenu { rankMenu(rank) }
-                }
+                } }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 6)

@@ -38,7 +38,7 @@ struct SpokenWordGainSection: View {
     }
 
     var body: some View {
-        let levelBinding = Binding<Int>(get: { gainDB }, set: { apply($0) })
+        let levelBinding = Binding<Int>(snapshot: gainDB, set: { apply($0) })
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Label("spoken_word_gain", systemImage: "speaker.wave.3")

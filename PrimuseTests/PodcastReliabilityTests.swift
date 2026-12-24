@@ -755,6 +755,16 @@ final class PodcastReliabilityTests: XCTestCase {
         #endif
     }
 
+    #if os(iOS)
+    /// 传感器在后台队列上回调:处理闭包不能带主 actor 隔离,否则第一份数据到达就断言闪退。
+    func testSleepTimerShakeMotionHandlerRunsOffTheMainActor() async {
+        await Task.detached {
+            let handler = SleepTimerShakeExtender.motionHandler { XCTFail("no motion must not extend the timer") }
+            handler(nil, nil)
+        }.value
+    }
+    #endif
+
     func testSleepWakeAutoRewindRewindsSpokenWordOnImmediateResumeAndClearsAfterManualSeek() throws {
         let player = try makePlayer()
         cleanups.append {

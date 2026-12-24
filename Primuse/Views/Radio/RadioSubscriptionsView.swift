@@ -1042,7 +1042,7 @@ struct RadioSubscriptionDetailView: View {
 
             Section {
                 Toggle("radio_subscription_auto_update", isOn: Binding(
-                    get: { subscription.autoUpdates },
+                    snapshot: subscription.autoUpdates,
                     set: { service.setAutoUpdates(id: subscriptionID, $0) }
                 ))
             } footer: {
@@ -1051,7 +1051,7 @@ struct RadioSubscriptionDetailView: View {
 
             Section {
                 Toggle("radio_subscription_groups_as_folders", isOn: Binding(
-                    get: { subscription.usesListGroupsAsFolders },
+                    snapshot: subscription.usesListGroupsAsFolders,
                     set: { service.setUsesListGroupsAsFolders(id: subscriptionID, $0) }
                 ))
             } footer: {

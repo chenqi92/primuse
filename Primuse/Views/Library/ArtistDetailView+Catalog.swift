@@ -151,7 +151,7 @@ enum ArtistAllSongsSorter {
                 sortValues: sortValues
             ) else { return nil }
             guard !Task.isCancelled else { return nil }
-            let byID = Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0) })
+            let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return snapshot.orderedSongIDs.compactMap { byID[$0] }
         }.value
     }
@@ -506,7 +506,7 @@ struct ArtistAllSongsView: View {
             playCountsBySongID: usesPlayCounts ? songPlays.counts : [:],
             downloadedSongIDs: usesDownloaded ? downloadedSongIDs : [],
             sourceNamesByID: usesSources
-                ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0.name) })
+                ? Dictionary(sourcesStore.sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
                 : [:]
         )
         guard let sorted = await ArtistAllSongsSorter.sortOffMainActor(

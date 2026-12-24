@@ -215,7 +215,7 @@ struct SavedTransitionEditor: View {
             // 两首里有一首只有半秒长时没得选,只显示时长。
             if longestLength > SavedSongTransitionPolicy.shortestBlend {
                 Slider(
-                    value: Binding(get: { draft.blendLength }, set: { setLength($0) }),
+                    value: Binding(snapshot: draft.blendLength, set: { setLength($0) }),
                     in: SavedSongTransitionPolicy.shortestBlend...longestLength,
                     step: 0.5
                 )
@@ -341,7 +341,7 @@ private struct SavedTransitionTimeField: View {
             }
             .timeFieldButtonStyle()
             if range.upperBound > range.lowerBound {
-                Slider(value: Binding(get: { clamped(value) }, set: { value = clamped($0) }), in: range, step: 0.1)
+                Slider(value: Binding(snapshot: clamped(value), set: { value = clamped($0) }), in: range, step: 0.1)
             }
         }
     }

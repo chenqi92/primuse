@@ -8,14 +8,14 @@ struct IOSAudioCacheAndPriorityRows: View {
 
     private var priorityBinding: Binding<Bool> {
         Binding(
-            get: { resourcePriority.playbackPriorityEnabled },
+            snapshot: resourcePriority.playbackPriorityEnabled,
             set: { resourcePriority.setPlaybackPriorityEnabled($0) }
         )
     }
 
     private var memoryBinding: Binding<Bool> {
         Binding(
-            get: { resourcePriority.memoryPlaybackEnabled },
+            snapshot: resourcePriority.memoryPlaybackEnabled,
             set: { resourcePriority.setMemoryPlaybackEnabled($0) }
         )
     }
@@ -57,14 +57,14 @@ struct MacAudioPrioritySettingsRows: View {
 
     private var priorityBinding: Binding<Bool> {
         Binding(
-            get: { resourcePriority.playbackPriorityEnabled },
+            snapshot: resourcePriority.playbackPriorityEnabled,
             set: { resourcePriority.setPlaybackPriorityEnabled($0) }
         )
     }
 
     private var memoryBinding: Binding<Bool> {
         Binding(
-            get: { resourcePriority.memoryPlaybackEnabled },
+            snapshot: resourcePriority.memoryPlaybackEnabled,
             set: { resourcePriority.setMemoryPlaybackEnabled($0) }
         )
     }

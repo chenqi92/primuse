@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CoreMotion
 import Foundation
 import PrimuseKit
@@ -45,6 +46,33 @@ final class AudioEngineGraphRegistryTests: XCTestCase {
         XCTAssertNotNil(token)
         XCTAssertNil(released)
     }
+
+    #if os(iOS)
+    /// 手机当麦克风时，通知在系统的线程上发出、引擎随即释放：主线程只收到编号，引擎没有被带过去多留一拍。
+    @MainActor
+    func testMicrophoneReceivesEngineChangesAsIdentifiersOnly() async throws {
+        var changes: [ObjectIdentifier] = []
+        let subscription = KaraokeMicrophone.engineConfigurationChanges().sink { changes.append($0) }
+        defer { subscription.cancel() }
+
+        let (posted, wasReleased) = await Task.detached { () -> (ObjectIdentifier, Bool) in
+            weak var released: AVAudioEngine?
+            let identifier = autoreleasepool {
+                let engine = AVAudioEngine()
+                released = engine
+                NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+                return ObjectIdentifier(engine)
+            }
+            return (identifier, released == nil)
+        }.value
+
+        for _ in 0..<200 where !changes.contains(posted) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(changes.contains(posted))
+        XCTAssertTrue(wasReleased)
+    }
+    #endif
 }
 
 @MainActor

@@ -14,7 +14,7 @@ struct DLNARendererSettingsView: View {
 
     private var selectedRollOff: Binding<DLNAReceiverTrebleRollOff> {
         Binding(
-            get: { DLNAReceiverTrebleRollOff(rawValue: trebleRollOffRaw) ?? .off },
+            snapshot: DLNAReceiverTrebleRollOff(rawValue: trebleRollOffRaw) ?? .off,
             set: { newValue in
                 trebleRollOffRaw = newValue.rawValue
                 renderer.setTrebleRollOff(newValue)

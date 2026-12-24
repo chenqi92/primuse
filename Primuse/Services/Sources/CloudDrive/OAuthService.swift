@@ -209,6 +209,8 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         }
         #else
         return try await withCheckedThrowingContinuation { continuation in
+            // 会话起不来时(没有能挂的窗口等),系统可能既调完成回调、又让 `start()` 返回 false:只认先到的那一个。
+            let reply = WebAuthenticationReply(continuation)
             // The completion closure must NOT inherit `@MainActor` from this
             // type — ASWebAuthenticationSession invokes it on its XPC reply
             // queue (`com.apple.NSXPCConnection.m-user.com.apple.SafariLaunchAgent`),
@@ -216,7 +218,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             // closure is actually running on main. Without `@Sendable`,
             // the runtime trips `_swift_task_checkIsolatedSwift` and the
             // process crashes (SIGTRAP) before the continuation resumes.
-            // `continuation.resume` is itself nonisolated, so running this
+            // `reply.finish` is itself nonisolated, so running this
             // closure on a non-main queue is safe.
             let session = ASWebAuthenticationSession(
                 url: url,
@@ -224,19 +226,19 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             ) { @Sendable callbackURL, error in
                 if let error {
                     if (error as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-                        continuation.resume(throwing: OAuthError.userCancelled)
+                        reply.finish(.failure(OAuthError.userCancelled))
                     } else {
-                        continuation.resume(throwing: OAuthError.authSessionFailed(error.localizedDescription))
+                        reply.finish(.failure(OAuthError.authSessionFailed(error.localizedDescription)))
                     }
                     return
                 }
 
                 guard let callbackURL else {
-                    continuation.resume(throwing: OAuthError.noCallbackURL)
+                    reply.finish(.failure(OAuthError.noCallbackURL))
                     return
                 }
 
-                continuation.resume(returning: callbackURL)
+                reply.finish(.success(callbackURL))
             }
 
             session.presentationContextProvider = self
@@ -244,7 +246,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             self.currentSession = session
 
             if !session.start() {
-                continuation.resume(throwing: OAuthError.authSessionFailed("Failed to start auth session"))
+                reply.finish(.failure(OAuthError.authSessionFailed("Failed to start auth session")))
             }
         }
         #endif
@@ -558,9 +560,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         // ASWebAuthenticationSession calls this on main thread, but we need nonisolated for the protocol
         MainActor.assumeIsolated {
             #if os(iOS)
-            let scenes = UIApplication.shared.connectedScenes
-            let windowScene = scenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene
-            return windowScene?.windows.first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+            return WebAuthenticationReply.presentationWindow ?? ASPresentationAnchor()
             #else
             // macOS: anchor 选取规则（按优先级）——
             // 1. 正在挂着 sheet 的非 sheet 窗口（OAuth sheet 实际的父窗口，
@@ -586,6 +586,32 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             #endif
         }
     }
+}
+
+/// 网页登录会话的一次性回执:完成回调与 `start()` 返回 false 都可能来报结果,后到的丢掉。
+final class WebAuthenticationReply: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, any Error>?
+
+    init(_ continuation: CheckedContinuation<URL, any Error>) { self.continuation = continuation }
+
+    func finish(_ result: Result<URL, any Error>) {
+        let waiting = lock.withLock { () -> CheckedContinuation<URL, any Error>? in
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(with: result)
+    }
+
+    #if os(iOS)
+    /// 登录页挂在哪个窗口上。先只看窗口场景:车机场景也在前台时,别拿到它就当没有窗口。
+    @MainActor
+    static var presentationWindow: UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        return (active + scenes).lazy.compactMap(\.keyWindow).first
+    }
+    #endif
 }
 
 // MARK: - Errors

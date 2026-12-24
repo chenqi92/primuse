@@ -749,7 +749,7 @@ struct ArtistDetailView: View {
                                     albumShelfTile(album, showsPlayCount: showsPlayCount)
                                 }
                                 .buttonStyle(.plain)
-                                .contextMenu { ArtistAlbumActions(album: album, editDate: { editingDate = $0 }) }
+                                .contextMenu { ArtistAlbumActions(album: album, library: library, editDate: { editingDate = $0 }) }
                             }
                         }
                         .padding(.horizontal, 20)
@@ -964,7 +964,7 @@ struct ArtistDetailView: View {
                         }
                         .buttonStyle(.plain)
                         .pmHoverLift()
-                        .contextMenu { ArtistAlbumActions(album: album, editDate: { editingDate = $0 }) }
+                        .contextMenu { ArtistAlbumActions(album: album, library: library, editDate: { editingDate = $0 }) }
                     }
                 }
             }
@@ -1213,7 +1213,7 @@ struct ArtistAlbumsGrid: View {
                     .buttonStyle(.pmPressable)
                     .accessibilityIdentifier("artist.album.\(album.id)")
                     .contextMenu {
-                        ArtistAlbumActions(album: album, editDate: editDate)
+                        ArtistAlbumActions(album: album, library: library, editDate: editDate)
                         LibraryCollectionMenuItems(
                             isLiked: LibraryFavoritesStore.shared.isLiked(album),
                             toggleLike: { LibraryFavoritesStore.shared.toggle(album) },

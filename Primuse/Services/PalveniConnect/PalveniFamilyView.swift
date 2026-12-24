@@ -174,7 +174,7 @@ private struct PalveniFamilyView: View {
                     .disabled(node.locked == nil)
                     if guestNodeID == node.id {
                         ForEach(node.services) { service in
-                            Toggle(isOn: Binding(get: { selectedServices.contains(service.id) }, set: { enabled in
+                            Toggle(isOn: Binding(snapshot: selectedServices.contains(service.id), set: { enabled in
                                 if enabled { selectedServices.insert(service.id) }
                                 else { selectedServices.remove(service.id) }
                             })) {
@@ -391,7 +391,7 @@ private struct PalveniFamilyView: View {
             let image = await Self.qrImage(for: text)
             if !Task.isCancelled { qrCode = image }
         }
-        .onDisappear { qrCode = nil }
+        .onDisappear { qrCode = nil } // crash-pattern: allow image-cleared-on-disappear 邀请页上单独一张二维码,不在列表里
         expiry(expiresAt)
         #if !os(tvOS)
         Button {

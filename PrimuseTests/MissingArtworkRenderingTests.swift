@@ -2,6 +2,7 @@ import ImageIO
 import PrimuseKit
 import SwiftUI
 import XCTest
+import os
 #if os(tvOS)
 @testable import PrimuseTV
 #else
@@ -37,6 +38,32 @@ final class MissingArtworkRenderingTests: XCTestCase {
             }
         }
     }
+
+    #if !os(tvOS)
+    @MainActor private final class ReleaseCounter { var count = 0 }
+
+    /// 惰性列表的边缘行可能在一次布局里移出又移回：不在布局当中清封面（清掉会重新加载、再触发布局，收不住就是主线程
+    /// 死循环），移回来的不清；布局过后仍在屏幕外的才清，连着移出几次也只清一次。
+    func testScrolledOutCoverIsReleasedAfterTheLayoutAndOnlyWhileStillOffscreen() async {
+        let state = CachedArtworkView.DecodedArtworkState()
+        let releases = ReleaseCounter()
+        func nextMainTurn() async {
+            await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
+        }
+        state.releaseAfterLayout { releases.count += 1 }
+        XCTAssertEqual(releases.count, 0, "not during the layout that moved the row out")
+        state.cancelRelease()
+        await nextMainTurn()
+        XCTAssertEqual(releases.count, 0, "the row came back")
+
+        state.releaseAfterLayout { releases.count += 1 }
+        state.cancelRelease()
+        state.releaseAfterLayout { releases.count += 1 }
+        state.releaseAfterLayout { releases.count += 1 }
+        await nextMainTurn()
+        XCTAssertEqual(releases.count, 1)
+    }
+    #endif
 
     func testOptionalCoverFollowsTheSelectedAppIcon() throws {
         try withDefaults { defaults in
@@ -325,6 +352,79 @@ final class MissingArtworkRenderingTests: XCTestCase {
             sourceID: nil, filePath: nil, fileFormat: .mp3))
         let visible = await resolve()
         XCTAssertNotNil(visible)
+    }
+
+    /// 同一张图再存一次不发「封面已缓存」;换了图、或内容被清掉后重新存下才发。
+    func testStoringTheSameCoverAgainDoesNotAnnounceIt() async throws {
+        let store = MetadataAssetStore.shared
+        let id = "same-cover-\(UUID())"
+        defer { store.invalidateCoverCacheSync(forSongID: id) }
+        let notices = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(forName: .primuseArtworkDidCache, object: nil, queue: nil) {
+            if $0.object as? String == id { notices.withLock { $0 += 1 } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        func png(_ color: UIColor) -> Data {
+            UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).pngData { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            }
+        }
+        let red = png(.red)
+        for (data, expected) in [(red, 1), (red, 1), (png(.blue), 2), (red, 3)] {
+            let stored = await store.cacheCover(data, forSongID: id)
+            XCTAssertTrue(stored)
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(notices.withLock { $0 }, expected)
+        }
+        store.invalidateCoverCacheSync(forSongID: id)
+        let restored = await store.cacheCover(red, forSongID: id)
+        XCTAssertTrue(restored)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(notices.withLock { $0 }, 4)
+    }
+
+    /// 后台放导入「音乐」App 的歌:封面解码后比那时的内存上限大,存盘发出的通知曾让封面位作废重来,
+    /// 每一趟又重新存盘、发通知,一直到处理器超限被系统结束(PM-GB4MYV)。
+    func testImportedCoverOverTheMemoryBudgetSettlesInsteadOfReloadingForever() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.session.role == .windowApplication })
+        let store = MetadataAssetStore.shared
+        let itemID = "imported-\(UUID().uuidString)"
+        let songID = AppleMusicLibraryService.primuseSongID(forItemID: itemID)
+        let importedKey = AppleMusicLibraryService.importedArtworkCacheKey(songID: songID)
+        let cover = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96)).pngData { context in
+            UIColor.green.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 96, height: 96))
+        }
+        await store.cacheCover(cover, forSongID: importedKey)
+        CachedArtworkView.applyDecodedImageBudget(1, purge: true)
+        let notices = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(forName: .primuseArtworkDidCache, object: nil, queue: nil) {
+            if $0.object as? String == songID { notices.withLock { $0 += 1 } }
+        }
+        var resolved = false
+        let view = CachedArtworkView(coverRef: nil, songID: songID, size: 60, cornerRadius: 0,
+                                     sourceID: AppleMusicLibraryIdentity.sourceID, filePath: itemID, fileFormat: .aac,
+                                     onResolutionChange: { resolved = $0 })
+            .environment(AppServices.shared.sourceManager)
+            .environment(AppServices.shared.musicLibrary)
+            .frame(width: 60, height: 60)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            NotificationCenter.default.removeObserver(observer)
+            for key in [songID, importedKey] { store.invalidateCoverCacheSync(forSongID: key) }
+            CachedArtworkView.applyDecodedImageBudget(DecodedImageCacheBudget.foregroundLimit(for: .artworkViews), purge: false)
+        }
+        for _ in 0..<100 where !resolved { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(resolved, "the imported cover never appeared")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertLessThanOrEqual(notices.withLock { $0 }, 1)
     }
 
     func testPlaceholderAndResolvedCoverRemainStableAcrossNetworkAndCacheSignals() async throws {

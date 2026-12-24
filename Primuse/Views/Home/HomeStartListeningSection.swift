@@ -313,9 +313,9 @@ struct StartListeningShelf: View {
                 ),
                 spacing: 10
             ) {
-                ForEach(items) { item in
+                ForEach(items) { @Sendable item in LazyItemCell {
                     card(item)
-                }
+                } }
                 // 没有标题栏时「全部」就在这一行的末尾。
                 if !showsTitle { allIntentsCard }
             }
@@ -487,11 +487,11 @@ struct StartListeningShelf: View {
                         ),
                         spacing: 10
                     ) {
-                        ForEach(0..<(4 * max(1, rows)), id: \.self) { _ in
+                        ForEach(0..<(4 * max(1, rows)), id: \.self) { @Sendable _ in LazyItemCell {
                             RoundedRectangle(cornerRadius: ListeningIntentCard.cornerRadius, style: .continuous)
                                 .fill(ListeningIntentCard.neutralSurface)
                                 .frame(width: ListeningIntentCard.size.width, height: ListeningIntentCard.size.height)
-                        }
+                        } }
                     }
                     .padding(.horizontal, horizontalInset)
                     .padding(.vertical, 2)
@@ -1348,7 +1348,7 @@ struct PersonalIntentsFooter: View {
             }
             HStack(spacing: 12) {
                 Toggle(isOn: Binding(
-                    get: { service.isAICurationEnabled },
+                    snapshot: service.isAICurationEnabled,
                     set: { enabled in pmWithAnimation(.list) { service.setAICurationEnabled(enabled) } }
                 )) {
                     Text("listening_intent_ai_toggle")

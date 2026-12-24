@@ -3179,7 +3179,7 @@ struct LyricsEditorView: View {
             }
 
             Slider(
-                value: Binding(get: { pendingShift }, set: { applyShift($0) }),
+                value: Binding(snapshot: pendingShift, set: { applyShift($0) }),
                 in: -max(maxBackward, 0.01)...10
             )
 

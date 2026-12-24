@@ -426,7 +426,7 @@ struct HomeFreeformSliceDetailView: View {
         var materialized: [Song] = []
         if let reader = PlaybackCatalogAccess.reader(for: library),
            let fetched = try? await reader.songs(ids: boundedSongIDs, visibility: .visible) {
-            let byID: [String: Song] = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
+            let byID: [String: Song] = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             materialized = boundedSongIDs.compactMap { byID[$0] }
         } else {
             materialized = boundedSongIDs.compactMap { library.visibleSong(id: $0) }
@@ -444,7 +444,7 @@ struct HomeFreeformSliceDetailView: View {
             let cappedAlbumIDs = Array(orderedAlbumIDs.prefix(120))
             if let reader = PlaybackCatalogAccess.reader(for: library),
                let fetched = try? await reader.read({ try $0.albums(visibleIDs: cappedAlbumIDs) }) {
-                let byID = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
+                let byID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 loadedAlbums = cappedAlbumIDs.compactMap { byID[$0] }
             }
         }

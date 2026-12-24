@@ -900,9 +900,7 @@ private struct LibraryDisplaySettingsView: View {
 
     private var defaultFlatBrowseBinding: Binding<Bool> {
         Binding(
-            get: {
-                LibrarySongBrowseMode(rawValue: libraryBrowseModeRawValue) == .flat
-            },
+            snapshot: LibrarySongBrowseMode(rawValue: libraryBrowseModeRawValue) == .flat,
             set: { isEnabled in
                 libraryBrowseModeRawValue = LibrarySongBrowseModePreference
                     .mode(flatViewEnabled: isEnabled)
@@ -1113,10 +1111,8 @@ private struct LibraryDisplaySettingsView: View {
 
     private func visibilityBinding(for section: LibrarySection) -> Binding<Bool> {
         Binding(
-            get: {
-                !LibraryDisplayConfiguration.decodeHiddenSections(hiddenSectionsRawValue)
-                    .contains(section)
-            },
+            snapshot: !LibraryDisplayConfiguration.decodeHiddenSections(hiddenSectionsRawValue)
+                .contains(section),
             set: { isVisible in
                 var hidden = LibraryDisplayConfiguration.decodeHiddenSections(
                     hiddenSectionsRawValue
@@ -1214,7 +1210,7 @@ private struct StandaloneArtworkSources: View {
             Spacer(minLength: 8)
 
             Toggle("", isOn: Binding(
-                get: { endpoint.isEnabled && AnimatedArtworkPreferences.shared.isMotionArtworkServiceOn },
+                snapshot: endpoint.isEnabled && AnimatedArtworkPreferences.shared.isMotionArtworkServiceOn,
                 set: { AnimatedArtworkPreferences.shared.setStandaloneEndpoint(endpoint.id, enabled: $0) }
             ))
             .labelsHidden()
@@ -1408,7 +1404,7 @@ struct MetadataScrapingView: View {
                         }
 
                         Toggle("", isOn: Binding(
-                            get: { scraperSettings.isSourceEnabled(source) },
+                            snapshot: scraperSettings.isSourceEnabled(source),
                             set: { scraperSettings.setSourceEnabled($0, id: source.id) }
                         ))
                         .labelsHidden()
@@ -1722,7 +1718,7 @@ struct MetadataScrapingView: View {
     /// 打开前先说清代价(整首重传、覆盖原注释),关掉不用问。
     private var insightCommentSelection: Binding<Bool> {
         Binding(
-            get: { insightCommentEnabled },
+            snapshot: insightCommentEnabled,
             set: { newValue in
                 if newValue {
                     confirmsInsightComment = true
@@ -1740,7 +1736,7 @@ struct MetadataScrapingView: View {
     /// 和歌词一样：往更深处走之前先确认代价，往回退不用问。
     private var coverEmbeddingSelection: Binding<CoverEmbeddingMode> {
         Binding(
-            get: { currentCoverEmbeddingMode },
+            snapshot: currentCoverEmbeddingMode,
             set: { newValue in
                 let current = currentCoverEmbeddingMode
                 guard newValue != current else { return }
@@ -1785,7 +1781,7 @@ struct MetadataScrapingView: View {
     /// 确认过再切；往回退不用问。
     private var lyricsEmbeddingSelection: Binding<LyricsEmbeddingMode> {
         Binding(
-            get: { currentLyricsEmbeddingMode },
+            snapshot: currentLyricsEmbeddingMode,
             set: { newValue in
                 let current = currentLyricsEmbeddingMode
                 guard newValue != current else { return }
@@ -2438,7 +2434,7 @@ struct PlaybackSettingsView: View {
                         Text("medley_prefers_playback_range_hint")
                     }
                 }
-                Toggle("medley_data_prompt_toggle", isOn: Binding(get: { !medleyDataPromptDisabled }, set: { medleyDataPromptDisabled = !$0 }))
+                Toggle("medley_data_prompt_toggle", isOn: Binding(snapshot: !medleyDataPromptDisabled, set: { medleyDataPromptDisabled = !$0 }))
             } header: {
                 SettingsInfoHeader("medley_title") {
                     Text("medley_settings_footer")
@@ -2932,7 +2928,7 @@ struct StorageManagementView: View {
             Section {
                 Toggle(
                     isOn: Binding(
-                        get: { sourceManager.isGlobalOfflineMode },
+                        snapshot: sourceManager.isGlobalOfflineMode,
                         set: { sourceManager.setGlobalOfflineMode($0) }
                     )
                 ) {
@@ -3031,7 +3027,7 @@ struct StorageManagementView: View {
                     .settingsAnchor("storage.motionCoverICloudSync")
 
                 Picker("artwork_store_limit", selection: Binding(
-                    get: { Int64(artworkStoreLimit) },
+                    snapshot: Int64(artworkStoreLimit),
                     set: { artworkStoreLimit = Int($0) }
                 )) {
                     ForEach(

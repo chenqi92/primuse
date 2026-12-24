@@ -250,7 +250,7 @@ struct ThemeColorSections: View {
             .settingsAnchor("appearance.themeMode")
 
             Section {
-                LazyVGrid(columns: columns, spacing: 18) {
+                LazyVGrid(columns: columns, spacing: 18) { // crash-pattern: allow lazy-grid-in-list 色板是写死的十几格、一次就排完,不会来回估高
                     ForEach(ThemeColorSettings.swatches) { swatch in
                         ThemeSwatchCell(
                             swatch: swatch,
@@ -885,7 +885,7 @@ struct ListeningSpaceColorSettingsView: View {
             }
 
             Section {
-                LazyVGrid(columns: columns, spacing: 18) {
+                LazyVGrid(columns: columns, spacing: 18) { // crash-pattern: allow lazy-grid-in-list 色板是写死的十几格、一次就排完,不会来回估高
                     ForEach(ThemeColorSettings.swatches) { swatch in
                         ThemeSwatchCell(swatch: swatch, isSelected: choice.fixedHex == swatch.id) {
                             custom = ThemeColorSettings.hsb(fromHex: swatch.id)

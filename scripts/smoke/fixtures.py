@@ -233,6 +233,8 @@ def artwork_lifetime(output):
         observable = re.search(r'@Observable\s+(?:fileprivate )?final class DecodedArtworkState', owner)
         state += block(source, 'private var image:') + ('\n@MainActor @Observable\n' if observable else '\n@MainActor\n')
         state += block(owner, holder)
+        if holder + ': ReleaseAfterLayout' in owner:
+            state += '\n@MainActor\n' + block(owner, 'class ReleaseAfterLayout')
     else:
         state = '@State private var image: PlatformImage?'
     fixture = fixture.replace('/* PRODUCTION_IMAGE_STATE */', state)

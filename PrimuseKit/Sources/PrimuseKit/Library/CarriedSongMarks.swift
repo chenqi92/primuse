@@ -168,7 +168,7 @@ public enum CarriedSongMarksPolicy {
         let kept = result.values
             .sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
             .prefix(max(0, limit))
-        return Dictionary(uniqueKeysWithValues: kept.map { ($0.id, $0) })
+        return Dictionary(kept.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// 还回去时评分与评论怎么定：目标歌自己已有的不动（那是用户对这一份的判断），

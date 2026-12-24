@@ -308,8 +308,9 @@ struct HomeFreeformSectionStyleRenderer: View {
     private var colorBlocksView: some View {
         let cols = usesWideMetrics ? max(block.columnCount, 3) : block.columnCount
         let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(2, cols))
+        // Mac 首页是懒加载列表,这几种样式嵌在里面,格子都走 `LazyItemCell`。
         return LazyVGrid(columns: gridColumns, spacing: 10) {
-            ForEach(Array(resolved.items.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(resolved.items.enumerated()), id: \.element.id) { @Sendable index, item in LazyItemCell {
                 PMScrollingButton {
                     onActivateItem(item)
                 } label: {
@@ -317,7 +318,7 @@ struct HomeFreeformSectionStyleRenderer: View {
                 }
                 .contextMenu { itemContextMenu(item) }
                 .accessibilityIdentifier("home.freeform.item.\(item.id)")
-            }
+            } }
         }
         .padding(.horizontal, horizontalInset)
     }
@@ -393,7 +394,7 @@ struct HomeFreeformSectionStyleRenderer: View {
         let cols = usesWideMetrics ? max(block.columnCount, 2) : block.columnCount
         let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, cols))
         return LazyVGrid(columns: gridColumns, spacing: 8) {
-            ForEach(resolved.items) { item in
+            ForEach(resolved.items) { @Sendable item in LazyItemCell {
                 PMScrollingButton {
                     onActivateItem(item)
                 } label: {
@@ -401,7 +402,7 @@ struct HomeFreeformSectionStyleRenderer: View {
                 }
                 .contextMenu { itemContextMenu(item) }
                 .accessibilityIdentifier("home.freeform.item.\(item.id)")
-            }
+            } }
         }
         .padding(.horizontal, horizontalInset)
     }
@@ -512,7 +513,7 @@ struct HomeFreeformSectionStyleRenderer: View {
                 rows: Array(repeating: GridItem(.fixed(58), spacing: 8, alignment: .top), count: rowCount),
                 spacing: 10
             ) {
-                ForEach(resolved.items) { item in
+                ForEach(resolved.items) { @Sendable item in LazyItemCell {
                     PMScrollingButton {
                         onActivateItem(item)
                     } label: {
@@ -521,7 +522,7 @@ struct HomeFreeformSectionStyleRenderer: View {
                     }
                     .contextMenu { itemContextMenu(item) }
                 .accessibilityIdentifier("home.freeform.item.\(item.id)")
-                }
+                } }
             }
             .padding(.horizontal, horizontalInset)
         }
@@ -575,7 +576,7 @@ struct HomeFreeformSectionStyleRenderer: View {
                 rows: Array(repeating: GridItem(.fixed(cellHeight), spacing: 14, alignment: .top), count: rowCount),
                 spacing: 14
             ) {
-                ForEach(resolved.items) { item in
+                ForEach(resolved.items) { @Sendable item in LazyItemCell {
                     PMScrollingButton {
                         onActivateItem(item)
                     } label: {
@@ -583,7 +584,7 @@ struct HomeFreeformSectionStyleRenderer: View {
                     }
                     .contextMenu { itemContextMenu(item) }
                 .accessibilityIdentifier("home.freeform.item.\(item.id)")
-                }
+                } }
             }
             .padding(.horizontal, horizontalInset)
         }
@@ -619,7 +620,7 @@ struct HomeFreeformSectionStyleRenderer: View {
             Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: max(2, block.columnCount))
         }
         return LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
-            ForEach(resolved.items) { item in
+            ForEach(resolved.items) { @Sendable item in LazyItemCell {
                 PMScrollingButton {
                     onActivateItem(item)
                 } label: {
@@ -648,7 +649,7 @@ struct HomeFreeformSectionStyleRenderer: View {
                 }
                 .contextMenu { itemContextMenu(item) }
                 .accessibilityIdentifier("home.freeform.item.\(item.id)")
-            }
+            } }
         }
         .padding(.horizontal, horizontalInset)
     }
@@ -665,10 +666,10 @@ struct HomeFreeformSectionStyleRenderer: View {
             let bannerWidth: CGFloat = usesWideMetrics ? 380 : 318
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
-                    ForEach(items) { item in
+                    ForEach(items) { @Sendable item in LazyItemCell {
                         heroBannerCard(item)
                             .frame(width: bannerWidth)
-                    }
+                    } }
                 }
                 .padding(.horizontal, horizontalInset)
             }
@@ -776,9 +777,9 @@ struct HomeFreeformSectionStyleRenderer: View {
             let cardWidth: CGFloat = block.coverSize == .small ? 186 : 220
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 14) {
-                    ForEach(items) { item in
+                    ForEach(items) { @Sendable item in LazyItemCell {
                         itemCollageTile(item, width: cardWidth)
-                    }
+                    } }
                 }
                 .padding(.horizontal, horizontalInset)
             }

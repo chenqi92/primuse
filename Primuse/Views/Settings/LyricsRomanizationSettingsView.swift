@@ -96,13 +96,11 @@ struct LyricsRomanizationSettingsSection: View {
     /// 这个地区不提供的方式按本机显示（存下的选择不动，换了地区还在）。
     private var displayedMethod: Binding<LyricRomanizationMethod> {
         Binding(
-            get: {
-                LyricRomanizationMethodPolicy.effectiveMethod(
-                    settings.method,
-                    region: intelligence.regionAvailability.context.region,
-                    exposesIntelligentServices: intelligence.shouldExposeRemoteConfiguration
-                )
-            },
+            snapshot: LyricRomanizationMethodPolicy.effectiveMethod(
+                settings.method,
+                region: intelligence.regionAvailability.context.region,
+                exposesIntelligentServices: intelligence.shouldExposeRemoteConfiguration
+            ),
             set: { settings.method = $0 }
         )
     }
@@ -117,7 +115,7 @@ struct LyricsRomanizationLanguagesView: View {
             Section {
                 ForEach(LyricRomanizationLanguage.allCases, id: \.self) { language in
                     Toggle(isOn: Binding(
-                        get: { settings.isLanguageEnabled(language) },
+                        snapshot: settings.isLanguageEnabled(language),
                         set: { settings.setLanguage(language, enabled: $0) }
                     )) {
                         VStack(alignment: .leading, spacing: 2) {

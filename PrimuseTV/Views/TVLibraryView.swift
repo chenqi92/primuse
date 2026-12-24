@@ -1118,7 +1118,7 @@ struct TVArtistDetailView: View {
             ArtistReleaseSelection(section: shelf.kind, albums: shelf.albums, library: store.library) { visible in
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 18) {
-                        ForEach(visible) { album in albumCard(album, in: shelf.kind) }
+                        ForEach(visible) { @Sendable album in LazyItemCell { albumCard(album, in: shelf.kind) } }
                     }
                     // 给首尾卡片的焦点放大和描边留出地方。
                     .padding(24)

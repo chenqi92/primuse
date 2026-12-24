@@ -61,7 +61,7 @@ struct ScrapeRulesEditor: View {
     private func fieldEditor(_ field: ScrapeField) -> some View {
         let sources = settings.sources.filter { field.isSupported(by: $0.type) && $0.isEnabled }
         let preferredSource = Binding<String?>(
-            get: { sources.first { $0.type.rawValue == settings.fieldRules[field].preferredSource }?.type.rawValue },
+            snapshot: sources.first { $0.type.rawValue == settings.fieldRules[field].preferredSource }?.type.rawValue,
             set: { settings.fieldRules[field].preferredSource = $0 }
         )
         return Form {

@@ -26,6 +26,16 @@ final class ScrapeReviewStreamingTests: XCTestCase {
         return catalog
     }
 
+    /// 标签里读出来的时长可能是离谱的数：「当前」那一项不显示时长，不能在换算成毫秒时闪退。
+    func testContextLeavesOutADurationThatDoesNotFit() {
+        var song = song
+        XCTAssertEqual(ScrapeReviewContext(song: song).durationMs, 180_000)
+        for duration in [1e30, .infinity, .nan, 0] {
+            song.duration = duration
+            XCTAssertNil(ScrapeReviewContext(song: song).durationMs)
+        }
+    }
+
     func testLaterResultsKeepTheUsersChoiceAndMoveOnlyUneditedPicks() throws {
         let settings = ScraperSettings(sources: [apple])
         let session = ScrapeReviewSession(manager: ScraperManager(), settings: settings, title: "Copper Sky", artist: "North Quay")

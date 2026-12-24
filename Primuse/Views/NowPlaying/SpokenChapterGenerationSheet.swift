@@ -99,7 +99,7 @@ struct SpokenChapterGenerationSheet: View {
                 }
                 if let record {
                     Section {
-                        Toggle(LocalizedStringKey(record.origin == .imported ? "chapter_import_use" : "chapter_generation_use"), isOn: Binding(get: { record.isEnabled }, set: { enabled in
+                        Toggle(LocalizedStringKey(record.origin == .imported ? "chapter_import_use" : "chapter_generation_use"), isOn: Binding(snapshot: record.isEnabled, set: { enabled in
                             updateRecord { $0.isEnabled = enabled }
                         }))
                         .accessibilityIdentifier("chapters.saved.enabled")

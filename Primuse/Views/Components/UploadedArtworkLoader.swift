@@ -143,19 +143,26 @@ private struct UploadedArtworkVisibilityModifier: ViewModifier {
     let isTracked: Bool
     let onChange: (Bool) -> Void
     @Environment(\.tracksArtworkScrollVisibility) private var tracksScrollVisibility
+    @State private var release = CachedArtworkView.DecodedArtworkState()
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        content
-            .onAppear { onChange(true) }
-            .onDisappear { onChange(false) }
+        visible(content)
             .if(isTracked && tracksScrollVisibility) { view in
                 view.onScrollVisibilityChange(threshold: 0.01) { onChange($0) }
             }
         #else
-        content
-            .onAppear { onChange(true) }
-            .onDisappear { onChange(false) }
+        visible(content)
         #endif
+    }
+
+    /// 同封面视图：当场改可见状态会在一次布局里再次触发布局，等本轮布局结束、行仍在屏幕外才放。
+    private func visible(_ content: Content) -> some View {
+        content
+            .onAppear {
+                release.cancelRelease()
+                onChange(true)
+            }
+            .onDisappear { release.releaseAfterLayout { onChange(false) } }
     }
 }

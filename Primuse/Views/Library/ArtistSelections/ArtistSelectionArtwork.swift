@@ -257,6 +257,7 @@ private struct ArtistSelectionSavedImages: View {
         let source: Source
         let select: (Source) -> Void
         @State private var thumbnail: CGImage?
+        @State private var release = ReleaseAfterLayout()
         private let size = ArtistSelectionLayout.thumbnail * 1.5
 
         var body: some View {
@@ -279,7 +280,8 @@ private struct ArtistSelectionSavedImages: View {
                 }.value
                 if !Task.isCancelled { thumbnail = image }
             }
-            .onDisappear { thumbnail = nil }
+            .onAppear { release.cancelRelease() }
+            .onDisappear { release.releaseAfterLayout { thumbnail = nil } }
         }
     }
 }

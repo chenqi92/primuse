@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import PrimuseKit
 import Synchronization
@@ -191,8 +192,16 @@ final class KaraokeMicrophone {
     }
 
     #if os(iOS)
-    func remoteInputNeedsRestart(changedEngine: AVAudioEngine?) -> Bool {
-        guard usesLiveInput, let engine, changedEngine == nil || changedEngine === engine else { return false }
+    /// 音频引擎配置变了,在主线程上报是哪一个。系统在自己的线程上发通知,引擎可能正在释放,所以当场只取编号,
+    /// 不把引擎带到主线程;`nonisolated` 是因为取编号的闭包就在系统的线程上跑。
+    nonisolated static func engineConfigurationChanges() -> some Publisher<ObjectIdentifier, Never> {
+        NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange)
+            .compactMap { ($0.object as? AVAudioEngine).map { ObjectIdentifier($0) } }
+            .receive(on: DispatchQueue.main)
+    }
+
+    func remoteInputNeedsRestart(changedEngine: ObjectIdentifier?) -> Bool {
+        guard usesLiveInput, let engine, changedEngine == nil || changedEngine == ObjectIdentifier(engine) else { return false }
         return !engine.isRunning || AVAudioSession.sharedInstance().sampleRate != sampleRate
             || engine.inputNode.outputFormat(forBus: 0).sampleRate != sampleRate
     }

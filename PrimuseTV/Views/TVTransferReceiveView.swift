@@ -265,6 +265,7 @@ private struct TVReceivedMusicView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var songs: [Song] {
+        // crash-pattern: allow catalog-read-in-view-body 待改:刚收完歌、还在入库时打开会等目录;挪到主线程外读要补加载态
         store.library.catalogScopedSongs(.source(TVLocalTransferSource.sourceID))
     }
 

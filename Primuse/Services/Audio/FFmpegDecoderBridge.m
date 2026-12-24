@@ -1083,6 +1083,11 @@ static int FFmpegStreamAVIORead(void *opaque, uint8_t *buf, int buf_size) {
         FFmpegAudioReadResult *ended = [[FFmpegAudioReadResult alloc] init];
         return ended;
     }
+    // DTS、TrueHD 这类跳转要重新打开文件;文件已经没了、打不开时解码器是关着的,读下去就是空指针。
+    if (!_formatContext || !_codecContext || !_packet || !_frame) {
+        if (error) *error = FFmpegError(AVERROR(EINVAL), @"The decoder is closed");
+        return nil;
+    }
 
     FFmpegBeginInterruptibleOperation(&_interruptState, _ioTimeoutNanos);
     while (YES) {

@@ -198,7 +198,7 @@ struct SmartNudgeSettingsSection: View {
             if center.isEnabled {
                 ForEach(SmartNudgeKind.allCases, id: \.self) { kind in
                     Toggle(isOn: Binding(
-                        get: { center.isKindEnabled(kind) },
+                        snapshot: center.isKindEnabled(kind),
                         set: { center.setKind(kind, enabled: $0) }
                     )) {
                         Label(LocalizedStringKey(kind.settingsTitleKey), systemImage: kind.systemImage)

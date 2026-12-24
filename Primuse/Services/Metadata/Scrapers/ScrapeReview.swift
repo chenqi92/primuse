@@ -60,7 +60,7 @@ struct ScrapeReviewContext: Sendable, Equatable {
 
     /// 资料库里这首歌现在的样子，「当前」那一项用。
     init(song: Song) {
-        let milliseconds: Int? = song.duration > 0 && song.duration.isFinite ? Int((song.duration * 1000).rounded()) : nil
+        let milliseconds: Int? = song.duration > 0 ? Int(exactly: (song.duration * 1000).rounded()) : nil
         self.init(title: song.title, artist: song.artistName, album: song.albumTitle, year: song.year, durationMs: milliseconds)
     }
 

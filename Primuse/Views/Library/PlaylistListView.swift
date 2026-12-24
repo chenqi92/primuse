@@ -924,6 +924,28 @@ struct PlaylistListView: View {
         }
     }
 
+    @ViewBuilder
+    private func macPlaylistCard(_ playlist: Playlist) -> some View {
+        if isManagingPlaylists {
+            playlistCard(playlist)
+                .overlay(alignment: .topTrailing) {
+                    SongSelectionCheckmark(isSelected: playlistSelection.contains(playlist.id))
+                        .padding(10)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if playlistSelection.contains(playlist.id) { playlistSelection.remove(playlist.id) }
+                    else { playlistSelection.insert(playlist.id) }
+                }
+        } else {
+            NavigationLink(value: playlist) { playlistCard(playlist) }
+                .buttonStyle(.plain)
+                .contextMenu { playlistContextMenu(for: playlist) }
+                .pmHoverLift()
+        }
+    }
+
+    /// 网格嵌在页面的 LazyVStack 里,异步渲染帧会在别的线程上现建格子,这几处都走 `LazyItemCell`。
     private func macGroupedPlaylists(_ groups: [GroupSection]) -> some View {
         ForEach(groups) { section in
             VStack(alignment: .leading, spacing: 10) {
@@ -931,28 +953,8 @@ struct PlaylistListView: View {
                     .font(.subheadline.weight(.semibold))
                 if visibleExpandedGroupID == section.id {
                     LazyVGrid(columns: macPlaylistGridColumns, alignment: .leading, spacing: 12) {
-                        ForEach(section.playlists) { playlist in
-                            if isManagingPlaylists {
-                                playlistCard(playlist)
-                                    .overlay(alignment: .topTrailing) {
-                                        SongSelectionCheckmark(isSelected: playlistSelection.contains(playlist.id))
-                                            .padding(10)
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if playlistSelection.contains(playlist.id) { playlistSelection.remove(playlist.id) }
-                                        else { playlistSelection.insert(playlist.id) }
-                                    }
-                            } else {
-                                NavigationLink(value: playlist) { playlistCard(playlist) }
-                                    .buttonStyle(.plain)
-                                    .contextMenu { playlistContextMenu(for: playlist) }
-                                    .pmHoverLift()
-                            }
-                        }
-                        ForEach(section.smartPlaylists) { smart in
-                            macSmartPlaylistCard(smart)
-                        }
+                        ForEach(section.playlists) { @Sendable playlist in LazyItemCell { macPlaylistCard(playlist) } }
+                        ForEach(section.smartPlaylists) { @Sendable smart in LazyItemCell { macSmartPlaylistCard(smart) } }
                     }
                     if section.count == 0 {
                         Text("no_playlists").foregroundStyle(.secondary)
@@ -1013,8 +1015,8 @@ struct PlaylistListView: View {
                                 alignment: .leading,
                                 spacing: 12
                             ) {
-                                ForEach(sections.ungroupedAISmartPlaylists) { smart in
-                                    macSmartPlaylistCard(smart)
+                                ForEach(sections.ungroupedAISmartPlaylists) { @Sendable smart in
+                                    LazyItemCell { macSmartPlaylistCard(smart) }
                                 }
                             }
                         }
@@ -1029,8 +1031,8 @@ struct PlaylistListView: View {
                                 alignment: .leading,
                                 spacing: 12
                             ) {
-                                ForEach(sections.ungroupedRuleSmartPlaylists) { smart in
-                                    macSmartPlaylistCard(smart)
+                                ForEach(sections.ungroupedRuleSmartPlaylists) { @Sendable smart in
+                                    LazyItemCell { macSmartPlaylistCard(smart) }
                                 }
                             }
                         }
@@ -1046,33 +1048,8 @@ struct PlaylistListView: View {
                                 alignment: .leading,
                                 spacing: 12
                             ) {
-                                ForEach(sections.ungroupedPlaylists) { playlist in
-                                    if isManagingPlaylists {
-                                        playlistCard(playlist)
-                                            .overlay(alignment: .topTrailing) {
-                                                SongSelectionCheckmark(
-                                                        isSelected: playlistSelection.contains(playlist.id)
-                                                    )
-                                                    .padding(10)
-                                            }
-                                            .contentShape(Rectangle())
-                                            .onTapGesture {
-                                                if playlistSelection.contains(playlist.id) {
-                                                    playlistSelection.remove(playlist.id)
-                                                } else {
-                                                    playlistSelection.insert(playlist.id)
-                                                }
-                                            }
-                                    } else {
-                                        NavigationLink(value: playlist) {
-                                            playlistCard(playlist)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .contextMenu {
-                                            playlistContextMenu(for: playlist)
-                                        }
-                                        .pmHoverLift()
-                                    }
+                                ForEach(sections.ungroupedPlaylists) { @Sendable playlist in
+                                    LazyItemCell { macPlaylistCard(playlist) }
                                 }
                             }
                         }

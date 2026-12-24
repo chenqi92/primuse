@@ -137,6 +137,7 @@ struct HomeFreeformBlockEditorSheet: View {
         let supported = HomeFreeformPolicy.supportedStyles(for: activeSource)
         if !supported.isEmpty {
             Section(HomeFreeformText.string("home_freeform_section_style")) {
+                // crash-pattern: allow lazy-grid-in-list 最多八种样式、一次就排完,不会来回估高
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
                     spacing: 10
@@ -383,6 +384,7 @@ struct HomeFreeformBlockEditorSheet: View {
     }
 
     private func tagBucketWrap(field: HomeFreeformTagField, buckets: [LibraryFreeformTagBucket]) -> some View {
+        // crash-pattern: allow lazy-grid-in-list 最多二十四格、每格都是一行字一样高,估高和实际一致
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
             ForEach(buckets.prefix(24)) { bucket in
                 let isSelected: Bool = {
@@ -467,7 +469,7 @@ struct HomeFreeformBlockEditorSheet: View {
 
                     if rule.field == .isFavorite {
                         Toggle(String(localized: "playlist_liked_name"), isOn: Binding(
-                            get: { rule.value == "true" },
+                            snapshot: rule.value == "true",
                             set: {
                                 rule.value = $0 ? "true" : "false"
                                 syncCustomRuleSource()

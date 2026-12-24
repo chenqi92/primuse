@@ -407,7 +407,7 @@ struct ListeningShareImportView: View {
     }
 
     private func selected(_ index: Int, in set: Binding<Set<Int>>) -> Binding<Bool> {
-        Binding(get: { set.wrappedValue.contains(index) }, set: { selected in
+        Binding(snapshot: set.wrappedValue.contains(index), set: { selected in
             if selected { set.wrappedValue.insert(index) } else { set.wrappedValue.remove(index) }
         })
     }

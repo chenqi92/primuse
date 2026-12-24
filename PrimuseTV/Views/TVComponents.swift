@@ -900,14 +900,13 @@ extension View {
 /// 遥控器只能一行一行挪焦点,所以一次把整份列表交给 `ForEach` 没有任何收益:
 /// 焦点引擎要为每一行建立候选并参与每次方向键的几何搜索,行数上千时上下键
 /// 和 Menu 键会一起失去响应。这里先渲染一页,焦点挪到末尾附近再续下一页,
-/// 行数上限与续页距离见 `TVLongListPagingPolicy`。
+/// 行数上限与续页距离见 `TVLongListPagingPolicy`。它常嵌在页面自己的懒加载列表里,行由 `lazyCells` 建。
 ///
 /// `row` 拿到的第三个参数必须接到行自身的焦点回调上(`TVFocusButton` 的
 /// `onFocusChanged`),否则焦点走到已渲染的末尾就再也续不上页。
-struct TVPagedList<Item, ID: Hashable, Row: View>: View {
-    private struct Entry: Identifiable {
+struct TVPagedList<Item: Sendable, ID: Hashable & Sendable, Row: View>: View {
+    private struct Entry: Identifiable, Sendable {
         let id: ID
-        let index: Int
         let item: Item
     }
 
@@ -941,15 +940,13 @@ struct TVPagedList<Item, ID: Hashable, Row: View>: View {
     var body: some View {
         let total = items.count
         let shown = TVLongListPagingPolicy.clamped(limit: renderedRowCount, totalCount: total)
-        let entries = items.prefix(shown).enumerated().map {
-            Entry(id: $1[keyPath: id], index: $0, item: $1)
-        }
+        let entries = items.prefix(shown).map { Entry(id: $0[keyPath: id], item: $0) }
         LazyVStack(alignment: alignment, spacing: spacing) {
-            ForEach(entries) { entry in
-                row(entry.index, entry.item) { focused in
+            lazyCells(entries) { index, entry in
+                row(index, entry.item) { focused in
                     guard focused else { return }
                     renderedRowCount = TVLongListPagingPolicy.limit(
-                        after: shown, focusedRow: entry.index, totalCount: total
+                        after: shown, focusedRow: index, totalCount: total
                     )
                 }
             }

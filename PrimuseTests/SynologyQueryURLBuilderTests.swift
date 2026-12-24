@@ -385,3 +385,57 @@ private actor AudioStationPlaylistHTTPFixture {
         }
     }
 }
+
+final class AudioStationSessionLifetimeTests: XCTestCase {
+    /// 「检测连接」取消后,登录任务还在后台解析 QuickConnect 线路,连接器这时已经放掉。
+    /// 解析完再发的请求要被拒绝;拿连接器关掉的会话去建任务会直接闪退。
+    func testReleasingTheSourceWhileItsRouteResolvesRejectsTheLateSignInRequest() async throws {
+        let (resolving, beginResolving) = AsyncStream<Void>.makeStream()
+        let (route, resolveRoute) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        weak var releasedSource: SynologyAudioStationSource?
+        let connect: Task<Void, Error>
+        do {
+            let source = Self.source(resolving: beginResolving, route: route, released: release)
+            releasedSource = source
+            connect = Task { try await source.connect() }
+        }
+        for await _ in resolving { break }
+        connect.cancel()
+        _ = await connect.result
+        for _ in 0..<300 where releasedSource != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(releasedSource, "The pending sign-in must not keep the source alive")
+
+        resolveRoute.finish()
+        let signInEnded = expectation(description: "The late sign-in ends without sending a request")
+        let observer = Task {
+            for await _ in released { break }
+            signInEnded.fulfill()
+        }
+        await fulfillment(of: [signInEnded], timeout: 5)
+        observer.cancel()
+    }
+
+    private static func source(
+        resolving: AsyncStream<Void>.Continuation, route: AsyncStream<Void>, released: AsyncStream<Void>.Continuation
+    ) -> SynologyAudioStationSource {
+        let lifetime = LoginLifetime(released)
+        return SynologyAudioStationSource(
+            source: MusicSource(id: "as-lifetime", name: "NAS", type: .synologyAudioStation, host: "fixture-nas",
+                synologyConnectionMode: .quickConnect, username: "listener"),
+            password: "password", deviceName: nil,
+            quickConnectResolver: { _ in
+                withExtendedLifetime(lifetime) { resolving.finish() }
+                for await _ in route { break }
+                return URL(string: "https://nas.invalid:5001")!
+            }
+        )
+    }
+
+    /// 解析闭包归客户端所有,登录任务结束、客户端释放时一起放掉。
+    private final class LoginLifetime: Sendable {
+        private let released: AsyncStream<Void>.Continuation
+        init(_ released: AsyncStream<Void>.Continuation) { self.released = released }
+        deinit { released.finish() }
+    }
+}

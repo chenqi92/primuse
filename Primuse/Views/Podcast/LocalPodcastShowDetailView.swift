@@ -246,7 +246,7 @@ struct LocalPodcastShowDetailView: View {
     private func controls(settings: LocalPodcastShowSettings) -> some View {
         HStack(spacing: 10) {
             Picker("podcast_filter", selection: Binding(
-                get: { settings.filter },
+                snapshot: settings.filter,
                 set: { filter in settingsStore.update(book.id) { $0.filter = filter } }
             )) {
                 Text("podcast_filter_all").tag(LocalPodcastEpisodeFilter.all)
@@ -266,14 +266,14 @@ struct LocalPodcastShowDetailView: View {
                     Toggle(
                         orderTitle(settings.order.isFileOrder ? settings.order : .fileOrder),
                         isOn: Binding(
-                            get: { settings.order.isFileOrder },
+                            snapshot: settings.order.isFileOrder,
                             set: { _ in settingsStore.update(book.id) { $0.order = $0.order.togglingFileOrder } }
                         )
                     )
                     Toggle(
                         orderTitle(settings.order.isTitleOrder ? settings.order : .titleOrder),
                         isOn: Binding(
-                            get: { settings.order.isTitleOrder },
+                            snapshot: settings.order.isTitleOrder,
                             set: { _ in settingsStore.update(book.id) { $0.order = $0.order.togglingTitleOrder } }
                         )
                     )
@@ -303,7 +303,7 @@ struct LocalPodcastShowDetailView: View {
 
     private func orderToggle(_ order: LocalPodcastEpisodeOrder, settings: LocalPodcastShowSettings) -> some View {
         Toggle(orderTitle(order), isOn: Binding(
-            get: { settings.order == order },
+            snapshot: settings.order == order,
             set: { _ in settingsStore.update(book.id) { $0.order = order } }
         ))
     }

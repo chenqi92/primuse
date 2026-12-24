@@ -1212,11 +1212,11 @@ enum AppThemePreferences {
         }
         guard isMonochrome(normalized) else { return Color(hex: normalized) }
         #if canImport(UIKit)
-        return Color(uiColor: UIColor { traits in
+        return Color(uiColor: UIColor { @Sendable traits in
             traits.userInterfaceStyle == .dark ? .white : UIColor(white: 0.11, alpha: 1)
         })
         #else
-        return Color(nsColor: NSColor(name: nil) { appearance in
+        return Color(nsColor: NSColor(name: nil) { @Sendable appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 ? .white
                 : NSColor(white: 0.11, alpha: 1)
@@ -1235,7 +1235,7 @@ enum AppThemePreferences {
         #else
         let lightColor = NSColor(light)
         let darkColor = NSColor(dark)
-        return Color(nsColor: NSColor(name: nil) { appearance in
+        return Color(nsColor: NSColor(name: nil) { @Sendable appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkColor : lightColor
         })
         #endif

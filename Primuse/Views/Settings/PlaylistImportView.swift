@@ -2627,7 +2627,7 @@ struct PlaylistImportView: View {
 
     private func batchInclusionBinding(_ id: UUID) -> Binding<Bool> {
         Binding(
-            get: { batchItems.first { $0.id == id }?.isIncluded ?? false },
+            snapshot: batchItems.first { $0.id == id }?.isIncluded ?? false,
             set: { included in updateBatchItem(id) { $0.isIncluded = included } }
         )
     }

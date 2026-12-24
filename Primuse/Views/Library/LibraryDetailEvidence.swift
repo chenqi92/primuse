@@ -604,7 +604,7 @@ private final class SongLocationEvidenceFixture {
             let descriptors = sources.allSources.map(LibraryFolderSourceDescriptor.init(source:))
             folderModel.publish(
                 index: LibraryFolderIndexBuilder.build(sources: descriptors, songs: songs),
-                songs: Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0) }),
+                songs: Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
                 covers: [:],
                 request: HomeDiscoveryModel.Request(collection: library.visibleSongCollectionRevision,
                     playlists: library.playlistCollectionRevision, hierarchy: 0, names: 0, sources: descriptors),

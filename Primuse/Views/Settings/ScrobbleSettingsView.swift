@@ -996,7 +996,7 @@ struct ScrobbleSettingsView: View {
     /// 按生效值显示：存下来的比例超出可选范围时，选单上落在拉回后的那一档。
     private var listenPercentBinding: Binding<Int> {
         Binding(
-            get: { settings.listenCountRule.effectivePercent },
+            snapshot: settings.listenCountRule.effectivePercent,
             set: { settings.listenCountRule.percent = $0 }
         )
     }
@@ -1007,7 +1007,7 @@ struct ScrobbleSettingsView: View {
 
     private func providerToggleBinding(_ pid: ScrobbleProviderID) -> Binding<Bool> {
         Binding(
-            get: { settings.enabledProviders.contains(pid) },
+            snapshot: settings.enabledProviders.contains(pid),
             set: { newVal in
                 if newVal { settings.enabledProviders.insert(pid) }
                 else { settings.enabledProviders.remove(pid) }

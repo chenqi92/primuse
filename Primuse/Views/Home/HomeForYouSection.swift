@@ -813,9 +813,9 @@ struct MacHomeForYouSection: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
-                    ForEach(presentation.entries) { entry in
+                    ForEach(presentation.entries) { @Sendable entry in LazyItemCell {
                         entryCard(entry, presentation)
-                    }
+                    } }
                 }
                 .padding(.vertical, 2)
             }

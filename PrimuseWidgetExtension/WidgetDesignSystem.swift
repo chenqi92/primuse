@@ -120,12 +120,12 @@ enum WidgetDesign {
             for: .dark
         )
         #if canImport(UIKit)
-        return Color(uiColor: UIColor { traits in
+        return Color(uiColor: UIColor { @Sendable traits in
             let tint = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: tint.red, green: tint.green, blue: tint.blue, alpha: 1)
         })
         #else
-        return Color(nsColor: NSColor(name: nil) { appearance in
+        return Color(nsColor: NSColor(name: nil) { @Sendable appearance in
             let tint = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: tint.red, green: tint.green, blue: tint.blue, alpha: 1)
         })
@@ -155,12 +155,12 @@ enum WidgetDesign {
         let light = ListeningSpaceTint.components(fixed.light)
         let dark = ListeningSpaceTint.components(fixed.dark)
         #if canImport(UIKit)
-        return Color(uiColor: UIColor { traits in
+        return Color(uiColor: UIColor { @Sendable traits in
             let rgb = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         })
         #else
-        return Color(nsColor: NSColor(name: nil) { appearance in
+        return Color(nsColor: NSColor(name: nil) { @Sendable appearance in
             let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         })

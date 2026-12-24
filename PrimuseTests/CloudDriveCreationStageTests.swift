@@ -57,4 +57,15 @@ final class CloudDriveCreationStageTests: XCTestCase {
         let withoutAccount = CloudDriveCreationStage.preparedForCommit(draft, account: nil, sourcesStore: store)
         XCTAssertNil(withoutAccount.cloudAccountID)
     }
+
+    /// 登录会话起不来时,系统可能先调完成回调、`start()` 又返回 false:后到的那份结果丢掉,不再恢复第二次(重复恢复会闪退)。
+    func testASecondAnswerFromTheSignInSessionIsIgnored() async throws {
+        let callback = try XCTUnwrap(URL(string: "primuse://callback?code=first"))
+        let answered: URL = try await withCheckedThrowingContinuation { continuation in
+            let reply = WebAuthenticationReply(continuation)
+            reply.finish(.success(callback))
+            reply.finish(.failure(OAuthError.userCancelled))
+        }
+        XCTAssertEqual(answered, callback)
+    }
 }

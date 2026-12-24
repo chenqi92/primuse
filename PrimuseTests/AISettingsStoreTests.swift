@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -281,6 +282,21 @@ final class AISettingsStoreTests: XCTestCase {
         XCTAssertTrue(migrated.recommendationsEnabled)
         XCTAssertTrue(migrated.hasExplicitRemoteConsent)
         XCTAssertTrue(migrated.hasExplicitListeningContextConsent)
+    }
+
+    /// 智能功能页把切换服务的菜单放在导航栏里。导航栏先给按钮算尺寸，那时外层的环境还没传到：什么都不给也要排得出来。
+    @MainActor
+    func testServiceMenuIsSizedBeforeAnyEnvironmentArrives() async throws {
+        let suite = "AIServiceTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = MusicIntelligenceService(settingsStore: AISettingsStore(defaults: defaults, syncsThroughICloud: false))
+        let editor = AISettingsEditorModel()
+        await editor.load(using: service)
+        let bar = UIHostingController(rootView: VStack {
+            AIServiceMenu(intelligence: service, editor: editor, selection: .builtIn, choose: { _ in })
+        })
+        XCTAssertGreaterThan(bar.sizeThatFits(in: CGSize(width: 320, height: 480)).height, 0)
     }
 
     @MainActor

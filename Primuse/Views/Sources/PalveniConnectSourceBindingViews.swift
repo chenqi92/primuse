@@ -262,7 +262,7 @@ struct PalveniConnectSourceBindingSection: View {
 
     private var usesTLS: Binding<Bool> {
         Binding(
-            get: { binding?.usesTLS ?? false },
+            snapshot: binding?.usesTLS ?? false,
             set: { on in
                 guard var value = binding else { return }
                 value.scheme = on ? "https" : "http"

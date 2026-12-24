@@ -186,9 +186,7 @@ final class PlexAccountSignInModel {
 private final class PlexAuthorizationAnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
-            let scenes = UIApplication.shared.connectedScenes
-            let windowScene = scenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene
-            return windowScene?.windows.first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+            WebAuthenticationReply.presentationWindow ?? ASPresentationAnchor()
         }
     }
 }

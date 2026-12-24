@@ -740,7 +740,7 @@ struct SpokenWordShelfContent: View {
     /// 弹说明(系统菜单里没有「灰但能点」的样式,所以照常显示、点了再讲原因)。
     private func keepOfflineToggle(_ book: SpokenWordBook, songs: [Song]) -> some View {
         let coordinator = AppServices.shared.alwaysDownload
-        return Toggle(isOn: Binding(
+        return Toggle(isOn: Binding( // crash-pattern: allow system-control-binding-getter 只放在书的长按菜单里,菜单由主线程建
             get: { coordinator.isEnabled(forBook: book.id) },
             set: { enabled in
                 let apply: ([Song]) -> Void = { resolved in
@@ -2220,7 +2220,7 @@ struct SpokenWordBookOfflineRow: View {
             Spacer(minLength: 8)
             if availability == .available {
                 Toggle("", isOn: Binding(
-                    get: { coordinator.isEnabled(forBook: book.id) },
+                    snapshot: coordinator.isEnabled(forBook: book.id),
                     set: { enabled in
                         coordinator.setEnabled(
                             enabled,

@@ -282,7 +282,7 @@ struct DiagnosticReportsView: View {
     private var diagnosticModeSection: some View {
         Section {
             Toggle(isOn: Binding(
-                get: { diagnosticModeExpiry != nil },
+                snapshot: diagnosticModeExpiry != nil,
                 set: { enabled in
                     FileLogger.shared.setDiagnosticMode(enabled: enabled)
                     refreshDiagnosticMode()

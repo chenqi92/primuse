@@ -39,12 +39,12 @@ struct MacHomePodcastsStrip: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: PMSpace.m16) {
-                        ForEach(shelf.cards) { card in
+                        ForEach(shelf.cards) { @Sendable card in LazyItemCell {
                             switch card {
                             case .episode(let episode, let continuing): tile(episode, continuing: continuing)
                             case .libraryShow(let show): tile(show)
                             }
-                        }
+                        } }
                     }
                     .padding(.vertical, 4)
                 }

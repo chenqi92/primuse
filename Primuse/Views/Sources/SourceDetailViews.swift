@@ -162,7 +162,7 @@ struct SourceConnectionRows: View {
         let isGlobal = sourceManager.isGlobalOfflineMode
         Toggle(
             isOn: Binding(
-                get: { sourceManager.isSourceManuallyOffline(source) },
+                snapshot: sourceManager.isSourceManuallyOffline(source),
                 set: { enabled in
                     if isGlobal {
                         if !enabled { sourceManager.setGlobalOfflineMode(false) }
@@ -574,7 +574,7 @@ struct SourceAutoRefreshPicker: View {
     var body: some View {
         let refresh = AppServices.shared.serverCatalogAutoRefresh
         Picker(selection: Binding<SourceAutomaticRefreshInterval?>(
-            get: { refresh.isEnabled(for: sourceID) ? refresh.refreshInterval(for: sourceID) : nil },
+            snapshot: refresh.isEnabled(for: sourceID) ? refresh.refreshInterval(for: sourceID) : nil,
             set: { interval in
                 guard let interval else {
                     refresh.setEnabled(false, for: sourceID)

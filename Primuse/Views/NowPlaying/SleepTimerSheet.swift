@@ -564,7 +564,7 @@ struct SleepTimerSheet: View {
 
     private var customHours: Binding<Int> {
         Binding(
-            get: { min(12, max(0, customMinutes / 60)) },
+            snapshot: min(12, max(0, customMinutes / 60)),
             set: { hours in
                 let minutes = hours >= 12 ? 0 : customMinutes % 60
                 customMinutes = max(1, hours * 60 + minutes)
@@ -574,7 +574,7 @@ struct SleepTimerSheet: View {
 
     private var customMinuteOfHour: Binding<Int> {
         Binding(
-            get: { customMinutes >= 12 * 60 ? 0 : customMinutes % 60 },
+            snapshot: customMinutes >= 12 * 60 ? 0 : customMinutes % 60,
             set: { minutes in
                 let hours = min(11, customMinutes / 60)
                 customMinutes = max(1, hours * 60 + minutes)
@@ -584,10 +584,8 @@ struct SleepTimerSheet: View {
 
     private var clockTime: Binding<Date> {
         Binding(
-            get: {
-                let start = Calendar.current.startOfDay(for: Date())
-                return start.addingTimeInterval(TimeInterval(clockMinuteOfDay * 60))
-            },
+            snapshot: Calendar.current.startOfDay(for: Date())
+                .addingTimeInterval(TimeInterval(clockMinuteOfDay * 60)),
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
                 clockMinuteOfDay = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)

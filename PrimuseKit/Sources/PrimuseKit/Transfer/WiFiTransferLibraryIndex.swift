@@ -25,7 +25,7 @@ public final class WiFiTransferLibraryIndex: Sendable {
         self.sourceID = sourceID
         self.songs = songs
         self.albums = albums
-        albumsByID = Dictionary(uniqueKeysWithValues: albums.map { ($0.id, $0) })
+        albumsByID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.members = members
         self.eligibleGroups = eligibleGroups
         self.songCount = songCount

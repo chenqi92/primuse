@@ -3680,7 +3680,7 @@ extension AlwaysDownloadCoordinator {
         selectedPlaylists: [(String, [Song])],
         sources: [MusicSource]
     ) -> [AlwaysDownloadDesiredSong] {
-        let sourcesByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
+        let sourcesByID = Dictionary(sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var identitiesBySourceID: [String: (identity: String, endpoint: String)] = [:]
         var desiredBySongID: [String: AlwaysDownloadDesiredSong] = [:]
         let cloudLocalIDs = CloudBackedLocalSourceRegistry.shared.sourceIDs

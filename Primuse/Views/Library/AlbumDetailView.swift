@@ -575,7 +575,7 @@ struct AlbumDetailView: View {
             }
         }
 
-        AlbumReleaseCategoryMenu(album: album)
+        AlbumReleaseCategoryMenu(album: album, library: library)
 
         Toggle(isOn: $showsTrackArtwork) {
             Label("album_show_track_artwork", systemImage: "photo")
@@ -1248,7 +1248,7 @@ struct AlbumDetailView: View {
         let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
         let playCounts = trackPlays.counts
         let sourcesByID = columns.contains(.source)
-            ? Dictionary(uniqueKeysWithValues: sourcesStore.sources.map { ($0.id, $0) })
+            ? Dictionary(sourcesStore.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             : [:]
         let libraryArtworkSong = completionArtworkSong
         return MacSongTableWindowedContainer(

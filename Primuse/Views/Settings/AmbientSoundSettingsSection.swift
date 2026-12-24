@@ -10,7 +10,7 @@ struct AmbientSoundSettingsSection: View {
         let store = SpokenWordStore.shared
         Section {
             Toggle(isOn: Binding(
-                get: { store.separatesAmbient },
+                snapshot: store.separatesAmbient,
                 set: { store.setSeparatesAmbient($0) }
             )) {
                 SettingsInfoLabel("ambient_separate_setting_title") {

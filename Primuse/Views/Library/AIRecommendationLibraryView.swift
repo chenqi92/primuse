@@ -2142,16 +2142,16 @@ private struct AIRecommendationSceneSettingsGroup: View {
 
     private var visibilityBinding: Binding<Bool> {
         Binding(
-            get: { isVisible },
+            snapshot: isVisible,
             set: { visible in update { $0.setVisible(visible, for: scene) } }
         )
     }
 
-    private func settingBinding<Value>(
-        _ keyPath: WritableKeyPath<AIRecommendationSceneSettings, Value>
+    private func settingBinding<Value: Sendable>(
+        _ keyPath: WritableKeyPath<AIRecommendationSceneSettings, Value> & Sendable
     ) -> Binding<Value> {
         Binding(
-            get: { settings[keyPath: keyPath] },
+            snapshot: settings[keyPath: keyPath],
             set: { value in
                 update { configuration in
                     var next = configuration.settings(for: scene)

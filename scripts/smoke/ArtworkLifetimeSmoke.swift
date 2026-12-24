@@ -46,7 +46,6 @@ private struct ArtworkProbe: View {
     private enum Role { case staticFirstFrame, animatedHero }
     private let presentationRole = Role.staticFirstFrame
     private let effectiveTracksScrollVisibility = true
-    private let defersThumbnailRelease = false
     private let crossfadesArtwork = false
     private var artworkContentIdentity: String { "\(id)" }
     private var cacheKey: String { "\(id)" }

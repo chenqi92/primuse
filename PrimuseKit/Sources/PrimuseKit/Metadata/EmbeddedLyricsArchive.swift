@@ -91,7 +91,7 @@ public enum EmbeddedLyricsArchive {
                 _ = try reader.mp4(item)
                 guard !reader.entries.isEmpty else { continue }
                 guard item.metadataKey == nil else { throw CocoaError(.featureUnsupported) }
-                var remover = Editor(edits: Dictionary(uniqueKeysWithValues: reader.entries.map { ($0.id, nil as String?) }))
+                var remover = Editor(edits: Dictionary(reader.entries.map { ($0.id, nil as String?) }, uniquingKeysWith: { first, _ in first }))
                 edits.updateValue(try remover.mp4(item), forKey: item.ordinal)
             }
             for item in source {

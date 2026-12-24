@@ -63,10 +63,11 @@ enum ArtistReleaseDates {
 
 struct ArtistAlbumActions: View {
     let album: PrimuseKit.Album
+    let library: MusicLibrary
     var editDate: ((PrimuseKit.Album) -> Void)?
 
     var body: some View {
-        AlbumReleaseCategoryMenu(album: album)
+        AlbumReleaseCategoryMenu(album: album, library: library)
         if let editDate, ArtistReleaseDate(tag: album.year) != nil {
             Button("library_release_date_title", systemImage: "calendar") { editDate(album) }
                 .accessibilityIdentifier("artist.album.releaseDate")
@@ -91,7 +92,7 @@ struct ArtistReleaseDateEditor: View {
     }
 
     private var monthSelection: Binding<Int> {
-        Binding(get: { month }, set: { selected in
+        Binding(snapshot: month, set: { selected in
             if selected == 0 || day > ArtistReleaseDate.days(in: selected, year: date.year) { day = 0 }
             month = selected
         })

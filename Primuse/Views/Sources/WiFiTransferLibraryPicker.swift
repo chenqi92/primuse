@@ -78,9 +78,9 @@ struct WiFiTransferLibraryTree: View {
             await model.reload(
                 sources: input.sources, query: query, selected: selected,
                 version: input.version,
-                sourceScopes: Dictionary(uniqueKeysWithValues: sources.map {
+                sourceScopes: Dictionary(sources.map {
                     ($0.id, MusicSourceSecurityRevision.scopedFingerprint(for: $0))
-                }),
+                }, uniquingKeysWith: { first, _ in first }),
                 selectedSources: input.selectedSources,
                 songs: input.songs,
                 commit: { selected = $0 })
@@ -248,7 +248,7 @@ extension TransferLibraryTreeModel {
         if reuse { updateSelection(selected) } else { self.selected = selected }
         error = nil
         sourceOrder = sources.map(\.id)
-        sourceByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
+        sourceByID = Dictionary(sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if firstLoad, let first = sources.first(where: { $0.type != .appleMusic }) { expandedSources.insert(first.id) }
         if !reuse {
             indices = [:]; pages = [:]; loadedCounts = [:]; pageStores = [:]

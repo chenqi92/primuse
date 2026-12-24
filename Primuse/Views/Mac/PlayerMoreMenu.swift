@@ -1718,9 +1718,7 @@ struct MacSleepTimerPopover: View {
 
     private var clockTime: Binding<Date> {
         Binding(
-            get: {
-                Calendar.current.startOfDay(for: now).addingTimeInterval(TimeInterval(clockMinuteOfDay * 60))
-            },
+            snapshot: Calendar.current.startOfDay(for: now).addingTimeInterval(TimeInterval(clockMinuteOfDay * 60)),
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
                 clockMinuteOfDay = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)

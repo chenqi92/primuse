@@ -108,7 +108,7 @@ struct EqualizerView: View {
         Form {
             Section {
                 Toggle("eq_enabled", isOn: Binding(
-                    get: { eq.isEnabled },
+                    snapshot: eq.isEnabled,
                     set: { eq.setEnabled($0) }
                 ))
             } footer: {
@@ -174,7 +174,7 @@ struct EqualizerView: View {
         ScrollView {
             VStack(spacing: 14) {
                 Toggle("eq_enabled", isOn: Binding(
-                    get: { eq.isEnabled },
+                    snapshot: eq.isEnabled,
                     set: { eq.setEnabled($0) }
                 ))
                 .settingsAnchor("equalizer.enabled")

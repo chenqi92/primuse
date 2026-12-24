@@ -288,10 +288,8 @@ struct LyricsSettingsView: View {
     /// 百度翻译用自己的 APP ID，不看智能功能在这个地区开不开放。
     private var displayedMode: Binding<LyricsTranslationMode> {
         Binding(
-            get: {
-                settings.mode == .intelligentWithSystemFallback && !intelligence.shouldExposeRemoteConfiguration
-                    ? .system : settings.mode
-            },
+            snapshot: settings.mode == .intelligentWithSystemFallback && !intelligence.shouldExposeRemoteConfiguration
+                ? .system : settings.mode,
             set: { settings.mode = $0 }
         )
     }

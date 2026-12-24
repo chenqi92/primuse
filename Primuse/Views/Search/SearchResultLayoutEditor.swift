@@ -345,7 +345,7 @@ struct SearchResultLayoutEditor: View {
 
     private func visibilityBinding(for section: SearchResultSection) -> Binding<Bool> {
         Binding(
-            get: { isShown(section) },
+            snapshot: isShown(section),
             set: { isShown in
                 if section == .appleMusic {
                     appleMusicCatalogSearchEnabled = isShown

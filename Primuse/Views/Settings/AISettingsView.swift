@@ -312,9 +312,9 @@ extension AISettingsEditorModel {
         primuseRelayEnabled = intelligence.settingsStore.primuseRelayEnabled
         semanticSearchEnabled = intelligence.settingsStore.semanticSearchEnabled
         recommendationsEnabled = intelligence.settingsStore.recommendationsEnabled
-        providerPresets = Dictionary(uniqueKeysWithValues: draftProviderSet.providers.map {
+        providerPresets = Dictionary(draftProviderSet.providers.map {
             ($0.id, AIProviderPreset.matching(configuration: $0))
-        })
+        }, uniquingKeysWith: { first, _ in first })
         consent = intelligence.settingsStore.hasExplicitRemoteConsent
         listeningContextConsent = intelligence.settingsStore
             .hasExplicitListeningContextConsent
@@ -711,6 +711,7 @@ extension AISettingsEditorModel {
         updatesProviderPreset: Bool = false,
         autoSaveDelayNanoseconds: UInt64 = 450_000_000
     ) -> Binding<Value> {
+        // crash-pattern: allow system-control-binding-getter 也给输入框用,要读当前值;Mac 上只交给 MacSTToggle、MacSTTextField,前者读的是快照
         Binding(
             get: { self.draftConfiguration[keyPath: keyPath] },
             set: { value in
@@ -730,7 +731,7 @@ extension AISettingsEditorModel {
 
     var consentBinding: Binding<Bool> {
         Binding(
-            get: { self.consent },
+            snapshot: self.consent,
             set: { value in
                 self.consent = value
                 self.draftDidChange()
@@ -753,14 +754,14 @@ extension AISettingsEditorModel {
 
     var providerPresetBinding: Binding<AIProviderPreset> {
         Binding(
-            get: { self.selectedProviderPreset },
+            snapshot: self.selectedProviderPreset,
             set: { self.applyProviderPreset($0) }
         )
     }
 
     var semanticSearchBinding: Binding<Bool> {
         Binding(
-            get: { self.semanticSearchEnabled },
+            snapshot: self.semanticSearchEnabled,
             set: { value in
                 self.semanticSearchEnabled = value
                 self.draftDidChange()
@@ -770,14 +771,14 @@ extension AISettingsEditorModel {
 
     var primuseRelayBinding: Binding<Bool> {
         Binding(
-            get: { self.servicePreferences.primuseAI == .enabled && !self.needsBuiltInConsentBeforeChoosing },
+            snapshot: self.servicePreferences.primuseAI == .enabled && !self.needsBuiltInConsentBeforeChoosing,
             set: { self.setPrimuseAI($0 ? .enabled : .disabled) }
         )
     }
 
     var recommendationsBinding: Binding<Bool> {
         Binding(
-            get: { self.recommendationsEnabled },
+            snapshot: self.recommendationsEnabled,
             set: { value in
                 self.recommendationsEnabled = value
                 self.draftDidChange()
@@ -787,7 +788,7 @@ extension AISettingsEditorModel {
 
     var primuseListeningBinding: Binding<Bool> {
         Binding(
-            get: { self.servicePreferences.primuseListeningConsent },
+            snapshot: self.servicePreferences.primuseListeningConsent,
             set: { value in
                 self.servicePreferences.primuseListeningConsent = value
                 self.draftDidChange()
@@ -797,7 +798,7 @@ extension AISettingsEditorModel {
 
     var listeningContextConsentBinding: Binding<Bool> {
         Binding(
-            get: { self.listeningContextConsent },
+            snapshot: self.listeningContextConsent,
             set: { value in
                 self.listeningContextConsent = value
                 self.draftDidChange()
@@ -807,7 +808,7 @@ extension AISettingsEditorModel {
 
     var fallbackBinding: Binding<Bool> {
         Binding(
-            get: { self.draftProviderSet.fallbackEnabled },
+            snapshot: self.draftProviderSet.fallbackEnabled,
             set: { value in
                 self.draftProviderSet.fallbackEnabled = value
                 self.draftDidChange()
@@ -817,9 +818,7 @@ extension AISettingsEditorModel {
 
     func providerEnabledBinding(_ providerID: UUID) -> Binding<Bool> {
         Binding(
-            get: {
-                self.draftProviderSet.providers.first { $0.id == providerID }?.isEnabled ?? false
-            },
+            snapshot: self.draftProviderSet.providers.first { $0.id == providerID }?.isEnabled ?? false,
             set: { value in
                 guard let index = self.draftProviderSet.providers.firstIndex(where: {
                     $0.id == providerID
@@ -911,7 +910,7 @@ extension AISettingsEditorModel {
 
     var apiStyleBinding: Binding<AICompatibleAPIStyle> {
         Binding(
-            get: { self.draftConfiguration.apiStyle },
+            snapshot: self.draftConfiguration.apiStyle,
             set: { value in
                 self.draftConfiguration.apiStyle = value
                 if !self.draftConfiguration.supportsEmbeddings {
@@ -927,9 +926,7 @@ extension AISettingsEditorModel {
 
     var compatibilityModeBinding: Binding<AIProviderCompatibilityMode> {
         Binding(
-            get: {
-                AIProviderCompatibilityMode(configuration: self.draftConfiguration)
-            },
+            snapshot: AIProviderCompatibilityMode(configuration: self.draftConfiguration),
             set: { value in
                 self.draftConfiguration = value.applying(to: self.draftConfiguration)
                 self.draftConfiguration.prefersCustomConfiguration = true
@@ -1351,7 +1348,7 @@ struct AIDefaultServiceMenu: View {
 }
 
 struct AIServiceMenu: View {
-    @Environment(MusicIntelligenceService.self) private var intelligence
+    let intelligence: MusicIntelligenceService // 导航栏菜单里用，由调用方传入
     let editor: AISettingsEditorModel
     let selection: AIServiceSelection
     let choose: (AIServiceSelection) -> Void
@@ -1691,7 +1688,7 @@ struct AISettingsView: View {
 
     private var listeningIntentCurationBinding: Binding<Bool> {
         Binding(
-            get: { listeningIntents.isAICurationEnabled },
+            snapshot: listeningIntents.isAICurationEnabled,
             set: { listeningIntents.setAICurationEnabled($0) }
         )
     }
@@ -1699,9 +1696,7 @@ struct AISettingsView: View {
     /// 打开 = 自动生成罗马音并交给智能功能；关掉 = 改回本机生成（自动生成本身不关）。
     private var lyricsRomanizationIntelligentBinding: Binding<Bool> {
         Binding(
-            get: {
-                lyricsRomanization.isAutoGenerationEnabled && lyricsRomanization.method == .intelligent
-            },
+            snapshot: lyricsRomanization.isAutoGenerationEnabled && lyricsRomanization.method == .intelligent,
             set: { enabled in
                 if enabled {
                     lyricsRomanization.isAutoGenerationEnabled = true
@@ -1837,7 +1832,7 @@ struct AISettingsView: View {
 
     private var serviceSwitcher: some View {
         Menu {
-            AIServiceMenu(editor: editor, selection: resolvedServiceSelection, choose: showService)
+            AIServiceMenu(intelligence: intelligence, editor: editor, selection: resolvedServiceSelection, choose: showService)
         } label: {
             HStack(spacing: 3) {
                 Text(verbatim: editor.compactTitle(currentServiceTitle, limit: 13))

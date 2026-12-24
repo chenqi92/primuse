@@ -4,39 +4,41 @@ import AppKit
 #endif
 
 extension EnvironmentValues {
-    @Entry var defersThumbnailRelease = false
-
     /// 画面只关心能否播放动效，离开前台后不必再为 inactive → background 排版一次。
     var isRenderingSceneActive: Bool { scenePhase == .active }
+}
+
+/// 惰性列表的边缘行可能在一次布局里移出又移回（Duo 分栏转场、机身开合、回到前台重新排版）。
+/// 当场清空封面会重启加载任务、再次触发布局，来回收不住就是主线程死循环。等本轮布局结束，只释放仍在屏幕外的行。
+@MainActor
+class ReleaseAfterLayout {
+    private var releaseScheduled = false
+    private var pendingRelease: (@MainActor () -> Void)?
+
+    func cancelRelease() {
+        pendingRelease = nil
+    }
+
+    func releaseAfterLayout(_ release: @escaping @MainActor () -> Void) {
+        pendingRelease = release
+        guard !releaseScheduled else { return }
+        releaseScheduled = true
+        DispatchQueue.main.async { [self] in
+            releaseScheduled = false
+            let action = pendingRelease
+            pendingRelease = nil
+            action?()
+        }
+    }
 }
 
 #if os(iOS) || os(macOS)
 extension CachedArtworkView {
     /// 惰性容器会保留旧行的闭包。把位图放在引用类型里，行离屏时能真正释放它。
     @MainActor
-    final class DecodedArtworkState {
+    final class DecodedArtworkState: ReleaseAfterLayout {
         var image: PlatformImage?
         var cachedIdentity: String?
-        private var releaseScheduled = false
-        private var pendingRelease: (@MainActor () -> Void)?
-
-        func cancelRelease() {
-            pendingRelease = nil
-        }
-
-        /// Duo 分栏转场时，边缘行可能在一次布局里移出又移回。同步清空封面会重启
-        /// 加载任务、再次触发布局。等本轮布局结束，只释放仍在屏幕外的行。
-        func releaseAfterLayout(_ release: @escaping @MainActor () -> Void) {
-            pendingRelease = release
-            guard !releaseScheduled else { return }
-            releaseScheduled = true
-            DispatchQueue.main.async { [self] in
-                releaseScheduled = false
-                let action = pendingRelease
-                pendingRelease = nil
-                action?()
-            }
-        }
     }
 }
 #endif
@@ -200,6 +202,50 @@ struct LazyItemCell<Content: View>: View {
     }
 
     var body: some View { make() }
+}
+
+/// The `LazyItemCell` form for a container that is generic over its row view:
+/// `lazyCells(items) { index, item in … }`.
+///
+/// A `@Sendable` closure written there would capture the row's metatype, which
+/// Swift 6 rejects. This function is nonisolated, so the `ForEach` closure is
+/// too, and it only stores the builder.
+nonisolated func lazyCells<Item: Identifiable & Sendable, Cell: View>(
+    _ items: [Item],
+    @ViewBuilder cell: @escaping @MainActor (Int, Item) -> Cell
+) -> some View {
+    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+        LazyElementCell(index: index, item: item, make: cell)
+    }
+}
+
+private struct LazyElementCell<Item: Sendable, Content: View>: View {
+    private let index: Int
+    private let item: Item
+    private let make: @MainActor (Int, Item) -> Content
+
+    nonisolated init(index: Int, item: Item, make: @escaping @MainActor (Int, Item) -> Content) {
+        self.index = index
+        self.item = item
+        self.make = make
+    }
+
+    var body: some View { make(index, item) }
+}
+
+// macOS 辅助功能会在后台读取开关、选择器和滑块。渲染时在主线程取值，
+// 绑定的读取只访问这次渲染的快照，实际修改仍交给主线程上的服务。写在视图里的 `Binding(get:)`
+// 总是继承主线程隔离（标上 `@Sendable` 也一样），所以要从这里建。
+extension Binding where Value: Sendable {
+    nonisolated init(snapshot value: Value, set: @escaping @MainActor @Sendable (Value) -> Void) {
+        self.init(get: { value }, set: { newValue in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { set(newValue) }
+            } else {
+                Task { @MainActor in set(newValue) }
+            }
+        })
+    }
 }
 
 private struct TracksArtworkScrollVisibilityKey: EnvironmentKey {

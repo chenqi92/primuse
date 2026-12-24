@@ -275,7 +275,7 @@ struct PlaylistCopyToServerSheet: View {
 
     private var destinationBinding: Binding<Destination> {
         Binding(
-            get: { plans.first.map(destination(for:)) ?? .needsServerPlaylist },
+            snapshot: plans.first.map(destination(for:)) ?? .needsServerPlaylist,
             set: { chosenDestination = $0 }
         )
     }

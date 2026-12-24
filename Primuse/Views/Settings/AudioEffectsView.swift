@@ -25,6 +25,7 @@ struct AudioEffectsView: View {
                 .settingsAnchor("effects.reverb")
                     .accessibilityHint(Text("reverb_desc"))
 
+                // crash-pattern: allow lazy-grid-in-list 写死的七格、一次就排完,不会来回估高
                 LazyVGrid(columns: Self.reverbColumns, spacing: 8) {
                     ForEach(ReverbPreset.allCases) { preset in
                         presetTile(
@@ -67,6 +68,7 @@ struct AudioEffectsView: View {
                 .settingsAnchor("effects.compressor")
                     .accessibilityHint(Text("compressor_desc"))
 
+                // crash-pattern: allow lazy-grid-in-list 写死的三格一行,不会来回估高
                 LazyVGrid(columns: Self.compressorColumns, spacing: 8) {
                     ForEach(CompressorPreset.allPresets) { preset in
                         presetTile(

@@ -57,12 +57,12 @@ private extension Color {
     /// 浅色、深色各一个值。
     init(light: (Int, Int, Int), dark: (Int, Int, Int)) {
         #if os(macOS)
-        self.init(nsColor: NSColor(name: nil) { appearance in
+        self.init(nsColor: NSColor(name: nil) { @Sendable appearance in
             let rgb = appearance.bestMatch(from: [.darkAqua, .vibrantDark]) != nil ? dark : light
             return NSColor(srgbRed: CGFloat(rgb.0) / 255, green: CGFloat(rgb.1) / 255, blue: CGFloat(rgb.2) / 255, alpha: 1)
         })
         #else
-        self.init(uiColor: UIColor { traits in
+        self.init(uiColor: UIColor { @Sendable traits in
             let rgb = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: CGFloat(rgb.0) / 255, green: CGFloat(rgb.1) / 255, blue: CGFloat(rgb.2) / 255, alpha: 1)
         })

@@ -233,7 +233,7 @@ enum HomeFreeformDataResolver {
             return LibraryFreeformRuleMatch(songIDs: Array(matched.prefix(cap)), totalCount: matched.count)
         }
         let sample = await materializeSongs(ids: Array(matched.prefix(cap)), library: library)
-        let yearByID = Dictionary(uniqueKeysWithValues: sample.map { ($0.id, $0.year ?? 0) })
+        let yearByID = Dictionary(sample.map { ($0.id, $0.year ?? 0) }, uniquingKeysWith: { first, _ in first })
         let sorted = Array(matched.prefix(cap)).sorted {
             (yearByID[$0] ?? 0) > (yearByID[$1] ?? 0)
         }
@@ -911,7 +911,7 @@ enum HomeFreeformDataResolver {
         if let reader = PlaybackCatalogAccess.reader(for: library) {
             do {
                 let fetched = try await reader.songs(ids: bounded, visibility: .visible)
-                let byID: [String: Song] = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
+                let byID: [String: Song] = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 return bounded.compactMap { byID[$0] }
             } catch {}
         }
@@ -924,7 +924,7 @@ enum HomeFreeformDataResolver {
         if let reader = PlaybackCatalogAccess.reader(for: library) {
             do {
                 let fetched = try await reader.read { try $0.albums(visibleIDs: bounded) }
-                let byID = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })
+                let byID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 return bounded.compactMap { byID[$0] }
             } catch {}
         }

@@ -235,14 +235,14 @@ private extension Color {
     /// A colour with separate light and dark values, each 0xRRGGBB.
     init(light: UInt32, dark: UInt32) {
         #if os(macOS)
-        self.init(nsColor: NSColor(name: nil) { appearance in
+        self.init(nsColor: NSColor(name: nil) { @Sendable appearance in
             let rgb = ListeningSpaceTint.components(
                 appearance.bestMatch(from: [.darkAqua, .vibrantDark]) != nil ? dark : light
             )
             return NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         })
         #else
-        self.init(uiColor: UIColor { traits in
+        self.init(uiColor: UIColor { @Sendable traits in
             let rgb = ListeningSpaceTint.components(traits.userInterfaceStyle == .dark ? dark : light)
             return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         })

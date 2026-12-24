@@ -461,7 +461,7 @@ struct PodcastSectionsEditor: View {
 
     private func visibilityBinding(for section: PodcastLibrarySection) -> Binding<Bool> {
         Binding(
-            get: { layout.isVisible(section) },
+            snapshot: layout.isVisible(section),
             set: { visible in update { $0.setVisible(visible, for: section) } }
         )
     }

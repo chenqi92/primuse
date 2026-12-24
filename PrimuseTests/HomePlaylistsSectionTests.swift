@@ -119,6 +119,29 @@ final class HomePlaylistsSectionTests: LibraryReleasedTwinTestCase {
         XCTAssertTrue(refreshed.isEmpty)
     }
 
+    /// 播放队列里同一首能排好几次。存成歌单只留第一次的位置,已经存坏的老歌单也不能让首页闪退。
+    func testQueueWithRepeatedSongsSavedAsPlaylistKeepsTheFreeformHomeWorking() async throws {
+        let (library, _) = try makeTwin("home-repeats", songs: Self.fixture(prefix: "home-repeats"))
+        let ids = ["home-repeats-blue-1", "home-repeats-blue-2", "home-repeats-blue-3"]
+        let queue = [ids[0], ids[1], ids[0], ids[2], ids[1]]
+        let playlist = library.createPlaylist(name: "Queue")
+        library.replacePlaylistSongs(playlistID: playlist.id, songIDs: queue)
+        await library.waitForCatalogMirror()
+        XCTAssertEqual(library.rawSongIDs(forPlaylist: playlist.id), ids)
+
+        var snapshot = HomeFreeformSnapshotContext()
+        snapshot.playlists = [.init(playlist: playlist, songCount: ids.count)]
+        for source in [HomeFreeformBlockSource.dynamicFeed(.allPlaylists), .playlist(playlistID: playlist.id, playlistName: "Queue")] {
+            let resolved = await HomeFreeformDataResolver.resolve(
+                block: HomeFreeformBlock(id: "lists", displayStyle: .verticalList, source: source),
+                library: library, snapshot: snapshot, books: nil, radioStore: AppServices.shared.radioStationsStore
+            )
+            XCTAssertFalse(resolved.items.isEmpty)
+        }
+        let songs = await HomeFreeformDataResolver.materializeSongs(ids: queue, library: library)
+        XCTAssertEqual(songs.map(\.id), queue)
+    }
+
     func testHomePlaylistsSectionRendersViewAllLinkAndNavigatesToPlaylistList() async throws {
         let suite = "HomePlaylistsNav-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

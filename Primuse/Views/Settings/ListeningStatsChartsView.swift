@@ -351,7 +351,7 @@ struct ListeningStatsChartsView: View {
                 let years = timeline.availableYears.filter { range == .all || $0 >= calendar.component(.year, from: timeline.selectedStart) }
                 if years.count > 1 {
                     Picker("stats_range_year", selection: Binding(
-                        get: { heatmapYear ?? calendar.component(.year, from: Date()) },
+                        snapshot: heatmapYear ?? calendar.component(.year, from: Date()),
                         set: { heatmapYear = $0 }
                     )) {
                         ForEach(years, id: \.self) { year in

@@ -242,7 +242,7 @@ struct SongPlaybackRangeEditor: View {
 
     private var purposeBinding: Binding<Purpose> {
         Binding(
-            get: { purpose },
+            snapshot: purpose,
             set: { newValue in
                 highlightNotice = nil
                 exportError = nil
@@ -308,7 +308,7 @@ struct SongPlaybackRangeEditor: View {
     private var rangeCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             Toggle(isOn: Binding(
-                get: { draft.isEnabled },
+                snapshot: draft.isEnabled,
                 set: { enabled in
                     draft.isEnabled = enabled
                     commit(enabling: false)

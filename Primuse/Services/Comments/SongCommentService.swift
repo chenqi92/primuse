@@ -244,6 +244,7 @@ actor SongCommentService {
     }
 
     private func invalidateOwnedSession() {
+        // crash-pattern: allow url-session-closed-under-requests 设置页试一次请求专用,请求返回之后才调,之后不会再有请求
         session.finishTasksAndInvalidate()
     }
 

@@ -1221,9 +1221,9 @@ struct QueueBookmarksSection: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(bookmarks.prefix(6)) { bookmark in
+                        ForEach(bookmarks.prefix(6)) { @Sendable bookmark in LazyItemCell {
                             bookmarkButton(bookmark).frame(width: 156)
-                        }
+                        } }
                     }
                 }
             }

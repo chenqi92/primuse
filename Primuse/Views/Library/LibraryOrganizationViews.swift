@@ -79,9 +79,10 @@ struct AlbumReleaseCategoryPicker: View {
     }
 }
 
+/// 专辑页把它放在导航栏的「⋯」里，曲库由调用方传入，不从环境里读（见 `FolderPlaylistMenuButton`）。
 struct AlbumReleaseCategoryMenu: View {
     let album: Album
-    @Environment(MusicLibrary.self) private var library
+    let library: MusicLibrary
     private let store = AlbumReleaseCategoryStore.shared
 
     var body: some View {

@@ -3342,7 +3342,7 @@ struct SpokenWordTranscriptTypographyPanel: View {
             .labelsHidden()
             if textMode.wrappedValue == SpokenWordTranscriptReadingPolicy.TextMode.bilingual.rawValue {
                 Toggle("lyrics_translation_font_follows_original", isOn: Binding(
-                    get: { translationFontSize <= 0 },
+                    snapshot: translationFontSize <= 0,
                     set: { follows in
                         // 改成单独调时从此刻看到的大小起步,不低于滑杆的最小一档。
                         translationFontSize = follows
@@ -3393,7 +3393,7 @@ struct SpokenWordTranscriptTypographyPanel: View {
     private var customColorRows: some View {
         let editsDark = editsDarkCustom ?? (colorScheme == .dark)
         Picker("transcript_reader_appearance", selection: Binding(
-            get: { editsDark },
+            snapshot: editsDark,
             set: { editsDarkCustom = $0 }
         )) {
             Text("transcript_reader_appearance_light").tag(false)
@@ -3422,7 +3422,7 @@ struct SpokenWordTranscriptTypographyPanel: View {
 
     private func customColorBinding(_ shownHex: String, isDark: Bool, isText: Bool) -> Binding<Color> {
         Binding(
-            get: { Color(hex: SpokenWordTranscriptTheme.validHex(shownHex) ?? "808080") },
+            snapshot: Color(hex: SpokenWordTranscriptTheme.validHex(shownHex) ?? "808080"),
             set: { color in
                 guard let value = SpokenWordTranscriptTheme.hex(from: color) else { return }
                 if isDark {

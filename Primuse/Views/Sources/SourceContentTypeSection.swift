@@ -56,7 +56,7 @@ extension SourceContentTypeModel {
 
     func libraryChoiceBinding(_ libraryID: String) -> Binding<ServerLibraryChoice> {
         Binding(
-            get: { self.libraryChoices[libraryID] ?? .followSource },
+            snapshot: self.libraryChoices[libraryID] ?? .followSource,
             set: { self.libraryChoices[libraryID] = $0 }
         )
     }

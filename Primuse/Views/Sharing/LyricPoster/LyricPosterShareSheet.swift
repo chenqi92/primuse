@@ -564,7 +564,7 @@ struct LyricPosterShareSheet: View {
 
     private var motionBinding: Binding<Bool> {
         Binding(
-            get: { composer.prefersMotion },
+            snapshot: composer.prefersMotion,
             set: {
                 composer.setPrefersMotion($0)
                 storedPrefersMotion = $0
@@ -616,7 +616,7 @@ struct LyricPosterShareSheet: View {
 
             if composer.hasTranslation {
                 Toggle(isOn: Binding(
-                    get: { composer.includesTranslation },
+                    snapshot: composer.includesTranslation,
                     set: {
                         composer.includesTranslation = $0
                         storedIncludesTranslation = $0
@@ -627,7 +627,7 @@ struct LyricPosterShareSheet: View {
             }
 
             Toggle(isOn: Binding(
-                get: { composer.showsCredit },
+                snapshot: composer.showsCredit,
                 set: {
                     composer.showsCredit = $0
                     storedShowsCredit = $0
@@ -670,7 +670,7 @@ struct LyricPosterShareSheet: View {
 
     private var canvasBinding: Binding<LyricPosterCanvas> {
         Binding(
-            get: { composer.canvas },
+            snapshot: composer.canvas,
             set: { composer.canvas = $0 }
         )
     }

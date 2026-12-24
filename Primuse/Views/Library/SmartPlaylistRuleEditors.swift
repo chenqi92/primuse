@@ -641,7 +641,7 @@ private struct SmartFavoritePicker: View {
 
     var body: some View {
         Picker(selection: Binding(
-            get: { isLikedSelected ? "true" : "false" },
+            snapshot: isLikedSelected ? "true" : "false",
             set: { value = $0 }
         )) {
             Label("smart_value_favorite_yes", systemImage: LikeSymbolStyle.current.filled).tag("true")
@@ -672,7 +672,7 @@ private struct DateValueEditor: View {
             Image(systemName: "calendar").foregroundStyle(.secondary)
             Text("smart_date_recent_days").font(.subheadline)
             Spacer()
-            Stepper(value: Binding(get: { days }, set: { value = "days:\($0)" }), in: 1...3650) {
+            Stepper(value: Binding(snapshot: days, set: { value = "days:\($0)" }), in: 1...3650) {
                 HStack(spacing: 4) {
                     Text("\(days)").monospacedDigit().fontWeight(.medium)
                     Text("smart_date_days_unit_short").foregroundStyle(.secondary)

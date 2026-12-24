@@ -104,7 +104,7 @@ struct PlaybackModeCyclePicker: View {
 
     var body: some View {
         Picker("queue_play_mode", selection: Binding(
-            get: { PlaybackOrderMode(shuffleEnabled: player.shuffleEnabled, repeatMode: player.repeatMode) },
+            snapshot: PlaybackOrderMode(shuffleEnabled: player.shuffleEnabled, repeatMode: player.repeatMode),
             set: { mode in
                 PMHaptics.playbackModeToggled()
                 player.applyPlaybackOrderMode(mode)

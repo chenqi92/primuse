@@ -457,7 +457,7 @@ struct PodcastShowDetailView: View {
             if store.isSubscribed(show.id) {
                 Menu {
                     Picker("podcast_episode_order", selection: Binding(
-                        get: { show.effectiveEpisodeOrder },
+                        snapshot: show.effectiveEpisodeOrder,
                         set: { order in
                             store.updateDefinition(show.id) { $0.settings.episodeOrder = order }
                         }
@@ -741,7 +741,7 @@ struct PodcastShowSettingsView: View {
     private func keepOnlyLatestBinding(show: PodcastShow) -> Binding<Bool> {
         let base = binding(\.keepOnlyLatestEpisode, show: show)
         return Binding(
-            get: { base.wrappedValue },
+            snapshot: base.wrappedValue,
             set: { isOn in
                 base.wrappedValue = isOn
                 if isOn, store.olderDownloadCountForKeepLatest(showID: showID) > 0 {
@@ -751,9 +751,9 @@ struct PodcastShowSettingsView: View {
         )
     }
 
-    private func binding<Value>(_ keyPath: WritableKeyPath<PodcastShowSettings, Value>, show: PodcastShow) -> Binding<Value> {
+    private func binding<Value: Sendable>(_ keyPath: WritableKeyPath<PodcastShowSettings, Value> & Sendable, show: PodcastShow) -> Binding<Value> {
         Binding(
-            get: { store.show(id: showID)?.settings[keyPath: keyPath] ?? show.settings[keyPath: keyPath] },
+            snapshot: store.show(id: showID)?.settings[keyPath: keyPath] ?? show.settings[keyPath: keyPath],
             set: { value in store.updateDefinition(showID) { $0.settings[keyPath: keyPath] = value } }
         )
     }

@@ -105,16 +105,16 @@ struct HomeLayoutSchemeSettingsSheet: View {
                 .accessibilityIdentifier("home.scheme.name")
 
             Toggle(HomeFreeformText.string("home_freeform_show_space_bar"), isOn: Binding(
-                get: { scheme.showsSpaceFilterBar },
+                snapshot: scheme.showsSpaceFilterBar,
                 set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.showsSpaceFilterBar = value } } }
             ))
             Toggle(HomeFreeformText.string("home_freeform_show_classic_hero"), isOn: Binding(
-                get: { scheme.showsClassicHero },
+                snapshot: scheme.showsClassicHero,
                 set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.showsClassicHero = value } } }
             ))
 
             wideArrangementPicker(selection: Binding(
-                get: { scheme.wideArrangement },
+                snapshot: scheme.wideArrangement,
                 set: { value in mutate { $0.updateScheme(id: scheme.id) { $0.wideArrangement = value } } }
             ))
 

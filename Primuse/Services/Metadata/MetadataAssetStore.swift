@@ -197,18 +197,21 @@ actor MetadataAssetStore {
     /// 写一份封面到 content/ 物理存储, 在 `refURL` 留下 redirect 指针。
     /// 多首歌(或同一专辑下的多首)拿到同一张封面时,content 文件只写一次,
     /// 各自的 ref 文件都指向它。
-    nonisolated private func writeContentAddressed(_ data: Data, refURL: URL) throws {
+    /// 返回存下的内容是否和原来不一样；同一张图再存一次只更新时间。
+    @discardableResult
+    nonisolated private func writeContentAddressed(_ data: Data, refURL: URL) throws -> Bool {
         try contentMutationLock.withLock {
             let sha = Self.sha256Hex(data)
             let contentURL = artworkContentDirectoryURL.appendingPathComponent("\(sha).jpg")
-            if !FileManager.default.fileExists(atPath: contentURL.path) {
-                try data.write(to: contentURL, options: .atomic)
-            } else {
+            let hadContent = FileManager.default.fileExists(atPath: contentURL.path)
+            if !hadContent { try data.write(to: contentURL, options: .atomic) } else {
                 try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: contentURL.path)
             }
             try? FileManager.default.removeItem(at: artworkContentDirectoryURL.appendingPathComponent("\(sha).evicted"))
             let redirect = Self.redirectPrefixData + Data(sha.utf8)
+            let isUnchanged = hadContent && (try? Data(contentsOf: refURL)) == redirect
             try redirect.write(to: refURL, options: .atomic)
+            return !isUnchanged
         }
     }
 
@@ -484,17 +487,13 @@ actor MetadataAssetStore {
     func cacheCover(_ data: Data, forSongID songID: String) -> Bool {
         guard ArtworkImageCompatibility.isCompleteImage(data),
               !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else {
-            plog(
-                "MetadataAssetStore: rejected incomplete cover for song '\(songID.prefix(8))' "
-                    + ArtworkImageCompatibility.diagnosticSummary(data)
-            )
+            plog("MetadataAssetStore: rejected incomplete cover for song '\(songID.prefix(8))' \(ArtworkImageCompatibility.diagnosticSummary(data))")
             return false
         }
-        let fileName = hashedFileName(for: songID, pathExtension: "jpg")
-        let fileURL = artworkDirectory.appendingPathComponent(fileName)
+        let fileURL = artworkDirectory.appendingPathComponent(hashedFileName(for: songID, pathExtension: "jpg"))
         do {
-            try writeContentAddressed(data, refURL: fileURL)
-            Self.postCoverCached(songID: songID)
+            // 同一张图再存一次不发通知：封面视图、主题色和锁屏封面听到它都会重新取图。
+            if try writeContentAddressed(data, refURL: fileURL) { Self.postCoverCached(songID: songID) }
             return true
         } catch {
             plog("MetadataAssetStore: failed to cache cover for song '\(songID.prefix(8))': \(error.localizedDescription)")

@@ -102,7 +102,15 @@ final class SleepTimerShakeExtender {
         motionManager = manager
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         manager.deviceMotionUpdateInterval = 0.1
-        manager.startDeviceMotionUpdates(to: motionQueue) { motion, _ in
+        manager.startDeviceMotionUpdates(to: motionQueue, withHandler: Self.motionHandler(onExtend: onExtend))
+    }
+
+    /// 传感器在后台队列上回调。闭包写在主 actor 的方法里会继承隔离，第一份数据到达就断言闪退，
+    /// 所以放在 nonisolated 的静态方法里创建，只有真要延长时才回主线程。
+    nonisolated static func motionHandler(
+        onExtend: @escaping @MainActor @Sendable () -> Void
+    ) -> CMDeviceMotionHandler {
+        return { motion, _ in
             guard let acc = motion?.userAcceleration else { return }
             guard SleepTimerShakeExtendPolicy.exceedsThreshold(
                 userAccelerationX: acc.x,

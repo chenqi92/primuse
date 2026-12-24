@@ -780,7 +780,7 @@ struct SourceAddressRowView: View {
 
     private var transportPicker: some View {
         Picker("source_address_transport", selection: Binding(
-            get: { row.transport }, set: { row.selectTransport($0, sourceType: sourceType) }
+            snapshot: row.transport, set: { row.selectTransport($0, sourceType: sourceType) }
         )) {
             Text("source_address_transport_automatic")
                 .tag(SourceAddressTransportChoice.automatic)
@@ -953,7 +953,7 @@ struct MacSourceAddressRowView: View {
                 .foregroundStyle(PMColor.text)
             Spacer(minLength: 12)
             Picker("", selection: Binding(
-                get: { row.transport }, set: { row.selectTransport($0, sourceType: sourceType) }
+                snapshot: row.transport, set: { row.selectTransport($0, sourceType: sourceType) }
             )) {
                 Text("source_address_transport_automatic")
                     .tag(SourceAddressTransportChoice.automatic)

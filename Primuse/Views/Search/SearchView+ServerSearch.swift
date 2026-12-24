@@ -492,7 +492,7 @@ extension SearchView {
         let shown = showsAll ? albums : Array(albums.prefix(fits))
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: spacing) {
-                ForEach(shown) { album in
+                ForEach(shown) { @Sendable album in LazyItemCell {
                     NavigationLink(value: ServerAlbumCompletionService.catalogAlbum(for: album)) {
                         VStack(alignment: .leading, spacing: 6) {
                             CachedArtworkView(
@@ -516,7 +516,7 @@ extension SearchView {
                     }
                     .buttonStyle(.plain)
                     .contextMenu { serverSearchAlbumMenu(album) }
-                }
+                } }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)

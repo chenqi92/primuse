@@ -460,10 +460,10 @@ public enum StreamResolverHTTPTransport {
                         }
 
                         let prepared = try await FnConnectGatewaySessionStore.shared.applyingHeaders(to: currentRequest)
-                        let attemptRequest = prepared.request
                         var didRetryGateway = false
-                        var activeRequest = attemptRequest
+                        var activeRequest = prepared.request
                         while true {
+                            try Task.checkCancellation() // 取网关登录头可能等上几秒,其间会话可能已关掉,再拿它建任务会直接闪退。
                             let (bytes, response) = try await session.bytes(for: activeRequest)
                             guard let http = response as? HTTPURLResponse else {
                                 throw URLError(.badServerResponse)

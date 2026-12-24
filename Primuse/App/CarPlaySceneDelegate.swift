@@ -368,7 +368,7 @@ extension CarPlaySceneDelegate {
         let next = layout.visibleTabs(maximumCount: CPTabBarTemplate.maximumTabCount)
         guard next != configuredTabs else { return }
         let selectedID = menuTemplates.first { $0.value === tabBarTemplate.selectedTemplate }?.key
-        let previous = Dictionary(uniqueKeysWithValues: configuredTabs.map { ($0.id, $0) })
+        let previous = Dictionary(configuredTabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var templates: [String: CPListTemplate] = [:]
         for tab in next {
             if let old = previous[tab.id], old.kind == tab.kind, old.content == tab.content,

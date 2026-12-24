@@ -1451,11 +1451,11 @@ struct MacHomeView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: PMSpace.l) {
-                    ForEach(model.snapshot.artists.prefix(14)) { artist in
+                    ForEach(model.snapshot.artists.prefix(14)) { @Sendable artist in LazyItemCell {
                         MacHomeDetailLink(artist: artist) {
                             artistChip(artist)
                         }
-                    }
+                    } }
                 }
                 .padding(.horizontal, 2)
             }
@@ -2059,9 +2059,9 @@ private struct MacHomeBooksStrip: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: PMSpace.m16) {
-                        ForEach(entries) { entry in
+                        ForEach(entries) { @Sendable entry in LazyItemCell {
                             bookTile(entry.book, songs: entry.songs)
-                        }
+                        } }
                     }
                     .padding(.vertical, 4)
                 }

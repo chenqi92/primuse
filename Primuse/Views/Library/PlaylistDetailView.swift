@@ -1494,9 +1494,7 @@ struct PlaylistDetailView: View {
 
     private var alwaysDownloadBinding: Binding<Bool> {
         Binding(
-            get: {
-                AppServices.shared.alwaysDownload.isEnabled(for: playlist.id)
-            },
+            snapshot: AppServices.shared.alwaysDownload.isEnabled(for: playlist.id),
             set: { enabled in
                 AppServices.shared.alwaysDownload.setEnabled(enabled, for: playlist.id)
             }

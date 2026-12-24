@@ -15,6 +15,8 @@ final class SourceAddressFormTests: XCTestCase {
             }
             .environment(ThemeService())
             .environment(AppServices.shared.sourceManager)
+            // 表单里的 Palveni Connect 一节要它。
+            .environment(AppServices.shared.musicIntelligence)
 
             try await assertPasswordCanBeEntered(in: view)
             XCTAssertNil(KeychainService.passwordLookup(for: source.id).password)

@@ -291,9 +291,9 @@ extension MacSongTableLayout {
     }
 
     static func sourceDisplayLookup(for sources: [MusicSource]) -> [String: (name: String, color: NSColor)] {
-        Dictionary(uniqueKeysWithValues: sources.map { source in
+        Dictionary(sources.map { source in
             (source.id, (name: sourceDisplayName(for: source), color: NSColor(sourceDotColor(for: source))))
-        })
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     private func key(_ name: String) -> String { "\(scope.keyPrefix).\(name).v1" }

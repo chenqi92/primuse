@@ -196,7 +196,7 @@ struct BuiltInAIConsentSheet: View {
 
     private func binding(for permission: BuiltInAIConsentContent.SeparatePermission) -> Binding<Bool> {
         Binding(
-            get: { permissions[permission] ?? false },
+            snapshot: permissions[permission] ?? false,
             set: { allowed in
                 permissions[permission] = allowed
                 guard reviewing else { return }

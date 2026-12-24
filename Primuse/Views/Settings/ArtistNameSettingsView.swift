@@ -112,7 +112,7 @@ struct ArtistNameSettingsView: View {
 
             Section {
                 Toggle("artist_name_settings_merge_collaborative_albums", isOn: Binding(
-                    get: { store.configuration.mergesCollaborativeAlbums },
+                    snapshot: store.configuration.mergesCollaborativeAlbums,
                     set: { store.setMergesCollaborativeAlbums($0) }
                 ))
             }
@@ -120,7 +120,7 @@ struct ArtistNameSettingsView: View {
 
             Section {
                 Toggle("artist_name_settings_merge_same_named_albums", isOn: Binding(
-                    get: { store.configuration.mergesSameNamedAlbums },
+                    snapshot: store.configuration.mergesSameNamedAlbums,
                     set: { store.setMergesSameNamedAlbums($0) }
                 ))
             }

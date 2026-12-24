@@ -100,7 +100,7 @@ struct PlaybackSpeedPitchSettingsSection: View {
         }
         Slider(
             value: Binding(
-                get: { isHighFidelity ? 1 : playbackSettings.playbackRate },
+                snapshot: isHighFidelity ? 1 : playbackSettings.playbackRate,
                 set: { playbackSettings.playbackRate = $0 }
             ),
             in: 0.5...2.0,
@@ -157,7 +157,7 @@ struct PlaybackSpeedPitchSettingsSection: View {
             }
             Slider(
                 value: Binding(
-                    get: { percentChange },
+                    snapshot: percentChange,
                     set: { playbackSettings.setVarispeed(percentChange: $0) }
                 ),
                 in: VarispeedPolicy.percentChangeRange,
@@ -176,7 +176,7 @@ struct PlaybackSpeedPitchSettingsSection: View {
         Picker(
             "varispeed_align_pitch",
             selection: Binding(
-                get: { VarispeedPolicy.nearestSemitone(forRate: rate) ?? Int(VarispeedPolicy.semitones(forRate: rate).rounded()) },
+                snapshot: VarispeedPolicy.nearestSemitone(forRate: rate) ?? Int(VarispeedPolicy.semitones(forRate: rate).rounded()),
                 set: { playbackSettings.setVarispeed(semitones: $0) }
             )
         ) {

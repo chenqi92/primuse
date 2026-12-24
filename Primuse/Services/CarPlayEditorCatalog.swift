@@ -286,7 +286,7 @@ extension CarPlayEditorCatalog {
         let music = library.catalogScopedSongs(.visibleMusic)
         let musicIDs = Set(music.map(\.id))
         return Input(songs: visible, albums: library.catalogAlbums(),
-            playlists: playlists, memberships: Dictionary(uniqueKeysWithValues: playlists.map { ($0.id, library.rawSongIDs(forPlaylist: $0.id)) }),
+            playlists: playlists, memberships: Dictionary(playlists.map { ($0.id, library.rawSongIDs(forPlaylist: $0.id)) }, uniquingKeysWith: { first, _ in first }),
             stations: AppServices.shared.radioStationsStore.stations.map {
                 CarPlayHomeItem(id: $0.id, title: $0.name, subtitle: $0.playbackSubtitle, symbol: "radio", target: .radio($0.id))
             }, artistNames: library.artistNameConfiguration, history: musicEntries.map(\.listeningEvent),
@@ -597,7 +597,7 @@ extension CarPlayEditorCatalog {
         var request = CarPlayHomeCatalog.request(for: configuration, listLimit: CarPlayHomeCatalog.listLimit)
         let playlists = library.playlists
         request.playlists = playlists
-        request.memberships = Dictionary(uniqueKeysWithValues: playlists.map { ($0.id, library.rawSongIDs(forPlaylist: $0.id)) })
+        request.memberships = Dictionary(playlists.map { ($0.id, library.rawSongIDs(forPlaylist: $0.id)) }, uniquingKeysWith: { first, _ in first })
         request.stations = AppServices.shared.radioStationsStore.stations.map {
             CarPlayHomeItem(id: $0.id, title: $0.name, subtitle: $0.playbackSubtitle, symbol: "radio", target: .radio($0.id))
         }

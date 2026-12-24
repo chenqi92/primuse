@@ -608,9 +608,7 @@ struct TVHomeDiscoveryMix: View {
             heading
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 24) {
-                    ForEach(items.prefix(8)) { item in
-                        cameoCard(item)
-                    }
+                    ForEach(items.prefix(8)) { @Sendable item in LazyItemCell { cameoCard(item) } }
                 }
                 .padding(.vertical, 18)
                 .padding(.horizontal, 12)

@@ -29,6 +29,32 @@ struct TVTrustCancellationTests {
                 "Cancelling the transport must release its trust waiter and dismiss its prompt")
     }
 
+    /// 没有取消检查时,放行后的后台读取会在已失效的会话上建任务,抛出的 Objective-C 异常会结束整个测试进程。
+    @Test func cancellingWhileTheGatewayHeadersArePendingLeavesTheClosedSessionAlone() async throws {
+        let store = FnConnectGatewaySessionStore.shared
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        await store.configure(credentialResolver: { _, _, _, _ in
+            enter.finish()
+            release.wait()
+            return nil
+        })
+        let session = URLSession(configuration: .ephemeral)
+        let request = Task {
+            try await StreamResolverHTTPTransport.data(
+                for: URLRequest(url: URL(string: "https://fixture.fnos.net/library")!), session: session
+            )
+        }
+        for await _ in entered { break }
+        request.cancel()
+        _ = await request.result
+        session.invalidateAndCancel()
+        release.signal()
+        // 排在取登录头之后执行,返回时后台读取已经放行;再留一点时间让它收尾。
+        await store.configure(credentialResolver: nil)
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
     @Test func cancellingTLSWaiterCompletesAndDismissesItsPrompt() async throws {
         let endpoint = "https://" + UUID().uuidString.lowercased() + ".invalid:443"
         let store = TVServerCertificateTrustStore.shared

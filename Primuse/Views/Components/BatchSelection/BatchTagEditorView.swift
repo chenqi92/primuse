@@ -192,7 +192,7 @@ struct BatchTagEditorView: View {
     @ViewBuilder
     private func fieldRow(_ field: EditableField) -> some View {
         let isOn = Binding(
-            get: { enabled.contains(field) },
+            snapshot: enabled.contains(field),
             set: { on in
                 if on {
                     enabled.insert(field)
@@ -867,7 +867,7 @@ struct TagChangeReviewView: View {
 
     private func proposalRow(_ proposal: TagCleanupProposal) -> some View {
         let isOn = Binding(
-            get: { !excluded.contains(proposal.id) },
+            snapshot: !excluded.contains(proposal.id),
             set: { on in
                 if on { excluded.remove(proposal.id) } else { excluded.insert(proposal.id) }
             }

@@ -185,7 +185,7 @@ struct SpokenWordAudioEffectsSheet: View {
         let faster = SpokenWordPlaybackRatePolicy.adjacentSliderStop(to: rate, faster: true)
         let maxIndex = Double(max(0, SpokenWordPlaybackRatePolicy.sliderStops.count - 1))
         let sliderBinding = Binding<Double>(
-            get: { Double(SpokenWordPlaybackRatePolicy.nearestSliderIndex(for: rate)) },
+            snapshot: Double(SpokenWordPlaybackRatePolicy.nearestSliderIndex(for: rate)),
             set: { applyRate(SpokenWordPlaybackRatePolicy.rate(forSliderIndex: Int($0.rounded()))) }
         )
 
@@ -276,7 +276,7 @@ struct SpokenWordAudioEffectsSheet: View {
 
     private var smartSpeedSection: some View {
         let levelBinding = Binding<SmartSpeedLevel>(
-            get: { displayedSmartSpeedLevel },
+            snapshot: displayedSmartSpeedLevel,
             set: { applySmartSpeedLevel($0) }
         )
         let savedSeconds = SpokenWordSmartSpeedSavings.shared.totalSeconds
@@ -314,7 +314,7 @@ struct SpokenWordAudioEffectsSheet: View {
 
     private var voiceBoostSection: some View {
         let boostBinding = Binding<Bool>(
-            get: { displayedVoiceBoost },
+            snapshot: displayedVoiceBoost,
             set: { applyVoiceBoost($0) }
         )
         return VStack(alignment: .leading, spacing: 6) {

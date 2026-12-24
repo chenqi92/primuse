@@ -38,6 +38,7 @@ public enum LibraryCatalogWalks {
     /// 每执行一万条虚拟机指令(约一千行)问一次要不要歇,退到后台时照样让出处理器。歇着时写事务还开着,已经排好的不白做。
     static func createIndex(_ sql: String, in db: Database) throws {
         sqlite3_progress_handler(db.sqliteConnection, 10_000, { _ in
+            // crash-pattern: allow wait-inside-transaction 一条语句拆不开;装的回调只在退到后台时歇,回到前台、有线程等着曲库时要马上返回
             LibraryCatalogWalks.pauseBetweenBatches()
             return 0
         }, nil)

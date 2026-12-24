@@ -3185,7 +3185,6 @@ struct NowPlayingView: View {
                         .pmAppearFade(.contentAppear)
                 } else if !showLyrics {
                     QueueView(player: player, isEmbedded: true)
-                        .environment(\.defersThumbnailRelease, true)
                         .scrollContentBackground(.hidden)
                         .pmAppearFade(.contentAppear)
                 } else {
@@ -12036,7 +12035,7 @@ struct NowPlayingView: View {
 
     private var repeatBehaviorBinding: Binding<RepeatBehavior> {
         Binding(
-            get: { player.repeatBehavior },
+            snapshot: player.repeatBehavior,
             set: { behavior in
                 PMHaptics.playbackModeToggled()
                 player.repeatBehavior = behavior
@@ -12061,7 +12060,7 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func playModeOptions(_ menu: PlaybackModeCycle.Menu) -> some View {
         Picker("queue_play_mode", selection: Binding(
-            get: { player.shuffleEnabled },
+            snapshot: player.shuffleEnabled,
             set: { enabled in
                 PMHaptics.playbackModeToggled()
                 player.shuffleEnabled = enabled

@@ -80,7 +80,7 @@ struct ArtistPageAppearanceEditor: View {
 
                 Section {
                     Toggle(isOn: Binding(
-                        get: { customHex != nil },
+                        snapshot: customHex != nil,
                         set: { on in setColor(on ? customHex ?? AppThemePreferences.defaultCustomBackdropHex : nil) }
                     )) {
                         Label("artist_page_custom_color", systemImage: "paintpalette")
@@ -89,7 +89,7 @@ struct ArtistPageAppearanceEditor: View {
                         ColorPicker(
                             "artist_page_color",
                             selection: Binding(
-                                get: { Color(hex: customHex) },
+                                snapshot: Color(hex: customHex),
                                 set: { setColor(AppThemePreferences.hex(from: $0)) }
                             ),
                             supportsOpacity: false

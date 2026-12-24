@@ -144,13 +144,13 @@ enum TVColor {
     }
 
     private static func adaptive(light: UIColor, dark: UIColor) -> Color {
-        Color(uiColor: UIColor { traits in
+        Color(uiColor: UIColor { @Sendable traits in
             traits.userInterfaceStyle == .dark ? dark : light
         })
     }
 
     static func uiColor(_ color: Color) -> UIColor {
-        UIColor { traits in
+        UIColor { @Sendable traits in
             var environment = EnvironmentValues()
             environment.colorScheme = traits.userInterfaceStyle == .dark ? .dark : .light
             let resolved = color.resolve(in: environment)

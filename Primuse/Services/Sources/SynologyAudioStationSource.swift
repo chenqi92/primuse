@@ -19,7 +19,8 @@ actor SynologyAudioStationSource: RefreshingMetadataSongConnector, ServerLyricsC
 
     let sourceID: String
     private let client: SynologyAudioStationClient
-    private let session: URLSession
+    /// 登录任务由客户端持有,调用方取消后还会继续,可能比连接器活得久;关掉后只拒绝新请求,不会让它撞上失效的会话。
+    private let session: SourceRequestSession
     private let audioCacheDirectory: URL
     private let usesQuickConnect: Bool
     private var connected = false
@@ -40,7 +41,8 @@ actor SynologyAudioStationSource: RefreshingMetadataSongConnector, ServerLyricsC
         source: MusicSource,
         password: String,
         deviceName: String?,
-        transport: SynologyAudioStationRequestTransport? = nil
+        transport: SynologyAudioStationRequestTransport? = nil,
+        quickConnectResolver: SynologyAudioStationClient.QuickConnectResolver? = nil
     ) {
         sourceID = source.id
         usesQuickConnect = source.effectiveSynologyConnectionMode == .quickConnect
@@ -51,7 +53,7 @@ actor SynologyAudioStationSource: RefreshingMetadataSongConnector, ServerLyricsC
         // 只靠 `_sid` 认证,不让 Cookie 或系统凭据掺进来。
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
-        let session = URLSession(configuration: configuration, delegate: SmartSSLDelegate(
+        let session = SourceRequestSession(URLSession(configuration: configuration, delegate: SmartSSLDelegate(
             redirectPolicy: .sameEndpoint,
             alternateServerTrustHostname: source.alternateTLSValidationHostname,
             alternateServerTrustEndpoint: NetworkEndpointIdentity(
@@ -59,7 +61,7 @@ actor SynologyAudioStationSource: RefreshingMetadataSongConnector, ServerLyricsC
                 host: source.host ?? "",
                 port: source.port
             )
-        ), delegateQueue: nil)
+        ), delegateQueue: nil))
         self.session = session
         var loginSource = source
         // 没勾「记住此设备」时不带旧令牌,与群晖直连的登录参数一致。
@@ -71,7 +73,8 @@ actor SynologyAudioStationSource: RefreshingMetadataSongConnector, ServerLyricsC
             transport: transport ?? SynologyAudioStationRequestTransport(
                 data: { try await TrustedHTTPTransport.data(for: $0, session: session) },
                 download: { try await TrustedHTTPTransport.download(for: $0, session: session) }
-            )
+            ),
+            quickConnectResolver: quickConnectResolver
         )
         audioCacheDirectory = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
             .appendingPathComponent("primuse_audio_cache", isDirectory: true)
@@ -326,7 +329,7 @@ actor SynologyAudioStationSource: RefreshingMetadataSongConnector, ServerLyricsC
     private static func downloadTranscodedTrack(
         id: String,
         client: SynologyAudioStationClient,
-        session: URLSession
+        session: SourceRequestSession
     ) async throws -> URL {
         for attempt in 0...1 {
             let url = try await client.streamURL(id: id)

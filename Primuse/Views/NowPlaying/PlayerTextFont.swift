@@ -774,9 +774,7 @@ struct LyricsLanguageFontMenu: View {
         let library = PlayerTextFontLibrary.shared
         let rawValue = language.map { LyricsLanguageFontPreferences(rawValue: languageFonts)[$0] ?? "" } ?? defaultFont
         let font = PlayerTextFont(rawValue: rawValue)
-        return Picker(selection: Binding(get: {
-            font.map { library.pickerFont(for: $0).rawValue } ?? ""
-        }, set: { value in
+        return Picker(selection: Binding(snapshot: font.map { library.pickerFont(for: $0).rawValue } ?? "", set: { value in
             if let language {
                 var preferences = LyricsLanguageFontPreferences(rawValue: languageFonts)
                 preferences[language] = value.isEmpty ? nil : value

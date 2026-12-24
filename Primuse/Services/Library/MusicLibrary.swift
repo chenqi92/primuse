@@ -8165,8 +8165,9 @@ extension MusicLibrary {
         access: SmallStateSongAccess = .memory
     ) {
         guard let idx = allPlaylists.firstIndex(where: { $0.id == playlistID }) else { return }
+        var seen = Set<String>()
         let kept = songIDs.filter {
-            librarySongIsStored($0, access) || (allowsPendingEntries && playlistPendingEntries[$0] != nil)
+            (librarySongIsStored($0, access) || (allowsPendingEntries && playlistPendingEntries[$0] != nil)) && seen.insert($0).inserted
         }
         let normalizedCoverArtPath = replacesCoverArtPath
             ? normalizedArtworkReference(mirrorCoverArtPath)
@@ -11517,9 +11518,7 @@ extension MusicLibrary {
                 uniquingKeysWith: { LibraryInsightEditing.winner($0, $1) }
             )
             generatedChaptersByID = Dictionary(SpokenChapterRecord.merge([], snapshot.generatedChapters ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            mirrorPlaylistSuppressions = Dictionary(
-                uniqueKeysWithValues: (snapshot.mirrorPlaylistSuppressions ?? []).map { ($0.id, $0) }
-            )
+            mirrorPlaylistSuppressions = Dictionary((snapshot.mirrorPlaylistSuppressions ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             loadPlaylistDurabilityLedger()
             allSmartPlaylists = snapshot.smartPlaylists ?? []
             playlistSongIDs = (snapshot.playlistSongIDs ?? [:]).mapValues { ids in

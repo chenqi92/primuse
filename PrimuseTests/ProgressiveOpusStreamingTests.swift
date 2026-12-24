@@ -269,6 +269,53 @@ final class ProgressiveOpusStreamingTests: XCTestCase {
         await control.waitForTermination()
         XCTAssertEqual(Int(totalDecodedFrames), frameCount, accuracy: 512)
     }
+
+    /// 切歌可能抢在请求发出之前。没有守卫时会拿已作废的会话建任务, 抛出的 Objective-C 异常直接结束测试进程。
+    func testSkippingBeforeTheRequestOpensEndsAsCancellationInsteadOfUsingTheClosedSession() async throws {
+        let server = try ProgressiveOpusHTTPServer(status: 200, headers: ["Content-Type": "audio/ogg"], head: Data(), tail: Data())
+        defer { server.stop() }
+        let url = try await server.start().appendingPathComponent("rest/stream.view")
+        let directory = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outputFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+
+        for progressive in [true, false] {
+            let control = StreamingDownloadSessionControl()
+            control.cancel()
+            do {
+                for try await _ in StreamingDownloadDecoder().decode(
+                    from: url,
+                    outputFormat: outputFormat,
+                    cacheFileURL: directory.appendingPathComponent("skipped.opus"),
+                    fileExtension: "opus",
+                    sessionControl: control,
+                    allowsProgressiveDecoding: progressive
+                ) { XCTFail("A skipped track must not produce audio") }
+                XCTFail("A skipped track must end as a cancellation")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(error)")
+            }
+            await control.waitForTermination()
+        }
+
+        let control = StreamingDownloadSessionControl()
+        control.cancel()
+        do {
+            _ = try await StreamingDownloadDecoder.materializeCompleteFile(
+                from: url,
+                to: directory.appendingPathComponent("prefetched.opus"),
+                maximumDownloadBytes: nil,
+                sourceID: nil,
+                streamEpoch: nil,
+                control: control
+            )
+            XCTFail("A dropped prefetch must end as a cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(server.requestCount, 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+    }
 }
 
 private final class ProgressiveOpusHTTPServer: @unchecked Sendable {

@@ -163,14 +163,14 @@ struct AppleMusicCatalogArtistView: View {
             sectionTitle("tab_albums")
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(albums, id: \.id) { album in
+                    ForEach(albums, id: \.id) { @Sendable album in LazyItemCell {
                         NavigationLink(
                             value: AppServices.shared.appleMusicLibrary.catalogAlbum(for: album)
                         ) {
                             AppleMusicCatalogAlbumCard(album: album, width: 140)
                         }
                         .buttonStyle(.plain)
-                    }
+                    } }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 4)

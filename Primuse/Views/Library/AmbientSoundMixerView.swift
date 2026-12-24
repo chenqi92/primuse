@@ -202,7 +202,7 @@ private struct AmbientSoundMixerContent: View {
                     .accessibilityHidden(true)
                 Slider(
                     value: Binding(
-                        get: { Double(channel.volume) },
+                        snapshot: Double(channel.volume),
                         set: { mixer.setVolume(Float($0), for: channel.songID) }
                     ),
                     in: 0...1

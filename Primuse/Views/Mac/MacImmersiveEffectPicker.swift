@@ -221,7 +221,7 @@ struct MacImmersiveEffectPicker: View {
                 .accessibilityHidden(true)
             Spacer(minLength: 8)
             Toggle(isOn: Binding(
-                get: { screenIdleOutsideImmersive },
+                snapshot: screenIdleOutsideImmersive,
                 set: { value in
                     screenIdleOutsideImmersive = value
                     ScreenIdleHoldController.shared.settingsDidChange()

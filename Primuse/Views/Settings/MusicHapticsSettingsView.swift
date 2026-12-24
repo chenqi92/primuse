@@ -85,6 +85,7 @@ struct MusicHapticsSettingsView: View {
                     .pmFadeTransition()
 
                     Section {
+                        // crash-pattern: allow lazy-grid-in-list 写死的几种样式、一次就排完,不会来回估高
                         LazyVGrid(columns: Self.styleColumns, spacing: 8) {
                             ForEach(MusicHapticsStyle.allCases) { style in
                                 styleTile(

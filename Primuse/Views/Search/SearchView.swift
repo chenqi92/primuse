@@ -2271,14 +2271,14 @@ struct SearchView: View {
     }
 
     /// 把条目按栏竖着排; 条目不够时空栏也占位, 栏宽和别的行对齐。
-    /// `lazily`: 「查看全部」展开的电台/有声书不设上限, 每栏改用懒加载, 只建滚到的行。
-    func macColumns<Item: Identifiable, Content: View>(
+    /// `lazily`: 「查看全部」展开的电台/有声书不设上限, 每栏改用懒加载, 只建滚到的行(嵌在页面的懒加载列表里, 行由 `lazyCells` 建)。
+    func macColumns<Item: Identifiable & Sendable, Content: View>(
         _ items: [Item],
         columns: Int,
         spacing: CGFloat,
         rowSpacing: CGFloat,
         lazily: Bool = false,
-        @ViewBuilder content: @escaping (Int, Item) -> Content
+        @ViewBuilder content: @escaping @MainActor (Int, Item) -> Content
     ) -> some View {
         let chunks = SearchResultPageLayout.columnMajorChunks(items, columns: columns)
         return HStack(alignment: .top, spacing: spacing) {
@@ -2287,9 +2287,8 @@ struct SearchView: View {
                     if lazily {
                         LazyVStack(spacing: rowSpacing) {
                             if chunks.indices.contains(index) {
-                                ForEach(Array(chunks[index].enumerated()), id: \.element.id) { row, item in
-                                    content(chunks.prefix(index).reduce(0) { $0 + $1.count } + row, item)
-                                }
+                                let start = chunks.prefix(index).reduce(0) { $0 + $1.count }
+                                lazyCells(chunks[index]) { row, item in content(start + row, item) }
                             }
                         }
                     } else {
@@ -2594,13 +2593,13 @@ struct SearchView: View {
         if !visibleAppleMusicArtists.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 18) {
-                    ForEach(visibleAppleMusicArtists, id: \.id) { artist in
+                    ForEach(visibleAppleMusicArtists, id: \.id) { @Sendable artist in LazyItemCell {
                         NavigationLink(value: AppleMusicCatalogArtistHit(artist)) {
                             AppleMusicCatalogArtistCard(artist: AppleMusicCatalogArtistHit(artist), width: 92)
                         }
                         .buttonStyle(.plain)
                         .pmHoverLift()
-                    }
+                    } }
                 }
                 .padding(.vertical, 2)
             }
@@ -2608,13 +2607,13 @@ struct SearchView: View {
         if !visibleAppleMusicAlbums.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 18) {
-                    ForEach(visibleAppleMusicAlbums, id: \.id) { album in
+                    ForEach(visibleAppleMusicAlbums, id: \.id) { @Sendable album in LazyItemCell {
                         NavigationLink(value: AppServices.shared.appleMusicLibrary.catalogAlbum(for: album)) {
                             AppleMusicCatalogAlbumCard(album: album, width: 140)
                         }
                         .buttonStyle(.plain)
                         .pmHoverLift()
-                    }
+                    } }
                 }
                 .padding(.vertical, 2)
             }
@@ -3147,8 +3146,8 @@ struct SearchView: View {
             // 在文件夹里搜索时命中不设上限, 可能上千首: 用懒加载, 只建滚到的行。
             LazyVStack(alignment: .leading, spacing: 6) {
                 macSectionLabel(title)
-                ForEach(Array(bucket.enumerated()), id: \.element.id) { index, result in
-                    macSongBlockItem(result, ordinal: index + 1, totalCount: bucket.count)
+                ForEach(Array(bucket.enumerated()), id: \.element.id) { @Sendable index, result in
+                    LazyItemCell { macSongBlockItem(result, ordinal: index + 1, totalCount: bucket.count) }
                 }
             }
         }
@@ -5250,7 +5249,7 @@ struct SearchView: View {
                         Button("see_all") { expandedCollections.insert(section) }.buttonStyle(.plain)
                     }
                 }
-                ForEach(shown) { collectionResultRow($0) }
+                ForEach(shown) { @Sendable hit in LazyItemCell { collectionResultRow(hit) } }
             }
         }
     }

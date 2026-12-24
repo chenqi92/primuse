@@ -1537,7 +1537,7 @@ struct DirectoryCheckRow: View {
 
     private var selectionBinding: Binding<Bool> {
         Binding(
-            get: { isSelected || isIncluded },
+            snapshot: isSelected || isIncluded,
             set: { newValue in
                 if newValue != isSelected {
                     toggle()

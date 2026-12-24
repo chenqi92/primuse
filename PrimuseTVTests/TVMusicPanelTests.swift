@@ -774,6 +774,20 @@ final class TVMusicPanelTests: XCTestCase {
         }
     }
 
+    /// 播放中文件被系统清掉:跳转重新打开失败后,播放线程照样来取下一段,只能报错,不能闪退。
+    func testReadingAfterASeekThatCouldNotReopenTheFileFails() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).dts")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try dtsWaveCarrier().dropFirst(44).write(to: url)
+        let decoder = try TVFFmpegPCMDecoder(url: url)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: decoder.processingFormat, frameCapacity: 256))
+        try decoder.decode(into: buffer, length: buffer.frameCapacity)
+        XCTAssertEqual(buffer.frameLength, buffer.frameCapacity)
+        try FileManager.default.removeItem(at: url)
+        XCTAssertThrowsError(try decoder.seek(to: 1_024))
+        XCTAssertThrowsError(try decoder.decode(into: buffer, length: buffer.frameCapacity))
+    }
+
     func testOutputChannelDetailUsesNegotiatedChannelsAndVerifiedLFE() throws {
         let output = Output(maximum: 8, accepted: [2])
         try output.setPreferredOutputNumberOfChannels(6)

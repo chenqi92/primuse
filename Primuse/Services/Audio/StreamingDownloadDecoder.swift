@@ -208,7 +208,7 @@ final class StreamingDownloadDecoder: Sendable {
                     let config = URLSessionConfiguration.default
                     config.timeoutIntervalForRequest = 30
                     config.timeoutIntervalForResource = 600
-                    let session = TrustedHTTPTransport.makeMediaSession(configuration: config)
+                    let session = SourceRequestSession(TrustedHTTPTransport.makeMediaSession(configuration: config))
                     control.installCancellationHandler {
                         session.invalidateAndCancel()
                     }
@@ -217,12 +217,14 @@ final class StreamingDownloadDecoder: Sendable {
                     plog("🌊 StreamingDecoder: downloading from \(url.host ?? "?")")
                     let startTime = CFAbsoluteTimeGetCurrent()
 
-                    let (downloadedURL, response) = try await Self.downloadReportingTransfer(
-                        from: url,
-                        session: session,
-                        maximumDownloadBytes: maximumDownloadBytes,
-                        sourceID: sourceID
-                    )
+                    let (downloadedURL, response) = try await session.withSession {
+                        try await Self.downloadReportingTransfer(
+                            from: url,
+                            session: $0,
+                            maximumDownloadBytes: maximumDownloadBytes,
+                            sourceID: sourceID
+                        )
+                    }
                     defer { try? FileManager.default.removeItem(at: downloadedURL) }
                     let http = try Self.validatedDownloadResponse(response)
 
@@ -499,7 +501,8 @@ final class StreamingDownloadDecoder: Sendable {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = min(6 * 60 * 60, max(600, (expectedDuration ?? 0) * 4))
-        let session = TrustedHTTPTransport.makeMediaSession(configuration: config)
+        // 切歌可能抢在请求发出之前: 裸会话作废后再建任务会直接闪退, 由它把关并按取消收尾。
+        let session = SourceRequestSession(TrustedHTTPTransport.makeMediaSession(configuration: config))
         control.installCancellationHandler {
             session.invalidateAndCancel()
         }
@@ -552,7 +555,7 @@ final class StreamingDownloadDecoder: Sendable {
     /// 由解码端决定是放完已到的部分再报错, 还是改走整份下载。
     private static func runProgressiveDownload(
         url: URL,
-        session: URLSession,
+        session: SourceRequestSession,
         fileURL: URL,
         maximumBytes: Int?,
         expectedTranscodeFormat: StreamTranscodeFormat?,
@@ -627,7 +630,8 @@ final class StreamingDownloadDecoder: Sendable {
                             try await runStream()
                         }
                     } else {
-                        let (bytes, response) = try await session.bytes(for: SourceCustomHeaderStore.shared.normalizing(request))
+                        let opening = SourceCustomHeaderStore.shared.normalizing(request)
+                        let (bytes, response) = try await session.withSession { try await $0.bytes(for: opening) }
                         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                         if (300...399).contains(http.statusCode) { throw ProgressiveDownloadFallback.completeDownloadRequired }
                         _ = try validatedDownloadResponse(http)

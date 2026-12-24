@@ -1017,7 +1017,7 @@ struct SourcesContentView: View {
         let partialCount = sourceManager.activeManualOfflineSourceCount
         return Toggle(
             isOn: Binding(
-                get: { sourceManager.isGlobalOfflineMode },
+                snapshot: sourceManager.isGlobalOfflineMode,
                 set: { sourceManager.setGlobalOfflineMode($0) }
             )
         ) {

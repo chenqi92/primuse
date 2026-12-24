@@ -213,7 +213,7 @@ struct CloudDriveConnectionView: View {
     /// 没选过时：带着已保存的 App ID 进来默认扫码，否则默认填 Refresh Token。
     private var pan115Method: Binding<Pan115LoginMethod> {
         Binding(
-            get: { pan115ChosenMethod ?? (pan115ClientID.isEmpty ? .refreshToken : .qrCode) },
+            snapshot: pan115ChosenMethod ?? (pan115ClientID.isEmpty ? .refreshToken : .qrCode),
             set: { pan115ChosenMethod = $0 }
         )
     }

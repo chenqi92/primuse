@@ -78,6 +78,7 @@ struct UploadedArtworkAnimation<Fallback: View>: View {
             guard !Task.isCancelled, self.request == request else { return }
             animation = loaded
         }
+        // crash-pattern: allow image-cleared-on-disappear 只有 animatedHero 的单张图(播放页、详情页头图、编辑页里的封面预览)会读出动画,列表行里一直是空的
         .onDisappear { animation = nil }
     }
 }
@@ -213,6 +214,7 @@ struct MotionArtworkVideoView<Fallback: View>: View {
                 }
             }
             .onDisappear {
+                // crash-pattern: allow image-cleared-on-disappear 视频封面只用在播放页、详情页头图和封面编辑页,不在懒加载的行里
                 clearPlayback()
                 clearPausedFrame()
                 poster = nil
@@ -788,6 +790,7 @@ struct AnimatedArtworkDataView<Fallback: View>: View {
             runtimeRevision &+= 1
         }
         .onDisappear {
+            // crash-pattern: allow image-cleared-on-disappear 动图只用在 animatedHero 的单张图(播放页、详情页头图、编辑页里的封面预览),不在懒加载的行里
             frame = nil
             frameCacheKey = nil
             currentFrameIndex = 0

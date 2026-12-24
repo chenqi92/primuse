@@ -110,7 +110,7 @@ private func hex(_ rgb: UInt32) -> Color {
 
 /// 用 NSColor.init(name:dynamicProvider:) 拼一个跟随系统外观切换的 SwiftUI Color。
 private func dyn(dark: Color, light: Color) -> Color {
-    let nsColor = NSColor(name: nil) { appearance in
+    let nsColor = NSColor(name: nil) { @Sendable appearance in
         let darkNames: Set<NSAppearance.Name> = [
             .darkAqua, .vibrantDark,
             .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark,

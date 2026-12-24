@@ -14,7 +14,7 @@ struct PlaybackAudioOutputSection: View {
             }
             .settingsAnchor("playback.outputMode")
             Toggle("output_sr_matching", isOn: Binding(
-                get: { settings.outputMode == .highFidelity || settings.matchOutputSampleRate },
+                snapshot: settings.outputMode == .highFidelity || settings.matchOutputSampleRate,
                 set: { settings.matchOutputSampleRate = $0 }
             ))
             .settingsAnchor("playback.matchSampleRate")

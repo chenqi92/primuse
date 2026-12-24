@@ -189,7 +189,7 @@ struct RadioStationTileRow: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 12) {
-                ForEach(stations) { station in
+                ForEach(stations) { @Sendable station in LazyItemCell {
                     RadioStationStripTile(
                         station: station,
                         width: tileWidth,
@@ -197,7 +197,7 @@ struct RadioStationTileRow: View {
                         onPlay: { onPlay(station) },
                         onDetails: { onDetails(station) }
                     )
-                }
+                } }
             }
             .padding(.horizontal, horizontalInset)
         }

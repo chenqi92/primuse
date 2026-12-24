@@ -13,13 +13,11 @@ struct SourceServerSearchControl: View {
 
     private var isOnBinding: Binding<Bool> {
         Binding(
-            get: {
-                ServerSearchFeatureSettings.isSourceEnabled(
-                    sourceID: source.id,
-                    globalEnabled: globalEnabled,
-                    overridesRawValue: overridesRawValue
-                )
-            },
+            snapshot: ServerSearchFeatureSettings.isSourceEnabled(
+                sourceID: source.id,
+                globalEnabled: globalEnabled,
+                overridesRawValue: overridesRawValue
+            ),
             set: { enabled in
                 overridesRawValue = ServerSearchFeatureSettings.updatedOverrides(
                     setting: enabled,

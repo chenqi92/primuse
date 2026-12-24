@@ -365,7 +365,7 @@ struct AlbumMetadataTrackRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Picker("album_metadata_match", selection: Binding(
-                get: { assignments[song.id] ?? "" },
+                snapshot: assignments[song.id] ?? "",
                 set: { trackID in
                     assignments = assignments.filter { $0.key != song.id && $0.value != trackID }
                     if !trackID.isEmpty { assignments[song.id] = trackID }

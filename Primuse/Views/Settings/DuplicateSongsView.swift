@@ -678,7 +678,7 @@ struct DuplicateSongsView: View {
     ) -> some View {
         let writableSongIDs = Set(scope.writableSongs(in: group.songs).map(\.id))
         let sameFileCopies = scope.sameFileCopies(in: group.songs)
-        ForEach(group.songs, id: \.id) { song in
+        ForEach(group.songs, id: \.id) { @Sendable song in LazyItemCell {
             let location = DuplicateSongLocation(song: song, source: sourcesStore.source(id: song.sourceID))
             macSongCard(
                 song: song,
@@ -697,7 +697,7 @@ struct DuplicateSongsView: View {
                 auditionButton(for: song, style: .card)
                     .padding(Self.macDuplicateCardPadding)
             }
-        }
+        } }
     }
 
     @ViewBuilder
@@ -940,7 +940,7 @@ struct DuplicateSongsView: View {
         Section {
             DisclosureGroup(
                 isExpanded: Binding(
-                    get: { expandedGroupID == group.id },
+                    snapshot: expandedGroupID == group.id,
                     set: { isExpanded in expandedGroupID = isExpanded ? group.id : nil }
                 )
             ) {

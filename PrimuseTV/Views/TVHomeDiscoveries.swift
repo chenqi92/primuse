@@ -765,8 +765,8 @@ struct TVHomeTopTenShelf: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 34) {
-                        ForEach(Array(topSongs.enumerated()), id: \.element.id) { index, rank in
-                            rankedPoster(rank: rank, ordinal: index + 1)
+                        ForEach(Array(topSongs.enumerated()), id: \.element.id) { @Sendable index, rank in
+                            LazyItemCell { rankedPoster(rank: rank, ordinal: index + 1) }
                         }
                     }
                     .padding(.vertical, 28)

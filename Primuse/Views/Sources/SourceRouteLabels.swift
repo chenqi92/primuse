@@ -180,7 +180,7 @@ private struct SourceRouteNameOptions: View {
     var body: some View {
         let store = SourceRouteLabelStore.shared
         let selection = Binding<SourceConnectionRouteLabel?>(
-            get: { SourceRouteNaming.label(for: route, in: source) },
+            snapshot: SourceRouteNaming.label(for: route, in: source),
             set: { store.setLabel($0, sourceID: source.id, kind: route.kind) }
         )
         Picker(selection: selection) {

@@ -331,7 +331,7 @@ struct CommentAPIServersView: View {
             .controlSize(.small)
 
             Toggle("", isOn: Binding(
-                get: { server.isEnabled },
+                snapshot: server.isEnabled,
                 set: { store.setEnabled($0, id: server.id) }
             ))
             .toggleStyle(.switch)

@@ -66,7 +66,7 @@ struct SongListAppearancePicker: View {
     var body: some View {
         let current = SongListAppearance.resolved(storedAppearance)
         Picker(selection: Binding(
-            get: { SongListAppearance.resolved(storedAppearance) },
+            snapshot: SongListAppearance.resolved(storedAppearance),
             set: { storedAppearance = $0.rawValue }
         )) {
             ForEach(SongListAppearance.allCases, id: \.self) { appearance in

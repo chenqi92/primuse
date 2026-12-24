@@ -123,7 +123,7 @@ extension KaraokeRemoteMicController {
         stemStatus = .none
     }
 
-    func refreshInput(changedEngine: AVAudioEngine? = nil) {
+    func refreshInput(changedEngine: ObjectIdentifier? = nil) {
         guard state == .connected || state == .connecting,
               microphone.remoteInputNeedsRestart(changedEngine: changedEngine) else { return }
         suspend()
@@ -702,10 +702,8 @@ struct KaraokeRemoteMicView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { _ in
             if scenePhase == .active { controller.refreshInput() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange).receive(on: DispatchQueue.main)) { event in
-            if scenePhase == .active, let engine = event.object as? AVAudioEngine {
-                controller.refreshInput(changedEngine: engine)
-            }
+        .onReceive(KaraokeMicrophone.engineConfigurationChanges()) { engine in
+            if scenePhase == .active { controller.refreshInput(changedEngine: engine) }
         }
         .onAppear {
             // 手机当麦克风时不锁屏；和播放时屏幕常亮各持一份，离开时不会把对方的也关掉。

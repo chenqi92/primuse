@@ -2133,7 +2133,7 @@ private struct MacSTIntelligenceView: View {
                     divider: false
                 ) {
                     MacAIChoiceMenu(title: String(localized: "ai_service_switcher"), width: 180) {
-                        AIServiceMenu(editor: editor, selection: resolvedServiceSelection, choose: showService)
+                        AIServiceMenu(intelligence: intelligence, editor: editor, selection: resolvedServiceSelection, choose: showService)
                     }
                     .accessibilityIdentifier("macSettings.ai.serviceSwitcher")
                 }
@@ -7905,7 +7905,7 @@ private struct MacSTThemeView: View {
                 if usesCustomAmbientColor {
                     MacSTRow(String(localized: "backdrop_color_custom_picker")) {
                         ColorPicker("", selection: Binding(
-                            get: { Color(hex: AppThemePreferences.normalizedHex(customAmbientHex, fallback: AppThemePreferences.defaultCustomBackdropHex)) },
+                            snapshot: Color(hex: AppThemePreferences.normalizedHex(customAmbientHex, fallback: AppThemePreferences.defaultCustomBackdropHex)),
                             set: {
                                 customAmbientHex = AppThemePreferences.hex(from: $0)
                                 themeService.reloadCustomBackdrop(animated: false)
@@ -7930,7 +7930,7 @@ private struct MacSTThemeView: View {
                 if BackdropColorSource(rawValue: detailTintSourceRawValue) == .custom {
                     MacSTRow(String(localized: "backdrop_color_custom_picker")) {
                         ColorPicker("", selection: Binding(
-                            get: { Color(hex: AppThemePreferences.normalizedHex(detailCustomColorHex, fallback: AppThemePreferences.defaultCustomBackdropHex)) },
+                            snapshot: Color(hex: AppThemePreferences.normalizedHex(detailCustomColorHex, fallback: AppThemePreferences.defaultCustomBackdropHex)),
                             set: { detailCustomColorHex = AppThemePreferences.hex(from: $0) }
                         ), supportsOpacity: false)
                         .labelsHidden()

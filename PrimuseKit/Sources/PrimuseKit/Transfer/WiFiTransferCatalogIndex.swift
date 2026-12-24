@@ -46,7 +46,7 @@ public final class WiFiTransferCatalogIndex: WiFiTransferLibraryIndexing, @unche
         self.eligible = eligible
         self.groups = groups
         self.albums = albums
-        albumsByID = Dictionary(uniqueKeysWithValues: albums.map { ($0.id, $0) })
+        albumsByID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         songCount = rowids.count
         eligibleCount = albums.reduce(0) { $0 + $1.eligibleCount }
     }

@@ -76,7 +76,7 @@ extension StreamingDownloadDecoder {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 600
-        let session = TrustedHTTPTransport.makeMediaSession(configuration: config)
+        let session = SourceRequestSession(TrustedHTTPTransport.makeMediaSession(configuration: config))
         control?.installCancellationHandler {
             session.invalidateAndCancel()
         }
@@ -142,9 +142,8 @@ extension StreamingDownloadDecoder {
                     }
                 )
             } else {
-                let (bytes, response) = try await session.bytes(
-                    for: SourceCustomHeaderStore.shared.normalizing(request)
-                )
+                let opening = SourceCustomHeaderStore.shared.normalizing(request)
+                let (bytes, response) = try await session.withSession { try await $0.bytes(for: opening) }
                 let http = try validatedDownloadResponse(response)
                 if let maximumDownloadBytes, http.expectedContentLength > Int64(maximumDownloadBytes) {
                     throw URLError(.dataLengthExceedsMaximum)

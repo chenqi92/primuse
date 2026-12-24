@@ -285,7 +285,7 @@ actor TVMetadataReaderPool {
         cachedRanges.removeAll()
         cachedRangeBytes = 0
         activeTasks.forEach { $0.cancel() }
-        session.invalidateAndCancel()
+        session.invalidateAndCancel() // crash-pattern: allow url-session-closed-under-requests 都在读完、超时或取消之后才调,没读完的那一路已经取消,StreamResolverHTTPTransport 建任务之前会查取消
         for reader in activeReaders {
             Task { await reader.close() }
         }

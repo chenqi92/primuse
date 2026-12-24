@@ -150,7 +150,7 @@ struct AddSourceView: View {
         continuesToConnectionAfterSave ? "Next" : "save"
     }
     private var authenticationSelection: Binding<SourceAuthType> {
-        Binding(get: { authType }, set: { selection in
+        Binding(snapshot: authType, set: { selection in
             if selection != authType && sourceType.offersAPIKeyAuthentication { password = "" }
             authType = selection
         })

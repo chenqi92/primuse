@@ -1,5 +1,6 @@
 import Foundation
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -271,6 +272,16 @@ final class ReleaseCategoryPagesCatalogTests: LibraryReadyCatalogFixture {
     }
 
     // MARK: Detail pages
+
+    /// 专辑页把「发行分类」放在导航栏的「⋯」里。导航栏先给按钮算尺寸，那时外层的环境还没传到：什么都不给也要排得出来。
+    func testReleaseCategoryMenuIsSizedBeforeAnyEnvironmentArrives() async throws {
+        let prefix = "rc-bar"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.releaseFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let album = try XCTUnwrap(library.visibleAlbums.first { $0.title == "Ada Live" })
+        let bar = UIHostingController(rootView: AlbumReleaseCategoryMenu(album: album, library: library))
+        XCTAssertGreaterThan(bar.sizeThatFits(in: CGSize(width: 320, height: 480)).height, 0)
+    }
 
     func testDetailReleaseCategoriesFromTheStoredColumnsEqualTheModel() async throws {
         let prefix = "rc-detail"

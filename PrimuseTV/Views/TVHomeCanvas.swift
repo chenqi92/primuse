@@ -189,8 +189,8 @@ struct TVHomeRecentTrackWall: View {
                     rows: Array(repeating: GridItem(.fixed(118), spacing: 20), count: rowsCount),
                     spacing: 24
                 ) {
-                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, song in
-                        trackTile(song: song, ordinal: index + 1, allIDs: displayed.map(\.id))
+                    ForEach(Array(displayed.enumerated()), id: \.element.id) { @Sendable index, song in
+                        LazyItemCell { trackTile(song: song, ordinal: index + 1, allIDs: displayed.map(\.id)) }
                     }
                 }
                 .padding(.vertical, 18)
@@ -411,14 +411,15 @@ struct TVHomeCanvas: View {
                          focusBinding: links.focus, focusID: "home.add") { links.open(.settings, "home.add") }
         }
         LazyVStack(alignment: .leading, spacing: 36) {
-            ForEach(rows) { row in
+            // 首页本身就是懒加载列表,嵌在里面的这一层在异步渲染帧里会到别的线程上现建,见 `LazyItemCell`。
+            ForEach(rows) { @Sendable row in LazyItemCell {
                 HStack(alignment: .top, spacing: 36) {
                     ForEach(row.blocks) { block in
                         TVHomeSlice(block: block, links: links)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-            }
+            } }
         }
     }
 }
@@ -558,7 +559,7 @@ private struct TVHomeSlice: View {
     }
 
     private func cells(_ items: [TVHomeItem]) -> some View {
-        ForEach(items.indices, id: \.self) { cell(items, index: $0) }
+        ForEach(items.indices, id: \.self) { @Sendable index in LazyItemCell { cell(items, index: index) } }
     }
 
     private func cell(_ items: [TVHomeItem], index: Int) -> some View {

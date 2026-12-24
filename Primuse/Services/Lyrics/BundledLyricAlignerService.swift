@@ -827,7 +827,7 @@ enum StreamingLyricsAudioSnapshot {
                 return nil
             }
             let ratio = Double(copyBytes) / Double(totalLen)
-            let capMillis = max(1_500, Int((song.duration * ratio * 0.90 * 1_000.0).rounded()))
+            let capMillis = max(1_500, (song.duration * ratio * 0.90 * 1_000.0).rounded().finiteInt())
             let cappedName = "\(StreamingLyricsPrefixNaming.cappedPrefixMarker)\(capMillis)-\(UUID().uuidString).\(ext)"
             let cappedURL = FileManager.default.temporaryDirectory.appendingPathComponent(cappedName)
             do {

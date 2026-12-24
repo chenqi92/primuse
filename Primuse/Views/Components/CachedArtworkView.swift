@@ -89,7 +89,6 @@ struct CachedArtworkView: View {
     @State private var animationSceneActive = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.defersUncachedRowArtwork) private var defersUncachedRowArtwork
-    @Environment(\.defersThumbnailRelease) private var defersThumbnailRelease
     @Environment(\.reportsArtworkImage) private var reportsArtworkImage
     @Environment(\.motionCoverLookupEnabled) private var motionCoverLookupEnabled
     @Environment(\.tracksArtworkScrollVisibility) private var environmentTracksScrollVisibility
@@ -420,7 +419,7 @@ struct CachedArtworkView: View {
             if isResolved { onResolutionChange(true) }
         }
         .onAppear {
-            if defersThumbnailRelease { decodedArtworkState.cancelRelease() }
+            decodedArtworkState.cancelRelease()
             if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
         }
         .if(presentationRole == .animatedHero || artistID != nil || !effectiveTracksScrollVisibility) { view in
@@ -490,12 +489,10 @@ struct CachedArtworkView: View {
             if presentationRole == .staticFirstFrame, !holdsPreviousArtwork, let image,
                TabThumbnailRelease.shared.postpone(decodedArtworkState, image: image, release: releaseStaticArtwork) { return }
             #endif
-            if defersThumbnailRelease, presentationRole == .staticFirstFrame {
-                decodedArtworkState.releaseAfterLayout(releaseStaticArtwork)
-            } else {
+            decodedArtworkState.releaseAfterLayout {
                 releaseStaticArtwork()
+                if presentationRole == .animatedHero { clearAnimatedArtworkCache() }
             }
-            if presentationRole == .animatedHero { clearAnimatedArtworkCache() }
         }
     }
 

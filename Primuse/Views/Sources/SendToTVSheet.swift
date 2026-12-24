@@ -328,9 +328,9 @@ struct SendToTVSheet: View {
         }
     }
 
-    private func selectionBinding(_ keyPath: WritableKeyPath<LANTransferSelection, Bool>) -> Binding<Bool> {
+    private func selectionBinding(_ keyPath: WritableKeyPath<LANTransferSelection, Bool> & Sendable) -> Binding<Bool> {
         Binding(
-            get: { selection[keyPath: keyPath] },
+            snapshot: selection[keyPath: keyPath],
             set: { newValue in
                 guard selection[keyPath: keyPath] != newValue else { return }
                 selection[keyPath: keyPath] = newValue
@@ -341,7 +341,7 @@ struct SendToTVSheet: View {
 
     private func settingsBinding(for target: LANPairLink) -> Binding<Bool> {
         Binding(
-            get: { selection.effective(for: target).settings },
+            snapshot: selection.effective(for: target).settings,
             set: { newValue in
                 guard selection.settings != newValue else { return }
                 selection.settings = newValue

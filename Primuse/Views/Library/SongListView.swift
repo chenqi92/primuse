@@ -1926,9 +1926,7 @@ struct SongListView: View {
         }
         return SongListSortValues(
             downloadedSongIDs: downloadedSongIDs,
-            sourceNamesByID: Dictionary(uniqueKeysWithValues: sourcesStore.sources.map {
-                ($0.id, $0.name)
-            }),
+            sourceNamesByID: Dictionary(sourcesStore.sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
             fileNameIndexesBySourceID: fileNameIndexes
         )
         #else
@@ -5241,8 +5239,8 @@ private struct LibraryFolderNodeBranch: View {
                     .padding(.leading, rowIndent + 54)
 
                 if showsExpandedChildren {
-                    LazyVStack(spacing: 0) {
-                        ForEach(folderCache.childIDs(of: node.id), id: \.self) { id in
+                    LazyVStack(spacing: 0) { // 一层套一层的懒加载:展开动画那几帧在别的线程上现建子文件夹行,见 `LazyItemCell`。
+                        ForEach(folderCache.childIDs(of: node.id), id: \.self) { @Sendable id in LazyItemCell {
                             AnyView(LibraryFolderNodeBranch(
                                 nodeID: id,
                                 depth: depth + 1,
@@ -5252,7 +5250,7 @@ private struct LibraryFolderNodeBranch: View {
                                 onOpenFolder: onOpenFolder
                             ))
                             .id(id)
-                        }
+                        } }
                     }
                 }
             }
@@ -5710,9 +5708,10 @@ private struct LibraryFolderNodeView: View {
         }
     }
 
+    /// 时间线和封面外观另排一个懒加载栈,嵌在页面的懒加载列表里,见 `LazyItemCell`;定位认的身份留在最外层。
     private func folderSongRows(_ ids: [String]) -> some View {
-        ForEach(EnumeratedRows(ids), id: \.element) { index, songID in
-            LibraryFolderSongRow(
+        ForEach(EnumeratedRows(ids), id: \.element) { @Sendable index, songID in
+            LazyItemCell { LibraryFolderSongRow(
                 songID: songID,
                 ordinal: index + 1,
                 totalCount: ids.count,
@@ -5721,7 +5720,7 @@ private struct LibraryFolderNodeView: View {
                 folderCache: folderCache, nodeID: nodeID,
                 selection: selection,
                 onPlay: playSong
-            )
+            ) }
             .id(SongLocationScrollID(songID: songID))
         }
     }

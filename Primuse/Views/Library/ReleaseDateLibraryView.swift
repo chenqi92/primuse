@@ -19,6 +19,7 @@ struct ReleaseDateLibraryView: View {
     #endif
 
     var body: some View {
+        // crash-pattern: allow catalog-read-in-view-body 没开曲库目录时才画这一页(见 ReleaseDatePage),那时这里直接返回空表,不排队
         let albums = library.catalogAlbums()
         let shown = layout ?? ReleaseDateLayoutCache.shared.cachedLayout(for: albums)
         Group {

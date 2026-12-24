@@ -229,7 +229,7 @@ struct WiFiTransferView: View {
                                     .foregroundStyle(TransferAppearance.accent).frame(width: 32)
                                 VStack(alignment: .leading, spacing: 7) {
                                     Toggle(WiFiTransferText.string("browserAccess"), isOn: Binding(
-                                        get: { receiver.browserEnabled }, set: { receiver.setBrowserEnabled($0) }
+                                        snapshot: receiver.browserEnabled, set: { receiver.setBrowserEnabled($0) }
                                     )).toggleStyle(.switch).font(.system(size: TransferAppearance.bodySize, weight: .semibold))
                                         #if os(macOS)
                                         // Mac 上开关默认是系统强调色, 跟着这一页的品牌色。

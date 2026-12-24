@@ -766,7 +766,7 @@ private final class URLSessionGatewayWebSocket: FnConnectGatewayWebSocketConnect
 
     func close() {
         task.cancel(with: .normalClosure, reason: nil)
-        session.invalidateAndCancel()
+        session.invalidateAndCancel() // crash-pattern: allow url-session-closed-under-requests 这个会话只有 init 里建的那一条连接,之后不再建任务
     }
 
     private func withTimeout<T: Sendable>(
