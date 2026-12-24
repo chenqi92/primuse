@@ -148,6 +148,24 @@ enum TVCloudConnectorFactory {
         }
     }
 
+    /// 按段读网盘里的一个文件(读标签、封面和 CUE)。同一批文件共用传进来的连接器,它记着列过的
+    /// 文件夹和取到的直链;凭据与列目录时一样,第一次读之前补进钥匙串。
+    static func makeRangeReader(
+        connector: any MusicSourceConnector,
+        source: MusicSource,
+        credential: SourceCredential?,
+        path: String,
+        size: Int64
+    ) -> TVConnectorByteReader {
+        let sourceID = source.id
+        let sourceType = source.type
+        return TVConnectorByteReader(connector: connector, filePath: path, knownLength: size, prepare: {
+            await TVCloudConnectorFactory.seedKeychainIfNeeded(
+                sourceID: sourceID, type: sourceType, credential: credential
+            )
+        })
+    }
+
     /// 使用云端 token 连接器的云盘；InfiniCLOUD 使用 WebDAV 连接器。
     /// 单列一份是为了让扫描器的分派条件只认「确实造得出连接器」的类型:
     /// 以后新增云盘类型时,先在 `makeConnector` 补分支,再加进这里。

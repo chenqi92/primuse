@@ -63,6 +63,48 @@ final class TVSourceHTTPFailureTests: XCTestCase {
             XCTAssertEqual(result.resumeState.pendingDirectories, timeouts == 1 ? [] : ["/A"])
         }
     }
+
+    /// 电视能列目录的网盘都要能按段读里面的文件:以前百度、阿里云盘这些一首都没读就记成「没能完整读取」。
+    func testEveryCloudDriveTheTVScansCanAlsoReadItsFiles() async throws {
+        for type in TVCloudConnectorFactory.supportedTypes {
+            XCTAssertTrue(TVMetadataReaderPool.canRead(MusicSource(id: UUID().uuidString, name: "Drive", type: type)), type.rawValue)
+        }
+        let pool = TVMetadataReaderPool(source: MusicSource(id: UUID().uuidString, name: "Drive", type: .baiduPan), credential: nil)
+        let reader = try await pool.reader(path: "/Album   One/Track.flac", size: 4096)
+        let length = try await reader.contentLength()
+        XCTAssertEqual(length, 4096)
+        await pool.closeAll()
+    }
+
+    /// 读标签要的那一段由连接器去取:路径原样交给它(连续空格不能丢),第一次读之前先连上。
+    func testCloudDriveRangeReaderAsksTheConnectorForTheExactPath() async throws {
+        let connector = TVRangeOnlyConnector()
+        let path = "/Album   One/Track.flac"
+        let reader = TVCloudConnectorFactory.makeRangeReader(
+            connector: connector, source: MusicSource(id: UUID().uuidString, name: "Drive", type: .drime),
+            credential: nil, path: path, size: 4096
+        )
+        let data = try await reader.read(offset: 16, length: 4)
+        XCTAssertEqual(data, Data([16, 17, 18, 19]))
+        let requests = await connector.requests
+        XCTAssertEqual(requests, ["connect", "\(path) 16 4"])
+    }
+}
+
+private actor TVRangeOnlyConnector: MusicSourceConnector {
+    nonisolated let sourceID = "range-only"
+    private(set) var requests: [String] = []
+
+    func connect() async throws { requests.append("connect") }
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] { [] }
+    func localURL(for path: String) async throws -> URL { throw URLError(.unsupportedURL) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { throw URLError(.unsupportedURL) }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { throw URLError(.unsupportedURL) }
+    func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+        requests.append("\(path) \(offset) \(length)")
+        return Data((offset..<offset + length).map { UInt8($0) })
+    }
 }
 
 private actor TVTimingOutLister: TVDirectoryLister {

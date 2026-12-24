@@ -132,8 +132,11 @@ actor TVMetadataReaderPool {
     private var rangeTasks: [RangeKey: RangeTask] = [:]
     private var isClosed = false
     private static let resolvedStreamTypes: Set<MusicSourceType> = [
-        .webdav, .infiniCloud, .openList, .oneDrive, .dropbox, .pcloud, .synology, .qnap, .ugreen,
+        .webdav, .infiniCloud, .openList, .synology, .qnap, .ugreen,
+        .oneDrive, .dropbox, .pcloud, .aliyunDrive, .googleDrive, .pan115, .pan123, .drime, .guangya,
     ]
+    /// 百度按路径取直链要先列父文件夹。这一批歌共用一个连接器,同一个文件夹只列一次。
+    private var baiduConnector: (any MusicSourceConnector)?
     private static let maximumCachedRangeBytes = 24 * 1024 * 1024
     private static let maximumIndividualCachedRangeBytes: Int64 = 4 * 1024 * 1024
 
@@ -153,12 +156,12 @@ actor TVMetadataReaderPool {
 
     deinit { session.invalidateAndCancel() }
 
-    /// 电视上能不能按段读这个源里的文件(读标签用)。与 `reader(path:size:)` 的两条路一致:
-    /// `TVPlaybackCoordinator.makeDirectReader` 的本机直连读取器,或按段读的解析地址。
+    /// 电视上能不能按段读这个源里的文件(读标签用)。与 `reader(path:size:)` 的几条路一致:
+    /// `TVPlaybackCoordinator.makeDirectReader` 的本机直连读取器、百度的连接器,或按段读的解析地址。
     static func canRead(_ source: MusicSource) -> Bool {
         if resolvedStreamTypes.contains(source.type) { return true }
         switch source.type {
-        case .smb, .nfs, .ftp, .sftp: return true
+        case .smb, .nfs, .ftp, .sftp, .baiduPan: return true
         case .local: return TVLocalTransferSource.isOwned(source)
         default: return false
         }
@@ -189,20 +192,21 @@ actor TVMetadataReaderPool {
         guard !isClosed else { throw CancellationError() }
         if let existing = readers[path] { return existing }
         let reader: any ByteRangeReader
-        if let direct = TVPlaybackCoordinator.makeDirectReader(
-            source: source,
-            filePath: path,
-            credential: credential
-        ) {
+        if let direct = TVPlaybackCoordinator.makeDirectReader(source: source, filePath: path, credential: credential) {
             reader = direct
+        } else if source.type == .baiduPan,
+                  let connector = baiduConnector ?? TVCloudConnectorFactory.makeConnector(source: source) {
+            baiduConnector = connector
+            reader = TVCloudConnectorFactory.makeRangeReader(
+                connector: connector, source: source, credential: credential, path: path, size: size
+            )
         } else {
             // NAS 文件站(群晖/威联通/绿联)的下载地址同样支持按段读;以前没列进来,
             // 整轨 CUE 读不到就让整次扫描失败,标签也从没在电视上读出来过。
             guard Self.resolvedStreamTypes.contains(source.type) else {
                 throw TVMetadataError.readerUnavailable
             }
-            let fileExtension = (path as NSString).pathExtension
-            let format = AudioFormat.from(fileExtension: fileExtension) ?? .mp3
+            let format = AudioFormat.from(fileExtension: (path as NSString).pathExtension) ?? .mp3
             let placeholder = Song(
                 id: "metadata-reader:\(path)",
                 title: (path as NSString).lastPathComponent,
@@ -217,11 +221,7 @@ actor TVMetadataReaderPool {
                 credential: credential
             )
             try Task.checkCancellation()
-            reader = TVResolvedStreamMetadataReader(
-                resolved: resolved,
-                contentLength: size,
-                session: session
-            )
+            reader = TVResolvedStreamMetadataReader(resolved: resolved, contentLength: size, session: session)
         }
         guard !isClosed else {
             Task { await reader.close() }
