@@ -159,6 +159,51 @@ final class LibraryStartupHarnessTests: XCTestCase {
         await Self.drainLaunchCacheWrites(library)
     }
 
+    /// 上次没做完的扫描收尾在启动时接着做,里面已经有歌单、收藏和电台:启动那一轮镜像刷新不再为同一个源重做一遍,
+    /// 做完之后也按冷却算。收尾失败了、或者这个源没有收尾,镜像刷新照旧。
+    func testMirrorRefreshLeavesSourcesToTheirPostScanMaintenance() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PostScanMirror-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sources = ["resumed", "failing", "plain"].map { name in
+            var source = MusicSource(id: "\(name)-\(UUID().uuidString)", name: name, type: .navidrome,
+                                     host: "https://fixture.invalid")
+            source.songCount = 1
+            return source
+        }
+        let connector = LocalFileSource(sourceID: sources[0].id, basePath: root)
+        let manager = SourceManager(sourcesProvider: { sources }, connectorFactory: { _ in connector })
+        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("Library"))
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("Sources"))
+        for source in sources { store.add(source) }
+        let scanner = ScanService(fileManager: PlayerRefreshFileManager(root: root.appendingPathComponent("Scan")),
+                                  connectorProvider: { _ in connector })
+        let queue = scanner.postScanMaintenance
+        defer { for source in sources { queue.discard(sourceID: source.id) } }
+        struct Refused: Error {}
+        queue.enqueue(sourceID: sources[1].id) { throw Refused() }
+        for _ in 0..<400 where queue.isUnderway(sourceID: sources[1].id) { try await Task.sleep(for: .milliseconds(10)) }
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        queue.enqueue(sourceID: sources[0].id) { for await _ in gate { break } }
+
+        var refreshed: [String] = []
+        let coordinator = ServerMirrorRefreshCoordinator(
+            sourcesStore: store, sourceManager: manager, library: library, scanService: scanner, launchDelay: .zero
+        ) { source, _, _ in refreshed.append(source.name) }
+        coordinator.startColdLaunchRefresh()
+        for _ in 0..<400 where refreshed.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(Set(refreshed), ["failing", "plain"])
+
+        open.yield()
+        for _ in 0..<400 where queue.lastCompleted(sourceID: sources[0].id) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(queue.lastCompleted(sourceID: sources[0].id))
+        coordinator.applicationDidBecomeActive()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(refreshed.count, 2, "the finished maintenance counts as this source's refresh")
+        await Self.drainLaunchCacheWrites(library)
+    }
+
     func testBackgroundClassificationKeepsEditsMadeDuringPreparation() async throws {
         let directory = try Self.makeStorageDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

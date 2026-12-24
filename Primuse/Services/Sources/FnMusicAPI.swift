@@ -213,18 +213,18 @@ actor FnMusicAPI {
             ]
         )
         guard let dictionary = payload as? [String: Any],
-              let rawList = dictionary["list"] as? [[String: Any]] else {
+              let rows = FnMusicTrack.rows(inList: dictionary["list"]) else {
             throw SourceError.connectionFailed(PMString("error.catalog.missingList"))
         }
-        let tracks = rawList.compactMap(FnMusicTrack.init(json:))
-        guard tracks.count == rawList.count else {
+        let tracks = rows.compactMap { $0 }
+        guard tracks.count == rows.count else {
             throw SourceError.connectionFailed(PMString("error.catalog.unrecognizedItem"))
         }
         let total = intValue(dictionary["total"])
         if let total, total < 0 {
             throw SourceError.connectionFailed(PMString("error.catalog.invalidTotal"))
         }
-        return FnMusicTrackPage(tracks: tracks, total: total, rawCount: rawList.count)
+        return FnMusicTrackPage(tracks: tracks, total: total, rawCount: rows.count)
     }
 
     func searchTracks(query: String, limit: Int) async throws -> [FnMusicTrack] {

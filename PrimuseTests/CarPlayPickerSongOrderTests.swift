@@ -439,5 +439,47 @@ final class CarPlayPickerSongOrderTests: XCTestCase {
         XCTAssertEqual(preferredAlbumSong?.id, visible.id)
         await library.stopCatalogMirror()
     }
+
+    /// 目录刚好答不了时,歌单封面要用的那几首不能记成「没有歌」:能答了要接着给对的。
+    func testPlaylistMembersAreNotRememberedAsEmptyWhileTheCatalogCannotAnswer() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CarPlayBusyMembers-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        CarPlayPlaylistArtworkMemberCache.removeAll()
+        let library = MusicLibrary(
+            storageDirectory: directory, deferredMaintenanceAllowed: { true }, catalogMirroring: .enabled(startDelay: .zero)
+        )
+        let song = Song(
+            id: "busy-member", title: "Paper Lantern", albumTitle: "Night Ferry", artistName: "Mira Vale",
+            fileFormat: .flac, filePath: "/lantern.flac", sourceID: "src-visible"
+        )
+        library.addSongs([song], affectedSourceIDs: ["src-visible"])
+        let playlist = library.createPlaylist(name: "Busy", songIDs: [song.id])
+        await library.waitForCatalogMirror()
+        let host = try XCTUnwrap(library.catalogHost)
+        XCTAssertTrue(host.revisions.isReadable)
+
+        for readsIDs in [true, false] {
+            // 目录已经答不了,主线程上的标志还没跟上:这一次读会失败。
+            host.mirror.holdUnreadableForTesting(true)
+            XCTAssertTrue(host.revisions.isReadable)
+            if readsIDs {
+                _ = await CarPlayPlaylistArtworkMemberCache.resolveVisibleSongIDs(forPlaylistID: playlist.id, in: library)
+            } else {
+                _ = await CarPlayPlaylistArtworkMemberCache.resolveVisibleSongs(forPlaylistID: playlist.id, in: library)
+            }
+            XCTAssertNotEqual(
+                CarPlayPlaylistArtworkMemberCache.cachedVisibleSongIDs(forPlaylistID: playlist.id, in: library), []
+            )
+            host.mirror.holdUnreadableForTesting(false)
+            for _ in 0..<500 where !host.revisions.isReadable { try await Task.sleep(for: .milliseconds(10)) }
+            let answered = await CarPlayPlaylistArtworkMemberCache.resolveVisibleSongIDs(forPlaylistID: playlist.id, in: library)
+            XCTAssertEqual(answered, [song.id])
+            CarPlayPlaylistArtworkMemberCache.removeAll()
+        }
+        await library.stopCatalogMirror()
+    }
     #endif
 }

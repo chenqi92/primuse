@@ -264,6 +264,82 @@ struct LibraryCatalogMatchKeyTests {
         #expect(try Self.read(catalog, Self.query("Syn Finger Two"))?.usedMatchKeyIndex == false, "back to the real fingerprint: unverified")
     }
 
+    /// 每次同步歌单都要按标题主体找一遍跨源候选:按键的索引找与按标题筛,都与原来「整库逐首解出来比」的答案相同(同样的行、同样的先后)。
+    @Test("Songs by core title come from the index or a title pass, and equal a walk over every song")
+    func songsByCoreTitle() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let titles = ["Paper Boat", "Paper Boat (Live)", "PAPER BOAT", "晚风（第3首）", "晚风", "Caf\u{E9}", "Cafe\u{301}", "Tide\0One", "Tide\u{FFFD}One", "", "Lantern"]
+        try catalog.apply(upserts: (0..<1_400).map { index in
+            let title = index < 90 || index.isMultiple(of: 37) ? titles[index % titles.count] : "Other \(index)"
+            return Song(id: "core-\(index)", title: title, artistName: "Mira Sol", duration: 100, fileFormat: .flac,
+                        filePath: "Music/\(index).flac", sourceID: index.isMultiple(of: 3) ? "off" : "on")
+        })
+        try catalog.setSourceEnabled(false, sourceID: "off")
+        let asked = Set(["Paper Boat", "晚风", "Caf\u{E9}", "Tide\0One", "", "Nowhere"].map(ExternalTrackMatchPolicy.normalizedCoreTitle))
+        func check(usesIndex: Bool) throws {
+            for scope in [LibrarySongScope.visible, .everything, LibrarySongScope(sourceID: "off", includesDisabledSources: true), LibrarySongScope(sourceID: "on")] {
+                var walked: [Song] = []
+                try catalog.forEachSong(scope) { _, song in
+                    if asked.subtracting([""]).contains(ExternalTrackMatchPolicy.normalizedCoreTitle(song.title)) { walked.append(song) }
+                    return true
+                }
+                let found = try #require(try catalog.songs(matchingCoreTitles: asked, scope: scope))
+                #expect(found.usedMatchKeyIndex == usesIndex)
+                #expect(found.titlesRead == (usesIndex ? 0 : try catalog.songCount(scope)))
+                #expect(found.songs == walked)
+                #expect(!walked.isEmpty)
+            }
+        }
+        try check(usesIndex: true)
+        LibraryCatalog.matchKeyFingerprintOverrideForTesting.withLock { $0 = "feedface00000000" }
+        defer { LibraryCatalog.matchKeyFingerprintOverrideForTesting.withLock { $0 = nil } }
+        try check(usesIndex: false)
+        let cancelled = try catalog.songs(matchingCoreTitles: asked, scope: .visible, isCancelled: { true })
+        #expect(cancelled == nil)
+    }
+
+    /// 逐张落地的歌单共用一份整源对照:一张张问出来的与每张各走一遍整源的相同,整源只走一遍。
+    @Test("Server items resolve from one walk of the source, exactly as a walk per playlist would")
+    func serverItemsFromOneWalk() throws {
+        let temporary = try TemporaryCatalog()
+        let catalog = temporary.catalog
+        let paths = ["/songs/item-%d.flac", "/items/item-%d.mp3", "/songs/caf\u{E9} %d.flac", "/songs/.hidden%d", "/songs/item-%d", "/books/12/item-%d.m4b"]
+        try catalog.apply(upserts: (0..<4_700).map { index in
+            // 几个写法会认成同一个条目:取库内第一首。
+            Song(id: "row-\(index)", title: "Lantern \(index)", duration: 100, fileFormat: .flac,
+                 filePath: paths[index % paths.count].replacingOccurrences(of: "%d", with: "\(index % 1_900)"),
+                 sourceID: index.isMultiple(of: 4) ? "elsewhere" : "server")
+        })
+        try catalog.apply(upserts: [], deletingIDs: ["row-1", "row-3000"])
+        func walkingPerPlaylist(_ wanted: Set<String>) throws -> [String: String] {
+            var found: [String: String] = [:]
+            try catalog.forEachSongIdentity(.source("server")) { _, id, filePath in
+                if let item = ServerPlaylistIdentity.serverItemID(fromFilePath: filePath), wanted.contains(item), found[item] == nil { found[item] = id }
+                return true
+            }
+            return found
+        }
+        let rows = try #require(try catalog.serverItemRows(sourceID: "server"))
+        #expect(rows.count > 3_000)
+        let playlists = (0..<30).map { list in
+            Set((0..<120).map { "item-\((list * 61 + $0 * 17) % 2_400)" } + ["caf\u{E9} \(list)", "cafe\u{301} \(list + 40)", ".hidden\(list)", "nowhere-\(list)", ""])
+        }
+        for wanted in playlists {
+            let found = try catalog.songIDs(forServerItems: wanted, in: rows, sourceID: "server")
+            #expect(try found == walkingPerPlaylist(wanted))
+            #expect(!found.isEmpty && found["nowhere-1"] == nil)
+        }
+        #expect(catalog.walkedRows.identities == (try catalog.songCount(LibrarySongScope(sourceID: "server", includesDisabledSources: true))))
+        #expect(catalog.walkedRows.songs == 0)
+        #expect(try catalog.serverItemRows(sourceID: "server", isCancelled: { true }) == nil)
+        // 建好之后删掉、换到别的源的行不再算数。
+        let first = try #require(try catalog.songIDs(forServerItems: ["item-7"], in: rows, sourceID: "server")["item-7"])
+        try catalog.apply(upserts: [], deletingIDs: [first])
+        #expect(try catalog.songIDs(forServerItems: ["item-7"], in: rows, sourceID: "server")["item-7"] != first)
+        #expect(try catalog.songIDs(forServerItems: ["item-7"], in: rows, sourceID: "gone").isEmpty)
+    }
+
     @Test("The stored key is the NFC form of the core title, and the fingerprint covers that function")
     func keyFunction() {
         for title in ["Syn Title", "Syn Title (Live)", "\u{570B}\u{8A9E}", "Caf\u{E9}"] {

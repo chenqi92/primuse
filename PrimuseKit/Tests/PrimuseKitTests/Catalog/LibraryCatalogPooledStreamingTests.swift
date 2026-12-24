@@ -59,6 +59,14 @@ struct LibraryCatalogPooledStreamingTests {
         try stream(ledger)
         #expect(ledger.rows == songCount, name, sourceLocation: sourceLocation)
         #expect(ledger.peak <= limit, name, sourceLocation: sourceLocation)
+        var walked: [Int32] = []
+        try catalog.forEachSongIdentityInPages(.everything) { rowid, _, _ in walked.append(rowid); return true }
+        #expect(walked.count == Self.songCount && walked == walked.sorted() && Set(walked).count == walked.count)
+        #expect(pauses.withLock { $0 } == 9)
+        // 键还没验证过时按标题筛的那一遍也一样歇着走(键可信时走索引、一个标题都不读:`LibraryCatalogMatchKeyTests`)。
+        try catalog.pool.write { try $0.execute(sql: "DELETE FROM catalogMeta WHERE key = 'matchKeys.verified'") }
+        #expect(try catalog.songs(matchingCoreTitles: ["sample track 7"], scope: .everything)?.titlesRead == Self.songCount)
+        #expect(pauses.withLock { $0 } == 11)
     }
 
     @Test("Row streams keep at most one batch of temporaries")

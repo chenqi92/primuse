@@ -1,11 +1,13 @@
 import Foundation
+import os
 import PrimuseKit
 
 /// Connector for the Feiniu Music catalogue and user library.
 /// The legacy `.fnos` NAS placeholder remains separate so old source records
 /// are never reinterpreted as a server-side music library.
 actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, ServerScrobblingConnector,
-    ServerPlaylistConnector, ServerPlaylistAppendingConnector, ServerFavoriteConnector, MediaServerWritebackConnector {
+    UnchangedServerPlaylistSkippingConnector, ServerPlaylistAppendingConnector, ServerFavoriteConnector,
+    MediaServerWritebackConnector {
     let sourceID: String
 
     private let api: FnMusicAPI
@@ -520,15 +522,33 @@ actor FnMusicSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
     func fetchServerPlaylists(
         progress: @escaping ServerPlaylistProgress
     ) async throws -> ServerPlaylistSnapshot {
+        try await fetchServerPlaylists(isUnchanged: { _, _ in false }, progress: progress)
+    }
+
+    /// 明细一首歌一整行,一个源几十个歌单就是两万行,每次打开 App 都读一遍手机会发热:没变过的不读。
+    func fetchServerPlaylists(
+        isUnchanged: @escaping ServerPlaylistUnchangedCheck,
+        progress: @escaping ServerPlaylistProgress
+    ) async throws -> ServerPlaylistSnapshot {
         let sourceID = sourceID
         let sourceTag = LogRedactionPolicy.digest(sourceID)
+        // 交给界面的那一份,整轮收尾时接着用:每首都要重新建成歌,不为同一份明细建两遍。
+        let mapped = OSAllocatedUnfairLock(initialState: [String: ServerPlaylist]())
         let snapshot = try await libraryClient.playlists(
             diagnosticLogger: { plog("source=\(sourceTag) \($0)") },
-            onPlaylist: { await progress(Self.serverPlaylist($0, sourceID: sourceID)) }
+            isUnchanged: isUnchanged,
+            onPlaylist: { playlist in
+                let mirrored = Self.serverPlaylist(playlist, sourceID: sourceID)
+                mapped.withLock { $0[playlist.id] = mirrored }
+                await progress(mirrored)
+            }
         )
+        let ready = mapped.withLock { $0 }
         return ServerPlaylistSnapshot(
-            playlists: snapshot.playlists.map { Self.serverPlaylist($0, sourceID: sourceID) },
+            playlists: snapshot.playlists.map { ready[$0.id] ?? Self.serverPlaylist($0, sourceID: sourceID) },
             failedPlaylistIDs: snapshot.failedPlaylistIDs,
+            unchangedPlaylistIDs: snapshot.unchangedPlaylistIDs,
+            indexFingerprints: snapshot.indexFingerprints,
             isIndexComplete: snapshot.isIndexComplete
         )
     }

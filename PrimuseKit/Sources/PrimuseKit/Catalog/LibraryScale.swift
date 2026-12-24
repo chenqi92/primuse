@@ -25,6 +25,13 @@ public enum LibraryScale {
     /// 建索引的那一种占着唯一的写连接:装的人要在有线程停着等它、主线程不应声时马上返回(`LibraryPasses.paceCatalogWalksInBackground`)。
 }
 
+/// `LibraryCatalog` 打开以来按批走过的行数,分开计:整首歌都解出来的、只读标题的、只读 id 与路径的。
+public struct LibraryCatalogWalkedRows: Equatable, Sendable {
+    public var songs = 0
+    public var titles = 0
+    public var identities = 0
+}
+
 extension Cursor {
     /// 逐行交给 `body`(返回 false 停下),每 `LibraryScale.rowsPerAutoreleasePool` 行放掉一次自动释放对象。
     ///

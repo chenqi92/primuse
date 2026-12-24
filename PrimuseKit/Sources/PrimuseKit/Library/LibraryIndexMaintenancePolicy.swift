@@ -162,6 +162,7 @@ public final class SourceMaintenanceQueue {
     private var active: (sourceID: String, task: Task<Void, Error>)?
     private var activeToken: UUID?
     public private(set) var pendingSourceIDs: Set<String>
+    private var completedAt: [String: Date] = [:]
     public var isPaused = false {
         didSet {
             if isPaused { activeToken = nil; active?.task.cancel() }
@@ -206,6 +207,16 @@ public final class SourceMaintenanceQueue {
         active?.task.cancel()
     }
 
+    /// Running, or queued and about to run. False while the queue is paused, for an ID whose work
+    /// was not restored, and for work that failed and is waiting to retry: nobody should wait for those.
+    public func isUnderway(sourceID: String) -> Bool {
+        guard !isPaused, let job = jobs[sourceID] else { return false }
+        return active?.sourceID == sourceID || job.retryAfter.timeIntervalSinceReferenceDate == Date.distantPast.timeIntervalSinceReferenceDate
+    }
+
+    /// When this source's work last ran to the end in this process.
+    public func lastCompleted(sourceID: String) -> Date? { completedAt[sourceID] }
+
     /// Independent of Task-local cancellation, including callbacks on a different task.
     public func operationToken(for sourceID: String) -> UUID? {
         active?.sourceID == sourceID ? activeToken : nil
@@ -242,6 +253,7 @@ public final class SourceMaintenanceQueue {
                 jobs[sourceID] = nil
                 order.removeAll { $0 == sourceID }
                 pendingSourceIDs.remove(sourceID)
+                completedAt[sourceID] = Date()
                 persist()
             } else if !isPaused {
                 // Network/storage failures keep their durable intent without a hot retry loop.

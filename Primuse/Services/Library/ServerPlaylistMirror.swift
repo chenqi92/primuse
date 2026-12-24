@@ -148,12 +148,7 @@ enum ServerPlaylistMirror {
         if !subjects.isEmpty {
             let titles = Set(subjects.map { ExternalTrackMatchPolicy.normalizedCoreTitle($0.title) }).subtracting([""])
             if !titles.isEmpty {
-                try? catalog.forEachSong(.visible) { _, song in
-                    if titles.contains(ExternalTrackMatchPolicy.normalizedCoreTitle(song.title)) {
-                        matchingSongs.append(song)
-                    }
-                    return true
-                }
+                matchingSongs = (try? catalog.songs(matchingCoreTitles: titles, scope: .visible))?.songs ?? []
             }
         }
         return prepare(
@@ -216,11 +211,21 @@ enum ServerPlaylistMirror {
         }
         try Task.checkCancellation()
         let matchingSongs = candidates
-        let worker = Task.detached(priority: .utility) {
-            ServerPlaylistMirror.prepare(
-                snapshot: snapshot, sourceID: sourceID, sourceType: sourceType,
-                index: index, matchingSongs: matchingSongs, isCancelled: { Task.isCancelled }
+        // 自动刷新、扫描收尾途中退到后台的:每两张歌单之间也歇(`LibraryPasses.readingServerPages`),别的调用没有设。
+        let rest = LibraryPasses.pageRest
+        let worker = Task.detached(priority: .utility) { () async -> PreparedSnapshot in
+            let matcher = ServerPlaylistMirror.matcher(
+                for: snapshot, index: index, matchingSongs: matchingSongs, isCancelled: { Task.isCancelled }
             )
+            var entries: [PreparedSnapshot.Entry] = []
+            for playlist in snapshot.playlists {
+                await rest?()
+                guard !Task.isCancelled else { return PreparedSnapshot(entries: [], indexedTrackCount: 0) }
+                entries.append(ServerPlaylistMirror.preparedEntry(
+                    playlist, sourceID: sourceID, sourceType: sourceType, index: index, matcher: matcher
+                ))
+            }
+            return PreparedSnapshot(entries: entries, indexedTrackCount: index.count)
         }
         return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
@@ -230,15 +235,9 @@ enum ServerPlaylistMirror {
         sourceID: String,
         sourceType: MusicSourceType,
         index: [String: String],
-        matchingSongs: [Song],
-        isCancelled: () -> Bool = { false }
+        matchingSongs: [Song]
     ) -> PreparedSnapshot {
-        guard !isCancelled() else { return PreparedSnapshot(entries: [], indexedTrackCount: 0) }
-        let unresolvedSubjects = Self.unresolvedSubjects(in: snapshot, index: index)
-        let matcher = unresolvedSubjects.isEmpty ? nil : PlaylistEntryMatcher(
-            songs: matchingSongs, matching: unresolvedSubjects, isCancelled: isCancelled
-        )
-        guard !isCancelled() else { return PreparedSnapshot(entries: [], indexedTrackCount: 0) }
+        let matcher = Self.matcher(for: snapshot, index: index, matchingSongs: matchingSongs)
         let entries = snapshot.playlists.map { serverPlaylist in
             preparedEntry(
                 serverPlaylist, sourceID: sourceID, sourceType: sourceType,
@@ -246,6 +245,16 @@ enum ServerPlaylistMirror {
             )
         }
         return PreparedSnapshot(entries: entries, indexedTrackCount: index.count)
+    }
+
+    /// 按 id 没对上的曲目跨源按标题找用的匹配器;都对上了就不建。
+    nonisolated private static func matcher(
+        for snapshot: ServerPlaylistSnapshot, index: [String: String], matchingSongs: [Song],
+        isCancelled: () -> Bool = { false }
+    ) -> PlaylistEntryMatcher? {
+        let subjects = unresolvedSubjects(in: snapshot, index: index)
+        guard !subjects.isEmpty, !isCancelled() else { return nil }
+        return PlaylistEntryMatcher(songs: matchingSongs, matching: subjects, isCancelled: isCancelled)
     }
 
     nonisolated private static func preparedEntry(
@@ -337,7 +346,7 @@ enum ServerPlaylistMirror {
         var keepIDs = ServerPlaylistReconciliationPolicy.mirrorIDsToKeep(
             sourceID: source.id,
             synchronizedServerPlaylistIDs: snapshot.playlists.map(\.id),
-            failedServerPlaylistIDs: snapshot.failedPlaylistIDs
+            failedServerPlaylistIDs: snapshot.failedPlaylistIDs.union(snapshot.unchangedPlaylistIDs)
         )
         let playlistOnlySongs = prepared.entries.flatMap(\.playlistOnlySongs)
         if !playlistOnlySongs.isEmpty {
@@ -413,16 +422,37 @@ enum ServerPlaylistMirror {
         }
         let manuallyHiddenIDs = remainingIDs.intersection(suppressedIDs)
         let automaticallyHiddenIDs = remainingIDs.subtracting(visibleIDs).subtracting(manuallyHiddenIDs)
-        let listedCount = Set(snapshot.playlists.map(\.id)).union(snapshot.failedPlaylistIDs).count
+        let listedCount = Set(snapshot.playlists.map(\.id)).union(snapshot.failedPlaylistIDs).union(snapshot.unchangedPlaylistIDs).count
         plog("""
             \(context) stage=apply result=\(snapshot.isIndexComplete ? "complete" : "partial") index_complete=\(snapshot.isIndexComplete) listed=\(listedCount) detailed=\(snapshot.playlists.count) \
-            detail_failed=\(snapshot.failedPlaylistIDs.count) applied=\(result.syncedPlaylistCount) \
+            unchanged=\(snapshot.unchangedPlaylistIDs.count) detail_failed=\(snapshot.failedPlaylistIDs.count) applied=\(result.syncedPlaylistCount) \
             unresolved=\(result.unresolvedPlaylistCount) local_matched_ids=\(prepared.indexedTrackCount) \
             local=\(remainingIDs.count) visible=\(visibleIDs.count) hidden_manual=\(manuallyHiddenIDs.count) \
             hidden_source=\(automaticallyHiddenIDs.count) suppressions=\(suppressedIDs.count) \
             source_disabled=\(library.disabledSourceIDs.contains(source.id)) pruned=\(previousIDs.subtracting(remainingMirrors.map(\.id)).count)
             """)
         return result
+    }
+
+    struct AppliedMirror: Sendable {
+        let localID: String
+        /// 还有对不上曲库的曲目,或者有几首在这台设备上被移出了曲库:曲库变了之后镜像也可能要跟着变。
+        let hasGaps: Bool
+    }
+
+    /// 这一轮的明细整份落到了镜像上的那几个,键是服务端歌单 id。曲库还没就绪而排着队的、一首都没对上只换了
+    /// 封面名字的、读取途中用户刚改过而让开的,镜像都不是照着这份明细来的,不在里面。
+    static func fullyApplied(_ prepared: PreparedSnapshot, library: MusicLibrary) -> [String: AppliedMirror] {
+        let excluded = library.deviceLocalExcludedSongsByID
+        var applied: [String: AppliedMirror] = [:]
+        for entry in prepared.entries where !(entry.memberIDs.isEmpty && serverHasTracks(entry.serverPlaylist)) {
+            let members = excluded.isEmpty ? entry.memberIDs : entry.memberIDs.filter { excluded[$0] == nil }
+            guard library.rawSongIDs(forPlaylist: entry.localID) == members else { continue }
+            applied[entry.serverPlaylist.id] = AppliedMirror(
+                localID: entry.localID, hasGaps: !entry.pendingEntries.isEmpty || members.count != entry.memberIDs.count
+            )
+        }
+        return applied
     }
 
     /// 同步途中每读全一个歌单就先落地, 不必等整轮读完。只新建/覆盖, 从不删除:
@@ -434,8 +464,10 @@ enum ServerPlaylistMirror {
         private let library: MusicLibrary
         let readRevision: UInt64
         private var indexTask: Task<Void, Never>?
-        /// 只缓存已经查询并命中/核对过的歌单引用曲目映射，按批在后台用 `wanting:` 增量查询，
-        /// 不为整源几十万首歌构建全量 `[String: String]` 堆字典。
+        /// 这一轮用的整源对照, 第一张带曲目的歌单要对照时走一遍整源建好, 后面的歌单都问它。每首 8 个字节,
+        /// 不是整源的 `[String: String]`。以前每张歌单各走一遍: 有对不上的歌就走不到提前结束, 几十张歌单就是几十遍。
+        private var itemRows: LibraryServerItemRows?
+        /// 只缓存已经查询并命中/核对过的歌单引用曲目映射。
         private var resolvedItemIDs: [String: String] = [:]
         private var queriedItemIDs: Set<String> = []
         /// 保留正在后台对照的队首，后到的排在它后面。没轮到的交给整轮收尾。
@@ -485,6 +517,7 @@ enum ServerPlaylistMirror {
             isFinished = true
             indexTask?.cancel()
             indexTask = nil
+            itemRows = nil
             resolvedItemIDs = [:]
             queriedItemIDs = []
             waiting = []
@@ -523,12 +556,11 @@ enum ServerPlaylistMirror {
             indexTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 while !self.waiting.isEmpty {
+                    await LibraryPasses.pageRest?()
                     let batch = self.waiting
                     let wanted = await Self.missingIDs(in: batch, queried: self.queriedItemIDs)
                     guard !Task.isCancelled else { return }
-                    let fetched = await ServerPlaylistMirror.catalogServerItemIndex(
-                        sourceID: self.source.id, library: self.library, wanting: wanted
-                    )
+                    let fetched = await self.lookUp(wanted)
                     guard !Task.isCancelled, !self.isFinished else { return }
                     guard let fetched else { break }
                     self.queriedItemIDs.formUnion(wanted)
@@ -557,12 +589,31 @@ enum ServerPlaylistMirror {
         ) async -> [PreparedSnapshot.Entry] {
             var entries: [PreparedSnapshot.Entry] = []
             for playlist in batch {
+                await LibraryPasses.pageRest?()
                 guard !Task.isCancelled else { return [] }
                 entries.append(ServerPlaylistMirror.preparedEntry(
                     playlist, sourceID: sourceID, sourceType: sourceType, index: index
                 ))
             }
             return entries
+        }
+
+        /// 这批歌单引用到的曲目 → 本地歌曲。目录等到上限还没写完时不查(给 nil): 对着缺歌的目录逐张落地会把成员
+        /// 换成占位, 交给收尾那次对照。
+        private func lookUp(_ wanted: Set<String>) async -> [String: String]? {
+            guard !wanted.isEmpty else { return [:] }
+            if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() { return nil }
+            guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
+            do {
+                if itemRows == nil { itemRows = try await reader.serverItemRows(sourceID: source.id) }
+                guard let itemRows else { return nil }
+                return try await reader.songIDs(forServerItems: wanted, in: itemRows, sourceID: source.id)
+            } catch is CancellationError {
+                return nil
+            } catch {
+                plog("Server playlists source=\(LogRedactionPolicy.digest(source.id)) catalog index failed: \(error.localizedDescription)")
+                return nil
+            }
         }
 
         private func applyEntry(_ serverPlaylist: ServerPlaylist, index: [String: String]) {
@@ -681,26 +732,6 @@ enum ServerPlaylistMirror {
             }
         }
         return []
-    }
-
-    /// 按当前歌单批实际引用的曲目 ID 从曲库目录查映射 (`wanting:`), 不再构建整源字典。
-    /// 目录等到上限还没写完时不建(给 nil): 对着缺歌的目录逐张落地会把成员换成占位, 交给收尾那次对照。
-    fileprivate static func catalogServerItemIndex(
-        sourceID: String,
-        library: MusicLibrary,
-        wanting wanted: Set<String>
-    ) async -> [String: String]? {
-        guard !wanted.isEmpty else { return [:] }
-        if let host = library.catalogHost, await !host.catchUpWithQueuedWrites() { return nil }
-        guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
-        do {
-            return try await reader.serverItemIndex(sourceID: sourceID, wanting: wanted)
-        } catch is CancellationError {
-            return nil
-        } catch {
-            plog("Server playlists source=\(LogRedactionPolicy.digest(sourceID)) catalog index failed: \(error.localizedDescription)")
-            return nil
-        }
     }
 
     nonisolated private static func positionMembers(

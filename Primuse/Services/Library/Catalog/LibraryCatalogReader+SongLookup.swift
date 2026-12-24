@@ -113,24 +113,17 @@ extension LibraryCatalogReader {
 
     /// 歌名主体(`ExternalTrackMatchPolicy.normalizedCoreTitle`)在 `coreTitles` 里的歌,库内顺序。
     /// 与 `PlaylistEntryMatcher(songs:matching:)` 先筛的候选相同:元数据匹配一定同歌名主体,
-    /// 所以拿这份候选建的匹配器与拿整库建的给出同样的结果。结果以命中数为界(流式遍历)。
+    /// 所以拿这份候选建的匹配器与拿整库建的给出同样的结果。只解出命中的行。
     func songs(matchingCoreTitles coreTitles: Set<String>, scope: LibrarySongScope = .visible) async throws -> [Song] {
         let titles = coreTitles.subtracting([""])
         guard !titles.isEmpty else { return [] }
         return try await readCancellable { catalog, cancellation in
-            var result: [Song] = []
-            var visited = 0
-            try catalog.forEachSong(scope) { _, song in
-                visited += 1
-                if visited.isMultiple(of: 512), cancellation.isCancelled { return false }
-                let matches = autoreleasepool {
-                    titles.contains(ExternalTrackMatchPolicy.normalizedCoreTitle(song.title))
-                }
-                if matches { result.append(song) }
-                return true
-            }
+            let found = try catalog.songs(matchingCoreTitles: titles, scope: scope, isCancelled: { cancellation.isCancelled })
             try cancellation.check()
-            return result
+            if let found, !found.usedMatchKeyIndex {
+                plog("Catalog title lookup titles=\(found.titlesRead) wanted=\(titles.count) reason=match-keys-not-verified")
+            }
+            return found?.songs ?? []
         }
     }
 
@@ -297,7 +290,7 @@ extension LibraryCatalogReader {
         return try await readCancellable { catalog, cancellation in
             var result: [String: String] = [:]
             var visited = 0
-            try catalog.forEachSongIdentity(.source(sourceID)) { _, id, filePath in
+            try catalog.forEachSongIdentityInPages(.source(sourceID)) { _, id, filePath in
                 visited += 1
                 if visited.isMultiple(of: 1_024), cancellation.isCancelled { return false }
                 guard let value = key(filePath), result[value] == nil else { return true }
@@ -319,6 +312,17 @@ extension LibraryCatalogReader {
         try await firstSongIDs(sourceID: sourceID, wanting: wanted) {
             ServerPlaylistIdentity.serverItemID(fromFilePath: $0)
         }
+    }
+
+    /// 一轮里逐张对照的歌单共用的一份:整个源走一遍,之后每张只读它引用到的那几行(`songIDs(forServerItems:)`)。
+    func serverItemRows(sourceID: String) async throws -> LibraryServerItemRows? {
+        try await readCancellable { catalog, cancellation in
+            try catalog.serverItemRows(sourceID: sourceID, isCancelled: { cancellation.isCancelled })
+        }
+    }
+
+    func songIDs(forServerItems items: Set<String>, in rows: LibraryServerItemRows, sourceID: String) async throws -> [String: String] {
+        try await readCancellable { catalog, _ in try catalog.songIDs(forServerItems: items, in: rows, sourceID: sourceID) }
     }
 
     // MARK: - Spotlight

@@ -36,6 +36,9 @@ public final class LibraryCatalog: @unchecked Sendable {
         let books: Int
         let chapters: Int
     }
+    /// 打开以来各种整库遍历读过的行数,给日志与测试:自动任务有没有逐张歌单、逐个条目地反复走整库,看它就知道。
+    let walkedRowCounts = OSAllocatedUnfairLock(initialState: LibraryCatalogWalkedRows())
+    public var walkedRows: LibraryCatalogWalkedRows { walkedRowCounts.withLock { $0 } }
     let spokenWordTotalsMemo = OSAllocatedUnfairLock<SpokenWordTotalsMemo?>(initialState: nil)
     private let groupingState = OSAllocatedUnfairLock(initialState: LibraryGroupingConfiguration())
     let writeWorkState = OSAllocatedUnfairLock(initialState: LibraryCatalogWriteWorkState())

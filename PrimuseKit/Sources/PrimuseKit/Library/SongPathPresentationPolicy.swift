@@ -16,8 +16,10 @@ public enum SongPathPresentationPolicy {
 
     public static func providerPath(_ rawPath: String?) -> String? {
         guard let rawPath else { return nil }
-        var path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\\", with: "/")
+        var path = PlainTextFastPath.trimmed(rawPath)
+        // 绝大多数真实路径在这里就有答案;下面逐项查的写法一首歌要查十几遍,整库扫描和歌单走查里占一半时间。
+        if PlainTextFastPath.isOrdinaryPath(path) { return path }
+        path = path.replacingOccurrences(of: "\\", with: "/")
         let inspected = (path.removingPercentEncoding ?? path).lowercased()
         guard !path.isEmpty, !path.hasSuffix("/"),
               !inspected.contains("://"), !inspected.hasPrefix("data:"), !inspected.hasPrefix("file:"),

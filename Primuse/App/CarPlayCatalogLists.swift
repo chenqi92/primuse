@@ -675,9 +675,9 @@ enum CarPlayPlaylistArtworkMemberCache {
             : LibrarySongScope(includesDisabledSources: false)
         let lookup = library.authoritativeCatalogLookup ?? library.lookupOutsideTheModel
         let disabled = library.disabledSourceIDs
-        let songs: [Song]
+        let read: [Song]?
         if let host = library.catalogHost, host.revisions.isReadable {
-            songs = (try? await host.reader.read { catalog -> [Song] in
+            read = try? await host.reader.read { catalog -> [Song] in
                 try Self.collectVisibleSongs(
                     orderedIDs: orderedIDs,
                     limit: limit,
@@ -687,9 +687,9 @@ enum CarPlayPlaylistArtworkMemberCache {
                     disabledSources: disabled,
                     catalog: catalog
                 )
-            }) ?? []
+            }
         } else if let lookup {
-            songs = (try? await Task.detached(priority: .userInitiated) {
+            read = try? await Task.detached(priority: .userInitiated) {
                 try Self.collectVisibleSongs(
                     orderedIDs: orderedIDs,
                     limit: limit,
@@ -699,10 +699,12 @@ enum CarPlayPlaylistArtworkMemberCache {
                     disabledSources: disabled,
                     catalog: lookup.catalog
                 )
-            }.value) ?? []
+            }.value
         } else {
-            songs = library.playlistSongs(playlistID, limit: limit)
+            read = library.playlistSongs(playlistID, limit: limit)
         }
+        // 没读成不是没有歌:空的一份不记,下次还问。
+        guard let songs = read else { return [] }
 
         if makeKey(playlistID: playlistID, in: library) == key {
             store(Set(songs.map(\.id)), forPlaylistID: playlistID, in: library)
@@ -731,7 +733,7 @@ enum CarPlayPlaylistArtworkMemberCache {
             : LibrarySongScope(includesDisabledSources: false)
         let resolved: Set<String>
         if let host = library.catalogHost, host.revisions.isReadable {
-            let picked = (try? await host.reader.read { catalog -> [String] in
+            guard let picked = try? await host.reader.read({ catalog -> [String] in
                 var visibleOrdered: [String] = []
                 visibleOrdered.reserveCapacity(limit)
                 var start = 0
@@ -747,10 +749,11 @@ enum CarPlayPlaylistArtworkMemberCache {
                     start = end
                 }
                 return visibleOrdered
-            }) ?? []
+            }) else { return [] }
             resolved = Set(picked)
         } else {
-            resolved = Set((await resolveVisibleSongs(forPlaylistID: playlistID, limit: limit, in: library)).map(\.id))
+            // 那边读成了自己会记。
+            return Set((await resolveVisibleSongs(forPlaylistID: playlistID, limit: limit, in: library)).map(\.id))
         }
 
         if makeKey(playlistID: playlistID, in: library) == key {
