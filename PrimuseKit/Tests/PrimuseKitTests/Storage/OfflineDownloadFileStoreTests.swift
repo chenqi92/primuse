@@ -88,6 +88,30 @@ final class OfflineDownloadFileStoreTests: XCTestCase {
         XCTAssertEqual(restarted.fileURL(for: path, kind: .original), renamed)
     }
 
+    func testReassigningKeepsTheVisibleFileInPlaceAfterRestart() throws {
+        let visible = try store.publish(audio(), for: path, kind: .original, displayName: "Track")
+        let moved = "source/fedcba0987654321.flac"
+        XCTAssertTrue(try store.reassign(path, to: moved))
+        XCTAssertFalse(store.manages(path))
+        XCTAssertNil(store.fileURL(for: path, kind: .original))
+        XCTAssertEqual(store.fileURL(for: moved, kind: .original), visible)
+        let restarted = OfflineDownloadFileStore(directory: store.directory,
+                                                indexURL: root.appendingPathComponent("Private/index.json"))
+        XCTAssertEqual(try restarted.paths(), [moved])
+        XCTAssertEqual(restarted.fileURL(for: moved, kind: .original), visible)
+        XCTAssertEqual(try restarted.reconcile(), [])
+    }
+
+    func testReassigningNeverReplacesAnExistingDownload() throws {
+        let moved = "source/fedcba0987654321.flac"
+        let old = try store.publish(audio(), for: path, kind: .original, displayName: "Old")
+        let current = try store.publish(audio("other.flac", bytes: 9), for: moved, kind: .original, displayName: "Current")
+        XCTAssertFalse(try store.reassign(path, to: moved))
+        XCTAssertFalse(try store.reassign("source/missing.flac", to: "source/anything.flac"))
+        XCTAssertEqual(store.fileURL(for: path, kind: .original), old)
+        XCTAssertEqual(store.fileURL(for: moved, kind: .original), current)
+    }
+
     func testDeletingInFilesDoesNotRecoverFromTheSurvivingCacheLink() throws {
         let cached = try audio()
         let downloaded = try store.publish(cached, for: path, kind: .original)

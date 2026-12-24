@@ -1241,9 +1241,8 @@ final class AppServices {
         }
         // 异步路径下这一项只测 `makePreparing` (不读盘), 同步路径下含义不变。
         let libraryFinishedAt = ProcessInfo.processInfo.systemUptime
-        let manager = SourceManager(sourcesProvider: {
-            await MainActor.run { store.sources }
-        })
+        let manager = SourceManager(sourcesProvider: { await MainActor.run { store.sources } })
+        manager.catalogCatchUp = { [weak library] in _ = await library?.catalogHost?.catchUpWithQueuedWrites() }
         manager.catalogReaderProvider = { [weak library] in
             guard let host = library?.catalogHost, host.revisions.isReadable else { return nil }
             return host.reader

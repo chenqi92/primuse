@@ -582,12 +582,10 @@ actor AudioCacheManager {
 
     func migrateEntry(from oldPath: String, to newPath: String, byteCount: Int64?) {
         ensureInitialized()
-        defer {
-            syncOfflineMirror(for: oldPath)
-            syncOfflineMirror(for: newPath)
-        }
-        refreshTrackedPathFamily(oldPath)
-        refreshTrackedPathFamily(newPath)
+        defer { for path in [oldPath, newPath] { syncOfflineMirror(for: path) } }
+        // 下载好的文件原地换个登记。不这样做，收尾时会先删掉旧登记的文件、再指望缓存目录里还有同一份可以重新登记。
+        do { try downloadStore.reassign(oldPath, to: newPath) } catch { plog("⚠️ Offline download reassignment failed: \(error)") }
+        for path in [oldPath, newPath] { refreshTrackedPathFamily(path) }
         if let date = accessLog.removeValue(forKey: oldPath) {
             accessLog[newPath] = max(accessLog[newPath] ?? .distantPast, date)
         } else {

@@ -3721,6 +3721,7 @@ final class SourceManager {
     /// 曲库目录此刻可读时的读接口(P2d);nil 时照旧用 `songsProvider` 的整库数组。
     /// 由 `AppServices` 接上 `MusicLibrary.catalogHost`。
     @ObservationIgnored var catalogReaderProvider: @MainActor () -> LibraryCatalogReader? = { nil }
+    @ObservationIgnored var catalogCatchUp: @MainActor () async -> Void = {}
     /// `songsProvider` 此刻给的是不是整座曲库(歌曲模型在内存里)。不是的时候它是空的,不能拿它当
     /// 「还有哪些歌在用这些文件」的依据。由 `AppServices` 接上 `MusicLibrary.isReady`。
     @ObservationIgnored var librarySongsAreLoaded: @MainActor () -> Bool = { true }
@@ -12452,33 +12453,28 @@ extension SourceManager {
         let observedIDs = Set(previousSongs.map(\.id)).intersection(offlineAudioObservedSongs.keys)
         for songID in observedIDs { stopObservingOfflineAudioSong(songID) }
         for song in currentSongs where observedIDs.contains(song.id) { observeOfflineAudioSong(song) }
+        let currentByID = Dictionary(currentSongs.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        enqueuePathKeyedCacheReconciliation { _ in
+            previousSongs.compactMap { previous in currentByID[previous.id].map { (previous, $0) } }
+        }
+    }
+
+    func enqueuePathKeyedCacheReconciliation(_ moves: @escaping @MainActor (SourceManager) async -> [SongFileMove]) {
         let pending = pathKeyedReconcileTask
         pathKeyedReconcileTask = Task { @MainActor [weak self] in
             await pending?.value
             guard let self else { return }
-            await self.reconcilePathKeyedCaches(
-                previousSongs: previousSongs,
-                currentSongs: currentSongs
-            )
+            await self.reconcilePathKeyedCaches(await moves(self))
         }
     }
 
-    private func reconcilePathKeyedCaches(
-        previousSongs: [Song],
-        currentSongs: [Song]
-    ) async {
-        let currentByID = Dictionary(
-            currentSongs.map { ($0.id, $0) },
-            uniquingKeysWith: { _, latest in latest }
-        )
+    private func reconcilePathKeyedCaches(_ moves: [SongFileMove]) async {
         let cachesRoot = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         let activeSessionPaths = CloudPlaybackSource.activeSessionPaths()
         var work: [PathKeyedCacheReconciliation] = []
 
-        for previous in previousSongs {
-            guard let current = currentByID[previous.id],
-                  current.sourceID == previous.sourceID,
-                  current.filePath != previous.filePath else { continue }
+        for (previous, current) in moves {
+            guard current.sourceID == previous.sourceID, current.filePath != previous.filePath else { continue }
 
             // 改了位置的源, 旧文件名比对结果不再可信。
             resolvedLegacyAudioCacheNames[previous.sourceID] = nil
@@ -12495,7 +12491,9 @@ extension SourceManager {
             backgroundAudioCacheTasks[previous.id]?.task.cancel()
             backgroundAudioCacheTasks[previous.id] = nil
 
-            let decision = SourceStableCacheTransitionPolicy.decision(
+            // FTP 一类不给版本号，文件名、大小和修改时间都没变就是同一份。
+            let isSameFile = OfflineFileCarryOverPolicy.isSameFile(.init(previous), .init(current))
+            let decision = isSameFile ? .migrate : SourceStableCacheTransitionPolicy.decision(
                 previousPath: previous.filePath,
                 currentPath: current.filePath,
                 previousRevision: previous.revision,
@@ -12573,16 +12571,16 @@ extension SourceManager {
             case .skip:
                 continue
             case .migrate:
-                guard let migratedAudioBytes = outcome.migratedAudioBytes else { continue }
+                // 缓存目录可能已经被系统清掉,下载的那份还在:照样换登记。
+                guard outcome.migratedAudioBytes != nil
+                    || AudioCacheManager.shared.downloadStore.manages(outcome.previousRelativePath) else { continue }
                 await AudioCacheManager.shared.migrateEntry(
-                    from: outcome.previousRelativePath,
-                    to: outcome.currentRelativePath,
-                    byteCount: migratedAudioBytes
-                )
+                    from: outcome.previousRelativePath, to: outcome.currentRelativePath, byteCount: outcome.migratedAudioBytes)
             case .invalidate:
                 await AudioCacheManager.shared.removeEntry(path: outcome.previousRelativePath)
             }
         }
+        for (previous, current) in moves where previous.id != current.id { await refreshOfflineAudioSnapshot(for: current) }
     }
 
     /// 等到迁移批次放开这个目标路径为止。等待上限是这条串行链本身, 中途
@@ -12916,6 +12914,7 @@ extension SourceManager {
     ) {
         guard !sourceIDs.isEmpty else { return }
         removeOfflineAudioSnapshots(forSongIDs: songIDs)
+        carryOfflineFiles(ofRemoved: songs)
         musicVideoCacheDownloads.cancelAll { sourceIDs.contains(Self.sourceID(in: $0, separator: ":")) }
 
         CachedArtworkView.clearMemoryCache()

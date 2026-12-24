@@ -497,6 +497,35 @@ public final class OfflineDownloadFileStore: NSObject, NSFilePresenter, @uncheck
         }
     }
 
+    /// 同一个文件在曲库里换了路径时只改登记，用户在「文件」里看到的那份原地不动。新路径已经有下载时不动。
+    @discardableResult
+    public func reassign(_ oldPath: String, to newPath: String) throws -> Bool {
+        guard oldPath != newPath else { return false }
+        return try withMutationLock {
+            try ensureIndexLoaded()
+            let (artifacts, occupied) = locked { (index.artifacts[oldPath], index.artifacts[newPath] != nil) }
+            guard let artifacts, !occupied else { return false }
+            // 先记上新的再去掉旧的：写到一半中断时两边都指着这份文件，不会变成没人认领。
+            for (path, value) in [(newPath, artifacts), (oldPath, nil)] as [(String, [String: Artifact]?)] {
+                let (next, changes) = locked { () -> (Index, Int) in
+                    var next = index
+                    next.artifacts[path] = value
+                    next.externallyRemoved.remove(path)
+                    return (next, journalChanges)
+                }
+                let written = try persist(indexSnapshot: next, paths: [path], currentJournalChanges: changes)
+                locked {
+                    index = next
+                    journalChanges = written
+                    for kind in [Kind.original, .compact] {
+                        verifiedFileURLs.removeValue(forKey: FileCacheKey(path: path, kind: kind))
+                    }
+                }
+            }
+            return true
+        }
+    }
+
     public func paths() throws -> Set<String> {
         try ensureIndexLoaded()
         return locked { Set(index.artifacts.keys) }
