@@ -268,7 +268,7 @@ extension Notification.Name {
 /// Single source of truth for simulated word-by-word lyrics across Now Playing,
 /// Karaoke Stage and Fullscreen Immersive modes (iOS, macOS and tvOS).
 ///
-/// Automatically picks the highest accuracy tier available:
+/// Automatically picks the highest accuracy tier available (1 and 2 only on the Mac):
 /// 1. Core ML CTC forced alignment on HTDemucs vocal stem (`ctcVocal`)
 /// 2. Core ML CTC forced alignment on center-enhanced mixed audio (`ctcMix`)
 /// 3. Upgraded pure-DSP alignment on HTDemucs vocal stem (`audioDSPVocal`)
@@ -340,7 +340,7 @@ extension WordLyricsAlignmentService {
         private let cachedVersion: String?
 
         init(_ model: LyricsAlignmentModel.Located?, defaults: UserDefaults = .standard) {
-            cachedVersion = model?.manifest.version
+            cachedVersion = model?.manifest.version ?? LyricsAlignmentModel.retiredVersion
             if let model, WordLyricsCoreMLGuardPolicy.interruptedCPUFallback(
                 keys: WordLyricsAlignmentModelLoadGuard.keys,
                 processToken: WordLyricsAlignmentModelLoadGuard.processToken,
@@ -533,8 +533,9 @@ extension WordLyricsAlignmentService {
 
         let task = Task { [weak self] in
             guard let self else { return }
+            // Whoever cancels a job replaces or removes its entry: a cancelled one must not clear its successor's.
             defer {
-                if self.activeJobs[key]?.tier == targetTier {
+                if !Task.isCancelled, self.activeJobs[key]?.tier == targetTier {
                     self.activeJobs[key] = nil
                 }
             }

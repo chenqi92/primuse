@@ -8589,7 +8589,6 @@
 "tv_settings_context_siri" = "允许后电台、有声书和播客的名字会告诉 Siri，直接说「播放」加名字就能听。";
 "tv_settings_context_activity_status" = "在播放页显示后台正在做的事，比如查找逐字歌词。";
 "tv_settings_context_simulated_word" = "歌词只有整句时间时，估出每个字的时间，像逐字歌词那样一个字一个字亮起。";
-"tv_settings_context_alignment_model" = "下载后，模拟逐字会照着实际的歌声对齐每个字，时间更准。";
 "tv_settings_context_row_numbers" = "在资料库列表的每一行前面显示序号。";
 "tv_settings_context_merge_collab" = "同名专辑只是署名多了合作艺人时，合成一张显示。";
 "tv_settings_context_merge_same_name" = "只看专辑名，名字一样就合成一张，不管是谁的。";

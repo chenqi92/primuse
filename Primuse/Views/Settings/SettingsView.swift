@@ -543,8 +543,6 @@ struct LyricsAppearanceSections: View {
                 .settingsAnchor("lyrics.simulatedWordTiming")
                 .accessibilityIdentifier("simulatedWordLyricsToggle")
 
-            WordAlignmentModelSettingsRow(isSimulationEnabled: simulatesWordLyrics)
-
             Toggle(isOn: $showsLyricsSource) {
                 SettingsInfoLabel("player_lyrics_source_badge") {
                     Text("player_lyrics_source_badge_description")

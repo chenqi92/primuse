@@ -8496,7 +8496,6 @@
 "tv_settings_context_siri" = "Une fois l’accès autorisé, Siri connaît les noms de vos radios, livres audio et podcasts : dites simplement « Joue » suivi du nom.";
 "tv_settings_context_activity_status" = "Affiche sur l’écran de lecture ce qui tourne en arrière-plan, comme la recherche de paroles synchronisées mot à mot.";
 "tv_settings_context_simulated_word" = "Quand les paroles n’ont qu’un minutage par ligne, le minutage de chaque mot est estimé pour qu’elles s’allument mot à mot, comme des paroles synchronisées mot à mot.";
-"tv_settings_context_alignment_model" = "Une fois téléchargé, le minutage simulé suit la voix réelle pour aligner chaque mot, ce qui le rend plus précis.";
 "tv_settings_context_row_numbers" = "Affiche un numéro au début de chaque ligne des listes de la bibliothèque.";
 "tv_settings_context_merge_collab" = "Affiche comme un seul les albums de même titre qui ne diffèrent que par un artiste invité ajouté.";
 "tv_settings_context_merge_same_name" = "Ne tient compte que du titre : les albums portant le même titre n’en font qu’un, quel que soit l’artiste.";

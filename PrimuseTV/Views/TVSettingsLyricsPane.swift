@@ -24,8 +24,6 @@ struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
     @State private var translationSettings = LyricsTranslationSettingsStore.shared
     @State private var romanizationSettings = LyricsRomanizationSettingsStore.shared
     @State private var googleRomanizationAccount = GoogleCloudRomanizationAccount.shared
-    /// 删逐字对齐模型前先确认，和 iPhone、Mac 一样：删了要重新下载。
-    @State private var confirmsWordAlignmentModelRemoval = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -107,11 +105,6 @@ struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
                         }
                     )
                 )
-                if LyricsAlignmentModel.isSystemSupported,
-                   simulatesWordLyrics || WordLyricsAlignmentService.shared.modelState != .notDownloaded {
-                    settingDivider
-                    wordAlignmentModelRow
-                }
                 settingDivider
                 toggleRow(
                     "tag",
@@ -160,16 +153,6 @@ struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
             TVSettingsSection(String(localized: "lyrics_romanization_section")) {
                 romanizationRows
             }
-        }
-        .confirmationDialog(
-            String(localized: "word_alignment_model_remove_confirm"),
-            isPresented: $confirmsWordAlignmentModelRemoval,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "lyrics_translation_local_remove"), role: .destructive) {
-                Task { await WordLyricsAlignmentService.shared.removeModel() }
-            }
-            Button(String(localized: "cancel"), role: .cancel) {}
         }
     }
 
@@ -298,43 +281,6 @@ struct TVSettingsLyricsPane: View, TVSettingsRowBuilding {
                      ? "lyrics_translation_mode_smart"
                      : "lyrics_translation_mode_offline")
         return TVLyricsTranslationPanel.languageName(target) + " · " + mode
-    }
-
-    @ViewBuilder
-    private var wordAlignmentModelRow: some View {
-        let service = WordLyricsAlignmentService.shared
-        let title = String(localized: "word_alignment_model_title")
-        let state = service.modelState
-        let status: String = switch state {
-        case .ready:
-            String(localized: "lyrics_translation_local_ready")
-        case .downloading(let fraction):
-            fraction.formatted(.percent.precision(.fractionLength(0)))
-        case .failed:
-            service.modelFailureReason ?? String(localized: "lyrics_translation_local_retry")
-        case .notDownloaded, .unsupportedSystem:
-            String(
-                format: String(localized: "lyrics_translation_local_download_size_format"),
-                LyricsAlignmentModel.formattedDownloadSize
-            )
-        }
-        let trailing: String = switch state {
-        case .ready: "trash"
-        case .downloading: "hourglass"
-        case .failed: "arrow.clockwise"
-        case .notDownloaded, .unsupportedSystem: "arrow.down.circle"
-        }
-        navRow("cpu", title, status, trailing: trailing, note: .app("tv_settings_context_alignment_model")) {
-            switch state {
-            case .notDownloaded, .failed:
-                service.downloadModel()
-            case .ready:
-                confirmsWordAlignmentModelRemoval = true
-            case .downloading, .unsupportedSystem:
-                break
-            }
-        }
-        .task { await service.refreshAvailability() }
     }
 }
 #endif

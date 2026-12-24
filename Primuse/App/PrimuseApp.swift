@@ -140,8 +140,7 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
 private enum BackgroundScanResumeTask {
     static func register() {
         BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: ScanService.backgroundTaskIdentifier,
-            using: nil
+            forTaskWithIdentifier: ScanService.backgroundTaskIdentifier, using: nil
         ) { task in
             handle(task)
         }
@@ -2070,6 +2069,7 @@ struct PrimuseApp: App {
                     // 用户开的批量刮削被系统打断(后台到期、被回收)留下了断点：打开到
                     // 前台时从断点接着刮。后台启动的进程到时不在前台，这里什么也不做。
                     scraperService.scheduleInterruptedScrapeResume(in: musicLibrary)
+                    RetiredLyricsAlignmentPack.scheduleRemovalAfterLaunch()
                     #else
                     // 一次性把已缓存的 .lrc 解析成纯文本写回 Song.lyricsText,
                     // 让 FTS5 全文歌词搜索可用 (v5 migration 加了列但留空)。

@@ -53,6 +53,93 @@ final class BundledLyricAlignerServiceTests: XCTestCase {
     }
     #endif
 
+    #if !os(macOS)
+    @MainActor
+    func testLargeModelIsNotOfferedButTimingItSavedStaysInUse() throws {
+        let id = UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        // Even a local copy that Debug builds would accept changes nothing here.
+        setenv("PRIMUSE_LYRICS_ALIGNMENT_MODEL", directory.path, 1)
+        defer {
+            unsetenv("PRIMUSE_LYRICS_ALIGNMENT_MODEL")
+            WordLyricsAlignmentDiskCache.clearAll(in: directory)
+        }
+        XCTAssertFalse(LyricsAlignmentModel.isSystemSupported)
+        let service = WordLyricsAlignmentService.shared
+        service.downloadModel()
+        XCTAssertEqual(service.modelState, .unsupportedSystem)
+
+        let selection = WordLyricsAlignmentService.ModelSelection(nil)
+        XCTAssertNil(selection.active)
+        // From the bundled model first, then the better timing an earlier release saved for the same song.
+        for (tier, version) in [
+            (WordTimingTier.audioDSP, nil), (.ctcMix, "omniasr-ctc-300m-v2-int8-v1"),
+            (.audioDSPVocal, nil), (.ctcVocal, "omniasr-ctc-300m-v2-int8-v1"),
+        ] as [(WordTimingTier, String?)] {
+            let overlay = WordLyricsTimingOverlay(
+                tier: tier, lyricsFingerprint: "test-fp",
+                syllablesByLineID: ["line": [LyricSyllable(text: "舟", start: 1, end: 2)]], isPartial: false
+            )
+            WordLyricsAlignmentDiskCache.save(
+                overlay, songKey: id,
+                versionKey: WordLyricsAlignmentService.cacheVersionKey(tier: tier, modelVersion: version), in: directory
+            )
+            XCTAssertEqual(selection.cachedOverlay(
+                songKey: id, fingerprint: "test-fp", hasStem: tier == .audioDSPVocal || tier == .ctcVocal, in: directory
+            ), overlay)
+        }
+    }
+
+    func testRetiredModelPackIsRemovedOncePerBuildAndTriedAgainAfterAFailure() async throws {
+        let id = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let keys = WordLyricsAlignmentModelLoadGuard.keys
+        defaults.set(["process": "earlier"], forKey: keys.pendingKey)
+        defaults.set("os", forKey: keys.cpuOnlySystemKey)
+        var isInstalled = true
+        var fails = true
+        var checks = 0
+        var removals = 0
+        func launch(_ build: String) async {
+            await RetiredLyricsAlignmentPack.removeIfInstalled(build: build, defaults: defaults, isInstalled: {
+                checks += 1
+                return isInstalled
+            }, remove: {
+                removals += 1
+                if fails { throw WordLyricsAlignmentError.modelUnavailable }
+                isInstalled = false
+            })
+        }
+
+        await launch("153")
+        XCTAssertEqual(removals, 1)
+        XCTAssertNil(defaults.object(forKey: RetiredLyricsAlignmentPack.checkedBuildKey))
+        XCTAssertNotNil(defaults.object(forKey: keys.pendingKey))
+
+        fails = false
+        await launch("153")
+        XCTAssertEqual(removals, 2)
+        XCTAssertFalse(isInstalled)
+        XCTAssertEqual(defaults.string(forKey: RetiredLyricsAlignmentPack.checkedBuildKey), "153")
+        XCTAssertNil(defaults.object(forKey: keys.pendingKey))
+        XCTAssertNil(defaults.object(forKey: keys.cpuOnlySystemKey))
+
+        let checksUntilDone = checks
+        await launch("153")
+        XCTAssertEqual(checks, checksUntilDone, "The same build does not ask for the pack again once it is gone")
+
+        isInstalled = true
+        await launch("154")
+        XCTAssertEqual(removals, 3, "An update removes a download the system finished late")
+        XCTAssertFalse(isInstalled)
+
+        await launch("155")
+        XCTAssertEqual(removals, 3, "A device without the pack removes nothing")
+        XCTAssertEqual(defaults.string(forKey: RetiredLyricsAlignmentPack.checkedBuildKey), "155")
+    }
+    #endif
+
     @MainActor
     func testTrackChangeDuringInitialModelLookupOnlyRequestsAudioForCurrentSong() async throws {
         let service = WordLyricsAlignmentService.shared

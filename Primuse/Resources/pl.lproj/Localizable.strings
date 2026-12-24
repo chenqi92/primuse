@@ -8402,7 +8402,6 @@
 "tv_settings_context_siri" = "Po zezwoleniu Siri zna nazwy Twoich stacji radiowych, audiobooków i podcastów, więc wystarczy powiedzieć „Odtwórz” i nazwę.";
 "tv_settings_context_activity_status" = "Pokazuje na ekranie odtwarzania, co dzieje się w tle, na przykład szukanie tekstów synchronizowanych słowo po słowie.";
 "tv_settings_context_simulated_word" = "Gdy tekst ma tylko czasy wierszy, szacuje czas każdego słowa, żeby podświetlał się słowo po słowie jak tekst synchronizowany słowami.";
-"tv_settings_context_alignment_model" = "Po pobraniu symulowane czasy słów są dopasowywane do rzeczywistego wokalu i stają się dokładniejsze.";
 "tv_settings_context_row_numbers" = "Pokazuje numer na początku każdego wiersza na listach biblioteki.";
 "tv_settings_context_merge_collab" = "Pokazuje jako jeden albumy o tym samym tytule, które różnią się tylko dodanym artystą współpracującym.";
 "tv_settings_context_merge_same_name" = "Patrzy tylko na tytuł: albumy o tym samym tytule stają się jednym, niezależnie od wykonawcy.";

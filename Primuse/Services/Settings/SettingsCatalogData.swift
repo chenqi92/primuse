@@ -4,6 +4,13 @@ import PrimuseKit
 enum SettingsCatalogData {
     static let minimalLyricsControlsID = "player.lyrics.minimalControls"
 
+    /// 高精度对齐模型只有 Mac 提供，iPhone、iPad 上不该用它的名字搜到这一项。
+    #if os(macOS)
+    private static let simulatedWordTiming = SettingDefinition(id: "lyrics.simulatedWordTiming", titleKey: "player_simulated_word_lyrics", iosPage: .lyrics, macPage: .lyrics, keywords: ["模拟逐字", "逐字歌词", "逐行", "高精度对齐模型", "对齐模型", "simulated", "word timing", "alignment model", "CTC", "karaoke"])
+    #else
+    private static let simulatedWordTiming = SettingDefinition(id: "lyrics.simulatedWordTiming", titleKey: "player_simulated_word_lyrics", iosPage: .lyrics, macPage: .lyrics, keywords: ["模拟逐字", "逐字歌词", "逐行", "simulated", "word timing", "karaoke"])
+    #endif
+
     static let items: [SettingDefinition] = [
         SettingDefinition(id: "playback.autoplayOnLaunch", titleKey: "playback_autoplay_on_launch", iosPage: .playback, macPage: .playback, keywords: ["autoplay", "launch", "启动", "打开", "自动播放"]),
         SettingDefinition(id: "playback.rememberPositionOnLaunch", titleKey: "playback_remember_position_on_launch", iosPage: .playback, macPage: .playback, keywords: ["position", "resume", "launch", "restart", "启动", "打开", "记住位置", "播放位置", "上次播放", "从头"]),
@@ -114,7 +121,7 @@ enum SettingsCatalogData {
         SettingDefinition(id: "lyrics.interludeDots", titleKey: "player_lyrics_interlude_dots", iosPage: .lyrics, macPage: .lyrics, keywords: ["interlude", "dots", "ellipsis", "intro", "instrumental", "heartbeat", "间奏", "前奏", "三个点", "省略号", "间隔", "心跳", "always", "一直显示", "没轮到", "收起", "展开"]),
         SettingDefinition(id: "lyrics.spokenWordWordHighlight", titleKey: "spoken_word_transcript_word_highlight", iosPage: .lyrics, macPage: nil, keywords: ["transcript", "subtitle", "highlight", "word", "sentence", "podcast", "audiobook", "文字稿", "字幕", "逐字", "整句", "高亮", "播客", "有声书"]),
         SettingDefinition(id: "lyrics.browseTimeline", titleKey: "player_lyrics_browse_timeline", iosPage: .lyrics, macPage: nil, keywords: ["lyrics ruler", "timeline", "歌词标尺", "定位线", "拖动歌词"]),
-        SettingDefinition(id: "lyrics.simulatedWordTiming", titleKey: "player_simulated_word_lyrics", iosPage: .lyrics, macPage: .lyrics, keywords: ["模拟逐字", "逐字歌词", "逐行", "高精度对齐模型", "对齐模型", "simulated", "word timing", "alignment model", "CTC", "karaoke"]),
+        simulatedWordTiming,
         SettingDefinition(id: "lyrics.playbackCheck", titleKey: "lyrics_check_mode", iosPage: .lyrics, macPage: nil, keywords: ["歌词", "不匹配", "对不上", "偏移", "校准", "lyrics", "offset", "mismatch", "calibrate"]),
         SettingDefinition(id: "lyrics.exploreWordTiming", titleKey: "explore_word_lyrics", iosPage: .lyrics, macPage: .lyrics, keywords: ["探索", "下载", "原生逐字", "word lyrics", "download"]),
         SettingDefinition(id: "appearance.activityStatus", titleKey: "player_activity_status", iosPage: .playerStyle, macPage: .appearance, keywords: ["状态栏", "进度", "刮削", "status", "progress"]),

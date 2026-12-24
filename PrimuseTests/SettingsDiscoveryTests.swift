@@ -212,6 +212,10 @@ final class SettingsDiscoveryTests: XCTestCase {
         for query in ["模拟逐字", "simulated"] {
             XCTAssertTrue(SettingsCatalog.search(query).contains { $0.id == id }, query)
         }
+        // 高精度对齐模型只有 Mac 提供。
+        for query in ["对齐模型", "alignment model"] {
+            XCTAssertFalse(SettingsCatalog.search(query).contains { $0.id == id }, query)
+        }
         try withService { service, playback, defaults in
             XCTAssertTrue(PlayerAppearancePreferences.simulatesWordLyricsByDefault)
             XCTAssertEqual(service.booleanValue(for: id), true)

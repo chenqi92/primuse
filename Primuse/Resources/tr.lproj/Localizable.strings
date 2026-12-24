@@ -8402,7 +8402,6 @@
 "tv_settings_context_siri" = "İzin verdikten sonra Siri radyo istasyonlarınızın, sesli kitaplarınızın ve podcast’lerinizin adlarını öğrenir; “Çal” deyip adını söylemeniz yeter.";
 "tv_settings_context_activity_status" = "Çalıyor ekranında arka planda yapılan işi gösterir; örneğin kelime eşzamanlı şarkı sözlerinin aranması.";
 "tv_settings_context_simulated_word" = "Şarkı sözlerinde yalnızca satır zamanlaması varsa her kelimenin zamanını tahmin eder; böylece sözler kelime eşzamanlı sözler gibi kelime kelime yanar.";
-"tv_settings_context_alignment_model" = "İndirildiğinde, simüle edilen kelime zamanlaması gerçek vokale göre hizalanır ve daha doğru olur.";
 "tv_settings_context_row_numbers" = "Arşiv listelerinde her satırın başında bir numara gösterir.";
 "tv_settings_context_merge_collab" = "Aynı adlı albümler yalnızca eklenen bir konuk sanatçıyla ayrılıyorsa onları tek albüm olarak gösterir.";
 "tv_settings_context_merge_same_name" = "Yalnızca albüm adına bakar: adı aynı olan albümler, sanatçı kim olursa olsun tek albüm olur.";

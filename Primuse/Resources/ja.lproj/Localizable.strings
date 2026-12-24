@@ -8497,7 +8497,6 @@
 "tv_settings_context_siri" = "許可するとラジオ局、オーディオブック、ポッドキャストの名前が Siri に伝わり、「再生」と名前を言うだけで聴けます。";
 "tv_settings_context_activity_status" = "単語同期の歌詞を探しているときなど、バックグラウンドで進めている作業を再生画面に表示します。";
 "tv_settings_context_simulated_word" = "歌詞に行ごとのタイミングしかないとき、単語ごとのタイミングを推定して、単語同期の歌詞のように一語ずつ光らせます。";
-"tv_settings_context_alignment_model" = "ダウンロードすると、シミュレートした単語のタイミングが実際の歌声に合わせて一語ずつそろい、より正確になります。";
 "tv_settings_context_row_numbers" = "ライブラリのリストで各行の先頭に番号を表示します。";
 "tv_settings_context_merge_collab" = "同じ名前のアルバムで、違いが共演アーティストの追加だけのときは 1 枚にまとめて表示します。";
 "tv_settings_context_merge_same_name" = "アルバム名だけを見て、名前が同じならアーティストに関係なく 1 枚にまとめます。";

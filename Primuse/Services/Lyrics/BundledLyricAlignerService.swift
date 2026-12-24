@@ -13,6 +13,9 @@ import UIKit
 
 // MARK: - Apple-Hosted Background Assets Model
 
+/// The optional large alignment model. Only the Mac offers it: loading it takes up to a minute of processor time and
+/// heavy disk writes inside the app, for which iOS ends the app in the background (REQ-498). iPhone, iPad and Apple TV
+/// align with the bundled model alone.
 enum LyricsAlignmentModel {
     static let assetPackID = "LyricsAlignmentModel"
     static let manifestFile = "alignment-model.json"
@@ -31,15 +34,27 @@ enum LyricsAlignmentModel {
     }
     #endif
 
+    /// Nothing looks for, downloads or loads the model while this is false.
     static var isSystemSupported: Bool {
+        #if os(macOS)
         #if DEBUG
         if debugOverrideDirectory != nil { return true }
         #endif
-        if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *) {
+        if #available(macOS 26.4, *) {
             return BackgroundAssetsPrerequisites.isSatisfied
         }
+        #endif
         return false
     }
+
+    /// The version earlier releases downloaded to iPhone, iPad and Apple TV. Word timing it saved there stays in use.
+    static let retiredVersion: String? = {
+        #if os(macOS)
+        return nil
+        #else
+        return "omniasr-ctc-300m-v2-int8-v1"
+        #endif
+    }()
 
     struct Located: Sendable, Equatable {
         let manifest: WordLyricsAlignmentManifest
@@ -104,6 +119,56 @@ enum LyricsAlignmentModel {
     }
 }
 
+#if !os(macOS)
+/// Gives iPhone, iPad and Apple TV users back the space of a large alignment model downloaded with an earlier release.
+enum RetiredLyricsAlignmentPack {
+    /// The app build that last found the pack gone. An update looks again: the system may finish a stalled download
+    /// long after the user asked for it, and no setting is left here to delete the result.
+    static let checkedBuildKey = "wordAlignModelPackCheckedBuild"
+
+    private static var currentBuild: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    }
+
+    /// Checks once per app build, well after launch. A removal that fails or is cut short is tried again after a later
+    /// launch.
+    static func scheduleRemovalAfterLaunch() {
+        #if canImport(BackgroundAssets)
+        let build = currentBuild
+        guard #available(iOS 26.4, tvOS 26.4, *),
+              UserDefaults.standard.string(forKey: checkedBuildKey) != build else { return }
+        Task.detached(priority: .background) {
+            try? await Task.sleep(for: .seconds(30))
+            guard let manager = BackgroundAssetsPrerequisites.manager else { return }
+            await removeIfInstalled(
+                build: build,
+                isInstalled: { manager.assetPackIsAvailableLocally(withID: LyricsAlignmentModel.assetPackID) },
+                remove: { try await manager.remove(assetPackWithID: LyricsAlignmentModel.assetPackID) }
+            )
+        }
+        #endif
+    }
+
+    static func removeIfInstalled(
+        build: String, defaults: UserDefaults = .standard, isInstalled: () -> Bool, remove: () async throws -> Void
+    ) async {
+        guard defaults.string(forKey: checkedBuildKey) != build else { return }
+        if isInstalled() {
+            do {
+                try await remove()
+            } catch {
+                plog("WordAlign: could not remove the retired model pack: \(error)")
+            }
+            guard !isInstalled() else { return }
+            plog("WordAlign: removed the retired model pack")
+        }
+        defaults.removeObject(forKey: WordLyricsAlignmentModelLoadGuard.keys.pendingKey)
+        defaults.removeObject(forKey: WordLyricsAlignmentModelLoadGuard.keys.cpuOnlySystemKey)
+        defaults.set(build, forKey: checkedBuildKey)
+    }
+}
+#endif
+
 enum WordLyricsAlignmentModelLoadGuard {
     static let keys = WordLyricsCoreMLGuardKeys(
         pendingKey: "wordAlignModelLoadPending",
@@ -136,7 +201,7 @@ extension Notification.Name {
 /// any separate asset download.
 ///
 /// Serves as the default Stage 1 acoustic analyzer for `WordLyricsAlignmentService` (upgrading
-/// pure DSP while keeping the optional `LyricsAlignmentModel` CTC pack as the top accuracy tier)
+/// pure DSP while keeping the optional `LyricsAlignmentModel` CTC pack as the top accuracy tier on the Mac)
 /// and powers whole-song LRC auto-offset in `LyricsOffsetAutoAligner`.
 actor BundledLyricAlignerService {
     static let shared = BundledLyricAlignerService()

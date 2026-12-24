@@ -8496,7 +8496,6 @@
 "tv_settings_context_siri" = "허용하면 라디오 방송국, 오디오북, 팟캐스트 이름을 Siri가 알게 되어 ‘재생’과 이름만 말하면 들을 수 있습니다.";
 "tv_settings_context_activity_status" = "단어별 동기화 가사 찾기처럼 백그라운드에서 진행 중인 작업을 재생 화면에 표시합니다.";
 "tv_settings_context_simulated_word" = "가사에 줄 단위 시간만 있을 때 단어별 시간을 추정해 단어별 동기화 가사처럼 한 단어씩 강조합니다.";
-"tv_settings_context_alignment_model" = "내려받으면 단어별 효과 시뮬레이션이 실제 노랫소리에 맞춰 단어를 정렬해 시간이 더 정확해집니다.";
 "tv_settings_context_row_numbers" = "보관함 목록의 각 행 앞에 번호를 표시합니다.";
 "tv_settings_context_merge_collab" = "이름이 같은 앨범이 협업 아티스트가 더해진 것만 다를 때 하나로 합쳐 표시합니다.";
 "tv_settings_context_merge_same_name" = "앨범 이름만 보고, 이름이 같으면 아티스트와 상관없이 하나로 합칩니다.";

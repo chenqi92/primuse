@@ -1376,7 +1376,7 @@ struct ImmersivePlayerView: View {
               lyrics.indices.contains(index) else { return [] }
         let lower = max(0, index - 1)
         let upper = min(lyrics.count, index + 4)
-        // 动态歌词即使关闭「模拟逐字」也逐字动效，统一复用同一份高精度音频/CTC 对齐结果。
+        // 动态歌词即使关闭「模拟逐字」也逐字动效，统一复用同一份音频对齐结果。
         let kineticOverlay: WordLyricsTimingOverlay?
         if presentationEffect == .kineticLyrics,
            !player.currentItemIsSpokenWord,

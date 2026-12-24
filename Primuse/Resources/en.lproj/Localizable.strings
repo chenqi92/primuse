@@ -8264,7 +8264,6 @@
 "tv_settings_context_siri" = "Once allowed, Siri learns the names of your radio stations, audiobooks and podcasts, so you can just say “Play” and the name.";
 "tv_settings_context_activity_status" = "Shows what’s running in the background on Now Playing, such as looking up word-synced lyrics.";
 "tv_settings_context_simulated_word" = "When lyrics only have line timing, estimates the timing of each word so they light up word by word like word-synced lyrics.";
-"tv_settings_context_alignment_model" = "Once downloaded, simulated word timing follows the actual vocals to align each word, so the timing is more accurate.";
 "tv_settings_context_row_numbers" = "Shows a number at the start of each row in library lists.";
 "tv_settings_context_merge_collab" = "Shows albums with the same title as one when they differ only by an added collaborating artist.";
 "tv_settings_context_merge_same_name" = "Looks only at the album title: albums with the same title become one, whoever the artist is.";

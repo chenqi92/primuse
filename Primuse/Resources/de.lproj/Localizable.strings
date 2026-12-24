@@ -8496,7 +8496,6 @@
 "tv_settings_context_siri" = "Nach dem Erlauben kennt Siri die Namen deiner Radiosender, Hörbücher und Podcasts – sag einfach „Spiele“ und den Namen.";
 "tv_settings_context_activity_status" = "Zeigt in der Wiedergabe, was gerade im Hintergrund läuft, etwa die Suche nach wortsynchronen Liedtexten.";
 "tv_settings_context_simulated_word" = "Haben Liedtexte nur Zeilen-Timing, wird das Timing jedes Worts geschätzt, sodass sie wie wortsynchrone Texte Wort für Wort aufleuchten.";
-"tv_settings_context_alignment_model" = "Nach dem Laden richtet sich das simulierte Wort-Timing am tatsächlichen Gesang aus und wird genauer.";
 "tv_settings_context_row_numbers" = "Zeigt in Mediathek-Listen am Anfang jeder Zeile eine Nummer.";
 "tv_settings_context_merge_collab" = "Zeigt gleichnamige Alben als eines, wenn sie sich nur durch zusätzlich genannte Gastkünstler unterscheiden.";
 "tv_settings_context_merge_same_name" = "Achtet nur auf den Albumtitel: Gleichnamige Alben werden zu einem, egal von wem sie sind.";
