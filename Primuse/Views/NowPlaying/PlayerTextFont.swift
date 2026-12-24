@@ -760,13 +760,13 @@ struct LyricsLanguageFontMenu: View {
     @AppStorage(LyricsFontLanguage.preferencesKey) private var languageFonts = ""
 
     var body: some View {
-        Menu {
-            picker(for: nil)
-            ForEach(LyricsFontLanguage.allCases, id: \.self) { language in
-                picker(for: language)
+        StableMenuContent([defaultFont, languageFonts]) { _ in
+            Menu {
+                picker(for: nil)
+                ForEach(LyricsFontLanguage.allCases, id: \.self) { picker(for: $0) }
+            } label: {
+                Label(String(localized: "transcript_font"), systemImage: "textformat")
             }
-        } label: {
-            Label(String(localized: "transcript_font"), systemImage: "textformat")
         }
     }
 

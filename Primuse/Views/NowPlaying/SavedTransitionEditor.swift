@@ -1,19 +1,16 @@
 import SwiftUI
 import PrimuseKit
 
-/// 播放页「更多」里的「存下到下一首的过渡…」。要不要显示由调用方给的 `request` 决定
-/// (`AudioPlayerService.savedTransitionEditorRequest()`:有下一首、两首都是音乐);不读环境,
+/// 播放页「更多」里的「存下到下一首的过渡…」。要不要显示由调用方决定
+/// (`AudioPlayerService.savedTransitionEditorRequest()`:有下一首、两首都是音乐),那一对歌点下去时再取;不读环境,
 /// 菜单放在单独的宿主里也能用。
 struct SaveTransitionMenuItem: View {
-    let request: SavedTransitionEditorRequest?
-    let action: (SavedTransitionEditorRequest) -> Void
+    let action: () -> Void
 
     var body: some View {
-        if let request {
-            Button { action(request) } label: {
-                Label(String(localized: "saved_transition_menu"), systemImage: SavedTransitionEditor.symbol)
-                    .labelStyle(.titleAndIcon)
-            }
+        Button(action: action) {
+            Label(String(localized: "saved_transition_menu"), systemImage: SavedTransitionEditor.symbol)
+                .labelStyle(.titleAndIcon)
         }
     }
 }

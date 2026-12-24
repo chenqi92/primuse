@@ -421,6 +421,17 @@ struct SpokenTranscriptGenerationSheet: View {
         }
     }
 
+    /// 播放页「更多」里那一项的副标题：写到了哪一步，不写百分比。系统菜单里的字一变就整份重建、滚回顶部；
+    /// 百分比一直写在播放页那一条和点开的面板上。本机识别那一步除了百分比没有别的可说，标题已经写着正在生成。
+    static func menuPhaseText(_ phase: SpokenTranscriptGenerator.Phase) -> String? {
+        switch phase {
+        case .fetchingAudio: phaseText(.fetchingAudio(nil))
+        case .uploadingAudio: phaseText(.uploadingAudio(nil))
+        case .transcribing: nil
+        case .convertingAudio, .preparingModel, .uploading, .recognizingRemotely, .finishing: phaseText(phase)
+        }
+    }
+
     static func phaseFraction(_ phase: SpokenTranscriptGenerator.Phase) -> Double? {
         switch phase {
         case .fetchingAudio(let fraction): return fraction
@@ -890,7 +901,7 @@ struct SpokenTranscriptEmptyState: View {
     }
 }
 
-/// 播放页「更多」里「生成文稿」那一项的标题和副标题(生成中写进度)。
+/// 播放页「更多」里「生成文稿」那一项的标题和副标题(生成中写到了哪一步)。
 struct SpokenTranscriptGenerationMenuItem: Equatable {
     var titleKey: LocalizedStringKey
     var detail: String?

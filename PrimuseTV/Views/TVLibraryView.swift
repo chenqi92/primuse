@@ -1893,13 +1893,7 @@ struct TVAlbumDetailView: View {
             .contentShape(Rectangle())
         }
         .contextMenu {
-            TVSongLikeMenuItem(store: store, songID: song.id)
-            Button("add_to_playlist", systemImage: "text.badge.plus") {
-                pendingPlaylistAdd = TVAddToPlaylistRequest(title: song.title, songIDs: [song.id])
-            }
-            Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) {
-                pendingRemoval = TVLibraryRemovalRequest(title: song.title, songIDs: [song.id])
-            }
+            TVSongRowMenu(store: store, song: song, pendingPlaylistAdd: $pendingPlaylistAdd, pendingRemoval: $pendingRemoval)
         }
         .accessibilityIdentifier("tv.album.track.\(track.id)")
     }
@@ -2051,70 +2045,12 @@ struct TVSongRow: View {
             .tvSpeculativeWarmStart(songID: song.id, active: focused, dwellMilliseconds: 400)
         }
         .contextMenu {
-            TVDeferredMenuContent {
-                TVSongLikeMenuItem(store: store, songID: song.id)
-                Button("add_to_playlist", systemImage: "text.badge.plus") { pendingPlaylistAdd = TVAddToPlaylistRequest(title: song.title, songIDs: [song.id]) }
-                TVSongloftMemberButtons(store: store, song: song, playlistID: serverPlaylistID, failure: $playlistFailure)
-                Button("song_remove_from_device", systemImage: "minus.circle", role: .destructive) { pendingRemoval = TVLibraryRemovalRequest(title: song.title, songIDs: [song.id]) }
-            }
+            TVSongRowMenu(store: store, song: song, serverPlaylistID: serverPlaylistID, playlistFailure: $playlistFailure,
+                          pendingPlaylistAdd: $pendingPlaylistAdd, pendingRemoval: $pendingRemoval)
         }
         .modifier(TVLibraryRemovalConfirmation(request: $pendingRemoval))
         .modifier(TVAddToPlaylistDialog(request: $pendingPlaylistAdd))
         .songloftPlaylistFailure($playlistFailure)
-    }
-}
-
-/// 歌曲行长按菜单里的喜欢 / 取消喜欢与不喜欢(#193),与播放页封面菜单同一种写法。
-/// 按值传入 store:菜单内容可能挪到独立宿主里求值,不读 `@Environment`。
-struct TVSongLikeMenuItem: View {
-    let store: TVStore
-    let songID: String
-
-    var body: some View {
-        let liked = store.isLiked(songID)
-        Button(
-            PMString(liked ? "ext.tv.options.loved" : "ext.tv.options.love"),
-            systemImage: LikeSymbolStyle.current.symbol(isLiked: liked)
-        ) {
-            store.toggleLiked(songID)
-        }
-        if store.canDislike(songID) {
-            let disliked = store.isDisliked(songID)
-            Button(
-                disliked ? String(localized: "song_undislike") : String(localized: "song_dislike"),
-                systemImage: disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown"
-            ) {
-                store.toggleDisliked(songID)
-            }
-        }
-        // 随机时连播(#335):和专辑里相邻的那首连着放,开着的打勾。
-        ForEach(ShuffleLinkDirection.allCases, id: \.self) { direction in
-            if store.shuffleLinkNeighborTitle(songID, direction) != nil {
-                Button(
-                    direction == .next
-                        ? String(localized: "shuffle_link_next_long")
-                        : String(localized: "shuffle_link_previous_long"),
-                    systemImage: store.isShuffleLinked(songID, direction)
-                        ? "checkmark"
-                        : (direction == .next ? "forward.end" : "backward.end")
-                ) {
-                    store.toggleShuffleLink(songID, direction)
-                }
-            }
-        }
-        // 设过播放时间段的歌,长按就能开关它;时间段本身在播放页「更多」里编辑。
-        if let song = store.library.song(id: songID), store.supportsPlaybackRange(for: song),
-           let range = SongPlaybackRangeStore.shared.range(for: song) {
-            let format = range.isEnabled
-                ? String(localized: "playback_range_turn_off %@")
-                : String(localized: "playback_range_turn_on %@")
-            Button(
-                String(format: format, SongPlaybackRangePolicy.rangeLabel(range)),
-                systemImage: "selection.pin.in.out"
-            ) {
-                SongPlaybackRangeStore.shared.setEnabled(!range.isEnabled, for: song)
-            }
-        }
     }
 }
 

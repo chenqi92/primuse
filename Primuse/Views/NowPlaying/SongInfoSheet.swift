@@ -4,8 +4,7 @@ import PrimuseKit
 struct SongInfoSheet: View {
     let song: Song
     private var catalogSong: Song {
-        if let editedSong, editedSong.id == song.id { return editedSong }
-        return library.song(id: song.id) ?? song
+        Self.shownSong(opened: song, stored: library.song(id: song.id), edit: savedEdit)
     }
     private var contentMetadata: SongContentMetadata? { catalogSong.contentMetadata }
     @Environment(\.dismiss) private var dismiss
@@ -16,11 +15,27 @@ struct SongInfoSheet: View {
     @State private var showSimilarSongs = false
     @State private var showTagEditor = false
     /// 在这里改完存下的那一份,信息页立刻按它显示。
-    @State private var editedSong: Song?
+    @State private var savedEdit: SavedEdit?
     @State private var resolvedServerFilePath: String?
     private let history = PlayHistoryStore.shared
 
     @State private var playbackStats = PlayHistoryStore.SongPlaybackStats(playCount: 0, lastPlayedAt: nil)
+
+    /// 在这一页存下的改动,和存下那一刻曲库里的那一行。
+    struct SavedEdit: Equatable {
+        let song: Song
+        let storedRow: Song?
+    }
+
+    /// 这一页照哪一份显示。刚存下的先顶上;曲库里的那一行后来又变了(后台刮到的、别处改的),就照曲库的来。
+    static func shownSong(opened: Song, stored: Song?, edit: SavedEdit?) -> Song {
+        if let edit, edit.song.id == opened.id, edit.storedRow == stored { return edit.song }
+        return stored ?? opened
+    }
+
+    private func rememberEdit(_ edited: Song) {
+        savedEdit = SavedEdit(song: edited, storedRow: library.song(id: song.id))
+    }
 
     private var sourceName: String? {
         sourcesStore.source(id: catalogSong.sourceID)?.name
@@ -188,7 +203,7 @@ struct SongInfoSheet: View {
             }
             .sheet(isPresented: $showTagEditor) {
                 if let target = tagEditorSong {
-                    TagEditorView(song: target) { editedSong = $0 }
+                    TagEditorView(song: target) { rememberEdit($0) }
                         .presentationDetents([.large])
                         .playerPresentationColorScheme()
                 }
@@ -347,7 +362,7 @@ struct SongInfoSheet: View {
         .similarSongsPanel(isPresented: $showSimilarSongs, seed: current)
         .sheet(isPresented: $showTagEditor) {
             if let target = tagEditorSong {
-                TagEditorView(song: target) { editedSong = $0 }
+                TagEditorView(song: target) { rememberEdit($0) }
             }
         }
     }

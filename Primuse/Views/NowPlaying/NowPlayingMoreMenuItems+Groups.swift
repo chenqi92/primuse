@@ -128,11 +128,11 @@ extension NowPlayingMoreMenuItems {
                 .disabled(!snapshot.hasSong)
             }
         case .dislike:
-            if snapshot.canDislike {
+            if snapshot.song.canDislike {
                 // 不喜欢(#193): 记下来并切到下一首; 已经不喜欢时再点只撤销。
                 // 心形保持「喜欢 / 取消喜欢」两态, 不叠第三态。
                 Button(action: onToggleDislike) {
-                    if snapshot.isCurrentDisliked {
+                    if snapshot.song.isDisliked {
                         Label(String(localized: "song_undislike"), systemImage: "hand.thumbsdown.fill")
                     } else {
                         Label(String(localized: "song_dislike"), systemImage: "hand.thumbsdown")
@@ -141,19 +141,19 @@ extension NowPlayingMoreMenuItems {
             }
         case .playbackRange:
             // 播放时间段:设过时是开关加「编辑」,没设过时是「设置播放时间段…」。
-            if let rangeSong = snapshot.playbackRangeSong {
-                SongPlaybackRangeMenuItems(song: rangeSong, showsPlaybackRange: snapshot.showsPlaybackRange,
+            if snapshot.song.offersPlaybackRange {
+                SongPlaybackRangeMenuItems(currentSong: playbackRangeSong, showsPlaybackRange: snapshot.showsPlaybackRange,
                                            showsClipExport: false, onEdit: onEditPlaybackRange)
             }
         case .clipExport:
-            if let rangeSong = snapshot.playbackRangeSong {
-                SongPlaybackRangeMenuItems(song: rangeSong, showsPlaybackRange: false,
+            if snapshot.song.offersPlaybackRange {
+                SongPlaybackRangeMenuItems(currentSong: playbackRangeSong, showsPlaybackRange: false,
                                            showsClipExport: snapshot.showsClipExport, onEdit: onEditPlaybackRange)
             }
         case .savedTransition:
-            SaveTransitionMenuItem(request: snapshot.savedTransitionRequest, action: onSaveTransition)
+            if snapshot.song.offersSavedTransition { SaveTransitionMenuItem(action: onSaveTransition) }
         case .shuffleLink:
-            if let shuffleLink = snapshot.shuffleLink {
+            if let shuffleLink = snapshot.song.shuffleLink {
                 ShuffleLinkMenu(state: shuffleLink, setLinked: onSetShuffleLink)
             }
         case .editTags:
@@ -366,17 +366,7 @@ extension NowPlayingMoreMenuItems {
             }
         case .lyricsMotion:
             if !snapshot.isSpokenWord, snapshot.showsLyricsMotion {
-                // 系统菜单里置灰的项点不动；原生全屏下照样能拨（换了效果就生效），副标题写明现在不起作用。
-                Toggle(isOn: $lyricsMotionEnabled) {
-                    Label {
-                        Text("immersive_lyrics_motion_title")
-                        if snapshot.fullscreenEffectIsNative {
-                            Text("immersive_lyrics_motion_native_note")
-                        }
-                    } icon: {
-                        Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                    }
-                }
+                NowPlayingLyricsMotionToggle(fullscreenEffectIsNative: snapshot.fullscreenEffectIsNative)
             }
         case .sleepTimer:
             if snapshot.showsSleepTimer {
@@ -511,14 +501,7 @@ extension NowPlayingMoreMenuItems {
         case .lyricsFont:
             LyricsLanguageFontMenu()
         case .lyricsScrollMotion:
-            Picker(selection: $lyricsScrollMotionRawValue) {
-                ForEach(PlayerLyricsMotion.allCases) { motion in
-                    Text(motion.localizedTitle).tag(motion.rawValue)
-                }
-            } label: {
-                Label(String(localized: "player_lyrics_motion"), systemImage: "arrow.up.and.down.text.horizontal")
-            }
-            .pickerStyle(.menu)
+            NowPlayingLyricsScrollMotionPicker()
         case .translationFontSize:
             if snapshot.showsCompanionFontSize {
                 Picker(selection: $lyricsTranslationFontScale) {
@@ -620,18 +603,128 @@ extension NowPlayingMoreMenuItems {
     }
 }
 
+extension NowPlayingMoreMenuSnapshot {
+    /// 跟着正在放的这首、它在曲库里那一行和队列里下一首走的几样。
+    ///
+    /// 后台批量刮削、扫描换掉的正是这些行，而这份快照一变，开着的菜单就重建、弹回顶部（REQ-451）：只收菜单要显示的结论，
+    /// 不收 `Song`。同一首歌换了标签、封面，算出来要是同一份；要用歌的资料时点下去再取。
+    struct CurrentSong: Equatable {
+        var id: String?
+        /// 曲库里有这一行。播客单集、Apple Music 目录里点播的没有。
+        var isInLibrary = false
+        /// CUE 整轨里的一轨，能只从本机移除这一轨。
+        var offersCueRemoval = false
+        var canDeleteSourceFile = false
+        /// 曲库里的音乐才能标「不喜欢」（#193）。
+        var canDislike = false
+        var isDisliked = false
+        /// 可能设得了播放时间段或导出片段；Apple Music、电台不行。
+        var offersPlaybackRange = false
+        /// 有没有到下一首的过渡可存（#519）；没有下一首、不是音乐时没有。
+        var offersSavedTransition = false
+        /// 「随机时连播」（#335）；有声内容、Apple Music、电台，或这首没有专辑曲序可依时为 nil。
+        var shuffleLink: ShuffleLinkMenuState?
+    }
+}
+
+extension NowPlayingMoreMenuSnapshot.CurrentSong {
+    /// `hidden` 是用户在「更多」菜单里关掉的、页面上已经摆着的项：不给，也不为它们去查曲库。
+    @MainActor
+    static func shown(
+        player: AudioPlayerService, library: MusicLibrary, sourcesStore: SourcesStore,
+        hidden: Set<NowPlayingMenuItem> = []
+    ) -> Self {
+        guard let playing = player.currentSong else { return Self() }
+        let stored = library.song(id: playing.id)
+        let row = stored ?? playing
+        let isSpokenWord = player.currentItemIsSpokenWord && !player.isLiveRadio
+        let isOwnMusic = !isSpokenWord && !player.isAppleMusicMode && !player.isLiveRadio
+        return Self(
+            id: playing.id,
+            isInLibrary: stored != nil,
+            offersCueRemoval: !hidden.contains(.delete) && stored != nil && SourceFileDeletionPolicy.isFileSegment(row),
+            canDeleteSourceFile: !hidden.contains(.delete) && SourceFileDeletionPolicy.shouldShowDeleteAction(
+                for: row, sourceType: sourcesStore.source(id: row.sourceID)?.type
+            ),
+            canDislike: !hidden.contains(.dislike) && player.canDislikeCurrentSong,
+            isDisliked: library.isDisliked(songID: playing.id),
+            offersPlaybackRange: !player.isAppleMusicMode && !player.isLiveRadio,
+            offersSavedTransition: !hidden.contains(.savedTransition) && !isSpokenWord
+                && player.savedTransitionEditorRequest() != nil,
+            shuffleLink: isOwnMusic && !hidden.contains(.shuffleLink)
+                ? ShuffleLinkMenuState(songID: playing.id, library: library) : nil
+        )
+    }
+}
+
+/// 「歌词动效」。系统菜单里置灰的项点不动；原生全屏下照样能拨（换了效果就生效），副标题写明现在不起作用。
+///
+/// 它和下面「歌词滚动」的设置键带点号，别处写一次设置就重算：各自单独一个视图，不放在整份菜单上（见 `StableMenuContent`）。
+private struct NowPlayingLyricsMotionToggle: View {
+    let fullscreenEffectIsNative: Bool
+    @AppStorage(ImmersiveLyricsMotionSettings.storageKey)
+    private var isEnabled = ImmersiveLyricsMotionSettings.defaultValue
+
+    private struct Shown: Equatable {
+        let isEnabled: Bool
+        let fullscreenEffectIsNative: Bool
+    }
+
+    var body: some View {
+        StableMenuContent(Shown(isEnabled: isEnabled, fullscreenEffectIsNative: fullscreenEffectIsNative)) { shown in
+            Toggle(isOn: $isEnabled) {
+                Label {
+                    Text("immersive_lyrics_motion_title")
+                    if shown.fullscreenEffectIsNative {
+                        Text("immersive_lyrics_motion_native_note")
+                    }
+                } icon: {
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                }
+            }
+        }
+    }
+}
+
+/// 歌词页换句时整份滚动还是层叠弹性,和设置 › 歌词里同一个键。
+private struct NowPlayingLyricsScrollMotionPicker: View {
+    @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
+    private var motionRawValue = PlayerLyricsMotion.defaultValue.rawValue
+
+    var body: some View {
+        StableMenuContent(motionRawValue) { _ in
+            Picker(selection: $motionRawValue) {
+                ForEach(PlayerLyricsMotion.allCases) { motion in
+                    Text(motion.localizedTitle).tag(motion.rawValue)
+                }
+            } label: {
+                Label(String(localized: "player_lyrics_motion"), systemImage: "arrow.up.and.down.text.horizontal")
+            }
+            .pickerStyle(.menu)
+        }
+    }
+}
+
 #if os(iOS)
 private struct NowPlayingMixWithOthersToggle: View {
     @Environment(AudioPlayerService.self) private var player
 
+    /// 开着没有；这会儿用不上（电台、Apple Music、投放）时为 nil。
+    private var isOn: Bool? {
+        guard !player.isLiveRadio, !player.isAppleMusicMode, !player.isCastingMode else { return nil }
+        return player.playbackSettings.mixesWithOtherAudio
+    }
+
     var body: some View {
-        if !player.isLiveRadio, !player.isAppleMusicMode, !player.isCastingMode {
-            @Bindable var settings = player.playbackSettings
-            let item = NowPlayingMenuItem.mixWithOthers
-            Toggle(isOn: $settings.mixesWithOtherAudio) {
-                Label(item.editorTitleKey, systemImage: item.editorSymbol)
+        StableMenuContent(isOn) { isOn in
+            if isOn != nil {
+                @Bindable var settings = player.playbackSettings
+                let item = NowPlayingMenuItem.mixWithOthers
+                Toggle(isOn: $settings.mixesWithOtherAudio) {
+                    Label(item.editorTitleKey, systemImage: item.editorSymbol)
+                }
+                .menuActionDismissBehavior(.disabled)
             }
-            .menuActionDismissBehavior(.disabled)
         }
     }
 }

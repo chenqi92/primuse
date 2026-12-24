@@ -36,28 +36,37 @@ struct TVSongloftPlaylistTargets: View {
     }
 }
 
-/// 歌单详情页才传入歌单 ID，避免把一首歌在别处的菜单误当成歌单操作。
+/// 一首歌在一张能改的 Songloft 歌单里:哪张歌单,在服务器上是哪一首。
+struct TVSongloftMember: Equatable {
+    let playlistID: String
+    let trackID: Int64
+
+    /// 歌单详情页才传入歌单 ID，避免把一首歌在别处的菜单误当成歌单操作。
+    @MainActor
+    static func find(_ song: TVSong, inPlaylist playlistID: String?, store: TVStore) -> Self? {
+        guard let playlistID, let target = SongloftPlaylistTarget.find(playlistID, in: store.sourcesStore),
+              song.sourceID == target.source.id,
+              let trackID = SongloftAPIProtocol.trackID(from: song.filePath) else { return nil }
+        return Self(playlistID: playlistID, trackID: trackID)
+    }
+}
+
 struct TVSongloftMemberButtons: View {
     let store: TVStore
-    let song: TVSong
-    let playlistID: String?
+    let member: TVSongloftMember
     @Binding var failure: String?
 
     var body: some View {
-        if let playlistID, let target = SongloftPlaylistTarget.find(playlistID, in: store.sourcesStore),
-           song.sourceID == target.source.id,
-           let track = SongloftAPIProtocol.trackID(from: song.filePath) {
-            Button("home_edit_move_up", systemImage: "arrow.up") { change(.up, track, target) }
-            Button("home_edit_move_down", systemImage: "arrow.down") { change(.down, track, target) }
-            Button("remove_from_playlist", systemImage: "text.badge.minus", role: .destructive) {
-                change(.remove, track, target)
-            }
-        }
+        Button("home_edit_move_up", systemImage: "arrow.up") { change(.up) }
+        Button("home_edit_move_down", systemImage: "arrow.down") { change(.down) }
+        Button("remove_from_playlist", systemImage: "text.badge.minus", role: .destructive) { change(.remove) }
     }
 
-    private func change(_ action: TVStore.SongloftMemberAction, _ track: Int64, _ target: SongloftPlaylistTarget) {
+    /// 歌单所在的源点下去再取:菜单开着时它的地址、账号可能换过。
+    private func change(_ action: TVStore.SongloftMemberAction) {
+        guard let target = SongloftPlaylistTarget.find(member.playlistID, in: store.sourcesStore) else { return }
         Task {
-            do { try await store.changeSongloftMember(action, trackID: track, target: target) }
+            do { try await store.changeSongloftMember(action, trackID: member.trackID, target: target) }
             catch { failure = SourceErrorPresentation.userFacingDescription(error) }
         }
     }

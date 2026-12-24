@@ -138,17 +138,23 @@ struct ShowCurrentSongInLibraryButton: View {
         return library.containsVisibleSong(id: id) ? id : nil
     }
 
+    private var shownSongID: String? {
+        guard openLibraryDestination != nil, !player.isLiveRadio, !player.currentItemIsSpokenWord,
+              let song = player.currentSong else { return nil }
+        return Self.visibleSongID(for: song, library: library)
+    }
+
     var body: some View {
-        if !player.isLiveRadio, !player.currentItemIsSpokenWord,
-           let song = player.currentSong,
-           let openLibraryDestination,
-           let songID = Self.visibleSongID(for: song, library: library) {
-            Button {
-                openLibraryDestination(.song(songID))
-            } label: {
-                Label("show_in_library", systemImage: "music.note.list")
+        // 扫描进来一批新歌、这首换了标签或封面，要去的还是同一首，展开的菜单不跟着重建。
+        StableMenuContent(shownSongID) { songID in
+            if let songID {
+                Button {
+                    openLibraryDestination?(.song(songID))
+                } label: {
+                    Label("show_in_library", systemImage: "music.note.list")
+                }
+                .accessibilityIdentifier("nowPlaying.showInLibrary")
             }
-            .accessibilityIdentifier("nowPlaying.showInLibrary")
         }
     }
 }

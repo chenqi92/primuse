@@ -2231,7 +2231,7 @@ struct NowPlayingView: View {
     private var currentArtists: [Artist] {
         guard let song = player.currentSong else { return [] }
         if library.catalogHost == nil { return library.linkedArtists(for: song) }
-        return resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.artists : []
+        return resolvedSongLinks.knownArtists(for: song)
     }
 
     var currentArtist: Artist? {
@@ -2247,7 +2247,7 @@ struct NowPlayingView: View {
         guard let song = player.currentSong else { return nil }
         let linked = library.catalogHost == nil
             ? library.linkedAlbum(for: song)
-            : (resolvedSongLinks.identity == NowPlayingSongLinkIdentity(song: song) ? resolvedSongLinks.album : nil)
+            : resolvedSongLinks.knownAlbum(for: song)
         return linked ?? CatalogAlbumNavigation.fallbackCatalogAlbum(for: song, in: library)
     }
 
@@ -6842,7 +6842,7 @@ struct NowPlayingView: View {
     /// 一个条目, 切到下一条目等于整本跳过; 真实需求是漏听一句往回倒。
     /// 电台那套控件在另一处单独实现, 不受影响。
     /// 「更多」里的「生成文字稿」:没有文字稿的有声内容给「生成」,生成过的给「重新生成」,
-    /// 生成中写进度;自带文字稿(节目给的、源里的)不给(#314)。
+    /// 生成中写到了哪一步;自带文字稿(节目给的、源里的)不给(#314)。
     private var transcriptGenerationMenuItem: SpokenTranscriptGenerationMenuItem? {
         guard usesSpokenWordTransport,
               let song = player.currentSong,
@@ -6851,7 +6851,7 @@ struct NowPlayingView: View {
         if let job = generator.activeJob, job.song.id == song.id {
             return SpokenTranscriptGenerationMenuItem(
                 titleKey: "transcript_generation_menu_running",
-                detail: SpokenTranscriptGenerationSheet.phaseText(job.phase),
+                detail: SpokenTranscriptGenerationSheet.menuPhaseText(job.phase),
                 isRunning: true
             )
         }
@@ -10184,11 +10184,12 @@ struct NowPlayingView: View {
         .modifier(NowPlayingControlDragCancellation())
     }
 
+    /// 返回类型写明整份套着 `StableMenuContent`:少了它,后台每写回一首歌,开着的菜单就重建、弹回顶部(REQ-451)。
     private func buildMoreMenu(
         columnOverflow: NowPlayingBarColumnOverflow,
         controlSurface: NowPlayingControlSurface?,
         offersImmersiveArtworkToggle: Bool, lyricsOnly: Bool = false
-    ) -> some View {
+    ) -> StableMenuContent<NowPlayingMoreMenuSnapshot, NowPlayingMoreMenuItems> {
         // 有声内容只留听书用得上的项: 相似歌曲、串烧、卡拉OK、全屏效果、随机、
         // 在线刮削(查的是音乐库)与歌词动效都是音乐的玩法, 「转到专辑」换成
         // 「转到这本书」。
@@ -10237,12 +10238,14 @@ struct NowPlayingView: View {
         columnOverflow.like = columnOverflow.like && shows(.like)
         columnOverflow.effect = columnOverflow.effect && shows(.fullScreenEffect)
         columnOverflow.lock = columnOverflow.lock && shows(.lockControls)
-        let librarySong = player.currentSong.flatMap { library.song(id: $0.id) }
-        let removalSong = librarySong ?? player.currentSong
-        let isSegment = removalSong.map(SourceFileDeletionPolicy.isFileSegment) == true
+        let playing = player.currentSong
+        let song = NowPlayingMoreMenuSnapshot.CurrentSong.shown(
+            player: player, library: library, sourcesStore: sourcesStore,
+            hidden: menuSuppressed.contains(.dislike) ? menuHidden.union([.dislike]) : menuHidden
+        )
         let snapshot = NowPlayingMoreMenuSnapshot(
             hiddenMenuItems: lyricsOnly ? [.lyricsTiming] : menuHidden, lyricsOnly: lyricsOnly,
-            songID: player.currentSong?.id,
+            song: song,
             isSpokenWord: isSpokenWord,
             isPodcastEpisode: isPodcastEpisode,
             canOpenPodcastEpisode: isPodcastEpisode && currentPodcastEpisodeID != nil
@@ -10256,7 +10259,7 @@ struct NowPlayingView: View {
             transcriptGeneration: transcriptGenerationMenuItem.flatMap {
                 shows(.generateTranscript) || $0.isRunning ? $0 : nil
             },
-            canImportTranscripts: isSpokenWord && !isPodcastEpisode && librarySong != nil && shows(.importTranscripts),
+            canImportTranscripts: isSpokenWord && !isPodcastEpisode && song.isInLibrary && shows(.importTranscripts),
             textExportFormats: textExportFormats(showsItem: shows(.exportText)),
             podcastShareURL: podcastShareURL,
             canOpenBook: isSpokenWord && !currentItemIsPodcast && player.currentBookID != nil && shows(.goToBook),
@@ -10266,21 +10269,12 @@ struct NowPlayingView: View {
             canReloadLyricsFromSource: canReloadLyricsFromSource && shows(.reloadLyrics),
             isReloadingLyricsFromSource: isReloadingLyricsFromSource,
             isAppleMusicMode: player.isAppleMusicMode,
-            showsCueRemoval: shows(.delete) && isSegment && librarySong != nil,
-            canDeleteSourceFile: shows(.delete) && (removalSong.map {
-                SourceFileDeletionPolicy.shouldShowDeleteAction(
-                    for: $0,
-                    sourceType: sourcesStore.source(id: $0.sourceID)?.type
-                )
-            } ?? false),
             appleMusicCatalogURL: shows(.openInAppleMusic) ? appleMusicCatalogURL : nil,
             // 有声内容没有文字时歌词页是空的, 字号与翻译无从调起。
             offersTextPreferences: lyricsOnly || (showLyrics && (!isSpokenWord || !lyrics.isEmpty)),
             showsLyricsWeight: lyricsOnly || (showLyrics && (!isSpokenWord || !lyrics.isEmpty) && shows(.lyricsWeight)),
             showsFullScreenAction: !isSpokenWord && !isLyricsImmersive && !isFullscreenPlayerPresented
                 && !menuSuppressed.contains(.fullScreen) && shows(.fullScreen),
-            albumID: currentAlbum?.id,
-            artistID: currentArtist?.id,
             canOpenAlbum: canOpenCurrentAlbum && shows(.goToAlbum),
             canOpenArtist: currentArtist != nil && onOpenArtist != nil && shows(.goToArtist),
             canShare: (isPodcastEpisode ? podcastShareURL != nil : player.currentSong != nil)
@@ -10346,18 +10340,11 @@ struct NowPlayingView: View {
             colorSchemeContrast: colorSchemeContrast,
             columnOverflow: columnOverflow,
             barToolColumnSide: barToolColumnOfferedSide,
+            isBarToolColumnOn: barToolColumnEnabled,
             isCurrentLiked: isCurrentLiked,
             isSavingLibrarySong: libraryActions.isBusy,
-            canDislike: player.canDislikeCurrentSong && !menuSuppressed.contains(.dislike) && shows(.dislike),
-            isCurrentDisliked: isCurrentDisliked,
-            playbackRangeSong: player.isAppleMusicMode || player.isLiveRadio
-                || (!shows(.playbackRange) && !shows(.clipExport)) ? nil : player.currentSong?.withoutAppliedPlaybackRange,
-            savedTransitionRequest: isSpokenWord || !shows(.savedTransition) ? nil : player.savedTransitionEditorRequest(),
             showsPlaybackRange: shows(.playbackRange),
             showsClipExport: shows(.clipExport),
-            shuffleLink: isSpokenWord || player.isAppleMusicMode || player.isLiveRadio || !shows(.shuffleLink)
-                ? nil
-                : player.currentSong.flatMap { ShuffleLinkMenuState(songID: $0.id, library: library) },
             showsScrape: shows(.scrape),
             showsSongRadio: !isSpokenWord && !player.isLiveRadio
                 && !menuSuppressed.contains(.songRadio) && shows(.songRadio),
@@ -10375,7 +10362,7 @@ struct NowPlayingView: View {
             menuOrder: isSpokenWord ? .default : musicControlLayout.menuOrder
         )
 
-        return NowPlayingMoreMenuItems(
+        let items = NowPlayingMoreMenuItems(
             snapshot: snapshot,
             barToolColumn: $barToolColumnEnabled.pmAnimated(.panel),
             lyricsFontScale: $lyricsFontScale,
@@ -10438,11 +10425,12 @@ struct NowPlayingView: View {
             onAddBookmark: { _ = player.addSpokenWordBookmark() },
             onOpenUpNext: { openContentsPanel(tab: .upNext) },
             onToggleDislike: { player.toggleDislikeForCurrentSong() },
+            playbackRangeSong: { player.currentSong?.withoutAppliedPlaybackRange },
             onEditPlaybackRange: { purpose in
                 guard let song = player.currentSong?.withoutAppliedPlaybackRange else { return }
                 playbackRangeEditorRequest = .init(song: song, purpose: purpose)
             },
-            onSaveTransition: { savedTransitionRequest = $0 },
+            onSaveTransition: { savedTransitionRequest = player.savedTransitionEditorRequest() },
             onSetShuffleLink: { direction, isLinked in
                 guard let songID = player.currentSong?.id else { return }
                 library.setShuffleLinked(songID: songID, direction: direction, isLinked: isLinked)
@@ -10494,13 +10482,14 @@ struct NowPlayingView: View {
             onContinueMedleySongInFull: { Task { await player.continueCurrentMedleySongInFull() } },
             onStartKaraoke: { showKaraoke = true },
             singAlongDock: singAlongDock,
-            onRemoveCueTrack: { cueRemovalTarget = librarySong },
+            onRemoveCueTrack: { cueRemovalTarget = playing.flatMap { library.song(id: $0.id) } },
             onDelete: {
-                guard let removalSong else { return }
-                deletionTarget = SongFileDeletionRequest(song: removalSong, library: library)
+                guard let playing else { return }
+                deletionTarget = SongFileDeletionRequest(song: library.song(id: playing.id) ?? playing, library: library)
             }
         )
-        .equatable()
+        // 要显示的变了才重建，开着的菜单停在原来滚到的位置(REQ-451)。
+        return StableMenuContent(snapshot) { _ in items }
     }
 
     /// 「更多」里和页面上那颗速度键共用:有声内容与音乐各记一档速度, 改的是正在播的这一类;
@@ -16058,7 +16047,8 @@ struct NowPlayingMoreMenuSnapshot: Equatable {
 
     func shows(_ item: NowPlayingMenuItem) -> Bool { !hiddenMenuItems.contains(item) }
 
-    let songID: String?
+    /// 正在放的这首的事都在这一份里,别处不放 `Song`:它的标签、封面被后台换掉不算菜单变了。
+    let song: CurrentSong
     /// 正在播有声内容: 菜单收起音乐专属的项。
     let isSpokenWord: Bool
     /// 播客单集: 不在曲库里, 收起加歌单、改标签与歌词; 「歌曲信息」换成单集详情。
@@ -16084,14 +16074,10 @@ struct NowPlayingMoreMenuSnapshot: Equatable {
     let canReloadLyricsFromSource: Bool
     let isReloadingLyricsFromSource: Bool
     let isAppleMusicMode: Bool
-    let showsCueRemoval: Bool
-    let canDeleteSourceFile: Bool
     let appleMusicCatalogURL: URL?
     let offersTextPreferences: Bool
     let showsLyricsWeight: Bool
     let showsFullScreenAction: Bool
-    let albumID: String?
-    let artistID: String?
     let canOpenAlbum: Bool
     let canOpenArtist: Bool
     let canShare: Bool
@@ -16159,20 +16145,12 @@ struct NowPlayingMoreMenuSnapshot: Equatable {
     /// iPhone Duo 竖栏那一列放不下(或关掉了)时收进这里的按钮;「按钮放在侧边竖栏」那个快捷开关在哪一侧(不给时 nil)。
     let columnOverflow: NowPlayingBarColumnOverflow
     let barToolColumnSide: HorizontalEdge?
+    let isBarToolColumnOn: Bool
     let isCurrentLiked: Bool
     let isSavingLibrarySong: Bool
-    /// 曲库里的音乐才能标「不喜欢」(#193)。
-    let canDislike: Bool
-    let isCurrentDisliked: Bool
-    /// 能设播放时间段的当前歌曲(整首);有声内容、Apple Music、电台为 nil。
-    let playbackRangeSong: Song?
-    /// 「存下到下一首的过渡」那一对;没有下一首、不是音乐时为 nil(#519)。
-    let savedTransitionRequest: SavedTransitionEditorRequest?
     /// 播放时间段与「铃声与导出」在菜单设置里各有一个开关。
     let showsPlaybackRange: Bool
     let showsClipExport: Bool
-    /// 「随机时连播」(#335);有声内容、Apple Music、电台,或这首没有专辑曲序可依时为 nil。
-    let shuffleLink: ShuffleLinkMenuState?
     /// 下面几项在「播放页按钮 › 『更多』菜单」里可以关掉(#198)。
     let showsScrape: Bool
     let showsSongRadio: Bool
@@ -16265,22 +16243,16 @@ private struct NowPlayingSpokenWordTextPresentations: ViewModifier {
     }
 }
 
-/// Keeps the existing SwiftUI `Menu` interaction and visual design, while using
-/// an equatable update boundary to stop unrelated parent updates from rebuilding
-/// the menu hierarchy and resetting its internal scroll position.
-struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
+/// 「更多」里的各项，外面套着 `StableMenuContent`：`snapshot` 没变就不重建，开着的菜单不会弹回顶部。
+/// 所以这里不读 `@AppStorage` 和可观察对象，自己读状态的项各成一个视图；动作要用歌的资料时点下去再取。
+struct NowPlayingMoreMenuItems: View {
     let snapshot: NowPlayingMoreMenuSnapshot
     @Binding var barToolColumn: Bool
     @Binding var lyricsFontScale: Double
     @Binding var lyricsTranslationFontScale: Double
     @Binding var playbackRate: Float
     @Binding var pitchSemitones: Int
-    @AppStorage(ImmersiveLyricsMotionSettings.storageKey)
-    var lyricsMotionEnabled = ImmersiveLyricsMotionSettings.defaultValue
-    /// 歌词页换句时整份滚动还是层叠弹性,和设置 › 歌词里同一个键。
-    @AppStorage(PlayerAppearancePreferences.lyricsMotionKey)
-    var lyricsScrollMotionRawValue = PlayerLyricsMotion.defaultValue.rawValue
-    /// 同一个实例一直不变,不进相等比较;子菜单自己读它的状态。
+    /// 同一个实例一直不变;子菜单自己读它的状态。
     let equalizer: EqualizerService
 
     let onEnterFullScreen: () -> Void
@@ -16312,8 +16284,10 @@ struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     let onAddBookmark: () -> Void
     let onOpenUpNext: () -> Void
     let onToggleDislike: () -> Void
+    /// 正在放的这首(整首)此刻的资料。
+    let playbackRangeSong: () -> Song?
     let onEditPlaybackRange: (SongPlaybackRangeEditor.Purpose) -> Void
-    let onSaveTransition: (SavedTransitionEditorRequest) -> Void
+    let onSaveTransition: () -> Void
     let onSetShuffleLink: (ShuffleLinkDirection, Bool) -> Void
     let onShowEffectPicker: () -> Void
     let onAdjustLyricsTiming: () -> Void
@@ -16337,10 +16311,6 @@ struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     let singAlongDock: SingAlongDockPresentation
     let onRemoveCueTrack: () -> Void
     let onDelete: () -> Void
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.snapshot == rhs.snapshot
-    }
 
     #if !os(iOS)
     /// 文字稿时间:这一集 / 这本书往前、往后挪(#320)。iPhone、iPad 上换成底部那块面板(#423)。
@@ -16405,7 +16375,7 @@ struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
             snapshot.showsFullScreenAction,
             snapshot.immersiveShowsArtwork != nil,
             snapshot.canShare,
-            snapshot.canDeleteSourceFile && !snapshot.showsCueRemoval,
+            snapshot.song.canDeleteSourceFile && !snapshot.song.offersCueRemoval,
         ]
             .filter { $0 }
             .count
@@ -16572,7 +16542,7 @@ struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                     addToPlaylistButton(inQuickRow: true)
                 }
 
-                if snapshot.canDeleteSourceFile && !snapshot.showsCueRemoval {
+                if snapshot.song.canDeleteSourceFile && !snapshot.song.offersCueRemoval {
                     Button(role: .destructive, action: onDelete) {
                         Label(String(localized: "delete"), systemImage: "trash")
                     }
@@ -16580,12 +16550,12 @@ struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
                 }
             }
 
-            if snapshot.showsCueRemoval {
+            if snapshot.song.offersCueRemoval {
                 Section {
                     Button(role: .destructive, action: onRemoveCueTrack) {
                         Label("cue_remove_track_from_device", systemImage: "minus.circle")
                     }
-                    if snapshot.canDeleteSourceFile {
+                    if snapshot.song.canDeleteSourceFile {
                         Button(role: .destructive, action: onDelete) {
                             Label("batch_delete_source_files", systemImage: "trash")
                         }

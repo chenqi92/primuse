@@ -263,6 +263,91 @@ private struct LazyElementCell<Item: Sendable, Content: View>: View {
     var body: some View { make(index, item) }
 }
 
+/// 系统菜单（`Menu`、`.contextMenu`）里自己读状态的内容，隔着这一层画。
+///
+/// 菜单开着时，里面只要有一项重新求值，整份菜单就重建一遍：往下滑到一半弹回顶部，展开的子菜单也收起来（REQ-451）。
+/// 而这些内容读的东西动得远比要显示的勤：后台每写回一首别的歌，曲库的修订号就加一；键名带点号的 `@AppStorage`
+/// 听的是整份偏好设置，放着歌单时每 15 秒记一次位置，它就跟着重算一次。
+///
+/// 外面照常读状态，算成 `shown`（此刻要显示的全部）交进来。值没变就一直用同一份内容，里面不重新求值。
+/// 不靠 `.equatable()`：它的 `==` 要等 SwiftUI 在后台备好这种视图的布局信息才用得上，设备忙、低电量时几秒都备不好，
+/// 这期间带闭包的视图一律算变了。这里自己比，往下只递一个引用。
+///
+/// 值没变时留着的是先前那份 `content`。里面的按钮要用歌、专辑这类会被换掉的资料时，点下去那一刻再取，不从外面带一份进来；
+/// 非带不可的（歌曲行手上那一行）也放进 `shown`，它换了，按钮才跟着换。按钮动的是哪一首，id 也要在 `shown` 里：
+/// 两首歌别的都一样时，少了它，换了歌的那一行还留着上一首的按钮。
+struct StableMenuContent<Shown: Equatable, Content: View>: View {
+    private let shown: Shown
+    private let content: (Shown) -> Content
+    @State private var keeper = StableMenuContentKeeper<Shown, Content>()
+    #if DEBUG
+    @Environment(\.stableMenuContentProbe) private var probe
+    #endif
+
+    init(_ shown: Shown, @ViewBuilder content: @escaping (Shown) -> Content) {
+        self.shown = shown
+        self.content = content
+    }
+
+    var body: some View {
+        StableMenuContentBody(source: keeper.source(showing: shown, content: content) { noteNewSource() })
+    }
+
+    private func noteNewSource() {
+        #if DEBUG
+        probe?.sourcesMade.append(String(reflecting: Shown.self))
+        #endif
+    }
+}
+
+/// 值没变就交出同一份来源。不是可观察对象，在 body 里换下一份不会让任何视图重算。
+@MainActor
+final class StableMenuContentKeeper<Shown: Equatable, Content: View> {
+    private var current: StableMenuContentSource<Shown, Content>?
+
+    func source(
+        showing shown: Shown, content: @escaping (Shown) -> Content, onMake: () -> Void = {}
+    ) -> StableMenuContentSource<Shown, Content> {
+        if let current, current.shown == shown { return current }
+        let next = StableMenuContentSource(shown: shown, content: content)
+        current = next
+        onMake()
+        return next
+    }
+}
+
+#if DEBUG
+/// 测试用：挂在指定视图下的菜单内容每换一份，记一笔它 `Shown` 的类型；没套这一层的行一笔也没有。
+/// 同一进程里宿主 App 自己的页面也可能开着菜单，它们拿不到这一份，不会混进来。
+@MainActor final class StableMenuContentProbe {
+    var sourcesMade: [String] = []
+}
+
+extension EnvironmentValues {
+    @Entry var stableMenuContentProbe: StableMenuContentProbe? = nil
+}
+#endif
+
+@MainActor
+final class StableMenuContentSource<Shown: Equatable, Content: View> {
+    let shown: Shown
+    let content: (Shown) -> Content
+
+    init(shown: Shown, content: @escaping (Shown) -> Content) {
+        self.shown = shown
+        self.content = content
+    }
+}
+
+/// 只放一个引用，逐字节比较也认得出没变。加字段前先想清楚这一点。
+private struct StableMenuContentBody<Shown: Equatable, Content: View>: View {
+    let source: StableMenuContentSource<Shown, Content>
+
+    var body: some View {
+        source.content(source.shown)
+    }
+}
+
 // macOS 辅助功能会在后台读取开关、选择器和滑块。渲染时在主线程取值，
 // 绑定的读取只访问这次渲染的快照，实际修改仍交给主线程上的服务。写在视图里的 `Binding(get:)`
 // 总是继承主线程隔离（标上 `@Sendable` 也一样），所以要从这里建。

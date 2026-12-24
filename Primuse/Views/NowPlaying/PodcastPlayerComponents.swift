@@ -452,27 +452,30 @@ private struct PodcastRememberedQueueBannerContent: View {
     }
 }
 
-/// 更多菜单里「下载 / 取消下载」这一项。单独一个视图:下载进度一变只重画它,不惊动整个播放页。
+/// 更多菜单里「下载 / 取消下载」这一项。单独一个视图:下载进度一变只重算它,不惊动整个播放页;
+/// 进度不写在这一项上,所以它也不带着展开的菜单重建。
 /// 已经下好的不给「删除下载」:正在播的就是这个文件。
 struct PodcastPlayerDownloadMenuItem: View {
     @Environment(AudioPlayerService.self) private var player
 
     var body: some View {
-        switch PodcastPlayerEpisodeActions.download(player) {
-        case .available:
-            Button {
-                PodcastPlayerEpisodeActions.toggleDownload(player)
-            } label: {
-                Label("podcast_download", systemImage: "arrow.down.circle")
+        StableMenuContent(PodcastPlayerEpisodeActions.download(player)) { download in
+            switch download {
+            case .available:
+                Button {
+                    PodcastPlayerEpisodeActions.toggleDownload(player)
+                } label: {
+                    Label("podcast_download", systemImage: "arrow.down.circle")
+                }
+            case .inProgress:
+                Button {
+                    PodcastPlayerEpisodeActions.toggleDownload(player)
+                } label: {
+                    Label("podcast_cancel_download", systemImage: "xmark.circle")
+                }
+            case .downloaded, nil:
+                EmptyView()
             }
-        case .inProgress:
-            Button {
-                PodcastPlayerEpisodeActions.toggleDownload(player)
-            } label: {
-                Label("podcast_cancel_download", systemImage: "xmark.circle")
-            }
-        case .downloaded, nil:
-            EmptyView()
         }
     }
 }

@@ -64,6 +64,177 @@ final class TVPlayerPresentationCenterTests: XCTestCase {
     }
 }
 
+@MainActor @Observable
+private final class SongRowMenuDriver {
+    var songID: String
+    /// 这一行自己重画了几次。
+    @ObservationIgnored var redraws = 0
+
+    init(songID: String) { self.songID = songID }
+}
+
+/// 和 `TVSongRow` 一样按 id 读着曲库:曲库每变一次整行重画,给菜单一份新的 `TVSong` 和新的绑定。
+private struct SongRowMenuHarness: View {
+    let store: TVStore
+    let driver: SongRowMenuDriver
+    let serverPlaylistID: String?
+    @State private var pendingPlaylistAdd: TVAddToPlaylistRequest?
+    @State private var pendingRemoval: TVLibraryRemovalRequest?
+
+    var body: some View {
+        let _ = driver.redraws += 1
+        VStack {
+            if let song = store.song(driver.songID) {
+                TVSongRowMenu(store: store, song: song, serverPlaylistID: serverPlaylistID,
+                              pendingPlaylistAdd: $pendingPlaylistAdd, pendingRemoval: $pendingRemoval)
+            }
+        }
+    }
+}
+
+/// 播放页封面和歌曲行的长按菜单:开着时后台写回歌、改源的歌曲数都不重建,菜单上显示的真变了才换。
+@MainActor
+final class TVSongMenuTests: XCTestCase {
+    private let playing = Song(id: "lantern", title: "Paper Lantern", artistName: "Mira Vale", duration: 200,
+                               fileFormat: .flac, filePath: "/lantern.flac", sourceID: "local")
+    private let other = Song(id: "orchard", title: "Glass Orchard", artistName: "Tove Lind", duration: 180,
+                             fileFormat: .flac, filePath: "/orchard.flac", sourceID: "local")
+    /// 在能改成员的服务器歌单里的两首。
+    private let served = Song(id: "willow", title: "Willow Steps", artistName: "Mira Vale", duration: 210,
+                              fileFormat: .flac, filePath: SongloftAPIProtocol.trackPath(id: 41, fileExtension: "flac"),
+                              sourceID: "shelf")
+    private let servedNext = Song(id: "harbor", title: "Quiet Harbor", artistName: "Tove Lind", duration: 190,
+                                  fileFormat: .flac, filePath: SongloftAPIProtocol.trackPath(id: 42, fileExtension: "flac"),
+                                  sourceID: "shelf")
+    private let serverPlaylistID = ServerPlaylistIdentity.playlistID(sourceID: "shelf", serverPlaylistID: "7")
+
+    private func makeStore() async throws -> (store: TVStore, library: MusicLibrary, sources: SourcesStore) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = "song-menu-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let sources = SourcesStore(storageDirectoryURL: directory)
+        try sources.addDurably(MusicSource(id: "local", name: "Local", type: .local))
+        try sources.addDurably(MusicSource(id: "shelf", name: "Shelf", type: .songloft))
+        let library = MusicLibrary(storageDirectory: directory)
+        await library.whenReady()
+        let store = TVStore(sourcesStore: sources, library: library, defaults: defaults,
+                            sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")))
+        addTeardownBlock { @MainActor in
+            store.engine.stop()
+            await library.waitForCatalogMirror()
+            await library.stopCatalogMirror()
+            library.catalogHost?.mirror.caughtUpCatalog?.close()
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        library.addSongs([playing, other, served, servedNext])
+        await library.waitForCatalogMirror()
+        return (store, library, sources)
+    }
+
+    /// 后台刮到了新的歌名和封面。
+    private func scrape(_ song: Song, in library: MusicLibrary) async throws {
+        var scraped = song
+        scraped.title += " (Live)"
+        scraped.coverArtFileName = "cover-\(song.id).jpg"
+        library.replaceSong(scraped)
+        await library.waitForCatalogMirror()
+        XCTAssertEqual(library.song(id: song.id)?.title, scraped.title)
+    }
+
+    private func waitUntil(_ reached: () -> Bool) async throws {
+        for _ in 0..<150 where !reached() { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    /// 菜单内容一共换到第几份:等够这个数,再多等一轮,看有没有接着换。
+    private func expectSources(
+        _ count: Int, in probe: StableMenuContentProbe, _ message: String = "",
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        try await waitUntil { probe.sourcesMade.count >= count }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(probe.sourcesMade.count, count, "\(message) \(probe.sourcesMade)", file: file, line: line)
+    }
+
+    func testOnlyWhatTheArtworkMenuShowsCountsAsAChange() async throws {
+        let (store, library, _) = try await makeStore()
+        store.queue = [playing.id]
+        store.queueIndex = 0
+        func shown() -> TVNowPlayingArtworkMenu.Shown {
+            TVNowPlayingArtworkMenu.shown(in: store, finishesTrack: false)
+        }
+        let opened = shown()
+        XCTAssertEqual(opened.songID, playing.id)
+        XCTAssertEqual(opened.isDisliked, false)
+        for song in [other, playing] {
+            try await scrape(song, in: library)
+            XCTAssertEqual(shown(), opened, "Rewriting \(song.id) must not rebuild the open menu")
+        }
+
+        store.toggleShuffle()
+        XCTAssertNotEqual(shown(), opened)
+        XCTAssertNotEqual(TVNowPlayingArtworkMenu.shown(in: store, finishesTrack: true), shown())
+        library.toggleLiked(songID: playing.id)
+        XCTAssertEqual(shown().isLiked, true)
+    }
+
+    /// 歌曲行(歌曲页、歌单、专辑页曲目)的菜单:喜欢、加歌单、服务器歌单里的三项和移除同在一份内容里,
+    /// `TVSongRowMenu.body` 的类型写着没有别的。扫描写回歌、改源的歌曲数,这一份都不换。
+    func testSongRowMenuKeepsOneContentUntilItShowsSomethingElse() async throws {
+        let (store, library, sources) = try await makeStore()
+        let driver = SongRowMenuDriver(songID: served.id)
+        let probe = StableMenuContentProbe()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(
+            rootView: SongRowMenuHarness(store: store, driver: driver, serverPlaylistID: serverPlaylistID)
+                .environment(\.stableMenuContentProbe, probe)
+        )
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        try await expectSources(1, in: probe)
+
+        // 扫描写回别的歌、写回这一首自己、改源的歌曲数:行照样重画,菜单不动。
+        for song in [other, served] {
+            let redraws = driver.redraws
+            try await scrape(song, in: library)
+            try await waitUntil { driver.redraws > redraws }
+            XCTAssertGreaterThan(driver.redraws, redraws, "The row itself still follows the library")
+        }
+        sources.updateLocal("shelf") { $0.songCount = 12 }
+        try await expectSources(1, in: probe, "Nothing on the menu has changed")
+
+        driver.songID = servedNext.id
+        try await expectSources(2, in: probe, "The row shows another song")
+        library.toggleLiked(songID: servedNext.id)
+        try await expectSources(3, in: probe, "The like item shows something else")
+    }
+
+    /// 服务器歌单里的上移、下移、移出只在那张歌单里给,认的是歌单和服务器上的曲目,不是源的歌曲数。
+    func testSongRowMenuKnowsItsSongAndItsServerPlaylist() async throws {
+        let (store, _, sources) = try await makeStore()
+        let row = try XCTUnwrap(store.song(served.id))
+        let opened = TVSongRowMenu.shown(for: row, serverPlaylistID: serverPlaylistID, in: store)
+        XCTAssertEqual(opened.serverMember, TVSongloftMember(playlistID: serverPlaylistID, trackID: 41))
+        sources.updateLocal("shelf") { $0.songCount = 12 }
+        XCTAssertEqual(TVSongRowMenu.shown(for: row, serverPlaylistID: serverPlaylistID, in: store), opened)
+
+        XCTAssertNil(TVSongRowMenu.shown(for: row, in: store).serverMember)
+        let local = try XCTUnwrap(store.song(playing.id))
+        XCTAssertNil(TVSongRowMenu.shown(for: local, serverPlaylistID: serverPlaylistID, in: store).serverMember)
+
+        // 按位置排的列表里同一行会换歌:两首别的都一样也不是同一份,不然点下去动的还是上一首。
+        let another = try XCTUnwrap(store.song(other.id))
+        XCTAssertNotEqual(TVSongRowMenu.shown(for: local, in: store), TVSongRowMenu.shown(for: another, in: store))
+    }
+}
+
 /// 宿主修饰器真的把播放页盖在最上面那一层上。`TVPlayerPresentationCenter.shared` 是全局的:
 /// 每个用例收尾时关掉播放页和弹出的页,别把宿主留在栈上。
 @MainActor

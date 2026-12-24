@@ -54,6 +54,19 @@ struct NowPlayingResolvedSongLinks: Equatable, Sendable {
     var album: Album?
 }
 
+extension NowPlayingResolvedSongLinks {
+    /// 这首歌查到的艺人。它的标签刚换过、新的还没查回来时先给上一次查到的：拿掉再放回来，「前往艺人」会闪一下，
+    /// 开着的菜单也跟着重建两遍。换了一首就不认。
+    func knownArtists(for song: Song) -> [Artist] {
+        identity?.songID == song.id ? artists : []
+    }
+
+    /// 这首歌查到的专辑，同 `knownArtists(for:)`。
+    func knownAlbum(for song: Song) -> Album? {
+        identity?.songID == song.id ? album : nil
+    }
+}
+
 extension View {
     func nowPlayingResolvedSongLinks(
         _ links: Binding<NowPlayingResolvedSongLinks>,

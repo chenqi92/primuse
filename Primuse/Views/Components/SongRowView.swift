@@ -179,9 +179,7 @@ struct SongRowView: View {
         .songRowContextMenu(isEnabled: actionRequest == nil && !actionsOnly) {
             // Mac 上右键点在多选中选中的行上:菜单作用于全部选中的歌。
             SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
-                if !hidesContextMenuDuringSelection {
-                    SongRowDeferredMenuContent { songActionMenuContent(entryPoint: .songRowContextMenu, offline: offlineSnapshot) }
-                }
+                if !hidesContextMenuDuringSelection { stableActionMenu(.songRowContextMenu) }
             }
         }
         .menuOrder(.fixed)
@@ -802,9 +800,17 @@ struct SongRowView: View {
         player.insertNextInQueue([song])
     }
 
+    /// 长按菜单和尾部 ⋯ 菜单都从这里拿内容。返回类型写明套着 `SongRowStableMenuContent`:少了它,后台每写回一首歌,
+    /// 开着的菜单就重建、滚回顶部(REQ-451)。
+    private func stableActionMenu(_ entryPoint: SingleSongScrapeEntryPoint) -> SongRowStableMenuContent<some View> {
+        SongRowStableMenuContent(key: menuKey(entryPoint)) {
+            songActionMenuContent(entryPoint: entryPoint, offline: offlineSnapshot)
+        }
+    }
+
     private var songActionMenu: some View {
         Menu {
-            SongRowDeferredMenuContent { songActionMenuContent(entryPoint: .songRowActionMenu, offline: offlineSnapshot) }
+            stableActionMenu(.songRowActionMenu)
         } label: {
             SongRowActionMenuLabel(followsPreferences: !actionsOnly)
         }
@@ -919,7 +925,10 @@ struct SongRowView: View {
 
                     spokenWordClassificationButton
 
-                    metadataRecoveryButtons()
+                    SongRowTagRecoveryItems(
+                        song: song, offersSourceCheck: showsDetailsStatus && detailsState != .reading,
+                        onReread: rereadTags, onRestore: restoreFileTags, onCheckSource: checkSource
+                    )
                 } label: {
                     Label(String(localized: "edit"), systemImage: "pencil")
                 }
@@ -966,11 +975,11 @@ struct SongRowView: View {
 
         Section {
             removeFromPlaylistMenuButton
-            let target = SourceFileDeletionPolicy.isFileSegment(song) ? (library.song(id: song.id) ?? song) : song
-            let isSegment = SourceFileDeletionPolicy.isFileSegment(target)
+            // 整库里任何一首写回都会让 `library.song(id:)` 作废:点下去再取,菜单不跟着重建。
+            let isSegment = SourceFileDeletionPolicy.isFileSegment(song)
             if isSegment {
                 Button(role: .destructive) {
-                    cueRemovalTarget = target
+                    cueRemovalTarget = library.song(id: song.id) ?? song
                 } label: {
                     Label("cue_remove_track_from_device", systemImage: "minus.circle")
                 }
@@ -978,6 +987,7 @@ struct SongRowView: View {
             }
             if canDeleteSourceFile {
                 Button(role: .destructive) {
+                    let target = isSegment ? (library.song(id: song.id) ?? song) : song
                     deletionTarget = SongFileDeletionRequest(song: target, library: library)
                 } label: {
                     Label(isSegment ? String(localized: "batch_delete_source_files") : String(localized: "delete_song"),
@@ -995,39 +1005,6 @@ struct SongRowView: View {
             onProceed: { showScrapeOptions = true },
             onRequireSource: { showNoScraperSourceAlert = true }
         )
-    }
-
-    @ViewBuilder
-    private func metadataRecoveryButtons() -> some View {
-        if backfill.canRereadTags(for: song) {
-            Button {
-                rereadTags()
-            } label: {
-                Label(
-                    String(localized: backfill.isRereadingTags(songID: song.id)
-                        ? "reread_song_tags_in_progress"
-                        : "reread_song_tags"),
-                    systemImage: "arrow.clockwise"
-                )
-            }
-            .disabled(backfill.isRereadingTags(songID: song.id))
-        }
-
-        // 手动编辑或刮削改过的歌才有可恢复的东西。
-        if song.userMetadataEditedAt != nil {
-            Button(action: restoreFileTags) {
-                Label(String(localized: "restore_file_tags"), systemImage: "arrow.uturn.backward")
-            }
-            .disabled(backfill.isRereadingTags(songID: song.id))
-        }
-
-        if showsDetailsStatus, detailsState != .reading {
-            Button {
-                checkSource()
-            } label: {
-                Label(String(localized: "song_details_check_source"), systemImage: "network")
-            }
-        }
     }
 
     private func rereadTags() {
@@ -2469,13 +2446,24 @@ struct SongOfflineActionButtons: View {
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
 
-    private var allowsDownload: Bool {
-        sourcesStore.allowsOfflineDownload(for: song)
+    private struct Shown: Equatable {
+        let song: Song
+        let state: OfflineAudioCacheState
+        let allowsDownload: Bool
+    }
+
+    /// 能不能下载要问音乐源:扫描每改一次源的歌曲数、下载进度每走一点,这里都会重算。显示的没变,开着的菜单不跟着重建。
+    var body: some View {
+        StableMenuContent(Shown(
+            song: song, state: snapshot.state, allowsDownload: sourcesStore.allowsOfflineDownload(for: song)
+        )) { shown in
+            buttons(for: shown.state, allowsDownload: shown.allowsDownload)
+        }
     }
 
     @ViewBuilder
-    var body: some View {
-        switch snapshot.state {
+    private func buttons(for state: OfflineAudioCacheState, allowsDownload: Bool) -> some View {
+        switch state {
         case .downloading:
             Button {} label: {
                 Label(String(localized: "offline_downloading"), systemImage: "arrow.down.circle")
@@ -2622,60 +2610,6 @@ struct ListeningKindMoveButtons: View {
             return ambientIDs.contains(id) ? .ambient : .music
         })
         return kinds.count == 1 ? kinds.first : nil
-    }
-}
-
-/// 单曲菜单里的「喜欢 / 不喜欢」(#193),歌曲菜单与 Mac 右键菜单共用。两者互斥,点了一个
-/// 就撤掉另一个。单独成一个视图:喜欢状态只在这里读,别处喜欢一首歌时只重画这两项,
-/// 不让整张列表的每一行都跟着重建 (#156)。
-struct SongFeedbackMenuButtons: View {
-    @Environment(MusicLibrary.self) private var library
-    let songID: String
-
-    var body: some View {
-        let isLiked = library.isLiked(songID: songID)
-        let isDisliked = library.isDisliked(songID: songID)
-        Button {
-            PMHaptics.likeToggled(isLiked: !isLiked)
-            library.toggleLiked(songID: songID)
-        } label: {
-            if isLiked {
-                Label(String(localized: "a11y_unlike"), systemImage: LikeSymbolStyle.current.filled)
-                    .labelStyle(.titleAndIcon)
-            } else {
-                Label(String(localized: "a11y_like"), systemImage: LikeSymbolStyle.current.outline)
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-        // 有声书的章节、环境音本来就不会被随机或推荐挑中,「不喜欢」对它们没有意义。
-        if !library.nonMusicSongIDs.contains(songID) {
-            Button {
-                library.toggleDisliked(songID: songID)
-            } label: {
-                if isDisliked {
-                    Label(String(localized: "song_undislike"), systemImage: "hand.thumbsdown.fill")
-                        .labelStyle(.titleAndIcon)
-                } else {
-                    Label(String(localized: "song_dislike"), systemImage: "hand.thumbsdown")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-        }
-    }
-}
-
-/// 单曲菜单里的「随机时连播」(#335):这首和专辑里相邻的上一首 / 下一首,随机播放时连着放。
-/// 单独成一个视图,理由同 `SongFeedbackMenuButtons`。没有专辑曲序可依的歌(散曲、有声内容)不出现。
-struct SongShuffleLinkMenu: View {
-    @Environment(MusicLibrary.self) private var library
-    let songID: String
-
-    var body: some View {
-        if let state = ShuffleLinkMenuState(songID: songID, library: library) {
-            ShuffleLinkMenu(state: state) { direction, isLinked in
-                library.setShuffleLinked(songID: songID, direction: direction, isLinked: isLinked)
-            }
-        }
     }
 }
 
