@@ -2347,7 +2347,7 @@ extension MetadataBackfillService {
         sourceRecoveryQueue.enqueue(sourceID: sourceID) { [weak self] in
             guard let self else { return }
             while !self.automaticWorkIsAllowed() {
-                try await Task.sleep(for: .milliseconds(250))
+                try await Task.sleep(for: AppBackgroundFlag.pollInterval)
             }
             await self.recoverBackfillAfterScan(sourceID: sourceID)
         }
@@ -4906,7 +4906,7 @@ extension MetadataBackfillService {
         var previousSnapshotWasAllMusic = false
         while !Task.isCancelled {
             if userInitiatedSourceID == nil, !automaticWorkIsAllowed() {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
+                do { try await Task.sleep(for: AppBackgroundFlag.pollInterval) } catch { break }
                 continue
             }
             let (canAnswer, limits, allowedSourceIDs) = await MainActor.run { [self] in

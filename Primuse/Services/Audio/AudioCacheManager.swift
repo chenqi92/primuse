@@ -3545,9 +3545,9 @@ extension AlwaysDownloadCoordinator {
     private func scheduleReconciliation(delay: Duration = .milliseconds(500), reason: String) {
         guard didStart else { return }
         pendingReconciliationReasons.insert(reason)
-        // 取消只能让上一轮在下一个检查点退出，它可能正在缓存管理器上做整库检查。
-        // 新一轮等它真正结束再开工，否则几轮的整库检查排成一串，起播、下载要拿
-        // 缓存租约都得等全部跑完；排在中间又被取消的轮次也就不再进去。
+        // 在后台一首也不会下(见 `runLoop`),放着歌时曲库每变一次都重算没有用:先记着,回到前台那一趟一起算。
+        guard applicationIsActive || !AppBackgroundFlag.flag.isSet else { return }
+        // 取消只能让上一轮在下一个检查点退出，它可能正在做整库检查。新一轮等它真正结束再开工，不然几轮排成一串，起播、下载要拿缓存租约都得等。
         let superseded = reconciliationTask
         superseded?.cancel()
         reconciliationTask = Task { @MainActor [weak self] in

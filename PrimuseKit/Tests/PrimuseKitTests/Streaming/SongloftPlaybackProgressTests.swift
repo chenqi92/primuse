@@ -94,6 +94,64 @@ struct SongloftPlaybackProgressTests {
         player.reset()
     }
 
+    /// An hour behind a locked screen, 18 songs: a request every half minute instead of every five seconds, the
+    /// server still learns within five seconds which song is playing, and pausing does not wait.
+    @Test func anHourInTheBackgroundAsksTheServerTwiceAMinute() async {
+        let remote = ProgressFixture(), player = session()
+        _ = await player.open(player.reset(), access: remote, source: "source", playlist: 10, scope: "one")
+        for id: Int64 in 1...18 {
+            let playing = song(id)
+            player.select(playing)
+            for tick in 1...400 {
+                player.save(songID: playing.id, seconds: Double(tick) / 2, mode: "order", force: false,
+                            every: SongloftPlaybackSession.backgroundSaveInterval)
+                if tick.isMultiple(of: 10) { await player.drain() }
+            }
+        }
+        // Each song at 5, 35, 65, 95, 125, 155 and 185 seconds.
+        let writes = await remote.writes
+        #expect(writes.count == 18 * 7)
+        let firstSong: [Int64] = [5_000, 35_000, 65_000]
+        #expect(Array(writes.prefix(3)) == firstSong)
+        player.save(songID: song(18).id, seconds: 199, mode: "order", force: true,
+                    every: SongloftPlaybackSession.backgroundSaveInterval)
+        await player.drain()
+        #expect(await remote.writes.last == 199_000)
+    }
+
+    /// The unsent write used to live among the settings every page watches, and moved on with each save.
+    @Test func aWriteTheOlderVersionCouldNotSendStillArrivesFromItsOldPlace() async throws {
+        let legacy = try #require(UserDefaults(suiteName: "SongloftTests.\(UUID().uuidString)"))
+        let store = try #require(UserDefaults(suiteName: "SongloftTests.\(UUID().uuidString)"))
+        func unsent(_ defaults: UserDefaults) -> [String] {
+            defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("songloft.pending.") }
+        }
+        let remote = ProgressFixture()
+        let older = SongloftPlaybackSession(defaults: legacy, legacyDefaults: legacy)
+        _ = await older.open(older.reset(), access: remote, source: "source", playlist: 10, scope: "one")
+        older.select(song(7))
+        await remote.offline(true)
+        older.save(songID: song(7).id, seconds: 90, mode: "order", force: true)
+        await older.drain()
+        #expect(unsent(legacy).count == 1)
+        await remote.offline(false)
+
+        let player = SongloftPlaybackSession(defaults: store, legacyDefaults: legacy)
+        let start = await player.open(player.reset(), access: remote, source: "source", playlist: 10, scope: "one")
+        #expect(start?.songID == song(7).id)
+        #expect(start?.seconds == 90)
+        #expect(await remote.writes == [90_000])
+        #expect(unsent(legacy).isEmpty)
+        #expect(unsent(store).isEmpty)
+
+        player.select(song(7))
+        await remote.offline(true)
+        player.save(songID: song(7).id, seconds: 120, mode: "order", force: true)
+        await player.drain()
+        #expect(unsent(legacy).isEmpty, "new writes stay out of the old place")
+        #expect(unsent(store).count == 1)
+    }
+
     @Test func equalBookTitlesAndOverlappingChaptersHaveStableIdentities() async throws {
         let lists = try SongloftAPIProtocol.decoder().decode([SongloftPlaylist].self, from: Data(#"[{"id":5,"name":"Two","labels":["audiobook"]},{"id":3,"name":"Two","labels":["audiobook"]}]"#.utf8))
         let index = try await SongloftAudiobookIndex.build(books: lists, sourceID: "a") { id in

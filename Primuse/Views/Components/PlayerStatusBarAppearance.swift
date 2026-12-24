@@ -241,8 +241,8 @@ final class PlayerStatusBarOverlay {
 
     private var window: PassthroughWindow?
     private let controller = StatusBarStyleController()
-    /// 仅兜底小窗口盖着时用来跟主窗口对状态栏显隐与边缘手势。
-    private var hostWatch: Timer?
+    /// 仅兜底小窗口盖着时用来跟主窗口对状态栏显隐与边缘手势。播放页开着就锁屏听歌很常见,那时停着。
+    private var hostWatch: Task<Void, Never>?
     private weak var activePlayer: UIViewController?
     private var lastLightContent = false
 
@@ -323,7 +323,7 @@ final class PlayerStatusBarOverlay {
         guard #available(iOS 26.0, *) else {
             // iOS 18 等旧系统绝不启用额外状态栏窗口，保持主窗口的状态栏归属恒定。
             if let window, !window.isHidden {
-                hostWatch?.invalidate()
+                hostWatch?.cancel()
                 hostWatch = nil
                 window.isHidden = true
                 controller.host = nil
@@ -354,7 +354,7 @@ final class PlayerStatusBarOverlay {
             // 别的窗口(平板分屏)里的播放页撤掉时,不动这一个窗口上的。
             if let host, let owner = controller.host, owner !== host { return }
             guard let window, !window.isHidden else { return }
-            hostWatch?.invalidate()
+            hostWatch?.cancel()
             hostWatch = nil
             window.isHidden = true
             let hostRoot = controller.host?.rootViewController
@@ -376,14 +376,11 @@ final class PlayerStatusBarOverlay {
 
     private func startWatchingHost() {
         guard hostWatch == nil else { return }
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.controller.appearanceChanged() else { return }
-                self.refresh()
-            }
+        hostWatch = AppBackgroundFlag.flag.repeatInFront(every: .milliseconds(250)) { [weak self] in
+            guard let self else { return false }
+            if self.controller.appearanceChanged() { self.refresh() }
+            return true
         }
-        RunLoop.main.add(timer, forMode: .common)
-        hostWatch = timer
     }
 }
 

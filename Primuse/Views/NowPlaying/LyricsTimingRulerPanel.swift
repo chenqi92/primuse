@@ -336,7 +336,7 @@ struct LyricsTimingRulerPanel: View {
 
     /// 面板开着的时候隔一会儿看一眼:摆着的那一句过期了、进度拖走了就换一句。
     private func watchTapTarget() async {
-        while !Task.isCancelled {
+        while await AppBackgroundFlag.flag.waitUntilCleared() {
             refreshTapTarget()
             try? await Task.sleep(for: .milliseconds(400))
         }

@@ -53,7 +53,9 @@ struct SpokenWordBookDetailCatalogHost<Content: View>: View {
 
     @MainActor
     private func loadSingleBook() async {
-        guard SpokenWordCatalogShelf.catalogBooksRevision(in: library) != nil else { return }
+        // 同书架:在后台听着书时不跟着每次记进度重读,回到前台读一次。
+        guard await AppBackgroundFlag.flag.waitUntilCleared(),
+              SpokenWordCatalogShelf.catalogBooksRevision(in: library) != nil else { return }
         let store = SpokenWordStore.shared
         if let answered = await SpokenWordCatalogShelf.book(id: bookID, collection, in: library, store: store) {
             guard !Task.isCancelled else { return }

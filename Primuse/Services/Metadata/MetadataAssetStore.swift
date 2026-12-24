@@ -28,7 +28,7 @@ nonisolated struct CacheCleanupPacer {
                 try await Task.sleep(for: max(.milliseconds(5), batchStarted.duration(to: .now) * 3))
             }
             while await isPaused() {
-                try await Task.sleep(for: .seconds(1))
+                guard await AppBackgroundFlag.state.waitUntilCleared(after: .seconds(1)) else { throw CancellationError() }
             }
             batchStarted = .now
             processed = 0

@@ -429,7 +429,8 @@ final class LibrarySectionRailProbeView: UIView {
         page: nil, sections: [], edge: .trailing, occluded: [], containerSize: .zero, isSuspended: false
     )
     private weak var installedTitleMenuItem: UINavigationItem?
-    private var timer: Timer?
+    /// 停稳之后每秒复查一次的那个任务。锁了屏、切到别的 App 就停着:每次要问一两百个点,放着歌时会一直问下去。
+    private var recheckTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
     private var confirmTask: Task<Void, Never>?
     private var evaluationQueued = false
@@ -473,8 +474,8 @@ final class LibrarySectionRailProbeView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        timer?.invalidate()
-        timer = nil
+        recheckTask?.cancel()
+        recheckTask = nil
         guard window != nil else {
             settleTask?.cancel()
             settleTask = nil
@@ -489,8 +490,10 @@ final class LibrarySectionRailProbeView: UIView {
         }
         state.register(self)
         settle()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.evaluate() }
+        recheckTask = AppBackgroundFlag.flag.repeatInFront(every: .seconds(1)) { [weak self] in
+            // 手指正滑着列表的时候不量,停下来以后的那一次再量。
+            if RunLoop.main.currentMode != .tracking { self?.evaluate() }
+            return self != nil
         }
     }
 

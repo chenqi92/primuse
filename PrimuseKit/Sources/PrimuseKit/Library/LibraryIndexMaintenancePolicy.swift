@@ -179,16 +179,23 @@ public final class SourceMaintenanceQueue {
     private var activeToken: UUID?
     public private(set) var pendingSourceIDs: Set<String>
     private var completedAt: [String: Date] = [:]
+    private let sleepFor: @Sendable (Duration) async throws -> Void
+    /// The driver waiting for a failed job to come due.
+    private var nap: Task<Void, Never>?
     public var isPaused = false {
         didSet {
-            if isPaused { activeToken = nil; active?.task.cancel() }
+            if isPaused { activeToken = nil; active?.task.cancel(); nap?.cancel() }
             else { startIfNeeded() }
         }
     }
 
-    public init(defaults: UserDefaults? = nil, persistenceKey: String = "sourceMaintenance.pending") {
+    public init(
+        defaults: UserDefaults? = nil, persistenceKey: String = "sourceMaintenance.pending",
+        sleepFor: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.defaults = defaults
         self.persistenceKey = persistenceKey
+        self.sleepFor = sleepFor
         pendingSourceIDs = Set(defaults?.stringArray(forKey: persistenceKey) ?? [])
     }
 
@@ -243,19 +250,32 @@ public final class SourceMaintenanceQueue {
     }
 
     private func startIfNeeded() {
-        guard driver == nil, !jobs.isEmpty else { return }
+        // What was just queued is due before the job the driver is waiting for.
+        nap?.cancel()
+        guard driver == nil, !isPaused, !jobs.isEmpty else { return }
         driver = Task(priority: .utility) { [weak self] in
             await self?.drain()
         }
     }
 
+    /// One sleep per retry. Looking four times a second whether a retry had come due kept waking the phone for as
+    /// long as a server stayed away, also with the screen off while music plays. Queued work and a pause end the nap.
+    private func restUntilNextRetry() async {
+        let due = jobs.values.map(\.retryAfter.timeIntervalSinceReferenceDate).min() ?? 0
+        let delay = min(max(due - Date().timeIntervalSinceReferenceDate, 0.01), 60)
+        let nap = Task { [sleepFor] in _ = try? await sleepFor(.seconds(delay)) }
+        self.nap = nap
+        await withTaskCancellationHandler { await nap.value } onCancel: { nap.cancel() }
+        self.nap = nil
+    }
+
+    /// Ends while paused; unpausing starts it again.
     private func drain() async {
         defer { driver = nil }
-        while !Task.isCancelled, !jobs.isEmpty {
-            guard !isPaused,
-                  let sourceID = order.first(where: { jobs[$0].map { $0.retryAfter.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate } == true }),
+        while !Task.isCancelled, !isPaused, !jobs.isEmpty {
+            guard let sourceID = order.first(where: { jobs[$0].map { $0.retryAfter.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate } == true }),
                   let job = jobs[sourceID] else {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                await restUntilNextRetry()
                 continue
             }
             activeToken = UUID()

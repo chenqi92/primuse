@@ -122,6 +122,8 @@ extension AudioPlayerService {
             shuffleEnabled ? "random" : repeatMode == .all ? "loop" : repeatMode == .one ? "single" : "order"
         let complete = ended && currentIndex == queueEntries.count - 1 && queueContinuation == nil && repeatMode == .off
         songloftSession.save(songID: song.id, seconds: ended && duration > 0 ? duration : currentTime,
-                             mode: mode, force: force, completed: complete)
+                             mode: mode, force: force, completed: complete,
+                             every: AppBackgroundFlag.flag.isSet
+                                 ? SongloftPlaybackSession.backgroundSaveInterval : SongloftPlaybackSession.saveInterval)
     }
 }

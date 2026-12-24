@@ -29,6 +29,8 @@ public enum PlaylistResumePolicy {
     public static let capacity = 60
     /// 放着的时候隔这么久才写一次位置；暂停、换歌、退后台时立刻写。
     public static let saveInterval: TimeInterval = 15
+    /// App 在后台放着歌时隔这么久：没有人在看，只防着被系统结束。
+    public static let backgroundSaveInterval: TimeInterval = 60
 
     /// 继续播放时这首从第几秒开始，0 是从这首的开头。
     public static func startPosition(_ point: PlaylistResumePoint) -> Double {

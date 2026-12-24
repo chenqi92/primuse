@@ -1025,6 +1025,9 @@ final class BackgroundLibraryMaintenanceCoordinator {
         await sceneSettleTask?.value
     }
 
+    /// 排过整理的活、还没有收掉。
+    var hasPendingMaintenance: Bool { searchIndexTask != nil || cacheCleanupTask != nil }
+
     func cancelMaintenance() {
         searchIndexTask?.cancel()
         searchIndexTask = nil
@@ -1475,20 +1478,6 @@ private struct PlaybackArtworkThemeObserver: View {
                 ? song?.filePath
                 : nil
         )
-    }
-}
-
-private struct PlaybackActivityObserver: View {
-    let player: AudioPlayerService
-    let onChange: (Bool) -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-            .onChange(of: player.isPlaybackActive) { _, isActive in
-                onChange(isActive)
-            }
     }
 }
 
@@ -2538,55 +2527,13 @@ struct PrimuseApp: App {
                 }
                 .background {
                     PlaybackActivityObserver(player: playerService) { isActive in
-                        metadataBackfill.readingConfigurationChanged()
                         #if os(iOS)
-                        guard scenePhase == .background else { return }
-                        metadataBackfill.setExecutionMode(
-                            isActive ? .backgroundDuringPlayback : .background
-                        )
-                        if isActive {
-                            // A remote-control play command can arrive after the
-                            // scene already entered background. Scraping, indexing
-                            // and lyrics are quiesced with their durable
-                            // checkpoints intact; scanning instead moves to the
-                            // reduced playback profile, which releases the UIKit
-                            // assertions that would otherwise expire under it.
-                            scanService.setBackgroundPlaybackActive(true)
-                            scraperService.cancelPreservingCheckpoint(reason: .backgroundPlayback)
-                            AppServices.shared.spotlightIndex.suspendSynchronization()
-                            AppServices.shared.lyricsTextBackfill.stop()
-                            // Playback postpones maintenance, but the pending scene
-                            // settlement must still release publications and persist.
-                            BackgroundLibraryMaintenanceCoordinator.shared.cancelMaintenance()
-                            musicLibrary.onUsable {
-                                guard scanService.hasResumableScanWork,
-                                      !scanService.hasActiveScans else { return }
-                                scanService.resumePendingScans(
-                                    context: .background,
-                                    sourceManager: sourceManager,
-                                    library: musicLibrary,
-                                    sourceStore: sourcesStore,
-                                    scraperService: scraperService
-                                )
-                            }
-                        } else {
-                            // Still backgrounded without audio: re-arm the finite
-                            // UIKit window so its expiration persists checkpoints
-                            // and cancels the scans before iOS suspends us.
-                            scanService.setBackgroundPlaybackActive(false)
-                            AppServices.shared.spotlightIndex.resumePendingSynchronization(
-                                library: musicLibrary
-                            )
+                        if scenePhase == .background {
+                            BackgroundPlaybackArrangement.app.playbackChanged(isPlaying: isActive)
+                            return
                         }
-                        metadataBackfill.startForSceneTransition()
-                        scanService.scheduleBackgroundResumeIfNeeded(
-                            backfillPending: metadataBackfill.hasPendingWork,
-                            backfillRequiresNetworkConnectivity: metadataBackfill.backgroundWakeRequiresNetworkConnectivityFromCachedCounts,
-                            scrapePending: scraperService.hasPendingBackgroundContinuation,
-                            localImportPending: LocalImportService.hasPendingScan,
-                            sourceStore: sourcesStore
-                        )
                         #endif
+                        metadataBackfill.readingConfigurationChanged()
                     }
                 }
                 // Network changes are observed in a separate, zero-size view.

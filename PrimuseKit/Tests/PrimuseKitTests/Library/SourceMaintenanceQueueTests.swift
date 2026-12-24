@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PrimuseKit
 
@@ -38,6 +39,74 @@ struct SourceMaintenanceQueueTests {
         #expect(!queue.isUnderway(sourceID: "harbor") && !queue.isUnderway(sourceID: "meadow"))
         let completed = try #require(queue.lastCompleted(sourceID: "meadow"))
         #expect(completed.timeIntervalSince(before) >= 0)
+    }
+
+    /// 服务器连不上时要等半分钟再试:这一段只睡一次。原来隔四分之一秒看一眼,锁着屏放歌时一直在醒。
+    @Test func waitingForARetryIsOneSleepAndNewWorkDoesNotWaitForIt() async throws {
+        let naps = OSAllocatedUnfairLock(initialState: [Duration]())
+        let queue = SourceMaintenanceQueue(sleepFor: { duration in
+            naps.withLock { $0.append(duration) }
+            try await Task.sleep(for: duration)
+        })
+        defer { queue.stop() }
+        let log = Log()
+        queue.enqueue(sourceID: "harbor") {
+            log.ran.append("harbor")
+            throw Refused()
+        }
+        try await until { !naps.withLock { $0 }.isEmpty }
+        try await Task.sleep(for: .milliseconds(700))
+        let waited = naps.withLock { $0 }
+        #expect(waited.count == 1)
+        let length = try #require(waited.first)
+        #expect(length > Duration.seconds(25))
+        #expect(length <= Duration.seconds(30))
+
+        queue.enqueue(sourceID: "meadow") { log.ran.append("meadow") }
+        try await until { log.ran == ["harbor", "meadow"] }
+        try await until { naps.withLock { $0 }.count == 2 }
+        let stillWaiting: Set<String> = ["harbor"]
+        #expect(queue.pendingSourceIDs == stillWaiting, "waits for its own retry")
+    }
+
+    @Test func aFailedJobRunsAgainWhenItsDelayIsOver() async throws {
+        let queue = SourceMaintenanceQueue()
+        defer { queue.stop() }
+        let log = Log()
+        queue.enqueue(sourceID: "harbor") {
+            log.ran.append("harbor")
+            if log.ran.count == 1 { throw SourceMaintenanceQueue.Continuation(delay: 0.1) }
+        }
+        try await until { queue.pendingSourceIDs.isEmpty }
+        #expect(log.ran == ["harbor", "harbor"])
+    }
+
+    /// 扫描途中停着的队列一次也不醒,放开以后接着做。
+    @Test func aPausedQueueNeverWakesAndContinuesAfterwards() async throws {
+        let naps = OSAllocatedUnfairLock(initialState: 0)
+        let queue = SourceMaintenanceQueue(sleepFor: { duration in
+            naps.withLock { $0 += 1 }
+            try await Task.sleep(for: duration)
+        })
+        defer { queue.stop() }
+        let log = Log()
+        queue.isPaused = true
+        queue.enqueue(sourceID: "harbor") { log.ran.append("harbor") }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(log.ran.isEmpty)
+        #expect(naps.withLock { $0 } == 0)
+        queue.isPaused = false
+        try await until { queue.pendingSourceIDs.isEmpty }
+        #expect(log.ran == ["harbor"])
+
+        // 等着重试的途中停下,也不留一个睡着的在那里。
+        queue.enqueue(sourceID: "meadow") { throw Refused() }
+        try await until { naps.withLock { $0 } == 1 }
+        queue.isPaused = true
+        queue.discard(sourceID: "meadow")
+        queue.isPaused = false
+        queue.enqueue(sourceID: "orchard") { log.ran.append("orchard") }
+        try await until { log.ran == ["harbor", "orchard"] }
     }
 
     @Test func pausedFailedAndUnrestoredWorkIsNotWaitedFor() async throws {

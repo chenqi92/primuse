@@ -5,9 +5,13 @@ import PrimuseKit
 enum LibraryHubReleased {
     /// MV、有声书、环境音三张入口上的头三首,同 `musicVideoSongs` / `spokenWordSongs` / `ambientSongs` 的
     /// `prefix(3)`(可见的、库内顺序),以及流派入口的三首(`previewGenreSongs`)。从曲库目录读;答不了时为 nil。
+    /// 在后台时先等着:放着歌的时候曲库还在变,没有人在看入口,回到前台只按那时的样子读一次。
     @MainActor
-    static func tileSongs(library: MusicLibrary) async -> [LibrarySection: [Song]]? {
-        guard let reader = PlaybackCatalogAccess.reader(for: library) else { return nil }
+    static func tileSongs(
+        library: MusicLibrary, background: AppBackgroundState = AppBackgroundFlag.flag
+    ) async -> [LibrarySection: [Song]]? {
+        guard await background.waitUntilCleared(),
+              let reader = PlaybackCatalogAccess.reader(for: library) else { return nil }
         do {
             let ids = try await reader.read { catalog -> [String: [String]] in
                 [

@@ -535,7 +535,7 @@ final class ScanService {
     /// True while the app is backgrounded with audio playing. Playback keeps
     /// the process eligible to run, so scans continue on the reduced
     /// `.backgroundPlayback` profile instead of being cancelled outright.
-    @ObservationIgnored private var backgroundPlaybackProfileActive = false
+    @ObservationIgnored private(set) var backgroundPlaybackProfileActive = false
     /// 用户在前台发起的扫描向系统申请到的 continued processing 会话, 按源记账。
     @ObservationIgnored
     var continuedScanSessions: [String: any ScanBackgroundContinuation] = [:]
@@ -2676,7 +2676,7 @@ extension ScanService {
     nonisolated private static func waitForCatalogCleanupWindow(_ removed: Int) async throws {
         #if os(iOS)
         while await MainActor.run(body: { UIApplication.shared.applicationState != .active }) {
-            try await Task.sleep(for: .seconds(1))
+            guard await AppBackgroundFlag.state.waitUntilCleared(after: .seconds(1)) else { throw CancellationError() }
         }
         #endif
         try Task.checkCancellation()

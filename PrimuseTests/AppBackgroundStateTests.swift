@@ -64,6 +64,80 @@ final class AppBackgroundStateTests: XCTestCase {
         XCTAssertTrue(cleared)
     }
 
+    /// 「隔一会儿再看」的那种等待在后台不再一遍遍醒:等到回前台那一下才算数,途中被取消的不算。
+    func testWaitingAfterADelayHoldsUntilTheReturnAndEndsWhenCancelled() async throws {
+        let background = AppBackgroundState(isSet: true)
+        let dropped = Task { await background.waitUntilCleared(after: .milliseconds(10)) }
+        let returned = OSAllocatedUnfairLock(initialState: false)
+        let waiting = Task {
+            let cleared = await background.waitUntilCleared(after: .milliseconds(10))
+            returned.withLock { $0 = true }
+            return cleared
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(returned.withLock { $0 })
+        dropped.cancel()
+        let wasDropped = await dropped.value
+        XCTAssertFalse(wasDropped)
+        background.set(false)
+        let cleared = await waiting.value
+        XCTAssertTrue(cleared)
+        let inFront = await background.waitUntilCleared(after: .zero)
+        XCTAssertTrue(inFront)
+    }
+
+    /// 「至多再等这么久」:在前台不等;在后台等到回来、到点,或者自己被取消。
+    func testABoundedWaitEndsAtTheReturnOrAtItsLimit() async throws {
+        let background = AppBackgroundState(), startedAt = ContinuousClock.now
+        await background.waitWhileSet(atMost: .seconds(60))
+        background.set(true)
+        await background.waitWhileSet(atMost: .milliseconds(20))
+        XCTAssertTrue(background.isSet, "the limit ended it")
+        let dropped = Task { await background.waitWhileSet(atMost: .seconds(60)) }
+        dropped.cancel()
+        await dropped.value
+
+        let returned = OSAllocatedUnfairLock(initialState: false)
+        let waiting = Task {
+            await background.waitWhileSet(atMost: .seconds(60))
+            returned.withLock { $0 = true }
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(returned.withLock { $0 })
+        background.set(false)
+        await waiting.value
+        XCTAssertLessThan(startedAt.duration(to: .now), .seconds(30))
+    }
+
+    /// 页面里隔一会儿看一眼的重复:锁了屏就停着,回来接着;说不用再看了、被取消了就结束。
+    func testARepeatedLookRestsBehindALockedScreen() async throws {
+        let background = AppBackgroundState()
+        var looks = 0
+        let repeating = background.repeatInFront(every: .milliseconds(10)) {
+            looks += 1
+            return true
+        }
+        try await eventually({ looks >= 3 }, "it keeps looking in front")
+        background.set(true)
+        let before = looks
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(looks, before)
+        background.set(false)
+        try await eventually({ looks > before }, "it goes on after the return")
+        repeating.cancel()
+        await repeating.value
+        let ended = looks
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(looks, ended)
+
+        var left = 3
+        await background.repeatInFront(every: .milliseconds(1)) {
+            left -= 1
+            return left > 0
+        }.value
+        XCTAssertEqual(left, 0)
+    }
+
     func testAGateBuiltAfterTheLaunchCheckStartsInTheBackground() {
         let background = AppBackgroundState(isSet: true)
         let gate = LibraryPassGate()

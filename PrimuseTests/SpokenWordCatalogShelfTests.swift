@@ -286,6 +286,55 @@ final class SpokenWordCatalogShelfTests: LibraryReleasedTwinTestCase {
         assertNoLoadAndNoArrayRead(library, since: before, "progress while released")
     }
 
+    /// 锁着屏听书,一章章听完:书架和打开着的那本书一次也不重算,回到前台各按那时的进度算一次(MSG-207)。
+    func testAShelfAndAnOpenBookCatchUpOnceAfterListeningBehindALockedScreen() async throws {
+        let (library, _) = try makeLaunchedTwin("shelf-locked", songs: Self.shelfFixture(prefix: "shelf-locked"))
+        await assertShadowMatches(library, "fixture")
+        await library.waitForPendingIndex()
+        let expected = await expected(from: library)
+        let book = try XCTUnwrap(expected.books.first), chapters = book.items.map(\.id)
+        XCTAssertEqual(chapters.count, 3)
+        let model = SpokenWordBooksModel(), heard = Box<[Int]>([])
+        let shelf = try host(Color.clear.spokenWordBooksRefresh(.books, model: model).environment(library))
+        defer { unhost(shelf) }
+        let page = try host(
+            SpokenWordBookDetailCatalogHost(bookID: book.id, shownChapterIDs: [], collection: .books) { snapshot in
+                HeardChaptersProbe(count: snapshot.entriesByID[book.id]?.book.items.filter(\.isFinished).count) { heard.value.append($0) }
+            }.environment(library)
+        )
+        defer { unhost(page) }
+        try await waitUntil("the shelf and the book are there") { model.isSettled && heard.value == [0] }
+
+        let wasInBackground = AppBackgroundFlag.state.isSet, generation = model.snapshotGeneration
+        AppBackgroundFlag.state.set(true)
+        defer {
+            AppBackgroundFlag.state.set(wasInBackground)
+            SpokenWordStore.shared.markFinished(false, songIDs: chapters)
+        }
+        for chapter in chapters {
+            SpokenWordStore.shared.markFinished(true, songIDs: [chapter])
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertEqual(model.snapshotGeneration, generation, "nobody looks at the shelf")
+        XCTAssertEqual(heard.value, [0], "nor at the book")
+
+        AppBackgroundFlag.state.set(false)
+        try await waitUntil("both catch up") { model.snapshotGeneration != generation && heard.value.last == 3 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.snapshotGeneration, generation + 1)
+        XCTAssertEqual(heard.value, [0, 3])
+        XCTAssertEqual(model.snapshot.entriesByID[book.id]?.book.items.filter(\.isFinished).count, 3)
+    }
+
+    private struct HeardChaptersProbe: View {
+        let count: Int?
+        let sink: (Int) -> Void
+
+        var body: some View {
+            Color.clear.onChange(of: count, initial: true) { _, count in sink(count ?? -1) }
+        }
+    }
+
     /// 目录说可读、这一次却没读出书架:占位期间离开再回来、曲库再没有变化,也会自己读出来(以前占位一直不消失)。
     func testAShelfThatCouldNotBeReadSettlesAfterLeavingAndComingBack() async throws {
         let songs = Self.shelfFixture(prefix: "shelf-retry")

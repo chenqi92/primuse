@@ -51,8 +51,8 @@ final class SpokenWordStore {
     /// 只有手机、Mac 上的 `shared`:电视自己存着同一份目录(`TVStore` 的 folder-*.json),
     /// 测试实例不碰全局的分书目录。
     private let persistsBookItemFolders: Bool
-    @ObservationIgnored private var cloudPushTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingCloudUrgency: CloudUrgency?
+    /// 什么时候把上面这些推给 iCloud。
+    @ObservationIgnored private(set) lazy var cloudPush = SpokenWordCloudPushSchedule { [weak self] in await self?.reconcileCloud() }
     @ObservationIgnored private var isRegisteredWithCloud = false
 
     /// `storeURL` is for tests; the app uses `shared`, the only instance that
@@ -176,8 +176,6 @@ extension SpokenWordStore {
 
     /// Key-value store key for the synced document.
     static let cloudStorageKey = "primuse_spoken_word_sync_v1"
-    private static let promptCloudPushDelay: Duration = .seconds(3)
-    private static let relaxedCloudPushDelay: Duration = .seconds(90)
 
     static let shared = SpokenWordStore()
 
@@ -1081,7 +1079,7 @@ extension SpokenWordStore {
     }
 
     func flush(waitForWrites: Bool = true) {
-        if waitForWrites, let urgency = pendingCloudUrgency { scheduleCloudPush(urgency, immediately: true) }
+        if waitForWrites { cloudPush.pushNow() }
         persistLocally(waitForWrite: waitForWrites)
         if let pending = bookItemFolderSaveTask {
             pending.cancel()
@@ -1105,14 +1103,7 @@ extension SpokenWordStore {
     }
 
     func finishSceneWrites() async {
-        if pendingCloudUrgency != nil {
-            cloudPushTask?.cancel()
-            cloudPushTask = nil
-            pendingCloudUrgency = nil
-            await reconcileCloud()
-        } else {
-            await cloudPushTask?.value
-        }
+        await cloudPush.finish()
         persistLocally(waitForWrite: false)
         await localWrites.finishPendingWrites()
         await bookItemFolderWriteTask?.value
@@ -1137,19 +1128,8 @@ extension SpokenWordStore {
         return true
     }
 
-    /// 进度攒 90 秒，手动操作几秒内提交。
-    private func scheduleCloudPush(_ urgency: CloudUrgency, immediately: Bool = false) {
-        guard syncsThroughICloud else { return }
-        if !immediately, let pending = pendingCloudUrgency, pending >= urgency, cloudPushTask != nil { return }
-        pendingCloudUrgency = max(pendingCloudUrgency ?? urgency, urgency)
-        cloudPushTask?.cancel()
-        let delay = urgency == .prompt ? Self.promptCloudPushDelay : Self.relaxedCloudPushDelay
-        cloudPushTask = Task { [weak self] in
-            if !immediately { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled, let self else { return }
-            pendingCloudUrgency = nil
-            await reconcileCloud()
-        }
+    private func scheduleCloudPush(_ urgency: CloudUrgency) {
+        if syncsThroughICloud { cloudPush.schedule(urgency) }
     }
 
     private func mergeCloudCopy() {

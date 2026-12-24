@@ -1111,8 +1111,9 @@ final class AppServices {
     /// 模型不在内存里时沿用,不拿空数组重算。
     var siriCatalogPodcastShowsWhileLoaded: [SiriPodcastShow]?
     var siriLibraryPodcastShowCountWhileLoaded: Int?
-    private var siriCatalogRefreshTask: Task<Void, Never>?
-    private var siriCatalogRefreshSchedule = SiriCatalogRefreshSchedule()
+    private lazy var siriCatalogRefresher = SiriCatalogRefresher { [weak self] force in
+        await self?.registerSiriCatalog(force: force) ?? false
+    }
     #if os(iOS)
     private let siriSongSuggestions = SiriSongSuggestionCache()
     // crash-pattern: allow library-array-property bounded Siri song shortcut cache capped by SiriSongCatalog limit
@@ -2627,63 +2628,42 @@ final class AppServices {
     /// 标签回填每隔数秒就发布一批结果。除去抖外还限制准备和注册的频率,
     /// 避免每批都触发系统重新查询所有快捷指令参数; 首次与授权后仍及时更新。
     func refreshSiriCatalog(force: Bool = false) {
-        guard let delay = siriCatalogRefreshSchedule.request(
-            at: ProcessInfo.processInfo.systemUptime,
-            force: force
-        ) else { return }
-        scheduleSiriCatalogRefresh(after: delay)
+        siriCatalogRefresher.request(force: force)
     }
 
-    private func scheduleSiriCatalogRefresh(after delay: TimeInterval) {
-        siriCatalogRefreshTask?.cancel()
-        siriCatalogRefreshTask = Task { @MainActor [weak self] in
-            // 在后台启动的不为 Siri 建议去挑歌:上次交给系统的那份还在。
-            await AppBackgroundFlag.unopenedLaunch.waitWhileSet(after: .seconds(delay))
-            guard !Task.isCancelled, let self else { return }
-            guard let force = self.siriCatalogRefreshSchedule.begin(
-                at: ProcessInfo.processInfo.systemUptime
-            ) else { return }
-            var succeeded = false
-            defer {
-                let delay = self.siriCatalogRefreshSchedule.complete(
-                    at: ProcessInfo.processInfo.systemUptime, succeeded: succeeded
-                )
-                self.siriCatalogRefreshTask = nil
-                if let delay { self.scheduleSiriCatalogRefresh(after: delay) }
-            }
-            guard let books = await self.siriCatalogBookList(),
-                  !Task.isCancelled else { return }
-            let stations = self.siriShortcutRadioStations
-            // 歌曲模型不在内存里、之前又一次都没算过节目清单:这一轮答不了,不登记(不把「没有本机播客」交给系统)。
-            guard let shows = await self.siriCatalogPodcastShows() else { return }
-            var signature = stations.map { "r\($0.id)\u{1F}\($0.name)" }
-                + books.map { "b\($0.id)\u{1F}\($0.title)" }
-                + shows.map { "p\($0.id)\u{1F}\($0.title)" }
-            #if os(iOS)
-            guard await self.refreshSiriSongs(), !Task.isCancelled else { return }
-            let songInputs = self.siriShortcutSongs.map {
-                ($0, self.musicLibrary.artistDisplayName(for: $0) ?? "")
-            }
-            let showsArtwork = SpotlightIndexService.showsArtwork
-            signature += await Task.detached(priority: .utility) {
-                songInputs.map { song, artist in
-                    let cover = showsArtwork ? MetadataAssetStore.shared.readableDisplayCoverIdentity(
-                        songID: song.id, reference: song.coverArtFileName
-                    ) : nil
-                    return "s\(song.id)\u{1F}\(song.title)\u{1F}\(artist)\u{1F}\(song.albumTitle ?? "")\u{1F}\(song.duration)\u{1F}\(cover ?? "")\u{1F}\(showsArtwork)"
-                }
-            }.value
-            guard !Task.isCancelled else { return }
-            #endif
-            succeeded = true
-            guard force || signature != self.siriRadioCatalogSignature else { return }
-            self.siriRadioCatalogSignature = signature
-            SiriMediaInteractionDonor.refreshCatalog(
-                stationNames: stations.map(\.name),
-                bookTitles: books.map(\.title),
-                podcastTitles: shows.map(\.title)
-            )
+    /// 挑一遍,和上次登记的不一样(或者 `force`)就重新登记。这一轮答不了、途中被取消时返回 false。
+    private func registerSiriCatalog(force: Bool) async -> Bool {
+        guard let books = await siriCatalogBookList(), !Task.isCancelled else { return false }
+        let stations = siriShortcutRadioStations
+        // 歌曲模型不在内存里、之前又一次都没算过节目清单:这一轮答不了,不登记(不把「没有本机播客」交给系统)。
+        guard let shows = await siriCatalogPodcastShows() else { return false }
+        var signature = stations.map { "r\($0.id)\u{1F}\($0.name)" }
+            + books.map { "b\($0.id)\u{1F}\($0.title)" }
+            + shows.map { "p\($0.id)\u{1F}\($0.title)" }
+        #if os(iOS)
+        guard await refreshSiriSongs(), !Task.isCancelled else { return false }
+        let songInputs = siriShortcutSongs.map {
+            ($0, self.musicLibrary.artistDisplayName(for: $0) ?? "")
         }
+        let showsArtwork = SpotlightIndexService.showsArtwork
+        signature += await Task.detached(priority: .utility) {
+            songInputs.map { song, artist in
+                let cover = showsArtwork ? MetadataAssetStore.shared.readableDisplayCoverIdentity(
+                    songID: song.id, reference: song.coverArtFileName
+                ) : nil
+                return "s\(song.id)\u{1F}\(song.title)\u{1F}\(artist)\u{1F}\(song.albumTitle ?? "")\u{1F}\(song.duration)\u{1F}\(cover ?? "")\u{1F}\(showsArtwork)"
+            }
+        }.value
+        guard !Task.isCancelled else { return false }
+        #endif
+        guard force || signature != siriRadioCatalogSignature else { return true }
+        siriRadioCatalogSignature = signature
+        SiriMediaInteractionDonor.refreshCatalog(
+            stationNames: stations.map(\.name),
+            bookTitles: books.map(\.title),
+            podcastTitles: shows.map(\.title)
+        )
+        return true
     }
 
     #if os(iOS)
@@ -2803,7 +2783,7 @@ final class AppServices {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.siriCatalogBookSummaries = nil
-                    self.siriCatalogRefreshTask?.cancel()
+                    self.siriCatalogRefresher.cancel()
                     if self.metadataBackfill.executionMode == .background
                         || self.metadataBackfill.executionMode == .backgroundDuringPlayback {
                         self.metadataBackfill.stop()

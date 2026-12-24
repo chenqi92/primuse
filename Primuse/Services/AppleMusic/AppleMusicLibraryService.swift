@@ -330,7 +330,7 @@ extension AppleMusicLibraryService {
                     do {
                         try await Task.sleep(for: .milliseconds(500))
                         // 在后台时不读整库,回到前台再比修改时间。这时还有一轮在跑的话,回前台那次检查会跳过,所以在这里等。
-                        while AppBackgroundFlag.flag.isSet { try await Task.sleep(for: .seconds(5)) }
+                        guard await AppBackgroundFlag.flag.waitUntilCleared() else { return }
                     } catch { return }
                     guard let self else { return }
                     let modifiedAt = await self.deviceLibraryModificationDate()

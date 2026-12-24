@@ -121,6 +121,7 @@ private struct CalibrationVisibilityProbe: UIViewRepresentable {
             timer?.invalidate()
             previous = nil
             guard window != nil else { return }
+            // crash-pattern: allow view-poll-behind-lock-screen 只挂在提示条上,App 不在前台时提示条整个撤掉
             timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
             }

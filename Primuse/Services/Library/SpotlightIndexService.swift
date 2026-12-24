@@ -224,10 +224,10 @@ final class SpotlightIndexService {
     #if os(iOS)
     /// Keep opportunistic full-library indexing out of the interactive
     /// foreground. The scene lifecycle resumes it in the background.
-    private var isSynchronizationSuspended = true
+    private(set) var isSynchronizationSuspended = true
     private var backgroundTime: BackgroundTimeAssertion?
     #else
-    private var isSynchronizationSuspended = false
+    private(set) var isSynchronizationSuspended = false
     #endif
 
     init(fileManager: FileManager = .default, directory: URL? = nil) { // directory:测试放自己的一份,不碰宿主的

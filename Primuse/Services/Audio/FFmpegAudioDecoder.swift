@@ -189,7 +189,8 @@ private final class FFmpegBridgeWorker: @unchecked Sendable {
         lane = laneKind == .playback ? Self.playbackLane : Self.probeLane
         let timer = DispatchSource.makeTimerSource(queue: Self.watchdogQueue)
         watchdog = timer
-        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        // 十几秒的期限,一秒看一次就够:每个解码器在放歌的全程里都带着这个定时器。
+        timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1), leeway: .milliseconds(500))
         timer.setEventHandler { [weak self] in self?.fireTimeoutIfNeeded() }
         timer.resume()
     }

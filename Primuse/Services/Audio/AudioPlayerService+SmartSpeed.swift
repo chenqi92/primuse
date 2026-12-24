@@ -147,7 +147,7 @@ final class SpokenWordSmartSpeedSavings {
     @ObservationIgnored private var unsavedSeconds: TimeInterval = 0
     @ObservationIgnored private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults) {
         self.defaults = defaults
         let stored = defaults.double(forKey: Self.key)
         let clamped = stored.isFinite && stored > 0 ? stored : 0
@@ -158,7 +158,8 @@ final class SpokenWordSmartSpeedSavings {
 }
 
 extension SpokenWordSmartSpeedSavings {
-    static let shared = SpokenWordSmartSpeedSavings()
+    /// 放着书时隔一会儿就写一次,不写 standard(见 `PlaybackProgressDefaults`)。
+    static let shared = SpokenWordSmartSpeedSavings(defaults: PlaybackProgressDefaults.migrating([key]))
     private static let key = "primuse_spoken_word_smart_speed_saved_seconds"
     /// 攒够这么多再写盘,不每一拍都写。
     private static let persistInterval: TimeInterval = 15

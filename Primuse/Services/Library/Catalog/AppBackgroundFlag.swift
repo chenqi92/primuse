@@ -89,6 +89,37 @@ final class AppBackgroundState: @unchecked Sendable {
         await waitWhileSet()
         return !Task.isCancelled
     }
+
+    /// 先等 `delay`,再等到回前台;途中被取消为 false。
+    func waitUntilCleared(after delay: Duration) async -> Bool {
+        await waitWhileSet(after: delay)
+        return !Task.isCancelled
+    }
+
+    /// 等到回前台,最多等 `limit`。在前台时、自己被取消时马上返回。
+    func waitWhileSet(atMost limit: Duration) async {
+        guard isSet else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.waitWhileSet() }
+            group.addTask { try? await Task.sleep(for: limit) }
+            _ = await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// 页面里「隔一会儿看一眼」的重复:在前台每隔 `interval` 叫一次 `look`,在后台停着,回到前台接着。`look` 返回 false、
+    /// 取消返回的任务,就不再叫。用 `Timer` 的话,锁了屏还放着歌时进程一直活着,它也就一直在主线程上醒。
+    @MainActor
+    func repeatInFront(every interval: Duration, _ look: @escaping @MainActor () -> Bool) -> Task<Void, Never> {
+        Task { @MainActor in
+            while await self.waitUntilCleared() {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled else { return }
+                // 这一下正好赶上退到后台的不看,等回来再看。
+                if !self.isSet, !look() { return }
+            }
+        }
+    }
 }
 
 /// App 此刻在不在后台(`UIApplication.applicationState` 只能在主线程上读)。
@@ -109,6 +140,9 @@ enum AppBackgroundFlag {
     #if !os(iOS)
     private nonisolated static let unrestricted = AppBackgroundState()
     #endif
+
+    /// 隔一会儿看一眼「能不能接着做」的等待隔多久。没有人在看的时候不必一秒醒四次。
+    nonisolated static var pollInterval: Duration { flag.isSet ? .seconds(2) : .milliseconds(250) }
 
     /// 系统把 App 直接在后台启动(收推送、跑后台任务),到现在还没有人打开过。打开一次之后一直是「不是」,后来再退到后台的不算。
     /// 打开 App 时顺手做的事(对歌单、查服务器目录、给首页备料)看这一个:没有人在看,做了也是白发热,留到第一次打开时做。

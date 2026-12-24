@@ -127,13 +127,25 @@ public final class SongloftPlaybackSession {
         }
     }
 
+    /// Seconds of listening between two automatic saves. Behind another app or a locked screen nobody follows the
+    /// position live: a request every few seconds only keeps the radio awake. Pausing, changing songs and leaving
+    /// the foreground still save at once.
+    public static let saveInterval: TimeInterval = 5
+    public static let backgroundSaveInterval: TimeInterval = 30
+
     private let defaults: UserDefaults
+    /// Where versions up to 1.15.2 kept an unsent write.
+    private let legacyDefaults: UserDefaults
     private var binding: Binding?
     private var writers: [String: Task<Void, Never>] = [:]
     private var lastSave: TimeInterval?
     private var selected: (id: String, track: Int64)?
     private var request = UUID()
-    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    // crash-pattern: allow playback-progress-in-shared-settings 只从旧版本的那份里取走没送到的进度，新的不写进去
+    public init(defaults: UserDefaults = PlaybackProgressDefaults.store, legacyDefaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.legacyDefaults = legacyDefaults
+    }
     public var active: Bool { binding != nil }
     public var activeSource: String? { binding?.source }
 
@@ -156,7 +168,7 @@ public final class SongloftPlaybackSession {
         do {
             var state = try await access.playlistProgress(id: playlist)
             guard current(ticket) else { return nil }
-            if let bytes = defaults.data(forKey: b.key),
+            if let bytes = PlaybackProgressDefaults.migrating([b.key], from: legacyDefaults, to: defaults).data(forKey: b.key),
                let pending = try? JSONDecoder().decode(SongloftProgressWrite.self, from: bytes) {
                 if pending.version == state.version {
                     state = try await access.setPlaylistProgress(id: playlist, update: pending)
@@ -189,10 +201,12 @@ public final class SongloftPlaybackSession {
         SongloftPlaybackContext.set(sourceID: song.sourceID, trackID: track, playlistID: b.playlist)
     }
 
-    public func save(songID: String, seconds: Double, mode: String?, force: Bool, completed: Bool = false) {
+    public func save(songID: String, seconds: Double, mode: String?, force: Bool, completed: Bool = false,
+                     every interval: TimeInterval = SongloftPlaybackSession.saveInterval) {
         guard let b = binding, !b.closed, let version = b.version, let item = selected,
               item.id == songID, seconds.isFinite, seconds >= 0, b.terminalTrack != item.track else { return }
-        if !force, !completed, abs(seconds - (lastSave ?? 0)) < 5 { return }
+        // The first save of a song is not stretched: it is what tells the server which song is playing.
+        if !force, !completed, abs(seconds - (lastSave ?? 0)) < (lastSave == nil ? Self.saveInterval : interval) { return }
         guard let snapshot = SongloftProgressWrite(version: version, songID: item.track, seconds: seconds,
                                                    playMode: mode, completed: completed) else { return }
         if let last = b.last, last.songID == snapshot.songID, last.positionMs == snapshot.positionMs,

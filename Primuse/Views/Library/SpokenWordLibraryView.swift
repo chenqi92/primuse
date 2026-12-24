@@ -2176,7 +2176,7 @@ struct SpokenWordBookOfflineTracker<Content: View>: View {
                 return
             }
             let nextChapterBytes = downloadable.first { !known.contains($0.id) }?.fileSize ?? 0
-            while !Task.isCancelled {
+            while await AppBackgroundFlag.flag.waitUntilCleared() {
                 waitingReason = coordinator.waitingReason(expectedDownloadBytes: nextChapterBytes)
                 try? await Task.sleep(for: .seconds(15))
             }

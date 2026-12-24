@@ -16,6 +16,63 @@ import WidgetKit
 #endif
 
 extension AudioPlayerService {
+    // MARK: - Position
+
+    /// 放到第几秒。存在 `clockTime` 里：拖动、换歌、续播照常赋值，看着它的页面都会知道。
+    var currentTime: TimeInterval {
+        get {
+            access(keyPath: \.currentTime)
+            return clockTime
+        }
+        set {
+            // 位置没变、页面也都知道了就不再告诉，和 `@Observable` 自己生成的写法一样：投屏停着时每秒报来的都是同一个
+            // 位置，每报一次就要重画进度条、叫醒手表那边的等待。推算用的起点照样挪到此刻。
+            guard clockMovedUnseen || newValue != clockTime else {
+                clockTime = newValue
+                return
+            }
+            clockMovedUnseen = false
+            withMutation(keyPath: \.currentTime) { clockTime = newValue }
+        }
+    }
+
+    /// 时钟自己往前走的一格（每半秒一次）。App 在后台、也没有画中画歌词跟着唱时只改数：锁屏歌词、上报、续播照常
+    /// 按它走，藏着的进度条和时间不再跟着每秒重画两次。回到前台那一下由 `publishUnseenClock()` 补上。
+    func advanceClock(to time: TimeInterval) {
+        guard !clockIsFollowed else {
+            currentTime = time
+            return
+        }
+        publishClockOnReturn()
+        if time != clockTime { clockMovedUnseen = true }
+        clockTime = time
+    }
+
+    /// 有没有谁看着时钟走。只有 iOS 分得出前后台，别处一直算有。
+    private var clockIsFollowed: Bool {
+        #if os(iOS)
+        !AppBackgroundFlag.flag.isSet || FloatingLyricsService.shared.hasDemand
+        #else
+        true
+        #endif
+    }
+
+    private func publishClockOnReturn() {
+        guard !publishesClockOnReturn else { return }
+        publishesClockOnReturn = true
+        AppBackgroundFlag.flag.observe { [weak self] inBackground in
+            guard !inBackground else { return }
+            Task { @MainActor [weak self] in self?.publishUnseenClock() }
+        }
+    }
+
+    /// 只通知，不重新赋值：位置是上一格的，再赋一次会把推算用的起点挪到此刻。
+    func publishUnseenClock() {
+        guard clockMovedUnseen else { return }
+        clockMovedUnseen = false
+        withMutation(keyPath: \.currentTime) {}
+    }
+
     // MARK: - Time Updates
 
     func startTimeUpdater() {
@@ -30,7 +87,7 @@ extension AudioPlayerService {
                       self.playbackClockTickGate.isCurrent(clockTicket) else { return }
                 if self.isLiveRadio {
                     if let startedAt = self.radioPlaybackStartedAt, self.isPlaying {
-                        self.currentTime = max(0, Date().timeIntervalSince(startedAt))
+                        self.advanceClock(to: max(0, Date().timeIntervalSince(startedAt)))
                     }
                     return
                 }
@@ -45,7 +102,7 @@ extension AudioPlayerService {
                 )
                 if let time = clockDecision.visibleTime {
                     let previousSample = self.lastEngineProgressSample
-                    self.currentTime = time.sanitizedDuration
+                    self.advanceClock(to: time.sanitizedDuration)
                     let madeProgress = previousSample.map {
                         self.currentTime > $0 + 0.01
                     } ?? true

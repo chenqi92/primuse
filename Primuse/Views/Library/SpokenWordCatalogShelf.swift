@@ -249,6 +249,8 @@ struct SpokenWordBooksRefresh: ViewModifier {
     }
 
     private func refresh() async {
+        // 在后台听着书,进度隔十几秒就记一次,每次都会走到这里:没有人在看书架,回到前台只按那时的进度算一次。
+        guard await AppBackgroundFlag.flag.waitUntilCleared() else { return }
         let revision = SpokenWordCatalogShelf.groupingRevision(collection, in: library)
         let store = SpokenWordStore.shared
         func inputs(ready: Bool, catalog: UInt64? = nil) -> SpokenWordBooksModel.Inputs {

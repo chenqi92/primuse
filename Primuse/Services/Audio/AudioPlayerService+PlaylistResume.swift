@@ -17,6 +17,8 @@ enum PlaylistResumeTracking {
     static var restoredActivePlaylist = false
     /// 正在记哪张歌单,存下来:重启后接着放恢复的队列时还能接着记。
     static let activePlaylistKey = "primuse.playlistResume.activePlaylist.v1"
+    /// 和位置放在同一份文件里,不写 standard(见 `PlaybackProgressDefaults`)。
+    static let defaults = PlaybackProgressDefaults.migrating([activePlaylistKey])
 }
 
 extension AudioPlayerService {
@@ -52,7 +54,7 @@ extension AudioPlayerService {
         if recorder.playlistID != requested { recorder.begin(playlistID: nil) }
         // 点的正是放着的这首(接着放、不重新起播):下一跳当作换到它,记下位置、接上「继续播放」的秒数。
         if song.id == currentSong?.id { PlaylistResumeTracking.reportedSongID = nil }
-        let defaults = UserDefaults.standard
+        let defaults = PlaylistResumeTracking.defaults
         if let active = recorder.playlistID {
             defaults.set(active, forKey: PlaylistResumeTracking.activePlaylistKey)
         } else {
@@ -61,7 +63,7 @@ extension AudioPlayerService {
     }
 
     /// 时钟每一跳(`songloftTick` 最前面)。
-    func playlistResumeTick() {
+    func playlistResumeTick(now: Date = Date()) {
         restorePlaylistResumeIfNeeded()
         let recorder = PlaylistResumeRecorder.shared
         guard recorder.isRecording, !PlaylistResumeTracking.awaitingInstall,
@@ -74,10 +76,10 @@ extension AudioPlayerService {
                 recorder.songChanged(to: nil, isMember: false)
                 return
             }
-            recorder.songChanged(to: song.id, isMember: playlistResumeIsMember(song.id), duration: duration)
+            recorder.songChanged(to: song.id, isMember: playlistResumeIsMember(song.id), duration: duration, now: now)
             // 从一首的半中间接上(重启后接着放、点的正是放着的这首):位置马上记准,不等下一个间隔。
             if currentTime >= PlaylistResumePolicy.minimumPosition {
-                recorder.progress(songID: song.id, position: currentTime, duration: duration, force: true)
+                recorder.progress(songID: song.id, position: currentTime, duration: duration, force: true, now: now)
             }
         }
         guard PlaylistResumeTracking.reportedSongIsEligible else { return }
@@ -87,7 +89,11 @@ extension AudioPlayerService {
             seek(to: target)
             return
         }
-        recorder.progress(songID: song.id, position: currentTime, duration: duration, force: false)
+        recorder.progress(
+            songID: song.id, position: currentTime, duration: duration, force: false,
+            every: AppBackgroundFlag.flag.isSet ? PlaylistResumePolicy.backgroundSaveInterval : PlaylistResumePolicy.saveInterval,
+            now: now
+        )
     }
 
     /// 暂停、退后台、曲终(`saveSongloft` 最前面)。
@@ -117,7 +123,7 @@ extension AudioPlayerService {
         guard !PlaylistResumeTracking.restoredActivePlaylist else { return }
         PlaylistResumeTracking.restoredActivePlaylist = true
         guard !PlaylistResumeRecorder.shared.isRecording,
-              let id = UserDefaults.standard.string(forKey: PlaylistResumeTracking.activePlaylistKey),
+              let id = PlaylistResumeTracking.defaults.string(forKey: PlaylistResumeTracking.activePlaylistKey),
               !id.isEmpty else { return }
         PlaylistResumeRecorder.shared.begin(playlistID: id)
         PlaylistResumeTracking.reportedSongID = nil

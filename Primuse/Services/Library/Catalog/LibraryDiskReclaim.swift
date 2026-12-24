@@ -51,8 +51,8 @@ enum LibraryDiskReclaim {
     nonisolated static func waitUntilForeground() async -> Bool {
         #if os(iOS)
         while await MainActor.run(body: { UIApplication.shared.applicationState != .active }) {
-            guard !Task.isCancelled else { return false }
-            try? await Task.sleep(for: .seconds(5))
+            // 在后台就等到回前台那一下,不隔几秒醒一次:放着歌的话这一等可能是几个小时。
+            guard await AppBackgroundFlag.state.waitUntilCleared(after: .seconds(5)) else { return false }
         }
         #endif
         return !Task.isCancelled

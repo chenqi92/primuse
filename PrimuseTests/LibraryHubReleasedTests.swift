@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -34,6 +35,32 @@ final class LibraryHubReleasedTests: LibraryReleasedTwinTestCase {
         }
         XCTAssertEqual(fresh?.userRevision, "fresh")
         XCTAssertEqual(store.cachedSelection(for: "library")?.userRevision, "fresh")
+    }
+
+    /// 放着歌退到后台,曲库每变一次入口就换一次键:都等着,回到前台只有还挂着的那一次去读。
+    func testTheHubReadsItsTilesOnlyAfterTheAppReturns() async throws {
+        let (library, _) = try makeLaunchedTwin("hub-background", songs: Self.fixture(prefix: "hub-background"))
+        await assertShadowMatches(library, "fixture")
+        let background = AppBackgroundState(isSet: true)
+        let superseded = (0..<5).map { _ in
+            Task { await LibraryHubReleased.tileSongs(library: library, background: background) }
+        }
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        let shown = Task {
+            let tiles = await LibraryHubReleased.tileSongs(library: library, background: background)
+            answered.withLock { $0 = true }
+            return tiles
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(answered.withLock { $0 }, "nobody is looking at the hub")
+        for task in superseded {
+            task.cancel()
+            let dropped = await task.value
+            XCTAssertNil(dropped, "a key that was replaced meanwhile reads nothing")
+        }
+        background.set(false)
+        let tiles = await shown.value
+        XCTAssertEqual(tiles?[.spokenWord]?.isEmpty, false)
     }
 
     func testLeavingOneWindowKeepsTheOtherWindowsPreview() async {

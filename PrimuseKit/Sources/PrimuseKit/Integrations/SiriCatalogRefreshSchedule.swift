@@ -5,6 +5,10 @@ import Foundation
 public struct SiriCatalogRefreshSchedule: Sendable {
     public static let debounce: TimeInterval = 0.4
     public static let minimumInterval: TimeInterval = 30
+    /// Behind another app or a locked screen the lists wait for the app to be opened. Every song played moves the
+    /// recent songs, and one listening session used to select and register the whole catalog again for each of
+    /// them. Somebody who listens for days without opening the app still gets a fresh list this often.
+    public static let backgroundInterval: TimeInterval = 6 * 60 * 60
 
     private var lastStartedAt: TimeInterval?
     private var pendingDeadline: TimeInterval?
@@ -26,6 +30,12 @@ public struct SiriCatalogRefreshSchedule: Sendable {
         pendingForce = pendingForce || force
         pendingAllowsRetry = true
         return running == nil ? pendingDelay(at: now) : nil
+    }
+
+    /// Whether the waiting request is worth running while the app is in the background: somebody just asked for it
+    /// (`force`), or the last run was long ago. A process that has not run it yet keeps what the system already has.
+    public func mayRunInBackground(at now: TimeInterval) -> Bool {
+        pendingForce || lastStartedAt.map { now - $0 >= Self.backgroundInterval } == true
     }
 
     /// Consumes only the waiting request. New events belong to a later run.

@@ -109,7 +109,8 @@ extension FloatingLyricsService {
         updateDemand()
     }
 
-    private var hasDemand: Bool { !consumers.isEmpty || pictureInPictureDemand }
+    /// 有没有谁跟着唱：看得见的迷你播放条，或者开着的画中画。
+    var hasDemand: Bool { !consumers.isEmpty || pictureInPictureDemand }
     var hasTimedLyrics: Bool { !miniPlayerLineIndices.isEmpty }
 
     private func updateDemand() {

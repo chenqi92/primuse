@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 各张歌单听到哪了（`PlaylistResumePoint`），存在 UserDefaults 的一个键里，只留最近 `PlaylistResumePolicy.capacity` 张。
+/// 各张歌单听到哪了（`PlaylistResumePoint`），存在 `PlaybackProgressDefaults` 的一个键里，只留最近 `PlaylistResumePolicy.capacity` 张。
 /// 只记在这台设备上，不随 iCloud 同步。`revision` 只在换了歌、加了或去掉一张歌单时加一：
 /// 放着的时候每隔一段写一次秒数，不让看着它的页面跟着重画。
 @MainActor
@@ -29,8 +29,23 @@ public final class PlaylistResumeLedger {
 }
 
 extension PlaylistResumeLedger {
-    public static let shared = PlaylistResumeLedger(defaults: .standard)
+    public static let shared = PlaylistResumeLedger(defaults: PlaybackProgressDefaults.store, adopting: .standard)
     public static let storageKey = "primuse.playlistResume.v1"
+
+    /// 打开 `defaults` 里的记录，把旧版本写在 `legacy` 里的并进来（同一张歌单留新的那份），`legacy` 里不再留。
+    public convenience init(
+        defaults: UserDefaults, adopting legacy: UserDefaults, key: String = PlaylistResumeLedger.storageKey
+    ) {
+        if legacy !== defaults, let older = legacy.data(forKey: key) {
+            func points(in data: Data?) -> [PlaylistResumePoint] {
+                data.flatMap { try? JSONDecoder().decode([PlaylistResumePoint].self, from: $0) } ?? []
+            }
+            let merged = points(in: defaults.data(forKey: key)) + points(in: older)
+            if let encoded = try? JSONEncoder().encode(merged) { defaults.set(encoded, forKey: key) }
+            legacy.removeObject(forKey: key)
+        }
+        self.init(defaults: defaults, key: key)
+    }
 
     public func point(for playlistID: String) -> PlaylistResumePoint? {
         _ = revision
@@ -79,7 +94,7 @@ extension PlaylistResumeLedger {
 ///
 /// - 每次点播都调 `begin`：从歌单点的（全部播放、点一首、继续播放）传歌单 id，别的点播（专辑、搜索、电台……）传 nil，从此不再记。
 /// - 换歌时调 `songChanged`：不在这张歌单里的歌（「下一首播放」排进来的别处的歌）不记，也不覆盖原来的位置。
-/// - 放着的时候调 `progress`，按 `PlaylistResumePolicy.saveInterval` 写；暂停、退后台时 `force`。
+/// - 放着的时候调 `progress`，按 `PlaylistResumePolicy.saveInterval` 写（App 在后台时隔得更久）；暂停、退后台时 `force`。
 /// - 整张放完（最后一首正常结束、没开循环）时调 `finished`，下次打开就不再提议接着听。
 /// - 「继续播放」先 `arm` 再点播：放上那一首时由 `takeStartPosition` 取出要跳到的秒数。
 @MainActor
@@ -141,8 +156,11 @@ extension PlaylistResumeRecorder {
         lastSave = now
     }
 
-    /// 放到哪了。不是正在记的那首、或者没到写的时候就什么也不做。
-    public func progress(songID: String, position: Double, duration: Double, force: Bool, now: Date = Date()) {
+    /// 放到哪了。不是正在记的那首、或者离上次写还不到 `interval` 秒就什么也不做。
+    public func progress(
+        songID: String, position: Double, duration: Double, force: Bool,
+        every interval: TimeInterval = PlaylistResumePolicy.saveInterval, now: Date = Date()
+    ) {
         guard let playlistID, songID == self.songID, position.isFinite else { return }
         if let protected, protected.songID == songID {
             if position >= protected.position - 3
@@ -152,7 +170,7 @@ extension PlaylistResumeRecorder {
                 return
             }
         }
-        if !force, let lastSave, now.timeIntervalSince(lastSave) < PlaylistResumePolicy.saveInterval { return }
+        if !force, let lastSave, now.timeIntervalSince(lastSave) < interval { return }
         ledger.save(PlaylistResumePoint(
             playlistID: playlistID, songID: songID, position: max(0, position),
             duration: duration.isFinite ? max(0, duration) : 0, updatedAt: now

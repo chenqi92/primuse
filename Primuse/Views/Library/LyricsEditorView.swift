@@ -1954,7 +1954,7 @@ struct LyricsEditorView: View {
     /// 采样,直接拿去打轴会系统性偏早最多 500ms。只在值真的变了才写 state,
     /// 暂停时自然停更,不会白白触发重绘。
     private func trackPlaybackTime() async {
-        while !Task.isCancelled {
+        while await AppBackgroundFlag.flag.waitUntilCleared() {
             if isLinkedToPlayback {
                 let now = player.interpolatedTime()
                 if abs(now - playbackTime) > 0.02 {

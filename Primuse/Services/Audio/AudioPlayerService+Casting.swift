@@ -398,7 +398,7 @@ extension AudioPlayerService {
         syncCastingRuntimeKeepAlive()
     }
 
-    private func startCastingPolling() {
+    func startCastingPolling() {
         castingPositionTask?.cancel()
         castingPositionTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
@@ -449,7 +449,7 @@ extension AudioPlayerService {
                         continue
                     }
                     if pos.currentTime >= 0 {
-                        self.currentTime = max(0, pos.currentTime - self.castingSession.cueStartOffset)
+                        self.advanceClock(to: max(0, pos.currentTime - self.castingSession.cueStartOffset))
                     }
                     if self.castingSession.cueEndTime == nil, pos.duration > 0 {
                         self.duration = pos.duration

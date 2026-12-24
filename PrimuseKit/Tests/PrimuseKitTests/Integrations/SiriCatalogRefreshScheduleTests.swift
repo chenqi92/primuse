@@ -96,6 +96,39 @@ struct SiriCatalogRefreshScheduleTests {
         #expect(schedule.complete(at: 34, succeeded: true) == nil)
     }
 
+    /// Thirteen hours of listening with the screen off, a song every 200 seconds: every song asks, two runs happen.
+    @Test func listeningInTheBackgroundRefreshesOnlyEverySixHours() {
+        var schedule = SiriCatalogRefreshSchedule()
+        _ = schedule.request(at: 0)
+        #expect(!schedule.mayRunInBackground(at: 1), "a process that never ran it keeps what the system has")
+        _ = schedule.begin(at: 1)
+        _ = schedule.complete(at: 2, succeeded: true)
+        var runs: [Double] = []
+        for song in 1...(13 * 18) {
+            let now = Double(song) * 200
+            _ = schedule.request(at: now)
+            guard schedule.mayRunInBackground(at: now) else { continue }
+            runs.append(now)
+            #expect(schedule.begin(at: now) == false)
+            _ = schedule.complete(at: now + 1, succeeded: true)
+        }
+        let everySixHours: [Double] = [21_800, 43_400]
+        #expect(runs == everySixHours)
+        // Opening the app does not wait for the interval: the request made meanwhile is due at once.
+        #expect(schedule.request(at: 47_000) == 0)
+    }
+
+    @Test func aRequestSomebodyIsWaitingForRunsInTheBackgroundToo() {
+        var schedule = SiriCatalogRefreshSchedule()
+        _ = schedule.request(at: 0)
+        _ = schedule.begin(at: 1)
+        _ = schedule.complete(at: 2, succeeded: true)
+        _ = schedule.request(at: 40)
+        #expect(!schedule.mayRunInBackground(at: 41))
+        _ = schedule.request(at: 42, force: true)
+        #expect(schedule.mayRunInBackground(at: 42))
+    }
+
     @Test func expiredPendingDeadlineRunsWithoutAnotherDebounce() {
         var schedule = SiriCatalogRefreshSchedule()
         _ = schedule.request(at: 0, force: true)

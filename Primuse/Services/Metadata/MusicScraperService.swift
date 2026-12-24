@@ -1064,7 +1064,7 @@ extension MusicScraperService {
             for start in stride(from: 0, to: ids.count, by: 256) {
                 guard !Task.isCancelled else { return }
                 while !self.automaticWorkIsAllowed() {
-                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    do { try await Task.sleep(for: AppBackgroundFlag.pollInterval) } catch { return }
                 }
                 for id in ids[start..<min(start + 256, ids.count)]
                     where self.pendingEnrichmentSongIDSet.insert(id).inserted {
@@ -2334,7 +2334,7 @@ extension MusicScraperService {
         var deferredSinceYield = 0
         while !Task.isCancelled {
             if !automaticWorkIsAllowed() {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
+                do { try await Task.sleep(for: AppBackgroundFlag.pollInterval) } catch { break }
                 continue
             }
             if isScraping {

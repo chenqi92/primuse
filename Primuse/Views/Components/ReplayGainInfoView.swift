@@ -26,10 +26,11 @@ private final class ReplayGainAnalysisPresentation {
         songKey = song.map { ReplayGainAnalysisCache.key(for: $0) }
         status = .unavailable
         guard info.showsBadge, !info.isActive, let song else { return }
-        while !Task.isCancelled {
+        // 每秒看一次分析好了没有。锁了屏、切到别处就停着;没变就不写,免得没有结果的歌让这块标签每秒重画一次。
+        while await AppBackgroundFlag.flag.waitUntilCleared() {
             let value = await ReplayGainAnalysisService.shared.status(for: song)
             guard !Task.isCancelled else { return }
-            status = value
+            if status != value { status = value }
             if value == .cached { return }
             do { try await Task.sleep(for: .seconds(1)) }
             catch { return }

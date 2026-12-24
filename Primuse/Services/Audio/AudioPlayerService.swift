@@ -348,7 +348,7 @@ final class AudioPlayerService {
                 schedulePlaybackMetadataReadIfNeeded()
             }
             if isPlaying != oldValue {
-                if !isPlaying { saveSongloft(force: true) }
+                if !isPlaying { saveSongloft(force: true); SpokenWordStore.shared.cloudPush.playbackStopped() }
                 noteSpokenWordPlayingChanged()
                 syncMusicHapticsState()
                 if sleepTimerEndDate != nil { syncSleepTimerShakeExtender() }
@@ -377,18 +377,20 @@ final class AudioPlayerService {
     /// 触发: handleTrackEnd .off + nextSongInQueue() == nil
     /// 退出: play(song:) / stop() / resume() (resume 会把当前歌重新 play)
     var isAtTrackEnd = false
-    /// `currentTimeAnchor` 在 didSet 里自动同步 wall-clock，配合 `interpolatedTime(at:)`
-    /// 在 0.5s 引擎采样间隙内做线性外推，让 60Hz 字级歌词动画无抖。
-    var currentTime: TimeInterval = 0 {
+    /// `currentTime` 存在这里（见 `AudioPlayerService+PlaybackClock.swift`）。`currentTimeAnchor` 在 didSet 里自动同步
+    /// wall-clock，配合 `interpolatedTime(at:)` 在 0.5s 引擎采样间隙内做线性外推，让 60Hz 字级歌词动画无抖。
+    @ObservationIgnored var clockTime: TimeInterval = 0 {
         didSet {
             currentTimeAnchor = Date()
-            handoffCurrentTime = currentTime
             #if os(iOS)
             publishLockScreenLyricsIfNeeded()
             refreshSmallLyricsWidgetOnLineChange()
             #endif
         }
     }
+    /// 后台里时钟走过、还没告诉页面；以及「回到前台补一次」登记过没有。
+    @ObservationIgnored var clockMovedUnseen = false
+    @ObservationIgnored var publishesClockOnReturn = false
     var duration: TimeInterval = 0
     var isLoading = false {
         didSet {
@@ -443,13 +445,6 @@ final class AudioPlayerService {
     /// mutation for every progress sample only creates a second invalidation
     /// wave, so keep the interpolation anchor outside the observable graph.
     @ObservationIgnored private(set) var currentTimeAnchor: Date = Date()
-
-    /// `NSUserActivity` asks for a point-in-time progress snapshot. Reading the
-    /// observable `currentTime` from its update closure made the entire now
-    /// playing hierarchy (including an open Menu) refresh every 0.5 seconds.
-    /// Mirror the value into ignored storage so Handoff can sample it without
-    /// becoming a high-frequency UI dependency.
-    @ObservationIgnored private var handoffCurrentTime: TimeInterval = 0
 
     @ObservationIgnored private var systemAudioPlayer: AVPlayer?
     @ObservationIgnored private var systemAudioStreamingLoader: SystemAudioStreamingLoader?
@@ -1999,8 +1994,11 @@ extension AudioPlayerService {
         isSystemAudioPlaybackActive ? systemAudioPlayer : musicVideoPlayer
     }
 
+    /// `NSUserActivity` asks for a point-in-time progress snapshot. Reading the
+    /// observable `currentTime` from its update closure made the entire now
+    /// playing hierarchy (including an open Menu) refresh every 0.5 seconds.
     func handoffPlaybackTimeSnapshot() -> TimeInterval {
-        handoffCurrentTime
+        clockTime
     }
 
     /// 在 `currentTime` 与下一次 0.5s 采样之间做线性外推，每次 currentTime
@@ -4802,7 +4800,7 @@ extension AudioPlayerService {
                 guard self.isPlaying else { return }
                 if time.seconds.isFinite {
                     let previousTime = self.currentTime
-                    self.currentTime = time.seconds.sanitizedDuration
+                    self.advanceClock(to: time.seconds.sanitizedDuration)
                     ScrobbleService.shared.handleProgressTick(playedDelta: Self.timeUpdateInterval)
                     PlayHistoryStore.shared.tick(
                         playedDelta: min(
@@ -6185,7 +6183,7 @@ extension AudioPlayerService {
          }
          // 首次播 (isLoading=true) 收到 playing 状态才清 isLoading,
          // 避免 polling 命中前 UI 一直显示 spinner。
-         currentTime = am.currentPlaybackTime
+         advanceClock(to: am.currentPlaybackTime)
          if am.currentDuration > 0 { duration = am.currentDuration }
          if let restored = pendingAppleMusicRestoredPosition,
             restored.songID == pSong.id {
