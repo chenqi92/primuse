@@ -923,7 +923,7 @@ public actor FTPSession {
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { try? handle.close() }
         try await transfer("STOR", path, restartAt: 0, abortsEarly: false) { data in
-            while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            while let chunk = try autoreleasepool(invoking: { try handle.read(upToCount: 256 * 1024) }), !chunk.isEmpty {
                 try await data.write(chunk, timeout: self.configuration.dataTimeout, stage: "data write")
             }
             return true

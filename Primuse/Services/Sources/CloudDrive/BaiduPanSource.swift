@@ -620,9 +620,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         var wholeDigest = Insecure.MD5()
         var blockMD5s: [String] = []
         var size: Int64 = 0
-        while true {
-            let block = try handle.read(upToCount: blockSize) ?? Data()
-            if block.isEmpty { break }
+        try handle.forEachChunk(ofSize: blockSize) { block in
             wholeDigest.update(data: block)
             blockMD5s.append(Self.md5Hex(block))
             size += Int64(block.count)
@@ -680,7 +678,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         defer { try? handle.close() }
         let blockSize = 4 * 1024 * 1024
         for index in prepared.blockMD5s.indices {
-            let block = try handle.read(upToCount: blockSize) ?? Data()
+            let block = try autoreleasepool { try handle.read(upToCount: blockSize) ?? Data() }
             guard !block.isEmpty,
                   Self.md5Hex(block).caseInsensitiveCompare(prepared.blockMD5s[index]) == .orderedSame else {
                 throw CloudDriveError.invalidResponse

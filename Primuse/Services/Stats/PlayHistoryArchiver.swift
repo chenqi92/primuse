@@ -51,7 +51,7 @@ enum PlayHistoryArchiver {
         var escaped = false
         var quoted = false
         var depth = 0
-        while let bytes = try stream.read(upToCount: 64 * 1024), !bytes.isEmpty {
+        while let bytes = try autoreleasepool(invoking: { try stream.read(upToCount: 64 * 1024) }), !bytes.isEmpty {
             try Task.checkCancellation()
             for byte in bytes {
                 offset += 1

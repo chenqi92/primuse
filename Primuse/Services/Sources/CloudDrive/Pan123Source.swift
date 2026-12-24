@@ -326,7 +326,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = Insecure.MD5()
-        while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
+        try handle.forEachChunk { data in
             try Task.checkCancellation()
             hash.update(data: data)
         }

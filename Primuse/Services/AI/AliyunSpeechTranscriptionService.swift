@@ -254,7 +254,7 @@ actor AliyunSpeechTranscriptionClient {
             let input = try FileHandle(forReadingFrom: fileURL)
             defer { try? input.close() }
             try output.write(contentsOf: form.head)
-            while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try input.forEachChunk { chunk in
                 try Task.checkCancellation()
                 try output.write(contentsOf: chunk)
             }

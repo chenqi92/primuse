@@ -636,7 +636,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                     defer { try? handle.close() }
                     let chunkSize = 64 * 1024
                     while true {
-                        let data = try handle.read(upToCount: chunkSize) ?? Data()
+                        let data = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
                         if data.isEmpty { break }
                         continuation.yield(data)
                     }
@@ -1933,16 +1933,6 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
 
     private static func sha256(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func sha256(fileAt url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
-            hasher.update(data: data)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private static func fileSize(at url: URL) -> Int {

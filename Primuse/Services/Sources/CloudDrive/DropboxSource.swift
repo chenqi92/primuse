@@ -139,7 +139,7 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
 
         var offset = Int64(firstChunk.count)
         while true {
-            let chunk = try handle.read(upToCount: chunkSize) ?? Data()
+            let chunk = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
             if chunk.isEmpty { break }
             _ = try await uploadSessionRequest(
                 endpoint: "files/upload_session/append_v2",

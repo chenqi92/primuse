@@ -17,7 +17,7 @@ public enum Pan115FileUpload {
             var digest = Insecure.SHA1()
             digest.update(data: prefix)
             var count = Int64(prefix.count)
-            while let chunk = try input.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+            try input.forEachChunk { chunk in
                 try Task.checkCancellation()
                 count += Int64(chunk.count)
                 digest.update(data: chunk)
@@ -186,7 +186,8 @@ public enum Pan115FileUpload {
         var digest = Insecure.SHA1()
         while remaining > 0 {
             try Task.checkCancellation()
-            guard let chunk = try input.read(upToCount: Int(min(remaining, 1024 * 1024))), !chunk.isEmpty else {
+            let length = Int(min(remaining, 1024 * 1024))
+            guard let chunk = try autoreleasepool(invoking: { try input.read(upToCount: length) }), !chunk.isEmpty else {
                 throw URLError(.cannotOpenFile)
             }
             digest.update(data: chunk)

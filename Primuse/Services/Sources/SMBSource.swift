@@ -366,7 +366,7 @@ actor SMBSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter, PathFil
                     defer { try? handle.close() }
                     let chunkSize = 64 * 1024
                     while true {
-                        let data = try handle.read(upToCount: chunkSize) ?? Data()
+                        let data = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
                         if data.isEmpty { break }
                         continuation.yield(data)
                     }

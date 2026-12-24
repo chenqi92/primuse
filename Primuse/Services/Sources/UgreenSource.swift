@@ -254,7 +254,7 @@ actor UgreenSource: MusicSourceConnector {
             let task = Task {
                 do {
                     let h = try FileHandle(forReadingFrom: local); defer { try? h.close() }
-                    while true { let d = try h.read(upToCount: 65536) ?? Data(); if d.isEmpty { break }; c.yield(d) }
+                    while true { let d = try autoreleasepool { try h.read(upToCount: 65536) } ?? Data(); if d.isEmpty { break }; c.yield(d) }
                     c.finish()
                 } catch {
                     c.finish(throwing: error)

@@ -2806,8 +2806,8 @@ extension FileMetadataReader {
 /// Supplies one bounded remote metadata slice to AVFoundation without a
 /// temporary file. The delegate queue is deliberately shared and serial: the
 /// backfill service keeps its established three network workers, but range
-/// copies requested by AVFoundation are materialized one at a time so several
-/// simultaneous songs cannot multiply short-lived allocation peaks.
+/// copies requested by AVFoundation are materialized one at a time, 4 MB each, so
+/// neither several simultaneous songs nor a whole mapped audiobook multiply the peak.
 private final class InMemoryAudioAssetLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     private static let delegateQueue = DispatchQueue(
         label: "com.welape.primuse.metadata-memory-loader",
@@ -2852,8 +2852,8 @@ private final class InMemoryAudioAssetLoader: NSObject, AVAssetResourceLoaderDel
                 let length = request.requestsAllDataToEndOfResource
                     ? available
                     : min(available, max(0, request.requestedLength))
-                if length > 0 {
-                    request.respond(with: data.subdata(in: start..<(start + length)))
+                for at in stride(from: start, to: start + length, by: 4 << 20) where !loadingRequest.isCancelled {
+                    autoreleasepool { request.respond(with: data.subdata(in: at..<min(at + (4 << 20), start + length))) }
                 }
             }
         }

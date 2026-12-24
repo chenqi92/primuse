@@ -214,7 +214,6 @@ enum EmbeddedMetadataWriter {
             return try currentTags(at: fileURL)
         }
 
-        let fileData = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         guard let format = AudioFormat.from(fileExtension: fileExtension) else {
             throw EmbeddedMetadataWriterError.unsupportedFormat(fileExtension)
         }
@@ -223,8 +222,9 @@ enum EmbeddedMetadataWriter {
                   edits.pictureEdits.isEmpty, !edits.extended.hasChanges else {
                 throw EmbeddedMetadataWriterError.verificationFailed("lyrics")
             }
-            let changed = try EmbeddedLyricsArchive.replacing(in: fileData, fileExtension: fileExtension, edits: entries)
-            try changed.write(to: fileURL, options: .atomic)
+            try OrderedTagContainer.rewriteTags(at: fileURL, format: format) {
+                try EmbeddedLyricsArchive.replacing(in: $0, fileExtension: fileExtension, edits: entries)
+            }
             try beforeVerification?(fileURL)
             return try currentTags(at: fileURL)
         }
@@ -233,13 +233,16 @@ enum EmbeddedMetadataWriter {
                   edits.coverData == nil, !edits.extended.hasChanges else {
                 throw EmbeddedMetadataWriterError.verificationFailed("cover artwork")
             }
-            let changed = try EmbeddedPictureArchive.replacing(in: fileData, format: format, edits: edits.pictureEdits)
-            try changed.write(to: fileURL, options: .atomic)
+            try OrderedTagContainer.rewriteTags(at: fileURL, format: format) {
+                try EmbeddedPictureArchive.replacing(in: $0, format: format, edits: edits.pictureEdits)
+            }
             try beforeVerification?(fileURL)
             return try currentTags(at: fileURL)
         }
 
-        let original = try OrderedTagContainer.tagSnapshot(in: fileData, format: format)
+        let original = try OrderedTagContainer.tagSnapshot(
+            in: try Data(contentsOf: fileURL, options: .mappedIfSafe), format: format
+        )
         let audioFile = try AudioFile(readingPropertiesAndMetadataFrom: fileURL)
         let metadata = audioFile.metadata
         // Unsupported tag layouts must not pass through an unordered tag-library
@@ -359,8 +362,10 @@ enum EmbeddedMetadataWriter {
 
         if let coverData = edits.coverData, existingCoverEdit == nil {
             switch fileExtension {
-            case "mp3": try repairID3PictureMIME(at: fileURL, coverData: coverData)
-            case "flac": try repairFLACPictureMIME(at: fileURL, coverData: coverData)
+            case "mp3":
+                try OrderedTagContainer.rewriteTags(at: fileURL, format: format) { try repairingID3PictureMIME(in: $0, coverData: coverData) }
+            case "flac":
+                try OrderedTagContainer.rewriteTags(at: fileURL, format: format) { try repairingFLACPictureMIME(in: $0, coverData: coverData) }
             default: break
             }
         }
@@ -375,22 +380,25 @@ enum EmbeddedMetadataWriter {
         }
 
         if preservesPictureSet || edits.lyrics == .keep {
-            let saved = try Data(contentsOf: fileURL, options: .mappedIfSafe)
-            var restored = saved
-            if preservesPictureSet {
-                restored = try EmbeddedPictureArchive.preserving(from: original, in: restored, format: format)
-                if let existingCoverEdit {
-                    restored = try EmbeddedPictureArchive.replacing(in: restored, format: format, edits: existingCoverEdit)
+            try OrderedTagContainer.rewriteTags(at: fileURL, format: format) { saved in
+                var restored = saved
+                if preservesPictureSet {
+                    restored = try EmbeddedPictureArchive.preserving(from: original, in: restored, format: format)
+                    if let existingCoverEdit {
+                        restored = try EmbeddedPictureArchive.replacing(in: restored, format: format, edits: existingCoverEdit)
+                    }
                 }
+                if edits.lyrics == .keep, sourceHasOrderedTag {
+                    restored = try EmbeddedLyricsArchive.preserving(from: original, in: restored, fileExtension: fileExtension)
+                }
+                return restored
             }
-            if edits.lyrics == .keep, sourceHasOrderedTag {
-                restored = try EmbeddedLyricsArchive.preserving(from: original, in: restored, fileExtension: fileExtension)
-            }
-            if restored != saved { try restored.write(to: fileURL, options: .atomic) }
         }
 
         if effectiveExtended.hasChanges {
-            try applyExtendedContainerEdits(effectiveExtended, originalSnapshot: original, at: fileURL, fileExtension: fileExtension)
+            try OrderedTagContainer.rewriteTags(at: fileURL, format: format) {
+                try applyingExtendedEdits(effectiveExtended, originalSnapshot: original, to: $0, fileExtension: fileExtension)
+            }
         }
 
         try beforeVerification?(fileURL)
@@ -444,11 +452,10 @@ enum EmbeddedMetadataWriter {
     /// Returns whether the file was rewritten. A saved tag in a shape this code
     /// does not restructure is left as the library wrote it.
     private static func restoreID3LyricsFrames(_ frames: [Data], at fileURL: URL) throws -> Bool {
-        let saved = try Data(contentsOf: fileURL)
-        guard ID3LyricsFramePreservation.lyricsFrameBodies(in: saved) != frames,
-              let restored = ID3LyricsFramePreservation.replacingLyricsFrames(in: saved, with: frames) else { return false }
-        try restored.write(to: fileURL, options: .atomic)
-        return true
+        try OrderedTagContainer.rewriteTags(at: fileURL, format: .mp3) { saved in
+            guard ID3LyricsFramePreservation.lyricsFrameBodies(in: saved) != frames else { return nil }
+            return ID3LyricsFramePreservation.replacingLyricsFrames(in: saved, with: frames)
+        }
     }
 
     /// Line endings and outer whitespace are not part of what was asked for.
@@ -484,8 +491,8 @@ enum EmbeddedMetadataWriter {
     /// SFBAudioEngine currently emits an empty APIC MIME field even though it
     /// preserves the image bytes. Fill it so external readers such as ffprobe
     /// can recognize and dimension the attached cover.
-    private static func repairID3PictureMIME(at fileURL: URL, coverData: Data) throws {
-        var data = try Data(contentsOf: fileURL)
+    private static func repairingID3PictureMIME(in saved: Data, coverData: Data) throws -> Data? {
+        var data = saved
         guard data.count >= 10,
               data.prefix(3) == Data("ID3".utf8),
               data[3] == 3 || data[3] == 4 else {
@@ -527,9 +534,8 @@ enum EmbeddedMetadataWriter {
                         data.replaceSubrange(oldMimeRange, with: mimeData)
                         writeFrameSize(frameSize + delta, version: version, to: &data, at: offset + 4)
                         writeSynchsafeInteger(oldTagSize + delta, to: &data, at: 6)
-                        try data.write(to: fileURL, options: .atomic)
                     }
-                    return
+                    return data
                 }
                 _ = encoding // Description encoding does not affect the MIME field.
             }
@@ -541,8 +547,8 @@ enum EmbeddedMetadataWriter {
     /// FLAC PICTURE blocks use a length-prefixed MIME string. Repair the front
     /// cover block emitted with an empty value while leaving audio frames and
     /// all unrelated metadata blocks byte-for-byte intact.
-    private static func repairFLACPictureMIME(at fileURL: URL, coverData: Data) throws {
-        var data = try Data(contentsOf: fileURL)
+    private static func repairingFLACPictureMIME(in saved: Data, coverData: Data) throws -> Data? {
+        var data = saved
         guard data.count >= 8, data.prefix(4) == Data("fLaC".utf8) else {
             throw EmbeddedMetadataWriterError.verificationFailed("FLAC cover container")
         }
@@ -590,8 +596,7 @@ enum EmbeddedMetadataWriter {
                     data[offset + 1] = UInt8((newBlockLength >> 16) & 0xff)
                     data[offset + 2] = UInt8((newBlockLength >> 8) & 0xff)
                     data[offset + 3] = UInt8(newBlockLength & 0xff)
-                    try data.write(to: fileURL, options: .atomic)
-                    return
+                    return data
                 }
             }
             if isLast { break }
@@ -647,10 +652,11 @@ enum EmbeddedMetadataWriter {
         )
     }
 
-    private static func applyExtendedContainerEdits(
-        _ ext: EmbeddedMetadataEdits.ExtendedTagEdits, originalSnapshot: Data, at fileURL: URL, fileExtension: String
-    ) throws {
-        var data = try Data(contentsOf: fileURL)
+    /// 没有要改的时返回 nil。
+    private static func applyingExtendedEdits(
+        _ ext: EmbeddedMetadataEdits.ExtendedTagEdits, originalSnapshot: Data, to saved: Data, fileExtension: String
+    ) throws -> Data? {
+        var data = saved
         switch fileExtension {
         case "mp3":
             if !data.starts(with: "ID3".utf8) { data = Data([0x49, 0x44, 0x33, 0x04, 0, 0, 0, 0, 0, 0]) + data }
@@ -703,8 +709,7 @@ enum EmbeddedMetadataWriter {
                 }
             }
             if !replacements.isEmpty || !appending.isEmpty {
-                try OrderedTagContainer.replacing(in: data, format: .mp3, replacements: replacements, appending: appending)
-                    .write(to: fileURL, options: .atomic)
+                return try OrderedTagContainer.replacing(in: data, format: .mp3, replacements: replacements, appending: appending)
             }
         case "flac":
             let items = try OrderedTagContainer.items(in: data, format: .flac)
@@ -738,8 +743,7 @@ enum EmbeddedMetadataWriter {
                 appending.append(.init(ordinal: items.count, key: "4", payload: payload))
             }
             if !replacements.isEmpty || !appending.isEmpty {
-                try OrderedTagContainer.replacing(in: data, format: .flac, replacements: replacements, appending: appending)
-                    .write(to: fileURL, options: .atomic)
+                return try OrderedTagContainer.replacing(in: data, format: .flac, replacements: replacements, appending: appending)
             }
         case "m4a":
             var dropFreeform = Set<String>(), dropAtoms = Set<String>(), addedFreeform: [(String, String)] = []
@@ -753,7 +757,7 @@ enum EmbeddedMetadataWriter {
             if case .set(let v) = ext.bpm { dropFreeform.formUnion(["BPM", "TEMPO"]); if (v ?? 0) <= 0 { dropAtoms.insert("tmpo") } }
             guard let items = try? OrderedTagContainer.items(in: data, format: .m4a) else {
                 if !addedFreeform.isEmpty { throw EmbeddedMetadataWriterError.verificationFailed("MP4 tags") }
-                return
+                return nil
             }
             var replacements: [Int: Data?] = [:]
             for item in items where item.metadataKey == nil {
@@ -765,11 +769,11 @@ enum EmbeddedMetadataWriter {
             }
             let appending = addedFreeform.map { OrderedTagContainer.Item(ordinal: 0, key: "----", payload: mp4FreeformPayload(name: $0.0, value: $0.1)) }
             if !replacements.isEmpty || !appending.isEmpty {
-                try OrderedTagContainer.replacing(in: data, format: .m4a, replacements: replacements, appending: appending)
-                    .write(to: fileURL, options: .atomic)
+                return try OrderedTagContainer.replacing(in: data, format: .m4a, replacements: replacements, appending: appending)
             }
         default: break
         }
+        return nil
     }
 
     private static func id3Descriptor(in payload: Data, skipLanguage: Bool) -> String? {

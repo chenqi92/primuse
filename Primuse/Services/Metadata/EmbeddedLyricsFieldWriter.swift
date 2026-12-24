@@ -23,9 +23,9 @@ enum EmbeddedLyricsFieldWriter {
             case "flac":
                 result = try rewriteFLAC(operation, at: url)
             case "mp3":
-                result = try rewriteFields(operation, at: url, using: EmbeddedLyricsFieldEditor.editID3)
+                result = try rewriteFields(operation, at: url, format: .mp3, using: EmbeddedLyricsFieldEditor.editID3)
             case "m4a":
-                result = try rewriteFields(operation, at: url, using: ISOBaseMediaLyricsParser.editingOriginals)
+                result = try rewriteFields(operation, at: url, format: .m4a, using: ISOBaseMediaLyricsParser.editingOriginals)
             default:
                 throw EmbeddedMetadataWriterError.unsupportedFormat(fileExtension)
             }
@@ -131,9 +131,7 @@ enum EmbeddedLyricsFieldWriter {
         defer { try? output.close() }
         try output.write(contentsOf: region)
         try input.seek(toOffset: offset)
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
-            try output.write(contentsOf: chunk)
-        }
+        try input.forEachChunk { try output.write(contentsOf: $0) }
         try output.synchronize()
     }
 
@@ -151,24 +149,25 @@ enum EmbeddedLyricsFieldWriter {
     private static func digest(of handle: FileHandle, from offset: UInt64) throws -> [UInt8] {
         try handle.seek(toOffset: offset)
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
+        try handle.forEachChunk { hasher.update(data: $0) }
         return Array(hasher.finalize())
     }
 
     private static func rewriteFields(
         _ operation: EmbeddedLyricsFieldEditor.Operation,
         at url: URL,
+        format: AudioFormat,
         using edit: (Data, EmbeddedLyricsFieldEditor.Operation) -> EmbeddedLyricsFieldEditor.FileEdit?
     ) throws -> EmbeddedLyricsFieldEditor.Result {
-        let original = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard let change = edit(original, operation) else {
-            throw EmbeddedMetadataWriterError.lyricsFieldNotLocated
+        var result: EmbeddedLyricsFieldEditor.Result?
+        try OrderedTagContainer.rewriteTags(at: url, format: format) { original in
+            guard let change = edit(original, operation) else {
+                throw EmbeddedMetadataWriterError.lyricsFieldNotLocated
+            }
+            result = change.result
+            return change.result == .removedOriginals(0) ? nil : change.data
         }
-        if change.result != .removedOriginals(0) {
-            try change.data.write(to: url, options: .atomic)
-        }
-        return change.result
+        guard let result else { throw EmbeddedMetadataWriterError.lyricsFieldNotLocated }
+        return result
     }
 }

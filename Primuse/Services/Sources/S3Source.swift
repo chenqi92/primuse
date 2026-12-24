@@ -460,7 +460,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
                     let handle = try FileHandle(forReadingFrom: localURL)
                     defer { try? handle.close() }
                     while true {
-                        let data = try handle.read(upToCount: 64 * 1024) ?? Data()
+                        let data = try autoreleasepool { try handle.read(upToCount: 64 * 1024) } ?? Data()
                         if data.isEmpty { break }
                         continuation.yield(data)
                     }

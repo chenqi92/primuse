@@ -723,7 +723,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
                     let chunkSize = 64 * 1024 // 64 KB
                     while true {
-                        let data = try handle.read(upToCount: chunkSize) ?? Data()
+                        let data = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
                         if data.isEmpty { break }
                         continuation.yield(data)
                     }
@@ -2147,7 +2147,7 @@ enum InPlaceFileRewrite {
         defer { try? output.close() }
         try output.seek(toOffset: 0)
         var written: Int64 = 0
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+        try input.forEachChunk { chunk in
             if let limit = failAfterBytes, written + Int64(chunk.count) > limit {
                 let room = Int(max(0, limit - written))
                 if room > 0 { try output.write(contentsOf: chunk.prefix(room)) }

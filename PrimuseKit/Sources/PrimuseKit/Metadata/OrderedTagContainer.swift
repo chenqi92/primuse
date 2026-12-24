@@ -385,3 +385,145 @@ public enum OrderedTagContainer {
         }
     }
 }
+
+/// 音频文件里装着标签的那一部分。改标签只在这上面做,音频数据留在盘上:一本有声书、一张整轨无损有几百 MB,
+/// 整个文件放进内存改写要占它的两三倍,手机上会被系统直接结束。
+///
+/// MP3、FLAC 是文件开头的标签加上音频最前面一小段;MP4 是整个文件,只是每个 `mdat` 换成一个空盒子占位
+/// (标签的改写从不移动 `mdat`,见 `OrderedTagContainer.replacing`)。
+public struct AudioTagImage {
+    /// 写回时文件依次由哪几段组成:`tags` 是改好的那一份里的范围,`audio` 是旧文件里的范围。
+    public enum Piece: Equatable, Sendable {
+        case tags(Range<Int>), audio(Range<Int>)
+    }
+
+    /// 标签后面跟着留一小段音频:逐帧计时的歌词要看第一帧有多长(在 64 KB 以内找)。
+    static let leadingAudioBytes = 128 * 1_024
+
+    public let bytes: Data
+    private let audio: [Range<Int>]
+    /// MP4:每个 `mdat` 的占位在 `bytes` 里从哪开始。
+    private let placeholders: [Int]
+    private let isMP4: Bool
+
+    /// 分不出标签在哪(没有标签头、结构不认识)、或者本来就没有多少音频时为 nil,按整个文件处理。
+    public init?(_ file: Data, format: AudioFormat) {
+        guard file.startIndex == 0 else { return nil }
+        switch format {
+        case .mp3, .flac:
+            guard format == .flac || file.starts(with: "ID3".utf8),
+                  let tags = try? OrderedTagContainer.tagSnapshot(in: file, format: format) else { return nil }
+            let kept = tags.count + Self.leadingAudioBytes
+            guard kept < file.count else { return nil }
+            bytes = file.subdata(in: 0..<kept)
+            audio = [kept..<file.count]
+            placeholders = []
+            isMP4 = false
+        case .m4a, .alac:
+            guard let boxes = try? OrderedTagContainer.boxes(file, in: 0..<file.count) else { return nil }
+            var kept = Data()
+            var media: [Range<Int>] = []
+            var starts: [Int] = []
+            for box in boxes {
+                guard box.key == "mdat" else { kept += file[box.range]; continue }
+                // 长度写 0 是「一直到文件末尾」:后面要接东西时得把长度补上,占位的盒子做不到。
+                guard OrderedTagContainer.value(file, box.start, 4) != 0 else { return nil }
+                starts.append(kept.count)
+                kept += OrderedTagContainer.integer(8, bytes: 4) + Data("mdat".utf8)
+                media.append(box.range)
+            }
+            guard !media.isEmpty else { return nil }
+            bytes = kept
+            audio = media
+            placeholders = starts
+            isMP4 = true
+        default: return nil
+        }
+    }
+
+    /// 改好的那一份与留在盘上的音频怎么拼;音频那几处对不上(不该发生)时为 nil。
+    public func pieces(of edited: Data) -> [Piece]? {
+        guard edited.startIndex == 0 else { return nil }
+        guard isMP4 else {
+            guard edited.count >= Self.leadingAudioBytes,
+                  edited.suffix(Self.leadingAudioBytes) == bytes.suffix(Self.leadingAudioBytes) else { return nil }
+            var pieces: [Piece] = [.tags(0..<edited.count)]
+            for range in audio { pieces.append(.audio(range)) }
+            return pieces
+        }
+        guard let boxes = try? OrderedTagContainer.boxes(edited, in: 0..<edited.count) else { return nil }
+        let media = boxes.filter { $0.key == "mdat" }
+        // 音轨里记着每段音频在文件里的绝对位置:`mdat` 挪了地方就放不出声,这样的改动不能照拼。
+        guard media.map(\.start) == placeholders, media.allSatisfy(\.body.isEmpty) else { return nil }
+        var pieces: [Piece] = []
+        var cursor = 0
+        for (box, range) in zip(media, audio) {
+            if cursor < box.start { pieces.append(.tags(cursor..<box.start)) }
+            pieces.append(.audio(range))
+            cursor = box.range.upperBound
+        }
+        if cursor < edited.count { pieces.append(.tags(cursor..<edited.count)) }
+        return pieces
+    }
+}
+
+extension OrderedTagContainer {
+    /// 改文件里的标签:`edit` 拿到的是装着标签的那一部分(见 `AudioTagImage`;分不出来时是整个文件),返回改好的;
+    /// 音频按块从旧文件拷到新文件,写齐了再替换。返回 nil 或者没有变化时不动文件,这里返回 false。
+    @discardableResult
+    public static func rewriteTags(at url: URL, format: AudioFormat, edit: (Data) throws -> Data?) throws -> Bool {
+        let file = try Data(contentsOf: url, options: .mappedIfSafe)
+        if let image = AudioTagImage(file, format: format) {
+            guard let edited = try edit(image.bytes), edited != image.bytes else { return false }
+            if let pieces = image.pieces(of: edited) {
+                try write(pieces, tags: edited, audio: file, replacing: url)
+                return true
+            }
+        }
+        guard let edited = try edit(file), edited != file else { return false }
+        try edited.write(to: url, options: .atomic)
+        return true
+    }
+
+    private static func write(_ pieces: [AudioTagImage.Piece], tags: Data, audio file: Data, replacing url: URL) throws {
+        let temporary = url.deletingLastPathComponent()
+            .appendingPathComponent(".primuse-tag-edit-\(UUID().uuidString)")
+            .appendingPathExtension(url.pathExtension)
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else {
+            // 旁边建不了文件(只读目录、不让新建的挂载盘):交给系统的原子写入,它会另找地方。
+            var whole = Data()
+            for piece in pieces {
+                switch piece {
+                case .tags(let range): whole += tags[range]
+                case .audio(let range): whole += file[range]
+                }
+            }
+            try whole.write(to: url, options: .atomic)
+            return
+        }
+        do {
+            try append(pieces, tags: tags, audio: file, to: temporary)
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            throw error
+        }
+    }
+
+    private static func append(_ pieces: [AudioTagImage.Piece], tags: Data, audio file: Data, to url: URL) throws {
+        let output = try FileHandle(forWritingTo: url)
+        defer { try? output.close() }
+        let chunk = 1 << 20
+        for piece in pieces {
+            switch piece {
+            case .tags(let range):
+                try output.write(contentsOf: tags[range])
+            case .audio(let range):
+                for start in stride(from: range.lowerBound, to: range.upperBound, by: chunk) {
+                    try output.write(contentsOf: file[start..<min(start + chunk, range.upperBound)])
+                }
+            }
+        }
+        try output.synchronize()
+    }
+}

@@ -240,7 +240,7 @@ public final class WiFiTransferSelection: @unchecked Sendable {
                     let output = try FileHandle(forWritingTo: target)
                     defer { try? output.close() }
                     var count: Int64 = 0
-                    while let data = try input.read(upToCount: 64 * 1024), !data.isEmpty {
+                    try input.forEachChunk(ofSize: 64 * 1024) { data in
                         try Task.checkCancellation()
                         count += Int64(data.count)
                         guard count <= file.size else { throw WiFiTransferError.invalidRequest }

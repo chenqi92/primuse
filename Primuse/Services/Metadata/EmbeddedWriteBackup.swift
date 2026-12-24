@@ -1,4 +1,5 @@
 import Foundation
+import PrimuseKit
 
 /// 写入用户音频文件之前先留一份备份，写入或核对失败时把原来的字节放回去。
 /// 备份用文件复制（APFS 上是写时复制，不整份读进内存），放在文件旁边，放不下
@@ -64,9 +65,7 @@ enum EmbeddedWriteBackup {
         let output = try FileHandle(forWritingTo: destination)
         defer { try? output.close() }
         try output.truncate(atOffset: 0)
-        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
-            try output.write(contentsOf: chunk)
-        }
+        try input.forEachChunk { try output.write(contentsOf: $0) }
         try output.synchronize()
     }
 
@@ -75,11 +74,12 @@ enum EmbeddedWriteBackup {
         defer { try? a.close() }
         let b = try FileHandle(forReadingFrom: rhs)
         defer { try? b.close() }
-        while true {
+        var same = true
+        while same, try autoreleasepool(invoking: {
             let left = try a.read(upToCount: 1 << 20) ?? Data()
-            let right = try b.read(upToCount: 1 << 20) ?? Data()
-            if left != right { return false }
-            if left.isEmpty { return true }
-        }
+            same = try left == b.read(upToCount: 1 << 20) ?? Data()
+            return !left.isEmpty
+        }) {}
+        return same
     }
 }

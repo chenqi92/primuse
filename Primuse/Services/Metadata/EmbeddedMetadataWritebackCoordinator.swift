@@ -835,11 +835,7 @@ enum SHA256FileDigest {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var digest = SHA256()
-        while true {
-            let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
-            if data.isEmpty { break }
-            digest.update(data: data)
-        }
+        try handle.forEachChunk { digest.update(data: $0) }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

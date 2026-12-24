@@ -734,11 +734,7 @@ actor SynologyAPI {
             try output.write(contentsOf: Data(
                 "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(quotedName)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8
             ))
-            while true {
-                let chunk = try input.read(upToCount: 1024 * 1024) ?? Data()
-                if chunk.isEmpty { break }
-                try output.write(contentsOf: chunk)
-            }
+            try input.forEachChunk { try output.write(contentsOf: $0) }
             try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
             try input.close()
             try output.close()

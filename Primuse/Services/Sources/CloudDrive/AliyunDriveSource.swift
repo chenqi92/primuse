@@ -547,9 +547,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
         defer { try? handle.close() }
         var digest = Insecure.SHA1()
         var size: Int64 = 0
-        while true {
-            let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
-            if chunk.isEmpty { break }
+        try handle.forEachChunk { chunk in
             digest.update(data: chunk)
             size += Int64(chunk.count)
         }

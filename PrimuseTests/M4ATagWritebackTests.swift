@@ -1,5 +1,7 @@
 import AVFoundation
+import CryptoKit
 import PrimuseKit
+import UIKit
 import XCTest
 @testable import Primuse
 
@@ -162,6 +164,82 @@ final class M4ATagWritebackTests: XCTestCase {
         XCTAssertEqual(av[.iTunesMetadataSongName], "Song")
         XCTAssertEqual(av[.iTunesMetadataArtist], "Artist")
         XCTAssertEqual(av[.iTunesMetadataAlbum], "Album")
+    }
+
+    /// 每毫秒看一次进程占了多少内存，记下最高的一次。
+    private final class FootprintPeak: @unchecked Sendable {
+        private let lock = NSLock()
+        private var top: UInt64 = 0
+        private var running = true
+
+        init() {
+            Thread { [self] in while sample() { usleep(1_000) } }.start()
+        }
+
+        private func sample() -> Bool {
+            let now = MusicLibrary.residencyFootprintBytes() ?? 0
+            lock.lock()
+            defer { lock.unlock() }
+            top = max(top, now)
+            return running
+        }
+
+        func stop() -> UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            running = false
+            return top
+        }
+    }
+
+    /// 有声书动辄几百 MB：换封面、改歌词、读回和算摘要都不把音频放进内存，手机上会被系统直接结束。
+    func testSavingIntoALargeAudiobookDoesNotHoldItInMemory() async throws {
+        let url = try makeFixture()
+        let drawn = await MainActor.run {
+            [UIColor.orange, UIColor.blue].map { color in
+                UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { context in
+                    color.setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+                }.pngData()
+            }
+        }
+        let covers = try drawn.map { try XCTUnwrap($0) }
+        let words = "[00:01.00]Paper boats", edited = "[00:01.00]Paper lanterns"
+        _ = try await EmbeddedMetadataWriter.writeAndVerify(
+            .init(tags: tags(title: "Song", album: "Album"), coverData: covers[0], lyrics: .set(words)), to: url)
+
+        // 后面接一大段空的音频数据（稀疏文件，不占盘）。
+        let size = 192 << 20
+        let file = try FileHandle(forWritingTo: url)
+        let end = try file.seekToEnd()
+        try file.write(contentsOf: withUnsafeBytes(of: UInt32(size).bigEndian) { Data($0) } + Data("mdat".utf8))
+        try file.truncate(atOffset: end + UInt64(size))
+        try file.close()
+
+        let request = EmbeddedLyricsFieldRequest(.replace(text: edited, anchor: words))
+        defer { _ = EmbeddedLyricsFieldReports.take(request.id) }
+        let before = try XCTUnwrap(MusicLibrary.residencyFootprintBytes())
+        let peak = FootprintPeak()
+        let digest: String
+        do {
+            defer { _ = peak.stop() }
+            _ = try await EmbeddedMetadataWriter.writeAndVerify(
+                .init(tags: tags(title: "Renamed", album: "Album"), coverData: covers[1], lyrics: .keep), to: url)
+            _ = try await EmbeddedMetadataWriter.writeAndVerify(
+                .init(tags: nil, coverData: nil, lyrics: .field(request)), to: url)
+            digest = try SHA256FileDigest.hexDigest(at: url)
+        }
+        let added = Int64(peak.stop()) - Int64(before)
+        XCTAssertLessThan(added, Int64(size / 2), "the audio stays on disk")
+
+        let saved = try Data(contentsOf: url, options: .mappedIfSafe)
+        XCTAssertGreaterThan(saved.count, size)
+        XCTAssertEqual(digest, SHA256.hash(data: saved).map { String(format: "%02x", $0) }.joined())
+        XCTAssertEqual(try EmbeddedPictureArchive.pictures(in: saved, format: .m4a).map(\.data), [covers[1]])
+        XCTAssertEqual(try EmbeddedMetadataWriter.currentTags(at: url).title, "Renamed")
+        let read = await FileMetadataReader.read(from: saved, fileExtension: "m4a")
+        XCTAssertEqual(read.lyricsText, edited)
+        XCTAssertEqual(read.coverArtData, covers[1])
     }
 
     func testChangingOnlyTheAlbumKeepsTheTitleAndLeavesNoUppercaseAlbum() async throws {

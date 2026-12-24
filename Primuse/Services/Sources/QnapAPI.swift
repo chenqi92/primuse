@@ -544,9 +544,7 @@ actor QnapAPI {
             try output.write(contentsOf: Data(
                 "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(quotedName)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8
             ))
-            while true {
-                let data = try input.read(upToCount: 1024 * 1024) ?? Data()
-                if data.isEmpty { break }
+            try input.forEachChunk { data in
                 digest.update(data: data)
                 try output.write(contentsOf: data)
             }
