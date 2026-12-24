@@ -100,17 +100,21 @@
       "neutral_globs": ["**/*.md", "Docs/**", "project.yml", "*.xcodeproj/**", "scripts/gate/baselines/**",
                         "scripts/library-scale-baseline.tsv"]
     },
-    "toolbar-environment": {
+    "crash-rule-with-fix": {
       "severity": "warn",
-      "note": "2026-11-27 在 main 上报 2 处（ArtistDetailView 与 PodcastLibraryView 的工具栏读必需的环境对象），修好后改成 error",
+      "words": ["闪退", "崩溃", "卡死", "被系统结束"],
+      "rule_globs": ["scripts/check-crash-patterns.py", "scripts/check-toolbar-environment.py"],
+      "fix": "认得出写法的，在 scripts/check-crash-patterns.py 加一条规则：写明线上案例，配一条该命中、一条不该命中的自检样例，再用它把三端代码扫一遍。认不出写法的（时序、系统内部）靠测试守住，可以不加"
+    },
+    "toolbar-environment": {
+      "severity": "error",
       "optional": true,
-      "script": "scripts/check-toolbar-environment.rb",
-      "command": ["ruby", "-EUTF-8", "{script}"],
-      "requires": ["ruby"],
-      "probe": ["ruby", "-e", "exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new('2.7') ? 0 : 1)"],
-      "probe_reason": "ruby 版本低于 2.7（脚本用到 filter_map；macOS 自带的是 2.6）",
+      "script": "scripts/check-toolbar-environment.py",
+      "command": ["python3", "-I", "{script}"],
+      "requires": ["python3"],
       "inputs": ["Primuse"],
-      "triggers": ["Primuse/**/*.swift", "scripts/check-toolbar-environment.rb"],
+      "triggers": ["Primuse/**/*.swift", "PrimuseTV/**/*.swift", "PrimuseWatch/**/*.swift",
+                   "scripts/check-toolbar-environment.py"],
       "timeout": 300
     },
     "widget-platforms": {

@@ -1,4 +1,4 @@
-"""提交信息与「测试跟着代码走」两条规则。"""
+"""提交信息、「测试跟着代码走」、「修闪退就补规则」三条规则。"""
 import os
 import re
 
@@ -160,6 +160,19 @@ def identity_problems(spec, name, email):
     return []
 
 
+def crash_fix_without_rule(config, message, paths, subject=None):
+    """标题写明修闪退、卡死，改了产品代码，却没有动任何一个检查脚本：提醒把这种写法也写成规则。"""
+    spec = config.rule("crash-rule-with-fix")
+    title = message.strip().split("\n", 1)[0]
+    words = [word for word in spec.get("words", []) if word in title]
+    if not words or any(core.matches_any(path, spec.get("rule_globs", [])) for path in paths):
+        return []
+    if not any(path.endswith(".swift") and not config.is_test(path) for path in paths):
+        return []
+    return [Finding("crash-rule-with-fix", config.severity("crash-rule-with-fix"), None, None,
+                    "修了「%s」，但没有给这种写法补检查规则" % words[0], spec.get("fix", ""), subject=subject)]
+
+
 def check_commits(config, root, spec_range, stream=None):
     """--commits A..B：逐个检查范围里的提交（B 有、A 没有的）。"""
     findings = []
@@ -189,9 +202,18 @@ def check_commits(config, root, spec_range, stream=None):
             for problem, fix in problems:
                 findings.append(Finding("commit-message", config.severity("commit-message"), None, None, problem, fix,
                                         subject=subject))
-        if config.enabled("tests-with-code") and not is_merge and not override:
-            changed = core.git_text(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", rev).split("\0")
-            only, tests = test_only(config, [p for p in changed if p])
+        if is_merge:
+            continue
+        changed = core.git_text(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", rev).split("\0")
+        changed = [path for path in changed if path]
+        if config.enabled("tests-with-code") and not override:
+            only, tests = test_only(config, changed)
             if only:
                 findings.append(tests_with_code_finding(config, tests, subject=subject))
+        if config.enabled("crash-rule-with-fix"):
+            reminders = crash_fix_without_rule(config, message, changed, subject=subject)
+            # 这条规则出现之前的提交不追究。
+            if reminders and "crash-rule-with-fix" in core.git_text(
+                    root, "show", "%s:scripts/gate/gate.config.json" % rev, check=False):
+                findings += reminders
     return findings, revs

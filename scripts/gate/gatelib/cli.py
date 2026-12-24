@@ -132,9 +132,9 @@ def static_run(config, root, mode, args, report, range_spec=None):
 
 def commits_run(config, root, range_spec, report, only=None):
     wanted = set(only.split(",")) if only else None
-    if wanted is not None and not wanted & {"commit-message", "tests-with-code"}:
+    if wanted is not None and not wanted & {"commit-message", "tests-with-code", "crash-rule-with-fix"}:
         return "提交 0 个"
-    for rule_id in ("commit-message", "tests-with-code"):
+    for rule_id in ("commit-message", "tests-with-code", "crash-rule-with-fix"):
         if config.enabled(rule_id):
             report.ran.append((rule_id, config.severity(rule_id)))
     findings, revs = commits.check_commits(config, root, range_spec)
@@ -158,6 +158,10 @@ def commit_msg_run(config, root, path, report):
     for problem, fix in commits.check_message(text, config.rule("commit-message"), is_merge):
         report.add([core.Finding("commit-message", config.severity("commit-message"), None, None, problem, fix,
                                  subject="提交信息")])
+    if not is_merge and core.is_git_repo(root) and config.enabled("crash-rule-with-fix"):
+        report.ran.append(("crash-rule-with-fix", config.severity("crash-rule-with-fix")))
+        paths = [change.path for change in core.staged_changes(root)]
+        report.add(commits.crash_fix_without_rule(config, text, paths, subject="提交信息"))
     return "提交信息"
 
 
@@ -286,7 +290,8 @@ def main(argv, stdin=None, stdout=None):
     root = os.path.abspath(args.root) if args.root else config.tool_root
     if args.list_rules:
         for info in rules.REGISTRY + [rules.RuleInfo("commit-message", "提交信息一行、不超长、不带 AI 署名", "message", None, ()),
-                                      rules.RuleInfo("tests-with-code", "不提交只改测试的提交", "message", None, ())]:
+                                      rules.RuleInfo("tests-with-code", "不提交只改测试的提交", "message", None, ()),
+                                      rules.RuleInfo("crash-rule-with-fix", "修闪退、卡死时一起补检查规则", "message", None, ())]:
             spec = config.rule(info.id)
             state = "关" if not config.enabled(info.id) else config.severity_label(info.id)
             optional = "，可选" if spec.get("optional") else ""

@@ -873,7 +873,7 @@ def _external_rule(rule_id, title):
     return check
 
 
-_external_rule("toolbar-environment", "工具栏里的视图不读必需的 @Environment 对象（scripts/check-toolbar-environment.rb）")
+_external_rule("toolbar-environment", "工具栏里的视图不读必需的 @Environment 对象（scripts/check-toolbar-environment.py）")
 _external_rule("widget-platforms", "小组件平台、App Intents 与重新生成的工程逐字节一致（scripts/check-widget-platforms.rb，需要构建机）")
 _external_rule("branding", "品牌名与备用名称（scripts/check-branding.sh，需要 PlistBuddy）")
 _external_rule("localization-full", "完整的本地化检查（scripts/check-localizations.rb，需要 plutil）")

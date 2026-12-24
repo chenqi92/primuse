@@ -185,7 +185,8 @@
 | `localization` | 第 9 节规则 1：16 种语言的键与占位符一致 | 错误 | 无 |
 | `baseline-integrity` | 第 2 节规则 5：基线只许收紧 | 错误 | 无 |
 | `commit-message`、`tests-with-code` | 第 8 节规则 4、6 | 错误 | 无 |
-| `toolbar-environment`、`widget-platforms`、`branding`、`localization-full` | 原有的 Ruby 与 shell 检查，有解释器和工具时才跑 | 错误（可选） | 无 |
+| `toolbar-environment` | 工具栏里的视图（连同拆到同一类型成员里的菜单内容）不读必需的 `@Environment(模型.self)`，由调用方传入；工具栏先算尺寸，那时环境还没传到，读了就终止进程 | 错误 | 无 |
+| `widget-platforms`、`branding`、`localization-full` | 原有的 Ruby 与 shell 检查，有解释器和工具时才跑 | 错误（可选） | 无 |
 
 - 钩子：`sh scripts/install-git-hooks.sh` 把本检出的 `core.hooksPath` 设为 `scripts/git-hooks`（pre-commit、commit-msg、pre-push）。钩子只读文件；被拦下时修代码，不用 `--no-verify`。
 - 基线：现有违规按文件（`@Observable` 按类）记数，只许减少。命中变少后用 `--update-baseline` 收紧并随代码提交。放宽要仓库所有者在 main 上加 `--allow-growth "理由"`，理由以 `# 放宽：` 开头记在基线文件里；拉取请求里的放宽一律不通过。改名的大文件要同时运行 `--update-baseline` 让基线跟着改名。

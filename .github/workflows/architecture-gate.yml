@@ -88,7 +88,6 @@ jobs:
             echo "strict=$strict"
           } >> "$GITHUB_OUTPUT"
           python3 --version
-          ruby --version || echo "没有 ruby：toolbar-environment 会跳过（它是可选检查）"
 
       - name: 静态规则
         if: steps.prepare.outcome == 'success' && steps.prepare.outputs.skip != 'true'

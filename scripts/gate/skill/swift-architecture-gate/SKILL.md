@@ -47,6 +47,7 @@ Project paths, thresholds and severities live in `scripts/gate/gate.config.json`
 | `localization` | Add the key to every language with matching specifiers (`%@`, `%lld`, positional `%1$@` allowed). |
 | `baseline-integrity` | Revert the baseline change and fix the code. |
 | `tests-with-code` | Fold the test into the related code commit. The override environment variable named in the finding is for the owner's rare exceptions only. |
+| `crash-rule-with-fix` | The commit title says it fixes a crash or a freeze, but no checker script changed. Add a rule to `scripts/check-crash-patterns.py` with the incident and two self-test samples, then sweep all targets with it. A warning only: timing or system-internal causes that have no recognisable source pattern are kept by a test instead. |
 | `commit-message` | Rewrite the message (`git commit --amend`, or `git rebase -i` for older commits before pushing). |
 
 If a finding looks wrong (a false positive), report it with the file and line instead of working around it.

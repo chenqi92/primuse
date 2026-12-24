@@ -579,6 +579,21 @@ def test_tests_with_code(t):
     t.check("tests-with-code", "提示里写明环境变量", len(blocked) == 1 and variable in blocked[0].fix)
 
 
+def test_crash_rule_with_fix(t):
+    script = t.config.rule("crash-rule-with-fix")["rule_globs"][0]
+    cases = [
+        ("修了闪退没补规则", "修复切回前台时闪退的问题", ["App/A.swift"], 1),
+        ("修了卡死没补规则", "修复大曲库扫描时卡死的问题 refs #1\n\n补一句。", ["App/A.swift", "AppTests/ATests.swift"], 1),
+        ("同一个提交里补了规则", "修复切回前台时闪退的问题", ["App/A.swift", script], 0),
+        ("只在正文里提到闪退", "首页卡片改由 App 停到整格\n\n避免闪退。", ["App/A.swift"], 0),
+        ("没改产品代码", "说明怎么上报闪退", ["Docs/notes.md", "AppTests/ATests.swift"], 0),
+        ("普通改动", "调整播放页按钮间距", ["App/A.swift"], 0),
+    ]
+    for label, message, paths, expected in cases:
+        found = commits.crash_fix_without_rule(t.config, message, paths)
+        t.check("crash-rule-with-fix", label, len(found) == expected and all(f.fix for f in found))
+
+
 def test_plumbing(t):
     finding = core.Finding("file-size", "error", "A,b.swift", 3, "第一行\n50% 第二行", "改法")
     annotation = core.github_annotation(finding)
@@ -633,13 +648,14 @@ def test_external(t):
             with open(os.path.join(directory, "scripts", "utf8.rb"), "w", encoding="utf-8") as handle:
                 handle.write('abort unless File.read("README.md").scan(/./) == ["歌", "曲"]\n')
             with patch.dict(os.environ, LANG="C", LC_ALL="C"):
-                for rule_id in ("widget-platforms", "localization-full", "toolbar-environment"):
+                for rule_id in ("widget-platforms", "localization-full"):
                     command = t.config.rule(rule_id)["command"]
                     config.data["rules"][rule_id] = dict(base, script="scripts/utf8.rb", command=command, requires=["ruby"])
                     ctx = rules.Context(config, core.WorkTree(directory, use_git=False), "all")
                     findings = rules.run_external(ctx, rule_id)
                     t.check("external", rule_id + " 在 C 区域设置下读取中文", not findings,
                             findings[0].message if findings else "")
+        test_toolbar_environment(t)
         # CI 里关卡代码（基准分支那份）和被检查的树不在一处：脚本要按自己的位置找到被检查的树。
         tool = tempfile.mkdtemp(prefix="gate-selftest-tool-")
         try:
@@ -654,6 +670,43 @@ def test_external(t):
             shutil.rmtree(tool, ignore_errors=True)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
+
+
+TOOLBAR_SAMPLE = """struct Page: View {
+    @Environment(Library.self) private var library
+    var body: some View {
+        List {}.toolbar { ToolbarItem { Menu { %s } label: { Text(verbatim: "}") } } }
+    }
+    private var moreMenu: some View { Category(%s) }
+}
+struct Category: View {
+    %s
+    var body: some View { Text(library.name) }
+}
+"""
+
+
+def test_toolbar_environment(t):
+    """工具栏检查：直接构造、经同类型成员拆出去的都要报；当参数传入、可选读取、弹窗里的不报。"""
+    import shutil
+    import tempfile
+    read, value = "@Environment(Library.self) private var library", "let library: Library"
+    cases = [("直接构造", ("Category()", "", read), 1), ("经同类型的成员", ("moreMenu", "", read), 1),
+             ("前面没有点号的 toolbar", ("Category()", "", read), 1),
+             ("当参数传入", ("moreMenu", "library: library", value), 0), ("可选读取", ("moreMenu", "", read + ": Library?"), 0),
+             ("弹窗里的内容", ("Text(name).sheet(isPresented: $shown, onDismiss: { done() }) { Category() }", "", read), 0)]
+    for label, parts, expected in cases:
+        directory = tempfile.mkdtemp(prefix="gate-selftest-toolbar-")
+        try:
+            os.makedirs(os.path.join(directory, "Primuse"))
+            with open(os.path.join(directory, "Primuse", "Page.swift"), "w", encoding="utf-8") as handle:
+                sample = TOOLBAR_SAMPLE % parts
+                handle.write(sample.replace("List {}.toolbar", "toolbar") if "没有点号" in label else sample)
+            findings = rules.run_external(rules.Context(t.config, core.WorkTree(directory, use_git=False), "all"), "toolbar-environment")
+            ok = len(findings) == expected and (not findings or "Category" in findings[0].message)
+            t.check("external", "工具栏读环境对象：" + label, ok, findings[0].message if findings else "")
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 def test_git_trees(t):
@@ -685,7 +738,8 @@ def run(real_config, out):
     config = sample_config(real_config)
     runner = Runner(config, out)
     for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_mac_window_chrome, test_project_file,
-                 test_release_notes, test_localization, test_baseline_integrity, test_commit_message, test_tests_with_code, test_external,
+                 test_release_notes, test_localization, test_baseline_integrity, test_commit_message, test_tests_with_code, test_crash_rule_with_fix,
+                 test_external,
                  test_plumbing, test_git_trees):
         try:
             test(runner)
