@@ -80,6 +80,17 @@ extension SearchView {
         )
     }
 
+    func retryServerSearch() {
+        noteTappedRowBecomesServerHits()
+        performServerSearch(query: searchText)
+    }
+
+    /// 点过的「打开服务器搜索」「重试」这一行先变成转圈，再原地换成服务器搜到的歌，一点就播；多久搜到不一定，到了再说一次。
+    private func noteTappedRowBecomesServerHits() {
+        TapTargetReplacement.note(reusesTappedView: true)
+        serverSearch.onNextHits = { TapTargetReplacement.note() }
+    }
+
     func enableAndRunServerSearch() {
         let nextOverrides = ServerSearchFeatureSettings.enablingAllSearchableSources(
             for: sourcesStore.sources,
@@ -87,6 +98,7 @@ extension SearchView {
         )
         serverSearchSourceOverrides = nextOverrides
         serverSearchEnabled = true
+        noteTappedRowBecomesServerHits()
         guard isUnscopedSearch, hasSearchableServerSource else { return }
         serverSearch.search(
             query: searchText,
@@ -139,12 +151,10 @@ extension SearchView {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                         Spacer(minLength: 8)
-                        Button("retry") {
-                            performServerSearch(query: searchText)
-                        }
-                        .font(.caption.weight(.medium))
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        Button("retry", action: retryServerSearch)
+                            .font(.caption.weight(.medium))
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                     }
                     .padding(.vertical, 4)
                 } else {
@@ -464,12 +474,10 @@ extension SearchView {
                 .foregroundStyle(PMColor.textMuted)
                 .lineLimit(2)
             Spacer(minLength: 8)
-            Button("retry") {
-                performServerSearch(query: searchText)
-            }
-            .font(.system(size: 11.5, weight: .medium))
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            Button("retry", action: retryServerSearch)
+                .font(.system(size: 11.5, weight: .medium))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

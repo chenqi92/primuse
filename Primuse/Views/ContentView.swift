@@ -2597,9 +2597,9 @@ struct ContentView: View {
     }
 
     private func openLibraryDeepLink(_ link: LibraryDeepLink) {
+        TapTargetReplacement.note() // 首页的资料库卡片、播放页的专辑和歌手换到资料库里的一页,那里一点就播。
         selectTab(1)
-        if navigationMode == .minimal,
-           let section = MinimalNavigationPolicy.section(for: link) {
+        if navigationMode == .minimal, let section = MinimalNavigationPolicy.section(for: link) {
             minimalLibrarySection = section
             sidebarSelection = SidebarItem.libraryChild(for: section)
         } else {

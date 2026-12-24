@@ -63,6 +63,38 @@ struct ServerSongSearchTests {
         #expect(await fastConnector.recordedQueries == ["fresh"])
     }
 
+    @Test("Service announces the first hits that replace the tapped row, once")
+    @MainActor
+    func serviceAnnouncesNextHitsOnce() async throws {
+        let source = MusicSource(id: "src-1", name: "Navidrome", type: .navidrome, isEnabled: true)
+        let empty = StubSearchingConnector(sourceID: "src-1", result: .success([]))
+        let found = StubSearchingConnector(sourceID: "src-1", result: .success([
+            makeSong(id: "remote-1", sourceID: "src-1", path: "/songs/1.flac", title: "Fresh One"),
+        ]))
+        let service = ServerSongSearchService(debounce: .zero, perSourceLimit: 10, perSourceTimeout: .seconds(2))
+        @MainActor func search(_ query: String, _ connector: StubSearchingConnector) async throws {
+            service.search(query: query, sources: [source], connectorProvider: { _ in connector }, isLocalSongIndexed: { _ in false })
+            try await waitUntil { service.hasCompletedQuery && !service.isSearching }
+        }
+        let announced = LockedBox<[Int]>([])
+        service.onNextHits = { [weak service] in
+            let count = service?.hits.count ?? 0
+            announced.withLock { $0.append(count) }
+        }
+
+        try await search("nothing", empty)
+        #expect(announced.value.isEmpty)
+        try await search("fresh", found)
+        #expect(announced.value == [1])
+        try await search("again", found)
+        #expect(announced.value == [1])
+
+        service.onNextHits = { announced.withLock { $0.append(0) } }
+        service.clear()
+        try await search("after clear", found)
+        #expect(announced.value == [1])
+    }
+
     @Test("Service isolates stalled servers with per-source timeout")
     @MainActor
     func serviceTimeoutsDoNotBlockHealthySources() async throws {

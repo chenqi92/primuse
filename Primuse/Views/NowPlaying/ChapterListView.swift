@@ -180,6 +180,8 @@ struct SpokenWordContentsView: View {
         }
         .onChange(of: requestedTab.wrappedValue) { _, _ in applyRequestedTab() }
         .onAppear {
+            // 盖住了点开它的那个按钮:紧跟着落在原处的那一下不跳章节、不跳书签。
+            TapTargetReplacement.note()
             if tab == .contents { tab = defaultTab }
             applyRequestedTab()
         }

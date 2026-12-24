@@ -97,7 +97,11 @@ struct QueueStyleButton: View {
         let title: LocalizedStringKey = rack ? "song_list_layout_list" : "queue_record_rack"
         let symbol = rack ? "list.bullet" : "rectangle.stack"
         Button {
-            tapGuard.perform { rack.toggle() }
+            tapGuard.perform {
+                rack.toggle()
+                // 换样式时整张弹出页重建,这颗键在原处换了一个新的:马上再点一下是切回去。
+                FollowUpTapRecognizer.tappedControlStays()
+            }
         } label: {
             if showsTitle {
                 Label(title, systemImage: symbol)
@@ -217,8 +221,10 @@ private struct QueueRackBrowser: View {
         .onChange(of: size) { _, _ in
             if !scrolling { center(focused, animated: false) }
         }
-        .onChange(of: parks) { _, parks in
-            if parks { center(order.current, animated: false) }
+        .onChange(of: parks, initial: true) { wasParked, parks in
+            guard !wasParked else { return }
+            // 刚出现时和列表一样(`QueueParkingReposition`):紧跟着落在队列键原处的那一下不切歌。
+            if parks { center(order.current, animated: false) } else { TapTargetReplacement.note() }
         }
     }
 

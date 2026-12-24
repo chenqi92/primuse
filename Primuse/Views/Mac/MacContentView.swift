@@ -316,7 +316,7 @@ struct MacContentView: View {
                                 isQueueShown: queuePresented, onToggleQueue: {
                                     pmWithAnimation(.panel) {
                                         queuePresented.toggle()
-                                        if queuePresented { showsRecommendationsPanel = false }
+                                        if queuePresented { showsRecommendationsPanel = false; TapTargetReplacement.note() } // 队列从右边挤进来,按钮原处成了队列里的歌:双击的第二下不切歌。
                                     }
                                 },
                                 hostIsFullScreen: isWindowFullScreen,

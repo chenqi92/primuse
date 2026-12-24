@@ -14,6 +14,8 @@ final class ServerSongSearchService {
     private(set) var failedSourceCount = 0
     private(set) var searchedSourceCount = 0
     private(set) var lastErrorMessage: String? = nil
+    /// 服务器的结果一摆上来就叫,叫过就清掉。点了「打开服务器搜索」「重试」的人,那一行原地换成了歌。
+    @ObservationIgnored var onNextHits: (@MainActor () -> Void)?
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var generation: UInt64 = 0
@@ -50,6 +52,7 @@ extension ServerSongSearchService {
         searchedSourceCount = 0
         lastErrorMessage = nil
         activeSourceIDs = []
+        onNextHits = nil
     }
 
     func search(
@@ -272,6 +275,10 @@ extension ServerSongSearchService {
         )
         self.failedSourceCount = outcome.failedCount
         self.lastErrorMessage = outcome.firstErrorMessage
+        if let announce = onNextHits, !hits.isEmpty || !albumHits.isEmpty {
+            onNextHits = nil
+            announce()
+        }
     }
 
     func fetchAlbumSongs(

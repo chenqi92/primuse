@@ -187,6 +187,11 @@ private final class SongRowPressRecognizer: UIGestureRecognizer {
             abandon()
             return
         }
+        // 刚点开这一页又补的那一下不会开播,也不出按下的样子和轻震。
+        if FollowUpTapRecognizer.isHoldingTap(in: view.window) {
+            state = .failed
+            return
+        }
         if trailingExclusion > 0, rowWidth > trailingExclusion,
            let local = localPoint?(), local.x > rowWidth - trailingExclusion {
             state = .failed

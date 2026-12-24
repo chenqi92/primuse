@@ -920,6 +920,19 @@ struct SearchView: View {
             || (showsSpace(.ambient) && !ambientHits.isEmpty)
     }
 
+    /// 屏幕上这一批结果：换了词就变；曲库里没有这首时，过一会才从 Apple Music、服务器这些地方搜到，也算刚摆上来。
+    private var landedResults: LandedResults {
+        LandedResults(query: renderedQuery, arrivedLater: searchResults.isEmpty && (
+            visibleAppleMusicResultCount > 0 || visibleServerSearchTotalCount > 0 || !visibleSemanticResults.isEmpty
+                || !radioHits.isEmpty || !bookHits.isEmpty || !ambientHits.isEmpty
+        ))
+    }
+
+    private struct LandedResults: Equatable {
+        let query: String
+        let arrivedLater: Bool
+    }
+
     /// 「全部」页里电台、有声各露几条。
     private func spacePreviewLimit(columns: Int = 1) -> Int {
         let columns = max(columns, 1)
@@ -1314,9 +1327,10 @@ struct SearchView: View {
             orderedIDs: { selectableSongIDs },
             resolve: { library.song(id: $0) }
         )
-        .onChange(of: renderedQuery) { _, _ in
-            // 换了一轮结果，之前选中的歌多半已经不在屏幕上了。
+        .onChange(of: landedResults) { _, landed in
+            // 换了一轮结果，之前选中的歌多半已经不在屏幕上了；冲着历史、建议点的第二下也不该播刚出来的歌。
             selection.prune(to: Set(selectableSongIDs))
+            if !landed.query.isEmpty { TapTargetReplacement.note() }
         }
         .onChange(of: semanticResults.map(\.id)) { _, _ in
             selection.prune(to: Set(selectableSongIDs))
@@ -1517,7 +1531,6 @@ struct SearchView: View {
         Task { @MainActor in isSearchFieldPresented = true }
     }
 
-    #if os(iOS)
     private var startupSearch: LibraryStartupSearchResults? {
         guard !library.isReady else { return nil }
         let matches = scope == nil && renderedQuery == searchText ? searchResults : []
@@ -1525,29 +1538,20 @@ struct SearchView: View {
             playResolvedSong(current, lyricsHint: match.lyricSnippet, matchKind: match.matchKind)
         }
     }
-    #endif
 
     private var iosSearchContent: some View {
         VStack(spacing: 0) {
-            #if os(iOS)
             if let scope {
                 // 与范围菜单里选「全局搜索」走同一条路: 不带动画, 结果表整批换掉。
-                SearchScopeCard(scope: scope) { self.scope = nil }
+                SearchScopeCard(scope: scope) { self.scope = nil; TapTargetReplacement.note() }
                     .padding(.horizontal, 16)
                     .padding(.vertical, heightClass.value(10, compact: 4))
             }
             if library.isUsable, resultDisplayMode == .tabs, !searchText.isEmpty, !resultTabLayout.sections.isEmpty {
                 resultTabs
             }
-            #endif
-            Group {
-                #if os(iOS)
-                LibraryReadyContent(startupSearch: startupSearch, readiness: .catalog) {
-                    iosSearchResults
-                }
-                #else
+            LibraryReadyContent(startupSearch: startupSearch, readiness: .catalog) {
                 iosSearchResults
-                #endif
             }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // 一滑结果就收起键盘，搜索词留在框里，点搜索框再弹出来。
@@ -1718,18 +1722,12 @@ struct SearchView: View {
                     ) { performSearch(query: searchText) }
                         .pmAppearFade(.contentAppear)
                 }
-            } else {
-                #if os(iOS)
-                if focusedResultSection == .albums {
-                    SearchAlbumResultsGrid(albums: matchingAlbums, intelligentRecommendationIDs: intelligentAlbumIDs) { album in
-                        resultActions(.album(album.id))
-                    }
-                } else {
-                    searchResultsView
+            } else if focusedResultSection == .albums {
+                SearchAlbumResultsGrid(albums: matchingAlbums, intelligentRecommendationIDs: intelligentAlbumIDs) { album in
+                    resultActions(.album(album.id))
                 }
-                #else
+            } else {
                 searchResultsView
-                #endif
             }
         }
     }
@@ -1770,6 +1768,7 @@ struct SearchView: View {
         .onSubmit(of: .search) { addRecentSearch(searchText) }
         .onChange(of: macResultFilter) { _, _ in
             selection.prune(to: Set(selectableSongIDs))
+            TapTargetReplacement.note() // 「查看全部」原地换成歌曲列表，双击的第二下不播。
         }
         .onChange(of: appleMusicSearchEnabled) { _, isEnabled in
             if !isEnabled, macResultFilter == .appleMusic {
