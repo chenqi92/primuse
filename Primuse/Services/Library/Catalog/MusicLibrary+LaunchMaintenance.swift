@@ -28,6 +28,32 @@ extension MusicLibrary {
         #endif
     }
 
+    /// 旧版本存下的快照里,有歌手图候选的源带着「每首歌 → 所在目录」的整张表,装载后一直常驻、每次整份保存都重编一遍。
+    /// 装载时只留够得着歌手图的那些,歌手图不变。返回删掉东西没有:删过就不设保存基线,
+    /// 整份重写一次(`saveTrimmedArtistArtwork`),文件跟着变小。
+    nonisolated static func dropUnresolvableArtistArtworkRows(in snapshot: inout Snapshot) -> Bool {
+        #if os(tvOS)
+        // 电视之后会把只扫一个目录的结果并进来(`merging`),那时要用整张表。
+        return false
+        #else
+        guard let catalogs = snapshot.automaticArtistArtworkCatalogs else { return false }
+        let compact = catalogs.map { $0.keepingOnlyResolvable() }
+        let before = catalogs.reduce(0) { $0 + $1.residentRowCount }
+        let after = compact.reduce(0) { $0 + $1.residentRowCount }
+        guard after < before else { return false }
+        snapshot.automaticArtistArtworkCatalogs = compact
+        plog("🧠 artist artwork folders trimmed on load rows=\(before)->\(after)")
+        return true
+        #endif
+    }
+
+    /// 装载时删过的那份存回去一次,不然每次打开都要重新读整张大表再删。等启动忙完再写;还在准备时到点的,发布之后补写。
+    func saveTrimmedArtistArtwork() {
+        guard !persistenceBlockedByCorruption else { return }
+        portableSnapshotNeedsInitialWrite = true
+        persistSnapshot(after: 30, marksMutation: false)
+    }
+
     /// 进后台时排上的一次维护计时:记下排上的时刻与要等多久,到点时判断中间进程有没有被挂起过。
     struct BackgroundMaintenanceTimer: Sendable {
         let armedAt: ContinuousClock.Instant

@@ -6192,13 +6192,8 @@ extension ScanService {
                 let catalog = await Task.detached(priority: .utility) {
                     let job = HeavyJobLedger.begin("scan.artistArtwork")
                     defer { HeavyJobLedger.end(job) }
-                    let built = SourceArtistArtworkCatalog(sourceID: source.id, index: syncState.index)
-                    // 这是整源替换。整份索引里一张歌手图候选都没有时(服务器源的层级里只有歌名,
-                    // 永远如此)引用必然为空, 每首歌的上级目录表用不上: 存一份空的,
-                    // 45 万首时省下约 40MB 常驻。
-                    return built.candidatesByDirectory.isEmpty
-                        ? SourceArtistArtworkCatalog(sourceID: source.id, index: SourceSyncIndex())
-                        : built
+                    // 这是整源替换, 只留够得着歌手图的歌与目录: 一张候选都没有时(服务器源大多如此)整份是空的。
+                    return SourceArtistArtworkCatalog.resolvable(sourceID: source.id, index: syncState.index)
                 }.value
                 guard fence() else { throw CancellationError() }
                 if Self.artistArtworkCatalogNeedsUpdate(

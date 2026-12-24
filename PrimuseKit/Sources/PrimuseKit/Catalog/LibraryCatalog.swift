@@ -158,7 +158,9 @@ public final class LibraryCatalog: @unchecked Sendable {
         reader = pool
         frozenFrom = nil
         try pool.writeWithoutTransaction { db in
-            try db.execute(sql: "PRAGMA synchronous = FULL")
+            // 打开多半在主线程上:上次留下几百 MB 日志时,这里随便提交一笔小改动就会顺手把整个日志写回库文件。
+            // 打开期间先不做,交给打开之后的第一笔写入(在目录自己的工作队列上)。
+            try db.execute(sql: "PRAGMA synchronous = FULL; PRAGMA wal_autocheckpoint = 0")
         }
         var migrator = DatabaseMigrator()
         LibraryCatalogSchema.registerMigrations(in: &migrator)
@@ -227,6 +229,7 @@ public final class LibraryCatalog: @unchecked Sendable {
             try LibraryCatalogSchema.ensureAlbumVersionColumn(in: db)
             return dropped
         }
+        try pool.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_autocheckpoint = 1000") }
     }
 
     private init(frozenFrom base: LibraryCatalog, snapshot: DatabaseSnapshotPool) {

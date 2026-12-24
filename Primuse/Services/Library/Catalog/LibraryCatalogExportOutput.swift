@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 整库快照(带歌)编出来之后放在哪(DL3)。以前攒在一份内存里的 `Data`:5.5 万首约 49 MB,iCloud 上传整理、压缩、
 /// 网络往返的整段时间里都握着,App 在这期间被挂起就带着它挂起(真机第 5 轮:放掉模型之后的后台上传,malloc 在用的
@@ -18,6 +19,8 @@ final class LibraryCatalogExportOutput {
     /// 测试:写进文件的字节超过这么多时让写入失败(像磁盘满了);`failsReadBackForTesting` 再让读回也失败。
     nonisolated(unsafe) static var failsWritesBeyondBytesForTesting: Int?
     nonisolated(unsafe) static var failsReadBackForTesting = false
+    /// 测试:这个进程经这里写进文件的字节总数。
+    static let fileBytesForTesting = OSAllocatedUnfairLock(initialState: 0)
     #endif
 
     /// 文件写不下去、写过的又读不回来:这一份已经缺了开头,`finish()` 报错,不交出残缺的快照。
@@ -122,6 +125,9 @@ final class LibraryCatalogExportOutput {
             #endif
             try handle.write(contentsOf: bytes)
             written += bytes.count
+            #if DEBUG
+            Self.fileBytesForTesting.withLock { $0 += bytes.count }
+            #endif
         } catch {
             // 写不下去:写过的读回内存,这一块接上,后面照内存那样接着编。
             plog("☁️ whole-library export: the temporary file stopped accepting writes (\(error)); continuing in memory")

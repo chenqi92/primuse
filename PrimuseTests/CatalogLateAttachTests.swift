@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PrimuseKit
+import SQLite3
 import XCTest
 @testable import Primuse
 
@@ -144,12 +145,13 @@ extension LibraryCatalogMirrorTests {
 
     /// 目录备好、索引都维护完了的镜像;`rest` 是在后台时每两批之间要歇的秒数。
     private func makeRestingMirror(
-        background: InteractionFlag, rest: @escaping @Sendable (BackgroundCPUPacer) -> TimeInterval
+        background: InteractionFlag, frozenLogLimit: Int64 = .max, rest: @escaping @Sendable (BackgroundCPUPacer) -> TimeInterval
     ) async throws -> (mirror: LibraryCatalogMirror, pending: LibraryPendingSongWrites, catalog: LibraryCatalog) {
         let pending = LibraryPendingSongWrites()
         var environment = LibraryCatalogMirrorEnvironment(catalogURL: catalogURL, storeURL: storeURL)
         environment.isAppInBackground = { background.isSet }
         environment.backgroundRest = rest
+        environment.frozenLogLimitBytes = frozenLogLimit
         let mirror = closingInTearDown(LibraryCatalogMirror(environment: environment, pendingWrites: pending))
         let catalog = try LibraryCatalog(path: catalogURL.path)
         _ = try catalog.apply(upserts: Self.makeSongs(40))
@@ -203,6 +205,28 @@ extension LibraryCatalogMirrorTests {
         XCTAssertTrue(try catalog.groupingRebuildInProgress, "the next launch goes on from the last batch")
     }
 
+    /// 读者读着冻结视图时日志收不回来:日志已经过大,重建途中排进来的写入不再打断它,先做完、解冻,再写。
+    func testARebuildWithAnOversizedLogFinishesBeforeTheQueuedWrites() async throws {
+        let background = InteractionFlag()
+        let (mirror, pending, catalog) = try await makeRestingMirror(background: background, frozenLogLimit: 0) { _ in 0.2 }
+        background.set(true)
+        var inputs = Self.defaultInputs
+        inputs.grouping = LibraryGroupingConfiguration(unknownArtist: "Unknown Artist", genreSeparators: [.slash])
+        mirror.updateInputs(inputs)
+        try await waitForRests(1, mirror)
+
+        let song = Self.makeSongs(1, prefix: "queued")[0]
+        let seq = try XCTUnwrap(pending.record(upserts: [song]))
+        mirror.enqueueAuthoritativeApply(upserts: [song], deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        let landed = await pending.waitUntilAcknowledged(through: seq, timeout: .seconds(60))
+        XCTAssertTrue(landed)
+        XCTAssertEqual(mirror.statistics.groupingRebuilds, 1, "the rebuild was finished, not interrupted")
+        XCTAssertFalse(mirror.readsAreFrozen, "the log is no longer pinned")
+        XCTAssertEqual(catalog.groupingConfiguration, inputs.grouping)
+        XCTAssertEqual(try catalog.songCount(.everything), 41)
+        await mirror.stop()
+    }
+
     /// 没歇够就被叫醒的不重新起算,欠着的下一次补上;歇够了才重新起算。
     func testARestCutShortIsOwedToTheNextOne() async throws {
         let background = InteractionFlag()
@@ -224,6 +248,7 @@ extension LibraryCatalogMirrorTests {
         XCTAssertEqual(mirror.statistics.backgroundRests, 4, "idle maintenance rests too")
         await mirror.stop()
     }
+
     /// 建索引的途中在后台歇着,写事务是开着的:有线程停着等目录、或者主线程停在写连接上时,马上建完让出来。
     /// 每次都要歇十分钟:叫不醒的话,主线程就停在这里十分钟。
     func testAnIndexBuildRestingInTheBackgroundGoesOnWhenTheMainThreadWaits() async throws {
@@ -307,4 +332,42 @@ extension LibraryCatalogMirrorTests {
         await mirror.stop()
     }
 
+    // MARK: - Truncating the write-ahead log
+
+    /// 日志被读者钉着,整理正在等它放手时来了写入:整理马上收手,主线程上的同步冲洗不用陪着等满那几秒。
+    func testAWriteDoesNotWaitWhileTheLogTruncationWaitsForAReader() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.isLowPowerModeEnabled, "the truncation is skipped in Low Power Mode")
+        let (mirror, pending, catalog) = try await makeRestingMirror(background: InteractionFlag()) { _ in 0 }
+        let reader = try catalog.frozenView()
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(catalogURL.path, &handle), SQLITE_OK)
+        sqlite3_busy_timeout(handle, 5_000)
+        XCTAssertEqual(sqlite3_exec(handle, """
+            CREATE TABLE scratch (payload BLOB NOT NULL);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 70)
+            INSERT INTO scratch SELECT zeroblob(1000000) FROM n;
+            """, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(handle)
+        XCTAssertGreaterThan(catalog.writeAheadLogBytes, SQLiteDiskReclaim.walLimitBytes)
+
+        let finished = InteractionFlag()
+        mirror.workQueue.async {
+            mirror.runWriteAheadLogMaintenance(catalog: catalog, now: Date().addingTimeInterval(600))
+            finished.set()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(finished.isSet, "still waiting for the reader")
+
+        let song = Self.makeSongs(1, prefix: "queued")[0]
+        let seq = try XCTUnwrap(pending.record(upserts: [song]))
+        mirror.enqueueAuthoritativeApply(upserts: [song], deletingIDs: [], renaming: [:], throughSequence: seq, pendingWrites: pending)
+        let flushStart = ContinuousClock.now
+        mirror.flushAuthoritativeWritesSync(pendingWrites: pending)
+        XCTAssertLessThan(ContinuousClock.now - flushStart, .seconds(2))
+        XCTAssertTrue(finished.isSet)
+        XCTAssertEqual(pending.pendingCount, 0)
+        XCTAssertEqual(try catalog.song(id: song.id)?.title, song.title)
+        reader.close()
+        await mirror.stop()
+    }
 }

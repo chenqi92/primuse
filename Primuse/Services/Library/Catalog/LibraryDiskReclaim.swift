@@ -96,7 +96,7 @@ enum LibraryDiskReclaim {
         do {
             try LibrarySearchIndex.applyJournalLimit(to: pool)
             var outcome = try SQLiteDiskReclaim.compactIfWorthwhile(on: pool, path: path)
-            if case .notNeeded = outcome, before.wal >= SQLiteDiskReclaim.walLimitBytes {
+            if case .notNeeded = outcome, before.wal > SQLiteDiskReclaim.walLimitBytes {
                 let checkpoint = try SQLiteDiskReclaim.truncateWAL(on: pool)
                 let after = SQLiteDiskReclaim.fileSizes(atPath: path)
                 plog("🗄️ disk reclaim step=search-wal wal=\(before.wal)->\(after.wal) blocked=\(checkpoint.blocked) "

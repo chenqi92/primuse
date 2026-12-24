@@ -264,35 +264,39 @@ extension LibrarySnapshotSync {
         wholeCatalogSourceIDs: Set<String> = [],
         pageSize: Int = snapshotReceivePageSize
     ) throws -> (data: Data, skippedDeviceCount: Int) {
-        guard var mergedData = payloads.first else { throw CocoaError(.fileReadCorruptFile) }
-        guard payloads.count > 1 else { return (mergedData, 0) }
+        guard let newestData = payloads.first else { throw CocoaError(.fileReadCorruptFile) }
+        guard payloads.count > 1 else { return (newestData, 0) }
 
         let effectivePageSize = max(1, pageSize)
         let decoder = makeSnapshotDecoder()
         let encoder = makeSnapshotEncoder()
 
-        let firstReader = try TopLevelJSONArrayReader(data: mergedData, key: "songs")
+        let firstReader = try TopLevelJSONArrayReader(data: newestData, key: "songs")
         var mergedHead = try decoder.decode(MusicLibrary.Snapshot.self, from: firstReader.objectWithEmptyArray())
 
         var knownSongIDs = Set<String>()
         var newerCounts: [String: Int] = [:]
-        let initialSongsOutput = LibraryCatalogExportOutput(head: Data())
-        var hasWrittenInitial = false
         var firstPages = firstReader.pages(maximumCount: effectivePageSize)
         while true {
             let hasMore: Bool = try autoreleasepool {
                 guard let pageData = try firstPages.next() else { return false }
-                let page = try decoder.decode([Song].self, from: pageData)
-                for song in page {
+                for song in try decoder.decode([Song].self, from: pageData) {
                     knownSongIDs.insert(song.id)
                     newerCounts[song.sourceID, default: 0] += 1
                 }
-                try appendEncodedSongPage(page, to: initialSongsOutput, hasWrittenAny: &hasWrittenInitial, encoder: encoder)
                 return true
             }
             if !hasMore { break }
         }
-        var currentSongBytes = try initialSongsOutput.finish()
+        // 收下的歌一台设备一段,全部收完才写成一份。以前每多一台设备就把前面的整份再抄两遍,合四台要写六七倍。
+        var songSegments: [Data] = []
+        var songByteCount = 0
+        if !knownSongIDs.isEmpty {
+            let range = firstReader.arrayRange
+            songSegments.append(newestData[(range.lowerBound + 1)..<(range.upperBound - 1)])
+            songByteCount = range.count - 2
+        }
+        var envelope: (prefix: Data, suffix: Data)?
         var skippedDeviceCount = 0
 
         for olderData in payloads.dropFirst() {
@@ -326,34 +330,32 @@ extension LibrarySnapshotSync {
 
             var candidateIDs = knownSongIDs
             var candidateCounts = newerCounts
-            let candidateSongsOutput = LibraryCatalogExportOutput(head: currentSongBytes)
-            var hasWrittenCandidate = !currentSongBytes.isEmpty
-            var appendedAny = false
+            let addedSongsOutput = LibraryCatalogExportOutput(head: Data())
+            var hasWrittenAdded = false
+            var isOverLimit = false
             var olderPages = olderReader.pages(maximumCount: effectivePageSize)
-            while true {
+            while !isOverLimit {
                 let hasMore: Bool = try autoreleasepool {
                     guard let pageData = try olderPages.next() else { return false }
                     let page = try decoder.decode([Song].self, from: pageData)
                     let kept = page.filter {
                         admitted[$0.sourceID, default: true] && candidateIDs.insert($0.id).inserted
                     }
-                    if !kept.isEmpty {
-                        appendedAny = true
-                        for song in kept {
-                            candidateCounts[song.sourceID, default: 0] += 1
-                        }
-                        try appendEncodedSongPage(
-                            kept,
-                            to: candidateSongsOutput,
-                            hasWrittenAny: &hasWrittenCandidate,
-                            encoder: encoder
-                        )
-                    }
+                    for song in kept { candidateCounts[song.sourceID, default: 0] += 1 }
+                    try appendEncodedSongPage(kept, to: addedSongsOutput, hasWrittenAny: &hasWrittenAdded, encoder: encoder)
                     return true
                 }
                 if !hasMore { break }
+                // 光是歌就放不下了,这台设备反正要跳过,不必写完。
+                isOverLimit = addedSongsOutput.count > byteLimit - songByteCount
             }
-            let candidateSongBytes = appendedAny ? try candidateSongsOutput.finish() : currentSongBytes
+            guard !isOverLimit else {
+                skippedDeviceCount += 1
+                continue
+            }
+            let addedSongBytes = hasWrittenAdded ? try addedSongsOutput.finish() : Data()
+            let separator = addedSongBytes.isEmpty || songSegments.isEmpty ? 0 : 1
+            let candidateByteCount = songByteCount + separator + addedSongBytes.count
 
             var candidateHead = mergedHead
             absorbPortableArtwork(from: olderHead, into: &candidateHead)
@@ -362,24 +364,27 @@ extension LibrarySnapshotSync {
                 into: &candidateHead,
                 locallyRetainedSongIDs: []
             )
-
-            guard let candidate = try spliceSnapshotHeadWithSongBytes(
-                head: candidateHead,
-                songBytes: candidateSongBytes,
-                byteLimit: byteLimit,
-                encoder: encoder
-            ) else {
+            let candidateEnvelope = try snapshotEnvelope(head: candidateHead, encoder: encoder)
+            guard candidateEnvelope.prefix.count + candidateEnvelope.suffix.count <= byteLimit - candidateByteCount else {
                 skippedDeviceCount += 1
                 continue
             }
-            mergedData = candidate
+            envelope = candidateEnvelope
             mergedHead = candidateHead
-            currentSongBytes = candidateSongBytes
+            if !addedSongBytes.isEmpty { songSegments.append(addedSongBytes) }
+            songByteCount = candidateByteCount
             knownSongIDs = candidateIDs
             newerCounts = candidateCounts
         }
 
-        return (mergedData, skippedDeviceCount)
+        guard let envelope else { return (newestData, skippedDeviceCount) }
+        let output = LibraryCatalogExportOutput(head: envelope.prefix)
+        for (index, segment) in songSegments.enumerated() {
+            if index > 0 { output.append(UInt8(ascii: ",")) }
+            output.append(segment)
+        }
+        output.append(envelope.suffix)
+        return (try output.finish(), skippedDeviceCount)
     }
 
     private nonisolated static func absorbPortableArtwork(

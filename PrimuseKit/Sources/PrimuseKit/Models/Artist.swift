@@ -116,67 +116,203 @@ public struct SourceArtistArtworkCatalog: Codable, Equatable, Sendable {
     public let songParentDirectories: [String: String]
     public let candidatesByDirectory: [String: [Candidate]]
 
+    /// 整源的目录层级,每首歌都记着自己在哪个目录,大小与歌曲数同阶。
+    /// 只有之后还要与局部扫描合并(`merging`,电视)时才需要;整源替换用 `resolvable(sourceID:index:)`。
     public init(
         sourceID: String,
         index: some SourceSyncIndexContents
     ) {
-        self.sourceID = sourceID
-
-        var directoryParents: [String: String] = [:]
         var songParentDirectories: [String: String] = [:]
-        var audioBasenamesByDirectory: [String: Set<String>] = [:]
-
-        for item in index.values {
-            if item.isDirectory, let parent = item.parentPath {
-                directoryParents[item.path] = parent
+        let candidates = Self.candidates(from: Self.imageFiles(in: index), in: index) { songIDs, parent in
+            for songID in songIDs where !songID.isEmpty {
+                songParentDirectories[songID] = parent
             }
-            if let parent = item.parentPath {
-                for songID in item.songIDs where !songID.isEmpty {
+        }
+        self.init(
+            sourceID: sourceID, directoryParents: Self.folderParents(in: index),
+            songParentDirectories: songParentDirectories, candidatesByDirectory: candidates
+        )
+    }
+
+    /// 与 `init(sourceID:index:)` 给每首歌的引用相同,但只记往上走能碰到歌手图的歌与目录;一张歌手图都没有时整份为空。
+    ///
+    /// 这份表常驻内存,也写进快照。以前只要源里有一张同名图片(服务器上一首歌名以 `.jpg` 结尾也算),
+    /// 整源每首歌都要记一行:85 万首时常驻一两百 MB,快照一次编码几十 MB。
+    public static func resolvable(
+        sourceID: String,
+        index: some SourceSyncIndexContents
+    ) -> SourceArtistArtworkCatalog {
+        let images = imageFiles(in: index)
+        guard !images.isEmpty else { return empty(sourceID: sourceID) }
+        let directoryParents = Self.folderParents(in: index)
+        // 与同目录的音频比对名字、收歌的目录同一遍做完:上百万行的索引多走一遍就是几秒处理器时间。这时还不知道
+        // 哪些图片会被比掉,先按图片所在的目录收,最后再筛一次。
+        var reach = DirectoryReach(directoryParents: directoryParents, targets: Set(images.map(\.directory)))
+        var songParentDirectories: [String: String] = [:]
+        let candidates = Self.candidates(from: images, in: index) { songIDs, parent in
+            let isReachable = reach.reachesTarget(from: parent)
+            for songID in songIDs where !songID.isEmpty {
+                if isReachable {
                     songParentDirectories[songID] = parent
-                }
-                if let name = item.displayName {
-                    let fileName = name as NSString
-                    let ext = fileName.pathExtension.lowercased()
-                    if PrimuseConstants.supportedAudioExtensions.contains(ext)
-                        || PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
-                        audioBasenamesByDirectory[parent, default: []].insert(
-                            Self.normalizedArtistName(fileName.deletingPathExtension)
-                        )
-                    }
+                } else if !songParentDirectories.isEmpty {
+                    // 同一首歌在索引里出现几次时以最后一次的目录为准,同 `init`。
+                    songParentDirectories[songID] = nil
                 }
             }
         }
+        return SourceArtistArtworkCatalog(
+            sourceID: sourceID, directoryParents: directoryParents,
+            songParentDirectories: songParentDirectories, candidatesByDirectory: candidates
+        ).keepingOnlyResolvable()
+    }
 
-        var candidatesByDirectory: [String: [Candidate]] = [:]
-        for item in index.values {
+    /// 旧版本存下的整张表瘦到 `resolvable(sourceID:index:)` 那样:每首歌得到的引用不变。
+    public func keepingOnlyResolvable() -> SourceArtistArtworkCatalog {
+        guard !candidatesByDirectory.isEmpty else { return Self.empty(sourceID: sourceID) }
+        var reach = DirectoryReach(directoryParents: directoryParents, targets: Set(candidatesByDirectory.keys))
+        func kept(_ rows: [String: String]) -> [String: String] {
+            // 每次启动都核对一遍;已经瘦过的原样留着,不再抄出第二份。
+            if rows.values.allSatisfy({ reach.reachesTarget(from: $0) }) { return rows }
+            return rows.filter { reach.reachesTarget(from: $0.value) }
+        }
+        return SourceArtistArtworkCatalog(
+            sourceID: sourceID, directoryParents: kept(directoryParents),
+            songParentDirectories: kept(songParentDirectories), candidatesByDirectory: candidatesByDirectory
+        )
+    }
+
+    /// 常驻的行数:歌与目录各一行。
+    public var residentRowCount: Int { directoryParents.count + songParentDirectories.count }
+
+    private static func empty(sourceID: String) -> SourceArtistArtworkCatalog {
+        SourceArtistArtworkCatalog(
+            sourceID: sourceID, directoryParents: [:], songParentDirectories: [:], candidatesByDirectory: [:]
+        )
+    }
+
+    /// 从一个目录往上走(含它自己)会不会碰到 `targets` 里的目录;每个目录只算一次。
+    private struct DirectoryReach {
+        let directoryParents: [String: String]
+        let targets: Set<String>
+        private var known: [String: Bool] = [:]
+
+        init(directoryParents: [String: String], targets: Set<String>) {
+            self.directoryParents = directoryParents
+            self.targets = targets
+        }
+
+        mutating func reachesTarget(from directory: String) -> Bool {
+            if let answer = known[directory] { return answer }
+            var walked: Set<String> = []
+            var current: String? = directory
+            var found = false
+            while let step = current, walked.insert(step).inserted {
+                if let answer = known[step] {
+                    found = answer
+                    break
+                }
+                if targets.contains(step) {
+                    found = true
+                    break
+                }
+                current = directoryParents[step]
+            }
+            for step in walked { known[step] = found }
+            return found
+        }
+    }
+
+    /// 名字像歌手图的图片文件;同目录的音频叫不叫这个名字还没看。
+    private struct ImageFile {
+        let directory: String
+        let stem: String
+        let normalizedStem: String
+        let reference: String
+        let cacheDiscriminator: String
+    }
+
+    /// 逐条给出索引里的条目,边走边放掉自动释放对象:上百万行的文件名拆分一趟走完再放,会攒出几百 MB。
+    private static func forEachItem<Index: SourceSyncIndexContents>(
+        in index: Index, _ body: (SourceSyncIndexedItem) -> Void
+    ) {
+        var iterator = index.values.makeIterator()
+        var more = true
+        while more {
+            more = autoreleasepool { () -> Bool in
+                for _ in 0..<LibraryScale.rowsPerAutoreleasePool {
+                    guard let item = iterator.next() else { return false }
+                    body(item)
+                }
+                return true
+            }
+        }
+    }
+
+    /// 目录 → 上级目录。只读目录条目,紧凑索引按行标志跳过文件行。
+    private static func folderParents(in index: some SourceSyncIndexContents) -> [String: String] {
+        var parents: [String: String] = [:]
+        index.forEachDirectoryItem { item in
+            if let parent = item.parentPath { parents[item.path] = parent }
+        }
+        return parents
+    }
+
+    private static func imageFiles(in index: some SourceSyncIndexContents) -> [ImageFile] {
+        var images: [ImageFile] = []
+        forEachItem(in: index) { item in
             guard !item.isDirectory,
                   let parent = item.parentPath,
                   let name = item.displayName,
-                  Self.isSupportedCandidateFileName(name) else { continue }
+                  isSupportedCandidateFileName(name) else { return }
             let stem = (name as NSString).deletingPathExtension
-            let normalizedStem = Self.normalizedArtistName(stem)
-            guard !normalizedStem.isEmpty,
-                  !Self.ignoredNames.contains(normalizedStem),
-                  audioBasenamesByDirectory[parent]?.contains(normalizedStem) != true else {
+            let normalizedStem = normalizedArtistName(stem)
+            guard !normalizedStem.isEmpty, !ignoredNames.contains(normalizedStem) else { return }
+            images.append(ImageFile(
+                directory: parent, stem: stem, normalizedStem: normalizedStem, reference: item.path,
+                cacheDiscriminator: [
+                    item.stableKey,
+                    item.revision ?? "",
+                    String(item.size),
+                    item.modifiedDate.map { String($0.timeIntervalSinceReferenceDate) } ?? "",
+                ].joined(separator: "\u{1F}")
+            ))
+        }
+        return images
+    }
+
+    /// 与同目录音频同名的图片(单曲封面)不算歌手图。只收有图片的目录里的音频名字。
+    /// 走的这一遍顺带把每一行的歌与它所在的目录交给 `visitSongs`。
+    private static func candidates(
+        from images: [ImageFile], in index: some SourceSyncIndexContents,
+        visitSongs: (_ songIDs: [String], _ parent: String) -> Void
+    ) -> [String: [Candidate]] {
+        let directories = Set(images.map(\.directory))
+        var audioBasenamesByDirectory: [String: Set<String>] = [:]
+        forEachItem(in: index) { item in
+            guard let parent = item.parentPath else { return }
+            if !item.songIDs.isEmpty { visitSongs(item.songIDs, parent) }
+            guard directories.contains(parent), let name = item.displayName else { return }
+            let fileName = name as NSString
+            let ext = fileName.pathExtension.lowercased()
+            guard PrimuseConstants.supportedAudioExtensions.contains(ext)
+                    || PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) else { return }
+            audioBasenamesByDirectory[parent, default: []].insert(
+                normalizedArtistName(fileName.deletingPathExtension)
+            )
+        }
+
+        var candidatesByDirectory: [String: [Candidate]] = [:]
+        for image in images {
+            let audioBasenames = audioBasenamesByDirectory[image.directory] ?? []
+            guard !audioBasenames.contains(image.normalizedStem) else { continue }
+            if image.stem.lowercased().hasSuffix("-cover"),
+               audioBasenames.contains(normalizedArtistName(String(image.stem.dropLast("-cover".count)))) {
                 continue
             }
-            let lowerStem = stem.lowercased()
-            if lowerStem.hasSuffix("-cover") {
-                let audioStem = Self.normalizedArtistName(String(stem.dropLast("-cover".count)))
-                if audioBasenamesByDirectory[parent]?.contains(audioStem) == true {
-                    continue
-                }
-            }
-            let cacheDiscriminator = [
-                item.stableKey,
-                item.revision ?? "",
-                String(item.size),
-                item.modifiedDate.map { String($0.timeIntervalSinceReferenceDate) } ?? "",
-            ].joined(separator: "\u{1F}")
-            candidatesByDirectory[parent, default: []].append(Candidate(
-                normalizedArtistName: normalizedStem,
-                reference: item.path,
-                cacheDiscriminator: cacheDiscriminator
+            candidatesByDirectory[image.directory, default: []].append(Candidate(
+                normalizedArtistName: image.normalizedStem,
+                reference: image.reference,
+                cacheDiscriminator: image.cacheDiscriminator
             ))
         }
         for directory in candidatesByDirectory.keys {
@@ -187,10 +323,7 @@ public struct SourceArtistArtworkCatalog: Codable, Equatable, Sendable {
                 return $0.reference < $1.reference
             }
         }
-
-        self.directoryParents = directoryParents
-        self.songParentDirectories = songParentDirectories
-        self.candidatesByDirectory = candidatesByDirectory
+        return candidatesByDirectory
     }
 
     public func merging(_ update: SourceArtistArtworkCatalog) -> SourceArtistArtworkCatalog {

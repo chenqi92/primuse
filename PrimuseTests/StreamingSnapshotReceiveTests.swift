@@ -166,6 +166,47 @@ final class StreamingSnapshotReceiveTests: XCTestCase {
         XCTAssertEqual(try Self.decodeSnapshot(streamTight.data).songs, try Self.decodeSnapshot(refTight.data).songs)
     }
 
+    /// 四台设备的曲库几乎一样。以前先抄一遍最新的,再每台把前面的整份抄两遍,临时文件一共写七遍左右。
+    func testMergingFourNearlyIdenticalDevicesWritesTheLibraryOnce() throws {
+        let payloads = try (0..<4).map { device in
+            var songs = (0..<1_500).map { Self.makeSong(index: $0, sourceID: "nas-a") }
+            songs += (0..<(device * 5)).map { Self.makeSong(index: $0, sourceID: "nas-\(device)") }
+            return try Self.encodeSnapshot(MusicLibrary.Snapshot(
+                songs: songs, playlists: [Playlist(id: "device-\(device)", name: "Device \(device)", syncRevision: 1)],
+                playlistSongIDs: ["device-\(device)": ["nas-a-song-\(device)"]]
+            ))
+        }
+        let before = LibraryCatalogExportOutput.fileBytesForTesting.withLock { $0 }
+        let merged = try LibrarySnapshotSync.mergingDeviceSnapshotsStreaming(payloads, pageSize: 200)
+        let written = LibraryCatalogExportOutput.fileBytesForTesting.withLock { $0 } - before
+        print("SNAPSHOT_MERGE_WRITES devices=4 songs=1530 library=\(merged.data.count) written=\(written)")
+        XCTAssertLessThan(Double(written), Double(merged.data.count) * 1.1)
+
+        // 上限从「只放得下最新的」到「全放得下」,跳过哪几台、留下哪些歌都与参考实现一致。
+        let limits = [payloads[0].count] + payloads.map { $0.count + 700 } + [merged.data.count - 1, merged.data.count]
+        for limit in limits {
+            let reference = try MusicLibrary.mergingDeviceSnapshots(payloads, byteLimit: limit)
+            let streamed = try LibrarySnapshotSync.mergingDeviceSnapshotsStreaming(payloads, byteLimit: limit, pageSize: 200)
+            XCTAssertLessThanOrEqual(streamed.data.count, limit)
+            XCTAssertEqual(streamed.skippedDeviceCount, reference.skippedDeviceCount, "limit=\(limit)")
+            let expected = try Self.decodeSnapshot(reference.data), actual = try Self.decodeSnapshot(streamed.data)
+            XCTAssertEqual(actual.songs, expected.songs, "limit=\(limit)")
+            XCTAssertEqual(actual.playlists.map(\.id).sorted(), expected.playlists.map(\.id).sorted(), "limit=\(limit)")
+        }
+    }
+
+    func testMergingStartsFromADeviceWithoutSongs() throws {
+        let empty = Data(#"{"songs":[ ],"playlists":[]}"#.utf8)
+        let other = try Self.encodeSnapshot(MusicLibrary.Snapshot(
+            songs: (0..<3).map { Self.makeSong(index: $0, sourceID: "nas-a") }, playlists: []
+        ))
+        let merged = try LibrarySnapshotSync.mergingDeviceSnapshotsStreaming([empty, other, empty], pageSize: 2)
+        XCTAssertEqual(merged.skippedDeviceCount, 0)
+        XCTAssertEqual(try Self.decodeSnapshot(merged.data).songs.count, 3)
+        let alone = try LibrarySnapshotSync.mergingDeviceSnapshotsStreaming([empty, empty])
+        XCTAssertTrue(try Self.decodeSnapshot(alone.data).songs.isEmpty)
+    }
+
     // MARK: - 2. Streaming validation
 
     func testStreamingValidationChecksEveryPageAndRejectsCorruptSongEntries() throws {

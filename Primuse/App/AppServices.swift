@@ -1636,9 +1636,9 @@ final class AppServices {
             }
         }
         // 按文件 ID 寻址的网盘, 歌曲路径里没有目录; 专辑艺术家推断和目录上的「有声」
-        // 标签改用扫描同步索引里记下的父目录。索引一变 (扫描提交、同步状态作废) 就重送一份。
+        // 标签改用扫描同步索引里记下的父目录。索引一变 (扫描提交、同步状态作废) 就重送一份。扫描状态读完之前索引全是空的, 不送; 读完会再叫一次。
         let publishAlbumArtistFolders = { [weak scanService, weak library, weak store] in
-            guard let scanService, let library, let store else { return }
+            guard let scanService, scanService.isStartupStateReady, let library, let store else { return }
             let sourceIDs = Set(
                 store.allSources.lazy
                     .filter { $0.type.usesOpaqueDirectoryIdentifiers }
@@ -1671,7 +1671,7 @@ final class AppServices {
             #endif
         }
         scanService.folderHierarchyChangeHandler = publishAlbumArtistFolders
-        if scanService.isStartupStateReady { publishAlbumArtistFolders() }
+        publishAlbumArtistFolders()
         // 扫描收尾之外的那一轮镜像刷新。顺序与收尾一致: 歌单 →「喜欢」/ 评分 →
         // 电台, 每一步之前重新过闸, 源在半路被停用或被扫描接手就停下。
         let serverMirrorRefresh = ServerMirrorRefreshCoordinator(

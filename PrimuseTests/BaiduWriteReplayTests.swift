@@ -221,33 +221,132 @@ final class BaiduMetadataTransportTests: XCTestCase {
         print("LIVE_BAIDU songs=\(songs.count) seconds=\(Date().timeIntervalSince(started)) read_p50=\(sorted[sorted.count / 2]) cache_writes=\(writes) listed=\(paths.count) playback_advanced=\(player.currentTime - before) stopped_samples=\(health.0)/\(health.1)")
     }
 
+    /// 读标签时每隔几秒就来一条新链接:不跟着重写整份,也不会一直拖着不写;安静下来再写一次。
     func testContinuousBackfillCoalescesWritesWithoutStarvingPersistence() async throws {
         let fixture = BaiduMetadataFixture()
         defer { fixture.close() }
         let clock = BaiduPersistClock()
-        defer { clock.advance(120) }
+        defer { clock.advance(1_000) }
         let source = fixture.source(timing: clock.timing)
-        await source.prefetchMetadata(paths: [fixture.path(1)])
-        try await eventually { clock.hasWaiter }
-        clock.advance(2)
-        try await eventually { await source.dlinkPersistWriteCount == 1 }
-        for index in 2...7 {
-            clock.advance(4)
+        for index in 1...7 {
             await source.prefetchMetadata(paths: [fixture.path(index)])
-            if index == 2 {
-                try await eventually { clock.hasWaiter }
-            }
+            try await eventually { clock.hasWaiter }
+            clock.advance(40)
             let writes = await source.dlinkPersistWriteCount
-            XCTAssertEqual(writes, 1, "A slow continuous stream must not save once per song")
+            XCTAssertEqual(writes, 0, "A slow continuous stream must not save once per song")
         }
+        // 最后一条之后已经过了 40 秒:再过 20 秒既满一分钟安静,也满最长的五分钟。
         try await eventually { clock.hasWaiter }
-        clock.advance(6)
+        clock.advance(20)
+        try await eventually { await source.dlinkPersistWriteCount == 1 }
+        XCTAssertEqual(try fixture.persistedRows().count, 7, "The scheduled save includes changes arriving while it waited")
+        await source.prefetchMetadata(paths: [fixture.path(8)])
+        try await eventually { clock.hasWaiter }
+        clock.advance(59)
+        let early = await source.dlinkPersistWriteCount
+        XCTAssertEqual(early, 1)
+        try await eventually { clock.hasWaiter }
+        clock.advance(1)
         try await eventually { await source.dlinkPersistWriteCount == 2 }
-        let rows = try fixture.persistedRows()
-        XCTAssertEqual(rows.count, 7, "The scheduled save includes changes arriving while it waited")
         await source.disconnect()
         let writes = await source.dlinkPersistWriteCount
         XCTAssertEqual(writes, 2, "Disconnect with no changes is a no-op")
+    }
+
+    /// 36 分钟里读了四百多首歌的标签(电视实测那一段的量):以前每 30 秒重写一份越来越大的文件,一共 70 多次、几十 MB。
+    func testHundredsOfTagReadsWriteABoundedFileAFewTimes() async throws {
+        let fixture = BaiduMetadataFixture(itemCount: 432)
+        defer { fixture.close() }
+        let clock = BaiduPersistClock()
+        defer { clock.advance(1_000) }
+        let source = fixture.source(timing: clock.timing)
+        var writes = 0
+        for index in stride(from: 1, to: 432, by: 2) {
+            await source.prefetchMetadata(paths: [fixture.path(index), fixture.path(index + 1)])
+            // 要么已经排上下一次,要么这批刚好随着到点的那次写掉了。
+            let saved = writes
+            try await eventually {
+                if clock.hasWaiter { return true }
+                return await source.dlinkPersistWriteCount > saved
+            }
+            writes = await source.dlinkPersistWriteCount
+            clock.advance(10)
+        }
+        writes = await source.dlinkPersistWriteCount
+        let bytes = await source.dlinkPersistedByteCount
+        let rows = try fixture.persistedRows()
+        let rowBytes = try JSONSerialization.data(withJSONObject: rows).count / rows.count
+        print("BAIDU_LINK_WRITES links=432 seconds=\(432 * 5) writes=\(writes) bytes=\(bytes) row=\(rowBytes)")
+        XCTAssertLessThanOrEqual(writes, 8, "At most once every five minutes")
+        XCTAssertGreaterThanOrEqual(writes, 6, "A long stream still gets saved")
+        XCTAssertEqual(rows.count, BaiduLinkCacheFile.maximumEntries)
+        XCTAssertLessThanOrEqual(bytes, writes * BaiduLinkCacheFile.maximumEntries * (rowBytes + 64))
+        await source.disconnect()
+    }
+
+    /// 只清掉磁盘上真有的那一条;没落过盘的链接作废时一个字节也不写。
+    func testInvalidatingLinksThatWereNeverSavedWritesNothing() async throws {
+        let fixture = BaiduMetadataFixture(itemCount: 40)
+        defer { fixture.close() }
+        let clock = BaiduPersistClock()
+        defer { clock.advance(1_000) }
+        let source = fixture.source(timing: clock.timing)
+        await source.prefetchMetadata(paths: (1...20).map(fixture.path))
+        await source.disconnect()
+        var writes = await source.dlinkPersistWriteCount
+        XCTAssertEqual(writes, 1)
+        await source.prefetchMetadata(paths: (21...40).map(fixture.path))
+        for index in 21...40 { await source.invalidateMetadataWritebackCache(for: fixture.path(index)) }
+        writes = await source.dlinkPersistWriteCount
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(try fixture.persistedRows().count, 20)
+        for index in 1...10 { await source.invalidateMetadataWritebackCache(for: fixture.path(index)) }
+        writes = await source.dlinkPersistWriteCount
+        XCTAssertEqual(writes, 2, "The first stale link empties the file; the rest have nothing left to remove")
+        XCTAssertTrue(try fixture.persistedRows().isEmpty)
+        await source.disconnect()
+        XCTAssertEqual(try fixture.persistedRows().count, 10, "Links that are still good are saved again")
+    }
+
+    /// 电视上每批歌一个新连接器、每次启动一个新目录:副本既没人读,也留不下来,一个字节都不写。
+    func testAConnectorThatKeepsLinksInMemoryNeverTouchesTheFile() async throws {
+        let fixture = BaiduMetadataFixture(itemCount: 40)
+        defer { fixture.close() }
+        let clock = BaiduPersistClock()
+        defer { clock.advance(1_000) }
+        let source = fixture.source(timing: clock.timing, persistsLinks: false)
+        await source.prefetchMetadata(paths: (1...40).map(fixture.path))
+        try await eventually { clock.hasWaiter }
+        clock.advance(1_000)
+        await source.invalidateMetadataWritebackCache(for: fixture.path(1))
+        await source.disconnect()
+        let writes = await source.dlinkPersistWriteCount
+        XCTAssertEqual(writes, 0)
+        XCTAssertFalse(fixture.linkFileExists)
+        let cached = await source.cachedDlinkCount
+        XCTAssertEqual(cached, 39, "Good links are still reused while this connector lives")
+    }
+
+    func testLinkFileDropsExpiredLinksAndKeepsTheOpenedOnesFirst() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("baidu-links-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func entry(_ name: String, expiresIn seconds: TimeInterval, opened: Bool) -> BaiduLinkCacheFile.Entry {
+            .init(path: name, dlink: "https://drive.test/\(name)", cdnURL: opened ? "https://cdn.test/\(name)" : nil,
+                  expiresAt: now.addingTimeInterval(seconds))
+        }
+        var entries = (0..<300).map { entry("read-\($0)", expiresIn: TimeInterval(1_000 + $0), opened: false) }
+        entries.append(entry("opened", expiresIn: 10, opened: true))
+        entries.append(entry("expired", expiresIn: 0, opened: true))
+        var file = BaiduLinkCacheFile(url: url)
+        XCTAssertEqual(try file.write(entries, now: now), BaiduLinkCacheFile.maximumEntries)
+        var reopened = BaiduLinkCacheFile(url: url)
+        let loaded = try XCTUnwrap(reopened.load(now: now))
+        XCTAssertEqual(loaded.count, BaiduLinkCacheFile.maximumEntries)
+        XCTAssertEqual(loaded.first?.path, "opened")
+        XCTAssertTrue(loaded.contains { $0.path == "read-299" })
+        XCTAssertFalse(loaded.contains { $0.path == "read-0" || $0.path == "expired" })
+        XCTAssertEqual(reopened.load(now: now.addingTimeInterval(500))?.contains { $0.path == "opened" }, false)
     }
 
     func testDisconnectFlushesPendingChangesAndReloadReusesCDN() async throws {
@@ -466,10 +565,15 @@ private final class BaiduMetadataFixture: @unchecked Sendable {
         BaiduMetadataProtocol.register(self)
     }
     func path(_ index: Int) -> String { "/Music/\(index).flac" }
-    func source(timing: RequestExecutor.Timing = .init()) -> BaiduPanSource {
+    func source(timing: RequestExecutor.Timing = .init(), persistsLinks: Bool = true) -> BaiduPanSource {
         BaiduPanSource(sourceID: id, session: session, tokenProvider: { "fixture-token" },
             requests: CloudRequestScheduler(), rangeSession: session, downloadSession: session,
-            dlinkPersistTiming: timing)
+            persistsLinks: persistsLinks, dlinkPersistTiming: timing)
+    }
+    var linkFileExists: Bool {
+        FileManager.default.fileExists(
+            atPath: CloudDriveHelper(sourceID: id).cacheDirectory.appendingPathComponent("dlink_cache.json").path
+        )
     }
     func persistedRows() throws -> [[String: Any]] {
         let url = CloudDriveHelper(sourceID: id).cacheDirectory.appendingPathComponent("dlink_cache.json")

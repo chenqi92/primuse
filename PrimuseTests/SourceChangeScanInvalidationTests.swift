@@ -11,6 +11,8 @@ import XCTest
 final class SourceChangeScanInvalidationTests: XCTestCase {
     func testDeferredStartupPublishesPersistedFoldersWithoutAnEmptyWrite() async throws {
         let fixture = try deferredStartupFixture()
+        var readyWhenAnnounced = [Bool]()
+        fixture.scan.folderHierarchyChangeHandler = { [weak scan = fixture.scan] in readyWhenAnnounced.append(scan?.isStartupStateReady == true) }
         XCTAssertFalse(fixture.scan.isStartupStateReady)
         XCTAssertTrue(fixture.scan.libraryFolderSyncIndex(for: "source").isEmpty)
 
@@ -18,6 +20,7 @@ final class SourceChangeScanInvalidationTests: XCTestCase {
         XCTAssertTrue(fixture.scan.isStartupStateReady)
         XCTAssertEqual(fixture.scan.libraryFolderSyncIndex(for: "source")["/Music/song.flac"]?.songIDs, ["song"])
         XCTAssertGreaterThan(fixture.scan.folderHierarchyRevision, 0)
+        XCTAssertTrue(readyWhenAnnounced.last == true, "folders skipped while the state was loading are published once it is ready")
         // 旧的整份文件迁成了每个源各自的文件,两个源都在、内容不变,没有被空状态盖掉。
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.url.path))
         let directory = SourceSyncStateDirectory.directory(forLegacySnapshot: fixture.url)

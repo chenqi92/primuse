@@ -39,6 +39,8 @@ extension MusicLibrary {
         return preparingArtistNameConfiguration
     }
 
+    var albumArtistFolders: AlbumArtistFolderIndex { receivedAlbumArtistFolders ?? .empty }
+
     func takePreparingAlbumArtistFolders() -> AlbumArtistFolderIndex? {
         defer { preparingAlbumArtistFolders = nil }
         return preparingAlbumArtistFolders

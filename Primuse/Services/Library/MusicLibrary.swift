@@ -3195,7 +3195,6 @@ final class MusicLibrary {
     @ObservationIgnored private var memoryPressureObservation: LibraryMemoryPressureObservation?
     @ObservationIgnored var songMutationGeneration: UInt64 = 0
     var artistNameConfiguration: ArtistNameConfiguration
-    @ObservationIgnored var albumArtistFolders: AlbumArtistFolderIndex = .empty
     @ObservationIgnored private var artistDisplayNameCache: [ArtistDisplayNameCacheKey: ArtistDisplayNameCacheEntry] = [:]
     var allPlaylists: [Playlist] = [] {
         didSet { pinnedSongIDsByPlaylist = Self.pinnedSongIndex(allPlaylists) }
@@ -3399,7 +3398,8 @@ final class MusicLibrary {
     @ObservationIgnored let catalogHost: LibraryCatalogHost?
     @ObservationIgnored var catalogStarted = false
     @ObservationIgnored var catalogAttached = false
-    @ObservationIgnored var catalogAlbumArtistFoldersReceived = false
+    /// 生效的专辑艺人文件夹。nil 是还没收到,不是没有:准备期间收到的先放 `preparingAlbumArtistFolders`,这里仍是 nil。
+    @ObservationIgnored var receivedAlbumArtistFolders: AlbumArtistFolderIndex?
     @ObservationIgnored private var catalogSourceNames: [String: String]?
     @ObservationIgnored var catalogCollectionLookups = CatalogCollectionLookups()
     @ObservationIgnored private(set) var catalogByIDReadFailureCount = 0
@@ -3415,9 +3415,6 @@ final class MusicLibrary {
     private let encoder = JSONEncoder()
     let decoder = JSONDecoder()
     @ObservationIgnored var persistenceBlockedByCorruption = false
-    @ObservationIgnored var startupFolderValidationSignature: String?
-    @ObservationIgnored var startupFolderValidationTask: Task<Void, Never>?
-    @ObservationIgnored var startupFolderValidationGeneration: UInt64 = 0
 
     private(set) var readiness: LibraryReadiness = .preparing
     @ObservationIgnored private var startupPresentationGate: AsyncStream<Void>.Continuation?
@@ -3466,7 +3463,6 @@ final class MusicLibrary {
         searchIndexUpdateTask?.cancel()
         lyricsSearchInvalidationTask?.cancel()
         spokenWordBookRenameTask?.cancel()
-        startupFolderValidationTask?.cancel()
         contentClassificationRefreshTask?.cancel()
         deferredLibraryMaintenanceTask?.cancel()
         remotePlaylistLedgerWriteTask?.cancel()
@@ -7386,17 +7382,12 @@ extension MusicLibrary {
     }
 
     func updateAlbumArtistFolders(_ value: AlbumArtistFolderIndex) {
-        catalogAlbumArtistFoldersReceived = true
         if isPreparing {
             preparingAlbumArtistFolders = value
             return
         }
         if sourceRemovalInProgress {
             deferredMutations.append { [weak self] in self?.updateAlbumArtistFolders(value) }
-            return
-        }
-        guard value != albumArtistFolders else {
-            preparingAlbumArtistFolders = nil
             return
         }
         if updateAlbumArtistFoldersWithoutTheModel(value) { return }
@@ -11236,9 +11227,6 @@ extension MusicLibrary {
     }
 
     func waitForPendingIndex() async {
-        while let validation = startupFolderValidationTask {
-            await validation.value
-        }
         flushDeferredLibraryMaintenance(force: true)
         await derivedRowRefreshTask?.value
         if let catalogHost {
@@ -11317,10 +11305,10 @@ extension MusicLibrary {
         var asyncImportedSongsResult: Bool?
         var externalSnapshotImportID: String?
         var persistenceBlockedByCorruption = false
-        var albumArtistFolders: AlbumArtistFolderIndex?
         var shouldPersistSnapshot = false
         var didPublishSnapshot = false
         var persistenceBase: SnapshotPersistenceBase?
+        var trimmedArtistArtwork = false
         var corruptSnapshotToArchive: URL?
         var shouldPersistDeviceLocalExclusions = false
         var shouldPersistPlaylistDurabilityLedger = false
@@ -11373,9 +11361,7 @@ extension MusicLibrary {
 
         mutating func loadSnapshot(preferExternalSnapshot: Bool = false) {
             let hasCompatibilitySnapshot = FileManager.default.fileExists(atPath: snapshotURL.path)
-            let compatibilityFingerprint = hasCompatibilitySnapshot
-                ? MusicLibrary.snapshotFingerprint(at: snapshotURL)
-                : nil
+            let compatibilityFingerprint = hasCompatibilitySnapshot ? MusicLibrary.snapshotFingerprint(at: snapshotURL) : nil
             let catalogPath = directory.appendingPathComponent("library-catalog.sqlite").path
             let authoritativeCatalogRevision: Int64? = !preferExternalSnapshot
                 ? LibraryCatalog.authoritativeSongsContentRevision(atCatalogPath: catalogPath, includeZeroRevision: true)
@@ -11445,6 +11431,8 @@ extension MusicLibrary {
                     plog("⛔ Library snapshot delta is unreadable; keeping the base and delta untouched")
                 }
             }
+            trimmedArtistArtwork = MusicLibrary.dropUnresolvableArtistArtworkRows(in: &snapshot)
+            if trimmedArtistArtwork { persistenceBase = nil }
 
             if snapshot.separateSongStore == true {
                 guard separateStoreRevision != nil else {
@@ -11696,7 +11684,8 @@ extension MusicLibrary {
                 unloadedLaunchRefusal = "the snapshot delta cannot be read"
                 return
             }
-            persistenceBase = base
+            trimmedArtistArtwork = MusicLibrary.dropUnresolvableArtistArtworkRows(in: &snapshot)
+            persistenceBase = trimmedArtistArtwork ? nil : base
             storeRevisionAtLaunch = contentRevision
             persistenceBlockedByCorruption = false
             didPublishSnapshot = true
@@ -11730,7 +11719,6 @@ extension MusicLibrary {
         }
         storage.sourceIdentityPrefixes = resolvedPrefixes
         storage.spokenWordClassification = SpokenWordStore.shared.classificationSnapshot
-        storage.albumArtistFolders = catalogAlbumArtistFoldersReceived ? albumArtistFolders : nil
         storage.allPlaylists = allPlaylists
         storage.mirrorPlaylistSuppressions = mirrorPlaylistSuppressions
         storage.artworkOverridesByOwner = artworkOverridesByOwner
@@ -11843,9 +11831,6 @@ extension MusicLibrary {
             visibleSongCollectionRevision &+= 1
             visibleAlbumsRevision &+= 1
             albumArtworkLookupRevision &+= 1
-            startupFolderValidationGeneration &+= 1
-            startupFolderValidationTask?.cancel()
-            startupFolderValidationTask = nil
         }
 
         let classification: SpokenWordClassificationInputs
@@ -15327,7 +15312,9 @@ extension MusicLibrary: LibraryCatalogOwner {
               !persistenceBlockedByCorruption else { return }
         catalogAttached = true
         syncCatalogInputs()
-        if catalogAlbumArtistFoldersReceived { catalogHost.mirror.updateFolderParents(albumArtistFolders) }
+        // 准备期间收到的那份在这里就生效。还没收到就不交:空表会被当成「源都删了」,把目录里的文件夹行全删掉。
+        if let folders = takePreparingAlbumArtistFolders() { receivedAlbumArtistFolders = folders }
+        if let receivedAlbumArtistFolders { catalogHost.mirror.updateFolderParents(receivedAlbumArtistFolders) }
         catalogStarted = true
         catalogHost.ownerBecameReady()
         catalogHost.mirror.start()
@@ -15641,6 +15628,7 @@ extension MusicLibrary {
         artworkOverrideRevision &+= 1
         libraryReviewRevision &+= 1
         libraryInsightRevision &+= 1
+        if storage.trimmedArtistArtwork { saveTrimmedArtistArtwork() }
     }
 }
 

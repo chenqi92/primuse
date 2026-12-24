@@ -265,11 +265,17 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
     private var didLoadPersistedDlinks = false
 
     private var dlinkPersistTask: Task<Void, Never>?
-    private var dlinksNeedPersisting = false
-    private var lastDlinkPersistTime: TimeInterval?
-    private let dlinkPersistInterval: TimeInterval
+    /// 还没落盘的链接:第一条与最后一条是什么时候来的。都落盘了是 nil。
+    private var unsavedDlinks: (first: TimeInterval, last: TimeInterval)?
+    private var dlinkFile: BaiduLinkCacheFile
+    private let dlinkPersistSchedule: BaiduLinkCacheFile.Schedule
+    /// 关掉时链接只留在内存里。电视用不上副本:播放不读它,目录名每次启动都换,重开也读不回来。
+    private let persistsLinks: Bool
     private let dlinkPersistTiming: RequestExecutor.Timing
-    private(set) var dlinkPersistWriteCount = 0
+    private var backgroundObserver: AppBackgroundObserver?
+    var dlinkPersistWriteCount: Int { dlinkFile.writeCount }
+    var dlinkPersistedByteCount: Int { dlinkFile.bytesWritten }
+    var cachedDlinkCount: Int { Set(dlinkCache.keys).union(cdnURLCache.keys).count }
     private var activeSnapshotReconciliationBudget: BaiduSnapshotBudgetTracker?
     /// Complete per-directory listings retained only between a snapshot walk
     /// and its immediate reconciliation. Reusing the authoritative response
@@ -282,7 +288,8 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         requests: CloudRequestScheduler = .shared,
         rangeSession: URLSession = CloudDriveHelper.rangeSession,
         downloadSession: URLSession = CloudDriveHelper.downloadSession,
-        dlinkPersistInterval: TimeInterval = 30,
+        persistsLinks: Bool = true,
+        dlinkPersistSchedule: BaiduLinkCacheFile.Schedule = .init(),
         dlinkPersistTiming: RequestExecutor.Timing = .init()
     ) {
         self.sourceID = sourceID
@@ -297,7 +304,10 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
             delegate: NoRedirectURLSessionDelegate(), delegateQueue: nil)
         self.requests = requests
         self.tokenProvider = tokenProvider
-        self.dlinkPersistInterval = max(2, dlinkPersistInterval)
+        let files = self.helper
+        self.dlinkFile = BaiduLinkCacheFile(url: files.cacheDirectory.appendingPathComponent("dlink_cache.json"))
+        self.persistsLinks = persistsLinks
+        self.dlinkPersistSchedule = dlinkPersistSchedule
         self.dlinkPersistTiming = dlinkPersistTiming
     }
 
@@ -308,70 +318,44 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
 
     // MARK: - Persisted dlink cache
 
-    /// 持久化条目。dlink 和 cdnURL 共享 expiresAt(取两者较晚者)。
-    /// 启动时同时 load,跳过 cold-start 第一首歌的 300-800ms dlink resolve。
-    private struct PersistedDlinkEntry: Codable {
-        let path: String
-        let dlink: String?
-        let cdnURL: String?
-        let expiresAt: Date
-    }
-
-    private var dlinkPersistFileURL: URL {
-        helper.cacheDirectory.appendingPathComponent("dlink_cache.json")
-    }
-
     /// 第一次访问 dlink/cdnURL 时从 disk load。expired 的条目跳过。
+    /// 启动时同时 load,跳过 cold-start 第一首歌的 300-800ms dlink resolve。
     private func loadPersistedDlinksIfNeeded() {
-        guard !didLoadPersistedDlinks else { return }
+        guard persistsLinks, !didLoadPersistedDlinks else { return }
         didLoadPersistedDlinks = true
-
-        let url = dlinkPersistFileURL
-        guard let data = try? Data(contentsOf: url) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let entries = try? decoder.decode([PersistedDlinkEntry].self, from: data) else {
-            plog("⚠️ Baidu dlink cache decode failed at \(url.path)")
+        guard let entries = dlinkFile.load(now: Date()) else {
+            plog("⚠️ Baidu dlink cache decode failed at \(dlinkFile.url.path)")
             return
         }
-        let now = Date()
-        var loadedDlink = 0
-        var loadedCdn = 0
-        for entry in entries where entry.expiresAt > now {
-            if let dlink = entry.dlink {
-                dlinkCache[entry.path] = (dlink, entry.expiresAt)
-                loadedDlink += 1
-            }
-            if let cdnStr = entry.cdnURL, let url = URL(string: cdnStr) {
-                cdnURLCache[entry.path] = (url, entry.expiresAt)
-                loadedCdn += 1
-            }
+        for entry in entries {
+            if let dlink = entry.dlink { dlinkCache[entry.path] = (dlink, entry.expiresAt) }
+            if let cdnStr = entry.cdnURL, let url = URL(string: cdnStr) { cdnURLCache[entry.path] = (url, entry.expiresAt) }
         }
-        plog("☁️ Baidu loaded persisted dlink cache: \(loadedDlink) dlinks, \(loadedCdn) CDN URLs (\(entries.count - loadedDlink) expired skipped)")
+        if !entries.isEmpty { plog("☁️ Baidu loaded persisted dlink cache: \(entries.count) links") }
     }
 
-    /// Continuous backfill must neither rewrite the full cache per song nor
-    /// postpone its save indefinitely. Invalidations bypass the normal cadence.
-    private func scheduleDlinkPersist(urgent: Bool = false) {
-        dlinksNeedPersisting = true
-        if urgent {
-            dlinkPersistTask?.cancel()
-            dlinkPersistTask = nil
-            persistDlinksNow()
-            return
+    /// 来了新链接。读标签会一直来,不能每来一批就把整份重写一遍:等安静下来写,最晚隔几分钟写一次,退后台时补写。
+    private func scheduleDlinkPersist() {
+        let now = dlinkPersistTiming.now()
+        unsavedDlinks = (unsavedDlinks?.first ?? now, now)
+        if backgroundObserver == nil {
+            backgroundObserver = AppBackgroundObserver { [weak self] in
+                Task { [weak self] in await self?.persistDlinksNow() }
+            }
         }
         guard dlinkPersistTask == nil else { return }
-        let delay = lastDlinkPersistTime.map {
-            max(2, $0 + dlinkPersistInterval - dlinkPersistTiming.now())
-        } ?? 2
         let timing = dlinkPersistTiming
-        let deadline = timing.now() + delay
         dlinkPersistTask = Task { [weak self] in
-            do {
-                try await timing.sleep(max(0, deadline - timing.now()))
-                try Task.checkCancellation()
-                await self?.finishScheduledDlinkPersist()
-            } catch {}
+            while let delay = await self?.dlinkPersistDelay(), delay > 0 {
+                guard (try? await timing.sleep(delay)) != nil, !Task.isCancelled else { return }
+            }
+            await self?.finishScheduledDlinkPersist()
+        }
+    }
+
+    private func dlinkPersistDelay() -> TimeInterval? {
+        unsavedDlinks.map {
+            dlinkPersistSchedule.remaining(now: dlinkPersistTiming.now(), firstUnsaved: $0.first, lastAdded: $0.last)
         }
     }
 
@@ -381,38 +365,35 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         persistDlinksNow()
     }
 
+    /// 过期的链接先从内存里丢掉,再把剩下的写成一份有上限的副本。dlink 和 cdnURL 共享 expiresAt(取两者较晚者)。
     private func persistDlinksNow() {
-        guard dlinksNeedPersisting else { return }
+        guard unsavedDlinks != nil else { return }
         let now = Date()
-        var entries: [PersistedDlinkEntry] = []
-        let allPaths = Set(dlinkCache.keys).union(cdnURLCache.keys)
-        for path in allPaths {
-            let dlinkEntry = dlinkCache[path]
-            let cdnEntry = cdnURLCache[path]
-            let expiresAt = max(
-                dlinkEntry?.expiresAt ?? .distantPast,
-                cdnEntry?.expiresAt ?? .distantPast
+        dlinkCache = dlinkCache.filter { $0.value.expiresAt > now }
+        cdnURLCache = cdnURLCache.filter { $0.value.expiresAt > now }
+        guard persistsLinks else { return unsavedDlinks = nil }
+        let entries = Set(dlinkCache.keys).union(cdnURLCache.keys).map { path in
+            let dlink = dlinkCache[path], cdn = cdnURLCache[path]
+            return BaiduLinkCacheFile.Entry(
+                path: path, dlink: dlink?.url, cdnURL: cdn?.url.absoluteString,
+                expiresAt: max(dlink?.expiresAt ?? .distantPast, cdn?.expiresAt ?? .distantPast)
             )
-            guard expiresAt > now else { continue }
-            entries.append(PersistedDlinkEntry(
-                path: path,
-                dlink: dlinkEntry?.url,
-                cdnURL: cdnEntry?.url.absoluteString,
-                expiresAt: expiresAt
-            ))
         }
-        let url = dlinkPersistFileURL
+        // 写不下去也算过了:只是个缓存,下一条新链接来了再排一次,不逐条去撞。
+        unsavedDlinks = nil
         do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(entries)
-            try data.write(to: url, options: .atomic)
-            dlinksNeedPersisting = false
-            lastDlinkPersistTime = dlinkPersistTiming.now()
-            dlinkPersistWriteCount += 1
-            plog("☁️ Baidu persisted \(entries.count) dlink entries to \(url.lastPathComponent)")
+            let count = try dlinkFile.write(entries, now: now)
+            plog("☁️ Baidu persisted \(count) of \(entries.count) links")
         } catch {
             plog("⚠️ Baidu failed to persist dlink cache: \(error.localizedDescription)")
+        }
+    }
+
+    private func forgetPersistedDlink(for path: String) {
+        do {
+            if try dlinkFile.forget(path) { scheduleDlinkPersist() }
+        } catch {
+            plog("⚠️ Baidu failed to clear a stale dlink: \(error.localizedDescription)")
         }
     }
 
@@ -890,9 +871,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
     /// 才懒加载，刚作废的旧直链又被读回来，覆盖后回读拿到的仍是旧文件。
     private func invalidateDlink(for path: String) {
         loadPersistedDlinksIfNeeded()
-        if dlinkCache.removeValue(forKey: path) != nil {
-            scheduleDlinkPersist(urgent: true)
-        }
+        if dlinkCache.removeValue(forKey: path) != nil { forgetPersistedDlink(for: path) }
     }
 
     private func invalidateCdnURL(for path: String) {
@@ -900,7 +879,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         let removed = cdnURLCache.removeValue(forKey: path)
         cdnURLResolveTasks[path]?.task.cancel()
         cdnURLResolveTasks[path] = nil
-        if removed != nil { scheduleDlinkPersist(urgent: true) }
+        if removed != nil { forgetPersistedDlink(for: path) }
     }
 
     /// Resolve `path` to a pre-signed CDN URL by HEAD-ing the dlink with

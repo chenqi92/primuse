@@ -124,10 +124,17 @@ enum CatalogAuthoritativeBootstrapPlan {
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         let catalogURL = directory.appendingPathComponent("library-catalog.sqlite")
         let sessionID = CatalogUpgradeLaunchSession.currentID
+        let walBytes = SQLiteDiskReclaim.fileSizes(atPath: catalogURL.path).wal
+        let startedAt = ProcessInfo.processInfo.systemUptime
 
         let catalog: LibraryCatalog
         do {
             catalog = try LibraryCatalog(path: catalogURL.path)
+            // 打开前要把上次留下的预写日志读一遍:日志大、开得慢时记一行,启动慢的报告里看得出是不是它。
+            let milliseconds = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+            if walBytes > SQLiteDiskReclaim.walLimitBytes || milliseconds > 500 {
+                log("catalog opened ms=\(milliseconds) wal=\(walBytes)")
+            }
         } catch {
             guard isSQLiteCorruptionError(error) else {
                 log("⛔ catalog open failed: \(error.localizedDescription)")

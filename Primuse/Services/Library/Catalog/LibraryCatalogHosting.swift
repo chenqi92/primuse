@@ -955,8 +955,6 @@ extension LibraryCatalogMirror {
     /// 有人在等这次整库重新分组:停下、同步冲洗(调用方可能是主线程)、排着写入,或者分组输入又换了。
     func groupingRebuildIsWaitedOn(target: LibraryGroupingConfiguration) -> Bool {
         if isStopped || isFlushingSync.isSet { return true }
-        return lock.withLock {
-            !state.directOperations.isEmpty || (state.inputs != nil && state.inputs?.grouping != target)
-        }
+        return lock.withLock { state.inputs != nil && state.inputs?.grouping != target } || queuedWritesInterruptGroupingRebuild()
     }
 }

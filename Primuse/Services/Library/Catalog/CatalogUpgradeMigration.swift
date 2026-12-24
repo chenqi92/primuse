@@ -148,6 +148,8 @@ struct LibraryCatalogMirrorEnvironment: Sendable {
     var incrementalApplyMaximumPause: Duration = .seconds(1)
     var synchronousGroupingRebuildMaximumSongs = LibraryScale.maxMaterializedRows
     var log: @Sendable (String) -> Void = { _ in }
+    /// 冻结视图钉着预写日志期间,日志大过这么多就不再让整库重建给排着的写入让路(`queuedWritesInterruptGroupingRebuild`)。
+    var frozenLogLimitBytes: Int64 = 512 << 20
     /// App 此刻在不在后台(工作队列上来问),以及在后台时按已经用掉的处理器时间要歇多少秒。见 `restWhileInBackground`。
     var isAppInBackground: @Sendable () -> Bool = { false }
     var backgroundRest: @Sendable (BackgroundCPUPacer) -> TimeInterval = { $0.restNeeded() }

@@ -124,8 +124,9 @@ extension MusicLibrary {
             persistenceBlockedByCorruption = true
             plog("⛔ Library snapshot delta is unreadable; keeping the base and delta untouched")
         }
+        let trimmed = Self.dropUnresolvableArtistArtworkRows(in: &snapshot)
         Self.restorePortableArtworkAssets(snapshot, assetStore: .shared)
-        applySmallStateOnMain(snapshot, persistenceBase: base)
+        applySmallStateOnMain(snapshot, persistenceBase: trimmed ? nil : base, trimmedArtistArtwork: trimmed)
     }
 
     /// 同步完成权威目录启动(无整库 `[Song]` 分配),并立即进入 `.ready`。
@@ -207,9 +208,12 @@ extension MusicLibrary {
         return decoded
     }
 
-    private func applySmallStateOnMain(_ snapshot: Snapshot, persistenceBase: SnapshotPersistenceBase? = nil) {
+    private func applySmallStateOnMain(
+        _ snapshot: Snapshot, persistenceBase: SnapshotPersistenceBase?, trimmedArtistArtwork: Bool
+    ) {
         var temp = makeEmptyStartupStorageForSmallState()
         temp.persistenceBase = persistenceBase
+        temp.trimmedArtistArtwork = trimmedArtistArtwork
         temp.applySnapshotSmallState(snapshot)
         copySmallStateFromStorage(temp)
     }
@@ -583,13 +587,10 @@ extension MusicLibrary {
 
     func updateAlbumArtistFoldersWithoutTheModel(_ value: AlbumArtistFolderIndex) -> Bool {
         guard !isPreparing, catalogAttached else { return false }
-        guard albumArtistFolders != value || startupFolderValidationSignature != nil else { return true }
-        albumArtistFolders = value
-        catalogAlbumArtistFoldersReceived = true
-        startupFolderValidationSignature = nil
-        startupFolderValidationGeneration &+= 1
-        startupFolderValidationTask?.cancel()
-        startupFolderValidationTask = nil
+        preparingAlbumArtistFolders = nil
+        // 头一次收到的就算是空的也要交:上次打开时删掉的源,目录里可能还留着它的文件夹行。
+        guard receivedAlbumArtistFolders != value else { return true }
+        receivedAlbumArtistFolders = value
         catalogHost?.mirror.updateFolderParents(value)
         catalogCollectionLookups = CatalogCollectionLookups()
         return true

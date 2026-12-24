@@ -93,9 +93,15 @@ public enum SQLiteDiskReclaim {
     }
 
     /// 截断式检查点,返回 `PRAGMA wal_checkpoint(TRUNCATE)` 的三个数。被挡住(冻结视图、长读者)时
-    /// `blocked == true`,什么都不再做,等下一个时机。必须在写连接上、事务之外调用。
+    /// `blocked == true`,立刻返回,等下一个时机。必须在写连接上、事务之外调用。
+    ///
+    /// 连接上设的忙等在这一句里不用:SQLite 等读者的时候一直攥着写锁,别的写入跟着等满整段忙等。
+    /// 要等读者的调用方自己隔一会儿再来一次(`LibraryCatalog.truncateWriteAheadLogIfLarge`)。
     public static func truncateWAL(in db: Database, limitBytes: Int64 = walLimitBytes) throws -> Checkpoint {
         try applyJournalSizeLimit(on: db, bytes: limitBytes)
+        let busyTimeout = try Int.fetchOne(db, sql: "PRAGMA busy_timeout") ?? 0
+        defer { try? db.execute(sql: "PRAGMA busy_timeout = \(busyTimeout)") }
+        try db.execute(sql: "PRAGMA busy_timeout = 0")
         guard let row = try Row.fetchOne(db, sql: "PRAGMA wal_checkpoint(TRUNCATE)") else {
             return Checkpoint(blocked: true, logFrames: 0, checkpointedFrames: 0)
         }

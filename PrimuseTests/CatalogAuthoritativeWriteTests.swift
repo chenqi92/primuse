@@ -606,6 +606,97 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(Int(cursor.prefix { $0 != ":" })), 4)
     }
 
+    /// 旧版本给有歌手图候选的源存下每首歌的目录表: 装载时瘦身, 下一次保存把文件整份写小, 歌手图照旧。
+    func testSavedArtistArtworkTableShrinksOnLoadAndInTheNextSnapshot() async throws {
+        let dir = try makeSubdirectory("artist-artwork-table")
+        let whole = try await saveWholeArtistArtworkTable(in: dir)
+        XCTAssertEqual(try savedArtworkRows(in: dir), whole.residentRowCount)
+        let sizeBefore = try savedSnapshot(in: dir).count
+
+        let restored = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+        await restored.whenUsable()
+        XCTAssertEqual(restored.song(id: "near")?.artistArtworkFileName,
+                       whole.automaticReference(forSongID: "near", artistNames: ["Ada"]))
+        _ = restored.createPlaylist(name: "Sample")
+        try await restored.persistNowAndWait(materializePortableSnapshot: false).get()
+        XCTAssertEqual(try savedArtworkRows(in: dir), 1)
+        // 整份重写过(去掉的 403 行每行二十多字节),不是在旧的大文件旁边添一份增量。
+        XCTAssertLessThan(try savedSnapshot(in: dir).count, sizeBefore - 8_000)
+    }
+
+    /// 瘦过身的表自己存回去,不等用户改点什么:以前每次打开都把同一张大表读一遍、瘦一遍。存过之后再打开不写。
+    func testATrimmedArtistArtworkTableIsSavedOnceOnItsOwn() async throws {
+        let dir = try makeSubdirectory("artist-artwork-table-once")
+        let whole = try await saveWholeArtistArtworkTable(in: dir)
+
+        func openAndLeave() async throws -> (reference: String?, pendingAtOpen: Bool) {
+            let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+            await library.whenUsable()
+            let opened = (library.song(id: "near")?.artistArtworkFileName, library.hasPendingPortableSnapshotChanges)
+            // 退到后台:排着的那一次写提前做,没排着的不写。
+            library.beginSceneTransitionQuiescence()
+            for _ in 0..<500 where library.hasPendingPortableSnapshotChanges { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(library.hasPendingPortableSnapshotChanges)
+            await library.stopCatalogMirror()
+            return opened
+        }
+        let reference = whole.automaticReference(forSongID: "near", artistNames: ["Ada"])
+        XCTAssertNotNil(reference)
+        let first = try await openAndLeave()
+        XCTAssertEqual(first.reference, reference)
+        XCTAssertTrue(first.pendingAtOpen)
+        XCTAssertEqual(try savedArtworkRows(in: dir), 1)
+
+        let saved = try savedSnapshot(in: dir)
+        for _ in 0..<2 {
+            let later = try await openAndLeave()
+            XCTAssertEqual(later.reference, reference, "the artist keeps the picture")
+            XCTAssertFalse(later.pendingAtOpen)
+            XCTAssertEqual(try savedSnapshot(in: dir), saved, "nothing left to save")
+        }
+    }
+
+    /// 存下一份没瘦过身的目录表:「Ada」文件夹里有一张歌手图和一首歌,另一个文件夹里四百首都用不上。
+    private func saveWholeArtistArtworkTable(in dir: URL) async throws -> SourceArtistArtworkCatalog {
+        func syncItem(_ path: String, parent: String, directory: Bool = false, songIDs: [String] = []) -> SourceSyncIndexedItem {
+            SourceSyncIndexedItem(
+                stableKey: path, path: path, displayName: (path as NSString).lastPathComponent,
+                parentPath: parent, isDirectory: directory, songIDs: songIDs,
+                size: 128, modifiedDate: nil, revision: "rev-1"
+            )
+        }
+        var items = [
+            syncItem("/Music", parent: "/", directory: true),
+            syncItem("/Music/Ada", parent: "/Music", directory: true),
+            syncItem("/Music/Ada/Ada.jpg", parent: "/Music/Ada"),
+            syncItem("/Music/Ada/01.flac", parent: "/Music/Ada", songIDs: ["near"]),
+            syncItem("/Music/Other", parent: "/Music", directory: true),
+        ]
+        items += (0..<400).map { syncItem("/Music/Other/\($0).flac", parent: "/Music/Other", songIDs: ["far-\($0)"]) }
+        let whole = SourceArtistArtworkCatalog(
+            sourceID: "source-a", index: Dictionary(uniqueKeysWithValues: items.map { ($0.stableKey, $0) })
+        )
+        let library = track(MusicLibrary(storageDirectory: dir, artistNameConfiguration: .defaultValue))
+        library.addSongs([Self.makeSong(id: "near", title: "Near", path: "/Music/Ada/01.flac")],
+                         affectedSourceIDs: ["source-a"])
+        await library.updateAutomaticArtistArtworkCatalogOffMain(whole)
+        try await library.persistNowAndWait().get()
+        await library.stopCatalogMirror()
+        return whole
+    }
+
+    private func savedSnapshot(in dir: URL) throws -> Data {
+        try Data(contentsOf: dir.appendingPathComponent("library-cache.json"))
+    }
+
+    private func savedArtworkRows(in dir: URL) throws -> Int {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let data = try MusicLibrary.persistedSnapshotData(at: dir.appendingPathComponent("library-cache.json"))
+        let snapshot = try decoder.decode(MusicLibrary.Snapshot.self, from: data)
+        return (snapshot.automaticArtistArtworkCatalogs ?? []).reduce(0) { $0 + $1.residentRowCount }
+    }
+
     func testDeferredAlbumMergeMenuSettingsWaitForDismissalAndCoalesceCatalogUpdate() async throws {
         let suiteName = "primuse.albumMergeMenu.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
