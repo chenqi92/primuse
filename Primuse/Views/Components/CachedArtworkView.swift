@@ -414,13 +414,9 @@ struct CachedArtworkView: View {
                 resolvedAppleMusicArtworkID = nil
             }
         ))
-        .modifier(OptionalDeferredEmbeddedArtworkTask(songID: deferredEmbeddedArtworkSongID))
+        .modifier(OptionalDeferredEmbeddedArtworkTask(songID: deferredEmbeddedArtworkSongID, isVisible: isArtworkVisible))
         .onChange(of: hasResolvedArtwork) { _, isResolved in
             if isResolved { onResolutionChange(true) }
-        }
-        .onAppear {
-            decodedArtworkState.cancelRelease()
-            if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
         }
         .if(presentationRole == .animatedHero || artistID != nil || !effectiveTracksScrollVisibility) { view in
             view.modifier(ArtworkSceneObserver(onActivity: { active in
@@ -471,20 +467,14 @@ struct CachedArtworkView: View {
                 )
             }
         }
-        .onAppear {
+        .onScreenPresence {
+            decodedArtworkState.cancelRelease()
+            if artistID != nil { artistAuthorization = MusicAuthorization.currentStatus == .authorized }
             #if os(iOS)
             TabThumbnailRelease.shared.cancel(decodedArtworkState)
             #endif
             if !isArtworkVisible { isArtworkVisible = true }
-        }
-        #if os(macOS)
-        .if(effectiveTracksScrollVisibility) { view in
-            view.onScrollVisibilityChange(threshold: 0.01) { visible in
-                if visible { isArtworkVisible = true } else { releaseStaticArtwork() }
-            }
-        }
-        #endif
-        .onDisappear {
+        } left: {
             #if os(iOS)
             if presentationRole == .staticFirstFrame, !holdsPreviousArtwork, let image,
                TabThumbnailRelease.shared.postpone(decodedArtworkState, image: image, release: releaseStaticArtwork) { return }
@@ -494,6 +484,13 @@ struct CachedArtworkView: View {
                 if presentationRole == .animatedHero { clearAnimatedArtworkCache() }
             }
         }
+        #if os(macOS)
+        .if(effectiveTracksScrollVisibility) { view in
+            view.onScrollVisibilityChange(threshold: 0.01) { visible in
+                if visible { isArtworkVisible = true } else { releaseStaticArtwork() }
+            }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -782,9 +779,9 @@ struct CachedArtworkView: View {
         isArtworkVisible ? "\(loadIdentity)#highResolution\(loadsHighResolution)" : ""
     }
 
-    /// 还没有封面、看得见的单曲封面位。专辑、艺人封面不在内。
+    /// 还没有封面的单曲封面位。专辑、艺人封面不在内。
     private var deferredEmbeddedArtworkSongID: String? {
-        guard isArtworkVisible, albumID == nil, artistID == nil,
+        guard albumID == nil, artistID == nil,
               coverRef?.isEmpty ?? true,
               let sourceID, !sourceID.isEmpty,
               let songID, !songID.isEmpty else { return nil }
@@ -2799,10 +2796,13 @@ private struct OptionalAppleMusicArtworkTask: ViewModifier {
 
 private struct OptionalDeferredEmbeddedArtworkTask: ViewModifier {
     let songID: String?
+    /// 看不看得见只换任务的 id，不换分支：换一次分支，整块封面就重建一遍。
+    let isVisible: Bool
 
     func body(content: Content) -> some View {
         if let songID {
-            content.task(id: songID) {
+            content.task(id: isVisible ? songID : nil) {
+                guard isVisible else { return }
                 await AppServices.shared.metadataBackfill.loadDeferredEmbeddedArtworkForDisplay(songID: songID)
             }
         } else {

@@ -274,14 +274,13 @@ private struct ArtistSelectionSavedImages: View {
                     Color.clear.frame(width: size, height: size)
                 }
             }
+            .onScreenPresence { release.cancelRelease() } left: { release.releaseAfterLayout { thumbnail = nil } }
             .task(id: source) {
                 let image = await Task.detached(priority: .utility) { [source] in
                     source.read().flatMap { PlayerBackdropImaging.decodedImage(data: $0, maxPixel: 240) }
                 }.value
                 if !Task.isCancelled { thumbnail = image }
             }
-            .onAppear { release.cancelRelease() }
-            .onDisappear { release.releaseAfterLayout { thumbnail = nil } }
         }
     }
 }

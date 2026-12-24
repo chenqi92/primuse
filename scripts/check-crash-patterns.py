@@ -1598,8 +1598,8 @@ IMAGE_STATE_RE = re.compile(r"@State\s+(?:private\s+)?var\s+(\w+)\s*:\s*(?:\w+\.
 
 @rule("image-cleared-on-disappear",
       "`.onDisappear` 里当场把解好的图置空:懒加载的边缘行会在一次布局里移出又移回,置空重启加载、再触发布局,"
-      "来回收不住就是主线程死循环。等这轮布局结束、行仍在屏幕外再放(`ReleaseAfterLayout`,移回来时 `cancelRelease()`)。"
-      "不在滚动列表里的单张大图写 allow 并说明",
+      "来回收不住就是主线程死循环。等这轮布局结束、行仍在屏幕外再放:`.onScreenPresence { release.cancelRelease() } left: "
+      "{ release.releaseAfterLayout { … } }`。不在滚动列表里的单张大图写 allow 并说明",
       "iPhone Duo 开合机身、收起侧栏时反复排版卡死(152 之后,0f05de1da)",
       paths=product_code, hints=(".onDisappear",))
 def image_cleared_on_disappear(lines):
@@ -1633,6 +1633,22 @@ def image_cleared_on_disappear(lines):
             if runs_at_once_in(hit.start()) == opening:
                 yield line_of(text, hit.start())
                 break
+
+
+@rule("late-release-in-ondisappear",
+      "`.onDisappear` 里排「晚一拍再释放」:内容按有图、没图换分支,页面藏到别的标签后面以后,每换一次分支都会再来一次"
+      "「出现」和「离开」,释放、重画、再释放停不下来,放着歌退到后台 48 秒后被系统结束。"
+      "回调挂到身份固定的外壳上:`.onScreenPresence { … } left: { release.releaseAfterLayout { … } }`",
+      "PM-DJWBYT 1.15.2(153) 放有声书退到后台,藏着的资料库页占满处理器被结束(93124807c 引入)",
+      paths=product_code, hints=("releaseAfterLayout",))
+def late_release_in_ondisappear(lines):
+    """只认 `ReleaseAfterLayout`:别的「晚一拍」写法(Task、DispatchQueue.main.async)认不出。"""
+    text = code_text(lines)
+    for match in re.finditer(r"\.onDisappear\s*(?:\(\s*perform:\s*)?\{", text):
+        opening = match.end() - 1
+        hit = re.compile(r"\breleaseAfterLayout\b").search(text, opening, closing(lines, opening))
+        if hit:
+            yield line_of(text, hit.start())
 
 
 # `let request: MusicLibraryRequest<Song> = .init()` 也是当场创建。
@@ -2669,6 +2685,11 @@ SELF_TEST = [
     ("image-cleared-on-disappear", "@State private var thumbnail: CGImage?\nvar body: some View {\n    cell\n"
                                    "        .onDisappear { release.releaseAfterLayout { thumbnail = nil } }\n}", False),
     ("image-cleared-on-disappear", "@State private var selection: String?\nvar body: some View {\n    cell\n        .onDisappear { selection = nil }\n}", False),
+    # 晚一拍释放挂在会换分支的内容上
+    ("late-release-in-ondisappear", "content\n    .onAppear { release.cancelRelease() }\n    .onDisappear { release.releaseAfterLayout { onChange(false) } }", True),
+    ("late-release-in-ondisappear", "cover\n    .onDisappear {\n        if postponed { return }\n        state.releaseAfterLayout {\n            clear()\n        }\n    }", True),
+    ("late-release-in-ondisappear", "cover.onScreenPresence { release.cancelRelease() } left: { release.releaseAfterLayout { thumbnail = nil } }", False),
+    ("late-release-in-ondisappear", "cover.onScreenPresence {\n    state.cancelRelease()\n} left: {\n    state.releaseAfterLayout { clear() }\n}\n.onDisappear { job?.cancel() }", False),
     # 主线程上的媒体库请求
     ("media-library-on-main-thread", "func reload() async throws {\n    var request = MusicLibraryRequest<MusicKit.Song>()\n    request.limit = 100\n"
                                      "    songs = try await request.response().items\n}", True),

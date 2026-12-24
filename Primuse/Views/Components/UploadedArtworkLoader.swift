@@ -158,11 +158,11 @@ private struct UploadedArtworkVisibilityModifier: ViewModifier {
 
     /// 同封面视图：当场改可见状态会在一次布局里再次触发布局，等本轮布局结束、行仍在屏幕外才放。
     private func visible(_ content: Content) -> some View {
-        content
-            .onAppear {
-                release.cancelRelease()
-                onChange(true)
-            }
-            .onDisappear { release.releaseAfterLayout { onChange(false) } }
+        content.onScreenPresence {
+            release.cancelRelease()
+            onChange(true)
+        } left: {
+            release.releaseAfterLayout { onChange(false) }
+        }
     }
 }

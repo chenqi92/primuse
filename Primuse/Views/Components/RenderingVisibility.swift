@@ -10,10 +10,16 @@ extension EnvironmentValues {
 
 /// 惰性列表的边缘行可能在一次布局里移出又移回（Duo 分栏转场、机身开合、回到前台重新排版）。
 /// 当场清空封面会重启加载任务、再次触发布局，来回收不住就是主线程死循环。等本轮布局结束，只释放仍在屏幕外的行。
+/// 只在 `onScreenPresence` 的 `left` 里用，理由见那里。
 @MainActor
 class ReleaseAfterLayout {
     private var releaseScheduled = false
     private var pendingRelease: (@MainActor () -> Void)?
+
+    #if DEBUG
+    /// 测试用:一共真的释放过几次。
+    static var releasesForTesting = 0
+    #endif
 
     func cancelRelease() {
         pendingRelease = nil
@@ -27,6 +33,9 @@ class ReleaseAfterLayout {
             releaseScheduled = false
             let action = pendingRelease
             pendingRelease = nil
+            #if DEBUG
+            if action != nil { Self.releasesForTesting += 1 }
+            #endif
             action?()
         }
     }
@@ -57,7 +66,28 @@ struct ArtworkSceneObserver: ViewModifier {
     }
 }
 
+/// 「出现 / 离开屏幕」的回调挂在一层身份固定的外壳上。
+///
+/// 内容里有会换的分支（有图 / 没图、挂不挂任务）时，直接挂在内容上的 `onAppear`、`onDisappear` 每换一次分支就各来一次，
+/// 页面藏在别的标签后面也来。回调再去改让内容换分支的状态，就成了停不下来的来回：离开 → 清图 → 换分支 → 又「出现」→
+/// 读图 → 换分支……退到后台放着歌时占满处理器，48 秒后被系统结束（PM-DJWBYT）。
+private struct ScreenPresence: ViewModifier {
+    let appeared: () -> Void
+    let left: () -> Void
+
+    func body(content: Content) -> some View {
+        ZStack { content }
+            .onAppear(perform: appeared)
+            .onDisappear(perform: left)
+    }
+}
+
 extension View {
+    /// 内容自己会随回调改的状态换分支时，用它代替 `onAppear` / `onDisappear`。
+    func onScreenPresence(appeared: @escaping () -> Void, left: @escaping () -> Void) -> some View {
+        modifier(ScreenPresence(appeared: appeared, left: left))
+    }
+
     /// Scene activity alone does not describe visibility of secondary Mac windows.
     func onRenderingVisibilityChange(_ action: @escaping (Bool) -> Void) -> some View {
         modifier(RenderingVisibilityModifier(action: action))
