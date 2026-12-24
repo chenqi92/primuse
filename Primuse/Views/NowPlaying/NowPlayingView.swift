@@ -6778,12 +6778,10 @@ struct NowPlayingView: View {
     /// `fillsHeight` 时行数按这一块分到的高度定(设置里选了「自动」)。
     private func artworkLyricPreview(fillsHeight: Bool) -> some View {
         NowPlayingArtworkLyricPreview(
-            lyrics: lyricPreviewLines,
-            player: player,
-            songID: player.currentSong?.id,
+            lyrics: lyricPreviewLines, player: player, songID: player.currentSong?.id,
             lyricsRevision: lyricsRevision,
             isSceneActive: isVisualSceneActive,
-            lyricsPresentation: lyricsPresentation,
+            lyricsPresentation: lyricsPresentation, surfaceMotion: surfaceMotion,
             appearance: appearance,
             lineCount: fillsHeight
                 ? nil
@@ -17091,6 +17089,7 @@ private struct NowPlayingArtworkLyricPreview: View {
     let lyricsRevision: UInt
     let isSceneActive: Bool
     var lyricsPresentation: NowPlayingLyricsPresentation? = nil
+    let surfaceMotion: NowPlayingSurfaceMotion
     let appearance: NowPlayingAppearance
     /// 定好的行数; nil 时是「自动」: 这一层铺在歌名下那段空白上, 下面紧接着 `NowPlayingArtworkLyricSlot`
     /// 那一格。歌词从那一格的底边往上排, 顶上和歌名之间至少留 `artworkLyricHeadingGap`, 能放几行放几行。
@@ -17130,7 +17129,7 @@ private struct NowPlayingArtworkLyricPreview: View {
             player: player,
             songID: songID,
             lyricsRevision: lyricsRevision,
-            isSceneActive: isSceneActive && !(lyricsPresentation?.isVisible ?? false),
+            isSceneActive: isSceneActive && !(lyricsPresentation?.isVisible ?? false), surfaceMotion: surfaceMotion,
             tint: appearance.primary,
             statusTint: appearance.tertiary,
             font: lyricsTypeface.font(size: fontSize),
@@ -20424,19 +20423,15 @@ struct PlayerLyricsViewportOverlay<Lyrics: View>: ViewModifier {
     var prewarmCollapsesChrome = false
     @ViewBuilder var lyrics: (Bool) -> Lyrics
 
-    // 缩放中的锚点换算会产生亚像素误差。稳定到屏幕像素，避免每一帧都让列表重新排版。
-    private func aligned(_ rect: CGRect) -> CGRect {
-        func snap(_ value: CGFloat) -> CGFloat { (value * displayScale).rounded() / displayScale }
-        return CGRect(x: snap(rect.minX), y: snap(rect.minY), width: snap(rect.width), height: snap(rect.height))
-    }
-
     func body(content: Content) -> some View {
+        // 建在锚点闭包外面：开合时每一步都重跑里面那个闭包，歌词认的一直是同一个引用。
+        let source = PlayerRetainedLyricsSource(lyrics: lyrics)
         content.overlayPreferenceValue(PlayerLyricsViewportKey.self) { viewport in
             if isActive {
                 GeometryReader { geometry in
                     PlayerLyricsRetainedSurface(
                         viewport: viewport.map {
-                            .init(rect: aligned(geometry[$0.bounds]), collapsesChrome: $0.collapsesChromeOnScroll,
+                            .init(rect: geometry[$0.bounds].steadiedToPixels(displayScale), collapsesChrome: $0.collapsesChromeOnScroll,
                                   allowsInteraction: $0.allowsInteraction)
                         },
                         isVisible: isVisible,
@@ -20448,7 +20443,7 @@ struct PlayerLyricsViewportOverlay<Lyrics: View>: ViewModifier {
                             collapsesChrome: prewarmCollapsesChrome,
                             allowsInteraction: false
                         ) : nil,
-                        lyrics: lyrics
+                        source: source
                     )
                 }
             }
@@ -20580,7 +20575,7 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
     var prewarmMotion: NowPlayingSurfaceMotion?
     var mountsHiddenViewport = true
     var prewarmViewport: Viewport?
-    @ViewBuilder var lyrics: (Bool) -> Lyrics
+    let source: PlayerRetainedLyricsSource<Lyrics>
     @State private var retainedViewport: Viewport?
     @State private var hasMountedContent = false
 
@@ -20591,7 +20586,7 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
         let resolved = shouldMount ? (viewport ?? retainedViewport ?? prewarmViewport) : nil
         ZStack {
             if let resolved {
-                lyrics(resolved.collapsesChrome)
+                PlayerRetainedLyricsContent(source: source, collapsesChrome: resolved.collapsesChrome)
                     .frame(width: max(0, resolved.rect.width), height: max(0, resolved.rect.height))
                     .clipped()
                     .position(x: resolved.rect.midX, y: resolved.rect.midY)
@@ -20605,7 +20600,6 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
                         active: PlayerLyricsHandoffOpacity(progress: 0),
                         identity: PlayerLyricsHandoffOpacity(progress: 1)
                     ))
-                    .onAppear { if !hasMountedContent { hasMountedContent = true } }
             }
         }
         .task(id: preparing) {
@@ -20615,7 +20609,8 @@ private struct PlayerLyricsRetainedSurface<Lyrics: View>: View {
             presentation?.hiddenRowLimit = 0
             hasMountedContent = true
         }
-        .onChange(of: viewport, initial: true) { _, viewport in
+        .onChange(of: [viewport, resolved], initial: true) { _, _ in
+            if resolved != nil, !hasMountedContent { hasMountedContent = true }
             // 封面页没有歌词槽位时保留最后的尺寸和原生滚动视图，淡出时不压成零尺寸。
             if let viewport, viewport.rect.width > 0, viewport.rect.height > 0 { retainedViewport = viewport }
         }

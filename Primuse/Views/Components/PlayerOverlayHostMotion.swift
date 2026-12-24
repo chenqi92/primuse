@@ -625,6 +625,8 @@ final class PlayerOverlayMotion {
     private var lastFrameTime: CFTimeInterval?
     #if DEBUG
     private var linkStats: (start: CFTimeInterval, frames: Int, first: CFTimeInterval, longest: CFTimeInterval)?
+    /// 这一段开始时整页和宿主环境各重算过几次，结束时报差值：动画途中都应该是 0。
+    private var linkRebuilds = (pages: 0, hosts: 0)
     #endif
 
     func attach(stageView: PlayerOverlayMorphStageView) {
@@ -661,7 +663,8 @@ final class PlayerOverlayMotion {
         if value == .zero {
             dragSamples.removeAll(keepingCapacity: true)
         } else {
-            if offset == .zero { UserScrollActivityMonitor.shared.recordInteraction() }
+            // 手指拉着的每一下都往后记一小段，等满上限的后台任务也不落在拉到一半的时候。停着不动就不再算。
+            UserScrollActivityMonitor.shared.recordInteraction(lasting: 0.25)
             recordDragSample(offset: value, timestamp: timestamp)
         }
         offset = value
@@ -949,6 +952,7 @@ final class PlayerOverlayMotion {
         self.link = link
         #if DEBUG
         linkStats = (CACurrentMediaTime(), 0, 0, 0)
+        linkRebuilds = (DebugLyricRowBuildCounter.pageBodies, DebugLyricRowBuildCounter.hostRoots)
         #endif
     }
 
@@ -962,8 +966,10 @@ final class PlayerOverlayMotion {
             let elapsed = CACurrentMediaTime() - stats.start
             if elapsed > 0.1 {
                 plog(String(
-                    format: "🩺 player motion %.0f fps (%d frames / %.2fs) first %.1fms max gap %.1fms",
-                    Double(stats.frames) / elapsed, stats.frames, elapsed, stats.first * 1000, stats.longest * 1000
+                    format: "🩺 player motion %.0f fps (%d frames / %.2fs) first %.1fms max gap %.1fms pages +%d env +%d",
+                    Double(stats.frames) / elapsed, stats.frames, elapsed, stats.first * 1000, stats.longest * 1000,
+                    DebugLyricRowBuildCounter.pageBodies - linkRebuilds.pages,
+                    DebugLyricRowBuildCounter.hostRoots - linkRebuilds.hosts
                 ))
             }
         }

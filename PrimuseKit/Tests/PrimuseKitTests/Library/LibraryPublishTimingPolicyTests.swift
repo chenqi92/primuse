@@ -24,6 +24,25 @@ struct LibraryPublishTimingPolicyTests {
         #expect(!LibraryPublishTimingPolicy.isSettled(activity(scrolling: false, endedSecondsAgo: 0.4), now: now))
     }
 
+    @Test("A bounded wait never ends in the middle of a transition, and never waits much longer either")
+    func boundedWaitSkipsRunningTransitions() {
+        func stops(_ activity: LibraryPublishTimingPolicy.ScrollActivity, heldFor held: TimeInterval) -> Bool {
+            LibraryPublishTimingPolicy.shouldStopWaiting(activity, heldFor: held, maximumHold: 1.6, now: now)
+        }
+        // A transition registers the moment it will end, so a negative age means it is still running.
+        let running = activity(scrolling: false, endedSecondsAgo: -0.3)
+        #expect(!stops(running, heldFor: 1))
+        #expect(!stops(running, heldFor: 1.6))
+        #expect(!stops(running, heldFor: 2.5))
+        #expect(stops(running, heldFor: 1.6 + LibraryPublishTimingPolicy.transitionGrace))
+        let landed = activity(scrolling: false, endedSecondsAgo: 0)
+        #expect(!stops(landed, heldFor: 1.5))
+        #expect(stops(landed, heldFor: 1.6))
+        #expect(stops(activity(scrolling: true, endedSecondsAgo: 0), heldFor: 1.6))
+        #expect(stops(activity(scrolling: false, endedSecondsAgo: 1), heldFor: 0))
+        #expect(stops(.idle, heldFor: 0))
+    }
+
     @Test("A due publish proceeds when nobody is scrolling")
     func proceedsWhenIdle() {
         let gate = LibraryPublishTimingPolicy.scrollGate(

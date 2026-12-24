@@ -46,6 +46,8 @@ enum DebugLyricRowBuildCounter {
     /// 播放页整页那一层(GeometryReader 闭包)重算了几次。
     static var pageBodies = 0
     static var portraitBodies = 0
+    /// 播放页宿主把整包环境重新写了几次。每写一次，整页读环境的视图都要重新核对，开合途中应该是 0。
+    static var hostRoots = 0
 
     static func noteDeferredBody(_ label: String) {
         if label == "portrait" {
@@ -124,6 +126,8 @@ final class LyricRowRenderPass: @MainActor Equatable {
 @MainActor final class LyricRowBuildProbe {
     var count = 0
     var onBuild: ((Int, ObjectIdentifier) -> Void)?
+    /// 封面下的歌词扫光逐帧重画了几次。
+    var sweptFrames = 0
 }
 
 extension EnvironmentValues {
@@ -160,6 +164,41 @@ struct DeferredLyricRowCell<Content: View>: View, @MainActor Equatable {
         } else {
             Color.clear.frame(height: placeholderHeight)
         }
+    }
+}
+
+extension CGRect {
+    /// 播放页开合时外层在缩放，锚点换算每一步都带一点极小的误差。对齐到屏幕像素，误差不再传给里面的列表，免得每一帧都重新排版。
+    /// 居中排出来的坐标常常正好落在半个像素上，先去掉误差再取整，才不会在相邻两个像素之间来回跳；
+    /// 加 0 把 -0 变回 0：两者数值相等，SwiftUI 逐字节比较时却算变了。
+    func steadiedToPixels(_ displayScale: CGFloat) -> CGRect {
+        func snap(_ value: CGFloat) -> CGFloat {
+            ((value * displayScale * 1_024).rounded() / 1_024).rounded() / displayScale + 0
+        }
+        return CGRect(x: snap(minX), y: snap(minY), width: snap(width), height: snap(height))
+    }
+}
+
+/// 常驻歌词的内容，由歌词槽位那层持有。播放页开合时外层图层每动一步，歌词槽位都要重新换算一次位置；
+/// 认同一个引用就知道内容没变，不再把整份歌词重造一遍交给 SwiftUI 比较。
+@MainActor
+final class PlayerRetainedLyricsSource<Lyrics: View> {
+    let lyrics: (Bool) -> Lyrics
+
+    init(lyrics: @escaping (Bool) -> Lyrics) {
+        self.lyrics = lyrics
+    }
+}
+
+/// 不能只靠 `.equatable()`：SwiftUI 比较一种视图要用到它的布局信息，第一次用到时才排进低优先级的后台队列里算，
+/// 设备正忙时几秒都算不完，这期间一律逐字节比较，闭包和字段空隙一变就当成变了，歌词每一步都整屏重建。
+/// 这里只放一个引用和一个开关，引用在前、中间没有空隙，逐字节比较也认得出没变。加字段前先想清楚这一点。
+struct PlayerRetainedLyricsContent<Lyrics: View>: View {
+    let source: PlayerRetainedLyricsSource<Lyrics>
+    let collapsesChrome: Bool
+
+    var body: some View {
+        source.lyrics(collapsesChrome)
     }
 }
 
@@ -254,6 +293,28 @@ extension PlayerOverlayActivity {
     }
 }
 
+/// 在迷你条上换歌时，收着的播放页要不要先拆掉。
+/// 连着划的时候拆，中间那几首不用跟着排一遍。只换一首就留着：休眠的页面换一首歌和不挂着时差不多贵，
+/// 拆了的话紧接着点开就得当场重搭整页，歌词、大图从头读，也忘了刚才开着的是歌词。
+@MainActor
+final class PlayerTraversalResidency {
+    static let burstInterval: Duration = .milliseconds(1_200)
+    private var lastTraversal: ContinuousClock.Instant?
+    /// 连划时拆掉了，用户还没重新点开。本来就留着的一页，搭回来不算额外的预备，低电量和发热时也照做。
+    private(set) var owesPage = false
+
+    /// 每次换歌都要报，隔得够近才算连划。
+    func isBurst(at now: ContinuousClock.Instant = .now) -> Bool {
+        let previous = lastTraversal
+        lastTraversal = now
+        guard let previous else { return false }
+        return previous.duration(to: now) <= Self.burstInterval
+    }
+
+    func didRemovePage() { owesPage = true }
+    func didPresentPage() { owesPage = false }
+}
+
 /// 仅空闲预备时使用。壳、竖屏布局和按钮分开挂载，用户点开时同步跳过余下的等待。
 @MainActor @Observable
 final class PlayerOverlayPreparation {
@@ -262,7 +323,8 @@ final class PlayerOverlayPreparation {
 }
 
 extension PlayerOverlayPreparation {
-    func prepareWhileIdle() async {
+    /// `restoring`：把连划时拆掉的那一页搭回来，见 `PlayerTraversalResidency`。
+    func prepareWhileIdle(restoring: Bool = false) async {
         while !hasControls {
             // SwiftUI 的 task 可能在首轮布局前启动。先交还主线程，再给这一层留出提交时间。
             await Task.yield()
@@ -270,7 +332,7 @@ extension PlayerOverlayPreparation {
             guard !hasControls else { return }
             let monitor = UserScrollActivityMonitor.shared
             await monitor.waitUntilSettled()
-            guard !Task.isCancelled, !hasControls, PlayerCoveredSettlePolicy.allowsPreparation,
+            guard !Task.isCancelled, !hasControls, restoring || PlayerCoveredSettlePolicy.allowsPreparation,
                   LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()) else { return }
             if hasLayout { hasControls = true } else { hasLayout = true }
         }
@@ -296,6 +358,7 @@ struct PlayerOverlayMount: View {
     @State private var isResident = false
     @State private var canPrepare = true
     @State private var preparation: PlayerOverlayPreparation?
+    @State private var traversal = PlayerTraversalResidency()
 
     private var allowsResidency: Bool {
         PlayerOverlayResidencyPolicy.allowsResidency(
@@ -323,7 +386,7 @@ struct PlayerOverlayMount: View {
                 .environment(preparation)
                 .task(id: sceneActive) {
                     guard !isPresented, sceneActive else { return }
-                    await preparation?.prepareWhileIdle()
+                    await preparation?.prepareWhileIdle(restoring: traversal.owesPage)
                 }
             }
         }
@@ -335,7 +398,7 @@ struct PlayerOverlayMount: View {
             await monitor.waitUntilSettled()
             guard !Task.isCancelled, waitsForIdle,
                   LibraryPublishTimingPolicy.isSettled(monitor.activity(), now: Date()),
-                  PlayerCoveredSettlePolicy.allowsPreparation
+                  traversal.owesPage || PlayerCoveredSettlePolicy.allowsPreparation
             else { return }
             canPrepare = false
             preparation = PlayerOverlayPreparation()
@@ -343,7 +406,11 @@ struct PlayerOverlayMount: View {
         }
         .onChange(of: isPresented, initial: true) { _, presented in
             if presented {
+                #if DEBUG
+                if FrameHitchMonitor.shared.isRunning { plog("🩺 player open page=\(isResident ? "resident" : "fresh")") }
+                #endif
                 canPrepare = false
+                traversal.didPresentPage()
                 preparation?.finish()
             } else {
                 isCoveringContent = false
@@ -357,10 +424,12 @@ struct PlayerOverlayMount: View {
             if !resident { preparation = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: MiniPlayerView.willTraverse)) { note in
-            // 换歌会连续发布曲目、封面、主题和播放状态。让收起的旧页先退出观察，
-            // 连划停稳后再为最后一首分段预备。点开时仍由 isPresented 直接接管。
-            guard note.object as? AudioPlayerService === player, isResident, !isPresented else { return }
+            // 换歌会连续发布曲目、封面、主题和播放状态。连划时让收起的旧页先退出观察，
+            // 停稳后再为最后一首分段预备。点开时仍由 isPresented 直接接管。
+            guard note.object as? AudioPlayerService === player, traversal.isBurst(),
+                  isResident, !isPresented else { return }
             isResident = false
+            traversal.didRemovePage()
             canPrepare = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in

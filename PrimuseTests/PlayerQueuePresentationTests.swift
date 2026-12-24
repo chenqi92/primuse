@@ -657,6 +657,129 @@ final class PlayerQueuePresentationTests: XCTestCase {
         XCTAssertEqual(observations.mounts, 1)
     }
 
+    /// The first frame of the spring that opens or closes the player must not rewrite the environment of the whole
+    /// page, with or without an assistive client reading it.
+    func testOpeningAndClosingLeaveThePlayerEnvironmentAloneUntilTheyLand() async throws {
+        final class Observations { var values: [Bool] = [] }
+        struct Surface: View, @MainActor Equatable {
+            let observations: Observations
+            static func == (lhs: Self, rhs: Self) -> Bool { lhs.observations === rhs.observations }
+            @Environment(\.accessibilityEnabled) private var enabled
+            var body: some View {
+                Color.clear.onChange(of: enabled, initial: true) { _, value in observations.values.append(value) }
+            }
+        }
+        struct Stage { var isShowing = false, isInteractive = false, covers = false, exposes = false }
+        struct Harness: View {
+            let stage: Stage
+            let assistive: Bool
+            let motion: PlayerOverlayMotion
+            let observations: Observations
+            var body: some View {
+                PlayerRenderHost(
+                    content: Surface(observations: observations), motion: motion, capsule: .zero, containerSize: .zero,
+                    isShowing: stage.isShowing, isInteractive: stage.isInteractive,
+                    coversUnderlyingContent: stage.covers, exposesControls: stage.exposes
+                )
+                .environment(\.accessibilityEnabled, assistive)
+            }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for assistive in [true, false] {
+            let window = UIWindow(windowScene: scene)
+            let motion = PlayerOverlayMotion(), observations = Observations()
+            let host = UIHostingController(rootView: Harness(
+                stage: Stage(), assistive: assistive, motion: motion, observations: observations
+            ))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { motion.stop(); window.isHidden = true; window.rootViewController = nil }
+            motion.setProgress(1)
+            func show(_ stage: Stage) async throws -> [Bool] {
+                host.rootView = Harness(stage: stage, assistive: assistive, motion: motion, observations: observations)
+                for _ in 0..<6 {
+                    host.view.layoutIfNeeded()
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                return observations.values
+            }
+            for _ in 0..<50 where observations.values.isEmpty {
+                host.view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            _ = try await show(Stage())
+            #if DEBUG
+            let rewrites = DebugLyricRowBuildCounter.hostRoots
+            #endif
+            let opening = try await show(Stage(isShowing: true, isInteractive: true))
+            XCTAssertEqual(opening, [false], "assistive=\(assistive)")
+            let settled = try await show(Stage(isShowing: true, isInteractive: true, covers: true, exposes: true))
+            let closing = try await show(Stage(isShowing: true, exposes: true))
+            XCTAssertEqual(closing, settled, "assistive=\(assistive)")
+            let landed = try await show(Stage(exposes: true))
+            XCTAssertEqual(landed, settled, "assistive=\(assistive)")
+            let asleep = try await show(Stage())
+            if assistive {
+                XCTAssertEqual(settled, [false, true])
+                XCTAssertEqual(asleep, [false, true, false])
+            } else if !settled.contains(true) {
+                // The simulator may keep accessibility on for the whole process; only a quiet one can prove this part.
+                #if DEBUG
+                XCTAssertEqual(DebugLyricRowBuildCounter.hostRoots, rewrites, "Nobody is reading the elements")
+                #endif
+            }
+        }
+    }
+
+    /// Pulling the player down by hand is a transition too: a wait that runs out its hold stays back while the finger moves.
+    func testBoundedWaitsStayBackWhileThePlayerIsBeingPulled() async throws {
+        let motion = PlayerOverlayMotion()
+        motion.containerSize = CGSize(width: 393, height: 852)
+        motion.capsule = CGRect(x: 16, y: 748, width: 361, height: 56)
+        motion.setProgress(1)
+        defer { motion.stop() }
+        motion.setOffset(CGSize(width: 0, height: 40))
+        try await Task.sleep(for: .milliseconds(400))
+        motion.setOffset(CGSize(width: 0, height: 90))
+        let now = Date()
+        XCTAssertFalse(LibraryPublishTimingPolicy.shouldStopWaiting(
+            UserScrollActivityMonitor.shared.activity(now: now), heldFor: 1.6, maximumHold: 1.6, now: now
+        ))
+    }
+
+    func testAssistiveClientsHearAboutThePlayerOnceItHasLanded() throws {
+        @MainActor final class Announcements { var count = 0 }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = PlayerRenderHostController(rootView: Color.clear)
+        let announcements = Announcements()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func apply(isShowing: Bool, isInteractive: Bool, covers: Bool) {
+            controller.applySurfaceState(isShowing: isShowing, prefersLightStatusBar: false,
+                                         isInteractive: isInteractive, coversUnderlyingContent: covers)
+        }
+        apply(isShowing: false, isInteractive: false, covers: false)
+        controller.announceAccessibilityUpdate = { announcements.count += 1 }
+
+        apply(isShowing: true, isInteractive: false, covers: false)
+        apply(isShowing: true, isInteractive: true, covers: false)
+        XCTAssertFalse(controller.view.accessibilityElementsHidden)
+        XCTAssertEqual(announcements.count, 0, "The opening spring is still running")
+        apply(isShowing: true, isInteractive: true, covers: true)
+        XCTAssertTrue(controller.view.accessibilityViewIsModal)
+        XCTAssertEqual(announcements.count, 1)
+
+        apply(isShowing: true, isInteractive: false, covers: false)
+        XCTAssertTrue(controller.view.accessibilityElementsHidden)
+        XCTAssertEqual(announcements.count, 1, "The closing spring is still running")
+        apply(isShowing: false, isInteractive: false, covers: false)
+        XCTAssertEqual(announcements.count, 2)
+        apply(isShowing: false, isInteractive: false, covers: false)
+        XCTAssertEqual(announcements.count, 2)
+    }
+
     func testReplacingPlayerHostsCannotDelegateStatusBarBackToEachOther() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

@@ -55,15 +55,17 @@ final class UserScrollActivityMonitor {
     }
 
     /// 等这一阵交互（滑动、转场）停稳再往下走；一直不停最多等 `maximumHold`，到点照样往下走，
-    /// 维护工作不会因为用户一直开着播放页、一直在滑就无限推后。任务被取消时立刻返回。
+    /// 维护工作不会因为用户一直开着播放页、一直在滑就无限推后。到点时转场正走到一半，就等这一段走完。
+    /// 任务被取消时立刻返回。
     func waitUntilSettled(
         maximumHold: TimeInterval = LibraryPublishTimingPolicy.maximumScrollHold
     ) async {
         let startedAt = Date()
         while !Task.isCancelled {
             let now = Date()
-            if LibraryPublishTimingPolicy.isSettled(activity(now: now), now: now) { return }
-            if now.timeIntervalSince(startedAt) >= maximumHold { return }
+            if LibraryPublishTimingPolicy.shouldStopWaiting(
+                activity(now: now), heldFor: now.timeIntervalSince(startedAt), maximumHold: maximumHold, now: now
+            ) { return }
             try? await Task.sleep(for: .milliseconds(250))
         }
     }

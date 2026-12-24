@@ -155,6 +155,62 @@ final class NowPlayingLyricPreviewTests: XCTestCase {
         XCTAssertLessThanOrEqual(wakes, Self.harborStarts.count * 2 + polls)
     }
 
+    #if os(iOS) && DEBUG
+    /// 播放页跟手下移、正在收起时，扫光停在原处，不和整页的位移抢帧；拖回去以后接着扫。
+    func testSweepRestsWhileThePlayerIsPulledDownOrClosing() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let player = AudioPlayerService(
+            library: makePlaylistFixtureLibrary(at: directory), playbackSettings: PlaybackSettingsStore(defaults: defaults),
+            playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+            activateAudioSession: { _ in XCTFail("Drawing a preview must not start audio") }
+        )
+        player.currentSong = Song(id: "lantern", title: "Lantern", duration: 180, fileFormat: .flac,
+                                  filePath: directory.appendingPathComponent("lantern.flac").path, sourceID: "fixture")
+        player.duration = 180
+        player.currentTime = 5
+        player.isPlaying = true
+        let probe = LyricRowBuildProbe(), motion = NowPlayingSurfaceMotion()
+        let held = LyricLine(id: "held", timestamp: 1, text: "Lantern",
+                             syllables: [LyricSyllable(text: "Lantern", start: 1, end: 120)])
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: NowPlayingLyricPreview(
+            lyrics: [held], player: player, songID: "lantern", lyricsRevision: 1, isSceneActive: true,
+            surfaceMotion: motion, tint: .white, statusTint: .gray, lineHeight: 24, highlightsWords: true, onTap: {}
+        ).environment(\.lyricRowBuildProbe, probe))
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            player.isPlaying = false
+            player.currentSong = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        func sweeps() async throws -> Bool {
+            let start = probe.sweptFrames
+            for _ in 0..<150 where probe.sweptFrames < start + 5 { try await Task.sleep(for: .milliseconds(20)) }
+            return probe.sweptFrames >= start + 5
+        }
+        for isDismissing in [false, true] {
+            let isSweeping = try await sweeps()
+            XCTAssertTrue(isSweeping)
+            motion.isDragging = !isDismissing
+            motion.isDismissing = isDismissing
+            try await Task.sleep(for: .milliseconds(200))
+            let rested = probe.sweptFrames
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(probe.sweptFrames, rested, "dismissing=\(isDismissing)")
+            motion.isDragging = false
+            motion.isDismissing = false
+        }
+        let resumes = try await sweeps()
+        XCTAssertTrue(resumes)
+    }
+    #endif
+
     func testSeekingRecomputesFromThePlaybackTimeAlone() throws {
         let timing = try XCTUnwrap(NowPlayingLyricPreviewWordTiming(line: Self.harbor))
         XCTAssertEqual(timing.startedCount(at: 11.6), 4)

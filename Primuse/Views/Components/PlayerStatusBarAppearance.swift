@@ -16,6 +16,11 @@ final class PlayerRenderHostController<Content: View>: UIViewController, PlayerS
     private(set) var prefersLightStatusBar = false
     private(set) var isInteractive = true
     private(set) var coversUnderlyingContent = false
+    /// 藏起或露出了元素，还没通知系统。
+    private var owesAccessibilityUpdate = false
+    var announceAccessibilityUpdate: @MainActor () -> Void = {
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+    }
 
     var rootView: Content {
         get { hostingController.rootView }
@@ -61,6 +66,14 @@ final class PlayerRenderHostController<Content: View>: UIViewController, PlayerS
             syncViewInteractionAndAccessibility()
         }
         applyStatusBarState(isShowing: isShowing, prefersLightStatusBar: prefersLightStatusBar)
+        // 收到通知的读屏、语音控制会当场重读整棵元素树。展开和收起途中先记着，铺满停稳或落回迷你条后只说一次。
+        if coversUnderlyingContent || !isShowing { settleAccessibilityUpdate() }
+    }
+
+    private func settleAccessibilityUpdate() {
+        guard owesAccessibilityUpdate else { return }
+        owesAccessibilityUpdate = false
+        announceAccessibilityUpdate()
     }
 
     private func syncViewInteractionAndAccessibility() {
@@ -79,9 +92,7 @@ final class PlayerRenderHostController<Content: View>: UIViewController, PlayerS
             accessibilityChanged = true
         }
         // 这两项直接改在 UIView 上，外层 SwiftUI 不知道；挂上窗口后变了要告诉系统重新取一遍元素。
-        if accessibilityChanged, hostView.window != nil {
-            UIAccessibility.post(notification: .layoutChanged, argument: nil)
-        }
+        if accessibilityChanged, hostView.window != nil { owesAccessibilityUpdate = true }
     }
 
     func applyStatusBarState(isShowing: Bool, prefersLightStatusBar: Bool) {
@@ -129,6 +140,8 @@ final class PlayerRenderHostController<Content: View>: UIViewController, PlayerS
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        // 电台、MV 收起就整页拆掉，等不到落定后的那次更新。
+        settleAccessibilityUpdate()
         PlayerStatusBarOverlay.shared.release(from: self)
         PlayerUnderlyingLayoutProbe.record("disappear", in: hostWindow, player: self)
     }
@@ -695,6 +708,9 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
     var prefersLightStatusBar = false
     var isInteractive = true
     var coversUnderlyingContent = false
+    /// 里面的控件交不交给读屏、语音控制和自动化。停稳后才交、休眠时才收回：给整页生成或拆掉这些元素很贵，
+    /// 不能放在展开和收起的第一帧。途中由 `accessibilityElementsHidden` 挡着。
+    var exposesControls = true
 
     struct Root: View {
         let content: Content
@@ -707,11 +723,15 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
         /// false 会让 SwiftUI 一直不给里面的控件生成辅助功能元素，读屏和语音控制都看不到播放页。
         private var resolvedEnvironment: EnvironmentValues {
             var values = environment
-            values.accessibilityEnabled = scene.isExposed && (environment.accessibilityEnabled || hostAccessibilityEnabled)
+            // 没有辅助功能在用时不去读 `isExposed`。读了就会在它每次变化时重写整包环境，整页读环境的视图都要重新核对一遍。
+            values.accessibilityEnabled = (environment.accessibilityEnabled || hostAccessibilityEnabled) && scene.isExposed
             return values
         }
 
         var body: some View {
+            #if DEBUG
+            let _ = { DebugLyricRowBuildCounter.hostRoots += 1 }()
+            #endif
             content.equatable()
                 .modifier(PlayerHostSceneModifier(scene: scene))
                 .environment(\.self, resolvedEnvironment)
@@ -753,7 +773,7 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
         context.coordinator.recordInitialMount(content: content, signature: signature)
         let scene = context.coordinator.scene
         scene.phase = context.environment.scenePhase
-        scene.isExposed = isInteractive
+        scene.isExposed = exposesControls
         let controller = PlayerRenderHostController(rootView: Root(content: content, environment: context.environment, scene: scene))
         motion.capsule = capsule
         motion.containerSize = containerSize
@@ -768,7 +788,7 @@ struct PlayerRenderHost<Content: View & Equatable>: UIViewControllerRepresentabl
     func updateUIViewController(_ controller: PlayerRenderHostController<Root>, context: Context) {
         let scene = context.coordinator.scene
         if scene.phase != context.environment.scenePhase { scene.phase = context.environment.scenePhase }
-        if scene.isExposed != isInteractive { scene.isExposed = isInteractive }
+        if scene.isExposed != exposesControls { scene.isExposed = exposesControls }
         let signature = PlayerHostEnvironmentSignature(context.environment)
         if context.coordinator.shouldAssignRoot(content: content, signature: signature) {
             controller.rootView = Root(content: content, environment: context.environment, scene: scene)

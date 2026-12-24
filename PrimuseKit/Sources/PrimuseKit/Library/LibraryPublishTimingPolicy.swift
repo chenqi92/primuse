@@ -36,6 +36,21 @@ public enum LibraryPublishTimingPolicy {
         return now.timeIntervalSince(last) >= scrollSettleDelay
     }
 
+    /// 等满了上限、但一段转场正走到一半时，最多再等这么久。
+    public static let transitionGrace: TimeInterval = 1
+
+    /// 等用户停下来的任务是否该继续往下走了。等满 `maximumHold` 就不再等，但不挑转场走到一半的时候：
+    /// 播放页正在展开或收起时改全局主题色、发布结果，会在动画中间顿一下，等这一段走完再做。
+    public static func shouldStopWaiting(
+        _ activity: ScrollActivity, heldFor held: TimeInterval, maximumHold: TimeInterval, now: Date
+    ) -> Bool {
+        if isSettled(activity, now: now) { return true }
+        guard held >= maximumHold else { return false }
+        // 转场登记的是它的结束时刻，还没到就是正在走。
+        let isMidTransition = activity.lastActivityAt.map { $0.timeIntervalSince(now) > 0 } ?? false
+        return !isMidTransition || held >= maximumHold + transitionGrace
+    }
+
     public enum ScrollGate: Sendable, Equatable {
         /// 没在滑, 照常交付。
         case proceed

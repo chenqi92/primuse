@@ -2878,7 +2878,7 @@ struct PlayerOverlay: View {
                 isInteractive: PlayerOverlayCoveragePolicy.isSurfaceInteractive(
                     isVisible: presentationPhase == .visible, isDismissing: dismissalState.isDismissing
                 ),
-                coversUnderlyingContent: coversUnderlying
+                coversUnderlyingContent: coversUnderlying, exposesControls: activity.isLive
             )
                 .environment(\.colorScheme, usesDarkPlayer ? .dark : systemColorScheme)
                 .environment(\.appColorScheme, systemColorScheme)

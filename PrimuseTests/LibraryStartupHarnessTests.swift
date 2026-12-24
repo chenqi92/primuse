@@ -59,12 +59,13 @@ final class LibraryStartupHarnessTests: XCTestCase {
         waited = Date().timeIntervalSince(startedAt)
         XCTAssertGreaterThanOrEqual(waited, 2.3)
 
+        // The hold runs out halfway through a transition: let that transition finish, but not the quiet second after it.
         monitor.recordInteraction(lasting: 1)
         startedAt = Date()
         await monitor.waitUntilSettled(maximumHold: 0.5)
         waited = Date().timeIntervalSince(startedAt)
-        XCTAssertGreaterThanOrEqual(waited, 0.45)
-        XCTAssertLessThan(waited, 1.5)
+        XCTAssertGreaterThanOrEqual(waited, 0.95)
+        XCTAssertLessThan(waited, 1.9)
         await monitor.waitUntilSettled(maximumHold: 5)
     }
 

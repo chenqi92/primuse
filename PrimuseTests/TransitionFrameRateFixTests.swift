@@ -404,6 +404,10 @@ final class TransitionFrameRateFixTests: XCTestCase {
         XCTAssertTrue(stage() === prepared)
         if !isPlaying && !interruptFirstExpansion {
             NotificationCenter.default.post(name: MiniPlayerView.willTraverse, object: player)
+            player.currentSong = Song(id: "harbor", title: "Harbor", fileFormat: .flac, filePath: "", sourceID: "fixture")
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertTrue(stage() === prepared, "Opening right after one skip must not rebuild the page")
+            for _ in 0..<2 { NotificationCenter.default.post(name: MiniPlayerView.willTraverse, object: player) }
             for _ in 0..<40 where stage() != nil { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertNil(stage(), "A hidden stage must stop receiving intermediate songs")
             player.currentSong = Song(id: "spring", title: "Spring", fileFormat: .flac, filePath: "", sourceID: "fixture")
@@ -418,6 +422,17 @@ final class TransitionFrameRateFixTests: XCTestCase {
         player.currentSong = nil
         for _ in 0..<30 where stage() != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(stage())
+    }
+
+    func testOnlyBackToBackSkipsYieldTheHiddenPlayer() {
+        let traversal = PlayerTraversalResidency()
+        let start = ContinuousClock.now
+        let bursts = [0, 3_000, 3_600, 4_200, 8_000].map { traversal.isBurst(at: start.advanced(by: .milliseconds($0))) }
+        XCTAssertEqual(bursts, [false, false, true, true, false])
+        traversal.didRemovePage()
+        XCTAssertTrue(traversal.owesPage)
+        traversal.didPresentPage()
+        XCTAssertFalse(traversal.owesPage)
     }
 
     func testDismissalDefersLibraryPublishingBeforeThePlayerIsHidden() {

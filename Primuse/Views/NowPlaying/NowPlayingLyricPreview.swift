@@ -23,6 +23,8 @@ struct NowPlayingLyricPreview: View {
     let songID: String?
     let lyricsRevision: UInt
     let isSceneActive: Bool
+    /// 播放页跟手下移、正在收起时扫光停在原处(见 `NowPlayingLyricPreviewFill`)。
+    var surfaceMotion: NowPlayingSurfaceMotion?
     /// 歌词的颜色;正在唱的那一句按「当前歌词颜色」的设置换。
     let tint: Color
     /// 前奏提示、间奏标签与心跳点的颜色。
@@ -96,6 +98,7 @@ struct NowPlayingLyricPreview: View {
             timing: timing,
             player: player,
             isSceneActive: isSceneActive,
+            surfaceMotion: surfaceMotion,
             unsungColor: tint.opacity(unsungOpacity),
             makeText: { text, cjkLanguage in lyricText(text, cjkLanguage: cjkLanguage) }
         )
@@ -340,6 +343,7 @@ private struct NowPlayingLyricPreviewLine: View {
     let timing: NowPlayingLyricPreviewWordTiming?
     let player: AudioPlayerService
     let isSceneActive: Bool
+    let surfaceMotion: NowPlayingSurfaceMotion?
     let unsungColor: Color
     let makeText: (String, LyricsFontLanguage?) -> Text
 
@@ -350,7 +354,8 @@ private struct NowPlayingLyricPreviewLine: View {
             marked.foregroundStyle(unsungColor)
                 .overlay(alignment: .leading) {
                     NowPlayingLyricPreviewFill(
-                        text: marked, timing: timing, player: player, isSceneActive: isSceneActive
+                        text: marked, timing: timing, player: player, isSceneActive: isSceneActive,
+                        surfaceMotion: surfaceMotion
                     )
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
@@ -362,12 +367,18 @@ private struct NowPlayingLyricPreviewLine: View {
 }
 
 /// 字与字之间停掉绘制时钟，只在需要切换时钟或跟随拖动时更新静态画面。
+/// 播放页跟手下移、正在收起时也停：逐帧重画一整句带遮罩的字，会和整页的位移抢同一帧。
+/// 大封面和背景在这段时间同样停着。拖回去以后接着当前位置扫。
 private struct NowPlayingLyricPreviewFill: View {
     let text: Text
     let timing: NowPlayingLyricPreviewWordTiming
     let player: AudioPlayerService
     let isSceneActive: Bool
+    let surfaceMotion: NowPlayingSurfaceMotion?
 
+    #if DEBUG
+    @Environment(\.lyricRowBuildProbe) private var buildProbe
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var snapshot: TimeInterval?
 
@@ -378,7 +389,7 @@ private struct NowPlayingLyricPreviewFill: View {
     }
 
     var body: some View {
-        let playing = isSceneActive && player.isPlaying && !player.isLoading
+        let playing = isSceneActive && player.isPlaying && !player.isLoading && surfaceMotion?.isHeld != true
         let plan = KaraokeTimelineUpdatePolicy.plan(
             isLineActive: true, isPlaybackActive: playing,
             hasFixedPlaybackTime: snapshot != nil, reduceMotion: reduceMotion
@@ -386,6 +397,9 @@ private struct NowPlayingLyricPreviewFill: View {
         Group {
             if plan.runsTimeline {
                 TimelineView(.animation(minimumInterval: plan.minimumInterval ?? 1.0 / 60)) { context in
+                    #if DEBUG
+                    let _ = { buildProbe?.sweptFrames += 1 }()
+                    #endif
                     text.textRenderer(LyricPreviewSweepRenderer(timing: timing, time: player.interpolatedTime(at: context.date)))
                 }
             } else {
