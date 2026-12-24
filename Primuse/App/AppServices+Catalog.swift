@@ -193,7 +193,7 @@ extension AppServices {
             return startIntentQueue(songs) != nil
         }
 
-        bridge.playArtist = { [self] name in
+        bridge.playArtist = { [self] name, shuffled in
             await awaitLibraryForIntent()
             let query = SiriMediaSearchQuery(kind: .artist, mediaName: name)
             guard let result = SiriMediaSearchResolver.resolvePreferringMusic(
@@ -206,7 +206,7 @@ extension AppServices {
             if let book = await siriSpokenWordStartAnswering(forFound: result.queue, namesItem: false) {
                 return await startSpokenWordBookForIntentAnswering(book.book) ? AppServices.intentBookPlayingMessage(book.book) : nil
             }
-            guard let first = startIntentQueue(result.queue) else {
+            guard let first = startIntentQueue(result.queue, shuffled: shuffled) else {
                 return nil
             }
             return String(
@@ -237,7 +237,7 @@ extension AppServices {
             )
         }
 
-        bridge.playPlaylist = { [self] name in
+        bridge.playPlaylist = { [self] name, shuffled in
             await awaitLibraryForIntent()
             let items = library.playlists.map {
                 SiriNamedMediaItem(id: $0.id, name: $0.name)
@@ -253,11 +253,10 @@ extension AppServices {
             }
 
             // 按成员 id 排队,不取整张歌单的歌曲行。
-            guard let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: resolved.selected.id) else { return nil }
-            playerService.shuffleEnabled = false
-            Task { @MainActor [playerService] in
-                await playerService.play(queueIDs: ids, caller: "AppIntent")
-            }
+            guard let ids = await library.playbackMemberIDs(
+                ofPlaylistOrSmart: resolved.selected.id, shuffled: shuffled
+            ) else { return nil }
+            playerService.startIntentQueue(ids: ids, shuffled: shuffled)
             return String(
                 format: String(localized: "intent_playing_playlist_format"),
                 resolved.selected.name
@@ -422,11 +421,15 @@ extension AppServices {
 
     @discardableResult
     private func startIntentQueue(_ songs: [Song], shuffled: Bool = false) -> Song? {
-        var queue = songs.filteredPlayable()
-        guard !queue.isEmpty else { return nil }
-        if shuffled { queue = playerService.shufflePlayOrder(queue) }
-        let first = queue[0]
-        playerService.shuffleEnabled = shuffled
+        let queue = songs.filteredPlayable()
+        guard let first = queue.first else { return nil }
+        if shuffled {
+            // 只交 id: 打乱和截窗在主线程外做, 歌再多也不整份物化。跳过「不喜欢」的, 同艺人页的随机播放。
+            let ids = queue.map(\.id).skippingDisliked(musicLibrary.dislikedSongIDs)
+            playerService.startIntentQueue(ids: ids, shuffled: true)
+            return first
+        }
+        playerService.shuffleEnabled = false
         Task { @MainActor [playerService] in
             await playerService.play(queue: queue, startingAt: 0, caller: "AppIntent")
         }

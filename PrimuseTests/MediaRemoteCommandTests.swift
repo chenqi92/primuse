@@ -227,6 +227,36 @@ final class MediaRemoteCommandTests: XCTestCase {
         }
     }
 
+    func testPlayPlaylistAndArtistIntentsPassTheShuffleSwitchWhichIsOffByDefault() async throws {
+        let bridge = PrimuseIntentBridge.shared
+        let original = (bridge.playPlaylist, bridge.playArtist)
+        defer { (bridge.playPlaylist, bridge.playArtist) = original }
+        var requests: [String] = []
+        bridge.playPlaylist = { name, shuffled in
+            requests.append("playlist \(name) \(shuffled)")
+            return name
+        }
+        bridge.playArtist = { name, shuffled in
+            requests.append("artist \(name) \(shuffled)")
+            return name
+        }
+
+        let playlist = PrimusePlayPlaylistIntent()
+        playlist.name = " Evening Drive "
+        _ = try await playlist.perform()
+        playlist.shuffle = true
+        _ = try await playlist.perform()
+        let artist = PrimusePlayArtistIntent()
+        artist.name = "Ada"
+        _ = try await artist.perform()
+        artist.shuffle = true
+        _ = try await artist.perform()
+
+        XCTAssertEqual(requests, [
+            "playlist Evening Drive false", "playlist Evening Drive true", "artist Ada false", "artist Ada true",
+        ])
+    }
+
     func testPauseLogIdentifiesTheCallingControlAfterAutoplay() async throws {
         let (player, _) = try makePlayer()
         player.currentSong = makeSong()

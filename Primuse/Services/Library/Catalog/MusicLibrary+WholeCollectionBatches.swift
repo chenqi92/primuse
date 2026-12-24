@@ -222,13 +222,17 @@ extension MusicLibrary {
     /// 语音(Siri、快捷指令)按名字点的歌单要放的成员 id:普通歌单是它的成员 id,智能歌单是它命中的 id(后台在目录上算)。
     /// 普通歌单照歌单页上选的排序(「我喜欢」没选过时最近喜欢的在前,置顶的在最前),与车机的歌单页、点歌单直接播一样。
     /// 只看成员先后的排法只排 id;按歌曲的值排时同车机,放主线程外排好的前 5,000 首,读不出来就照歌单顺序。
+    /// `shuffled` 时先后没有意义:整张歌单的成员都给(按歌曲的值排的歌单不再只剩前 5,000 首),跳过「不喜欢」的,同歌单页的随机播放。
     /// 只给 id,不取歌曲行;前 `probeLimit` 个里一首能放的都没有、而歌单又不比这长时返回 nil(同「没有可放的歌」)。
     @MainActor
     func playbackMemberIDs(
-        ofPlaylistOrSmart id: String, history: PlayHistoryStore = .shared, probeLimit: Int = 500, defaults: UserDefaults = .standard
+        ofPlaylistOrSmart id: String, shuffled: Bool = false, history: PlayHistoryStore = .shared, probeLimit: Int = 500,
+        defaults: UserDefaults = .standard
     ) async -> [String]? {
-        let ids: [String]
-        if playlists.contains(where: { $0.id == id }) {
+        var ids: [String]
+        if shuffled, playlists.contains(where: { $0.id == id }) {
+            ids = playlistMemberIDs(id)
+        } else if playlists.contains(where: { $0.id == id }) {
             let members = playlistMemberIDs(id), order = playlistDisplayOrder(id, defaults: defaults)
             if let ordered = order.memberIDs(members, pinned: pinnedSongIDs(forPlaylist: id)) {
                 ids = ordered
@@ -240,6 +244,7 @@ extension MusicLibrary {
         } else {
             return nil
         }
+        if shuffled { ids = ids.skippingDisliked(dislikedSongIDs) }
         guard !ids.isEmpty else { return nil }
         if ids.count > probeLimit { return ids }
         return ids.contains { visibleSong(id: $0)?.isPlayable == true } ? ids : nil

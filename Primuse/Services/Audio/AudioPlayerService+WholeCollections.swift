@@ -33,4 +33,12 @@ extension AudioPlayerService {
         Task { await play(queueIDs: ids, order: shuffled ? .shuffled : .asGiven, recentItem: recentItem) }
         return true
     }
+
+    /// 快捷指令点名的歌单、艺人:不随机时照给的先后放并关掉随机;随机时先打开随机开关,从抽到的第一首放起。
+    /// 立刻返回(开始放远端的歌可能要几十秒,系统等不了那么久)。
+    @discardableResult
+    func startIntentQueue(ids: [String], shuffled: Bool) -> Task<Void, Never> {
+        shuffleEnabled = shuffled
+        return Task { await play(queueIDs: ids, order: shuffled ? .shuffled : .asGiven, caller: "AppIntent") }
+    }
 }

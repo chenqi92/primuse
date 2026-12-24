@@ -215,6 +215,40 @@ final class WholeCollectionActionsTests: LibraryReleasedTwinTestCase {
         XCTAssertEqual(albumArtistIDs, Set(library.catalogAlbumArtists().map(\.id)))
     }
 
+    /// 随机放点名的歌单:整张都在抽歌范围里(按标题排的大歌单不再只剩前 5,000 首),跳过「不喜欢」的;
+    /// 智能歌单给它命中的全部;不随机时照旧。
+    func testShufflingANamedPlaylistDrawsFromEveryMemberAndSkipsDislikedSongs() async throws {
+        let songs = bigSongs()
+        let (library, _) = try makeTwin("whole-collection-shuffled", songs: songs)
+        await library.waitForCatalogMirror()
+        let playlist = library.createPlaylist(name: "Evening Drive", songIDs: songs.map(\.id))
+        let smart = SmartPlaylist(name: "Tracks", rules: [.init(field: .title, op: .contains, value: "Track")])
+        library.saveSmartPlaylist(smart)
+        let suite = "shuffled-named-playlist-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(
+            LibrarySongSortOrder.title.rawValue,
+            forKey: PlaylistSongSortOrderPreference.storageKey(for: playlist.id, isLikedSongs: false)
+        )
+
+        let inOrder = await library.playbackMemberIDs(ofPlaylistOrSmart: playlist.id, defaults: defaults)
+        XCTAssertEqual(inOrder?.count, LibraryScale.maxMaterializedRows, "in page order: the first batch, as before")
+        let shuffled = await library.playbackMemberIDs(ofPlaylistOrSmart: playlist.id, shuffled: true, defaults: defaults)
+        XCTAssertEqual(shuffled?.count, Self.big)
+        XCTAssertEqual(Set(shuffled ?? []), Set(songs.map(\.id)), "every member can come up")
+
+        let disliked = songs[2].id
+        library.setDisliked(songID: disliked, isDisliked: true)
+        await library.waitForCatalogMirror()
+        let kept = await library.playbackMemberIDs(ofPlaylistOrSmart: playlist.id, shuffled: true, defaults: defaults)
+        XCTAssertEqual(kept?.count, Self.big - 1)
+        XCTAssertEqual(kept?.contains(disliked), false)
+        let smartKept = await library.playbackMemberIDs(ofPlaylistOrSmart: smart.id, shuffled: true, defaults: defaults)
+        XCTAssertEqual(smartKept?.isEmpty, false)
+        XCTAssertEqual(smartKept?.contains(disliked), false)
+    }
+
     /// 语音点名放「我喜欢」照歌单页选的排序,同车机:没选过时最近喜欢的在前、置顶的在最前;选了歌单顺序照存的先后;
     /// 按标题排时放排好的那一份。
     func testSpokenLikedSongsFollowThePlaylistPageOrder() async throws {

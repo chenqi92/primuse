@@ -451,6 +451,10 @@ struct PrimusePlayPlaylistIntent: AudioPlaybackIntent {
     @Parameter(title: "Name")
     var name: String
 
+    /// 默认关: 已经建好的快捷指令和语音短语照旧按顺序放, 也不会多问一句。
+    @Parameter(title: "Shuffle", default: false)
+    var shuffle: Bool
+
     init() {}
 
     @MainActor
@@ -459,7 +463,7 @@ struct PrimusePlayPlaylistIntent: AudioPlaybackIntent {
         guard !trimmed.isEmpty else {
             return .result(dialog: IntentDialog(LocalizedStringResource(stringLiteral: "Please specify a playlist name.")))
         }
-        let description = await PrimuseIntentBridge.shared.playPlaylist(trimmed)
+        let description = await PrimuseIntentBridge.shared.playPlaylist(trimmed, shuffle)
         guard let description else {
             return .result(dialog: IntentDialog(LocalizedStringResource(stringLiteral: "No matching playlist in your library.")))
         }
@@ -520,11 +524,14 @@ struct PrimusePlayArtistIntent: AudioPlaybackIntent {
     @Parameter(title: "Artist")
     var name: String
 
+    @Parameter(title: "Shuffle", default: false)
+    var shuffle: Bool
+
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let description = await PrimuseIntentBridge.shared.playArtist(name) else {
+        guard let description = await PrimuseIntentBridge.shared.playArtist(name, shuffle) else {
             return .result(dialog: IntentDialog("No matching artist in your library."))
         }
         return .result(dialog: IntentDialog(LocalizedStringResource(stringLiteral: description)))

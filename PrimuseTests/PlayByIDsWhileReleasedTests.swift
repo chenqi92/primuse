@@ -247,6 +247,35 @@ final class PlayByIDsWhileReleasedTests: LibraryReleasedTwinTestCase {
         }
     }
 
+    /// 快捷指令「播放歌单 / 播放艺人」:打开随机时整份打乱、从抽到的第一首放起、播放器的随机亮着;没打开时照原来的先后。
+    func testIntentQueueIsShuffledAndShowsShuffleOnlyWhenAsked() async throws {
+        let prefix = "p1i"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix), extra: Self.playbackFixture(prefix))
+        await library.waitForCatalogMirror()
+        let player = try makePlayer(library, prefix)
+        let playable = library.musicSongs.filter(\.isPlayable).map(\.id)
+        XCTAssertGreaterThan(playable.count, QueueWindowPolicy.windowLimit)
+        var delivered: PreparedQueueRequest<Song>?
+        AudioPlayerService.queueRequestSinkForTesting = { delivered = $0 }
+        QueueRequestRandom.seedForTesting = 0x5EED
+
+        await player.startIntentQueue(ids: playable, shuffled: true).value
+        XCTAssertTrue(player.shuffleEnabled, "the player shows shuffle as on")
+        let shuffled = try XCTUnwrap(delivered)
+        XCTAssertEqual(shuffled.selectedIndex, 0)
+        XCTAssertLessThanOrEqual(shuffled.items.count, QueueWindowPolicy.windowLimit, "one window of songs, the rest stays ids")
+        XCTAssertNotEqual(shuffled.items.map(\.id), Array(playable.prefix(shuffled.items.count)))
+        XCTAssertNotEqual(shuffled.items.first?.id, playable.first, "starts from a shuffled song")
+        XCTAssertEqual(Set(shuffled.continuation?.requestedIDs ?? []), Set(playable), "nothing is left out")
+
+        delivered = nil
+        await player.startIntentQueue(ids: playable, shuffled: false).value
+        XCTAssertFalse(player.shuffleEnabled)
+        let ordered = try XCTUnwrap(delivered)
+        XCTAssertEqual(ordered.items.map(\.id), Array(playable.prefix(ordered.items.count)))
+        XCTAssertEqual(ordered.selectedIndex, 0)
+    }
+
     func testEntriesThatHandOverIDsPlayTheSameQueueAcrossRelaunches() async throws {
         let prefix = "p1p"
         func mix(_ library: MusicLibrary, _ prefix: String) -> Playlist {

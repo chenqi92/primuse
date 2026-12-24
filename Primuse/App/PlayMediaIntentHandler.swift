@@ -961,8 +961,8 @@ final class PlayMediaIntentHandler: NSObject,
         ) else {
             return nil
         }
-
-        guard let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: result.selected.id) else { return nil }
+        let shuffled = intent.playShuffled == true && startsNow(intent, player: AppServices.shared.playerService)
+        guard let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: result.selected.id, shuffled: shuffled) else { return nil }
         return .memberIDs(ids, shouldShuffle: intent.playShuffled == true)
     }
 

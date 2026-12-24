@@ -130,10 +130,11 @@ public final class PrimuseIntentBridge {
     /// `RecentAlbumEntry.id`: the album in track order, a book from where it
     /// was left, a podcast episode. False when it no longer resolves.
     public var playRecentAlbum: @MainActor (_ albumKey: String) async -> Bool = { _ in false }
-    public var playArtist: @MainActor (_ name: String) async -> String? = { _ in nil }
+    /// `shuffled`: 打乱后从抽到的第一首放起, 并打开播放器的随机。
+    public var playArtist: @MainActor (_ name: String, _ shuffled: Bool) async -> String? = { _, _ in nil }
     public var playGenre: @MainActor (_ name: String) async -> String? = { _ in nil }
-    /// 返回播单名(用于回话),没找到 / 空播单返回 nil。
-    public var playPlaylist: @MainActor (_ name: String) async -> String? = { _ in nil }
+    /// 返回播单名(用于回话),没找到 / 空播单返回 nil。`shuffled` 同 `playArtist`, 普通歌单和智能歌单都一样。
+    public var playPlaylist: @MainActor (_ name: String, _ shuffled: Bool) async -> String? = { _, _ in nil }
     public var playRadio: @MainActor (_ name: String) async -> String? = { _ in nil }
     /// App Entity 已解析出稳定电台 ID 后走这里；结果区分来源停用与流不可用，
     /// 避免 App Shortcut 在冷启动或来源状态变化后仍返回虚假的成功。
