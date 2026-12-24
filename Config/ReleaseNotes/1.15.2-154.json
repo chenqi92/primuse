@@ -1,0 +1,214 @@
+{
+  "version": "1.15.2",
+  "build": "154",
+  "previousBuild": "153",
+  "date": "2026-12-24",
+  "changes": [
+    {
+      "id": "longuse",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "affectedBuild": "153",
+      "text": {
+        "zh-Hans": [
+          "大曲库用久了不再突然闪退",
+          "歌曲或有声书章节很多时，扫描、浏览一段时间后 App 会突然退出。这个问题已经解决。"
+        ],
+        "en": [
+          "No sudden crash after long use",
+          "With very many songs or audiobook chapters, the app could close suddenly after scanning or browsing for a while. This is fixed."
+        ],
+        "zh-Hant": [
+          "大曲庫用久了不再突然閃退",
+          "歌曲或有聲書章節很多時，掃描、瀏覽一段時間後 App 會突然結束。這個問題已經解決。"
+        ],
+        "de": [
+          "Kein plötzlicher Absturz bei großer Mediathek",
+          "Bei sehr vielen Titeln oder Hörbuchkapiteln konnte sich die App nach einiger Zeit beim Scannen oder Stöbern plötzlich schließen. Das ist behoben."
+        ],
+        "fr": [
+          "Plus de plantage soudain avec une grande bibliothèque",
+          "Avec énormément de titres ou de chapitres de livres audio, l’app pouvait se fermer après un moment d’analyse ou de navigation. C’est corrigé."
+        ],
+        "es-MX": [
+          "Sin cierres repentinos con bibliotecas grandes",
+          "Con muchísimas canciones o capítulos de audiolibros, la app podía cerrarse tras un rato de escaneo o de uso. Ya está corregido."
+        ],
+        "pt-BR": [
+          "Sem fechamentos repentinos em bibliotecas grandes",
+          "Com muitas músicas ou capítulos de audiolivros, o app podia fechar depois de um tempo de varredura ou navegação. Isso foi corrigido."
+        ],
+        "ja": [
+          "大きなライブラリで突然落ちる問題を修正",
+          "曲やオーディオブックのチャプターがとても多いと、スキャンや閲覧をしばらく続けたあとにアプリが突然終了することがありました。この問題を修正しました。"
+        ],
+        "ko": [
+          "큰 라이브러리에서 갑자기 종료되던 문제 해결",
+          "곡이나 오디오북 챕터가 아주 많으면 한동안 스캔하거나 둘러본 뒤 앱이 갑자기 종료될 수 있었습니다. 이 문제를 해결했습니다."
+        ],
+        "ar": [
+          "لا إغلاق مفاجئ مع المكتبات الكبيرة",
+          "مع عدد كبير جدًا من الأغاني أو فصول الكتب الصوتية، كان التطبيق قد يُغلق فجأة بعد فترة من الفحص أو التصفح. تم إصلاح ذلك."
+        ],
+        "hi": [
+          "बड़ी लाइब्रेरी में ऐप अचानक बंद नहीं होता",
+          "बहुत सारे गाने या ऑडियोबुक अध्याय होने पर, कुछ देर स्कैन या ब्राउज़ करने के बाद ऐप अचानक बंद हो सकता था। यह ठीक कर दिया गया है।"
+        ],
+        "pl": [
+          "Koniec nagłych awarii przy dużej bibliotece",
+          "Przy bardzo wielu utworach lub rozdziałach audiobooków aplikacja mogła się nagle zamknąć po dłuższym skanowaniu lub przeglądaniu. To zostało naprawione."
+        ],
+        "ru": [
+          "Нет внезапных сбоев с большой медиатекой",
+          "При очень большом числе песен или глав аудиокниг приложение могло внезапно закрыться после долгого сканирования или просмотра. Это исправлено."
+        ],
+        "th": [
+          "แอปไม่ปิดเองกะทันหันเมื่อคลังเพลงใหญ่",
+          "เมื่อมีเพลงหรือบทหนังสือเสียงจำนวนมาก แอปอาจปิดเองหลังสแกนหรือเรียกดูไปสักพัก ตอนนี้แก้ไขแล้ว"
+        ],
+        "tr": [
+          "Büyük arşivde uygulama aniden kapanmıyor",
+          "Çok sayıda şarkı veya sesli kitap bölümü olduğunda uygulama bir süre tarama ya da gezinmeden sonra aniden kapanabiliyordu. Bu düzeltildi."
+        ],
+        "uk": [
+          "Немає раптових збоїв із великою медіатекою",
+          "За дуже великої кількості пісень або розділів аудіокниг програма могла раптово закритися після тривалого сканування чи перегляду. Це виправлено."
+        ]
+      }
+    },
+    {
+      "id": "tabaudio",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "153",
+      "text": {
+        "zh-Hans": [
+          "切换标签页后离开 App，声音不再中断",
+          "从资料库切到别的标签页后马上回到桌面，正在放的音乐或有声书可能过一会儿就停，手机也会发热。现在会继续播放。"
+        ],
+        "en": [
+          "Audio continues after switching tabs and leaving",
+          "Going from Library to another tab and straight to the Home Screen could stop your music or audiobook a little later and warm up the phone. Playback now continues."
+        ],
+        "zh-Hant": [
+          "切換標籤頁後離開 App，聲音不再中斷",
+          "從資料庫切到其他標籤頁後馬上回到主畫面，正在播放的音樂或有聲書可能過一會兒就停，手機也會發熱。現在會繼續播放。"
+        ],
+        "de": [
+          "Ton läuft nach Tab-Wechsel und Verlassen weiter",
+          "Wer von der Mediathek zu einem anderen Tab und sofort zum Home-Bildschirm wechselte, dem konnte kurz darauf Musik oder Hörbuch abbrechen, und das iPhone wurde warm. Jetzt läuft die Wiedergabe weiter."
+        ],
+        "fr": [
+          "Le son continue après un changement d’onglet",
+          "Passer de Bibliothèque à un autre onglet puis aussitôt à l’écran d’accueil pouvait couper la musique ou le livre audio peu après et faire chauffer l’iPhone. La lecture continue désormais."
+        ],
+        "es-MX": [
+          "El audio sigue tras cambiar de pestaña y salir",
+          "Pasar de Biblioteca a otra pestaña y volver enseguida a la pantalla de inicio podía detener la música o el audiolibro poco después y calentar el iPhone. Ahora la reproducción continúa."
+        ],
+        "pt-BR": [
+          "O áudio continua após trocar de aba e sair",
+          "Ir da Biblioteca para outra aba e logo para a Tela de Início podia parar a música ou o audiolivro pouco depois e esquentar o iPhone. Agora a reprodução continua."
+        ],
+        "ja": [
+          "タブを切り替えてアプリを離れても再生が続く",
+          "ライブラリから別のタブに切り替えてすぐホーム画面に戻ると、しばらくして音楽やオーディオブックが止まり、iPhoneが熱くなることがありました。再生が続くようになりました。"
+        ],
+        "ko": [
+          "탭을 바꾸고 앱을 나가도 재생이 계속됨",
+          "라이브러리에서 다른 탭으로 옮긴 뒤 바로 홈 화면으로 나가면 잠시 후 음악이나 오디오북이 멈추고 iPhone이 뜨거워질 수 있었습니다. 이제 재생이 이어집니다."
+        ],
+        "ar": [
+          "يستمر الصوت بعد تبديل التبويب ومغادرة التطبيق",
+          "كان الانتقال من المكتبة إلى تبويب آخر ثم إلى الشاشة الرئيسية مباشرة قد يوقف الموسيقى أو الكتاب الصوتي بعد قليل ويرفع حرارة iPhone. الآن يستمر التشغيل."
+        ],
+        "hi": [
+          "टैब बदलकर ऐप छोड़ने पर भी ऑडियो चलता रहता है",
+          "लाइब्रेरी से दूसरे टैब पर जाकर तुरंत होम स्क्रीन पर लौटने से थोड़ी देर बाद संगीत या ऑडियोबुक रुक सकती थी और iPhone गर्म हो सकता था। अब प्लेबैक जारी रहता है।"
+        ],
+        "pl": [
+          "Dźwięk gra dalej po zmianie karty i wyjściu",
+          "Przejście z Biblioteki na inną kartę i od razu na ekran początkowy mogło po chwili zatrzymać muzykę lub audiobook i rozgrzać iPhone’a. Teraz odtwarzanie trwa dalej."
+        ],
+        "ru": [
+          "Звук не прерывается после смены вкладки и выхода",
+          "Если перейти из медиатеки на другую вкладку и сразу на экран «Домой», музыка или аудиокнига могла вскоре остановиться, а iPhone нагреться. Теперь воспроизведение продолжается."
+        ],
+        "th": [
+          "เสียงเล่นต่อหลังสลับแท็บแล้วออกจากแอป",
+          "การสลับจากคลังเพลงไปแท็บอื่นแล้วกลับหน้าจอโฮมทันทีอาจทำให้เพลงหรือหนังสือเสียงหยุดในไม่ช้าและ iPhone ร้อน ตอนนี้เล่นต่อเนื่องแล้ว"
+        ],
+        "tr": [
+          "Sekme değiştirip çıkınca ses sürüyor",
+          "Arşiv’den başka bir sekmeye geçip hemen Ana Ekran’a dönmek, müziği veya sesli kitabı kısa süre sonra durdurup iPhone’u ısıtabiliyordu. Artık çalma devam ediyor."
+        ],
+        "uk": [
+          "Звук не зупиняється після зміни вкладки й виходу",
+          "Якщо перейти з медіатеки на іншу вкладку й одразу на початковий екран, музика чи аудіокнига могла невдовзі зупинитися, а iPhone нагрітися. Тепер відтворення триває."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "曲库很大时，让 App 开着扫描或浏览半小时以上，App 不应退出。放着歌或有声书，在「资料库」和「设置」之间切换，然后马上回到桌面，听十分钟，声音不应中断，手机不应明显发热。若有异常，请反馈机型、系统版本、曲库大小和发生时间。",
+      "en": "With a large library, keep the app open while scanning or browsing for over half an hour. It should not close. Play music or an audiobook, switch between Library and Settings, go straight to the Home Screen and listen for ten minutes. Audio should not stop and the phone should not get hot. Report your device, iOS version, library size and the time of any problem.",
+      "zh-Hant": "曲庫很大時，讓 App 開著掃描或瀏覽半小時以上，App 不應結束。播放音樂或有聲書，在「資料庫」和「設定」之間切換，然後馬上回到主畫面，聽十分鐘，聲音不應中斷，手機不應明顯發熱。若有異常，請回報機型、系統版本、曲庫大小和發生時間。",
+      "de": "Lass die App bei großer Mediathek über eine halbe Stunde scannen oder stöbere darin. Sie darf sich nicht schließen. Starte Musik oder ein Hörbuch, wechsle zwischen Mediathek und Einstellungen, geh sofort zum Home-Bildschirm und höre zehn Minuten. Der Ton darf nicht abbrechen, das iPhone nicht heiß werden. Melde bei Problemen Gerät, iOS-Version, Größe der Mediathek und Uhrzeit.",
+      "fr": "Avec une grande bibliothèque, laissez l’app analyser ou parcourez-la plus d’une demi-heure : elle ne doit pas se fermer. Lancez une musique ou un livre audio, alternez entre Bibliothèque et Réglages, revenez aussitôt à l’écran d’accueil et écoutez dix minutes : le son ne doit pas s’arrêter ni l’iPhone chauffer. En cas de problème, indiquez l’appareil, la version d’iOS, la taille de la bibliothèque et l’heure.",
+      "es-MX": "Con una biblioteca grande, deja la app escaneando o recórrela por más de media hora. No debe cerrarse. Pon música o un audiolibro, cambia entre Biblioteca y Configuración, vuelve enseguida a la pantalla de inicio y escucha diez minutos. El audio no debe detenerse ni el iPhone calentarse. Si algo falla, indica equipo, versión de iOS, tamaño de la biblioteca y hora.",
+      "pt-BR": "Com uma biblioteca grande, deixe o app varrendo ou navegue por mais de meia hora. Ele não deve fechar. Toque música ou um audiolivro, alterne entre Biblioteca e Ajustes, vá logo para a Tela de Início e ouça por dez minutos. O áudio não deve parar nem o iPhone esquentar. Se algo falhar, informe aparelho, versão do iOS, tamanho da biblioteca e horário.",
+      "ja": "大きなライブラリで、スキャンや閲覧を30分以上続け、アプリが終了しないか確認してください。音楽やオーディオブックを再生しながら「ライブラリ」と「設定」を切り替え、すぐホーム画面に戻って10分ほど聴き、音が止まらないか、iPhoneが熱くならないかも試してください。問題があれば機種、iOSのバージョン、ライブラリの規模、発生時刻をお知らせください。",
+      "ko": "큰 라이브러리로 30분 넘게 스캔하거나 둘러보세요. 앱이 종료되지 않아야 합니다. 음악이나 오디오북을 재생하면서 라이브러리와 설정을 오간 뒤 바로 홈 화면으로 나가 10분 동안 들어 보세요. 소리가 멈추거나 iPhone이 뜨거워지지 않아야 합니다. 문제가 있으면 기기, iOS 버전, 라이브러리 크기, 발생 시각을 알려 주세요.",
+      "ar": "مع مكتبة كبيرة، اترك التطبيق يفحص أو تصفّحه لأكثر من نصف ساعة، يجب ألا يُغلق. شغّل موسيقى أو كتابًا صوتيًا، وتنقّل بين المكتبة والإعدادات، ثم انتقل مباشرة إلى الشاشة الرئيسية واستمع عشر دقائق، يجب ألا يتوقف الصوت ولا يسخن iPhone. عند حدوث مشكلة اذكر الجهاز وإصدار iOS وحجم المكتبة والوقت.",
+      "hi": "बड़ी लाइब्रेरी के साथ आधे घंटे से ज़्यादा स्कैन या ब्राउज़ करें, ऐप बंद नहीं होना चाहिए। संगीत या ऑडियोबुक चलाएँ, लाइब्रेरी और सेटिंग्स के बीच बदलें, तुरंत होम स्क्रीन पर जाएँ और दस मिनट सुनें। ऑडियो रुकना नहीं चाहिए और iPhone गर्म नहीं होना चाहिए। समस्या पर डिवाइस, iOS संस्करण, लाइब्रेरी का आकार और समय बताएँ।",
+      "pl": "Przy dużej bibliotece skanuj lub przeglądaj aplikację ponad pół godziny. Nie powinna się zamknąć. Włącz muzykę lub audiobook, przełączaj się między Biblioteką a Ustawieniami, od razu przejdź na ekran początkowy i słuchaj dziesięć minut. Dźwięk nie powinien ucichnąć, a iPhone się nagrzać. W razie problemu podaj urządzenie, wersję iOS, wielkość biblioteki i godzinę.",
+      "ru": "С большой медиатекой сканируйте или просматривайте приложение больше получаса. Оно не должно закрыться. Включите музыку или аудиокнигу, переключайтесь между «Медиатекой» и «Настройками», сразу перейдите на экран «Домой» и слушайте десять минут. Звук не должен прерваться, а iPhone нагреться. При проблеме укажите устройство, версию iOS, размер медиатеки и время.",
+      "th": "หากคลังเพลงใหญ่ ให้สแกนหรือเรียกดูนานกว่าครึ่งชั่วโมง แอปไม่ควรปิดเอง เล่นเพลงหรือหนังสือเสียง สลับไปมาระหว่างคลังเพลงกับการตั้งค่า กลับหน้าจอโฮมทันทีแล้วฟังสิบนาที เสียงไม่ควรหยุดและ iPhone ไม่ควรร้อน หากพบปัญหา แจ้งรุ่นเครื่อง เวอร์ชัน iOS ขนาดคลังเพลง และเวลา",
+      "tr": "Büyük bir arşivle yarım saatten uzun süre tarama yapın veya gezinin. Uygulama kapanmamalı. Müzik ya da sesli kitap açın, Arşiv ile Ayarlar arasında geçin, hemen Ana Ekran’a dönüp on dakika dinleyin. Ses kesilmemeli, iPhone ısınmamalı. Sorun olursa aygıtı, iOS sürümünü, arşiv boyutunu ve saati bildirin.",
+      "uk": "Із великою медіатекою скануйте або переглядайте програму понад пів години. Вона не має закритися. Увімкніть музику або аудіокнигу, перемикайтеся між «Медіатекою» й «Параметрами», одразу перейдіть на початковий екран і слухайте десять хвилин. Звук не має перерватися, а iPhone нагрітися. У разі проблеми вкажіть пристрій, версію iOS, розмір медіатеки й час."
+    },
+    "MAC_OS": {
+      "zh-Hans": "曲库很大时，让 App 开着扫描或浏览半小时以上，App 不应退出。若有异常，请反馈系统版本、曲库大小、当时在做什么和发生时间。",
+      "en": "With a large library, keep the app open while scanning or browsing for over half an hour. It should not close. Report your macOS version, library size, what you were doing and the time of any problem.",
+      "zh-Hant": "曲庫很大時，讓 App 開著掃描或瀏覽半小時以上，App 不應結束。若有異常，請回報系統版本、曲庫大小、當時在做什麼和發生時間。",
+      "de": "Lass die App bei großer Mediathek über eine halbe Stunde scannen oder stöbere darin. Sie darf sich nicht schließen. Melde bei Problemen macOS-Version, Größe der Mediathek, was du gerade getan hast und die Uhrzeit.",
+      "fr": "Avec une grande bibliothèque, laissez l’app analyser ou parcourez-la plus d’une demi-heure : elle ne doit pas se fermer. En cas de problème, indiquez la version de macOS, la taille de la bibliothèque, ce que vous faisiez et l’heure.",
+      "es-MX": "Con una biblioteca grande, deja la app escaneando o recórrela por más de media hora. No debe cerrarse. Si algo falla, indica versión de macOS, tamaño de la biblioteca, qué hacías y hora.",
+      "pt-BR": "Com uma biblioteca grande, deixe o app varrendo ou navegue por mais de meia hora. Ele não deve fechar. Se algo falhar, informe versão do macOS, tamanho da biblioteca, o que fazia e o horário.",
+      "ja": "大きなライブラリで、スキャンや閲覧を30分以上続け、アプリが終了しないか確認してください。問題があればmacOSのバージョン、ライブラリの規模、そのときの操作、発生時刻をお知らせください。",
+      "ko": "큰 라이브러리로 30분 넘게 스캔하거나 둘러보세요. 앱이 종료되지 않아야 합니다. 문제가 있으면 macOS 버전, 라이브러리 크기, 하던 작업, 발생 시각을 알려 주세요.",
+      "ar": "مع مكتبة كبيرة، اترك التطبيق يفحص أو تصفّحه لأكثر من نصف ساعة، يجب ألا يُغلق. عند حدوث مشكلة اذكر إصدار macOS وحجم المكتبة وما كنت تفعله والوقت.",
+      "hi": "बड़ी लाइब्रेरी के साथ आधे घंटे से ज़्यादा स्कैन या ब्राउज़ करें, ऐप बंद नहीं होना चाहिए। समस्या पर macOS संस्करण, लाइब्रेरी का आकार, आप क्या कर रहे थे और समय बताएँ।",
+      "pl": "Przy dużej bibliotece skanuj lub przeglądaj aplikację ponad pół godziny. Nie powinna się zamknąć. W razie problemu podaj wersję macOS, wielkość biblioteki, wykonywaną czynność i godzinę.",
+      "ru": "С большой медиатекой сканируйте или просматривайте приложение больше получаса. Оно не должно закрыться. При проблеме укажите версию macOS, размер медиатеки, что вы делали и время.",
+      "th": "หากคลังเพลงใหญ่ ให้สแกนหรือเรียกดูนานกว่าครึ่งชั่วโมง แอปไม่ควรปิดเอง หากพบปัญหา แจ้งเวอร์ชัน macOS ขนาดคลังเพลง สิ่งที่ทำอยู่ และเวลา",
+      "tr": "Büyük bir arşivle yarım saatten uzun süre tarama yapın veya gezinin. Uygulama kapanmamalı. Sorun olursa macOS sürümünü, arşiv boyutunu, ne yaptığınızı ve saati bildirin.",
+      "uk": "Із великою медіатекою скануйте або переглядайте програму понад пів години. Вона не має закритися. У разі проблеми вкажіть версію macOS, розмір медіатеки, що ви робили, і час."
+    },
+    "TV_OS": {
+      "zh-Hans": "曲库很大时，让 App 开着扫描或播放半小时以上，App 不应退出。若有异常，请反馈 tvOS 版本、机型、曲库大小和发生时间。",
+      "en": "With a large library, keep the app open while scanning or playing for over half an hour. It should not close. Report your tvOS version, Apple TV model, library size and the time of any problem.",
+      "zh-Hant": "曲庫很大時，讓 App 開著掃描或播放半小時以上，App 不應結束。若有異常，請回報 tvOS 版本、機型、曲庫大小和發生時間。",
+      "de": "Lass die App bei großer Mediathek über eine halbe Stunde scannen oder spielen. Sie darf sich nicht schließen. Melde bei Problemen tvOS-Version, Modell, Größe der Mediathek und Uhrzeit.",
+      "fr": "Avec une grande bibliothèque, laissez l’app analyser ou lire plus d’une demi-heure : elle ne doit pas se fermer. En cas de problème, indiquez la version de tvOS, le modèle, la taille de la bibliothèque et l’heure.",
+      "es-MX": "Con una biblioteca grande, deja la app escaneando o reproduciendo por más de media hora. No debe cerrarse. Si algo falla, indica versión de tvOS, modelo, tamaño de la biblioteca y hora.",
+      "pt-BR": "Com uma biblioteca grande, deixe o app varrendo ou tocando por mais de meia hora. Ele não deve fechar. Se algo falhar, informe versão do tvOS, modelo, tamanho da biblioteca e horário.",
+      "ja": "大きなライブラリで、スキャンや再生を30分以上続け、アプリが終了しないか確認してください。問題があればtvOSのバージョン、機種、ライブラリの規模、発生時刻をお知らせください。",
+      "ko": "큰 라이브러리로 30분 넘게 스캔하거나 재생해 보세요. 앱이 종료되지 않아야 합니다. 문제가 있으면 tvOS 버전, 모델, 라이브러리 크기, 발생 시각을 알려 주세요.",
+      "ar": "مع مكتبة كبيرة، اترك التطبيق يفحص أو يشغّل لأكثر من نصف ساعة، يجب ألا يُغلق. عند حدوث مشكلة اذكر إصدار tvOS والطراز وحجم المكتبة والوقت.",
+      "hi": "बड़ी लाइब्रेरी के साथ आधे घंटे से ज़्यादा स्कैन करें या गाने चलाएँ, ऐप बंद नहीं होना चाहिए। समस्या पर tvOS संस्करण, मॉडल, लाइब्रेरी का आकार और समय बताएँ।",
+      "pl": "Przy dużej bibliotece skanuj lub odtwarzaj muzykę ponad pół godziny. Aplikacja nie powinna się zamknąć. W razie problemu podaj wersję tvOS, model, wielkość biblioteki i godzinę.",
+      "ru": "С большой медиатекой сканируйте или слушайте музыку больше получаса. Приложение не должно закрыться. При проблеме укажите версию tvOS, модель, размер медиатеки и время.",
+      "th": "หากคลังเพลงใหญ่ ให้สแกนหรือเล่นเพลงนานกว่าครึ่งชั่วโมง แอปไม่ควรปิดเอง หากพบปัญหา แจ้งเวอร์ชัน tvOS รุ่นเครื่อง ขนาดคลังเพลง และเวลา",
+      "tr": "Büyük bir arşivle yarım saatten uzun süre tarama yapın veya şarkı çalın. Uygulama kapanmamalı. Sorun olursa tvOS sürümünü, modeli, arşiv boyutunu ve saati bildirin.",
+      "uk": "Із великою медіатекою скануйте або слухайте музику понад пів години. Програма не має закритися. У разі проблеми вкажіть версію tvOS, модель, розмір медіатеки й час."
+    }
+  }
+}
