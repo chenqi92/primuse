@@ -2985,9 +2985,7 @@ extension AudioPlayerService {
     private func setupAudioSessionCallbacks() {
         let manager = AudioSessionManager.shared
 
-        manager.onExclusivePlaybackRestored = { [weak self] in
-            self?.updateNowPlayingInfo()
-        }
+        manager.onExclusivePlaybackRestored = { [weak self] in self?.updateNowPlayingInfo() }
 
         #if os(iOS)
         manager.onPlaybackSessionActivated = { [weak self] in
@@ -2995,6 +2993,7 @@ extension AudioPlayerService {
         }
         manager.onLastPhoneCallEnded = { [weak self] in
             self?.scheduleInterruptionResumeCheck(after: .phoneCallEnded)
+            self?.restartCastingKeepAliveIfNeeded()
         }
         #endif
 
@@ -3176,9 +3175,8 @@ extension AudioPlayerService {
                 || appleMusic.activePlaybackRequestID != nil {
                 appleMusic.markInterruptionEnded()
             }
-            if systemShouldResume && manager.hasActivePhoneCall {
-                return // A second call may still own the session.
-            }
+            if systemShouldResume && manager.hasActivePhoneCall { return } // A second call may still own the session.
+            self.restartCastingKeepAliveIfNeeded()
             let requiresWirelessOutput = self.interruptionResumePolicy.pendingInterruptionRequiresWirelessOutput
             let resumedProvisionally = self.interruptionResumePolicy.hasProvisionalResume(for: self.currentSong?.id)
             let shouldResume = self.interruptionResumePolicy.interruptionEnded(
@@ -3198,6 +3196,7 @@ extension AudioPlayerService {
 
         manager.onConfigurationChange = { [weak self] configurationChangeTime, engineGraph in
             guard let self, self.currentSong != nil else { return }
+            self.restartCastingKeepAliveIfNeeded()
             self.transportDisturbanceGeneration &+= 1
             #if os(macOS)
             guard self.audioEngine.ownsConfigurationChange(from: engineGraph) else { return }

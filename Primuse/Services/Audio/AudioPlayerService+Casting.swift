@@ -393,11 +393,9 @@ extension AudioPlayerService {
         guard isCastingMode,
               let ticket = playbackAdvancePolicy.activeTicket else { return }
         plog("📡 Cast: renderer finished '\(currentSong?.title ?? "nil")' → advancing queue")
-        await handleTrackEnd(
-            advanceTicket: ticket,
-            trigger: "cast-track-end",
-            transportIsActive: true
-        )
+        await handleTrackEnd(advanceTicket: ticket, trigger: "cast-track-end", transportIsActive: true)
+        // 没有下一首、停下来了：不再放着静音占住后台。
+        syncCastingRuntimeKeepAlive()
     }
 
     private func startCastingPolling() {

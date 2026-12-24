@@ -219,6 +219,30 @@ public enum DLNAMediaMIME {
         }
     }
 
+    /// 投放时按哪种扩展名向渲染器报格式。网址末尾不一定是音频格式：Navidrome 一类的原文件流是
+    /// `/rest/stream.view?...`，照网址报就成了不认识的文件，音箱连上也不出声。认不出来就看歌曲自己的
+    /// 路径，再不行按扫描时记下的格式。服务端转码的流以网址里写明的 `format` 为准。
+    public static func resourceExtension(
+        for url: URL?,
+        isTranscoded: Bool = false,
+        sourcePath: String,
+        fileFormat: AudioFormat
+    ) -> String {
+        var candidates: [String] = []
+        if let url {
+            if isTranscoded,
+               let format = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                   .queryItems?.first(where: { $0.name == "format" })?.value {
+                candidates.append(format)
+            }
+            candidates.append(url.pathExtension)
+        }
+        candidates.append((sourcePath as NSString).pathExtension)
+        return candidates.first {
+            candidateMIMETypes(forExtension: $0) != ["application/octet-stream"]
+        } ?? fileFormat.rawValue
+    }
+
     /// 无设备能力信息时的默认 MIME。
     public static func defaultMIMEType(forExtension ext: String) -> String {
         candidateMIMETypes(forExtension: ext).first ?? "application/octet-stream"

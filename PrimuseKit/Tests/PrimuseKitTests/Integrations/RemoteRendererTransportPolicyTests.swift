@@ -342,6 +342,41 @@ struct DLNACastingProtocolTests {
         )
     }
 
+    @Test("网址末尾不是音频格式时按歌曲自己的格式报给渲染器")
+    func resourceExtensionIgnoresEndpointSuffixes() throws {
+        // Subsonic / Navidrome 的原文件流以 `.view` 结尾，群晖一类以 `.cgi` 结尾。
+        let subsonic = try #require(URL(string: "http://192.168.1.10:4533/rest/stream.view?id=1&format=raw"))
+        let cgi = try #require(URL(string: "http://192.168.1.10:5000/webapi/AudioStation/stream.cgi?id=1"))
+        #expect(DLNAMediaMIME.resourceExtension(for: subsonic, sourcePath: "Blue/01.flac", fileFormat: .flac) == "flac")
+        #expect(DLNAMediaMIME.resourceExtension(for: subsonic, sourcePath: "song-1", fileFormat: .mp3) == "mp3")
+        #expect(DLNAMediaMIME.resourceExtension(for: cgi, sourcePath: "music_1", fileFormat: .wav) == "wav")
+        #expect(DLNAMediaMIME.resourceExtension(for: nil, sourcePath: "/Books/Chapter 1.m4b", fileFormat: .m4a) == "m4a")
+
+        let song = Song(
+            id: "navidrome-1", title: "Harbour", artistName: "Faye", duration: 200,
+            fileFormat: .flac, filePath: "Blue/01.flac", sourceID: "navidrome"
+        )
+        let meta = DLNACastTrackMetadata.from(
+            song: song, uri: subsonic.absoluteString,
+            fileExtension: DLNAMediaMIME.resourceExtension(
+                for: subsonic, sourcePath: song.filePath, fileFormat: song.fileFormat
+            ),
+            sinkProtocolInfo: ["http-get:*:audio/x-flac:*", "http-get:*:audio/mpeg:*"]
+        )
+        #expect(meta.mimeType == "audio/x-flac")
+        #expect(DLNADIDLLiteBuilder.build(meta).contains("protocolInfo=\"http-get:*:audio/x-flac:"))
+    }
+
+    @Test("网址自己写明格式时仍以网址为准，转码流按转码后的格式报")
+    func resourceExtensionKeepsTheDeliveredFormat() throws {
+        let file = try #require(URL(string: "http://192.168.1.10:8200/MediaItems/22.dsf"))
+        #expect(DLNAMediaMIME.resourceExtension(for: file, sourcePath: "22.flac", fileFormat: .flac) == "dsf")
+        let transcoded = try #require(URL(string: "http://192.168.1.10:4533/rest/stream.view?id=1&format=mp3"))
+        #expect(DLNAMediaMIME.resourceExtension(
+            for: transcoded, isTranscoded: true, sourcePath: "Blue/01.flac", fileFormat: .flac
+        ) == "mp3")
+    }
+
     @Test("XML 标签提取兼容命名空间前缀与实体反转义")
     func extractsNamespacedAndEscapedTags() {
         let soap = """

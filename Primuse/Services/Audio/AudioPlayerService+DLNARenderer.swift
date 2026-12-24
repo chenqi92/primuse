@@ -20,12 +20,21 @@ extension AudioPlayerService {
 
     /// DLNA 接收曲终交接或静音保活生效时暂不立即停用 `AVAudioSession`，由接收端宽限期统一收尾。
     func deactivateAudioSessionAtTrackEndIfAppropriate() {
-        if currentSong?.sourceID == Self.dlnaSourceID
-            || shouldMaintainCastingKeepAlive
-            || audioEngine.isSilenceKeepAliveActive {
-            return
-        }
+        if currentSong?.sourceID == Self.dlnaSourceID || shouldMaintainCastingKeepAlive { return }
+        // 投放的队列到这里真的放完了：为自动续歌留着的静音先停掉，不然会话一直占着，别的 App 等不到恢复。
+        if isCastingMode { audioEngine.stopSilenceKeepAlive() }
+        guard !audioEngine.isSilenceKeepAliveActive else { return }
         AudioSessionManager.shared.deactivate()
+    }
+
+    /// 投放时手机自己不出声，靠一段静音留在后台。来电、别的 App 出声或换输出设备会把它停掉，
+    /// 不重新放起来的话熄屏后进程就被挂起，音箱放完手上的歌便停了。
+    func restartCastingKeepAliveIfNeeded() {
+        #if !os(macOS)
+        guard shouldMaintainCastingKeepAlive, !audioEngine.isSilenceKeepAliveRunning else { return }
+        plog("Cast keepAlive was stopped by the system; restarting")
+        syncCastingRuntimeKeepAlive()
+        #endif
     }
 
     func probeRemoteWAVPayload(

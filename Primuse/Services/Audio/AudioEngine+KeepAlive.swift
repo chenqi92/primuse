@@ -15,12 +15,20 @@ extension AudioEngine {
         keepAlivePlayerNode != nil
     }
 
-    func startSilenceKeepAlive() {
+    /// 静音此刻真的在放。音频中断、输出设备变化会让系统停掉引擎，节点却还挂着，只看节点会以为还开着。
+    var isSilenceKeepAliveRunning: Bool {
+        guard let keepAlivePlayerNode else { return false }
+        return (standaloneKeepAliveEngine ?? engine)?.isRunning == true && keepAlivePlayerNode.isPlaying
+    }
+
+    /// `restartingIfStalled`：节点还挂着但被系统停掉时重建一份，不当成还在放。
+    func startSilenceKeepAlive(restartingIfStalled: Bool = false) {
         #if os(macOS)
         // macOS does not suspend non-playing processes, so spinning a silent
         // CoreAudio AUHAL render loop wastes CPU and prevents hardware sleep.
         return
         #else
+        if restartingIfStalled, !isSilenceKeepAliveRunning { stopSilenceKeepAlive() }
         guard keepAlivePlayerNode == nil else { return }
         _ = AudioSessionManager.shared.activatePlaybackSession()
         let keepAliveEngine: AVAudioEngine

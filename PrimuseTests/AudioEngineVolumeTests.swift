@@ -333,6 +333,28 @@ final class AudioEngineVolumeTests: XCTestCase {
     #endif
 
     #if os(iOS) && !PRIMUSE_AUDIO_VOLUME_SMOKE
+    /// #81: an interruption or a route change stops the engine but leaves the
+    /// silent node attached; asking for the keep-alive again must bring it back.
+    @MainActor
+    func testSilentKeepAliveStoppedByTheSystemStartsAgain() throws {
+        try withDefaults { defaults in
+            let engine = AudioEngine(volumeDefaults: defaults, outputDefaults: defaults)
+            defer {
+                engine.stopSilenceKeepAlive()
+                engine.stop()
+            }
+            engine.startSilenceKeepAlive()
+            try XCTSkipUnless(engine.isSilenceKeepAliveRunning, "This host cannot start an audio engine")
+
+            (engine.standaloneKeepAliveEngine ?? engine.engine)?.stop()
+            XCTAssertTrue(engine.isSilenceKeepAliveActive)
+            XCTAssertFalse(engine.isSilenceKeepAliveRunning)
+
+            engine.startSilenceKeepAlive(restartingIfStalled: true)
+            XCTAssertTrue(engine.isSilenceKeepAliveRunning)
+        }
+    }
+
     @MainActor
     private func volumeControlPlayer(defaults: UserDefaults, enabled: Bool = true) -> AudioPlayerService {
         let settings = PlaybackSettingsStore(

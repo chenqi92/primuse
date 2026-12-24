@@ -100,6 +100,57 @@ final class AutoContinuationPlayerTests: XCTestCase {
         XCTAssertNil(player.autoContinuationTask)
     }
 
+    /// #81: casting to a speaker with the screen off, on the last queued song.
+    /// The queue goes on by itself, so the app must stay awake to push it.
+    @MainActor
+    func testCastingStaysAwakeOnTheLastSongWhenTheQueueContinuesByItself() async throws {
+        let player = try await makePlayer()
+        let seed = try XCTUnwrap(player.library?.unobservedVisibleSong(id: "faye0"))
+        player.setQueue([seed], startAt: 0)
+        player.castingRenderer = RemoteRenderer(
+            udn: "speaker", friendlyName: "Speaker", host: "localhost",
+            location: try XCTUnwrap(URL(string: "http://localhost/renderer")), lastSeen: Date()
+        )
+        player.isPlaying = true
+        defer {
+            player.isPlaying = false
+            player.castingRenderer = nil
+        }
+        XCTAssertNil(player.nextSongInQueue())
+        XCTAssertFalse(player.castingSession.servesLocalMedia)
+        XCTAssertTrue(player.shouldMaintainCastingKeepAlive)
+
+        // Nothing follows: no reason to hold the app in the background.
+        player.playbackSettings.autoContinueSimilarEnabled = false
+        XCTAssertFalse(player.shouldMaintainCastingKeepAlive)
+        player.playbackSettings.autoContinueSimilarEnabled = true
+        player.isPlaying = false
+        XCTAssertFalse(player.shouldMaintainCastingKeepAlive)
+    }
+
+    #if os(iOS)
+    /// Nothing was found to go on with: the silence kept for the next song ends
+    /// with the queue, so the audio session goes back to other apps.
+    @MainActor
+    func testCastingQueueThatReallyEndsReleasesTheAudioSession() async throws {
+        let player = try await makePlayer()
+        player.castingRenderer = RemoteRenderer(
+            udn: "speaker", friendlyName: "Speaker", host: "localhost",
+            location: try XCTUnwrap(URL(string: "http://localhost/renderer")), lastSeen: Date()
+        )
+        defer {
+            player.audioEngine.stopSilenceKeepAlive()
+            player.castingRenderer = nil
+        }
+        player.audioEngine.startSilenceKeepAlive()
+        try XCTSkipUnless(player.audioEngine.isSilenceKeepAliveRunning, "This host cannot start an audio engine")
+
+        player.isPlaying = false
+        player.deactivateAudioSessionAtTrackEndIfAppropriate()
+        XCTAssertFalse(player.audioEngine.isSilenceKeepAliveActive)
+    }
+    #endif
+
     @MainActor
     func testQueueEndsAsBeforeWhenSwitchedOffRepeatingOrShuffling() async throws {
         let player = try await makePlayer()

@@ -688,7 +688,9 @@ extension AudioPlayerService {
             isCasting: isCastingMode,
             isPlaying: isPlaying,
             servesLocalMedia: castingSession.servesLocalMedia,
+            // 放到最后一首时队列会自己续上相似的歌或随机续歌，那也得有人在后台把下一首推过去。
             hasUpcomingTrack: nextSongInQueue() != nil
+                || autoContinuationDecision != QueueContinuationPolicy.Decision.none
         )
     }
 
@@ -709,7 +711,7 @@ extension AudioPlayerService {
         #else
         if shouldMaintainCastingKeepAlive {
             _ = AudioSessionManager.shared.activatePlaybackSession()
-            audioEngine.startSilenceKeepAlive()
+            audioEngine.startSilenceKeepAlive(restartingIfStalled: true)
         } else if isCastingMode {
             audioEngine.stopSilenceKeepAlive()
         }
@@ -889,7 +891,7 @@ extension AudioPlayerService {
         }
 
         func makeLocalMedia(url: URL) throws -> CastResolvedMedia {
-            let ext = url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension
+            let ext = DLNAMediaMIME.resourceExtension(for: url, sourcePath: song.filePath, fileFormat: song.fileFormat)
             let mime = DLNAMediaMIME.negotiatedMIMEType(forExtension: ext, sinkProtocolInfo: sinks)
             let name = (song.title.isEmpty ? "track" : song.title) + "." + (ext.isEmpty ? "bin" : ext)
             let reg = try DLNAMediaServer.shared.registerFile(localURL: url, suggestedName: name, mimeType: mime)
@@ -902,7 +904,10 @@ extension AudioPlayerService {
         }
 
         func makeDirectMedia(url: URL) -> CastResolvedMedia {
-            let ext = url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension
+            let ext = DLNAMediaMIME.resourceExtension(
+                for: url, isTranscoded: SourceManager.isTranscodedStreamURL(url),
+                sourcePath: song.filePath, fileFormat: song.fileFormat
+            )
             let meta = DLNACastTrackMetadata.from(
                 song: song, uri: url.absoluteString, fileExtension: ext,
                 sinkProtocolInfo: sinks, artworkURI: artworkURI
@@ -937,8 +942,7 @@ extension AudioPlayerService {
             case .directHTTP(let directURL):
                 return makeDirectMedia(url: directURL)
             case .proxyRangeStream:
-                let pathExt = (song.filePath as NSString).pathExtension
-                let ext = pathExt.isEmpty ? song.fileFormat.rawValue : pathExt
+                let ext = DLNAMediaMIME.resourceExtension(for: nil, sourcePath: song.filePath, fileFormat: song.fileFormat)
                 let mime = DLNAMediaMIME.negotiatedMIMEType(forExtension: ext, sinkProtocolInfo: sinks)
                 let name = (song.title.isEmpty ? "track" : song.title) + "." + (ext.isEmpty ? "bin" : ext)
                 let remotePath = song.filePath
