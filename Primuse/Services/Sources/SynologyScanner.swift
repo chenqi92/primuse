@@ -103,6 +103,7 @@ actor SynologyScanner {
                     var pendingDirectories = initialPending.filter { pendingSet.insert($0).inserted }
                     var visitedDirectories: Set<String> = []
                     var failedDirectories: [String] = []
+                    var listingRetries = ScanDirectoryRetryLedger()
                     var firstDirectoryError: Error?
 
                     continuation.yield(
@@ -135,6 +136,7 @@ actor SynologyScanner {
                                 carriesSnapshot: carriesSnapshot, encounteredSongIDs: &encounteredSongIDs,
                                 syncIndex: &syncIndex, resumeState: inFlightResumeState, continuation: continuation
                             )
+                            listingRetries.noteListed()
                             for child in childDirectories.sorted().reversed()
                             where !visitedDirectories.contains(child) && !failedDirectories.contains(child) && pendingSet.insert(child).inserted {
                                 pendingDirectories.append(child)
@@ -149,6 +151,11 @@ actor SynologyScanner {
                         } catch is CancellationError {
                             throw CancellationError()
                         } catch {
+                            if ConnectorScanner.listsAgainLater(directory, after: error, &listingRetries, &pendingDirectories) {
+                                pendingSet.insert(directory)
+                                visitedDirectories.remove(directory)
+                                continue
+                            }
                             if firstDirectoryError == nil { firstDirectoryError = error }
                             if !failedDirectories.contains(directory) { failedDirectories.append(directory) }
                             plog("⚠️ Failed to scan directory \(directory): \(error.localizedDescription)")
@@ -190,11 +197,7 @@ actor SynologyScanner {
                             fileWalkOutcome: firstDirectoryError == nil ? .complete : .incomplete
                         )
                     )
-                    if let firstDirectoryError {
-                        continuation.finish(throwing: firstDirectoryError)
-                    } else {
-                        continuation.finish()
-                    }
+                    continuation.finish(throwing: firstDirectoryError)
                 } catch {
                     continuation.finish(throwing: error)
                 }
@@ -320,12 +323,7 @@ actor SynologyScanner {
                         lyricCandidates: cueTrackLyricCandidates,
                         cueImageCount: cueTracksByAudioPath.count
                     )
-                    recordSyncItem(
-                        item,
-                        parentPath: path,
-                        songIDs: cueSongs.map(\.id),
-                        in: &syncIndex
-                    )
+                    recordSyncItem(item, parentPath: path, songIDs: cueSongs.map(\.id), in: &syncIndex)
                     for var song in cueSongs {
                         pendingMetadataInspectedSongIDs.insert(song.id)
                         encounteredSongIDs.insert(song.id)

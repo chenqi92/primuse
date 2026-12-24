@@ -41,6 +41,17 @@ extension ConnectorScanner {
         return failure
     }
 
+    /// 网络一时不通没列出来的文件夹挪到待列队列的最前（走查从队尾取，等于这一轮最后再列一次），答 true 时还不算失败。
+    /// 第二次仍不行才记成没列到，由续扫接着做（见 `ScanDirectoryRetryLedger`）。
+    nonisolated static func listsAgainLater(
+        _ directory: String, after error: Error, _ retries: inout ScanDirectoryRetryLedger, _ pending: inout [String]
+    ) -> Bool {
+        guard retries.postpones(directory, isNetworkFailure: ScanDirectoryFailureKind.isNetworkFailure(error)) else { return false }
+        pending.insert(directory, at: 0)
+        plog("↻ Folder listing hit a network failure; listing it once more at the end of this walk [\(RemoteLocationFingerprint.describe(directory))]: \(error.localizedDescription)")
+        return true
+    }
+
     /// 读文件内容失败之后，这一轮剩下的读文件内容的请求还发不发。
     nonisolated static func stopsRemoteReads(_ error: Error) -> Bool {
         ScanSourceWideFailurePolicy.action(for: sourceWideFailure(error), during: .fileRead) == .stopRemoteReads

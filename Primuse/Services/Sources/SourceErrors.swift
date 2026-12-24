@@ -343,6 +343,12 @@ enum ScanDirectoryFailureKind {
     static func isUnreadable(_ error: Error) -> Bool {
         error is RemoteLocationUnreadableError
     }
+
+    /// 网络一时不通（超时、断线、连不上）：这一轮最后再列一次（见 `ScanDirectoryRetryLedger`）。服务器明确答复的错误不算。
+    static func isNetworkFailure(_ error: Error) -> Bool {
+        if case SourceError.timeout = error { return true }
+        return SourceNetworkFailurePolicy.isNetworkFailure(error)
+    }
 }
 
 /// Text for a source failure shown to the listener. A `URLError` built in code

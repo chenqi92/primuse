@@ -1691,6 +1691,7 @@ extension TVSourceScanner {
         var discoveredIDs = state.encounteredSongIDs
         var pendingSkeletonBatch: [Song] = []
         var skippedMissingDirectory = false
+        var listingRetries = ScanDirectoryRetryLedger()
         let selectedRoots = Set(TVScanPipelinePolicy.normalizedScanRoots(dirs))
         var songsSinceCheckpoint = 0
         var lastCheckpointAt = Date()
@@ -1726,17 +1727,19 @@ extension TVSourceScanner {
             if localImportDate != nil { try await emitCheckpoint(state, to: onCheckpoint) }
             while let work = queue.first {
                 try Task.checkCancellation()
-                guard work.depth <= Self.maximumScanDepth else {
-                    throw TVScanError.maximumDepthExceeded
-                }
-                state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(
-                    queue.map(\.path)
-                )
+                guard work.depth <= Self.maximumScanDepth else { throw TVScanError.maximumDepthExceeded }
+                state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(queue.map(\.path))
                 currentFile = work.path
                 let entries: [TVDirEntry]
                 do {
                     entries = try await lister.list(work.path)
+                    listingRetries.noteListed()
                 } catch {
+                    if listingRetries.postpones(work.path, isNetworkFailure: ScanDirectoryFailureKind.isNetworkFailure(error)) {
+                        plog("↻ TV scan folder listing hit a network failure; listing it once more at the end depth=\(work.depth): \(error.localizedDescription)")
+                        queue.append(queue.removeFirst())
+                        continue
+                    }
                     // 断点里还记着、网盘上已经删掉或挪走的子文件夹,账号没有读权限的子文件夹(和 iPhone、Mac 同一规则):
                     // 跳过它接着走完,不再整次扫描失败、下次从断点续扫又卡在同一处。它底下的歌
                     // 这次没列到也不当作删了 —— 这次不清理,下次完整扫描列到上级目录时再对上。
@@ -1749,9 +1752,7 @@ extension TVSourceScanner {
                     plog("↷ TV scan skipped \(ScanDirectoryFailureKind.isUnreadable(error) ? "unreadable" : "missing") directory depth=\(work.depth)")
                     skippedMissingDirectory = true
                     queue.removeFirst()
-                    state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(
-                        queue.map(\.path)
-                    )
+                    state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(queue.map(\.path))
                     continue
                 }
                 try Task.checkCancellation()
@@ -2003,9 +2004,7 @@ extension TVSourceScanner {
                     )
                 }
                 queue.removeFirst()
-                state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(
-                    queue.map(\.path)
-                )
+                state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(queue.map(\.path))
                 try await emitCheckpoint(state, to: onCheckpoint)
                 songsSinceCheckpoint = 0
                 lastCheckpointAt = Date()

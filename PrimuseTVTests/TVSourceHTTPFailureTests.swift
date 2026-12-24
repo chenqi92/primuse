@@ -38,7 +38,55 @@ final class TVSourceHTTPFailureTests: XCTestCase {
         XCTAssertEqual(TVSourceErrorText.message(error: HTTPResponseFailure(statusCode: 500)), PMString("ext.tv.playback.httpError", 500))
         XCTAssertTrue(TVSourceErrorText.isSilent(CancellationError()))
     }
+
+    /// 一个文件夹的列目录请求超时一次:挪到最后再列一次,别的文件夹照常扫,整轮扫完;一直超时才停下留着续扫。
+    @MainActor
+    func testFolderThatTimesOutOnceDoesNotEndTheScan() async throws {
+        let folders: [String: [TVDirEntry]] = [
+            "/": [.init(name: "A", isDir: true, size: 0, path: "/A"), .init(name: "B", isDir: true, size: 0, path: "/B")],
+            "/A": [.init(name: "one.mp3", isDir: false, size: 4096, path: "/A/one.mp3")],
+            "/B": [.init(name: "two.mp3", isDir: false, size: 4096, path: "/B/two.mp3")],
+        ]
+        for (timeouts, listed) in [(1, ["/", "/A", "/B", "/A"]), (9, ["/", "/A", "/B", "/A"])] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let lister = TVTimingOutLister(folders: folders, slowPath: "/A", timeouts: timeouts)
+            let result = await TVSourceScanner(metadataInspections: TVMetadataInspectionStore(url: url)).scan(
+                source: MusicSource(id: UUID().uuidString, name: "Slow folders", type: .pcloud), lister: lister,
+                dirs: ["/"], credential: nil, existingSongs: [], defersMetadata: true,
+                onSkeletonBatch: { _ in }, onMetadataBatch: { _ in }
+            )
+            let requests = await lister.listed
+            XCTAssertEqual(requests, listed)
+            XCTAssertEqual(result.enumerationCompleted, timeouts == 1)
+            XCTAssertEqual(result.songs.count, timeouts == 1 ? 2 : 1)
+            XCTAssertEqual(result.resumeState.pendingDirectories, timeouts == 1 ? [] : ["/A"])
+        }
+    }
 }
+
+private actor TVTimingOutLister: TVDirectoryLister {
+    private let folders: [String: [TVDirEntry]]
+    private let slowPath: String
+    private var timeouts: Int
+    private(set) var listed: [String] = []
+
+    init(folders: [String: [TVDirEntry]], slowPath: String, timeouts: Int) {
+        self.folders = folders
+        self.slowPath = slowPath
+        self.timeouts = timeouts
+    }
+
+    func list(_ path: String) async throws -> [TVDirEntry] {
+        listed.append(path)
+        if path == slowPath, timeouts > 0 {
+            timeouts -= 1
+            throw URLError(.timedOut)
+        }
+        return folders[path] ?? []
+    }
+}
+
 private final class TVTokenQuotaProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     nonisolated(unsafe) static var requests = 0

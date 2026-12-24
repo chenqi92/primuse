@@ -764,9 +764,7 @@ actor ConnectorScanner {
                                 throw CancellationError()
                             } catch {
                                 hadDirectoryFailure = true
-                                if firstDirectoryError == nil {
-                                    firstDirectoryError = error
-                                }
+                                if firstDirectoryError == nil { firstDirectoryError = error }
                                 plog("⚠️ Failed to scan directory \(directory): \(error)")
                                 continue
                             }
@@ -849,6 +847,7 @@ actor ConnectorScanner {
                     }
                     var visitedDirectories: Set<String> = []
                     var failedDirectories: [String] = []
+                    var listingRetries = ScanDirectoryRetryLedger()
                     // 等过 Retry-After 仍被限流、登录失效这类整个源的问题时停下这一轮: 再往下列只会把剩下的目录全撞成失败。
                     var sourceStopError: Error?
 
@@ -926,6 +925,7 @@ actor ConnectorScanner {
 
                             do {
                                 let siblings = try result.listing.get()
+                                listingRetries.noteListed()
                                 try existingByID.prepareDirectory(directory)
                                 let sidecarIndex = await directoryIndex(siblings, of: directory)
                                 for directoryItem in siblings where directoryItem.isDirectory {
@@ -1223,6 +1223,11 @@ actor ConnectorScanner {
                             } catch is CancellationError {
                                 throw CancellationError()
                             } catch {
+                                if case .failure = result.listing, Self.listsAgainLater(directory, after: error, &listingRetries, &pendingDirectories) {
+                                    pendingSet.insert(directory)
+                                    visitedDirectories.remove(directory)
+                                    continue
+                                }
                                 let skipsUnreadable = ScanUnreadableDirectoryPolicy.skips(
                                     isUnreadable: ScanDirectoryFailureKind.isUnreadable(error), isSelectedRoot: selectedRoots.contains(directory))
                                 let disposition = skipsUnreadable ? ScanDirectoryFailureDisposition.discardMissingChild : ScanDirectoryFailurePolicy.disposition(
@@ -1269,12 +1274,8 @@ actor ConnectorScanner {
                                     break
                                 }
                                 hadDirectoryFailure = true
-                                if firstDirectoryError == nil {
-                                    firstDirectoryError = error
-                                }
-                                if !failedDirectories.contains(directory) {
-                                    failedDirectories.append(directory)
-                                }
+                                if firstDirectoryError == nil { firstDirectoryError = error }
+                                if !failedDirectories.contains(directory) { failedDirectories.append(directory) }
                                 plog("⚠️ Failed to scan directory \(directory): \(error)")
                                 continuation.yield(
                                     ScanUpdate(
@@ -1296,7 +1297,6 @@ actor ConnectorScanner {
                                 }
                             }
                         }
-
                     }
 
                     if successfulDirectoryCount == 0, let stopError = sourceStopError ?? firstDirectoryError {

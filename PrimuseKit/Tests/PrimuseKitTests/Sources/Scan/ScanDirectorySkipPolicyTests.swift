@@ -86,4 +86,33 @@ struct ScanDirectorySkipPolicyTests {
         #expect(grouped.keys.sorted() == ["/Music/#recycle"])
         #expect(grouped["/Music/#recycle"]?.map(\.id) == ["kept"])
     }
+
+    @Test("A folder lost to one network failure is listed once more in the same walk")
+    func postponesOncePerWalk() {
+        var ledger = ScanDirectoryRetryLedger()
+        ledger.noteListed()
+        let first = ledger.postpones("/Music/B", isNetworkFailure: true)
+        #expect(first)
+        let again = ledger.postpones("/Music/B", isNetworkFailure: true)
+        #expect(!again)
+        let otherReason = ledger.postpones("/Music/C", isNetworkFailure: false)
+        #expect(!otherReason)
+        let otherFolder = ledger.postpones("/Music/C", isNetworkFailure: true)
+        #expect(otherFolder)
+    }
+
+    @Test("A source that never answered, or stopped answering, is not asked again for every folder")
+    func doesNotHammerAnUnreachableSource() {
+        var unreachable = ScanDirectoryRetryLedger()
+        let neverListed = unreachable.postpones("/Music", isNetworkFailure: true)
+        #expect(!neverListed)
+
+        var dropped = ScanDirectoryRetryLedger()
+        dropped.noteListed()
+        let postponed = (0..<100).filter { dropped.postpones("/Music/\($0)", isNetworkFailure: true) }
+        #expect(postponed.count == ScanDirectoryRetryLedger.maximumConsecutivePostponements)
+        dropped.noteListed()
+        let afterRecovery = dropped.postpones("/Music/late", isNetworkFailure: true)
+        #expect(afterRecovery)
+    }
 }

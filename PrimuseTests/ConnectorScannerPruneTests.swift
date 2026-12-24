@@ -17,6 +17,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         private var missing: Set<String> = []
         private var denied: Set<String> = []
         private var signedOut: Set<String> = []
+        private var timeouts: [String: Int] = [:]
         private var contents: [String: Data] = [:]
         private var quotaExhausted = false
         private(set) var readAttempts = 0
@@ -30,6 +31,10 @@ final class ConnectorScannerPruneTests: XCTestCase {
             if missing.contains(path) { throw SourceError.pathNotFound(path) }
             if denied.contains(path) { throw RemoteLocationUnreadableError.accessDenied(path) }
             if signedOut.contains(path) { throw SourceError.authenticationFailed }
+            if let left = timeouts[path], left > 0 {
+                timeouts[path] = left - 1
+                throw URLError(.timedOut)
+            }
             return listings[path] ?? []
         }
 
@@ -46,6 +51,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         func fail(_ path: String) { failing.insert(path) }
         func remove(_ path: String) { missing.insert(path) }
         func deny(_ path: String) { denied.insert(path) }
+        func timeOut(_ paths: [String], times: Int) { for path in paths { timeouts[path] = times } }
         func signOut(_ paths: [String]) { signedOut.formUnion(paths); listed.removeAll() }
         func write(_ path: String, _ data: Data) { contents[path] = data }
         func setQuotaExhausted(_ value: Bool) { quotaExhausted = value; readAttempts = 0 }
@@ -214,6 +220,45 @@ final class ConnectorScannerPruneTests: XCTestCase {
         let rescan = await scan(tree, sourceID: sourceID, existing: initial.songs)
         XCTAssertTrue(rescan.failed)
         XCTAssertEqual(Set(rescan.songs.map(\.id)), Set(initial.songs.map(\.id)))
+    }
+
+    /// 几个文件夹的列目录请求一起超时一次:这一轮最后再列一次就列出来了,整轮照常扫完,不用等几分钟后的续扫。
+    func testFoldersThatTimeOutOnceAreListedAgainBeforeTheWalkEnds() async throws {
+        let tree = Tree([
+            "/": [Self.directory("/s1"), Self.directory("/s2"), Self.directory("/s3")],
+            "/s1": [Self.file("/s1/x.flac"), Self.directory("/s1/deep")], "/s1/deep": [Self.file("/s1/deep/w.flac")],
+            "/s2": [Self.file("/s2/y.flac")], "/s3": [Self.file("/s3/z.flac")],
+        ])
+        await tree.timeOut(["/s1", "/s2"], times: 1)
+        let result = await walk(
+            tree, sourceID: "retry-\(UUID().uuidString)", existing: [], identityIndex: SourceSyncIndex(),
+            mutationRoot: nil, carriesSnapshot: true
+        )
+        XCTAssertFalse(result.failed)
+        XCTAssertEqual(result.outcome, .complete)
+        XCTAssertEqual(
+            Set(result.snapshot.map(\.filePath)), ["/s1/x.flac", "/s1/deep/w.flac", "/s2/y.flac", "/s3/z.flac"]
+        )
+        let listed = await tree.listed
+        XCTAssertEqual(listed, ["/", "/s1", "/s2", "/s3", "/s1", "/s1/deep", "/s2"])
+    }
+
+    /// 一直超时的文件夹只多列一次,还是列不出来就按没扫完收尾,已有的歌都留着。
+    func testFolderThatKeepsTimingOutIsListedTwiceAndLeftForTheNextScan() async throws {
+        let tree = makeTree()
+        let sourceID = "retry-\(UUID().uuidString)"
+        let initial = await scan(tree, sourceID: sourceID)
+        await tree.timeOut(["/sub"], times: 10)
+        let before = await tree.listed.count
+        let result = await walk(
+            tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index,
+            mutationRoot: nil, carriesSnapshot: true
+        )
+        XCTAssertTrue(result.failed)
+        XCTAssertEqual(result.outcome, .incomplete)
+        XCTAssertEqual(Set(result.snapshot.map(\.id)), Set(initial.songs.map(\.id)))
+        let listed = await tree.listed.dropFirst(before)
+        XCTAssertEqual(Array(listed), ["/", "/sub", "/sub"])
     }
 
     /// 账号没有某个子文件夹的读权限:跳过它、扫描扫完,别处的新歌照常进库,它下面以前扫进来的歌留着(身份索引在不在都一样)。
