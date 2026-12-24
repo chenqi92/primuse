@@ -11,9 +11,97 @@ enum SpokenWordBookSupport {
         sourceManager: SourceManager,
         coordinator: AlwaysDownloadCoordinator
     ) -> Task<Void, Never> {
-        coordinator.setEnabled(false, forBook: book.id, title: book.title, songIDs: songs.map(\.id))
+        coordinator.setEnabled(false, forBook: book.id, title: title(of: book), songIDs: songs.map(\.id))
         // 章节尚未下载完整时也可能已有分段缓存，不能只清理 downloadedSongs。
         return sourceManager.removeOfflineDownloads(songs)
+    }
+
+    /// 这次运行里读到过的旁路书目(打开书页时读的);没读过、没有都是 nil。
+    @MainActor
+    static func knownMetadata(bookID: String) -> SpokenWordBookMetadata? {
+        SpokenWordBookIntroLoader.rememberedMetadata(bookID: bookID) ?? nil
+    }
+
+    /// 界面上写的书名与作者行。书架、首页、CarPlay 和正在播放都用它,同一本书到哪儿都是同一个名字。
+    @MainActor
+    static func names(of book: SpokenWordBook) -> SpokenWordBookNames {
+        SpokenWordNaming.book(book, metadata: knownMetadata(bookID: book.id))
+    }
+
+    /// 只要书名时用它。
+    @MainActor
+    static func title(of book: SpokenWordBook) -> String {
+        SpokenWordNaming.title(of: book, metadata: knownMetadata(bookID: book.id))
+    }
+
+    /// 书页上每一章的名字,和 `book.items` 一一对应。正在放这本书时,服务器的章节名、文件自带的章节名也算进来,
+    /// 和播放页的目录、锁屏写的是同一个。
+    @MainActor
+    static func chapterNames(
+        in book: SpokenWordBook,
+        metadata: SpokenWordBookMetadata?,
+        player: AudioPlayerService,
+        library: MusicLibrary
+    ) -> [SpokenWordChapterName] {
+        // 改了章节名时书页跟着重画。
+        _ = library.generatedChaptersRevision
+        let playing = playingFile(in: book, player: player)
+        return SpokenWordNaming.chapters(
+            of: book,
+            names: SpokenWordNaming.book(book, metadata: metadata),
+            playing: playing,
+            server: playing == nil ? nil : player.serverSpokenWordChapters,
+            saved: { library.generatedChapters(for: $0) }
+        )
+    }
+
+    /// 正在放的就是这本书时,正在放的那个文件。
+    @MainActor
+    private static func playingFile(in book: SpokenWordBook, player: AudioPlayerService) -> SpokenWordPlayingFile? {
+        guard player.currentItemIsAudiobook, let file = player.spokenWordPlayingFile,
+              book.items.contains(where: { $0.id == file.itemID }) else { return nil }
+        return file
+    }
+
+    /// 书里某一章的名字,给旁边没有序号列的地方用(首页的「继续」、搜索结果)。
+    /// - Parameter player: 放的就是这本书时,服务器的章节名也算进来,和锁屏写同一个。
+    @MainActor
+    static func chapterTitle(
+        of item: SpokenWordBookItem,
+        in book: SpokenWordBook,
+        library: MusicLibrary?,
+        player: AudioPlayerService? = nil
+    ) -> String {
+        guard let place = book.items.firstIndex(where: { $0.id == item.id }) else { return item.title }
+        let playing = player.flatMap { playingFile(in: book, player: $0) }
+        return SpokenWordChapterNamer(
+            names(of: book), items: book.items, playing: playing,
+            server: playing == nil ? nil : player?.serverSpokenWordChapters
+        ).name(of: item, number: place + 1, saved: library?.generatedChapters(for: item.id)).line
+    }
+
+    /// 收听记录里的一条有声书怎么写,和锁屏、目录同一套规矩;记录里存的原文不改。不是有声书时为 nil。
+    ///
+    /// 手边没有整本书:标题只是书名时看文件名,也说不出是哪一章的就写书名,不猜是第几章。
+    @MainActor
+    static func recordedNames(
+        _ entry: PlayHistoryStore.Entry, song: Song?, library: MusicLibrary?
+    ) -> SpokenWordPlayingNames? {
+        guard entry.content?.kind == .spokenWord else { return nil }
+        let sourceID = song?.sourceID ?? entry.content?.sourceID ?? entry.sourceID
+        // 曲库型服务器的路径只是条目 id。
+        let readsPath = !SpokenWordBookSourcePaths.catalogSourceIDs.contains(sourceID)
+        let path = readsPath ? song?.filePath ?? entry.content?.filePath : nil
+        return SpokenWordNaming.recorded(
+            title: entry.songTitle,
+            bookTitle: entry.albumTitle,
+            author: song?.albumArtistName ?? entry.artistName,
+            narrator: entry.artistName,
+            trackNumber: song?.trackNumber,
+            fileName: path.map { SpokenWordBookSourcePaths.groupingPath(sourceID: sourceID, filePath: $0) },
+            duration: song?.duration ?? entry.content?.duration ?? 0,
+            saved: song.flatMap { library?.generatedChapters(for: $0.id) }
+        )
     }
 
     @MainActor
@@ -92,9 +180,10 @@ enum SpokenWordBookSupport {
         )
     }
 
+    @MainActor
     static func subtitle(_ book: SpokenWordBook, authorOverride: String? = nil) -> String {
         var parts: [String] = []
-        if let author = authorOverride ?? book.author { parts.append(author) }
+        if let author = authorOverride ?? names(of: book).author { parts.append(author) }
         if book.chapterCount > 1 {
             parts.append(String(
                 format: String(localized: "spoken_word_book_progress_format"),

@@ -89,15 +89,23 @@ private struct SpokenWordChapterOrderMenuStyle: ViewModifier {
 struct SpokenWordChapterReorderTarget: Identifiable {
     let bookID: String
     let title: String
+    /// 只给排序页显示、拖动用,存下来的只有 id:标题换成了书页上的章节名,曲库里的不动。
     let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of a single audiobook being reordered
 
     var id: String { bookID }
 
-    init(book: SpokenWordBook, songs: [Song]) {
+    @MainActor
+    init(book: SpokenWordBook, songs: [Song], library: MusicLibrary? = nil) {
+        let library = library ?? AppServices.shared.musicLibrary
         bookID = book.id
-        title = book.title
+        title = SpokenWordBookSupport.title(of: book)
         let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        self.songs = book.items.compactMap { byID[$0.id] }
+        let names = SpokenWordNaming.chapters(of: book, saved: { library.generatedChapters(for: $0) })
+        self.songs = zip(book.items, names).compactMap { item, name in
+            guard var song = byID[item.id] else { return nil }
+            song.title = name.line
+            return song
+        }
     }
 }
 

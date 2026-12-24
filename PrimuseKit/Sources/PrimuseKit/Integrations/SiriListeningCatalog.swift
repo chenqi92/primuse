@@ -34,13 +34,22 @@ public enum SiriListeningCatalog {
     }
 
     public static func namedItems(books: [some SpokenWordShelfBook]) -> [SiriNamedMediaItem] {
+        books.map { namedItem(id: $0.id, title: $0.title, taggedTitle: $0.taggedTitle, author: $0.author) }
+    }
+
+    /// Whole books go by the title the app writes for them (`SpokenWordNaming`).
+    public static func namedItems(books: [SpokenWordBook]) -> [SiriNamedMediaItem] {
         books.map { book in
-            SiriNamedMediaItem(
-                id: book.id,
-                name: book.title,
-                aliases: book.author.map { ["\(book.title) \($0)", "\($0) \(book.title)"] } ?? []
-            )
+            let names = SpokenWordNaming.book(book)
+            return namedItem(id: book.id, title: names.title, taggedTitle: book.title, author: names.author)
         }
+    }
+
+    /// Asking by the title the files carry still finds the book.
+    private static func namedItem(id: String, title: String, taggedTitle: String, author: String?) -> SiriNamedMediaItem {
+        let titles = title == taggedTitle ? [title] : [title, taggedTitle]
+        let credited = author.map { name in titles.flatMap { ["\($0) \(name)", "\(name) \($0)"] } } ?? []
+        return SiriNamedMediaItem(id: id, name: title, aliases: Array(titles.dropFirst()) + credited)
     }
 
     /// Shows with an episode in progress first (most recent first, as

@@ -22,23 +22,18 @@ private enum NowPlayingTimelineRegistry {
 }
 
 extension AudioPlayerService {
+    /// 有声书在锁屏、CarPlay 上写的两行:书名和正在听的章节,和播放页同一份名字(`spokenWordNames`)。
     var audiobookNowPlayingPresentation: NowPlayingLyricsMetadataPresentation? {
-        guard currentItemIsAudiobook, let song = currentSong else { return nil }
-        let book = currentSpokenWordBook
-            ?? SpokenWordBookGrouping.books(from: [SpokenWordBookItem(song: song)]).first
-        let title = book?.title ?? song.title
-        let chapter = currentChapter?.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let partTitle = chapter.flatMap { $0.isEmpty ? nil : $0 } ?? song.title
+        guard currentItemIsAudiobook, let names = spokenWordNames else { return nil }
         return NowPlayingLyricsMetadataPresentation(
-            title: title,
-            artist: partTitle == title ? (book?.author ?? displayedArtistName(for: song) ?? "") : partTitle,
-            lyricLineID: nil
+            title: names.title, artist: names.secondLine ?? "", lyricLineID: nil
         )
     }
 
     private var systemNowPlayingAlbumTitle: String {
         if isLiveRadio { return currentRadioStation?.name ?? "" }
-        return audiobookNowPlayingPresentation?.title ?? currentSong?.albumTitle ?? ""
+        // 车机把歌手和专辑写在一行:播客的节目名已经在歌手那一格,这里写主持人。
+        return spokenWordNames?.albumLine ?? currentSong?.albumTitle ?? ""
     }
 
     func observeNowPlayingArtworkCache() {
@@ -134,9 +129,10 @@ extension AudioPlayerService {
         // Build a fresh snapshot; artwork is carried forward only when its
         // ownership still matches the current song.
         var info = [String: Any]()
-        let audiobookPresentation = audiobookNowPlayingPresentation
-        var publishedTitle = audiobookPresentation?.title ?? currentSong?.title ?? ""
-        var publishedArtist = audiobookPresentation?.artist ?? displayedArtistName(for: currentSong) ?? ""
+        let names = spokenWordNames
+        spokenWordNamesCache.published = names
+        var publishedTitle = names?.title ?? currentSong?.title ?? ""
+        var publishedArtist = names?.secondLine ?? displayedArtistName(for: currentSong) ?? ""
         #if os(iOS)
         publishedTitle = lyricsPresentation.title
         publishedArtist = lyricsPresentation.artist
@@ -200,7 +196,7 @@ extension AudioPlayerService {
         lockScreenMotionArtworkPublisher.decorate(&info, song: song, player: self)
         mediaRemote.nowPlayingInfo = info
         logCarPlayNowPlayingSnapshot(info, event: "publish.full")
-        logNowPlayingPublishIfNeeded(info, songID: song.id, songTitle: song.title)
+        logNowPlayingPublishIfNeeded(info, songID: song.id, songTitle: names?.title ?? song.title)
         cachedNowPlayingInfo = info
         cachedNowPlayingInfoKey = currentNowPlayingInfoSnapshotKey(publishedDuration: publishedDuration)
         #if os(iOS)

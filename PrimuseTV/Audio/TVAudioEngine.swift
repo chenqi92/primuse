@@ -85,6 +85,7 @@ final class TVAudioEngine {
 
     /// A practice loop can consume the natural end before queue advancement.
     @ObservationIgnored var karaokeLoopStartAtEnd: (() -> TimeInterval?)?
+    @ObservationIgnored var spokenWordNames: (() -> SpokenWordPlayingNames?)?
 
     /// 一曲播完回调(队列推进用;Phase 1 可空)。
     var onEnded: (() -> Void)?
@@ -443,9 +444,9 @@ extension TVAudioEngine {
     private func applyChapters(_ found: [MediaChapter]) {
         let sorted = found.sorted { $0.startTime < $1.startTime }
         chapters = sorted.count > 1 ? sorted : []
-        if !chapters.isEmpty {
-            plog("📺 TV chapters: \(chapters.count) marks")
-        }
+        guard !chapters.isEmpty else { return }
+        plog("📺 TV chapters: \(chapters.count) marks")
+        updateNowPlayingInfo() // 停着时没有每秒一次的检查,章节名到了要自己换上去。
     }
 
     func setKaraokePracticeRate(_ rate: Double) {
@@ -644,9 +645,9 @@ extension TVAudioEngine {
         guard status == .loading, !isLiveStream else { return }
         npTitle = title; npArtist = artist; npAlbum = album
         if duration.isFinite, duration > 0 { self.duration = duration }
-        guard managesSystemPlayback, !title.isEmpty else { return }
+        guard managesSystemPlayback, !title.isEmpty, case let text = systemText(title: title, artist: artist, album: album) else { return }
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: title, MPMediaItemPropertyArtist: artist, MPMediaItemPropertyAlbumTitle: album,
+            MPMediaItemPropertyTitle: text.title, MPMediaItemPropertyArtist: text.artist, MPMediaItemPropertyAlbumTitle: text.album,
             MPNowPlayingInfoPropertyPlaybackRate: 0.0, MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
@@ -2360,8 +2361,9 @@ extension TVAudioEngine {
 
     // MARK: Now Playing Info / 遥控
 
-    private func updateNowPlayingInfo() {
+    func updateNowPlayingInfo() {
         guard managesSystemPlayback else { return }
+        let text = systemText(title: npTitle, artist: npArtist, album: npAlbum)
         let hasCurrentItem = isExternallyDriven || (isLiveStream ? liveRequest != nil : hasPreparedAudio)
         let projection = NowPlayingPlaybackProjectionPolicy.projection(
             hasCurrentItem: hasCurrentItem,
@@ -2370,9 +2372,9 @@ extension TVAudioEngine {
             preferredPlaybackRate: effectivePlaybackRate
         )
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: npTitle,
-            MPMediaItemPropertyArtist: npArtist,
-            MPMediaItemPropertyAlbumTitle: npAlbum,
+            MPMediaItemPropertyTitle: text.title,
+            MPMediaItemPropertyArtist: text.artist,
+            MPMediaItemPropertyAlbumTitle: text.album,
             MPNowPlayingInfoPropertyPlaybackRate: projection.playbackRate,
         ]
         if isLiveStream {
@@ -2381,9 +2383,7 @@ extension TVAudioEngine {
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
             if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         }
-        info[MPNowPlayingInfoPropertyMediaType] = isVideoMode
-            ? MPNowPlayingInfoMediaType.video.rawValue
-            : MPNowPlayingInfoMediaType.audio.rawValue
+        info[MPNowPlayingInfoPropertyMediaType] = (isVideoMode ? MPNowPlayingInfoMediaType.video : .audio).rawValue
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         let commands = MPRemoteCommandCenter.shared()
         commands.playCommand.isEnabled = projection.playCommandEnabled

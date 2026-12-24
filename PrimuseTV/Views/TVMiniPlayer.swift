@@ -115,7 +115,7 @@ private struct TVNowPlayingTabItem: View {
     @Environment(TVStore.self) private var store
 
     var body: some View {
-        let np = store.nowPlaying
+        let title = store.nowPlayingItemText.title
         Button(action: action) {
             HStack(spacing: 12) {
                 TVNowPlayingBars(
@@ -135,7 +135,7 @@ private struct TVNowPlayingTabItem: View {
         .buttonStyle(TVBareButtonStyle())
         .focusEffectDisabled()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", np.title)))
+        .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", title)))
         .accessibilityValue(Text(verbatim: store.miniPlayerSubtitle))
         .accessibilityHint(Text(verbatim: PMString("ext.tv.miniPlayer.hint")))
         .accessibilityIdentifier("tv.miniPlayer")
@@ -151,7 +151,7 @@ struct TVSidebarNowPlayingCard: View {
 
     var body: some View {
         if store.hasNowPlaying {
-            let np = store.nowPlaying
+            let title = store.nowPlayingItemText.title
             let subtitle = store.miniPlayerSubtitle
             TVFocusButton(radius: 18, scale: 1.04, lift: 0, action: action) { focused in
                 VStack(alignment: .leading, spacing: 12) {
@@ -170,7 +170,7 @@ struct TVSidebarNowPlayingCard: View {
                     HStack(alignment: .top, spacing: 14) {
                         TVNowPlayingArtwork(size: 88, radius: 10)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(np.title)
+                            Text(verbatim: title)
                                 .tvFont(.caption, weight: .semibold)
                                 .lineLimit(2)
                             Text(subtitle)
@@ -196,7 +196,7 @@ struct TVSidebarNowPlayingCard: View {
                 )
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", np.title)))
+            .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", title)))
             .accessibilityValue(Text(verbatim: subtitle))
             .accessibilityHint(Text(verbatim: PMString("ext.tv.miniPlayer.hint")))
             .accessibilityIdentifier(TVSidebarShellIdentifier.make("nowPlayingCard"))
@@ -282,7 +282,7 @@ private struct TVSidebarNowPlayingPill: View {
                 .opacity(hidden ? 0 : 1)
                 .animation(.easeInOut(duration: 0.2), value: hidden)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", store.nowPlaying.title)))
+                .accessibilityLabel(Text(verbatim: PMString("ext.tv.miniPlayer.accessibility", store.nowPlayingItemText.title)))
                 .accessibilityValue(Text(verbatim: store.miniPlayerSubtitle))
                 .accessibilityHint(Text(verbatim: PMString("ext.tv.miniPlayer.hint")))
                 .accessibilityIdentifier("tv.sidebarNowPlayingPill")

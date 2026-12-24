@@ -297,6 +297,7 @@ struct TVOptionsView: View {
 
     var body: some View {
         let np = store.nowPlaying
+        let playing = store.nowPlayingItemText
         let colors = store.nowPlayingPresentationColors
         ZStack {
             TVModalDimScrim(tint: colors.primary, tint2: colors.secondary)
@@ -315,15 +316,15 @@ struct TVOptionsView: View {
                                               glyph: np.glyph, size: 300, radius: 18)
                             }
                         }
-                        Text(np.title).tvFont(size: 36, weight: .bold, relativeTo: .title2)
+                        Text(verbatim: playing.title).tvFont(size: 36, weight: .bold, relativeTo: .title2)
                             .foregroundStyle(TVColor.text)
                             .lineLimit(2)
                             .padding(.top, 24)
-                        Text(np.artist).tvFont(.caption).foregroundStyle(TVColor.textMuted)
+                        Text(verbatim: playing.subtitle).tvFont(.caption).foregroundStyle(TVColor.textMuted)
                             .lineLimit(1)
                             .padding(.top, 6)
-                        if !np.album.isEmpty {
-                            Text(np.albumDisplayTitle).tvFont(.meta).foregroundStyle(TVColor.textFaint)
+                        if !playing.detail.isEmpty {
+                            Text(verbatim: playing.detail).tvFont(.meta).foregroundStyle(TVColor.textFaint)
                                 .lineLimit(1)
                                 .padding(.top, 4)
                         }
@@ -498,7 +499,7 @@ struct TVLyricsTranslationPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("lyrics_translation_title").tvFont(.pageTitle)
                 if showsCurrentSong, !store.nowPlaying.title.isEmpty {
-                    Text(verbatim: store.nowPlaying.title)
+                    Text(verbatim: store.nowPlayingItemText.title)
                         .tvFont(.body)
                         .foregroundStyle(TVColor.textMuted)
                         .lineLimit(1)

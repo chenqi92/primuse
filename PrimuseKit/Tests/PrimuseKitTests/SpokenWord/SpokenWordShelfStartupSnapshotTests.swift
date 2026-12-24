@@ -61,6 +61,20 @@ struct SpokenWordShelfStartupSnapshotTests {
         }
     }
 
+    @Test("The shelf opens with the title it settles on, not the tag with the narrator's badge")
+    func storesTheShownTitle() throws {
+        let original = try book((1...2).map { (number: Int) in
+            SpokenWordBookItem(
+                id: "badge-\(number)", title: "第\(number)集", albumTitle: "【演播甲】长书", albumArtist: "讲述者",
+                artist: "演播甲", trackNumber: number, duration: 600, fileName: "/长书/\(number).mp3", sourceID: "src"
+            )
+        })
+        let rebuilt = SpokenWordShelfStartupSnapshot.Book(book: original, isArchived: false, cover: nil).makeBook()
+        #expect(original.title == "【演播甲】长书")
+        #expect(SpokenWordNaming.title(of: rebuilt) == SpokenWordNaming.title(of: original))
+        #expect(SpokenWordNaming.title(of: rebuilt) == "长书")
+    }
+
     @Test("A book not started yet draws the same")
     func notStarted() throws {
         expectSameOnShelf(try book((1...5).map { item($0) }))

@@ -68,7 +68,8 @@ public struct SpokenWordShelfStartupSnapshot: Codable, Sendable, Equatable {
 
         public init(book: SpokenWordBook, isArchived: Bool, cover: Cover?) {
             id = book.id
-            title = book.title
+            // 界面上的书名:章节不存,重新启动后就认不出书名开头的演播角标了。
+            title = SpokenWordNaming.title(of: book)
             author = book.author
             chapterCount = book.chapterCount
             finishedCount = book.finishedCount

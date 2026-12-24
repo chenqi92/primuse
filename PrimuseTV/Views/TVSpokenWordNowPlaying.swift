@@ -8,39 +8,19 @@ import PrimuseKit
 /// 规则与 iPhone / Mac 的 `SpokenWordPlayerText` 一致,只是数据来自 `TVStore`。
 @MainActor
 enum TVSpokenWordText {
-    /// 播客单集不是书:标题是这一集,署名是节目名,「正在听的部分」只在带章节时是章节名。
+    /// 书名;播客是这一集的名字。下面几样和系统「正在播放」是同一份(`TVStore.spokenWordNames`)。
     static func bookTitle(_ store: TVStore) -> String {
-        if store.currentItemIsPodcast { return store.nowPlaying.title }
-        if let title = store.currentSpokenWordBook?.title, !title.isEmpty { return title }
-        let np = store.nowPlaying
-        return np.album.isEmpty ? np.title : np.album
+        store.spokenWordNames?.title ?? store.nowPlaying.title
     }
 
+    /// 作者;播客是节目名。
     static func author(_ store: TVStore) -> String? {
-        if store.currentItemIsPodcast {
-            let show = store.nowPlaying.album
-            return show.isEmpty ? nil : show
-        }
-        if let author = store.currentSpokenWordBook?.author, !author.isEmpty { return author }
-        let artist = store.nowPlaying.artist
-        return artist.isEmpty ? nil : artist
+        store.spokenWordNames?.author
     }
 
-    /// 正在听的这一章:单文件的书是章节标记的标题,多文件的书是文件标题(带章节标记时跟在后面)。
-    /// 只会重复书名时不显示。
+    /// 正在听的这一章。只会重复书名时不显示。
     static func partTitle(_ store: TVStore) -> String? {
-        if store.currentItemIsPodcast {
-            let chapter = store.currentSpokenWordChapter?.title ?? ""
-            return chapter.isEmpty ? nil : chapter
-        }
-        let isOneFileBook = (store.currentSpokenWordBook?.items.count ?? 1) <= 1
-        let chapterTitle = store.currentSpokenWordChapter?.title
-        if isOneFileBook, let chapterTitle, !chapterTitle.isEmpty { return chapterTitle }
-        var title = store.nowPlaying.title
-        if let chapterTitle, !chapterTitle.isEmpty, chapterTitle != title {
-            title += " · " + chapterTitle
-        }
-        return title.isEmpty || title == bookTitle(store) ? nil : title
+        store.spokenWordNames?.part
     }
 
     static func partPosition(_ store: TVStore) -> String? {
@@ -565,6 +545,23 @@ struct TVSpokenWordRatePicker: View {
     }
 }
 
+/// 「听完哪一章再停」里的一行。这一章过没过要看播放头:单独成一个视图,播放头走动时只重画正在放的这个文件的
+/// 几行,不把整本书的列表重建一遍。
+private struct TVSpokenWordSleepChapterRow: View {
+    let chapter: SpokenWordSleepChapter
+    let action: () -> Void
+    @Environment(TVStore.self) private var store
+
+    var body: some View {
+        TVSpokenWordChoiceRow(
+            title: chapter.title,
+            isSelected: store.selectedChapterSleep?.chapter.id == chapter.id,
+            action: action
+        )
+        .disabled(!store.canScheduleSleep(after: chapter))
+    }
+}
+
 /// 听书的睡眠定时:分钟数,或者这一集 / 这一整本听完再停。
 struct TVSpokenWordSleepPicker: View {
     @Environment(TVStore.self) private var store
@@ -621,14 +618,12 @@ struct TVSpokenWordSleepPicker: View {
         .sheet(isPresented: $choosingChapter) {
             TVSpokenWordChoicePanel(title: String(localized: "sleep_choose_chapter")) {
                 ForEach(store.sleepChapterChoices) { chapter in
-                    TVSpokenWordChoiceRow(title: chapter.title,
-                                         isSelected: store.selectedChapterSleep?.chapter.id == chapter.id) {
+                    TVSpokenWordSleepChapterRow(chapter: chapter) {
                         if store.scheduleSleep(after: chapter) {
                             choosingChapter = false
                             dismiss()
                         }
                     }
-                    .disabled(!store.canScheduleSleep(after: chapter))
                 }
             }
         }

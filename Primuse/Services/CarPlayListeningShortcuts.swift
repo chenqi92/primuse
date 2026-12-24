@@ -109,7 +109,9 @@ enum CarPlayListeningShortcuts {
             let detail: String?
             switch space {
             case .radio: detail = player.currentRadioStation?.name
-            case .spokenWord: detail = summary(song.albumTitle, player.currentChapter?.title ?? song.title)
+            // 和锁屏、播放页同一份名字:书写书名和正在听的章节,播客写这一集和节目名。
+            case .spokenWord: detail = summary(player.spokenWordNames?.title, player.spokenWordNames?.part)
+            case .podcast: detail = summary(player.nowPlayingItemText.title, player.nowPlayingItemText.subtitle)
             default: detail = summary(song.title, song.artistName)
             }
             return Entry(space: space, destination: .current, detail: detail, playing: player.isPlaying)
@@ -124,7 +126,7 @@ enum CarPlayListeningShortcuts {
             let shelf = lists.spokenWordShelf(.books, in: library)
             if let book = latestBook(shelf) {
                 return Entry(space: space, destination: .shelf(book.id, podcast: false),
-                             detail: summary(book.title, SpokenWordBookSupport.chapterPosition(book)))
+                             detail: summary(SpokenWordBookSupport.title(of: book), SpokenWordBookSupport.chapterPosition(book)))
             }
             guard shelf?.books.isEmpty == false || (LibraryCountsModel.spokenWordBookCount(in: library) ?? 0) > 0 else { return nil }
         case .podcast:

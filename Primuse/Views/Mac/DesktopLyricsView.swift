@@ -333,7 +333,7 @@ struct DesktopLyricsView: View {
     private func content(in size: CGSize) -> some View {
         let active = activeLyricLine
         let next = nextLyricLine
-        let placeholder = player.currentSong?.title
+        let placeholder = player.currentSong.map { _ in player.nowPlayingItemText.title }
             ?? String(localized: "desktop_lyrics_no_song")
 
         // 各排版都只占自己那么大,不再 .frame(maxWidth/maxHeight: .infinity)

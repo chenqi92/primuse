@@ -1022,6 +1022,7 @@ private struct MacMiniQueueList: View {
         isPlaying: Bool = false
     ) -> some View {
         let song = overrideSong ?? entry.song
+        let title = player.spokenWordQueueTitle(for: song, besideNumber: ordinal)
         return HStack(spacing: 9) {
             CachedArtworkView(
                 coverRef: song.coverArtFileName,
@@ -1042,7 +1043,7 @@ private struct MacMiniQueueList: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     SongRowTrackNumber(number: ordinal, largestNumber: totalCount, respectsLibraryPreference: false)
-                    Text(song.title).font(.caption).lineLimit(1)
+                    Text(verbatim: title).font(.caption).lineLimit(1)
                 }
                 Text(library.artistDisplayName(for: song) ?? "")
                     .font(.caption2)
@@ -1059,18 +1060,15 @@ private struct MacMiniQueueList: View {
         .onTapGesture { play(entry) }
         .pmPointingHand()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(rowAccessibilityLabel(song: song, ordinal: ordinal))
+        .accessibilityLabel(rowAccessibilityLabel(title: title, song: song, ordinal: ordinal))
         .accessibilityValue(isPlaying ? Text("now_playing") : Text(verbatim: ""))
         .accessibilityAddTraits(isPlaying ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { play(entry) }
     }
 
-    private func rowAccessibilityLabel(song: Song, ordinal: Int) -> String {
+    private func rowAccessibilityLabel(title: String, song: Song, ordinal: Int) -> String {
         let artist = library.artistDisplayName(for: song) ?? ""
-        if artist.isEmpty {
-            return "\(ordinal), \(song.title)"
-        }
-        return "\(ordinal), \(song.title), \(artist)"
+        return artist.isEmpty ? "\(ordinal), \(title)" : "\(ordinal), \(title), \(artist)"
     }
 
     /// 按队列里的这一格(不是这首歌)找回它现在的位置再放:同一首歌可能排了几次,随机时还要把这一轮的

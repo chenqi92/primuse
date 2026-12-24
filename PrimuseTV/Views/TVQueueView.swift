@@ -56,6 +56,9 @@ struct TVQueueView: View {
         let total = store.queueUpNextIDs.count
         let shown = TVLongListPagingPolicy.clamped(limit: renderedRowCount, totalCount: total)
         let rows = upNextRows(limit: shown)
+        let playing = store.nowPlayingItemText
+        // 放有声书时后面几章写章节名,和播放页的目录一样。
+        let chapterNames = store.spokenWordChapterNames
         ZStack {
             TVAmbientBackdrop(tint: colors.primary, tint2: colors.secondary, strength: 0.55)
             TVColor.bg.opacity(0.48).ignoresSafeArea()
@@ -69,9 +72,9 @@ struct TVQueueView: View {
                                   tint: colors.primary, tint2: colors.secondary,
                                   glyph: np.glyph, size: 340, radius: 18)
                         .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
-                    Text(np.title).tvFont(size: 42, weight: .bold, relativeTo: .title).tracking(-0.6)
+                    Text(verbatim: playing.title).tvFont(size: 42, weight: .bold, relativeTo: .title).tracking(-0.6)
                         .foregroundStyle(TVColor.text).padding(.top, 26)
-                    Text(np.artist).tvFont(.caption).foregroundStyle(TVColor.textMuted)
+                    Text(verbatim: playing.subtitle).tvFont(.caption).foregroundStyle(TVColor.textMuted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -92,6 +95,7 @@ struct TVQueueView: View {
                                     displayIndex: displayIndex,
                                     queueOffset: row.slot.position,
                                     song: row.song,
+                                    title: store.queueTitle(forSongID: row.song.id, title: row.song.title, chapters: chapterNames),
                                     rowID: row.id,
                                     onFocusChanged: { focused in
                                         guard focused else { return }
@@ -143,6 +147,7 @@ struct TVQueueView: View {
         displayIndex: Int,
         queueOffset: Int,
         song: TVSong,
+        title: String,
         rowID: String,
         onFocusChanged: @escaping (Bool) -> Void
     ) -> some View {
@@ -159,7 +164,7 @@ struct TVQueueView: View {
                               tint: album?.tint ?? TVColor.brand,
                               tint2: album?.tint2 ?? .black, glyph: album?.glyph ?? "♪", size: 56, radius: 8)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title).tvFont(.eyebrow)
+                    Text(verbatim: title).tvFont(.eyebrow)
                         .foregroundStyle(TVColor.text).lineLimit(1)
                     Text(song.artist).tvFont(.meta)
                         .foregroundStyle(TVColor.textFaint).lineLimit(1)

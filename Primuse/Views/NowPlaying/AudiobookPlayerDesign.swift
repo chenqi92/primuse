@@ -397,7 +397,7 @@ struct AudiobookCurrentPartRow<Accessory: View>: View {
 
     var body: some View {
         let label = SpokenWordPartTitleLabel(
-            SpokenWordPlayerText.partTitle(player) ?? player.currentSong?.title ?? ""
+            SpokenWordPlayerText.partTitle(player) ?? SpokenWordPlayerText.bookTitle(player)
         )
         let showsRepeatBadge = showsActiveRepeatIndicator && player.isRepeatingCurrentSpokenWordChapter
         // 墨黑上面原来还有一行「当前章节」,和章号栏的「CHAPTER」重复,去掉了(#367)。

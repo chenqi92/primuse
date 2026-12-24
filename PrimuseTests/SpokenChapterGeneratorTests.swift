@@ -349,7 +349,9 @@ final class SpokenChapterGeneratorTests: XCTestCase {
         XCTAssertEqual(rows.last?.title, player.audiobookNowPlayingPresentation?.artist)
         player.currentSong = first
         player.refreshCurrentChapter()
-        XCTAssertEqual(player.spokenWordContentsRows().map(\.title), ["第1集 纸船", second.title])
+        // 目录左边已有序号列,名字里和它相同的「2_」不再写一遍(书页一直是这样);没有序号列的地方写回来。
+        XCTAssertEqual(player.spokenWordContentsRows().map(\.title), ["第1集 纸船", "纸塔（预告）"])
+        XCTAssertEqual(player.spokenWordContentsRows().map(\.line), ["第1集 纸船", "2. 纸塔（预告）"])
         XCTAssertEqual(player.audiobookNowPlayingPresentation?.artist, "第1集 纸船")
     }
 

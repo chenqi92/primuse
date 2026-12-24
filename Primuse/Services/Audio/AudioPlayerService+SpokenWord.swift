@@ -111,6 +111,7 @@ extension AudioPlayerService {
                 self.spokenWordSummaryCache = nil
                 self.spokenWordPartPositionCache = nil
                 self.refreshCurrentChapter()
+                self.republishSpokenWordNamesIfChanged()
                 self.reconcileSpokenWordChapterRepeat()
             }
         }
@@ -147,7 +148,10 @@ extension AudioPlayerService {
         let isSpokenWord = !isRadioPlaybackSong(song) && kind.isSpokenWordListening
         currentSpokenWordIntroOutro = isSpokenWord ? spokenWordIntroOutro(for: song) : nil
         reconcileSpokenWordChapterRepeat()
-        guard isSpokenWord != currentItemIsSpokenWord else { return }
+        guard isSpokenWord != currentItemIsSpokenWord else {
+            republishSpokenWordNamesAfterBookChange()
+            return
+        }
         currentItemIsSpokenWord = isSpokenWord
         reconcileSpokenWordChapterRepeat()
         // Both only make sense for an item that was spoken word when it began.
@@ -248,11 +252,9 @@ extension AudioPlayerService {
             await self.refreshServerSpokenWordIntroOutro(for: song, allowsIntroSeek: followsServer)
             guard let server = await manager.fetchServerChapters(for: song), !Task.isCancelled,
                   self.currentSong?.id == songID, self.serverSpokenWordStateRequestID == requestID else { return }
-            self.serverSpokenWordChapters = server
-            guard !server.chapters.isEmpty, self.originalSpokenWordChapters.isEmpty else { return }
-            self.spokenWordChapters = server.chapters
-            self.refreshCurrentChapter()
-            self.reconcileSpokenWordChapterRepeat()
+            // 章节名晚到:锁屏和小组件跟着换,没有章节标记、文件自带标记的也一样。
+            self.adoptServerSpokenWordChapters(server)
+            guard !server.chapters.isEmpty else { return }
             plog("🎧 Chapters: \(server.chapters.count) marks from the server for '\(song.title)'")
         }
     }
@@ -937,25 +939,6 @@ extension AudioPlayerService {
         return part
     }
 
-    /// 千章目录默认跟随保存的进度和当前章节，不逐帧刷新。车机打开目录时读取实时位置。
-    func spokenWordContentsRows(live: Bool = false) -> [SpokenWordContentsRow] {
-        guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return [] }
-        let position = live
-            ? currentTime
-            : (SpokenWordStore.shared.position(forSongID: song.id)?.position ?? 0)
-        return SpokenWordContentsPolicy.rows(
-            book: currentSpokenWordBook,
-            currentItemID: song.id,
-            currentItemTitle: song.title,
-            position: position,
-            duration: duration > 0 ? duration : song.duration,
-            chapters: spokenWordChapters,
-            currentChapterIndex: currentChapterIndex,
-            isPodcast: !currentItemIsAudiobook, server: serverSpokenWordChapters,
-            savedChapters: { library?.generatedChapters(for: $0) }
-        )
-    }
-
     /// Every bookmark of the playing book, in reading order.
     var currentBookBookmarkEntries: [SpokenWordBookBookmarkPolicy.Entry] {
         guard let song = currentSong, currentItemIsSpokenWord, !isLiveRadio else { return [] }
@@ -1104,18 +1087,18 @@ extension AudioPlayerService {
             skipForwardSeconds: spokenWordSkipForwardSeconds
         )
         info.bookID = spokenWordBookID(for: song)
+        // 和锁屏同一份名字。大字已经写着书名(这本书没有章节名)时这一行不再写一遍;播客写节目名。
+        if let names = spokenWordNames {
+            info.bookTitle = names.isPodcast ? names.author : names.part.map { _ in names.title }
+            info.bookAuthor = spokenWordDetailLine
+        }
         if let book = currentSpokenWordBook {
-            info.bookTitle = book.title
-            info.bookAuthor = book.author
             if let part = SpokenWordWidgetPolicy.partPosition(of: song.id, in: book) {
                 info.partIndex = part.index
                 info.partCount = part.count
             }
             info.bookFraction = book.fractionComplete
             info.bookRemaining = book.remainingDuration
-        } else {
-            info.bookTitle = song.albumTitle
-            info.bookAuthor = song.albumArtistName ?? song.artistName
         }
         // A single-file book is divided by its chapter marks instead.
         if info.partIndex == nil, spokenWordChapters.count > 1, let chapter = currentChapterIndex {
@@ -1322,30 +1305,15 @@ extension AudioPlayerService {
 
     // MARK: - Sleep at chapter end
 
-    private var sleepChapterItemIDs: [String] {
-        guard let song = currentSong, currentItemIsSpokenWord else { return [] }
-        let ids = currentBookItemIDs
-        return ids.contains(song.id) ? ids : [song.id]
-    }
-
-    var sleepChapterChoices: [SpokenWordSleepChapter] {
-        guard let current = currentSong,
-              let index = sleepChapterItemIDs.firstIndex(of: current.id) else { return [] }
-        return sleepChapterItemIDs[index...].flatMap { id -> [SpokenWordSleepChapter] in
-            guard let song = id == current.id ? current : library?.song(id: id) else { return [] }
-            let chapters = id == current.id ? spokenWordChapters : library?.generatedChapters(for: id) ?? []
-            return SpokenWordSleepChapter.choices(songID: id, title: song.title, chapters: chapters)
-        }
-    }
-
     func canScheduleSleep(after chapter: SpokenWordSleepChapter) -> Bool {
         guard let current = currentSong, currentItemIsSpokenWord else { return false }
         return chapter.songID != current.id || chapter.endTime.map { $0 > currentTime } ?? true
     }
 
+    /// 按 id 认:选好之后章节名才晚到、或者改过名,仍是同一章。
     @discardableResult
-    func scheduleSleep(after chapter: SpokenWordSleepChapter) -> Bool {
-        guard let current = currentSong, sleepChapterChoices.contains(chapter),
+    func scheduleSleep(after picked: SpokenWordSleepChapter) -> Bool {
+        guard let current = currentSong, let chapter = sleepChapterChoices.first(where: { $0.id == picked.id }),
               let selection = SpokenWordSleepSelection(chapter: chapter, orderedSongIDs: sleepChapterItemIDs,
                   currentSongID: current.id, position: currentTime,
                   chapterRevision: library?.generatedChapterRecord(id: chapter.songID)?.revision) else { return false }
@@ -1485,9 +1453,7 @@ extension AudioPlayerService {
             }.value
             guard !Task.isCancelled, let self, self.currentSong?.id == songID else { return }
             guard !chapters.isEmpty else { return }
-            self.spokenWordChapters = chapters
-            self.refreshCurrentChapter()
-            self.reconcileSpokenWordChapterRepeat()
+            self.adoptFileSpokenWordMarks(chapters)
             plog("🎧 Chapters: \(chapters.count) marks in '\(song.title)'")
         }
     }
@@ -1496,7 +1462,7 @@ extension AudioPlayerService {
         let index = spokenWordChapters.chapterIndex(at: currentTime)
         guard index != currentChapterIndex else { return }
         currentChapterIndex = index
-        if currentItemIsSpokenWord { updateNowPlayingInfo() }
+        publishSpokenWordChapterChange()
     }
 
     func seekToChapter(at index: Int) {
@@ -1513,7 +1479,7 @@ extension AudioPlayerService {
             )
         }
         rememberSpokenWordPosition(force: true)
-        if currentItemIsSpokenWord { updateNowPlayingInfo() }
+        publishSpokenWordChapterChange()
     }
 
     /// Goes back to the start of the current chapter first, like every
@@ -1537,10 +1503,9 @@ extension AudioPlayerService {
         seekToChapter(at: next)
     }
 
+    /// 正在听的章节标记;没写名字的按第几个来叫,和目录、锁屏一样。
     var currentChapter: MediaChapter? {
-        guard let currentChapterIndex,
-              spokenWordChapters.indices.contains(currentChapterIndex) else { return nil }
-        return spokenWordChapters[currentChapterIndex]
+        SpokenWordNaming.mark(at: currentChapterIndex, in: spokenWordChapters)
     }
 
     var hasChapters: Bool { !spokenWordChapters.isEmpty }

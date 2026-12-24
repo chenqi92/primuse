@@ -279,6 +279,16 @@ struct SpokenWordBookIntroTextTests {
             metadata: nil
         )
         #expect(nonMatchingBadge.displayTitle == "【精校版】雾港")
+
+        // 书架和书页把整本书定好的名字交进来:不再看封面那一章是谁读的。
+        let decided = SpokenWordBookHeaderPresentation.make(
+            bookTitle: "【纸灯剧场】24个提姆",
+            bookAuthor: "刘示文",
+            names: SpokenWordNaming.book(title: "【纸灯剧场】24个提姆", author: "刘示文", narrator: "纸灯剧场"),
+            songArtists: ["客串演播"],
+            metadata: nil
+        )
+        #expect(decided.displayTitle == "24个提姆" && decided.creditLine == "刘示文 · 纸灯剧场")
     }
 
     @Test("章节展示剥除重复序号、重复书名和平台拉新广告，提炼连续分卷组头并保留完结篇标注")

@@ -126,6 +126,11 @@ struct MenuBarPlayerView: View {
 
     // MARK: - Cover row
 
+    /// 第三行:音乐是专辑;有声书上面两行是章节和书名,这一行写作者。
+    private var detailLine: String? {
+        player.spokenWordNames == nil ? player.currentSong?.albumDisplayTitle : player.spokenWordDetailLine
+    }
+
     private var coverRow: some View {
         HStack(alignment: .top, spacing: 10) {
             artwork.frame(width: 64, height: 64)
@@ -134,21 +139,22 @@ struct MenuBarPlayerView: View {
             // 专辑行是 if let 插入的, 它一进一出会改 NSPopover 的高度, 而 SwiftUI
             // 的过渡跟 popover 自己的尺寸动画不同步, 会出现「字先变、框后变」。
             VStack(alignment: .leading, spacing: 2) {
-                Text(player.currentSong?.title ?? "—")
+                Text(player.spokenWordNames?.itemTitle ?? player.currentSong?.title ?? "—")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(PMColor.text)
                     .lineLimit(1)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
                 Text(
-                    player.currentSong.flatMap { library.artistDisplayName(for: $0) }
+                    player.spokenWordNames?.itemSubtitle
+                        ?? player.currentSong.flatMap { library.artistDisplayName(for: $0) }
                         ?? ""
                 )
                     .font(.system(size: 11.5))
                     .foregroundStyle(PMColor.textMuted)
                     .lineLimit(1)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
-                if let album = player.currentSong?.albumDisplayTitle, !album.isEmpty {
-                    Text(album)
+                if let detail = detailLine, !detail.isEmpty {
+                    Text(verbatim: detail)
                         .font(.system(size: 10.5))
                         .foregroundStyle(PMColor.textFaint)
                         .lineLimit(1)

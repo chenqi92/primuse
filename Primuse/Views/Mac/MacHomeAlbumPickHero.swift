@@ -393,8 +393,8 @@ struct MacHomeResumeSection: View {
             let cover = songs.first { $0.id == book.resumeItemID } ?? songs[0]
             MacHomeResumeTile(
                 space: .spokenWord,
-                title: book.title,
-                subtitle: MacHomeBookText.detail(book),
+                title: SpokenWordBookSupport.title(of: book),
+                subtitle: MacHomeBookText.detail(book, library: library, player: player),
                 progress: book.fractionComplete,
                 action: {
                     SpokenWordBookSupport.play(book, songs: songs, from: nil, player: player)

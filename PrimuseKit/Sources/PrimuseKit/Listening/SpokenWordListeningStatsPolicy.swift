@@ -156,7 +156,9 @@ public enum SpokenWordSingleFileChapterPolicy {
         guard !chapters.isEmpty else { return [] }
         let safeTotal = totalDuration.isFinite && totalDuration > 0 ? totalDuration : 0
 
-        return chapters.enumerated().map { index, chapter in
+        return chapters.enumerated().map { index, original in
+            // 没写名字的标记按第几个来叫,和播放页的目录、锁屏上的一样。
+            let chapter = SpokenWordNaming.mark(at: index, in: chapters) ?? original
             let nextStart = index + 1 < chapters.count ? chapters[index + 1].startTime : nil
             let resolvedEnd: TimeInterval? = {
                 if let end = chapter.endTime, end.isFinite, end > chapter.startTime {

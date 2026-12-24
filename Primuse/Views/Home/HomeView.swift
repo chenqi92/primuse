@@ -4681,7 +4681,7 @@ struct HomeView: View {
                 NavigationLink {
                     SpokenWordBookDetailView(bookID: entry.id).mediaZoomDestination(.spokenWordBook, id: entry.id)
                 } label: {
-                    quickAccessDockLabel(title: entry.book.title) {
+                    quickAccessDockLabel(title: SpokenWordBookSupport.title(of: entry.book)) {
                         FavoriteBookArtwork(song: entry.coverSong, size: 52, cornerRadius: 9)
                             .mediaZoomSource(.spokenWordBook, id: entry.id, shape: .roundedRect(9))
                     }

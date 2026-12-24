@@ -930,6 +930,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "Dinleniyor";
 "ext.widget.spokenWord.partFormat" = "Bölüm %1$ld / %2$ld";
+"spoken_word_chapter_number_format" = "Bölüm %ld";
 "ext.widget.spokenWord.remainingFormat" = "%@ kaldı";
 "ext.widget.spokenWord.bookProgress" = "Kitap ilerlemesi";
 "ext.widget.spokenWord.skipBackFormat" = "%ld saniye geri";

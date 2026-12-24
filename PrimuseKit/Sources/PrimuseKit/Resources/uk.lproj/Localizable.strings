@@ -930,6 +930,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "Слухаю";
 "ext.widget.spokenWord.partFormat" = "Частина %1$ld з %2$ld";
+"spoken_word_chapter_number_format" = "Розділ %ld";
 "ext.widget.spokenWord.remainingFormat" = "Залишилось %@";
 "ext.widget.spokenWord.bookProgress" = "Прогрес книги";
 "ext.widget.spokenWord.skipBackFormat" = "Назад на %ld с";

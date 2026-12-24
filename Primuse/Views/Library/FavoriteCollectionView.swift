@@ -106,7 +106,7 @@ enum FavoriteCollectionResolver {
                 ? String(localized: "sidebar_liked_songs")
                 : playlist.name
         case .folder(let node): HomeDiscoveryText.folderTitle(node)
-        case .book(let favorite): favorite.book.title
+        case .book(let favorite): SpokenWordBookSupport.title(of: favorite.book)
         }
     }
 

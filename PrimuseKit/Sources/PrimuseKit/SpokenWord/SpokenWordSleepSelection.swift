@@ -15,7 +15,7 @@ public struct SpokenWordSleepChapter: Equatable, Sendable, Identifiable {
     public static func choices(songID: String, title: String, chapters: [MediaChapter]) -> [Self] {
         guard !chapters.isEmpty else { return [Self(songID: songID, title: title)] }
         return chapters.enumerated().map { index, chapter in
-            Self(songID: songID, title: chapter.title, startTime: chapter.startTime,
+            Self(songID: songID, title: SpokenWordNaming.mark(at: index, in: chapters)?.title ?? title, startTime: chapter.startTime,
                  endTime: chapter.endTime ?? (index + 1 < chapters.count ? chapters[index + 1].startTime : nil))
         }
     }

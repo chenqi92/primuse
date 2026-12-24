@@ -110,6 +110,8 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
             _ = player.currentSong?.lyricsFileName
             _ = player.currentSong?.title
             _ = player.currentSong?.artistName
+            // 有声书、播客写的是章节名和书名:换章、改名、服务器的章节名到了时跟着换。
+            _ = (player.currentChapterIndex, player.spokenWordNamesRevision)
             _ = player.currentSong?.sourceArtistNames
             _ = library.artistNameConfiguration
             _ = player.currentSong?.coverArtFileName
@@ -247,14 +249,14 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         let player = AppServices.shared.playerService
         let library = AppServices.shared.musicLibrary
         let songToolTip = [
-            player.currentSong?.title,
-            player.currentSong.flatMap { library.artistDisplayName(for: $0) },
+            player.currentSong.map { _ in player.nowPlayingItemText.title },
+            player.spokenWordNames?.itemSubtitle ?? player.currentSong.flatMap { library.artistDisplayName(for: $0) },
         ].compactMap { $0 }.joined(separator: " — ")
 
         let defaults = UserDefaults.standard
         let islandVisible = defaults.bool(forKey: DesktopLyricsWindowController.islandVisibleKey)
         button.title = Self.statusTitle(
-            songTitle: player.currentSong?.title,
+            songTitle: player.nowPlayingItemText.title,
             lyric: currentLyricText(),
             showsTitle: showTitle,
             islandVisible: islandVisible,

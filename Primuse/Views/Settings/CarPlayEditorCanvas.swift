@@ -247,7 +247,7 @@ struct CarPlayEditorCanvas: View {
             limit: 60
         ).flatMap(\.books)
         ForEach(listed) { book in
-            menuRow(book.title, symbol: CarPlayMainTab.Kind.spokenWord.symbol)
+            menuRow(SpokenWordBookSupport.title(of: book), symbol: CarPlayMainTab.Kind.spokenWord.symbol)
         }
         if listed.isEmpty { emptyContent }
     }

@@ -484,7 +484,8 @@ final class SourceConnectionRouterTests: XCTestCase {
                                   SourceConnectionTerminalError(message: "trust required"),
                                   URLError(.serverCertificateUntrusted), CancellationError()]
         for kind: SourceConnectionCandidateKind in [.publicAddress, .vendorRemote] {
-            for expected in errors {
+            // 直连的公网地址握手超时会换下一条线路(见下一条测试);厂商中转的超时是业务上的,不换。
+            for expected in errors where kind == .vendorRemote || !isConnectTimeout(expected) {
                 let fixture = Fixture(remoteKind: kind, deadline: 0.1)
                 await fixture.runtime.observeNetworkPath(prefersLocalNetwork: false, pathChanged: false)
                 await fixture.remote.failNextConnect(expected)
@@ -500,6 +501,18 @@ final class SourceConnectionRouterTests: XCTestCase {
                 XCTAssertTrue(fixture.events.values.isEmpty)
             }
         }
+    }
+
+    private func isConnectTimeout(_ error: any Error) -> Bool {
+        if case .timeout? = error as? SourceError { true } else { false }
+    }
+
+    func testAPublicAddressThatTimesOutWhileConnectingLeavesForTheNextRoute() async throws {
+        let fixture = Fixture(remoteKind: .publicAddress)
+        await fixture.runtime.observeNetworkPath(prefersLocalNetwork: false, pathChanged: false)
+        await fixture.remote.failNextConnect(SourceError.timeout)
+        let answer = try await fixture.read()
+        XCTAssertEqual(answer, "lan")
     }
 
     func testExhaustedHandshakeDeadlinesReturnTimeoutWithoutLooping() async throws {

@@ -21,8 +21,9 @@ private struct SleepChapterPicker: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(chapter.title).foregroundStyle(.primary)
                             if chapter.songID != player.currentSong?.id,
-                               let song = player.library?.song(id: chapter.songID), song.title != chapter.title {
-                                Text(song.title).font(.caption).foregroundStyle(.secondary)
+                               let file = player.library?.song(id: chapter.songID).map({ player.spokenWordQueueTitle(for: $0) }),
+                               file != chapter.title {
+                                Text(verbatim: file).font(.caption).foregroundStyle(.secondary)
                             }
                             if let end = chapter.endTime {
                                 Text(ChapterTimeFormatter.string(from: end)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -134,7 +135,7 @@ struct SleepTimerSheet: View {
     private var canStart: Bool {
         guard customMode == .end else { return true }
         if let selectedChapter {
-            return player.sleepChapterChoices.contains(selectedChapter) && player.canScheduleSleep(after: selectedChapter)
+            return player.sleepChapterChoices.contains { $0.id == selectedChapter.id } && player.canScheduleSleep(after: selectedChapter)
         }
         guard let selectedEndOption, endOptions.contains(selectedEndOption) else { return false }
         return !isEndOptionUnavailable(selectedEndOption)

@@ -14,7 +14,7 @@ extension TVStore {
     }
 
     var miniPlayerSubtitle: String {
-        isLiveRadio ? (liveRadioTrack ?? PMString("ext.tv.radio.live")) : nowPlaying.artist
+        isLiveRadio ? (liveRadioTrack ?? PMString("ext.tv.radio.live")) : nowPlayingItemText.subtitle
     }
 
     @discardableResult

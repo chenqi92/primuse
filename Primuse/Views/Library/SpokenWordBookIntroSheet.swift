@@ -30,9 +30,9 @@ enum SpokenWordBookPresentationResolver {
     ) -> SpokenWordBookHeaderPresentation {
         let sample = songs.prefix(8)
         return SpokenWordBookHeaderPresentation.make(
-            bookTitle: book.title,
+            bookTitle: SpokenWordNaming.fullTitle(of: book),
             bookAuthor: book.author,
-            songArtists: sample.map(\.artistName),
+            names: SpokenWordNaming.book(book, metadata: metadata),
             songYears: sample.map(\.year),
             songGenres: sample.map(\.genre),
             metadata: metadata
@@ -43,9 +43,9 @@ enum SpokenWordBookPresentationResolver {
     static func shelfHeader(for book: SpokenWordBook, coverSong: Song? = nil) -> SpokenWordBookHeaderPresentation {
         let known = SpokenWordBookIntroLoader.rememberedMetadata(bookID: book.id) ?? nil
         return SpokenWordBookHeaderPresentation.make(
-            bookTitle: book.title,
+            bookTitle: SpokenWordNaming.fullTitle(of: book),
             bookAuthor: book.author,
-            songArtists: coverSong.map { [$0.artistName] } ?? [],
+            names: SpokenWordNaming.book(book, metadata: known),
             songYears: coverSong.map { [$0.year] } ?? [],
             songGenres: coverSong.map { [$0.genre] } ?? [],
             metadata: known

@@ -1282,14 +1282,16 @@ struct ImmersivePlayerView: View {
     }
 
     private func albumFlowTitle(for song: Song) -> String {
-        PlayerDisplayTitlePolicy.title(
+        if song.id == player.currentSong?.id { return songTitle }
+        return player.spokenWordChapterName(of: song)?.line ?? PlayerDisplayTitlePolicy.title(
             stored: song.title, filePath: song.filePath, sourceType: sourcesStore.source(id: song.sourceID)?.type
         )
     }
 
     private func albumFlowSubtitle(for song: Song) -> String {
         let artist = library.artistDisplayName(for: song)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let album = song.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = player.spokenWordChapterName(of: song) == nil ? song.albumDisplayTitle : player.spokenWordNames?.title
+        let album = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return [
             isPlaceholderMetadata(artist, localizedKey: "unknown_artist") ? "" : artist,
             isPlaceholderMetadata(album, localizedKey: "unknown_album") ? "" : album,
@@ -1323,8 +1325,6 @@ struct ImmersivePlayerView: View {
 
     private var stageTrack: ImmersiveStageTrack {
         let queueCount = player.queueCount
-        let nextIndex = player.currentIndex + 1
-        let nextTitle = player.queuedSong(at: nextIndex)?.title ?? ""
         return ImmersiveStageTrack(
             title: songTitle,
             artist: artistName,
@@ -1338,7 +1338,7 @@ struct ImmersivePlayerView: View {
             elapsed: 0,
             duration: player.duration,
             source: player.isAppleMusicMode ? "Apple Music" : String(localized: "local_import_source_name"),
-            nextTitle: nextTitle,
+            nextTitle: player.queuedSong(at: player.currentIndex + 1).map { player.spokenWordQueueTitle(for: $0) } ?? "",
             queueSummary: "\(queueCount) \(String(localized: "songs_count"))",
             genre: player.currentSong?.genre ?? "",
             year: player.currentSong?.year, songID: player.currentSong?.id
@@ -1543,14 +1543,13 @@ struct ImmersivePlayerView: View {
     }
 
     // 真实歌曲缺标签时空着或退回文件名，不拿演示艺人、专辑顶上（那套只给设置里的预览用）。
-    // 没有歌的时候只写 App 名；外接屏上再提示去主屏开始播放。
+    // 没有歌的时候只写 App 名；外接屏上再提示去主屏开始播放。有声书、播客三行和锁屏写同一份名字。
     private var songTitle: String {
         guard let song = player.currentSong else { return ImmersiveDemoContent.title }
+        if let names = player.spokenWordNames { return names.itemTitle }
         // 标签缺歌名时才拿文件名顶上;服务器源、Apple Music 的路径是条目 ID,不拿来当歌名(见 `PlayerDisplayTitlePolicy`)。
         return PlayerDisplayTitlePolicy.title(
-            stored: song.title,
-            filePath: song.filePath,
-            sourceType: sourcesStore.source(id: song.sourceID)?.type
+            stored: song.title, filePath: song.filePath, sourceType: sourcesStore.source(id: song.sourceID)?.type
         )
     }
 
@@ -1558,13 +1557,14 @@ struct ImmersivePlayerView: View {
         guard let song = player.currentSong else {
             return presentsOnExternalDisplay ? String(localized: "external_display_idle") : ""
         }
-        let value = library.artistDisplayName(for: song)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let names = player.spokenWordNames { return names.itemSubtitle ?? "" }
+        let value = library.artistDisplayName(for: song)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return isPlaceholderMetadata(value, localizedKey: "unknown_artist") ? "" : value
     }
 
     private var albumName: String {
-        let value = player.currentSong?.albumDisplayTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let album = player.spokenWordNames == nil ? player.currentSong?.albumDisplayTitle : player.spokenWordDetailLine
+        let value = album?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return isPlaceholderMetadata(value, localizedKey: "unknown_album") ? "" : value
     }
 

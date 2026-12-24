@@ -13,9 +13,7 @@ struct PrimuseSpokenWordBookEntity: AppEntity, Identifiable, Hashable {
     let author: String?
 
     init(_ book: SpokenWordBook) {
-        id = book.id
-        title = book.title
-        author = book.author
+        self.init(SiriSpokenWordBookSummary(book))
     }
 
     init(_ summary: SiriSpokenWordBookSummary) {
@@ -42,7 +40,7 @@ struct PrimuseSpokenWordBookQuery: EntityStringQuery {
             SiriNamedMediaItem(
                 id: book.id,
                 name: book.title,
-                aliases: book.author.map { ["\(book.title) \($0)", "\($0) \(book.title)"] } ?? []
+                aliases: [book.taggedTitle] + (book.author.map { ["\(book.title) \($0)", "\($0) \(book.title)"] } ?? [])
             )
         }
         guard let result = SiriNamedMediaResolver.resolve(
@@ -571,7 +569,7 @@ extension AppServices {
 
     /// "继续播放《三体》。" — what Siri says when a lookup landed in a book.
     static func intentBookPlayingMessage(_ book: SpokenWordBook) -> String {
-        String(format: String(localized: "intent_book_playing_format"), book.title)
+        String(format: String(localized: "intent_book_playing_format"), SpokenWordNaming.title(of: book))
     }
 
     /// The song "more like this" starts from: the one playing, or — while a

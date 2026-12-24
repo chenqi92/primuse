@@ -122,7 +122,7 @@ struct TVTuningView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 20) {
                     Text(PMString("ext.tv.tune.title")).tvFont(.pageTitle).layoutPriority(1)
                     if store.hasNowPlaying {
-                        Text(verbatim: store.nowPlaying.title).tvFont(.body).foregroundStyle(TVColor.textMuted)
+                        Text(verbatim: store.nowPlayingItemText.title).tvFont(.body).foregroundStyle(TVColor.textMuted)
                             .minimumScaleFactor(0.95)
                     }
                 }

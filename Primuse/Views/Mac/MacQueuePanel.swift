@@ -296,13 +296,14 @@ struct MacQueuePanel: View {
                           unreachable: Bool = false,
                           restriction: AppleMusicPlaybackRestriction? = nil) -> some View {
         let song = displayedSong ?? entry.song
+        let title = player.spokenWordQueueTitle(for: song, besideNumber: ordinal)
         let isDropTarget = dropTarget == reorderID && reorderID != nil
         // 这一行对旁白是一个整体(子元素收起), 源连不上、没订阅放不了时行里那句说明要一起读出来。
         let playbackNotice: String? = unreachable
             ? String(localized: "song_row_source_unreachable")
             : restriction?.rowLabel
         let origin = player.songRadioOrigin(for: entry)?.queueLabel
-        let accessibilityLabel = [ordinal.formatted(), song.title, library.artistDisplayName(for: song), origin, playbackNotice]
+        let accessibilityLabel = [ordinal.formatted(), title, library.artistDisplayName(for: song), origin, playbackNotice]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: ", ")
         let playbackTarget = HStack(alignment: .center, spacing: 8) {
@@ -320,7 +321,7 @@ struct MacQueuePanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     SongRowTrackNumber(number: ordinal, largestNumber: totalCount, respectsLibraryPreference: false)
-                    Text(song.title)
+                    Text(verbatim: title)
                         .font(.system(size: 12, weight: isPlaying ? .semibold : .medium))
                         .foregroundStyle(isPlaying ? PMColor.brand : PMColor.text)
                         .lineLimit(1)

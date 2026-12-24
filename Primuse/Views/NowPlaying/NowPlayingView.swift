@@ -2074,8 +2074,8 @@ struct NowPlayingView: View {
     /// 下面两个回调写成方法, 链上只剩一个引用。
     private func configureHandoffActivity(_ activity: NSUserActivity) {
         guard let song = player.currentSong, !player.isLiveRadio else { return }
-        let by = library.artistDisplayName(for: song).map { " — \($0)" } ?? ""
-        activity.title = "\(song.title)\(by)"
+        let by = (player.spokenWordNames?.itemSubtitle ?? library.artistDisplayName(for: song)).map { " — \($0)" } ?? ""
+        activity.title = "\(player.nowPlayingItemText.title)\(by)"
         activity.isEligibleForHandoff = true
         // 不把 song.id 暴露给搜索 / 公开索引,handoff 直接拿去就好
         activity.isEligibleForSearch = false
@@ -6716,11 +6716,11 @@ struct NowPlayingView: View {
                 .lyricsHeaderReveal(isArtwork: true)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    playerMarquee(player.currentSong?.title ?? "", font: .title3.weight(.bold))
+                    playerMarquee(player.nowPlayingItemText.title, font: .title3.weight(.bold))
                         .foregroundStyle(appearance.primary)
                         .contentTransition(.opacity)
                         .pmAnimation(.trackChange, value: player.currentSong?.id)
-                    playerMarquee(currentArtistDisplayName, font: .subheadline)
+                    playerMarquee(player.spokenWordNames?.itemSubtitle ?? currentArtistDisplayName, font: .subheadline)
                         .foregroundStyle(appearance.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -6735,7 +6735,7 @@ struct NowPlayingView: View {
 
     private var compactLandscapeTitle: some View {
         HStack(spacing: 8) {
-            playerMarquee(player.currentSong?.title ?? "", font: .largeTitle.weight(.bold))
+            playerMarquee(player.nowPlayingItemText.title, font: .largeTitle.weight(.bold))
                 .foregroundStyle(appearance.primary)
                 .contentTransition(.opacity)
                 .pmAnimation(.trackChange, value: player.currentSong?.id)
@@ -7568,10 +7568,10 @@ struct NowPlayingView: View {
                     HStack(spacing: 10) {
                         lyricsThumbnailArtwork(size: 40, cornerRadius: 7)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(player.currentSong?.title ?? "")
+                            Text(verbatim: player.nowPlayingItemText.title)
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
-                            Text(currentArtistDisplayName)
+                            Text(player.spokenWordNames?.itemSubtitle ?? currentArtistDisplayName)
                                 .font(.caption)
                                 .foregroundStyle(appearance.secondary)
                                 .lineLimit(1)
@@ -7641,7 +7641,7 @@ struct NowPlayingView: View {
                         .animation(.spring(response: 0.5, dampingFraction: 0.76), value: artworkAppearsPlaying)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        playerMarquee(player.currentSong?.title ?? "", font: .title3.weight(.bold))
+                        playerMarquee(player.nowPlayingItemText.title, font: .title3.weight(.bold))
                             .foregroundStyle(appearance.primary)
                         nowPlayingMetadataLinks(font: .subheadline, scrolls: true)
                     }
@@ -8028,9 +8028,9 @@ struct NowPlayingView: View {
                     .if(usesTransitionReveal) { $0.lyricsHeaderReveal(isArtwork: true) }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        playerMarquee(player.currentSong?.title ?? "", font: .subheadline.weight(.semibold))
+                        playerMarquee(player.nowPlayingItemText.title, font: .subheadline.weight(.semibold))
                             .foregroundStyle(appearance.primary)
-                        playerMarquee(currentArtistDisplayName, font: .caption)
+                        playerMarquee(player.spokenWordNames?.itemSubtitle ?? currentArtistDisplayName, font: .caption)
                             .foregroundStyle(appearance.secondary)
                     }
                     .if(usesTransitionReveal) { $0.lyricsHeaderReveal() }
@@ -10092,10 +10092,10 @@ struct NowPlayingView: View {
                     }
 
                     VStack(spacing: 4) {
-                        Text(player.currentSong?.title ?? "")
+                        Text(verbatim: player.nowPlayingItemText.title)
                             .font(.title3.weight(.bold))
                             .foregroundStyle(appearance.primary)
-                        Text(currentArtistDisplayName)
+                        Text(player.spokenWordNames?.itemSubtitle ?? currentArtistDisplayName)
                             .font(.subheadline)
                             .foregroundStyle(appearance.secondary)
                     }
@@ -11257,7 +11257,7 @@ struct NowPlayingView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 // 歌名与下面的艺人都只占一行,放不下时慢慢滚动(#192)。
-                playerMarquee(player.currentSong?.title ?? "", font: titleFont.weight(.bold))
+                playerMarquee(player.nowPlayingItemText.title, font: titleFont.weight(.bold))
                     .foregroundStyle(appearance.primary)
                     .contentTransition(.opacity)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
@@ -11558,7 +11558,7 @@ struct NowPlayingView: View {
         let albumTitle = showsAlbumInSubtitle || usesSpokenWordTransport
             ? player.currentSong?.albumDisplayTitle ?? ""
             : ""
-        let metadata = [artistName, albumTitle].filter { !$0.isEmpty }.joined(separator: " · ")
+        let metadata = player.spokenWordNames?.itemSubtitle ?? [artistName, albumTitle].filter { !$0.isEmpty }.joined(separator: " · ")
         let label = Group {
             if scrolls {
                 playerMarquee(metadata, font: font)
@@ -16308,7 +16308,7 @@ private struct NowPlayingSpokenWordTextPresentations: ViewModifier {
     private var transcriptReader: SpokenWordTranscriptReader {
         SpokenWordTranscriptReader(
             lines: transcriptReaderLines(),
-            title: player.currentSong?.title ?? "",
+            title: player.nowPlayingItemText.title,
             player: player,
             translatedTextByLineID: transcriptTranslations()
         )

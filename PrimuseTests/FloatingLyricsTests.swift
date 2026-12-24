@@ -714,10 +714,10 @@ final class MiniPlayerLyricsRenderingTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(maxRedY, refMaxY - 1, "iso=\(isolated) glow=\(glow) clipped active descender")
             }
 
-            // 扫到 "you" 中途时，已经扫过的 y 下沉笔画也必须完整上色。
+            // 扫到 "you" 中途时，已经扫过的 y 下沉笔画也必须完整上色。一秒长的字匀速扫，到 0.85 秒时左边三分之一都扫过了。
             let midView = KaraokeLineView(
                 line: midLine, isDuet: false, fontSize: 32, weight: .bold,
-                activeColor: .red, inactiveColor: .blue, timeAt: { _ in 0.45 }, fixedTime: 0.45,
+                activeColor: .red, inactiveColor: .blue, timeAt: { _ in 0.85 }, fixedTime: 0.85,
                 isPlaybackActive: false, isAnimationEnabled: true, animatesSyllableBounce: false,
                 isolatesAnimatedProgressFromLayout: isolated, glowsSungSyllables: false
             ).environment(\.lyricsTypeface, typeface).padding(20).frame(width: 180, height: 120, alignment: .topLeading)

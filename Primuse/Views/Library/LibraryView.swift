@@ -1547,7 +1547,7 @@ struct LibraryView: View {
                     SpokenWordBookDetailView(bookID: favorite.book.id).mediaZoomDestination(.spokenWordBook, id: favorite.book.id)
                 } label: {
                     quickAccessLabel(
-                        title: favorite.book.title,
+                        title: SpokenWordBookSupport.title(of: favorite.book),
                         subtitle: SpokenWordBookSupport.subtitle(favorite.book)
                     ) { size in
                         FavoriteCollectionArtwork(entry: .book(favorite), size: size, usesZoomSource: true)

@@ -129,6 +129,7 @@ final class SpokenWordWidgetPublisher {
         let cachedSongs = reusesIndex ? bookSongsByID : nil
         let archived = store.archivedBookIDs
         let alreadyWritten = writtenCovers
+        let metadata = SpokenWordBookIntroLoader.rememberedMetadataByBookID
         let worker = Task.detached(priority: .utility) {
             var bookSongs: [Song] = []
             if cachedIndex == nil {
@@ -150,6 +151,7 @@ final class SpokenWordWidgetPublisher {
                 songsByID: songsByID,
                 archived: archived,
                 scope: scope,
+                metadata: metadata,
                 alreadyWritten: alreadyWritten
             )
             let keptCovers = Set(shelf.entries.compactMap(\.coverImageName))
@@ -215,6 +217,7 @@ final class SpokenWordWidgetPublisher {
         songsByID: [String: Song],
         archived: Set<String>,
         scope: WidgetSharedDataScope,
+        metadata: [String: SpokenWordBookMetadata],
         alreadyWritten: Set<String>
     ) -> (entries: [SpokenWordShelfSnapshot.Book], coverJobs: [CoverJob]) {
         let shelf = SpokenWordWidgetPolicy.shelfBooks(from: books, archivedBookIDs: archived)
@@ -237,7 +240,9 @@ final class SpokenWordWidgetPublisher {
                     ))
                 }
             }
-            var entry = SpokenWordWidgetPolicy.shelfEntry(for: book, coverImageName: coverName)
+            var entry = SpokenWordWidgetPolicy.shelfEntry(
+                for: book, names: SpokenWordNaming.book(book, metadata: metadata[book.id]), coverImageName: coverName
+            )
             if !scope.includesProgress {
                 entry.fractionComplete = 0
                 entry.remaining = nil

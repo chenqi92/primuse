@@ -840,6 +840,7 @@ final class TVStore {
         engine.onRemoteTogglePlayPause = { [weak self] in self?.togglePlayPause() }
         engine.onRemotePreviousTrack = { [weak self] in self?.previous() }
         engine.onRemoteNextTrack = { [weak self] in self?.next() }
+        engine.spokenWordNames = { [weak self] in self?.spokenWordNamesForSystem() }
         self.library.collectionRenameHandler = { renames in
             LibraryFavoritesStore.shared.applyCollectionRenames(renames)
         }
@@ -1271,14 +1272,14 @@ final class TVStore {
     /// 「整本听完后停止」锁住的那本书。
     private(set) var sleepStopAfterBookID: String?
     /// 「本章结束后停止」锁住的那一条里的那个章节标记。
-    private(set) var sleepStopAfterChapter: (songID: String, chapterIndex: Int)?
+    var sleepStopAfterChapter: (songID: String, chapterIndex: Int)?
     private(set) var selectedChapterSleep: SpokenWordSleepSelection?
 
     // 有声内容的续播:每一条记住自己听到哪一秒(与 iPhone / Mac 共用 SpokenWordStore)。
     /// 正在播的这条是有声内容。正在播放页据此把上一首 / 下一首换成后退 15 / 前进 30 秒。
     private(set) var currentItemIsSpokenWord = false
     /// 有声书「单章循环」锁定的章节，与音乐的 `repeatMode` 隔离。
-    private(set) var spokenWordChapterRepeat: SpokenWordChapterRepeatTarget?
+    var spokenWordChapterRepeat: SpokenWordChapterRepeatTarget?
     @ObservationIgnored private var pendingSpokenWordChapterRepeat: SpokenWordChapterRepeatTarget?
     /// 这一条已经真正开始出声:之前时钟报的是解码器起点,写进去会把保存的位置抹掉。
     @ObservationIgnored private(set) var spokenWordPositionArmed = false
@@ -1308,7 +1309,10 @@ final class TVStore {
     @ObservationIgnored var sleepTimerPausedSongID: String?
     /// 正在播的这一条所在的书:播放页每拍都要问。分书按(书、分类修订、曲库修订)缓存,
     /// 只是存了进度就只重读进度,不重新分书(见 `SpokenWordCurrentBookCache`)。
-    @ObservationIgnored private var spokenWordBookCache = SpokenWordCurrentBookCache()
+    @ObservationIgnored private(set) var spokenWordBookCache = SpokenWordCurrentBookCache()
+    /// 正在放的书名、章节名,见 `spokenWordNames`。
+    @ObservationIgnored var spokenWordNamesCache = TVSpokenWordNamesCache()
+    var publishedSpokenWordNames: TVPublishedSpokenWordNames?
     /// 「有声」页的书架与播客页里本机节目,各一份后台分好的书(见 `TVSpokenWordShelfModel`)。
     @ObservationIgnored private let spokenWordBookShelf = TVSpokenWordShelfModel()
     @ObservationIgnored private let localPodcastShelf = TVSpokenWordShelfModel()
@@ -1363,7 +1367,7 @@ final class TVStore {
     /// 这一集的片尾已经跳过了,别每拍再触发一次。
     @ObservationIgnored private var podcastOutroHandledEpisodeID: String?
     /// 媒体流没有章节时使用 ABS 条目或 RSS 单集提供的章节。
-    private var sourceChapterInfo = SpokenWordServerChapters()
+    private(set) var sourceChapterInfo = SpokenWordServerChapters()
     private(set) var libraryPodcastShowNotes: String?
     @ObservationIgnored private var sourceChapterTask: Task<Void, Never>?
 }
@@ -3853,7 +3857,7 @@ extension TVStore {
         let books: [TopShelfPublisher.Draft] = listeningBooks.map { book in
             let cover = shelf.covers[book.id]
             return .init(
-                id: "book:" + book.id, title: book.title, subtitle: book.author ?? "",
+                id: "book:" + book.id, title: SpokenWordNaming.title(of: book), subtitle: SpokenWordNaming.book(book).author ?? "",
                 artist: "", album: "", coverKey: "", songID: cover?.id,
                 coverRef: cover?.coverArtFileName,
                 playURL: Self.topShelfLink(host: "book", key: "id", book.id),
@@ -6177,7 +6181,9 @@ extension TVStore {
                         for: raw, source: source, credential: credential
                     )
                     guard !Task.isCancelled, let self, self.currentSongID == raw.id else { return }
+                    let previous = self.spokenWordChapters
                     self.sourceChapterInfo = details.server
+                    self.spokenWordMarksDidChange(from: previous)
                     self.libraryPodcastShowNotes = details.showNotes
                     self.reconcileSpokenWordChapterRepeatForCurrentItem()
                 }
@@ -6517,12 +6523,11 @@ extension TVStore {
         return CueTrackLyricsTimelinePolicy.presenting(lines, for: song)
     }
 
-    /// 这一条文件里的章节标记(AVPlayer 从流里读,SFB 路径从下载的文件里读);
-    /// 媒体流没有章节时再用服务端或 RSS 单集提供的章节。
+    /// 这一条的章节标记:文件里自带的,和服务端、RSS 单集给的。两份都有时用哪一份见 `SpokenWordNaming.marks`。
     var spokenWordChapters: [MediaChapter] {
         guard currentItemIsSpokenWord, !isLiveRadio else { return [] }
         if let chapters = library.generatedChapters(for: nowPlaying.songID) { return chapters }
-        return engine.chapters.isEmpty ? sourceChapterInfo.chapters : engine.chapters
+        return SpokenWordNaming.marks(inFile: engine.chapters, server: sourceChapterInfo)
     }
 
     /// 播放头所在的章节;读播放头。
@@ -6531,8 +6536,7 @@ extension TVStore {
     }
 
     var currentSpokenWordChapter: MediaChapter? {
-        guard let index = currentSpokenWordChapterIndex, spokenWordChapters.indices.contains(index) else { return nil }
-        return spokenWordChapters[index]
+        SpokenWordNaming.mark(at: currentSpokenWordChapterIndex, in: spokenWordChapters)
     }
 
     /// 本章(有章节标记时到下一个标记,否则到这一条结尾)还剩多少内容时长。
@@ -6542,23 +6546,6 @@ extension TVStore {
             duration: duration,
             chapters: spokenWordChapters,
             currentChapterIndex: currentSpokenWordChapterIndex
-        )
-    }
-
-    /// 目录按存档位置刷新，上千章的列表不随播放头每拍重排。
-    func spokenWordContentsRows() -> [SpokenWordContentsRow] {
-        guard currentItemIsSpokenWord, hasNowPlaying, !isLiveRadio else { return [] }
-        let songID = nowPlaying.songID
-        let stored = SpokenWordStore.shared.position(forSongID: songID)?.position ?? 0
-        let chapters = spokenWordChapters
-        return SpokenWordContentsPolicy.rows(
-            book: currentSpokenWordBook,
-            currentItemID: songID,
-            currentItemTitle: nowPlaying.title,
-            position: stored,
-            duration: duration > 0 ? duration : nowPlaying.duration,
-            chapters: chapters, currentChapterIndex: chapters.chapterIndex(at: stored),
-            isPodcast: currentItemIsPodcast, server: sourceChapterInfo, savedChapters: { library.generatedChapters(for: $0) }
         )
     }
 
@@ -7494,31 +7481,15 @@ extension TVStore {
         sleepStopAfterItemID = nowPlaying.songID
     }
 
-    private var sleepChapterItemIDs: [String] {
-        guard currentItemIsSpokenWord, hasNowPlaying else { return [] }
-        guard let bookID = currentSpokenWordBookID else { return [nowPlaying.songID] }
-        let ids = queue.filter { spokenWordBookID(forSongID: $0) == bookID }
-        return ids.contains(nowPlaying.songID) ? ids : [nowPlaying.songID]
-    }
-
-    var sleepChapterChoices: [SpokenWordSleepChapter] {
-        let ids = sleepChapterItemIDs
-        guard let index = ids.firstIndex(of: nowPlaying.songID) else { return [] }
-        return ids[index...].flatMap { id -> [SpokenWordSleepChapter] in
-            let title = id == nowPlaying.songID ? nowPlaying.title : playableSong(id: id)?.title ?? ""
-            let chapters = id == nowPlaying.songID ? spokenWordChapters : library.generatedChapters(for: id) ?? []
-            return SpokenWordSleepChapter.choices(songID: id, title: title, chapters: chapters)
-        }
-    }
-
     func canScheduleSleep(after chapter: SpokenWordSleepChapter) -> Bool {
         guard currentItemIsSpokenWord, hasNowPlaying else { return false }
         return chapter.songID != nowPlaying.songID || chapter.endTime.map { $0 > currentTime } ?? true
     }
 
+    /// 按 id 认:选好之后章节名才晚到、或者改过名,仍是同一章。
     @discardableResult
-    func scheduleSleep(after chapter: SpokenWordSleepChapter) -> Bool {
-        guard sleepChapterChoices.contains(chapter),
+    func scheduleSleep(after picked: SpokenWordSleepChapter) -> Bool {
+        guard let chapter = sleepChapterChoices.first(where: { $0.id == picked.id }),
               let selection = SpokenWordSleepSelection(chapter: chapter, orderedSongIDs: sleepChapterItemIDs,
                   currentSongID: nowPlaying.songID, position: currentTime,
                   chapterRevision: library.generatedChapterRecord(id: chapter.songID)?.revision) else { return false }
@@ -8165,6 +8136,8 @@ extension TVStore {
             albumVersion: rawSong?.albumVersion)
         updateAutomaticThemePalette(albumPalette ?? songPalette)
         hasNowPlaying = true
+        // 解析地址要等一会儿,侧栏、顶栏先写上这一章的名字,不闪一下标签里的标题。
+        _ = spokenWordNamesForSystem()
         lyrics = []
         refreshUpNext()
     }
@@ -8440,13 +8413,13 @@ extension TVStore {
     /// 换到一集时找它的章节:feed 里直接写的立刻有,JSON 和音频文件里的取回来再换上。
     private func loadPodcastChapters(for episode: PodcastEpisode) {
         sourceChapterTask?.cancel()
-        sourceChapterInfo = .init(chapters: episode.chapters.map(\.mediaChapter))
+        sourceChapterInfo = .init(chapters: episode.chapters.map(\.mediaChapter), isEpisode: true)
         guard sourceChapterInfo.chapters.isEmpty else { return }
         let episodeID = episode.id
         sourceChapterTask = Task { @MainActor [weak self] in
             let chapters = await PodcastChapterLoader.chapters(for: episode)
             guard !Task.isCancelled, let self, self.currentPodcastEpisodeID == episodeID else { return }
-            self.sourceChapterInfo = .init(chapters: chapters)
+            self.sourceChapterInfo = .init(chapters: chapters, isEpisode: true)
         }
     }
 
@@ -8494,6 +8467,7 @@ extension TVStore {
                 guard !Task.isCancelled, let self, self.activePlaybackRequestID == requestID,
                       self.engine.isPlaying, self.engine.status == .playing else { return }
                 self.rememberSpokenWordPosition()
+                self.republishSpokenWordNamesIfChanged()
                 self.enforceSpokenWordChapterSleepIfNeeded()
                 self.applyPodcastOutroSkipIfNeeded()
             }
@@ -8722,6 +8696,7 @@ extension TVStore {
                 PlayHistoryStore.shared.tick(playedDelta: delta)
                 ScrobbleService.shared.handleProgressTick(playedDelta: delta)
                 self.rememberSpokenWordPosition()
+                self.republishSpokenWordNamesIfChanged()
                 self.enforceSpokenWordChapterSleepIfNeeded()
                 self.enforceSpokenWordChapterRepeatIfNeeded()
                 self.applyServerSpokenWordOutroSkipIfNeeded()

@@ -477,7 +477,7 @@ enum CarPlayHomeContent {
         let player = AppServices.shared.playerService
         guard player.currentSong != nil || player.currentRadioStation != nil else { return nil }
         return CarPlayHomeItem(id: "nowPlaying", title: String(localized: "carplay_now_playing"),
-            subtitle: player.currentSong?.title ?? player.currentRadioStation?.name,
+            subtitle: player.spokenWordNames?.itemTitle ?? player.currentSong?.title ?? player.currentRadioStation?.name,
             symbol: "play.circle", artwork: player.currentSong.map(CarPlayContentArtwork.song), target: .nowPlaying)
     }
 
@@ -497,7 +497,8 @@ enum CarPlayHomeContent {
         case .nowPlaying:
             let player = AppServices.shared.playerService
             resolved = CarPlayHomeItem(id: item.id, title: String(localized: "carplay_now_playing"),
-                                       subtitle: player.currentSong?.title ?? player.currentRadioStation?.name,
+                                       subtitle: player.spokenWordNames?.itemTitle ?? player.currentSong?.title
+                                           ?? player.currentRadioStation?.name,
                                        symbol: "play.circle", artwork: player.currentSong.map(CarPlayContentArtwork.song),
                                        target: .nowPlaying)
         case .playlist:

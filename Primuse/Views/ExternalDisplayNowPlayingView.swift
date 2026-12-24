@@ -140,20 +140,23 @@ struct ExternalDisplayNowPlayingView: View {
                     .textCase(.uppercase)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(player.currentSong?.title ?? "")
+                    Text(verbatim: player.nowPlayingItemText.title)
                         .font(.system(size: 48, weight: .bold))
                         .foregroundStyle(.white)
                         .lineSpacing(4)
                         .lineLimit(2)
                     Text(
-                        player.currentSong.flatMap { library.artistDisplayName(for: $0) }
+                        player.spokenWordNames?.itemSubtitle
+                            ?? player.currentSong.flatMap { library.artistDisplayName(for: $0) }
                             ?? ""
                     )
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(.white.opacity(0.70))
                         .lineLimit(1)
-                    if let album = player.currentSong?.albumTitle, !album.isEmpty {
-                        Text(album)
+                    // 音乐是专辑;有声书上面两行是章节和书名,这一行写作者。
+                    let detail = player.spokenWordNames == nil ? player.currentSong?.albumTitle : player.spokenWordDetailLine
+                    if let detail, !detail.isEmpty {
+                        Text(verbatim: detail)
                             .font(.system(size: 18, weight: .regular))
                             .foregroundStyle(.white.opacity(0.50))
                             .lineLimit(1)

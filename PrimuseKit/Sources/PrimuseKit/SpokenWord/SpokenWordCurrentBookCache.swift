@@ -61,7 +61,9 @@ public struct SpokenWordCurrentBookCache {
         }
     }
 
-    private var groupingKey: String?
+    /// The key the book was grouped under; a saved position does not change
+    /// it, so what depends only on the book's chapters keys on this.
+    public private(set) var groupingKey: String?
     private var itemID: String?
     private var grouped = Grouped(book: nil)
     /// Names the book last returned, progress and playing item included:

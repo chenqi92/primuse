@@ -527,12 +527,12 @@ extension ImmersivePreviewSong {
     /// 和播放页样式预览同一个取法：电台不算，艺人按资料库的显示名。
     @MainActor
     static func current(player: AudioPlayerService, library: MusicLibrary) -> ImmersivePreviewSong? {
-        guard !player.isLiveRadio, let song = player.currentSong else { return nil }
+        guard !player.isLiveRadio, let song = player.currentSong, case let names = player.spokenWordNames else { return nil }
         return ImmersivePreviewSong(
             id: song.id,
-            title: song.title,
-            artist: library.artistDisplayName(for: song) ?? "",
-            album: song.albumTitle ?? "",
+            title: names?.itemTitle ?? song.title,
+            artist: names?.itemSubtitle ?? library.artistDisplayName(for: song) ?? "",
+            album: (names == nil ? song.albumTitle : names?.detailLine) ?? "",
             format: ImmersiveAudioSpec.line(
                 format: song.codecFormat.displayName,
                 sampleRate: song.sampleRate,

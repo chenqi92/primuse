@@ -1653,14 +1653,14 @@ extension CarPlaySceneDelegate {
             ))
             if let position = SpokenWordBookSupport.chapterPosition(book) { details.append(position) }
         } else {
-            let subtitle = SpokenWordBookSupport.subtitle(book)
+            let subtitle = SpokenWordBookSupport.subtitle(book, authorOverride: isLocalPodcast ? nil : SpokenWordBookSupport.names(of: book).credit)
             if !subtitle.isEmpty { details.append(subtitle) }
         }
         let pixelSize = Int(CarPlayTemplateImages.listSide * artworkScale)
         let cover = loadsArtwork ? coverSong : nil
         let cached = cover.flatMap { initialArtwork(.song($0), pixelSize: pixelSize) }
         let item = CPListItem(
-            text: book.title,
+            text: isLocalPodcast ? book.title : SpokenWordBookSupport.title(of: book),
             detailText: details.isEmpty ? nil : details.joined(separator: " · "),
             image: cached ?? CarPlayTemplateImages.placeholder(CarPlayMainTab.Kind.spokenWord.symbol)
         )
@@ -1674,7 +1674,7 @@ extension CarPlaySceneDelegate {
         if let cover { loadArtwork(for: cover, into: item, skipInitialLoad: cached != nil) }
         item.handler = { [weak self] _, completion in
             Task { @MainActor in
-                await self?.playShelfEntry(book.id, podcast: isLocalPodcast, title: book.title)
+                await self?.playShelfEntry(book.id, podcast: isLocalPodcast, title: isLocalPodcast ? book.title : SpokenWordBookSupport.title(of: book))
                 completion()
             }
         }
@@ -2512,7 +2512,7 @@ extension CarPlaySceneDelegate {
                 ? initialArtwork(.song(song), pixelSize: pixelSize)
                 : nil
             let item = CPListItem(
-                text: "\((offset + 1).formatted()). \(song.title)",
+                text: player.queueTitle(for: song, ordinal: offset + 1),
                 detailText: AppServices.shared.musicLibrary.artistDisplayName(for: song)
                     ?? song.albumTitle,
                 image: cached ?? CarPlayTemplateImages.placeholder("music.note")
@@ -2691,7 +2691,9 @@ extension CarPlaySceneDelegate {
         let player = AppServices.shared.playerService
         return CarPlayPlayerState(
             songID: player.currentSong?.id,
-            songTitle: player.currentSong?.title,
+            songTitle: player.currentSong.map { _ in player.nowPlayingItemText.title },
+            queueTitle: player.currentSong.map { player.spokenWordQueueTitle(for: $0) },
+            queueNamesRevision: player.spokenWordNamesRevision,
             stationID: player.currentRadioStation?.id,
             stationName: player.currentRadioStation?.name,
             isPlaying: player.isPlaying,
@@ -2711,9 +2713,8 @@ extension CarPlaySceneDelegate {
             _ = player.carPlayAudioQuality
             _ = player.audioEngine.observedOutputSampleRate
             _ = player.currentItemIsSpokenWord
-            _ = player.currentChapterIndex
-            _ = player.sleepStopAfterChapter
-            _ = player.sleepStopAfterSongID
+            _ = (player.currentChapterIndex, player.spokenWordNamesRevision)
+            _ = (player.sleepStopAfterChapter, player.sleepStopAfterSongID)
             _ = CarPlaySettingsStore.shared.favoriteStationIDs
             _ = player.playbackSettings.outputMode
             _ = player.isSystemAudioPlaybackActive
@@ -2726,8 +2727,7 @@ extension CarPlaySceneDelegate {
                 _ = player.playbackSettings.spokenWordSmartSpeedLevel
             }
             _ = SpokenWordAudioEffectsPreferences.shared.revision
-            _ = player.spokenWordSkipForwardSeconds
-            _ = player.spokenWordSkipBackwardSeconds
+            _ = (player.spokenWordSkipForwardSeconds, player.spokenWordSkipBackwardSeconds)
             _ = player.currentIndex
             _ = player.isLiveRadio
             _ = player.currentRadioStation?.id

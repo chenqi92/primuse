@@ -3,15 +3,20 @@ import PrimuseKit
 
 struct SiriSpokenWordBookSummary: Sendable, Equatable, Identifiable {
     let id: String
+    /// 书名和作者按 App 里的写法(`SpokenWordNaming`)。
     let title: String
     let author: String?
+    /// 标签里的书名:照它说也找得到这本书。
+    let taggedTitle: String
     let isInProgress: Bool
     let lastListenedAt: Date?
 
     init(_ book: SpokenWordBook) {
+        let names = SpokenWordNaming.book(book)
         id = book.id
-        title = book.title
-        author = book.author
+        title = names.title
+        author = names.author
+        taggedTitle = book.title
         isInProgress = book.isInProgress
         lastListenedAt = book.lastListenedAt
     }
@@ -63,13 +68,18 @@ extension AppServices {
 
         if let books = await Self.siriSpokenWordBooksOutsideTheModel(library: musicLibrary) {
             guard !Task.isCancelled else { return nil }
-            let summaries = books.map(SiriSpokenWordBookSummary.init)
+            let readRevision = musicLibrary.spokenWordContentRevision
+            let readCatalogRevision = musicLibrary.catalogHost?.revisions.isReadable == true
+                ? musicLibrary.catalogHost?.revisions.books
+                : nil
+            let readStoreRevision = store.revision
+            // 上千本书逐本取名也不占主线程。
+            let summaries = await Task.detached(priority: .utility) { books.map(SiriSpokenWordBookSummary.init) }.value
+            guard !Task.isCancelled else { return nil }
             siriCatalogBookSummaries = SiriSpokenWordBookSummaryMemo(
-                libraryRevision: musicLibrary.spokenWordContentRevision,
-                catalogBooksRevision: musicLibrary.catalogHost?.revisions.isReadable == true
-                    ? musicLibrary.catalogHost?.revisions.books
-                    : nil,
-                storeRevision: store.revision,
+                libraryRevision: readRevision,
+                catalogBooksRevision: readCatalogRevision,
+                storeRevision: readStoreRevision,
                 summaries: summaries
             )
             return summaries

@@ -42,7 +42,7 @@ struct CarPlaySettingsView: View {
         let player = AppServices.shared.playerService
         guard player.currentSong != nil || player.currentRadioStation != nil else { return nil }
         return CarPlayHomeItem(id: "nowPlaying", title: String(localized: "carplay_now_playing"),
-            subtitle: player.currentSong?.title ?? player.currentRadioStation?.name, symbol: "play.circle.fill",
+            subtitle: player.spokenWordNames?.itemTitle ?? player.currentSong?.title ?? player.currentRadioStation?.name, symbol: "play.circle.fill",
             artwork: player.currentSong.map(CarPlayContentArtwork.song), target: .nowPlaying)
     }
 

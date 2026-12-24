@@ -981,6 +981,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "Listening";
 "ext.widget.spokenWord.partFormat" = "Part %1$ld of %2$ld";
+"spoken_word_chapter_number_format" = "Chapter %ld";
 "ext.widget.spokenWord.remainingFormat" = "%@ left";
 "ext.widget.spokenWord.bookProgress" = "Book progress";
 "ext.widget.spokenWord.skipBackFormat" = "Back %ld seconds";

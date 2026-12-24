@@ -930,6 +930,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "सुन रहे हैं";
 "ext.widget.spokenWord.partFormat" = "भाग %1$ld / %2$ld";
+"spoken_word_chapter_number_format" = "अध्याय %ld";
 "ext.widget.spokenWord.remainingFormat" = "%@ बाकी";
 "ext.widget.spokenWord.bookProgress" = "किताब की प्रगति";
 "ext.widget.spokenWord.skipBackFormat" = "%ld सेकंड पीछे";

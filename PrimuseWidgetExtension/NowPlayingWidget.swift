@@ -510,7 +510,7 @@ private func secondaryMetadata(_ state: PlaybackState) -> String {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         if !parts.isEmpty { return parts.joined(separator: " · ") }
-        return state.artistName ?? ""
+        return spokenWord.bookTitle == nil ? "" : (state.artistName ?? "")
     }
     if state.isLiveStream {
         let format = state.fileFormat?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

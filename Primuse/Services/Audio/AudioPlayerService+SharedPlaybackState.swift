@@ -38,11 +38,13 @@ final class MacWidgetLyricsPublisher {
         var artist: String
         var position: TimeInterval
         var isPlaying: Bool
+        var title: String?
     }
 
     private struct Identity: Equatable {
         let songID: String
         let lyricsFileName: String?
+        let title: String?
     }
 
     private let state: () -> State?
@@ -114,7 +116,7 @@ final class MacWidgetLyricsPublisher {
     func refresh(force: Bool = false) {
         let isEnabled = enabled()
         lastEnabled = isEnabled
-        guard isEnabled, let song = state()?.song else {
+        guard isEnabled, let current = state(), let song = current.song else {
             generation &+= 1
             task?.cancel()
             task = nil
@@ -122,7 +124,7 @@ final class MacWidgetLyricsPublisher {
             if !hasCleared { publish(nil); hasCleared = true }
             return
         }
-        let requested = Identity(songID: song.id, lyricsFileName: song.lyricsFileName)
+        let requested = Identity(songID: song.id, lyricsFileName: song.lyricsFileName, title: current.title)
         guard force || requested != identity else { return }
         if identity?.songID != requested.songID, !hasCleared {
             publish(nil)
@@ -148,7 +150,7 @@ final class MacWidgetLyricsPublisher {
             let widgetLines = lines.map { WidgetLyricLine(time: $0.timestamp, text: $0.text) }
             let playback = PlaybackState.load()
             self.publish(LyricsSnapshot(
-                songID: song.id, title: song.title, artist: latest.artist,
+                songID: song.id, title: latest.title ?? song.title, artist: latest.artist,
                 coverImageName: playback?.currentSongID == song.id ? playback?.coverImageName : nil,
                 lines: widgetLines,
                 anchorIndex: WidgetLyricsPresentationPolicy.anchorIndex(for: latest.position, in: widgetLines),
@@ -620,9 +622,9 @@ extension AudioPlayerService {
                     guard let self else { return nil }
                     return .init(
                         song: self.isLiveRadio ? nil : self.currentSong,
-                        artist: self.displayedArtistName(for: self.currentSong) ?? "",
+                        artist: self.nowPlayingItemText.subtitle ?? "",
                         position: self.currentTime,
-                        isPlaying: self.isPlaybackActuallyActive
+                        isPlaying: self.isPlaybackActuallyActive, title: self.nowPlayingItemText.title
                     )
                 },
                 load: { song in
@@ -631,14 +633,12 @@ extension AudioPlayerService {
             )
         }
         widgetLyricsPublisher?.refresh()
-        let sampledCurrentTime = currentTime
-        let sampledAt = Date()
         let request = MacWidgetPlaybackPublishRequest(
             currentSong: currentSong,
             artistDisplayName: displayedArtistName(for: currentSong),
             isPlaying: isPlaybackActuallyActive,
-            sampledAt: sampledAt,
-            currentTime: sampledCurrentTime,
+            sampledAt: Date(),
+            currentTime: currentTime,
             duration: duration,
             queueSongIDs: [],
             playbackKind: playbackKind,
@@ -647,7 +647,7 @@ extension AudioPlayerService {
             isLiked: currentSong.map { song in library.map { NowPlayingLibraryActions.isLiked(song, library: $0) } ?? false },
             spokenWord: widgetSpokenWordInfo(),
             listeningSpace: currentSong.map { listeningSpace(of: $0) },
-            sequence: MacWidgetPlaybackPublisher.nextSequence()
+            sequence: MacWidgetPlaybackPublisher.nextSequence(), names: spokenWordNames
         )
         Task {
             await MacWidgetPlaybackPublisher.shared.enqueue(request)
@@ -757,9 +757,9 @@ extension AudioPlayerService {
         let sampledAt = Date()
         let state = PlaybackState(
             currentSongID: currentSong?.id,
-            songTitle: currentSong?.title,
-            artistName: displayedArtistName(for: currentSong),
-            albumTitle: currentSong?.albumTitle,
+            songTitle: spokenWordNames?.itemTitle ?? currentSong?.title,
+            artistName: spokenWordNames?.author ?? displayedArtistName(for: currentSong),
+            albumTitle: audiobookNowPlayingPresentation?.title ?? currentSong?.albumTitle,
             fileFormat: currentSong.map { $0.codecFormat.displayName },
             coverImageName: coverName,
             isPlaying: isPlaybackActuallyActive,
@@ -963,7 +963,7 @@ extension AudioPlayerService {
         let space = listeningSpace(of: song)
         return RecentAlbumEntry(
             id: albumKey,
-            title: rawAlbumTitle,
+            title: audiobookNowPlayingPresentation?.title ?? rawAlbumTitle,
             artistName: artistName,
             coverImageName: coverImageName,
             albumID: song.albumID,

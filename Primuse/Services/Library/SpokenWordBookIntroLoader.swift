@@ -14,6 +14,8 @@ enum SpokenWordBookIntroLoader {
     @Observable
     final class CoverUpgradeTracker {
         var revision: Int = 0
+        /// 读到一本书的书目就加一:书架、播放页上的书名和作者跟着换。
+        var metadataRevision: Int = 0
     }
 
     private struct Remembered {
@@ -42,7 +44,15 @@ enum SpokenWordBookIntroLoader {
 
     /// 这次运行里找过的结构化书目；没找过返回 nil，找过但没有任何元数据返回 `.some(nil)`。
     static func rememberedMetadata(bookID: String) -> SpokenWordBookMetadata?? {
-        recent.first { $0.bookID == bookID }.map(\.metadata)
+        _ = coverUpgrades.metadataRevision
+        return recent.first { $0.bookID == bookID }.map(\.metadata)
+    }
+
+    /// 这次运行里找到的书目,按书 id。给主线程外要写书名的地方（小组件）带走。
+    static var rememberedMetadataByBookID: [String: SpokenWordBookMetadata] {
+        Dictionary(
+            recent.compactMap { entry in entry.metadata.map { (entry.bookID, $0) } }, uniquingKeysWith: { _, last in last }
+        )
     }
 
     /// 这次运行里找过的简介文字；没找过返回 nil，找过但没有简介返回 `.some(nil)`。
@@ -76,6 +86,11 @@ enum SpokenWordBookIntroLoader {
             recent.removeAll { $0.bookID == bookID }
             recent.append(Remembered(bookID: bookID, metadata: outcome.metadata))
             if recent.count > recentLimit { recent.removeFirst(recent.count - recentLimit) }
+            // 正在放的就是这本书时,锁屏、CarPlay 的书名和作者跟书页用同一份书目。
+            if outcome.metadata != nil {
+                coverUpgrades.metadataRevision &+= 1
+                AppServices.shared.playerService.republishSpokenWordNamesIfChanged()
+            }
         }
         return outcome.metadata
     }

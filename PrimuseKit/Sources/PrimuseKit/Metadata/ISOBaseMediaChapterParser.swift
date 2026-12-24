@@ -73,6 +73,13 @@ public extension Array where Element == MediaChapter {
         }
         return result
     }
+
+    /// Where the chapter at `index` is in another list of marks for the same
+    /// audio (the server's in place of the file's): the one covering its start.
+    func index(ofChapterAt index: Int, in other: [MediaChapter]) -> Int? {
+        guard indices.contains(index) else { return nil }
+        return other.chapterIndex(at: self[index].startTime)
+    }
 }
 
 /// Reads chapter marks out of an ISO base-media file (`.m4b` audiobooks and

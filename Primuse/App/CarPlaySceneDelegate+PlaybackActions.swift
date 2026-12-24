@@ -208,6 +208,13 @@ extension CarPlaySceneDelegate {
         safePush(template, label: "Chapters")
     }
 
+    /// 车上的目录没有序号列:章节名里拿掉的序号写回来,和车机「正在播放」、手机锁屏写的是同一行。
+    static func chapterItem(_ row: SpokenWordContentsRow) -> CPListItem {
+        let item = CPListItem(text: row.line, detailText: row.duration.map { ChapterTimeFormatter.string(from: $0) })
+        if case .current = row.state { item.isPlaying = true }
+        return item
+    }
+
     private func fillChapters(_ template: CPListTemplate, rows: [SpokenWordContentsRow], start: Int, size: Int, bookID: String?) {
         func page(_ offset: Int) -> CPListItem {
             let lower = start + offset
@@ -223,8 +230,7 @@ extension CarPlaySceneDelegate {
         }
         var items: [CPListItem] = start > 0 ? [page(-size)] : []
         for row in rows.dropFirst(start).prefix(size) {
-            let item = CPListItem(text: row.title, detailText: row.duration.map { ChapterTimeFormatter.string(from: $0) })
-            if case .current = row.state { item.isPlaying = true }
+            let item = Self.chapterItem(row)
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
                     let player = AppServices.shared.playerService

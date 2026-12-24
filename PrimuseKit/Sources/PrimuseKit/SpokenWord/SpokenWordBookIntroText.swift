@@ -506,7 +506,7 @@ public enum SpokenWordBookIntroText {
         return []
     }
 
-    fileprivate static func splitPersonList(_ raw: String) -> [String] {
+    static func splitPersonList(_ raw: String) -> [String] {
         let separators = CharacterSet(charactersIn: ",\u{FF0C};\u{FF1B}\n")
         return deduplicatedStrings(
             raw.components(separatedBy: separators)
@@ -515,7 +515,7 @@ public enum SpokenWordBookIntroText {
         )
     }
 
-    fileprivate static func deduplicatedStrings(_ items: [String]) -> [String] {
+    static func deduplicatedStrings(_ items: [String]) -> [String] {
         var seen: Set<String> = []
         var out: [String] = []
         for item in items {
@@ -626,25 +626,24 @@ public struct SpokenWordBookHeaderPresentation: Equatable, Sendable {
             .joined(separator: " \u{00B7} ")
     }
 
+    /// - Parameter names: 已经定好的书名与作者行(`SpokenWordNaming`),和锁屏、目录写的是同一份;
+    ///   没有时按标题、作者和 `songArtists` 现定。
     public static func make(
         bookTitle: String,
         bookAuthor: String?,
+        names: SpokenWordBookNames? = nil,
         songArtists: [String?] = [],
         songYears: [Int?] = [],
         songGenres: [String?] = [],
         metadata: SpokenWordBookMetadata?
     ) -> SpokenWordBookHeaderPresentation {
-        let authors = metadata?.authors.isEmpty == false
-            ? metadata!.authors
-            : (bookAuthor.map(SpokenWordBookIntroText.splitPersonList) ?? [])
-        var narrators = metadata?.narrators ?? []
-        if narrators.isEmpty {
-            let fallbackArtist = SpokenWordBookGroupingRules.mostCommon(songArtists)
-            if let fallbackArtist { narrators = SpokenWordBookIntroText.splitPersonList(fallbackArtist) }
-        }
-
-        let knownCredits = SpokenWordBookIntroText.deduplicatedStrings(authors + narrators)
-        let displayTitle = strippedRedundantLeadingCreditBadge(from: bookTitle, credits: knownCredits)
+        let names = names ?? SpokenWordNaming.book(
+            title: bookTitle,
+            author: bookAuthor,
+            narrator: SpokenWordBookGroupingRules.mostCommon(songArtists),
+            metadata: metadata
+        )
+        let displayTitle = names.title
 
         let rawSubtitle = metadata?.subtitle
         let subtitle: String? = if let rawSubtitle,
@@ -654,12 +653,6 @@ public struct SpokenWordBookHeaderPresentation: Equatable, Sendable {
         } else {
             nil
         }
-
-        let authorPart = authors.isEmpty ? nil : authors.joined(separator: "\u{3001}")
-        let authorKeys = Set(authors.map(normalizedKey))
-        let distinctNarrators = narrators.filter { !authorKeys.contains(normalizedKey($0)) }
-        let narratorPart = distinctNarrators.isEmpty ? nil : distinctNarrators.joined(separator: "\u{3001}")
-        let creditLine = [authorPart, narratorPart].compactMap { $0 }.joined(separator: " \u{00B7} ").nilIfEmpty
 
         let year = metadata?.publishedYear ?? songYears.lazy.compactMap { $0 }.first { (1000...2999).contains($0) }
         let yearText = year.map(String.init)
@@ -676,7 +669,7 @@ public struct SpokenWordBookHeaderPresentation: Equatable, Sendable {
         }
         let genreText = meaningfulGenres.isEmpty ? nil : Array(meaningfulGenres.prefix(2)).joined(separator: " / ")
 
-        var excludedKeys = Set(knownCredits.map(normalizedKey))
+        var excludedKeys = Set(names.people.map(normalizedKey))
         excludedKeys.formUnion(meaningfulGenres.map(normalizedKey))
         excludedKeys.insert(normalizedKey(displayTitle))
         let cleanTags = filterDisplayTags(metadata?.tags ?? [], excluding: excludedKeys)
@@ -684,29 +677,11 @@ public struct SpokenWordBookHeaderPresentation: Equatable, Sendable {
         return SpokenWordBookHeaderPresentation(
             displayTitle: displayTitle,
             subtitle: subtitle,
-            creditLine: creditLine,
+            creditLine: names.credit,
             yearText: yearText,
             genreText: genreText,
             cleanTags: cleanTags
         )
-    }
-
-    /// 书名前缀 `【纸灯剧场】24个提姆·提姆战争` 与演播者/作者重名时剥掉前缀，不让上下两行重复出现同一名字。
-    private static func strippedRedundantLeadingCreditBadge(from title: String, credits: [String]) -> String {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !credits.isEmpty else { return trimmed }
-        let creditKeys = Set(credits.map(normalizedKey))
-        let pairs: [(Character, Character)] = [("\u{3010}", "\u{3011}"), ("[", "]")]
-        for (open, close) in pairs where trimmed.first == open {
-            let afterOpen = trimmed.index(after: trimmed.startIndex)
-            guard let closeIndex = trimmed[afterOpen...].firstIndex(of: close) else { continue }
-            let badge = String(trimmed[afterOpen..<closeIndex]).trimmingCharacters(in: .whitespaces)
-            guard creditKeys.contains(normalizedKey(badge)) else { continue }
-            let rest = String(trimmed[trimmed.index(after: closeIndex)...])
-                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-\u{00B7}:\u{FF1A}")))
-            if rest.count >= 2 { return rest }
-        }
-        return trimmed
     }
 
     // 促销词与泛分类词：限免、新品、免费、福利、订阅、礼包、畅听、有声图书、有聲圖書、其他、其它。
@@ -745,8 +720,8 @@ public struct SpokenWordBookHeaderPresentation: Equatable, Sendable {
     }
 }
 
-/// 有声书章节列表的展示投影：剥掉与左侧序号重复的前导数字、与当前书名重复的前缀及平台促销尾注，
-/// 并将连续多章共享的「第一部」「第二部」提炼为轻量分卷组头，不改动底层曲目标签。
+/// 有声书章节列表的展示投影：章节名照 `SpokenWordNaming`（剥掉与左侧序号重复的前导数字、与当前书名重复的
+/// 前缀及平台促销尾注），并将连续多章共享的「第一部」「第二部」提炼为轻量分卷组头，不改动底层曲目标签。
 public enum SpokenWordChapterPresentation {
     public struct Chapter: Equatable, Sendable {
         public let displayTitle: String
@@ -763,17 +738,22 @@ public enum SpokenWordChapterPresentation {
         displayBookTitle: String,
         rawBookTitle: String? = nil
     ) -> [Chapter] {
-        guard !titles.isEmpty else { return [] }
-        let bookStems = candidateBookStems(displayBookTitle: displayBookTitle, rawBookTitle: rawBookTitle)
+        let matcher = BookTitleMatcher(SpokenWordNaming.book(
+            title: displayBookTitle, taggedTitles: [rawBookTitle].compactMap { $0 }, author: nil
+        ))
+        return present(cleanedTitles: titles.enumerated().map { index, raw in
+            let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return SpokenWordNaming.cleaned(title, number: index + 1, matcher: matcher)?.title ?? title
+        })
+    }
 
-        let cleanedTitles: [String] = titles.enumerated().map { index, raw in
-            var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            text = strippingLeadingIndex(text, expectedNumber: index + 1)
-            text = strippingTrailingPromoParenthetical(text)
-            text = strippingLeadingBookTitle(text, stems: bookStems)
-            return text.isEmpty ? raw : text
-        }
+    /// 章节名已经由 `SpokenWordNaming.chapters` 定好，这里只把「第一部」「第二部」提成组头。
+    public static func present(names: [SpokenWordChapterName]) -> [Chapter] {
+        present(cleanedTitles: names.map(\.title))
+    }
 
+    private static func present(cleanedTitles: [String]) -> [Chapter] {
+        guard !cleanedTitles.isEmpty else { return [] }
         let volumeSplits = cleanedTitles.map(splittingLeadingVolume)
         let nonNilVolumes = volumeSplits.compactMap { $0?.volume }
         var distinctOrder: [String] = []
@@ -789,7 +769,7 @@ public enum SpokenWordChapterPresentation {
             }
         }
         let qualifiesForSections = !nonNilVolumes.isEmpty
-            && (distinctOrder.count >= 2 || (nonNilVolumes.count >= 3 && nonNilVolumes.count < titles.count))
+            && (distinctOrder.count >= 2 || (nonNilVolumes.count >= 3 && nonNilVolumes.count < cleanedTitles.count))
             && runLengths.allSatisfy { $0.count >= 2 }
 
         guard qualifiesForSections else {
@@ -810,87 +790,6 @@ public enum SpokenWordChapterPresentation {
             currentVolume = split.volume
             return Chapter(displayTitle: split.remainder, volumeHeader: header)
         }
-    }
-
-    private static let leadingIndexPattern = try! NSRegularExpression(
-        pattern: "^\\[?([0-9]{1,4})\\]?\\s*[-._\u{3001}:\u{FF1A}]\\s*(.+)$"
-    )
-
-    private static func strippingLeadingIndex(_ text: String, expectedNumber: Int) -> String {
-        guard let match = leadingIndexPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let numRange = Range(match.range(at: 1), in: text),
-              let restRange = Range(match.range(at: 2), in: text),
-              let parsed = Int(text[numRange]),
-              parsed == expectedNumber else {
-            return text
-        }
-        let rest = String(text[restRange]).trimmingCharacters(in: .whitespaces)
-        return rest.isEmpty ? text : rest
-    }
-
-    private static func candidateBookStems(displayBookTitle: String, rawBookTitle: String?) -> [String] {
-        var candidates: [String] = []
-        for source in [displayBookTitle, rawBookTitle].compactMap({ $0 }) {
-            let clean = source.trimmingCharacters(in: .whitespacesAndNewlines)
-            if clean.count >= 2 { candidates.append(clean) }
-            for piece in clean.components(separatedBy: CharacterSet(charactersIn: "\u{00B7}:\u{FF1A}\u{2014}-/")) {
-                let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.count >= 3 { candidates.append(trimmed) }
-            }
-        }
-        return SpokenWordBookIntroText.deduplicatedStrings(candidates)
-            .sorted { $0.count > $1.count }
-    }
-
-    private static func strippingLeadingBookTitle(_ text: String, stems: [String]) -> String {
-        guard !stems.isEmpty else { return text }
-        for stem in stems {
-            let quoted = "\u{300A}\(stem)\u{300B}"
-            if let range = text.range(of: quoted, options: [.anchored, .caseInsensitive, .widthInsensitive]) {
-                let rest = String(text[range.upperBound...])
-                    .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-\u{00B7}:\u{FF1A}_")))
-                if !rest.isEmpty, rest.first != "\u{FF08}", rest.first != "(" {
-                    return rest
-                }
-            }
-            if let range = text.range(of: stem, options: [.anchored, .caseInsensitive, .widthInsensitive]) {
-                let tail = text[range.upperBound...]
-                guard let first = tail.first,
-                      first.isWhitespace || ["-", "\u{00B7}", ":", "\u{FF1A}", "_"].contains(first) else {
-                    continue
-                }
-                let rest = String(tail)
-                    .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-\u{00B7}:\u{FF1A}_")))
-                if !rest.isEmpty, rest.first != "\u{FF08}", rest.first != "(" {
-                    return rest
-                }
-            }
-        }
-        return text
-    }
-
-    // 仅剥除明确的平台拉新/限免广告括号尾注（限免、礼包、免费畅听、邀请好友、“订阅”节目），保留（完结篇）（上）等正文标注。
-    private static let promoTriggers: [String] = [
-        "\u{9650}\u{514D}",
-        "\u{793C}\u{5305}",
-        "\u{79AE}\u{5305}",
-        "\u{514D}\u{8D39}\u{7545}\u{542C}",
-        "\u{514D}\u{8CBB}\u{66A2}\u{807D}",
-        "\u{9080}\u{8BF7}\u{597D}\u{53CB}",
-        "\u{201C}\u{8BA2}\u{9605}\u{201D}\u{8282}\u{76EE}",
-        "\"\u{8BA2}\u{9605}\"\u{8282}\u{76EE}",
-    ]
-
-    private static func strippingTrailingPromoParenthetical(_ text: String) -> String {
-        let pairs: [(Character, Character)] = [("\u{FF08}", "\u{FF09}"), ("(", ")")]
-        for (open, close) in pairs where text.last == close {
-            guard let openIndex = text.lastIndex(of: open), openIndex > text.startIndex else { continue }
-            let inside = String(text[text.index(after: openIndex)..<text.index(before: text.endIndex)])
-            guard promoTriggers.contains(where: { inside.contains($0) }) else { continue }
-            let stripped = String(text[..<openIndex]).trimmingCharacters(in: .whitespaces)
-            if !stripped.isEmpty { return stripped }
-        }
-        return text
     }
 
     private static let leadingVolumePattern: NSRegularExpression = {

@@ -414,7 +414,7 @@ struct MacNowPlayingView: View {
                                 .sheet(isPresented: $showsTranscriptReader) {
                                     SpokenWordTranscriptReader(
                                         lines: lyrics,
-                                        title: player.currentSong?.title ?? "",
+                                        title: player.nowPlayingItemText.title,
                                         player: player,
                                         translatedTextByLineID: lyricTranslationsByLineID
                                     )
@@ -2371,10 +2371,10 @@ private struct MacMusicVideoStage: View {
 
             if let song = player.currentSong {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title)
+                    Text(verbatim: player.nowPlayingItemText.title)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                    if let artist = song.artistName, !artist.isEmpty {
+                    if let artist = player.spokenWordNames?.itemSubtitle ?? song.artistName, !artist.isEmpty {
                         Text(artist)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.white.opacity(0.7))

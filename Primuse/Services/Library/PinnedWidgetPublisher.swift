@@ -210,7 +210,7 @@ final class PinnedWidgetPublisher {
         case .book:
             guard let favorite = FavoriteCollectionResolver.book(id: pin.itemID, library: library) else { return nil }
             let cover = favorite.songs.first.map(CoverSource.book)
-            return Resolved(item: item(.book, favorite.book.title), cover: cover, coverIdentity: cover == nil ? "" : "book")
+            return Resolved(item: item(.book, SpokenWordBookSupport.title(of: favorite.book)), cover: cover, coverIdentity: cover == nil ? "" : "book")
         case .folder:
             return nil
         }

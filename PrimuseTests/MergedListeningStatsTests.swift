@@ -74,7 +74,12 @@ final class MergedListeningStatsTests: XCTestCase {
     func testLedgerFeedsBreakdownAndComparisonIntoChartSnapshot() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"), temporaryLedger: true)
+        // 「清空听歌记录」的时刻存在偏好里,早于它的记录不入账:用自己的一份,不看机器上留着的。
+        let suite = "MergedListeningStats-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PlayHistoryStore(storeURL: directory.appendingPathComponent("history.json"), temporaryLedger: true,
+                                     defaults: defaults)
         let ledger = try await store.historyDatabase()
         let today = calendar.startOfDay(for: base)
         let entries = [0, 1, 6, 7].map { offset in

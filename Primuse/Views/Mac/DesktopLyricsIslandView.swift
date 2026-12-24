@@ -732,7 +732,7 @@ struct DesktopLyricsIslandView: View {
     // MARK: - Now playing text
 
     private var displayTitle: String? {
-        if let title = player.currentSong?.title, !title.isEmpty { return title }
+        if case let title = player.nowPlayingItemText.title, !title.isEmpty { return title }
         return player.currentRadioStation?.name
     }
 
@@ -742,14 +742,14 @@ struct DesktopLyricsIslandView: View {
             return name == displayTitle ? nil : name
         }
         guard let song = player.currentSong,
-              let artist = library.artistDisplayName(for: song),
+              let artist = player.spokenWordNames?.itemSubtitle ?? library.artistDisplayName(for: song),
               !artist.isEmpty else { return nil }
         return artist
     }
 
     private var headerSubtitle: String? {
         if player.isLiveRadio { return compactSubtitle }
-        let parts = [compactSubtitle, player.currentSong?.albumTitle]
+        let parts = [compactSubtitle, player.spokenWordNames == nil ? player.currentSong?.albumTitle : player.spokenWordDetailLine]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

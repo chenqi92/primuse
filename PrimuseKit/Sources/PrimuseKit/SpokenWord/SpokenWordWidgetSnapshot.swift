@@ -9,6 +9,9 @@ import Foundation
 public struct SpokenWordPlaybackInfo: Codable, Sendable, Hashable {
     public var skipBackwardSeconds: Int
     public var skipForwardSeconds: Int
+    /// The line under `PlaybackState.songTitle`, which holds the chapter: the
+    /// book's title. Nil when a book has no chapter names and `songTitle` is
+    /// its title already; the author stands there then.
     public var bookTitle: String?
     public var bookAuthor: String?
     /// 1-based position of the part playing — a file of a multi-file book, or
@@ -148,12 +151,18 @@ public enum SpokenWordWidgetPolicy {
         return (index + 1, book.items.count)
     }
 
-    public static func shelfEntry(for book: SpokenWordBook, coverImageName: String?) -> SpokenWordShelfSnapshot.Book {
+    /// `names` is what the app writes for the book; nil reads it off the book itself.
+    public static func shelfEntry(
+        for book: SpokenWordBook,
+        names: SpokenWordBookNames? = nil,
+        coverImageName: String?
+    ) -> SpokenWordShelfSnapshot.Book {
         let part = partPosition(of: book.resumeItemID, in: book)
+        let names = names ?? SpokenWordNaming.book(book)
         return SpokenWordShelfSnapshot.Book(
             id: book.id,
-            title: book.title,
-            author: book.author,
+            title: names.title,
+            author: names.author,
             coverImageName: coverImageName,
             fractionComplete: book.fractionComplete,
             remaining: book.remainingDuration,

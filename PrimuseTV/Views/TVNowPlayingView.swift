@@ -723,7 +723,7 @@ struct TVNowPlayingView: View {
 
     /// MV 全屏的控件排:标题、状态、进度和传输键。
     private var musicVideoChrome: some View {
-        let np = store.nowPlaying
+        let np = store.nowPlaying, playing = store.nowPlayingItemText
         return VStack(alignment: .leading, spacing: 0) {
             TVEyebrow(
                 text: PMString("ext.tv.nowPlaying.eyebrow"),
@@ -731,13 +731,13 @@ struct TVNowPlayingView: View {
             )
             .padding(.bottom, 18)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(np.title)
+                Text(verbatim: playing.title)
                     .tvFont(size: 58, weight: .bold, relativeTo: .largeTitle)
                     .foregroundStyle(.white)
                     .lineLimit(2)
                 TVContentRatingBadge(songID: store.currentSongID)
             }
-            Text(np.artist)
+            Text(verbatim: playing.subtitle)
                 .tvFont(.cardTitle, weight: .regular)
                 .foregroundStyle(.white.opacity(0.74))
                 .padding(.top, 8)

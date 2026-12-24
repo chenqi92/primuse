@@ -197,7 +197,7 @@ private struct QueueRackRecords {
 
     func title(at index: Int) -> String {
         guard let entry = entry(at: index) else { return "" }
-        return [entry.song.title, entry.song.artistName].compactMap { $0 }.joined(separator: ", ")
+        return [player.spokenWordQueueTitle(for: entry.song), entry.song.artistName].compactMap { $0 }.joined(separator: ", ")
     }
 
     func play(_ index: Int) {
@@ -370,7 +370,7 @@ private struct QueueRackDetails: View {
                 .accessibilityLabel(Text("queue_title"))
                 .accessibilityValue(Text(verbatim: "\(focused + 1) / \(records.order.count)"))
                 .padding(.bottom, 14)
-                Text(verbatim: song?.title ?? "")
+                Text(verbatim: song.map { player.spokenWordQueueTitle(for: $0) } ?? "")
                     .font(.title2.weight(.semibold))
                     .lineLimit(2).minimumScaleFactor(0.8)
                     .accessibilityHidden(true)
@@ -418,7 +418,7 @@ private struct QueueRackDetails: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(.white.opacity(0.85))
                         .accessibilityIdentifier("queue.rack.current")
-                        .accessibilityValue(Text(verbatim: player.currentSong?.title ?? records.current.song.title))
+                        .accessibilityValue(Text(verbatim: player.spokenWordQueueTitle(for: player.currentSong ?? records.current.song)))
                     }
                 }
             }
@@ -448,7 +448,7 @@ private struct QueueRackFooter: View {
             HStack(spacing: 0) {
                 if !transport { locateButton }
                 VStack(spacing: 3) {
-                    Text(verbatim: song?.title ?? "")
+                    Text(verbatim: song.map { player.spokenWordQueueTitle(for: $0) } ?? "")
                         .font(compact ? .headline : .title3.weight(.medium))
                     if let artist = song?.artistName {
                         Text(verbatim: artist).font(.subheadline).foregroundStyle(.secondary)
@@ -495,7 +495,7 @@ private struct QueueRackFooter: View {
         }
         .accessibilityIdentifier("queue.rack.current")
         .accessibilityLabel(Text("now_playing"))
-        .accessibilityValue(Text(verbatim: records.player.currentSong?.title ?? records.current.song.title))
+        .accessibilityValue(Text(verbatim: records.player.spokenWordQueueTitle(for: records.player.currentSong ?? records.current.song)))
     }
 }
 

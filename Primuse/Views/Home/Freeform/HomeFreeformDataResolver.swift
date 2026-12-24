@@ -729,11 +729,11 @@ enum HomeFreeformDataResolver {
                     case .book(let bookID):
                         if let bookEntry = books?.entriesByID[bookID] {
                             items.append(HomeFreeformCardItem(
-                                id: entry.id, title: bookEntry.book.title,
-                                subtitle: bookEntry.book.author ?? String(localized: "tab_spoken_word"),
+                                id: entry.id, title: SpokenWordBookSupport.title(of: bookEntry.book),
+                                subtitle: SpokenWordBookSupport.names(of: bookEntry.book).author ?? String(localized: "tab_spoken_word"),
                                 badge: nil, tintHex: block.tintHex, symbolName: "book.fill",
                                 coverSongs: bookEntry.coverSong.map { [$0] } ?? [],
-                                payload: .audiobook(bookID: bookEntry.book.id, title: bookEntry.book.title)
+                                payload: .audiobook(bookID: bookEntry.book.id, title: SpokenWordBookSupport.title(of: bookEntry.book))
                             ))
                         }
                     }
@@ -795,11 +795,11 @@ enum HomeFreeformDataResolver {
                 headerTitle: title, headerSubtitle: block.subtitle, iconName: icon, tintHex: block.tintHex,
                 items: shelfEntries.map { entry in
                     HomeFreeformCardItem(
-                        id: "book:\(entry.id)", title: entry.book.title,
-                        subtitle: entry.book.author ?? String(localized: "tab_spoken_word"),
+                        id: "book:\(entry.id)", title: SpokenWordBookSupport.title(of: entry.book),
+                        subtitle: SpokenWordBookSupport.names(of: entry.book).author ?? String(localized: "tab_spoken_word"),
                         badge: nil, tintHex: block.tintHex, symbolName: "books.vertical.fill",
                         coverSongs: entry.coverSong.map { [$0] } ?? [],
-                        payload: .audiobook(bookID: entry.book.id, title: entry.book.title)
+                        payload: .audiobook(bookID: entry.book.id, title: SpokenWordBookSupport.title(of: entry.book))
                     )
                 },
                 playableSongIDs: [], totalCount: allBooks.count,

@@ -202,7 +202,7 @@ struct HomeContinueSpacesRow: View {
         switch card.content {
         case .music(let memory): memory.title
         case .radio(let station): station.name
-        case .book(let entry): entry.book.title
+        case .book(let entry): SpokenWordBookSupport.title(of: entry.book)
         case .podcast(let recent): recent.title
         }
     }
@@ -220,7 +220,7 @@ struct HomeContinueSpacesRow: View {
                     ChapterTimeFormatter.string(from: remaining)
                 )
             }
-            return entry.book.author ?? ""
+            return SpokenWordBookSupport.names(of: entry.book).author ?? ""
         case .podcast(let recent):
             let remaining = recent.position.duration - recent.position.position
             if remaining > 0 {
@@ -396,7 +396,7 @@ private struct SpokenWordContinueRow: View {
                     SpokenWordBookCover(song: entry.coverSong, width: featured ? 80 : rowCoverWidth, cornerRadius: 10)
                         .mediaZoomSource(.spokenWordBook, id: entry.id, shape: .roundedRect(10))
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(entry.book.title)
+                        Text(verbatim: SpokenWordBookSupport.title(of: entry.book))
                             .font(.headline)
                             .foregroundStyle(.primary)
                             .lineLimit(2)
@@ -442,7 +442,7 @@ private struct SpokenWordContinueRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(isCurrent && player.isPlaying ? "pause" : "spoken_word_continue"))
-            .accessibilityValue(Text(entry.book.title))
+            .accessibilityValue(Text(verbatim: SpokenWordBookSupport.title(of: entry.book)))
         }
         .padding(featured ? 14 : 0)
         .background(featured ? tint.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 18))
@@ -575,12 +575,12 @@ struct HomeBookCard: View {
                 SpokenWordBookDetailView(bookID: book.id).mediaZoomDestination(.spokenWordBook, id: book.id)
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(book.title)
+                    Text(verbatim: SpokenWordBookSupport.title(of: book))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    if showsAuthor, let author = book.author, !author.isEmpty {
+                    if showsAuthor, let author = SpokenWordBookSupport.names(of: book).author {
                         Text(author)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -751,6 +751,9 @@ struct HomeSpotlightManagementView: View {
         let title: String
         let subtitle: String?
         let artwork: Artwork
+        var book: SpokenWordBook?
+        /// 有声书写界面上的书名与作者:画到这一行才算,不为整架的书先算一遍。
+        @MainActor var names: SpokenWordBookNames? { book.map { SpokenWordBookSupport.names(of: $0) } }
     }
 
     private var isRadio: Bool { section == .radio }
@@ -826,12 +829,8 @@ struct HomeSpotlightManagementView: View {
 
     private func bookCandidates(_ snapshot: SpokenWordLibrarySnapshot) -> [Candidate] {
         snapshot.allEntries(shelfOrder: shelfOrderRawValue).map { entry in
-            Candidate(
-                id: entry.id,
-                title: entry.book.title,
-                subtitle: entry.book.author,
-                artwork: .book(entry.songs.first)
-            )
+            Candidate(id: entry.id, title: SpokenWordNaming.fullTitle(of: entry.book), subtitle: entry.book.author,
+                      artwork: .book(entry.songs.first), book: entry.book)
         }
     }
 
@@ -934,9 +933,9 @@ struct HomeSpotlightManagementView: View {
                     .frame(width: 40)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(candidate.title)
+                Text(candidate.names?.title ?? candidate.title)
                     .lineLimit(1)
-                if let subtitle = candidate.subtitle, !subtitle.isEmpty {
+                if let subtitle = candidate.book == nil ? candidate.subtitle : candidate.names?.author, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1129,11 +1128,11 @@ struct HomeSpotlightManagementView: View {
                 }
                 .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: candidate.title)
+                    Text(verbatim: candidate.names?.title ?? candidate.title)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(PMColor.text)
                         .lineLimit(1)
-                    if let subtitle = candidate.subtitle, !subtitle.isEmpty {
+                    if let subtitle = candidate.book == nil ? candidate.subtitle : candidate.names?.author, !subtitle.isEmpty {
                         Text(verbatim: subtitle)
                             .font(.system(size: 11))
                             .foregroundStyle(PMColor.textFaint)
@@ -1159,7 +1158,7 @@ struct HomeSpotlightManagementView: View {
         .listRowInsets(EdgeInsets(top: 1, leading: 12, bottom: 1, trailing: 12))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
-        .accessibilityLabel(Text(verbatim: candidate.title))
+        .accessibilityLabel(Text(verbatim: candidate.names?.title ?? candidate.title))
         .accessibilityHint(Text(LocalizedStringKey(isPinned ? "home_spotlight_remove" : "home_spotlight_add")))
         .accessibilityAddTraits(isPinned ? .isSelected : [])
         .help(Text(LocalizedStringKey(isPinned ? "home_spotlight_remove" : "home_spotlight_add")))

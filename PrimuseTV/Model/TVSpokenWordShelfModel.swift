@@ -16,6 +16,7 @@ enum TVSpokenWordShelfKind: Sendable {
 struct TVSpokenWordShelfItem: SpokenWordShelfBook, Hashable, Sendable {
     let id: String
     let title: String
+    let taggedTitle: String
     let author: String?
     let chapterCount: Int
     let finishedCount: Int
@@ -30,15 +31,23 @@ struct TVSpokenWordShelfItem: SpokenWordShelfBook, Hashable, Sendable {
     var isFinished: Bool { chapterCount > 0 && finishedCount == chapterCount }
     var isInProgress: Bool { lastListenedAt != nil && !isFinished }
 
-    init(_ book: SpokenWordBook) {
+    /// 书名、作者和「继续」那一章按播放页、手机上的写法;本机播客节目照它自己的名字。
+    init(_ book: SpokenWordBook, isPodcast: Bool = false) {
+        let names = isPodcast ? nil : SpokenWordNaming.book(book)
         id = book.id
-        title = book.title
-        author = book.author
+        title = names?.title ?? book.title
+        taggedTitle = book.title
+        author = isPodcast ? book.author : names?.author
         chapterCount = book.chapterCount
         finishedCount = book.finishedCount
         lastListenedAt = book.lastListenedAt
         resumeItemID = book.resumeItemID
-        resumeTitle = book.resumeItem?.title
+        if let names, book.canContinue, let place = book.items.firstIndex(where: { $0.id == book.resumeItemID }) {
+            resumeTitle = SpokenWordChapterNamer(names, items: book.items)
+                .name(of: book.items[place], number: place + 1).line
+        } else {
+            resumeTitle = book.resumeItem?.title
+        }
         coverSongID = book.resumeItemID ?? book.items.first?.id ?? ""
         canContinue = book.canContinue
         fractionComplete = book.fractionComplete
@@ -53,7 +62,7 @@ struct TVSpokenWordShelfItem: SpokenWordShelfBook, Hashable, Sendable {
         var cards: [Self] = []
         try catalog.forEachSpokenWordBook(kind: kind, progress: progress) { book in
             if cancellation?.isCancelled == true { throw CancellationError() }
-            cards.append(Self(book))
+            cards.append(Self(book, isPodcast: kind == .podcast))
         }
         return cards.sorted(by: SpokenWordBookGrouping.shelfOrder)
     }
@@ -143,7 +152,7 @@ extension TVSpokenWordShelfModel {
             for index in cards.indices where ids.contains(cards[index].id) {
                 if cancellation.isCancelled { throw CancellationError() }
                 if let book = try catalog.spokenWordBookDetails(id: cards[index].id, kind: kind, progress: progress) {
-                    cards[index] = TVSpokenWordShelfItem(book)
+                    cards[index] = TVSpokenWordShelfItem(book, isPodcast: kind == .podcast)
                 }
             }
             return cards.sorted(by: SpokenWordBookGrouping.shelfOrder)

@@ -1926,7 +1926,7 @@ private struct MacHomePipelineSection: View {
                  isActive: hasContent || scraperService.isScraping)
             connector(isActive: player.currentSong != nil)
             node("play.fill", "home_pipeline_listen",
-                 statusText: player.currentSong?.title ?? Lz("Not Playing"),
+                 statusText: player.currentSong.map { _ in player.nowPlayingItemText.title } ?? Lz("Not Playing"),
                  isActive: player.currentSong != nil)
         }
         .padding(.horizontal, 22)
@@ -2107,11 +2107,11 @@ private struct MacHomeBooksStrip: View {
                         .strokeBorder(isPlaying ? tint : .clear, lineWidth: 1.5)
                 }
                 MacBookProgressBar(fraction: book.fractionComplete, tint: tint)
-                Text(verbatim: book.title)
+                Text(verbatim: SpokenWordBookSupport.title(of: book))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(PMColor.text)
                     .lineLimit(1)
-                Text(verbatim: MacHomeBookText.detail(book))
+                Text(verbatim: MacHomeBookText.detail(book, library: player.library, player: player))
                     .font(.system(size: 11))
                     .foregroundStyle(PMColor.textFaint)
                     .lineLimit(1)
@@ -2143,12 +2143,12 @@ struct MacBookProgressBar: View {
     }
 }
 
-enum MacHomeBookText {
+@MainActor enum MacHomeBookText {
     /// 书的第二行: 在听的那一章 (多章时) + 还剩多久。
-    static func detail(_ book: SpokenWordBook) -> String {
+    static func detail(_ book: SpokenWordBook, library: MusicLibrary?, player: AudioPlayerService? = nil) -> String {
         var parts: [String] = []
         if book.chapterCount > 1, let item = book.resumeItem {
-            parts.append(item.title)
+            parts.append(SpokenWordBookSupport.chapterTitle(of: item, in: book, library: library, player: player))
         }
         if let remaining = book.remainingDuration, remaining > 0 {
             parts.append(String(
@@ -2156,7 +2156,7 @@ enum MacHomeBookText {
                 ChapterTimeFormatter.string(from: remaining)
             ))
         }
-        if parts.isEmpty, let author = book.author {
+        if parts.isEmpty, let author = SpokenWordBookSupport.names(of: book).author {
             parts.append(author)
         }
         return parts.joined(separator: " · ")

@@ -3,7 +3,12 @@ import Foundation
 /// CarPlay 侧关心的播放状态快照。
 public struct CarPlayPlayerState: Equatable, Sendable {
     public var songID: String?
+    /// 车上写着「正在播放」的地方用的名字;有声书是正在听的章节。
     public var songTitle: String?
+    /// 「即将播放」里正在放的那一行写的名字:有声书是这个文件的章节名,不跟着文件里的章节标记变。
+    public var queueTitle: String?
+    /// 有声书队列里各章的名字跟着它变(自己改了名、服务器的章节名晚到、调了顺序);音乐恒为 0。
+    public var queueNamesRevision: Int
     public var stationID: String?
     public var stationName: String?
     public var isPlaying: Bool
@@ -15,6 +20,8 @@ public struct CarPlayPlayerState: Equatable, Sendable {
     public init(
         songID: String? = nil,
         songTitle: String? = nil,
+        queueTitle: String? = nil,
+        queueNamesRevision: Int = 0,
         stationID: String? = nil,
         stationName: String? = nil,
         isPlaying: Bool = false,
@@ -25,6 +32,8 @@ public struct CarPlayPlayerState: Equatable, Sendable {
     ) {
         self.songID = songID
         self.songTitle = songTitle
+        self.queueTitle = queueTitle
+        self.queueNamesRevision = queueNamesRevision
         self.stationID = stationID
         self.stationName = stationName
         self.isPlaying = isPlaying
@@ -53,8 +62,9 @@ public enum CarPlayListRefreshPolicy {
             || previous.stationName != next.stationName
     }
 
-    /// 「即将播放」页比其他列表多看两样：随机与循环改变后面几行的顺序，
-    /// 队列位置变了首行的正在播放指示要跟着走。播放暂停与电台元数据仍然不算。
+    /// 「即将播放」页比其他列表多看几样：随机与循环改变后面几行的顺序，
+    /// 队列位置变了首行的正在播放指示要跟着走，有声书的章节名变了那几行跟着换。
+    /// 播放暂停与电台元数据仍然不算，走进同一个文件里的下一个章节标记也不算。
     public static func queuePageNeedsRebuild(
         from previous: CarPlayPlayerState?,
         to next: CarPlayPlayerState
@@ -62,6 +72,8 @@ public enum CarPlayListRefreshPolicy {
         guard let previous else { return true }
         return previous.songID != next.songID
             || previous.currentIndex != next.currentIndex
+            || previous.queueTitle != next.queueTitle
+            || previous.queueNamesRevision != next.queueNamesRevision
             || previous.shuffleEnabled != next.shuffleEnabled
             || previous.repeatModeRawValue != next.repeatModeRawValue
     }

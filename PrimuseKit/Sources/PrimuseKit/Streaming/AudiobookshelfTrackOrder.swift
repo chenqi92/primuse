@@ -101,9 +101,8 @@ extension AudiobookshelfCatalogItem {
         songID: (String) -> String = { $0 }
     ) -> SpokenWordServerChapters {
         let marks = chapters(for: kind)
-        guard case .file = kind, audioFiles.count <= LibraryScale.maxMaterializedRows else {
-            return .init(chapters: marks)
-        }
+        guard case .file = kind else { return .init(chapters: marks, isEpisode: true) }
+        guard audioFiles.count <= LibraryScale.maxMaterializedRows else { return .init(chapters: marks) }
         let titles = alignedChapterTitles { ino in
             songID(AudiobookshelfAPIProtocol.songID(sourceID: sourceID, itemID: id, kind: .file(ino: ino)))
         }

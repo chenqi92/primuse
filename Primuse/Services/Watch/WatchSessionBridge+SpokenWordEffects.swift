@@ -28,6 +28,17 @@ struct WatchOutputRoute: Equatable {
 }
 
 extension WatchSessionBridge {
+    /// 手表上写的歌名、歌手和专辑。有声书、播客和 iPhone 的锁屏写同一份名字:书名和正在听的章节、这一集和节目名。
+    static func text(
+        for song: Song?, player: AudioPlayerService?, library: MusicLibrary?
+    ) -> (title: String, artist: String, album: String) {
+        guard let song else { return ("", "", "") }
+        if let player, player.currentSong?.id == song.id, let names = player.spokenWordNames {
+            return (names.title, names.secondLine ?? "", names.albumLine)
+        }
+        return (song.title, library?.artistDisplayName(for: song) ?? "", song.albumTitle ?? "")
+    }
+
     static func readOutputRoute() -> WatchOutputRoute {
         guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first else {
             return WatchOutputRoute(name: "", kind: "")

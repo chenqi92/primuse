@@ -41,13 +41,13 @@ struct TVFullscreenEffectPicker: View {
     /// 有歌在放时预览里放这首，没有（或在听电台）才用演示内容。
     private var previewSong: ImmersivePreviewSong? {
         let np = store.nowPlaying
-        let title = np.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = store.nowPlayingItemText.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard store.hasNowPlaying, !store.isLiveRadio, !title.isEmpty else { return nil }
         return ImmersivePreviewSong(
             id: np.songID,
             title: title,
-            artist: np.artist,
-            album: np.album,
+            artist: store.nowPlayingItemText.subtitle,
+            album: store.publishedNames == nil ? np.album : store.nowPlayingItemText.detail,
             format: TVPlaybackAudioInfo(playing: np, store: store).stageText(showSpecs: showsFullSpecs),
             artwork: { side in AnyView(TVEffectPreviewArtwork(nowPlaying: np, side: side)) }
         )

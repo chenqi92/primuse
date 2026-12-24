@@ -930,6 +930,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "قيد الاستماع";
 "ext.widget.spokenWord.partFormat" = "الجزء %1$ld من %2$ld";
+"spoken_word_chapter_number_format" = "الفصل %ld";
 "ext.widget.spokenWord.remainingFormat" = "متبقٍ %@";
 "ext.widget.spokenWord.bookProgress" = "تقدم الكتاب";
 "ext.widget.spokenWord.skipBackFormat" = "رجوع %ld ثانية";

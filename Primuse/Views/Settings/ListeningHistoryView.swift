@@ -270,10 +270,12 @@ private struct ListeningHistoryRow: View {
     }
 
     private func historyRowLabel(_ entry: PlayHistoryStore.Entry, song: Song?) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        // 有声书按播放页、锁屏的写法显示章节名和书名。
+        let spoken = SpokenWordBookSupport.recordedNames(entry, song: song, library: library)
+        return HStack(alignment: .center, spacing: 12) {
             ListeningRankArtwork(song: song, size: 44, cornerRadius: 7)
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.songTitle)
+                Text(verbatim: spoken?.itemTitle ?? entry.songTitle)
                     .font(.body.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
@@ -282,8 +284,9 @@ private struct ListeningHistoryRow: View {
                         .font(.subheadline)
                         .lineLimit(1)
                 }
-                if !details(entry, song: song).isEmpty {
-                    Text(details(entry, song: song))
+                let detailText = details(entry, song: song, album: spoken.map { $0.part == nil ? "" : $0.title })
+                if !detailText.isEmpty {
+                    Text(verbatim: detailText)
                         .font(.caption)
                         .lineLimit(1)
                 }
@@ -304,8 +307,8 @@ private struct ListeningHistoryRow: View {
         .contentShape(Rectangle())
     }
 
-    private func details(_ entry: PlayHistoryStore.Entry, song: Song?) -> String {
-        [entry.albumTitle, sourcesStore.source(id: song?.sourceID ?? entry.sourceID)?.name ?? ""]
+    private func details(_ entry: PlayHistoryStore.Entry, song: Song?, album: String?) -> String {
+        [album ?? entry.albumTitle, sourcesStore.source(id: song?.sourceID ?? entry.sourceID)?.name ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

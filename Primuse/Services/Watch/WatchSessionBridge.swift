@@ -275,8 +275,7 @@ final class WatchSessionBridge: NSObject {
         let isPlaying = player.isPlaying
         let isLoading = player.isLoading
         let isLiveStream = player.isLiveRadio
-        let title = song?.title ?? ""
-        let artist = song.flatMap { library?.artistDisplayName(for: $0) } ?? ""
+        let (title, artist, _) = Self.text(for: song, player: player, library: library)
         let lyric = isLiveStream ? "" : currentLyricLine(song: song, time: player.currentTime)
         let accentSignature = currentAccentSignature()
         let extras = currentExtras(song: song, time: player.currentTime)
@@ -390,12 +389,13 @@ final class WatchSessionBridge: NSObject {
         let extras = currentExtras(song: song, time: player?.currentTime ?? 0)
         // currentTimeAnchor 用 Date() (推送时刻), 不用 player 内部 anchor ──
         // player anchor 可能是几秒前的, 让 watch 外推得到未来时间, 跳变就来了。
+        let text = Self.text(for: song, player: player, library: library)
         var payload: [String: Any] = [
             "type": "state",
             "songID": song?.id ?? "",
-            "title": song?.title ?? "",
-            "artist": song.flatMap { library?.artistDisplayName(for: $0) } ?? "",
-            "album": song?.albumTitle ?? "",
+            "title": text.title,
+            "artist": text.artist,
+            "album": text.album,
             "isPlaying": isPlaying,
             "isLoading": isLoading,
             "isLiveStream": player?.isLiveRadio ?? false,
@@ -487,7 +487,7 @@ final class WatchSessionBridge: NSObject {
         guard let session, session.activationState == .activated, session.isPaired,
               session.isWatchAppInstalled, let player else { return }
         if let retryNotBefore = queueDeliveryRetryNotBefore, Date() < retryNotBefore { return }
-        guard lastLibraryHash == 0 || lastQueueSnapshotRevision != player.watchQueueSnapshotRevision else { return }
+        guard lastLibraryHash == 0 || lastQueueSnapshotRevision != player.watchQueueRevision else { return }
         guard queueDigestDebounceTask == nil else { return }
         let delay = WatchBridgeDeliveryPolicy.queueDigestCoalesceDelay(isReachable: session.isReachable)
         queueDigestDebounceTask = Task { [weak self] in
@@ -502,7 +502,7 @@ final class WatchSessionBridge: NSObject {
         guard let session, session.activationState == .activated, session.isPaired,
               session.isWatchAppInstalled, let player else { return }
         if let retryNotBefore = queueDeliveryRetryNotBefore, Date() < retryNotBefore { return }
-        let queueRevision = player.watchQueueSnapshotRevision
+        let queueRevision = player.watchQueueRevision
         guard lastLibraryHash == 0 || lastQueueSnapshotRevision != queueRevision else { return }
 
         let snapshot = player.makeWatchQueueDigestSnapshot(

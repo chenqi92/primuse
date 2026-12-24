@@ -983,6 +983,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "Hört";
 "ext.widget.spokenWord.partFormat" = "Teil %1$ld von %2$ld";
+"spoken_word_chapter_number_format" = "Kapitel %ld";
 "ext.widget.spokenWord.remainingFormat" = "Noch %@";
 "ext.widget.spokenWord.bookProgress" = "Buchfortschritt";
 "ext.widget.spokenWord.skipBackFormat" = "%ld Sekunden zurück";

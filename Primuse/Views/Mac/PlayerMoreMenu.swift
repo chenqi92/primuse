@@ -1081,12 +1081,12 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(song.title)
+                Text(verbatim: player.nowPlayingItemText.title)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(PMColor.text)
                     .lineLimit(1)
                 Text(
-                    library.artistDisplayName(for: song)
+                    player.spokenWordNames?.itemSubtitle ?? library.artistDisplayName(for: song)
                         ?? String(localized: "unknown_artist")
                 )
                     .font(.caption)

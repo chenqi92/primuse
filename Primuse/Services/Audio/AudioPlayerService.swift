@@ -827,9 +827,9 @@ final class AudioPlayerService {
     /// The whole-book summary at the stored position, with the key it was
     /// added up for. See `spokenWordNowPlayingSummary(live:)`.
     @ObservationIgnored var spokenWordSummaryCache: (key: String, summary: SpokenWordNowPlayingSummary)?
-    /// The playing part's place in the book, with its key. See
-    /// `spokenWordPartPosition`.
+    /// The playing part's place in the book, with its key (`spokenWordPartPosition`), and its names (`spokenWordNames`).
     @ObservationIgnored var spokenWordPartPositionCache: (key: String, part: SpokenWordPartPosition?)?
+    @ObservationIgnored var spokenWordNamesCache = SpokenWordNamesCache()
 
     // MARK: - Medley
 
@@ -1529,7 +1529,7 @@ final class AudioPlayerService {
         let carTitle = publishesCarTitleLyrics
         return CarTitleLyricsPresentationPolicy.presentation(
             canonicalTitle: song.title,
-            artistName: displayedArtistName(for: song),
+            artistName: spokenWordNames?.author ?? displayedArtistName(for: song),
             synchronizedLyrics: systemLyricsSongID == song.id ? systemSynchronizedLyrics : [],
             playbackTime: playbackTime ?? systemLyricsPlaybackTime(),
             isEnabled: systemNowPlayingLyricsEnabled,
@@ -1701,8 +1701,8 @@ final class AudioPlayerService {
         )
         LyricsLiveActivityService.shared.publish(.init(
             songID: String(song.id.prefix(120)),
-            title: String(song.title.prefix(120)),
-            artist: String((displayedArtistName(for: song) ?? "").prefix(120)),
+            title: String(nowPlayingItemText.title.prefix(120)),
+            artist: String((nowPlayingItemText.subtitle ?? "").prefix(120)),
             lyric: presentation.lyricLineID == nil ? "" : String(presentation.title.prefix(200)),
             isPlaying: isPlaybackActuallyActive
         ))
@@ -1794,8 +1794,8 @@ final class AudioPlayerService {
         let direction = LyricWritingDirectionPolicy.resolve(in: windowLines)
         let signature = [
             song.id,
-            song.title,
-            displayedArtistName(for: song) ?? "",
+            nowPlayingItemText.title,
+            nowPlayingItemText.subtitle ?? "",
             resolvedCoverName ?? "",
             String(anchor),
             String((position * 2).rounded().finiteInt()),
@@ -1809,8 +1809,8 @@ final class AudioPlayerService {
 
         LyricsSnapshot(
             songID: song.id,
-            title: song.title,
-            artist: displayedArtistName(for: song) ?? "",
+            title: nowPlayingItemText.title,
+            artist: nowPlayingItemText.subtitle ?? "",
             coverImageName: resolvedCoverName,
             lines: widgetLines,
             anchorIndex: anchor,
@@ -2047,7 +2047,7 @@ extension AudioPlayerService {
         var acceptsMoreRows = safeBudget > 0
         for entry in queueEntries {
             let songID = entry.song.id
-            let title = entry.song.title
+            let title = acceptsMoreRows ? spokenWordQueueTitle(for: entry.song) : entry.song.title
             let artist = entry.song.displayArtistName(configuration: artistConfiguration) ?? ""
             hasher.combine(songID)
             hasher.combine(title)

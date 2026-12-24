@@ -68,7 +68,7 @@ struct TVAudioQualityButton: View {
         let np = store.nowPlaying
         let song = store.library.song(id: np.songID)
         let info = TVPlaybackAudioInfo(playing: np, song: song, decoded: store.engine.decodedAudioInfo)
-        let album = !compact && (showsAlbum || store.currentItemIsSpokenWord) ? np.albumDisplayTitle : ""
+        let album = !compact && (showsAlbum || store.currentItemIsSpokenWord) ? store.nowPlayingAlbumTitle : ""
         TVFocusButton(radius: 14, scale: 1.025, lift: 0, action: {
             onInteraction()
             action()
@@ -164,7 +164,7 @@ struct TVAudioDetailsView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     HStack(spacing: 24) {
                         TVAudioQualityBadge(tier: info.tier).fixedSize()
-                        Text(verbatim: np.title).tvFont(.sectionTitle).lineLimit(2)
+                        Text(verbatim: store.nowPlayingItemText.title).tvFont(.sectionTitle).lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }

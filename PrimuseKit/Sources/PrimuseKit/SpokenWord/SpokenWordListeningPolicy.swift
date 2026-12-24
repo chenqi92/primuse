@@ -269,9 +269,16 @@ public struct SpokenWordBookItem: Hashable, Sendable {
 /// Shared by a full book and a shelf card that doesn't retain its chapters.
 public protocol SpokenWordShelfBook: Identifiable<String> {
     var title: String { get }
+    /// The title the files carry, when a card's `title` is the one shown
+    /// (`SpokenWordNaming`). The shelf sorts by it and Siri answers to it too.
+    var taggedTitle: String { get }
     var author: String? { get }
     var isInProgress: Bool { get }
     var lastListenedAt: Date? { get }
+}
+
+extension SpokenWordShelfBook {
+    public var taggedTitle: String { title }
 }
 
 /// A book, series or lecture course: the items that share an album, in the
@@ -681,7 +688,7 @@ public enum SpokenWordBookGrouping {
         default:
             break
         }
-        let byTitle = lhs.title.localizedStandardCompare(rhs.title)
+        let byTitle = lhs.taggedTitle.localizedStandardCompare(rhs.taggedTitle)
         if byTitle != .orderedSame { return byTitle == .orderedAscending }
         return lhs.id < rhs.id
     }

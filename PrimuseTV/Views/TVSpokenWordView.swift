@@ -17,9 +17,9 @@ extension SpokenWordBook: TVSpokenWordCardSource {
 @MainActor
 enum TVSpokenWordBooks {
     /// 作者 · 已听完几章。
-    static func subtitle(_ book: some TVSpokenWordCardSource, isPodcast: Bool = false) -> String {
+    static func subtitle(_ book: some TVSpokenWordCardSource, isPodcast: Bool = false, author: String? = nil) -> String {
         var parts: [String] = []
-        if let author = book.author { parts.append(author) }
+        if let author = author ?? book.author { parts.append(author) }
         if isPodcast {
             parts.append(String(format: String(localized: "podcast_episode_count %lld"), book.chapterCount))
         } else if book.chapterCount > 1 {
@@ -450,9 +450,9 @@ struct TVSpokenWordListeningCard: View {
 
     @Environment(TVStore.self) private var store
 
-    /// 正在放这本书时写正在放的那一章,否则是接着听会从哪一章起。
+    /// 正在放这本书时写正在放的那一章(发出去的那一份名字,不跟着播放头重画),否则是接着听会从哪一章起。
     private var chapterTitle: String? {
-        if store.currentSpokenWordBookID == book.id { return store.nowPlaying.title }
+        if store.currentSpokenWordBookID == book.id { return store.nowPlayingItemText.title }
         return book.resumeTitle
     }
 
@@ -560,6 +560,9 @@ struct TVSpokenWordBookDetailView: View {
         let settings = podcastSettings
         let ordered = isPodcast ? LocalPodcastEpisodeListPolicy.ordered(book.items, settings: settings) : book.items
         let listed = isPodcast ? ordered.filter { settings.filter.includes($0) } : book.items
+        // 播客节目照它自己的名字;书名、章节名和播放页、手机上写的是同一个。
+        let names = isPodcast ? nil : SpokenWordNaming.book(book)
+        let namer = isPodcast ? nil : store.spokenWordChapterNamer(for: book)
         let palette = store.artworkColors(forSongID: book.items.first?.id ?? "")
         ZStack {
             TVAmbientBackdrop(
@@ -571,12 +574,12 @@ struct TVSpokenWordBookDetailView: View {
             HStack(alignment: .top, spacing: 72) {
                 VStack(alignment: .leading, spacing: 22) {
                     TVSpokenWordCover(book: book, size: 270, isPodcast: isPodcast)
-                    Text(book.title)
+                    Text(verbatim: names?.title ?? book.title)
                         .tvFont(.pageTitle)
                         .foregroundStyle(TVColor.text)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
-                    let subtitle = TVSpokenWordBooks.subtitle(book, isPodcast: isPodcast)
+                    let subtitle = TVSpokenWordBooks.subtitle(book, isPodcast: isPodcast, author: names?.credit)
                     if !subtitle.isEmpty {
                         Text(subtitle).tvFont(.body).foregroundStyle(TVColor.textMuted)
                     }
@@ -624,7 +627,11 @@ struct TVSpokenWordBookDetailView: View {
                                 listed, id: \.id, alignment: .leading, spacing: 10
                             ) { index, item, focusChanged in
                                 chapterRow(
-                                    item, index: index, isResume: item.id == book.resumeItemID,
+                                    item, index: index,
+                                    title: namer?.name(
+                                        of: item, number: index + 1, saved: store.library.generatedChapters(for: item.id)
+                                    ).title ?? item.title,
+                                    isResume: item.id == book.resumeItemID,
                                     podcastEpisodes: isPodcast ? ordered : nil,
                                     order: settings.order,
                                     onFocusChanged: focusChanged,
@@ -662,6 +669,7 @@ struct TVSpokenWordBookDetailView: View {
     private func chapterRow(
         _ item: SpokenWordBookItem,
         index: Int,
+        title: String,
         isResume: Bool,
         podcastEpisodes: [SpokenWordBookItem]?,
         order: LocalPodcastEpisodeOrder,
@@ -698,7 +706,7 @@ struct TVSpokenWordBookDetailView: View {
                             .tvFont(.meta)
                             .foregroundStyle(TVColor.textFaint)
                     }
-                    Text(item.title).tvFont(.rowTitle)
+                    Text(verbatim: title).tvFont(.rowTitle)
                         .foregroundStyle(isPodcast && item.isFinished ? TVColor.textMuted : TVColor.text)
                         .lineLimit(1)
                     if item.isInProgress {

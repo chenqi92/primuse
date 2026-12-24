@@ -48,6 +48,24 @@ struct CarPlayListRefreshPolicyTests {
         #expect(CarPlayListRefreshPolicy.queuePageNeedsRebuild(from: base, to: state(songID: "song-b")))
     }
 
+    @Test("A chapter renamed or named late by the server rebuilds the open Up Next page; a mark inside the file does not")
+    func queuePageFollowsChapterNames() {
+        var base = state()
+        base.songTitle = "第一章 来信"
+        base.queueTitle = "第一卷"
+        var nextMark = base
+        nextMark.songTitle = "第二章 灯塔"
+        #expect(!CarPlayListRefreshPolicy.queuePageNeedsRebuild(from: base, to: nextMark))
+        #expect(CarPlayListRefreshPolicy.listsNeedRebuild(from: base, to: nextMark))
+        var renamed = base
+        renamed.queueTitle = "卷一 海边"
+        #expect(CarPlayListRefreshPolicy.queuePageNeedsRebuild(from: base, to: renamed))
+        var othersNamed = base
+        othersNamed.queueNamesRevision = 7
+        #expect(CarPlayListRefreshPolicy.queuePageNeedsRebuild(from: base, to: othersNamed))
+        #expect(!CarPlayListRefreshPolicy.listsNeedRebuild(from: base, to: othersNamed))
+    }
+
     @Test func firstSortedMatchesSortingTheWholeList() {
         var generator = SystemRandomNumberGenerator()
         let values = (0..<5_000).map { _ in Int.random(in: 0..<800, using: &generator) }

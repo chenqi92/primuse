@@ -224,7 +224,7 @@ private struct SpokenWordCoverOnlyAccessibility: ViewModifier {
     func body(content: Content) -> some View {
         if isActive {
             content
-                .accessibilityLabel(Text(book.title))
+                .accessibilityLabel(Text(verbatim: SpokenWordBookSupport.title(of: book)))
                 .accessibilityValue(Text(verbatim: value))
         } else {
             content

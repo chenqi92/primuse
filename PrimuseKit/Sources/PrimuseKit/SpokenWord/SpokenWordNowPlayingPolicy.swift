@@ -225,7 +225,10 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
     public var itemID: String
     /// 1-based number the list shows. Nested chapters number within their item.
     public var number: Int
+    /// The chapter's name (`SpokenWordNaming`), for a list that shows `number` beside it.
     public var title: String
+    /// The number `SpokenWordNaming` took off the front of `title`.
+    public var strippedNumber: Int?
     /// Content duration; nil when unknown.
     public var duration: TimeInterval?
     public var state: State
@@ -247,6 +250,12 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
         return false
     }
 
+    /// The name for a list without the number column (CarPlay): what the
+    /// lock screen shows while this chapter plays.
+    public var line: String {
+        SpokenWordChapterName(title: title, number: strippedNumber).line
+    }
+
     public init(
         kind: Kind,
         itemID: String,
@@ -256,12 +265,14 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
         state: State,
         isNested: Bool,
         url: URL? = nil,
-        imageURL: URL? = nil
+        imageURL: URL? = nil,
+        strippedNumber: Int? = nil
     ) {
         self.kind = kind
         self.itemID = itemID
         self.number = number
         self.title = title
+        self.strippedNumber = strippedNumber
         self.duration = duration
         self.state = state
         self.isNested = isNested
@@ -274,10 +285,22 @@ public struct SpokenWordContentsRow: Identifiable, Equatable, Sendable {
 public struct SpokenWordServerChapters: Sendable {
     public let chapters: [MediaChapter]
     public let fileTitles: [String: String]
+    /// 播客单集的,不是书的。单集文件里自带的章节常带着链接和图片,文件的优先。
+    public let isEpisode: Bool
+    /// 名字换了它就换。记着名字的地方凭它认出服务器的章节名改过,不必逐条去比;在服务器上只改了名字时条数不变。
+    public let fingerprint: Int
 
-    public init(chapters: [MediaChapter] = [], fileTitles: [String: String] = [:]) {
+    public init(chapters: [MediaChapter] = [], fileTitles: [String: String] = [:], isEpisode: Bool = false) {
         self.chapters = chapters
         self.fileTitles = fileTitles
+        self.isEpisode = isEpisode
+        var hasher = Hasher()
+        for chapter in chapters {
+            hasher.combine(chapter.startTime)
+            hasher.combine(chapter.title)
+        }
+        hasher.combine(fileTitles)
+        fingerprint = hasher.finalize()
     }
 }
 
@@ -296,6 +319,7 @@ public enum SpokenWordContentsPolicy {
     ///   - currentItemID: the item playing, nil when the book is not playing.
     ///   - position / duration: the live play head in the playing item.
     ///   - chapters: the playing item's marks.
+    ///   - names: the book's title and credits as shown; nil reads them off `book`.
     ///   - savedChapters: enabled chapter edits already in memory, keyed by item ID.
     public static func rows(
         book: SpokenWordBook?,
@@ -306,6 +330,7 @@ public enum SpokenWordContentsPolicy {
         chapters: [MediaChapter],
         currentChapterIndex: Int?,
         isPodcast: Bool = false,
+        names: SpokenWordBookNames? = nil,
         server: SpokenWordServerChapters? = nil,
         savedChapters: (String) -> [MediaChapter]? = { _ in nil }
     ) -> [SpokenWordContentsRow] {
@@ -331,6 +356,13 @@ public enum SpokenWordContentsPolicy {
             )
         }
 
+        let playing = currentItemID.map {
+            SpokenWordPlayingFile(itemID: $0, title: currentItemTitle, duration: duration, marks: chapters)
+        }
+        let namer = SpokenWordChapterNamer(
+            names ?? book.map { SpokenWordNaming.book($0) } ?? SpokenWordNaming.book(title: "", author: nil),
+            items: items, playing: playing, server: server
+        )
         var rows: [SpokenWordContentsRow] = []
         for (offset, item) in items.enumerated() {
             let isPlaying = item.id == currentItemID
@@ -346,18 +378,18 @@ public enum SpokenWordContentsPolicy {
             } else {
                 state = .unplayed
             }
-            let title = isPodcast ? item.title : fileTitle(
-                item, duration: itemDuration, playingTitle: isPlaying ? currentItemTitle : nil,
-                chapters: isPlaying ? chapters : [], saved: savedChapters(item.id), server: server
-            )
+            let name = isPodcast
+                ? SpokenWordChapterName(title: item.title)
+                : namer.name(of: item, number: offset + 1, saved: savedChapters(item.id))
             rows.append(SpokenWordContentsRow(
                 kind: .item,
                 itemID: item.id,
                 number: offset + 1,
-                title: title,
+                title: name.title,
                 duration: itemDuration > 0 ? itemDuration : nil,
                 state: state,
-                isNested: false
+                isNested: false,
+                strippedNumber: name.number
             ))
             if isPlaying, chapters.count > 1 {
                 rows += chapterRows(
@@ -371,31 +403,6 @@ public enum SpokenWordContentsPolicy {
             }
         }
         return rows
-    }
-
-    private static func fileTitle(
-        _ item: SpokenWordBookItem, duration: TimeInterval, playingTitle: String?,
-        chapters: [MediaChapter], saved: [MediaChapter]?, server: SpokenWordServerChapters?
-    ) -> String {
-        if let saved { return wholeFileTitle(saved, duration: duration) ?? item.title }
-        guard !item.hasUserEditedMetadata else { return item.title }
-        guard chapters.count <= 1 else { return item.title }
-        // 服务端把跨文件的章也切到 0 秒，只有整书时间轴能分辨。
-        if !chapters.isEmpty, chapters != server?.chapters,
-           let title = wholeFileTitle(chapters, duration: duration) { return title }
-        if let title = server?.fileTitles[item.id] { return title }
-        if let playingTitle, !playingTitle.isEmpty, playingTitle != item.title,
-           MetadataTitleResolutionPolicy.shouldReinspectFileNameFallback(
-               currentTitle: item.title, filePath: item.fileName, userEdited: false, isCueTrack: false
-           ) { return playingTitle }
-        return item.title
-    }
-
-    private static func wholeFileTitle(_ marks: [MediaChapter], duration: TimeInterval) -> String? {
-        guard marks.count == 1, let mark = marks.first, abs(mark.startTime) <= 0.5 else { return nil }
-        if let end = mark.endTime, duration > 0, abs(end - duration) > 0.5 { return nil }
-        let title = mark.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? nil : title
     }
 
     private static func chapterRows(
@@ -422,7 +429,7 @@ public enum SpokenWordContentsPolicy {
                 kind: .chapter(index: index, startTime: chapter.startTime),
                 itemID: itemID,
                 number: index + 1,
-                title: chapter.title,
+                title: SpokenWordNaming.mark(chapter.title, number: index + 1, count: chapters.count) ?? chapter.title,
                 duration: length,
                 state: state,
                 isNested: nested,

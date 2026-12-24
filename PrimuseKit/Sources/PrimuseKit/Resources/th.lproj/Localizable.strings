@@ -930,6 +930,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "กำลังฟัง";
 "ext.widget.spokenWord.partFormat" = "ตอนที่ %1$ld จาก %2$ld";
+"spoken_word_chapter_number_format" = "บทที่ %ld";
 "ext.widget.spokenWord.remainingFormat" = "เหลือ %@";
 "ext.widget.spokenWord.bookProgress" = "ความคืบหน้าของหนังสือ";
 "ext.widget.spokenWord.skipBackFormat" = "ย้อนกลับ %ld วินาที";

@@ -980,6 +980,7 @@
 /* Spoken word in widgets */
 "ext.widget.spokenWord.listening" = "正在收听";
 "ext.widget.spokenWord.partFormat" = "第 %1$ld/%2$ld 章";
+"spoken_word_chapter_number_format" = "第 %ld 章";
 "ext.widget.spokenWord.remainingFormat" = "剩 %@";
 "ext.widget.spokenWord.bookProgress" = "本书进度";
 "ext.widget.spokenWord.skipBackFormat" = "后退 %ld 秒";

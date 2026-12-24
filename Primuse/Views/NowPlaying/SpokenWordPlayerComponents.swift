@@ -96,54 +96,24 @@ enum SpokenWordPlayerText {
         return player.currentListeningSpace == .podcast ? "podcast_go_to_show" : "spoken_word_go_to_book"
     }
 
+    /// 书名;播客是这一集的名字。下面几样和锁屏、CarPlay 是同一份(`AudioPlayerService.spokenWordNames`)。
     static func bookTitle(_ player: AudioPlayerService) -> String {
-        if player.currentListeningSpace == .podcast, let episode = player.currentSong { return episode.title }
-        if let title = player.currentSpokenWordBook?.title, !title.isEmpty { return title }
-        let album = player.currentSong?.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return album.isEmpty ? (player.currentSong?.title ?? "") : album
+        player.spokenWordNames?.title ?? player.currentSong?.title ?? ""
     }
 
+    /// 作者;播客是节目名。
     static func author(_ player: AudioPlayerService) -> String? {
-        if let episode = podcastEpisode(player) {
-            let show = episode.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return show.isEmpty ? episode.artistName : show
-        }
-        if player.currentListeningSpace == .podcast, let song = player.currentSong {
-            return LocalPodcastCatalogLookup.show(of: song, in: player.library)?.title ?? song.albumTitle
-        }
-        if let author = player.currentSpokenWordBook?.author, !author.isEmpty { return author }
-        guard let song = player.currentSong else { return nil }
-        let name = song.albumArtistName ?? song.artistName
-        return name?.isEmpty == false ? name : nil
+        player.spokenWordNames?.author
     }
 
-    /// 演播:曲目的艺人和作者不是同一个人时才有(分书规则里曲目艺人就是演播,
-    /// 见 `SpokenWordBookGroupingRules`)。播客单集没有这一行。
+    /// 演播:和作者不是同一个人时才有。播客没有这一行。
     static func narrator(_ player: AudioPlayerService) -> String? {
-        guard player.currentListeningSpace != .podcast,
-              let name = player.currentSong?.artistName?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.isEmpty else { return nil }
-        let author = author(player)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.localizedCaseInsensitiveCompare(author) == .orderedSame ? nil : name
+        player.spokenWordNames?.narrator
     }
 
-    /// The part being heard: the chapter mark's title inside a one-file
-    /// book, the file's title (with the chapter mark under it, if any) in a
-    /// book of several files. Nil when it would only repeat the book title.
+    /// 正在听的那一章。只会把书名再写一遍时为 nil。
     static func partTitle(_ player: AudioPlayerService) -> String? {
-        if player.currentListeningSpace == .podcast {
-            let chapter = player.currentChapter?.title ?? ""
-            return chapter.isEmpty ? nil : chapter
-        }
-        guard let song = player.currentSong else { return nil }
-        let isOneFileBook = (player.currentSpokenWordBook?.items.count ?? 1) <= 1
-        let chapterTitle = player.currentChapter?.title
-        if isOneFileBook, let chapterTitle, !chapterTitle.isEmpty { return chapterTitle }
-        var title = song.title
-        if let chapterTitle, !chapterTitle.isEmpty, chapterTitle != title {
-            title += " · " + chapterTitle
-        }
-        return title == bookTitle(player) ? nil : title
+        player.spokenWordNames?.part
     }
 
     /// "第 12 / 120 章"; nil for a one-file book without chapter marks.

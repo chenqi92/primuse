@@ -126,6 +126,7 @@ private struct TabletopQueueStripScroller: View {
     private func cover(_ item: TabletopQueueStripItem, side: CGFloat) -> some View {
         let song = item.song
         let artist = library.artistDisplayName(for: song) ?? song.albumTitle ?? ""
+        let title = player.spokenWordQueueTitle(for: song)
         return Button {
             guard !item.isCurrent else { return }
             play(item)
@@ -144,7 +145,7 @@ private struct TabletopQueueStripScroller: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: artist.isEmpty ? song.title : "\(song.title), \(artist)"))
+        .accessibilityLabel(Text(verbatim: artist.isEmpty ? title : "\(title), \(artist)"))
         .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
     }
 
@@ -254,14 +255,14 @@ struct DuoUpcomingGallery: View {
                                     .frame(width: width, height: height)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     if showsTitles {
-                                        Text(verbatim: item.song.title).font(.caption).lineLimit(1)
+                                        Text(verbatim: player.spokenWordQueueTitle(for: item.song)).font(.caption).lineLimit(1)
                                     }
                                 }
                                 .frame(width: width)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(Text(verbatim: item.song.title))
+                            .accessibilityLabel(Text(verbatim: player.spokenWordQueueTitle(for: item.song)))
                             .onAppear { player.noteUpNextEntryShown(item.id) }
                         }
                     }
