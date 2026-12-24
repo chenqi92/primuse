@@ -359,6 +359,91 @@ struct MusicHapticsAnalyzerTests {
         #expect(faded < peak * 0.15)
     }
 
+    // MARK: - Restraint in quiet and steady passages (#626)
+
+    private func maxContinuous(_ frames: [StreamedFrame], from start: Double, to end: Double = .infinity) -> Float {
+        frames.filter { $0.time >= start && $0.time < end }.map(\.frame.continuousIntensity).max() ?? 0
+    }
+
+    @Test("A quiet intro stays still and haptics start with the drop", arguments: [
+        MusicHapticsStyle.balanced, .bassFocus, .rhythmFocus, .subtle, .immersive
+    ])
+    func quietIntroStaysStillUntilTheDrop(style: MusicHapticsStyle) {
+        // Around -32 dBFS: soft pad and soft kicks for 3 s, then the full arrangement.
+        let intro = synthesizeTrack(
+            seconds: 5.0,
+            bed: [],
+            underlay: [(binCenter(5), 0.02), (binCenter(9), 0.015), (binCenter(19), 0.01)],
+            kicksAt: Array(stride(from: 0.25, to: 3.0, by: 0.5)),
+            kickAmplitude: 0.05
+        )
+        let dropBeats = Array(stride(from: 3.0, to: 5.0, by: 0.5))
+        let drop = synthesizeTrack(
+            seconds: 5.0,
+            bed: [(binCenter(3), 0.22), (binCenter(9), 0.12), (binCenter(19), 0.08)],
+            bedStartsAt: 3.0,
+            kicksAt: dropBeats
+        )
+        let config = MusicHapticsConfiguration(isEnabled: true, intensity: 0.85, style: style, genreHint: .pop)
+        let frames = stream(zip(intro, drop).map(+), through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in config }
+
+        let introFrames = frames.filter { $0.time < 3.0 }
+        #expect(introFrames.flatMap(\.frame.transients).isEmpty)
+        #expect(maxContinuous(introFrames, from: 0) < 0.001)
+
+        for beat in dropBeats {
+            let felt = frames
+                .filter { $0.time >= beat && $0.time < beat + 0.08 }
+                .flatMap(\.frame.transients)
+                .contains { $0.intensity >= 0.2 }
+            #expect(felt, "No haptic for the beat at \(beat) s")
+        }
+    }
+
+    @Test("A held chord is felt when it enters, then settles to nothing", arguments: [
+        MusicHapticsStyle.balanced, .bassFocus, .rhythmFocus, .subtle, .immersive
+    ])
+    func steadyPadSettlesToSilence(style: MusicHapticsStyle) {
+        // Off the FFT bin centers, so the magnitudes ripple the way real sustained notes do.
+        let pad = synthesizeTrack(
+            seconds: 5.0,
+            bed: [(110, 0.12), (164.8, 0.10), (220, 0.09), (440, 0.05)],
+            bedStartsAt: 0.2
+        )
+        for hint in [MusicHapticsGenreHint.unknown, .classicalOrchestral] {
+            let config = MusicHapticsConfiguration(isEnabled: true, intensity: 0.85, style: style, genreHint: hint)
+            let frames = stream(pad, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in config }
+
+            #expect(maxContinuous(frames, from: 0, to: 1.0) > 0.03)
+            #expect(maxContinuous(frames, from: 2.5) < 0.001)
+            #expect(frames.filter { $0.time >= 2.5 }.flatMap(\.frame.transients).isEmpty)
+        }
+    }
+
+    @Test("Over a sustained chord every kick is felt and nothing buzzes in between")
+    func kicksOverSustainedChordAreFeltOnce() {
+        let kicks = Array(stride(from: 0.5, to: 5.0, by: 0.5))
+        let track = synthesizeTrack(
+            seconds: 5.0,
+            bed: [(55, 0.20), (110, 0.12), (164.8, 0.09), (329.6, 0.05)],
+            kicksAt: kicks
+        )
+        let config = MusicHapticsConfiguration(isEnabled: true, intensity: 0.85, style: .balanced, genreHint: .pop)
+        let frames = stream(track, through: MusicHapticsAnalyzer(fftSize: 2048)) { _ in config }
+
+        let settled = kicks.filter { $0 >= 2.0 }
+        for kick in settled {
+            let felt = frames
+                .filter { $0.time >= kick && $0.time < kick + 0.08 }
+                .flatMap(\.frame.transients)
+                .contains { $0.intensity >= 0.2 }
+            #expect(felt, "No haptic for the kick at \(kick) s")
+        }
+        let taps = frames.filter { $0.time >= 2.0 }.flatMap(\.frame.transients)
+        #expect(taps.count <= settled.count + 2)
+        #expect(maxContinuous(frames, from: 3.0) < 0.001)
+    }
+
     // MARK: - Classic style
 
     private struct StreamedFrame {

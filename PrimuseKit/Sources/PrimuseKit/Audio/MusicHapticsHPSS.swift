@@ -18,6 +18,12 @@ public struct MusicHapticsHPSSFeatures: Equatable, Sendable {
     public let crispHighEnergy: Float
     public let crispHighFlux: Float
 
+    /// RMS amplitude of everything sounding in each band above, harmonic part included.
+    public let subKickLevel: Float
+    public let punchBodyLevel: Float
+    public let snareSnapLevel: Float
+    public let crispHighLevel: Float
+
     /// Controlled harmonic layer energies (`40–320 Hz` warm bass swell & `40–2200 Hz` full harmonic).
     public let harmonicBassEnergy: Float
     public let harmonicFullEnergy: Float
@@ -81,6 +87,7 @@ public final class MusicHapticsHPSS: @unchecked Sendable {
                 punchBodyEnergy: 0, punchBodyFlux: 0,
                 snareSnapEnergy: 0, snareSnapFlux: 0,
                 crispHighEnergy: 0, crispHighFlux: 0,
+                subKickLevel: 0, punchBodyLevel: 0, snareSnapLevel: 0, crispHighLevel: 0,
                 harmonicBassEnergy: 0, harmonicFullEnergy: 0,
                 percussiveRatio: 0
             )
@@ -184,26 +191,33 @@ public final class MusicHapticsHPSS: @unchecked Sendable {
             snareSnapFlux: snareSnap.flux,
             crispHighEnergy: crispHigh.energy,
             crispHighFlux: crispHigh.flux,
+            subKickLevel: subKick.level,
+            punchBodyLevel: punchBody.level,
+            snareSnapLevel: snareSnap.level,
+            crispHighLevel: crispHigh.level,
             harmonicBassEnergy: harmBassEnergy,
             harmonicFullEnergy: harmFullEnergy,
             percussiveRatio: min(1, max(0, percRatio))
         )
     }
 
-    private func bandPercussiveStats(from lo: Int, through hi: Int) -> (energy: Float, flux: Float) {
-        guard lo <= hi, lo >= 1, hi < maxBins else { return (0, 0) }
+    private func bandPercussiveStats(from lo: Int, through hi: Int) -> (energy: Float, flux: Float, level: Float) {
+        guard lo <= hi, lo >= 1, hi < maxBins else { return (0, 0, 0) }
         var sumSq: Float = 0
+        var levelSq: Float = 0
         var fluxSum: Float = 0
         let count = hi - lo + 1
         for bin in lo...hi {
             let p = curPercussive[bin]
             sumSq += p * p
+            let whole = p + curHarmonic[bin]
+            levelSq += whole * whole
             if hasPreviousPercussive {
                 let diff = p - prevPercussive[bin]
                 if diff > 0 { fluxSum += diff }
             }
         }
-        return (sqrtf(sumSq / Float(count)), fluxSum / Float(count))
+        return (sqrtf(sumSq / Float(count)), fluxSum / Float(count), sqrtf(levelSq / Float(count)))
     }
 
     private func bandHarmonicRMS(from lo: Int, through hi: Int) -> Float {
@@ -231,5 +245,122 @@ public final class MusicHapticsHPSS: @unchecked Sendable {
             values[j + 1] = key
         }
         return values[min(count - 1, max(0, targetIndex))]
+    }
+}
+
+/// Decides when the analyzer should hold back (#626): quiet passages stay still, a held chord
+/// settles instead of droning, and only rises that stand out from their band count as hits.
+///
+/// `MusicHapticsAnalyzer` normalizes every level against the last few seconds, which on its own
+/// turns a soft intro and the ripple of a steady chord into full-strength haptics. The classic
+/// style is an always-on texture by design and does not go through here.
+struct MusicHapticsRestraint {
+    /// Bands whose percussive rise is large enough in this hop to be a hit.
+    struct ProminentBands: Equatable {
+        let subKick: Bool
+        let punchBody: Bool
+        let snareSnap: Bool
+        let crispHigh: Bool
+    }
+
+    /// Loudness a typical master is expected to reach, assumed until the song has been heard.
+    private static let expectedLoudness: Float = 0.16
+    /// Acoustic and orchestral recordings are mastered with far more headroom.
+    private static let expectedAcousticLoudness: Float = 0.064
+    /// Relative to the loud parts, haptics are off below the first value and full above the second.
+    private static let quietRatio: Float = 0.35
+    private static let fullRatio: Float = 0.65
+    /// Smallest percussive rise, as a share of everything recently sounding in the band. Steady
+    /// tones and distorted walls ripple below it, drums and plucked notes land well above.
+    private static let prominentRiseShare: Float = 0.28
+
+    private var loudness: Float = 0
+    private var loudReference: Float?
+    private var adaptedSwell: Float = 0
+    private var subKickLevel: Float = 0
+    private var punchBodyLevel: Float = 0
+    private var snareSnapLevel: Float = 0
+    private var crispHighLevel: Float = 0
+
+    mutating func reset() {
+        self = MusicHapticsRestraint()
+    }
+
+    mutating func decayForSilence(dt: TimeInterval) {
+        loudness *= 1 - Self.smoothing(dt, tau: 0.35)
+        adaptedSwell *= 1 - Self.smoothing(dt, tau: 3.0)
+        let bandDecay = 1 - Self.smoothing(dt, tau: 0.25)
+        subKickLevel *= bandDecay
+        punchBodyLevel *= bandDecay
+        snareSnapLevel *= bandDecay
+        crispHighLevel *= bandDecay
+    }
+
+    /// How much of the haptics this moment earns in `0...1`, judged against the loud parts of the
+    /// same song. A drop counts at once; a song that stays soft regains its haptics over ~40 s.
+    mutating func presence(activeRMS: Float, hint: MusicHapticsGenreHint, dt: TimeInterval) -> Float {
+        loudness = activeRMS >= loudness
+            ? activeRMS
+            : loudness + (activeRMS - loudness) * Self.smoothing(dt, tau: 0.35)
+
+        let previous = loudReference ?? Self.expectedLoudness(for: hint)
+        let reference = previous
+            + (loudness - previous) * Self.smoothing(dt, tau: loudness > previous ? 0.8 : 40)
+        loudReference = reference
+
+        let ratio = loudness / max(reference, 0.0001)
+        let position = min(1, max(0, (ratio - Self.quietRatio) / (Self.fullRatio - Self.quietRatio)))
+        return position * position * (3 - 2 * position)
+    }
+
+    /// Passes entrances and crescendos, and lets a swell that stops growing fade to nothing.
+    mutating func boundedSwell(_ swell: Float, dt: TimeInterval) -> Float {
+        let bounded = max(0, swell - adaptedSwell * 1.15)
+        adaptedSwell += (swell - adaptedSwell) * Self.smoothing(dt, tau: swell > adaptedSwell ? 1.5 : 3.0)
+        return bounded
+    }
+
+    mutating func prominentBands(in features: MusicHapticsHPSSFeatures, dt: TimeInterval) -> ProminentBands {
+        let share = Self.prominentRiseShare
+        let bands = ProminentBands(
+            subKick: features.subKickFlux >= subKickLevel * share,
+            punchBody: features.punchBodyFlux >= punchBodyLevel * share,
+            snareSnap: features.snareSnapFlux >= snareSnapLevel * share,
+            crispHigh: features.crispHighFlux >= crispHighLevel * share
+        )
+        let alpha = Self.smoothing(dt, tau: 0.25)
+        subKickLevel += (features.subKickLevel - subKickLevel) * alpha
+        punchBodyLevel += (features.punchBodyLevel - punchBodyLevel) * alpha
+        snareSnapLevel += (features.snareSnapLevel - snareSnapLevel) * alpha
+        crispHighLevel += (features.crispHighLevel - crispHighLevel) * alpha
+        return bands
+    }
+
+    private static func expectedLoudness(for hint: MusicHapticsGenreHint) -> Float {
+        switch hint {
+        case .classicalOrchestral, .balladAcoustic:
+            return expectedAcousticLoudness
+        case .unknown, .electronicDance, .pop, .rockHipHop:
+            return expectedLoudness
+        }
+    }
+
+    private static func smoothing(_ dt: TimeInterval, tau: TimeInterval) -> Float {
+        Float(1 - exp(-dt / tau))
+    }
+}
+
+extension MusicHapticsTransient {
+    /// The same hit at a fraction of its strength.
+    func scaled(by factor: Float) -> MusicHapticsTransient {
+        MusicHapticsTransient(
+            kind: kind,
+            intensity: intensity * factor,
+            sharpness: sharpness,
+            bodyDuration: bodyDuration,
+            bodyIntensity: bodyIntensity * factor,
+            bodySharpness: bodySharpness,
+            offsetSeconds: offsetSeconds
+        )
     }
 }

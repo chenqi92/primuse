@@ -15,6 +15,8 @@ import Accelerate
 /// - **Beat-Gap Gate & Genre Adaptation**: Suppresses continuous rumble between beats so rhythmic
 ///   grooves stay crisp against clean silence gaps, while adapting spacing, swell affinity, and
 ///   hi-hat density across Pop/EDM, Rock/Hip-Hop, Classical/Acoustic, and Ballad/Ambient tracks.
+/// - **Restraint (`MusicHapticsRestraint`)**: Keeps quiet passages still, lets held chords settle, and
+///   ignores the ripple of steady sound so haptics start with the hits of the louder parts.
 /// - **Seamless Neural Guidance Fusion**: Optionally fuses causal `PrimuseMusicHaptics` Core ML
 ///   predictions when available, falling back seamlessly to 100% DSP when absent.
 /// - **Classic style**: `MusicHapticsStyle.classic` reuses this window copy, RMS and FFT but maps
@@ -41,6 +43,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
     private var melFilterbankSampleRate: Double = 0
     private let melRing: MusicHapticsMelWindowRing
     private let hpss: MusicHapticsHPSS
+    private var restraint = MusicHapticsRestraint()
     private var classic: MusicHapticsClassicAnalyzer
     private var lastWindowUsedClassicMapping = false
     #if canImport(Accelerate)
@@ -182,6 +185,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         lastStrongBeatTime = -10
         for i in 0..<halfSize { magnitudes[i] = 0 }
         hpss.reset()
+        restraint.reset()
         melRing.reset()
         classic.reset()
     }
@@ -257,6 +261,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
             pulseDensityHz *= (1 - smoothingAlpha(dt: dt, tau: 0.9))
             rhythmicActivity *= (1 - smoothingAlpha(dt: dt, tau: 0.7))
             decayBeatConfidence(dt: dt)
+            restraint.decayForSilence(dt: dt)
             hasPreviousSpectrum = false
             return MusicHapticsFrame(
                 continuousIntensity: smoothedContinuousIntensity,
@@ -302,6 +307,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         let refAlpha = smoothingAlpha(dt: dt, tau: refTau)
         rollingEnergyRef = max(0.010, min(0.65, rollingEnergyRef + (activeRMS - rollingEnergyRef) * refAlpha))
         let normScale = max(rollingEnergyRef * 1.12, 0.016)
+        let presence = restraint.presence(activeRMS: activeRMS, hint: configuration.genreHint, dt: dt)
 
         let normLow = perceptualCurve(rawLowEnergy / (normScale * 0.92))
         let normMid = perceptualCurve(rawMidEnergy / (normScale * 0.85))
@@ -369,7 +375,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
         let gatedSwell = clamp(swellSignal * beatGapGate * postTransientDuck, min: 0, max: 1)
 
         let rawContinuous = clamp(
-            gatedSwell * params.continuousGain * userIntensity,
+            restraint.boundedSwell(gatedSwell, dt: dt) * presence * params.continuousGain * userIntensity,
             min: 0,
             max: 1
         )
@@ -423,10 +429,15 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
             let snareScore = snareRatio * neuralSnareGain
             let crispScore = crispRatio * neuralSnareGain
 
-            let kickRising = hpssFeatures.subKickFlux > prevKickFlux * 0.88 && hpssFeatures.subKickEnergy > 0.004
-            let punchRising = hpssFeatures.punchBodyFlux > prevPunchFlux * 0.88 && hpssFeatures.punchBodyEnergy > 0.004
-            let snareRising = hpssFeatures.snareSnapFlux > prevSnareFlux * 0.88 && hpssFeatures.snareSnapEnergy > 0.003
-            let crispRising = hpssFeatures.crispHighFlux > prevCrispFlux * 0.88 && hpssFeatures.crispHighEnergy > 0.002
+            let prominent = restraint.prominentBands(in: hpssFeatures, dt: dt)
+            let kickRising = prominent.subKick
+                && hpssFeatures.subKickFlux > prevKickFlux * 0.88 && hpssFeatures.subKickEnergy > 0.004
+            let punchRising = prominent.punchBody
+                && hpssFeatures.punchBodyFlux > prevPunchFlux * 0.88 && hpssFeatures.punchBodyEnergy > 0.004
+            let snareRising = (prominent.snareSnap || prominent.crispHigh)
+                && hpssFeatures.snareSnapFlux > prevSnareFlux * 0.88 && hpssFeatures.snareSnapEnergy > 0.003
+            let crispRising = prominent.crispHigh
+                && hpssFeatures.crispHighFlux > prevCrispFlux * 0.88 && hpssFeatures.crispHighEnergy > 0.002
 
             let beatMultiplier = currentBeatPhaseMultiplier()
             let subHopOffset = estimateCausalOnsetOffsetSeconds(sampleRate: sampleRate)
@@ -558,7 +569,7 @@ public final class MusicHapticsAnalyzer: @unchecked Sendable {
                 candidatePriority = 1
             }
 
-            if let transient = candidate, transient.intensity >= 0.08 {
+            if let transient = candidate?.scaled(by: presence), transient.intensity >= 0.08 {
                 let sinceLast = elapsedTime - lastTransientTime
                 let prevPriority = priority(of: lastTransientKind)
                 let minSpacing = params.transientMinSpacingSeconds * activeGenreProfile.spacingMultiplier
