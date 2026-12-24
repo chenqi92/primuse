@@ -124,9 +124,13 @@ final class AppleMusicService {
     // crash-pattern: allow library-array-property active MusicKit playback queue projection bounded by QueueWindowPolicy
     private(set) var queueSongs: [PrimuseKit.Song] = []
     private(set) var nowPlayingQueueEntryID: UUID?
-    @ObservationIgnored private var managedQueueEntryIDs: [String: UUID] = [:]
-    @ObservationIgnored private var managedQueueProjection: ManagedQueueProjection?
-    @ObservationIgnored private var installedManagedQueue = AppleMusicQueueInstallationCache()
+    /// What is shown for an entry that is no row of the queue and names no song.
+    private(set) var unlistedNowPlayingSong: PrimuseKit.Song?
+    @ObservationIgnored private var unlistedEntry: (entry: AppleMusicQueueFollower.Entry, isShown: Bool)?
+    /// The songs handed to MusicKit, and which of Primuse's queue rows it plays.
+    @ObservationIgnored var managedQueueSongs: [MusicKit.Song] = []
+    @ObservationIgnored var queueFollower: AppleMusicQueueFollower?
+    @ObservationIgnored var installedManagedQueue = AppleMusicQueueInstallationCache()
     @ObservationIgnored private var managedQueueEdit: (id: UUID, intent: AppleMusicQueueRebuildPolicy.EditIntent)?
     @ObservationIgnored private var lastObservedEntryID: String?
     @ObservationIgnored private var returnPosition = AppleMusicReturnPositionPolicy()
@@ -250,13 +254,6 @@ extension AppleMusicService {
             libraryAccess = nil
             throw LibraryAccessFailure(message: String(localized: "apple_music_subscription_check_failed"))
         }
-    }
-    private struct ManagedQueueProjection {
-        let songs: [MusicKit.Song]
-        // crash-pattern: allow song-id-collection-property song IDs of the active MusicKit playback queue window
-        let songIDs: [String]
-        let entryIDs: [UUID]
-        let identities: AppleMusicTrackIdentityIndex
     }
     var activePlaybackRequestID: UUID? { playbackRequestState?.id }
     private static let playbackEndStallSampleThreshold = 6
@@ -448,17 +445,16 @@ extension AppleMusicService {
         commandGeneration: UInt64,
         requestID: UUID
     ) async throws {
-        guard isPlaybackRequestPending(requestID),
-              playbackCommandGeneration == commandGeneration,
-              !wasPausedByUser,
-              !Task.isCancelled else {
-            throw CancellationError()
+        func canContinue() -> Bool {
+            isPlaybackRequestPending(requestID) && playbackCommandGeneration == commandGeneration
+                && !wasPausedByUser && !Task.isCancelled
         }
+        guard canContinue() else { throw CancellationError() }
         systemStartRequestID = requestID
         let entries = songs.map { MusicPlayer.Queue.Entry($0) }
-        setManagedQueueProjection(songs: songs, entryIDs: queueEntryIDs, entries: entries)
+        setManagedQueue(songs: songs, entryIDs: queueEntryIDs, entries: entries, startingAt: index)
         let installationID = installedManagedQueue.begin()
-        nowPlayingQueueEntryID = managedQueueEntryIDs[entries[index].id]
+        nowPlayingQueueEntryID = queueFollower?.entryIDs[index]
         lastObservedEntryID = entries[index].id
         ApplicationMusicPlayer.shared.queue = ApplicationMusicPlayer.Queue(
             entries,
@@ -476,24 +472,16 @@ extension AppleMusicService {
             throw QueueStartFailure.preparing(error)
         }
 
-        guard isPlaybackRequestPending(requestID),
-              playbackCommandGeneration == commandGeneration,
-              !wasPausedByUser,
-              !Task.isCancelled else {
-            throw CancellationError()
-        }
-
-        refreshManagedQueueEntryIDs()
-        if let selectedID = managedQueueProjection?.entryIDs[index],
-           let selected = ApplicationMusicPlayer.shared.queue.entries.first(where: {
-               managedQueueEntryIDs[$0.id] == selectedID
-           }) {
+        guard canContinue() else { throw CancellationError() }
+        let selected = await matchInstalledQueue { canContinue() }
+        guard canContinue() else { throw CancellationError() }
+        if let selected {
             // Selecting the transient entry can choose the first copy of a
             // repeated song. The resolved entry identifies its occurrence.
             if ApplicationMusicPlayer.shared.queue.currentEntry?.id != selected.id {
                 ApplicationMusicPlayer.shared.queue.currentEntry = selected
             }
-            nowPlayingQueueEntryID = selectedID
+            nowPlayingQueueEntryID = queueFollower?.entryIDs[index]
             lastObservedEntryID = selected.id
         }
 
@@ -506,10 +494,11 @@ extension AppleMusicService {
             rememberInstalledManagedQueue(attemptID: installationID)
             if let queueEntryIDs {
                 let player = ApplicationMusicPlayer.shared
-                let actual = player.queue.currentEntry.flatMap { managedQueueEntryIDs[$0.id] }
+                let actual = followedEntryID(of: player.queue.currentEntry)
                 let matches = actual.map { String($0 == queueEntryIDs[index]) } ?? "unknown"
                 plog("Apple Music play returned request=\(requestID.uuidString.prefix(8)) targetIndex=\(index) "
-                    + "nativeEntryMatches=\(matches) status=\(player.state.playbackStatus) time=\(player.playbackTime)")
+                    + "nativeEntryMatches=\(matches) matchedRows=\(queueFollower?.matchedCount ?? 0)/\(songs.count) "
+                    + "status=\(player.state.playbackStatus) time=\(player.playbackTime)")
             }
         }
     }
@@ -713,16 +702,16 @@ extension AppleMusicService {
          guard isPlaybackRequestActive(requestID),
                playbackPhase(for: requestID) == .started,
                managedQueueEdit == nil,
-               managedQueueProjection != nil,
+               queueFollower != nil,
                !recoveredWithSingleItem,
                !Task.isCancelled else { return false }
-         refreshManagedQueueEntryIDs()
+         matchManagedQueue()
          let entries = ApplicationMusicPlayer.shared.queue.entries
          let nativeCurrentIndex = ApplicationMusicPlayer.shared.queue.currentEntry.flatMap { current in
              entries.firstIndex { $0.id == current.id }
          }
          guard AppleMusicManagedSkipPolicy.canSkipNatively(
-             entryIDs: entries.map { managedQueueEntryIDs[$0.id] },
+             entryIDs: entries.map { queueFollower?.entryID(ofNative: $0.id) },
              currentIndex: nativeCurrentIndex,
              currentEntryID: currentEntryID,
              targetEntryID: targetEntryID,
@@ -743,9 +732,9 @@ extension AppleMusicService {
              guard isPlaybackRequestActive(requestID),
                    managedQueueEdit == nil,
                    !Task.isCancelled else { return false }
-             refreshManagedQueueEntryIDs()
+             matchManagedQueue(isPoll: true)
              if let current = ApplicationMusicPlayer.shared.queue.currentEntry,
-                let entryID = managedQueueEntryIDs[current.id] {
+                let entryID = followedEntryID(of: current) {
                  if entryID == targetEntryID {
                      // 换曲由我们发起, 曲末观测窗口按新的一首重开(和轮询里遇到新 entry 一样),
                      // 再立刻同步一拍, 镜像不用等下一次 0.5 秒轮询就能收养这次换歌。
@@ -1031,8 +1020,10 @@ extension AppleMusicService {
         nowPlayingSong = nil
         nowPlayingRawSongID = nil
         nowPlayingQueueEntryID = nil
-        managedQueueEntryIDs = [:]
-        managedQueueProjection = nil
+        unlistedNowPlayingSong = nil
+        unlistedEntry = nil
+        managedQueueSongs = []
+        queueFollower = nil
         installedManagedQueue.reset()
         managedQueueEdit = nil
         lastObservedEntryID = nil
@@ -1085,9 +1076,10 @@ extension AppleMusicService {
              isAppleMusicPlaying = false
              return
          }
-         refreshManagedQueueEntryIDs()
+         matchManagedQueue(isPoll: true)
          let currentEntry = player.queue.currentEntry
-         let entryID = currentEntry.flatMap { managedQueueEntryIDs[$0.id] }
+         let position = followedPosition(of: currentEntry)
+         let entryID = queueFollower?.entryID(at: position)
          var playbackTime = player.playbackTime
          if nowPlaying || status == .paused, !isPlaybackInterrupted, !wasPausedByUser, let entryID {
              let uptime = ProcessInfo.processInfo.systemUptime
@@ -1109,11 +1101,9 @@ extension AppleMusicService {
              if let catalogSubstituteFor, player.queue.entries.count == 1 { return catalogSubstituteFor }
              if let song = Self.song(in: currentEntry) { return song }
              // A resolved local-file entry may have title/subtitle but no item.
-             // Use the song belonging to this verified queue occurrence.
-             guard let entryID = managedQueueEntryIDs[currentEntry.id],
-                   let projection = managedQueueProjection,
-                   let index = projection.entryIDs.firstIndex(of: entryID) else { return nil }
-             return projection.songs[index]
+             // Use the song of the queue row it plays.
+             guard case .row(let row) = position, managedQueueSongs.indices.contains(row) else { return nil }
+             return managedQueueSongs[row]
          }()
          let canonicalSong = rawSong.map { AppServices.shared.appleMusicLibrary.canonicalForNowPlaying($0) }
 #if os(iOS)
@@ -1138,7 +1128,8 @@ extension AppleMusicService {
              furthestObservedPlaybackTime = 0
              nearEndStallSampleCount = 0
          }
-         if nowPlayingQueueEntryID != entryID { nowPlayingQueueEntryID = entryID }
+         // Between two songs MusicKit can name no entry at all; the row stays until it names one.
+         if currentEntry != nil, nowPlayingQueueEntryID != entryID { nowPlayingQueueEntryID = entryID }
 
          // Refresh duration before evaluating the end state. MusicKit can
          // publish the first useful duration and the terminal status in
@@ -1255,6 +1246,13 @@ extension AppleMusicService {
                  nowPlayingSong = canonical
              }
          }
+         if let currentEntry {
+             showUnlistedEntry(
+                 rawSong == nil ? Self.described(currentEntry) : nil,
+                 artworkURL: currentEntry.artwork?.url(width: 600, height: 600)?.absoluteString,
+                 in: AppServices.shared.appleMusicLibrary
+             )
+         }
          let pt = playbackTime
          // 浮点数微抖动也会触发 @Observable 通知, 0.05s 以内不动 cuts 掉低频闪烁。
          if abs(pt - currentPlaybackTime) > 0.05 {
@@ -1263,7 +1261,7 @@ extension AppleMusicService {
          // 托管队列由 Primuse 持有，消费者不会采用系统快照。读取全部 entry.item
          // 会同步查询 MediaLibrary，所以要在解析条目之前跳过这份无效投影。
          if let projected = nativeQueueSnapshot.snapshotIfChanged(
-             primuseOwnsCanonicalQueue: managedQueueProjection != nil,
+             primuseOwnsCanonicalQueue: queueFollower != nil,
              entryIDs: { player.queue.entries.map(\.id) },
              project: {
                  let libraryService = AppServices.shared.appleMusicLibrary
@@ -1404,77 +1402,38 @@ extension AppleMusicService {
          resetPublishedPlaybackState()
      }
 
-     private func setManagedQueueProjection(
-         songs: [MusicKit.Song],
-         entryIDs: [UUID]?,
-         entries: [MusicKit.MusicPlayer.Queue.Entry]
+     /// The system plays an entry that is no row of the queue and names no song. Show what it calls
+     /// the entry: the song before it would stay on screen with the clock of this one.
+     func showUnlistedEntry(
+         _ entry: AppleMusicQueueFollower.Entry?, artworkURL: @autoclosure () -> String?,
+         in library: AppleMusicLibraryService
      ) {
-         installedManagedQueue.reset()
-         guard let entryIDs, entryIDs.count == songs.count,
-               entries.count == songs.count,
-               Set(entryIDs).count == entryIDs.count,
-               Set(entries.map(\.id)).count == entries.count else {
-             managedQueueProjection = nil
-             managedQueueEntryIDs = [:]
+         guard let entry else {
+             unlistedEntry = nil
+             if unlistedNowPlayingSong != nil { unlistedNowPlayingSong = nil }
              return
          }
-         managedQueueProjection = ManagedQueueProjection(
-             songs: songs,
-             songIDs: songs.map { $0.id.rawValue },
-             entryIDs: entryIDs,
-             identities: AppleMusicTrackIdentityIndex(songs.map(AppleMusicLibraryService.trackIdentity))
-         )
-         managedQueueEntryIDs = Dictionary(uniqueKeysWithValues: zip(entries.map(\.id), entryIDs))
-     }
-
-     private func rememberInstalledManagedQueue(attemptID: UUID) {
-         guard let projection = managedQueueProjection else { return }
-         let nativeEntryIDs = ApplicationMusicPlayer.shared.queue.entries.map(\.id)
-         installedManagedQueue.complete(
-             attemptID: attemptID, songIDs: projection.songIDs, entryIDs: projection.entryIDs,
-             nativeEntryIDs: nativeEntryIDs
-         )
-         #if DEBUG && os(iOS)
-         if PlayerUIUpdateDiagnostics.isEnabled {
-             plog("UIProbe managedQueue installed requested=\(projection.entryIDs.count) accepted=\(nativeEntryIDs.count)")
+         guard entry.title.contains(where: { !$0.isWhitespace }) else { return }
+         // An entry can take a moment to get its song. Believe the second look.
+         guard let last = unlistedEntry, last.entry == entry else {
+             unlistedEntry = (entry, false)
+             return
          }
-         #endif
-     }
-
-     private static func song(in entry: MusicKit.MusicPlayer.Queue.Entry) -> MusicKit.Song? {
-         if case .song(let song) = entry.item { return song }
-         return entry.transientItem as? MusicKit.Song
-     }
-
-     private func managedSongID(
-         for entry: MusicKit.MusicPlayer.Queue.Entry, projection: ManagedQueueProjection
-     ) -> String? {
-         AppleMusicQueueMirrorPolicy.songID(
-             resolvedIdentity: Self.song(in: entry).map(AppleMusicLibraryService.trackIdentity),
-             entryTitle: entry.title, entrySubtitle: entry.subtitle, identities: projection.identities
-         )
-     }
-
-     private func refreshManagedQueueEntryIDs() {
-         guard let projection = managedQueueProjection else { return }
-         let entries = ApplicationMusicPlayer.shared.queue.entries
-         if entries.contains(where: { managedQueueEntryIDs[$0.id] == nil }),
-            let resolved = AppleMusicQueueMirrorPolicy.resolvedEntryIDs(
-             nativeEntryIDs: entries.map(\.id),
-             nativeSongIDs: entries.map { managedSongID(for: $0, projection: projection) },
-             expectedSongIDs: projection.songIDs, queueEntryIDs: projection.entryIDs
-         ) {
-             managedQueueEntryIDs.merge(resolved) { _, new in new }
+         let song: PrimuseKit.Song?
+         if !last.isShown {
+             unlistedEntry = (entry, true)
+             song = songStandingIn(for: entry, artworkURL: artworkURL, in: library)
+         } else {
+             // The index of the library's rows is built on first use and follows a sync with a delay.
+             // Until it knows the song, only the name is shown; ask again on every poll.
+             guard let shown = unlistedNowPlayingSong, AppleMusicLibraryService.isNameOnly(shown),
+                   let row = library.librarySong(namedByEntry: entry.title, subtitle: entry.subtitle) else { return }
+             song = row
          }
-         // currentEntry can resolve before the corresponding entries snapshot.
-         if let current = ApplicationMusicPlayer.shared.queue.currentEntry,
-            managedQueueEntryIDs[current.id] == nil,
-            let entryID = AppleMusicQueueMirrorPolicy.uniqueEntryID(
-                songID: managedSongID(for: current, projection: projection),
-                expectedSongIDs: projection.songIDs, queueEntryIDs: projection.entryIDs
-            ) {
-             managedQueueEntryIDs[current.id] = entryID
-         }
+         if unlistedNowPlayingSong?.id != song?.id { unlistedNowPlayingSong = song }
+         guard let song else { return }
+         nowPlayingRawSongID = nil
+         currentDuration = song.duration
      }
 
      /// Rebuild an edited queue without confusing repeated occurrences in MusicKit.
@@ -1483,27 +1442,28 @@ extension AppleMusicService {
          entryIDs: [UUID],
          currentEntryID: UUID,
          repeatMode: PrimuseKit.RepeatMode,
-         requestID: UUID
+         requestID: UUID,
+         afterNativeTransition: Bool = false
      ) async {
          guard isPlaybackRequestActive(requestID), playbackPhase(for: requestID) == .started,
                !Task.isCancelled, !recoveredWithSingleItem,
                songs.count == entryIDs.count,
                Set(entryIDs).count == entryIDs.count,
                let selectedIndex = entryIDs.firstIndex(of: currentEntryID) else { return }
-         refreshManagedQueueEntryIDs()
+         matchManagedQueue()
          // Queue edits may arrive before the next mirror tick, or after a
          // native advance. Validate against the current native occurrence.
-         guard let current = ApplicationMusicPlayer.shared.queue.currentEntry,
-               managedQueueEntryIDs[current.id] == currentEntryID else { return }
+         guard followedEntryID(of: ApplicationMusicPlayer.shared.queue.currentEntry) == currentEntryID else { return }
          let requestedSongIDs = songs.map { $0.id.rawValue }
          let nativeEntryIDs = ApplicationMusicPlayer.shared.queue.entries.map(\.id)
+         let nativeRepeat = repeatMode == .all && nativeEntryIDs.count != entryIDs.count ? .off : repeatMode
          if managedQueueEdit == nil,
             installedManagedQueue.matches(
                 songIDs: requestedSongIDs,
                 entryIDs: entryIDs,
                 nativeEntryIDs: nativeEntryIDs
             ) == true {
-             setAppleMusicRepeat(repeatMode == .all && nativeEntryIDs.count != entryIDs.count ? .off : repeatMode)
+             setAppleMusicRepeat(nativeRepeat)
              ApplicationMusicPlayer.shared.state.shuffleMode = .off
              #if DEBUG && os(iOS)
              if PlayerUIUpdateDiagnostics.isEnabled {
@@ -1512,9 +1472,12 @@ extension AppleMusicService {
              #endif
              return
          }
+         // The system moving on by itself edits nothing; installing the queue again would interrupt the music.
+         let isUnedited = afterNativeTransition && installedManagedQueue.holds(
+             songIDs: requestedSongIDs, entryIDs: entryIDs, nativeCount: nativeEntryIDs.count)
          if managedQueueEdit == nil,
-            ApplicationMusicPlayer.shared.queue.entries.map({ managedQueueEntryIDs[$0.id] }) == entryIDs {
-             setAppleMusicRepeat(repeatMode)
+            isUnedited || nativeEntryIDs.map({ queueFollower?.entryID(ofNative: $0) }) == entryIDs {
+             setAppleMusicRepeat(nativeRepeat)
              ApplicationMusicPlayer.shared.state.shuffleMode = .off
              let installationID = installedManagedQueue.begin()
              installedManagedQueue.complete(
@@ -1539,66 +1502,50 @@ extension AppleMusicService {
              return managedQueueEdit?.intent
          }
          let entries = songs.map { MusicKit.MusicPlayer.Queue.Entry($0) }
-         setManagedQueueProjection(songs: songs, entryIDs: entryIDs, entries: entries)
+         setManagedQueue(songs: songs, entryIDs: entryIDs, entries: entries, startingAt: selectedIndex)
          let installationID = installedManagedQueue.begin()
          plog("Apple Music managed queue replace count=\(entryIDs.count) native=\(nativeEntryIDs.count) targetIndex=\(selectedIndex) playing=\(initialIntent.shouldPlay)")
          player.queue = ApplicationMusicPlayer.Queue(entries, startingAt: entries[selectedIndex])
          var reachedPlay = false
          do {
              try await ApplicationMusicPlayer.shared.prepareToPlay()
+             guard activeIntent() != nil else { return }
+             // Leaving without an entry would keep the music stopped, so go on even when none can be named.
+             let selected = await matchInstalledQueue { activeIntent() != nil }
              guard let intent = activeIntent() else { return }
-             refreshManagedQueueEntryIDs()
-             guard let selected = player.queue.entries.first(where: {
-                 managedQueueEntryIDs[$0.id] == currentEntryID
-             }) else { return }
-             if player.queue.currentEntry?.id != selected.id {
+             if let selected, player.queue.currentEntry?.id != selected.id {
                  guard player.state.playbackStatus != .playing else { return }
                  player.queue.currentEntry = selected
              }
              nowPlayingQueueEntryID = currentEntryID
-             lastObservedEntryID = selected.id
+             if let selected { lastObservedEntryID = selected.id }
              setAppleMusicRepeat(repeatMode)
              player.state.shuffleMode = .off
              if intent.shouldPlay {
                  reachedPlay = true
                  try await ApplicationMusicPlayer.shared.play()
-                 guard let latest = activeIntent(), let active = player.queue.currentEntry,
-                       managedQueueEntryIDs[active.id] == currentEntryID else { return }
+                 // A pause that came in meanwhile counts whatever entry plays now.
+                 guard let latest = activeIntent() else { return }
                  if !latest.shouldPlay, player.state.playbackStatus == .playing { player.pause() }
              } else if player.state.playbackStatus != .interrupted {
                  player.pause()
              }
              // The mirror is suspended during the edit, but an explicit seek
              // still updates this value and takes precedence over the snapshot.
-             guard let active = player.queue.currentEntry, managedQueueEntryIDs[active.id] == currentEntryID else { return }
+             guard followedEntryID(of: player.queue.currentEntry) == currentEntryID else { return }
              player.playbackTime = currentPlaybackTime
              rememberInstalledManagedQueue(attemptID: installationID)
              queueRebuildPolicy.recordInstalled(requestID: requestID)
          } catch {
              guard let intent = activeIntent() else { return }
+             if !intent.shouldPlay, player.state.playbackStatus == .playing { player.pause() }
              if reachedPlay || player.state.playbackStatus == .playing, let active = player.queue.currentEntry,
-                managedQueueEntryIDs[active.id] != currentEntryID { return }
+                followedEntryID(of: active) != currentEntryID { return }
              let failure: QueueStartFailure = reachedPlay ? .playing(error) : .preparing(error)
              logQueueStartFailure(failure, context: "queue edit")
              // The replaced queue is gone either way; MusicKit keeps failing until one is installed again.
              handleLostQueue(failure, requestID: requestID, position: currentPlaybackTime, trigger: intent.trigger)
          }
-     }
-
-     func retainCurrentManagedQueueEntry() {
-         installedManagedQueue.reset()
-         refreshManagedQueueEntryIDs()
-         guard let current = ApplicationMusicPlayer.shared.queue.currentEntry,
-               let entryID = managedQueueEntryIDs[current.id],
-               let projection = managedQueueProjection,
-               let index = projection.entryIDs.firstIndex(of: entryID) else { return }
-         managedQueueProjection = ManagedQueueProjection(
-             songs: [projection.songs[index]],
-             songIDs: [projection.songIDs[index]], entryIDs: [entryID], identities: projection.identities
-         )
-         managedQueueEntryIDs = [current.id: entryID]
-         ApplicationMusicPlayer.shared.queue.entries = [current]
-         prepareForPrimuseManagedQueue()
      }
 
      /// Primuse supplies the already ordered segment; MusicKit must not

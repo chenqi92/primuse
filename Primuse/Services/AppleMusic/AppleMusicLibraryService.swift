@@ -49,7 +49,7 @@ final class AppleMusicLibraryService {
     private(set) var lastSyncAt: Date?
     private(set) var syncHistory: AppleMusicLibrarySyncHistory
 
-    private let library: MusicLibrary
+    let library: MusicLibrary
     private let appleMusic: AppleMusicService
     @ObservationIgnored private let defaults: UserDefaults
     private var syncTask: Task<Void, Never>?
@@ -80,7 +80,7 @@ final class AppleMusicLibraryService {
     /// relationship without JSON-decoding every library song again.
     private var canonicalLibraryTrackIdentityIndex = AppleMusicTrackIdentityIndex()
     /// 同一套索引，但建自曲库里存着的行。
-    @ObservationIgnored private let libraryRows = AppleMusicLibraryRowIndex()
+    @ObservationIgnored let libraryRows = AppleMusicLibraryRowIndex()
     /// MusicKit artwork objects cannot be reconstructed from their persisted
     /// `musicKit://` URL. Keep the official playlist artwork beside the song
     /// cache so the shared playlist resolver can render it with ArtworkImage.
@@ -635,7 +635,7 @@ extension AppleMusicLibraryService {
         plog("Apple Music managed queue started requested=\(resolved.songs.count) items=\(ApplicationMusicPlayer.shared.queue.entries.count) selected=\(resolved.startIndex)")
     }
 
-    func updateManagedQueue(_ queue: ManagedQueue, requestID: UUID) async {
+    func updateManagedQueue(_ queue: ManagedQueue, requestID: UUID, afterNativeTransition: Bool = false) async {
         guard let resolved = await resolveManagedQueue(queue, requestID: requestID),
               !Task.isCancelled else { return }
         await appleMusic.updateManagedQueue(
@@ -643,7 +643,7 @@ extension AppleMusicLibraryService {
             entryIDs: resolved.entryIDs,
             currentEntryID: queue.entries[queue.startIndex].id,
             repeatMode: resolved.repeatMode,
-            requestID: requestID
+            requestID: requestID, afterNativeTransition: afterNativeTransition
         )
     }
 
@@ -848,7 +848,7 @@ extension AppleMusicLibraryService {
     /// cache and render the official artwork instead of a gray placeholder.
     func musicKitSong(amID: String) async -> MusicKit.Song? {
         if let cached = songCache[amID] { return cached }
-        guard appleMusic.authState == .authorized else { return nil }
+        guard !amID.isEmpty, appleMusic.authState == .authorized else { return nil }
 
         let useLibrary = AppleMusicItemLookupPolicy.shouldUseUserLibrary(
             itemID: amID,

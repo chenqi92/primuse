@@ -197,6 +197,14 @@ extension AppleMusicLibraryRowIndex {
         return index.canonicalID(for: identity)
     }
 
+    /// 系统播放器只给了歌名和副标题时查:副标题可能是歌手、「歌手 — 专辑」,也可能没有。只剩一首对得上才算。
+    func rowID(named title: String, subtitle: String?, in library: MusicLibrary) -> String? {
+        _ = revision
+        refresh(in: library)
+        let found = index.plausibleIDs(for: AppleMusicTrackIdentity(itemID: "", title: title, artist: subtitle))
+        return found.agrees && found.ids.count == 1 ? found.ids.first : nil
+    }
+
     /// 查不到时等索引跟上曲库再查一次:用户点了喜欢、刮削,不能因为索引落后就当曲库里没有这首。
     func settledRowID(for identity: AppleMusicTrackIdentity, in library: MusicLibrary) async -> String? {
         // 正在跑的那一趟可能起步早于最近的改动,落空时再等一趟。

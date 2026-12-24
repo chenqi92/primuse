@@ -159,6 +159,26 @@ extension AppleMusicLibraryService {
         )
     }
 
+    /// 系统播放器正在放、却只给了歌名和副标题的条目:曲库里有这一首就用那一行,没有就照系统给的
+    /// 显示(见 `isNameOnly`)。
+    func song(namedByEntry title: String, subtitle: String?, artworkURL: @autoclosure () -> String?) -> PrimuseKit.Song {
+        librarySong(namedByEntry: title, subtitle: subtitle) ?? PrimuseKit.Song(
+            id: Self.hashSongID(sourceID: Self.systemSourceID, path: "entry:\(title)\n\(subtitle ?? "")"),
+            title: title, artistName: subtitle, fileFormat: .aac, filePath: "",
+            sourceID: Self.systemSourceID, coverArtFileName: artworkURL()
+        )
+    }
+
+    /// 曲库里叫这个名字的那一行。索引第一次用到才开始建,建好之前答不上来,过一会儿再问。
+    func librarySong(namedByEntry title: String, subtitle: String?) -> PrimuseKit.Song? {
+        libraryRows.rowID(named: title, subtitle: subtitle, in: library).flatMap { library.song(id: $0) }
+    }
+
+    /// 只有系统给的歌名、没有 MusicKit ID 的条目:能显示,不能播放,也不在曲库和队列里。
+    nonisolated static func isNameOnly(_ song: PrimuseKit.Song) -> Bool {
+        song.sourceID == systemSourceID && song.filePath.isEmpty
+    }
+
     /// 一个 MusicKit 条目投影成 Primuse 歌曲后的 ID(和 `toPrimuseSong` 同一算法)。
     nonisolated static func primuseSongID(forItemID itemID: String) -> String {
         hashSongID(sourceID: systemSourceID, path: itemID)

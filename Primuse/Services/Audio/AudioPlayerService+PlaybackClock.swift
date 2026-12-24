@@ -369,7 +369,7 @@ extension AudioPlayerService {
         if stopForTrackEndIfNeeded() { return }
         switch repeatMode {
         case .one:
-            if let song = currentSong, isSongAvailableForNewPlayback(song) {
+            if let song = currentSong.map({ queueRow(behind: $0)?.song ?? $0 }), isSongAvailableForNewPlayback(song) {
                 await play(song: song)
             } else if advanceToNextIndex(respectsRepeatOne: false) {
                 await play(song: queueEntries[currentIndex].song)

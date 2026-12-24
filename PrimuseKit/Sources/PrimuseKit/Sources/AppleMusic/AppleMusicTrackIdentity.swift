@@ -131,6 +131,37 @@ public struct AppleMusicTrackIdentityIndex: Sendable {
         return best.itemID
     }
 
+    /// Every canonical item `playback` can stand for, for a caller that can
+    /// tell them apart by their place in a queue. `canonicalID(for:)` answers
+    /// only when one item wins. `agrees` is false when the title is all that
+    /// matches and the artists differ.
+    public func plausibleIDs(for playback: AppleMusicTrackIdentity) -> (ids: Set<String>, agrees: Bool) {
+        var exact = Set<String>()
+        for playbackID in playback.alternateIDs.union([playback.itemID]) {
+            exact.formUnion(canonicalIDsByMusicItemID[playbackID] ?? [])
+        }
+        if !exact.isEmpty { return (exact, true) }
+
+        let title = Self.normalize(playback.title)
+        guard !title.isEmpty, let sameTitle = canonicalIDsByNormalizedTitle[title] else { return ([], false) }
+        let artist = Self.normalize(playback.artist)
+        let album = Self.normalize(playback.album)
+        // The system can add the album to the artist line or leave it empty.
+        let scores = sameTitle.compactMap { id -> (id: String, score: Int)? in
+            guard let candidate = candidatesByItemID[id] else { return nil }
+            let other = candidate.normalizedArtist
+            guard artist.isEmpty || other.isEmpty || artist.contains(other) || other.contains(artist) else {
+                return nil
+            }
+            return (id, Self.metadataScore(
+                playbackArtist: artist, playbackAlbum: album,
+                playbackDuration: playback.duration, candidate: candidate
+            ))
+        }
+        guard let best = scores.map(\.score).max() else { return (sameTitle, false) }
+        return (Set(scores.filter { $0.score == best }.map(\.id)), true)
+    }
+
     private mutating func removeIndexReferences(for candidate: Candidate) {
         let canonicalID = candidate.identity.itemID
         for musicItemID in candidate.identity.alternateIDs.union([canonicalID]) {

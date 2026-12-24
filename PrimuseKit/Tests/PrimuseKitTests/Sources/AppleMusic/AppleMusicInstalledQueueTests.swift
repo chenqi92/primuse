@@ -56,6 +56,23 @@ struct AppleMusicInstalledQueueTests {
         }
     }
 
+    @Test("Moving to the next song never installs an unchanged queue again")
+    func followingKeepsTheInstalledQueue() {
+        let ids = [UUID(), UUID(), UUID()]
+        var cache = AppleMusicQueueInstallationCache()
+        cache.complete(attemptID: cache.begin(), songIDs: ["a", "b", "a"], entryIDs: ids, nativeEntryIDs: ["n1", "n2", "n3"])
+        // MusicKit renumbered an entry while it moved on.
+        #expect(!cache.matches(songIDs: ["a", "b", "a"], entryIDs: ids, nativeEntryIDs: ["n1", "r2", "n3"]))
+        #expect(cache.holds(songIDs: ["a", "b", "a"], entryIDs: ids, nativeCount: 3))
+        // A shortened queue, another row or another order still has to be installed.
+        #expect(!cache.holds(songIDs: ["a", "b", "a"], entryIDs: ids, nativeCount: 2))
+        #expect(!cache.holds(songIDs: ["a", "c", "a"], entryIDs: ids, nativeCount: 3))
+        #expect(!cache.holds(songIDs: ["a", "b", "a"], entryIDs: ids.reversed(), nativeCount: 3))
+        #expect(!cache.holds(songIDs: ["a", "b"], entryIDs: Array(ids.prefix(2)), nativeCount: 3))
+        cache.begin()
+        #expect(!cache.holds(songIDs: ["a", "b", "a"], entryIDs: ids, nativeCount: 3))
+    }
+
     @Test("Incomplete or duplicate occurrence identities cannot become an installed queue")
     func rejectsInvalidInstallation() {
         let id = UUID()

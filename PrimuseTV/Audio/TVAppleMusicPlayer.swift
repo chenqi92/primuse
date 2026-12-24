@@ -44,6 +44,9 @@ final class TVAppleMusicPlayer {
     private var mirrorTask: Task<Void, Never>?
     private(set) var activeItemID: String?
     private var activeDuration: TimeInterval = 0
+    /// 交给系统播放器的那串曲目和从哪首开始,条目没带歌时靠它认出放到了哪首。
+    private var queued: (songs: [MusicKit.Song], start: Int) = ([], 0)
+    private var queueFollower: AppleMusicQueueFollower?
 
     var authorizationState: AppleMusicAuthorizationState {
         Self.map(MusicAuthorization.currentStatus)
@@ -239,6 +242,8 @@ final class TVAppleMusicPlayer {
         }
         do {
             try await ApplicationMusicPlayer.shared.queue.insert(songs, position: .tail)
+            queued.songs += songs
+            queueFollower = nil
             plog("♾️ Apple Music TV continuation appended \(songs.count) songs after '\(seed.title)'")
         } catch {
             plog("⚠️Apple Music TV continuation insert failed: \(error.localizedDescription)")
@@ -407,6 +412,8 @@ final class TVAppleMusicPlayer {
                                 autoPlay: Bool, canContinue: () -> Bool) async throws {
         try checkCurrent(canContinue)
         let player = ApplicationMusicPlayer.shared
+        queued = (songs, startIndex)
+        queueFollower = nil
         player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: songs[startIndex])
         do {
             try await player.prepareToPlay()
@@ -531,6 +538,8 @@ final class TVAppleMusicPlayer {
         mirrorTask = nil
         activeItemID = nil
         activeDuration = 0
+        queued = ([], 0)
+        queueFollower = nil
         let player = ApplicationMusicPlayer.shared
         player.stop()
         player.queue = ApplicationMusicPlayer.Queue()
@@ -553,19 +562,7 @@ final class TVAppleMusicPlayer {
                 let player = ApplicationMusicPlayer.shared
                 let isPlaying = player.state.playbackStatus == .playing
                 let time = player.playbackTime
-                let song: Tick.SongInfo?
-                if let entry = player.queue.currentEntry, case .song(let current) = entry.item {
-                    song = Tick.SongInfo(
-                        id: current.id.rawValue,
-                        title: current.title,
-                        artist: current.artistName,
-                        album: current.albumTitle ?? "",
-                        duration: current.duration,
-                        artworkURL: current.artwork?.url(width: 800, height: 800)?.absoluteString
-                    )
-                } else {
-                    song = nil
-                }
+                let song = self.songInfo(for: player.queue.currentEntry)
                 if let song {
                     if let observedItemID, observedItemID != song.id {
                         sawPlayback = false
@@ -615,6 +612,59 @@ final class TVAppleMusicPlayer {
     func stopMirroring() {
         mirrorTask?.cancel()
         mirrorTask = nil
+    }
+
+    /// 正在放的是哪首。条目可能只有歌名没有歌:先在交给系统的那串曲目里认,认不出就照系统
+    /// 显示的来,不能让画面停在上一首。单曲没有「下一首」,保持起播时的显示。
+    private func songInfo(for entry: MusicKit.MusicPlayer.Queue.Entry?) -> Tick.SongInfo? {
+        guard let entry else { return nil }
+        if case .song(let song) = entry.item { return Self.songInfo(song) }
+        guard queued.songs.count > 1 else { return nil }
+        if queueFollower == nil {
+            queueFollower = AppleMusicQueueFollower(
+                songs: queued.songs.map(Self.identity), entryIDs: queued.songs.map { _ in UUID() },
+                nativeEntryIDs: [], startingAt: queued.start
+            )
+        }
+        let entries = Array(ApplicationMusicPlayer.shared.queue.entries)
+        queueFollower?.matchQueue(nativeIDs: entries.map(\.id), isPoll: true) { Self.described(entries[$0]) }
+        switch queueFollower?.follow(entry.id, among: entries.map(\.id), entry: { Self.described(entry) }) {
+        case .row(let row) where queued.songs.indices.contains(row):
+            return Self.songInfo(queued.songs[row])
+        case .unlisted:
+            return Tick.SongInfo(
+                id: "entry:\(entry.title)\n\(entry.subtitle ?? "")", title: entry.title, artist: entry.subtitle ?? "",
+                album: "", duration: nil, artworkURL: entry.artwork?.url(width: 800, height: 800)?.absoluteString
+            )
+        default:
+            return nil
+        }
+    }
+
+    private static func songInfo(_ song: MusicKit.Song) -> Tick.SongInfo {
+        Tick.SongInfo(
+            id: song.id.rawValue,
+            title: song.title,
+            artist: song.artistName,
+            album: song.albumTitle ?? "",
+            duration: song.duration,
+            artworkURL: song.artwork?.url(width: 800, height: 800)?.absoluteString
+        )
+    }
+
+    private static func identity(_ song: MusicKit.Song) -> AppleMusicTrackIdentity {
+        AppleMusicTrackIdentity(
+            itemID: song.id.rawValue, title: song.title, artist: song.artistName,
+            album: song.albumTitle, duration: song.duration
+        )
+    }
+
+    private static func described(_ entry: MusicKit.MusicPlayer.Queue.Entry) -> AppleMusicQueueFollower.Entry {
+        var song = entry.transientItem as? MusicKit.Song
+        if case .song(let resolved) = entry.item { song = resolved }
+        return AppleMusicQueueFollower.Entry(
+            id: entry.id, song: song.map(identity), title: entry.title, subtitle: entry.subtitle
+        )
     }
 
     private static func map(_ status: MusicAuthorization.Status) -> AppleMusicAuthorizationState {

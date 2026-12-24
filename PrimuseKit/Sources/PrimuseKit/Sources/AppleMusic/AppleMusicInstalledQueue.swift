@@ -24,6 +24,15 @@ public struct AppleMusicInstalledQueue: Sendable {
             && self.entryIDs == entryIDs
             && self.songIDs == songIDs
     }
+
+    /// The same rows, with as many entries as MusicKit accepted. After the
+    /// system moved on by itself nothing was edited, so entries it renumbered
+    /// meanwhile are no reason to install the queue again and interrupt it.
+    public func holds(songIDs: [String], entryIDs: [UUID], nativeCount: Int) -> Bool {
+        nativeCount == nativeEntryIDs.count
+            && self.entryIDs == entryIDs
+            && self.songIDs == songIDs
+    }
 }
 
 public struct AppleMusicQueueInstallationCache: Sendable {
@@ -52,6 +61,10 @@ public struct AppleMusicQueueInstallationCache: Sendable {
 
     public func matches(songIDs: [String], entryIDs: [UUID], nativeEntryIDs: [String]) -> Bool {
         installed?.matches(songIDs: songIDs, entryIDs: entryIDs, nativeEntryIDs: nativeEntryIDs) == true
+    }
+
+    public func holds(songIDs: [String], entryIDs: [UUID], nativeCount: Int) -> Bool {
+        installed?.holds(songIDs: songIDs, entryIDs: entryIDs, nativeCount: nativeCount) == true
     }
 }
 

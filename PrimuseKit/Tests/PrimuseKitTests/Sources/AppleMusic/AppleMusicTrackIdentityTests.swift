@@ -138,6 +138,34 @@ struct AppleMusicTrackIdentityTests {
         #expect(identityIndex.canonicalID(for: second) == second.itemID)
     }
 
+    @Test("Every song a name can stand for is offered, narrowed by what else is known")
+    func offersPlausibleSongs() {
+        let studio = AppleMusicTrackIdentity(
+            itemID: "i.studio", alternateIDs: ["501"], title: "Tin Kite", artist: "Lantern Choir",
+            album: "Harbour", duration: 210
+        )
+        let live = AppleMusicTrackIdentity(
+            itemID: "i.live", title: "Tin Kite", artist: "Lantern Choir", album: "Live at the Pier", duration: 246
+        )
+        let index = AppleMusicTrackIdentityIndex([studio, live])
+        func plausible(_ playback: AppleMusicTrackIdentity) -> (ids: Set<String>, agrees: Bool) {
+            index.plausibleIDs(for: playback)
+        }
+        // An identifier settles it whatever the entry is called.
+        let byID = plausible(.init(itemID: "501", title: "Another name"))
+        #expect(byID.ids == ["i.studio"] && byID.agrees)
+        // The system may show the artist alone, with the album, or nothing.
+        for subtitle in ["Lantern Choir", "Lantern Choir — Harbour", nil] {
+            let byName = plausible(.init(itemID: "", title: "tin kite", artist: subtitle))
+            #expect(byName.ids == ["i.studio", "i.live"] && byName.agrees)
+        }
+        let byLength = plausible(.init(itemID: "777", title: "Tin Kite", artist: "Lantern Choir", duration: 245.5))
+        #expect(byLength.ids == ["i.live"])
+        let cover = plausible(.init(itemID: "", title: "Tin Kite", artist: "North Pier"))
+        #expect(cover.ids.count == 2 && !cover.agrees)
+        #expect(plausible(.init(itemID: "", title: "Salt Road", artist: "Lantern Choir")).ids.isEmpty)
+    }
+
     @Test("Updating one identity removes stale ID and metadata references")
     func upsertInvalidatesPreviousReferences() {
         let previous = AppleMusicTrackIdentity(

@@ -662,8 +662,7 @@ final class AudioPlayerService {
     private var appleMusicMirrorGeneration: UInt64 = 0
     @ObservationIgnored var carPlayMusicClock: CarPlayMusicClock?
     private var rescuedAppleMusicLyricsAliases: Set<String> = []
-    /// 托管队列下 MusicKit 当前 entry 查不到对应队列行时记一次。镜像因此
-    /// 两条分支都不收养, currentSong 会停在上一首 —— 每次跃迁只打一行。
+    /// 托管队列下 MusicKit 当前 entry 查不到对应队列行时记一次, 每次跃迁只打一行。
     @ObservationIgnored private var didLogUnmappedAppleMusicEntry = false
     /// 镜像里正在记的这次 Apple Music 播放, 见 `recordAppleMusicListening`。
     @ObservationIgnored private var appleMusicListening: AppleMusicListeningPolicy.Progress?
@@ -5871,7 +5870,7 @@ extension AudioPlayerService {
         return .init(entries: indices.map { queueEntries[$0] }, startIndex: startIndex, repeatMode: nativeRepeat)
     }
 
-    func synchronizeAppleMusicQueue() {
+    func synchronizeAppleMusicQueue(afterNativeTransition: Bool = false) {
         appleMusicQueueUpdateTask?.cancel()
         appleMusicQueueUpdateTask = nil
         if isPrimuseManagingAppleMusicQueue, queueEntries.isEmpty {
@@ -5886,7 +5885,8 @@ extension AudioPlayerService {
             return
         }
         appleMusicQueueUpdateTask = Task { @MainActor in
-            await AppServices.shared.appleMusicLibrary.updateManagedQueue(projection, requestID: requestID)
+            await AppServices.shared.appleMusicLibrary.updateManagedQueue(
+                projection, requestID: requestID, afterNativeTransition: afterNativeTransition)
         }
     }
 
@@ -6017,6 +6017,7 @@ extension AudioPlayerService {
                  _ = am.nowPlayingSong?.id
                  _ = am.nowPlayingRawSongID
                  _ = am.nowPlayingQueueEntryID
+                 _ = am.unlistedNowPlayingSong?.id
                  _ = am.isAppleMusicPlaying
                  _ = am.currentPlaybackTime
                  _ = am.currentDuration
@@ -6116,29 +6117,23 @@ extension AudioPlayerService {
              updateNowPlayingArtworkIfNeeded()
              updatePlaybackState()
              didPublishNowPlayingSnapshot = true
-             synchronizeAppleMusicQueue()
+             synchronizeAppleMusicQueue(afterNativeTransition: true)
              plog("Apple Music native transition adopted index=\(index) queueCount=\(queueEntries.count)")
          }
          // 托管标记为真, 但 MusicKit 当前 entry 查不到队列行。段落投影为空时
          // 起播会退回不带 entry 映射的队列(见 playAppleMusicSong), 此后系统
          // 自己换的歌上面那段收养不了, 下面的原生分支又被托管标记挡住 ——
-         // currentSong 就停在上一首, 而声音已经换了。这种时候按歌曲身份收养。
+         // currentSong 就停在上一首, 而声音已经换了。这种时候按歌曲身份收养,
+         // 连歌都没给的条目按系统显示的歌名收养。
          let managedEntryIsMapped = am.nowPlayingQueueEntryID
              .map { entryID in queueEntries.contains { $0.id == entryID } } ?? false
          let managedQueueLostEntryMapping = isPrimuseManagingAppleMusicQueue && !managedEntryIsMapped
-         if managedQueueLostEntryMapping {
-             if !didLogUnmappedAppleMusicEntry {
-                 didLogUnmappedAppleMusicEntry = true
-                 plog(
-                     "⚠️ Apple Music managed entry unmapped "
-                         + "entry=\(am.nowPlayingQueueEntryID?.uuidString.prefix(8) ?? "nil") "
-                         + "queueCount=\(queueEntries.count) index=\(currentIndex)"
-                 )
-             }
-         } else {
-             didLogUnmappedAppleMusicEntry = false
+         if managedQueueLostEntryMapping, !didLogUnmappedAppleMusicEntry {
+             plog("⚠️ Apple Music managed entry unmapped entry=\(am.nowPlayingQueueEntryID?.uuidString.prefix(8) ?? "nil") "
+                 + "queueCount=\(queueEntries.count) index=\(currentIndex)")
          }
-         let pSong = AppServices.shared.appleMusicLibrary.canonicalPrimuseSong(for: nps)
+         didLogUnmappedAppleMusicEntry = managedQueueLostEntryMapping
+         let pSong = am.unlistedNowPlayingSong ?? AppServices.shared.appleMusicLibrary.canonicalPrimuseSong(for: nps)
          if let rawSongID = am.nowPlayingRawSongID, rawSongID != pSong.id {
              let aliasKey = "\(rawSongID)→\(pSong.id)"
              if rescuedAppleMusicLyricsAliases.insert(aliasKey).inserted {
@@ -6154,6 +6149,7 @@ extension AudioPlayerService {
          if !isPrimuseManagingAppleMusicQueue || managedQueueLostEntryMapping,
             pSong.id != currentSong?.id {
              currentSong = pSong
+             duration = pSong.duration
              isAtTrackEnd = false
              didAdoptNativeSong = true
              // 失去映射的托管队列仍是 Primuse 自己的队列: 这首歌在队列里只

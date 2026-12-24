@@ -472,11 +472,11 @@ extension AudioPlayerService {
     }
 
     func rememberCurrentMusicQueue(outgoing: Song? = nil) {
-        guard remembersMusicQueue, let song = outgoing ?? currentSong,
-              listeningSpace(of: song) == .music,
+        guard remembersMusicQueue, let shown = outgoing ?? currentSong else { return }
+        let (song, time, _) = queuePlace(for: shown)
+        guard listeningSpace(of: song) == .music,
               queueEntries.indices.contains(currentIndex),
               queueEntries[currentIndex].song.id == song.id else { return }
-        let time = isPlaying ? interpolatedTime() : currentTime
         let snapshot = PlaybackSessionSnapshot(
             queueSongIDs: queueEntries.map(\.song.id), currentSongID: song.id,
             currentIndex: currentIndex, currentTime: max(0, time.isFinite ? time : 0),
@@ -880,7 +880,7 @@ final class QueueBookmarkStore {
 
 extension AudioPlayerService {
     var canBookmarkCurrentQueue: Bool {
-        guard let song = currentSong, listeningSpace(of: song) == .music,
+        guard let song = currentSong.map({ queueRow(behind: $0)?.song ?? $0 }), listeningSpace(of: song) == .music,
               queueEntries.indices.contains(currentIndex) else { return false }
         return queueEntries[currentIndex].song.id == song.id
     }
@@ -891,17 +891,17 @@ extension AudioPlayerService {
         let requestedQueue = queueIdentity
         await queueBookmarkStore.whenReady()
         guard requestedQueue == queueIdentity, canBookmarkCurrentQueue,
-              !queueBookmarkStore.isBusy, let song = currentSong else { return }
+              !queueBookmarkStore.isBusy, let shown = currentSong else { return }
         do {
             if isCurrentQueueBookmarked {
                 try await queueBookmarkStore.remove(id: queueIdentity)
                 return
             }
-            let time = isPlaying ? interpolatedTime() : currentTime
+            let (song, time, length) = queuePlace(for: shown)
             let snapshot = PlaybackSessionSnapshot(
                 queueSongIDs: queueEntries.map(\.song.id), currentSongID: song.id,
                 currentIndex: currentIndex, currentTime: max(0, time.isFinite ? time : 0),
-                duration: duration, wasPlaying: false, shuffleEnabled: shuffleEnabled,
+                duration: length, wasPlaying: false, shuffleEnabled: shuffleEnabled,
                 shuffledIndices: shuffleEnabled ? shuffledIndices : [],
                 shufflePosition: shuffleEnabled ? (shuffleAnchorPosition ?? shufflePosition) : 0,
                 pendingNextShuffleIndices: pendingNextShuffleIndices, repeatMode: repeatMode,

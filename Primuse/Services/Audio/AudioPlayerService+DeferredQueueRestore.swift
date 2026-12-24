@@ -307,7 +307,9 @@ extension AudioPlayerService {
         }
     }
 
-    func deferredPersistSessionSnapshotOverride(currentSong song: Song) -> PlaybackSessionSnapshot? {
+    func deferredPersistSessionSnapshotOverride(
+        song: Song, time: TimeInterval, duration: TimeInterval
+    ) -> PlaybackSessionSnapshot? {
         let playerKey = ObjectIdentifier(self)
         guard let active = DeferredQueueRestoreState.activeByPlayer[playerKey] else { return nil }
         guard active.generation == queueGeneration,
@@ -328,8 +330,7 @@ extension AudioPlayerService {
                 snapshot.shufflePosition = mappedPos
             }
         }
-        let progress = isPlaying ? interpolatedTime() : currentTime
-        snapshot.currentTime = progress
+        snapshot.currentTime = time
         snapshot.duration = duration
         snapshot.wasPlaying = isPlaying
         snapshot.shuffleEnabled = shuffleEnabled

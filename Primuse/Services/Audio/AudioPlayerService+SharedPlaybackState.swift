@@ -462,7 +462,7 @@ extension AudioPlayerService {
             }
         }
         guard !isRestoringPlaybackSession, !isPlayingDebugFixture else { return }
-        guard let song = currentSong else {
+        guard let shown = currentSong else {
             guard clearWhenEmpty else { return }
             guard playbackSessionRestoreLifecycle.permitsEmptySessionClear else {
                 // During launch, scene activation publishes an empty player
@@ -475,7 +475,8 @@ extension AudioPlayerService {
             didDrainSynchronously = flushImmediately
             return
         }
-        if let overrideSnapshot = deferredPersistSessionSnapshotOverride(currentSong: song) {
+        let (song, progress, length) = queuePlace(for: shown)
+        if let overrideSnapshot = deferredPersistSessionSnapshotOverride(song: song, time: progress, duration: length) {
             submitPlaybackSessionPersistence(
                 .save(overrideSnapshot),
                 flushImmediately: flushImmediately,
@@ -516,13 +517,12 @@ extension AudioPlayerService {
             podcastQueue.append(song)
         }
 
-        let progress = isPlaying ? interpolatedTime() : currentTime
         let snapshot = PlaybackSessionSnapshot(
             queueSongIDs: snapshotQueueIDs,
             currentSongID: song.id,
             currentIndex: snapshotCurrentIndex,
             currentTime: isLiveRadio ? 0 : progress,
-            duration: isLiveRadio ? 0 : duration,
+            duration: isLiveRadio ? 0 : length,
             wasPlaying: isPlaying,
             shuffleEnabled: shuffleEnabled,
             shuffledIndices: snapshotShuffleOrder,

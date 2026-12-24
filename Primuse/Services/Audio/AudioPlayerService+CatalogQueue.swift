@@ -319,7 +319,7 @@ extension AudioPlayerService {
 
 extension AudioPlayerService {
     /// 队列里曲库没有的歌另存一份,冷启动恢复会话时才找得回来:Apple Music 目录曲,
-    /// 服务器专辑页和在线搜索里还没入库的歌。播客另有自己的一份,DLNA 投来的不留。
+    /// 服务器专辑页和在线搜索里还没入库的歌。播客另有自己的一份,DLNA 投来的、只有歌名放不了的不留。
     func rememberSongsOutsideLibrary(current: Song) {
         let isQueued = queueEntries.indices.contains(currentIndex)
         var songs: [Song] = isQueued && queueEntries[currentIndex].song.id == current.id ? [] : [current]
@@ -327,7 +327,7 @@ extension AudioPlayerService {
         let start = isQueued ? currentIndex - currentIndex % 100 : 0
         songs += queueEntries[start...].map(\.song)
         songs += queueEntries[..<start].map(\.song)
-        songs.removeAll { isExternalURLItem($0) }
+        songs.removeAll { isExternalURLItem($0) || AppleMusicLibraryService.isNameOnly($0) }
         let lookup = library?.lookupOutsideTheModel
         // 曲库此刻答不上来:整条都是 Apple Music 的照存;混着别的就不动原来那份,等下一次存会话时再问。
         if lookup == nil, songs.contains(where: { $0.sourceID != AppleMusicLibraryIdentity.sourceID }) { return }

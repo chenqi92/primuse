@@ -2514,8 +2514,8 @@ extension AudioPlayerService {
             sourceIDs.contains(song.sourceID)
                 && !PodcastPlaybackSong.isEpisode(song)
                 && !isRadioPlaybackSong(song)
-                && !(song.sourceID == AppleMusicLibraryIdentity.sourceID
-                     && AppleMusicLibraryService.isCatalogItemID(song.filePath))
+                && !AppleMusicLibraryService.isNameOnly(song)
+                && !(song.sourceID == AppleMusicLibraryIdentity.sourceID && AppleMusicLibraryService.isCatalogItemID(song.filePath))
         }
 
         // 哪些已经不在曲库里按批问,批与批之间让出主线程(续接名单可以是整个曲库,原来逐首在主线程上查);
