@@ -125,7 +125,7 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
         if chosen.count != window.count { libraryMoved = true }
         let expansion = try await client.expandedCatalogItems(for: chosen)
         try catalogLayout?.unreadRun.note(expansion)
-        noteUnread(expansion, among: chosen)
+        noteUnread(expansion, among: chosen, in: library)
         var songs: [ConnectorScannedSong] = []
         for row in chosen {
             guard let item = row.needsExpandedFetch ? expansion.items[row.id] : row else { continue }
@@ -148,11 +148,9 @@ extension AudiobookshelfSource: ResumablePagedSongCatalogConnector {
     }
 
     /// 服务端给不出来的书:记下来,扫描完告诉用户是哪几本。日志只写条目 id 的开头和错误种类。
-    private func noteUnread(_ expansion: AudiobookshelfExpansion, among rows: [AudiobookshelfCatalogItem]) {
-        guard !expansion.unreadIDs.isEmpty else { return }
-        let unread = Set(expansion.unreadIDs)
-        let books = rows.filter { unread.contains($0.id) }
-            .map { AudiobookshelfUnreadBooks.Book(id: $0.id, title: $0.title) }
+    private func noteUnread(_ expansion: AudiobookshelfExpansion, among rows: [AudiobookshelfCatalogItem], in library: AudiobookshelfLibrary) {
+        let books = expansion.unreadBooks(among: rows, in: library)
+        guard !books.isEmpty else { return }
         unreadBooks.add(books)
         let items = books.prefix(8).map { String($0.id.prefix(8)) }.joined(separator: ",")
         plog("⚠️ abs skipped \(books.count) unreadable item(s) reason=\(expansion.unreadReason) items=\(items)")

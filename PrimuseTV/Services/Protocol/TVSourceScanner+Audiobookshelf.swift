@@ -34,7 +34,7 @@ extension TVSourceScanner {
             let delta: AudiobookshelfCatalogDelta?
             do {
                 delta = try await client.catalogDelta(
-                    libraries: libraries, localCount: existing.count, forced: hints, legacyTitle: { existing[$0].albumTitle }
+                    libraries: libraries, localCount: existing.count, forced: hints, avoiding: unread.books, legacyTitle: { existing[$0].albumTitle }
                 ) {
                     (existing[$0].filePath, existing[$0].revision)
                 }
@@ -100,9 +100,8 @@ extension TVSourceScanner {
                     try unreadRun.note(details)
                     if details.missingCount != 0 {
                         catalogDriftObserved = true
-                        let missed = Set(details.unreadIDs)
-                        unread.add(rows.filter { missed.contains($0.id) }.map { .init(id: $0.id, title: $0.title) })
-                        plog("⚠️ TV abs skipped \(missed.count) unreadable item(s) reason=\(details.unreadReason)")
+                        unread.add(details.unreadBooks(among: rows, in: library))
+                        plog("⚠️ TV abs skipped \(details.missingCount) unreadable item(s) reason=\(details.unreadReason)")
                     }
                     for row in rows where walk.admit(row.id) {
                         guard let item = row.needsExpandedFetch ? details.items[row.id] : row else { continue }

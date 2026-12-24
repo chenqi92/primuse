@@ -162,6 +162,18 @@ extension AudiobookshelfServiceClient {
         return try await expandedCatalogItems(ids: ids, expected: expected)
     }
 
+    struct ExpansionOutcome {
+        var items: [String: AudiobookshelfCatalogItem] = [:]
+        /// 头一个错误说明请求当时怎么样了;后面的可能只是服务端还没回来。
+        var firstError: Error?
+        var lastError: Error?
+
+        mutating func note(_ error: Error) {
+            firstError = firstError ?? error
+            lastError = error
+        }
+    }
+
     /// 精简行换成完整形态(批量接口每批 50 个,不支持时逐条)。没取回来的列在 `unreadIDs` 里。
     /// 一条都没取回来时先看服务端还在不在:不在就抛出那个错误;还在,就是这几本自己的问题,当成没读到。
     public func expandedCatalogItems(ids: [String], expectedEpisodes: [String: Int] = [:]) async throws -> AudiobookshelfExpansion {
@@ -172,22 +184,59 @@ extension AudiobookshelfServiceClient {
         guard !ids.isEmpty else { return AudiobookshelfExpansion(items: [:], unreadIDs: [], unreadError: nil) }
         var outcome = try await expandedItems(ids: ids, expected: expected)
         var unread = ids.filter { outcome.items[$0] == nil }
-        var triedAgain = false
-        // 大书一页一本:这一本取不回来,不能让整个库停在这一页。服务端断了才停。
-        while !unread.isEmpty, let error = outcome.lastError {
-            guard Self.mayConcernOnlyTheseItems(error), try await answersOtherRequests() else {
+        var pending = outcome.firstError
+        var stopping = Set<String>()
+        var askedAgain = false
+        // 大书一页一本:这一本取不回来,不能让整个库停在这一页。服务端真断了才停。
+        while !unread.isEmpty, let error = pending {
+            pending = nil
+            switch try await condition(after: error) {
+            case .gone:
                 if outcome.items.isEmpty { throw error }
-                break
+            case .answering:
+                // 明确答复了给不出来的不用再取。超时、断线可能只是网络抖了一下,服务端既然还在,单独再取一次。
+                guard !Self.isAnswerAboutItem(error), !askedAgain else { break }
+                askedAgain = true
+                let second = try await expandedItems(ids: unread, expected: expected, usesBatch: false)
+                outcome.items.merge(second.items) { _, new in new }
+                (pending, outcome.lastError) = (second.firstError, second.lastError)
+            case .cameBack:
+                // 问完它就断、过一会儿又回来:有一本让服务端整个退出(它碰到坏数据就这样)。一本一本地问,
+                // 找出是哪本,同一页里别的书不受牵连。
+                for id in unread {
+                    let one = try await expandedItems(ids: [id], expected: expected, usesBatch: false)
+                    outcome.items.merge(one.items) { _, new in new }
+                    guard one.items.isEmpty, let again = one.firstError else { continue }
+                    outcome.lastError = again
+                    switch try await condition(after: again) {
+                    case .gone: throw again
+                    case .cameBack: stopping.insert(id)
+                    case .answering: break
+                    }
+                }
             }
-            // 明确答复了给不出来的不用再取。超时、断线可能只是网络抖了一下,服务端既然还在,单独再取一次。
-            guard !Self.isAnswerAboutItem(error), !triedAgain else { break }
-            triedAgain = true
-            let second = try await expandedItems(ids: unread, expected: expected, usesBatch: false)
-            outcome.items.merge(second.items) { _, new in new }
-            outcome.lastError = second.lastError
             unread = unread.filter { outcome.items[$0] == nil }
         }
-        return AudiobookshelfExpansion(items: outcome.items, unreadIDs: unread, unreadError: outcome.lastError)
+        return AudiobookshelfExpansion(items: outcome.items, unreadIDs: unread, unreadError: outcome.lastError, stoppingIDs: stopping)
+    }
+
+    private enum ServerCondition { case answering, cameBack, gone }
+
+    /// 出错以后服务端怎么样了。请求送到了、随后断开的,可能是它正在重启:等它一会儿。没送到的(断网、连不上)不等。
+    private func condition(after error: any Error) async throws -> ServerCondition {
+        guard Self.mayConcernOnlyTheseItems(error) else { return .gone }
+        if try await answersOtherRequests() { return .answering }
+        guard Self.reachedServer(error) else { return .gone }
+        for pause in transport.restartPatience {
+            try await Task.sleep(for: pause)
+            if try await answersOtherRequests() { return .cameBack }
+        }
+        return .gone
+    }
+
+    private static func reachedServer(_ error: any Error) -> Bool {
+        if let error = error as? URLError { return [.networkConnectionLost, .timedOut, .badServerResponse, .cannotParseResponse].contains(error.code) }
+        return error is AudiobookshelfServiceError
     }
 
     /// 上一次给不出来的书,现在哪几本读得出来了。每本只问一次。
@@ -249,11 +298,23 @@ public struct AudiobookshelfExpansion: Sendable {
     /// 服务端连得上、却没给出完整内容的条目。走查跳过它们、保留原有的行,不让一本书挡住整个库。
     public let unreadIDs: [String]
     public let unreadError: (any Error)?
+    /// 其中一问就让服务端整个退出的。那本书在服务端没变之前不能再去问。
+    public var stoppingIDs: Set<String> = []
 
     public var missingCount: Int { unreadIDs.count }
 
+    /// 记进 `AudiobookshelfUnreadBooks` 的样子:会让服务端退出的带上当时的书单签名。
+    public func unreadBooks(among rows: [AudiobookshelfCatalogItem], in library: AudiobookshelfLibrary) -> [AudiobookshelfUnreadBooks.Book] {
+        guard !unreadIDs.isEmpty else { return [] }
+        let unread = Set(unreadIDs)
+        return rows.filter { unread.contains($0.id) }.map { row in
+            .init(id: row.id, title: row.title, avoidedSignature: stoppingIDs.contains(row.id) ? row.catalogSignature(in: library) : nil)
+        }
+    }
+
     /// 写日志用的错误种类:不带地址、书名。
     public var unreadReason: String {
+        if !stoppingIDs.isEmpty { return "server stopped" }
         guard let unreadError else { return "incomplete" }
         switch unreadError {
         case AudiobookshelfServiceError.badServerResponse(let status): return "http \(status)"
@@ -281,4 +342,9 @@ public struct AudiobookshelfUnreadRun: Sendable {
         length = 0
         throw expansion.unreadError ?? AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
     }
+}
+
+extension AudiobookshelfRequestTransport {
+    /// 服务端退出后由 Docker 或系统拉起来,一般几秒;库很大时启动慢一些。总共等不到一分钟。
+    public static let usualRestart: [Duration] = [2, 3, 5, 5, 10, 10, 10, 10].map { .seconds($0) }
 }

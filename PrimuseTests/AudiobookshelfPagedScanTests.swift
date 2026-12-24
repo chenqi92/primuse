@@ -46,7 +46,8 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
             username: "", secret: "fixture", authType: .apiKey,
             transport: AudiobookshelfRequestTransport(
                 data: { try await fake.respond(to: $0) },
-                download: { _ in throw URLError(.unsupportedURL) }
+                download: { _ in throw URLError(.unsupportedURL) },
+                restartPatience: Array(repeating: .milliseconds(5), count: 6)
             ),
             catalogPaging: .init(pageSongTarget: 4, listBlockSize: 2)
         )
@@ -404,6 +405,35 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(AudiobookshelfUnreadBooks(sourceID: rig.source.id).books.map(\.id), ["P1"])
     }
 
+    /// Audiobookshelf 碰到坏数据时进程整个退出,由 Docker 拉起来。原来每次续扫都再问同一本,服务端就再退出一次。
+    func testABookThatStopsTheServerIsSkippedAndNotAskedForAgainUntilItChanges() async throws {
+        await seedServer()
+        await server.stopServer(whenAskedFor: "P1")
+        let rig = try makeRig("abs-stops")
+        try await runScan(rig)
+        XCTAssertNil(rig.scan.scanStates[rig.source.id]?.failureMessage)
+        XCTAssertNotEqual(rig.scan.scanStates[rig.source.id]?.hasPendingWork, true)
+        XCTAssertEqual(songCount(rig), 15)
+        let unread = AudiobookshelfUnreadBooks(sourceID: rig.source.id)
+        XCTAssertEqual(unread.books.map(\.id), ["P1"])
+        XCTAssertNotNil(unread.books.first?.avoidedSignature)
+
+        let stopsSoFar = await server.stops
+        try await runScan(rig)
+        try await runScan(rig)
+        var stops = await server.stops
+        XCTAssertEqual(stops, stopsSoFar, "later refreshes leave the server alone")
+        XCTAssertEqual(unread.books.map(\.id), ["P1"])
+
+        await server.stopServer(whenAskedFor: nil)
+        await server.rename("P1", to: "修好了")
+        try await runScan(rig)
+        stops = await server.stops
+        XCTAssertEqual(stops, stopsSoFar)
+        XCTAssertEqual(songCount(rig), 20, "it changed on the server, so it is asked for again")
+        XCTAssertTrue(unread.books.isEmpty)
+    }
+
     func testAServerThatCannotDeliverAnyBookIsReportedInsteadOfWalkedThrough() async throws {
         let count = AudiobookshelfUnreadRun.limit + 5
         await server.addLibrary(id: "books", name: "Books", mediaType: "book",
@@ -475,6 +505,10 @@ actor FakeAudiobookshelfServer {
     private var unreadable: Set<String> = []
     /// 服务端还在,只有要到这几条时一直等不到答复。
     private var stalling: Set<String> = []
+    /// 一问到就让服务端整个退出的条目;退出后先拒绝几个请求,再回来。
+    private var stopper: String?
+    private var refusals = 0
+    private(set) var stops = 0
     private var batchCount = 0
     private var pendingChange: (after: Int, change: Change)?
     private(set) var expandedBatches: [[String]] = []
@@ -493,6 +527,7 @@ actor FakeAudiobookshelfServer {
     func failExpansion(of itemID: String?) { failing = itemID; isDown = false }
     func makeUnreadable(_ itemID: String?) { unreadable = itemID.map { [$0] } ?? [] }
     func makeEverythingUnreadable() { unreadable = Set(libraries.flatMap { $0.items.map(\.id) }) }
+    func stopServer(whenAskedFor itemID: String?) { stopper = itemID }
     func stallExpansion(of itemID: String?) { stalling = itemID.map { [$0] } ?? [] }
     func resetLog() { expandedBatches = [] }
     func rename(_ id: String, to title: String) {
@@ -527,6 +562,7 @@ actor FakeAudiobookshelfServer {
     func respond(to request: URLRequest) throws -> (Data, URLResponse) {
         let url = try XCTUnwrap(request.url)
         if isDown { throw URLError(.networkConnectionLost) }
+        if refusals > 0 { refusals -= 1; throw URLError(.cannotConnectToHost) }
         let parts = url.path.split(separator: "/").map(String.init)
         let query = Dictionary(
             (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
@@ -560,12 +596,14 @@ actor FakeAudiobookshelfServer {
             let ids = try XCTUnwrap(payload["libraryItemIds"] as? [String])
             if let failing, ids.contains(failing) { isDown = true; throw URLError(.networkConnectionLost) }
             expandedBatches.append(ids)
+            if let stopper, ids.contains(stopper) { stops += 1; refusals = 3; throw URLError(.networkConnectionLost) }
             if !stalling.isDisjoint(with: ids) { throw URLError(.timedOut) }
             let found = ids.filter { !unreadable.contains($0) }.compactMap { expanded($0) }
             defer { applyPendingChange() }
             return try Self.json(url, ["libraryItems": found] as [String: Any])
         case let path where path.count == 3 && path[1] == "items":
             if path[2] == failing { isDown = true; throw URLError(.networkConnectionLost) }
+            if path[2] == stopper { stops += 1; refusals = 3; throw URLError(.networkConnectionLost) }
             if stalling.contains(path[2]) { throw URLError(.timedOut) }
             guard !unreadable.contains(path[2]), let item = expanded(path[2]) else { return try Self.json(url, [String: Any](), status: 500) }
             return try Self.json(url, item)

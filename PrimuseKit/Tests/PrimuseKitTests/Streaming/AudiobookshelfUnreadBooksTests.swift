@@ -8,11 +8,14 @@ import Testing
 struct AudiobookshelfUnreadBooksTests {
     /// 假服务端:每个条目怎么回、整个服务端还在不在,都由用例定;记下问过哪些路径。
     private final class Server: Sendable {
-        enum Answer: Sendable { case book, status(Int), fails(URLError.Code) }
+        enum Answer: Sendable { case book, status(Int), fails(URLError.Code), stopsServer }
         struct State {
             var answers: [String: Answer] = [:]
             var isGone = false
+            /// 服务端正在重启:还要拒绝几个请求。
+            var refusals = 0
             var asked: [String: Int] = [:]
+            var stops: [String: Int] = [:]
             /// 第几次单独问起才给得出来(0 = 一直按 `answers`)。
             var recoversAfter: [String: Int] = [:]
         }
@@ -21,12 +24,23 @@ struct AudiobookshelfUnreadBooksTests {
         func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
             let url = try #require(request.url)
             if state.withLock({ $0.isGone }) { throw URLError(.networkConnectionLost) }
+            let isRestarting = state.withLock { state -> Bool in
+                state.refusals -= state.refusals > 0 ? 1 : 0
+                return state.refusals > 0
+            }
+            if isRestarting { throw URLError(.cannotConnectToHost) }
             if url.path == "/api/libraries" { return try Self.json(url, ["libraries": [["id": "lib", "name": "Books", "mediaType": "book"]]]) }
             if url.path == "/api/items/batch/get" {
                 let body = try #require(request.httpBody)
                 let payload = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
                 let ids = try #require(payload["libraryItemIds"] as? [String])
-                for id in ids { if case .fails(let code)? = state.withLock({ $0.answers[id] }) { throw URLError(code) } }
+                for id in ids {
+                    switch state.withLock({ $0.answers[id] }) {
+                    case .fails(let code)?: throw URLError(code)
+                    case .stopsServer?: throw stop(askedFor: id)
+                    default: break
+                    }
+                }
                 let found = ids.filter { id in state.withLock { $0.answers[id] == nil || Self.isBook($0.answers[id]) } }
                 return try Self.json(url, ["libraryItems": found.map(Self.book)])
             }
@@ -41,7 +55,14 @@ struct AudiobookshelfUnreadBooksTests {
             case .book: return try Self.json(url, Self.book(id))
             case .status(let status): return try Self.json(url, [String: Any](), status: status)
             case .fails(let code): throw URLError(code)
+            case .stopsServer: throw stop(askedFor: id)
             }
+        }
+
+        /// 碰到坏数据,进程整个退出,过一会儿才被拉起来。
+        private func stop(askedFor id: String) -> URLError {
+            state.withLock { $0.refusals = 4; $0.stops[id, default: 0] += 1 }
+            return URLError(.networkConnectionLost)
         }
 
         private static func isBook(_ answer: Answer?) -> Bool {
@@ -67,7 +88,8 @@ struct AudiobookshelfUnreadBooksTests {
             sourceID: UUID().uuidString, host: "books.invalid", port: nil, useSSL: true, basePath: nil,
             username: "", secret: "fixture", authType: .apiKey,
             transport: AudiobookshelfRequestTransport(
-                data: { try server.answer($0) }, download: { _ in throw URLError(.unsupportedURL) }
+                data: { try server.answer($0) }, download: { _ in throw URLError(.unsupportedURL) },
+                restartPatience: Array(repeating: .milliseconds(1), count: 8)
             )
         )
     }
@@ -117,6 +139,28 @@ struct AudiobookshelfUnreadBooksTests {
         let server = Server()
         server.state.withLock { $0.isGone = true }
         await #expect(throws: URLError.self) { _ = try await Self.client(server).expandedCatalogItems(ids: ["a"]) }
+    }
+
+    @Test("问到它服务端就整个退出:等服务端回来,认出是哪一本,同一页别的书照常读到")
+    func aBookThatStopsTheServerIsFoundAndSkipped() async throws {
+        let server = Server()
+        server.state.withLock { $0.answers["bad"] = .stopsServer }
+        let result = try await Self.client(server).expandedCatalogItems(ids: ["a", "bad", "b"])
+        #expect(Set(result.items.keys) == ["a", "b"])
+        #expect(result.unreadIDs == ["bad"])
+        #expect(result.stoppingIDs == ["bad"])
+        #expect(result.unreadReason == "server stopped")
+        #expect(server.state.withLock { $0.stops["bad"] ?? 0 } <= 4, "asking stops the server for everyone, so it is asked only until it is clear")
+    }
+
+    @Test("大书一页一本,正好是它:认出来以后走查接着往下走")
+    func aBookThatStopsTheServerAloneOnItsPage() async throws {
+        let server = Server()
+        server.state.withLock { $0.answers["bad"] = .stopsServer }
+        let result = try await Self.client(server).expandedCatalogItems(ids: ["bad"])
+        #expect(result.items.isEmpty && result.stoppingIDs == ["bad"])
+        let next = try await Self.client(server).expandedCatalogItems(ids: ["a"])
+        #expect(next.unreadIDs.isEmpty)
     }
 
     @Test("限流和暂时不可用说的是整个服务端,不能当成某一本坏了", arguments: [429, 503])
@@ -180,7 +224,18 @@ struct AudiobookshelfUnreadBooksTests {
             ("/audiobookshelf/items/gone/file/1.mp3", "audiobookshelf:1:1000:abs2-old"),
             ("/audiobookshelf/items/same/file/1.mp3", "audiobookshelf:1:1000:\(signature)"),
         ]
-        let delta = try await client.catalogDelta(libraries: [library], localCount: local.count, blockSize: 10) { local[$0] }
+        // 「bad」以前让服务端退出过、书单里它没变:这一次连问都不问。
+        let badRow = try #require(block.rows.first { $0.id == "bad" })
+        let avoided = AudiobookshelfUnreadBooks.Book(id: "bad", title: "T-bad", avoidedSignature: badRow.catalogSignature(in: library))
+        let careful = try await client.catalogDelta(libraries: [library], localCount: local.count, blockSize: 10, avoiding: [avoided]) { local[$0] }
+        #expect(server.state.withLock { $0.asked["bad"] } == nil)
+        #expect(careful.unreadBooks.first { $0.id == "bad" } == avoided)
+        #expect(careful.trackCount == 4)
+
+        // 书单里它变了(在服务器上重新扫描过),就再问一次。
+        let outdated = AudiobookshelfUnreadBooks.Book(id: "bad", title: "T-bad", avoidedSignature: "abs2-before")
+        let delta = try await client.catalogDelta(libraries: [library], localCount: local.count, blockSize: 10, avoiding: [outdated]) { local[$0] }
+        #expect((server.state.withLock { $0.asked["bad"] } ?? 0) > 0)
         #expect(delta.replacements.map(\.item.id) == ["new"])
         #expect(delta.affectedItems == ["new", "gone"])
         #expect(Set(delta.unreadBooks.map(\.id)) == ["bad", "changed"])
@@ -214,6 +269,9 @@ struct AudiobookshelfUnreadBooksTests {
         #expect(first.dueForRetry(at: start.addingTimeInterval(AudiobookshelfUnreadBooks.retryInterval)).map(\.id) == ["a", "b"])
         first.noteRetry(at: start.addingTimeInterval(AudiobookshelfUnreadBooks.retryInterval))
         #expect(first.dueForRetry(at: start.addingTimeInterval(AudiobookshelfUnreadBooks.retryInterval + 3_600)).isEmpty)
+        first.add([.init(id: "stops", title: "丙", avoidedSignature: "abs2-x")], at: start)
+        #expect(first.books.count == 3)
+        #expect(first.dueForRetry(at: start.addingTimeInterval(200_000)).map(\.id) == ["a", "b"], "a book that stops the server is left alone")
         first.replace(with: [], at: start.addingTimeInterval(200_000))
         #expect(first.books.isEmpty)
         #expect(other.books.map(\.id) == ["z"])

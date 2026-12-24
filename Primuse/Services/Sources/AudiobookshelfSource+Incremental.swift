@@ -83,7 +83,7 @@ extension AudiobookshelfSource: AudiobookshelfCatalogConnector {
         do {
             delta = try await client.catalogDelta(
                 libraries: libraries, localCount: localCount, blockSize: catalogPaging.listBlockSize,
-                forced: hints, progress: progress, legacyTitle: legacyTitle
+                forced: hints, avoiding: unreadBooks.books, progress: progress, legacyTitle: legacyTitle
             ) { i in
                 (local(i).path, revision(i))
             }

@@ -6,10 +6,13 @@ public struct AudiobookshelfUnreadBooks: Sendable {
     public struct Book: Codable, Equatable, Sendable {
         public let id: String
         public let title: String
+        /// 一问它,服务端就整个退出。记下当时的书单签名:签名没变之前不再去问。
+        public let avoidedSignature: String?
 
-        public init(id: String, title: String) {
+        public init(id: String, title: String, avoidedSignature: String? = nil) {
             self.id = id
             self.title = title
+            self.avoidedSignature = avoidedSignature
         }
     }
 
@@ -41,12 +44,12 @@ public struct AudiobookshelfUnreadBooks: Sendable {
         Self.lock.withLock { storedRecords()[sourceID]?.books ?? [] }
     }
 
-    /// 该再单独问一次的那几本;离上一次还不到一天就不问。
+    /// 该再单独问一次的那几本;离上一次还不到一天就不问,会让服务端退出的也不问。
     public func dueForRetry(at now: Date = Date()) -> [Book] {
         Self.lock.withLock {
             guard let record = storedRecords()[sourceID],
                   now.timeIntervalSince(record.checkedAt) >= Self.retryInterval else { return [] }
-            return record.books
+            return record.books.filter { $0.avoidedSignature == nil }
         }
     }
 

@@ -267,6 +267,7 @@ extension AudiobookshelfServiceClient {
 
     public func catalogDelta(
         libraries: [AudiobookshelfLibrary], localCount: Int, blockSize: Int = pageSize, forced: Set<String> = [],
+        avoiding: [AudiobookshelfUnreadBooks.Book] = [],
         progress: (@Sendable (Int, Int) -> Void)? = nil,
         legacyTitle: @Sendable (Int) -> String? = { _ in nil },
         local: @Sendable (Int) -> (path: String, revision: String?)
@@ -279,7 +280,15 @@ extension AudiobookshelfServiceClient {
         var budget = LibraryScale.maxMaterializedRows
         var unread = [AudiobookshelfUnreadBooks.Book]()
         var unreadRun = AudiobookshelfUnreadRun()
-        let pending = changes.filter { $0.libraryID != nil && $0.trackCount != 0 }
+        var pending = [AudiobookshelfInventory.Change]()
+        for change in changes where change.libraryID != nil && change.trackCount != 0 {
+            if let signature = change.signature, avoiding.contains(where: { $0.id == change.id && $0.avoidedSignature == signature }) {
+                unread.append(.init(id: change.id, title: change.title ?? "", avoidedSignature: signature))
+                count += change.previousCount
+            } else {
+                pending.append(change)
+            }
+        }
         var start = 0
         while start < pending.count {
             try Task.checkCancellation()
@@ -298,7 +307,8 @@ extension AudiobookshelfServiceClient {
             for row in batch {
                 // 一本读不出来就整次作废,会退回整库走查,而且每次刷新都这样:跳过它,别的照常更新。
                 guard let item = details.items[row.id] else {
-                    unread.append(.init(id: row.id, title: row.title ?? ""))
+                    unread.append(.init(id: row.id, title: row.title ?? "",
+                                        avoidedSignature: details.stoppingIDs.contains(row.id) ? row.signature : nil))
                     count += row.previousCount
                     continue
                 }

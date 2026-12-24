@@ -683,9 +683,10 @@ public struct AudiobookshelfRequestTransport: Sendable {
 
     private let dataLoader: DataLoader
     private let downloadLoader: DownloadLoader
+    let restartPatience: [Duration]
 
-    public init(data: @escaping DataLoader, download: @escaping DownloadLoader) {
-        self.dataLoader = data; self.downloadLoader = download
+    public init(data: @escaping DataLoader, download: @escaping DownloadLoader, restartPatience: [Duration] = []) {
+        (dataLoader, downloadLoader, self.restartPatience) = (data, download, restartPatience)
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) { try await dataLoader(request) }
@@ -693,7 +694,8 @@ public struct AudiobookshelfRequestTransport: Sendable {
 
     static func urlSession(_ session: URLSession) -> Self {
         Self(data: { try await StreamResolverHTTPTransport.data(for: $0, session: session) },
-             download: { try await StreamResolverHTTPTransport.download(for: $0, session: session) })
+             download: { try await StreamResolverHTTPTransport.download(for: $0, session: session) },
+             restartPatience: usualRestart)
     }
 }
 
@@ -731,7 +733,7 @@ public actor AudiobookshelfServiceClient {
     private let username: String
     private let secret: String?
     private let usesAPIKey: Bool
-    private let transport: AudiobookshelfRequestTransport
+    let transport: AudiobookshelfRequestTransport
     private let ownedSession: URLSession?
     private var session: Session?
     private var didAttemptPersistenceLoad = false
@@ -837,11 +839,6 @@ public actor AudiobookshelfServiceClient {
         )
     }
 
-    struct ExpansionOutcome {
-        var items: [String: AudiobookshelfCatalogItem] = [:]
-        var lastError: Error?
-    }
-
     /// 批量缺失的条目限并发补取，鉴权失败和取消立即终止。
     func expandedItems(ids: [String], expected: [String: ExpectedMedia], usesBatch: Bool = true) async throws -> ExpansionOutcome {
         func complete(_ item: AudiobookshelfCatalogItem) -> Bool {
@@ -867,7 +864,7 @@ public actor AudiobookshelfServiceClient {
                     missed += chunk.filter { outcome.items[$0] == nil }
                 } catch {
                     if Self.isFatalExpansionError(error) { throw error }
-                    outcome.lastError = error
+                    outcome.note(error)
                     if Self.meansBatchExpandUnavailable(error) {
                         batchExpandUnavailable = true
                         missed += ids[start...]
@@ -895,7 +892,7 @@ public actor AudiobookshelfServiceClient {
                     if let item, item.id == id, complete(item) { outcome.items[id] = item }
                 case .failure(let error):
                     if Self.isFatalExpansionError(error) { throw error }
-                    outcome.lastError = error
+                    outcome.note(error)
                 }
                 if let next = iterator.next() {
                     group.addTask { (next, await self.expandedItemResult(id: next)) }
@@ -921,18 +918,19 @@ public actor AudiobookshelfServiceClient {
 
     /// 逐条取一个展开形态。网络出错时再试一次;条目已不存在(404)、鉴权失败、取消不重试。
     private func expandedItemResult(id: String) async -> Result<AudiobookshelfCatalogItem?, Error> {
-        var lastError: Error = CancellationError()
+        // 两次都失败时报第一次的错:头一问就让服务端退出的,第二次只会看到「连不上」。
+        var first: Error?
         for _ in 0..<2 {
             do {
                 return .success(try await item(id: id))
             } catch {
-                lastError = error
-                if Self.isFatalExpansionError(error) { break }
+                if Self.isFatalExpansionError(error) { return .failure(error) }
+                first = first ?? error
                 if case let .badServerResponse(status) = error as? AudiobookshelfServiceError,
                    status == 403 || status == 404 { break }
             }
         }
-        return .failure(lastError)
+        return .failure(first ?? CancellationError())
     }
 
     private static func isFatalExpansionError(_ error: Error) -> Bool {
