@@ -14,6 +14,10 @@ import GRDB
 /// 存法:每个「文本 + 是否带拼音」存一份(`collectionSearchTextVersion`)连同它的字(倒排);
 /// 专辑、艺人行只存行号与指向哪一份。专辑列表换了只重写行表,没变的文本不再预处理、不再写倒排。
 /// 一个实例占一个 `space`,几个实例共用一个库互不干扰。
+///
+/// 准备分成一个个小事务(`CollectionSearchTransactionLimits`),排到哪儿记在 `RowPass` 里:搜索页每敲一个字就取消上一次搜索,
+/// 几十万首的库里专辑、艺人有几十万段文本,整趟一个事务的话每敲一个字都整个回滚、从头再备一遍,写锁也一直占着。
+/// 小曲库一个事务就排完,取消时照旧整个回滚、上一代原样可查;一个事务排不完的,取消时留下已经排好的,下一次接着排。
 public final class LibraryCollectionSearchStore: @unchecked Sendable {
     public struct Output: Sendable {
         public let albums: [Album]
@@ -36,14 +40,42 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     private var artistGeneration: Int64?
     private var indexedAlbumCount = 0
     private var indexedArtistCount = 0
+    /// 被取消的那一趟排到了哪儿;只有同一代目录、同样带不带拼音才接着排。
+    private var albumPass: RowPass?
+    private var artistPass: RowPass?
+    /// 按数组准备时(`search`)排到一半被取消:行与手里的数组对不上,下一次不管数组换没换都重排。
+    private var albumRowsAreStale = false
+    private var artistRowsAreStale = false
+    private let limits: CollectionSearchTransactionLimits
+    /// 实例没了行也留着(`catalog(writer:)`)。
+    private let keepsRows: Bool
     private var hasWrittenToDatabase = false
     public private(set) var preparationCount = 0
     public private(set) var lastAlbumCandidateCount = 0
 
     /// `writer` 里要先建好表(`createTables(in:)`)。
-    public init(writer: any DatabaseWriter, space: String = UUID().uuidString) {
+    public convenience init(writer: any DatabaseWriter, space: String = UUID().uuidString) {
+        self.init(writer: writer, space: space, limits: .standard)
+    }
+
+    init(
+        writer: any DatabaseWriter, space: String = UUID().uuidString, limits: CollectionSearchTransactionLimits,
+        keepsRows: Bool = false
+    ) {
         self.writer = writer
         self.space = space
+        self.limits = limits
+        self.keepsRows = keepsRows
+    }
+
+    /// 曲库目录那份固定占这个 `space`,退出后留着:搜索文字只随名字本身、预处理规则与语言变,下次启动只核对一遍行,
+    /// 名字没变的不再转写、不再写倒排(八十几万首的库有二十几万段文本、三百万条倒排)。规则、系统转写或语言变了指纹就变,
+    /// 旧的那份整个作废。名字取得短:每条倒排都带着它。
+    static let catalogSpace = "c-" + String(LibrarySearchTextMatcher.preparationFingerprint, radix: 36)
+
+    /// 曲库目录那份,行跨启动留着;一个搜索库同时只开一个。
+    public static func catalog(writer: any DatabaseWriter) -> LibraryCollectionSearchStore {
+        LibraryCollectionSearchStore(writer: writer, space: catalogSpace, limits: .standard, keepsRows: true)
     }
 
     /// 测试、没有搜索库时用:一个只在这个实例里的内存库。
@@ -54,21 +86,26 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     }
 
     deinit {
-        guard hasWrittenToDatabase else { return }
+        guard hasWrittenToDatabase, !keepsRows else { return }
         let space = space
-        let rowTextTable = Self.rowTextTable
-        writer.asyncWrite(
-            { db in
-                for table in ["collectionSearchAlbum", "collectionSearchArtist", "collectionSearchMemo",
-                              "collectionSearchPosting", "collectionSearchTextVersion"] {
-                    try db.execute(sql: "DELETE FROM \(table) WHERE space = ?", arguments: [space])
-                }
-                if (try? db.tableExists(rowTextTable)) == true {
-                    try? db.execute(sql: "DELETE FROM \(rowTextTable) WHERE space = ?", arguments: [space])
-                }
-            },
-            completion: { _, _ in }
-        )
+        writer.asyncWrite({ db in try Self.removeRows(space: space, in: db) }, completion: { _, _ in })
+    }
+
+    /// 各个实例的行都带着自己的 `space`(主键或唯一索引的第一列)。
+    private static let spacedTables = [
+        "collectionSearchAlbum", "collectionSearchArtist", "collectionSearchMemo", "collectionSearchPosting",
+        "collectionSearchTextVersion",
+    ]
+
+    /// 库里现有的表:老的搜索库没有 `rowTextTable`。
+    private static func existingTables(in db: Database) throws -> [String] {
+        try spacedTables + (db.tableExists(rowTextTable) ? [rowTextTable] : [])
+    }
+
+    private static func removeRows(space: String, in db: Database) throws {
+        for table in try existingTables(in: db) {
+            try db.execute(sql: "DELETE FROM \(table) WHERE space = ?", arguments: [space])
+        }
     }
 
     public static func createTables(in db: Database) throws {
@@ -137,26 +174,42 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
 
     /// 搜索库里是否有上一次运行留下的专辑、艺人预处理数据。空表时跳过启动写事务。
     public static func hasStoredRows(in db: Database) throws -> Bool {
-        for table in ["collectionSearchAlbum", "collectionSearchArtist", "collectionSearchMemo",
-                      "collectionSearchPosting", "collectionSearchTextVersion"] {
+        for table in try existingTables(in: db) {
             if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM \(table) LIMIT 1)") == true {
                 return true
             }
         }
-        if try db.tableExists(rowTextTable),
-           try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM \(rowTextTable) LIMIT 1)") == true {
-            return true
-        }
         return false
     }
 
-    /// 上一次运行留下的(每次运行的实例都换新的 `space`):打开搜索库时清掉。
-    public static func removeAll(in db: Database) throws {
-        for table in ["collectionSearchAlbum", "collectionSearchArtist", "collectionSearchMemo",
-                      "collectionSearchPosting", "collectionSearchTextVersion"] {
-            try db.execute(sql: "DELETE FROM \(table)")
+    /// 库里有哪几个 `space` 的行。每张表按索引跳着找下一个不同的值,不扫行。
+    static func storedSpaces(in db: Database) throws -> Set<String> {
+        var spaces = Set<String>()
+        for table in try existingTables(in: db) {
+            var last = ""
+            while let next = try String.fetchOne(
+                db, sql: "SELECT space FROM \(table) WHERE space > ? ORDER BY space LIMIT 1", arguments: [last]
+            ) {
+                spaces.insert(next)
+                last = next
+            }
         }
-        if try db.tableExists(rowTextTable) { try db.execute(sql: "DELETE FROM \(rowTextTable)") }
+        return spaces
+    }
+
+    /// 打开搜索库时调一次:上一次运行里各个搜索页实例留下的行(每次都换新的 `space`)、指纹对不上的目录那份,都清掉;
+    /// 目录现在这一份留着接着用。没有要清的不开写事务;没有要留的就整表清空,只把页挂回空闲链,不逐行删。
+    public static func removeLeftoverRows(in writer: any DatabaseWriter) throws {
+        let spaces = try writer.read { db in try storedSpaces(in: db) }
+        let leftovers = spaces.subtracting([catalogSpace]).sorted()
+        guard !leftovers.isEmpty else { return }
+        try writer.write { db in
+            if spaces.contains(catalogSpace) {
+                for space in leftovers { try removeRows(space: space, in: db) }
+            } else {
+                for table in try existingTables(in: db) { try db.execute(sql: "DELETE FROM \(table)") }
+            }
+        }
     }
 
     // MARK: - Search
@@ -313,11 +366,12 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
     private func prepare(
         albums nextAlbums: [Album], artists nextArtists: [Artist], includesPinyin: Bool, isCancelled: () -> Bool
     ) throws -> Bool {
-        let updateAlbums = !Self.sharesStorage(albums, nextAlbums) || (includesPinyin && !albumIncludesPinyin)
-        let updateArtists = !Self.sharesStorage(artists, nextArtists)
+        let updateAlbums = albumRowsAreStale || !Self.sharesStorage(albums, nextAlbums)
+            || (includesPinyin && !albumIncludesPinyin)
+        let updateArtists = artistRowsAreStale || !Self.sharesStorage(artists, nextArtists)
         let chunk = LibraryScale.maxMaterializedRows
-        guard try updateIndexes(
-            updateAlbums: updateAlbums, updateArtists: updateArtists, storesRowText: false,
+        return try updateIndexes(
+            updateAlbums: updateAlbums, updateArtists: updateArtists, generation: nil,
             albumRows: { index in
                 nextAlbums.dropFirst(index * chunk).prefix(chunk).map {
                     CollectionRow(id: $0.id, text: $0.displayTitle, secondary: $0.artistName ?? "")
@@ -326,11 +380,9 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
             artistRows: { index in
                 nextArtists.dropFirst(index * chunk).prefix(chunk).map { CollectionRow(id: $0.id, text: $0.name) }
             },
-            includesPinyin: includesPinyin, isCancelled: isCancelled
-        ) else { return false }
-        if updateAlbums { albums = nextAlbums }
-        if updateArtists { artists = nextArtists }
-        return true
+            includesPinyin: includesPinyin, isCancelled: isCancelled,
+            onAlbumsReady: { albums = nextAlbums }, onArtistsReady: { artists = nextArtists }
+        )
     }
 
     /// 备忘只留眼前专辑、艺人用到的文本;没人指向的版本连同倒排一起删掉。
@@ -381,7 +433,7 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
 
     /// 同 `search(query:albums:artists:...)`,只是专辑、艺人不从内存里的数组来、也不留数组(6c 单元 4 U7):
     /// `albumRows` / `artistRows` 按块给出可见专辑(专辑墙的先后)与可见艺人(艺人列表的先后),块号从 0 起,
-    /// 空块表示完了;`generation` 变了(曲库目录变了)或要拼音而上次没备拼音时重排,规则与按数组时逐条相同。
+    /// 空块表示完了(被取消之后同一代接着排时从停下的那一块要起,前面的块不再要);`generation` 变了(曲库目录变了)或要拼音而上次没备拼音时重排,规则与按数组时逐条相同。
     /// 打分、同分时的先后(专辑名本地化比较,再按专辑墙的先后;艺人名标准比较,再按艺人列表的先后)也相同。
     /// 一个实例只用这一种准备法。
     public func searchRows(
@@ -404,12 +456,11 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         let updateAlbums = includeAlbums && (albumGeneration != generation || (pinyin && !albumIncludesPinyin))
         let updateArtists = includeArtists && artistGeneration != generation
         guard try updateIndexes(
-            updateAlbums: updateAlbums, updateArtists: updateArtists, storesRowText: true,
+            updateAlbums: updateAlbums, updateArtists: updateArtists, generation: generation,
             albumRows: albumRows, artistRows: artistRows, includesPinyin: pinyin,
-            includeArtists: includeArtists, isCancelled: isCancelled
+            includeArtists: includeArtists, isCancelled: isCancelled,
+            onAlbumsReady: { albumGeneration = generation }, onArtistsReady: { artistGeneration = generation }
         ) else { return empty }
-        if updateAlbums { albumGeneration = generation }
-        if updateArtists { artistGeneration = generation }
 
         let space = space
         let albumScalars = Self.scalars(matcher.normalizedQuery, alphanumericOnly: true)
@@ -500,222 +551,425 @@ public final class LibraryCollectionSearchStore: @unchecked Sendable {
         return RowsOutput(albumIDs: albumIDs, artistIDs: artistIDs)
     }
 
+    /// 把专辑、艺人的行排成眼前这一代,再补欠着的拼音。返回 false:被取消(或读取时被取消),还没排完。
+    /// `generation`:按行准备时的那一代目录,被取消之后同一代接着排;按数组时 nil,总是从头排。
     private func updateIndexes(
-        updateAlbums: Bool, updateArtists: Bool, storesRowText: Bool,
+        updateAlbums: Bool, updateArtists: Bool, generation: Int64?,
         albumRows: (Int) throws -> [CollectionRow],
         artistRows: (Int) throws -> [CollectionRow],
         includesPinyin: Bool,
         includeArtists: Bool = true,
-        isCancelled: () -> Bool
+        isCancelled: () -> Bool,
+        onAlbumsReady: () -> Void,
+        onArtistsReady: () -> Void
     ) throws -> Bool {
-        let expansion = includeArtists && includesPinyin && !updateArtists ? pendingArtistPinyin : nil
-        guard updateAlbums || updateArtists || expansion != nil else { return true }
+        let fresh = RowPass(generation: generation, includesPinyin: includesPinyin)
+        let expandsArtists = includeArtists && includesPinyin && !updateArtists
+        var progress = PreparationProgress(
+            albums: updateAlbums ? fresh.resuming(albumPass) : nil,
+            artists: updateArtists ? fresh.resuming(artistPass) : nil,
+            artistPinyin: expandsArtists ? pendingArtistPinyin : nil
+        )
+        guard !progress.isFinished else { return true }
         hasWrittenToDatabase = true
-        let space = space
-        var albumCount = indexedAlbumCount
-        var artistCount = indexedArtistCount
-        var pending = pendingArtistPinyin
-        do {
-            // 两组行和备忘在同一事务内切换，取消或读取失败时仍可查询上一代。
-            try writer.write { db in
-                if storesRowText, albumGeneration == nil, artistGeneration == nil {
-                    try Self.createRowTextTable(in: db)
-                }
-                var memo = MemoContext(db: db, space: space)
-                if updateAlbums {
-                    albumCount = try memo.updateRows(
-                        albumRows, albums: true, storesRowText: storesRowText,
-                        includesPinyin: includesPinyin, isCancelled: isCancelled
-                    )
-                }
-                if updateArtists {
-                    artistCount = try memo.updateRows(
-                        artistRows, albums: false, storesRowText: storesRowText,
-                        includesPinyin: includesPinyin, isCancelled: isCancelled
-                    )
-                    pending = memo.pendingArtistPinyin
-                } else if let expansion {
-                    try memo.expandArtists(in: expansion, isCancelled: isCancelled)
-                    pending = nil
-                }
-                if updateAlbums || updateArtists {
-                    let memoCount = try Int.fetchOne(
-                        db, sql: "SELECT count(*) FROM collectionSearchMemo WHERE space = ?", arguments: [space]
-                    ) ?? 0
-                    if memoCount > max(1_024, 2 * (albumCount * 2 + artistCount)) {
-                        try Self.trim(space: space, in: db)
+        /// 这一趟已经有一部分落了库(这次提交的,或者上次取消时留下的):再被取消就不必整个回滚了。
+        var hasCommitted = (progress.albums?.ordinal ?? 0) > 0 || (progress.artists?.ordinal ?? 0) > 0
+        var albumChunk: LoadedChunk?
+        var artistChunk: LoadedChunk?
+        while !progress.isFinished {
+            guard !isCancelled() else { return false }
+            var next = progress
+            var wasCancelled = false
+            do {
+                try writer.write { db in
+                    if generation != nil, albumGeneration == nil, artistGeneration == nil {
+                        try Self.createRowTextTable(in: db)
                     }
+                    let cacheSize = try CollectionSearchTextWriter.enlargePageCache(in: db)
+                    defer { CollectionSearchTextWriter.restorePageCache(cacheSize, in: db) }
+                    var memo = CollectionSearchTextWriter(
+                        db: db, space: space, storesRowText: generation != nil,
+                        limits: hasCommitted ? limits.afterFirstCommit : limits
+                    )
+                    if next.albums != nil {
+                        try memo.advance(&next.albums, chunk: &albumChunk, load: albumRows, albums: true, isCancelled: isCancelled)
+                    }
+                    if next.albums == nil, !memo.isStopped, next.artists != nil {
+                        try memo.advance(&next.artists, chunk: &artistChunk, load: artistRows, albums: false, isCancelled: isCancelled)
+                    }
+                    if next.albums == nil, next.artists == nil, !memo.isStopped, let range = next.artistPinyin {
+                        next.artistPinyin = try memo.expandArtists(in: range, isCancelled: isCancelled)
+                    }
+                    try memo.flushPostings()
+                    wasCancelled = memo.wasCancelled || isCancelled()
+                    // 两组行和备忘在同一事务内切换:一个事务就能排完的,取消或读取失败时仍可查询上一代。
+                    if wasCancelled, !hasCommitted { throw CancellationError() }
+                    if next.isFinished, updateAlbums || updateArtists {
+                        let memoCount = try Int.fetchOne(
+                            db, sql: "SELECT count(*) FROM collectionSearchMemo WHERE space = ?", arguments: [space]
+                        ) ?? 0
+                        let albumCount = memo.finishedAlbums?.ordinal ?? indexedAlbumCount
+                        let artistCount = memo.finishedArtists?.ordinal ?? indexedArtistCount
+                        if memoCount > max(1_024, 2 * (albumCount * 2 + artistCount)) {
+                            try Self.trim(space: space, in: db)
+                        }
+                    }
+                    next.finishedAlbums = memo.finishedAlbums
+                    next.finishedArtists = memo.finishedArtists
                 }
-                guard !isCancelled() else { throw CancellationError() }
-            }
-        } catch is CancellationError { return false }
-        indexedAlbumCount = albumCount
-        indexedArtistCount = artistCount
-        pendingArtistPinyin = pending
-        if updateAlbums { albumIncludesPinyin = includesPinyin }
-        preparationCount += (updateAlbums ? 1 : 0) + (updateArtists ? 1 : 0)
+            } catch is CancellationError { return false }
+            adopt(next, onAlbumsReady: onAlbumsReady, onArtistsReady: onArtistsReady)
+            if expandsArtists { pendingArtistPinyin = next.artistPinyin }
+            progress = next
+            hasCommitted = true
+            if wasCancelled { return progress.isFinished }
+        }
         return true
     }
 
-    /// 写事务里的文本备忘:原先的 `prepared(_:includesPinyin:)`,返回指向的版本。
-    private struct MemoContext {
-        let db: Database
-        let space: String
-        var pendingArtistPinyin: ClosedRange<Int>?
+    /// 一个事务提交之后,内存里的记账跟上库里的行。
+    private func adopt(_ progress: PreparationProgress, onAlbumsReady: () -> Void, onArtistsReady: () -> Void) {
+        if let done = progress.finishedAlbums {
+            albumPass = nil
+            albumRowsAreStale = false
+            indexedAlbumCount = done.ordinal
+            // 按行准备时,这一代的每一段文本都已经带着拼音(以前备过),要拼音的那一步不必再整个排一遍。
+            albumIncludesPinyin = done.includesPinyin || (done.generation != nil && !done.lacksPinyin)
+            preparationCount += 1
+            onAlbumsReady()
+        } else if let pass = progress.albums, pass.ordinal > 0 {
+            albumPass = pass
+            // 同一代只是补拼音:行都还是这一代的,只看字面的查询照样能答。换代的排到一半,哪一代都不是了。
+            if pass.generation == nil || albumGeneration != pass.generation {
+                albumGeneration = nil
+                albumRowsAreStale = true
+            }
+        }
+        if let done = progress.finishedArtists {
+            artistPass = nil
+            artistRowsAreStale = false
+            indexedArtistCount = done.ordinal
+            pendingArtistPinyin = done.pendingPinyin
+            preparationCount += 1
+            onArtistsReady()
+        } else if let pass = progress.artists, pass.ordinal > 0 {
+            artistPass = pass
+            artistGeneration = nil
+            artistRowsAreStale = true
+        }
+    }
+}
 
-        mutating func updateRows(
-            _ load: (Int) throws -> [CollectionRow],
-            albums: Bool, storesRowText: Bool,
-            includesPinyin: Bool,
-            isCancelled: () -> Bool
-        ) throws -> Int {
-            let kind = albums ? 0 : 1
-            let table = albums ? "collectionSearchAlbum" : "collectionSearchArtist"
-            let textTable = LibraryCollectionSearchStore.rowTextTable
-            let upsert = try db.makeStatement(sql: albums ? """
-                INSERT INTO collectionSearchAlbum (space, ordinal, albumID, titleVersion, artistVersion)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(space, ordinal) DO UPDATE SET albumID = excluded.albumID,
-                    titleVersion = excluded.titleVersion, artistVersion = excluded.artistVersion
-                WHERE albumID != excluded.albumID OR titleVersion != excluded.titleVersion
-                    OR artistVersion != excluded.artistVersion
-                """ : """
-                INSERT INTO collectionSearchArtist (space, ordinal, version) VALUES (?, ?, ?)
-                ON CONFLICT(space, ordinal) DO UPDATE SET version = excluded.version
-                WHERE version != excluded.version
-                """)
-            let upsertText = storesRowText ? try db.makeStatement(sql: """
-                INSERT INTO \(textTable) (space, kind, ordinal, rowID, text) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(space, kind, ordinal) DO UPDATE SET rowID = excluded.rowID, text = excluded.text
-                WHERE rowID != excluded.rowID OR text != excluded.text
-                """) : nil
-            var ordinal = 0
-            var chunk = 0
-            while true {
-                guard !isCancelled() else { throw CancellationError() }
-                let rows = try load(chunk)
-                guard !rows.isEmpty else { break }
-                for row in rows {
-                    guard !isCancelled() else { throw CancellationError() }
-                    try autoreleasepool {
-                        let hanArtist = !albums && LibrarySearchTextMatcher.containsHan(row.text)
-                        let (version, hasPinyin) = try prepared(row.text, includesPinyin: includesPinyin && (albums || hanArtist))
-                        if albums {
-                            let artist = try prepared(row.secondary, includesPinyin: includesPinyin).version
-                            try upsert.execute(arguments: [space, ordinal, row.id, version, artist])
-                        } else {
-                            if hanArtist, !hasPinyin {
-                                pendingArtistPinyin = (pendingArtistPinyin?.lowerBound ?? ordinal)...ordinal
-                            }
-                            try upsert.execute(arguments: [space, ordinal, version])
+// MARK: - Preparation in small transactions
+
+/// 专辑、艺人文本准备的一个写事务至多走多少:到了就提交,让搜索库的别的写入插进来,日志也能回收。
+///
+/// 第一个事务小:它提交之前被取消要整个回滚,敲一个字的工夫里得能落下一截。之后被取消时已经走过的照样提交,就放大
+/// `growth` 倍:每个事务都要把倒排、备忘这几棵树上碰过的页各写一遍(日志里一遍,回收时再一遍),事务切得越碎,同一页写得越多
+/// (按这几张表模拟:6 万段文本一千段一个事务共写 1.6 GB,第一个事务之后一万段一个、页缓存放大、倒排排好序再写是 0.2 GB)。
+struct CollectionSearchTransactionLimits {
+    /// 排这么多行(没变的行只查不写)。
+    var rows = 5_000
+    /// 新预处理、新写倒排这么多段文本:一段要写十几条倒排,是贵的那一半。
+    var newTexts = 1_000
+    var growth = 1
+
+    static let standard = CollectionSearchTransactionLimits(growth: 10)
+
+    var afterFirstCommit: CollectionSearchTransactionLimits {
+        CollectionSearchTransactionLimits(rows: rows * growth, newTexts: newTexts * growth)
+    }
+}
+
+extension LibraryCollectionSearchStore {
+    /// 一种行(专辑或艺人)排到了哪儿。
+    struct RowPass: Equatable {
+        /// 按行准备时是哪一代目录;按数组时 nil。
+        let generation: Int64?
+        let includesPinyin: Bool
+        /// 下一行在第几块、这一块的第几行。
+        var chunk = 0
+        var offset = 0
+        /// 下一行的行号,也就是已经排了几行。
+        var ordinal = 0
+        /// 排过的专辑行里有没带拼音的文本。
+        var lacksPinyin = false
+        /// 排过的艺人里还没备拼音的中文名在哪一段。
+        var pendingPinyin: ClosedRange<Int>?
+
+        init(generation: Int64?, includesPinyin: Bool) {
+            self.generation = generation
+            self.includesPinyin = includesPinyin
+        }
+
+        /// 上次停下的那一趟与这一趟是同一代目录、同样带不带拼音,就从那儿接着;不是就从头排。
+        func resuming(_ stopped: RowPass?) -> RowPass {
+            guard let stopped, generation != nil, stopped.generation == generation,
+                  stopped.includesPinyin == includesPinyin else { return self }
+            return stopped
+        }
+    }
+
+    /// 要来的一块行:一个事务没排完的那一块,下一个事务不必再问目录要一遍。
+    struct LoadedChunk {
+        let index: Int
+        let rows: [CollectionRow]
+    }
+
+    /// 一趟准备还剩什么。
+    struct PreparationProgress {
+        var albums: RowPass?
+        var artists: RowPass?
+        /// 行不用重排,只给这一段里的中文艺人名补拼音。
+        var artistPinyin: ClosedRange<Int>?
+        /// 最近这个事务里排完的。
+        var finishedAlbums: RowPass?
+        var finishedArtists: RowPass?
+
+        init(albums: RowPass?, artists: RowPass?, artistPinyin: ClosedRange<Int>?) {
+            self.albums = albums
+            self.artists = artists
+            self.artistPinyin = artistPinyin
+        }
+
+        var isFinished: Bool { albums == nil && artists == nil && artistPinyin == nil }
+    }
+}
+
+/// 一个写事务里排行、备文本:文本备忘与倒排(原先的 `prepared(_:includesPinyin:)`,返回指向的版本)。
+struct CollectionSearchTextWriter {
+    typealias RowPass = LibraryCollectionSearchStore.RowPass
+    typealias CollectionRow = LibraryCollectionSearchStore.CollectionRow
+
+    let db: Database
+    let space: String
+    let storesRowText: Bool
+    private var rowBudget: Int
+    private var textBudget: Int
+    private(set) var wasCancelled = false
+    private(set) var finishedAlbums: RowPass?
+    private(set) var finishedArtists: RowPass?
+    /// 这个事务里新文本的倒排,还没写进库(`flushPostings`)。
+    private var pendingPostings: [Posting] = []
+
+    private struct Posting {
+        let scalar: UInt32
+        let version: Int64
+    }
+
+    /// 倒排攒到这么多条就先写一次(一条 16 字节,约 3 MB)。
+    private static let maximumPendingPostings = 200_000
+
+    init(db: Database, space: String, storesRowText: Bool, limits: CollectionSearchTransactionLimits) {
+        self.db = db
+        self.space = space
+        self.storesRowText = storesRowText
+        rowBudget = max(1, limits.rows)
+        textBudget = max(1, limits.newTexts)
+    }
+
+    /// 准备期间写连接的页缓存开到与曲库目录的连接一样大(SQLite 默认只有 2 MB),返回原来的大小。文本备忘、专辑 id 这几个索引
+    /// 按名字、按 id 插,落点是散的:缓存放不下,同一页一个事务里要写出去好几遍。
+    static func enlargePageCache(in db: Database) throws -> Int {
+        let current = try Int.fetchOne(db, sql: "PRAGMA cache_size") ?? -2_000
+        try db.execute(sql: "PRAGMA cache_size = -\(LibraryScale.connectionCacheKiB)")
+        return current
+    }
+
+    /// 还回去:超出的页在提交、不再是脏页的那一刻放掉。
+    static func restorePageCache(_ size: Int, in db: Database) {
+        try? db.execute(sql: "PRAGMA cache_size = \(size)")
+    }
+
+    /// 把攒着的倒排按主键的先后写进去,事务结束前、要读或删倒排之前调。一段文本的字散在整棵树上,一段一段地写,
+    /// 每一段都要碰十几页;排好序,碰到的每一页在这个事务里只写一遍。
+    mutating func flushPostings() throws {
+        guard !pendingPostings.isEmpty else { return }
+        pendingPostings.sort { ($0.scalar, $0.version) < ($1.scalar, $1.version) }
+        let insert = try db.cachedStatement(sql: """
+            INSERT OR IGNORE INTO collectionSearchPosting (space, scalar, version) VALUES (?, ?, ?)
+            """)
+        for posting in pendingPostings {
+            try insert.execute(arguments: [space, Int64(posting.scalar), posting.version])
+        }
+        pendingPostings.removeAll(keepingCapacity: true)
+    }
+
+    /// 这个事务该收尾了:走够了,或者被取消了。
+    var isStopped: Bool { wasCancelled || rowBudget <= 0 || textBudget <= 0 }
+
+    /// 从 `pass` 停下的地方往后排,走够或被取消就停在那儿;排完了 `pass` 变成 nil,记在 `finishedAlbums` / `finishedArtists` 里。
+    mutating func advance(
+        _ pass: inout RowPass?, chunk: inout LibraryCollectionSearchStore.LoadedChunk?,
+        load: (Int) throws -> [CollectionRow], albums: Bool, isCancelled: () -> Bool
+    ) throws {
+        guard var current = pass else { return }
+        let kind = albums ? 0 : 1
+        let table = albums ? "collectionSearchAlbum" : "collectionSearchArtist"
+        let textTable = LibraryCollectionSearchStore.rowTextTable
+        let upsert = try db.makeStatement(sql: albums ? """
+            INSERT INTO collectionSearchAlbum (space, ordinal, albumID, titleVersion, artistVersion)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(space, ordinal) DO UPDATE SET albumID = excluded.albumID,
+                titleVersion = excluded.titleVersion, artistVersion = excluded.artistVersion
+            WHERE albumID != excluded.albumID OR titleVersion != excluded.titleVersion
+                OR artistVersion != excluded.artistVersion
+            """ : """
+            INSERT INTO collectionSearchArtist (space, ordinal, version) VALUES (?, ?, ?)
+            ON CONFLICT(space, ordinal) DO UPDATE SET version = excluded.version
+            WHERE version != excluded.version
+            """)
+        let upsertText = storesRowText ? try db.makeStatement(sql: """
+            INSERT INTO \(textTable) (space, kind, ordinal, rowID, text) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(space, kind, ordinal) DO UPDATE SET rowID = excluded.rowID, text = excluded.text
+            WHERE rowID != excluded.rowID OR text != excluded.text
+            """) : nil
+        while true {
+            if stopsNow(isCancelled) {
+                pass = current
+                return
+            }
+            if chunk?.index != current.chunk {
+                chunk = LibraryCollectionSearchStore.LoadedChunk(index: current.chunk, rows: try load(current.chunk))
+            }
+            guard let rows = chunk?.rows, !rows.isEmpty else { break }
+            while current.offset < rows.count {
+                if stopsNow(isCancelled) {
+                    pass = current
+                    return
+                }
+                let row = rows[current.offset]
+                try autoreleasepool {
+                    let hanArtist = !albums && LibrarySearchTextMatcher.containsHan(row.text)
+                    let text = try prepared(row.text, includesPinyin: current.includesPinyin && (albums || hanArtist))
+                    if albums {
+                        let artist = try prepared(row.secondary, includesPinyin: current.includesPinyin)
+                        if !text.pinyin || !artist.pinyin { current.lacksPinyin = true }
+                        try upsert.execute(arguments: [space, current.ordinal, row.id, text.version, artist.version])
+                    } else {
+                        if hanArtist, !text.pinyin {
+                            current.pendingPinyin = (current.pendingPinyin?.lowerBound ?? current.ordinal)...current.ordinal
                         }
-                        try upsertText?.execute(arguments: [space, kind, ordinal, row.id, row.text])
+                        try upsert.execute(arguments: [space, current.ordinal, text.version])
                     }
-                    ordinal += 1
+                    try upsertText?.execute(arguments: [space, kind, current.ordinal, row.id, row.text])
                 }
-                chunk += 1
+                current.offset += 1
+                current.ordinal += 1
+                rowBudget -= 1
             }
-            try db.execute(sql: "DELETE FROM \(table) WHERE space = ? AND ordinal >= ?", arguments: [space, ordinal])
-            if storesRowText {
-                try db.execute(sql: "DELETE FROM \(textTable) WHERE space = ? AND kind = ? AND ordinal >= ?",
-                               arguments: [space, kind, ordinal])
-            }
-            return ordinal
+            current.chunk += 1
+            current.offset = 0
         }
-
-        /// 字面结果已发布，按行号分批补齐尚未转写的姓名，不再向曲库加载艺人页。
-        func expandArtists(in range: ClosedRange<Int>, isCancelled: () -> Bool) throws {
-            let page = try db.makeStatement(sql: """
-                SELECT a.ordinal, t.raw FROM collectionSearchArtist a
-                JOIN collectionSearchTextVersion t ON t.id = a.version
-                WHERE a.space = ? AND a.ordinal BETWEEN ? AND ? AND t.pinyin = 0
-                ORDER BY a.ordinal LIMIT ?
-                """)
-            let update = try db.makeStatement(sql: """
-                UPDATE collectionSearchArtist SET version = ? WHERE space = ? AND ordinal = ?
-                """)
-            var next = range.lowerBound
-            while next <= range.upperBound {
-                guard !isCancelled() else { throw CancellationError() }
-                let rows = try Row.fetchAll(page, arguments: [space, next, range.upperBound, LibraryScale.importBatchSize])
-                guard !rows.isEmpty else { return }
-                for row in rows {
-                    guard !isCancelled() else { throw CancellationError() }
-                    let ordinal: Int = row[0]
-                    let name: String = row[1]
-                    next = ordinal + 1
-                    guard LibrarySearchTextMatcher.containsHan(name) else { continue }
-                    try autoreleasepool {
-                        let version = try prepared(name, includesPinyin: true).version
-                        try update.execute(arguments: [version, space, ordinal])
-                    }
-                }
-            }
+        try db.execute(sql: "DELETE FROM \(table) WHERE space = ? AND ordinal >= ?", arguments: [space, current.ordinal])
+        if storesRowText {
+            try db.execute(sql: "DELETE FROM \(textTable) WHERE space = ? AND kind = ? AND ordinal >= ?",
+                           arguments: [space, kind, current.ordinal])
         }
+        pass = nil
+        if albums { finishedAlbums = current } else { finishedArtists = current }
+    }
 
-        func prepared(_ text: String, includesPinyin: Bool) throws -> (version: Int64, pinyin: Bool) {
-            let key = LibraryCollectionSearchStore.textKey(text)
-            if let row = try Row.fetchOne(db.cachedStatement(sql: """
-                SELECT m.version, v.pinyin FROM collectionSearchMemo m JOIN collectionSearchTextVersion v ON v.id = m.version
-                WHERE m.space = ? AND m.textKey = ?
-                """), arguments: [space, key]) {
-                let version: Int64 = row[0]
-                let pinyin: Int = row[1]
-                if pinyin != 0 || !includesPinyin { return (version, pinyin != 0) }
-            }
-            let value = LibrarySearchTextMatcher.PreparedText(text, includesPinyin: includesPinyin)
-            let version = try store(value, key: key)
-            try db.execute(sql: """
-                INSERT INTO collectionSearchMemo (space, textKey, version) VALUES (?, ?, ?)
-                ON CONFLICT(space, textKey) DO UPDATE SET version = excluded.version
-                """, arguments: [space, key, version])
-            return (version, includesPinyin)
-        }
+    private mutating func stopsNow(_ isCancelled: () -> Bool) -> Bool {
+        if isStopped { return true }
+        guard isCancelled() else { return false }
+        wasCancelled = true
+        return true
+    }
 
-        /// 一份预处理文本(文本 + 是否带拼音)写一次;同一份已经在(之前预处理过、后来被备忘换掉)时
-        /// 换成这次的内容,倒排跟着换。
-        private func store(_ value: LibrarySearchTextMatcher.PreparedText, key: String) throws -> Int64 {
-            let pinyin = value.includesPinyin ? 1 : 0
-            let version: Int64
-            if let existing = try Int64.fetchOne(db, sql: """
-                SELECT id FROM collectionSearchTextVersion WHERE space = ? AND textKey = ? AND pinyin = ?
-                """, arguments: [space, key, pinyin]) {
-                // 被行指着的旧版本内容不能改(艺人行留着当时那份):只有没人指向时才原地换。
-                let referenced = try Bool.fetchOne(db, sql: """
-                    SELECT EXISTS (SELECT 1 FROM collectionSearchArtist WHERE space = ?1 AND version = ?2)
-                        OR EXISTS (SELECT 1 FROM collectionSearchAlbum WHERE space = ?1 AND (titleVersion = ?2 OR artistVersion = ?2))
-                    """, arguments: [space, existing]) ?? false
-                if referenced, try Self.matches(existing, value, in: db) { return existing }
-                if referenced {
-                    // 同一键同一拼音状态、内容不同(规范等价的另一种写法):另存一份,不动旧的。
-                    try db.execute(sql: """
-                        UPDATE collectionSearchTextVersion SET textKey = textKey || char(1) || id WHERE id = ?
-                        """, arguments: [existing])
-                } else {
-                    try db.execute(sql: "DELETE FROM collectionSearchPosting WHERE space = ? AND version = ?", arguments: [space, existing])
-                    try db.execute(sql: "DELETE FROM collectionSearchTextVersion WHERE id = ?", arguments: [existing])
+    /// 字面结果已发布，按行号分批补齐尚未转写的姓名，不再向曲库加载艺人页。返回还没补完的那一段(nil:补完了)。
+    mutating func expandArtists(in range: ClosedRange<Int>, isCancelled: () -> Bool) throws -> ClosedRange<Int>? {
+        let page = try db.makeStatement(sql: """
+            SELECT a.ordinal, t.raw FROM collectionSearchArtist a
+            JOIN collectionSearchTextVersion t ON t.id = a.version
+            WHERE a.space = ? AND a.ordinal BETWEEN ? AND ? AND t.pinyin = 0
+            ORDER BY a.ordinal LIMIT ?
+            """)
+        let update = try db.makeStatement(sql: """
+            UPDATE collectionSearchArtist SET version = ? WHERE space = ? AND ordinal = ?
+            """)
+        var next = range.lowerBound
+        while next <= range.upperBound {
+            if stopsNow(isCancelled) { return next...range.upperBound }
+            let rows = try Row.fetchAll(page, arguments: [space, next, range.upperBound, LibraryScale.importBatchSize])
+            guard !rows.isEmpty else { return nil }
+            for row in rows {
+                if stopsNow(isCancelled) { return next...range.upperBound }
+                let ordinal: Int = row[0]
+                let name: String = row[1]
+                next = ordinal + 1
+                rowBudget -= 1
+                guard LibrarySearchTextMatcher.containsHan(name) else { continue }
+                try autoreleasepool {
+                    let version = try prepared(name, includesPinyin: true).version
+                    try update.execute(arguments: [version, space, ordinal])
                 }
             }
-            try db.execute(sql: """
-                INSERT INTO collectionSearchTextVersion (space, textKey, pinyin, raw, original, latin, initials, semantic)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [space, key, pinyin, value.raw, value.original, value.latin, value.initials, value.semantic])
-            version = db.lastInsertedRowID
-            let posting = try db.cachedStatement(sql: """
-                INSERT OR IGNORE INTO collectionSearchPosting (space, scalar, version) VALUES (?, ?, ?)
-                """)
-            for scalar in value.characters {
-                try posting.execute(arguments: [space, Int64(scalar.value), version])
-            }
-            return version
         }
+        return nil
+    }
 
-        private static func matches(_ version: Int64, _ value: LibrarySearchTextMatcher.PreparedText, in db: Database) throws -> Bool {
-            guard let row = try Row.fetchOne(db, sql: """
-                SELECT raw, original, latin, initials, semantic FROM collectionSearchTextVersion WHERE id = ?
-                """, arguments: [version]) else { return false }
-            return row[0] == value.raw && row[1] == value.original && row[2] == value.latin
-                && row[3] == value.initials && row[4] == value.semantic
+    private mutating func prepared(_ text: String, includesPinyin: Bool) throws -> (version: Int64, pinyin: Bool) {
+        let key = LibraryCollectionSearchStore.textKey(text)
+        if let row = try Row.fetchOne(db.cachedStatement(sql: """
+            SELECT m.version, v.pinyin FROM collectionSearchMemo m JOIN collectionSearchTextVersion v ON v.id = m.version
+            WHERE m.space = ? AND m.textKey = ?
+            """), arguments: [space, key]) {
+            let version: Int64 = row[0]
+            let pinyin: Int = row[1]
+            if pinyin != 0 || !includesPinyin { return (version, pinyin != 0) }
         }
+        textBudget -= 1
+        let value = LibrarySearchTextMatcher.PreparedText(text, includesPinyin: includesPinyin)
+        let version = try store(value, key: key)
+        try db.execute(sql: """
+            INSERT INTO collectionSearchMemo (space, textKey, version) VALUES (?, ?, ?)
+            ON CONFLICT(space, textKey) DO UPDATE SET version = excluded.version
+            """, arguments: [space, key, version])
+        return (version, includesPinyin)
+    }
+
+    /// 一份预处理文本(文本 + 是否带拼音)写一次;同一份已经在(之前预处理过、后来被备忘换掉)时
+    /// 换成这次的内容,倒排跟着换。
+    private mutating func store(_ value: LibrarySearchTextMatcher.PreparedText, key: String) throws -> Int64 {
+        let pinyin = value.includesPinyin ? 1 : 0
+        if let existing = try Int64.fetchOne(db, sql: """
+            SELECT id FROM collectionSearchTextVersion WHERE space = ? AND textKey = ? AND pinyin = ?
+            """, arguments: [space, key, pinyin]) {
+            // 被行指着的旧版本内容不能改(艺人行留着当时那份):只有没人指向时才原地换。
+            let referenced = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM collectionSearchArtist WHERE space = ?1 AND version = ?2)
+                    OR EXISTS (SELECT 1 FROM collectionSearchAlbum WHERE space = ?1 AND (titleVersion = ?2 OR artistVersion = ?2))
+                """, arguments: [space, existing]) ?? false
+            if referenced, try Self.matches(existing, value, in: db) { return existing }
+            if referenced {
+                // 同一键同一拼音状态、内容不同(规范等价的另一种写法):另存一份,不动旧的。
+                try db.execute(sql: """
+                    UPDATE collectionSearchTextVersion SET textKey = textKey || char(1) || id WHERE id = ?
+                    """, arguments: [existing])
+            } else {
+                try flushPostings()
+                try db.execute(sql: "DELETE FROM collectionSearchPosting WHERE space = ? AND version = ?", arguments: [space, existing])
+                try db.execute(sql: "DELETE FROM collectionSearchTextVersion WHERE id = ?", arguments: [existing])
+            }
+        }
+        try db.execute(sql: """
+            INSERT INTO collectionSearchTextVersion (space, textKey, pinyin, raw, original, latin, initials, semantic)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [space, key, pinyin, value.raw, value.original, value.latin, value.initials, value.semantic])
+        let version = db.lastInsertedRowID
+        for scalar in value.characters {
+            pendingPostings.append(Posting(scalar: scalar.value, version: version))
+        }
+        if pendingPostings.count >= Self.maximumPendingPostings { try flushPostings() }
+        return version
+    }
+
+    private static func matches(_ version: Int64, _ value: LibrarySearchTextMatcher.PreparedText, in db: Database) throws -> Bool {
+        guard let row = try Row.fetchOne(db, sql: """
+            SELECT raw, original, latin, initials, semantic FROM collectionSearchTextVersion WHERE id = ?
+            """, arguments: [version]) else { return false }
+        return row[0] == value.raw && row[1] == value.original && row[2] == value.latin
+            && row[3] == value.initials && row[4] == value.semantic
     }
 }

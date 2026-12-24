@@ -24,7 +24,7 @@ struct Song: Sendable {
     var isPlayable = true
     func displayArtistName(configuration: ArtistNameConfiguration) -> String? { "Smoke artist" }
 }
-struct Album: Sendable { let id: String; let title: String; var artistName: String?; var coverArtPath: String?; var songCount = 0 }
+struct Album: Sendable { let id: String; let title: String; var artistName: String? = "Smoke artist"; var coverArtPath: String?; var songCount = 0 }
 struct Artist: Sendable { let id: String; let name: String }
 struct Playlist: Sendable { let id: String; let name: String }
 struct ArtistNameConfiguration: Sendable { let cacheSignature = "smoke" }
@@ -35,9 +35,21 @@ final class MusicLibrary {
     var isReady = true
     var isUsable: Bool { isReady }
     // crash-pattern: allow library-array-property bounded smoke test fixture (<= maxIndexedSongs + 1)
-    var smokeSongs = [Song(id: "one", title: "Green spotlight smoke"), Song(id: "emoji", title: "🎵")]
-    var smokeAlbums = [Album(id: "one", title: "Smoke album")]
-    var smokeArtists = [Artist(id: "one", name: "Smoke artist")]
+    var smokeSongs = [Song(id: "one", title: "Green spotlight smoke"), Song(id: "emoji", title: "🎵")] {
+        didSet {
+            let before = Dictionary(oldValue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let after = Dictionary(smokeSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            changeFeed += Set(before.keys).union(after.keys).sorted().filter {
+                before[$0]?.title != after[$0]?.title || before[$0]?.coverArtFileName != after[$0]?.coverArtFileName
+            }
+            contentRevision += 1
+        }
+    }
+    var smokeAlbums = [Album(id: "one", title: "Smoke album")] { didSet { contentRevision += 1 } }
+    var smokeArtists = [Artist(id: "one", name: "Smoke artist")] { didSet { contentRevision += 1 } }
+    // crash-pattern: allow library-array-property bounded smoke test change feed
+    private(set) var changeFeed: [String] = []
+    private(set) var contentRevision = 0
     var playlists = [Playlist(id: "one", name: "Smoke playlist")]
     // crash-pattern: allow song-id-collection-property bounded smoke test priority IDs (<= 8 items)
     var recentPlaybackSongIDsForSync: [String] = []
@@ -93,6 +105,16 @@ final class LibraryCatalogReader: @unchecked Sendable {
         }
     }
 
+    func spotlightContentKey() async -> (key: String, songCount: Int)? {
+        await MainActor.run { ("smoke|\(library.contentRevision)", library.smokeSongs.count) }
+    }
+
+    func readCancellable<T: Sendable>(
+        qos: DispatchQoS.QoSClass, _ body: @escaping @Sendable (LibraryCatalog, LibraryCatalogScanCancellation) throws -> T
+    ) async throws -> T {
+        try body(await MainActor.run { LibraryCatalog(library) }, LibraryCatalogScanCancellation())
+    }
+
     func albumKeyList(visibleOnly: Bool = true) async throws -> LibraryCatalogKeyList {
         await MainActor.run { LibraryCatalogKeyList(keys: ContiguousArray(0..<Int32(library.smokeAlbums.count))) }
     }
@@ -114,6 +136,67 @@ final class LibraryCatalogReader: @unchecked Sendable {
     }
 }
 
+struct LibraryCatalogScanCancellation: Sendable { func check() throws { try Task.checkCancellation() } }
+public struct LibraryCatalogChangeCursor: Codable, Equatable, Sendable { let seq: Int }
+enum LibrarySongScope { case visible }
+typealias LibraryCatalogSearchSong = Song
+struct LibraryCatalogSearchSelection {
+    // crash-pattern: allow library-array-property bounded Spotlight selection capped by maxIndexedSongs
+    let songs: [Song]
+    let priorityCount: Int
+    let visibleCount: Int
+}
+
+/// What the changes pass reads from the catalog, over the fixture library's arrays.
+struct LibraryCatalog: Sendable {
+    // crash-pattern: allow library-array-property bounded smoke test fixture (<= maxIndexedSongs + 1)
+    let songs: [Song]
+    // crash-pattern: allow library-array-property bounded smoke test fixture
+    let albums: [Album]
+    // crash-pattern: allow library-array-property bounded smoke test fixture
+    let artists: [Artist]
+    // crash-pattern: allow library-array-property bounded smoke test change feed
+    let changes: [String]
+
+    @MainActor init(_ library: MusicLibrary) {
+        songs = library.smokeSongs
+        albums = library.smokeAlbums
+        artists = library.smokeArtists
+        changes = library.changeFeed
+    }
+
+    func changeCursor() throws -> LibraryCatalogChangeCursor? { LibraryCatalogChangeCursor(seq: changes.count) }
+    func changedSongIDs(since cursor: LibraryCatalogChangeCursor, limit: Int) throws -> (songIDs: [String], cursor: LibraryCatalogChangeCursor)? {
+        (Array(changes[cursor.seq...]), LibraryCatalogChangeCursor(seq: changes.count))
+    }
+    func searchSelection(prioritySongIDs: [String], limit: Int, check: () throws -> Void) throws -> LibraryCatalogSearchSelection {
+        let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let priority = prioritySongIDs.filter { byID[$0] != nil && seen.insert($0).inserted }.prefix(limit).compactMap { byID[$0] }
+        let rest = songs.filter { !seen.contains($0.id) }.sorted { $0.dateAdded != $1.dateAdded ? $0.dateAdded > $1.dateAdded : $0.id < $1.id }
+        return LibraryCatalogSearchSelection(songs: Array((priority + rest).prefix(limit)), priorityCount: priority.count, visibleCount: songs.count)
+    }
+    func songs(ids: [String], scope: LibrarySongScope) throws -> [Song] {
+        let wanted = Set(ids)
+        return songs.filter { wanted.contains($0.id) }
+    }
+    func readingOneVersion<T>(_ body: (LibraryCatalogVersionRead) throws -> T) throws -> (value: T, revision: Int64) {
+        (try body(LibraryCatalogVersionRead(catalog: self)), 0)
+    }
+}
+
+struct LibraryCatalogVersionRead {
+    let catalog: LibraryCatalog
+    func isRegrouping() throws -> Bool { false }
+    func forEachVisibleAlbum(_ body: ((id: String, title: String, artistName: String, songCount: Int)) throws -> Void) throws {
+        for album in catalog.albums { try body((album.id, album.title, album.artistName ?? "", album.songCount)) }
+    }
+    func visibleSongCount(of album: (id: String, title: String, artistName: String, songCount: Int)) throws -> Int { album.songCount }
+    func forEachVisibleArtist(_ body: (_ id: String, _ name: String) throws -> Void) throws {
+        for artist in catalog.artists { try body(artist.id, artist.name) }
+    }
+}
+
 struct LibraryCatalogKeyList: Sendable {
     let keys: ContiguousArray<Int32>
 }
@@ -123,6 +206,10 @@ struct LibraryCatalogSpotlightSelection: Sendable {
     let songs: [Song]
     let priorityCount: Int
     let visibleCount: Int
+}
+
+enum LibraryPasses {
+    static func restInBackground() async {}
 }
 
 enum MetadataAssetStore {
@@ -136,6 +223,10 @@ struct MetadataAssetStoreFixture: Sendable {
     }
     func readCoverData(named: String) -> Data? { nil }
     func expectedCoverFileName(for key: String) -> String { "\(key).jpg" }
+}
+enum StoredArtworkOrigin {
+    case selected
+    static func resolve(_ reference: String?) -> StoredArtworkOrigin? { nil }
 }
 enum ArtworkImageCompatibility {
     static func hasRedundantJPEGSampling(_ data: Data) -> Bool { false }
@@ -387,9 +478,94 @@ extension SpotlightIndexService {
         try await expectRows(expected, label: "background pause resumes cancelled work and applies incremental edits/deletions")
         print("PASS: cancelled work remains pending until a successful commit")
 
+        try await fewChangesAreWrittenAlone(library: library, service: migrated)
         try await interruptedRebuildResumes(library: library, service: migrated)
         try await searchDiagnosticsCoverShortTitles(library: library, service: migrated)
         try await singleSongAlbums(library: library, service: migrated)
+    }
+
+    /// Everyday edits: only the edited items are written, the manifest and the system's other items are not touched,
+    /// and an interrupted write is finished by the next pass.
+    private static func fewChangesAreWrittenAlone(library: MusicLibrary, service: SpotlightIndexService) async throws {
+        func pass(_ expectedLog: String) async throws {
+            let offset = SmokeLog.shared.snapshot().count
+            persistLibraryChangePending()
+            service.resumePendingSynchronization(library: library)
+            try await service.waitForCompletion()
+            let lines = SmokeLog.shared.snapshot().dropFirst(offset)
+            try require(lines.contains { $0.contains(expectedLog) }, "Expected \"\(expectedLog)\", got \(Array(lines))")
+            try require(!lines.contains { $0.contains("compares everything") || $0.contains("before sync") }, "A few changes compared everything")
+        }
+        func expectIndexed(_ label: String) async throws {
+            let prepared = prepareSnapshot(service.makeSmokeSnapshot(library: library))!
+            let wanted = Dictionary(uniqueKeysWithValues: prepared.records.map { ($0.identifier, $0.signature) })
+            for attempt in 0..<30 {
+                if await indexedSignatures() == wanted { break }
+                if attempt == 29 { throw SmokeFailure(description: "\(label): the index differs from the library") }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let manifest = withLaterWrites(loadManifest(from: service.manifestURL)!, manifestURL: service.manifestURL,
+                                           clientState: await fetchClientState(from: service.indexConnection.index).data)
+            try require(manifest.signaturesByIdentifier == wanted, "\(label): the local record differs from the index")
+            print("PASS: \(label)")
+        }
+        try await pass("nothing to write")
+        let manifestBefore = try Data(contentsOf: service.manifestURL)
+        library.smokeSongs.append(Song(id: "added", title: "Added later"))
+        library.smokeSongs[0].title = "Renamed smoke"
+        library.smokeSongs.removeAll { $0.id == "emoji" }
+        library.smokeArtists.append(Artist(id: "two", name: "Second artist"))
+        try await pass("changes written upsert=3 delete=1")
+        try await expectIndexed("an added, a renamed and a deleted song are applied on their own")
+        library.playlists = [Playlist(id: "one", name: "Renamed playlist")]
+        try await pass("read=playlists")
+        try await expectIndexed("a renamed playlist is applied without reading the library")
+        try await pass("nothing to write read=playlists")
+        try require(!isSynchronizationPending, "A finished pass is still pending")
+        // A day later the library is read through again even though nothing in it changed.
+        defaults.set(Date().timeIntervalSinceReferenceDate - 1, forKey: reviewDueKey)
+        try require(isSynchronizationPending, "Nothing asks for the daily review")
+
+        // Killed between recording the pending writes and sending them.
+        var ledger = SpotlightIndexLedger.load(from: ledgerURL(besides: service.manifestURL))!
+        ledger.beginWriting(settings: ledger.inputs!.settings)
+        ledger.note(["song:added", "artist:two"], contents: ["song:added": "", "artist:two": ""])
+        try ledger.save(to: ledgerURL(besides: service.manifestURL))
+        try await service.indexConnection.index.deleteSearchableItems(withIdentifiers: ["song:added", "artist:two"])
+        try await pass("changes written upsert=2 delete=0")
+        try await expectIndexed("a write interrupted before it was confirmed is repeated by the next pass")
+        try require(try Data(contentsOf: service.manifestURL) == manifestBefore, "A few changes rewrote the whole manifest")
+
+        // Items the settings page found missing wait on disk, so a relaunch in between does not lose them.
+        try await service.indexConnection.index.deleteSearchableItems(withIdentifiers: ["song:added"])
+        try SpotlightIndexLosses.save(["song:added", "song:never-indexed"], to: lossesURL(besides: service.manifestURL))
+        try await pass("changes written upsert=1 delete=0")
+        try require(SpotlightIndexLosses.load(from: lossesURL(besides: service.manifestURL)).isEmpty, "Written losses are still queued")
+        try await expectIndexed("a lost item is written again without comparing everything")
+
+        // The system names a few items: one the library has, one it no longer has.
+        let connection = service.indexConnection!
+        let leftover = CSSearchableItemAttributeSet(contentType: .audio)
+        leftover.title = "Left behind"
+        try await connection.index.indexSearchableItems([CSSearchableItem(uniqueIdentifier: "song:left-behind", domainIdentifier: kSongDomain, attributeSet: leftover)])
+        try await connection.index.deleteSearchableItems(withIdentifiers: ["song:one"])
+        service.suspendSynchronization()
+        connection.delegate.searchableIndex(connection.index, reindexSearchableItemsWithIdentifiers: ["song:one", "song:left-behind"], acknowledgementHandler: {})
+        await Task.yield()
+        try await pass("changes written upsert=1 delete=1")
+        try require(service.recoveryJournal.request == nil, "A completed system request is still pending")
+        try await expectIndexed("a system request for a few items touches only those")
+        try require(service.status.coverage?.isComplete == true && service.status.coverage?.total == prepareSnapshot(service.makeSmokeSnapshot(library: library))?.records.count,
+                    "The settings page does not show the written changes: \(String(describing: service.status.coverage))")
+
+        library.smokeSongs[0].title = "Renamed again"
+        service.synchronizeNow(library: library)
+        try await service.waitForCompletion()
+        service.endForegroundSynchronization()
+        try await expectIndexed("a manual build starts from the later writes too")
+        try await pass("nothing to write")
+        try require(SpotlightIndexLedger.load(from: ledgerURL(besides: service.manifestURL))?.laterWrites.isEmpty == true,
+                    "A whole build kept the earlier writes beside the manifest")
     }
 
     private static func singleSongAlbums(library: MusicLibrary, service: SpotlightIndexService) async throws {
@@ -469,10 +645,11 @@ extension SpotlightIndexService {
         library.smokeSongs = (0..<maxIndexedSongs).map { Song(id: "recent-\($0)", title: "Recent \($0)") }
         library.smokeSongs.append(Song(id: "outside-cap", title: "路过人间", albumID: "outside-cap", dateAdded: .distantPast))
         library.smokeAlbums = [Album(id: "outside-cap", title: "路过人间", songCount: 1)]
-        var bounded = service.makeSmokeSnapshot(library: library)
-        bounded.showsArtwork = false
-        let identifiers = Set(prepareSnapshot(bounded)!.records.map(\.identifier))
-        try require(!identifiers.contains("song:outside-cap") && identifiers.contains("album:outside-cap"),
+        let request = await service.changeRequest(library: library)!
+        let bounded = try await readChanges(request, contents: [:], since: nil)
+        let identifiers = Set(bounded.prepared.records.map(\.identifier))
+        try require(!identifiers.contains("song:outside-cap") && identifiers.contains("album:outside-cap")
+                    && bounded.prepared.exceedsSongLimit,
                     "The song cap removed both the song and its album entry")
         print("PASS: an album stays searchable when its only song falls outside the song index cap")
     }
@@ -600,13 +777,13 @@ extension SpotlightIndexService {
         }
         try require(service.status.coverage?.remaining == lost.count,
                     "Status reports \(String(describing: service.status.coverage)) after losing \(lost.count) items")
-        try require(service.identifiersMissingFromIndex == Set(lost), "Lost items were not queued for rewriting")
+        try require(SpotlightIndexLosses.load(from: lossesURL(besides: service.manifestURL)) == Set(lost), "Lost items were not queued for rewriting")
         print("PASS: settings measurement finds items missing from the system index")
 
         service.synchronizeIfNeeded(library: library, delay: .seconds(30))
         service.synchronizeIfNeeded(library: library, delay: .seconds(30))
         service.cancelPendingSynchronization()
-        try require(service.identifiersMissingFromIndex == Set(lost), "Cancelling debounced work lost the rewrite queue")
+        try require(SpotlightIndexLosses.load(from: lossesURL(besides: service.manifestURL)) == Set(lost), "Cancelling debounced work lost the rewrite queue")
         print("PASS: replacement and cancellation during debounce preserve missing identifiers")
 
         service.synchronizeNow(library: library)
@@ -617,7 +794,7 @@ extension SpotlightIndexService {
             try await Task.sleep(for: .milliseconds(50))
         }
         try require(service.status.coverage?.isComplete == true, "Coverage not complete after rewriting")
-        try require(service.identifiersMissingFromIndex.isEmpty, "Rewritten items still queued")
+        try require(SpotlightIndexLosses.load(from: lossesURL(besides: service.manifestURL)).isEmpty, "Rewritten items still queued")
     }
 
     private static func artworkChangesPreserveCoverage(library: MusicLibrary, service: SpotlightIndexService) async throws {

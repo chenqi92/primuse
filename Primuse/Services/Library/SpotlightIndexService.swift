@@ -15,16 +15,16 @@ private nonisolated func spotlightContentVersionKey() -> CSCustomAttributeKey {
                          searchableByDefault: false, unique: false, multiValued: false)!
 }
 
-private nonisolated func spotlightDiagnostic(_ message: String) {
+nonisolated func spotlightDiagnostic(_ message: String) {
     plog("[SpotlightIndex] " + message)
 }
 
-private nonisolated func spotlightError(_ operation: String, _ error: any Error) {
+nonisolated func spotlightError(_ operation: String, _ error: any Error) {
     let error = error as NSError
     spotlightDiagnostic("\(operation) failed domain=\(error.domain) code=\(error.code)")
 }
 
-private final class SpotlightRecoveryDelegate: NSObject, CSSearchableIndexDelegate, @unchecked Sendable {
+final class SpotlightRecoveryDelegate: NSObject, CSSearchableIndexDelegate, @unchecked Sendable {
     private let journal: SpotlightIndexRecoveryJournal
     private let onRequest: @Sendable () -> Void
 
@@ -57,7 +57,7 @@ private final class SpotlightRecoveryDelegate: NSObject, CSSearchableIndexDelega
 }
 
 // Core Spotlight retains its delegate weakly. Keep both alive between runs.
-private final class SpotlightIndexConnection: @unchecked Sendable {
+final class SpotlightIndexConnection: @unchecked Sendable {
     let index: CSSearchableIndex
     let delegate: SpotlightRecoveryDelegate
 
@@ -77,8 +77,8 @@ private let kSpotlightDomains = [kSongDomain, kAlbumDomain, kArtistDomain, kPlay
 
 /// Keeps the on-device Spotlight index converged with the visible music
 /// library. Ordinary library changes are upserted/deleted incrementally; a
-/// complete rebuild is reserved for the first named-index migration, schema
-/// changes, and missing/mismatched Core Spotlight client state.
+/// comparison with the system index is reserved for the first build, schema changes, missing/mismatched
+/// client state, manual builds and system requests (`SpotlightIndexService+Changes.swift` does the rest).
 @MainActor
 final class SpotlightIndexService {
     private enum WorkPhase {
@@ -87,13 +87,13 @@ final class SpotlightIndexService {
         case running
     }
 
-    private struct PlaylistSummary: Sendable {
+    struct PlaylistSummary: Sendable {
         let id: String
         let name: String
         let songCount: Int
     }
 
-    private struct LibrarySnapshot: Sendable {
+    struct LibrarySnapshot: Sendable {
         // crash-pattern: allow library-array-property Spotlight song selection capped at maxIndexedSongs (20,000)
         let songs: [Song]
         /// Recently played and liked songs: indexed first, and the ones a capped index keeps.
@@ -106,7 +106,6 @@ final class SpotlightIndexService {
         var showsArtwork = true
         /// 曲库目录路径:`songs` 已经是选好的那批(先最近放过和喜欢的,再最新加入的),
         /// 前 `catalogPriorityCount` 首是优先的;`catalogVisibleSongCount` 是可见歌曲总数。
-        /// 内存路径下两者为 nil,`songs` 是整份可见歌曲。
         var catalogPriorityCount: Int?
         var catalogVisibleSongCount: Int?
 
@@ -114,12 +113,12 @@ final class SpotlightIndexService {
     }
 
     /// A cover in the artwork store that a search result can show.
-    private struct CoverSource: Sendable {
+    struct CoverSource: Sendable {
         let fileName: String
         let contentIdentifier: String
     }
 
-    private enum IndexPayload: Sendable {
+    enum IndexPayload: Sendable {
         case song(Song, artistDisplayName: String?, cover: CoverSource?)
         case album(Album, cover: CoverSource?)
         case artist(Artist)
@@ -143,23 +142,23 @@ final class SpotlightIndexService {
         case generated
     }
 
-    private struct PreparedSnapshot: Sendable {
+    struct PreparedSnapshot: Sendable {
         let records: [SpotlightIndexRecord]
         let payloadsByIdentifier: [String: IndexPayload]
         let exceedsSongLimit: Bool
         let showsArtwork: Bool
     }
 
-    private struct ClientStateResult {
+    struct ClientStateResult {
         let data: Data?
         let error: (any Error)?
     }
 
     /// 3: thumbnails travel as data (Spotlight cannot read a file in the app
     /// container), items are written in priority order with checkpoints.
-    private nonisolated static let schemaVersion = 3
+    nonisolated static let schemaVersion = 3
     // Selection changes need one reconciliation, without rewriting unchanged items.
-    private nonisolated static let selectionVersion = 1
+    nonisolated static let selectionVersion = 1
     private nonisolated static let debounceDuration: Duration = .seconds(3)
     private nonisolated static let followUpDebounceDuration: Duration = .seconds(1)
     private nonisolated static let interBatchDelay: Duration = .milliseconds(180)
@@ -191,6 +190,10 @@ final class SpotlightIndexService {
         "primuse.spotlightIndex.completedSchemaVersion"
     private nonisolated static let completedSelectionVersionKey =
         "primuse.spotlightIndex.completedSelectionVersion"
+    /// 本机的封面换过几回（曲库里看不出来），变了就把收录的歌整批重读一遍。
+    private nonisolated static let artworkRevisionKey = "primuse.spotlightIndex.artworkRevision"
+    /// 到这一刻就算曲库没变也再过一遍(封面、专辑分组有曲库里看不出来的变化)。
+    private nonisolated static let reviewDueKey = "primuse.spotlightIndex.reviewDue"
     /// 每次资料库变动都要写代次, 不能写进 standard, 见 `LibraryMaintenanceDefaults`。
     nonisolated(unsafe) private static let defaults = LibraryMaintenanceDefaults.migrating([
         synchronizationPendingKey,
@@ -204,19 +207,19 @@ final class SpotlightIndexService {
     private let thumbnailDirectoryURL: URL
     private let recoveryJournal: SpotlightIndexRecoveryJournal
     private var indexConnection: SpotlightIndexConnection!
-    private weak var library: MusicLibrary?
+    weak var library: MusicLibrary?
     private var workPhase: WorkPhase = .idle
     /// 设置页上看的收录进度与状态。
     let status = SpotlightIndexStatus()
     /// 设置页里点了「现在建立」:离开那一页时把前台建的这一轮交回后台。
     private var isForegroundSynchronizationRequested = false
-    private var isStatusVisible = false
+    /// 点了「现在建立」:与系统索引整份核对一次,做完为止。
+    private var owesWholeComparison = false
+    private(set) var isStatusVisible = false
     private var pendingTask: Task<Void, Never>?
     private var diagnosticExportTask: Task<Void, Never>?
     private var pendingGeneration: UUID?
     private var hasQueuedSynchronization = false
-    /// 设置页核对时清单记着、系统索引里却查不到的条目,交给下一轮同步当作未确认重写。
-    private var identifiersMissingFromIndex: Set<String> = []
     private var needsSynchronization = true
     #if os(iOS)
     /// Keep opportunistic full-library indexing out of the interactive
@@ -228,13 +231,13 @@ final class SpotlightIndexService {
     private var isSynchronizationSuspended = false
     #endif
 
-    init(fileManager: FileManager = .default) {
+    init(fileManager: FileManager = .default, directory: URL? = nil) { // directory:测试放自己的一份,不碰宿主的
         #if os(tvOS)
         let base = fileManager.primuseDirectoryURL(for: .cachesDirectory)
         #else
         let base = fileManager.primuseDirectoryURL(for: .applicationSupportDirectory)
         #endif
-        let directory = base.appendingPathComponent("Primuse/Spotlight", isDirectory: true)
+        let directory = directory ?? base.appendingPathComponent("Primuse/Spotlight", isDirectory: true)
         manifestURL = directory.appendingPathComponent("index-manifest-v1.json")
         thumbnailDirectoryURL = directory.appendingPathComponent("thumbnails-v1", isDirectory: true)
         recoveryJournal = SpotlightIndexRecoveryJournal(url: directory.appendingPathComponent("reindex-requests-v1.json"))
@@ -279,6 +282,7 @@ final class SpotlightIndexService {
 
     private func artworkChanged(library: MusicLibrary, trigger: String) {
         spotlightDiagnostic("artwork changed trigger=\(trigger) enabled=\(Self.showsArtwork)")
+        Self.defaults.set(Self.artworkRevision &+ 1, forKey: Self.artworkRevisionKey)
         Self.persistLibraryChangePending()
         needsSynchronization = true
         scheduleSynchronization(library: library)
@@ -290,6 +294,8 @@ final class SpotlightIndexService {
     func artworkAvailabilityChanged(library: MusicLibrary) {
         artworkChanged(library: library, trigger: "local covers")
     }
+
+    nonisolated static var artworkRevision: Int { defaults.integer(forKey: artworkRevisionKey) }
 
     private nonisolated static var synchronizationGeneration: Int {
         defaults.integer(forKey: synchronizationGenerationKey)
@@ -303,6 +309,9 @@ final class SpotlightIndexService {
             // A clean dirty bit must not suppress the recovery schema rebuild.
             || defaults.integer(forKey: completedSchemaVersionKey) != schemaVersion
             || defaults.integer(forKey: completedSelectionVersionKey) != selectionVersion
+            || SpotlightIndexLedger.isPast(
+                defaults.double(forKey: reviewDueKey) - SpotlightIndexLedger.reviewInterval,
+                by: SpotlightIndexLedger.reviewInterval, now: Date().timeIntervalSinceReferenceDate)
     }
 
     /// Coalesces mutations: the pass starts once nothing changed for `settle`. If a Core Spotlight batch is already
@@ -427,23 +436,29 @@ final class SpotlightIndexService {
         let manifestURL = self.manifestURL
         let revision = Self.synchronizationGeneration
         Task.detached(priority: .utility) { [weak self] in
-            guard let snapshot = await self?.librarySnapshotPreferringCatalog(library: library) else { return }
-            let stored = Self.loadManifest(from: manifestURL)
+            guard let request = await self?.changeRequest(library: library),
+                  let prepared = try? await Self.readChanges(request, contents: [:], since: nil).prepared else {
+                await self?.measureAgainLater()
+                return
+            }
+            let state = await self?.recordedClientState()
+            let stored = Self.loadManifest(from: manifestURL).map { Self.withLaterWrites($0, manifestURL: manifestURL, clientState: state) }
             let found = await Self.indexedSignatures()
-            guard let prepared = Self.prepareSnapshot(snapshot) else { return }
             let wanted = SpotlightIndexPlanner.makePlan(currentRecords: prepared.records, previousManifest: nil,
                                                          schemaVersion: Self.schemaVersion).nextManifest
             let verification = SpotlightIndexVerification.compare(manifest: wanted, found: found)
             let missing = verification.identifiersToRewrite
-            Self.logVerification("status artwork=\(snapshot.showsArtwork)", wanted: wanted, found: found, outcome: verification)
+            if let found { Self.recordLosses(record: stored, found: found, stale: missing, besides: manifestURL) }
+            Self.logVerification("status artwork=\(prepared.showsArtwork)", wanted: wanted, found: found, outcome: verification)
             let measured = found.map { SpotlightIndexManifest(schemaVersion: Self.schemaVersion, signaturesByIdentifier: $0) } ?? stored
             let coverage = SpotlightIndexCoverage.measure(wanted: wanted, stored: measured,
                 textOnlySuffix: Self.textOnlySignatureSuffix,
                 foundIdentifiers: found.map { Set($0.keys) }, isVerified: found != nil)
             await self?.finishStatusMeasurement(
-                coverage, missing: missing, revision: revision, library: library,
-                exceedsSongLimit: snapshot.visibleSongCount > Self.maxIndexedSongs
+                coverage, needsWriting: !missing.isEmpty, revision: revision, library: library,
+                exceedsSongLimit: prepared.exceedsSongLimit
             )
+            guard FileLogger.isDiagnosticModeActive, let snapshot = await self?.librarySnapshotPreferringCatalog(library: library) else { return }
             await Self.logSearchDiagnostics(snapshot: snapshot, prepared: prepared, found: found)
         }
     }
@@ -473,29 +488,27 @@ final class SpotlightIndexService {
     }
 
     private func finishStatusMeasurement(
-        _ coverage: SpotlightIndexCoverage?, missing: Set<String>, revision: Int,
+        _ coverage: SpotlightIndexCoverage?, needsWriting: Bool, revision: Int,
         library: MusicLibrary, exceedsSongLimit: Bool
     ) {
-        guard workPhase != .running, status.activity == .measuring else { return }
+        guard workPhase != .running, status.activity == .measuring else { return status.fillIn(coverage, exceedsSongLimit: exceedsSongLimit) }
         guard revision == Self.synchronizationGeneration else {
             status.finishMeasuring(nil, exceedsSongLimit: exceedsSongLimit)
             if isStatusVisible { refreshStatus(library: library) }
             return
         }
-        if !missing.isEmpty { scheduleRewrite(of: missing) }
+        if needsWriting { persistSynchronizationPending() }
         status.finishMeasuring(coverage, exceedsSongLimit: exceedsSongLimit)
     }
 
-    private func scheduleRewrite(of identifiers: Set<String>) {
-        identifiersMissingFromIndex.formUnion(identifiers)
-        persistSynchronizationPending()
-    }
+    private func recordedClientState() async -> Data? { await Self.fetchClientState(from: indexConnection.index).data }
 
     /// 设置页里的「现在建立」。iOS 平时只在退到后台、没在播放时建;点了就在这一页前台接着建,
     /// 离开这一页(`endForegroundSynchronization`)再交回后台。
     func synchronizeNow(library: MusicLibrary) {
         spotlightDiagnostic("sync requested trigger=manual artwork=\(Self.showsArtwork)")
         isForegroundSynchronizationRequested = true
+        owesWholeComparison = true
         needsSynchronization = true
         isSynchronizationSuspended = false
         synchronizeIfNeeded(library: library, delay: .zero)
@@ -505,6 +518,7 @@ final class SpotlightIndexService {
         isStatusVisible = false
         guard isForegroundSynchronizationRequested else { return }
         isForegroundSynchronizationRequested = false
+        owesWholeComparison = false
         #if os(iOS)
         // 已经退到后台的那一次交给场景切换照常处理。
         guard UIApplication.shared.applicationState != .background else { return }
@@ -719,9 +733,6 @@ final class SpotlightIndexService {
         guard let reader, let base = await librarySnapshot(of: library) else { return nil }
         do {
             let withSongs = try await selectingCatalogSongs(base, reader: reader)
-            #if DEBUG
-            catalogGroupPagingCountForTesting += 1
-            #endif
             return try await selectingCatalogGroups(withSongs, reader: reader)
         } catch {
             if !(error is CancellationError) { spotlightError("catalog selection", error) }
@@ -729,7 +740,7 @@ final class SpotlightIndexService {
         }
     }
 
-    /// 选歌规则见 `LibraryCatalogReader.spotlightSongSelection`(与 `indexedSongs(of:)` 同一挑法)。
+    /// 选歌规则见 `LibraryCatalogReader.spotlightSongSelection`。
     /// 选歌放在 `LibraryCatalogReader+SongLookup.swift`,这个文件只碰这一个入口(Spotlight 冒烟测试单独编译本文件)。
     private nonisolated static func selectingCatalogSongs(
         _ base: LibrarySnapshot,
@@ -768,6 +779,7 @@ final class SpotlightIndexService {
             try Task.checkCancellation()
             let page = Array(albumKeys[start..<min(albumKeys.count, start + catalogGroupPageSize)])
             albums += try await reader.albums(keys: page)
+            await LibraryPasses.restInBackground()
         }
         let artistKeys = try await reader.artistKeyList(visibleOnly: true).keys
         var artists: [Artist] = []
@@ -776,6 +788,7 @@ final class SpotlightIndexService {
             try Task.checkCancellation()
             let page = Array(artistKeys[start..<min(artistKeys.count, start + catalogGroupPageSize)])
             artists += try await reader.artists(keys: page)
+            await LibraryPasses.restInBackground()
         }
         return LibrarySnapshot(
             songs: base.songs,
@@ -792,7 +805,7 @@ final class SpotlightIndexService {
 
     /// 歌单名单与可见歌数要按 id 读目录,在主线程外读(DL9:以前在主线程上逐张数,37 万首的真机上退到后台时主线程被卡
     /// 5.7 秒、随后进程被结束)。nil:被取消。
-    private static func librarySnapshot(of library: MusicLibrary) async -> LibrarySnapshot? {
+    static func librarySnapshot(of library: MusicLibrary) async -> LibrarySnapshot? {
         guard let playlists = await library.spotlightPlaylistsOffTheMain(),
               let counts = await library.songCountsOffTheMain(forPlaylists: playlists.map(\.id)) else { return nil }
         let playlistSummaries = playlists.map { PlaylistSummary(id: $0.id, name: $0.name, songCount: counts[$0.id] ?? 0) }
@@ -810,9 +823,6 @@ final class SpotlightIndexService {
     }
 
     #if DEBUG
-    /// 测试:生产路径取专辑、艺人时从目录分页取了几次(`librarySnapshotPreferringCatalog(of:)`)。
-    static var catalogGroupPagingCountForTesting = 0
-
     static func preparedRecordsForTesting(library: MusicLibrary, catalogGroups: Bool) async -> [String: String]? {
         _ = catalogGroups
         guard let reader = LibraryCatalogAccess.reader(for: library) else { return nil }
@@ -858,81 +868,72 @@ final class SpotlightIndexService {
             } catch {
                 return
             }
-            guard !Task.isCancelled,
-                  let missingFromIndex = await self?.transitionToRunning(generation: generation) else { return }
+            guard !Task.isCancelled, await self?.transitionToRunning(generation: generation) == true else { return }
 
             let recovery = journal.request
+            let losses = SpotlightIndexLosses.load(from: Self.lossesURL(besides: manifestURL))
             var succeeded = false
-            if let worker = await self?.prepareSynchronizationSnapshot() {
-                let prepared = await withTaskCancellationHandler {
-                    await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
-                if let prepared, !Task.isCancelled {
+            var answered = false
+            let request = await self?.changeRequest()
+            if let request {
+                let answer = request.isManual ? nil : await Self.synchronizeChanges(
+                    request, losses: losses, recovery: recovery, journal: journal, manifestURL: manifestURL,
+                    thumbnailDirectoryURL: thumbnailDirectoryURL, status: status, connection: connection
+                )
+                if let answer {
+                    succeeded = answer
+                    answered = answer
+                } else if !Task.isCancelled, let everything = await Self.readEverything(request) {
+                    spotlightDiagnostic("sync compares everything manual=\(request.isManual) system=\(recovery != nil)")
                     succeeded = await Self.performSynchronization(
-                        prepared: prepared,
+                        prepared: everything.prepared,
                         manifestURL: manifestURL,
                         thumbnailDirectoryURL: thumbnailDirectoryURL,
                         status: status,
-                        missingFromIndex: missingFromIndex,
+                        missingFromIndex: losses,
                         recovery: recovery,
-                        connection: connection
+                        connection: connection,
+                        ledger: everything.ledger
                     )
+                    if succeeded { Self.settle(losses: losses, recovery: nil, journal: journal, besides: manifestURL) }
                 }
             }
-            if succeeded, let recovery {
+            if succeeded, !answered, let recovery {
                 do { succeeded = try journal.complete(revision: recovery.revision) }
                 catch { spotlightError("complete system reindex", error); succeeded = false }
             }
-            // 没跑完的那一轮可能还没把它们记成未确认,留给下一轮;已经重写过的再写一次也无妨。
-            if !succeeded { await self?.returnMissingIdentifiers(missingFromIndex) }
             await self?.finishSynchronization(
                 generation: generation,
                 synchronizationRevision: synchronizationRevision,
-                succeeded: succeeded
+                succeeded: succeeded, waitsForLibrary: succeeded ? false : await self?.isLibrarySettling() ?? false
             )
+            await self?.measureIfBlank()
         }
     }
 
-    /// The worker releases the full library before the long-running system
-    /// index session; its result contains only the selected song payloads.
-    private func prepareSynchronizationSnapshot() -> Task<PreparedSnapshot?, Never>? {
-        guard !isSynchronizationSuspended, Self.canPerformIndexing,
-              let library, library.isUsable else { return nil }
-        guard LibraryCatalogAccess.reader(for: library) != nil else { return nil }
-        // 曲库目录可读:要收录的歌在后台从目录选,不拍整份可见歌曲。
-        return Task.detached(priority: .background) { [weak self] in
-            guard !Task.isCancelled,
-                  let snapshot = await self?.librarySnapshotPreferringCatalog(library: library),
-                  !Task.isCancelled else { return nil }
-            return Self.prepareSnapshot(snapshot)
-        }
+    private func changeRequest() async -> ChangeRequest? {
+        guard !isSynchronizationSuspended, let library else { return nil }
+        return await changeRequest(library: library, isManual: owesWholeComparison)
     }
 
-    private func returnMissingIdentifiers(_ identifiers: Set<String>) {
-        identifiersMissingFromIndex.formUnion(identifiers)
-    }
-
-    private func transitionToRunning(generation: UUID) -> Set<String>? {
-        guard pendingGeneration == generation, workPhase == .debouncing else { return nil }
+    private func transitionToRunning(generation: UUID) -> Bool {
+        guard pendingGeneration == generation, workPhase == .debouncing else { return false }
         workPhase = .running
         status.beginIndexing()
-        let missing = identifiersMissingFromIndex
-        identifiersMissingFromIndex = []
-        return missing
+        return true
     }
 
     private func finishSynchronization(
         generation: UUID,
         synchronizationRevision completedRevision: Int,
-        succeeded: Bool
+        succeeded: Bool, waitsForLibrary: Bool
     ) {
         guard pendingGeneration == generation else { return }
         pendingTask = nil
         pendingGeneration = nil
         workPhase = .idle
         status.finishIndexing()
+        if succeeded { owesWholeComparison = false }
 
         if isSynchronizationSuspended {
             hasQueuedSynchronization = false
@@ -955,10 +956,15 @@ final class SpotlightIndexService {
                 )
                 Self.defaults.set(Self.schemaVersion, forKey: Self.completedSchemaVersionKey)
                 Self.defaults.set(Self.selectionVersion, forKey: Self.completedSelectionVersionKey)
+                Self.defaults.set(Date().timeIntervalSinceReferenceDate + SpotlightIndexLedger.reviewInterval, forKey: Self.reviewDueKey)
                 needsSynchronization = false
                 Self.defaults.set(false, forKey: Self.synchronizationPendingKey)
             } else {
                 persistSynchronizationPending()
+                // 曲库正在整理专辑与艺人,此刻的不全:过一会儿再来。
+                if waitsForLibrary {
+                    beginDebouncedSynchronization(delay: isForegroundSynchronizationRequested ? .seconds(3) : .seconds(60))
+                }
             }
             endBackgroundTaskIfHeld()
         }
@@ -977,9 +983,9 @@ final class SpotlightIndexService {
         missingFromIndex: Set<String> = [],
         recovery: SpotlightIndexRecoveryRequest? = nil,
         connection: SpotlightIndexConnection? = nil,
+        ledger: SpotlightIndexLedger? = nil,
         querySignatures: @Sendable () async -> [String: String]? = { await indexedSignatures() }
     ) async -> Bool {
-        let exceedsSongLimit = prepared.exceedsSongLimit
         guard canPerformIndexing, !Task.isCancelled else {
             spotlightDiagnostic("sync deferred cancelled=\(Task.isCancelled) deviceAllows=\(canPerformIndexing)")
             if !Task.isCancelled { await status.holdByDevice() }
@@ -1001,7 +1007,7 @@ final class SpotlightIndexService {
         }
 
         guard !Task.isCancelled else { return false }
-        let storedManifest = loadManifest(from: manifestURL)
+        let savedManifest = loadManifest(from: manifestURL)
         let index = connection?.index ?? CSSearchableIndex(name: kSpotlightIndexName)
         let clientStateResult = await fetchClientState(from: index)
         if let error = clientStateResult.error {
@@ -1010,10 +1016,14 @@ final class SpotlightIndexService {
             spotlightError("client-state fetch", error)
             return false
         }
-        let expectedClientState = storedManifest.map(clientState(for:))
-        let clientStateMatches = clientStateResult.data == expectedClientState
+        // The ledger may vouch for a manifest saved just before its client state could be committed.
+        let clientStateMatches = currentLedger(besides: manifestURL, clientState: clientStateResult.data) != nil
+            || clientStateResult.data == savedManifest.map(clientState(for:))
+        let storedManifest = savedManifest.map { withLaterWrites($0, manifestURL: manifestURL, clientState: clientStateResult.data) }
         let forceFullRebuild = storedManifest != nil && !clientStateMatches
-        let initiallyFound = await querySignatures()
+        // Nothing stored survives a rebuild, so there is nothing to ask the system for.
+        let initiallyFound = storedManifest == nil || forceFullRebuild ? nil : await querySignatures()
+        await LibraryPasses.restInBackground()
         guard !Task.isCancelled else { return false }
         let (previousManifest, plan) = SpotlightIndexPlanner.synchronizationPlan(
             currentRecords: prepared.records, storedManifest: storedManifest,
@@ -1026,41 +1036,16 @@ final class SpotlightIndexService {
         logVerification("before sync artwork=\(prepared.showsArtwork)", wanted: wanted, found: initiallyFound, outcome: verification)
         spotlightDiagnostic("plan desired=\(prepared.records.count) upsert=\(plan.identifiersToUpsert.count) delete=\(plan.identifiersToDelete.count) full=\(plan.requiresFullRebuild) artwork=\(prepared.showsArtwork) clientStateMatches=\(clientStateMatches)")
 
-        var lastReport = ContinuousClock.now
-        /// 设置页上的进度:每写完一批报一次,最多半秒一次。
-        func report(
-            _ stored: SpotlightIndexManifest?,
-            indexing: Bool,
-            force: Bool = false,
-            found: [String: String]? = nil
-        ) async {
-            guard force || ContinuousClock.now - lastReport >= .milliseconds(500) else { return }
-            lastReport = .now
-            var available = found.map { Set($0.keys) }
-            if available == nil {
-                available = Set((stored?.signaturesByIdentifier ?? [:]).compactMap {
-                    $0.value.isEmpty ? nil : $0.key
-                })
-                if !plan.requiresFullRebuild { available?.formUnion((initiallyFound ?? [:]).keys) }
-            }
-            let coverage = SpotlightIndexCoverage.measure(
-                wanted: plan.nextManifest,
-                stored: found.map { SpotlightIndexManifest(schemaVersion: schemaVersion, signaturesByIdentifier: $0) } ?? stored,
-                textOnlySuffix: textOnlySignatureSuffix,
-                foundIdentifiers: available,
-                isVerified: found.map { Set(plan.identifiersToDelete).isDisjoint(with: $0.keys) } ?? false
-            )
-            await status.report(coverage, isIndexing: indexing, exceedsSongLimit: exceedsSongLimit)
-        }
-
         if plan.isEmpty, !plan.requiresFullRebuild {
             spotlightDiagnostic("no writes needed queryOK=\(initiallyFound != nil)")
             let verified = initiallyFound.map {
                 SpotlightIndexVerification.compare(manifest: plan.nextManifest, found: $0) == .consistent
             } ?? false
-            if verified, storedManifest?.signaturesByIdentifier != plan.nextManifest.signaturesByIdentifier {
+            var settledState = clientStateResult.data
+            if verified, savedManifest?.signaturesByIdentifier != plan.nextManifest.signaturesByIdentifier {
                 do {
                     try saveManifest(plan.nextManifest, to: manifestURL)
+                    settledState = clientState(for: plan.nextManifest)
                     try await applyBatch(to: index, deletingIdentifiers: [], searchableItems: [],
                                          clientState: clientState(for: plan.nextManifest))
                 } catch {
@@ -1068,8 +1053,67 @@ final class SpotlightIndexService {
                     return false
                 }
             }
-            await report(previousManifest, indexing: false, force: true, found: initiallyFound)
+            if verified, let settledState { save(ledger?.restarted(clientState: settledState), besides: manifestURL) }
+            let shown = coverage(of: plan, stored: previousManifest, alreadyFound: initiallyFound, found: initiallyFound)
+            await status.report(shown, isIndexing: false, exceedsSongLimit: prepared.exceedsSongLimit)
             return verified
+        }
+        return await write(
+            plan, payloads: prepared.payloadsByIdentifier, over: previousManifest, alreadyFound: initiallyFound,
+            resumesRecovery: recovery != nil, exceedsSongLimit: prepared.exceedsSongLimit,
+            bookkeeping: ledger.map { Bookkeeping(finished: $0) }, to: index, manifestURL: manifestURL,
+            thumbnailDirectoryURL: thumbnailDirectoryURL, status: status, querySignatures: querySignatures
+        )
+    }
+
+    /// What the settings page shows while and after a plan is written.
+    private nonisolated static func coverage(
+        of plan: SpotlightIndexPlan, stored: SpotlightIndexManifest?, alreadyFound: [String: String]?, found: [String: String]?
+    ) -> SpotlightIndexCoverage {
+        var available = found.map { Set($0.keys) }
+        if available == nil {
+            available = Set((stored?.signaturesByIdentifier ?? [:]).compactMap { $0.value.isEmpty ? nil : $0.key })
+            if !plan.requiresFullRebuild { available?.formUnion((alreadyFound ?? [:]).keys) }
+        }
+        return SpotlightIndexCoverage.measure(
+            wanted: plan.nextManifest,
+            stored: found.map { SpotlightIndexManifest(schemaVersion: schemaVersion, signaturesByIdentifier: $0) } ?? stored,
+            textOnlySuffix: textOnlySignatureSuffix,
+            foundIdentifiers: available,
+            isVerified: found.map { Set(plan.identifiersToDelete).isDisjoint(with: $0.keys) } ?? false
+        )
+    }
+
+    /// Writes a plan batch by batch, saving progress as it goes. Whole plans keep it in the manifest and are
+    /// confirmed by a query; a few changes to a large index keep it in the ledger and leave both alone.
+    nonisolated static func write(
+        _ plan: SpotlightIndexPlan,
+        payloads: [String: IndexPayload],
+        over previousManifest: SpotlightIndexManifest?,
+        alreadyFound initiallyFound: [String: String]? = nil,
+        resumesRecovery: Bool = false,
+        exceedsSongLimit: Bool,
+        bookkeeping: Bookkeeping?,
+        to index: CSSearchableIndex,
+        manifestURL: URL,
+        thumbnailDirectoryURL: URL,
+        status: SpotlightIndexStatus,
+        whenRecorded: () -> Void = {},
+        querySignatures: @Sendable () async -> [String: String]? = { await indexedSignatures() }
+    ) async -> Bool {
+        var ledger = bookkeeping?.underway
+        var lastReport = ContinuousClock.now
+        /// 设置页上的进度:每写完一批报一次,最多半秒一次。只写几条时总数没变,不报。
+        func report(
+            _ stored: SpotlightIndexManifest?,
+            indexing: Bool,
+            force: Bool = false,
+            found: [String: String]? = nil
+        ) async {
+            guard bookkeeping?.underway == nil, force || ContinuousClock.now - lastReport >= .milliseconds(500) else { return }
+            lastReport = .now
+            let shown = coverage(of: plan, stored: stored, alreadyFound: initiallyFound, found: found)
+            await status.report(shown, isIndexing: indexing, exceedsSongLimit: exceedsSongLimit)
         }
         await report(plan.requiresFullRebuild ? nil : previousManifest, indexing: true, force: true)
 
@@ -1083,11 +1127,18 @@ final class SpotlightIndexService {
         // over (which, in 30-second background windows, never got past the
         // first few hundred items).
         var progress = SpotlightIndexCheckpoint(plan: plan, previousManifest: previousManifest)
-        var checkpointState = pendingState
+        var checkpointState = ledger?.clientState ?? pendingState
         var hasUnsavedProgress = false
         var lastCheckpoint = ContinuousClock.now
 
         func saveCheckpoint() async throws {
+            if ledger != nil {
+                ledger?.note(plan.identifiersToUpsert + plan.identifiersToDelete, contents: progress.signaturesByIdentifier)
+                try ledger?.save(to: ledgerURL(besides: manifestURL))
+                hasUnsavedProgress = false
+                lastCheckpoint = .now
+                return
+            }
             let manifest = progress.manifest
             try saveManifest(manifest, to: manifestURL)
             let state = clientState(for: manifest)
@@ -1097,6 +1148,8 @@ final class SpotlightIndexService {
                 searchableItems: [],
                 clientState: state
             )
+            // 清单里已经有后来写的那些了。
+            if checkpointState == pendingState { save(nil, besides: manifestURL) }
             checkpointState = state
             hasUnsavedProgress = false
             lastCheckpoint = .now
@@ -1147,6 +1200,7 @@ final class SpotlightIndexService {
             // Everything this run is about to touch is recorded as unconfirmed
             // before the first change reaches the index.
             try await saveCheckpoint()
+            whenRecorded()
 
             var deleteCursor = 0
             while deleteCursor < plan.identifiersToDelete.count {
@@ -1187,12 +1241,12 @@ final class SpotlightIndexService {
                               searchableItems.count < maxItemsPerBatch,
                               thumbnailCacheMissCount < maxThumbnailCacheMissesPerBatch {
                             let identifier = identifiers[upsertCursor]
-                            if recovery != nil, pass == .cachedOnly, progress.needsOnlyThumbnail(for: identifier) {
+                            if resumesRecovery, pass == .cachedOnly, progress.needsOnlyThumbnail(for: identifier) {
                                 deferredThumbnails.append(identifier)
                                 upsertCursor += 1
                                 continue
                             }
-                            guard let payload = prepared.payloadsByIdentifier[identifier],
+                            guard let payload = payloads[identifier],
                                   let signature = signatures[identifier] else {
                                 spotlightDiagnostic("payload missing; sync remains pending")
                                 missingPayload = true
@@ -1246,6 +1300,12 @@ final class SpotlightIndexService {
                 spotlightDiagnostic("checkpoint differs from plan; sync remains pending")
                 return false
             }
+            if var ledger, let bookkeeping {
+                ledger.finish(as: bookkeeping.finished)
+                try ledger.save(to: ledgerURL(besides: manifestURL))
+                spotlightDiagnostic("changes written upsert=\(plan.identifiersToUpsert.count) delete=\(plan.identifiersToDelete.count)")
+                return true
+            }
             // 批次提交并不代表查询已可见。只等待查询收敛，不在等待期间重复写入。
             let deletedIdentifiers = Set(plan.identifiersToDelete)
             func isVerified(_ found: [String: String]) -> Bool {
@@ -1295,6 +1355,7 @@ final class SpotlightIndexService {
             spotlightDiagnostic(
                 "synchronized: upsert=\(plan.identifiersToUpsert.count) delete=\(plan.identifiersToDelete.count) thumbnails=\(deferredThumbnails.count) full=\(plan.requiresFullRebuild)"
             )
+            if let bookkeeping { save(bookkeeping.finished.restarted(clientState: checkpointState), besides: manifestURL) }
             return true
         } catch {
             spotlightError("synchronization", error)
@@ -1302,54 +1363,10 @@ final class SpotlightIndexService {
         }
     }
 
-    /// The songs that go into the index, in the order they are written: the
-    /// priority songs (recently played, liked) and then the newest additions,
-    /// up to `maxIndexedSongs`. A bounded selection, not a sort of the library.
-    private nonisolated static func indexedSongs(
-        of snapshot: LibrarySnapshot
-    ) -> (songs: [Song], priorityCount: Int) {
-        if let priorityCount = snapshot.catalogPriorityCount {
-            return (snapshot.songs, priorityCount)
-        }
-        let songs = snapshot.songs
-        let limit = min(songs.count, maxIndexedSongs)
-        var chosen: [Song] = []
-        chosen.reserveCapacity(limit)
-        var chosenIDs: Set<String> = []
-        let wanted = Set(snapshot.prioritySongIDs)
-        if !wanted.isEmpty {
-            // 先按最近放过、再按喜欢的顺序: 列表本身就是这个顺序。
-            var byID: [String: Int] = [:]
-            byID.reserveCapacity(wanted.count)
-            for index in songs.indices where wanted.contains(songs[index].id) {
-                byID[songs[index].id] = index
-            }
-            for id in snapshot.prioritySongIDs {
-                guard chosen.count < limit,
-                      let index = byID[id],
-                      chosenIDs.insert(id).inserted else { continue }
-                chosen.append(songs[index])
-            }
-        }
-        let priorityCount = chosen.count
-        guard chosen.count < limit else { return (chosen, priorityCount) }
-        // 选的是下标: 比较只读日期与 ID, 不为每次比较复制整首歌。
-        let newest = CarPlayListSelection.firstSorted(
-            songs.indices.lazy.filter { !chosenIDs.contains(songs[$0].id) },
-            limit: limit - chosen.count
-        ) { lhs, rhs in
-            songs[lhs].dateAdded != songs[rhs].dateAdded
-                ? songs[lhs].dateAdded > songs[rhs].dateAdded
-                : songs[lhs].id < songs[rhs].id
-        }
-        chosen.append(contentsOf: newest.map { songs[$0] })
-        return (chosen, priorityCount)
-    }
-
     /// Resolves a cover the artwork store already holds; nothing is fetched.
     /// Source-relative and remote references fall back to the song's own
     /// mirror, which the app writes once it has shown that cover.
-    private nonisolated static func coverSource(
+    nonisolated static func coverSource(
         reference: String?,
         songID: String?,
         availableFileNames: Set<String>?,
@@ -1361,7 +1378,8 @@ final class SpotlightIndexService {
             candidates.append(MetadataAssetStore.shared.expectedCoverFileName(for: songID))
         }
         for fileName in candidates {
-            if let availableFileNames, !availableFileNames.contains(fileName) { continue }
+            // A cover the user picked lives outside that directory.
+            if let availableFileNames, !availableFileNames.contains(fileName), StoredArtworkOrigin.resolve(fileName) != .selected { continue }
             let identity: String?
             if let cached = identities[fileName] {
                 identity = cached
@@ -1378,7 +1396,7 @@ final class SpotlightIndexService {
 
     /// Most server songs have no local cover. One directory walk avoids
     /// opening a missing file for every song in each short background window.
-    private nonisolated static func availableCoverFileNames() -> Set<String>? {
+    nonisolated static func availableCoverFileNames() -> Set<String>? {
         guard let files = FileManager.default.enumerator(
             atPath: MetadataAssetStore.shared.artworkDirectoryURL.path
         ) else { return nil }
@@ -1388,16 +1406,14 @@ final class SpotlightIndexService {
     private nonisolated static func prepareSnapshot(
         _ snapshot: LibrarySnapshot
     ) -> PreparedSnapshot? {
-        let (songs, priorityCount) = indexedSongs(of: snapshot)
+        // Already chosen, priority songs first (`LibraryCatalogReader.spotlightSongSelection`).
+        let songs = snapshot.songs, priorityCount = snapshot.catalogPriorityCount ?? 0
         let songsByAlbum = Dictionary(grouping: songs, by: \.albumID)
         let albums = snapshot.albums.filter { album in
             guard album.songCount == 1,
                   let members = songsByAlbum[album.id], members.count == 1,
                   let song = members.first, song.isPlayable else { return true }
-            let title = album.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let songTitle = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            return title.isEmpty || title.compare(songTitle, options: [.caseInsensitive, .widthInsensitive],
-                locale: Locale(identifier: "en_US_POSIX")) != .orderedSame
+            return !repeatsOnlySong(albumTitle: album.title, songTitle: song.title)
         }
         let totalCount = songs.count
             + albums.count
@@ -1410,34 +1426,14 @@ final class SpotlightIndexService {
         var coverIdentities: [String: String?] = [:]
         let showsArtwork = snapshot.showsArtwork
         let availableFileNames = showsArtwork ? availableCoverFileNames() : nil
-        let artistConfigurationSignature = snapshot.artistNameConfiguration.cacheSignature
+
+        func append(_ entry: IndexEntry) {
+            records.append(entry.record)
+            payloads[entry.record.identifier] = entry.payload
+        }
 
         func appendSong(_ song: Song) {
-            let identifier = "song:\(song.id)"
-            let cover = showsArtwork
-                ? coverSource(
-                    reference: song.coverArtFileName,
-                    songID: song.id,
-                    availableFileNames: availableFileNames,
-                    identities: &coverIdentities
-                )
-                : nil
-            let artistDisplayName = song.displayArtistName(
-                configuration: snapshot.artistNameConfiguration
-            )
-            let signature = contentSignature([
-                song.title,
-                song.albumTitle,
-                artistDisplayName,
-                artistConfigurationSignature,
-                cover?.contentIdentifier,
-            ])
-            records.append(SpotlightIndexRecord(identifier: identifier, signature: signature))
-            payloads[identifier] = .song(
-                song,
-                artistDisplayName: artistDisplayName,
-                cover: cover
-            )
+            append(songEntry(song, content: snapshot, availableFileNames: availableFileNames, identities: &coverIdentities))
         }
 
         // Write order: the songs people search first, then the few albums,
@@ -1465,27 +1461,8 @@ final class SpotlightIndexService {
         }
 
         let artistSubtitle = String(localized: "spotlight_artist_subtitle")
-        for artist in snapshot.artists {
-            let identifier = "artist:\(artist.id)"
-            records.append(SpotlightIndexRecord(
-                identifier: identifier,
-                signature: contentSignature([artist.name, artistSubtitle])
-            ))
-            payloads[identifier] = .artist(artist)
-        }
-
-        for playlist in snapshot.playlists {
-            let identifier = "playlist:\(playlist.id)"
-            let subtitle = String(
-                format: String(localized: "spotlight_playlist_subtitle_format"),
-                playlist.songCount
-            )
-            records.append(SpotlightIndexRecord(
-                identifier: identifier,
-                signature: contentSignature([playlist.name, subtitle])
-            ))
-            payloads[identifier] = .playlist(playlist)
-        }
+        for artist in snapshot.artists { append(artistEntry(artist, subtitle: artistSubtitle)) }
+        for playlist in snapshot.playlists { append(playlistEntry(playlist)) }
 
         for (offset, song) in songs[priorityCount...].enumerated() {
             if offset.isMultiple(of: 256), Task.isCancelled { return nil }
@@ -1739,7 +1716,7 @@ final class SpotlightIndexService {
         }
     }
 
-    private nonisolated static func fetchClientState(
+    nonisolated static func fetchClientState(
         from index: CSSearchableIndex
     ) async -> ClientStateResult {
         await withCheckedContinuation { continuation in
@@ -1758,7 +1735,7 @@ final class SpotlightIndexService {
         }
     }
 
-    private nonisolated static var canPerformIndexing: Bool {
+    nonisolated static var canPerformIndexing: Bool {
         switch ProcessInfo.processInfo.thermalState {
         case .serious, .critical:
             return false
@@ -1775,7 +1752,9 @@ final class SpotlightIndexService {
         return true
     }
 
-    private nonisolated static func contentSignature(_ fields: [String?]) -> String {
+    private nonisolated static let hexDigits = Array("0123456789abcdef".utf8)
+
+    nonisolated static func contentSignature(_ fields: [String?]) -> String {
         var encoded = Data()
         for field in fields {
             guard let field else {
@@ -1788,13 +1767,18 @@ final class SpotlightIndexService {
             withUnsafeBytes(of: &length) { encoded.append(contentsOf: $0) }
             encoded.append(bytes)
         }
-        return SHA256.hash(data: encoded)
-            .prefix(16)
-            .map { String(format: "%02x", $0) }
-            .joined()
+        // 十几万张专辑、艺人每次都要算一遍,不走 `String(format:)`。
+        let digest = SHA256.hash(data: encoded)
+        return String(unsafeUninitializedCapacity: 32) { digits in
+            for (offset, byte) in digest.prefix(16).enumerated() {
+                digits[offset * 2] = hexDigits[Int(byte >> 4)]
+                digits[offset * 2 + 1] = hexDigits[Int(byte & 15)]
+            }
+            return 32
+        }
     }
 
-    private nonisolated static func clientState(
+    nonisolated static func clientState(
         for manifest: SpotlightIndexManifest
     ) -> Data {
         var hasher = SHA256()
@@ -1815,7 +1799,7 @@ final class SpotlightIndexService {
         return Data("v\(manifest.schemaVersion):\(digest)".utf8)
     }
 
-    private nonisolated static func loadManifest(from url: URL) -> SpotlightIndexManifest? {
+    nonisolated static func loadManifest(from url: URL) -> SpotlightIndexManifest? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(SpotlightIndexManifest.self, from: data)
     }

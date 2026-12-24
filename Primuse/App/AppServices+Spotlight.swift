@@ -47,7 +47,7 @@ extension AppServices {
             SpotlightIndexService.persistLibraryChangePending()
             Task { @MainActor in
                 guard let self, let library, let index else { return }
-                // 曲库改动(扫描提交与随后的同步、重算)成串地来,每一轮要拿着全部专辑与艺人(真机约 120 MB):等安静一分钟再收录。
+                // 曲库改动(扫描提交与随后的同步、重算)成串地来,每一轮都要把专辑与艺人的名字过一遍:等安静一分钟再收录。
                 index.scheduleSynchronization(library: library, settle: .seconds(60))
                 #if os(iOS)
                 self.refreshSiriCatalog()

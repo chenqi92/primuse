@@ -36,6 +36,21 @@ extension SpotlightIndexStatus {
         if isIndexing { isHeldByDevice = false }
     }
 
+    /// 只写了变过的那几条：要收录的都在了，不为这几条再去系统索引里查一遍。`total` 为 nil 时按 `added` 算总数。
+    func reportUpToDate(total: Int?, added: Int, exceedsSongLimit: Bool) {
+        guard let coverage else { return }
+        let total = total ?? coverage.total + added
+        self.coverage = SpotlightIndexCoverage(total: total, indexed: total, awaitingArtwork: 0, isVerified: coverage.isVerified)
+        self.exceedsSongLimit = exceedsSongLimit
+    }
+
+    /// 量到一半开始建了：还没有数时先用量到的，总比空着好。
+    func fillIn(_ coverage: SpotlightIndexCoverage?, exceedsSongLimit: Bool) {
+        guard self.coverage == nil, let coverage else { return }
+        self.coverage = coverage
+        self.exceedsSongLimit = exceedsSongLimit
+    }
+
     func holdByDevice() {
         isHeldByDevice = true
         if activity == .indexing { activity = .idle }

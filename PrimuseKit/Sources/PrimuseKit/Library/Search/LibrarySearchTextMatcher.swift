@@ -226,3 +226,33 @@ public struct LibrarySearchTextMatcher: Sendable {
         return remaining.isEmpty
     }
 }
+
+extension LibrarySearchTextMatcher {
+    /// 预处理规则(`PreparedText`)的版本:改了规则而下面的探针看不出来时加一,存在搜索库里的搜索文字就整份重备。
+    static let preparationVersion = 1
+
+    /// 探针串:带重音的拉丁字母、全角、土耳其语的 i、多音的汉字、繁体、假名、谚文、希腊、西里尔、标点与数字。
+    static let preparationProbes = [
+        "Alpha Beta", "ÀÉÎÕÜ ñç", "ＡＢＣ", "Iı İi", "北京 重庆 长安 银行", "繁體樂團", "あいう カタカナ", "한글 가나다",
+        "Ωμέγα Привет", "A.B/C & Co.", "2·0 Ⅻ",
+    ]
+
+    /// 探针串在这台设备上备出来的搜索文字的指纹(FNV-1a 64),连同眼前的语言与地区(去重音、折大小写跟着它走)。
+    static let preparationFingerprint: UInt64 = {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        func mix(_ text: String) {
+            for byte in Array(text.utf8) + [0xFF] {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x0000_0100_0000_01b3
+            }
+        }
+        mix("\(preparationVersion)|\(Locale.current.identifier)")
+        for probe in preparationProbes {
+            for includesPinyin in [false, true] {
+                let text = PreparedText(probe, includesPinyin: includesPinyin)
+                for value in [text.original, text.latin, text.initials, text.semantic] { mix(value) }
+            }
+        }
+        return hash
+    }()
+}

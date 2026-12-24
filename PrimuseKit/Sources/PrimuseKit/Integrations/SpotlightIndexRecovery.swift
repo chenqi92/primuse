@@ -5,6 +5,12 @@ public struct SpotlightIndexRecoveryRequest: Codable, Equatable, Sendable {
     public let allItems: Bool
     public let identifiers: Set<String>
 
+    /// 系统点名要重建的条目都记成没确认写成；点了名、曲库里已经没有的，照要拿掉的算。
+    public func markUnconfirmed(in contents: inout [String: String], isManagedIdentifier: (String) -> Bool) {
+        let named = allItems ? Array(contents.keys) : identifiers.filter(isManagedIdentifier)
+        for identifier in named { contents[identifier] = SpotlightIndexCheckpoint.unconfirmedSignature }
+    }
+
     func reconcile(
         _ signatures: inout [String: String], stored: SpotlightIndexManifest,
         wanted: SpotlightIndexManifest, found: [String: String]?, isManagedIdentifier: (String) -> Bool

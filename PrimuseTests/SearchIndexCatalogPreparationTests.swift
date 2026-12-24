@@ -15,6 +15,8 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
     override func tearDown() async throws {
         MusicLibrary.launchMaintenanceEventsForTesting = nil
         MusicLibrary.searchIndexCatalogUnavailableForTesting = false
+        LibrarySearchIndex.catalogStepRowsForTesting = nil
+        LibrarySearchIndex.catalogCheckedRowsForTesting = 0
         try await super.tearDown()
     }
 
@@ -373,5 +375,135 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation)
         try await assertSameIndex(loaded, fromCatalog, songs: songs, "after a cancelled preparation was redone")
         assertNoLoadAndNoArrayRead(library, since: before, "cancelled and redone")
+    }
+
+    // MARK: Resumed, not restarted
+
+    /// 同一个目录,只是在 `cancelling` 答「是」的那一刻把正在做准备的那个任务取消掉(场景回来、后台到期就是这样)。
+    private func cancellingSource(
+        _ base: LibrarySearchCatalogSource, cancelling: @escaping @Sendable () -> Bool
+    ) -> LibrarySearchCatalogSource {
+        LibrarySearchCatalogSource(
+            catalog: {
+                if cancelling() { withUnsafeCurrentTask { $0?.cancel() } }
+                return base.catalog()
+            },
+            acknowledgeWrites: base.acknowledgeWrites, isExcluded: base.isExcluded
+        )
+    }
+
+    /// 删行那一步(索引的每一行问一遍在不在目录里)被取消之后从停下的那一段接着看;看完了、一页还没翻就被取消,不再重看。
+    /// 从前两种情形下次都从第一行重看:几十万首的库在后台给的几十秒里看不完,每次进后台都白读一遍。
+    func testACancelledRemovalCheckContinuesWhereItStopped() async throws {
+        let prefix = "c3-prune"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.searchFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let store = await assetStore(prefix, lyricSongID: "\(prefix)-filelyric")
+        let songs = library.songs
+        // 索引里多出来的旧行(目录里没有的歌),排在最后,有的带歌词。
+        let stale = (0..<20).map { index in
+            Song(id: "\(prefix)-stale-\(index)", title: "Stale Track \(index)", albumTitle: "Stale Album", artistName: "Stale Artist",
+                 duration: 180, fileFormat: .flac, filePath: "/Music/Stale/\(index).flac", sourceID: Self.sourceA,
+                 lyricsText: index % 2 == 0 ? "stale line \(index)" : nil)
+        }
+        let loaded = makeIndex("\(prefix)-loaded", store: store)
+        let fromCatalog = makeIndex("\(prefix)-catalog", store: store)
+        for index in [loaded, fromCatalog] { await loadedPreparation(index, songs: songs + stale) }
+        LibrarySearchIndex.maintenanceDefaults.removeObject(forKey: LibrarySearchIndex.reportedPathsPreparedKey)
+        await loadedPreparation(loaded, songs: songs)
+        let before = try await releaseWhenSettled(library, "release")
+        let base = try XCTUnwrap(library.searchIndexCatalogSource())
+        let contents = try await fromCatalog.contentsForTesting()
+        let total = contents.filter {
+            $0.hasPrefix("metadataSearchState|") || $0.hasPrefix("lyricsSearchDocuments|")
+        }.count
+        XCTAssertGreaterThan(total, songs.count + stale.count)
+
+        let step = 128
+        LibrarySearchIndex.catalogStepRowsForTesting = step
+        // 流水那条不走:删行那一步在整库对账的最前面。
+        LibrarySearchIndex.maintenanceDefaults.removeObject(forKey: LibrarySearchIndex.reportedPathsPreparedKey)
+        LibrarySearchIndex.persistLibraryChangePending()
+
+        /// 做一次准备,看到 `limit` 行索引之后取消;返回结果与这一次看过的行数。
+        func attempt(cancelAfter limit: Int) async -> (outcome: LibrarySearchIndex.CatalogPreparationOutcome, checked: Int) {
+            LibrarySearchIndex.catalogCheckedRowsForTesting = 0
+            let cancelling = cancellingSource(base) { LibrarySearchIndex.catalogCheckedRowsForTesting >= limit }
+            let task = Task { await fromCatalog.prepare(fromCatalog: cancelling, sourceTypes: [:]) }
+            let outcome = await task.value
+            return (outcome, LibrarySearchIndex.catalogCheckedRowsForTesting)
+        }
+
+        let first = await attempt(cancelAfter: total / 2)
+        XCTAssertEqual(first.outcome, .cancelled)
+        XCTAssertLessThan(first.checked, total)
+        let second = await attempt(cancelAfter: total - first.checked)
+        XCTAssertEqual(second.outcome, .cancelled)
+        XCTAssertTrue(LibrarySearchIndex.hasPendingPreparation, "still owed")
+        let third = await attempt(cancelAfter: .max)
+        guard case .reconciled(let count, _) = third.outcome else { return XCTFail("finished: \(third.outcome)") }
+        XCTAssertEqual(count, songs.count)
+        XCTAssertLessThanOrEqual(third.checked, 2 * step, "only the steps that were not finished are looked at again")
+        XCTAssertLessThanOrEqual(first.checked + second.checked + third.checked, total + 2 * step)
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation)
+        try await assertSameIndex(loaded, fromCatalog, songs: songs, "after two cancelled removal checks")
+        assertNoLoadAndNoArrayRead(library, since: before, "cancelled and resumed")
+    }
+
+    /// 按流水补到半路被取消:补过的那几段位置已经记下,下次只补剩下的。从前改过的歌要一次补完才记位置,
+    /// 超过上限就整库对账,被取消一次就从头再来一遍。
+    func testACancelledChangeFeedRecoveryKeepsTheStepsItFinished() async throws {
+        let prefix = "c3-feed-steps"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.searchFixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let store = await assetStore(prefix, lyricSongID: "\(prefix)-filelyric")
+        let cancelsAfterRows = OSAllocatedUnfairLock(initialState: Int.max)
+        let fromCatalog = makeIndex("\(prefix)-catalog", store: store, metadataBatch: { count in
+            let cancels = cancelsAfterRows.withLock { remaining -> Bool in
+                guard remaining != .max else { return false }
+                remaining -= count
+                return remaining <= 0
+            }
+            if cancels { withUnsafeCurrentTask { $0?.cancel() } }
+        })
+        let loaded = makeIndex("\(prefix)-loaded", store: store)
+        await loadedPreparation(loaded, songs: library.songs)
+        _ = try await releaseWhenSettled(library, "first release")
+        guard case .reconciled = try await catalogPreparation(fromCatalog, library) else { return XCTFail("the first preparation") }
+        let recorded = try await fromCatalog.storedCatalogCursorForTesting()
+        let start = try XCTUnwrap(recorded)
+
+        let edited = library.songs.prefix(700).map { song in
+            var changed = song
+            changed.title = "\(song.title) (edited)"
+            return changed
+        }
+        library.replaceSongs(edited)
+        guard case .success = await library.persistNowAndWait() else { return XCTFail("persisted the edits") }
+        await assertShadowMatches(library, "after the edits")
+        let songs = library.songs
+        await loadedPreparation(loaded, songs: songs)
+        let before = try await releaseWhenSettled(library, "second release")
+
+        LibrarySearchIndex.catalogStepRowsForTesting = 100
+        cancelsAfterRows.withLock { $0 = 350 }
+        LibrarySearchIndex.persistLibraryChangePending()
+        let base = try XCTUnwrap(library.searchIndexCatalogSource())
+        let preparation = Task { await fromCatalog.prepare(fromCatalog: base, sourceTypes: [:]) }
+        let cancelled = await preparation.value
+        XCTAssertEqual(cancelled, .cancelled)
+        XCTAssertTrue(LibrarySearchIndex.hasPendingPreparation, "still owed")
+        let stopped = try await fromCatalog.storedCatalogCursorForTesting()
+        let reached = try XCTUnwrap(stopped)
+        XCTAssertEqual(reached.epoch, start.epoch)
+        XCTAssertGreaterThan(reached.seq, start.seq, "the finished steps are recorded")
+
+        cancelsAfterRows.withLock { $0 = .max }
+        let finished = try await catalogPreparation(fromCatalog, library)
+        guard case .recovered(let changed, _) = finished else { return XCTFail("the change feed answers: \(finished)") }
+        XCTAssertLessThanOrEqual(changed, edited.count - 200, "only the rest is applied")
+        XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation)
+        try await assertSameIndex(loaded, fromCatalog, songs: songs, "after a cancelled change-feed recovery")
+        assertNoLoadAndNoArrayRead(library, since: before, "cancelled and resumed")
     }
 }

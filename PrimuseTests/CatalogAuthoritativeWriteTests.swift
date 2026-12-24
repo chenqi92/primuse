@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 import XCTest
 @testable import Primuse
@@ -457,6 +458,97 @@ final class CatalogAuthoritativeWriteTests: XCTestCase {
         XCTAssertEqual(LibraryCountsModel.visibleSongCount(in: library), 6)
         XCTAssertEqual(LibraryCountsModel.musicSongCount(in: library), 3)
         XCTAssertTrue(LibraryCountsModel.hasLocalPodcastEpisodes(in: library))
+    }
+
+    /// 歌词全文补索引每次退到后台起一趟、回来就停:下一趟从上次那一行接着走,不从第一首重来;那一行换了歌才从头。
+    func testLyricsTextBackfillContinuesFromTheRowItReached() async throws {
+        let suite = "primuse.lyricsTextBackfill.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = track(MusicLibrary(storageDirectory: try makeSubdirectory("lyrics-text"), artistNameConfiguration: .defaultValue))
+        library.addSongs((0..<25).map { index in
+            var song = Self.makeSong(id: "\(suite)-\(index)", title: "T\(index)", path: "/Music/\(index).flac")
+            song.lyricsFileName = "\(suite)-\(index).json"
+            return song
+        }, affectedSourceIDs: ["source-a"])
+        await library.waitForCatalogMirror()
+        let reached = try XCTUnwrap(try library.catalogHost?.mirror.readableCatalog?.songPage(.everything, limit: 10).last)
+
+        func processed(from cursor: String?) async throws -> Int {
+            defaults.removeObject(forKey: "primuse.lyricsTextBackfill.v1_initial")
+            defaults.set(cursor, forKey: "primuse.lyricsTextBackfill.v1_cursor")
+            let service = LyricsTextBackfillService(library: library, defaults: defaults, ledger: defaults, pageRows: 5)
+            service.startIfNeeded()
+            for _ in 0..<1_000 where service.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(defaults.bool(forKey: "primuse.lyricsTextBackfill.v1_initial"), "walked to the end")
+            XCTAssertNil(defaults.string(forKey: "primuse.lyricsTextBackfill.v1_cursor"))
+            return service.processedCount
+        }
+        let whole = try await processed(from: nil)
+        XCTAssertEqual(whole, 25)
+        let rest = try await processed(from: "\(reached.rowid):\(reached.song.id)")
+        XCTAssertEqual(rest, 15)
+        let again = try await processed(from: "\(reached.rowid):another-song")
+        XCTAssertEqual(again, 25)
+    }
+
+    /// 走到哪一行不记在 standard 里,也不是每页都写:standard 每写一次,界面上读设置的都要重算一遍,在后台时没有按帧合并。
+    func testLyricsTextBackfillRarelyWritesSettings() async throws {
+        let suite = "primuse.lyricsTextBackfill.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = track(MusicLibrary(storageDirectory: try makeSubdirectory("lyrics-settings"), artistNameConfiguration: .defaultValue))
+        library.addSongs((0..<200).map { Self.makeSong(id: "\(suite)-\($0)", title: "T\($0)", path: "/Music/\($0).flac") },
+                         affectedSourceIDs: ["source-a"])
+        await library.waitForCatalogMirror()
+        let writes = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
+        ) { _ in writes.withLock { $0 += 1 } }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        // 一百页走完:只有走完那一次写。
+        let whole = LyricsTextBackfillService(library: library, defaults: defaults, ledger: defaults, pageRows: 2)
+        whole.startIfNeeded()
+        for _ in 0..<1_000 where whole.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(defaults.bool(forKey: "primuse.lyricsTextBackfill.v1_initial"))
+        XCTAssertLessThanOrEqual(writes.withLock { $0 }, 2)
+
+        // 每页都到了该记的时候:照样能一页一页往后记,停下以后留着位置。
+        defaults.removeObject(forKey: "primuse.lyricsTextBackfill.v1_initial")
+        let stopped = LyricsTextBackfillService(library: library, defaults: defaults, ledger: defaults, pageRows: 1, cursorInterval: .zero)
+        stopped.startIfNeeded()
+        for _ in 0..<1_000 where defaults.string(forKey: "primuse.lyricsTextBackfill.v1_cursor") == nil {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        stopped.stop()
+        XCTAssertNotNil(defaults.string(forKey: "primuse.lyricsTextBackfill.v1_cursor"))
+        XCTAssertFalse(defaults.bool(forKey: "primuse.lyricsTextBackfill.v1_initial"))
+    }
+
+    /// 隔一会儿才记,还没到时候就停下(回到前台)时也要记住走到了哪,不然大曲库每次都从同一处重来。
+    func testLyricsTextBackfillRecordsWhereItStopped() async throws {
+        let suite = "primuse.lyricsTextBackfill.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = track(MusicLibrary(storageDirectory: try makeSubdirectory("lyrics-stopped"), artistNameConfiguration: .defaultValue))
+        library.addSongs((0..<400).map { index in
+            var song = Self.makeSong(id: "\(suite)-\(index)", title: "T\(index)", path: "/Music/\(index).flac")
+            song.lyricsFileName = "\(suite)-\(index).json"
+            return song
+        }, affectedSourceIDs: ["source-a"])
+        await library.waitForCatalogMirror()
+
+        let service = LyricsTextBackfillService(library: library, defaults: defaults, ledger: defaults, pageRows: 1)
+        service.startIfNeeded()
+        for _ in 0..<2_000 where service.processedCount < 5 { try await Task.sleep(for: .milliseconds(1)) }
+        service.stop()
+        for _ in 0..<500 where defaults.string(forKey: "primuse.lyricsTextBackfill.v1_cursor") == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(defaults.bool(forKey: "primuse.lyricsTextBackfill.v1_initial"))
+        let cursor = try XCTUnwrap(defaults.string(forKey: "primuse.lyricsTextBackfill.v1_cursor"))
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(Int(cursor.prefix { $0 != ":" })), 4)
     }
 
     func testDeferredAlbumMergeMenuSettingsWaitForDismissalAndCoalesceCatalogUpdate() async throws {

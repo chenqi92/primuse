@@ -323,53 +323,28 @@ extension LibraryCatalogReader {
 
     // MARK: - Spotlight
 
-    /// Spotlight 收录的歌,与 `SpotlightIndexService.indexedSongs(of:)` 同一挑法:先是最近放过、喜欢的
-    /// (按 `prioritySongIDs` 的先后,只要可见的,去重),再按加入时间从新到旧(同一时刻按 id 升序)
-    /// 补到 `limit`。结果以 `limit` 为界;另给可见歌曲总数(「超出上限」提示用)。
-    func spotlightSongSelection(prioritySongIDs: [String], limit limitCap: Int) async throws -> LibraryCatalogSpotlightSelection {
+    /// 目录里收进系统搜索的那些内容（可见的歌、专辑、艺人）此刻是哪一份：歌的增删改名、标题、专辑、艺人、加入时间，
+    /// 或者停用、启用了源，它才变；另给可见歌曲总数。nil：目录读不了、在导入，或者分组重建做到一半。
+    func spotlightContentKey() async -> (key: String, songCount: Int)? {
+        guard let (key, songs) = try? await read({ (try $0.discoveryTableKey(), try $0.songCount(.visible)) }),
+              key.rebuildProgress == nil, let identity = key.identity else { return nil }
+        return ("\(identity)|\(key.revision)", songs)
+    }
+
+    /// Spotlight 收录的歌（选法见 `LibraryCatalog.searchSelection`），整首取出来。结果以 `limit` 为界。
+    func spotlightSongSelection(prioritySongIDs: [String], limit: Int) async throws -> LibraryCatalogSpotlightSelection {
         try await readCancellable { (catalog, cancellation) -> LibraryCatalogSpotlightSelection in
-            let visibleCount = try catalog.songCount(.visible)
-            let limit = min(visibleCount, limitCap)
-            var chosen: [Song] = []
-            chosen.reserveCapacity(limit)
-            var chosenIDs = Set<String>()
-            var orderedPriority: [String] = []
-            var seenPriority = Set<String>()
-            for id in prioritySongIDs where seenPriority.insert(id).inserted { orderedPriority.append(id) }
-            var start = 0
-            while start < orderedPriority.count, chosen.count < limit {
+            let selection = try catalog.searchSelection(prioritySongIDs: prioritySongIDs, limit: limit, check: cancellation.check)
+            var songs: [Song] = []
+            songs.reserveCapacity(selection.songs.count)
+            for start in stride(from: 0, to: selection.songs.count, by: LibraryScale.importBatchSize) {
                 try cancellation.check()
-                let end = min(orderedPriority.count, start + LibraryScale.maxMaterializedRows)
-                for song in try catalog.songs(ids: Array(orderedPriority[start..<end]), scope: .visible)
-                where chosen.count < limit && chosenIDs.insert(song.id).inserted {
-                    chosen.append(song)
-                }
-                start = end
+                let page = selection.songs[start..<min(selection.songs.count, start + LibraryScale.importBatchSize)]
+                songs += try catalog.songs(ids: page.map(\.id), scope: .visible)
             }
-            let priorityCount = chosen.count
-            let needed = limit - chosen.count
-            guard needed > 0 else {
-                return LibraryCatalogSpotlightSelection(songs: chosen, priorityCount: priorityCount, visibleCount: visibleCount)
-            }
-            // 目录按加入时间降序、同一时刻按 id 升序给;够数后把同一时刻的都收进来,再按 id 定先后。
-            let rowids = try catalog.songRowList(order: .dateAdded, scope: .visible).rowids
-            var newest: [Song] = []
-            newest.reserveCapacity(needed)
-            var cursor = 0
-            scan: while cursor < rowids.count {
-                try cancellation.check()
-                let end = min(rowids.count, cursor + LibraryScale.importBatchSize)
-                for song in try catalog.songs(rowids: rowids[cursor..<end]) where !chosenIDs.contains(song.id) {
-                    if newest.count >= needed, let last = newest.last, song.dateAdded != last.dateAdded { break scan }
-                    newest.append(song)
-                }
-                cursor = end
-            }
-            newest.sort { lhs, rhs in
-                lhs.dateAdded != rhs.dateAdded ? lhs.dateAdded > rhs.dateAdded : lhs.id < rhs.id
-            }
-            chosen.append(contentsOf: newest.prefix(needed))
-            return LibraryCatalogSpotlightSelection(songs: chosen, priorityCount: priorityCount, visibleCount: visibleCount)
+            return LibraryCatalogSpotlightSelection(
+                songs: songs, priorityCount: min(selection.priorityCount, songs.count), visibleCount: selection.visibleCount
+            )
         }
     }
 }

@@ -31,10 +31,8 @@ extension LibrarySearchIndex {
                 )
                 try? Self.applyJournalLimit(to: pool)
                 try Self.migrate(pool)
-                // 专辑、艺人文本按搜索页实例分开存,上一次运行留下的作废;空表时不开写事务。
-                if try pool.read({ try LibraryCollectionSearchStore.hasStoredRows(in: $0) }) {
-                    try pool.write { db in try LibraryCollectionSearchStore.removeAll(in: db) }
-                }
+                // 专辑、艺人文本按搜索页实例分开存,上一次运行留下的作废,曲库目录那份留着;没有要清的不开写事务。
+                try LibraryCollectionSearchStore.removeLeftoverRows(in: pool)
                 databaseState = .ready(pool)
                 return pool
             } catch {

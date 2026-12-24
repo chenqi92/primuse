@@ -148,11 +148,16 @@ actor LibraryCatalogCollectionSearch {
     private var storeResolved = false
     private var preparedFor: (catalog: ObjectIdentifier, revision: Int64)?
     private var generation: Int64 = 0
+    /// 艺人每一块读到的位置:搜索被取消之后同一代接着排,从停下的那一块续读,不从头翻。
+    private var artistPageEnds: [Int64] = []
 
     private func resolveStore() async -> LibraryCollectionSearchStore? {
         if storeResolved { return store }
-        if let database = await LibrarySearchIndex.shared.collectionSearchDatabase() {
-            store = LibraryCollectionSearchStore(writer: database)
+        let database = await LibrarySearchIndex.shared.collectionSearchDatabase()
+        // 等搜索库打开时另一次搜索先建好了:用同一个,目录那份行只能有一个实例在记账。
+        if storeResolved { return store }
+        if let database {
+            store = LibraryCollectionSearchStore.catalog(writer: database)
         } else {
             store = try? LibraryCollectionSearchStore.temporary()
         }
@@ -174,7 +179,6 @@ actor LibraryCatalogCollectionSearch {
         do {
             let catalog = try await scope.reader.catalogHandle()
             var albumKeys: ContiguousArray<Int32>?
-            var artistReference: Int64 = 0
             let chunk = LibraryScale.maxMaterializedRows
             let ids = try store.searchRows(
                 query: query,
@@ -185,11 +189,14 @@ actor LibraryCatalogCollectionSearch {
                     return try catalog.albums(keys: keys[(index * chunk)..<min(keys.count, (index + 1) * chunk)])
                         .map { .init(id: $0.id, text: $0.displayTitle, secondary: $0.artistName ?? "") }
                 },
-                artistRows: { _ in
-                    let page = try catalog.searchArtistNames(after: artistReference)
-                    guard let last = page.last else { return [] }
-                    artistReference = last.reference
-                    return page.map { .init(id: $0.id, text: $0.name) }
+                artistRows: { index in
+                    artistPageEnds.removeLast(max(0, artistPageEnds.count - index))
+                    while true {
+                        let page = try catalog.searchArtistNames(after: artistPageEnds.last ?? 0)
+                        guard let last = page.last else { return [] }
+                        artistPageEnds.append(last.reference)
+                        if artistPageEnds.count > index { return page.map { .init(id: $0.id, text: $0.name) } }
+                    }
                 },
                 relatedAlbumIDs: relatedAlbums.map(\.id),
                 semanticArtists: semanticArtists,

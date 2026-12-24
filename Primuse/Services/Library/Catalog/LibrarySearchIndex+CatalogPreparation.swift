@@ -48,13 +48,15 @@ extension LibrarySearchIndex {
     /// `prepare(songs:generation:sourceTypes:)` 拿整库数组做出来的相同:
     ///
     /// - 先按变更流水补(与 `recoverFromCatalogChanges` 同一个判法):上次跟上之后改过的歌,在目录的一个版本里按 id 取回来,
-    ///   连同那个版本的行数;取不回的就是删了。补完之后索引的行数要等于目录的行数,多出来的(改名留下的旧 id)用逐页的
+    ///   连同那个版本的行数;取不回的就是删了。补完之后索引的行数要等于目录的行数,多出来的(改名留下的旧 id)用逐段的
     ///   在库检查清掉;少了说明记下的位置靠不住,改走整库对账。
-    /// - 整库对账:先删 —— 在目录的一个版本里把索引的每一行问一遍在不在(一批 512 个 id),读全了才删;再按目录的库内顺序
+    /// - 整库对账:先删 —— 把索引的每一行问一遍在不在目录里(一段 `catalogStepRows` 行,一批 512 个 id);再按目录的库内顺序
     ///   (= 装着时 `songs` 的顺序)一页 512 首取出来,逐页比元数据指纹、逐批 96 首比歌词签名,只写变了的,页与页之间照装着时
     ///   那样按 `SearchIndexWorkPacing` 让出、看取消。内存里同时只有一页歌;歌词正文按这一页的歌 id 从歌词库取。
-    /// - 删行的依据只来自一个读全了的版本:读之前这一刻路上的写都确认了(已经进了索引的增量都早于它,它们的行都在这个版本里),
-    ///   读完到删之前目录还是活的那一份、修订号没动。不满足就是「答不了」,一行都不删、不标成做完。
+    /// - 删行的依据,每一段只来自目录的一个版本:开始之前路上的写都确认了(已经进了索引的增量都早于它,它们的行都在这个版本里),
+    ///   读完到删之前目录还是活的那一份。不满足就是「答不了」,这一段一行都不删、不标成做完。
+    /// - 流水、在库检查、翻页都一段一段地做,做完一段就把位置落盘(同在搜索库里):场景回来、后台到期、进程被杀都只丢手上这一段,
+    ///   下次从那儿接着。整段做完才落盘的话,八十几万首的库在后台给的那几十秒里永远做不完,每次进后台都从头再读一遍。
     ///
     /// 与别的准备、增量是同一个串行段(`isPreparing`):正在写就等它写完;这期间到的增量照常排着,做完之后接着写。
     /// 代次在拿到串行段之后、读目录之前记下:代次不超过它的改动,写旧库时已经登记进待写(`persistSongChanges` 在同一刻推进
@@ -115,38 +117,55 @@ extension LibrarySearchIndex {
 
     // MARK: 变更流水
 
-    private struct CatalogFeedRead: Sendable {
-        let changed: [String]
-        // crash-pattern: allow library-array-property 至多流水补的上限(`catalogRecoveryLimit`,2 万首),与装着时按流水补的那份同阶
-        let rows: [Song]
-        let catalogCount: Int
+    /// 流水、在库检查都一段一段地做,一段至多这么多行:做完一段就把位置落盘。场景回来、后台到期、进程被杀之后从那儿接着,
+    /// 最多重做一段。整段做完才落盘的话,几十万首的库在后台给的那几十秒里做不完,每次都从头再来。
+    private nonisolated static var catalogStepRows: Int {
+        #if DEBUG
+        if let rows = catalogStepRowsForTesting { return rows }
+        #endif
+        return LibraryScale.maxMaterializedRows
     }
 
-    /// nil:流水用不上(结构升级要求重建、没记过位置、换过导入、超过上限、补完之后索引比目录少),改走整库对账。
-    private func recoverFromCatalogFeed(
-        _ source: LibrarySearchCatalogSource, pool: DatabasePool,
-        sourceTypes: [String: MusicSourceType], defaults: UserDefaults
-    ) async throws -> CatalogPreparationOutcome? {
-        guard defaults.bool(forKey: Self.reportedPathsPreparedKey),
-              let cursor = try Self.storedCatalogCursor(in: pool) else { return nil }
-        let (catalog, spell) = try await Self.answeringCatalog(source, acknowledged: true)
-        let limit = Self.catalogRecoveryLimit
-        let read: CatalogFeedRead? = try await Self.readCatalog { _ in
-            let value = try catalog.readingOneVersion { version -> (changed: [String], rows: [Song], count: Int)? in
-                guard let batch = try catalog.changedSongIDs(since: cursor, limit: limit, in: version),
-                      !batch.isTruncated else { return nil }
+    private struct CatalogFeedRead: Sendable {
+        let changed: [String]
+        // crash-pattern: allow library-array-property 一段流水(`catalogStepRows`,至多 5,000 首)
+        let rows: [Song]
+        let catalogCount: Int
+        let cursor: LibraryCatalogChangeCursor
+        let hasMore: Bool
+    }
+
+    /// 补完的一段流水。
+    private struct CatalogFeedStep: Sendable {
+        let changed: Int
+        let removed: Int
+        /// 读这一段的那个版本里目录有几首;后面还有时不数,是 0。
+        let catalogCount: Int
+        /// 索引跟到了流水的哪儿。
+        let cursor: LibraryCatalogChangeCursor
+        let hasMore: Bool
+    }
+
+    /// 补一段流水:`cursor` 之后改过的歌(至多 `catalogStepRows` 首)在目录的一个版本里按 id 取回来写进索引,取不回的就是删了。
+    /// nil:流水接不上(换过导入,或者那一段已经剪掉)。
+    private func applyCatalogFeedStep(
+        since cursor: LibraryCatalogChangeCursor, acknowledged: Bool,
+        _ source: LibrarySearchCatalogSource, sourceTypes: [String: MusicSourceType]
+    ) async throws -> CatalogFeedStep? {
+        let (catalog, spell) = try await Self.answeringCatalog(source, acknowledged: acknowledged)
+        let limit = Self.catalogStepRows
+        let read: CatalogFeedRead? = try await Self.readCatalog { isCancelled in
+            try catalog.readingOneVersion { version -> CatalogFeedRead? in
+                guard let batch = try catalog.changedSongIDs(since: cursor, limit: limit, in: version) else { return nil }
+                if isCancelled() { throw CancellationError() }
                 // 按库内顺序(装着时 `songs` 的顺序)交给索引:新进索引的行按同一个先后拿到行号。
-                var rows: [(rowid: Int32, song: Song)] = []
-                var start = 0
-                while start < batch.songIDs.count {
-                    let end = min(batch.songIDs.count, start + LibraryScale.maxMaterializedRows)
-                    rows.append(contentsOf: try version.songsInLibraryOrder(ids: Array(batch.songIDs[start..<end])))
-                    start = end
-                }
-                rows.sort { $0.rowid < $1.rowid }
-                return (batch.songIDs, rows.map(\.song), try version.songCount(.everything))
+                let rows = try version.songsInLibraryOrder(ids: batch.songIDs)
+                let catalogCount = try batch.isTruncated ? 0 : version.songCount(.everything)
+                return CatalogFeedRead(
+                    changed: batch.songIDs, rows: rows.map(\.song), catalogCount: catalogCount,
+                    cursor: batch.cursor, hasMore: batch.isTruncated
+                )
             }.value
-            return value.map { CatalogFeedRead(changed: $0.changed, rows: $0.rows, catalogCount: $0.count) }
         }
         guard let read else { return nil }
         if let isExcluded = source.isExcluded, read.rows.contains(where: isExcluded) {
@@ -163,27 +182,77 @@ extension LibrarySearchIndex {
             try Task.checkCancellation()
             throw IndexWriteFailed(reason: "writing the changed songs failed")
         }
-        var removed = deleting.count
-        var count = try await Self.metadataStateCount(in: pool)
-        if count != read.catalogCount {
-            // 少了:记下的位置靠不住。多了:改名留下的旧 id,按目录逐页清掉,清完要正好对上。
-            guard count > read.catalogCount else { return nil }
-            let pruned = try await pruneAgainstCatalog(source, pool: pool)
-            removed += pruned.removed
-            count = try await Self.metadataStateCount(in: pool)
-            guard count == pruned.catalogCount else { return nil }
+        return CatalogFeedStep(
+            changed: read.changed.count, removed: deleting.count, catalogCount: read.catalogCount,
+            cursor: read.cursor, hasMore: read.hasMore
+        )
+    }
+
+    /// nil:流水用不上(结构升级要求重建、没记过位置、换过导入、那一段已经剪掉、补完之后索引比目录少),改走整库对账。
+    ///
+    /// 一段一段地补:这一段的改动都进了索引,位置就跟着往前记,被打断之后从那儿接着。流水够得着就不整库对账
+    /// (流水至多留 `LibraryCatalog.changeFeedLimit` 条,逐首补比把几十万首全读一遍少得多)。
+    private func recoverFromCatalogFeed(
+        _ source: LibrarySearchCatalogSource, pool: DatabasePool,
+        sourceTypes: [String: MusicSourceType], defaults: UserDefaults
+    ) async throws -> CatalogPreparationOutcome? {
+        guard defaults.bool(forKey: Self.reportedPathsPreparedKey),
+              var cursor = try Self.storedCatalogCursor(in: pool) else { return nil }
+        var changed = 0
+        var removed = 0
+        var isFirstStep = true
+        var hasPruned = false
+        while true {
+            guard let step = try await applyCatalogFeedStep(
+                since: cursor, acknowledged: isFirstStep, source, sourceTypes: sourceTypes
+            ) else { return nil }
+            isFirstStep = false
+            changed += step.changed
+            removed += step.removed
+            cursor = step.cursor
+            if step.changed > 0 { await Self.saveCatalogCursor(cursor, in: pool) }
+            if step.hasMore { continue }
+            // 流水补到头了,索引应当正好是这个版本的目录里的这些歌。少了:记下的位置靠不住,改走整库对账。多了:改名留下的旧 id,
+            // 按目录逐段清掉,清的途中目录又改过的再按流水补上,补完要正好对上。
+            let count = try await Self.metadataStateCount(in: pool)
+            if count == step.catalogCount { break }
+            guard count > step.catalogCount, !hasPruned else { return nil }
+            hasPruned = true
+            removed += try await pruneAgainstCatalog(source, pool: pool).removed
         }
-        plog("🔎 Search index recovered \(read.changed.count) changed songs from the catalog change feed without the song model")
-        return .recovered(changed: read.changed.count, removed: removed)
+        plog("🔎 Search index recovered \(changed) changed songs from the catalog change feed without the song model")
+        return .recovered(changed: changed, removed: removed)
+    }
+
+    private nonisolated static func saveCatalogCursor(_ cursor: LibraryCatalogChangeCursor, in pool: DatabasePool) async {
+        try? await pool.write { db in
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO catalogChangeCursor (id, epoch, seq) VALUES (1, ?, ?)",
+                arguments: [cursor.epoch, cursor.seq]
+            )
+        }
     }
 
     // MARK: 整库对账
 
+    /// 整库对账翻到了哪一页。`lastRowid` 是 0:删行那一步做完了,一页还没翻。
     private struct ReconcileCheckpoint: Sendable {
         let epoch: String
         let seq: Int64
         let lastRowid: Int64
         let removed: Int
+    }
+
+    /// 删行那一步看到了索引的哪一行。`seq` 是开始看的那一刻的流水位置:之后删掉的歌由流水补。
+    private struct PruneCheckpoint: Sendable {
+        var epoch: String
+        var seq: Int64
+        /// `prunedTables` 里的第几张表。
+        var stage: Int
+        var lastID: Int64
+        var removed: Int
+
+        var cursor: LibraryCatalogChangeCursor { LibraryCatalogChangeCursor(epoch: epoch, seq: seq) }
     }
 
     private nonisolated static func ensureReconcileCheckpointTable(in db: Database) throws {
@@ -222,11 +291,56 @@ extension LibrarySearchIndex {
         }
     }
 
+    private nonisolated static func loadPruneCheckpoint(in pool: DatabasePool) async -> PruneCheckpoint? {
+        try? await pool.read { db in
+            guard try db.tableExists("catalogPruneCheckpoint"),
+                  let row = try Row.fetchOne(
+                    db, sql: "SELECT epoch, seq, stage, lastID, removed FROM catalogPruneCheckpoint WHERE id = 1"
+                  ) else { return nil }
+            return PruneCheckpoint(epoch: row[0], seq: row[1], stage: row[2], lastID: row[3], removed: row[4])
+        }
+    }
+
+    private nonisolated static func savePruneCheckpoint(_ checkpoint: PruneCheckpoint, in pool: DatabasePool) async {
+        try? await pool.write { db in
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS catalogPruneCheckpoint (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    epoch TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    stage INTEGER NOT NULL,
+                    lastID INTEGER NOT NULL,
+                    removed INTEGER NOT NULL
+                )
+                """)
+            try db.execute(
+                sql: """
+                    INSERT OR REPLACE INTO catalogPruneCheckpoint (id, epoch, seq, stage, lastID, removed)
+                    VALUES (1, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [checkpoint.epoch, checkpoint.seq, checkpoint.stage, checkpoint.lastID, checkpoint.removed]
+            )
+        }
+    }
+
+    private nonisolated static func clearPruneCheckpoint(in pool: DatabasePool) async {
+        try? await pool.write { db in
+            guard try db.tableExists("catalogPruneCheckpoint") else { return }
+            try db.execute(sql: "DELETE FROM catalogPruneCheckpoint")
+        }
+    }
+
     private nonisolated static func clearReconcileCheckpoint(in pool: DatabasePool) async {
         try? await pool.write { db in
             guard try db.tableExists("catalogReconcileCheckpoint") else { return }
             try db.execute(sql: "DELETE FROM catalogReconcileCheckpoint")
         }
+        await clearPruneCheckpoint(in: pool)
+    }
+
+    /// 记下的位置之后的每一条改动流水里都还有:只取一首来问,不看改了多少(补的时候一段一段取)。
+    private static func feedReaches(_ cursor: LibraryCatalogChangeCursor, _ catalog: LibraryCatalog) async -> Bool {
+        (try? await readCatalog { _ in try catalog.changedSongIDs(since: cursor, limit: 1) != nil }) ?? false
     }
 
     private func reconcileWithCatalog(
@@ -236,24 +350,18 @@ extension LibrarySearchIndex {
         let saved = await Self.loadReconcileCheckpoint(in: pool)
 
         var resumeCursor: LibraryCatalogChangeCursor?
+        /// 接着上次的做(翻到半路,或者删行做到半路):上次看过的行之后又改过的,翻完页再按流水补。nil:这一次从头做的。
         var resumeAfterRowid: Int32?
         var removedTotal = 0
 
-        if let saved, saved.lastRowid > 0 {
+        if let saved {
             let candidate = LibraryCatalogChangeCursor(epoch: saved.epoch, seq: saved.seq)
-            let canResume = (try? await Self.readCatalog { _ in
-                try initialCatalog.readingOneVersion { version in
-                    guard let batch = try initialCatalog.changedSongIDs(
-                        since: candidate, limit: Self.catalogRecoveryLimit, in: version
-                    ) else { return false }
-                    return !batch.isTruncated
-                }.value
-            }) ?? false
-            if canResume {
+            if await Self.feedReaches(candidate, initialCatalog) {
                 resumeCursor = candidate
                 resumeAfterRowid = Int32(clamping: saved.lastRowid)
                 removedTotal = saved.removed
             } else {
+                try Task.checkCancellation()
                 await Self.clearReconcileCheckpoint(in: pool)
             }
         }
@@ -261,11 +369,11 @@ extension LibrarySearchIndex {
         if resumeCursor == nil {
             let pruned = try await pruneAgainstCatalog(source, pool: pool)
             removedTotal = pruned.removed
-            if let startCursor = try? await Self.readCatalog({ _ in try initialCatalog.changeCursor() }) {
-                resumeCursor = startCursor
+            if pruned.isResumed { resumeAfterRowid = 0 }
+            if let since = pruned.since {
+                resumeCursor = since
                 await Self.saveReconcileCheckpoint(
-                    ReconcileCheckpoint(epoch: startCursor.epoch, seq: startCursor.seq, lastRowid: 0, removed: removedTotal),
-                    in: pool
+                    ReconcileCheckpoint(epoch: since.epoch, seq: since.seq, lastRowid: 0, removed: removedTotal), in: pool
                 )
             }
         }
@@ -338,57 +446,37 @@ extension LibrarySearchIndex {
             if start < rowids.count { try await Self.yieldAfterIndexBatch(startedAt: startedAt) }
         }
 
-        if resumeAfterRowid != nil, let resumeCursor {
-            let (finalCatalog, spell) = try await Self.answeringCatalog(source, acknowledged: true)
-            let delta: CatalogFeedRead? = try await Self.readCatalog { _ in
-                let value = try finalCatalog.readingOneVersion { version -> (changed: [String], rows: [Song], count: Int)? in
-                    guard let batch = try finalCatalog.changedSongIDs(
-                        since: resumeCursor, limit: Self.catalogRecoveryLimit, in: version
-                    ), !batch.isTruncated else { return nil }
-                    guard !batch.songIDs.isEmpty else {
-                        return ([], [], try version.songCount(.everything))
-                    }
-                    var rows: [(rowid: Int32, song: Song)] = []
-                    var idx = 0
-                    while idx < batch.songIDs.count {
-                        let next = min(batch.songIDs.count, idx + LibraryScale.maxMaterializedRows)
-                        rows.append(contentsOf: try version.songsInLibraryOrder(ids: Array(batch.songIDs[idx..<next])))
-                        idx = next
-                    }
-                    rows.sort { $0.rowid < $1.rowid }
-                    return (batch.songIDs, rows.map(\.song), try version.songCount(.everything))
-                }.value
-                return value.map { CatalogFeedRead(changed: $0.changed, rows: $0.rows, catalogCount: $0.count) }
-            }
-            guard let delta else {
-                await Self.clearReconcileCheckpoint(in: pool)
-                return try await reconcileWithCatalog(source, pool: pool, sourceTypes: sourceTypes)
-            }
-            if !delta.changed.isEmpty {
-                if let isExcluded = source.isExcluded, delta.rows.contains(where: isExcluded) {
-                    throw CatalogCannotAnswer(reason: "a song removed from this device is in the catalog")
+        if resumeAfterRowid != nil, var cursor = resumeCursor {
+            var isFirstStep = true
+            while true {
+                guard let step = try await applyCatalogFeedStep(
+                    since: cursor, acknowledged: isFirstStep, source, sourceTypes: sourceTypes
+                ) else {
+                    await Self.clearReconcileCheckpoint(in: pool)
+                    return try await reconcileWithCatalog(source, pool: pool, sourceTypes: sourceTypes)
                 }
-                try Self.confirmUnchanged(finalCatalog, spell: spell, source)
-                let present = Set(delta.rows.lazy.map(\.id))
-                let deleting = Set(delta.changed).subtracting(present)
-                guard await synchronizeMetadataChanges(upserts: delta.rows, deletingIDs: deleting, sourceTypes: sourceTypes),
-                      !Task.isCancelled,
-                      await synchronizeLyricsChanges(upserts: delta.rows, deletingIDs: deleting),
-                      !Task.isCancelled else {
-                    try Task.checkCancellation()
-                    throw IndexWriteFailed(reason: "writing the resumed delta songs failed")
+                isFirstStep = false
+                removedTotal += step.removed
+                cursor = step.cursor
+                if step.changed > 0 {
+                    await Self.saveReconcileCheckpoint(
+                        ReconcileCheckpoint(
+                            epoch: cursor.epoch, seq: cursor.seq, lastRowid: Int64(rowids.last ?? 0), removed: removedTotal
+                        ),
+                        in: pool
+                    )
                 }
-                removedTotal += deleting.count
+                if step.hasMore { continue }
+                let currentCount = try await Self.metadataStateCount(in: pool)
+                if currentCount > step.catalogCount {
+                    removedTotal += try await pruneAgainstCatalog(source, pool: pool).removed
+                } else if currentCount < step.catalogCount {
+                    await Self.clearReconcileCheckpoint(in: pool)
+                    return try await reconcileWithCatalog(source, pool: pool, sourceTypes: sourceTypes)
+                }
+                seen = step.catalogCount
+                break
             }
-            let currentCount = try await Self.metadataStateCount(in: pool)
-            if currentCount > delta.catalogCount {
-                let tailPrune = try await pruneAgainstCatalog(source, pool: pool)
-                removedTotal += tailPrune.removed
-            } else if currentCount < delta.catalogCount {
-                await Self.clearReconcileCheckpoint(in: pool)
-                return try await reconcileWithCatalog(source, pool: pool, sourceTypes: sourceTypes)
-            }
-            seen = delta.catalogCount
         }
         await Self.clearReconcileCheckpoint(in: pool)
         return .reconciled(songs: seen, removed: removedTotal)
@@ -396,30 +484,67 @@ extension LibrarySearchIndex {
 
     // MARK: 删行
 
-    /// 索引里有、目录里没有的行(元数据与歌词两张表),删掉。在目录的一个版本里把索引的每一行都问一遍(按索引的行号一批 512 个
-    /// 读出歌曲 id,问目录这一批在不在);读全了、确认读的那一段目录一直是活的那一份才删。读的途中出错、被取消:一行都不删。
-    /// 返回删掉的元数据行数与那个版本的目录行数。
+    /// 要清掉旧行的两张表。元数据那张排在后面:它的行数与目录对不对得上是「还要不要清」的依据,清到半路停下时
+    /// 歌词那张已经清完,不会因为行数先对上了就把剩下的旧歌词留在库里。
+    private nonisolated static let prunedTables = ["lyricsSearchDocuments", "metadataSearchState"]
+
+    /// 索引里有、目录里没有的行(元数据与歌词两张表),删掉。索引的行按行号一段一段地看:在目录的一个版本里问这一段的歌在不在,
+    /// 确认读的那一段目录一直是活的那一份,删掉不在的,记下看到哪儿。读的途中出错、被取消:这一段一行都不删,下次从这一段接着看。
+    /// 接着上次看(`isResumed`)时,上次看过的行之后又被删掉的歌在流水里,由调用方从 `since`(开始看的那一刻)按流水补。
+    /// 目录给不出流水位置时不落盘,`since` 是 nil。
     private func pruneAgainstCatalog(
         _ source: LibrarySearchCatalogSource, pool: DatabasePool
-    ) async throws -> (removed: Int, catalogCount: Int) {
-        let (catalog, spell) = try await Self.answeringCatalog(source, acknowledged: true)
-        let stale: (metadata: [Int64], lyrics: [Int64], catalogCount: Int) = try await Self.readCatalog { isCancelled in
-            try catalog.readingOneVersion { version -> (metadata: [Int64], lyrics: [Int64], catalogCount: Int) in
-                (
-                    metadata: try Self.rowsMissing(from: "metadataSearchState", in: version, pool: pool, isCancelled: isCancelled),
-                    lyrics: try Self.rowsMissing(from: "lyricsSearchDocuments", in: version, pool: pool, isCancelled: isCancelled),
-                    catalogCount: try version.songCount(.everything)
-                )
-            }.value
+    ) async throws -> (removed: Int, since: LibraryCatalogChangeCursor?, isResumed: Bool) {
+        let (startCatalog, _) = try await Self.answeringCatalog(source, acknowledged: true)
+        let now = try await Self.readCatalog { _ in try startCatalog.changeCursor() }
+        var progress = PruneCheckpoint(epoch: now?.epoch ?? "", seq: now?.seq ?? 0, stage: 0, lastID: 0, removed: 0)
+        var isResumed = false
+        if now != nil, let saved = await Self.loadPruneCheckpoint(in: pool),
+           await Self.feedReaches(saved.cursor, startCatalog) {
+            progress = saved
+            isResumed = true
+            plog("🔎 Search index resuming the removal check of \(Self.prunedTables[min(saved.stage, 1)]) after row \(saved.lastID)")
         }
-        try Self.confirmUnchanged(catalog, spell: spell, source)
+        let limit = Self.catalogStepRows
+        while progress.stage < Self.prunedTables.count {
+            try Task.checkCancellation()
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            let table = Self.prunedTables[progress.stage]
+            let after = progress.lastID
+            let (catalog, spell) = try await Self.answeringCatalog(source, acknowledged: false)
+            let checked: CheckedRows = try await Self.readCatalog { isCancelled in
+                try catalog.readingOneVersion { version in
+                    try Self.rowsMissing(
+                        from: table, after: after, limit: limit, in: version, pool: pool, isCancelled: isCancelled
+                    )
+                }.value
+            }
+            try Self.confirmUnchanged(catalog, spell: spell, source)
+            try await removeRows(checked.missing, from: table, pool: pool)
+            if table == "metadataSearchState" { progress.removed += checked.missing.count }
+            progress.lastID = checked.lastID
+            if checked.isFinished {
+                progress.stage += 1
+                progress.lastID = 0
+            }
+            if now != nil { await Self.savePruneCheckpoint(progress, in: pool) }
+            try await Self.yieldAfterIndexBatch(startedAt: startedAt)
+        }
+        await Self.clearPruneCheckpoint(in: pool)
+        return (progress.removed, now == nil ? nil : progress.cursor, isResumed)
+    }
+
+    private func removeRows(_ ids: [Int64], from table: String, pool: DatabasePool) async throws {
         do {
-            try await writeMetadataBatches(songs: [], removed: stale.metadata, existing: [:], pool: pool, sourceTypes: [:])
+            if table == "metadataSearchState" {
+                try await writeMetadataBatches(songs: [], removed: ids, existing: [:], pool: pool, sourceTypes: [:])
+                return
+            }
             var start = 0
-            while start < stale.lyrics.count {
+            while start < ids.count {
                 try Task.checkCancellation()
-                let end = min(stale.lyrics.count, start + Self.lyricsBatchSize)
-                try Self.removeLyricsDocuments(ids: Array(stale.lyrics[start..<end]), in: pool)
+                let end = min(ids.count, start + Self.lyricsBatchSize)
+                try Self.removeLyricsDocuments(ids: Array(ids[start..<end]), in: pool)
                 start = end
             }
         } catch is CancellationError {
@@ -427,28 +552,46 @@ extension LibrarySearchIndex {
         } catch {
             throw IndexWriteFailed(reason: "removing rows failed: \(error.localizedDescription)")
         }
-        return (stale.metadata.count, stale.catalogCount)
     }
 
-    /// `table`(`metadataSearchState` 或 `lyricsSearchDocuments`,都有 `id`、`songID`)里歌曲不在这个版本的目录里的那些行。
-    /// 按 `id` 一批 512 行往后读,内存里只有一批与要删的那些行号。
-    private nonisolated static func rowsMissing(
-        from table: String, in version: LibraryCatalogVersionRead, pool: DatabasePool,
-        isCancelled: @Sendable () -> Bool
-    ) throws -> [Int64] {
+    private struct CheckedRows: Sendable {
         var missing: [Int64] = []
-        var after: Int64 = 0
-        while true {
+        /// 看到了哪一行。
+        var lastID: Int64
+        /// 这张表看完了。
+        var isFinished = false
+    }
+
+    /// `table`(`metadataSearchState` 或 `lyricsSearchDocuments`,都有 `id`、`songID`)里 `start` 之后的一段(至多 `limit` 行)、
+    /// 歌曲不在这个版本的目录里的那些行。一批 512 行往后读,内存里只有一批与要删的那些行号。
+    private nonisolated static func rowsMissing(
+        from table: String, after start: Int64, limit: Int, in version: LibraryCatalogVersionRead, pool: DatabasePool,
+        isCancelled: @Sendable () -> Bool
+    ) throws -> CheckedRows {
+        var checked = CheckedRows(lastID: start)
+        var remaining = limit
+        while remaining > 0 {
             if isCancelled() { throw CancellationError() }
+            let after = checked.lastID
+            let count = min(512, remaining)
             let rows = try pool.read { db in
-                try Row.fetchAll(db, sql: "SELECT id, songID FROM \(table) WHERE id > ? ORDER BY id LIMIT 512", arguments: [after])
-                    .map { (id: $0["id"] as Int64, songID: $0["songID"] as String) }
+                try Row.fetchAll(
+                    db, sql: "SELECT id, songID FROM \(table) WHERE id > ? ORDER BY id LIMIT ?", arguments: [after, count]
+                ).map { (id: $0["id"] as Int64, songID: $0["songID"] as String) }
             }
-            guard let last = rows.last else { return missing }
+            guard let last = rows.last else {
+                checked.isFinished = true
+                return checked
+            }
+            #if DEBUG
+            catalogCheckedRowsForTesting += rows.count
+            #endif
             let present = try version.presentIDs(among: rows.lazy.map(\.songID))
-            for row in rows where !present.contains(row.songID) { missing.append(row.id) }
-            after = last.id
+            for row in rows where !present.contains(row.songID) { checked.missing.append(row.id) }
+            checked.lastID = last.id
+            remaining -= rows.count
         }
+        return checked
     }
 
     // MARK: 读法
@@ -566,6 +709,11 @@ extension LibrarySearchIndex {
     }
 
     #if DEBUG
+    /// 测试:把一段(`catalogStepRows`)改小,几百首的样例库也要走好几段。
+    nonisolated(unsafe) static var catalogStepRowsForTesting: Int?
+    /// 测试:删行那一步一共看过索引的多少行。
+    nonisolated(unsafe) static var catalogCheckedRowsForTesting = 0
+
     /// 测试:索引里的全部内容,一行一个字符串,按表、按行号排好。两条路做出来的索引拿它逐行比。
     func contentsForTesting() throws -> [String] {
         guard let pool = dbPool else { return [] }

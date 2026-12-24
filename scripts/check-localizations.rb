@@ -348,6 +348,10 @@ HAN_LITERAL_ALLOWLIST = {
     /\A\s*private static let languageWords = \[(?:"[^"]+"(?:, )?)+\]\s*\z/,
     /\A\s*(?:"[^"]+", )*"[^"]+",\s*\z/
   ],
+  # Sample text folded and transliterated once to fingerprint the prepared search text; never shown.
+  "PrimuseKit/Sources/PrimuseKit/Library/Search/LibrarySearchTextMatcher.swift" => [
+    /\A\s*"Alpha Beta", "ÀÉÎÕÜ ñç", (?:"[^"]+", )*"[^"]+",\s*\z/
+  ],
   # Disc-folder names ("碟1", "光盘 2") matched when locating an album folder; never shown.
   "PrimuseKit/Sources/PrimuseKit/Library/LibraryInsightFiles.swift" => [
     /\(cd\|disc\|disk\|dvd\|碟\|光盘\|ディスク\)/

@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 import Testing
 @testable import PrimuseKit
 
@@ -314,6 +315,237 @@ struct LibraryCollectionSearchStoreTests {
             artistRows: { _ in Issue.record("reloaded committed artists"); return [] })
         #expect(restored.albumIDs == old.albumIDs)
         #expect(restored.artistIDs == old.artistIDs)
+    }
+
+    @Test("A search cancelled in the middle of a large collection keeps what it prepared and continues from there")
+    func cancelledPreparationContinues() throws {
+        typealias Item = LibraryCollectionSearchStore.CollectionRow
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        let store = LibraryCollectionSearchStore(
+            writer: database, limits: CollectionSearchTransactionLimits(rows: 40, newTexts: 40)
+        )
+        let albums = (0..<500).map { Item(id: "a\($0)", text: "Cloud Album \($0)", secondary: "Band \($0 % 9)") }
+        let artists = (0..<300).map { Item(id: "r\($0)", text: "Cloud Singer \($0)") }
+        var albumChunks: [Int] = []
+        var artistChunks: [Int] = []
+        func search(_ generation: Int64, checks limit: Int = .max) throws -> LibraryCollectionSearchStore.RowsOutput {
+            var checks = 0
+            return try store.searchRows(
+                query: "Cloud", generation: generation,
+                albumRows: { albumChunks.append($0); return Array(albums.dropFirst($0 * 50).prefix(50)) },
+                artistRows: { artistChunks.append($0); return Array(artists.dropFirst($0 * 50).prefix(50)) },
+                includePinyin: false, isCancelled: { checks += 1; return checks > limit }
+            )
+        }
+        func preparedTexts() throws -> Int {
+            try database.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM collectionSearchTextVersion") ?? 0 }
+        }
+        // 每敲一个字就取消一次:专辑排到一半、专辑排完艺人排到一半。
+        #expect(try search(1, checks: 250).albumIDs.isEmpty)
+        let afterFirst = try preparedTexts()
+        #expect(afterFirst >= 200, "the finished transactions stay")
+        #expect(albumChunks.max() ?? 0 >= 4)
+        albumChunks = []
+        #expect(try search(1, checks: 400).albumIDs.isEmpty)
+        #expect(albumChunks.min() ?? 0 >= 4, "the finished chunks are not read again")
+        #expect(try preparedTexts() > afterFirst)
+        #expect(!artistChunks.isEmpty)
+        albumChunks = []
+        artistChunks = []
+        let finished = try search(1)
+        #expect(albumChunks.isEmpty, "the finished albums are not read again")
+        #expect(artistChunks.min() ?? 0 > 0)
+        #expect(finished.albumIDs.count == 500 && finished.artistIDs.count == 300)
+        #expect(try preparedTexts() == 500 + 9 + 300)
+        let reference = try LibraryCollectionSearchStore.temporary().searchRows(
+            query: "Cloud", generation: 1, albumRows: { $0 == 0 ? albums : [] }, artistRows: { $0 == 0 ? artists : [] },
+            includePinyin: false
+        )
+        #expect(finished == reference)
+        // 排好的这一代不再读;换一代从头读一遍,没变的文本不再预处理。
+        albumChunks = []
+        artistChunks = []
+        #expect(try search(1) == reference)
+        #expect(albumChunks.isEmpty && artistChunks.isEmpty)
+        #expect(try search(2) == reference)
+        #expect(albumChunks.min() == 0 && artistChunks.min() == 0)
+        #expect(try preparedTexts() == 500 + 9 + 300)
+    }
+
+    @Test("Small transactions with random cancellations give the same ids as one transaction", arguments: Array(UInt64(1)...UInt64(8)))
+    func smallTransactionsMatch(seed: UInt64) throws {
+        var rng = CatalogTestRandom(seed: seed &+ 900)
+        let whole = try LibraryCollectionSearchStore.temporary()
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        let sliced = LibraryCollectionSearchStore(
+            writer: database, limits: CollectionSearchTransactionLimits(rows: rng.int(1...9), newTexts: rng.int(1...9), growth: rng.int(1...4))
+        )
+        var albums = Self.albums(&rng, count: rng.int(0...40), round: 0)
+        var artists = Self.artists(&rng, count: rng.int(0...25), round: 0)
+        var generation: Int64 = 0
+        for step in 0..<100 {
+            if rng.chance(15) { albums = Self.albums(&rng, count: rng.int(0...60), round: step); generation += 1 }
+            if rng.chance(15) { artists = Self.artists(&rng, count: rng.int(0...40), round: step); generation += 1 }
+            let query = rng.pick(Self.queries)
+            let includePinyin = rng.chance(60)
+            let includeAlbums = rng.chance(80)
+            func search(_ store: LibraryCollectionSearchStore, checks limit: Int = .max) throws -> LibraryCollectionSearchStore.RowsOutput {
+                var checks = 0
+                return try store.searchRows(
+                    query: query, generation: generation, includeAlbums: includeAlbums,
+                    albumRows: { chunk in
+                        albums.dropFirst(chunk * 7).prefix(7).map { .init(id: $0.id, text: $0.title, secondary: $0.artistName ?? "") }
+                    },
+                    artistRows: { chunk in artists.dropFirst(chunk * 7).prefix(7).map { .init(id: $0.id, text: $0.name) } },
+                    includePinyin: includePinyin, isCancelled: { checks += 1; return checks > limit }
+                )
+            }
+            for _ in 0..<rng.int(0...3) { _ = try search(sliced, checks: rng.int(1...60)) }
+            let expected = try search(whole)
+            #expect(try search(sliced) == expected, "seed \(seed) step \(step) query \(query) pinyin \(includePinyin)")
+        }
+    }
+
+    /// 事务切得碎、页缓存又小时,倒排和备忘的同一页要写很多遍:12,000 段文本,一千段一个事务、默认 2 MB 缓存时写出的页是库的 5.5 倍,
+    /// 只改其中一样也在 2.6 倍以上;现在 1.3 倍。
+    @Test("Preparing a large collection writes each database page about once")
+    func preparationWritesFewPages() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("collection-writes-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let pool = try DatabasePool(path: directory.appendingPathComponent("search.sqlite").path)
+        defer { try? pool.close() }
+        try pool.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        /// 写连接从上次问到现在写出去的页数,和它现在的页缓存大小。
+        func writerState() throws -> (pages: Int, cacheSize: Int) {
+            try pool.writeWithoutTransaction { db in
+                var pages: Int32 = 0
+                var peak: Int32 = 0
+                sqlite3_db_status(db.sqliteConnection, SQLITE_DBSTATUS_CACHE_WRITE, &pages, &peak, 1)
+                return (Int(pages), try Int.fetchOne(db, sql: "PRAGMA cache_size") ?? 0)
+            }
+        }
+        var rng = CatalogTestRandom(seed: 41)
+        let syllables = ["ba", "lo", "mi", "ter", "an", "so", "ri", "ne", "ka", "du", "el", "va", "sho", "tin", "gra", "pe"]
+        let rows = (0..<12_000).map { index -> LibraryCollectionSearchStore.CollectionRow in
+            var name = ""
+            if rng.chance(50) {
+                for _ in 0..<rng.int(2...9) {
+                    let common = rng.int(0...5_999)
+                    let offset = rng.int(0...common)
+                    name.unicodeScalars.append(Unicode.Scalar(UInt32(0x4E00 + offset)) ?? "a")
+                }
+            } else {
+                for _ in 0..<rng.int(2...8) { name += rng.pick(syllables) + (rng.chance(30) ? " " : "") }
+            }
+            return .init(id: String(rng.next(), radix: 16), text: "\(name) \(index)", secondary: "Band \(index % 7)")
+        }
+        let before = try writerState()
+        let store = LibraryCollectionSearchStore.catalog(writer: pool)
+        let chunk = LibraryScale.maxMaterializedRows
+        let output = try store.searchRows(
+            query: "band 3", generation: 1, albumRows: { Array(rows.dropFirst($0 * chunk).prefix(chunk)) },
+            artistRows: { _ in [] }, includePinyin: false
+        )
+        #expect(output.albumIDs.count >= rows.count / 7)
+        let after = try writerState()
+        let databasePages = try pool.read { try Int.fetchOne($0, sql: "PRAGMA page_count") ?? 0 }
+        #expect(databasePages > 2_000)
+        #expect(after.pages < databasePages * 2, "\(after.pages) pages written for a database of \(databasePages)")
+        #expect(after.cacheSize == before.cacheSize, "the larger page cache is only for the preparation")
+    }
+
+    @Test("Asking for pinyin does not lay the rows out again when every text already has it")
+    func pinyinAlreadyPrepared() throws {
+        typealias Item = LibraryCollectionSearchStore.CollectionRow
+        let store = try LibraryCollectionSearchStore.temporary()
+        var albumReads = 0
+        func search(_ query: String, _ generation: Int64, pinyin: Bool) throws -> [String] {
+            try store.searchRows(
+                query: query, generation: generation,
+                albumRows: { chunk in
+                    albumReads += 1
+                    return chunk == 0 ? [Item(id: "lamp", text: "灯塔夜"), Item(id: "live", text: "Night Live")] : []
+                },
+                artistRows: { _ in [] }, includePinyin: pinyin
+            ).albumIDs
+        }
+        #expect(try search("dty", 1, pinyin: false).isEmpty)
+        #expect(try search("dty", 1, pinyin: true) == ["lamp"])
+        albumReads = 0
+        _ = try search("night", 2, pinyin: false)
+        let oncePerGeneration = albumReads
+        #expect(try search("dty", 2, pinyin: true) == ["lamp"])
+        #expect(albumReads == oncePerGeneration)
+    }
+
+    @Test("The catalog's search text is kept across launches and not prepared again")
+    func catalogRowsSurviveARelaunch() throws {
+        typealias Item = LibraryCollectionSearchStore.CollectionRow
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        func changes() throws -> Int {
+            try database.read { try Int.fetchOne($0, sql: "SELECT total_changes()") ?? 0 }
+        }
+        var albums = (0..<60).map { Item(id: "a\($0)", text: "灯塔夜 \($0)", secondary: "Paper Boats") }
+        func search(_ store: LibraryCollectionSearchStore, _ query: String) throws -> LibraryCollectionSearchStore.RowsOutput {
+            try store.searchRows(
+                query: query, generation: 1, albumRows: { $0 == 0 ? albums : [] },
+                artistRows: { $0 == 0 ? [Item(id: "r0", text: "灯塔合唱团"), Item(id: "r1", text: "Paper Boats")] : [] }
+            )
+        }
+        var first: LibraryCollectionSearchStore.RowsOutput?
+        do {
+            let store = LibraryCollectionSearchStore.catalog(writer: database)
+            first = try search(store, "dengta")
+        }
+        // 实例没了、下次启动打开搜索库:都不删这一份。
+        try LibraryCollectionSearchStore.removeLeftoverRows(in: database)
+        let written = try changes()
+        let relaunched = LibraryCollectionSearchStore.catalog(writer: database)
+        let second = try search(relaunched, "dengta")
+        #expect(second == first)
+        #expect(second.albumIDs.count == 60 && second.artistIDs == ["r0"])
+        #expect(try changes() == written, "nothing is transliterated or written again")
+        // 名字变了的照样跟上。
+        albums[3] = Item(id: "a3", text: "Glass Paper", secondary: "Paper Boats")
+        let third = LibraryCollectionSearchStore.catalog(writer: database)
+        #expect(try search(third, "dengta").albumIDs.count == 59)
+        #expect(try search(third, "glass").albumIDs == ["a3"])
+    }
+
+    @Test("Opening the search database drops the rows of earlier instances and keeps the catalog's")
+    func leftoverRows() throws {
+        let database = try DatabaseQueue()
+        try database.write { try LibraryCollectionSearchStore.createTables(in: $0) }
+        func prepare(_ store: LibraryCollectionSearchStore) throws {
+            _ = try store.searchRows(
+                query: "moon", generation: 1, albumRows: { $0 == 0 ? [.init(id: "a", text: "Moonlight")] : [] },
+                artistRows: { $0 == 0 ? [.init(id: "r", text: "Moon Band")] : [] }
+            )
+        }
+        func spaces() throws -> Set<String> {
+            try database.read { try LibraryCollectionSearchStore.storedSpaces(in: $0) }
+        }
+        // 只有旧的(换过规则的目录那份、搜索页实例的):整个清空。
+        let outdated = LibraryCollectionSearchStore(writer: database, space: "c-outdated")
+        let page = LibraryCollectionSearchStore(writer: database)
+        try prepare(outdated)
+        try prepare(page)
+        #expect(try spaces().count == 2)
+        try LibraryCollectionSearchStore.removeLeftoverRows(in: database)
+        #expect(try database.read { try !LibraryCollectionSearchStore.hasStoredRows(in: $0) })
+        // 目录现在这一份在:只清别的。
+        let catalog = LibraryCollectionSearchStore.catalog(writer: database)
+        let other = LibraryCollectionSearchStore(writer: database, space: "zz-page")
+        try prepare(catalog)
+        try prepare(other)
+        try LibraryCollectionSearchStore.removeLeftoverRows(in: database)
+        #expect(try spaces() == [LibraryCollectionSearchStore.catalogSpace])
+        withExtendedLifetime((outdated, page, catalog, other)) {}
     }
 
     @Test("The text memo is trimmed the same way when many titles come and go")

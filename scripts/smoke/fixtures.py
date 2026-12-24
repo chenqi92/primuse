@@ -269,7 +269,8 @@ def scroll_view_style(output):
 def spotlight_index(output):
     source_path = setting('SPOTLIGHT_SOURCE', ROOT / 'Primuse/Services/Library/SpotlightIndexService.swift')
     status = ROOT / 'Primuse/Services/Library/SpotlightIndexStatus.swift'
-    service = '\n'.join(p.read_text().replace('import PrimuseKit\n', '') for p in (status, source_path))
+    changes = ROOT / 'Primuse/Services/Library/SpotlightIndexService+Changes.swift'
+    service = '\n'.join(p.read_text().replace('import PrimuseKit\n', '') for p in (status, source_path, changes))
     service = service.replace('com.welape.yuanyin', 'org.primuse.tests.spotlight-index-smoke')
     app = (ROOT / 'Primuse/App/PrimuseApp.swift').read_text()
     anchor = ('PlaybackActivityObserver(player: playerService)' if 'PlaybackActivityObserver(player: playerService)' in app

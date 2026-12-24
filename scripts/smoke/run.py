@@ -45,6 +45,7 @@ MAC = {
     "scroll-view-style": Probe(fixtures.scroll_view_style, ("PMScrollViewStyle.swift",), use_fixture=True),
     "spotlight-index": Probe(fixtures.spotlight_index, (
         KIT / "Integrations/SpotlightIndexPlanning.swift", KIT / "Integrations/SpotlightIndexRecovery.swift",
+        KIT / "Integrations/SpotlightIndexLedger.swift",
         KIT / "Integrations/CarPlayListRefreshPolicy.swift",
     )),
     "window-chrome": Probe(fixtures.window_chrome),
