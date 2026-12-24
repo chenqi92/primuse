@@ -269,7 +269,7 @@ Apple TV 客户端可以浏览整座曲库、直接连接多种音乐源，并�
 
 <p align="center">
   <a href="https://palveni.com/api/public/community/wechat-qr">
-    <img src="https://palveni.com/api/public/community/wechat-qr?v=28f65e15e6c97d1cee1ef85169e972a0d363d7902b466de66ddf2f6042584579" width="320" alt="Palveni 微信群聊二维码"/>
+    <img src="https://palveni.com/api/public/community/wechat-qr?v=381bf11c4e544fd1ac7d45445118c90661fadd6fe5dc2cb2a8829ef513a88f12" width="320" alt="Palveni 微信群聊二维码"/>
   </a>
 </p>
 
