@@ -53,6 +53,36 @@ final class ScanFailureNoticeTests: XCTestCase {
         XCTAssertEqual(ScanService.interruptionReason(of: SourceError.connectionFailed("HTTP 500")), "other")
     }
 
+    #if os(iOS)
+    /// 扫描途中进程被系统收走:重新打开后续扫的还是用户点的那一次,照样能申请后台时间;自动扫描和用户自己停掉的不算。
+    func testAnUnfinishedScanTheUserStartedIsStillTheirsAfterARelaunch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ScanIntent-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let first = ScanService(fileManager: ScanStateRootFileManager(root: root))
+        for id in ["mine", "automatic"] {
+            first.checkpoints[id] = ScanCheckpointPreparationPolicy.preparingCheckpoint(
+                existing: nil, directories: ["/Music"], mode: .automatic
+            )
+        }
+        first.userInitiatedScanIntents = ["mine"]
+        let firstSave = await first.persistCheckpoints(force: true)?.value
+        XCTAssertEqual(firstSave, true)
+
+        let relaunched = ScanService(fileManager: ScanStateRootFileManager(root: root))
+        XCTAssertEqual(relaunched.userInitiatedScanIntents, ["mine"])
+        XCTAssertEqual(relaunched.userInitiatedScanSourceIDs, ["mine"], "流量、低电量下照样续扫,扫完照样通知")
+        relaunched.cancelScan(for: "mine", automaticallyResumes: false)
+        let secondSave = await relaunched.persistCheckpoints(force: true)?.value
+        XCTAssertEqual(secondSave, true)
+
+        let again = ScanService(fileManager: ScanStateRootFileManager(root: root))
+        XCTAssertEqual(Set(again.checkpoints.keys), ["mine", "automatic"], "两份进度都留着")
+        XCTAssertTrue(again.userInitiatedScanIntents.isEmpty, "用户自己停掉的不再申请")
+    }
+    #endif
+
     func testNotificationSettingsAreSearchableAndTravelWithSettings() {
         for id in ["notifications.history", "notifications.sound", "notifications.inApp", "storage.notifyBackfill"] {
             XCTAssertEqual(SettingsCatalog.byID[id]?.page, .notifications, id)

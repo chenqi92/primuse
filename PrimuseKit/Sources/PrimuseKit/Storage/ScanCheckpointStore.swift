@@ -63,6 +63,8 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
     public var automaticResumeAfter: Date?
     /// 用户取消后保留进度，只有再次手动扫描才恢复。
     public var isPausedByUser: Bool
+    /// 没扫完的这一轮是用户自己点的。进程被系统收走、重新打开续扫时，凭它再向系统申请后台时间。
+    public var isUserInitiated: Bool
 
     public init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -84,7 +86,8 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         subsonicCatalogState: SubsonicCatalogResumeState? = nil,
         automaticResumeFailureCount: Int = 0,
         automaticResumeAfter: Date? = nil,
-        isPausedByUser: Bool = false
+        isPausedByUser: Bool = false,
+        isUserInitiated: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.phase = phase
@@ -106,6 +109,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         self.automaticResumeFailureCount = automaticResumeFailureCount
         self.automaticResumeAfter = automaticResumeAfter
         self.isPausedByUser = isPausedByUser
+        self.isUserInitiated = isUserInitiated
     }
 
     public var isUsable: Bool {
@@ -213,7 +217,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         case subsonicCatalogState
         case automaticResumeFailureCount
         case automaticResumeAfter
-        case isPausedByUser
+        case isPausedByUser, isUserInitiated
     }
 
     public init(from decoder: Decoder) throws {
@@ -230,10 +234,7 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
         songs = try container.decode([Song].self, forKey: .songs)
         // Checkpoints from builds that stored the whole accumulated catalogue
         // have no separate count; their `songs` is that count.
-        scannedSongCount = try container.decodeIfPresent(
-            Int.self,
-            forKey: .scannedSongCount
-        )
+        scannedSongCount = try container.decodeIfPresent(Int.self, forKey: .scannedSongCount)
         totalCount = try container.decode(Int.self, forKey: .totalCount)
         currentFile = try container.decode(String.self, forKey: .currentFile)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
@@ -266,15 +267,13 @@ public struct ScanCheckpoint: Codable, Equatable, Sendable {
             SubsonicCatalogResumeState.self,
             forKey: .subsonicCatalogState
         )
-        automaticResumeFailureCount = try container.decodeIfPresent(
-            Int.self,
-            forKey: .automaticResumeFailureCount
-        ) ?? 0
+        automaticResumeFailureCount = try container.decodeIfPresent(Int.self, forKey: .automaticResumeFailureCount) ?? 0
         automaticResumeAfter = try container.decodeIfPresent(
             Date.self,
             forKey: .automaticResumeAfter
         )
         isPausedByUser = try container.decodeIfPresent(Bool.self, forKey: .isPausedByUser) ?? false
+        isUserInitiated = try container.decodeIfPresent(Bool.self, forKey: .isUserInitiated) ?? false
     }
 }
 

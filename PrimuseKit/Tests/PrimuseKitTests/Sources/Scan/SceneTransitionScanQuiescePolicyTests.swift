@@ -125,7 +125,7 @@ struct ScanContinuedProcessingPolicyTests {
 
     @Test("A foreground resume renews the session only for the user's own intent")
     func foregroundResumeNeedsTheIntent() {
-        // 冷启动的自动续扫: 没有这份意图, 不该弹出系统任务卡片。
+        // 自动扫描停下后的续扫: 没有这份意图, 不该弹出系统任务卡片。
         #expect(disposition(context: .foregroundResume) == .skip)
         #expect(
             disposition(context: .foregroundResume, hasUserInitiatedIntent: true) == .submit
@@ -137,6 +137,24 @@ struct ScanContinuedProcessingPolicyTests {
                 hasExistingSession: true
             ) == .keepExisting
         )
+    }
+
+    @Test("A scan the user started stays theirs after the process is gone")
+    func userInitiatedCheckpointSurvivesRelaunch() throws {
+        var checkpoint = ScanCheckpointPreparationPolicy.preparingCheckpoint(
+            existing: nil, directories: ["/Music"], mode: .automatic
+        )
+        #expect(!checkpoint.isUserInitiated)
+        checkpoint.isUserInitiated = true
+        let data = try JSONEncoder().encode(checkpoint)
+        let restored = try JSONDecoder().decode(ScanCheckpoint.self, from: data)
+        #expect(restored.isUserInitiated)
+        // 旧版写的检查点没有这一项: 当作自动扫描。
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "isUserInitiated")
+        let legacy = try JSONDecoder().decode(ScanCheckpoint.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(!legacy.isUserInitiated)
+        #expect(legacy.directories == ["/Music"])
     }
 
     @Test("A foreground-only source is never pushed into the background")

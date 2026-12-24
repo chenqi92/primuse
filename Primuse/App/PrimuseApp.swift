@@ -1778,8 +1778,8 @@ struct PrimuseApp: App {
         #endif
         #if os(iOS)
         // 播放时屏幕常亮(各设备各自存):播放状态一变就重算要不要拦住自动锁屏。Mac 等 NSApp 起来后再开。
-        let player = services.playerService
-        ScreenIdleHoldController.shared.start { player.isPlaying }
+        let (player, scans) = (services.playerService, services.scanService)
+        ScreenIdleHoldController.shared.start(isPlaying: { player.isPlaying }, isScanning: { scans.hasActiveScans })
         #endif
     }
 

@@ -203,6 +203,22 @@ public enum ScreenIdleHoldPolicy {
         return now < expiry ? ScreenIdleHoldDecision(holds: true, reevaluateAt: expiry) : .released
     }
 
+    /// 扫描音乐源那一份（iPhone / iPad）：锁了屏 App 就进后台，扫描跟着停下，选了常亮的人要的是让它自己扫完。
+    /// 前台有扫描在跑时任何界面都拿，不看有没有在放、是不是沉浸画面；延时档照样无操作满时长后放手。
+    public static func scanDecision(
+        for context: ScreenIdleHoldContext,
+        isScanning: Bool,
+        now: Date
+    ) -> ScreenIdleHoldDecision {
+        guard isScanning, context.mode.holdsWhilePlaying, context.isAppActive,
+              !context.requiresCharging || context.isCharging else { return .released }
+        guard let minutes = context.mode.extensionMinutes else {
+            return ScreenIdleHoldDecision(holds: true, reevaluateAt: nil)
+        }
+        let expiry = context.lastInteractionAt.addingTimeInterval(Double(minutes) * context.minuteLength)
+        return now < expiry ? ScreenIdleHoldDecision(holds: true, reevaluateAt: expiry) : .released
+    }
+
     /// 无操作多久放手：延时档按所选时长；电视静止页面上的一直常亮等转播放页再留一点宽限；其余不限。
     private static func idleLimit(for context: ScreenIdleHoldContext) -> TimeInterval? {
         if let minutes = context.mode.extensionMinutes {
@@ -215,7 +231,7 @@ public enum ScreenIdleHoldPolicy {
     }
 }
 
-/// 屏幕常亮的租约：播放时屏幕常亮、电视全屏播放页、传输页、卡拉OK麦克风各持一份，
+/// 屏幕常亮的租约：播放时屏幕常亮、扫描音乐源、电视全屏播放页、传输页、卡拉OK麦克风各持一份，
 /// 最后一份放手才把锁屏 / 屏保交还系统。
 public enum ScreenWakeLeasePolicy {
     public static func updatedOwners<Owner: Hashable>(

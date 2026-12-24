@@ -134,10 +134,21 @@ final class SourcePagesCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertTrue(shows(String(localized: "source_overview_last_scan")))
         for label in musicLabels { XCTAssertFalse(shows(label), label) }
 
+        // 扫描数到的 4 是目录或分页,不写成章数:扫描途中打开也是库里的 6 章。
         scan.scanStates[source.id] = .init(isScanning: true, scannedCount: 4)
-        try await waitUntil("scan progress") { shows(chapters, count: 4) }
-        scan.scanStates[source.id] = nil
-        try await waitUntil("settled chapter count") { shows(chapters, count: 6) }
+        show(source)
+        try await waitUntil("a scan keeps the stored total") { shows(books, count: 1) && shows(chapters, count: 6) }
+        XCTAssertFalse(shows(chapters, count: 4))
+
+        // 库里还没有这个源的书:头一次扫描途中既不写 0 也不写 4,扫完仍没有才写 0。
+        let empty = MusicSource(name: "New Books", type: .audiobookshelf)
+        scan.scanStates[empty.id] = .init(isScanning: true, scannedCount: 4)
+        show(empty)
+        try await waitUntil("a first scan has no total yet") { shows(books) && shows(chapters) }
+        XCTAssertFalse(shows(chapters, count: 0))
+        XCTAssertFalse(shows(chapters, count: 4))
+        scan.scanStates[empty.id] = nil
+        try await waitUntil("settled chapter count") { shows(chapters, count: 0) }
 
         show(MusicSource(id: Self.sourceA, name: "Music", type: .navidrome, songCount: 12))
         try await waitUntil("music overview") { musicLabels.allSatisfy { shows($0) } }

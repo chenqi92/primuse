@@ -78,6 +78,27 @@ extension ScanService {
         !sceneHistory.needsPerson.contains(sourceID) && (checkpoints[sourceID]?.canAutomaticallyResume(at: now) ?? true)
     }
 
+    /// 存盘用的检查点：带上「没扫完的这一轮是用户点的」。
+    var checkpointsForSaving: [String: ScanCheckpoint] {
+        #if os(iOS)
+        var saved = checkpoints
+        for sourceID in checkpoints.keys { saved[sourceID]?.isUserInitiated = userInitiatedScanIntents.contains(sourceID) }
+        return saved
+        #else
+        return checkpoints
+        #endif
+    }
+
+    /// 启动时把它读回来：扫描途中 App 被系统关掉，重新打开后续扫的还是用户点的那一次，照样能在后台接着扫，
+    /// 流量和低电量下也不停，扫完照样通知。
+    func restoreUserInitiatedScanIntents() {
+        #if os(iOS)
+        let restored = checkpoints.filter { $0.value.isUserInitiated && !$0.value.isPausedByUser }.keys
+        userInitiatedScanIntents.formUnion(restored)
+        userInitiatedScanSourceIDs.formUnion(restored)
+        #endif
+    }
+
     /// 源改过或重新登录好了：停下的扫描又可以自己续了，照它原来的退避时间。
     func sourceWasRepaired(_ sourceID: String) {
         if sceneHistory.personHandled(sourceID) { revisitUnfinishedScansWhileActive() }

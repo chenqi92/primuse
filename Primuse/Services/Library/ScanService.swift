@@ -539,9 +539,9 @@ final class ScanService {
     /// 用户在前台发起的扫描向系统申请到的 continued processing 会话, 按源记账。
     @ObservationIgnored
     var continuedScanSessions: [String: any ScanBackgroundContinuation] = [:]
-    /// 本进程内这些源的当前扫描意图来自用户的前台操作。系统收回后台时间之后
-    /// 用户回到前台, 凭它决定还能不能再申请一次。
-    @ObservationIgnored private var userInitiatedScanIntents: Set<String> = []
+    /// 这些源没扫完的这一轮来自用户的前台操作, 随检查点存盘。系统收回后台时间、
+    /// 进程被收走之后用户回到前台, 凭它决定还能不能再申请一次。
+    @ObservationIgnored var userInitiatedScanIntents: Set<String> = []
     #endif
     /// Sources whose latest scan was started by the listener in the app.
     /// Unlike `userInitiatedScanIntents` this covers every platform and every
@@ -1583,6 +1583,7 @@ extension ScanService {
             userInitiatedScanSourceIDs.insert(source.id)
         } else if matchingScopeCheckpoint == nil {
             userInitiatedScanSourceIDs.remove(source.id)
+            forgetUserInitiatedScanIntent(for: source.id)
         }
         if folderRoots != nil { activeFolderScans.insert(source.id) }
         if folderRoots == nil, LocalImportService.isManagedSource(source) {
@@ -1773,8 +1774,7 @@ extension ScanService {
         #if os(iOS)
         // 不申请系统任务的扫描也不记意图, 免得回到前台续扫时补申请一次。
         guard allowsSystemTask else { return }
-        if context == .userInitiatedForeground,
-           !Self.isForegroundOnlyScanSource(source.type) {
+        if context == .userInitiatedForeground, !Self.isForegroundOnlyScanSource(source.type) {
             userInitiatedScanIntents.insert(source.id)
         }
         #if !targetEnvironment(macCatalyst)
@@ -6129,6 +6129,7 @@ extension ScanService {
 
     private func loadCheckpoints(_ decoded: [String: ScanCheckpoint]) {
         checkpoints = decoded
+        restoreUserInitiatedScanIntents()
         for (sourceID, checkpoint) in decoded {
             scanStates[sourceID] = Self.pendingScanState(checkpoint)
         }
@@ -6434,8 +6435,7 @@ extension ScanService {
             baiduSnapshotState: existing?.baiduSnapshotState,
             baiduTelemetry: existing?.baiduTelemetry,
             subsonicCatalogState: subsonicCatalogState ?? existing?.subsonicCatalogState,
-            automaticResumeFailureCount: 0,
-            automaticResumeAfter: nil
+            automaticResumeFailureCount: 0, automaticResumeAfter: nil
         )
         persistCheckpoints(force: subsonicCatalogState != nil)
     }
@@ -6451,7 +6451,7 @@ extension ScanService {
                 || (inFlightCheckpointWrites == 0
                     && now.timeIntervalSince(lastCheckpointPersistenceAt) >= interval) else { return nil }
         lastCheckpointPersistenceAt = now
-        let snapshot = checkpoints
+        let snapshot = checkpointsForSaving
         let store = checkpointStore
         let previous = checkpointWriteTask
         inFlightCheckpointWrites += 1

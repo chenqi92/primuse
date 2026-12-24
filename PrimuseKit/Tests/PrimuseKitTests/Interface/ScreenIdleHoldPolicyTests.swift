@@ -293,6 +293,33 @@ struct ScreenIdleHoldPolicyTests {
         #expect(!ScreenIdleHoldPolicy.decide(playing, now: idle).keepsImmersivePresentationAwake)
     }
 
+    // MARK: - 扫描音乐源
+
+    @Test func aRunningScanKeepsTheScreenOnWithTheChosenOption() {
+        // 没在放、不在沉浸画面、也没开「非全屏时也常亮」。
+        let always = context(.always, isImmersivePlayerShown: false, isPlaying: false)
+        let night = start.addingTimeInterval(6 * 3600)
+        #expect(ScreenIdleHoldPolicy.decide(always, now: night) == .released)
+        #expect(ScreenIdleHoldPolicy.scanDecision(for: always, isScanning: true, now: night)
+            == ScreenIdleHoldDecision(holds: true, reevaluateAt: nil))
+        #expect(ScreenIdleHoldPolicy.scanDecision(for: always, isScanning: false, now: night) == .released)
+
+        let delayed = context(.extend30, isImmersivePlayerShown: false, isPlaying: false)
+        #expect(ScreenIdleHoldPolicy.scanDecision(for: delayed, isScanning: true, now: start.addingTimeInterval(60))
+            == ScreenIdleHoldDecision(holds: true, reevaluateAt: start.addingTimeInterval(30 * 60)))
+        #expect(!ScreenIdleHoldPolicy.scanDecision(for: delayed, isScanning: true, now: start.addingTimeInterval(30 * 60)).holds)
+    }
+
+    @Test func aScanLeavesTheScreenToTheSystemUnlessAnOptionIsChosen() {
+        func holds(_ context: ScreenIdleHoldContext) -> Bool {
+            ScreenIdleHoldPolicy.scanDecision(for: context, isScanning: true, now: start).holds
+        }
+        #expect(!holds(context(.system)))
+        #expect(!holds(context(.always, isAppActive: false)))
+        #expect(!holds(context(.always, requiresCharging: true, isCharging: false)))
+        #expect(holds(context(.always, requiresCharging: true, isCharging: true)))
+    }
+
     // MARK: - 电视全屏播放页
 
     @Test func theTVFullscreenPageKeepsItsOldHoldUnlessADelayIsChosen() {

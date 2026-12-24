@@ -12,7 +12,7 @@ import AppKit
 import IOKit.pwr_mgt
 #endif
 
-/// 屏幕常亮的租约登记处。播放时屏幕常亮、电视全屏播放页、传输页、卡拉OK麦克风各持一份，
+/// 屏幕常亮的租约登记处。播放时屏幕常亮、扫描音乐源、电视全屏播放页、传输页、卡拉OK麦克风各持一份，
 /// 最后一份放手才把锁屏 / 屏保交还系统。系统的常亮开关只在这里写：各处不再自己存旧值、还旧值，
 /// 免得一处「还原」把另一处正拿着的常亮关掉。
 @MainActor
@@ -68,6 +68,7 @@ enum ScreenWakeLeases {
 /// 播放时屏幕常亮（`ScreenIdleHoldMode`）：三端同一份判定（`ScreenIdleHoldPolicy`），这里只管收集输入、
 /// 拿放租约和到点重算。在沉浸（全屏）播放画面上、正在播放且 App 在前台时拿；开着「非全屏时也常亮」时
 /// 别的界面也拿。延时档无操作满时长后放手；暂停、离开沉浸画面（没开非全屏时）后回到系统规则。
+/// iPhone、iPad 扫描音乐源时在任何界面也按这一档拿，免得锁屏把扫描停下。
 /// 沉浸画面由各处视图报上来（`screenIdleImmersiveSurface(_:)`；Mac 是全屏播放页）。
 /// 设置只存在这台设备上（不登记 iCloud 键值同步）。
 @MainActor
@@ -78,12 +79,14 @@ final class ScreenIdleHoldController {
 
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var readsIsPlaying: @MainActor @Sendable () -> Bool = { false }
+    @ObservationIgnored private var readsIsScanning: @MainActor @Sendable () -> Bool = { false }
     @ObservationIgnored private var mode = ScreenIdleHoldMode.defaultValue
     @ObservationIgnored private var appliesOutsideImmersive = ScreenIdleHoldMode.outsideImmersiveByDefault
     @ObservationIgnored private var requiresCharging = false
     @ObservationIgnored private var isCharging = false
     @ObservationIgnored private var isAppActive = false
     @ObservationIgnored private var isPlaying = false
+    @ObservationIgnored private var isScanning = false
     @ObservationIgnored private var playbackStoppedAt: Date?
     @ObservationIgnored private var lastInteractionAt = Date()
     /// 正显示着的沉浸画面，各处一个登记名；有一处就算在沉浸画面上。
@@ -92,6 +95,7 @@ final class ScreenIdleHoldController {
     @ObservationIgnored private var resumesOnInteraction = false
     @ObservationIgnored private var holdsForPlayback = false
     @ObservationIgnored private var holdsForFullscreenPage = false
+    @ObservationIgnored private var holdsForScan = false
     @ObservationIgnored private var reevaluation: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// 电视：非全屏也一直常亮、静止页面停够了，由它把播放页盖上来（`start(isPlaying:opensPlayerSurface:)`）。
@@ -107,16 +111,18 @@ extension ScreenIdleHoldController {
 
     private static let playbackOwner = "playback"
     private static let fullscreenPageOwner = "fullscreenPage"
+    private static let scanOwner = "scan"
     #if os(macOS)
     /// Mac 读的是整机的最近输入：放手以后隔这么久看一眼，有人动过就重新拿。
     private static let macResumePollInterval: TimeInterval = 15
     #endif
 
-    /// 启动时调一次。`isPlaying` 在观察里读，播放状态一变就重算。`opensPlayerSurface` 只有电视给：
-    /// 非全屏也一直常亮时，静止页面停够了请播放页盖上来，盖不上就由判定到点放手交给系统屏保。
+    /// 启动时调一次。`isPlaying` 在观察里读，播放状态一变就重算；`isScanning` 只有 iPhone、iPad 给。`opensPlayerSurface`
+    /// 只有电视给：非全屏也一直常亮时，静止页面停够了请播放页盖上来，盖不上就由判定到点放手交给系统屏保。
     func start(
         isPlaying: @escaping @MainActor @Sendable () -> Bool,
-        opensPlayerSurface: (@MainActor @Sendable () -> Void)? = nil
+        opensPlayerSurface: (@MainActor @Sendable () -> Void)? = nil,
+        isScanning: (@MainActor @Sendable () -> Bool)? = nil
     ) {
         guard !isStarted else { return }
         isStarted = true
@@ -131,6 +137,10 @@ extension ScreenIdleHoldController {
         observeSystem()
         refreshAppActive()
         observePlayback()
+        if let isScanning {
+            readsIsScanning = isScanning
+            observeScanning()
+        }
         evaluate()
     }
 
@@ -219,7 +229,8 @@ extension ScreenIdleHoldController {
             now: now,
             minuteLength: minuteLength
         )
-        var deadlines = [playback.reevaluateAt, fullscreenPage.reevaluateAt].compactMap { $0 }
+        let scan = ScreenIdleHoldPolicy.scanDecision(for: context, isScanning: isScanning, now: now)
+        var deadlines = [playback.reevaluateAt, fullscreenPage.reevaluateAt, scan.reevaluateAt].compactMap { $0 }
 
         if let requestAt = ScreenIdleHoldPolicy.playerSurfaceRequestTime(for: context) {
             if now < requestAt {
@@ -237,22 +248,25 @@ extension ScreenIdleHoldController {
         fresh.lastInteractionAt = now
         resumesOnInteraction = (!playback.holds && ScreenIdleHoldPolicy.decide(fresh, now: now).holds)
             || (!fullscreenPage.holds && !fullscreenPageOwners.isEmpty)
+            || (!scan.holds && ScreenIdleHoldPolicy.scanDecision(for: fresh, isScanning: isScanning, now: now).holds)
         #if os(macOS)
         if resumesOnInteraction {
             deadlines.append(now.addingTimeInterval(Self.macResumePollInterval))
         }
         #endif
 
-        if playback.holds != holdsForPlayback || fullscreenPage.holds != holdsForFullscreenPage {
+        if playback.holds != holdsForPlayback || fullscreenPage.holds != holdsForFullscreenPage || scan.holds != holdsForScan {
             let idleSeconds = Int(now.timeIntervalSince(context.lastInteractionAt))
             let nextSeconds = deadlines.min().map { Int($0.timeIntervalSince(now)) } ?? -1
-            plog("screen idle mode=\(mode.rawValue) outside=\(appliesOutsideImmersive) active=\(isAppActive) immersive=\(context.isImmersivePlayerShown) playing=\(isPlaying) idle=\(idleSeconds)s playbackHold=\(playback.holds) fullscreenHold=\(fullscreenPage.holds) next=\(nextSeconds)s")
+            plog("screen idle mode=\(mode.rawValue) outside=\(appliesOutsideImmersive) active=\(isAppActive) immersive=\(context.isImmersivePlayerShown) playing=\(isPlaying) idle=\(idleSeconds)s playbackHold=\(playback.holds) fullscreenHold=\(fullscreenPage.holds) scanHold=\(scan.holds) next=\(nextSeconds)s")
         }
         holdsForPlayback = playback.holds
         holdsForFullscreenPage = fullscreenPage.holds
+        holdsForScan = scan.holds
         keepsImmersivePresentationAwake = playback.keepsImmersivePresentationAwake
         ScreenWakeLeases.update(owner: Self.playbackOwner, holds: playback.holds)
         ScreenWakeLeases.update(owner: Self.fullscreenPageOwner, holds: fullscreenPage.holds)
+        ScreenWakeLeases.update(owner: Self.scanOwner, holds: scan.holds)
 
         guard let next = deadlines.min() else { return }
         let delay = max(0.5, next.timeIntervalSince(now) + 0.05)
@@ -300,6 +314,18 @@ extension ScreenIdleHoldController {
             Task { @MainActor in ScreenIdleHoldController.shared.observePlayback() }
         }
         playbackChanged(playing)
+    }
+
+    /// 只在有没有扫描在跑这件事变了时重算，不跟着扫描进度走。
+    private func observeScanning() {
+        let scanning = withObservationTracking {
+            readsIsScanning()
+        } onChange: {
+            Task { @MainActor in ScreenIdleHoldController.shared.observeScanning() }
+        }
+        guard scanning != isScanning else { return }
+        isScanning = scanning
+        evaluate()
     }
 
     private func playbackChanged(_ playing: Bool) {
@@ -415,7 +441,7 @@ extension ScreenIdleHoldController {
     /// `batteryState` 只在开着电量监测时才是真值：只在「仅在充电时」这条规则用得上的时候开。
     private func refreshBatteryMonitoring() {
         let wantsMonitoring = mode.holdsWhilePlaying && requiresCharging && isAppActive
-            && (isImmersivePlayerShown || appliesOutsideImmersive)
+            && (isImmersivePlayerShown || appliesOutsideImmersive || isScanning)
         let device = UIDevice.current
         if device.isBatteryMonitoringEnabled != wantsMonitoring {
             device.isBatteryMonitoringEnabled = wantsMonitoring

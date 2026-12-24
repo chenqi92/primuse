@@ -110,8 +110,8 @@ public enum ScanContinuedProcessingPolicy {
     /// - Parameters:
     ///   - isForegroundOnlySource: 这个源的扫描按策略只在前台跑 (百度网盘的
     ///     快照遍历), 不该被放到后台继续。
-    ///   - hasUserInitiatedIntent: 本进程内这个源的当前扫描意图来自用户的
-    ///     前台操作。
+    ///   - hasUserInitiatedIntent: 这个源没扫完的这一轮来自用户的前台操作,
+    ///     随检查点存盘 (`ScanCheckpoint.isUserInitiated`)。
     public static func requestDisposition(
         context: BaiduSnapshotExecutionContext,
         isForegroundOnlySource: Bool,
@@ -125,8 +125,8 @@ public enum ScanContinuedProcessingPolicy {
         case .userInitiatedForeground:
             break
         case .foregroundResume:
-            // 会话被系统收回之后用户回到前台: 用户的意图还在, 续一次。冷启动
-            // 时没有这份意图, 所以启动期的自动续扫不会弹出系统任务卡片。
+            // 会话被系统收回、进程被系统收走之后用户回到前台: 用户点的那次还没
+            // 扫完, 再续一次。自动扫描没有这份意图, 不会弹出系统任务卡片。
             guard hasUserInitiatedIntent else { return .skip }
         case .background:
             return .skip
