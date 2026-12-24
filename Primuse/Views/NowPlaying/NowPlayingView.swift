@@ -10358,8 +10358,9 @@ struct NowPlayingView: View {
                 ? 1
                 : (player.currentItemIsSpokenWord
                     ? player.currentSpokenWordRate
-                    : playbackSettings.playbackRate),
-            pitchSemitones: playbackSettings.pitchSemitones,
+                    : player.speedPitch.playbackRate),
+            isSpeedOnlyForThisSong: player.speedPitch.isOnlyForThisSong,
+            pitchSemitones: player.speedPitch.pitchSemitones,
             pitchAvailability: currentPitchAvailability,
             isLyricsTranslationEnabled: LyricsTranslationSettingsStore.shared.isEnabled,
             lyricsTranslationMode: LyricsTranslationSettingsStore.shared.mode,
@@ -10516,7 +10517,7 @@ struct NowPlayingView: View {
             },
             onOpenAudioPanel: openAudioPanel,
             onShowEqualizerBypassNotice: { showEqualizerBypassNotice = true },
-            onShowPitchNotice: { showPitchNotice(currentPitchAvailability) },
+            onShowPitchNotice: { showSpeedPitchNotice(title: $0, message: $1) },
             onToggleShuffle: { player.shuffleEnabled.toggle() },
             onSelectShufflePreference: { playbackSettings.shufflePreference = $0 },
             onSelectRepeatBehavior: { behavior in
@@ -10544,21 +10545,21 @@ struct NowPlayingView: View {
     }
 
     /// 「更多」里和页面上那颗速度键共用:有声内容与音乐各记一档速度, 改的是正在播的这一类;
-    /// 有声按书记,每本书可以有自己的速度。
+    /// 有声按书记,每本书可以有自己的速度。音乐打开了「只用于这首歌」时改的是这首自己的(`speedPitch`)。
     private var currentPlaybackRateBinding: Binding<Float> {
         Binding(
             get: {
                 guard canChangeCurrentPlaybackRate else { return 1 }
                 return player.currentItemIsSpokenWord
                     ? player.currentSpokenWordRate
-                    : playbackSettings.playbackRate
+                    : player.speedPitch.playbackRate
             },
             set: {
                 guard canChangeCurrentPlaybackRate else { return }
                 if player.currentItemIsSpokenWord {
                     player.setSpokenWordRateForCurrentBook($0)
                 } else {
-                    playbackSettings.playbackRate = $0
+                    player.speedPitch.playbackRate = $0
                 }
             }
         )
@@ -10575,25 +10576,22 @@ struct NowPlayingView: View {
         )
     }
 
-    /// 「更多」里和速度键里那一项共用,改的是存下来的整体升降调(只作用在音乐上)。
+    /// 「更多」里和速度键里那一项共用,改的是存下来的升降调(只作用在音乐上):通用的,或者这首歌自己的。
     private var currentPitchBinding: Binding<Int> {
         Binding(
-            get: { playbackSettings.pitchSemitones },
-            set: { playbackSettings.pitchSemitones = $0 }
+            get: { player.speedPitch.pitchSemitones },
+            set: { player.speedPitch.pitchSemitones = $0 }
         )
     }
 
     /// 此刻真正听得到的升降调:用不了的时候照样存着,但不算开着。
     private var audiblePitchSemitones: Int {
-        currentPitchAvailability == .available ? playbackSettings.pitchSemitones : 0
+        currentPitchAvailability == .available ? player.speedPitch.pitchSemitones : 0
     }
 
-    private func showPitchNotice(_ availability: PlaybackPitchPolicy.Availability) {
-        guard let message = PlaybackPitchText.message(availability) else { return }
+    private func showSpeedPitchNotice(title: String, message: String) {
         controlNotice = NowPlayingControlNotice(
-            title: String(localized: "karaoke_key"),
-            message: message,
-            offersEffectsOutput: availability == .highFidelity
+            title: title, message: message, offersEffectsOutput: currentPitchAvailability == .highFidelity
         )
     }
 
@@ -12188,12 +12186,14 @@ struct NowPlayingView: View {
                     NowPlayingPitchMenuItem(
                         semitones: currentPitchBinding,
                         availability: pitchAvailability,
-                        onShowUnavailableNotice: { showPitchNotice(pitchAvailability) }
+                        onShowUnavailableNotice: { showSpeedPitchNotice(title: $0, message: $1) }
                     )
+                    SongSpeedPitchMenuItem(availability: pitchAvailability) { showSpeedPitchNotice(title: $0, message: $1) }
                 }
             }
         } label: {
             controlLabel(face, style: style)
+                .overlay { SongSpeedPitchKeyMark(player: player, style: style, appearance: appearance, accent: themedControlAccent) }
         }
         .frame(width: style.fixedFrame, height: style.fixedFrame)
         .disabled(player.currentSong == nil)
@@ -12202,12 +12202,9 @@ struct NowPlayingView: View {
     }
 
     private var playbackSpeedAccessibilityValue: String {
-        if player.isVarispeedEffective {
-            return "\(VarispeedPolicy.signedPercentLabel(forRate: playbackSettings.varispeedRate)), \(VarispeedText.semitoneDisplay(forRate: playbackSettings.varispeedRate))"
-        }
-        let speed = String(format: "%.2f×", Double(currentPlaybackRateBinding.wrappedValue))
-        guard audiblePitchSemitones != 0 else { return speed }
-        return "\(speed), \(PlaybackPitchText.menuTitle(audiblePitchSemitones))"
+        SongSpeedPitchText.spokenValue(
+            player, rate: currentPlaybackRateBinding.wrappedValue, audiblePitchSemitones: audiblePitchSemitones
+        )
     }
 
     @ViewBuilder
@@ -16166,6 +16163,8 @@ struct NowPlayingMoreMenuSnapshot: Equatable {
     /// 高保真直通的图里没有均衡器。
     let equalizerBypassTitle: String?
     let playbackRate: Float
+    /// 正在放的这首用的是自己的速度与升降调,速度那一行要写明(REQ-495)。
+    let isSpeedOnlyForThisSong: Bool
     /// 播放速度旁的升降调(#332):存下的半音数与此刻能不能用。
     let pitchSemitones: Int
     let pitchAvailability: PlaybackPitchPolicy.Availability
@@ -16369,7 +16368,7 @@ struct NowPlayingMoreMenuItems: View, @MainActor Equatable {
     let onToggleRepeatChapter: () -> Void
     let onOpenAudioPanel: (NowPlayingAudioPanel) -> Void
     let onShowEqualizerBypassNotice: () -> Void
-    let onShowPitchNotice: () -> Void
+    let onShowPitchNotice: (_ title: String, _ message: String) -> Void
     let onToggleShuffle: () -> Void
     let onSelectShufflePreference: (ShufflePreference) -> Void
     let onSelectRepeatBehavior: (RepeatBehavior) -> Void

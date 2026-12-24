@@ -463,6 +463,7 @@ targets:
       - path: PrimuseTests/CloudRequestTestFixtures.swift
       - path: PrimuseTests/BaiduWriteReplayTests.swift
       - path: PrimuseTests/MediaRemoteCommandTests.swift
+      - path: PrimuseTests/SongSpeedPitchTests.swift
       - path: PrimuseTests/SubsonicFavoriteWritebackTests.swift
       - path: PrimuseTests/SubsonicPlaylistCreateTests.swift
       - path: PrimuseTests/SubsonicCatalogEnrichmentTests.swift

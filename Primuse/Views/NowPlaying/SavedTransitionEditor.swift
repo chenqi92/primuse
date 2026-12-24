@@ -261,6 +261,8 @@ struct SavedTransitionEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             if !crossfadeApplies {
                 Text("saved_transition_crossfade_off")
+            } else if !player.speedAndPitchCarryOver(from: request.from, to: request.to) {
+                Text("song_speed_pitch_transition_note")
             } else if canPreview {
                 Text("saved_transition_preview_footer")
             } else {

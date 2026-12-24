@@ -2922,7 +2922,7 @@ private struct MacSTPlaybackView: View {
 
         MacSTSection(Lz("Playback Rate & Quality")) {
             MacSTGroup {
-                MacSTRow(String(localized: "speed_pitch_mode"), divider: false) {
+                MacSTRow(String(localized: "speed_pitch_mode"), hint: SongSpeedPitchText.settingsNote(player), divider: false) {
                     MacSTPicker(
                         selection: $s.speedPitchMode.pmAnimated(),
                         options: PlaybackSpeedPitchMode.allCases.map { ($0, VarispeedText.modeTitle($0)) },
@@ -2988,10 +2988,10 @@ private struct MacSTPlaybackView: View {
                     .settingsAnchor("playback.pitch")
                     .disabled(isHighFidelity)
                     MacSTRow(String(localized: "varispeed_align_speed")) {
-                        MacVarispeedPresetButtons(playbackSettings: s, compact: true)
-                    }
-                    .disabled(isHighFidelity)
+                        MacVarispeedPresetButtons(mode: s.speedPitchMode, rate: s.varispeedRate, compact: true) { s.setVarispeed(speedPercent: Double($0.speedPercent)) }
+                    }.disabled(isHighFidelity)
                 }
+                SongSpeedPitchSettingsRow()
                 MacSTRow(Lz("Spatial Audio")) {
                     MacSTToggle(isOn: $s.spatialAudioEnabled).accessibilityHint(Text(verbatim: Lz("Apple AirPods · Head Tracking")))
                 }

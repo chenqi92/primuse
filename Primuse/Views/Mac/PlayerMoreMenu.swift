@@ -979,7 +979,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         if !player.isAppleMusicMode, !player.isLiveRadio, player.currentSong != nil {
             if MacPlaybackPitchPanel.isVarispeed(player), MacPlaybackPitchPanel.availability(player) == .available {
-                let rate = player.playbackSettings.varispeedRate
+                let rate = player.speedPitch.varispeedRate
                 if VarispeedPolicy.isActiveRate(rate) {
                     parts.append(VarispeedText.menuTitle(mode: .varispeed, rate: rate))
                 }
@@ -989,8 +989,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                     if abs(rate - 1) >= 0.001 { parts.append(MacPlaybackRatePanel.valueLabel(rate)) }
                 }
                 if MacPlaybackPitchPanel.availability(player) == .available,
-                   player.playbackSettings.pitchSemitones != 0 {
-                    parts.append(PlaybackPitchText.valueLabel(player.playbackSettings.pitchSemitones))
+                   player.speedPitch.pitchSemitones != 0 {
+                    parts.append(PlaybackPitchText.valueLabel(player.speedPitch.pitchSemitones))
                 }
             }
         }
@@ -1289,7 +1289,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         let isUnavailable = !MacPlaybackRatePanel.canChangeRate(player)
         return submenuRow(
             id: "playbackRate", symbol: "speedometer", title: "playback_rate",
-            value: MacPlaybackRatePanel.valueLabel(MacPlaybackRatePanel.currentRate(player)),
+            value: SongSpeedPitchText.rowValue(MacPlaybackRatePanel.valueLabel(MacPlaybackRatePanel.currentRate(player)), player),
             unavailableReason: isUnavailable ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
         ) { MacPlaybackRatePanel(player: player) { submenuCoordinator.closeSubmenus(from: 1) } }
     }
@@ -1309,16 +1309,16 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         let availability = MacPlaybackPitchPanel.availability(player)
         return submenuRow(
             id: "pitch", symbol: PlaybackPitchText.symbol, title: "karaoke_key",
-            value: MacPlaybackPitchPanel.displayedValue(player),
+            value: SongSpeedPitchText.rowValue(MacPlaybackPitchPanel.displayedValue(player), player),
             unavailableReason: PlaybackPitchText.shortReason(availability)
         ) { MacPlaybackPitchPanel(player: player) }
     }
 
     private var varispeedRow: some View {
         let availability = player.varispeedAvailability
-        let settings = player.playbackSettings
-        let value = settings.speedPitchMode == .varispeed
-            ? VarispeedPolicy.signedPercentLabel(forRate: settings.varispeedRate)
+        let speedPitch = player.speedPitch
+        let value = speedPitch.speedPitchMode == .varispeed
+            ? VarispeedPolicy.signedPercentLabel(forRate: speedPitch.varispeedRate)
             : VarispeedText.modeTitle(.independent)
         return submenuRow(
             id: "varispeed", symbol: VarispeedText.symbol, title: "varispeed_title",

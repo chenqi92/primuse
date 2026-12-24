@@ -319,7 +319,7 @@ struct MacEqualizerMenuPanel: View {
 }
 
 /// 「更多」里播放速度的第二层:和 iPhone 播放页那颗速度键同一组档位。有声内容按书记速度,
-/// 音乐用全局那一档;高保真直通下音乐不能变速,这里先说明原因。
+/// 音乐用通用那一档,打开了「只用于这首歌」的用它自己的;高保真直通下音乐不能变速,这里先说明原因。
 struct MacPlaybackRatePanel: View {
     let player: AudioPlayerService
     let onPicked: () -> Void
@@ -334,9 +334,8 @@ struct MacPlaybackRatePanel: View {
     static func currentRate(_ player: AudioPlayerService) -> Float {
         guard canChangeRate(player) else { return 1 }
         if player.currentItemIsSpokenWord { return player.currentSpokenWordRate }
-        return player.playbackSettings.speedPitchMode == .varispeed
-            ? player.playbackSettings.varispeedRate
-            : player.playbackSettings.playbackRate
+        let speedPitch = player.speedPitch
+        return speedPitch.speedPitchMode == .varispeed ? speedPitch.varispeedRate : speedPitch.playbackRate
     }
 
     static func valueLabel(_ rate: Float) -> String {
@@ -352,6 +351,7 @@ struct MacPlaybackRatePanel: View {
                     ForEach(Self.presets, id: \.self) { rate in
                         rateRow(rate)
                     }
+                    MacSongSpeedPitchToggle(player: player)
                 }
                 .frame(width: 180)
             } else {
@@ -372,10 +372,10 @@ struct MacPlaybackRatePanel: View {
         return Button {
             if player.currentItemIsSpokenWord {
                 player.setSpokenWordRateForCurrentBook(rate)
-            } else if player.playbackSettings.speedPitchMode == .varispeed {
-                player.playbackSettings.setVarispeed(speedPercent: Double(rate * 100))
+            } else if player.speedPitch.speedPitchMode == .varispeed {
+                player.speedPitch.setVarispeed(speedPercent: Double(rate * 100))
             } else {
-                player.playbackSettings.playbackRate = rate
+                player.speedPitch.playbackRate = rate
             }
             onPicked()
         } label: {
@@ -487,13 +487,13 @@ struct MacPlaybackPitchPanel: View {
     }
 
     static func isVarispeed(_ player: AudioPlayerService) -> Bool {
-        !player.currentItemIsSpokenWord && player.playbackSettings.speedPitchMode == .varispeed
+        !player.currentItemIsSpokenWord && player.speedPitch.speedPitchMode == .varispeed
     }
 
     static func displayedValue(_ player: AudioPlayerService) -> String {
         isVarispeed(player)
-            ? VarispeedText.semitoneDisplay(forRate: player.playbackSettings.varispeedRate)
-            : PlaybackPitchText.valueLabel(player.playbackSettings.pitchSemitones)
+            ? VarispeedText.semitoneDisplay(forRate: player.speedPitch.varispeedRate)
+            : PlaybackPitchText.valueLabel(player.speedPitch.pitchSemitones)
     }
 
     static func nextVarispeedSemitone(forRate rate: Float, step: Int) -> Int? {
@@ -507,8 +507,8 @@ struct MacPlaybackPitchPanel: View {
     }
 
     private var varispeedActive: Bool { Self.isVarispeed(player) }
-    private var semitones: Int { player.playbackSettings.pitchSemitones }
-    private var varispeedRate: Float { player.playbackSettings.varispeedRate }
+    private var semitones: Int { player.speedPitch.pitchSemitones }
+    private var varispeedRate: Float { player.speedPitch.varispeedRate }
     private var isOriginalKey: Bool {
         varispeedActive ? !VarispeedPolicy.isActiveRate(varispeedRate) : semitones == 0
     }
@@ -524,7 +524,11 @@ struct MacPlaybackPitchPanel: View {
                     playbackSettings: player.playbackSettings
                 )
             } else {
-                stepper
+                VStack(spacing: 4) {
+                    stepper
+                    MacSongSpeedPitchToggle(player: player)
+                }
+                .frame(width: 216)
             }
         }
         .padding(.vertical, 6)
@@ -542,9 +546,9 @@ struct MacPlaybackPitchPanel: View {
                     enabled: varispeedActive ? downTarget != nil : semitones > PlaybackPitchPolicy.range.lowerBound
                 ) {
                     if let downTarget {
-                        player.playbackSettings.setVarispeed(semitones: downTarget)
+                        player.speedPitch.setVarispeed(semitones: downTarget)
                     } else {
-                        player.playbackSettings.pitchSemitones = semitones - 1
+                        player.speedPitch.pitchSemitones = semitones - 1
                     }
                 }
                 VStack(spacing: 2) {
@@ -567,17 +571,17 @@ struct MacPlaybackPitchPanel: View {
                     enabled: varispeedActive ? upTarget != nil : semitones < PlaybackPitchPolicy.range.upperBound
                 ) {
                     if let upTarget {
-                        player.playbackSettings.setVarispeed(semitones: upTarget)
+                        player.speedPitch.setVarispeed(semitones: upTarget)
                     } else {
-                        player.playbackSettings.pitchSemitones = semitones + 1
+                        player.speedPitch.pitchSemitones = semitones + 1
                     }
                 }
             }
             Button("karaoke_key_original") {
                 if varispeedActive {
-                    player.playbackSettings.resetVarispeed()
+                    player.speedPitch.resetVarispeed()
                 } else {
-                    player.playbackSettings.pitchSemitones = 0
+                    player.speedPitch.pitchSemitones = 0
                 }
             }
             .buttonStyle(.borderless)
@@ -612,18 +616,18 @@ struct MacPlaybackPitchPanel: View {
 
 /// 桌面端速度预设按钮组(减速 75% / 原速 100% / 夜核 125% 等),供播放器子菜单与设置页共用(#494)。
 struct MacVarispeedPresetButtons: View {
-    let playbackSettings: PlaybackSettingsStore
+    let mode: PlaybackSpeedPitchMode
+    let rate: Float
     var compact: Bool = false
+    let onPick: (VarispeedPolicy.SpeedPreset) -> Void
 
     var body: some View {
-        let rate = playbackSettings.varispeedRate
-        let mode = playbackSettings.speedPitchMode
         HStack(spacing: compact ? 4 : 5) {
             ForEach(VarispeedPolicy.speedPresets) { preset in
                 let isSelected = mode == .varispeed
                     && VarispeedPolicy.matchingSpeedPreset(forRate: rate)?.id == preset.id
                 Button {
-                    playbackSettings.setVarispeed(speedPercent: Double(preset.speedPercent))
+                    onPick(preset)
                 } label: {
                     VStack(spacing: 1) {
                         Text(verbatim: "\(preset.speedPercent)%")
@@ -659,7 +663,8 @@ struct MacVarispeedPresetButtons: View {
 struct MacVarispeedPanel: View {
     let player: AudioPlayerService
 
-    private var settings: PlaybackSettingsStore { player.playbackSettings }
+    /// 这首歌打开了「只用于这首歌」时是它自己的值,否则是通用值。
+    private var speedPitch: MusicSpeedPitchControls { player.speedPitch }
 
     var body: some View {
         let availability = player.varispeedAvailability
@@ -669,7 +674,7 @@ struct MacVarispeedPanel: View {
                     title: String(localized: "varispeed_title"),
                     message: message,
                     offersEffectsOutput: availability == .highFidelity,
-                    playbackSettings: settings
+                    playbackSettings: player.playbackSettings
                 )
             } else {
                 controls
@@ -680,15 +685,15 @@ struct MacVarispeedPanel: View {
     }
 
     private var controls: some View {
-        let rate = settings.varispeedRate
-        let mode = settings.speedPitchMode
+        let rate = speedPitch.varispeedRate
+        let mode = speedPitch.speedPitchMode
         let selectedSemitone = VarispeedPolicy.nearestSemitone(forRate: rate)
             ?? Int(VarispeedPolicy.semitones(forRate: rate).rounded())
         return VStack(alignment: .leading, spacing: 10) {
             MacSheetSegmentedControl(
                 selection: Binding(
-                    get: { settings.speedPitchMode },
-                    set: { settings.setSpeedPitchMode($0) }
+                    get: { speedPitch.speedPitchMode },
+                    set: { speedPitch.setSpeedPitchMode($0) }
                 ),
                 segments: PlaybackSpeedPitchMode.allCases.map {
                     .init(value: $0, title: VarispeedText.modeTitle($0))
@@ -714,8 +719,8 @@ struct MacVarispeedPanel: View {
                         .foregroundStyle(PMColor.textMuted)
                 }
                 Slider(
-                    value: Binding(snapshot: VarispeedPolicy.percentChange(forRate: rate)) { [settings] in
-                        settings.setVarispeed(percentChange: $0)
+                    value: Binding(snapshot: VarispeedPolicy.percentChange(forRate: rate)) { [speedPitch] in
+                        speedPitch.setVarispeed(percentChange: $0)
                     },
                     in: VarispeedPolicy.percentChangeRange,
                     step: 0.5
@@ -729,7 +734,9 @@ struct MacVarispeedPanel: View {
                     .font(.caption)
                     .foregroundStyle(PMColor.textMuted)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    MacVarispeedPresetButtons(playbackSettings: settings)
+                    MacVarispeedPresetButtons(mode: mode, rate: rate) {
+                        speedPitch.setVarispeed(speedPercent: Double($0.speedPercent))
+                    }
                 }
             }
 
@@ -740,7 +747,7 @@ struct MacVarispeedPanel: View {
                 Spacer()
                 Picker(
                     "",
-                    selection: Binding(snapshot: selectedSemitone) { [settings] in settings.setVarispeed(semitones: $0) }
+                    selection: Binding(snapshot: selectedSemitone) { [speedPitch] in speedPitch.setVarispeed(semitones: $0) }
                 ) {
                     ForEach(VarispeedPolicy.pitchPresets) { preset in
                         Text(verbatim: VarispeedText.semitoneWithPercentLabel(preset)).tag(preset.semitones)
@@ -754,11 +761,13 @@ struct MacVarispeedPanel: View {
 
             if mode == .varispeed && VarispeedPolicy.isActiveRate(rate) {
                 Button("varispeed_reset") {
-                    settings.resetVarispeed()
+                    speedPitch.resetVarispeed()
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
             }
+
+            MacSongSpeedPitchToggle(player: player, horizontalPadding: 0)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)

@@ -412,7 +412,8 @@ extension AppServices {
                 return Double(player.currentSpokenWordRate)
             }
             let effective = min(max(requested, 0.5), 2.0)
-            playbackSettingsStore.playbackRate = Float(effective)
+            // 和播放页的速度键改同一份:这首歌打开了「只用于这首歌」时是它自己的。
+            player.speedPitch.playbackRate = Float(effective)
             player.applyPlaybackRate()
             return effective
         }

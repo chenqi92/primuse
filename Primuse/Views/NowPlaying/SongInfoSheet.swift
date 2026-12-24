@@ -118,6 +118,7 @@ struct SongInfoSheet: View {
                     Text(playbackHistoryNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    SongSpeedPitchInfoRows(song: current)
                 }
 
                 Section(String(localized: "library_info")) {
@@ -302,6 +303,8 @@ struct SongInfoSheet: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("songInfo.metadataList")
+
+                    SongSpeedPitchInfoRows(song: current)
 
                     Text(playbackHistoryNote)
                         .font(.system(size: 10.5))

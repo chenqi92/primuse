@@ -50,7 +50,7 @@ extension AudioPlayerService {
         smartSpeedNowPlayingBaseline = 0
         defer {
             // Spoken word runs at its own speed (including per-book/show rates).
-            if wasSpokenWord || currentItemIsSpokenWord { applyPlaybackRate() }
+            followSpeedPitch(ofItem: song, involvesSpokenWord: wasSpokenWord || currentItemIsSpokenWord)
             // 语音增强同理:换到有声内容时换上说话用的均衡与压缩,换回音乐时还原。
             applySpokenWordVoiceBoost()
         }
@@ -757,8 +757,8 @@ extension AudioPlayerService {
     }
 
     /// The rate `song` should play at: its book's own speed (or the global
-    /// spoken-word speed) for spoken word, the music rate otherwise, 1× where
-    /// the output cannot time-stretch.
+    /// spoken-word speed) for spoken word, the song's own or the general music
+    /// rate otherwise, 1× where the output cannot time-stretch.
     func requestedPlaybackRate(for song: Song?) -> Float {
         if let practice = karaokePracticeRate, playbackSettings.outputMode == .effects {
             return practice
@@ -766,7 +766,7 @@ extension AudioPlayerService {
         let isSpokenWord = song.map { SpokenWordStore.shared.isSpokenWord($0) } ?? false
         return SpokenWordPlaybackRatePolicy.effectiveRate(
             isSpokenWord: isSpokenWord,
-            musicRate: playbackSettings.playbackRate,
+            musicRate: musicPlaybackRate(for: song),
             spokenWordRate: song.flatMap { song in
                 isSpokenWord ? spokenWordRate(forBookID: spokenWordBookID(for: song)) : nil
             } ?? playbackSettings.spokenWordPlaybackRate,
@@ -781,7 +781,7 @@ extension AudioPlayerService {
         }
         return SpokenWordPlaybackRatePolicy.effectiveRate(
             isSpokenWord: currentItemIsSpokenWord,
-            musicRate: playbackSettings.playbackRate,
+            musicRate: musicPlaybackRate(for: currentSong),
             spokenWordRate: currentSpokenWordRate,
             rateAllowed: currentItemIsSpokenWord || playbackSettings.outputMode == .effects
         )
@@ -791,7 +791,7 @@ extension AudioPlayerService {
     /// only where the graph has its time-pitch unit.
     func requestedPitchSemitones(for song: Song?) -> Int {
         PlaybackPitchPolicy.effectiveSemitones(
-            playbackSettings.pitchSemitones,
+            musicPitchSemitones(for: song),
             isSpokenWord: song.map { SpokenWordStore.shared.isSpokenWord($0) } ?? false,
             isLiveRadio: isLiveRadio,
             outputAllowsPitch: outputMode(for: song) == .effects
@@ -802,7 +802,7 @@ extension AudioPlayerService {
     /// its own on top in the engine.
     var requestedPitchSemitones: Int {
         PlaybackPitchPolicy.effectiveSemitones(
-            playbackSettings.pitchSemitones,
+            musicPitchSemitones(for: currentSong),
             isSpokenWord: currentItemIsSpokenWord,
             isLiveRadio: isLiveRadio,
             outputAllowsPitch: playbackSettings.outputMode == .effects

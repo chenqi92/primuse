@@ -19,7 +19,7 @@ struct SavedTransitionEditorRequest: Identifiable, Equatable {
 /// 用户存下的「这一首接那一首」的过渡(#519 第二步)在播放器里的用法。
 ///
 /// 只在淡入淡出开着(音效输出)时用,哪种淡入淡出模式都用;串烧、手动切歌、有声内容、电台、播客、
-/// Apple Music 的歌和走视频管线的歌都不用。决定照旧按边界缓存(缓存键里带着存档的修订号),
+/// Apple Music 的歌、走视频管线的歌,以及速度或升降调不一样的两首歌都不用。决定照旧按边界缓存(缓存键里带着存档的修订号),
 /// 每拍不重新查。时间都是歌曲时间:A 在 `blendStart` 开始混,B 从 `incomingStart` 放起。
 extension AudioPlayerService {
     var savedTransitionStore: SavedSongTransitionStore {
@@ -34,7 +34,8 @@ extension AudioPlayerService {
         guard settings.outputMode == .effects, settings.crossfadeEnabled, !isMedleyActive, current.id != next.id,
               let saved = savedTransitionStore.transition(from: current, to: next),
               ListeningSpaceTransitionPolicy.allowsCrossfade(from: listeningSpace(of: current), to: listeningSpace(of: next)),
-              !shouldBypassContinuousAudioTransition(for: next) else { return nil }
+              !shouldBypassContinuousAudioTransition(for: next),
+              speedAndPitchCarryOver(from: current, to: next) else { return nil }
         return saved
     }
 
@@ -117,7 +118,7 @@ extension AudioPlayerService {
     }
 
     /// 「试听」能不能用:这一对正是正在放的这首和队列里的下一首,淡入淡出开着,而且这首结束时
-    /// 真会淡到下一首(不是随机时连着放、睡眠定时停在这首、播完停住)。
+    /// 真会淡到下一首(不是随机时连着放、睡眠定时停在这首、播完停住)。编辑器在 body 里问,不碰曲库。
     func canPreviewSavedTransition(from: Song, to: Song) -> Bool {
         let settings = playbackSettings.snapshot()
         guard settings.outputMode == .effects, settings.crossfadeEnabled, !isMedleyActive, !isCrossfading,
@@ -125,6 +126,7 @@ extension AudioPlayerService {
               let current = currentSong, current.id == from.id,
               let next = nextQueueEntryInQueue()?.song, next.id == to.id,
               !nextJoinsCurrentAsShuffleLink(next),
+              speedAndPitchCarryOver(from: current, to: next),
               sleepStopAfterSongID != current.id,
               !holdsQueueAtCurrentTrackEnd else { return false }
         return true

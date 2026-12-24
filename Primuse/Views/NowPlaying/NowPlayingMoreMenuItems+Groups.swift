@@ -427,18 +427,18 @@ extension NowPlayingMoreMenuItems {
                     Text("2.0×").tag(Float(2.0))
                 } label: {
                     Label(
-                        snapshot.playbackRate == 1.0
-                            ? String(localized: "playback_rate")
-                            : String(
-                                format: "%@ %.2fx",
-                                String(localized: "playback_rate"),
-                                snapshot.playbackRate
-                            ),
+                        SongSpeedPitchText.speedRowTitle(
+                            rate: snapshot.playbackRate, isOnlyForThisSong: snapshot.isSpeedOnlyForThisSong
+                        ),
                         systemImage: "speedometer"
                     )
                 }
                 .pickerStyle(.menu)
                 .disabled(!snapshot.canChangePlaybackRate)
+                // 「只用于这首歌」跟在升降调后面;升降调那一项没摆出来时跟着速度。
+                if !snapshot.shows(.pitch) {
+                    SongSpeedPitchMenuItem(availability: snapshot.pitchAvailability, onShowUnavailableNotice: onShowPitchNotice)
+                }
             }
         case .pitch:
             if snapshot.offersPlaybackRateControls, snapshot.shows(.pitch) {
@@ -447,6 +447,7 @@ extension NowPlayingMoreMenuItems {
                     availability: snapshot.pitchAvailability,
                     onShowUnavailableNotice: onShowPitchNotice
                 )
+                SongSpeedPitchMenuItem(availability: snapshot.pitchAvailability, onShowUnavailableNotice: onShowPitchNotice)
             }
         default:
             EmptyView()

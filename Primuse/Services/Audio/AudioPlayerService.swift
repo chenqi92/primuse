@@ -338,7 +338,7 @@ final class AudioPlayerService {
             advanceBookSleepLockIfNeeded()
             advanceSelectedChapterSleepIfNeeded()
             notifyMusicHapticsTrackChanged()
-            }
+            } else { followSpeedPitch(ofCopyReplacing: oldValue) }
         }
     }
     var isPlaying = false {
@@ -905,7 +905,7 @@ final class AudioPlayerService {
     /// finishing its download) instead of on every tick.
     @ObservationIgnored var lastFailedAutomaticCrossfade: (playID: UUID, entryID: UUID, uptime: TimeInterval)?
     var committedCrossfade: CommittedCrossfade? {
-        didSet { syncPumpLease() }
+        didSet { syncPumpLease(); if committedCrossfade == nil { settleSpeedPitchAfterCrossfade() } }
     }
     var crossfadeTimer: Timer?
     var crossfadeTimerAttemptID: UUID?
@@ -7907,9 +7907,7 @@ extension AudioPlayerService {
             guard needsRewrite else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.applyResolvedDuration(effectiveDuration, toSongID: songID) {
-                    self.updateNowPlayingInfo()
-                }
+                if self.applyResolvedDuration(effectiveDuration, toSongID: songID) { self.updateNowPlayingInfo() }
                 // A medley slice reports the slice's length; the song itself
                 // is as long as it always was.
                 if !self.medleySongIDs.contains(songID),
@@ -7917,6 +7915,8 @@ extension AudioPlayerService {
                     existing.duration = effectiveDuration
                     library.replaceSong(existing)
                 }
+                // The length can tell that the next song has its own speed.
+                self.replanBoundaryIfSpeedPitchDiffers(into: songID)
                 plog(String(format: "🎵 Decoder resolved duration for '%@': %.1fs (was %.1fs) — rewrote library", songTitle, effectiveDuration, storedDuration))
             }
         }
@@ -8848,7 +8848,7 @@ extension AudioPlayerService {
         if let next, outputMode(for: next) != outputMode(for: currentSong) {
             return .restart
         }
-        if shouldBypassContinuousAudioTransition(for: next) {
+        if shouldBypassContinuousAudioTransition(for: next) || !speedAndPitchCarryOver(into: next) {
             return .restart
         }
         switch activeDecoderKind {

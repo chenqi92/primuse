@@ -87,6 +87,8 @@ final class TransitionBoundaryState {
     var loggedSavedPair: [String]?
     /// Tests: 用临时的存档,不碰 `SavedSongTransitionStore.shared`。
     var savedTransitionStoreOverride: SavedSongTransitionStore?
+    /// 「只用于这首歌」的速度与升降调(REQ-495):它决定前后两首能不能连着放,也住在这里。
+    let songSpeedPitch = SongSpeedPitchState()
     /// How long a probe waits for playback to settle before it touches a file.
     var probeStartDelay: Duration = .seconds(3)
     /// Tests: where a song's complete file is, instead of the source manager.
@@ -302,7 +304,7 @@ extension AudioPlayerService {
               let current = currentSong,
               let entry = nextQueueEntryInQueue(),
               entry.song.id != current.id,
-              crossfadeSuitsSpaces(into: entry.song),
+              crossfadeSuitsBoundary(into: entry.song),
               !shouldBypassContinuousAudioTransition(for: entry.song) else {
             state.probeTask?.cancel()
             state.probeTask = nil

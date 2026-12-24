@@ -27,6 +27,29 @@ extension PlaybackSettingsStore {
         }
     }
 
+    /// 音乐的速度与升降调合成的一份通用值。「只用于这首歌」打开时拿它当这首歌的起点,并把通用值放回去(REQ-495)。
+    var musicSpeedPitch: MusicSpeedPitch {
+        get {
+            MusicSpeedPitch(
+                mode: speedPitchMode,
+                independentRate: speedPitchMode == .independent ? playbackRate : savedIndependentPlaybackRate,
+                pitchSemitones: pitchSemitones,
+                varispeedRate: speedPitchMode == .varispeed ? playbackRate : varispeedRate
+            )
+        }
+        set {
+            guard newValue != musicSpeedPitch else { return }
+            suppressPersist = true
+            speedPitchMode = newValue.mode
+            savedIndependentPlaybackRate = newValue.independentRate
+            varispeedRate = newValue.varispeedRate
+            playbackRate = newValue.rate
+            pitchSemitones = newValue.pitchSemitones
+            suppressPersist = false
+            persist()
+        }
+    }
+
     /// Current Music Haptics configuration snapshot for `MusicHapticsEngine`.
     var musicHapticsConfiguration: MusicHapticsConfiguration {
         MusicHapticsConfiguration(

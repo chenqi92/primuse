@@ -64,12 +64,8 @@ final class PlayMediaIntentHandler: NSObject,
                !asksForMusicOverOtherListening,
                identifiers.isEmpty,
                !query.hasSearchTerm,
-               player.currentSong != nil {
-                Self.applyPlaybackOptions(
-                    from: intent,
-                    to: player,
-                    appliesSpeed: player.currentListeningSpace == .music
-                )
+               let current = player.currentSong {
+                Self.applyPlaybackOptions(from: intent, to: player, appliesSpeed: player.currentListeningSpace == .music, songs: [current])
                 player.resume()
                 Self.respond(
                     .success,
@@ -106,7 +102,7 @@ final class PlayMediaIntentHandler: NSObject,
 
             // A book keeps its own speed (set below); a station or an episode
             // plays at theirs. Only songs take the music speed.
-            Self.applyPlaybackOptions(from: intent, to: player, appliesSpeed: target.isSongs)
+            Self.applyPlaybackOptions(from: intent, to: player, appliesSpeed: target.isSongs, songs: target.namedSongs)
 
             switch target {
             case .songs(var queue, let shouldShuffle, let songRadio):
@@ -1332,7 +1328,8 @@ final class PlayMediaIntentHandler: NSObject,
     private static func applyPlaybackOptions(
         from intent: INPlayMediaIntent,
         to player: AudioPlayerService,
-        appliesSpeed: Bool
+        appliesSpeed: Bool,
+        songs: [Song] = []
     ) {
         switch intent.playbackRepeatMode {
         case .none:
@@ -1350,7 +1347,7 @@ final class PlayMediaIntentHandler: NSObject,
 
         if appliesSpeed, let speed = intent.playbackSpeed, speed.isFinite, speed > 0,
            AppServices.shared.playbackSettingsStore.outputMode == .effects {
-            AppServices.shared.playbackSettingsStore.playbackRate = Float(min(max(speed, 0.5), 2.0))
+            player.setSpeed(Float(min(max(speed, 0.5), 2.0)), requestedFor: songs)
             player.applyPlaybackRate()
         }
     }
@@ -1411,6 +1408,9 @@ private enum IntentTarget {
         case .radio, .book, .podcast: return false
         }
     }
+
+    /// 点到的是哪几首。整个歌单和整库不列:速度给一首还是给所有歌,看的是不是只点了一首。
+    var namedSongs: [Song] { if case .songs(let queue, _, _) = self { queue } else { [] } }
 }
 
 /// Intents completion handlers aren't `@Sendable`; this box crosses into the

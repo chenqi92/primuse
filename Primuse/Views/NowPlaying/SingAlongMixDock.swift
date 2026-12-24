@@ -144,14 +144,14 @@ struct SingAlongMixDock: View {
     }
 
     private var isVarispeedPitch: Bool {
-        !player.currentItemIsSpokenWord && player.playbackSettings.speedPitchMode == .varispeed
+        !player.currentItemIsSpokenWord && player.speedPitch.speedPitchMode == .varispeed
     }
 
     private var displayedPitchSemitones: Int {
         if isVarispeedPitch {
-            return Int(VarispeedPolicy.semitones(forRate: player.playbackSettings.varispeedRate).rounded())
+            return Int(VarispeedPolicy.semitones(forRate: player.speedPitch.varispeedRate).rounded())
         }
-        return player.playbackSettings.pitchSemitones
+        return player.speedPitch.pitchSemitones
     }
 
     private func stepPitch(by delta: Int) {
@@ -160,11 +160,11 @@ struct SingAlongMixDock: View {
         if isVarispeedPitch {
             let next = min(VarispeedPolicy.semitoneRange.upperBound,
                            max(VarispeedPolicy.semitoneRange.lowerBound, displayedPitchSemitones + delta))
-            player.playbackSettings.setVarispeed(semitones: next)
+            player.speedPitch.setVarispeed(semitones: next)
         } else {
             let next = min(PlaybackPitchPolicy.range.upperBound,
-                           max(PlaybackPitchPolicy.range.lowerBound, player.playbackSettings.pitchSemitones + delta))
-            player.playbackSettings.pitchSemitones = next
+                           max(PlaybackPitchPolicy.range.lowerBound, player.speedPitch.pitchSemitones + delta))
+            player.speedPitch.pitchSemitones = next
         }
     }
 
@@ -172,9 +172,9 @@ struct SingAlongMixDock: View {
         guard canAdjustPitch, displayedPitchSemitones != 0 else { return }
         PMHaptics.playbackModeToggled()
         if isVarispeedPitch {
-            player.playbackSettings.resetVarispeed()
+            player.speedPitch.resetVarispeed()
         } else {
-            player.playbackSettings.pitchSemitones = 0
+            player.speedPitch.pitchSemitones = 0
         }
     }
 

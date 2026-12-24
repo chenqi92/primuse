@@ -9,9 +9,9 @@ import PrimuseKit
 struct NowPlayingPitchMenuItem: View {
     @Binding var semitones: Int
     let availability: PlaybackPitchPolicy.Availability
-    let onShowUnavailableNotice: () -> Void
+    let onShowUnavailableNotice: (_ title: String, _ message: String) -> Void
 
-    @Environment(PlaybackSettingsStore.self) private var playbackSettings: PlaybackSettingsStore?
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
 
     var body: some View {
         switch availability {
@@ -19,8 +19,8 @@ struct NowPlayingPitchMenuItem: View {
             Picker(selection: Binding(
                 get: { semitones },
                 set: { newValue in
-                    if playbackSettings?.speedPitchMode == .varispeed {
-                        playbackSettings?.setSpeedPitchMode(.independent)
+                    if player?.speedPitch.speedPitchMode == .varispeed {
+                        player?.speedPitch.setSpeedPitchMode(.independent)
                     }
                     semitones = newValue
                 }
@@ -33,11 +33,14 @@ struct NowPlayingPitchMenuItem: View {
             }
             .pickerStyle(.menu)
 
-            if let playbackSettings {
-                NowPlayingVarispeedMenuItem(playbackSettings: playbackSettings)
+            if let player {
+                NowPlayingVarispeedMenuItem(speedPitch: player.speedPitch)
             }
         case .appleMusic, .casting, .highFidelity:
-            Button(action: onShowUnavailableNotice) {
+            Button {
+                guard let message = PlaybackPitchText.message(availability) else { return }
+                onShowUnavailableNotice(String(localized: "karaoke_key"), message)
+            } label: {
                 Label {
                     Text("karaoke_key")
                     if let reason = PlaybackPitchText.shortReason(availability) {
@@ -56,18 +59,18 @@ struct NowPlayingPitchMenuItem: View {
 /// 播放页菜单里的 Varispeed 子菜单(#494): 模式切换、速度预设(减速 75% / 夜核 125% 等)、
 /// 半音音高对齐(-12...+12 附精确百分比)与百分比微调。
 struct NowPlayingVarispeedMenuItem: View {
-    let playbackSettings: PlaybackSettingsStore
+    let speedPitch: MusicSpeedPitchControls
 
     var body: some View {
-        let mode = playbackSettings.speedPitchMode
-        let rate = playbackSettings.varispeedRate
+        let mode = speedPitch.speedPitchMode
+        let rate = speedPitch.varispeedRate
         let currentPercent = VarispeedPolicy.percentChange(forRate: rate)
 
         Menu {
             Picker(
                 selection: Binding(
-                    get: { playbackSettings.speedPitchMode },
-                    set: { playbackSettings.setSpeedPitchMode($0) }
+                    get: { speedPitch.speedPitchMode },
+                    set: { speedPitch.setSpeedPitchMode($0) }
                 )
             ) {
                 ForEach(PlaybackSpeedPitchMode.allCases) { option in
@@ -83,7 +86,7 @@ struct NowPlayingVarispeedMenuItem: View {
                     let isSelected = mode == .varispeed
                         && VarispeedPolicy.matchingSpeedPreset(forRate: rate)?.id == preset.id
                     Button {
-                        playbackSettings.setVarispeed(speedPercent: Double(preset.speedPercent))
+                        speedPitch.setVarispeed(speedPercent: Double(preset.speedPercent))
                     } label: {
                         if isSelected {
                             Label(VarispeedText.speedPresetMenuTitle(preset), systemImage: "checkmark")
@@ -99,7 +102,7 @@ struct NowPlayingVarispeedMenuItem: View {
                     let isSelected = mode == .varispeed
                         && VarispeedPolicy.nearestSemitone(forRate: rate) == preset.semitones
                     Button {
-                        playbackSettings.setVarispeed(semitones: preset.semitones)
+                        speedPitch.setVarispeed(semitones: preset.semitones)
                     } label: {
                         if isSelected {
                             Label(VarispeedText.semitoneWithPercentLabel(preset), systemImage: "checkmark")
@@ -120,7 +123,7 @@ struct NowPlayingVarispeedMenuItem: View {
             Menu {
                 ForEach([5, 1, -1, -5], id: \.self) { step in
                     Button {
-                        playbackSettings.setVarispeed(percentChange: currentPercent + Double(step))
+                        speedPitch.setVarispeed(percentChange: currentPercent + Double(step))
                     } label: {
                         Text(verbatim: String(format: "%+d%%", step))
                     }
@@ -135,7 +138,7 @@ struct NowPlayingVarispeedMenuItem: View {
             if mode == .varispeed && VarispeedPolicy.isActiveRate(rate) {
                 Section {
                     Button(role: .destructive) {
-                        playbackSettings.resetVarispeed()
+                        speedPitch.resetVarispeed()
                     } label: {
                         Label("varispeed_reset", systemImage: "arrow.counterclockwise")
                     }

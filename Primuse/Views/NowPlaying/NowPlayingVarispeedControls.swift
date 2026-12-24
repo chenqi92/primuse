@@ -56,10 +56,12 @@ enum VarispeedText {
 /// Reusable Playback Settings section for Independent Speed/Pitch and linked Varispeed (#494).
 struct PlaybackSpeedPitchSettingsSection: View {
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
 
     var body: some View {
         @Bindable var settings = playbackSettings
         let isHighFidelity = settings.outputMode == .highFidelity
+        let songNote = SongSpeedPitchText.settingsNote(player)
 
         Section {
             Picker("speed_pitch_mode", selection: $settings.speedPitchMode.pmAnimated()) {
@@ -79,11 +81,16 @@ struct PlaybackSpeedPitchSettingsSection: View {
         } header: {
             Text("playback_rate_section")
         } footer: {
-            if settings.speedPitchMode == .independent {
-                Text("playback_pitch_desc")
+            if settings.speedPitchMode == .independent || songNote != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    if settings.speedPitchMode == .independent { Text("playback_pitch_desc") }
+                    if let songNote { Text(verbatim: songNote) }
+                }
             }
         }
         .disabled(isHighFidelity)
+
+        Section { SongSpeedPitchSettingsRow() }
     }
 
     @ViewBuilder
@@ -243,6 +250,9 @@ struct NowPlayingCarouselSpeedPitchCard: View {
     @Environment(\.nowPlayingCarouselTapGuard) private var tapGuard
     @Environment(\.nowPlayingCarouselControlEditing) private var reportsControlEditing
 
+    /// 这首歌打开了「只用于这首歌」时是它自己的值,否则是通用值。
+    private var speedPitch: MusicSpeedPitchControls { player.speedPitch }
+
     var body: some View {
         let canChangeRate = playbackSettings.outputMode == .effects
         let pitchAvailability = PlaybackPitchPolicy.availability(
@@ -253,19 +263,19 @@ struct NowPlayingCarouselSpeedPitchCard: View {
             isHighFidelityOutput: player.outputMode(for: player.currentSong) == .highFidelity
         )
         let offersVarispeed = pitchAvailability != .notOffered
-        let isVarispeedMode = offersVarispeed && playbackSettings.speedPitchMode == .varispeed
+        let isVarispeedMode = offersVarispeed && speedPitch.speedPitchMode == .varispeed
         let isChanged: Bool = {
             if isVarispeedMode {
-                return VarispeedPolicy.isActiveRate(playbackSettings.varispeedRate)
+                return VarispeedPolicy.isActiveRate(speedPitch.varispeedRate)
             }
-            return abs(Double(playbackSettings.playbackRate) - 1) > 0.001 || playbackSettings.pitchSemitones != 0
+            return abs(Double(speedPitch.playbackRate) - 1) > 0.001 || speedPitch.pitchSemitones != 0
         }()
 
         NowPlayingCarouselCardContainer(card: .speedAndPitch, appearance: appearance) {
             Button {
                 tapGuard.perform {
                     pmWithAnimation(.control) {
-                        playbackSettings.resetActiveSpeedAndPitch()
+                        speedPitch.resetActiveSpeedAndPitch()
                     }
                 }
             } label: {
@@ -303,6 +313,8 @@ struct NowPlayingCarouselSpeedPitchCard: View {
                 } else if pitchAvailability == .casting, let reason = PlaybackPitchText.shortReason(pitchAvailability) {
                     NowPlayingCarouselCardNotice(message: reason, appearance: appearance)
                 }
+
+                NowPlayingCarouselSongSpeedPitchRow(appearance: appearance)
             }
         }
     }
@@ -310,11 +322,11 @@ struct NowPlayingCarouselSpeedPitchCard: View {
     private var modeSwitcher: some View {
         HStack(spacing: 4) {
             ForEach(PlaybackSpeedPitchMode.allCases) { mode in
-                let isSelected = playbackSettings.speedPitchMode == mode
+                let isSelected = speedPitch.speedPitchMode == mode
                 Button {
                     tapGuard.perform {
                         pmWithAnimation(.control) {
-                            playbackSettings.setSpeedPitchMode(mode)
+                            speedPitch.setSpeedPitchMode(mode)
                         }
                     }
                 } label: {
@@ -340,8 +352,8 @@ struct NowPlayingCarouselSpeedPitchCard: View {
         canChangeRate: Bool,
         pitchAvailability: PlaybackPitchPolicy.Availability
     ) -> some View {
-        let rate = Double(playbackSettings.playbackRate)
-        let pitch = playbackSettings.pitchSemitones
+        let rate = Double(speedPitch.playbackRate)
+        let pitch = speedPitch.pitchSemitones
         let pitchChoices = PlaybackPitchPolicy.choices.map(Double.init)
 
         stepperRow(
@@ -352,7 +364,7 @@ struct NowPlayingCarouselSpeedPitchCard: View {
             canIncrease: canChangeRate && NowPlayingCarouselStepper.canStep(rate, by: 1, in: NowPlayingCarouselStepper.playbackRates)
         ) { delta in
             let next = NowPlayingCarouselStepper.step(rate, by: delta, in: NowPlayingCarouselStepper.playbackRates)
-            playbackSettings.playbackRate = Float(next)
+            speedPitch.playbackRate = Float(next)
         }
 
         if pitchAvailability != .notOffered {
@@ -364,14 +376,14 @@ struct NowPlayingCarouselSpeedPitchCard: View {
                 canIncrease: pitchAvailability == .available && NowPlayingCarouselStepper.canStep(Double(pitch), by: 1, in: pitchChoices)
             ) { delta in
                 let next = NowPlayingCarouselStepper.step(Double(pitch), by: delta, in: pitchChoices)
-                playbackSettings.pitchSemitones = Int(next.rounded())
+                speedPitch.pitchSemitones = Int(next.rounded())
             }
         }
     }
 
     @ViewBuilder
     private func varispeedCardBody(canAdjust: Bool) -> some View {
-        let rate = canAdjust ? playbackSettings.varispeedRate : VarispeedPolicy.defaultRate
+        let rate = canAdjust ? speedPitch.varispeedRate : VarispeedPolicy.defaultRate
         let percentChange = VarispeedPolicy.percentChange(forRate: rate)
         let exactSemitones = VarispeedPolicy.semitones(forRate: rate)
         let roundedSemitone = Int(exactSemitones.rounded())
@@ -395,10 +407,10 @@ struct NowPlayingCarouselSpeedPitchCard: View {
                 Spacer(minLength: 4)
                 HStack(spacing: 0) {
                     stepButton(symbol: "minus", isEnabled: canAdjust && percentChange > VarispeedPolicy.percentChangeRange.lowerBound + 0.01) {
-                        playbackSettings.setVarispeed(percentChange: (percentChange - 1.0).rounded())
+                        speedPitch.setVarispeed(percentChange: (percentChange - 1.0).rounded())
                     }
                     stepButton(symbol: "plus", isEnabled: canAdjust && percentChange < VarispeedPolicy.percentChangeRange.upperBound - 0.01) {
-                        playbackSettings.setVarispeed(percentChange: (percentChange + 1.0).rounded())
+                        speedPitch.setVarispeed(percentChange: (percentChange + 1.0).rounded())
                     }
                 }
                 .background(Capsule().fill(appearance.primary.opacity(0.08)))
@@ -407,7 +419,7 @@ struct NowPlayingCarouselSpeedPitchCard: View {
             Slider(
                 value: Binding(
                     get: { percentChange },
-                    set: { playbackSettings.setVarispeed(percentChange: $0) }
+                    set: { speedPitch.setVarispeed(percentChange: $0) }
                 ),
                 in: VarispeedPolicy.percentChangeRange,
                 step: 0.5,
@@ -433,7 +445,7 @@ struct NowPlayingCarouselSpeedPitchCard: View {
             } else {
                 base = delta > 0 ? Int(ceil(exactSemitones)) : Int(floor(exactSemitones))
             }
-            playbackSettings.setVarispeed(semitones: base)
+            speedPitch.setVarispeed(semitones: base)
         }
 
         // 3. Align to speed presets (75% Slowed, 85%, 90%, 100%, 110%, 125% Nightcore, 150%)
@@ -444,7 +456,7 @@ struct NowPlayingCarouselSpeedPitchCard: View {
                     Button {
                         tapGuard.perform {
                             pmWithAnimation(.control) {
-                                playbackSettings.setVarispeed(speedPercent: Double(preset.speedPercent))
+                                speedPitch.setVarispeed(speedPercent: Double(preset.speedPercent))
                             }
                         }
                     } label: {

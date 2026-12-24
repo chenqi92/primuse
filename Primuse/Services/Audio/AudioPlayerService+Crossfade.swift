@@ -305,7 +305,7 @@ extension AudioPlayerService {
                 || activeStreamingDownloadPreparation != nil,
             neighbourIsCurrentSong: song.id == currentSong?.id,
             neighbourBypassesContinuousAudio: shouldBypassContinuousAudioTransition(for: song)
-                || !crossfadeSuitsSpaces(into: song),
+                || !crossfadeSuitsBoundary(into: song),
             neighbourHasLocalAudio: hasLocalAudio,
             neighbourHasPreparedStream: hasPreparedNeighbour
         )) else { return nil }
@@ -371,10 +371,12 @@ extension AudioPlayerService {
     }
 
     /// Chapters, and a book giving way to music, change over without an
-    /// overlap; crossfading is for songs.
-    func crossfadeSuitsSpaces(into song: Song) -> Bool {
+    /// overlap; crossfading is for songs. Two songs heard at different speeds
+    /// or keys (REQ-495) cannot overlap either: both nodes play through the
+    /// one unit that stretches time.
+    func crossfadeSuitsBoundary(into song: Song) -> Bool {
         guard let current = currentSong else { return false }
-        return ListeningSpaceTransitionPolicy.allowsCrossfade(
+        return speedAndPitchCarryOver(into: song) && ListeningSpaceTransitionPolicy.allowsCrossfade(
             from: listeningSpace(of: current),
             to: listeningSpace(of: song)
         )
@@ -447,7 +449,7 @@ extension AudioPlayerService {
         guard !nextJoinsCurrentAsShuffleLink(nextSong),
               !nextPlaysAsMastered(nextSong, settings: settings) else { return }
         guard shouldBypassContinuousAudioTransition(for: nextSong) == false else { return }
-        guard crossfadeSuitsSpaces(into: nextSong) else { return }
+        guard crossfadeSuitsBoundary(into: nextSong) else { return }
         if let failed = lastFailedAutomaticCrossfade,
            failed.playID == sourcePlayID, failed.entryID == nextEntry.id,
            ProcessInfo.processInfo.systemUptime - failed.uptime < 2 {
@@ -702,9 +704,11 @@ extension AudioPlayerService {
                     ) else { return }
                 }
             }
-            // Settings and the sleep lock can change while remote resolution
-            // or prefetch is in flight. Revalidate at the commit boundary.
+            // Settings, a song's own speed and the sleep lock can change while
+            // remote resolution or prefetch is in flight. Revalidate at the
+            // commit boundary.
             guard shouldUseCrossfade(playbackSettings.snapshot()),
+                  speedAndPitchCarryOver(into: nextSong),
                   sleepStopAfterSongID != currentSong?.id,
                   !holdsQueueAtCurrentTrackEnd else {
                 failCrossfadeAttempt(attemptID)

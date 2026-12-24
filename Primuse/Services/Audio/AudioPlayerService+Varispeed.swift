@@ -7,7 +7,7 @@ extension AudioPlayerService {
     /// Whether Varispeed is currently active for the playing item.
     var isVarispeedEffective: Bool {
         VarispeedPolicy.isEffective(
-            mode: playbackSettings.speedPitchMode,
+            mode: speedPitchMode(for: currentSong),
             isSpokenWord: currentItemIsSpokenWord,
             isLiveRadio: isLiveRadio,
             outputAllowsEffects: playbackSettings.outputMode == .effects,
@@ -18,7 +18,7 @@ extension AudioPlayerService {
     func isVarispeedEffective(for song: Song?) -> Bool {
         let isSpokenWord = song.map { SpokenWordStore.shared.isSpokenWord($0) } ?? false
         return VarispeedPolicy.isEffective(
-            mode: playbackSettings.speedPitchMode,
+            mode: speedPitchMode(for: song),
             isSpokenWord: isSpokenWord,
             isLiveRadio: isLiveRadio,
             outputAllowsEffects: outputMode(for: song) == .effects,
@@ -70,7 +70,7 @@ extension AudioPlayerService {
     /// 变速变调单元和音乐触感的取样混音器只在打开时串进效果图。开关一变就按当前位置重建一次图
     /// (和换输出模式同一条路),没在放、没法当场重建时等下次建图生效。
     func syncEffectsGraphExtras() {
-        audioEngine.graphIncludesVarispeedUnit = playbackSettings.speedPitchMode == .varispeed
+        audioEngine.graphIncludesVarispeedUnit = wantsVarispeedUnit(for: currentSong)
         #if os(iOS)
         audioEngine.graphIncludesHapticsTap = playbackSettings.musicHapticsEnabled && MusicHapticsEngine.isHardwareSupported
         #endif
@@ -79,10 +79,16 @@ extension AudioPlayerService {
         seek(to: currentTime, startPlaying: isPlaying)
     }
 
+    /// 盯着通用的速度与升降调,和各首歌自己的(REQ-495)。
+    func observePlaybackRate() {
+        observeSongSpeedPitch()
+        observeGeneralPlaybackRate()
+    }
+
     /// 单独跟踪 playbackRate(连同升降调与 Varispeed), 别和 spatial observer 合并 — 不然改速度时会
     /// 顺带触发 spatial node 的 sourceMode / renderingAlgorithm 重设, 在
     /// engine 运行中可能导致音频 glitch / player 卡顿。
-    func observePlaybackRate() {
+    private func observeGeneralPlaybackRate() {
         withObservationTracking {
             _ = playbackSettings.playbackRate
             _ = playbackSettings.spokenWordPlaybackRate
@@ -103,7 +109,8 @@ extension AudioPlayerService {
                     self.publishWidgetLyricsIfNeeded()
                     #endif
                 }
-                self.observePlaybackRate()
+                self.replanBoundaryAfterSpeedPitchChange()
+                self.observeGeneralPlaybackRate()
             }
         }
     }
