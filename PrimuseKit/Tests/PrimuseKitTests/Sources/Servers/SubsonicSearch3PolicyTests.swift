@@ -184,6 +184,12 @@ struct SubsonicSearch3PolicyTests {
         let floatDecoded = try JSONDecoder().decode(FloatHolder.self, from: Data(#"{"duration":231.8,"size":1048576.0}"#.utf8))
         #expect(floatDecoded.duration == 232)
         #expect(floatDecoded.size == 1_048_576)
+        // 无符号的 -1、超大指数：当作没有这个字段，不能触发整数转换陷阱。
+        for raw in ["18446744073709551615", "\"18446744073709551615\"", "1e30", "\"1e30\"", "\"nan\"", "-1e19"] {
+            let huge = try JSONDecoder().decode(FloatHolder.self, from: Data("{\"duration\":\(raw),\"size\":\(raw)}".utf8))
+            #expect(huge.duration == nil, "\(raw)")
+            #expect(huge.size == nil, "\(raw)")
+        }
 
         #expect(SubsonicStreamResolver.songID(from: "/songs/netease/1974443814.flac") == "netease/1974443814")
         #expect(SubsonicStreamResolver.songID(from: "/songs/qq:0039MnYb.v1.mp3") == "qq:0039MnYb.v1")

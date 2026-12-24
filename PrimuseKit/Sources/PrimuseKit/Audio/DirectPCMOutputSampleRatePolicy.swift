@@ -206,7 +206,7 @@ public enum AirPlayBufferedPlaybackPolicy {
             return nil
         }
         let frames = (mediaTimeSeconds * sampleRate).rounded()
-        guard frames.isFinite, frames >= 0, frames <= Double(Int64.max) else { return nil }
+        guard frames.isFinite, frames >= 0, frames < Double(Int64.max) else { return nil }
         return Int64(frames)
     }
 

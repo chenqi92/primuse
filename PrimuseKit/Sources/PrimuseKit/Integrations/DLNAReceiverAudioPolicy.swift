@@ -124,7 +124,7 @@ public struct DLNAReceiverSignalPathSnapshot: Sendable, Equatable {
             )
         }
         let hwRate: Int? = observedHardwareSampleRateHz.isFinite && observedHardwareSampleRateHz >= 8_000
-            ? Int(observedHardwareSampleRateHz.rounded())
+            ? Int(exactly: observedHardwareSampleRateHz.rounded())
             : nil
 
         let rateMatched: Bool = {

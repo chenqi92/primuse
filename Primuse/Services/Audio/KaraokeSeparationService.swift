@@ -640,7 +640,7 @@ extension KaraokeSeparationService {
                 case is CancellationError:
                     self.songStates[song.id] = nil
                 case KaraokeSeparationError.unreadableAudio, KaraokeSeparationError.tooLong:
-                    plog("⚠️ Karaoke: \(logID) unsupported stage=\(stage) reason=\(error) format=\(song.fileFormat.rawValue) duration=\(Int(song.duration))s")
+                    plog("⚠️ Karaoke: \(logID) unsupported stage=\(stage) reason=\(error) format=\(song.fileFormat.rawValue) duration=\(song.duration.finiteInt())s")
                     self.songStates[song.id] = .unsupported
                 case KaraokeSeparationError.modelIncomplete:
                     self.songStates[song.id] = nil

@@ -422,7 +422,7 @@ public enum AlbumFlowBrowsePolicy {
 
     public static func detent(at position: Double, before: Int, after: Int) -> Int {
         guard position.isFinite else { return 0 }
-        return min(max(Int(position.rounded()), -max(before, 0)), max(after, 0))
+        return min(max(position.rounded().finiteInt(), -max(before, 0)), max(after, 0))
     }
 
     public static func releaseTarget(position: Double, predictedPosition: Double, before: Int, after: Int) -> Int {

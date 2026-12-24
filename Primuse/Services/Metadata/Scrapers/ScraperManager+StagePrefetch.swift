@@ -15,7 +15,7 @@ struct ScrapeLookup: Sendable {
 
     var durationMs: Int? {
         guard let duration, duration > 0 else { return nil }
-        return Int(duration * 1000)
+        return Int(exactly: (duration * 1000).rounded(.down))
     }
 
     /// 歌词段区分按哪个身份问的：元数据改了歌名之后再问是另一回，时限重新算。

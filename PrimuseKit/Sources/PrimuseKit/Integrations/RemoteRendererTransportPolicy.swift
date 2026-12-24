@@ -637,17 +637,22 @@ public enum DLNADIDLLiteBuilder {
         return nil
     }
 
+    /// 控制端发来的跳转秒数。网页控制端拿不到总时长时会算出 NaN、无穷大一类的值，这些和大得离谱的都不认。
+    public static func seekTime(_ seconds: Double) -> TimeInterval? {
+        seconds.isFinite && abs(seconds) < 100_000_000 ? seconds : nil
+    }
+
     public static func formatSeekTime(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "00:00:00" }
-        let total = Int(seconds)
+        let total = seconds.finiteInt()
         return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
     }
 
     public static func formatDuration(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00:00.000" }
-        let totalMillis = Int64((seconds * 1000).rounded())
-        let millis = Int(totalMillis % 1000)
-        let totalSeconds = Int(totalMillis / 1000)
+        let totalMillis = (seconds * 1000).rounded().finiteInt()
+        let millis = totalMillis % 1000
+        let totalSeconds = totalMillis / 1000
         return String(
             format: "%d:%02d:%02d.%03d",
             totalSeconds / 3600,
@@ -662,9 +667,9 @@ public enum DLNADIDLLiteBuilder {
         guard !trimmed.isEmpty, trimmed.uppercased() != "NOT_IMPLEMENTED" else { return 0 }
         let parts = trimmed.split(separator: ":").compactMap { Double($0) }
         guard !parts.isEmpty else { return 0 }
-        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
-        if parts.count == 2 { return parts[0] * 60 + parts[1] }
-        return parts[0]
+        if parts.count == 3 { return seekTime(parts[0] * 3600 + parts[1] * 60 + parts[2]) ?? 0 }
+        if parts.count == 2 { return seekTime(parts[0] * 60 + parts[1]) ?? 0 }
+        return seekTime(parts[0]) ?? 0
     }
 
     public static func httpHeaderValue(_ name: String, in rawHeaders: String) -> String? {

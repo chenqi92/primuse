@@ -35,7 +35,7 @@ public struct MPEGAudioStreamInfo: Equatable, Sendable {
               let duration = exactDuration, duration > 0 else { return nil }
         let kbps = Double(streamByteCount) * 8 / duration / 1_000
         guard kbps.isFinite, kbps > 0 else { return nil }
-        return Int(kbps.rounded())
+        return Int(exactly: kbps.rounded())
     }
 }
 
@@ -260,7 +260,7 @@ public enum ISOBaseMediaNativeMetadataParser {
            let mediaDuration = track.mediaDuration, mediaDuration > 0 {
             let bitsPerSecond = Double(sampleBytes) * 8 / mediaDuration
             if bitsPerSecond.isFinite, bitsPerSecond > 0 {
-                result.averageBitRate = Int(bitsPerSecond.rounded())
+                result.averageBitRate = Int(exactly: bitsPerSecond.rounded())
             }
         }
         if let udta = children.first(where: { $0.type == "udta" }) {

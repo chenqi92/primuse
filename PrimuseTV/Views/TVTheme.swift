@@ -385,8 +385,8 @@ extension Color {
 enum TVFmt {
     static func time(_ s: Double) -> String {
         guard s.isFinite else { return "–:––" }
-        let m = Int(s) / 60
-        let r = Int(s) % 60
+        let m = s.finiteInt() / 60
+        let r = s.finiteInt() % 60
         return "\(m):\(String(format: "%02d", r))"
     }
     static func count(_ n: Int, locale: Locale = .autoupdatingCurrent) -> String {

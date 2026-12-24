@@ -6252,7 +6252,7 @@ extension TVStore {
                 isFinished: progress.isFinished,
                 updatedAt: progress.updatedAt, audiobookshelf: source.type == .audiobookshelf
             ) {
-                plog("🎧 TV spoken word: adopted server position \(Int(progress.position))s for '\(raw.title)'")
+                plog("🎧 TV spoken word: adopted server position \(progress.position.finiteInt())s for '\(raw.title)'")
                 // 引擎还没按起点开播(时钟在开头):开播时补的那次定位直接用服务端的位置。
                 if !self.spokenWordPositionArmed, self.engine.currentTime < 2,
                    let resume = self.spokenWordResumeTarget(for: raw), resume > 2 {
@@ -9181,7 +9181,7 @@ extension TVStore {
     }
 
     var activeMedleySegmentSeconds: Int {
-        currentSongID.flatMap { medleySlices[$0] }.map { Int($0.duration) } ?? medleySegmentSeconds
+        currentSongID.flatMap { medleySlices[$0] }.map { $0.duration.finiteInt() } ?? medleySegmentSeconds
     }
 
     func canIncludeInMedley(_ raw: Song) -> Bool {

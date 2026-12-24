@@ -91,7 +91,7 @@ enum MotionCoverDisplay {
 
     /// 「12 秒 · 3:4 · 4.2 MB」。
     static func summary(of asset: MotionCoverAsset) -> String {
-        let seconds = max(1, Int(asset.duration.rounded()))
+        let seconds = max(1, asset.duration.rounded().finiteInt())
         let duration = Duration.seconds(seconds).formatted(
             .units(allowed: [.minutes, .seconds], width: .abbreviated)
         )

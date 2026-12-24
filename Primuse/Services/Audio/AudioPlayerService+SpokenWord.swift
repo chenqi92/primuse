@@ -223,7 +223,7 @@ extension AudioPlayerService {
                     self.pendingServerSpokenWordResume = (songID, anchor)
                     self.applySyncedSpokenWordPosition(for: song)
                 }
-                plog("🎧 Spoken word: adopted server position \(Int(progress.position))s for '\(song.title)'")
+                plog("🎧 Spoken word: adopted server position \(progress.position.finiteInt())s for '\(song.title)'")
             }
             if let bookProgress {
                 await self.adoptServerSpokenWordBookProgress(bookProgress, around: song, requestID: requestID)
@@ -576,7 +576,7 @@ extension AudioPlayerService {
         guard abs(currentTime - pending.anchor) <= Self.serverSpokenWordResumeWindow,
               let target = spokenWordResumeTarget(for: song),
               abs(target - currentTime) > 2 else { return }
-        plog("🎧 Spoken word: moving '\(song.title)' from \(Int(currentTime))s to the server position \(Int(target))s")
+        plog("🎧 Spoken word: moving '\(song.title)' from \(currentTime.finiteInt())s to the server position \(target.finiteInt())s")
         seek(to: target, startPlaying: true)
     }
 
@@ -1696,7 +1696,7 @@ extension AudioPlayerService {
     }
 
     func noteSpokenWordChapterRepeatSeek(to target: TimeInterval) {
-        if currentItemIsSpokenWord, let song = currentSong { plog("🎧 Spoken word: user seek \(Int(currentTime))s→\(Int(target))s '\(song.title.prefix(24))' kind=\(activeDecoderKind) playing=\(isPlaying) loading=\(isLoading) system=\(isSystemMediaPlaybackActive) cached=\(completedFullDownloadURL(for: song) != nil) smartSpeed=\(currentEffectiveSmartSpeedLevel) repeat=\(spokenWordChapterRepeat != nil)") }
+        if currentItemIsSpokenWord, let song = currentSong { plog("🎧 Spoken word: user seek \(currentTime.finiteInt())s→\(target.finiteInt())s '\(song.title.prefix(24))' kind=\(activeDecoderKind) playing=\(isPlaying) loading=\(isLoading) system=\(isSystemMediaPlaybackActive) cached=\(completedFullDownloadURL(for: song) != nil) smartSpeed=\(currentEffectiveSmartSpeedLevel) repeat=\(spokenWordChapterRepeat != nil)") }
         guard !isSeekingForSpokenWordChapterRepeat,
               let song = currentSong,
               let current = spokenWordChapterRepeat else { return }

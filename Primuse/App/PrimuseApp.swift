@@ -3179,7 +3179,7 @@ private struct DebugListeningFeatureAutomation: ViewModifier {
                     guard player.isPlaying, player.currentTime >= seconds else { continue }
                     let added = player.addSpokenWordBookmark()
                     let marks = player.currentSong.map { SpokenWordStore.shared.bookmarks(forSongID: $0.id) } ?? []
-                    plog("🧪 Debug: bookmark added=\(added) at \(Int(player.currentTime))s marks=\(marks.map { "\($0.title)" })")
+                    plog("🧪 Debug: bookmark added=\(added) at \(player.currentTime.finiteInt())s marks=\(marks.map { "\($0.title)" })")
                     return
                 }
             }

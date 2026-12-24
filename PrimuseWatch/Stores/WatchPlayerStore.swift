@@ -830,7 +830,7 @@ extension WatchPlayerStore {
         let complicationKey = ComplicationKey(
             songID: snap.songID, title: snap.title, artist: snap.artist,
             isPlaying: isPlaying, isLiveStream: snap.isLiveStream,
-            durationSeconds: Int(snap.duration.rounded()),
+            durationSeconds: Int(exactly: snap.duration.rounded()) ?? 0,
             rateThousandths: Int((snap.playbackRate * 1000).rounded())
         )
         let now = Date().timeIntervalSince1970

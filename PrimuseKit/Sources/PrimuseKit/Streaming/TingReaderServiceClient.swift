@@ -301,7 +301,7 @@ public struct TingReaderCatalogBook: Sendable, Equatable {
                 year: book.year,
                 dateAdded: book.createdAt ?? Date(),
                 coverArtFileName: coverReference,
-                revision: "tingreader:\(Self.hash(chapter.path).prefix(16)):\(Int(chapter.duration.rounded()))",
+                revision: "tingreader:\(Self.hash(chapter.path).prefix(16)):\(chapter.duration.rounded().finiteInt())",
                 serverLibraryID: book.libraryID.isEmpty ? nil : book.libraryID,
                 serverFilePath: chapter.path
             )

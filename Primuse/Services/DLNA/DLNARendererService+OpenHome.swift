@@ -309,7 +309,7 @@ extension DLNARendererService {
             ])
         case "OHTime":
             let dur = resolvedOpenHomeDurationSeconds()
-            let secs = max(0, Int(player.currentTime.rounded(.down)))
+            let secs = max(0, player.currentTime.rounded(.down).finiteInt())
             return DLNAOpenHomeProtocol.propertysetXML([
                 ("TrackCount", String(openHomePlaylist.trackCount)),
                 ("Duration", String(dur)),
@@ -504,13 +504,13 @@ extension DLNARendererService {
             await sendOpenHomeSOAP(action: action, namespace: ns, body: "<Value>\(val)</Value>", on: connection)
 
         case "SeekSecondAbsolute":
-            if let val = extract(tag: "Value", from: body), let seconds = Double(val), seconds >= 0 {
+            if let val = extract(tag: "Value", from: body), let seconds = Double(val).flatMap(DLNADIDLLiteBuilder.seekTime), seconds >= 0 {
                 player.seek(to: seconds)
             }
             await sendOpenHomeSOAP(action: action, namespace: ns, body: "", on: connection)
 
         case "SeekSecondRelative":
-            if let val = extract(tag: "Value", from: body), let delta = Double(val) {
+            if let val = extract(tag: "Value", from: body), let delta = Double(val).flatMap(DLNADIDLLiteBuilder.seekTime) {
                 let target = max(0, player.currentTime + delta)
                 player.seek(to: target)
             }
@@ -675,7 +675,7 @@ extension DLNARendererService {
             return
         }
         let dur = resolvedOpenHomeDurationSeconds()
-        let secs = max(0, Int(player.currentTime.rounded(.down)))
+        let secs = max(0, player.currentTime.rounded(.down).finiteInt())
         let resp = """
         <TrackCount>\(openHomePlaylist.trackCount)</TrackCount>
         <Duration>\(dur)</Duration>
@@ -787,7 +787,7 @@ extension DLNARendererService {
             playerDuration: player.duration,
             itemDuration: activeMedia?.duration ?? currentTransportItem?.duration
         )
-        return max(0, Int(seconds.rounded()))
+        return max(0, seconds.rounded().finiteInt())
     }
 
     private func currentOpenHomeAudioDetails() -> OpenHomeAudioDetails {

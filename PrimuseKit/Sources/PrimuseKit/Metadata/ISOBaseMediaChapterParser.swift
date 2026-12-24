@@ -632,7 +632,7 @@ public enum ISOBaseMediaChapterParser {
 public enum ChapterTimeFormatter {
     public static func string(from time: TimeInterval) -> String {
         guard time.isFinite, time >= 0 else { return "0:00" }
-        let total = Int(time.rounded())
+        let total = time.rounded().finiteInt()
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let seconds = total % 60

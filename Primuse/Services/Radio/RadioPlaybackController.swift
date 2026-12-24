@@ -184,7 +184,7 @@ final class RadioPlaybackController: NSObject {
         let bitsPerSecond = event.map { max($0.observedBitrate, $0.indicatedBitrate) }
         let bitRate = bitsPerSecond.flatMap { value -> Int? in
             guard value.isFinite, value > 0 else { return nil }
-            return Int(value.rounded())
+            return Int(exactly: value.rounded())
         }
         eventHandler?(.ready(format: inferredFormat, bitRate: bitRate))
     }

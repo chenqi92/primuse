@@ -70,6 +70,28 @@ final class EmbyBridgeAndServerAlbumTests: XCTestCase {
 
     // MARK: - 1. 128 KiB 阶梯起播与 64 KiB 尾块探测
 
+    /// 服务器把「未知」写成无符号的 -1 或超大指数时，当作没有这个字段，不能触发整数转换陷阱。
+    func testServerNumbersBeyondTheIntegerRangeDecodeAsMissing() throws {
+        struct Row: Decodable {
+            let short: Int?
+            let wide: Int64?
+            enum CodingKeys: String, CodingKey { case short, wide }
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                short = MediaServerFlexibleJSON.int(container, forKey: .short)
+                wide = MediaServerFlexibleJSON.int64(container, forKey: .wide)
+            }
+        }
+        for raw in ["18446744073709551615", "\"18446744073709551615\"", "1e30", "\"1e30\"", "\"inf\""] {
+            let row = try JSONDecoder().decode(Row.self, from: Data("{\"short\":\(raw),\"wide\":\(raw)}".utf8))
+            XCTAssertNil(row.short, raw)
+            XCTAssertNil(row.wide, raw)
+        }
+        let row = try JSONDecoder().decode(Row.self, from: Data(#"{"short":"231.6","wide":2316000000.0}"#.utf8))
+        XCTAssertEqual(row.short, 232)
+        XCTAssertEqual(row.wide, 2_316_000_000)
+    }
+
     func testAdaptiveStartupFetches128KiBFirstThenBridgesTo1MiBAndUses64KiBTail() async throws {
         let sourceID = "startup-window-\(UUID().uuidString)"
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(sourceID)

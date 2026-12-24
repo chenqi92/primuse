@@ -154,14 +154,13 @@ public enum SubsonicFlexibleValue {
             return String(uintValue)
         }
         if let doubleValue = try? container.decode(Double.self, forKey: key), doubleValue.isFinite {
-            if doubleValue.rounded() == doubleValue {
-                return String(Int64(doubleValue))
-            }
+            if let whole = Int64(exactly: doubleValue) { return String(whole) }
             return String(doubleValue)
         }
         return nil
     }
 
+    /// 超出整数范围的数字（有的服务器用无符号的 -1 表示未知）当作没有这个字段。
     public static func optionalInt<Key: CodingKey>(
         _ container: KeyedDecodingContainer<Key>,
         forKey key: Key
@@ -170,15 +169,13 @@ public enum SubsonicFlexibleValue {
         if let value = try? container.decode(Int.self, forKey: key) {
             return value
         }
-        if let doubleValue = try? container.decode(Double.self, forKey: key), doubleValue.isFinite {
-            return Int(doubleValue.rounded())
+        if let doubleValue = try? container.decode(Double.self, forKey: key) {
+            return Int(exactly: doubleValue.rounded())
         }
         if let text = try? container.decode(String.self, forKey: key) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if let direct = Int(trimmed) { return direct }
-            if let doubleValue = Double(trimmed), doubleValue.isFinite {
-                return Int(doubleValue.rounded())
-            }
+            if let doubleValue = Double(trimmed) { return Int(exactly: doubleValue.rounded()) }
         }
         return nil
     }
@@ -191,15 +188,13 @@ public enum SubsonicFlexibleValue {
         if let value = try? container.decode(Int64.self, forKey: key) {
             return value
         }
-        if let doubleValue = try? container.decode(Double.self, forKey: key), doubleValue.isFinite {
-            return Int64(doubleValue.rounded())
+        if let doubleValue = try? container.decode(Double.self, forKey: key) {
+            return Int64(exactly: doubleValue.rounded())
         }
         if let text = try? container.decode(String.self, forKey: key) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if let direct = Int64(trimmed) { return direct }
-            if let doubleValue = Double(trimmed), doubleValue.isFinite {
-                return Int64(doubleValue.rounded())
-            }
+            if let doubleValue = Double(trimmed) { return Int64(exactly: doubleValue.rounded()) }
         }
         return nil
     }

@@ -613,7 +613,8 @@ struct WidgetProgressBar: View {
 }
 
 func formatTime(_ seconds: TimeInterval) -> String {
-    let mins = Int(seconds) / 60
-    let secs = Int(seconds) % 60
+    let total = seconds.finiteInt()
+    let mins = total / 60
+    let secs = total % 60
     return String(format: "%d:%02d", mins, secs)
 }

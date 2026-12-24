@@ -395,6 +395,20 @@ struct DLNACastingProtocolTests {
         #expect(DLNADIDLLiteBuilder.extractTag("dc:title", from: "&lt;dc:title&gt;Moon &amp; Sun&lt;/dc:title&gt;") == "Moon & Sun")
     }
 
+    @Test("控制端发来的非数字、无穷大和离谱大的跳转时间一律不认，格式化也不越界")
+    func rejectsNonFiniteSeekTimes() {
+        for value in [Double.nan, .infinity, -.infinity, 1e30, 1e8] {
+            #expect(DLNADIDLLiteBuilder.seekTime(value) == nil)
+        }
+        #expect(DLNADIDLLiteBuilder.seekTime(312.5) == 312.5)
+        #expect(DLNADIDLLiteBuilder.seekTime(-10) == -10)
+        #expect(DLNADIDLLiteBuilder.parseTime("NaN:NaN:NaN") == 0)
+        #expect(DLNADIDLLiteBuilder.parseTime("inf") == 0)
+        #expect(DLNADIDLLiteBuilder.formatSeekTime(1e30) == "00:00:00")
+        #expect(DLNADIDLLiteBuilder.formatDuration(1e30) == "0:00:00.000")
+        #expect(DLNADIDLLiteBuilder.formatDuration(3_725.5) == "1:02:05.500")
+    }
+
     @Test("会话租约同时固定当前与预装曲目的音频及封面令牌")
     func sessionStatePinsCurrentAndPreloadedTokens() {
         var session = DLNACastingSessionState()

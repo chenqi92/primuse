@@ -2447,7 +2447,7 @@ extension DLNARendererService {
     func parseTime(_ raw: String) -> TimeInterval? {
         let parts = raw.split(separator: ":").compactMap { Double($0) }
         guard parts.count == 3 else { return nil }
-        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        return DLNADIDLLiteBuilder.seekTime(parts[0] * 3600 + parts[1] * 60 + parts[2])
     }
 
     func extract(tag: String, from xml: String?) -> String? {

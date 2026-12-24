@@ -4,6 +4,15 @@ import Testing
 
 @Suite("SpokenWordListeningStatsPolicy and Single-File Chapter Policy")
 struct SpokenWordListeningStatsPolicyTests {
+    @Test("Time text and layout maths survive finite values beyond the integer range")
+    func valuesBeyondTheIntegerRangeDoNotTrap() {
+        #expect(SpokenWordListeningStatsPolicy.formattedDuration(1e30) == SpokenWordListeningStatsPolicy.formattedDuration(0))
+        #expect(ChapterTimeFormatter.string(from: 1e30) == "0:00")
+        #expect(ChapterTimeFormatter.string(from: 3_725) == "1:02:05")
+        #expect(PlayerVisualizerGeometry.barCount(forWidth: 1e30) == 64)
+        #expect(AlbumFlowBrowsePolicy.detent(at: 1e30, before: 3, after: 3) == 0)
+    }
+
     @Test("Stats summary hides below threshold and sanitizes invalid inputs")
     func summaryVisibilityAndSanitization() {
         let empty = SpokenWordListeningStatsSummary(

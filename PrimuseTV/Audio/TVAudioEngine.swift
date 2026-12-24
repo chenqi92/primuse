@@ -292,7 +292,7 @@ extension TVAudioEngine {
     func updateExternalPlayback(currentTime: Double, duration: Double?, isPlaying: Bool,
                                 status externalStatus: Status? = nil, spectrum: [Float]? = nil) {
         guard isExternallyDriven else { return }
-        let previousSecond = Int(self.currentTime)
+        let previousSecond = self.currentTime.finiteInt()
         let previousStatus = status
         if let duration, duration.isFinite, duration > 0, duration != self.duration {
             self.duration = duration
@@ -305,7 +305,7 @@ extension TVAudioEngine {
         let resolved: Status = externalStatus ?? (isPlaying ? .playing : .paused)
         if status != resolved { status = resolved }
         if spectrumAnalysisEnabled, let spectrum { publishSpectrumLevels(spectrum) }
-        if externalStatus != nil, previousSecond != Int(self.currentTime) || previousStatus != status {
+        if externalStatus != nil, previousSecond != self.currentTime.finiteInt() || previousStatus != status {
             updateNowPlayingInfo()
         }
     }
@@ -1891,7 +1891,7 @@ extension TVAudioEngine {
     private func syncFromSFB(generation: TVSFBEngine.Generation?) {
         guard usingSFB else { return }
         if let generation, generation != activeSFBGeneration { return }
-        let previousSecond = Int(currentTime)
+        let previousSecond = currentTime.finiteInt()
         let previousPlaying = isPlaying
         let previousDuration = duration
         if isLiveStream, let liveStartedAt {
@@ -1917,7 +1917,7 @@ extension TVAudioEngine {
         }
         let nextPlaying = sfb.isPlaying
         if isPlaying != nextPlaying { isPlaying = nextPlaying }
-        if Int(currentTime) != previousSecond || isPlaying != previousPlaying || duration != previousDuration {
+        if currentTime.finiteInt() != previousSecond || isPlaying != previousPlaying || duration != previousDuration {
             updateNowPlayingInfo()
         }
     }

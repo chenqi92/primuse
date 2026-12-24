@@ -18429,7 +18429,7 @@ struct LyricsScrollView: View, @MainActor Equatable {
     }
 
     private static func browseTimeText(_ time: TimeInterval) -> String {
-        let seconds = max(0, Int(time.rounded(.down)))
+        let seconds = max(0, time.rounded(.down).finiteInt())
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 

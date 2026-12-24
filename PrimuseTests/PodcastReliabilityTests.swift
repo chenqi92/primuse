@@ -792,6 +792,10 @@ final class PodcastReliabilityTests: XCTestCase {
         player.noteSpokenWordSeekWhilePaused(to: 750, isRecovery: false)
         XCTAssertNil(PodcastPlaybackState.shared.sleepTimerPausedSongID)
         XCTAssertNil(player.spokenWordSmartRewindTarget(for: song, from: 750, seeksInPlace: false))
+
+        // 局域网控制端会发来 NaN、无穷大或离谱大的跳转时间:记日志这一步不能触发整数转换陷阱。
+        for target in [TimeInterval.nan, .infinity, 1e30] { player.noteSpokenWordChapterRepeatSeek(to: target) }
+        XCTAssertEqual(player.currentTime, 600, accuracy: 0.001)
     }
 }
 

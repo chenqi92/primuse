@@ -1004,6 +1004,7 @@ extension AudioPlayerService {
         reacquiringLocalRouteFocus: Bool = false
     ) {
         guard !isLiveRadio else { return }
+        let time = TimeInterval.sanitized(time)
         let isUserSeek = !isRecovery && !isConfigurationRecovery && !isColdSessionRestore && !reacquiringLocalRouteFocus
         if isUserSeek {
             noteABRepeatSeek(to: time)
@@ -1011,10 +1012,9 @@ extension AudioPlayerService {
         }
         noteSpokenWordSeekWhilePaused(to: time, isRecovery: isRecovery)
         if isAppleMusicMode {
-            let target = TimeInterval.sanitized(time)
             if isPrimuseManagingAppleMusicQueue, activeAppleMusicRequestID == nil, !isPlaying, !isLoading {
                 // A cold session has no MusicKit clock. Play will resume from currentTime.
-                currentTime = duration > 0 ? min(target, duration) : target
+                currentTime = duration > 0 ? min(time, duration) : time
                 isAtTrackEnd = isAtTrackEnd && currentTime >= duration
                 pendingRecoveryTime = currentTime
                 needsPlaybackRecovery = currentTime > 0 && !isAtTrackEnd
@@ -1023,14 +1023,13 @@ extension AudioPlayerService {
                 updatePlaybackState()
                 plog("Apple Music paused queue seek index=\(currentIndex) time=\(currentTime)")
             } else {
-                AppServices.shared.appleMusic.seekAppleMusic(to: target)
+                AppServices.shared.appleMusic.seekAppleMusic(to: time)
             }
             return
         }
         if isCastingMode, let controller = castingController {
-            let target = TimeInterval.sanitized(time)
-            currentTime = target
-            let physicalTarget = castingSession.cueStartOffset + target
+            currentTime = time
+            let physicalTarget = castingSession.cueStartOffset + time
             Task {
                 do { try await controller.seek(toSeconds: physicalTarget) } catch {
                     plog("⚠️ Cast seek failed: \(error.localizedDescription)")

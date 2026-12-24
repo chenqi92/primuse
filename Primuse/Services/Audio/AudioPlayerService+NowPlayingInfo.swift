@@ -936,6 +936,6 @@ extension AudioPlayerService {
         #else
         let appState = "n/a"
         #endif
-        plog("🔈 Now Playing published songID=\(songID) rate=\(rate) elapsed=\(Int(elapsed)) duration=\(Int(duration)) artwork=\(hasArtwork) motion=\(hasMotionArtwork) lyricTitle=\(titleIsLyrics) app=\(appState)")
+        plog("🔈 Now Playing published songID=\(songID) rate=\(rate) elapsed=\(elapsed.finiteInt()) duration=\(duration.finiteInt()) artwork=\(hasArtwork) motion=\(hasMotionArtwork) lyricTitle=\(titleIsLyrics) app=\(appState)")
     }
 }

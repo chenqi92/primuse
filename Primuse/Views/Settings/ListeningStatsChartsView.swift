@@ -261,7 +261,7 @@ struct ListeningStatsChartsView: View {
 
     /// Books are counted apart from the music figures above.
     private func macSpokenWordTimeLine(_ seconds: TimeInterval) -> some View {
-        let minutes = Int(seconds / 60)
+        let minutes = (seconds / 60).finiteInt()
         return HStack(spacing: 8) {
             Image(systemName: ListeningSpace.spokenWord.systemImage)
                 .font(.system(size: 12))

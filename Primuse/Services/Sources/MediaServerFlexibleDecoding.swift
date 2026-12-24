@@ -37,6 +37,7 @@ enum MediaServerFlexibleJSON {
         return nil
     }
 
+    /// 超出整数范围的数字（有的服务器用无符号的 -1 表示未知）当作没有这个字段。
     static func int<K: CodingKey>(
         _ container: KeyedDecodingContainer<K>,
         forKey key: K
@@ -47,16 +48,13 @@ enum MediaServerFlexibleJSON {
         if let wide = try? container.decodeIfPresent(Int64.self, forKey: key) {
             return Int(clamping: wide)
         }
-        if let floating = try? container.decodeIfPresent(Double.self, forKey: key),
-           floating.isFinite {
-            return Int(clamping: Int64(floating.rounded()))
+        if let floating = try? container.decodeIfPresent(Double.self, forKey: key) {
+            return Int(exactly: floating.rounded())
         }
         if let text = try? container.decodeIfPresent(String.self, forKey: key) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if let parsed = Int(trimmed) { return parsed }
-            if let floating = Double(trimmed), floating.isFinite {
-                return Int(clamping: Int64(floating.rounded()))
-            }
+            if let floating = Double(trimmed) { return Int(exactly: floating.rounded()) }
         }
         return nil
     }
@@ -68,16 +66,13 @@ enum MediaServerFlexibleJSON {
         if let exact = try? container.decodeIfPresent(Int64.self, forKey: key) {
             return exact
         }
-        if let floating = try? container.decodeIfPresent(Double.self, forKey: key),
-           floating.isFinite {
-            return Int64(floating.rounded())
+        if let floating = try? container.decodeIfPresent(Double.self, forKey: key) {
+            return Int64(exactly: floating.rounded())
         }
         if let text = try? container.decodeIfPresent(String.self, forKey: key) {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if let parsed = Int64(trimmed) { return parsed }
-            if let floating = Double(trimmed), floating.isFinite {
-                return Int64(floating.rounded())
-            }
+            if let floating = Double(trimmed) { return Int64(exactly: floating.rounded()) }
         }
         return nil
     }

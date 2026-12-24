@@ -147,6 +147,7 @@ enum ISOBaseMediaLyricFragments {
                 guard cursor <= body.upperBound, count * stride <= body.upperBound - cursor else { return false }
                 let track = config.description == 1 ? tracks[id] : nil
                 for _ in 0..<count {
+                    // crash-pattern: allow unchecked-double-to-int 文件里的 32 位整数字段
                     let duration = flags & 0x100 != 0 ? OrderedTagContainer.value(data, cursor, 4) : Int(config.duration)
                     if flags & 0x100 != 0 { cursor += 4 }
                     let size = flags & 0x200 != 0 ? OrderedTagContainer.value(data, cursor, 4) : Int(config.size)

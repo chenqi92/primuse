@@ -53,7 +53,7 @@ public struct SpokenWordListeningStatsSummary: Equatable, Sendable {
 public enum SpokenWordListeningStatsPolicy {
     /// 统一的有声时长与节省时长格式化：>=1h 显示小时和分钟，>=1m 显示分钟，<1m 显示秒。
     public static func formattedDuration(_ seconds: TimeInterval) -> String {
-        let clamped = seconds.isFinite && seconds > 0 ? Int64(seconds.rounded(.down)) : 0
+        let clamped = seconds > 0 ? Int64(exactly: seconds.rounded(.down)) ?? 0 : 0
         let style: Duration.UnitsFormatStyle
         if clamped >= 3_600 {
             style = .units(allowed: [.hours, .minutes], width: .abbreviated)

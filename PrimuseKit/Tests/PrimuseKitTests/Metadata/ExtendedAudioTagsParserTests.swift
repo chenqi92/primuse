@@ -90,6 +90,16 @@ struct ExtendedAudioTagsParserTests {
         #expect(EmbeddedTagMetadataParser.parse(head: untagged, fileExtension: "flac")?.mood == nil)
     }
 
+    @Test("BPM text beyond the integer range means no BPM instead of a trap", arguments: [
+        "1e30", "1234567890123456789012345", "18446744073709551615", "9223372036854775808", "inf", "nan", "-120", "0",
+    ])
+    func ignoresOutOfRangeBPM(text: String) {
+        #expect(EmbeddedTagMetadataParser.metadata(fromTagValues: ["BPM": [text]]).bpm == nil)
+        let id3 = EmbeddedTagMetadataParser.parse(
+            head: makeID3Tag(version: 4, frames: [id3Text(version: 4, id: "TBPM", text: text)]), fileExtension: "mp3")
+        #expect(id3?.bpm == nil)
+    }
+
     @Test("Vorbis comments in FLAC and Opus resolve case-insensitive Comment/Description, Mood, Language, Composer, BPM/Tempo")
     func parsesVorbisCommentsCaseInsensitively() {
         let flacBlock = vorbisCommentPayload([

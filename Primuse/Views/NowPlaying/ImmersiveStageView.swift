@@ -2820,7 +2820,7 @@ private enum ImmersivePlaybackClock {
 
     static func timeString(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite else { return "0:00" }
-        let value = max(0, Int(seconds.rounded(.down)))
+        let value = max(0, seconds.rounded(.down).finiteInt())
         return String(format: "%d:%02d", value / 60, value % 60)
     }
 }

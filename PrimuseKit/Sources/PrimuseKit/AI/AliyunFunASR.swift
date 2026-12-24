@@ -168,7 +168,7 @@ public enum AliyunFunASR {
         }
         func optionalInt(_ name: String) -> Int? {
             if let value = object[name] as? Int { return value }
-            if let value = object[name] as? Double, value.isFinite { return Int(value) }
+            if let value = object[name] as? Double, value.isFinite { return Int(exactly: value.rounded(.towardZero)) }
             if let value = object[name] as? String { return Int(value) }
             return nil
         }

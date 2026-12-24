@@ -166,6 +166,6 @@ public enum NowPlayingBarToolColumnPolicy {
     public static func musicMiddleLimit(segmentLength: Double, navigationCount: Int, showsAirPlay: Bool) -> Int {
         let fits = ((segmentLength - groupSpacing * 2 - capsulePadding * 6) / minimumItemSize).rounded(.down)
         guard fits.isFinite else { return 0 }
-        return max(0, Int(fits) - navigationCount - (showsAirPlay ? 2 : 1))
+        return max(0, fits.finiteInt() - navigationCount - (showsAirPlay ? 2 : 1))
     }
 }

@@ -38,7 +38,7 @@ enum AppleMusicLocalFileReader {
             fileExtension: fileExtension
         )
         if basic.mSampleRate.isFinite, basic.mSampleRate > 0 {
-            probed.sampleRate = Int(basic.mSampleRate.rounded())
+            probed.sampleRate = Int(exactly: basic.mSampleRate.rounded())
         }
         probed.bitDepth = AppleMusicLocalFileDetailsPolicy.bitDepth(
             codecID: basic.mFormatID,

@@ -40,7 +40,7 @@ public enum ExternalProgressiveStreamPolicy {
             return true
         }
         if song.serverFilePath == nil,
-           song.duration > 0,
+           song.duration > 0, song.duration < 1_000_000_000,
            song.fileSize == Int64(song.duration.rounded()) * syntheticBridgeBytesPerSecond + syntheticBridgeOverheadBytes {
             return true
         }

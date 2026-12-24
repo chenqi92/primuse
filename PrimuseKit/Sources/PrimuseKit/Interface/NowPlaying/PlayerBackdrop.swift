@@ -504,7 +504,7 @@ public enum PlayerBackdropPixelPolicy {
     /// 每变一点就重做一次。
     public static func storagePixel(forDisplayLongSide pixels: Double) -> Int {
         guard pixels.isFinite, pixels > 0 else { return 2_880 }
-        let clamped = min(max(Int(pixels.rounded(.up)), minimumPixel), maximumPixel)
+        let clamped = min(max(pixels.rounded(.up).finiteInt(or: maximumPixel), minimumPixel), maximumPixel)
         let bucketed = (clamped + 255) / 256 * 256
         return min(bucketed, maximumPixel)
     }
@@ -542,7 +542,7 @@ public enum PlayerVisualizerGeometry {
     /// 一排柱子的根数：大约每 16pt 一根，窄屏至少 24 根，宽窗口最多 64 根。
     public static func barCount(forWidth width: Double) -> Int {
         guard width.isFinite, width > 0 else { return 24 }
-        return min(max(Int(width / 16), 24), 64)
+        return min(max((width / 16).finiteInt(or: 64), 24), 64)
     }
 
     /// 把频段摊到 `count` 根柱子上：低频在中间，往两边是高频，左右对称；保留高潮与安静段落之间的真实动态对比。

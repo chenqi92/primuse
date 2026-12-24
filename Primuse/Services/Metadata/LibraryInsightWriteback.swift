@@ -716,7 +716,7 @@ final class LibraryFolderMarksService {
             tracks.append(LibraryFolderMarks.Track(
                 key: LibraryFolderMarks.Key(file: file, cueTrack: MusicLibrary.folderMarkCueTrack(of: song)),
                 title: song.title,
-                duration: song.duration > 0 ? Int(song.duration.rounded()) : nil,
+                duration: song.duration > 0 ? song.duration.rounded().finiteInt() : nil,
                 mark: mark
             ))
         }

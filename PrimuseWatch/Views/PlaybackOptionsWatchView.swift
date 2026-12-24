@@ -453,7 +453,7 @@ struct WatchSeekView: View {
 
     private func formatTime(_ t: TimeInterval) -> String {
         guard t.isFinite, t >= 0 else { return "--:--" }
-        let total = Int(t)
+        let total = Int(exactly: t.rounded(.towardZero)) ?? 0
         if total >= 3600 {
             return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
         }

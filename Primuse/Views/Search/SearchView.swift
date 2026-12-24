@@ -3723,7 +3723,7 @@ struct SearchView: View {
 
     private func formatSearchTime(_ t: TimeInterval) -> String {
         guard t.isFinite, t >= 0 else { return "0:00" }
-        let total = Int(t)
+        let total = t.finiteInt()
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 

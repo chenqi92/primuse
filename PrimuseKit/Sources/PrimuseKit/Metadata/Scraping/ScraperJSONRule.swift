@@ -263,7 +263,7 @@ public struct ScraperJSONRule: Codable, Equatable, Sendable {
                 }
                 let title = string(song, "NAME", "SONGNAME", "name"), artist = string(song, "ARTIST", "artist"), album = string(song, "ALBUM", "album")
                 let duration = number(get(song, "DURATION") ?? get(song, "duration"))
-                return ["id": [id, title, artist, album, string(song, "ALBUMID", "albumid"), String(Int(duration)), cover].joined(separator: "|"),
+                return ["id": [id, title, artist, album, string(song, "ALBUMID", "albumid"), String(duration.finiteInt()), cover].joined(separator: "|"),
                     "title": title, "artist": artist, "album": album, "durationMs": duration * 1000, "coverUrl": cover]
             }
         case .quotedCatalogLyrics:

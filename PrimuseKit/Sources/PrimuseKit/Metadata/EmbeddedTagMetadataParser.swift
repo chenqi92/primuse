@@ -1703,9 +1703,8 @@ public enum EmbeddedTagMetadataParser {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("-") else { return nil }
         if let exact = Int(trimmed), exact > 0 { return exact }
-        if let number = Double(trimmed), number.isFinite, number > 0 {
-            let rounded = Int(number.rounded())
-            return rounded > 0 ? rounded : nil
+        if let number = Double(trimmed), number > 0 {
+            return Int(exactly: number.rounded()).flatMap { $0 > 0 ? $0 : nil } // 超出整数范围的当作没有 BPM
         }
         if let leading = leadingInteger(trimmed), leading > 0 { return leading }
         return nil

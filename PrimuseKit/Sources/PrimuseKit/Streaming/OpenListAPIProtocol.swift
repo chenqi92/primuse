@@ -276,7 +276,7 @@ public enum OpenListAPIProtocol {
             if let number = try? container.decode(Int64.self) {
                 value = number
             } else if let double = try? container.decode(Double.self), double.isFinite {
-                value = Int64(double)
+                value = Int64(exactly: double.rounded(.towardZero)) ?? 0
             } else if let text = try? container.decode(String.self), let number = Int64(text) {
                 value = number
             } else {
