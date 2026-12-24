@@ -56,7 +56,7 @@ final class AIRequestScheduler: @unchecked Sendable {
     }
 }
 
-/// 不认 `reasoning_effort` 的自托管服务(按服务、地址和模型记)。每次请求都新建 provider,
+/// 不认关思考字段的自托管服务(按服务、接口、地址和模型记)。每次请求都新建 provider,
 /// 所以记在这里;重启 App 后再试一次,服务端升级了就又能关思考。
 final class SelfHostedThinkingControlRejections: @unchecked Sendable {
     static let shared = SelfHostedThinkingControlRejections()
@@ -64,8 +64,7 @@ final class SelfHostedThinkingControlRejections: @unchecked Sendable {
     private var keys: Set<String> = []
 
     func contains(_ configuration: AIRemoteProviderConfiguration) -> Bool {
-        let key = Self.key(configuration)
-        return lock.withLock { keys.contains(key) }
+        lock.withLock { keys.contains(Self.key(configuration)) }
     }
 
     func insert(_ configuration: AIRemoteProviderConfiguration) {
@@ -75,7 +74,7 @@ final class SelfHostedThinkingControlRejections: @unchecked Sendable {
 
     private static func key(_ configuration: AIRemoteProviderConfiguration) -> String {
         [
-            configuration.id.uuidString,
+            configuration.id.uuidString + configuration.apiStyle.rawValue,
             configuration.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             configuration.generationModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
         ].joined(separator: "|")
@@ -1536,21 +1535,22 @@ actor OpenAICompatibleProvider: AISemanticSearchProviding, AIEmbeddingProviding,
             // 自己架的 Ollama、llama.cpp 等多半跑会先「思考」的小模型:思考吃掉输出预算又拖慢
             // 出字,推荐常超时或只剩半截 JSON。gpt-oss 关不掉,只能压到 low。
             guard includingSelfHostedThinkingControl, sendsSelfHostedThinkingControl else { break }
-            if model.contains("gpt-oss") {
-                setChatReasoningEffort("low")
-                setMinimumOutputTokens(4_000)
-            } else {
-                setChatReasoningEffort("none")
+            let effort = model.contains("gpt-oss") ? "low" : "none"
+            switch configuration.apiStyle {
+            case .chatCompletions: setChatReasoningEffort(effort)
+            case .responses: controlledBody["reasoning"] = ["effort": effort]
+            case .anthropicMessages: disableThinking()
+            case .geminiGenerateContent: break
             }
+            if effort == "low" { setMinimumOutputTokens(4_000) }
         }
         return controlledBody
     }
 
-    /// 给自托管的 Chat Completions 服务带 `reasoning_effort`。不认这个值的老版本回 400/422 时,
+    /// 给自托管的服务和 Ollama 云端带上关思考的字段。不认这个值的老版本回 400/422 时,
     /// 生成请求去掉它重发一次,成功后这项服务这一轮运行里都不再带。
     private var sendsSelfHostedThinkingControl: Bool {
-        configuration.apiStyle == .chatCompletions
-            && AISelfHostedEndpointPolicy.isSelfHosted(configuration: configuration)
+        AISelfHostedEndpointPolicy.takesThinkingControl(configuration: configuration)
             && !SelfHostedThinkingControlRejections.shared.contains(configuration)
     }
 

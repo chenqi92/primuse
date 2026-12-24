@@ -2446,31 +2446,27 @@ final class OpenAICompatibleProviderTests: XCTestCase {
         XCTAssertEqual(editor.route(for: .tagCleanup), .builtIn)
     }
 
-    func testSelfHostedChatCompletionsTurnThinkingOff() async throws {
-        let body = try await capturedSearchBody(for: AIRemoteProviderConfiguration(
-            baseURL: "https://ollama-thinking.local/v1",
-            apiStyle: .chatCompletions,
-            generationModel: "sorc/qwen3.5-instruct:2b",
-            isEnabled: true
-        ))
-        XCTAssertEqual(body["reasoning_effort"] as? String, "none")
-
-        let gptOSS = try await capturedSearchBody(for: AIRemoteProviderConfiguration(
-            baseURL: "https://ollama-gpt-oss.local/v1",
-            apiStyle: .chatCompletions,
-            generationModel: "gpt-oss:20b",
-            isEnabled: true
-        ))
+    func testSelfHostedServersAndOllamaCloudTurnThinkingOff() async throws {
+        func body(_ host: String, _ style: AICompatibleAPIStyle, _ model: String) async throws -> [String: Any] {
+            try await capturedSearchBody(for: AIRemoteProviderConfiguration(
+                baseURL: "https://\(host)/v1", apiStyle: style, generationModel: model, isEnabled: true
+            ))
+        }
+        let local = try await body("ollama-thinking.local", .chatCompletions, "sorc/qwen3.5-instruct:2b")
+        XCTAssertEqual(local["reasoning_effort"] as? String, "none")
+        let gptOSS = try await body("ollama-gpt-oss.local", .chatCompletions, "gpt-oss:20b")
         XCTAssertEqual(gptOSS["reasoning_effort"] as? String, "low")
         XCTAssertEqual(gptOSS["max_tokens"] as? Int, 4_000)
 
-        let cloud = try await capturedSearchBody(for: AIRemoteProviderConfiguration(
-            baseURL: "https://intelligence-compatible-cloud.invalid/v1",
-            apiStyle: .chatCompletions,
-            generationModel: "qwen3.5-instruct",
-            isEnabled: true
-        ))
-        XCTAssertNil(cloud["reasoning_effort"])
+        let chat = try await body("chat.ollama.com", .chatCompletions, "deepseek-v4.1-flash")
+        XCTAssertEqual(chat["reasoning_effort"] as? String, "none")
+        let responses = try await body("responses.ollama.com", .responses, "deepseek-v4.1-flash")
+        XCTAssertEqual((responses["reasoning"] as? [String: String])?["effort"], "none")
+        let messages = try await body("messages.ollama.com", .anthropicMessages, "deepseek-v4.1-flash")
+        XCTAssertEqual((messages["thinking"] as? [String: String])?["type"], "disabled")
+
+        let other = try await body("intelligence-compatible-cloud.invalid", .chatCompletions, "qwen3.5-instruct")
+        XCTAssertNil(other["reasoning_effort"])
     }
 
     func testSelfHostedServerRejectingThinkingControlIsAskedAgainWithoutIt() async throws {

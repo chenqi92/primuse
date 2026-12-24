@@ -488,21 +488,6 @@ extension AIRecommendationRequest {
     }
 }
 
-/// 自己在本机或局域网架的模型服务。地址是本机/局域网,或者用的是 Ollama 的默认端口
-/// (映射到外网时多半也保留它)。
-public enum AISelfHostedEndpointPolicy {
-    public static let ollamaDefaultPort = 11434
-
-    public static func isSelfHosted(configuration: AIRemoteProviderConfiguration) -> Bool {
-        guard let baseURL = try? AIRemoteEndpointPolicy.validatedBaseURL(
-            configuration.baseURL,
-            allowInsecureLocalHTTP: configuration.allowInsecureLocalHTTP
-        ), let host = baseURL.host else { return false }
-        return InsecureHTTPHostPolicy.isLocalNetworkHost(host)
-            || baseURL.port == ollamaDefaultPort
-    }
-}
-
 public enum SongTranscriptionMethod: CaseIterable, Sendable {
     case onDevice, builtIn, ownKey
 
