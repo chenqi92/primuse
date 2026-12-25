@@ -1480,14 +1480,6 @@ actor LibrarySearchIndex {
         }
     }
 
-    static func yieldAfterIndexBatch(startedAt: TimeInterval) async throws {
-        let delay = SearchIndexWorkPacing.delay(
-            workSeconds: ProcessInfo.processInfo.systemUptime - startedAt,
-            thermalLevel: ProcessInfo.processInfo.thermalState.rawValue, isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
-        )
-        try await Task.sleep(for: .seconds(delay))
-    }
-
     private nonisolated static func writeMetadataChange(
         song: Song,
         fingerprint: String,
@@ -4655,7 +4647,7 @@ extension MusicLibrary {
         }
     }
 
-    func prepareSearchIndexIfNeeded(timer: BackgroundMaintenanceTimer? = nil) async {
+    func prepareSearchIndexIfNeeded(timer: BackgroundMaintenanceTimer? = nil, index: LibrarySearchIndex = .shared) async {
         await whenUsable()
         if let previous = searchIndexUpdateTask {
             _ = await previous.value
@@ -4663,7 +4655,7 @@ extension MusicLibrary {
         if let durableWrite = songStoreWriteTask, await durableWrite.value == nil {
             return
         }
-        await prepareOwedSearchIndexOutsideTheModel(timer: timer, defaults: searchIndexDefaults)
+        await prepareOwedSearchIndexOutsideTheModel(timer: timer, defaults: searchIndexDefaults, index: index)
     }
 
     private func enqueueLyricsSearchIndexRefresh(

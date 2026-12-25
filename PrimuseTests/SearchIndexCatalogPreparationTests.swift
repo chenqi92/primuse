@@ -233,34 +233,37 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         for _ in 0..<250 where library.readableCatalogReader == nil { try await Task.sleep(for: .milliseconds(20)) }
         let before = TwinBaseline()
         MusicLibrary.launchMaintenanceEventsForTesting = []
+        // 自己的一份索引。App 那一份(`LibrarySearchIndex.shared`)在模拟器上留着以前每次测试写进去的歌,积到十来万行,别的
+        // 用例的曲库也正往里写:这里的准备要排在它们后面,再把那十来万行一行行清掉,几分钟都做不完。
+        let store = MetadataAssetStore.shared
+        let index = makeIndex("\(prefix)-site", store: store)
 
         LibrarySearchIndex.persistLibraryChangePending()
-        await library.prepareSearchIndexIfNeeded()
+        await library.prepareSearchIndexIfNeeded(index: index)
         XCTAssertEqual(events().count, 1)
         XCTAssertEqual(events().first, "without the song model")
         assertNoLoadAndNoArrayRead(library, since: before, "the owed preparation from the catalog")
         XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "no longer owed")
-        let store = MetadataAssetStore.shared
         let loaded = makeIndex("\(prefix)-loaded", store: store)
         await loadedPreparation(loaded, songs: source.songs)
         func hits(_ answers: [String: [String]]) -> [String: Set<String>] {
             answers.mapValues { Set($0.map { $0.split(separator: "|").prefix(2).joined(separator: "|") }) }
         }
         let expected = hits(try await answers(loaded, songs: source.songs, step: "site-loaded"))
-        let actual = hits(try await answers(LibrarySearchIndex.shared, songs: source.songs, step: "site-shared"))
-        for key in expected.keys.sorted() { XCTAssertEqual(actual[key], expected[key], "shared index: \(key)") }
+        let actual = hits(try await answers(index, songs: source.songs, step: "site-catalog"))
+        for key in expected.keys.sorted() { XCTAssertEqual(actual[key], expected[key], "from the catalog: \(key)") }
 
         // 目录答不了:延后到下次维护,待办标记保留。
         MusicLibrary.searchIndexCatalogUnavailableForTesting = true
         MusicLibrary.launchMaintenanceEventsForTesting = []
         _ = LibrarySearchIndex.persistLibraryChangePending()
-        await library.prepareSearchIndexIfNeeded()
+        await library.prepareSearchIndexIfNeeded(index: index)
         XCTAssertEqual(events(), ["deferred"])
         XCTAssertTrue(LibrarySearchIndex.hasPendingPreparation, "stays owed when catalog cannot answer")
 
         MusicLibrary.searchIndexCatalogUnavailableForTesting = false
         MusicLibrary.launchMaintenanceEventsForTesting = []
-        await library.prepareSearchIndexIfNeeded()
+        await library.prepareSearchIndexIfNeeded(index: index)
         XCTAssertEqual(events(), ["without the song model"])
         XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation, "prepared once catalog answers again")
     }
@@ -448,6 +451,49 @@ final class SearchIndexCatalogPreparationTests: LibraryReleasedTwinTestCase {
         XCTAssertFalse(LibrarySearchIndex.hasPendingPreparation)
         try await assertSameIndex(loaded, fromCatalog, songs: songs, "after two cancelled removal checks")
         assertNoLoadAndNoArrayRead(library, since: before, "cancelled and resumed")
+    }
+
+    /// 清掉大批已经不在库里的旧行时,歇的只按干活的时间算。从前把批与批之间歇着的时间也当成干活,每一段再多歇四倍,
+    /// 清得慢四五倍:索引要进出后台好多次才算完,这期间每搜一次歌词都得把全库的歌词逐首读一遍。
+    func testRemovingManyStaleRowsRestsOnlyForTheWorkItDid() async throws {
+        let prefix = "c3-rests"
+        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.fixture(prefix: prefix))
+        await assertShadowMatches(library, "fixture")
+        let index = makeIndex("\(prefix)-catalog", store: MetadataAssetStore(
+            storageDirectory: directory.appendingPathComponent("\(prefix)-assets", isDirectory: true)
+        ))
+        let stale = (0..<(6 * LibrarySearchIndex.metadataBatchSize)).map { number in
+            Song(id: "\(prefix)-stale-\(number)", title: "Stale Track \(number)", albumTitle: "Stale Album", artistName: "Stale Artist",
+                 duration: 180, fileFormat: .flac, filePath: "/Music/Stale/\(number).flac", sourceID: Self.sourceA)
+        }
+        await loadedPreparation(index, songs: library.songs + stale)
+        _ = try await releaseWhenSettled(library, "release")
+        // 流水那条不走:删行那一步在整库对账的最前面。
+        LibrarySearchIndex.maintenanceDefaults.removeObject(forKey: LibrarySearchIndex.reportedPathsPreparedKey)
+
+        func idleRatio() -> Double {
+            SearchIndexWorkPacing.delay(
+                workSeconds: 0.01, thermalLevel: ProcessInfo.processInfo.thermalState.rawValue,
+                isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+            ) / 0.01
+        }
+        let ratioBefore = idleRatio()
+        let rests = OSAllocatedUnfairLock(initialState: [TimeInterval]())
+        let started = ProcessInfo.processInfo.systemUptime
+        let outcome = try await LibrarySearchIndex.$restObserverForTesting.withValue({ seconds in
+            rests.withLock { $0.append(seconds) }
+        }, operation: {
+            try await catalogPreparation(index, library)
+        })
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+        guard case .reconciled(_, let removed) = outcome else { return XCTFail("finished: \(outcome)") }
+        XCTAssertEqual(removed, stale.count)
+        let taken = rests.withLock { $0 }
+        XCTAssertGreaterThanOrEqual(taken.count, 6, "one rest after every batch")
+        let rested = taken.reduce(0, +)
+        XCTAssertGreaterThan(rested, 0)
+        // 不歇的那部分时间全算成干活,歇的也不该超过它的这么多倍。
+        XCTAssertLessThanOrEqual(rested, max(ratioBefore, idleRatio()) * (elapsed - rested), "a rest is not work")
     }
 
     /// 按流水补到半路被取消:补过的那几段位置已经记下,下次只补剩下的。从前改过的歌要一次补完才记位置,
