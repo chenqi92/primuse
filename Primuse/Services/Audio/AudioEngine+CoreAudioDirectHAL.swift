@@ -372,6 +372,30 @@ extension AudioEngine {
         return coreAudioDirectBackend?.renderedClockSample()
     }
 
+    func directHALBypassesDirectDSP(
+        outputMode mode: AudioOutputMode,
+        directHALEnabled: Bool,
+        targetSampleRate: Double? = nil,
+        wantsAirPlaySampleBuffer: Bool = false,
+        isDSDCarrier: Bool = false
+    ) -> Bool {
+        guard directHALEnabled, !coreAudioDirectSessionSuppressed else { return false }
+        guard let deviceID = resolvedCoreAudioDirectDeviceID else { return false }
+        let rate = targetSampleRate
+            ?? directSourceFormat?.sampleRate
+            ?? outputFormat?.sampleRate
+            ?? nominalSampleRate(forDeviceID: deviceID)
+        return CoreAudioDirectOutputPolicy.bypassesDirectDSP(
+            directHALEnabled: true,
+            outputModeIsHighFidelity: mode == .highFidelity,
+            isExclusiveOutputHeld: isExclusiveOutputHeld,
+            usesAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+            isSystemManagedWireless: isSystemManagedWirelessOutput(forDeviceID: deviceID),
+            targetSampleRate: rate,
+            isDSDCarrier: isDSDCarrier
+        )
+    }
+
     func shouldUseCoreAudioDirectBackend(
         outputMode mode: AudioOutputMode,
         isDSDCarrier dsd: Bool,
@@ -381,13 +405,13 @@ extension AudioEngine {
     ) -> Bool {
         guard coreAudioDirectHALRequested, !coreAudioDirectSessionSuppressed else { return false }
         guard let deviceID = resolvedCoreAudioDirectDeviceID else { return false }
-        let targetRate = directSourceFormat?.sampleRate ?? Self.nominalSampleRate(deviceID: deviceID)
+        let targetRate = directSourceFormat?.sampleRate ?? nominalSampleRate(forDeviceID: deviceID)
         return CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: true,
             outputModeIsHighFidelity: mode == .highFidelity,
             isExclusiveOutputHeld: isExclusiveOutputHeld,
             usesAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-            isSystemManagedWireless: Self.isSystemManagedWirelessOutput(deviceID: deviceID),
+            isSystemManagedWireless: isSystemManagedWirelessOutput(forDeviceID: deviceID),
             targetSampleRate: targetRate,
             isDSDCarrier: dsd,
             hasDirectDSPProcessing: hasDirectDSPProcessing
@@ -507,7 +531,7 @@ extension AudioEngine {
             }
         }
         guard let deviceID = resolvedCoreAudioDirectDeviceID else { return nil }
-        let targetRate = directSourceFormat?.sampleRate ?? Self.nominalSampleRate(deviceID: deviceID)
+        let targetRate = directSourceFormat?.sampleRate ?? nominalSampleRate(forDeviceID: deviceID)
         let channels = directSourceFormat?.channelCount ?? 2
         do {
             let backend = try CoreAudioDirectOutputBackend(

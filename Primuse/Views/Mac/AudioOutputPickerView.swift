@@ -171,9 +171,9 @@ struct AudioOutputPickerView: View {
     }
 
     private func applyDevice(_ id: AudioDeviceID) {
+        errorMessage = nil
         do {
             try engine.setOutputDevice(deviceID: id)
-            errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }

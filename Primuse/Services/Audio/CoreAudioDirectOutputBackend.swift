@@ -126,34 +126,53 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             let buffers = UnsafeMutableAudioBufferListPointer(outputList)
             guard buffers.count > 0 else { return }
             let bpf = hardwareFormat.bytesPerFrame
-            guard bpf > 0, let firstData = buffers[0].mData else {
-                zeroBuffers(buffers)
+            guard bpf > 0 else {
+                zeroBuffers(buffers, from: 0)
                 return
             }
-            let frameCount = Int(buffers[0].mDataByteSize) / bpf
-            guard frameCount > 0 else { return }
+            let targetBufferCount = hardwareFormat.isInterleaved
+                ? 1
+                : min(min(hardwareFormat.channelCount, buffers.count), 8)
+            // Explicitly silence any extra output streams beyond the primary stream
+            // so multi-stream devices never loop stale DMA buffers.
+            zeroBuffers(buffers, from: targetBufferCount)
 
-            var ptrTuple = (firstData, firstData, firstData, firstData, firstData, firstData, firstData, firstData)
-            let dstCount = min(buffers.count, 8)
+            var frameCount = Int.max
+            var hasWritableTarget = false
+            for i in 0..<targetBufferCount {
+                guard buffers[i].mData != nil else { continue }
+                let bufferFrames = Int(buffers[i].mDataByteSize) / bpf
+                frameCount = min(frameCount, bufferFrames)
+                hasWritableTarget = true
+            }
+            guard hasWritableTarget, frameCount > 0 else {
+                zeroBuffers(buffers, from: 0)
+                return
+            }
+
+            var ptrTuple: (
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
+            ) = (nil, nil, nil, nil, nil, nil, nil, nil)
             withUnsafeMutablePointer(to: &ptrTuple) { tuplePtr in
                 let rawPtrs = UnsafeMutableRawPointer(tuplePtr)
-                    .assumingMemoryBound(to: UnsafeMutableRawPointer.self)
-                for i in 0..<dstCount {
-                    if let data = buffers[i].mData {
-                        rawPtrs[i] = data
-                    }
+                    .assumingMemoryBound(to: UnsafeMutableRawPointer?.self)
+                for i in 0..<targetBufferCount {
+                    rawPtrs[i] = buffers[i].mData
                 }
                 guard playing.load(ordering: .acquiring) else {
                     if isDSDCarrier {
                         CoreAudioSamplePacker.fillDoPIdle(
                             destinationBuffers: UnsafePointer(rawPtrs),
-                            destinationBufferCount: dstCount,
+                            destinationBufferCount: targetBufferCount,
                             frameCount: frameCount,
                             format: hardwareFormat,
                             dopMarkerOdd: &dopMarkerOdd
                         )
                     } else {
-                        zeroBuffers(buffers)
+                        zeroBuffers(buffers, from: 0)
                     }
                     return
                 }
@@ -184,7 +203,7 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
                 let rendered = ringBuffer.readAndPack(
                     frameCount: frameCount,
                     destinationBuffers: UnsafePointer(rawPtrs),
-                    destinationBufferCount: dstCount,
+                    destinationBufferCount: targetBufferCount,
                     format: hardwareFormat,
                     gain: startGain,
                     endGain: endGain,
@@ -198,8 +217,9 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             }
         }
 
-        private func zeroBuffers(_ buffers: UnsafeMutableAudioBufferListPointer) {
-            for i in 0..<buffers.count {
+        private func zeroBuffers(_ buffers: UnsafeMutableAudioBufferListPointer, from startIndex: Int) {
+            guard startIndex < buffers.count else { return }
+            for i in startIndex..<buffers.count {
                 if let data = buffers[i].mData {
                     memset(data, 0, Int(buffers[i].mDataByteSize))
                 }

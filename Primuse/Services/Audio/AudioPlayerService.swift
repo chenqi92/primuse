@@ -732,22 +732,22 @@ final class AudioPlayerService {
     @ObservationIgnored var adaptiveTranscodeFallbackPlayID: UUID?
 
     // MARK: - Sleep Timer
-    var sleepTimerEndDate: Date?
+    var sleepTimerEndDate: Date? {
+        didSet { handleSleepTimerEndDateCleared(previous: oldValue) }
+    }
     /// 这一次定时从什么时候开始算(延长不改它),倒计时环按它画剩下的比例。
     var sleepTimerStartDate: Date?
     var sleepTimerTask: Task<Void, Never>?
     /// "曲终停止" 模式: 持有当前歌曲的 id, 一旦切到下一首 (或 currentSong
     /// 变 nil) 立即 pause。比固定分钟数更智能 ── 不会在曲子中间硬切。
     var sleepStopAfterSongID: String? {
-        didSet {
-            if let oldValue, sleepStopAfterSongID == nil,
-               selectedChapterSleep?.chapter.songID == oldValue { selectedChapterSleep = nil }
-            if sleepStopAfterSongID != oldValue { synchronizeAppleMusicQueue() }
-        }
+        didSet { handleSleepStopAfterSongIDChanged(previous: oldValue) }
     }
     var selectedChapterSleep: SpokenWordSleepSelection?
     /// "本章结束后停止": 锁在当前条目的当前章节上, 播放头越过它就暂停。
-    var sleepStopAfterChapter: SpokenWordChapterSleepLock?
+    var sleepStopAfterChapter: SpokenWordChapterSleepLock? {
+        didSet { handleSleepStopAfterChapterCleared(previous: oldValue) }
+    }
     /// "本书结束后停止": 锁住这本书在队列里的条目, 播到最后一条时转成曲终停止。
     var sleepStopAfterBook: SpokenWordBookSleepLock?
 
@@ -2826,29 +2826,18 @@ extension AudioPlayerService {
         }
 
         let wantsAirPlaySampleBuffer = shouldUseAirPlaySampleBufferBackend(for: song)
-        var directPCMFormat: AVAudioFormat?
         var dsdPCMFormat: AVAudioFormat?
         if probe != .none {
             dsdPCMFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .pcm)
             guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
         }
-        let includeDirectProcessor = shouldIncludeDirectProcessor(graphMode: graphMode, settings: settings)
-        let preservesHeadroom = graphMode == .effects || includeDirectProcessor
+        let pcmPrep: (directPCMFormat: AVAudioFormat?, includeDirectProcessor: Bool)
         if let pcmFormat = dsdPCMFormat {
             let hasToneDSP = audioEngine.canInsertDirectToneNode(outputMode: graphMode, isDSDCarrier: false, format: pcmFormat)
-            let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(hasDirectDSPProcessing: includeDirectProcessor || hasToneDSP)
-            try await prepareHardwareSampleRate(pcmFormat.sampleRate, maximumSampleRate: pcmMaxRate, expectedPlayID: expectedPlayID)
-            directPCMFormat = safeDirectPCMFormat(
-                requestedSourceSampleRate: pcmFormat.sampleRate, outputMode: graphMode, maximumSampleRate: pcmMaxRate
-            )
-            let hasDirectDSP = includeDirectProcessor || audioEngine.canInsertDirectToneNode(
-                outputMode: graphMode, isDSDCarrier: false, format: directPCMFormat
-            )
-            try await matchExclusiveOutputBitDepth(
-                sourceBitDepth: nil, carriesDSD: true, isDSDCarrier: false,
-                preservesProcessingHeadroom: preservesHeadroom, graphMode: graphMode,
-                directSourceFormat: directPCMFormat, wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-                hasDirectDSPProcessing: hasDirectDSP, expectedPlayID: expectedPlayID
+            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
+                sourceSampleRate: pcmFormat.sampleRate, shouldNegotiateRate: true, hasToneHint: hasToneDSP,
+                sourceBitDepth: nil, carriesDSD: true, graphMode: graphMode, settings: settings,
+                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
             )
         } else {
             // 离线精简副本按 44.1 / 48 kHz 编码, 资料库里记的是原文件的采样率。
@@ -2863,35 +2852,24 @@ extension AudioPlayerService {
                 guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
             }
             let hasToneHint = graphMode == .highFidelity && audioEngine.directTrebleRollOff != .off
-            let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(hasDirectDSPProcessing: includeDirectProcessor || hasToneHint)
-            if (settings.matchOutputSampleRate || graphMode == .highFidelity),
-               let sourceSampleRate,
-               sourceSampleRate > 0 {
-                try await prepareHardwareSampleRate(sourceSampleRate, maximumSampleRate: pcmMaxRate, expectedPlayID: expectedPlayID)
-            }
-            directPCMFormat = safeDirectPCMFormat(
-                requestedSourceSampleRate: sourceSampleRate, outputMode: graphMode, maximumSampleRate: pcmMaxRate
-            )
-            let hasDirectDSP = includeDirectProcessor || audioEngine.canInsertDirectToneNode(
-                outputMode: graphMode, isDSDCarrier: false, format: directPCMFormat
-            )
             // 离线精简副本是 AAC，资料库里记的位深属于原文件。
-            try await matchExclusiveOutputBitDepth(
+            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
+                sourceSampleRate: sourceSampleRate,
+                shouldNegotiateRate: settings.matchOutputSampleRate || graphMode == .highFidelity,
+                hasToneHint: hasToneHint,
                 sourceBitDepth: isCompact ? nil : song.bitDepth,
                 carriesDSD: isCompact ? false : song.audioQuality == .dsd,
-                isDSDCarrier: false, preservesProcessingHeadroom: preservesHeadroom,
-                graphMode: graphMode, directSourceFormat: directPCMFormat,
-                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-                hasDirectDSPProcessing: hasDirectDSP, expectedPlayID: expectedPlayID
+                graphMode: graphMode, settings: settings,
+                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
             )
         }
 
         try audioEngine.configure(
             outputMode: graphMode,
-            directSourceFormat: directPCMFormat,
+            directSourceFormat: pcmPrep.directPCMFormat,
             isDSDCarrier: false,
             preferAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-            includeDirectProcessor: includeDirectProcessor
+            includeDirectProcessor: pcmPrep.includeDirectProcessor
         )
         return .pcm
     }
@@ -4474,8 +4452,7 @@ extension AudioPlayerService {
             loader?.invalidate()
             return false
         }
-        _ = AudioSessionManager.shared.activatePlaybackSession()
-        stopMusicVideoPlayback(clearPlayer: true)
+        prepareExternalAVPlayerHandoff()
         let item = AVPlayerItem(asset: asset)
         item.allowedAudioSpatializationFormats = .multichannel
         let player = AVPlayer(playerItem: item)
@@ -4705,8 +4682,7 @@ extension AudioPlayerService {
                 return .cancelled
             }
 
-            _ = AudioSessionManager.shared.activatePlaybackSession()
-            stopMusicVideoPlayback(clearPlayer: true)
+            prepareExternalAVPlayerHandoff()
 
             let player: AVPlayer
             switch resolved {
@@ -5654,7 +5630,7 @@ extension AudioPlayerService {
         decodingTask?.cancel(); decodingTask = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
-        audioEngine.stopPlayback()
+        audioEngine.releaseHardwareForExternalPlayback()
         hasPreparedLocalPlayback = false
         stopTimeUpdater()
         appleMusicImportedFilePlaybackSongID = song.id
@@ -5718,7 +5694,7 @@ extension AudioPlayerService {
         decodingTask?.cancel(); decodingTask = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
-        audioEngine.stopPlayback()
+        audioEngine.releaseHardwareForExternalPlayback()
         hasPreparedLocalPlayback = false
         stopTimeUpdater()
         stopMusicVideoPlayback(clearPlayer: true)

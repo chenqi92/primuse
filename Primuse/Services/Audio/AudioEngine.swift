@@ -289,7 +289,7 @@ final class AudioEngine {
     @ObservationIgnored private var refusedPreferredSampleRates: (routeKey: String, rates: Set<Int>) = ("", [])
     #endif
     #if os(macOS)
-    @ObservationIgnored private let outputDefaults: UserDefaults
+    @ObservationIgnored let outputDefaults: UserDefaults
     private(set) var followsSystemOutput: Bool
     private(set) var selectedOutputDeviceUID: String?
     @ObservationIgnored private let outputDeviceManager = AudioOutputDeviceManager()
@@ -405,10 +405,12 @@ final class AudioEngine {
     /// pumps can schedule without hopping back to the main actor.
     nonisolated let nodeRegistry = PlayerNodeRegistry()
     var directSourceFormat: AVAudioFormat?
-    private var hardwareConfigurationRecoveryState = AudioHardwareConfigurationRecoveryState()
+    var hardwareConfigurationRecoveryState = AudioHardwareConfigurationRecoveryState()
     #if os(macOS)
     /// A pinned route must be applied to AUHAL before graph formats are read.
-    private var pendingGraphOutputDeviceID: AudioDeviceID?
+    @ObservationIgnored var pendingGraphOutputDeviceID: AudioDeviceID?
+    @ObservationIgnored var macOutputRoutingOverride: MacOutputRoutingOverride?
+    @ObservationIgnored var pendingAirPlayRouteConfigurationChange = false
     var configuredHardwareOutput: (deviceID: AudioDeviceID, format: AVAudioFormat, sampleRate: Double)?
     #endif
     // A retained manager owns a request, including the interval before Core Motion reports it active.
@@ -526,7 +528,7 @@ extension AudioEngine {
     // MARK: - Output device routing (macOS only)
 
     #if os(macOS)
-    private static func systemDefaultOutputDeviceID() -> AudioDeviceID? {
+    static func systemDefaultOutputDeviceID() -> AudioDeviceID? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -540,7 +542,7 @@ extension AudioEngine {
         return status == noErr && id != AudioDeviceID(kAudioObjectUnknown) ? id : nil
     }
 
-    private static func deviceIsAlive(_ deviceID: AudioDeviceID) -> Bool {
+    static func deviceIsAlive(_ deviceID: AudioDeviceID) -> Bool {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDeviceIsAlive,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -633,7 +635,7 @@ extension AudioEngine {
         return { removeListeners() }
     }
 
-    private static func applyOutputDevice(
+    static func applyOutputDevice(
         _ deviceID: AudioDeviceID,
         to engine: AVAudioEngine
     ) throws {
@@ -680,78 +682,18 @@ extension AudioEngine {
         }
     }
 
-    /// 先停止旧图，再在新输出单元上绑定设备。修改旧单元后立即销毁会与
-    /// HAL 尚未处理完的设备通知竞争，独占切换时可能被拒绝或卡在读硬件格式。
-    private func replaceOutputGraph(deviceID: AudioDeviceID) throws {
-        guard !isSetUp || currentOutputDeviceID != deviceID else { return }
-        clearCoreAudioDirectFallback()
-        let shouldHoldExclusive = exclusiveOutputRequested && isPlaying
-        let previousDevice = hardwareOutputDeviceID
-        tearDownGraph()
-        if exclusiveOutputController.heldDeviceID != deviceID {
-            releaseExclusiveOutput(restoringFormats: true)
-        }
-        if shouldHoldExclusive { claimExclusiveOutput(deviceID: deviceID) }
-        pendingGraphOutputDeviceID = deviceID
-        defer {
-            pendingGraphOutputDeviceID = nil
-            // 暂停时也要使旧调度失效，下次恢复才会重新送入当前曲目。
-            if engine != nil || usesCoreAudioDirectBackend {
-                NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
-            }
-        }
-        do {
-            try setUp()
-            hardwareConfigurationRecoveryState.graphRebuiltSuccessfully()
-        } catch {
-            releaseExclusiveOutput(restoringFormats: true)
-            pendingGraphOutputDeviceID = previousDevice
-            try? setUp()
-            throw error
-        }
+    func setOutputSelectionState(followsSystem: Bool, deviceUID: String?) {
+        followsSystemOutput = followsSystem
+        selectedOutputDeviceUID = deviceUID
     }
 
-    /// 把这个 app 的音频输出切到指定的 Core Audio 设备。系统默认输出
-    /// 不变 —— 这只影响 Primuse 自己。设备 ID 来自 AudioOutputDeviceManager,
-    /// 通常对应内置扬声器、AirPlay 接收器(HomePod / Apple TV)、蓝牙
-    /// 耳机等。设备拔掉后会自动回退到系统默认。
-    func setOutputDevice(deviceID: AudioDeviceID) throws {
-        guard let uid = AudioOutputDeviceManager.deviceUID(for: deviceID),
-              AudioOutputDeviceManager.deviceID(forUID: uid) == deviceID,
-              Self.deviceIsAlive(deviceID) else {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioHardwareBadDeviceError))
-        }
-        try replaceOutputGraph(deviceID: deviceID)
-        // 显式钉到了某设备, 退出跟随系统状态并持久化。
-        selectedOutputDeviceUID = uid
-        followsSystemOutput = false
-        outputDefaults.set(uid, forKey: Self.outputDeviceUIDKey)
-        outputDefaults.set(false, forKey: Self.followsSystemKey)
-        refreshObservedOutputSampleRate(event: "selected")
-        NotificationCenter.default.post(name: .primuseAudioOutputSelectionDidChange, object: nil)
+    func setUsesDSDCarrier(_ value: Bool) {
+        usesDSDCarrier = value
     }
 
-    /// 让 Primuse 回到「跟随系统默认输出」—— 用户之前用 picker 钉死过某台设备
-    /// (applyDevice 把 CurrentDevice 设成了具体 id)后, 点「跟随系统」把 output
-    /// unit 重新指向**当前系统默认输出设备的真实 id**。
-    ///
-    /// ⚠️ 不能把 CurrentDevice 设成 kAudioObjectUnknown(0): 那不是「跟随默认」,
-    /// 而是让 AUHAL 失去有效设备, engine 启动直接报 -10875、所有播放失败。
-    func followSystemOutput() throws {
-        guard let defaultID = Self.systemDefaultOutputDeviceID() else {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioHardwareBadDeviceError))
-        }
-        try replaceOutputGraph(deviceID: defaultID)
-        followsSystemOutput = true
-        selectedOutputDeviceUID = nil
-        outputDefaults.set(true, forKey: Self.followsSystemKey)
-        outputDefaults.removeObject(forKey: Self.outputDeviceUIDKey)
-        refreshObservedOutputSampleRate(event: "followSystem")
-        NotificationCenter.default.post(name: .primuseAudioOutputSelectionDidChange, object: nil)
+    func claimExclusiveOutputForRouting(deviceID: AudioDeviceID) {
+        claimExclusiveOutput(deviceID: deviceID)
     }
-
-    private static let followsSystemKey = "primuse_output_follows_system"
-    private static let outputDeviceUIDKey = "primuse_output_device_uid"
 
     /// 只回读实际音频单元或原生 Core Audio HAL 后端；切换过程中的旧值不能覆盖用户选择。
     var currentOutputDeviceID: AudioDeviceID? {
@@ -1019,7 +961,13 @@ extension AudioEngine {
         let normalizedDirectFormat = outputMode == .highFidelity ? directSourceFormat : nil
         let normalizedDSDCarrier = outputMode == .highFidelity && isDSDCarrier
         let normalizedDirectProcessor = outputMode == .highFidelity && !normalizedDSDCarrier && includeDirectProcessor
-        let wantsAirPlaySampleBuffer = preferAirPlaySampleBuffer && !normalizedDSDCarrier && outputRouteIsAirPlay
+        let requestedAirPlaySampleBuffer = preferAirPlaySampleBuffer && !normalizedDSDCarrier
+        #if os(macOS)
+        let routeIsAirPlay = isTargetOutputRouteAirPlay
+        #else
+        let routeIsAirPlay = outputRouteIsAirPlay
+        #endif
+        let wantsAirPlaySampleBuffer = requestedAirPlaySampleBuffer && routeIsAirPlay
         let formatChanged: Bool = {
             switch (self.directSourceFormat, normalizedDirectFormat) {
             case (nil, nil): false
@@ -1060,6 +1008,7 @@ extension AudioEngine {
                 || !isSetUp
                 || (outputMode == .effects && !wantsAirPlaySampleBuffer && effectsGraphExtrasNeedRebuild)
                 || hardwareConfigurationRecoveryState.requiresGraphRebuild else {
+            self.airPlaySampleBufferRequested = requestedAirPlaySampleBuffer
             publishDirectToneConfiguration()
             return
         }
@@ -1074,7 +1023,7 @@ extension AudioEngine {
         self.directSourceFormat = normalizedDirectFormat
         self.usesDSDCarrier = normalizedDSDCarrier
         self.directProcessorRequested = normalizedDirectProcessor
-        self.airPlaySampleBufferRequested = wantsAirPlaySampleBuffer
+        self.airPlaySampleBufferRequested = requestedAirPlaySampleBuffer
         #if os(macOS)
         pendingGraphOutputDeviceID = previousDevice
         defer { pendingGraphOutputDeviceID = nil }
@@ -1205,7 +1154,12 @@ extension AudioEngine {
         nodeRegistry.resetTimeline(for: .primary)
         nodeRegistry.resetTimeline(for: .crossfade)
 
-        if airPlaySampleBufferRequested, !usesDSDCarrier, outputRouteIsAirPlay {
+        #if os(macOS)
+        let routeIsAirPlay = isTargetOutputRouteAirPlay
+        #else
+        let routeIsAirPlay = outputRouteIsAirPlay
+        #endif
+        if airPlaySampleBufferRequested, !usesDSDCarrier, routeIsAirPlay {
             let created = try makeAirPlaySampleBufferBackend(directSourceFormat: directSourceFormat)
             sampleBufferBackend = created.backend
             usesAirPlaySampleBufferBackend = true
@@ -1230,7 +1184,7 @@ extension AudioEngine {
         #if os(macOS)
         if let deviceID = pendingGraphOutputDeviceID
             ?? (followsSystemOutput ? exclusiveOutputDeviceID : hardwareOutputDeviceID) {
-            try Self.applyOutputDevice(deviceID, to: eng)
+            try applyOutputDeviceForGraph(deviceID, to: eng)
         }
         #endif
 
@@ -1468,7 +1422,8 @@ extension AudioEngine {
         stopSpatialHeadTracking()
         isPlaying = false
         #if os(macOS)
-        releaseExclusiveOutput(restoringFormats: false)
+        tearDownGraph()
+        releaseExclusiveOutput(restoringFormats: true)
         #endif
     }
 
@@ -1706,6 +1661,7 @@ extension AudioEngine {
     /// not stop its successor or seek the newly selected song.
     func ownsConfigurationChange(from graph: AudioEngineGraphToken?) -> Bool {
         if ownsCoreAudioDirectConfigurationChange(from: graph) { return true }
+        if ownsAirPlayRouteConfigurationChange(from: graph) { return true }
         guard engine != nil, let graph else { return false }
         return graph == engineGraphToken
     }
@@ -1714,58 +1670,16 @@ extension AudioEngine {
         pendingGraphOutputDeviceID ?? (followsSystemOutput ? exclusiveOutputDeviceID : hardwareOutputDeviceID) ?? hardwareOutputDeviceID
     }
 
-    private var hardwareOutputDeviceID: AudioDeviceID? {
-        if !followsSystemOutput {
-            return selectedOutputDeviceID ?? exclusiveOutputDeviceID ?? Self.systemDefaultOutputDeviceID()
-        }
-        if let exclusiveOutputDeviceID { return exclusiveOutputDeviceID }
-        return Self.systemDefaultOutputDeviceID()
-    }
-
-    /// 保存稳定 UID，使用时解析当前 HAL ID；设备拔掉时保留偏好以便重新接入。
-    var selectedOutputDeviceID: AudioDeviceID? {
-        guard !followsSystemOutput, let selectedOutputDeviceUID,
-              let id = AudioOutputDeviceManager.deviceID(forUID: selectedOutputDeviceUID),
-              Self.deviceIsAlive(id) else { return nil }
-        return id
-    }
-
-    /// HAL 可能在拔插时临时回退，偏好与正在运行的图必须重新对齐。
-    func refreshOutputRouting() {
-        refreshObservedOutputSampleRate(event: "routingRefresh")
-        guard (engine != nil || usesCoreAudioDirectBackend), let deviceID = hardwareOutputDeviceID,
-              currentOutputDeviceID != deviceID else { return }
-        do {
-            try replaceOutputGraph(deviceID: deviceID)
-            NotificationCenter.default.post(name: .primuseAudioOutputSelectionDidChange, object: nil)
-        } catch {
-            plog("⚠️ Could not restore output device=\(deviceID): \(error.localizedDescription)")
-        }
-    }
-
-    /// 正独占的设备；跟随系统输出时还包括这一轮独占认定的设备(暂停后放掉了也算)。
-    private var exclusiveOutputDeviceID: AudioDeviceID? {
-        if let held = exclusiveOutputController.heldDeviceID, Self.deviceIsAlive(held) {
-            return held
-        }
-        if followsSystemOutput,
-           let session = exclusiveSessionDeviceID,
-           Self.deviceIsAlive(session) {
-            return session
-        }
-        return nil
-    }
-
-    /// Primuse 实际在往哪台设备输出:跟随系统时是系统默认输出,钉了设备时是钉的那台。
-    var effectiveOutputDeviceID: AudioDeviceID? { hardwareOutputDeviceID }
+    /// Primuse 实际在往哪台设备输出:切换过程中优先返回目标设备，否则跟随系统或钉选设备。
+    var effectiveOutputDeviceID: AudioDeviceID? { pendingGraphOutputDeviceID ?? hardwareOutputDeviceID }
     #endif
 
     var currentHardwareSampleRate: Double {
         #if os(iOS)
         return AVAudioSession.sharedInstance().sampleRate
         #elseif os(macOS)
-        guard let deviceID = hardwareOutputDeviceID else { return 0 }
-        return Self.nominalSampleRate(deviceID: deviceID)
+        guard let deviceID = effectiveOutputDeviceID else { return 0 }
+        return nominalSampleRate(forDeviceID: deviceID)
         #else
         return outputFormat?.sampleRate ?? 0
         #endif

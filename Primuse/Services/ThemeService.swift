@@ -740,8 +740,7 @@ extension ThemeService {
             return .white
         }
         #else
-        let converted = NSColor(color).usingColorSpace(.deviceRGB) ?? NSColor(color)
-        converted.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return macContrastingForeground(for: color)
         #endif
 
         func linearize(_ component: CGFloat) -> CGFloat {
@@ -771,10 +770,7 @@ extension ThemeService {
         }
         dynamic.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         #else
-        // NSColor 的 getHue 跟 UIColor 同语义,但要先转到 RGB colorspace
-        // 才能保证 HSB 通道有效。
-        let ns = NSColor(color).usingColorSpace(.deviceRGB) ?? NSColor(color)
-        ns.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return macDarken(color, factor: factor)
         #endif
         return Color(hue: h, saturation: s, brightness: max(0, b * factor))
     }

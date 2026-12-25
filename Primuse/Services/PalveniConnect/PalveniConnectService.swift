@@ -50,6 +50,10 @@ final class PalveniConnectService {
     @ObservationIgnored var backgroundedAt: Date?
     @ObservationIgnored var idleCloseTask: Task<Void, Never>?
     @ObservationIgnored var idleCloseAssertion: BackgroundTimeAssertion?
+    #if os(macOS)
+    @ObservationIgnored var macLifecycleObservers: PalveniConnectMacObserverBox?
+    @ObservationIgnored var macKeepsTunnelsProvider: (@MainActor () -> Bool)?
+    #endif
 
     init(
         defaults: UserDefaults = .standard,
@@ -182,6 +186,9 @@ extension PalveniConnectService {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
+        #if os(macOS)
+        installMacLifecycleObserversIfNeeded()
+        #endif
         Task { await restoreSession() }
     }
 
