@@ -135,8 +135,6 @@ actor TVMetadataReaderPool {
         .webdav, .infiniCloud, .openList, .s3, .synology, .qnap, .ugreen,
         .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .drime, .pan115, .pan123, .guangya, .pcloud,
     ]
-    /// 百度按路径取直链要先列父文件夹。这一批歌共用一个连接器,同一个文件夹只列一次。
-    private var baiduConnector: (any MusicSourceConnector)?
     private static let maximumCachedRangeBytes = 24 * 1024 * 1024
     private static let maximumIndividualCachedRangeBytes: Int64 = 4 * 1024 * 1024
 
@@ -195,8 +193,8 @@ actor TVMetadataReaderPool {
         if let direct = TVPlaybackCoordinator.makeDirectReader(source: source, filePath: path, credential: credential) {
             reader = direct
         } else if source.type == .baiduPan, registry === StreamResolverRegistry.shared,
-                  let connector = baiduConnector ?? TVCloudConnectorFactory.makeConnector(source: source) {
-            baiduConnector = connector
+                  let connector = TVCloudConnectorFactory.sharedBaiduConnector(source: source) {
+            // 百度按路径取直链要先列父文件夹。各处共用一个连接器,同一个文件夹只列一次。
             reader = TVCloudConnectorFactory.makeRangeReader(
                 connector: connector, source: source, credential: credential, path: path, size: size
             )

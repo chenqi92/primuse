@@ -299,7 +299,7 @@ enum TVPlayerCoverArtwork {
             return data
         }
         return await TVAlbumCoverFallbackPolicy.resolveAfterSongCoverMiss(
-            coverKey: input.albumID, artist: input.artist, album: input.album
+            coverKey: input.albumID, artist: input.artist, album: input.album, coverRef: input.coverRef
         )
     }
 }

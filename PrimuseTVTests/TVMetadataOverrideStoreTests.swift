@@ -252,6 +252,42 @@ final class TVMetadataOverrideStoreTests: XCTestCase {
         XCTAssertEqual(recovered, fallbackCover)
     }
 
+    /// 服务器自己给的封面暂时读不出来时留着占位再试,不拿专辑缓存或在线搜到的顶上。
+    func testAServerCoverIsNeverReplacedByAFallback() async throws {
+        let assets = MetadataAssetStore(storageDirectory: directory.appendingPathComponent("server-assets", isDirectory: true))
+        let loader = TVArtworkLoader(assets: assets)
+        let albumID = "server-album-\(UUID().uuidString)"
+        let cached = try makeJPEG(color: .systemTeal, side: 64)
+        _ = await assets.storeAlbumCover(cached, forAlbumID: albumID)
+        func cover(_ reference: String?) async -> Data? {
+            await TVAlbumCoverFallbackPolicy.resolveAfterSongCoverMiss(
+                coverKey: albumID, artist: "", album: "", coverRef: reference, assets: assets, loader: loader
+            )
+        }
+        let remote = await cover("https://music.example.invalid/cover/7")
+        XCTAssertNil(remote)
+        let sidecar = await cover("/Music/Harbour/cover.jpg")
+        XCTAssertEqual(sidecar, cached)
+    }
+
+    /// 关着的 NAS、错的密码:先歇一分钟,再不行歇五分钟;单个文件没有不算;换了密码马上再问。
+    func testAnUnreachableFileSourceRestsBeforeItIsAskedAgain() {
+        var rest = TVFileSourceRest()
+        let start = ContinuousClock.now
+        let wrong = SourceCredential(token: "wrong"), right = SourceCredential(token: "right")
+        rest.failed("nas", credential: wrong, error: SourceError.pathNotFound("/a/cover.jpg"), elapsed: .milliseconds(80), now: start)
+        XCTAssertFalse(rest.isResting("nas", credential: wrong, now: start))
+        rest.failed("nas", credential: wrong, error: SourceError.authenticationFailed, elapsed: .milliseconds(80), now: start)
+        XCTAssertTrue(rest.isResting("nas", credential: wrong, now: start.advanced(by: .seconds(59))))
+        XCTAssertFalse(rest.isResting("nas", credential: wrong, now: start.advanced(by: .seconds(61))))
+        XCTAssertFalse(rest.isResting("nas", credential: right, now: start))
+        XCTAssertFalse(rest.isResting("other", credential: wrong, now: start))
+        rest.failed("nas", credential: wrong, error: CocoaError(.fileReadUnknown), elapsed: .seconds(20), now: start)
+        XCTAssertTrue(rest.isResting("nas", credential: wrong, now: start.advanced(by: .seconds(299))))
+        rest.succeeded("nas")
+        XCTAssertFalse(rest.isResting("nas", credential: wrong, now: start))
+    }
+
     func testLargeOverwriteScrapedCoverCompressesAndSavesAsSelectedAsset() async throws {
         let assets = MetadataAssetStore(storageDirectory: directory.appendingPathComponent("overwrite-assets", isDirectory: true))
         let oversizedPNG = try makeNoisyPNG(side: 620)

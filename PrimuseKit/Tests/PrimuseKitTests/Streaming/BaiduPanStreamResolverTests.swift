@@ -211,6 +211,43 @@ struct BaiduPanStreamResolverTests {
         }
     }
 
+    @Test("A file replaced under the same name is found again although the folder's listing was kept")
+    func aReplacedFileIsListedAgain() async throws {
+        final class Server: @unchecked Sendable {
+            private let lock = NSLock()
+            private var id = 101, lists = 0
+            func replace() { lock.withLock { id = 202 } }
+            func list() -> Int { lock.withLock { lists += 1; return id } }
+            var current: Int { lock.withLock { id } }
+            var listCalls: Int { lock.withLock { lists } }
+        }
+        let server = Server()
+        let fixtureID = UUID().uuidString
+        BaiduRedirectTestProtocol.register(id: fixtureID) { request in
+            let url = request.url!
+            if request.httpMethod == "HEAD" { return (302, ["Location": "https://cdn.baidupcs.com\(url.path)"], Data()) }
+            if url.path.contains("multimedia") {
+                let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "fsids" }?.value
+                guard asked == "[\(server.current)]" else { return (200, [:], Data(#"{"errno":0,"list":[]}"#.utf8)) }
+                return (200, [:], Data(#"{"errno":0,"list":[{"dlink":"https://d.pcs.baidu.com/file/\#(server.current)"}]}"#.utf8))
+            }
+            return (200, [:], Data(#"{"errno":0,"list":[{"server_filename":"01.flac","fs_id":\#(server.list())}]}"#.utf8))
+        }
+        defer { BaiduRedirectTestProtocol.unregister(id: fixtureID) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BaiduRedirectTestProtocol.self]
+        config.httpAdditionalHeaders = ["X-Baidu-Fixture": fixtureID]
+        let source = MusicSource(id: UUID().uuidString, name: "Baidu", type: .baiduPan)
+        let resolver = BaiduPanStreamResolver(session: URLSession(configuration: config), quotaRegistry: RequestQuotaRegistry())
+        let song = Song(id: "01", title: "01", fileFormat: .flac, filePath: "/Album/01.flac", sourceID: source.id)
+        let first = try await resolver.resolve(for: song, source: source, credential: SourceCredential(token: "tok"))
+        #expect(first.url.path == "/file/101")
+        server.replace()
+        let second = try await resolver.resolve(for: song, source: source, credential: SourceCredential(token: "tok"))
+        #expect(second.url.path == "/file/202")
+        #expect(server.listCalls == 2)
+    }
+
     @Test("Sibling audio and cover.jpg reuse cached directory listing and refresh once on cache miss")
     func siblingFilesReuseCachedDirectoryListingAndRefreshOnMiss() async throws {
         final class Counter: @unchecked Sendable {

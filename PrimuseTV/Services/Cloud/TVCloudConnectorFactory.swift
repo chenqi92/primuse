@@ -1,5 +1,6 @@
 #if os(tvOS)
 import Foundation
+import os
 import PrimuseKit
 
 /// 电视端构造云盘连接器。
@@ -131,6 +132,20 @@ enum TVCloudConnectorFactory {
 
     /// 按类型造连接器。返回 nil 表示该类型不是电视端能自建库的云盘。
     /// 注意构造本身不碰钥匙串 —— 补种要在首次列举前由 `seedKeychainIfNeeded` 完成。
+    private static let baiduConnectors = OSAllocatedUnfairLock<[String: any MusicSourceConnector]>(initialState: [:])
+
+    /// 播放时读标签、找歌词、补封面、扫描各要读一次百度的文件:同一个账号共用一个连接器,它留着的文件夹列表和直链才用得上。
+    static func sharedBaiduConnector(source: MusicSource) -> (any MusicSourceConnector)? {
+        let key = source.id + "|" + (source.cloudAccountID ?? "")
+        return baiduConnectors.withLock { kept in
+            if let connector = kept[key] { return connector }
+            kept = kept.filter { !$0.key.hasPrefix(source.id + "|") }
+            let connector = makeConnector(source: source)
+            kept[key] = connector
+            return connector
+        }
+    }
+
     static func makeConnector(source: MusicSource) -> (any MusicSourceConnector)? {
         guard source.type.requiresOAuth else { return nil }
         switch source.type {

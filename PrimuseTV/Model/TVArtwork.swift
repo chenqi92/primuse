@@ -503,6 +503,8 @@ actor TVArtworkLoader {
         maximumPixels: Int = 480
     ) async -> Data? {
         guard !Task.isCancelled, !songID.isEmpty else { return nil }
+        // 文件夹里的封面只有原图一种大小:大图小图共用一份,不下两遍。
+        let maximumPixels = source.map { TVSourceAssetReader.supportsFileArtwork($0.type) } == true ? 1536 : maximumPixels
         let assets = self.assets
         let ref = coverRef?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let sourceID = source?.id ?? fnMusicSourceID
@@ -526,14 +528,13 @@ actor TVArtworkLoader {
             maximumPixels: maximumPixels)
         guard !Task.isCancelled, await assets.isCurrentArtworkLoad(ticket) else { return nil }
         guard let result,
-              let prepared = await preparedSongArtwork(result, songID: songID, animationCacheKey: animationCacheKey) else {
+              let original = await preparedSongArtwork(result, songID: songID, animationCacheKey: animationCacheKey) else {
             // A transfer the network cut off is asked again after a short pause.
-            markTemporarilyNegative(key, for: SourceArtworkFailureRetention.shared.suppressionInterval(
-                sourceID: sourceID, reference: ref
-            ))
+            markTemporarilyNegative(key, for: SourceArtworkFailureRetention.shared.suppressionInterval(sourceID: sourceID, reference: ref))
             return await fallback()
         }
         negativeUntil.removeValue(forKey: key)
+        let prepared = await TVSourceAssetReader.storableCover(original, source: source)
         guard await assets.cacheSourceCover(prepared, songID: songID, sourceID: sourceID,
                                              reference: ref, maximumPixels: maximumPixels, ticket: ticket) else { return nil }
         return prepared
@@ -543,6 +544,8 @@ actor TVArtworkLoader {
                              fnMusicClient: FnMusicServiceClient?,
                              credentialProvider: (@Sendable () async -> SourceCredential?)?) async {
         guard let reference else { return }
+        if let source, TVSourceAssetReader.supportsFileArtwork(source.type),
+           assets.hasFreshSourceCover(sourceID: source.id, reference: reference, maximumPixels: 1536) { return }
         await assets.refreshFocusedArtwork(songID: songID, sourceID: source?.id, reference: reference) {
             await self.fetchSongArtwork(reference: reference, sourceID: source?.id, source: source,
                 fnMusicClient: fnMusicClient, credentialProvider: credentialProvider,
@@ -1525,13 +1528,12 @@ struct TVArtworkView: View {
                     }
                 }
             }
-            // ③ 源内封面缺失或读取失败时，回退本机专辑封面缓存与在线 (艺术家, 专辑) 搜索兜底。
+            // ③ 源内封面缺失或读取失败时，用本机专辑封面缓存、在线 (艺术家, 专辑) 搜索兜底；歌指着源里的文件时只是先顶着，过一阵照样再读。
+            let isStandIn = SourceArtworkPolicy.hasReference(sourceID: resolvedSong?.sourceID, reference: coverRef)
             if let data = await TVAlbumCoverFallbackPolicy.resolveAfterSongCoverMiss(
-                coverKey: coverKey, artist: artist, album: album, animationCacheKey: albumSourceAnimationDiskKey
-            ), await accept(data, identity: identity, taskIdentity: taskIdentity,
-                            paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
-                return
-            }
+                coverKey: coverKey, artist: artist, album: album, coverRef: coverRef, animationCacheKey: albumSourceAnimationDiskKey
+            ), await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey,
+                            animationDiskKey: albumSourceAnimationDiskKey, isStandIn: isStandIn), !isStandIn { return }
             guard activeIdentity == identity,
                   artworkTaskIdentity == taskIdentity,
                   !Task.isCancelled else { return }
@@ -1541,13 +1543,10 @@ struct TVArtworkView: View {
             // A timeout or offline response is only a short-lived negative.
             // Keep a visible card recoverable even when its identity does not
             // change and no external cache notification arrives.
-            try? await Task.sleep(
-                nanoseconds: UInt64(TVArtworkLoader.negativeCacheTTL * 1_000_000_000)
-            )
+            try? await Task.sleep(nanoseconds: UInt64(TVArtworkLoader.negativeCacheTTL * 1_000_000_000))
             guard activeIdentity == identity,
                   artworkTaskIdentity == taskIdentity,
-                  image == nil,
-                  !Task.isCancelled else { return }
+                  image == nil || isStandIn, !Task.isCancelled else { return }
             retryRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
@@ -1666,7 +1665,7 @@ struct TVArtworkView: View {
         paletteKey: String,
         animationDiskKey: String,
         animationCandidateIsOriginal: Bool = false,
-        songScoped: Bool = false
+        songScoped: Bool = false, isStandIn: Bool = false
     ) async -> Bool {
         let maximumPixelSize = thumbnailPixels
         let decoded = await TVArtworkLoader.decodeThumbnail(
@@ -1675,7 +1674,7 @@ struct TVArtworkView: View {
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
         let rendered = UIImage(cgImage: decoded)
-        TVDecodedArtworkCache.shared.store(rendered, forKey: TVDecodedArtworkCache.shared.songDecodedKey(identity: identity, songID: songID, coverRef: coverRef, coverKey: coverKey, override: albumArtworkOverride, maxPixels: maximumPixelSize))
+        if !isStandIn { TVDecodedArtworkCache.shared.store(rendered, forKey: TVDecodedArtworkCache.shared.songDecodedKey(identity: identity, songID: songID, coverRef: coverRef, coverKey: coverKey, override: albumArtworkOverride, maxPixels: maximumPixelSize)) }
         image = rendered
         loadedIdentity = identity
         loadedArtworkAnimationDiskKey = animationDiskKey

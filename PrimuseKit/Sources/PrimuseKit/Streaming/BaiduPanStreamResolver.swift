@@ -151,48 +151,50 @@ public actor BaiduPanStreamResolver: StreamResolver {
     }
 
     private func getDlink(path: String, token: String) async throws -> String {
+        let (fsId, wasKept) = try await fileID(path: path, token: token, forceRefresh: false)
+        if let dlink = try await dlink(fsId: fsId, token: token) { return dlink }
+        // 同名文件换过内容,百度会给它新的 fs_id:留着的列表里那个要不到直链,重新列一次再要。
+        if wasKept {
+            let fresh = try await fileID(path: path, token: token, forceRefresh: true).fsId
+            if fresh != fsId, let dlink = try await dlink(fsId: fresh, token: token) { return dlink }
+        }
+        throw StreamResolveError.cannotBuildURL
+    }
+
+    /// 按名字找这个文件的 fs_id。`wasKept`:用的是留着的列表,没有当场去列。
+    private func fileID(path: String, token: String, forceRefresh: Bool) async throws -> (fsId: Int64, wasKept: Bool) {
         let rawDir = (path as NSString).deletingLastPathComponent
         let dir = rawDir.isEmpty ? "/" : rawDir
         let name = (path as NSString).lastPathComponent
-        let sourcePrefix = CloudResolverRequests.account?.source.id.prefix(8) ?? "?"
-        let (initialListing, cameFromCache) = try await cachedListEntries(in: dir, token: token, forceRefresh: false)
-        var listing = initialListing
-        var usedCache = cameFromCache
-        if listing.isEmpty {
+        func listed(refresh: Bool) async throws -> (listing: DirectoryListing, cameFromCache: Bool) {
+            let result = try await cachedListEntries(in: dir, token: token, forceRefresh: refresh)
             let nfcDir = dir.precomposedStringWithCanonicalMapping
-            if nfcDir != dir {
-                let nfcResult = try await cachedListEntries(in: nfcDir, token: token, forceRefresh: false)
-                listing = nfcResult.listing
-                usedCache = nfcResult.cameFromCache
-            }
+            guard result.listing.isEmpty, nfcDir != dir else { return result }
+            return try await cachedListEntries(in: nfcDir, token: token, forceRefresh: refresh)
         }
-        var resolvedFsId = Self.fsId(in: listing.entries, name: name)
-        if resolvedFsId == nil, usedCache {
-            listing = try await cachedListEntries(in: dir, token: token, forceRefresh: true).listing
-            if listing.isEmpty {
-                let nfcDir = dir.precomposedStringWithCanonicalMapping
-                if nfcDir != dir {
-                    listing = try await cachedListEntries(in: nfcDir, token: token, forceRefresh: true).listing
-                }
-            }
-            resolvedFsId = Self.fsId(in: listing.entries, name: name)
+        var found = try await listed(refresh: forceRefresh)
+        if Self.fsId(in: found.listing.entries, name: name) == nil, found.cameFromCache {
+            found = try await listed(refresh: true)
         }
-        guard let fsId = resolvedFsId else {
-            Self.log("⚠️ BaiduPanStreamResolver fsId miss source=\(sourcePrefix) dirEntries=\(listing.rawCount) nfcAdjusted=\(name.precomposedStringWithCanonicalMapping != name)")
+        guard let fsId = Self.fsId(in: found.listing.entries, name: name) else {
+            let sourcePrefix = CloudResolverRequests.account?.source.id.prefix(8) ?? "?"
+            Self.log("⚠️ BaiduPanStreamResolver fsId miss source=\(sourcePrefix) dirEntries=\(found.listing.rawCount) nfcAdjusted=\(name.precomposedStringWithCanonicalMapping != name)")
             throw StreamResolveError.cannotBuildURL
         }
+        return (fsId, found.cameFromCache)
+    }
 
+    private func dlink(fsId: Int64, token: String) async throws -> String? {
         let meta = try await callAPI(base: "\(Self.apiBase)/rest/2.0/xpan/multimedia", token: token, query: [
             URLQueryItem(name: "method", value: "filemetas"),
             URLQueryItem(name: "fsids", value: "[\(fsId)]"),
             URLQueryItem(name: "dlink", value: "1"),
         ])
-        guard let dlink = Self.dlink(in: meta) else {
-            let listCount = (meta["list"] as? [[String: Any]])?.count ?? 0
-            Self.log("⚠️ BaiduPanStreamResolver empty dlink source=\(sourcePrefix) fsId=\(fsId) listCount=\(listCount)")
-            throw StreamResolveError.cannotBuildURL
-        }
-        return dlink
+        if let dlink = Self.dlink(in: meta) { return dlink }
+        let sourcePrefix = CloudResolverRequests.account?.source.id.prefix(8) ?? "?"
+        let listCount = (meta["list"] as? [[String: Any]])?.count ?? 0
+        Self.log("⚠️ BaiduPanStreamResolver empty dlink source=\(sourcePrefix) fsId=\(fsId) listCount=\(listCount)")
+        return nil
     }
 
     private func cachedListEntries(
@@ -216,8 +218,17 @@ public actor BaiduPanStreamResolver: StreamResolver {
         if forceRefresh {
             directoryListings[key] = nil
             directoryListingOrder.removeAll { $0 == key }
-        } else if let inFlight = directoryListingTasks[key] {
-            return (try await CloudResolverRequests.wait(for: inFlight.task), true)
+        } else if let shared = directoryListingTasks[key] {
+            do { return (try await CloudResolverRequests.wait(for: shared.task), true) }
+            catch {
+                // 搭的是别人那一趟,它没列成不等于这一次也不成(比如那边换登录令牌失败):自己再列一次;
+                // 一起等的有人先重列了就等他那一趟。源的登录被作废时不拿旧凭据重来。
+                try Task.checkCancellation()
+                if shared.task.isCancelled { throw error }
+                if let retried = directoryListingTasks[key], retried.id != shared.id {
+                    return (try await CloudResolverRequests.wait(for: retried.task), true)
+                }
+            }
         }
         let taskID = UUID()
         let task = Task<DirectoryListing, Error> { [self] in

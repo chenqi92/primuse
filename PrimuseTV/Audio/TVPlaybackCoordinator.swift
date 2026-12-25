@@ -1377,6 +1377,8 @@ final class TVPlaybackCoordinator {
         }
 
         if await TVMetadataInspectionStore.shared.isCurrent(song) { return }
+        let readsOverInternet = TVPlaybackMetadataPolicy.sharesTheLineWithPlayback(source.type)
+        if readsOverInternet { try? await Task.sleep(for: TVPlaybackMetadataPolicy.pauseBeforeReading) }
 
         while !Task.isCancelled {
             guard let store,
@@ -1392,7 +1394,7 @@ final class TVPlaybackCoordinator {
             let result = await TVMetadataEnricher.enrich(
                 song: song,
                 sidecars: SidecarDirectoryIndex<TVDirEntry>([]),
-                using: pool
+                using: pool, timeoutSeconds: readsOverInternet ? 60 : 18
             )
             await pool.closeAll()
 
@@ -1424,22 +1426,17 @@ final class TVPlaybackCoordinator {
             case .cancelled:
                 return
             case .failed, .timedOut:
-                let failureCount = (playbackMetadataFailureCounts[identity] ?? 0) + 1
+                // 一分钟都没读完的网盘,这一首不再试:再试只会和正在缓冲的歌抢带宽。
+                let failureCount = readsOverInternet && result.status == .timedOut
+                    ? PlaybackMetadataBackfillPolicy.maximumAttemptsPerPlayback : (playbackMetadataFailureCounts[identity] ?? 0) + 1
                 playbackMetadataFailureCounts[identity] = failureCount
                 guard let delay = PlaybackMetadataBackfillPolicy.retryDelay(
                     afterFailedAttempt: failureCount
                 ) else {
-                    plog(
-                        "TV playback metadata read stopped after "
-                            + "\(failureCount) attempts for '\(song.title)'"
-                    )
+                    plog("TV playback metadata read stopped after \(failureCount) attempts for '\(song.title)'")
                     return
                 }
-                do {
-                    try await Task.sleep(for: .seconds(delay))
-                } catch {
-                    return
-                }
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             }
         }
     }

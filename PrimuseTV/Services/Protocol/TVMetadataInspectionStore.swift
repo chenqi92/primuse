@@ -7,6 +7,13 @@ enum TVPlaybackMetadataPolicy {
         type == .local || [.smb, .nfs, .ftp, .sftp].contains(type)
             || TVMetadataReaderPool.resolvedStreamTypes.contains(type)
     }
+
+    /// 这些网盘播放时读标签和音频走同一条外网:等歌先缓冲一会儿再读,读不完也不反复试。
+    static func sharesTheLineWithPlayback(_ type: MusicSourceType) -> Bool {
+        [.baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .drime, .pan115, .pan123, .guangya, .pcloud, .s3].contains(type)
+    }
+
+    static let pauseBeforeReading: Duration = .seconds(12)
 }
 
 actor TVMetadataInspectionStore {
