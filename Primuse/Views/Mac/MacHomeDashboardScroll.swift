@@ -50,7 +50,7 @@ struct MacHomeDashboardScroll<Content: View>: View {
                         .frame(width: 0, height: 0)
                 )
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical) {
                     // 间距随实际内容一起出现，避免含空分支的区块在滚动后多算一份栈间距。
                     LazyVStack(alignment: .leading, spacing: 0) {
                         content
@@ -138,7 +138,6 @@ private struct MacHomeSectionListTableConfigurator: NSViewRepresentable {
             sv.hasHorizontalScroller = false
             sv.verticalScroller?.isHidden = true
             sv.horizontalScroller?.isHidden = true
-            sv.scrollerStyle = .overlay
             sv.autohidesScrollers = true
             sv.automaticallyAdjustsContentInsets = false
             sv.contentInsets = NSEdgeInsetsZero

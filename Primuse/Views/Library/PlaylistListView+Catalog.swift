@@ -169,15 +169,64 @@ extension PlaylistShareTargets {
         let version = library.playlistContentVersion
         let entry = entries[playlist.id]
         if entry?.version != version, building[playlist.id] != version {
+            if entry == nil,
+               let firstSong = library.songSummary(forPlaylist: playlist.id).first,
+               let source = sourcesStore.source(id: firstSong.sourceID),
+               !ServerMediaShareTargetPolicy.supports(source.type) {
+                return nil
+            }
             building[playlist.id] = version
-            Task { @MainActor [weak self, weak library, weak sourcesStore] in
-                guard let self, let library, let sourcesStore, self.building[playlist.id] == version else { return }
-                let target = Self.make(for: playlist, library: library, sourcesStore: sourcesStore)
-                self.building[playlist.id] = nil
-                self.entries[playlist.id] = Entry(version: version, target: target)
+            let playlistID = playlist.id
+            Task { [weak self, weak library, weak sourcesStore] in
+                guard let self, let library, let sourcesStore else { return }
+                guard await MainActor.run(body: { self.building[playlistID] == version }) else { return }
+                let target = await Self.makeOffMainActor(for: playlist, library: library, sourcesStore: sourcesStore)
+                await MainActor.run {
+                    guard self.building[playlistID] == version else { return }
+                    self.building[playlistID] = nil
+                    self.entries[playlistID] = Entry(version: version, target: target)
+                }
             }
         }
         return entry?.target
+    }
+
+    /// 在曲库目录读取队列与后台任务上构造歌单分享目标，避免在 `@MainActor` 同步读取整张歌单 SQLite 记录。
+    static func makeOffMainActor(
+        for playlist: Playlist,
+        library: MusicLibrary,
+        sourcesStore: SourcesStore
+    ) async -> ServerMediaShareTarget? {
+        guard let firstSong = library.songSummary(forPlaylist: playlist.id).first,
+              let source = sourcesStore.source(id: firstSong.sourceID),
+              ServerMediaShareTargetPolicy.supports(source.type) else { return nil }
+        let rawIDs = library.songIDs(forPlaylist: playlist.id)
+        guard !rawIDs.isEmpty else { return nil }
+        let boundedIDs = rawIDs.count > LibraryScale.maxMaterializedRows
+            ? Array(rawIDs.prefix(LibraryScale.maxMaterializedRows))
+            : rawIDs
+        let title = playlist.name
+        if let reader = library.readableCatalogReader {
+            return try? await reader.read { catalog in
+                let songs = try catalog.songs(ids: boundedIDs, scope: .visible)
+                return try ServerMediaShareTargetPolicy.makeTarget(
+                    kind: .playlist,
+                    title: title,
+                    songs: songs,
+                    source: source
+                )
+            }
+        }
+        guard library.isReady else { return nil }
+        let songs = boundedIDs.compactMap { library.visibleSong(id: $0) }
+        return await Task.detached(priority: .utility) {
+            try? ServerMediaShareTargetPolicy.makeTarget(
+                kind: .playlist,
+                title: title,
+                songs: songs,
+                source: source
+            )
+        }.value
     }
 
     /// 长按菜单跟着每一行一起求值: 先只看第一首歌的源能不能这样分享, 能的才取出

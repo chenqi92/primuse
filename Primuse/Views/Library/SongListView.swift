@@ -2481,7 +2481,7 @@ struct SongListView: View {
             showsHeader: tableLayout.showsHeader, columns: columns, columnWidths: columnWidths,
             sortOrder: sortOrder.libraryOrder, currentSongID: player.currentSong?.id,
             locatedSongID: songLocation.highlightedSongID, selectionIsActive: selection.isActive,
-            selectionRevision: selection.isActive ? selection.selectionRevision : 0, locale: locale,
+            selectionRevision: selection.selectionRevision, locale: locale,
             playCountsBySongID: songPlays.counts, ratingsBySongID: ratingsBySongID, ratingSortOrder: macRatingSortOrder,
             onSortByRating: { macRatingSortOrder = macRatingSortOrder?.toggled ?? .descending },
             isSongDownloaded: { downloadedIDs.contains($0) },
@@ -2498,6 +2498,7 @@ struct SongListView: View {
             },
             enablesMetadataLinks: tableLayout.enablesMetadataLinks,
             onOpenArtist: { MacSongTableNavigation.openArtist(for: $0, in: library) },
+            onOpenNamedArtist: { MacSongTableNavigation.openArtist(named: $1, index: $2, for: $0, in: library) },
             onOpenAlbum: { MacSongTableNavigation.openAlbum(for: $0, in: library) },
             buildContextMenu: { buildMacSongContextMenu(for: $0) },
             onScrollInteractionChanged: { updateListInteraction(for: $0 ? .interacting : .idle) },
@@ -2778,11 +2779,11 @@ struct SongListView: View {
                     songFilter = .all
                 }
 
-                ForEach(sourcesStore.allSources.prefix(5), id: \.id) { source in
+                ForEach(sourcesStore.allSources, id: \.id) { source in
                     let count = showsCatalogList
                         ? catalogList.songCount(forSourceID: source.id)
                         : listCache.songCount(forSourceID: source.id)
-                    if count > 0 {
+                    if count > 0 || selectedSourceID == source.id {
                         sourceChip(title: source.name, count: count,
                                    color: sourceColor(source),
                                    active: selectedSourceID == source.id && effectiveSongFilter == .all) {
@@ -2795,6 +2796,7 @@ struct SongListView: View {
             }
             .padding(.vertical, 1)
         }
+        .pmEnableHorizontalDragScroll()
         .pmStopsAtVerticalBar()
     }
 
@@ -3048,24 +3050,19 @@ struct SongListView: View {
     }
 
     private func buildMacSongContextMenu(for song: Song) -> NSMenu {
-        MacSongContextMenuBuilder.buildMenu(
-            for: song,
-            library: library,
-            player: player,
-            sourceManager: sourceManager,
-            sourcesStore: sourcesStore,
-            backfill: backfill,
+        MacUnifiedSongNSMenu.build(
+            for: song, library: library, player: player, sourceManager: sourceManager,
+            sourcesStore: sourcesStore, backfill: backfill, selection: selection,
             actions: MacSongContextMenuActions(
-                play: { playSong($0) },
-                showInfo: { showSongInfo(for: $0) },
-                scrape: { openScrapeWindow(for: $0) },
-                editTags: { editTags(for: $0) },
+                play: { playSong($0) }, showInfo: { showSongInfo(for: $0) },
+                scrape: { openScrapeWindow(for: $0) }, editTags: { editTags(for: $0) },
                 editLyrics: { contextSongAction = SongRowActionRequest(song: $0, action: .editLyrics) },
                 addToPlaylist: { addToPlaylist($0) },
                 rereadTags: { contextSongAction = SongRowActionRequest(song: $0, action: .rereadTags) },
                 openPlaybackRange: { contextPlaybackRangeRequest = .init(song: $0, purpose: $1) },
                 share: { contextShareSong = $0 }
-            )
+            ),
+            onSimilar: { contextSongAction = SongRowActionRequest(song: $0, action: .similar) }
         )
     }
 

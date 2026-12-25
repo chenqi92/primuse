@@ -94,41 +94,24 @@ struct SpokenWordLibrarySnapshot: Sendable {
     }
 
     private init(
-        entriesByID: [String: Entry],
-        inProgress: [(SpokenWordBook, [Song])],
-        nowListening: Entry?,
-        shelf: [Entry],
-        finished: [Entry],
-        archived: [Entry],
-        isPrepared: Bool,
-        active: [Entry]
+        entriesByID: [String: Entry], inProgress: [(SpokenWordBook, [Song])], nowListening: Entry?,
+        shelf: [Entry], finished: [Entry], archived: [Entry], isPrepared: Bool, active: [Entry]
     ) {
-        self.entriesByID = entriesByID
-        self.inProgress = inProgress
-        self.nowListening = nowListening
-        self.shelf = shelf
-        self.finished = finished
-        self.archived = archived
-        self.isPrepared = isPrepared
-        self.active = active
+        self.entriesByID = entriesByID; self.inProgress = inProgress; self.nowListening = nowListening
+        self.shelf = shelf; self.finished = finished; self.archived = archived
+        self.isPrepared = isPrepared; self.active = active
     }
 
-    /// 正在放(含暂停)的那本书算「在听」,哪怕它还没记下进度、或是听完了在重听(#349)。只看存下的进度时,
-    /// 刚点开的那章要听满一阵才记进度,切走的那章却当场记一笔,「在听」就一直停在上一本书、上一章。
-    /// 原来的那本回到书架里它原来的位置。归档的书照旧不进来。
+    /// 正在放(含暂停)的那本书算「在听」,哪怕它还没记下进度、或是听完了在重听(#349)。
     func listening(to playingBookID: String?) -> SpokenWordLibrarySnapshot {
         guard let playingBookID, playingBookID != nowListening?.id,
               let playing = entriesByID[playingBookID],
               !archived.contains(where: { $0.id == playingBookID }) else { return self }
         return SpokenWordLibrarySnapshot(
-            entriesByID: entriesByID,
-            inProgress: inProgress,
-            nowListening: playing,
+            entriesByID: entriesByID, inProgress: inProgress, nowListening: playing,
             shelf: active.filter { !$0.book.isFinished && $0.id != playingBookID },
             finished: finished.filter { $0.id != playingBookID },
-            archived: archived,
-            isPrepared: isPrepared,
-            active: active
+            archived: archived, isPrepared: isPrepared, active: active
         )
     }
 }
@@ -422,17 +405,8 @@ enum SpokenWordShelfOrder {
     }
 }
 
-/// The audiobooks, 评书/相声 series, radio dramas and lectures in the library,
-/// as a bookshelf.
-///
-/// They are kept out of the songs, albums and artists surfaces — one book is a
-/// single item that buries a music library — and listed here instead. Items
-/// that share an album form one book, so a 200-episode series is one cover
-/// with its own progress rather than 200 rows.
-///
-/// Three parts: the book being listened to as a large "now listening" card
-/// with one Continue button, the unfinished books as a cover grid, and the
-/// finished ones folded away underneath.
+/// The audiobooks, 评书/相声 series, radio dramas and lectures in the library, as a bookshelf.
+/// Kept out of songs/albums/artists surfaces; items sharing an album form one book with its own progress.
 struct SpokenWordLibraryView: View {
     @Environment(MusicLibrary.self) private var library
     @State private var showsHomeSpotlight = false
@@ -641,6 +615,9 @@ struct SpokenWordShelfContent: View {
     @AppStorage("spokenWord.shelf.expandsArchived") private var expandsArchived = false
     @AppStorage("spokenWord.shelf.layout") private var layout = SpokenWordShelfLayout.bookshelf
     @AppStorage("spokenWord.shelf.order") private var savedOrder = ""
+    #if os(macOS)
+    @AppStorage(SpokenWordShelfSortOrder.storageKey) private var macSortOrderRawValue = SpokenWordShelfSortOrder.custom.rawValue
+    #endif
     @AppStorage(HomeSectionLayoutConfiguration.storageKey) private var homeLayoutRawValue = ""
     @AppStorage(HomeCoverSize.legacyStorageKey) private var legacyCoverSize: HomeCoverSize = .large
     #if !os(macOS)
@@ -844,7 +821,12 @@ struct SpokenWordShelfContent: View {
                                 #endif
                         } else {
                             #if os(macOS)
-                            macLayoutToggle
+                            HStack(spacing: 8) {
+                                if shelf.count + finished.count + archived.count > 1 {
+                                    SpokenWordMacSortMenu(rawValue: $macSortOrderRawValue)
+                                }
+                                macLayoutToggle
+                            }
                             #else
                             HStack(spacing: 0) {
                                 if shelf.count + finished.count + archived.count > 1 {
@@ -1029,9 +1011,14 @@ struct SpokenWordShelfContent: View {
     }
 
     private func ordered(_ entries: [SpokenWordLibrarySnapshot.Entry], preferred: [String]) -> [SpokenWordLibrarySnapshot.Entry] {
-        guard !preferred.isEmpty else { return entries }
-        return SpokenWordShelfOrder.orderedIDs(entries.map(\.id), preferred: preferred)
-            .compactMap { snapshot.entriesByID[$0] }
+        let base = preferred.isEmpty
+            ? entries
+            : SpokenWordShelfOrder.orderedIDs(entries.map(\.id), preferred: preferred).compactMap { snapshot.entriesByID[$0] }
+        #if os(macOS)
+        return SpokenWordShelfSortOrder.resolved(macSortOrderRawValue).sort(base)
+        #else
+        return base
+        #endif
     }
 
     private func moveBook(_ id: String, onto target: String, entries: [SpokenWordLibrarySnapshot.Entry]) -> Bool {
@@ -1043,6 +1030,9 @@ struct SpokenWordShelfContent: View {
             preferred: SpokenWordShelfOrder.decode(savedOrder), allIDs: allIDs
         ) else { return false }
         savedOrder = SpokenWordShelfOrder.encode(moved)
+        #if os(macOS)
+        macSortOrderRawValue = SpokenWordShelfSortOrder.custom.rawValue
+        #endif
         return true
     }
 

@@ -125,7 +125,9 @@ struct MacSongNativeTableConfig {
     let onSort: @MainActor (LibrarySongSortCriterion) -> Void
     var enablesMetadataLinks: Bool = false
     var onOpenArtist: (@MainActor (Song) -> Void)? = nil
+    var onOpenNamedArtist: (@MainActor (Song, String, Int) -> Void)? = nil
     var onOpenAlbum: (@MainActor (Song) -> Void)? = nil
+    var onDeleteSelection: (@MainActor () -> Bool)? = nil
     let buildContextMenu: @MainActor (Song) -> NSMenu
     let onScrollInteractionChanged: @MainActor (Bool) -> Void
     let onLocateRevealed: @MainActor (String, UUID?) -> Void

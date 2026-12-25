@@ -367,6 +367,13 @@ extension SearchView {
     }
 
     #if os(macOS)
+    nonisolated static let serverAlbumCardWidth: CGFloat = 132
+    nonisolated static let serverAlbumCardSpacing: CGFloat = 14
+
+    nonisolated static func serverAlbumFitCount(forWidth width: CGFloat) -> Int {
+        max(1, Int((max(0, width) + serverAlbumCardSpacing) / (serverAlbumCardWidth + serverAlbumCardSpacing)))
+    }
+
     @ViewBuilder
     func macServerSearchBlock(width: CGFloat, besideTopMatch: Bool) -> some View {
         let hits = visibleServerSearchHits
@@ -378,11 +385,12 @@ extension SearchView {
             besideTopMatch: besideTopMatch
         )
         let shown = Array(hits.prefix(limit))
+        let albumFits = Self.serverAlbumFitCount(forWidth: width)
         VStack(alignment: .leading, spacing: 10) {
             macBlockHeader(
                 "search_section_server",
                 systemImage: "server.rack",
-                seeAll: (hits.count > shown.count || albums.count > 4) ? .serverSearch : nil
+                seeAll: (hits.count > shown.count || albums.count > albumFits) ? .serverSearch : nil
             )
             if !serverSearchActive, canOfferInlineServerSearch {
                 macServerSearchEnableCard
@@ -486,9 +494,9 @@ extension SearchView {
     }
 
     private func macServerSearchAlbumRow(_ albums: [ServerSearchAlbumHit], width: CGFloat, showsAll: Bool) -> some View {
-        let cardWidth: CGFloat = 132
-        let spacing: CGFloat = 14
-        let fits = max(1, Int((width + spacing) / (cardWidth + spacing)))
+        let cardWidth = Self.serverAlbumCardWidth
+        let spacing = Self.serverAlbumCardSpacing
+        let fits = Self.serverAlbumFitCount(forWidth: width)
         let shown = showsAll ? albums : Array(albums.prefix(fits))
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: spacing) {

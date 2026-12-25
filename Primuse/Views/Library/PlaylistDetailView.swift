@@ -1615,7 +1615,7 @@ struct PlaylistDetailView: View {
     private var macPlaylistDetail: some View {
         GeometryReader { geometry in
             let table = macTableRows()
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     MacLibraryHeader(
                         eyebrow: "server_share_kind_playlist",
@@ -1635,7 +1635,7 @@ struct PlaylistDetailView: View {
                         onShuffle: {
                             playAll(shuffled: true)
                         },
-                        moreMenu: playlistMoreMenu,
+                        makeMoreMenu: { playlistMoreMenu },
                         favorite: playlistFavorite
                     )
 
@@ -1742,37 +1742,6 @@ struct PlaylistDetailView: View {
             return owner?.name ?? String(localized: "playlist_kind_server_mirror")
         }
         return String(localized: "tab_playlists")
-    }
-
-    @ViewBuilder
-    private var macPlaylistRuleCard: some View {
-        if playlist.id != MusicLibrary.likedSongsPlaylistID,
-           allowsManualMembership {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(PMColor.brand)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("tab_playlists")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text(verbatim: "\(LibraryCountText.songs(library.songCount(forPlaylist: playlist.id))) · \(String(localized: "playlist_reorder")) / M3U8 / JSON / CSV")
-                        .font(.system(size: 12))
-                        .foregroundStyle(PMColor.textMuted)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button { beginSongReordering() } label: {
-                    Text("playlist_reorder")
-                        .macControlChrome()
-                }
-                .buttonStyle(.plain)
-                .macControlTier(.toolbar)
-                .disabled(displayEntries.count < 2)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .pmGlass(cornerRadius: PMRadius.m10)
-        }
     }
 
     /// 设计稿 PlaylistDetail: header(含"更多"菜单) 之下直接是一行 "歌曲" 小标题 +
@@ -2069,7 +2038,18 @@ struct PlaylistDetailView: View {
                                     .contextMenu {
                                         // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
                                         SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
-                                            macSongContextMenu(for: song, isPinned: rowPinned)
+                                            MacSongContextMenuContent(
+                                                song: song,
+                                                selection: selection,
+                                                onPlay: { playSong($0) },
+                                                onPerformAction: { macSongAction = SongRowActionRequest(song: $0, action: $1) },
+                                                pinState: rowPinned,
+                                                onTogglePin: { target, shouldPin in
+                                                    if shouldPin { pinSongs([target.id]) } else { unpinSongs([target.id]) }
+                                                },
+                                                onRemoveFromPlaylist: canRemove(library.song(id: song.id) ?? song)
+                                                    ? { removeSongs([$0]) } : nil
+                                            )
                                         }
                                     }
                             case .pending(let pending):
@@ -2136,11 +2116,13 @@ struct PlaylistDetailView: View {
                 alignment: selection.isActive ? .center : .leading
             )
 
-            MacPlaylistSongCells(
+            MacSongTableRowCells(
                 song: song,
                 isEmphasized: isCurrent,
-                enablesLinks: tableLayout.enablesMetadataLinks && !selection.isActive,
+                enablesMetadataLinks: tableLayout.enablesMetadataLinks,
+                isSelectionActive: selection.isActive,
                 liked: library.isLiked(songID: song.id),
+                disliked: library.isDisliked(songID: song.id),
                 plays: playCount,
                 rating: rating,
                 artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
@@ -2158,119 +2140,6 @@ struct PlaylistDetailView: View {
         .macSongScrollingRowSurface(selected: isCurrent)
         .onTapGesture { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { selectableSongIDs }) { playSong(song) } }
         .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func macSongContextMenu(for song: Song, isPinned: Bool?) -> some View {
-        let latest = library.song(id: song.id) ?? song
-        Section {
-            Button {
-                playSong(latest)
-            } label: {
-                Label(String(localized: "play"), systemImage: "play.fill")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.insertNextInQueue([latest])
-            } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.appendToQueue([latest])
-            } label: {
-                Label(String(localized: "add_to_queue"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-        }
-
-        Section {
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .info)
-            } label: {
-                Label(String(localized: "song_info"), systemImage: "info.circle")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            SongCopyTitleButton(song: latest)
-
-            MacSongMetadataMenuItems(song: latest) { action in
-                macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
-            }
-
-            MacPlaylistQuickAddMenuContent(song: latest) {
-                macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            }
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .similar)
-            } label: {
-                Label(String(localized: "similar_songs"), systemImage: "sparkles")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-
-        if latest.sourceID != AppleMusicLibraryService.systemSourceID {
-            Section {
-                SongOfflineActionButtons(
-                    song: latest,
-                    snapshot: sourceManager.offlineAudioSnapshotEntry(for: latest).snapshot
-                )
-                .task(id: latest.id) {
-                    await sourceManager.ensureOfflineAudioSnapshot(for: latest)
-                }
-            }
-        }
-
-        Section {
-            SongFeedbackMenuButtons(songID: latest.id)
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .share)
-            } label: {
-                Label(String(localized: "share"), systemImage: "square.and.arrow.up")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            if !selection.isActive {
-                Button {
-                    selection.activate(seed: latest.id)
-                } label: {
-                    Label("batch_select", systemImage: "checkmark.circle")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-
-            if isPinned == true {
-                Button {
-                    unpinSongs([latest.id])
-                } label: {
-                    Label("playlist_unpin", systemImage: "pin.slash")
-                        .labelStyle(.titleAndIcon)
-                }
-            } else if isPinned == false {
-                Button {
-                    pinSongs([latest.id])
-                } label: {
-                    Label("radio_manage_pin_top", systemImage: "arrow.up.to.line")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-
-            if canRemove(latest) {
-                Button(role: .destructive) {
-                    removeSongs([latest])
-                } label: {
-                    Label("remove_from_playlist", systemImage: "trash")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-        }
     }
 
     private struct MacPlaylistSelectionIndexCell: View {

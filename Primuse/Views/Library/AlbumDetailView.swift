@@ -985,7 +985,7 @@ struct AlbumDetailView: View {
             let rowHeight = tableLayout.rowDensity.rowHeight
             let table = macTableRowsCache.rows(albumID: album.id, songs: loadedSongs.loadedKey, songCount: songs.count,
                                                completion: appleMusicCompletion, rowHeight: rowHeight) { discSections.map { ($0.number, $0.title, $0.songs) } }
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     MacLibraryHeader(
                         eyebrow: "album_label",
@@ -1004,7 +1004,7 @@ struct AlbumDetailView: View {
                         canPlay: !albumSongs.filteredPlayable().isEmpty,
                         onPlay: { playAll() },
                         onShuffle: shuffleAll,
-                        moreMenu: albumMoreMenu,
+                        makeMoreMenu: { albumMoreMenu },
                         favorite: isCatalogAlbum ? nil : albumFavorite,
                         synopsis: isCatalogAlbum ? nil : AnyView(LibraryInsightSynopsis(
                             subject: insightIdentity,
@@ -1279,7 +1279,14 @@ struct AlbumDetailView: View {
                             orderedIDs: { orderedSongIDs }, defaultAction: { playSong(song) }
                         )
                         .contextMenu {
-                            SongSelectionAwareContextMenu(selection: selection, songID: song.id) { macTrackContextMenu(for: song) }
+                            SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+                                MacSongContextMenuContent(
+                                    song: song,
+                                    selection: selection,
+                                    onPlay: { playSong($0) },
+                                    onPerformAction: { macSongAction = SongRowActionRequest(song: $0, action: $1) }
+                                )
+                            }
                         }
                 }
             }
@@ -1317,101 +1324,6 @@ struct AlbumDetailView: View {
 
         Section {
             SongCopyTitleButton(song: song)
-        }
-    }
-
-    @ViewBuilder
-    private func macTrackContextMenu(for song: Song) -> some View {
-        let latest = library.song(id: song.id) ?? song
-        Section {
-            Button {
-                playSong(latest)
-            } label: {
-                Label(String(localized: "play"), systemImage: "play.fill")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.insertNextInQueue([latest])
-            } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.appendToQueue([latest])
-            } label: {
-                Label(String(localized: "add_to_queue"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-        }
-
-        Section {
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .info)
-            } label: {
-                Label(String(localized: "song_info"), systemImage: "info.circle")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            SongCopyTitleButton(song: latest)
-
-            MacSongMetadataMenuItems(song: latest) { action in
-                macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
-            }
-
-            MacPlaylistQuickAddMenuContent(song: latest) {
-                macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            }
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .similar)
-            } label: {
-                Label(String(localized: "similar_songs"), systemImage: "sparkles")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            ListeningKindMoveButtons(current: SpokenWordStore.shared.kind(for: latest)) { kind in
-                SpokenWordStore.shared.move([library.song(id: song.id) ?? latest], to: kind)
-                library.refreshContentClassification()
-            }
-
-            SongShuffleLinkMenu(songID: latest.id)
-        }
-
-        if latest.sourceID != AppleMusicLibraryService.systemSourceID {
-            Section {
-                SongOfflineActionButtons(
-                    song: latest,
-                    snapshot: sourceManager.offlineAudioSnapshotEntry(for: latest).snapshot
-                )
-                .task(id: latest.id) {
-                    await sourceManager.ensureOfflineAudioSnapshot(for: latest)
-                }
-            }
-        }
-
-        Section {
-            SongFeedbackMenuButtons(songID: latest.id)
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .share)
-            } label: {
-                Label(String(localized: "share"), systemImage: "square.and.arrow.up")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            if !selection.isActive {
-                Button {
-                    selection.activate(seed: latest.id)
-                } label: {
-                    Label(String(localized: "batch_select"), systemImage: "checkmark.circle")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
         }
     }
 

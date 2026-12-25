@@ -579,7 +579,7 @@ struct ArtistAllSongsView: View {
             currentSongID: player.currentSong?.id,
             locatedSongID: songLocation.highlightedSongID,
             selectionIsActive: selection.isActive,
-            selectionRevision: selection.isActive ? selection.selectionRevision : 0,
+            selectionRevision: selection.selectionRevision,
             locale: locale,
             playCountsBySongID: playCounts,
             isSongDownloaded: { downloadedSongIDs.contains($0) },
@@ -616,6 +616,15 @@ struct ArtistAllSongsView: View {
                     MacSongTableNavigation.openArtist(target)
                 }
             },
+            onOpenNamedArtist: { song, name, index in
+                guard let target = MacSongTableNavigation.targetArtist(named: name, index: index, for: song, in: library) else { return }
+                if target.id == artist.id {
+                    selection.deactivate()
+                    if let onMacInlineBack { onMacInlineBack() } else { dismiss() }
+                } else {
+                    MacSongTableNavigation.openArtist(target)
+                }
+            },
             onOpenAlbum: { song in
                 MacSongTableNavigation.openAlbum(for: song, in: library)
             },
@@ -626,13 +635,14 @@ struct ArtistAllSongsView: View {
     }
 
     private func buildMacContextMenu(for song: Song, in rows: [Song]) -> NSMenu {
-        MacSongContextMenuBuilder.buildMenu(
+        MacUnifiedSongNSMenu.build(
             for: song,
             library: library,
             player: player,
             sourceManager: sourceManager,
             sourcesStore: sourcesStore,
             backfill: backfill,
+            selection: selection,
             actions: MacSongContextMenuActions(
                 play: { playSong($0, in: rows) },
                 showInfo: { macSongAction = SongRowActionRequest(song: $0, action: .info) },
@@ -643,7 +653,8 @@ struct ArtistAllSongsView: View {
                 rereadTags: { macSongAction = SongRowActionRequest(song: $0, action: .rereadTags) },
                 openPlaybackRange: { playbackRangeRequest = .init(song: $0, purpose: $1) },
                 share: { macSongAction = SongRowActionRequest(song: $0, action: .share) }
-            )
+            ),
+            onSimilar: { macSongAction = SongRowActionRequest(song: $0, action: .similar) }
         )
     }
     #endif
@@ -664,6 +675,20 @@ extension ArtistAlbumsGrid {
             return String(year)
         }
         return LibraryCountText.songs(album.songCount)
+    }
+}
+
+extension ArtistDetailView {
+    @MainActor
+    static func makeFavoriteToggle(
+        artistName: String,
+        favorites: LibraryFavoritesStore = .shared
+    ) -> LibraryDetailFavoriteToggle {
+        let isLiked = favorites.isLiked(artistNamed: artistName)
+        return LibraryDetailFavoriteToggle(isLiked: isLiked) {
+            PMHaptics.likeToggled(isLiked: !isLiked)
+            favorites.toggle(artistNamed: artistName)
+        }
     }
 }
 

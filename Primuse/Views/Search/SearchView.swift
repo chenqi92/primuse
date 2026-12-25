@@ -1764,18 +1764,11 @@ struct SearchView: View {
 
     private func macSearchSongContextMenu(for song: PrimuseKit.Song, onPlay: @escaping () -> Void) -> some View {
         SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
-            MacSearchSongSingleContextMenu(
-                song: song,
-                selection: selection,
-                onPlay: onPlay,
-                onShowInLibrary: { onShowInLibrary(song) },
-                onAddToPlaylist: { latest in
-                    songsToAddToPlaylist = [latest]
-                    showsAddToPlaylist = true
-                },
-                onMetadataAction: { latest, action in
-                    macSongAction = SongRowActionRequest(song: latest, action: action)
-                }
+            MacSongContextMenuContent(
+                song: song, selection: selection, onPlay: { _ in onPlay() },
+                onShowInLibrary: { onShowInLibrary($0) },
+                onAddToPlaylist: { songsToAddToPlaylist = [$0]; showsAddToPlaylist = true },
+                onPerformAction: { macSongAction = SongRowActionRequest(song: $0, action: $1) }
             )
         }
     }
@@ -1889,7 +1882,7 @@ struct SearchView: View {
     }
 
     private var macRecentSearchView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 24) {
                 if recentSearches.isEmpty {
                     // 没搜过时只留一行说明, 像其他页标题下的副标题。原来套着卡片摆在「最近搜索」
@@ -1948,7 +1941,7 @@ struct SearchView: View {
     /// 排法见 `SearchResultPageLayout`, 「全选」圈的歌也按同一份计划取。
     private var macAllSearchResultsView: some View {
         let model = macAllResultsModel
-        return ScrollView(.vertical, showsIndicators: false) {
+        return ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 30) {
                 if showsSpace(.music) {
                     macTopRow(model)
@@ -2789,7 +2782,7 @@ struct SearchView: View {
     }
 
     private var macFilteredSearchResultsView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             Group {
                 switch macResultFilter {
                 case .songs:
@@ -2836,7 +2829,7 @@ struct SearchView: View {
 
     /// 「电台」「有声」这两段: 命中全部列出。
     private var macSpaceResultsView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 30) {
                 if effectiveSpaceScope == .radio {
                     macRadioBlock(showsAll: true)
@@ -3068,12 +3061,15 @@ struct SearchView: View {
         }
     }
 
+    @ViewBuilder
     private var macRecentSearchInlineSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            macSectionLabel("recent_searches")
-            MacSearchFlowLayout(spacing: 8, rowSpacing: 8) {
-                ForEach(recentSearches.prefix(8), id: \.self) { query in
-                    macRecentSearchChip(query)
+        if !recentSearches.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                macSectionLabel("recent_searches")
+                MacSearchFlowLayout(spacing: 8, rowSpacing: 8) {
+                    ForEach(recentSearches.prefix(8), id: \.self) { query in
+                        macRecentSearchChip(query)
+                    }
                 }
             }
         }

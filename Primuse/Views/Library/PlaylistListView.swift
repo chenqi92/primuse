@@ -988,7 +988,7 @@ struct PlaylistListView: View {
 
     private var macBrowseBody: some View {
         let sections = pageSections
-        return ScrollView(.vertical, showsIndicators: false) {
+        return ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 18) {
                 macPageHeader
 

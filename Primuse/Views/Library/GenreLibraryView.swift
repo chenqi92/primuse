@@ -213,7 +213,7 @@ struct GenreLibraryView: View {
                         Spacer(minLength: 0)
                             .accessibilityHidden(true)
                     } else {
-                        ScrollView(.vertical, showsIndicators: false) {
+                        ScrollView(.vertical) {
                             LazyVStack(spacing: 2) {
                                 ForEach(genres) { genre in
                                     macGenreRow(genre, selected: genre.id == selectedGenre?.id)

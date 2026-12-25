@@ -274,13 +274,21 @@ struct SearchResultLayoutEditor: View {
     private var macBody: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("search_layout_title")
-                .font(.headline)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(PMColor.text)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("search_behavior").font(.subheadline.weight(.semibold))
+                Text("search_behavior")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(PMColor.textFaint)
                 behaviorPicker
             }
-            Text("search_layout_order_visibility").font(.subheadline.weight(.semibold))
+
+            Divider()
+
+            Text("search_layout_order_visibility")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(PMColor.textFaint)
             VStack(spacing: 2) {
                 ForEach(Array(displayed.enumerated()), id: \.element) { index, section in
                     HStack(spacing: 8) {
@@ -297,8 +305,11 @@ struct SearchResultLayoutEditor: View {
                             move(from: IndexSet(integer: index), to: index - 1)
                         } label: {
                             Image(systemName: "chevron.up")
-                                .frame(width: 18, height: 18)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
                         .disabled(index == 0)
                         .accessibilityLabel(Text("search_layout_move_up"))
 
@@ -306,26 +317,37 @@ struct SearchResultLayoutEditor: View {
                             move(from: IndexSet(integer: index), to: index + 2)
                         } label: {
                             Image(systemName: "chevron.down")
-                                .frame(width: 18, height: 18)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
                         .disabled(index == displayed.count - 1)
                         .accessibilityLabel(Text("search_layout_move_down"))
                     }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3)
                 }
             }
 
             Text("search_layout_footer")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(PMColor.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Button("search_layout_restore_default", action: restoreDefaults)
-                .disabled(isDefault)
+            Divider()
+
+            HStack {
+                Spacer(minLength: 0)
+                Button("search_layout_restore_default", action: restoreDefaults)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isDefault)
+            }
         }
+        .font(.system(size: 11.5))
         .padding(16)
         .frame(width: 320)
+        .background(PMColor.bg)
     }
     #endif
 
