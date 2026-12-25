@@ -123,7 +123,7 @@ extension AudioPlayerService {
             sleepStopAfterSongID = nil
             transition.shouldCancelPreparation = true
             cancelGaplessTasks()
-            stopAtTrackEnd()
+            stopAtTrackEnd(asAsked: true)
             return
         }
         // 播完要停、A-B 循环中:不接下一首,交给曲终处理。

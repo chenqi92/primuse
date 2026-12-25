@@ -927,11 +927,7 @@ struct SongRowView: View {
 
             if shown.contains(.radio), song.isPlayable {
                 Button {
-                    let seed = song
-                    Task { @MainActor in
-                        let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
-                        await radio?.play(on: player)
-                    }
+                    SongRadioStarter.shared.start(from: song, in: library, on: player)
                 } label: {
                     Label(String(localized: "start_song_radio"), systemImage: "dot.radiowaves.left.and.right")
                 }
@@ -1843,9 +1839,10 @@ struct SimilarSongsSheet: View {
     @State private var results: [MusicDiscoveryResult] = []
     @State private var resultsLoaded: Bool = false
 
-    /// 点"歌曲电台"时要等 Last.fm(最多几秒)再加一次全库扫描, 给按钮一个
-    /// loading 态, 让 spinner 先上屏。
-    @State private var isBuildingRadio: Bool = false
+    /// 点"歌曲电台"要等服务器和 Last.fm, 头一次可能几十秒: 按钮上转圈, 再点一下就不等了。
+    private let radio = SongRadioStarter.shared
+    /// 电台没生成起来的原因。底部的提示条被这一页挡着, 写在按钮下面。
+    @State private var radioFailure: String?
 
     var body: some View {
         NavigationStack {
@@ -1858,13 +1855,16 @@ struct SimilarSongsSheet: View {
                         } label: {
                             HStack {
                                 Label(String(localized: "start_song_radio"), systemImage: "dot.radiowaves.left.and.right")
-                                if isBuildingRadio {
+                                if radio.isBuilding(from: seed) {
                                     Spacer()
                                     ProgressView().controlSize(.small)
+                                    Text("cancel").foregroundStyle(.secondary)
                                 }
                             }
                         }
-                        .disabled(isBuildingRadio)
+                        if let radioFailure {
+                            Text(verbatim: radioFailure).font(.footnote).foregroundStyle(.secondary)
+                        }
 
                         Button {
                             startSimilarMix()
@@ -2021,16 +2021,8 @@ struct SimilarSongsSheet: View {
     }
 
     private func startSongRadio() {
-        guard !isBuildingRadio else { return }
-        isBuildingRadio = true
-        Task { @MainActor in
-            await Task.yield()
-            let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
-            isBuildingRadio = false
-            guard let radio else { return }
-            dismiss()
-            await radio.play(on: player)
-        }
+        radioFailure = nil
+        radio.toggle(from: seed, in: library, on: player, willPlay: { dismiss() }, failed: { radioFailure = $0 })
     }
 
     private func play(_ song: Song) {

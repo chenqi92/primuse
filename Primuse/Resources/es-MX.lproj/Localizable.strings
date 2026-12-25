@@ -1489,6 +1489,7 @@
 "gapless_desc" = "Transición fluida entre pistas sin ningún espacio de silencio.";
 "auto_continue_similar" = "Seguir con canciones similares";
 "auto_continue_similar_footer" = "Cuando termina la cola, siguen sonando canciones de tu biblioteca parecidas a las últimas. Aparecen en la cola bajo «Reproducción automática». No afecta a audiolibros, radio ni repetición.";
+"auto_continue_server_radio_footer" = "Si «Fuente de la radio del tema» está en «Solo el servidor» o «Servidor primero», tu servidor elige cómo sigue la radio.";
 "music_hold_seek" = "Mantener pulsado para avanzar o retroceder";
 "music_hold_seek_smooth" = "Suave";
 "music_hold_seek_accelerate" = "Acelerado";
@@ -8629,6 +8630,9 @@
 "song_radio_building" = "Creando radio de la canción…";
 "song_radio_started_format" = "Radio iniciada · %d a continuación";
 "song_radio_no_matches" = "No se encontraron más canciones similares";
+"song_radio_waiting_server" = "Tu servidor está buscando canciones similares…";
+"song_radio_server_no_answer" = "Tu servidor no respondió a tiempo. Inténtalo de nuevo en un momento.";
+"song_radio_cancel" = "Cancelar la radio del tema";
 "song_radio_source" = "Fuente de la radio del tema";
 "song_radio_source_automatic" = "Automática";
 "song_radio_source_server_only" = "Solo el servidor";

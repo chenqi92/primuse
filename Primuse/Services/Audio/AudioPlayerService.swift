@@ -373,10 +373,10 @@ final class AudioPlayerService {
     var radioSubtitleText: String?
     var radioStreamFormat: RadioStreamFormat = .automatic
     var radioBitRate: Int?
-    /// 队尾保留当前项，播放器、刮削和详情仍可用。再次播放时从头开始。
-    /// 触发: handleTrackEnd .off + nextSongInQueue() == nil
-    /// 退出: play(song:) / stop() / resume() (resume 会把当前歌重新 play)
+    /// 停在播完的当前项上，播放器、刮削和详情仍可用。退出: play(song:) / stop() / resume() (从头重放这首)。
     var isAtTrackEnd = false
+    /// 最近一次是人要它停下 (按了暂停，或说好放完这首就停) 时的 `castingCommandGeneration`；队列放到头、出错停下的对不上。
+    @ObservationIgnored var askedStopCommand: UInt64?
     /// `currentTime` 存在这里（见 `AudioPlayerService+PlaybackClock.swift`）。`currentTimeAnchor` 在 didSet 里自动同步
     /// wall-clock，配合 `interpolatedTime(at:)` 在 0.5s 引擎采样间隙内做线性外推，让 60Hz 字级歌词动画无抖。
     @ObservationIgnored var clockTime: TimeInterval = 0 {
@@ -9046,13 +9046,13 @@ extension AudioPlayerService {
     }
 
     func pause(caller: String = #fileID, callerLine: Int = #line) {
+        defer { askedStopCommand = castingCommandGeneration }
         // 诊断:日志里只有 pause-or-stop 时分不清是用户点的、遥控键还是程序自己停的。
         plog("⏸️ pause() FROM=\((caller as NSString).lastPathComponent):\(callerLine) playing=\(isPlaying) loading=\(isLoading)")
         // A paused audiobook is the most common way to leave one, so the
         // position is written through before any route-specific early return.
         flushSpokenWordPosition()
-        // Record this before route-specific early returns so Apple Music,
-        // radio, casting and MV all cancel a pending interruption resume.
+        // Recorded before the route-specific early returns: every route cancels a pending interruption resume.
         let wasPendingMusicVideo = pendingMusicVideoPlayID == playID
         let wasSeekingMusicVideo = hasMusicVideoSeekActivityEvidence
         #if os(macOS)

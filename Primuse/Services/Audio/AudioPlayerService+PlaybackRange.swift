@@ -276,7 +276,7 @@ extension AudioPlayerService {
     /// 由别的播放器接着放,这时停在播完的这首上。
     func stopAtTrackEnd(cueingNext: Bool) {
         let target = cueingNext ? nextQueueTraversalTarget(respectsRepeatOne: false) : nil
-        stopAtTrackEnd()
+        stopAtTrackEnd(asAsked: true)
         guard let target,
               !isCastingMode,
               !isAppleMusicMode,

@@ -35,6 +35,14 @@ struct PlaybackQueueSettingsRows: View {
     }
 }
 
+/// 「播完后继续播放相似歌曲」的说明：平常从曲库里挑，歌曲电台的来源选了服务器就由服务器接着推荐。
+struct AutoContinueSimilarExplanation: View {
+    var body: some View {
+        Text("auto_continue_similar_footer")
+        Text("auto_continue_server_radio_footer")
+    }
+}
+
 struct SongRadioSettingsRows: View {
     @AppStorage(SongRadioSource.defaultsKey) private var source: SongRadioSource = .automatic
     @AppStorage(SongRadioSource.lastFmEnabledKey) private var usesLastFm = true

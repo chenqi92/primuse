@@ -779,6 +779,7 @@
 "gapless_desc" = "Nahtloser Übergang zwischen Titeln ohne stille Pause.";
 "auto_continue_similar" = "Ähnliche Titel weiterspielen";
 "auto_continue_similar_footer" = "Wenn die Warteschlange endet, laufen Titel aus deiner Mediathek weiter, die den letzten ähneln. Sie erscheinen in der Warteschlange unter „Autoplay“. Hörbücher, Radio und Wiederholen sind nicht betroffen.";
+"auto_continue_server_radio_footer" = "Steht „Quelle für Titelradio“ auf „Nur Server“ oder „Server bevorzugen“, wählt dein Server aus, wie ein Titelradio weitergeht.";
 "music_hold_seek" = "Gedrückt halten zum Spulen";
 "music_hold_seek_smooth" = "Gleichmäßig";
 "music_hold_seek_accelerate" = "Beschleunigen";
@@ -8723,6 +8724,9 @@
 "song_radio_building" = "Song-Radio wird erstellt…";
 "song_radio_started_format" = "Song-Radio gestartet · %d Titel als Nächstes";
 "song_radio_no_matches" = "Keine weiteren ähnlichen Titel gefunden";
+"song_radio_waiting_server" = "Dein Server sucht ähnliche Titel…";
+"song_radio_server_no_answer" = "Dein Server hat nicht rechtzeitig geantwortet. Versuche es gleich noch einmal.";
+"song_radio_cancel" = "Titelradio abbrechen";
 "song_radio_source" = "Quelle für Titelradio";
 "song_radio_source_automatic" = "Automatisch";
 "song_radio_source_server_only" = "Nur Server";

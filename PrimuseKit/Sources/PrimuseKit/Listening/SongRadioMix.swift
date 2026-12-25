@@ -23,10 +23,15 @@ public enum SongRadioOrigin: String, Codable, Sendable {
 public struct SongRadioContext: Codable, Equatable, Sendable {
     public let source: SongRadioSource
     public let origins: [String: SongRadioOrigin]
+    /// 这一台的编号，只在这次运行里用，不存盘：晚到的服务器推荐凭它认出放着的还是不是这一台。
+    public private(set) var run: UUID?
 
-    public init(source: SongRadioSource, origins: [String: SongRadioOrigin]) {
+    private enum CodingKeys: String, CodingKey { case source, origins }
+
+    public init(source: SongRadioSource, origins: [String: SongRadioOrigin], run: UUID? = nil) {
         self.source = source
         self.origins = origins
+        self.run = run
     }
 }
 
@@ -34,16 +39,21 @@ public struct SongRadioContext: Codable, Equatable, Sendable {
 public struct SongRadioSnapshot: Codable, Equatable, Sendable {
     public let source: SongRadioSource
     public let origins: [Int: SongRadioOrigin]
+    /// 见 `SongRadioContext.run`，不存盘。
+    public private(set) var run: UUID?
 
-    public init(source: SongRadioSource, origins: [Int: SongRadioOrigin]) {
+    private enum CodingKeys: String, CodingKey { case source, origins }
+
+    public init(source: SongRadioSource, origins: [Int: SongRadioOrigin], run: UUID? = nil) {
         self.source = source
         self.origins = origins
+        self.run = run
     }
 
     public func remapped(_ oldToNew: [Int: Int]) -> Self {
         Self(source: source, origins: Dictionary(uniqueKeysWithValues: origins.compactMap { old, origin in
             oldToNew[old].map { ($0, origin) }
-        }))
+        }), run: run)
     }
 }
 

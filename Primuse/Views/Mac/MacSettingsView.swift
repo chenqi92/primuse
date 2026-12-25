@@ -3100,7 +3100,7 @@ private struct MacSTPlaybackView: View {
 
         MacSTSection(Lz("Transitions & Gapless")) {
             MacSTGroup {
-                MacSTRow(String(localized: "auto_continue_similar"), help: String(localized: "auto_continue_similar_footer"), divider: false) {
+                MacSTRow(String(localized: "auto_continue_similar"), help: String(localized: "auto_continue_similar_footer") + " " + String(localized: "auto_continue_server_radio_footer"), divider: false) {
                     MacSTToggle(isOn: $s.autoContinueSimilarEnabled)
                 }
                 .settingsAnchor("playback.autoContinueSimilar")

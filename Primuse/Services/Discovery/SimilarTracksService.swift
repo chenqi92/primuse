@@ -367,52 +367,74 @@ struct SongRadioQueue: Sendable {
     // crash-pattern: allow library-array-property 起始歌曲和最多 48 首电台推荐
     let songs: [Song]
     let context: SongRadioContext
+    /// 服务器还没答复、先用别的推荐开始时才有：等它答复后照它的推荐重新排的那一台，没等到是 nil。
+    /// 不再有人拿着它，还在等的请求就断开。
+    var late: (@MainActor @Sendable () async -> SongRadioQueue?)?
+}
 
-    @MainActor
-    func play(on player: AudioPlayerService) async {
-        player.shuffleEnabled = false
-        await player.play(queue: songs, songRadio: context)
-    }
+/// 一次「从这首歌开始电台」的结果。
+enum SongRadioAnswer: Sendable {
+    case ready(SongRadioQueue)
+    case nothingSimilar
+    /// 只剩服务器可等，它一直没有答复。
+    case serverDidNotAnswer
+    case cancelled
 }
 
 @MainActor
 enum SongRadioBuilder {
+    /// 起始歌曲之外最多几首，也是请服务器给的首数。
+    static let limit = 48
+
+    /// 服务器头一次替一首歌找相似歌曲可能要半分钟，它有它的时限（`SlowAnswerPolicy.similarSongs`），这里不掐断：
+    /// 自动、服务器优先先等几秒，没答复就用别的推荐开始，答复到了由播放器换进来（`SongRadioQueue.late`）；
+    /// 只剩服务器可等时（仅服务器，或者别的一首也没有）等到它有结果，`whileOnlyServerIsLeft` 让界面说明在等什么。
+    static func answer(
+        from seed: Song, in library: MusicLibrary,
+        fallbackHold: MusicDiscoveryEngine.FallbackReason = .userAction,
+        manager: SourceManager = AppServices.shared.sourceManager, defaults: UserDefaults = .standard,
+        waits: SongRadioWaits = .listener,
+        whileOnlyServerIsLeft: @MainActor () -> Void = {}
+    ) async -> SongRadioAnswer {
+        let assembly = SongRadioAssembly(
+            seed: seed, source: .preference(in: defaults),
+            usesLastFm: SongRadioSource.lastFmEnabled(in: defaults) && !manager.isGlobalOfflineMode,
+            library: library, manager: manager, fallbackHold: fallbackHold,
+            request: await manager.requestServerSimilarSongs(for: seed, limit: limit)
+        )
+        var radio = await assembly.queue(waitingForServer: waits.standIn)
+        if !Task.isCancelled, assembly.server == .pending {
+            if radio != nil {
+                radio?.late = { await assembly.queueOnceServerAnswers() }
+            } else {
+                whileOnlyServerIsLeft()
+                radio = await assembly.queue(waitingForServer: waits.total.map { max(0, $0 - waits.standIn) })
+            }
+        }
+        if Task.isCancelled || (radio == nil && assembly.server == .pending) {
+            assembly.stopWaiting(leavesRequestRunning: waits.leavesRequestRunning)
+        }
+        if Task.isCancelled { return .cancelled }
+        if let radio { return .ready(radio) }
+        return assembly.server == .answered ? .nothingSimilar : .serverDidNotAnswer
+    }
+
     static func queue(
         from seed: Song, in library: MusicLibrary,
         fallbackHold: MusicDiscoveryEngine.FallbackReason = .userAction,
-        manager: SourceManager = AppServices.shared.sourceManager, defaults: UserDefaults = .standard
+        manager: SourceManager = AppServices.shared.sourceManager, defaults: UserDefaults = .standard,
+        waits: SongRadioWaits = .listener
     ) async -> SongRadioQueue? {
-        let source = SongRadioSource.preference(in: defaults)
-        let limit = 48
-        return await build(
-            from: seed, source: source, limit: limit,
-            usesLastFm: SongRadioSource.lastFmEnabled(in: defaults) && !manager.isGlobalOfflineMode,
-            server: {
-                guard !manager.isSourceManuallyOffline(seed.sourceID) else { return [] }
-                return (try? await SourceManager.withTimeout(seconds: 4) {
-                    await manager.fetchServerSimilarSongs(for: seed, in: library, limit: limit)
-                }) ?? []
-            },
-            lastFm: { await lastFmFetch(for: seed, in: library) },
-            local: {
-                // 本地算法返回的第一首是起始歌曲。自动模式沿用原来的队列总长。
-                let answer = await MusicDiscoveryEngine.songRadioAnswer(
-                    from: seed, in: library, limit: source == .automatic ? limit : limit + 1,
-                    fallback: .hold(fallbackHold)
-                )
-                return (answer ?? []).dropFirst().map(\.song)
-            },
-            lookup: { library.song(id: $0) },
-            eligible: { song in
-                !library.isDisliked(songID: song.id) && (!manager.isSourceManuallyOffline(song.sourceID)
-                    || manager.hasUsableCachedAudioForPlayback(song))
-            }
-        )
+        guard case .ready(let radio) = await answer(
+            from: seed, in: library, fallbackHold: fallbackHold, manager: manager, defaults: defaults, waits: waits
+        ) else { return nil }
+        return radio
     }
 
+    /// Siri 只给几秒。没等到服务器时请求照样走完，再问一次就有；先开始了的，服务器的推荐到了照样换进来。
     static func intentQueue(from seed: Song, in library: MusicLibrary) async -> SongRadioQueue? {
         try? await SourceManager.withTimeout(seconds: 6) {
-            await queue(from: seed, in: library, fallbackHold: .siri)
+            await queue(from: seed, in: library, fallbackHold: .siri, waits: .siri)
         }
     }
 
@@ -445,7 +467,7 @@ enum SongRadioBuilder {
         }
         func result() -> SongRadioQueue? {
             guard !Task.isCancelled, !tail.isEmpty else { return nil }
-            return SongRadioQueue(songs: [seed] + tail, context: .init(source: source, origins: origins))
+            return SongRadioQueue(songs: [seed] + tail, context: .init(source: source, origins: origins, run: UUID()))
         }
 
         async let serverSongs = server()
@@ -485,7 +507,7 @@ enum SongRadioBuilder {
         return result()
     }
 
-    private static func lastFmFetch(for seed: Song, in library: MusicLibrary) async -> SimilarRadioCandidates {
+    fileprivate static func lastFmFetch(for seed: Song, in library: MusicLibrary) async -> SimilarRadioCandidates {
         guard !LastFmCredentialsStore.effectiveAPIKey().isEmpty else { return .init() }
         let service = AppServices.shared.similarTracks
         let songs = SimilarTrackLibrary.loaded(library)
@@ -499,5 +521,100 @@ enum SongRadioBuilder {
             guard let pool else { return SimilarRadioCandidates() }
             return try await service.radioCandidates(for: seed, in: pool, excluding: excluded, day: day)
         }) ?? .init()
+    }
+}
+
+/// 给一首歌排电台：服务器、Last.fm、曲库三路各问一次，说过的先记着。
+/// 服务器的答案晚到时照它再排一次，另外两路不重新问。
+@MainActor
+private final class SongRadioAssembly {
+    enum ServerState { case answered, pending, silent }
+
+    private let seed: Song
+    private let source: SongRadioSource
+    private let usesLastFm: Bool
+    private let library: MusicLibrary
+    private let manager: SourceManager
+    private let fallbackHold: MusicDiscoveryEngine.FallbackReason
+    private let request: ServerSimilarSongsRequest?
+    private(set) var server = ServerState.answered
+    private var lastFm: SimilarRadioCandidates?
+    // crash-pattern: allow library-array-property 本地算出的至多 48 首推荐
+    private var local: [Song]?
+
+    init(
+        seed: Song, source: SongRadioSource, usesLastFm: Bool, library: MusicLibrary, manager: SourceManager,
+        fallbackHold: MusicDiscoveryEngine.FallbackReason, request: ServerSimilarSongsRequest?
+    ) {
+        self.seed = seed
+        self.source = source
+        self.usesLastFm = usesLastFm
+        self.library = library
+        self.manager = manager
+        self.fallbackHold = fallbackHold
+        self.request = request
+    }
+
+    /// `seconds` 内没等到服务器就先不算它；nil 是等到它有结果。
+    func queue(waitingForServer seconds: TimeInterval?) async -> SongRadioQueue? {
+        await compose { [self] in await serverSongs(within: seconds) }
+    }
+
+    func queueOnceServerAnswers() async -> SongRadioQueue? {
+        let songs = await serverSongs(within: nil)
+        if Task.isCancelled { stopWaiting(leavesRequestRunning: false) }
+        guard !songs.isEmpty, !Task.isCancelled else { return nil }
+        return await compose { songs }
+    }
+
+    func stopWaiting(leavesRequestRunning: Bool) {
+        if leavesRequestRunning { request?.leaveRunning() } else { request?.cancel() }
+    }
+
+    private func compose(_ server: @escaping @MainActor @Sendable () async -> [Song]) async -> SongRadioQueue? {
+        await SongRadioBuilder.build(
+            from: seed, source: source, limit: SongRadioBuilder.limit, usesLastFm: usesLastFm,
+            server: server,
+            lastFm: { [self] in await lastFmSongs() },
+            local: { [self] in await localSongs() },
+            lookup: { library.song(id: $0) },
+            eligible: { song in
+                !library.isDisliked(songID: song.id) && (!manager.isSourceManuallyOffline(song.sourceID)
+                    || manager.hasUsableCachedAudioForPlayback(song))
+            }
+        )
+    }
+
+    private func serverSongs(within seconds: TimeInterval?) async -> [Song] {
+        guard let request else { return [] }
+        switch await request.answer(in: library, within: seconds) {
+        case .songs(let songs):
+            server = .answered
+            return songs
+        case .pending:
+            server = .pending
+        case .noAnswer:
+            server = .silent
+        }
+        return []
+    }
+
+    private func lastFmSongs() async -> SimilarRadioCandidates {
+        if let lastFm { return lastFm }
+        let found = await SongRadioBuilder.lastFmFetch(for: seed, in: library)
+        lastFm = found
+        return found
+    }
+
+    private func localSongs() async -> [Song] {
+        if let local { return local }
+        // 本地算法返回的第一首是起始歌曲。自动模式沿用原来的队列总长。
+        let answer = await MusicDiscoveryEngine.songRadioAnswer(
+            from: seed, in: library, limit: source == .automatic ? SongRadioBuilder.limit : SongRadioBuilder.limit + 1,
+            fallback: .hold(fallbackHold)
+        )
+        let songs = (answer ?? []).dropFirst().map(\.song)
+        local = songs
+        return songs
     }
 }

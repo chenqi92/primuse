@@ -486,6 +486,7 @@
 "gapless_desc" = "曲目之間無縫銜接，消除靜音間隙。";
 "auto_continue_similar" = "播完後繼續播放相似歌曲";
 "auto_continue_similar_footer" = "佇列播完後，按最後幾首歌從資料庫裡接著播放相似的歌曲，它們在佇列裡排在「以下為自動續播」下面。有聲書、電台和循環播放不受影響。";
+"auto_continue_server_radio_footer" = "歌曲電台的來源選「僅伺服器」或「伺服器優先」時，快播完由伺服器接著推薦。";
 "music_hold_seek" = "音樂長按快轉與倒轉";
 "music_hold_seek_smooth" = "平順";
 "music_hold_seek_accelerate" = "逐漸加速";
@@ -8700,6 +8701,9 @@
 "song_radio_building" = "正在建立歌曲電台…";
 "song_radio_started_format" = "已啟動歌曲電台 · 接下來 %d 首";
 "song_radio_no_matches" = "目前找不到更多相似歌曲";
+"song_radio_waiting_server" = "伺服器正在找相似歌曲…";
+"song_radio_server_no_answer" = "伺服器沒有及時回應，請稍後再試。";
+"song_radio_cancel" = "取消建立歌曲電台";
 "song_radio_source" = "歌曲電台來源";
 "song_radio_source_automatic" = "自動";
 "song_radio_source_server_only" = "僅伺服器";

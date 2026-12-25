@@ -2417,36 +2417,30 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
 
     // MARK: - Similar songs (Song Radio)
 
-    nonisolated func serverSongID(for path: String) -> String? {
-        let last = (path as NSString).lastPathComponent
-        guard !last.isEmpty else { return nil }
-        return (last as NSString).deletingPathExtension
-    }
-
     /// 优先调用 OpenSubsonic / Subsonic ID3 接口 `getSimilarSongs2`，若无结果或旧服务端不支持则回退 `getSimilarSongs`。
     func fetchSimilarSongIDs(for path: String, limit: Int) async throws -> [String] {
         guard let seedID = songID(from: path), !seedID.isEmpty, limit > 0 else { return [] }
         try await connect()
-        let count = String(max(1, min(limit, 100)))
-        let query = [
-            URLQueryItem(name: "id", value: seedID),
-            URLQueryItem(name: "count", value: count),
-        ]
-
-        var rawIDs: [String] = []
-        do {
-            let v2: SimilarSongs2Container = try await requestJSON("getSimilarSongs2", query: query)
-            rawIDs = (v2.similarSongs2?.song ?? []).map(\.id)
-        } catch {
-            // 部分旧版 Subsonic 服务端只实现 getSimilarSongs，继续回退尝试。
-        }
-        if rawIDs.isEmpty {
-            if let v1: SimilarSongsContainer = try? await requestJSON("getSimilarSongs", query: query) {
-                rawIDs = (v1.similarSongs?.song ?? []).map(\.id)
-            }
+        let count = URLQueryItem(name: "count", value: String(max(1, min(limit, 100))))
+        let query = [URLQueryItem(name: "id", value: seedID), count]
+        // 部分旧版 Subsonic 服务端只实现 getSimilarSongs，答的是「没有这个接口」，继续回退尝试。
+        let v2: SimilarSongs2Container? = try await similarSongsReply("getSimilarSongs2", query: query)
+        var rawIDs = (v2?.similarSongs2?.song ?? []).map(\.id)
+        // Navidrome 的两个接口是同一段代码，第一个说没有就是没有。
+        if rawIDs.isEmpty, serverType?.lowercased() != "navidrome" {
+            let v1: SimilarSongsContainer? = try await similarSongsReply("getSimilarSongs", query: query)
+            rawIDs = (v1?.similarSongs?.song ?? []).map(\.id)
         }
         var seen: Set<String> = [seedID]
         return rawIDs.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// 服务器答了「不行」是 nil。没等到答复往上报：换个接口再发一遍，服务器又要从头找一次。
+    private func similarSongsReply<C: SubsonicResponseContainer>(_ method: String, query: [URLQueryItem]) async throws -> C? {
+        do {
+            let reply: C = try await responseJSON(method, query: query)
+            return reply.status == "ok" ? reply : nil
+        } catch where !SimilarSongsReply.gotNoAnswer(error) { return nil }
     }
 
     // MARK: - Song construction

@@ -429,3 +429,25 @@ enum SourceErrorPresentation {
         }
     }
 }
+
+/// 请服务器替一首歌找相似歌曲时，它到底答了没有。没等到答复不能说成「没有相似歌曲」：隔一会儿再问多半就有。
+enum SimilarSongsReply {
+    /// 没有等到服务器的答复。只有真收到了它的答复（拒绝登录、没有这个接口、一份读不懂的正文）才不算。
+    /// 各连接器把「没有能走的线路」「握手没成」和别的连接问题报成 `SourceError.connectionFailed`、`.timeout`；
+    /// 服务器自己在正文里说「不行」的，连接器当场就认了（`SubsonicSource.fetchSimilarSongIDs`），不会走到这里。
+    static func gotNoAnswer(_ error: any Error) -> Bool {
+        switch error {
+        case SourceError.authenticationFailed, SourceError.pathNotFound, SourceError.fileNotFound:
+            return false
+        case is SourceConnectionTerminalError, is SubsonicHTTPStatusError:
+            return false
+        default:
+            return SlowAnswerPolicy.gotNoAnswer(error)
+        }
+    }
+
+    /// 连上了、没等到答复就断了：马上再问一次多半就有。公网明文地址走的是裸连接，断开时报的不是 `URLError`。
+    static func deservesAnotherTry(_ error: any Error) -> Bool {
+        SlowAnswerPolicy.deservesAnotherTry(error) || PlainHTTPClient.isInterruptedExchange(error)
+    }
+}

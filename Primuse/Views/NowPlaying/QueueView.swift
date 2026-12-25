@@ -1,19 +1,6 @@
 import SwiftUI
 import PrimuseKit
 
-extension SongRadioBuilder {
-    static func queueForPlayback(from seed: Song, in library: MusicLibrary) async -> SongRadioQueue? {
-        let radio = await queue(from: seed, in: library)
-        if radio == nil, !Task.isCancelled {
-            PMToastPresenter.shared.show(.init(
-                key: "songRadio", message: String(localized: "song_radio_no_matches"),
-                systemImage: "dot.radiowaves.left.and.right"
-            ))
-        }
-        return radio
-    }
-}
-
 extension SongRadioOrigin {
     var queueLabel: String {
         switch self {

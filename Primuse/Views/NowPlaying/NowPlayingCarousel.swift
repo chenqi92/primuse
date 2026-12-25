@@ -1634,8 +1634,8 @@ struct NowPlayingCarouselCapsuleButton: View {
     let title: LocalizedStringKey
     let symbol: String
     let isProminent: Bool
-    var isBusy = false
-    var isCompact = false
+    /// 在忙时转圈；`cancelsWhileBusy` 的那颗照样能点，点了就是不等了。
+    var isBusy = false, cancelsWhileBusy = false, isCompact = false
     let appearance: NowPlayingAppearance
     let action: () -> Void
 
@@ -1667,7 +1667,7 @@ struct NowPlayingCarouselCapsuleButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.pmPressable)
-        .disabled(isBusy)
+        .disabled(isBusy && !cancelsWhileBusy)
     }
 
     /// 实心钮上的字用底色的反色。

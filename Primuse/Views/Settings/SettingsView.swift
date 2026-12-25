@@ -2216,7 +2216,7 @@ struct PlaybackSettingsView: View {
             Section {
                 Toggle(isOn: $settings.autoContinueSimilarEnabled) {
                     SettingsInfoLabel("auto_continue_similar") {
-                        Text("auto_continue_similar_footer")
+                        AutoContinueSimilarExplanation()
                     }
                 }
                 .settingsAnchor("playback.autoContinueSimilar")

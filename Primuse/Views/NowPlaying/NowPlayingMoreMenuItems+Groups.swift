@@ -106,9 +106,12 @@ extension NowPlayingMoreMenuItems {
         case .songRadio:
             if !snapshot.isSpokenWord, snapshot.showsSongRadio {
                 Button(action: onStartSongRadio) {
-                    Label(String(localized: "start_song_radio"), systemImage: "dot.radiowaves.left.and.right")
+                    Label(
+                        String(localized: snapshot.isStartingSongRadio ? "song_radio_cancel" : "start_song_radio"),
+                        systemImage: "dot.radiowaves.left.and.right"
+                    )
                 }
-                .disabled(!snapshot.hasSong || snapshot.isStartingSongRadio)
+                .disabled(!snapshot.hasSong)
             }
         case .similarSongs:
             if !snapshot.isSpokenWord, snapshot.showsSimilarSongs {

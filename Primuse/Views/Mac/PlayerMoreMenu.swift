@@ -560,10 +560,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 ) {
                     guard let seed = player.currentSong else { return }
                     menuShown = false
-                    Task { @MainActor in
-                        let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
-                        await radio?.play(on: player)
-                    }
+                    SongRadioStarter.shared.start(from: seed, in: library, on: player)
                 }
             }
             // 相似歌曲 —— 悬停侧边展开二级浮层,点外部自动消失。
@@ -1975,8 +1972,8 @@ struct MacSimilarSongsPopover: View {
     // library.songs 时 body 又频繁重算 → 滚动时一帧算一次全库, 极卡。
     @State private var localRows: [MacSimilarSongsPopoverRows.Row] = []
     @State private var displayRows: [MacSimilarSongsPopoverRows.Row] = []
-    /// 「播放相似电台」要等 Last.fm(最多几秒),按钮先转圈。
-    @State private var isBuildingRadio = false
+    /// 「播放相似电台」要等服务器和 Last.fm,头一次可能几十秒:按钮上转圈,再点一下就不等了。
+    private let radio = SongRadioStarter.shared
 
     private typealias Row = MacSimilarSongsPopoverRows.Row
 
@@ -2157,7 +2154,8 @@ struct MacSimilarSongsPopover: View {
     }
 
     private var footer: some View {
-        Button {
+        let isBuildingRadio = radio.isBuilding(from: seed)
+        return Button {
             playRadio()
         } label: {
             HStack(spacing: 6) {
@@ -2169,7 +2167,7 @@ struct MacSimilarSongsPopover: View {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: 11, weight: .semibold))
                 }
-                Text("play_similar_radio")
+                Text(isBuildingRadio ? "cancel" : "play_similar_radio")
                     .font(.system(size: 12.5, weight: .semibold))
             }
             .foregroundStyle(.white)
@@ -2178,7 +2176,7 @@ struct MacSimilarSongsPopover: View {
             .background(PMColor.brand, in: .rect(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .disabled(displayRows.isEmpty || isBuildingRadio)
+        .disabled(displayRows.isEmpty)
         .opacity(displayRows.isEmpty ? 0.5 : 1)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -2200,16 +2198,7 @@ struct MacSimilarSongsPopover: View {
     }
 
     private func playRadio() {
-        guard !isBuildingRadio else { return }
-        isBuildingRadio = true
-        Task { @MainActor in
-            await Task.yield()
-            let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
-            isBuildingRadio = false
-            guard let radio else { return }
-            onClose()
-            await radio.play(on: player)
-        }
+        radio.toggle(from: seed, in: library, on: player, willPlay: { onClose() })
     }
 
     private func loadLastFm() async {

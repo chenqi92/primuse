@@ -2300,10 +2300,10 @@ protocol ServerRadioConnector: MusicSourceConnector {
 }
 
 /// 音乐服务器原生相似歌曲 / 即时电台接口（Subsonic / Navidrome `getSimilarSongs2`，
-/// Jellyfin / Emby `/Items/{id}/InstantMix`）。不支持或无结果时返回空数组，调用方回退本地相似度。
+/// Jellyfin / Emby `/Items/{id}/InstantMix`）。不支持或无结果时返回空数组，调用方回退本地相似度；
+/// 没等到答复时抛错，不当成「没有」。头一次问可能要等十几秒到半分钟，时限与重问见 `SlowAnswerPolicy.similarSongs`。
 protocol ServerSimilarSongsConnector: MusicSourceConnector {
     func fetchSimilarSongIDs(for path: String, limit: Int) async throws -> [String]
-    func serverSongID(for path: String) -> String?
 }
 
 /// Authenticated radio streams are resolved at the last possible moment so a

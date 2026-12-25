@@ -277,7 +277,7 @@ struct ImmersivePlayerView: View {
                         .transition(.opacity.combined(with: .offset(y: 8)))
                 }
 
-                // 顶上那排圆钮下面:译文 / 音译开关(随控件出现);没有实时频谱、临时降档时写明原因。
+                // 顶上那排圆钮下面:译文 / 音译开关(随控件出现);歌曲电台在生成、在等服务器;没有实时频谱、临时降档时写明原因。
                 // 「模拟逐字」在圆钮那一排里(`topChrome`)。
                 VStack(spacing: 8) {
                     let showsTracks = showsChrome && !presentsOnExternalDisplay && (!companionTracks.isEmpty || !trackCatalog.isEmpty)
@@ -289,12 +289,11 @@ struct ImmersivePlayerView: View {
                             onInteraction: { registerInteraction(revealControls: true) }
                         )
                     }
-                    ImmersiveStageNotice(
-                        items: stageNoticeItems,
-                        isChromeVisible: showsChrome,
-                        isSuppressed: isAmbientRest || showsEffectPicker || player.lastPlaybackError != nil
-                            || presentsOnExternalDisplay
-                    )
+                    let hidesNotices = isAmbientRest || showsEffectPicker || player.lastPlaybackError != nil || presentsOnExternalDisplay
+                    VStack(spacing: 0) {
+                        if !presentsOnExternalDisplay { SongRadioPlayerNotice(isCovered: hidesNotices) }
+                        ImmersiveStageNotice(items: stageNoticeItems, isChromeVisible: showsChrome, isSuppressed: hidesNotices)
+                    }
                 }
                 .padding(.top, topChromeInset(chromeMetrics) + 56)
                 .padding(.horizontal, max(chromeMetrics.safeArea.leading, chromeMetrics.safeArea.trailing) + 20)

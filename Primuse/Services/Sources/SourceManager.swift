@@ -3784,6 +3784,8 @@ final class SourceManager {
     /// 这个源此刻有扫描在跑(应用层接上)。自适应线路重探不碰它: 重探会换掉扫描正在用的连接, 在途请求跟着被取消。
     @ObservationIgnored var catalogScanIsActive: ((String) -> Bool)?
     @ObservationIgnored var drimeParentLookup: DrimeSource.ParentLookup?
+    /// 服务器替哪首歌找相似歌曲,正在问的那几份(见 `SourceManager+SimilarSongs`)。
+    @ObservationIgnored var similarSongRequests = ServerSimilarSongsRequest.board()
     // crash-pattern: allow library-array-property bounded by user-pinned offline playlist songs
     @ObservationIgnored private var automaticPlaylistPinnedSongsByID: [String: Song] = [:]
     private var backgroundAudioCacheTasks: [String: BackgroundAudioCacheTaskRecord] = [:]
@@ -15453,58 +15455,6 @@ extension SourceManager {
         guard !hasLiveStreamingSession(for: song),
               playbackAudioCacheLeaseFinalizations[song.id] == nil else { return }
         releaseAudioCacheLeaseForPlayback(songID: song.id)
-    }
-
-    /// 音乐源原生相似歌曲推荐（如 Navidrome / Subsonic `getSimilarSongs2`、Jellyfin / Emby `InstantMix`）。
-    /// 源处于主动离线或已知不可达时直接返回空，不发任何网络请求。
-    func fetchServerSimilarSongs(
-        for seed: Song,
-        in library: MusicLibrary,
-        limit: Int = 48
-    ) async -> [Song] {
-        guard limit > 0, !isSourceOfflineOrUnreachable(seed.sourceID) else { return [] }
-        guard let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == seed.sourceID && !$0.isDeleted && $0.isEnabled }),
-              let similarConnector = connector(for: source) as? any ServerSimilarSongsConnector else {
-            return []
-        }
-        guard let remoteIDs = try? await similarConnector.fetchSimilarSongIDs(for: seed.filePath, limit: limit),
-              !remoteIDs.isEmpty, !Task.isCancelled else {
-            return []
-        }
-        let excluded = library.dislikedSongIDs
-        // 在曲库目录里按库内顺序看这个源的可见歌曲,只留服务端给的那几首(找齐就停),不取整源的歌。
-        // 目录还读不了(首次迁移)时没有相似歌曲可给。
-        guard let reader = PlaybackCatalogAccess.reader(for: library) else { return [] }
-        let wanted = Set(remoteIDs)
-        let seedID = seed.id
-        let byServerID: [String: Song]
-        do {
-            byServerID = try await reader.read { catalog in
-                var found: [String: Song] = [:]
-                try catalog.forEachSong(.source(seed.sourceID, includesDisabled: false)) { _, song in
-                    guard song.isPlayable, song.id != seedID, !excluded.contains(song.id),
-                          let key = similarConnector.serverSongID(for: song.filePath),
-                          wanted.contains(key), found[key] == nil else { return true }
-                    found[key] = song
-                    return found.count < wanted.count
-                }
-                return found
-            }
-        } catch {
-            plog("📻 Similar songs catalog read failed: \(error)")
-            return []
-        }
-        var seenSongIDs: Set<String> = [seed.id]
-        var matched: [Song] = []
-        matched.reserveCapacity(min(remoteIDs.count, limit))
-        for remoteID in remoteIDs {
-            if let song = byServerID[remoteID], seenSongIDs.insert(song.id).inserted {
-                matched.append(song)
-                if matched.count >= limit { break }
-            }
-        }
-        return matched
     }
 
     func isSourceKnownUnavailableForPlayback(_ sourceID: String) -> Bool {

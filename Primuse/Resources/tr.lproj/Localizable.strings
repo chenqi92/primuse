@@ -1362,6 +1362,7 @@
 "gapless_desc" = "Parçalar arasında herhangi bir sessizlik boşluğu olmadan sorunsuz geçiş yapın.";
 "auto_continue_similar" = "Benzer şarkılarla devam et";
 "auto_continue_similar_footer" = "Sıra bittiğinde kitaplığındaki, son çalınanlara benzeyen şarkılar çalmaya devam eder. Sırada “Otomatik oynatma” altında görünürler. Sesli kitaplar, radyo ve tekrar bundan etkilenmez.";
+"auto_continue_server_radio_footer" = "“Şarkı Radyosu kaynağı” “Yalnızca sunucu” ya da “Önce sunucu” ise radyonun devamını sunucu seçer.";
 "music_hold_seek" = "Müzikte basılı tutarak sarma";
 "music_hold_seek_smooth" = "Akıcı";
 "music_hold_seek_accelerate" = "Hızlanarak";
@@ -8629,6 +8630,9 @@
 "song_radio_building" = "Şarkı Radyosu oluşturuluyor…";
 "song_radio_started_format" = "Şarkı Radyosu başlatıldı · sırada %d şarkı";
 "song_radio_no_matches" = "Başka benzer şarkı bulunamadı";
+"song_radio_waiting_server" = "Sunucunuz benzer şarkılar arıyor…";
+"song_radio_server_no_answer" = "Sunucunuz zamanında yanıt vermedi. Birazdan tekrar deneyin.";
+"song_radio_cancel" = "Şarkı Radyosu'nu iptal et";
 "song_radio_source" = "Şarkı Radyosu kaynağı";
 "song_radio_source_automatic" = "Otomatik";
 "song_radio_source_server_only" = "Yalnızca sunucu";

@@ -1302,6 +1302,8 @@ struct NowPlayingLazyMenu<Label: View>: View {
 final class NowPlayingLyricsPresentation {
     var isVisible = false
     var isSurfaceAwake = true
+    /// 顶上正问着「歌词对不上」（`NowPlayingLyricsCheck`）。
+    var showsCheckPrompt = false
     var hiddenRowLimit: Int?
     // 收起时只记下原来的任务输入。休眠状态已经触发更新，快照本身不应再刷新整页。
     @ObservationIgnored fileprivate var dormantSubject: NowPlayingView.LyricTaskSubject?
@@ -1929,9 +1931,6 @@ struct NowPlayingView: View {
     @State private var lyricsEditorTargetSong: Song?
     @State private var lyricsEditorAutoStartsAudioTranscription = false
     @State private var showSimilarSongs = false
-    @State private var isStartingSongRadio = false
-    @State private var songRadioNoticeMessage: String?
-    @State private var songRadioNoticeTask: Task<Void, Never>?
     @State private var showMusicVideoFullScreen = false
     #if os(iOS)
     @State private var windowSafeAreaInsets = UIEdgeInsets.zero
@@ -4721,7 +4720,7 @@ struct NowPlayingView: View {
                     // 拉到一半碰到状态栏、被通知中心接走时手势没有结束回调,照松手没收起弹回去。
                     #if os(iOS)
                     // 歌词对不上时顶上那一句(设置 › 歌词设置 ›「歌词对不上时」)。
-                    .modifier(NowPlayingLyricsCheck(song: player.currentSong, lines: lyrics, linesSongID: lyricsSongID, topInset: topSafeArea + 28))
+                    .modifier(NowPlayingLyricsCheck(song: player.currentSong, lines: lyrics, linesSongID: lyricsSongID, topInset: topSafeArea + 28, presentation: lyricsPresentation))
                     #endif
                     .environment(\.nowPlayingEdgeSwipeZone, suppressesPlayerMinimizeGesture ? nil
                         : NowPlayingEdgeSwipeZone(containerWidth: geo.size.width, isRightToLeft: layoutDirection == .rightToLeft, minimizeDrag: minimizeDragActivity))
@@ -4780,6 +4779,12 @@ struct NowPlayingView: View {
                     .zIndex(100)
                 }
 
+                if !isFullscreenPlayerPresented {
+                    SongRadioPageNotice(lyrics: lyricsPresentation, placement: SongRadioNoticePlacement(
+                        safeTop: topSafeArea, layoutMode: arrangement == nil ? playerLayoutMode : .portrait,
+                        hasCarouselDial: usesPlayerCarousel, isLyricsImmersive: isLyricsImmersive
+                    )).zIndex(102)
+                }
                 if !isPlayerDormant, !isCompactLandscapeLocked, !showKaraoke, !showsImmersiveEffectPicker, !showsLyricsTimingRuler {
                     SingAlongMixDock(size: geo.size, insets: safeInsets, dock: singAlongDock, fullscreen: isFullscreenPlayerPresented, onOpenStage: presentKaraokeLeavingFullscreenPlayer).zIndex(101)
                 }
@@ -7806,9 +7811,6 @@ struct NowPlayingView: View {
                     if (retainsCompactLyricsMiddle || !showLyrics || !isLyricsImmersive), !fullBleedArtwork,
                        let error = player.lastPlaybackError {
                         playbackErrorToast(error)
-                    } else if (retainsCompactLyricsMiddle || !showLyrics || !isLyricsImmersive), !fullBleedArtwork,
-                              let radioNotice = songRadioNoticeMessage {
-                        songRadioToast(radioNotice)
                     }
                     // 文字稿那一页空着时进度就画在那一页上,这里不再重复。
                     if !retainsCompactLyricsMiddle, !showLyrics || (!isLyricsImmersive && !lyrics.isEmpty) {
@@ -7840,8 +7842,6 @@ struct NowPlayingView: View {
                             VStack(spacing: 0) {
                                 if usesFullBleedArtwork, let error = player.lastPlaybackError {
                                     playbackErrorToast(error)
-                                } else if usesFullBleedArtwork, let radioNotice = songRadioNoticeMessage {
-                                    songRadioToast(radioNotice)
                                 }
                                 portraitCompactLyricsHeader(
                                     insets: insets,
@@ -9358,53 +9358,12 @@ struct NowPlayingView: View {
         .pmToastTransition(edge: .top)
     }
 
-    private func songRadioToast(_ message: String) -> some View {
-        PMToastCapsule(
-            message: message,
-            systemImage: "dot.radiowaves.left.and.right",
-            tone: .standard,
-            showsProgress: isStartingSongRadio,
-            isCompact: true
-        ) {
-            EmptyView()
-        }
-        .padding(.horizontal, 16)
-        .pmToastTransition(edge: .top)
-    }
+    /// 正在为这首歌生成电台。等服务器可能要几十秒，这时同一颗键、同一项菜单是「取消」。
+    private var isStartingSongRadio: Bool { SongRadioStarter.shared.isBuilding(from: player.currentSong) }
 
     private func startSongRadioForCurrentSong() {
-        guard !isStartingSongRadio,
-              !usesSpokenWordTransport,
-              !player.isLiveRadio,
-              let seed = player.currentSong else { return }
-        isStartingSongRadio = true
-        songRadioNoticeTask?.cancel()
-        songRadioNoticeMessage = String(localized: "song_radio_building")
-        Task { @MainActor in
-            await Task.yield()
-            let radio = await SongRadioBuilder.queue(from: seed, in: library)
-            isStartingSongRadio = false
-            guard let radio else {
-                showSongRadioNotice(String(localized: "song_radio_no_matches"))
-                return
-            }
-            await radio.play(on: player)
-            showSongRadioNotice(
-                String(format: String(localized: "song_radio_started_format"), radio.songs.count - 1)
-            )
-        }
-    }
-
-    private func showSongRadioNotice(_ message: String) {
-        songRadioNoticeTask?.cancel()
-        songRadioNoticeMessage = message
-        songRadioNoticeTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.4))
-            guard !Task.isCancelled else { return }
-            if songRadioNoticeMessage == message {
-                songRadioNoticeMessage = nil
-            }
-        }
+        guard !usesSpokenWordTransport, !player.isLiveRadio, let seed = player.currentSong else { return }
+        SongRadioStarter.shared.toggle(from: seed, in: library, on: player, fromPlayerPage: true)
     }
 
     private func playbackErrorToastButton(
@@ -12418,7 +12377,7 @@ struct NowPlayingView: View {
         case .songRadio:
             return NowPlayingControlFace(
                 symbol: "dot.radiowaves.left.and.right",
-                label: String(localized: "start_song_radio"),
+                label: String(localized: isStartingSongRadio ? "song_radio_cancel" : "start_song_radio"),
                 isActive: isStartingSongRadio,
                 requiresSong: true
             )

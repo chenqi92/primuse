@@ -324,7 +324,7 @@ extension AudioPlayerService {
         // 曲终停止 sleep 模式 ── 锁定的歌刚播完, 暂停而不是 advance。
         if let lockedID = sleepStopAfterSongID, currentSong?.id == lockedID {
             sleepStopAfterSongID = nil
-            stopAtTrackEnd()  // 进 "已播完但保留 currentSong" 状态, 跟用户手动暂停一致
+            stopAtTrackEnd(asAsked: true)  // 进 "已播完但保留 currentSong" 状态, 跟用户手动暂停一致
             return
         }
         // A-B 的 B 就在曲尾:回到 A,不管循环方式。

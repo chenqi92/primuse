@@ -1489,6 +1489,7 @@
 "gapless_desc" = "बिना किसी साइलेंस गैप के ट्रैक के बीच निर्बाध रूप से संक्रमण।";
 "auto_continue_similar" = "समान गाने चलाते रहें";
 "auto_continue_similar_footer" = "कतार खत्म होने पर आपकी लाइब्रेरी से पिछले गानों जैसे गाने बजते रहते हैं। ये कतार में “ऑटोप्ले” के नीचे दिखते हैं। ऑडियोबुक, रेडियो और रिपीट पर इसका असर नहीं पड़ता।";
+"auto_continue_server_radio_footer" = "“गाना रेडियो का स्रोत” में “सिर्फ़ सर्वर” या “पहले सर्वर” चुना हो, तो गाना रेडियो के आगे के गाने सर्वर चुनता है।";
 "music_hold_seek" = "संगीत में दबाकर आगे या पीछे जाएँ";
 "music_hold_seek_smooth" = "सुचारू";
 "music_hold_seek_accelerate" = "धीरे-धीरे गति बढ़ाएँ";
@@ -8629,6 +8630,9 @@
 "song_radio_building" = "सॉन्ग रेडियो बनाया जा रहा है…";
 "song_radio_started_format" = "सॉन्ग रेडियो शुरू हुआ · आगे %d गाने";
 "song_radio_no_matches" = "और मिलते-जुलते गाने नहीं मिले";
+"song_radio_waiting_server" = "सर्वर मिलते-जुलते गाने ढूँढ रहा है…";
+"song_radio_server_no_answer" = "सर्वर ने समय पर जवाब नहीं दिया। थोड़ी देर बाद फिर कोशिश करें।";
+"song_radio_cancel" = "गाना रेडियो रद्द करें";
 "song_radio_source" = "गाना रेडियो का स्रोत";
 "song_radio_source_automatic" = "अपने आप";
 "song_radio_source_server_only" = "सिर्फ़ सर्वर";

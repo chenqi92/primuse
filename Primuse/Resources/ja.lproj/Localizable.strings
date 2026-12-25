@@ -780,6 +780,7 @@
 "gapless_desc" = "曲間の無音をなくし、トラック間をシームレスに切り替えます。";
 "auto_continue_similar" = "再生後に似た曲を続けて再生";
 "auto_continue_similar_footer" = "キューの再生が終わると、最後の数曲に似た曲をライブラリから続けて再生します。キューでは「自動再生」の下に表示されます。オーディオブック、ラジオ、リピート中は対象外です。";
+"auto_continue_server_radio_footer" = "「曲のラジオのソース」が「サーバーのみ」または「サーバー優先」のときは、続きの曲をサーバーが選びます。";
 "music_hold_seek" = "曲の長押し早送り・早戻し";
 "music_hold_seek_smooth" = "なめらか";
 "music_hold_seek_accelerate" = "徐々に加速";
@@ -8724,6 +8725,9 @@
 "song_radio_building" = "ソングラジオを作成中…";
 "song_radio_started_format" = "ソングラジオを開始 · 次は %d 曲";
 "song_radio_no_matches" = "類似する曲がこれ以上見つかりませんでした";
+"song_radio_waiting_server" = "サーバーが類似する曲を探しています…";
+"song_radio_server_no_answer" = "サーバーが時間内に応答しませんでした。少ししてからもう一度お試しください。";
+"song_radio_cancel" = "曲のラジオの作成をキャンセル";
 "song_radio_source" = "曲のラジオのソース";
 "song_radio_source_automatic" = "自動";
 "song_radio_source_server_only" = "サーバーのみ";

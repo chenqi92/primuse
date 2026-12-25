@@ -689,12 +689,11 @@ extension AudioPlayerService {
         plog("⏸️ Playback suspended with current item preserved reason=\(reason)")
     }
 
-    /// 跟 stop() 的差别: 保留 currentSong / queue / currentIndex / duration,
-    /// 只清引擎 + 标 isAtTrackEnd = true。给 handleTrackEnd .off 用 ——
-    /// 用户搜出来一首歌 (queue 只有一首) 播完时不要把 UI 一下子全清掉
-    /// (sheet 白屏 / mini player 闪一下消失)。用户再点 play 可以从头重放
-    /// (resume() 检测到 isAtTrackEnd 会走 play(song:) 重新解码)。
-    func stopAtTrackEnd() {
+    /// 跟 stop() 的差别: 保留 currentSong / queue / currentIndex / duration, 只清引擎 + 标 isAtTrackEnd = true。
+    /// 用户搜出来一首歌 (queue 只有一首) 播完时不要把 UI 一下子全清掉 (sheet 白屏 / mini player 闪一下消失)。
+    /// 用户再点 play 可以从头重放 (resume() 检测到 isAtTrackEnd 会走 play(song:) 重新解码)。
+    /// - Parameter asAsked: 说好放完这首就停的 (睡眠定时、停止点、每首播完都停), 不是队列放到头。
+    func stopAtTrackEnd(asAsked: Bool = false) {
         registerPauseOrStopIntent()
         // Invalidate the completed playback before stopping the node. The
         // safety-net timer and AVAudioPlayerNode's .dataPlayedBack callback can
@@ -733,6 +732,7 @@ extension AudioPlayerService {
         isPlaying = false
         isLoading = false
         isAtTrackEnd = true
+        if asAsked { askedStopCommand = castingCommandGeneration }
         currentTime = 0
         clearPendingPlaybackRecovery()
         stopTimeUpdater()
@@ -2168,9 +2168,9 @@ extension AudioPlayerService {
         if let skippedSourceID { await announceSkippedUnreachableSource(skippedSourceID) }
     }
 
-    /// 重建当前队列时，`keepsContinuation` 保留大队列尚未接上的后续歌曲。
+    /// 重建当前队列时，`keepsContinuation` 保留大队列尚未接上的后续歌曲；`keepsCurrentSong` 停着的那首也原样停着，只换后面的。
     func setQueue(_ songs: [Song], startAt index: Int = 0, keepsContinuation: Bool = false,
-                  songRadio: SongRadioSnapshot? = nil) {
+                  songRadio: SongRadioSnapshot? = nil, keepsCurrentSong: Bool = false) {
         guard !songs.isEmpty else {
             clearQueue()
             return
@@ -2180,7 +2180,7 @@ extension AudioPlayerService {
         let decision = QueueSelectionPlaybackPolicy.decision(
             selectedItemID: songs[selectedIndex].id,
             currentItemID: currentSong?.id,
-            transportIsActive: isPlaybackActuallyActive,
+            transportIsActive: isPlaybackActuallyActive || keepsCurrentSong,
             isLoading: isLoading,
             transportCanBePreserved: transportCanBePreserved
         )
@@ -2310,11 +2310,9 @@ extension AudioPlayerService {
         let anchor = usesManagedShuffleOrder ? (shuffleAnchorPosition ?? shufflePosition) : currentIndex
         invalidatePreparedQueueSuccessor()
         // Songs the listener queues play before the autoplay songs.
-        if let index = queueInsertionIndexBeforeAutoContinuation() {
-            queueEntries.insert(contentsOf: playable.map { QueueEntry(song: $0) }, at: index)
-        } else {
-            queueEntries.append(contentsOf: playable.map { QueueEntry(song: $0) })
-        }
+        let added = playable.map { QueueEntry(song: $0) }
+        queueEntries.insert(contentsOf: added, at: queueInsertionIndexBeforeAutoContinuation() ?? queueEntries.count)
+        noteQueuedByListener(added)
         if isAppleMusicMode {
             isPrimuseManagingAppleMusicQueue = true
             AppServices.shared.appleMusic.prepareForPrimuseManagedQueue()
@@ -2340,7 +2338,9 @@ extension AudioPlayerService {
         let playable = songs.filter { $0.isPlayable && requestedIDs.insert($0.id).inserted }
         guard !playable.isEmpty else { return nil }
         guard !queueEntries.isEmpty else {
+            let request = queueRequestToken
             setQueue(playable, startAt: 0)
+            noteQueuedByListener(queueEntries, startingQueueAfter: request)
             return 0
         }
         guard queueEntries.indices.contains(currentIndex) else { return nil }
@@ -2389,7 +2389,7 @@ extension AudioPlayerService {
            autoContinuationEntryIDs.isDisjoint(with: movedEntryIDs),
            continuation == queueContinuation,
            !isAppleMusicMode || isPrimuseManagingAppleMusicQueue {
-            noteHandQueuedEntries(inserted.map(\.id))
+            noteQueuedNext(inserted)
             return insertionIndex
         }
 
@@ -2410,7 +2410,7 @@ extension AudioPlayerService {
             shuffledIndices = traversal
             shufflePosition = anchor
         }
-        noteHandQueuedEntries(inserted.map(\.id))
+        noteQueuedNext(inserted)
         persistPlaybackSession()
         if isPlaybackActuallyActive { prefetchNextSong() }
         else { synchronizeAppleMusicQueue() }

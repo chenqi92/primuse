@@ -44,7 +44,7 @@ final class CarPlaySceneDelegate: UIResponder {
     /// faster than anyone could read them.
     private var libraryRefreshTask: Task<Void, Never>?
     var libraryActions = NowPlayingLibraryActions() // 测试里换成不联网的
-    private var songRadioTask: Task<Void, Never>?
+    var pendingSongRadio: PendingSongRadio?
 
     /// Currently visible queue page (if any). When the player advances, we
     /// patch its sections in place so the user sees the next track highlighted.
@@ -216,8 +216,8 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.staleDrillDownTemplates.removeAll()
             self.libraryRefreshTask?.cancel()
             self.libraryRefreshTask = nil
-            self.songRadioTask?.cancel()
-            self.songRadioTask = nil
+            self.pendingSongRadio?.task.cancel()
+            self.pendingSongRadio = nil
             self.nowPlayingNavigationCache.cancel()
             self.nowPlayingPresentationTask?.cancel()
             self.nowPlayingPresentationTask = nil
@@ -1962,7 +1962,7 @@ extension CarPlaySceneDelegate {
         presentMessage(String(format: String(localized: "carplay_play_failed_format"), songTitle))
     }
 
-    private func presentMessage(_ title: String) {
+    func presentMessage(_ title: String) {
         guard let controller = interfaceController, controller.presentedTemplate == nil else { return }
         let alert = CPAlertTemplate(
             titleVariants: [title],
@@ -2328,24 +2328,6 @@ extension CarPlaySceneDelegate {
             })
         }
         return sheet(actions)
-    }
-
-    func startSongRadio(from song: Song) {
-        songRadioTask?.cancel()
-        let services = AppServices.shared
-        let player = services.playerService
-        let queueToken = player.queueRequestToken
-        songRadioTask = Task { @MainActor [weak self] in
-            let radio = await SongRadioBuilder.queue(from: song, in: services.musicLibrary, fallbackHold: .carPlay)
-            guard !Task.isCancelled, let self, self.interfaceController != nil,
-                  player.queueRequestToken == queueToken, player.currentSong?.id == song.id,
-                  !player.isLiveRadio, !player.currentItemIsSpokenWord else { return }
-            guard let radio else {
-                self.presentMessage(String(localized: "similar_songs_empty"))
-                return
-            }
-            await radio.play(on: player)
-        }
     }
 
     /// 「前往专辑」（系统的专辑 / 艺人键）先专辑、没有再艺人；「前往艺人」只看艺人，几位就先列出来。

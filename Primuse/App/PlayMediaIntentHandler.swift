@@ -1062,7 +1062,7 @@ final class PlayMediaIntentHandler: NSObject,
         guard let seed else { return nil }
 
         guard let radio = await SongRadioBuilder.intentQueue(from: seed, in: services.musicLibrary) else { return nil }
-        return .songs(radio.songs, shouldShuffle: false, songRadio: radio.context)
+        return .songs(radio.songs, shouldShuffle: false, songRadio: radio)
     }
 
     @MainActor
@@ -1353,9 +1353,9 @@ final class PlayMediaIntentHandler: NSObject,
     }
 
     @MainActor
-    private static func startPlayback(_ queue: [Song], with player: AudioPlayerService, songRadio: SongRadioContext?) {
+    private static func startPlayback(_ queue: [Song], with player: AudioPlayerService, songRadio: SongRadioQueue?) {
         Task { @MainActor in
-            await player.play(queue: queue, startingAt: 0, songRadio: songRadio, caller: "SiriKit")
+            if let songRadio { _ = await songRadio.play(on: player, caller: "SiriKit") } else { await player.play(queue: queue, caller: "SiriKit") }
         }
     }
 
@@ -1392,7 +1392,7 @@ final class PlayMediaIntentHandler: NSObject,
 }
 
 private enum IntentTarget {
-    case songs([Song], shouldShuffle: Bool, songRadio: SongRadioContext? = nil)
+    case songs([Song], shouldShuffle: Bool, songRadio: SongRadioQueue? = nil)
     /// 点名的歌单:只带成员 id,按 id 排队(歌单再大也不物化成歌曲数组)。
     case memberIDs([String], shouldShuffle: Bool)
     /// 「播放音乐」什么都没点名、现在就放:整库在目录上排队,不先物化成歌曲数组。

@@ -8,6 +8,19 @@ public enum AsyncOperationTimeout {
         seconds: TimeInterval,
         operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
+        try await run(seconds: seconds, sleep: { seconds in
+            let nanoseconds = (max(0.1, seconds) * 1_000_000_000)
+                .finiteUInt64(or: 100_000_000)
+            try await Task.sleep(nanoseconds: nanoseconds)
+        }, operation: operation)
+    }
+
+    /// The same race on a clock the caller supplies.
+    public static func run<Value: Sendable>(
+        seconds: TimeInterval,
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void,
+        operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
         let race = CancellableResultRace<Value>()
         let operationTask = Task<Void, Never> {
             do {
@@ -18,9 +31,7 @@ public enum AsyncOperationTimeout {
         }
         let timeoutTask = Task<Void, Never> {
             do {
-                let nanoseconds = (max(0.1, seconds) * 1_000_000_000)
-                    .finiteUInt64(or: 100_000_000)
-                try await Task.sleep(nanoseconds: nanoseconds)
+                try await sleep(seconds)
             } catch {
                 return
             }

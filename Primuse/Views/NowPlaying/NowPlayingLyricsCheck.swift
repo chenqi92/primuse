@@ -16,6 +16,8 @@ struct NowPlayingLyricsCheck: ViewModifier {
     let linesSongID: String?
     /// 提示条离播放页顶端多远（状态栏和把手以下）。
     let topInset: CGFloat
+    /// 在这里记下提示条露没露着：同一块地方的别的提示（`SongRadioPageNotice`）先让开。
+    let presentation: NowPlayingLyricsPresentation
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(SourceManager.self) private var sourceManager
@@ -36,10 +38,12 @@ struct NowPlayingLyricsCheck: ViewModifier {
         var mode: String
     }
 
+    private var showsPrompt: Bool { finding != nil && finding?.songID == song?.id }
+
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                if let finding, finding.songID == song?.id {
+                if let finding, showsPrompt {
                     NowPlayingLyricsCheckPrompt(finding: finding) { handle($0, finding: finding) }
                         .padding(.horizontal, 16)
                         .padding(.top, topInset)
@@ -47,6 +51,7 @@ struct NowPlayingLyricsCheck: ViewModifier {
                 }
             }
             .animation(.snappy(duration: 0.3), value: finding)
+            .onChange(of: showsPrompt, initial: true) { _, shows in presentation.showsCheckPrompt = shows }
             .task(id: CheckKey(songID: song?.id, linesSongID: linesSongID, lineCount: lines.count, mode: modeRawValue)) {
                 await check()
             }

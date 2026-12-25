@@ -498,6 +498,7 @@
 "gapless_desc" = "Seamlessly transition between tracks without any silence gap.";
 "auto_continue_similar" = "Keep Playing Similar Songs";
 "auto_continue_similar_footer" = "When the queue ends, songs from your library like the last few keep the music going. They appear under \"Autoplay\" in the queue. Audiobooks, radio and repeat are not affected.";
+"auto_continue_server_radio_footer" = "If Song Radio Source is Server Only or Server First, your server picks what comes after a Song Radio.";
 "music_hold_seek" = "Hold to Seek in Music";
 "music_hold_seek_smooth" = "Smooth";
 "music_hold_seek_accelerate" = "Accelerate";
@@ -8492,6 +8493,9 @@
 "song_radio_building" = "Building Song Radio…";
 "song_radio_started_format" = "Song Radio started · %d up next";
 "song_radio_no_matches" = "No more similar songs found";
+"song_radio_waiting_server" = "Your server is looking for similar songs…";
+"song_radio_server_no_answer" = "Your server didn't answer in time. Try again in a moment.";
+"song_radio_cancel" = "Cancel Song Radio";
 "song_radio_source" = "Song Radio Source";
 "song_radio_source_automatic" = "Automatic";
 "song_radio_source_server_only" = "Server Only";

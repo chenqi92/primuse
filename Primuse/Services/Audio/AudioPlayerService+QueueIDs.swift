@@ -133,7 +133,9 @@ extension AudioPlayerService {
         case .prepared(let admittedIDs, let headSongs):
             guard !admittedIDs.isEmpty, !headSongs.isEmpty else { return nil }
             if queueEntries.isEmpty {
+                let request = queueRequestToken
                 setQueue(headSongs, startAt: 0)
+                noteQueuedByListener(queueEntries, startingQueueAfter: request)
                 if admittedIDs.count > headSongs.count {
                     setQueueContinuation(QueueContinuation(requestedIDs: admittedIDs, window: 0..<headSongs.count))
                     persistPlaybackSession()

@@ -4,7 +4,11 @@ import PrimuseKit
 /// 同一首歌可以手动再加一次。播放时按队列项识别，存盘才换成队列位置。
 struct InstalledSongRadio {
     let source: SongRadioSource
-    let origins: [UUID: SongRadioOrigin]
+    var origins: [UUID: SongRadioOrigin]
+    /// 见 `SongRadioContext.run`。重新打开 App 后接着放的那一台没有编号。
+    let run: UUID?
+    /// 这一台还在等服务器的什么；换了队列就跟着没了。
+    let serverLink: SongRadioServerLink
 }
 
 extension SongRadioSnapshot {
@@ -13,7 +17,7 @@ extension SongRadioSnapshot {
         for (index, song) in songs.enumerated() {
             if let origin = context.origins[song.id] { origins[index] = origin }
         }
-        self.init(source: context.source, origins: origins)
+        self.init(source: context.source, origins: origins, run: context.run)
     }
 
     func retaining(_ indices: [Int]) -> Self {
@@ -21,7 +25,7 @@ extension SongRadioSnapshot {
         for (index, previous) in indices.enumerated() {
             if let origin = origins[previous] { remapped[index] = origin }
         }
-        return Self(source: source, origins: remapped)
+        return Self(source: source, origins: remapped, run: run)
     }
 }
 
@@ -31,12 +35,17 @@ extension AudioPlayerService {
     }
 
     func installSongRadio(_ snapshot: SongRadioSnapshot?) {
+        let previous = installedSongRadio
         installedSongRadio = snapshot.map { radio in
             var origins: [UUID: SongRadioOrigin] = [:]
             for (index, origin) in radio.origins where queueEntries.indices.contains(index) {
                 origins[queueEntries[index].id] = origin
             }
-            return InstalledSongRadio(source: radio.source, origins: origins)
+            // 曲库里删了几首、队列跟着收紧时还是同一台，接着等服务器。
+            let kept = radio.run != nil && radio.run == previous?.run ? previous?.serverLink : nil
+            let link = kept ?? SongRadioServerLink()
+            link.noteQueued(queueEntries)
+            return InstalledSongRadio(source: radio.source, origins: origins, run: radio.run, serverLink: link)
         }
     }
 
@@ -46,7 +55,7 @@ extension AudioPlayerService {
         for (index, entry) in queueEntries.enumerated() {
             if let origin = installedSongRadio.origins[entry.id] { origins[index] = origin }
         }
-        return SongRadioSnapshot(source: installedSongRadio.source, origins: origins)
+        return SongRadioSnapshot(source: installedSongRadio.source, origins: origins, run: installedSongRadio.run)
     }
 }
 
@@ -87,7 +96,10 @@ extension AudioPlayerService {
     /// Starts working out the next similar songs when the queue is on its
     /// last song. Cheap to call often: it returns at once while a top-up is
     /// running, when the queue still has songs, or at a known dead end.
+    /// A radio that takes the server's songs also asks the server, one song
+    /// earlier (`askServerToContinueRadioIfNeeded`).
     func scheduleAutoContinuationIfNeeded() {
+        askServerToContinueRadioIfNeeded()
         guard autoContinuationTask == nil,
               let library,
               let lastEntryID = queueEntries.last?.id,
@@ -222,6 +234,7 @@ extension AudioPlayerService {
         // The prepared successor was "none"; there is one now.
         invalidatePreparedQueueSuccessor()
         queueEntries.append(contentsOf: entries)
+        installedSongRadio?.serverLink.noteQueued(entries)
         autoContinuationEntryIDs.formUnion(entries.map(\.id))
         pendingNextShuffleIndices = nil
         if isAppleMusicMode {

@@ -2560,12 +2560,6 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         return try radioPlaybackURL(for: stationID)
     }
 
-    nonisolated func serverSongID(for path: String) -> String? {
-        let lastComponent = (path as NSString).lastPathComponent
-        guard !lastComponent.isEmpty else { return nil }
-        return (lastComponent as NSString).deletingPathExtension
-    }
-
     /// Jellyfin / Emby 原生即时混音 (`/Items/{id}/InstantMix`)。
     func fetchSimilarSongIDs(for path: String, limit: Int) async throws -> [String] {
         guard kind != .plex,

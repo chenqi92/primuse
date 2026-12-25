@@ -73,6 +73,10 @@ private enum ShuffleSessionFeedbackRegistry {
         store(entry, for: player)
     }
 
+    static func handQueuedEntryIDs(for player: AudioPlayerService) -> Set<UUID> {
+        currentEntry(for: player)?.handQueuedEntryIDs ?? []
+    }
+
     static func noteUpNextEntryShown(_ id: UUID, for player: AudioPlayerService) {
         var entry = currentEntry(for: player) ?? Entry(
             player: WeakPlayer(value: player),
@@ -135,6 +139,9 @@ extension AudioPlayerService {
     func noteHandQueuedEntries(_ entryIDs: [UUID]) {
         ShuffleSessionFeedbackRegistry.noteHandQueuedEntries(entryIDs, for: self)
     }
+
+    /// 听的人「下一首播放」进来的，和随机时拖过的那几条。
+    var handQueuedEntryIDs: Set<UUID> { ShuffleSessionFeedbackRegistry.handQueuedEntryIDs(for: self) }
 
     func noteUpNextEntryShown(_ entryID: UUID) {
         ShuffleSessionFeedbackRegistry.noteUpNextEntryShown(entryID, for: self)
