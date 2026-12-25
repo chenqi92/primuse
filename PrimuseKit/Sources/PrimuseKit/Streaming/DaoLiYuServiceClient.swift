@@ -242,18 +242,25 @@ public struct DaoLiYuRequestTransport: Sendable {
     public typealias DownloadLoader = @Sendable (URLRequest) async throws -> (URL, URLResponse)
 
     private let dataLoader: DataLoader
+    private let mediaDataLoader: DataLoader
     private let downloadLoader: DownloadLoader
 
     public init(
         data: @escaping DataLoader,
+        mediaData: DataLoader? = nil,
         download: @escaping DownloadLoader
     ) {
         self.dataLoader = data
+        self.mediaDataLoader = mediaData ?? data
         self.downloadLoader = download
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         try await dataLoader(request)
+    }
+
+    func mediaData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await mediaDataLoader(request)
     }
 
     func download(for request: URLRequest) async throws -> (URL, URLResponse) {
@@ -268,10 +275,18 @@ public struct DaoLiYuRequestTransport: Sendable {
                     session: session
                 )
             },
+            mediaData: {
+                try await StreamResolverHTTPTransport.data(
+                    for: $0,
+                    session: session,
+                    redirectMode: .media
+                )
+            },
             download: {
                 try await StreamResolverHTTPTransport.download(
                     for: $0,
-                    session: session
+                    session: session,
+                    redirectMode: .media
                 )
             }
         )
@@ -435,17 +450,18 @@ public actor DaoLiYuServiceClient {
                 headers: [
                     "Range": rangeValue,
                     "Accept-Encoding": "identity",
+                    "Accept": "*/*",
                 ]
             )
-            let (data, response) = try await transport.data(for: request)
+            let (data, response) = try await transport.mediaData(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw DaoLiYuServiceError.invalidResponse(PMString("error.catalog.missingHTTPResponse"))
             }
-            if Self.isAuthenticationFailure(http.statusCode), attempt == 0 {
+            if Self.isOriginAuthenticationFailure(http, request: request), attempt == 0 {
                 token = nil
                 continue
             }
-            if Self.isAuthenticationFailure(http.statusCode) {
+            if Self.isOriginAuthenticationFailure(http, request: request) {
                 token = nil
                 throw DaoLiYuServiceError.authenticationFailed
             }
@@ -472,21 +488,22 @@ public actor DaoLiYuServiceClient {
         }
         for attempt in 0...1 {
             let request = try await authenticatedRequest(
-                path: "/tracks/\(Self.encodedPathComponent(id))/download"
+                path: "/tracks/\(Self.encodedPathComponent(id))/download",
+                headers: ["Accept": "*/*"]
             )
             let (temporaryURL, response) = try await transport.download(for: request)
             guard let http = response as? HTTPURLResponse else {
                 try? FileManager.default.removeItem(at: temporaryURL)
                 throw DaoLiYuServiceError.invalidResponse(PMString("error.catalog.missingHTTPResponse"))
             }
-            if Self.isAuthenticationFailure(http.statusCode), attempt == 0 {
+            if Self.isOriginAuthenticationFailure(http, request: request), attempt == 0 {
                 token = nil
                 try? FileManager.default.removeItem(at: temporaryURL)
                 continue
             }
             guard (200...299).contains(http.statusCode) else {
                 try? FileManager.default.removeItem(at: temporaryURL)
-                if Self.isAuthenticationFailure(http.statusCode) {
+                if Self.isOriginAuthenticationFailure(http, request: request) {
                     token = nil
                     throw DaoLiYuServiceError.authenticationFailed
                 }
@@ -745,6 +762,17 @@ public actor DaoLiYuServiceClient {
 
     private static func isAuthenticationFailure(_ statusCode: Int) -> Bool {
         statusCode == 401 || statusCode == 403
+    }
+
+    /// 跨源 302 到外部对象存储 / CDN 后返回的 401/403 是外链失效或被拒，
+    /// 不是本源登录令牌过期，不应清空道理鱼 token 或重登。
+    private static func isOriginAuthenticationFailure(
+        _ response: HTTPURLResponse,
+        request: URLRequest
+    ) -> Bool {
+        guard isAuthenticationFailure(response.statusCode) else { return false }
+        guard let requestURL = request.url, let responseURL = response.url else { return true }
+        return HTTPRedirectSecurityPolicy.allows(from: requestURL, to: responseURL)
     }
 
     private static func encodedPathComponent(_ value: String) -> String {

@@ -432,18 +432,25 @@ private actor DaoLiYuPlaybackReportRecorder {
 
 private actor DaoLiYuRequestRecorder {
     private var dataPaths: [String] = []
+    private var mediaDataPaths: [String] = []
+    private var mediaDataAccepts: [String?] = []
     private var downloadPaths: [String] = []
 
     func recordData(_ path: String) {
         dataPaths.append(path)
     }
 
+    func recordMediaData(_ path: String, accept: String?) {
+        mediaDataPaths.append(path)
+        mediaDataAccepts.append(accept)
+    }
+
     func recordDownload(_ path: String) {
         downloadPaths.append(path)
     }
 
-    func snapshot() -> (data: [String], download: [String]) {
-        (dataPaths, downloadPaths)
+    func snapshot() -> (data: [String], mediaData: [String], mediaAccepts: [String?], download: [String]) {
+        (dataPaths, mediaDataPaths, mediaDataAccepts, downloadPaths)
     }
 }
 
@@ -470,4 +477,83 @@ private actor DaoLiYuRequestRecorder {
     ]))
     #expect(finite.durationSeconds == 241.5)
     #expect(finite.createdAt == Date(timeIntervalSince1970: 1_754_092_800))
+}
+
+@Test func daoLiYuClientSeparatesMediaRangeTransportAndPreservesTokenOnCrossOrigin403() async throws {
+    let recorder = DaoLiYuRequestRecorder()
+    let cdnURL = try #require(URL(string: "https://cdn.example.net/audio?signature=expired"))
+    let transport = DaoLiYuRequestTransport(
+        data: { request in
+            let url = try #require(request.url)
+            await recorder.recordData(url.path)
+            switch url.path {
+            case "/api/auth/login":
+                return (
+                    Data(#"{"token":"TOKEN"}"#.utf8),
+                    try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                )
+            case "/api/tracks":
+                return (
+                    Data(#"{"items":[],"total":0,"skip":0,"take":1}"#.utf8),
+                    try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                )
+            default:
+                throw URLError(.badServerResponse)
+            }
+        },
+        mediaData: { request in
+            let url = try #require(request.url)
+            await recorder.recordMediaData(url.path, accept: request.value(forHTTPHeaderField: "Accept"))
+            if url.path == "/api/tracks/trk_cdn403/download" {
+                return (
+                    Data(),
+                    try #require(HTTPURLResponse(url: cdnURL, statusCode: 403, httpVersion: nil, headerFields: nil))
+                )
+            }
+            return (
+                Data([0x66, 0x4C]),
+                try #require(HTTPURLResponse(
+                    url: cdnURL,
+                    statusCode: 206,
+                    httpVersion: nil,
+                    headerFields: [
+                        "Content-Range": "bytes 0-1/2",
+                        "Content-Length": "2",
+                    ]
+                ))
+            )
+        },
+        download: { _ in throw URLError(.unsupportedURL) }
+    )
+    let client = DaoLiYuServiceClient(
+        sourceID: "source-1", host: "music.example.com", port: nil, useSSL: true, basePath: nil,
+        username: "qa@example.com", password: "password", transport: transport
+    )
+
+    let total = try await client.validateConnection()
+    #expect(total == 0)
+
+    let bytes = try await client.fetchRange(
+        trackPath: DaoLiYuAPIProtocol.trackPath(id: "trk_ok", fileExtension: "flac"),
+        offset: 0,
+        length: 2
+    )
+    #expect(bytes == Data([0x66, 0x4C]))
+
+    await #expect(throws: DaoLiYuServiceError.badServerResponse(403)) {
+        _ = try await client.fetchRange(
+            trackPath: DaoLiYuAPIProtocol.trackPath(id: "trk_cdn403", fileExtension: "flac"),
+            offset: 0,
+            length: 2
+        )
+    }
+
+    // 外链 403 不应清空道理鱼本源 token；后续 API 请求直接复用原 token，不重新登录。
+    #expect(try await client.validateConnection() == 0)
+
+    let snapshot = await recorder.snapshot()
+    #expect(snapshot.data.filter { $0 == "/api/auth/login" }.count == 1)
+    #expect(!snapshot.data.contains(where: { $0.hasSuffix("/download") }))
+    #expect(snapshot.mediaData == ["/api/tracks/trk_ok/download", "/api/tracks/trk_cdn403/download"])
+    #expect(snapshot.mediaAccepts == ["*/*", "*/*"])
 }

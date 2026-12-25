@@ -370,6 +370,145 @@ final class DLNAMediaServerTests: XCTestCase {
         let (_, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 3))
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
     }
+
+    func testDaoLiYuMediaRedirectsKeepTokenAtOrigin() async throws {
+        let host = "daoliyu-\(UUID().uuidString.lowercased()).invalid"
+        let relay = "relay-\(UUID().uuidString.lowercased()).invalid"
+        let cdn = "cdn-\(UUID().uuidString.lowercased()).invalid"
+        let content = Data("fLaC-0123456789abcdef".utf8)
+        let cdnRejectsWith403 = LockedFlag(false)
+        let apiRedirects = LockedFlag(false)
+
+        let fixture = CloudHTTPFixture(responses: [], responder: { request, _ in
+            guard let url = request.url, let requestHost = url.host else { return .init(status: 404) }
+            if requestHost == host {
+                if apiRedirects.value {
+                    return .init(status: 302, headers: ["Location": "https://\(relay)/tracks"])
+                }
+                switch url.path {
+                case "/api/auth/login":
+                    return .init(
+                        status: 200,
+                        headers: ["Content-Type": "application/json"],
+                        body: Data(#"{"token":"daoliyu-token"}"#.utf8)
+                    )
+                case "/api/tracks":
+                    return .init(
+                        status: 200,
+                        headers: ["Content-Type": "application/json"],
+                        body: Data(#"{"items":[],"total":0,"skip":0,"take":1}"#.utf8)
+                    )
+                default:
+                    return .init(status: 302, headers: ["Location": "https://\(relay)/audio"])
+                }
+            }
+            if requestHost == relay {
+                return .init(status: 307, headers: ["Location": "https://\(cdn)/audio?signature=cdn-only"])
+            }
+            if requestHost == cdn {
+                if cdnRejectsWith403.value {
+                    return .init(status: 403)
+                }
+                if let rangeHeader = request.value(forHTTPHeaderField: "Range") {
+                    let bounds = rangeHeader.replacingOccurrences(of: "bytes=", with: "").split(separator: "-")
+                    guard bounds.count == 2,
+                          let lower = Int(bounds[0]),
+                          let upper = Int(bounds[1]),
+                          lower >= 0, upper >= lower, upper < content.count else {
+                        return .init(status: 416)
+                    }
+                    let slice = content.subdata(in: lower..<(upper + 1))
+                    return .init(
+                        status: 206,
+                        headers: [
+                            "Content-Type": "audio/flac",
+                            "Content-Range": "bytes \(lower)-\(upper)/\(content.count)",
+                            "Content-Length": String(slice.count),
+                        ],
+                        body: slice
+                    )
+                }
+                return .init(
+                    status: 200,
+                    headers: [
+                        "Content-Type": "audio/flac",
+                        "Content-Length": String(content.count),
+                    ],
+                    body: content
+                )
+            }
+            return .init(status: 404)
+        })
+        let fixtureSession = fixture.session()
+        defer {
+            fixtureSession.invalidateAndCancel()
+            fixture.remove()
+        }
+
+        let source = DaoLiYuSource(
+            sourceID: host, host: host, port: nil, useSSL: true, basePath: nil,
+            username: "reader", password: "secret", sessionConfiguration: fixtureSession.configuration
+        )
+        let path = DaoLiYuAPIProtocol.trackPath(id: "trk_1", fileExtension: "flac")
+
+        let first = try await source.fetchRange(path: path, offset: 0, length: 4)
+        let seek = try await source.fetchRange(path: path, offset: 8, length: 4)
+        XCTAssertEqual(first, content.subdata(in: 0..<4))
+        XCTAssertEqual(seek, content.subdata(in: 8..<12))
+
+        let local = try await source.localURL(for: path)
+        defer { try? FileManager.default.removeItem(at: local) }
+        XCTAssertEqual(try Data(contentsOf: local), content)
+
+        let originDownloads = fixture.requests.filter {
+            $0.url?.host == host && $0.url?.path == "/api/tracks/trk_1/download"
+        }
+        XCTAssertEqual(originDownloads.count, 3)
+        XCTAssertTrue(originDownloads.allSatisfy {
+            $0.value(forHTTPHeaderField: "Authorization") == "Bearer daoliyu-token"
+        })
+
+        for destination in [relay, cdn] {
+            let hops = fixture.requests.filter { $0.url?.host == destination }
+            XCTAssertFalse(hops.isEmpty)
+            for request in hops {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+                XCTAssertFalse(request.httpShouldHandleCookies)
+            }
+        }
+        let cdnRangeRequests = fixture.requests.filter {
+            $0.url?.host == cdn && $0.value(forHTTPHeaderField: "Range") != nil
+        }
+        XCTAssertEqual(cdnRangeRequests.map { $0.value(forHTTPHeaderField: "Range") }, ["bytes=0-3", "bytes=8-11"])
+        XCTAssertEqual(cdnRangeRequests.map { $0.value(forHTTPHeaderField: "Accept-Encoding") }, ["identity", "identity"])
+
+        // 外部 CDN 返回 403 时按媒体跳转策略重试一次后报错，不触发道理鱼重新登录。
+        let cdnCountBefore403 = fixture.requests.filter { $0.url?.host == cdn }.count
+        cdnRejectsWith403.set(true)
+        do {
+            _ = try await source.fetchRange(path: path, offset: 0, length: 4)
+            XCTFail("Expected CDN 403 to surface without clearing the DaoLiYu login token")
+        } catch DaoLiYuServiceError.badServerResponse(403) {}
+        XCTAssertEqual(
+            fixture.requests.filter { $0.url?.host == cdn }.count - cdnCountBefore403,
+            HTTPMediaRedirectRetryPolicy.maximumAttempts
+        )
+        XCTAssertEqual(
+            fixture.requests.filter { $0.url?.host == host && $0.url?.path == "/api/auth/login" }.count,
+            1
+        )
+
+        // 目录 API 仍留在 .sameEndpoint，不跟随跨源 302。
+        let relayCountBeforeAPI = fixture.requests.filter { $0.url?.host == relay }.count
+        apiRedirects.set(true)
+        do {
+            _ = try await source.fetchServerCatalogScanStatus(changedSince: nil)
+            XCTFail("The catalogue API must not follow a media redirect")
+        } catch DaoLiYuServiceError.badServerResponse(302) {}
+        XCTAssertEqual(fixture.requests.filter { $0.url?.host == relay }.count, relayCountBeforeAPI)
+        await source.disconnect()
+    }
 }
 
 private final class LoopbackTCPAcceptServer: @unchecked Sendable {
