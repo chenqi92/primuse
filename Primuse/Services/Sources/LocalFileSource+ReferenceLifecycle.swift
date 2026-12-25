@@ -10,6 +10,7 @@ struct LocalReferenceResolutionState: Sendable {
 
     var hasResolved = false
     var bookmarksUnavailable = false
+    var wasReleasedForUnmount = false
     var observedVolumeGeneration: UInt64 = 0
     var lastUnavailableUptime: UInt64?
     var lastUnreachableAttemptUptime: UInt64?
@@ -24,6 +25,7 @@ struct LocalReferenceResolutionState: Sendable {
 
 extension LocalFileSource {
     var referenceResolutionCount: Int { referenceState.resolutionCount }
+    var activeReferenceRootCountForTesting: Int { referenceRoots.count }
 
     func setUnavailableRetryCooldownForTesting(_ nanoseconds: UInt64) {
         referenceState.unavailableRetryCooldownNanoseconds = nanoseconds
@@ -110,6 +112,7 @@ extension LocalFileSource {
                 || recoveredFromUnreachable else { return }
 
         let wasUnavailable = referenceState.bookmarksUnavailable
+        let wasReleasedForUnmount = referenceState.wasReleasedForUnmount
         let previousPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
         referenceState.hasResolved = true
         let resolvedGeneration = LocalVolumeEventLog.shared.currentGeneration
@@ -152,6 +155,7 @@ extension LocalFileSource {
         }
 
         referenceState.bookmarksUnavailable = false
+        referenceState.wasReleasedForUnmount = false
         referenceState.lastUnavailableUptime = nil
         referenceRoots = references.map { reference in
             let folderURL = reference.isDirectory ? nil : reference.folderURL
@@ -164,6 +168,7 @@ extension LocalFileSource {
                 folderUsesSecurityScope: folderURL?.startAccessingSecurityScopedResource() ?? false
             )
         }
+        LocalFileSourceVolumeRegistry.shared.register(self)
         if referenceRoots.count == 1, referenceRoots[0].virtualPathComponent == nil {
             basePath = referenceRoots[0].url
         }
@@ -186,6 +191,7 @@ extension LocalFileSource {
 
         let currentPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
         if wasUnavailable
+            || wasReleasedForUnmount
             || (!previousPaths.isEmpty && previousPaths != currentPaths)
             || volumeAffected
             || (recoveredFromUnreachable && allRootsReachable) {
@@ -201,6 +207,49 @@ extension LocalFileSource {
         referenceState.hasResolved = true
         #endif
     }
+
+    #if os(iOS) || os(macOS)
+    /// Releases held security-scoped reference roots residing on `volumePath`
+    /// (or all roots when `volumePath` is `nil`/empty) so Finder can safely
+    /// eject an external drive without seeing Primuse hold open scopes.
+    @discardableResult
+    func releaseReferenceRootsIfAffected(byVolumePath volumePath: String?) -> Bool {
+        guard !referenceRoots.isEmpty else { return false }
+        let affected: Bool
+        if let volumePath, !volumePath.isEmpty {
+            affected = referenceRoots.contains { root in
+                if LocalVolumeEventLog.path(
+                    LocalVolumeEventLog.normalizedPath(for: root.url),
+                    isInsideVolume: volumePath
+                ) {
+                    return true
+                }
+                if let folderURL = root.folderURL,
+                   LocalVolumeEventLog.path(
+                    LocalVolumeEventLog.normalizedPath(for: folderURL),
+                    isInsideVolume: volumePath
+                   ) {
+                    return true
+                }
+                return false
+            }
+        } else {
+            affected = true
+        }
+        guard affected else { return false }
+        releaseReferenceRoots()
+        referenceState.hasResolved = false
+        referenceState.bookmarksUnavailable = false
+        referenceState.wasReleasedForUnmount = true
+        referenceState.lastUnavailableUptime = nil
+        referenceState.lastUnreachableAttemptUptime = nil
+        referenceState.unreachableObservedVolumeGeneration = nil
+        referenceState.lastForcedRetryUptime = nil
+        referenceState.forcedRetryObservedVolumeGeneration = nil
+        hasCheckedPendingRewrites = false
+        return true
+    }
+    #endif
 
     func releaseReferenceRoots() {
         for root in referenceRoots where root.usesSecurityScope {

@@ -13,7 +13,7 @@ import CoreServices
 /// sources can be reopened after launch without leaking filesystem access into
 /// CloudKit source records.
 enum LocalBookmarkStore {
-    private enum StoreError: LocalizedError {
+    enum StoreError: LocalizedError {
         case permissionDenied
         case originalSelectionRequired
         case folderDoesNotContainFile
@@ -57,7 +57,7 @@ enum LocalBookmarkStore {
         }
     }
 
-    private struct StoredReference: Codable {
+    struct StoredReference: Codable {
         let virtualPathComponent: String?
         let bookmarkData: Data
         let isDirectory: Bool
@@ -65,11 +65,13 @@ enum LocalBookmarkStore {
         var folderBookmarkData: Data? = nil
         /// 授权文件夹时记下的文件名:文件自己的书签解不开时,从文件夹里按名字找回它。
         var fileName: String? = nil
+        /// 最近一次保存或解析时的规范路径,供多根源书签失效后 `reauthorize` 按路径匹配。
+        var lastKnownPath: String? = nil
     }
 
-    private static let mutationLock = NSLock()
+    static let mutationLock = NSLock()
 
-    private static func store(_ data: Data, forKey key: String) {
+    static func store(_ data: Data, forKey key: String) {
         mutationLock.withLock { UserDefaults.standard.set(data, forKey: key) }
     }
 
@@ -121,7 +123,8 @@ enum LocalBookmarkStore {
                 bookmarkData: bookmark,
                 isDirectory: false,
                 folderBookmarkData: stored[index].folderBookmarkData,
-                fileName: fileURL.lastPathComponent
+                fileName: fileURL.lastPathComponent,
+                lastKnownPath: target
             )
             if let data = try? JSONEncoder().encode(stored) {
                 UserDefaults.standard.set(data, forKey: key)
@@ -160,73 +163,26 @@ enum LocalBookmarkStore {
         return granted
     }
 
-    /// 比较两个本机路径用:解开符号链接(`/private/var` 与 `/var`),统一成组合形式的 Unicode。
-    private static func comparablePath(_ url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
-    }
-
     private static let legacyKeyPrefix = "primuse.localBookmark."
     private static let referencesKeyPrefix = "primuse.localBookmarks.v1."
 
-    private static func legacyKey(for sourceID: String) -> String {
+    static func legacyKey(for sourceID: String) -> String {
         legacyKeyPrefix + sourceID
     }
 
-    private static func referencesKey(for sourceID: String) -> String {
+    static func referencesKey(for sourceID: String) -> String {
         referencesKeyPrefix + sourceID
     }
 
-    /// Retains the existing one-folder representation used by macOS sources.
+    /// Retains the existing one-folder representation used by macOS sources
+    /// and clears any superseded v1 references entry so `resolveReferences`
+    /// picks up the newly saved folder immediately.
     static func save(sourceID: String, url: URL) throws {
         let data = try makeBookmark(for: url)
-        store(data, forKey: legacyKey(for: sourceID))
-    }
-
-    /// Regrant access without changing a source's identity or the virtual paths
-    /// already stored on its songs. Selecting a different disk must not redirect
-    /// a pending delete onto similarly named files there.
-    static func reauthorize(source: MusicSource, urls: [URL]) throws {
-        if let encoded = UserDefaults.standard.data(forKey: referencesKey(for: source.id)) {
-            var stored = try JSONDecoder().decode([StoredReference].self, from: encoded)
-            let originalPaths = stored.map { reference in
-                resolve(reference.bookmarkData)?.url.standardizedFileURL.path
-                    ?? (stored.count == 1 ? source.basePath : nil) ?? ""
-            }
-            guard let indices = reauthorizationIndices(
-                originalPaths: originalPaths,
-                selectedPaths: urls.map { $0.standardizedFileURL.path }
-            ) else { throw StoreError.originalSelectionRequired }
-            for (url, index) in zip(urls, indices) {
-                let original = stored[index]
-                stored[index] = StoredReference(
-                    virtualPathComponent: original.virtualPathComponent,
-                    bookmarkData: try makeBookmark(for: url),
-                    isDirectory: original.isDirectory,
-                    folderBookmarkData: original.folderBookmarkData,
-                    fileName: original.fileName
-                )
-            }
-            store(try JSONEncoder().encode(stored), forKey: referencesKey(for: source.id))
-        } else {
-            let originalPath = UserDefaults.standard.data(forKey: legacyKey(for: source.id))
-                .flatMap { resolve($0)?.url.standardizedFileURL.path } ?? source.basePath ?? ""
-            guard urls.count == 1,
-                  reauthorizationIndices(originalPaths: [originalPath], selectedPaths: urls.map { $0.standardizedFileURL.path }) != nil
-            else { throw StoreError.originalSelectionRequired }
-            try save(sourceID: source.id, url: urls[0])
+        mutationLock.withLock {
+            UserDefaults.standard.set(data, forKey: legacyKey(for: sourceID))
+            UserDefaults.standard.removeObject(forKey: referencesKey(for: sourceID))
         }
-    }
-
-    static func reauthorizationIndices(originalPaths: [String], selectedPaths: [String]) -> [Int]? {
-        guard !selectedPaths.isEmpty,
-              Set(selectedPaths).count == selectedPaths.count,
-              Set(originalPaths).count == originalPaths.count else { return nil }
-        var indices: [Int] = []
-        for path in selectedPaths {
-            guard !path.isEmpty, let index = originalPaths.firstIndex(of: path) else { return nil }
-            indices.append(index)
-        }
-        return indices
     }
 
     /// Persists one logical local source backed by one or more picker URLs.
@@ -243,7 +199,8 @@ enum LocalBookmarkStore {
             return StoredReference(
                 virtualPathComponent: component,
                 bookmarkData: try makeBookmark(for: item.url),
-                isDirectory: item.isDirectory
+                isDirectory: item.isDirectory,
+                lastKnownPath: comparablePath(item.url)
             )
         }
 
@@ -270,22 +227,38 @@ enum LocalBookmarkStore {
             for (index, reference) in stored.enumerated() {
                 // 补授权的文件夹解不开(被移走、删了)只是少了旁边写文件的能力,不拖垮整个源。
                 let folder = reference.folderBookmarkData.flatMap { resolve($0) }
-                guard let result = resolve(reference.bookmarkData)
-                        ?? recoveredFileReference(reference, folder: folder?.url) else { return [] }
+                let resolvedEntry: (url: URL, isStale: Bool, refreshedBookmark: Data?)
+                if let direct = resolve(reference.bookmarkData) {
+                    resolvedEntry = (direct.url, direct.isStale, nil)
+                } else if let recovered = recoveredFileReference(
+                    reference,
+                    folder: folder?.url,
+                    refreshBookmark: refreshStaleBookmarks
+                ) {
+                    resolvedEntry = recovered
+                } else {
+                    return []
+                }
                 resolved.append(ResolvedReference(
                     virtualPathComponent: reference.virtualPathComponent,
-                    url: result.url,
+                    url: resolvedEntry.url,
                     isDirectory: reference.isDirectory,
                     folderURL: folder?.url
                 ))
-                if refreshStaleBookmarks, result.isStale, let bookmark = try? makeBookmark(for: result.url) {
+                let knownPath = comparablePath(resolvedEntry.url)
+                if refreshStaleBookmarks, resolvedEntry.isStale,
+                   let bookmark = resolvedEntry.refreshedBookmark ?? (try? makeBookmark(for: resolvedEntry.url)) {
                     refreshed[index] = StoredReference(
                         virtualPathComponent: reference.virtualPathComponent,
                         bookmarkData: bookmark,
                         isDirectory: reference.isDirectory,
                         folderBookmarkData: refreshed[index].folderBookmarkData,
-                        fileName: refreshed[index].fileName
+                        fileName: refreshed[index].fileName,
+                        lastKnownPath: knownPath
                     )
+                    didRefresh = true
+                } else if refreshStaleBookmarks, refreshed[index].lastKnownPath != knownPath {
+                    refreshed[index].lastKnownPath = knownPath
                     didRefresh = true
                 }
                 if refreshStaleBookmarks, let folder, folder.isStale,
@@ -345,56 +318,6 @@ enum LocalBookmarkStore {
         }
     }
 
-    private static func makeBookmark(for url: URL) throws -> Data {
-        #if os(macOS)
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        return try url.bookmarkData(options: bookmarkCreationOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
-        #else
-        try withSecurityScope(url) {
-            try url.bookmarkData(options: bookmarkCreationOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
-        }
-        #endif
-    }
-
-    private static func withSecurityScope<T>(
-        _ url: URL,
-        operation: () throws -> T
-    ) throws -> T {
-        let accessed = url.startAccessingSecurityScopedResource()
-        guard accessed else { throw StoreError.permissionDenied }
-        defer { url.stopAccessingSecurityScopedResource() }
-        return try operation()
-    }
-
-    /// 单独添加的文件自己的书签解不开(比如被别的工具整个换掉了),但授权过它所在的文件夹:
-    /// 按记下的文件名在文件夹里找回它,当成要刷新的书签处理。找不到才算这条引用丢了。
-    private static func recoveredFileReference(
-        _ reference: StoredReference,
-        folder: URL?
-    ) -> (url: URL, isStale: Bool)? {
-        guard !reference.isDirectory, let folder, let fileName = reference.fileName, !fileName.isEmpty else {
-            return nil
-        }
-        let candidate = folder.appendingPathComponent(fileName)
-        let accessed = folder.startAccessingSecurityScopedResource()
-        defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-        guard FileManager.default.fileExists(atPath: candidate.path) else { return nil }
-        plog("📁 Local reference recovered through its granted folder name=\(fileName)")
-        return (candidate, true)
-    }
-
-    private static func resolve(_ data: Data) -> (url: URL, isStale: Bool)? {
-        var stale = false
-        guard let url = try? URL(
-            resolvingBookmarkData: data,
-            options: bookmarkResolutionOptions,
-            relativeTo: nil,
-            bookmarkDataIsStale: &stale
-        ) else { return nil }
-        return (url, stale)
-    }
-
     private static func uniqueVirtualPathComponent(
         for url: URL,
         used: inout Set<String>
@@ -412,7 +335,7 @@ enum LocalBookmarkStore {
         return candidate
     }
 
-    private static var bookmarkCreationOptions: URL.BookmarkCreationOptions {
+    static var bookmarkCreationOptions: URL.BookmarkCreationOptions {
         #if os(macOS)
         [.withSecurityScope]
         #else
@@ -487,9 +410,9 @@ final class LocalReferenceRefreshService {
     private let currentSong: () -> Song?
 
     var presentersBySourceID: [String: [LocalReferenceFilePresenter]] = [:]
-    private var refreshTasks: [String: Task<Void, Never>] = [:]
+    var refreshTasks: [String: Task<Void, Never>] = [:]
     private var pendingChanges: [String: Set<LocalReferenceChange>] = [:]
-    private var processingChanges: [String: Set<LocalReferenceChange>] = [:]
+    var processingChanges: [String: Set<LocalReferenceChange>] = [:]
     #if os(macOS)
     var eventStreams: [String: MacLocalReferenceEvents] = [:]
     #endif
@@ -681,6 +604,7 @@ final class LocalReferenceRefreshService {
         eventStreams.removeAll()
         #endif
         for presenter in presentersBySourceID.values.joined() {
+            presenter.releaseSecurityScope()
             NSFileCoordinator.removeFilePresenter(presenter)
         }
         presentersBySourceID.removeAll()
@@ -940,6 +864,7 @@ final class LocalReferenceFilePresenter: NSObject, NSFilePresenter, @unchecked S
     private var currentURL: URL
     private let securityScopedURL: URL
     private let usesSecurityScope: Bool
+    private var securityScopeReleased = false
 
     var presentedItemURL: URL? {
         urlLock.lock()
@@ -962,10 +887,19 @@ final class LocalReferenceFilePresenter: NSObject, NSFilePresenter, @unchecked S
         super.init()
     }
 
-    deinit {
-        if usesSecurityScope {
+    func releaseSecurityScope() {
+        let shouldStop = urlLock.withLock { () -> Bool in
+            guard usesSecurityScope, !securityScopeReleased else { return false }
+            securityScopeReleased = true
+            return true
+        }
+        if shouldStop {
             securityScopedURL.stopAccessingSecurityScopedResource()
         }
+    }
+
+    deinit {
+        releaseSecurityScope()
     }
 
     func presentedItemDidChange() {

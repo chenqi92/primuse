@@ -84,6 +84,7 @@ struct AddSourceView: View {
     /// 这个答案在表单打开期间不会变,而 `canSave` 是被 body 反复求值的。
     @State private var editingSourceHasStoredSecret = false
     @State private var showCredentialSaveError = false
+    @State private var credentialSaveErrorMessage: String?
     @State private var showCloudReauthorization = false
     @State private var isResolvingInfiniCloud = false
     @State private var infiniCloudError: String?
@@ -122,8 +123,7 @@ struct AddSourceView: View {
     @State private var pendingGatewayTwoFactor: PendingFnConnectGatewayTwoFactor?
     @State private var pendingSaveGatewayPayload: PreparedFnConnectGatewaySave?
     #if os(macOS)
-    /// Captures the URL chosen via NSOpenPanel so we can persist a
-    /// security-scoped bookmark once the source has an ID.
+    /// URL picked via NSOpenPanel; persisted as a security-scoped bookmark on save.
     @State private var pendingLocalFolderURL: URL?
     #endif
     #if os(iOS)
@@ -369,10 +369,9 @@ struct AddSourceView: View {
             Text(verbatim: addressSaveWarning ?? "")
         }
         .alert(String(localized: "credential_save_failed_title"), isPresented: $showCredentialSaveError) {
-            Button("ok", role: .cancel) {}
-        } message: {
-            Text("credential_save_failed_message")
-        }
+            Button("ok", role: .cancel) { credentialSaveErrorMessage = nil }
+        } message: { Text(credentialSaveErrorMessage ?? String(localized: "credential_save_failed_message")) }
+        .onChange(of: showCredentialSaveError) { _, shown in if !shown { credentialSaveErrorMessage = nil } }
         .sheet(item: $credentialValidationSource, onDismiss: finishCredentialValidation) { source in
             SynologyCredentialRecoveryView(source: source, initialPassword: password) { updated in
                 validatedCredentialSource = updated
@@ -2707,7 +2706,10 @@ struct AddSourceView: View {
 
         #if os(macOS)
         if sourceType == .local, let pickedURL = pendingLocalFolderURL {
-            try? LocalBookmarkStore.save(sourceID: source.id, url: pickedURL)
+            do { try LocalBookmarkStore.save(sourceID: source.id, url: pickedURL) } catch {
+                plog("⚠️ Local bookmark save failed source=\(source.id.prefix(8))…: \(error.localizedDescription)")
+                credentialSaveErrorMessage = error.localizedDescription; showCredentialSaveError = true; return
+            }
         }
         #endif
 
@@ -2725,18 +2727,12 @@ struct AddSourceView: View {
     private func completeSave(_ source: MusicSource) {
         contentType.apply(sourceID: source.id)
         onSave(source)
-        // 重新打开放在保存之后:刚存下的这份就是本机最新的,合并时按较新的为准传上去。
         if let editingSource, showsICloudSyncToggle, syncsViaICloud {
             AppServices.shared.sourcesStore.setSyncsViaICloud(true, for: editingSource.id)
         }
         if isEditing { contentType.rescanIfLibraryStampsAreNeeded(source) }
-        // The main Sources flow keeps this sheet alive and replaces the form
-        // with the existing connection / OTP / directory UI. Sources whose
-        // creation is transactional decide there whether to commit or roll
-        // back the credentials written for this temporary source ID.
-        if !continuesToConnectionAfterSave {
-            dismiss()
-        }
+        // Keeps the sheet alive when transitioning to connection / OTP / directory UI.
+        if !continuesToConnectionAfterSave { dismiss() }
     }
 
     private func finishCredentialValidation() {

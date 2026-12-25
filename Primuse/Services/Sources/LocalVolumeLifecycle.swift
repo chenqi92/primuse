@@ -12,7 +12,57 @@ extension Notification.Name {
 
 enum LocalVolumeNotificationKind: Sendable, Equatable {
     case mounted
+    case willUnmount
     case unmounted
+    case woke
+}
+
+/// Tracks active `LocalFileSource` actors weakly so macOS `willUnmountNotification`
+/// and `didUnmountNotification` can immediately release held security-scoped
+/// reference roots and let Finder safely eject external volumes.
+final class LocalFileSourceVolumeRegistry: @unchecked Sendable {
+    static let shared = LocalFileSourceVolumeRegistry()
+
+    private struct WeakBox {
+        weak var source: LocalFileSource?
+    }
+
+    private let lock = NSLock()
+    private var entries: [WeakBox] = []
+
+    init() {}
+
+    func register(_ source: LocalFileSource) {
+        let targetID = ObjectIdentifier(source)
+        lock.withLock {
+            entries.removeAll { $0.source == nil }
+            guard !entries.contains(where: { $0.source.map(ObjectIdentifier.init) == targetID }) else { return }
+            entries.append(WeakBox(source: source))
+        }
+    }
+
+    @discardableResult
+    func releaseAffectedSources(forVolumeURL volumeURL: URL?) -> Task<Void, Never> {
+        Task(priority: .userInitiated) { [self] in
+            _ = await self.releaseAffectedSourcesAndWait(forVolumeURL: volumeURL)
+        }
+    }
+
+    @discardableResult
+    func releaseAffectedSourcesAndWait(forVolumeURL volumeURL: URL?) async -> Int {
+        let volumePath = volumeURL.map(LocalVolumeEventLog.normalizedPath(for:))
+        let snapshot: [LocalFileSource] = lock.withLock {
+            entries.removeAll { $0.source == nil }
+            return entries.compactMap(\.source)
+        }
+        var released = 0
+        for source in snapshot {
+            if await source.releaseReferenceRootsIfAffected(byVolumePath: volumePath) {
+                released += 1
+            }
+        }
+        return released
+    }
 }
 
 /// Tracks volume mount/unmount events on macOS and foreground returns on iOS so
@@ -38,16 +88,40 @@ final class LocalVolumeEventLog: @unchecked Sendable {
         guard observeSystemEvents else { return }
         #if os(macOS)
         let workspaceCenter = NSWorkspace.shared.notificationCenter
-        let names: [Notification.Name] = [
-            NSWorkspace.didMountNotification,
-            NSWorkspace.didUnmountNotification,
-        ]
-        observers = names.map { name in
-            workspaceCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
-                let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
-                self?.recordVolumeEvent(volumeURL: volumeURL)
-            }
+        let mountObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didMountNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+            self?.recordVolumeEvent(volumeURL: volumeURL)
         }
+        let willUnmountObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.willUnmountNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+            self?.recordVolumeEvent(volumeURL: volumeURL)
+            LocalFileSourceVolumeRegistry.shared.releaseAffectedSources(forVolumeURL: volumeURL)
+        }
+        let didUnmountObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didUnmountNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+            self?.recordVolumeEvent(volumeURL: volumeURL)
+            LocalFileSourceVolumeRegistry.shared.releaseAffectedSources(forVolumeURL: volumeURL)
+        }
+        let wakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.recordSystemWake()
+        }
+        observers = [mountObserver, willUnmountObserver, didUnmountObserver, wakeObserver]
         #elseif os(iOS)
         let defaultCenter = NotificationCenter.default
         observers = [
@@ -78,6 +152,12 @@ final class LocalVolumeEventLog: @unchecked Sendable {
     }
 
     func recordForegroundReturn() {
+        lock.withLock {
+            generation &+= 1
+        }
+    }
+
+    func recordSystemWake() {
         lock.withLock {
             generation &+= 1
         }
@@ -190,6 +270,14 @@ final class LocalReferenceVolumeObserver: @unchecked Sendable {
             let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
             Task { @MainActor in onVolumeChange(.mounted, volumeURL) }
         }
+        let willUnmountToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.willUnmountNotification,
+            object: nil,
+            queue: .main
+        ) { note in
+            let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+            Task { @MainActor in onVolumeChange(.willUnmount, volumeURL) }
+        }
         let unmountToken = workspaceCenter.addObserver(
             forName: NSWorkspace.didUnmountNotification,
             object: nil,
@@ -198,7 +286,14 @@ final class LocalReferenceVolumeObserver: @unchecked Sendable {
             let volumeURL = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
             Task { @MainActor in onVolumeChange(.unmounted, volumeURL) }
         }
-        workspaceTokens = [mountToken, unmountToken]
+        let wakeToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in onVolumeChange(.woke, nil) }
+        }
+        workspaceTokens = [mountToken, willUnmountToken, unmountToken, wakeToken]
         #else
         _ = onVolumeChange
         #endif
@@ -292,7 +387,25 @@ extension LocalReferenceRefreshService {
                 probeUnreachablePresentersOffMain(probes, teardownBeforeReconcile: false)
             }
 
+        case .willUnmount:
+            let matchedVolume = sourceIDsMatchingVolume(volumePath)
+            if !matchedVolume.isEmpty {
+                // Stop streams, presenters, security scopes, and in-flight refresh tasks
+                // BEFORE macOS unmounts the drive, without immediately re-reconciling
+                // while the volume is still mounted waiting to eject.
+                presenterRevision &+= 1
+                pendingReconcileSourceIDs.subtract(matchedVolume)
+                pendingForceReplaceSourceIDs.subtract(matchedVolume)
+                for sourceID in matchedVolume {
+                    refreshTasks.removeValue(forKey: sourceID)?.cancel()
+                    processingChanges[sourceID] = nil
+                    unregisterPresenters(for: sourceID)
+                }
+            }
+            LocalFileSourceVolumeRegistry.shared.releaseAffectedSources(forVolumeURL: volumeURL)
+
         case .unmounted:
+            LocalFileSourceVolumeRegistry.shared.releaseAffectedSources(forVolumeURL: volumeURL)
             var matchedVolume: Set<String> = []
             var probes: [LocalReferenceResolutionWorker.PresenterProbe] = []
             for (sourceID, presenters) in presentersBySourceID {
@@ -318,7 +431,43 @@ extension LocalReferenceRefreshService {
             if !probes.isEmpty {
                 probeUnreachablePresentersOffMain(probes, teardownBeforeReconcile: true)
             }
+
+        case .woke:
+            LocalVolumeEventLog.shared.recordSystemWake()
+            var missing: Set<String> = []
+            var probes: [LocalReferenceResolutionWorker.PresenterProbe] = []
+            for sourceID in pendingPresenterSourceIDs {
+                if !hasRegisteredPresenters(for: sourceID) {
+                    missing.insert(sourceID)
+                } else {
+                    appendPresenterProbes(for: sourceID, into: &probes)
+                }
+            }
+            if !missing.isEmpty {
+                reconcileSpecificSources(missing, forceReplace: [])
+            }
+            if !probes.isEmpty {
+                probeUnreachablePresentersOffMain(probes, teardownBeforeReconcile: true)
+            }
         }
+    }
+
+    private func sourceIDsMatchingVolume(_ volumePath: String?) -> Set<String> {
+        var matched: Set<String> = []
+        for (sourceID, presenters) in presentersBySourceID {
+            let matches: Bool = {
+                guard let volumePath, !volumePath.isEmpty else { return true }
+                return presenters.contains { presenter in
+                    guard let url = presenter.presentedItemURL else { return true }
+                    return LocalVolumeEventLog.path(
+                        LocalVolumeEventLog.normalizedPath(for: url),
+                        isInsideVolume: volumePath
+                    )
+                }
+            }()
+            if matches { matched.insert(sourceID) }
+        }
+        return matched
     }
 
     private func tearDownAndReconcileUnmounted(_ affected: Set<String>) {
@@ -439,6 +588,7 @@ extension LocalReferenceRefreshService {
         eventStreams[sourceID] = nil
         #endif
         for presenter in presentersBySourceID.removeValue(forKey: sourceID) ?? [] {
+            presenter.releaseSecurityScope()
             NSFileCoordinator.removeFilePresenter(presenter)
         }
         individualFilePaths[sourceID] = nil

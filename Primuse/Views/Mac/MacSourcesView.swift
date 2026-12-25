@@ -1320,7 +1320,7 @@ struct MacSourcesView: View {
             AddSourceView(sourceType: source.type, editingSource: source) { updated in
                 updateSource(updated.id) { $0 = updated }
                 scanService.removeSynologyAPI(for: updated.id)
-                Task { await sourceManager.refreshConnector(for: updated.id) }
+                Task { await sourceManager.refreshConnector(for: updated.id, force: updated.type == .local) }
             }
         }
     }

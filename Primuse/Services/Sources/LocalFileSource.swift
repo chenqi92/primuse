@@ -214,12 +214,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let source = try renameURL(for: from)
         let destination = try renameURL(for: to)
         guard expected.matches(try await renameFileState(at: from)) else { throw EmbeddedMetadataWritebackSourceError.conflict }
-        let status = source.path.withCString { fromPath in
-            destination.path.withCString { toPath in
-                renameatx_np(AT_FDCWD, fromPath, AT_FDCWD, toPath, UInt32(RENAME_EXCL))
-            }
-        }
-        guard status == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try Self.exclusiveRename(from: source, to: destination)
         // 改名是 Primuse 自己做的：新路径上的变动通知不再重读标签。
         noteOwnWrite(at: destination, path: to)
     }
@@ -648,15 +643,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         guard (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
             throw SourceError.fileNotFound(path)
         }
-        let status = source.path.withCString { fromPath in
-            destination.path.withCString { toPath in
-                renameatx_np(AT_FDCWD, fromPath, AT_FDCWD, toPath, UInt32(RENAME_EXCL))
-            }
-        }
-        guard status == 0 else {
-            if errno == EEXIST { throw SourceFolderMutationError.destinationExists }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try Self.exclusiveRenameMappingConflict(from: source, to: destination, isDirectory: true)
     }
 
     func moveItem(at path: String, to newPath: String, isDirectory: Bool) async throws {
@@ -667,15 +654,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let source = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         let destination = try resolvedURL(for: newPath, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         guard !isIndividuallyReferencedFile(source) else { throw SourceFolderMutationError.unsupported }
-        let status = source.path.withCString { fromPath in
-            destination.path.withCString { toPath in
-                renameatx_np(AT_FDCWD, fromPath, AT_FDCWD, toPath, UInt32(RENAME_EXCL))
-            }
-        }
-        guard status == 0 else {
-            if errno == EEXIST { throw SourceFolderMutationError.destinationExists }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try Self.exclusiveRenameMappingConflict(from: source, to: destination, isDirectory: isDirectory)
     }
 
     func copyFileWithoutReplacing(at path: String, to newPath: String) async throws {
@@ -685,11 +664,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".primuse-copy-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: staging) }
         try FileManager.default.copyItem(at: source, to: staging)
-        let status = renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_EXCL))
-        guard status == 0 else {
-            if errno == EEXIST { throw SourceFolderMutationError.destinationExists }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try Self.exclusiveRenameMappingConflict(from: staging, to: destination)
     }
 
     func deleteDirectory(at path: String) async throws {

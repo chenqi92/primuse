@@ -3,9 +3,7 @@ import AuthenticationServices
 import CryptoKit
 import PrimuseKit
 #if os(iOS)
-#if os(iOS)
 import UIKit
-#endif
 #else
 import AppKit
 #endif
@@ -75,6 +73,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             authURL,
             CloudOAuthAccountSelectionPolicy.prefersEphemeralSession(for: loginIntent)
         )
+        if Task.isCancelled { throw OAuthError.userCancelled }
 
         if config.grant == .implicit {
             return try extractImplicitTokens(from: callbackURL, expectedState: state, config: config)
@@ -100,6 +99,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             config: config,
             codeVerifier: pkce?.verifier
         )
+        if Task.isCancelled { throw OAuthError.userCancelled }
 
         if config.provider == .googleDrive {
             var callbackExtra: [String: String] = [:]
@@ -188,25 +188,12 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         // 不显示/不加载 URL(已确认设 prefersEphemeralWebBrowserSession 也无效)。
         // 改成走系统默认浏览器,通过 primuse:// URL Scheme 把 code 回调进 app。
         // 配合 PrimuseApp.onOpenURL → MacOAuthBridge.handle 完成回调链路。
-        return try await withCheckedThrowingContinuation { continuation in
-            MacOAuthBridge.shared.expectCallback(
-                scheme: callbackScheme,
-                registeredRedirectURI: registeredRedirectURI
-            ) { @Sendable result in
-                switch result {
-                case .success(let url):
-                    continuation.resume(returning: url)
-                case .failure(let err):
-                    continuation.resume(throwing: err)
-                }
-            }
-            plog("☁️ OAuth NSWorkspace.open authURL callbackScheme=\(callbackScheme) differentAccountRequested=\(prefersEphemeralSession)")
-            let opened = NSWorkspace.shared.open(url)
-            plog("☁️ OAuth NSWorkspace.open returned \(opened)")
-            if !opened {
-                MacOAuthBridge.shared.cancel(reason: .failure(OAuthError.authSessionFailed("Failed to open browser")))
-            }
-        }
+        return try await presentMacAuthSession(
+            url: url,
+            callbackScheme: callbackScheme,
+            registeredRedirectURI: registeredRedirectURI,
+            prefersEphemeralSession: prefersEphemeralSession
+        )
         #else
         return try await withCheckedThrowingContinuation { continuation in
             // 会话起不来时(没有能挂的窗口等),系统可能既调完成回调、又让 `start()` 返回 false:只认先到的那一个。
@@ -654,33 +641,100 @@ enum OAuthError: Error, LocalizedError {
 }
 
 #if os(macOS)
+extension OAuthService {
+    func presentMacAuthSession(
+        url: URL,
+        callbackScheme: String,
+        registeredRedirectURI: String,
+        prefersEphemeralSession: Bool,
+        bridge: MacOAuthBridge = .shared,
+        timeout: TimeInterval = MacOAuthBridge.defaultTimeout,
+        openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    ) async throws -> URL {
+        if Task.isCancelled { throw OAuthError.userCancelled }
+        let requestID = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: OAuthError.userCancelled)
+                    return
+                }
+                bridge.expectCallback(
+                    requestID: requestID,
+                    scheme: callbackScheme,
+                    registeredRedirectURI: registeredRedirectURI,
+                    timeout: timeout
+                ) { @Sendable result in
+                    switch result {
+                    case .success(let callbackURL):
+                        continuation.resume(returning: callbackURL)
+                    case .failure(let err):
+                        continuation.resume(throwing: err)
+                    }
+                }
+                plog("☁️ OAuth NSWorkspace.open authURL callbackScheme=\(callbackScheme) differentAccountRequested=\(prefersEphemeralSession)")
+                let opened = openURL(url)
+                plog("☁️ OAuth NSWorkspace.open returned \(opened)")
+                if !opened {
+                    bridge.cancel(
+                        requestID: requestID,
+                        reason: .failure(OAuthError.authSessionFailed("Failed to open browser"))
+                    )
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                bridge.cancel(requestID: requestID)
+            }
+        }
+    }
+}
+
 // MARK: - macOS OAuth callback bridge
 
 /// macOS 上 OAuth 走系统浏览器,callback 通过 `primuse://` URL Scheme 回到 app。
 /// PrimuseApp 的 `.onOpenURL` 会把 URL 转给 `handle(_:)`,这里负责唤醒等着
 /// continuation 的 OAuth 请求。同一时间只支持一个未完成的请求(再次 expect
-/// 会取消上一个)。
+/// 会取消上一个),超过 600 秒未回调则自动超时清理。
 @MainActor
 final class MacOAuthBridge {
     static let shared = MacOAuthBridge()
+    static let defaultTimeout: TimeInterval = 600
 
+    private var activeRequestID: UUID?
     private var pending: (@Sendable (Result<URL, Error>) -> Void)?
     private var expectedScheme: String?
     private var registeredRedirectURI: String?
+    private var timeoutTask: Task<Void, Never>?
 
-    private init() {}
+    init() {}
 
+    var hasPendingCallback: Bool { pending != nil }
+
+    @discardableResult
     func expectCallback(
+        requestID: UUID = UUID(),
         scheme: String,
         registeredRedirectURI: String,
+        timeout: TimeInterval = defaultTimeout,
         completion: @escaping @Sendable (Result<URL, Error>) -> Void
-    ) {
-        if let pending {
-            pending(.failure(OAuthError.userCancelled))
-        }
+    ) -> UUID {
+        cancel(reason: .failure(OAuthError.userCancelled))
+        activeRequestID = requestID
         expectedScheme = scheme.lowercased()
         self.registeredRedirectURI = registeredRedirectURI
         pending = completion
+        if timeout > 0 {
+            timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(timeout))
+                guard !Task.isCancelled else { return }
+                self?.cancel(
+                    requestID: requestID,
+                    reason: .failure(OAuthError.authSessionFailed("Timed out waiting for the browser"))
+                )
+            }
+        }
+        return requestID
     }
 
     /// 由 `PrimuseApp.onOpenURL` 调用。返回 true 表示已消费这个 URL。
@@ -697,20 +751,34 @@ final class MacOAuthBridge {
         else {
             return false
         }
-        let cb = pending
-        pending = nil
-        self.expectedScheme = nil
-        self.registeredRedirectURI = nil
+        let cb = clearPending()
         cb?(.success(url))
         return true
     }
 
+    func cancel(
+        requestID: UUID,
+        reason: Result<URL, Error> = .failure(OAuthError.userCancelled)
+    ) {
+        guard activeRequestID == requestID else { return }
+        let cb = clearPending()
+        cb?(reason)
+    }
+
     func cancel(reason: Result<URL, Error> = .failure(OAuthError.userCancelled)) {
+        let cb = clearPending()
+        cb?(reason)
+    }
+
+    private func clearPending() -> (@Sendable (Result<URL, Error>) -> Void)? {
+        timeoutTask?.cancel()
+        timeoutTask = nil
         let cb = pending
         pending = nil
+        activeRequestID = nil
         expectedScheme = nil
         registeredRedirectURI = nil
-        cb?(reason)
+        return cb
     }
 }
 #endif
