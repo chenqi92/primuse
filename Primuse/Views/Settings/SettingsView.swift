@@ -13,6 +13,7 @@ struct SettingsView: View {
     @Environment(MusicIntelligenceService.self) private var musicIntelligence
     @Binding private var scraperSettingsRoute: ScraperSettingsRouteState
     @State private var path: [SettingsDestination] = []
+    @State private var pendingSearchDestination: SettingsDestination?
     @State private var search: SettingsSearchState
     @State private var rootItemID: String?
     @State private var rootFocusRevision = UUID()
@@ -86,7 +87,7 @@ struct SettingsView: View {
     @ViewBuilder private var searchableContent: some View {
         // Search belongs to this column; putting it on the stack hides it in iPad split view.
         settingsContent
-            .modifier(SettingsSearchNavigationDismissal(isNavigating: !path.isEmpty, search: search))
+            .modifier(SettingsSearchNavigationDismissal(path: $path, pendingDestination: $pendingSearchDestination, search: search))
             .searchable(text: $search.query, isPresented: $search.isPresented, placement: searchPlacement,
                         prompt: Text(SettingsStrings.text("Search settings")))
     }
@@ -97,8 +98,7 @@ struct SettingsView: View {
             .autocorrectionDisabled()
             .navigationTitle("settings_title")
             #if os(iOS)
-            // 带返回键时用大标题：iOS 26 的 inlineLarge 会把左上角的返回键挤到标题右边。
-            .toolbarTitleDisplayMode(minimalReturn == nil ? .inlineLarge : .large)
+            .modifier(SettingsRootTitleChrome(hasMinimalReturn: minimalReturn != nil))
             #else
             .toolbarTitleDisplayMode(.inlineLarge)
             #endif
@@ -110,15 +110,8 @@ struct SettingsView: View {
                 }
                 if let minimalReturn {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            minimalReturn.action()
-                        } label: {
-                            Label {
-                                Text(verbatim: minimalReturn.title)
-                            } icon: {
-                                Image(systemName: "chevron.backward")
-                            }
-                            .labelStyle(.titleAndIcon)
+                        Button(action: minimalReturn.action) {
+                            MinimalSettingsBackLabel(title: minimalReturn.title)
                         }
                         .accessibilityIdentifier("minimal.settings.back")
                     }
@@ -171,12 +164,17 @@ struct SettingsView: View {
         guard let page = item.page else { return }
         SettingsSearchHistory.shared.record(item.id)
         if page == .about || page == .appleTV {
+            pendingSearchDestination = nil
             search.isPresented = false
             path = []
             rootItemID = item.id
             rootFocusRevision = UUID()
         } else {
-            path.append(.page(page, item.isPage ? nil : item.id))
+            SettingsSearchNavigationDismissal.route(
+                .page(page, item.isPage ? nil : item.id),
+                isSearchPresented: search.isPresented,
+                path: &path, pendingDestination: &pendingSearchDestination
+            )
         }
     }
 

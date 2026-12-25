@@ -1,10 +1,95 @@
 import Observation
 import SwiftUI
 import PrimuseKit
+#if os(iOS)
+import UIKit
+#endif
 
 enum SettingsDestination: Hashable {
     case page(SettingsPage, String?)
+
+    static func updatedPath(
+        from current: [SettingsDestination],
+        opening destination: SettingsDestination
+    ) -> [SettingsDestination]? {
+        guard current != [destination] else { return nil }
+        return [destination]
+    }
 }
+
+enum SettingsRootTitleDisplayPolicy {
+    /// iOS 18 的 `.inlineLarge` 把大标题固定在导航栏首行左上角：iPad 收起侧栏时与左上角侧栏键争位，
+    /// 推入子页与侧滑返回时和首行「‹ 设置」同位交叠，带左上角关闭键的弹层还会把关闭键吞掉。
+    /// iOS 26 以下统一用标准大标题；iOS 26 起仅在左上角无返回或关闭键时用 `.inlineLarge`。
+    static func usesInlineLargeTitle(
+        isModernNavigationBar: Bool,
+        hasLeadingAction: Bool
+    ) -> Bool {
+        isModernNavigationBar && !hasLeadingAction
+    }
+}
+
+#if os(iOS)
+struct SettingsRootTitleChrome: ViewModifier {
+    let hasMinimalReturn: Bool
+    @Environment(\.supplementaryTabDismissAction) private var dismissSupplementaryTab
+
+    private var usesInlineLargeTitle: Bool {
+        let isModernNavigationBar: Bool
+        if #available(iOS 26.0, *) {
+            isModernNavigationBar = true
+        } else {
+            isModernNavigationBar = false
+        }
+        return SettingsRootTitleDisplayPolicy.usesInlineLargeTitle(
+            isModernNavigationBar: isModernNavigationBar,
+            hasLeadingAction: hasMinimalReturn || dismissSupplementaryTab != nil
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content.toolbarTitleDisplayMode(usesInlineLargeTitle ? .inlineLarge : .large)
+    }
+}
+
+struct MinimalSettingsBackLabel: View {
+    let title: String
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            Label {
+                Text(verbatim: title)
+            } icon: {
+                Image(systemName: "chevron.backward")
+            }
+            .labelStyle(.titleAndIcon)
+        } else {
+            // iOS 18 导航栏按钮忽略 Label 的 .titleAndIcon，显式横排保留返回去处标题。
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.backward")
+                    .fontWeight(.semibold)
+                Text(verbatim: title)
+            }
+        }
+    }
+}
+
+private struct SettingsAnchorNavigationBarBackdrop: ViewModifier {
+    let isAnchoredSubpage: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else if isAnchoredSubpage {
+            // 从设置搜索直达子页锚点时，页面就地滚向中部且系统刚收起 UISearchController；
+            // 固定导航栏背景可见，避免转场帧里滚动行穿透到左上角「‹ 设置」底下。
+            content.toolbarBackground(.visible, for: .navigationBar)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 @MainActor
 @Observable
@@ -37,24 +122,110 @@ final class SettingsSearchState {
 }
 
 struct SettingsSearchNavigationDismissal: ViewModifier {
-    let isNavigating: Bool
+    @Binding var path: [SettingsDestination]
+    @Binding var pendingDestination: SettingsDestination?
     let search: SettingsSearchState
     @Environment(\.dismissSearch) private var dismissSearch
 
-    func body(content: Content) -> some View {
-        content.onChange(of: isNavigating) { _, isNavigating in
-            guard isNavigating else { return }
-            // 在 searchable 的环境内结束系统搜索交互，避免返回时恢复搜索焦点并再次调整导航栏。
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                dismissSearch()
-                search.endSession()
-            }
-        }
-        // 第一次打字前在后台把搜索索引建好。
-        .task { SettingsCatalog.prewarmSearchIndex() }
+    static var defersNavigationWhileSearchingOnCurrentOS: Bool {
+        #if os(iOS)
+        if #available(iOS 26.0, *) { return false }
+        return true
+        #else
+        return false
+        #endif
     }
+
+    static func route(
+        _ destination: SettingsDestination,
+        isSearchPresented: Bool,
+        path: inout [SettingsDestination],
+        pendingDestination: inout SettingsDestination?
+    ) {
+        if isSearchPresented, defersNavigationWhileSearchingOnCurrentOS {
+            pendingDestination = destination
+        } else if let updated = SettingsDestination.updatedPath(from: path, opening: destination) {
+            path = updated
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: !path.isEmpty) { _, isNavigating in
+                guard isNavigating, search.isPresented else { return }
+                // 在 searchable 的环境内结束系统搜索交互，避免返回时恢复搜索焦点并再次调整导航栏。
+                endSearchImmediately()
+            }
+            .onChange(of: pendingDestination) { _, destination in
+                guard destination != nil, search.isPresented else { return }
+                endSearchImmediately()
+            }
+            .task(id: pendingDestination) {
+                guard let destination = pendingDestination else { return }
+                #if os(iOS)
+                await waitUntilSearchControllerInactive()
+                #endif
+                guard !Task.isCancelled, pendingDestination == destination else { return }
+                pendingDestination = nil
+                if let updated = SettingsDestination.updatedPath(from: path, opening: destination) {
+                    path = updated
+                }
+            }
+            // 第一次打字前在后台把搜索索引建好。
+            .task { SettingsCatalog.prewarmSearchIndex() }
+    }
+
+    private func endSearchImmediately() {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            dismissSearch()
+            search.endSession()
+        }
+    }
+
+    #if os(iOS)
+    @MainActor
+    private func waitUntilSearchControllerInactive() async {
+        await Task.yield()
+        for _ in 0..<24 {
+            guard !Task.isCancelled else { return }
+            if !Self.hasActiveOrTransitioningSearchNavigation() {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    @MainActor
+    private static func hasActiveOrTransitioningSearchNavigation() -> Bool {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap(\.windows)
+        var stack = windows.compactMap(\.rootViewController)
+        var visited = Set<ObjectIdentifier>()
+        while let controller = stack.popLast() {
+            guard visited.insert(ObjectIdentifier(controller)).inserted else { continue }
+            if let presented = controller.presentedViewController {
+                if presented is UISearchController { return true }
+                stack.append(presented)
+            }
+            if let navigation = controller as? UINavigationController,
+               navigation.viewIfLoaded?.window != nil {
+                if navigation.transitionCoordinator != nil { return true }
+                for vc in navigation.viewControllers {
+                    if vc.navigationItem.searchController?.isActive == true
+                        || vc.navigationItem.searchController?.isBeingDismissed == true {
+                        return true
+                    }
+                }
+            }
+            stack.append(contentsOf: controller.children)
+        }
+        return false
+    }
+    #endif
 }
 
 @MainActor
@@ -211,6 +382,9 @@ struct SettingsFocusedPage<Content: View>: View {
             content()
                 .disabled(fidelityRestricted)
                 .environment(\.settingsFocusedAnchor, item?.anchorID)
+                #if os(iOS)
+                .modifier(SettingsAnchorNavigationBarBackdrop(isAnchoredSubpage: page != nil && item != nil))
+                #endif
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let id = item?.id ?? page?.id,
                        let reason = SettingsActionService(playback: playback, showsIntelligence: intelligence.shouldExposeRemoteConfiguration).status(for: id).reason {

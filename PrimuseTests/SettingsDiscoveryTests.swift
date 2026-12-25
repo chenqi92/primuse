@@ -738,6 +738,19 @@ final class SettingsDiscoveryTests: XCTestCase {
         #endif
     }
 
+    func testRootTitleDisplayPolicyUsesStandardLargeTitleOnLegacyOSAndLeadingActions() {
+        XCTAssertFalse(SettingsRootTitleDisplayPolicy.usesInlineLargeTitle(isModernNavigationBar: false, hasLeadingAction: false))
+        XCTAssertFalse(SettingsRootTitleDisplayPolicy.usesInlineLargeTitle(isModernNavigationBar: false, hasLeadingAction: true))
+        XCTAssertTrue(SettingsRootTitleDisplayPolicy.usesInlineLargeTitle(isModernNavigationBar: true, hasLeadingAction: false))
+        XCTAssertFalse(SettingsRootTitleDisplayPolicy.usesInlineLargeTitle(isModernNavigationBar: true, hasLeadingAction: true))
+
+        let target = SettingsDestination.page(.storage, "storage.artworkAndLyrics")
+        XCTAssertEqual(SettingsDestination.updatedPath(from: [], opening: target), [target])
+        XCTAssertNil(SettingsDestination.updatedPath(from: [target], opening: target))
+        let other = SettingsDestination.page(.lyrics, nil)
+        XCTAssertEqual(SettingsDestination.updatedPath(from: [target], opening: other), [other])
+    }
+
     @MainActor
     func testPlaybackArtworkAutoFillAndLyricsCheckDiscoveryAndBackupKeys() {
         let artworkID = "scraping.playbackArtworkAutoFill"

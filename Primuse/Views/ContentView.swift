@@ -351,7 +351,7 @@ extension EnvironmentValues {
         set { self[HiddenTabSettingsActionKey.self] = newValue }
     }
 
-    fileprivate var supplementaryTabDismissAction: (@MainActor () -> Void)? {
+    var supplementaryTabDismissAction: (@MainActor () -> Void)? {
         get { self[SupplementaryTabDismissActionKey.self] }
         set { self[SupplementaryTabDismissActionKey.self] = newValue }
     }
