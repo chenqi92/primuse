@@ -3,6 +3,34 @@ import AppKit
 import SwiftUI
 import PrimuseKit
 
+/// 识别 SwiftUI 主窗口的单一事实源：排除迷你播放器、桌面歌词、设置、刮削、
+/// 更新检查、诊断等同样 `canBecomeMain` 的副窗口以及所有 `NSPanel`。
+@MainActor
+enum MainWindowIdentity {
+    static let nonMainAutosaveNames: Set<String> = [
+        "PrimuseMiniPlayer",
+        DesktopLyricsWindowController.frameAutosaveName,
+        "PrimuseSettings",
+        ScrapeWindowController.frameAutosaveName,
+        "PrimuseUpdateCheck",
+        "PrimuseDiagnostics",
+    ]
+
+    static func isMainAppWindow(_ window: NSWindow) -> Bool {
+        guard window.canBecomeMain,
+              !(window is NSPanel),
+              !window.styleMask.contains(.utilityWindow) else {
+            return false
+        }
+        // Settings 场景(已弃用的 SwiftUI Settings scene)identifier
+        // 形如 "com_apple_SwiftUI_Settings_window"。
+        if let id = window.identifier?.rawValue, id.contains("Settings") {
+            return false
+        }
+        return !nonMainAutosaveNames.contains(window.frameAutosaveName)
+    }
+}
+
 /// Owns the menu bar status item and its popover. Survives for the lifetime
 /// of the app — the popover view is rebuilt on demand so SwiftUI sees fresh
 /// observable state every time the user opens it.
@@ -10,6 +38,15 @@ import PrimuseKit
 final class MacMenuBarController: NSObject, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+
+    override convenience init() {
+        self.init(popover: nil)
+    }
+
+    init(popover: NSPopover?) {
+        self.popover = popover
+        super.init()
+    }
 
     func ownsKeyboardShortcutWindow(_ window: NSWindow) -> Bool {
         popover?.isShown == true && popover?.contentViewController?.view.window === window
@@ -89,13 +126,22 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         refreshStatusItem()
     }
 
+    func makeMenuBarPlayerView() -> MenuBarPlayerView {
+        MenuBarPlayerView(
+            onOpenMainWindow: { [weak self] in
+                self?.activateMainWindow()
+                self?.closePopover()
+            },
+            onClosePopover: { [weak self] in
+                self?.closePopover()
+            }
+        )
+    }
+
     private func makePopoverContentViewController() -> NSViewController {
         NSHostingController(
-            rootView: MenuBarPlayerView(onOpenMainWindow: { [weak self] in
-                self?.activateMainWindow()
-                self?.popover?.performClose(nil)
-            })
-            .applyPrimuseEnvironments()
+            rootView: makeMenuBarPlayerView()
+                .applyPrimuseEnvironments()
         )
     }
 
@@ -408,38 +454,9 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         MainWindowOpener.openMainWindow()
     }
 
-    /// 这些 autosaveName 对应的窗口都是 canBecomeMain 的普通 titled
-    /// NSWindow(设置 / 刮削)或附属面板(mini player / 桌面歌词),
-    /// 不是 SwiftUI 主窗口,必须在主窗口探测里排除掉,否则用户红灯关掉
-    /// 主窗口、但设置/刮削窗还开着时,"Open Main Window" 会误命中它们而
-    /// 不去重建主窗口。
-    private static let nonMainAutosaveNames: Set<String> = [
-        "PrimuseMiniPlayer",
-        "PrimuseDesktopLyrics_v2",
-        "PrimuseSettings",
-        ScrapeWindowController.frameAutosaveName,
-        "PrimuseUpdateCheck",
-        "PrimuseDiagnostics",
-    ]
-
-    /// 找到当前 SwiftUI 主窗口。排除 mini player / 桌面歌词 / Settings /
-    /// 刮削 / 各种 NSPanel 副窗口。这些副窗口也是 canBecomeMain 的 NSWindow,
-    /// 必须用 autosaveName 联合过滤,不能只看 canBecomeMain。
+    /// 找到当前 SwiftUI 主窗口。排除规则统一由 `MainWindowIdentity` 维护。
     private func existingMainWindow() -> NSWindow? {
-        NSApp.windows.first { window in
-            guard window.canBecomeMain,
-                  !(window is NSPanel),
-                  !window.styleMask.contains(.utilityWindow) else { return false }
-            // Settings 场景(已弃用的 SwiftUI Settings scene)identifier
-            // 形如 "com_apple_SwiftUI_Settings_window"。
-            if let id = window.identifier?.rawValue, id.contains("Settings") {
-                return false
-            }
-            if Self.nonMainAutosaveNames.contains(window.frameAutosaveName) {
-                return false
-            }
-            return true
-        }
+        NSApp.windows.first(where: MainWindowIdentity.isMainAppWindow)
     }
 }
 

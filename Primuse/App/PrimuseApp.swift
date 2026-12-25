@@ -416,15 +416,7 @@ private enum MacScreenshotWindowPreset {
 
     @MainActor
     private static func isMainAppWindow(_ window: NSWindow) -> Bool {
-        !(window is NSPanel) &&
-        window.canBecomeMain &&
-        !window.styleMask.contains(.utilityWindow) &&
-        window.frameAutosaveName != "PrimuseMiniPlayer" &&
-        window.frameAutosaveName != "PrimuseDesktopLyrics_v2" &&
-        window.frameAutosaveName != "PrimuseSettings" &&
-        window.frameAutosaveName != "PrimuseScrapeOptions" &&
-        window.frameAutosaveName != "PrimuseUpdateCheck" &&
-        window.frameAutosaveName != "PrimuseDiagnostics"
+        MainWindowIdentity.isMainAppWindow(window)
     }
 
     @MainActor
@@ -824,7 +816,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         if isMainAppWindow(window) { return true }
         if PrimuseAppDelegate.shared?.menuBar?.ownsKeyboardShortcutWindow(window) == true { return true }
         return window.frameAutosaveName == "PrimuseMiniPlayer"
-            || window.frameAutosaveName == "PrimuseDesktopLyrics_v2"
+            || window.frameAutosaveName == DesktopLyricsWindowController.frameAutosaveName
     }
 
     /// 在所有 NSApp.windows 里挑出 SwiftUI 主窗口(不是 mini player /
@@ -846,20 +838,10 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         return NSApp.windows.first(where: Self.isMainAppWindow)
     }
 
-    /// 判断某个 NSWindow 是不是 SwiftUI 主窗口(排除 mini player / 桌面歌词 /
-    /// Settings / 刮削 / 各种 NSPanel 副窗口)。这些副窗口同样 canBecomeMain,
-    /// 必须联合 autosaveName 过滤,不能只看 canBecomeMain。
+    /// 判断某个 NSWindow 是不是 SwiftUI 主窗口，统一复用 `MainWindowIdentity`。
     @MainActor
-    private static func isMainAppWindow(_ window: NSWindow) -> Bool {
-        !(window is NSPanel) &&
-        window.canBecomeMain &&
-        !window.styleMask.contains(.utilityWindow) &&
-        window.frameAutosaveName != "PrimuseMiniPlayer" &&
-        window.frameAutosaveName != "PrimuseDesktopLyrics_v2" &&
-        window.frameAutosaveName != "PrimuseSettings" &&
-        window.frameAutosaveName != "PrimuseScrapeOptions" &&
-        window.frameAutosaveName != "PrimuseUpdateCheck" &&
-        window.frameAutosaveName != "PrimuseDiagnostics"
+    static func isMainAppWindow(_ window: NSWindow) -> Bool {
+        MainWindowIdentity.isMainAppWindow(window)
     }
 
     /// macOS 的推送权限键是 `com.apple.developer.aps-environment`,写成 iOS 的

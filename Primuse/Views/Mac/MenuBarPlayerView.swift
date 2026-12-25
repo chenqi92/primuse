@@ -7,6 +7,7 @@ import PrimuseKit
 /// foreground the main window.
 struct MenuBarPlayerView: View {
     var onOpenMainWindow: () -> Void = {}
+    var onClosePopover: () -> Void = {}
     @Environment(AudioPlayerService.self) private var player
     @Environment(MusicLibrary.self) private var library
 
@@ -106,7 +107,7 @@ struct MenuBarPlayerView: View {
         .environment(\.macCascadingMenuCoordinator, submenuCoordinator)
         .environment(\.macCascadingMenuLevel, 0)
         .background(MacCascadingMenuRootReader(coordinator: submenuCoordinator) {
-            NSApp.keyWindow?.close()
+            onClosePopover()
         })
         .onDisappear {
             submenuCoordinator.closeAll()

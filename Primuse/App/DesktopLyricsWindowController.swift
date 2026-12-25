@@ -70,7 +70,7 @@ final class DesktopLyricsWindowController {
     /// autosave name 带 v2 后缀:之前默认 600x140 太窄会截断长歌词,
     /// 改默认值时换 key 让老用户也跳到新的宽默认值,而不是停在旧
     /// 持久化的 600pt 上看 ... 截断。
-    private static let frameAutosaveName = "PrimuseDesktopLyrics_v2"
+    static let frameAutosaveName = "PrimuseDesktopLyrics_v2"
 
     /// 一次拖动的起点:按下瞬间的鼠标屏幕坐标 + panel 当时的原点。
     /// 每个拖动事件都按"当前鼠标 - 起点鼠标"算绝对位移,而不是累加
@@ -532,12 +532,11 @@ final class DesktopLyricsWindowController {
         ))
     }
 
-    private func makePanel() -> NSPanel {
+    static func makeFloatingPanel(initialSize: NSSize) -> NSPanel {
         // .resizable + .borderless 让 panel 没有标题条但仍可从四边
         // 拖拽改尺寸。SwiftUI 内部 GeometryReader 会按新尺寸刷新字号。
-        let initial = Self.horizontalSize
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 80, width: initial.width, height: initial.height),
+            contentRect: NSRect(x: 0, y: 80, width: initialSize.width, height: initialSize.height),
             styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
@@ -552,12 +551,17 @@ final class DesktopLyricsWindowController {
         // 两条路径同时生效会把同一次拖动算两遍,窗口跑得比鼠标快一倍。
         panel.isMovableByWindowBackground = false
         panel.isFloatingPanel = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.minSize = NSSize(width: 90, height: 70)
         // 让本地监视器在指针压在面板自己头上时也能收到移动事件 —— 面板不
         // 穿透的那段时间就靠它保持同步。
         panel.acceptsMouseMovedEvents = true
+        return panel
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = Self.makeFloatingPanel(initialSize: Self.horizontalSize)
         panel.setFrameAutosaveName(Self.frameAutosaveName)
         // setFrameAutosaveName 只登记"以后自动存",不会把上次存的 frame 读回来
         // (读是 setFrameUsingName 的事)。少了这一步,每次开桌面歌词都回到

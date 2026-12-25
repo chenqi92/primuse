@@ -301,8 +301,7 @@ final class DesktopLyricsIslandController {
 
     // MARK: - Panel
 
-    private func makePanel() -> DesktopLyricsIslandPanel {
-        let size = state.metrics.panelSize
+    static func makeIslandPanel(size: CGSize) -> DesktopLyricsIslandPanel {
         let panel = DesktopLyricsIslandPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -312,13 +311,19 @@ final class DesktopLyricsIslandController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
         panel.isMovable = false
         panel.animationBehavior = .none
         panel.acceptsMouseMovedEvents = true
         panel.ignoresMouseEvents = true
+        return panel
+    }
+
+    private func makePanel() -> DesktopLyricsIslandPanel {
+        let size = state.metrics.panelSize
+        let panel = Self.makeIslandPanel(size: size)
 
         let host = NSHostingView(rootView: DesktopLyricsIslandView(
             state: state,

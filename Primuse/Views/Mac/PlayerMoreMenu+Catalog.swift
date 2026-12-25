@@ -132,7 +132,9 @@ extension MacCascadingMenuCoordinator {
     }
 
     func attachRoot(window: NSWindow?, onDismissRoot: (() -> Void)?) {
-        self.rootWindow = window
+        if let window {
+            self.rootWindow = window
+        }
         if let onDismissRoot {
             self.onDismissRoot = onDismissRoot
         }
@@ -442,6 +444,13 @@ extension MacCascadingMenuCoordinator {
         return window.convertToScreen(rectInWindow)
     }
 
+    func handleMouseDown(in targetWindow: NSWindow?) {
+        guard !recordsByLevel.isEmpty else { return }
+        if !belongsToMenuHierarchy(window: targetWindow) {
+            dismissEntireMenu()
+        }
+    }
+
     private func installMonitorsIfNeeded() {
         if monitors.localMouseMonitor == nil {
             monitors.localMouseMonitor = NSEvent.addLocalMonitorForEvents(
@@ -449,11 +458,9 @@ extension MacCascadingMenuCoordinator {
             ) { [weak self] event in
                 let windowNumber = event.windowNumber
                 MainActor.assumeIsolated {
-                    guard let self, !self.recordsByLevel.isEmpty else { return }
+                    guard let self else { return }
                     let targetWindow = NSApp.window(withWindowNumber: windowNumber)
-                    if !self.belongsToMenuHierarchy(window: targetWindow) {
-                        self.dismissEntireMenu()
-                    }
+                    self.handleMouseDown(in: targetWindow)
                 }
                 return event
             }
