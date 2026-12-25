@@ -156,7 +156,7 @@ final class HomeWideBandsLayoutTests: XCTestCase {
     }
 
     func testUnmarkedBlocksFollowTheLayoutDefault() async throws {
-        // 加载骨架不标占位,传 `unmarkedIsFull: false` 就是旧版两栏。
+        // 没标占位的区块,传 `unmarkedIsFull: false` 就是旧版两栏。
         let probe = BandsProbe()
         try await host(DirectBandsHarness(probe: probe, blocks: [
             BandsBlock(section: .continueSpaces, height: 100, isFull: nil),

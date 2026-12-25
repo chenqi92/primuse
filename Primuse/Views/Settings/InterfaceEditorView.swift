@@ -19,6 +19,12 @@ struct HomeInterfaceEditor: View {
     @AppStorage(HomeCoverSize.legacyStorageKey) private var legacyCoverSize: HomeCoverSize = .large
     @AppStorage(HomeHeroStyle.storageKey) private var heroStyle: HomeHeroStyle = .carousel
     @AppStorage(HomeFreeformWorkspace.storageKey) private var freeformRawValue = ""
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.pmHeightClass) private var heightClass
+    @Environment(\.pmIsPhoneIdiom) private var isPhoneIdiom
+    @Environment(\.pmWindowCanvasSize) private var windowCanvasSize
+    /// 自由排版编辑页滚动区的尺寸,和首页量的是同一块地方。
+    @State private var editorCanvasSize: CGSize = .zero
     @State private var showsCustomizeSheet = false
     @State private var arrangeRequest: HomeArrangeSheetRequest?
     @State private var blockRequest: HomeBlockSheetRequest?
@@ -88,7 +94,20 @@ struct HomeInterfaceEditor: View {
         }
     }
 
+    /// 自由排版的预览按首页同一套判断取尺寸档位、排法与网格列数,才和真首页一个样。
+    private var canvasTraits: HomeCanvasTraits {
+        let canvas = windowCanvasSize ?? editorCanvasSize
+        return HomeCanvasTraits(
+            isPhone: isPhoneIdiom,
+            isRegularWidth: sizeClass == .regular,
+            isCompactHeight: heightClass.isCompact,
+            width: Double(canvas.width),
+            height: Double(canvas.height)
+        )
+    }
+
     private func freeformEditorBody(scheme: HomeFreeformScheme) -> some View {
+        let canvas = canvasTraits
         let context = homeModel.map { HomeFreeformSnapshotContext(iosSnapshot: $0.snapshot) }
             ?? HomeFreeformSnapshotContext()
         return ScrollView {
@@ -98,6 +117,10 @@ struct HomeInterfaceEditor: View {
                     snapshot: context,
                     books: books,
                     editorMode: true,
+                    usesWideMetrics: canvas.usesPadMetrics,
+                    isCompactHeight: canvas.isCompactHeight,
+                    allowsWideArrangement: canvas.isWide,
+                    gridCanvas: canvas.grid,
                     cardSurface: Color(uiColor: .secondarySystemBackground),
                     onOpenSlice: { _ in },
                     onUpdateScheme: { mutation in
@@ -109,6 +132,7 @@ struct HomeInterfaceEditor: View {
                 .padding(.vertical, 12)
             }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { editorCanvasSize = $0 }
         .spokenWordBooksRefresh(model: spokenWordBooks)
     }
 

@@ -673,7 +673,9 @@ struct HomeFreeformBlockEditorSheet: View {
                 if let cRange = HomeFreeformPolicy.columnsRange(for: displayStyle) {
                     Stepper(value: $columnCount, in: cRange) {
                         HStack {
-                            Text(HomeFreeformText.string("home_freeform_columns_label"))
+                            SettingsInfoLabel(verbatim: HomeFreeformText.string("home_freeform_columns_phone_label")) {
+                                Text(HomeFreeformText.string("home_freeform_columns_phone_note"))
+                            }
                             Spacer()
                             Text(String(format: String(localized: "home_columns_format"), columnCount))
                                 .foregroundStyle(.secondary)

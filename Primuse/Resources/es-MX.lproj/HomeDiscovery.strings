@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "Contenido mostrado";
 "home_freeform_rows_label" = "Filas";
 "home_freeform_columns_label" = "Columnas";
+"home_freeform_columns_phone_label" = "Columnas (iPhone en vertical)";
+"home_freeform_columns_phone_note" = "Cuántos elementos caben por fila en el iPhone en vertical. En pantallas más anchas (iPhone en horizontal, iPhone Duo abierto, iPad, Mac) caben más según el ancho, y un número mayor hace más pequeño cada elemento.";
 "home_freeform_cover_large" = "Portada grande";
 "home_freeform_cover_small" = "Portada compacta";
 "home_freeform_sort_label" = "Ordenar por";

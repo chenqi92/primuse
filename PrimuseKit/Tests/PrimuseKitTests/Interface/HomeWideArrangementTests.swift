@@ -76,6 +76,48 @@ struct HomeWideArrangementTests {
         #expect(HomeWideArrangementPolicy.resolvedFullSpans([]) == [])
     }
 
+    @Test("The loading skeleton gives each section the row or half column its real content takes")
+    func classicSectionSpans() {
+        var layout = HomeSectionLayoutConfiguration()
+        layout.setStyle(.carousel, for: .topArtists)
+        func spans(
+            _ sections: [HomeSectionKind], _ arrangement: HomeWideArrangement = .automatic, halves: [HomeSectionKind] = []
+        ) -> [HomeSectionKind: Bool] {
+            let overrides = HomeWideSpanOverrides(spans: Dictionary(uniqueKeysWithValues: halves.map { ($0.rawValue, HomeWideSpan.half) }))
+            return HomeWideArrangementPolicy.homeSpans(of: sections, layout: layout, overrides: overrides, arrangement: arrangement)
+        }
+        // 收藏、最近添加都是网格,两两并排;横排的艺人占整行;后面单独一块半栏的改成整行。
+        #expect(spans([.quickAccess, .recentlyAdded, .topArtists, .listeningRanking])
+            == [.quickAccess: false, .recentlyAdded: false, .topArtists: true, .listeningRanking: true])
+        // 单独改过占位的照改过的。
+        #expect(spans([.topArtists, .listeningRanking], halves: [.topArtists]) == [.topArtists: false, .listeningRanking: false])
+        #expect(spans([.quickAccess, .recentlyAdded], .fullWidth) == [.quickAccess: true, .recentlyAdded: true])
+        #expect(spans([.topArtists, .radio], .twoColumns) == [.topArtists: false, .radio: false])
+        #expect(spans([]).isEmpty)
+    }
+
+    @Test("The free-form editor previews each block at the width it takes on the home page")
+    func freeformPreviewSpans() {
+        func block(_ id: String, _ style: HomeFreeformDisplayStyle, visible: Bool = true) -> HomeFreeformBlock {
+            HomeFreeformBlock(id: id, isVisible: visible, displayStyle: style, source: .dynamicFeed(.recentlyPlayed))
+        }
+        let blocks = [
+            block("rail", .horizontalList), block("covers", .coverGrid), block("list", .verticalList),
+            block("carousel", .coverCarousel), block("cards", .compactCards),
+        ]
+        #expect(HomeWideArrangementPolicy.homeSpans(of: blocks, arrangement: .automatic)
+            == ["rail": true, "covers": false, "list": false, "carousel": true, "cards": true])
+        // 旁边那块没有内容、首页上不出现时,封面网格单独一块占整行,预览也要画成整行。
+        #expect(HomeWideArrangementPolicy.homeSpans(of: blocks, arrangement: .automatic, emptyIDs: ["list"])
+            == ["rail": true, "covers": true, "carousel": true, "cards": true])
+        // 隐藏的块同样不算邻居。
+        let hidden = [block("covers", .coverGrid), block("list", .verticalList, visible: false), block("rail", .horizontalList)]
+        #expect(HomeWideArrangementPolicy.homeSpans(of: hidden, arrangement: .automatic) == ["covers": true, "rail": true])
+        let stacked = HomeWideArrangementPolicy.homeSpans(of: blocks, arrangement: .fullWidth)
+        #expect(Set(stacked.values) == [true])
+        #expect(HomeWideArrangementPolicy.homeSpans(of: [], arrangement: .automatic).isEmpty)
+    }
+
     @Test("Full rows stack; half-width runs split into balanced columns and the next row starts below the taller one")
     func bandPlacements() {
         let isFull = [true, false, false, false, true]

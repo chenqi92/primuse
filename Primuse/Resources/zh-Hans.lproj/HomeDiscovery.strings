@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "展示粒度";
 "home_freeform_rows_label" = "横向行数";
 "home_freeform_columns_label" = "网格列数";
+"home_freeform_columns_phone_label" = "iPhone 竖屏列数";
+"home_freeform_columns_phone_note" = "iPhone 竖屏时一行排这么多。屏幕更宽时（iPhone 横屏、iPhone Duo 展开、iPad、Mac）按宽度多排几列，数字选得大，每格就小一些。";
 "home_freeform_cover_large" = "大封面";
 "home_freeform_cover_small" = "紧凑封面";
 "home_freeform_sort_label" = "排序方式";

@@ -723,11 +723,11 @@ final class LibraryListModelTests: XCTestCase {
         let filteredSecond = await filteredModel.waitForItem(at: 1)
         XCTAssertEqual([filteredFirst?.id, filteredSecond?.id], [newestRecent.id, olderRecent.id])
 
-        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .list, usesPadMetrics: false), 6)
-        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .list, usesPadMetrics: true), 8)
-        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .carousel, usesPadMetrics: false), 12)
-        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .grid, usesPadMetrics: false), 9)
-        XCTAssertEqual(HomeRecentlyAddedSongsMetrics.defaultItemCount(for: .grid, usesPadMetrics: true), 12)
+        XCTAssertEqual(HomeSectionLayoutPolicy.defaultItemCount(for: .recentlyAddedSongs, style: .list, usesPadMetrics: false), 6)
+        XCTAssertEqual(HomeSectionLayoutPolicy.defaultItemCount(for: .recentlyAddedSongs, style: .list, usesPadMetrics: true), 8)
+        XCTAssertEqual(HomeSectionLayoutPolicy.defaultItemCount(for: .recentlyAddedSongs, style: .carousel, usesPadMetrics: false), 12)
+        XCTAssertEqual(HomeSectionLayoutPolicy.defaultItemCount(for: .recentlyAddedSongs, style: .grid, usesPadMetrics: false), 9)
+        XCTAssertEqual(HomeSectionLayoutPolicy.defaultItemCount(for: .recentlyAddedSongs, style: .grid, usesPadMetrics: true), 12)
     }
     #endif
 }

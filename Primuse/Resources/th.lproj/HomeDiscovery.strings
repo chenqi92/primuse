@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "ระดับเนื้อหา";
 "home_freeform_rows_label" = "จำนวนแถว";
 "home_freeform_columns_label" = "จำนวนคอลัมน์";
+"home_freeform_columns_phone_label" = "คอลัมน์ (iPhone แนวตั้ง)";
+"home_freeform_columns_phone_note" = "จำนวนที่เรียงได้ต่อแถวบน iPhone แนวตั้ง หน้าจอที่กว้างกว่า (iPhone แนวนอน, iPhone Duo ที่กางออก, iPad, Mac) จะเรียงได้มากขึ้นตามความกว้าง และยิ่งตั้งจำนวนมาก แต่ละรายการก็ยิ่งเล็กลง";
 "home_freeform_cover_large" = "ปกขนาดใหญ่";
 "home_freeform_cover_small" = "ปกขนาดกะทัดรัด";
 "home_freeform_sort_label" = "เรียงตาม";

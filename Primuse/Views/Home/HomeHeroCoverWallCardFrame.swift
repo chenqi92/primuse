@@ -1,3 +1,4 @@
+import PrimuseKit
 import SwiftUI
 
 /// 界面编辑里每个区块外面那圈编辑框左右各缩进多少(`HomeView.editorBlockFrame`)。
@@ -7,6 +8,23 @@ enum HomeEditorBlockMetrics {
     /// 编辑框里面还剩多宽:顶部封面墙在编辑页里按这个宽度排。
     static func contentWidth(canvasWidth: CGFloat, editorMode: Bool) -> CGFloat {
         editorMode ? canvasWidth - 2 * horizontalInset : canvasWidth
+    }
+
+    /// 编辑框里的内容左右各再让多少，让它和首页上一样宽：首页占半栏的画成半栏宽、居中；铺成网格的整行区块往外伸，
+    /// 把编辑框占掉的那一圈补回来 —— 差这一圈，临界宽度上会少排一列。别的整行区块不越界，免得横滑的卡片画到虚线框外面。
+    static func previewMargin(canvasWidth: CGFloat, isHalf: Bool, isGrid: Bool) -> CGFloat {
+        guard canvasWidth > 0 else { return 0 }
+        if isHalf { return max(0, canvasWidth / 4 - horizontalInset) }
+        return isGrid ? -horizontalInset : 0
+    }
+
+    /// 收藏铺成网格时外面那块圆角底板的留白。
+    static let quickAccessInset: CGFloat = 14
+
+    /// 一块铺成网格时，它的网格在首页上多宽：占整行或半栏，扣掉区块左右各 20 的留白；收藏再扣掉底板的一圈。
+    static func gridWidth(for section: HomeSectionKind, canvasWidth: CGFloat, isHalf: Bool) -> CGFloat {
+        let inset: CGFloat = section == .quickAccess ? 20 + quickAccessInset : 20
+        return max(0, (isHalf ? canvasWidth / 2 : canvasWidth) - 2 * inset)
     }
 }
 

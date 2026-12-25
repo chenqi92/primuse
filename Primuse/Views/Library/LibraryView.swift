@@ -649,6 +649,8 @@ struct LibraryView: View {
     @State private var sectionHasBatchSelection = false
     @Environment(\.openLibraryDestination) private var openLibraryDestination
     @Environment(\.pmHeightClass) private var heightClass
+    @Environment(\.pmIsPhoneIdiom) private var isPhoneIdiom
+    @Environment(\.horizontalSizeClass) private var widthClass
     /// 极简导航没有首页:「开始听」那一行卡片放在「歌曲」页顶上,可在界面编辑里关。
     @AppStorage(ListeningIntentService.minimalSongsVisibilityKey) private var showsMinimalStartListening = true
     @AppStorage(LibrarySectionPagingPolicy.storageKey) private var sectionSwipeEnabled = true
@@ -1283,21 +1285,16 @@ struct LibraryView: View {
         }
     }
 
-    /// 手机横屏 (纵向紧凑) 下分类入口排两列。Mac 没有纵向尺寸等级, 恒为 false。
-    private var usesCompactBrowseLayout: Bool {
-        #if os(iOS)
-        heightClass.isCompact
-        #else
-        false
-        #endif
-    }
-
-    /// 分类入口的列数。竖屏与 iPad 仍是一列(与原来的竖排完全一致); 手机横屏下
-    /// 行宽有 700 多点, 一列只放得下一张 72pt 高的卡片, 右边整片空着。
+    /// 分类入口的列数。手机竖着拿与 iPad 是一列 (与原来的竖排完全一致); 手机横屏 (纵向紧凑) 和 iPhone Duo 展开后
+    /// 行宽有七八百点, 一列只放得下一张 72pt 高的卡片, 右边整片空着, 跟着宽度多排一列。
+    /// 展开后每张不窄于外屏上的样子, 内屏竖着拿仍是一列。
     private var browseCategoryColumns: [GridItem] {
-        usesCompactBrowseLayout
-            ? [GridItem(.adaptive(minimum: 300), spacing: 0, alignment: .top)]
-            : [GridItem(.flexible())]
+        #if os(iOS)
+        if heightClass.isCompact || (isPhoneIdiom && widthClass == .regular) {
+            return [GridItem(.adaptive(minimum: heightClass.isCompact ? 300 : 360), spacing: 0, alignment: .top)]
+        }
+        #endif
+        return [GridItem(.flexible())]
     }
 
     private var browseLibrarySection: some View {

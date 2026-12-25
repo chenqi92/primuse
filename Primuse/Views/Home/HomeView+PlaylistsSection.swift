@@ -84,7 +84,7 @@ extension HomeView {
 
             switch style {
             case .carousel:
-                let shownTiles = tiles.prefix(sectionItemCount(.playlists, usesPadMetrics ? 16 : 12))
+                let shownTiles = tiles.prefix(sectionItemCount(.playlists))
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHGrid(
                         rows: carouselRows(
@@ -106,24 +106,22 @@ extension HomeView {
                 .pmStopsAtVerticalBar()
             case .grid:
                 // 歌单封面是固定尺寸视图,撑不满自适应列宽,所以列宽直接按卡片宽
-                // 来定 —— 否则窄屏两列会在卡片之间裂开一道空隙。
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 16, alignment: .top)],
-                    spacing: 20
-                ) {
-                    ForEach(tiles.prefix(sectionItemCount(.playlists, usesPadMetrics ? 12 : 6))) { tile in
-                        NavigationLink(value: tile.playlist) {
-                            playlistCard(tile, width: cardWidth)
-                        }
-                        .buttonStyle(.pmPressable)
+                // 来定(`HomeGridPolicy`)—— 否则窄屏两列会在卡片之间裂开一道空隙。
+                HomeSectionGrid(
+                    section: .playlists, items: tiles, chosenCount: chosenItemCount(.playlists),
+                    baseCount: defaultItemCount(.playlists), rowSpacing: 20
+                ) { tile, _ in
+                    NavigationLink(value: tile.playlist) {
+                        playlistCard(tile, width: cardWidth)
                     }
+                    .buttonStyle(.pmPressable)
                 }
                 .padding(.horizontal, 20)
                 // iPhone Duo 竖栏:最右一列封面伸进竖栏,系统的玻璃胶囊浮在上面。
                 .pmCoversExtendUnderVerticalBar()
             case .list:
                 VStack(spacing: 0) {
-                    let displayed = Array(tiles.prefix(sectionItemCount(.playlists, usesPadMetrics ? 5 : 4)))
+                    let displayed = Array(tiles.prefix(sectionItemCount(.playlists)))
                     ForEach(Array(displayed.enumerated()), id: \.element.id) { index, tile in
                         NavigationLink(value: tile.playlist) {
                             playlistListRow(tile)

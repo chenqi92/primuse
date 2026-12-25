@@ -192,11 +192,11 @@ public enum HomeSectionLayoutPolicy {
         }
     }
 
-    /// 用户没设过条目数时，设置页显示的基准值。
+    /// 用户没设过条目数时的基准值，各种样式都一样的那几块直接用它。
     ///
-    /// 首页真正用的默认值还要看尺寸类（iPad 一行放得下更多），这里给的是紧凑
-    /// 宽度那一档 —— 设置页不知道首页当下有多宽，与其编一个数，不如取用户
-    /// 手机上最常见的那个。
+    /// 专辑、歌单、歌曲、艺人这几块还看样式与尺寸类（iPad 一行放得下更多），见
+    /// `defaultItemCount(for:style:usesPadMetrics:)`；铺成网格的在宽画布上会补满最后
+    /// 一行，编辑条上写的是补满以后的数（`HomeGridPolicy.automaticItemCount`）。
     public static func defaultItemCount(for section: HomeSectionKind) -> Int {
         switch section {
         case .continueListening: 12

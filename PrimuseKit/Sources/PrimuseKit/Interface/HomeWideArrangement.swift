@@ -188,6 +188,31 @@ public enum HomeWideArrangementPolicy {
         return result
     }
 
+    /// 默认首页上依次出现的几块各占整行(true)还是半栏(false)。加载骨架照它画,换上真内容时不换排法。
+    public static func homeSpans(
+        of sections: [HomeSectionKind],
+        layout: HomeSectionLayoutConfiguration,
+        overrides: HomeWideSpanOverrides,
+        arrangement: HomeWideArrangement
+    ) -> [HomeSectionKind: Bool] {
+        let resolved = resolvedFullSpans(sections.map {
+            isFullSpan($0, style: layout.style(for: $0), overrides: overrides, arrangement: arrangement)
+        })
+        return Dictionary(zip(sections, resolved), uniquingKeysWith: { first, _ in first })
+    }
+
+    /// 自由排版的编辑页要画的每一块在首页上占整行(true)还是半栏(false),键是区块 id。编辑页自己始终单栏,
+    /// 框里的内容照这个宽窄画。隐藏的、眼下没有内容的块首页上不出现,不列出来,也不算邻居。
+    public static func homeSpans(
+        of blocks: [HomeFreeformBlock],
+        arrangement: HomeWideArrangement,
+        emptyIDs: Set<String> = []
+    ) -> [String: Bool] {
+        let shown = blocks.filter { $0.isVisible && !emptyIDs.contains($0.id) }
+        let resolved = resolvedFullSpans(shown.map { isFullSpan($0, arrangement: arrangement) })
+        return Dictionary(zip(shown.map(\.id), resolved), uniquingKeysWith: { first, _ in first })
+    }
+
     /// 一块放在哪:`column` 为 nil 是整行,0 是左栏,1 是右栏;`y` 是顶边离画布顶的距离。
     public struct Placement: Equatable, Sendable {
         public var column: Int?

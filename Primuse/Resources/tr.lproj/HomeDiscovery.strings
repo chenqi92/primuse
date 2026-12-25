@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "İçerik Düzeyi";
 "home_freeform_rows_label" = "Satır Sayısı";
 "home_freeform_columns_label" = "Sütun Sayısı";
+"home_freeform_columns_phone_label" = "Sütunlar (dikey iPhone)";
+"home_freeform_columns_phone_note" = "Dikey iPhone’da bir sıraya bu kadar öğe sığar. Daha geniş ekranlara (yatay iPhone, açılmış iPhone Duo, iPad, Mac) genişliğe göre daha fazlası sığar; sayı büyüdükçe öğeler küçülür.";
 "home_freeform_cover_large" = "Büyük Kapak";
 "home_freeform_cover_small" = "Kompakt Kapak";
 "home_freeform_sort_label" = "Sıralama";

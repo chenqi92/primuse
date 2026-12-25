@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "Granularité";
 "home_freeform_rows_label" = "Nombre de lignes";
 "home_freeform_columns_label" = "Nombre de colonnes";
+"home_freeform_columns_phone_label" = "Colonnes (iPhone en portrait)";
+"home_freeform_columns_phone_note" = "Nombre d’éléments par rangée sur l’iPhone en portrait. Les écrans plus larges (iPhone en paysage, iPhone Duo déplié, iPad, Mac) en affichent davantage selon leur largeur ; un nombre plus élevé réduit la taille de chaque élément.";
 "home_freeform_cover_large" = "Grande pochette";
 "home_freeform_cover_small" = "Petite pochette";
 "home_freeform_sort_label" = "Trier par";

@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "Content Level";
 "home_freeform_rows_label" = "Row Count";
 "home_freeform_columns_label" = "Column Count";
+"home_freeform_columns_phone_label" = "Columns on iPhone in Portrait";
+"home_freeform_columns_phone_note" = "How many fit in each row on iPhone in portrait. Wider screens (iPhone in landscape, iPhone Duo unfolded, iPad, Mac) fit more to match the width, and a higher number makes each tile smaller.";
 "home_freeform_cover_large" = "Large Artwork";
 "home_freeform_cover_small" = "Compact Artwork";
 "home_freeform_sort_label" = "Sort By";

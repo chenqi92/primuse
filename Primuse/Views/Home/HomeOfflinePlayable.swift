@@ -114,10 +114,10 @@ struct HomeOfflineForYouSection: View {
 struct HomeOfflineRecentlyAddedSongs<Trailing: View>: View {
     let pool: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs on Home
     let limit: Int
+    let fillsLastRow: Bool
     let style: HomeSectionLayoutStyle
     let rows: (Int) -> Int
     let usesPadMetrics: Bool
-    let isCompactHeight: Bool
     let isInteractive: Bool
     @ViewBuilder let trailing: () -> Trailing
 
@@ -130,8 +130,8 @@ struct HomeOfflineRecentlyAddedSongs<Trailing: View>: View {
                     queue: pool,
                     style: style,
                     rows: rows(shown.count),
+                    fillsLastRow: fillsLastRow,
                     usesPadMetrics: usesPadMetrics,
-                    isCompactHeight: isCompactHeight,
                     isInteractive: isInteractive,
                     trailing: trailing
                 )

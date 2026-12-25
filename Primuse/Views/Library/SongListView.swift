@@ -2613,7 +2613,7 @@ struct SongListView: View {
 
     private func catalogSongGrid(rowCount: Int) -> some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 20), count: 6),
+            columns: MacCoverGridPolicy.songs.gridItems(alignment: nil),
             alignment: .leading,
             spacing: 20
         ) {
@@ -3065,7 +3065,7 @@ struct SongListView: View {
 
     private func songGrid(rows: [SongListRowIdentity]) -> some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 20), count: 6),
+            columns: MacCoverGridPolicy.songs.gridItems(alignment: nil),
             alignment: .leading,
             spacing: 20
         ) {

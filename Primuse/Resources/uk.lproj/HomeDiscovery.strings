@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "Рівень вмісту";
 "home_freeform_rows_label" = "Кількість рядків";
 "home_freeform_columns_label" = "Кількість стовпців";
+"home_freeform_columns_phone_label" = "Стовпці (iPhone вертикально)";
+"home_freeform_columns_phone_note" = "Скільки елементів уміщується в ряд на iPhone у вертикальній орієнтації. На ширших екранах (iPhone горизонтально, розкритий iPhone Duo, iPad, Mac) їх більше — скільки дозволяє ширина; що більше число, то дрібніші елементи.";
 "home_freeform_cover_large" = "Велика обкладинка";
 "home_freeform_cover_small" = "Компактна обкладинка";
 "home_freeform_sort_label" = "Сортування";

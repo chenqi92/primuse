@@ -97,7 +97,7 @@ struct HomeSingleColumnSectionsLayout: Layout {
 }
 
 /// 区块在宽画布上想不想占整行(`HomeWideArrangementPolicy.isFullSpan` 算出来的结果)。
-/// 没标的(还没建出来的占位、加载骨架)听 `HomeWideBandsLayout.unmarkedIsFull`。
+/// 没标的听 `HomeWideBandsLayout.unmarkedIsFull`。
 struct HomeWideSpanLayoutKey: LayoutValueKey {
     static let defaultValue: Bool? = nil
 }
@@ -113,9 +113,14 @@ struct HomeEditorContentSection: PreferenceKey, Equatable {
         value.append(contentsOf: nextValue())
     }
 
+    /// 首页上占半栏的那几块；单独夹在整行之间、首页会改成整行的不算。
+    static func halfWidthSections(_ sections: [Self]) -> Set<HomeSectionKind> {
+        let resolved = HomeWideArrangementPolicy.resolvedFullSpans(sections.map(\.isFull))
+        return Set(zip(sections, resolved).compactMap { entry, isFull -> HomeSectionKind? in isFull ? nil : entry.section })
+    }
+
     static func startListeningUsesHalfWidth(_ sections: [Self]) -> Bool {
-        guard let index = sections.firstIndex(where: { $0.section == .startListening }) else { return false }
-        return !HomeWideArrangementPolicy.resolvedFullSpans(sections.map(\.isFull))[index]
+        halfWidthSections(sections).contains(.startListening)
     }
 }
 
@@ -153,17 +158,30 @@ struct StartListeningPreviewMetrics {
     }
 }
 
-extension View {
-    func homeEditorContentSection(_ section: HomeSectionKind, isFull: Bool?) -> some View {
-        background {
-            if let isFull {
-                GeometryReader { proxy in
-                    if proxy.size.height > 0 {
-                        Color.clear.preference(key: HomeEditorContentSection.self, value: [.init(section: section, isFull: isFull)])
+/// 编辑框里的内容：画成和首页上一样宽，并报出这一块有没有内容。
+private struct HomeEditorContent: ViewModifier {
+    let section: HomeSectionKind
+    let isFull: Bool?
+    @Environment(\.homeEditorPreviewMargin) private var margin
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, margin)
+            .background {
+                if let isFull {
+                    GeometryReader { proxy in
+                        if proxy.size.height > 0 {
+                            Color.clear.preference(key: HomeEditorContentSection.self, value: [.init(section: section, isFull: isFull)])
+                        }
                     }
                 }
             }
-        }
+    }
+}
+
+extension View {
+    func homeEditorContentSection(_ section: HomeSectionKind, isFull: Bool?) -> some View {
+        modifier(HomeEditorContent(section: section, isFull: isFull))
     }
 
     /// 标出这一块在宽画布上占整行还是半栏;只有 `HomeWideBandsLayout` 读它。
@@ -181,7 +199,7 @@ struct HomeWideBandsLayout: Layout {
     var spacing: CGFloat
     /// 两栏之间额外的间隔。iOS 首页各区块自己带左右留白,这里是 0;Mac 自由排版的区块不带留白,要留一道缝。
     var columnSpacing: CGFloat = 0
-    /// 没标占位的区块算整行还是半栏。加载骨架不标,传 false 就是旧版两栏的样子。
+    /// 没标占位的区块算整行还是半栏。
     var unmarkedIsFull = true
 
     struct Arrangement {

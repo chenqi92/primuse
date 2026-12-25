@@ -3,14 +3,6 @@ import PrimuseKit
 
 enum HomeRecentlyAddedSongsMetrics {
     static let tileHeight: CGFloat = 60
-
-    static func defaultItemCount(for style: HomeSectionLayoutStyle, usesPadMetrics: Bool) -> Int {
-        switch style {
-        case .list: usesPadMetrics ? 8 : 6
-        case .carousel: HomeSectionLayoutPolicy.defaultItemCount(for: .recentlyAddedSongs)
-        case .grid: usesPadMetrics ? 12 : 9
-        }
-    }
 }
 
 /// 首页「最近添加的歌曲」:按入库先后列最近加进来的歌。点一首从它开始往后放,
@@ -23,8 +15,9 @@ struct HomeRecentlyAddedSongsSection<Trailing: View>: View {
     let queue: [Song] // crash-pattern: allow library-array-property bounded top 60 recently added songs for Home playback
     let style: HomeSectionLayoutStyle
     var rows = 2
+    /// 没单独调过条目数:网格在宽画布上补满最后一行,从 `queue` 里接着取。
+    var fillsLastRow = false
     var usesPadMetrics = false
-    var isCompactHeight = false
     /// 界面编辑里只看版面,不响应点击。
     var isInteractive = true
     @ViewBuilder let trailing: () -> Trailing
@@ -147,27 +140,17 @@ struct HomeRecentlyAddedSongsSection<Trailing: View>: View {
     // MARK: - 网格
 
     private var grid: some View {
-        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 18) {
-            ForEach(songs) { song in
-                PMScrollingButton { play(from: song) } label: { gridCard(song) }
-                    .contextMenu { songMenu(song) }
-            }
+        HomeSectionGrid(
+            section: .recentlyAddedSongs, items: queue, chosenCount: fillsLastRow ? nil : songs.count,
+            baseCount: songs.count, rowSpacing: 18, alignment: .leading
+        ) { song, _ in
+            PMScrollingButton { play(from: song) } label: { gridCard(song) }
+                .contextMenu { songMenu(song) }
         }
         .padding(.horizontal, 20)
         // iPhone Duo 竖栏:最右一列封面伸进竖栏,系统的玻璃胶囊浮在上面。
         .pmCoversExtendUnderVerticalBar()
         .accessibilityIdentifier("home.recentSongs.grid")
-    }
-
-    /// 手机竖着拿固定三列;iPad 与横屏按最窄宽度铺。
-    private var gridColumns: [GridItem] {
-        if usesPadMetrics {
-            return [GridItem(.adaptive(minimum: 130), spacing: 14, alignment: .top)]
-        }
-        if isCompactHeight {
-            return [GridItem(.adaptive(minimum: 110), spacing: 14, alignment: .top)]
-        }
-        return Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
     }
 
     private func gridCard(_ song: Song) -> some View {
@@ -292,8 +275,8 @@ extension HomeRecentlyAddedSongsSection where Trailing == EmptyView {
         queue: [Song],
         style: HomeSectionLayoutStyle,
         rows: Int = 2,
+        fillsLastRow: Bool = false,
         usesPadMetrics: Bool = false,
-        isCompactHeight: Bool = false,
         isInteractive: Bool = true
     ) {
         self.init(
@@ -301,8 +284,8 @@ extension HomeRecentlyAddedSongsSection where Trailing == EmptyView {
             queue: queue,
             style: style,
             rows: rows,
+            fillsLastRow: fillsLastRow,
             usesPadMetrics: usesPadMetrics,
-            isCompactHeight: isCompactHeight,
             isInteractive: isInteractive,
             trailing: { EmptyView() }
         )

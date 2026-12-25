@@ -10,6 +10,12 @@ enum HomeMusicVideoMetrics {
 
 /// 首页「MV」那一排挑哪几支(6c 单元 4 U1b)。
 enum HomeMusicVideoPicks {
+    /// 挑几支。铺成网格、又没调过条目数时多挑几支,宽画布上用来把最后一行补满;多挑的排在最后,前面那几支和先后不变,
+    /// 开合时不用重挑。
+    static func limit(shown: Int, style: HomeSectionLayoutStyle, isChosen: Bool) -> Int {
+        style == .grid && !isChosen ? shown + 5 : shown
+    }
+
     /// 歌曲模型在内存里时同以前,从 `musicVideoSongs` 挑;不在时候选(id、艺人、加入时间)从曲库目录读,与那份数组
     /// 同一些、同一先后,挑中的再按 id 取歌。目录答不了时为 nil(调用方留着上一排)。
     @MainActor
@@ -32,10 +38,12 @@ enum HomeMusicVideoPicks {
 }
 
 /// 首页「MV」:按常听的艺人、新加进来的挑几支 MV(`MusicVideoRecommendationPolicy`),
-/// 横着排、两列网格或列表(界面编辑里选),点一支从它开始按 MV 连着放,和资料库 MV 页一样。
+/// 横着排、网格(手机上两列)或列表(界面编辑里选),点一支从它开始按 MV 连着放,和资料库 MV 页一样。
 /// 曲库里没有 MV 时首页不画这一块。
 struct HomeMusicVideoSection<Trailing: View>: View {
     let limit: Int
+    /// 用户在界面编辑里调过的条目数,没调过是 nil:网格在宽画布上补满最后一行。
+    var chosenCount: Int?
     var style: HomeSectionLayoutStyle = .carousel
     let usesPadMetrics: Bool
     /// 常听的艺人,越靠前越常听(首页「常听艺人」那一份)。
@@ -48,14 +56,15 @@ struct HomeMusicVideoSection<Trailing: View>: View {
 
     @Environment(MusicLibrary.self) private var library
     @Environment(AudioPlayerService.self) private var player
-    @State private var picks: [Song] = [] // crash-pattern: allow library-array-property bounded Home MV shelf picks (up to section item limit)
+    @State private var picks: [Song] = [] // crash-pattern: allow library-array-property bounded Home MV shelf picks (section item limit plus at most 5 that fill the last grid row)
     @State private var playlistSong: Song?
 
     var body: some View {
         let width = HomeMusicVideoMetrics.cardWidth(usesPadMetrics: usesPadMetrics)
         let request = MusicVideoRecommendationPolicy.Request(
             catalogRevision: library.musicVideoContentRevision, favoriteArtistIDs: favoriteArtistIDs,
-            recentlyPlayedIDs: recentlyPlayedIDs, day: HomeHeroRecommendationPolicy.dayStamp(Date()), limit: limit
+            recentlyPlayedIDs: recentlyPlayedIDs, day: HomeHeroRecommendationPolicy.dayStamp(Date()),
+            limit: HomeMusicVideoPicks.limit(shown: limit, style: style, isChosen: chosenCount != nil)
         )
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -74,7 +83,7 @@ struct HomeMusicVideoSection<Trailing: View>: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(picks) { song in
-                                card(song).frame(width: width)
+                                card(song, queue: picks[...]).frame(width: width)
                             }
                         }
                         .padding(.horizontal, 20)
@@ -82,9 +91,10 @@ struct HomeMusicVideoSection<Trailing: View>: View {
                     }
                     .pmStopsAtVerticalBar()
                 case .grid:
-                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 18) {
-                        ForEach(picks) { song in card(song) }
-                    }
+                    HomeSectionGrid(
+                        section: .musicVideos, items: picks, chosenCount: chosenCount, baseCount: limit,
+                        rowSpacing: 18, alignment: .leading
+                    ) { song, shown in card(song, queue: shown) }
                     .padding(.horizontal, 20)
                     .pmCoversExtendUnderVerticalBar()
                 case .list:
@@ -117,22 +127,14 @@ struct HomeMusicVideoSection<Trailing: View>: View {
         }
     }
 
-    private func card(_ song: Song) -> some View {
+    /// 点一支从它起连着放,`queue` 就是和它一起摆出来的那几支。
+    private func card(_ song: Song, queue: ArraySlice<Song>) -> some View {
         MusicVideoCard(
             song: song,
-            play: { MusicVideoPlayback.play(song, in: picks, player: player) },
+            play: { MusicVideoPlayback.play(song, in: Array(queue), player: player) },
             addToPlaylist: { playlistSong = song }
         )
     }
-
-    /// 手机两列;iPad 按最窄宽度铺。
-    private var gridColumns: [GridItem] {
-        if usesPadMetrics {
-            return [GridItem(.adaptive(minimum: 220), spacing: 16, alignment: .top)]
-        }
-        return Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2)
-    }
-
 }
 
 /// 首页 MV 列表的一行:左边一小块画面(带时长),右边歌名、艺人。点一行从它开始放。

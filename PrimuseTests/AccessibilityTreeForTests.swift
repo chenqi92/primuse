@@ -41,6 +41,21 @@ enum AccessibilityTreeForTests {
         return visit(root)
     }
 
+    /// 树里所有满足条件的元素,按遍历先后。
+    static func all(in root: NSObject, matching match: (NSObject) -> Bool) -> [NSObject] {
+        var found: [NSObject] = []
+        _ = first(in: root) { node in
+            if match(node) { found.append(node) }
+            return false
+        }
+        return found
+    }
+
+    static func identifier(of node: NSObject) -> String? {
+        guard node.responds(to: NSSelectorFromString("accessibilityIdentifier")) else { return nil }
+        return node.value(forKey: "accessibilityIdentifier") as? String
+    }
+
     static func tearDown(_ window: UIWindow) {
         window.isHidden = true
         setters.forEach { $0(false) }

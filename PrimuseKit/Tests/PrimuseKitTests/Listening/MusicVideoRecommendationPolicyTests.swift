@@ -84,6 +84,21 @@ struct MusicVideoRecommendationPolicyTests {
         ).isEmpty)
     }
 
+    @Test("Asking for a few more only adds to the end")
+    func askingForMoreKeepsTheFirstOnes() {
+        // 首页网格多挑几支补最后一行,前面摆出来的那几支不能跟着换。艺人多、少于一排、正好一排三种都试。
+        for artists in [2, 5, 7, 20] {
+            let candidates = (0..<20).map { video("v\($0)", artist: "a\($0 % artists)", daysAgo: Double($0 * 9)) }
+            func picks(_ limit: Int) -> [String] {
+                MusicVideoRecommendationPolicy.recommended(
+                    candidates, favoriteArtistIDs: ["a1"], recentlyPlayedIDs: ["v3"], now: now, day: 5, limit: limit
+                )
+            }
+            #expect(picks(15).count == 15)
+            #expect(Array(picks(15).prefix(10)) == picks(10), "\(artists)")
+        }
+    }
+
     @Test("New additions get a lift")
     func freshnessLift() {
         let picks = MusicVideoRecommendationPolicy.recommended(

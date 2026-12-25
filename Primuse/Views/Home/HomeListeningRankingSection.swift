@@ -10,6 +10,7 @@ struct HomeListeningRankingSection: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.playerCoversContent) private var playerCoversContent
     @Environment(\.pmHeightClass) private var heightClass
+    @Environment(\.homeGridCanvas) private var gridCanvas
     @AppStorage(LibraryReviewPreferences.enabledKey) private var reviewsEnabled = false
     @AppStorage("primuse.home.listeningPeriod") private var period = HomeListeningPeriod.all
     @State private var category: HomeListeningCategory = .songs
@@ -107,6 +108,12 @@ struct HomeListeningRankingSection: View {
     /// 这一栏实际有多宽，见 `ListeningRankBoardLayout`。
     private var usesSideBySideBoard: Bool {
         sizeClass == .regular || heightClass.isCompact
+    }
+
+    /// iPhone Duo 内屏横握时各区块按手机的尺寸等级排，只看尺寸等级认不出来，要看画布：占到整行时也和 iPad 一样并排，
+    /// 占半栏时放不下，`ListeningRankBoardLayout` 仍上下叠。
+    static func prefersSideBySide(isPadOrLandscape: Bool, canvas: HomeGridCanvas) -> Bool {
+        isPadOrLandscape || canvas == .wide
     }
 
     private var usesPadMetrics: Bool {
@@ -284,7 +291,9 @@ struct HomeListeningRankingSection: View {
         let showsCard = !rows.isEmpty || offersExpansion
         // 横竖屏之间只换排布、不换子树：名次行和领奖台上都挂着长按菜单，
         // 旋转时把菜单的宿主换掉是记录在案的崩溃形态。
-        return ListeningRankBoardLayout(prefersSideBySide: usesSideBySideBoard) {
+        return ListeningRankBoardLayout(
+            prefersSideBySide: Self.prefersSideBySide(isPadOrLandscape: usesSideBySideBoard, canvas: gridCanvas)
+        ) {
             ListeningRankPodium(count: podiumCount) { place in
                 podiumColumn(ranks[place], place: place)
             }
@@ -610,7 +619,7 @@ private struct HomeRankedSongsView: View {
 /// 领奖台三张封面加评分最窄三百来点,名次卡最窄两百出头,硬并排时整块比这一栏还宽,
 /// 把首页整个撑宽,左右两边的内容一起被裁掉。宽度要在布局阶段按父视图给的建议宽度判,
 /// 不能测完再写回状态:溢出时量到的正是被撑大的宽度。
-private struct ListeningRankBoardLayout: Layout {
+struct ListeningRankBoardLayout: Layout {
     let prefersSideBySide: Bool
 
     private static let rowSpacing: CGFloat = 20

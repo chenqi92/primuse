@@ -26,7 +26,7 @@ struct MacHomeRecentlyAddedPage: View {
 
                 if let list, hasRows(list) {
                     LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .top), count: 5),
+                        columns: MacCoverGridPolicy.recentlyAdded.gridItems(),
                         alignment: .leading,
                         spacing: 24
                     ) {

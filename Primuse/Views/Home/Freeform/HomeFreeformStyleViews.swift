@@ -270,6 +270,8 @@ struct HomeFreeformSectionStyleRenderer: View {
     let resolved: HomeFreeformResolvedBlock
     var usesWideMetrics: Bool = false
     var isCompactHeight: Bool = false
+    /// 封面网格、块状、小卡片按哪种画布分列(`HomeGridPolicy`)。
+    var gridCanvas: HomeGridCanvas = .narrow
     var horizontalInset: CGFloat = 20
     var cardSurface: Color
     var currentPlayingSongID: String?
@@ -303,13 +305,16 @@ struct HomeFreeformSectionStyleRenderer: View {
         }
     }
 
+    /// 三种网格的列:手机竖着拿照用户选的列数排,更宽的画布按这一块真正拿到的宽度分列。
+    private var gridColumns: [GridItem] {
+        HomeGridPolicy.tracks(for: block.displayStyle, columns: block.columnCount, on: gridCanvas)?.gridItems() ?? []
+    }
+
     // MARK: - 1. 块状 (Color Blocks)
 
     private var colorBlocksView: some View {
-        let cols = usesWideMetrics ? max(block.columnCount, 3) : block.columnCount
-        let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(2, cols))
         // Mac 首页是懒加载列表,这几种样式嵌在里面,格子都走 `LazyItemCell`。
-        return LazyVGrid(columns: gridColumns, spacing: 10) {
+        LazyVGrid(columns: gridColumns, spacing: 10) {
             ForEach(Array(resolved.items.enumerated()), id: \.element.id) { @Sendable index, item in LazyItemCell {
                 PMScrollingButton {
                     onActivateItem(item)
@@ -391,9 +396,7 @@ struct HomeFreeformSectionStyleRenderer: View {
     // MARK: - 2. 小卡片 (Compact Cards)
 
     private var compactCardsView: some View {
-        let cols = usesWideMetrics ? max(block.columnCount, 2) : block.columnCount
-        let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, cols))
-        return LazyVGrid(columns: gridColumns, spacing: 8) {
+        LazyVGrid(columns: gridColumns, spacing: 8) {
             ForEach(resolved.items) { @Sendable item in LazyItemCell {
                 PMScrollingButton {
                     onActivateItem(item)
@@ -616,12 +619,7 @@ struct HomeFreeformSectionStyleRenderer: View {
     // MARK: - 6. 封面网格 (Cover Grid)
 
     private var coverGridView: some View {
-        let gridColumns: [GridItem] = if usesWideMetrics {
-            [GridItem(.adaptive(minimum: block.columnCount >= 3 ? 136 : 164), spacing: 14, alignment: .top)]
-        } else {
-            Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: max(2, block.columnCount))
-        }
-        return LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
+        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
             ForEach(resolved.items) { @Sendable item in LazyItemCell {
                 PMScrollingButton {
                     onActivateItem(item)

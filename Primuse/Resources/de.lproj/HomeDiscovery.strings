@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "Inhaltsebene";
 "home_freeform_rows_label" = "Zeilenanzahl";
 "home_freeform_columns_label" = "Spaltenanzahl";
+"home_freeform_columns_phone_label" = "Spalten (iPhone im Hochformat)";
+"home_freeform_columns_phone_note" = "So viele passen beim iPhone im Hochformat in eine Reihe. Auf breiteren Bildschirmen (iPhone im Querformat, aufgeklapptes iPhone Duo, iPad, Mac) sind es je nach Breite mehr; eine höhere Zahl macht jede Kachel kleiner.";
 "home_freeform_cover_large" = "Großes Cover";
 "home_freeform_cover_small" = "Kompaktes Cover";
 "home_freeform_sort_label" = "Sortierung";

@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "표시 단위";
 "home_freeform_rows_label" = "가로 행 수";
 "home_freeform_columns_label" = "그리드 열 수";
+"home_freeform_columns_phone_label" = "열 수(iPhone 세로 화면)";
+"home_freeform_columns_phone_note" = "iPhone 세로 화면에서 한 줄에 놓이는 개수입니다. 더 넓은 화면(가로로 든 iPhone, 펼친 iPhone Duo, iPad, Mac)에서는 너비에 맞춰 더 많이 놓이며, 숫자를 키우면 각 항목이 작아집니다.";
 "home_freeform_cover_large" = "큰 커버";
 "home_freeform_cover_small" = "작은 커버";
 "home_freeform_sort_label" = "정렬 기준";

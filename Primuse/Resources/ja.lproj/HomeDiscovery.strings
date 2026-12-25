@@ -141,6 +141,8 @@
 "home_freeform_granularity_label" = "表示単位";
 "home_freeform_rows_label" = "行数";
 "home_freeform_columns_label" = "列数";
+"home_freeform_columns_phone_label" = "列数（iPhone 縦向き）";
+"home_freeform_columns_phone_note" = "iPhone を縦向きにしたときに1行に並ぶ数です。画面が広いとき（横向きの iPhone、開いた iPhone Duo、iPad、Mac）は幅に合わせて列が増え、数を大きくすると1つずつが小さくなります。";
 "home_freeform_cover_large" = "大きいカバー";
 "home_freeform_cover_small" = "小さいカバー";
 "home_freeform_sort_label" = "並び順";
