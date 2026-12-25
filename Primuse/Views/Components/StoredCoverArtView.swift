@@ -268,9 +268,11 @@ struct PlaylistArtworkView: View {
 
     @Environment(MusicLibrary.self) private var library
     @Environment(SourceManager.self) private var sourceManager
+    @Environment(\.displayScale) private var displayScale
     @State private var resource: PlaylistArtworkResource?
     @State private var frameworkFallbackResource: PlaylistArtworkResource?
     @State private var uploadedImage: PlatformImage?
+    @State private var uploadIsOnScreen = true
     @State private var resolvedPlanSignature: String?
     @State private var resolvedCandidate: PlaylistArtworkCandidate?
     @State private var needsNetworkRetry = false
@@ -279,6 +281,7 @@ struct PlaylistArtworkView: View {
 
     private var currentPlaylist: PrimuseKit.Playlist { library.playlist(id: playlist.id) ?? playlist }
     private var overrideOwner: LibraryArtworkOwner { LibraryArtworkOwner(kind: .playlist, id: playlist.id) }
+    private var uploadPixels: Int { UploadedArtworkLoader.maximumPixels(forSide: size, displayScale: displayScale) }
 
     private var loadRevisionIdentity: String {
         [playlist.id, String(library.playlistCollectionRevision),
@@ -362,8 +365,16 @@ struct PlaylistArtworkView: View {
                 )
             }
         }
-        .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)") {
-            await UploadedArtworkLoader.load(contentID: uploadedContentID) { uploadedImage = $0 }
+        .task(id: "\(uploadedContentID ?? "")#\(library.artworkOverrideRevision)#\(reloadRevision)#\(uploadPixels)#\(uploadIsOnScreen)") {
+            guard uploadIsOnScreen else { return }
+            await UploadedArtworkLoader.load(contentID: uploadedContentID, maximumPixels: uploadPixels) {
+                uploadedImage = $0
+            }
+        }
+        .uploadedArtworkVisibility(isTracked: uploadedContentID != nil) { visible in
+            guard uploadedContentID != nil, visible != uploadIsOnScreen else { return }
+            uploadIsOnScreen = visible
+            if !visible { uploadedImage = nil }
         }
         .onChange(of: library.songReplacementToken) { _, _ in
             guard replacementAffectsPlaylist(library.lastReplacedSongIDs) else { return }
@@ -402,9 +413,13 @@ struct PlaylistArtworkView: View {
 
     @ViewBuilder
     private func manualArtwork(_ presentation: MusicLibrary.ArtworkPresentation) -> some View {
-        if let uploadedImage, presentation.uploadedContentID != nil {
+        let shownUpload = UploadedArtworkLoader.shown(
+            uploadedImage, contentID: presentation.uploadedContentID,
+            isOnScreen: uploadIsOnScreen, maximumPixels: uploadPixels
+        )
+        if let shownUpload, presentation.uploadedContentID != nil {
             UploadedArtworkAnimation(contentID: presentation.uploadedContentID, presentationRole: presentationRole) {
-                Image(platformImage: uploadedImage).resizable().aspectRatio(contentMode: .fill)
+                Image(platformImage: shownUpload).resizable().aspectRatio(contentMode: .fill)
             }
                 .frame(width: size, height: size)
                 .clipped()
@@ -1272,16 +1287,22 @@ struct LibraryArtworkEditorSheet: View {
             }
         }
         .onChange(of: selectedPhoto) { _, item in
-            guard let item else { return }
+            guard let item, !isProcessing else { return }
+            isProcessing = true
+            errorMessage = nil
             Task {
                 defer { selectedPhoto = nil }
                 do {
-                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                    guard let data = try await item.loadTransferable(type: Data.self),
+                          !data.isEmpty,
+                          data.count <= LibraryArtworkImageProcessor.maximumInputBytes else {
+                        isProcessing = false
                         errorMessage = String(localized: "artwork_invalid_image")
                         return
                     }
                     processUpload(data)
                 } catch {
+                    isProcessing = false
                     if !isUserCancellation(error) {
                         errorMessage = error.localizedDescription
                     }
@@ -1521,12 +1542,15 @@ struct LibraryArtworkEditorSheet: View {
         }
         .modifier(songCoverFailureAlert)
         .task { await loadFolderPictures() }
-        .onAppear {
-            macDraftChoice = resolvedMacChoice
-            if case .uploaded(let contentID) = resolvedMacChoice,
-               let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID) {
-                macUploadedPreview = PlatformImage(data: data)
+        .onAppear { macDraftChoice = resolvedMacChoice }
+        .task(id: resolvedMacChoice) {
+            guard case .uploaded(let contentID) = resolvedMacChoice else {
+                macUploadedPreview = nil
+                return
             }
+            let preview = await LibraryArtworkFileImportHelper.loadUploadedPreview(contentID: contentID)
+            guard !Task.isCancelled else { return }
+            macUploadedPreview = preview
         }
     }
 
@@ -1869,17 +1893,23 @@ struct LibraryArtworkEditorSheet: View {
     private func handleFileImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                errorMessage = String(localized: "artwork_invalid_image")
-                return
+            guard let url = urls.first, !isProcessing else { return }
+            isProcessing = true
+            errorMessage = nil
+            Task {
+                let data = await Task.detached(priority: .userInitiated) {
+                    LibraryArtworkFileImportHelper.readBoundedImageData(from: url)
+                }.value
+                guard let data else {
+                    isProcessing = false
+                    errorMessage = String(localized: "artwork_invalid_image")
+                    return
+                }
+                #if os(macOS)
+                chosenFolderPictureID = nil
+                #endif
+                processUpload(data)
             }
-            #if os(macOS)
-            chosenFolderPictureID = nil
-            #endif
-            processUpload(data)
         case .failure(let error):
             guard !isUserCancellation(error) else { return }
             errorMessage = error.localizedDescription
@@ -2027,8 +2057,11 @@ struct LibraryArtworkEditorSheet: View {
                 return
             }
             #if os(macOS)
+            let preview = await Task.detached(priority: .userInitiated) {
+                LibraryArtworkFileImportHelper.decodePreviewImage(from: processed)
+            }.value
             macPendingUploadData = processed
-            macUploadedPreview = PlatformImage(data: processed)
+            macUploadedPreview = preview
             macDraftChoice = .pendingUpload
             isProcessing = false
             #else
@@ -2226,56 +2259,3 @@ private struct SongCoverFailureAlert: ViewModifier {
     }
 }
 #endif
-
-struct StoredCoverArtView: View {
-    let fileName: String?
-    var size: CGFloat = 48
-    var cornerRadius: CGFloat = 8
-
-    @State private var data: Data?
-
-    var body: some View {
-        CoverArtView(
-            data: data, size: size, cornerRadius: cornerRadius,
-            showsMissingArtworkIcon: fileName == nil
-        )
-            .task(id: fileName) {
-                data = await loadData(for: fileName)
-            }
-    }
-}
-
-struct StoredArtworkView: View {
-    let fileName: String?
-    var cornerRadius: CGFloat = 16
-
-    @State private var data: Data?
-
-    var body: some View {
-        ArtworkView(data: data, cornerRadius: cornerRadius)
-            .task(id: fileName) {
-                data = await loadData(for: fileName)
-            }
-    }
-}
-
-private func loadData(for fileName: String?) async -> Data? {
-    guard let fileName, fileName.isEmpty == false else {
-        return nil
-    }
-
-    if let remoteURL = URL(string: fileName), remoteURL.scheme != nil {
-        do {
-            let (data, response) = try await URLSession.shared.data(from: remoteURL)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  (200...299).contains(httpResponse.statusCode) else {
-                return nil
-            }
-            return data
-        } catch {
-            return nil
-        }
-    }
-
-    return await MetadataAssetStore.shared.coverData(named: fileName)
-}

@@ -658,10 +658,19 @@ struct SourcesContentView: View {
     #if os(iOS)
     @State private var existingImportMode: LocalImportPickerMode?
     @State private var localImportTargetSource: MusicSource?
-    /// 这一页在屏幕上, 或只是被点进去的源详情页盖住。导入的结果提示只在这时给,
-    /// 不在时留在 `ExistingLocalImportCoordinator` 里, 回到这一页再给。
-    @State private var canPresentLocalImportOutcome = false
+    private var isPresentingImportPicker: Bool { existingImportMode != nil }
+    #else
+    private var isPresentingImportPicker: Bool { false }
     #endif
+    @State private var isPageVisible = false
+
+    private var canPresentSourceAlert: Bool {
+        SourcesAlertVisibilityPolicy.canPresentAlert(
+            isPageVisible: isPageVisible, hasNavigationDestination: openedSource != nil,
+            hasPresentedSheet: showAddSource || showTransfer || isPresentingImportPicker
+                || editingSource != nil || connectingRequest != nil || diagnosingSource != nil || browsingFoldersSource != nil
+        )
+    }
 
     var body: some View {
         sourceList.pmAppearFade(.contentAppear)
@@ -670,38 +679,27 @@ struct SourcesContentView: View {
             .pmVerticalBarTitleEdge()
             .pmToastHost(undoToasts)
             #if os(iOS)
-            .onAppear {
-                canPresentLocalImportOutcome = true
-                presentLocalImportOutcomeIfNeeded()
-            }
             .onChange(of: localImport.hasUnannouncedOutcome) { _, hasOutcome in
                 if hasOutcome { presentLocalImportOutcomeIfNeeded() }
             }
             #endif
-            .onDisappear {
-                flushPendingDeletes()
-                #if os(iOS)
-                // 导入归 `ExistingLocalImportCoordinator`, 离开这一页照常拷完并扫描。
-                canPresentLocalImportOutcome = openedSource != nil
-                #endif
-                // 点进某个源的详情页时这一页只是被盖住:下载前的准备照常跑完。
-                guard openedSource == nil else { return }
-                cachePreparationTask?.cancel()
-                cachePreparationTask = nil
-                preparingCacheSourceID = nil
-                if let id = sourceAlert?.id {
-                    AppAlertCoordinator.shared.cancel(.sourceOperation(id))
+            .modifier(SourcesAlertCoordinationModifier(
+                canPresent: canPresentSourceAlert, alertID: sourceAlert?.id,
+                onCanPresent: {
+                    #if os(iOS)
+                    presentLocalImportOutcomeIfNeeded()
+                    #endif
+                },
+                onAppear: { isPageVisible = true }, onDisappear: {
+                    isPageVisible = false
+                    flushPendingDeletes()
+                    guard openedSource == nil else { return }
+                    cachePreparationTask?.cancel()
+                    cachePreparationTask = nil
+                    preparingCacheSourceID = nil
                     sourceAlert = nil
                 }
-            }
-            .onChange(of: sourceAlert?.id, initial: true) { previousID, currentID in
-                if let previousID, previousID != currentID {
-                    AppAlertCoordinator.shared.cancel(.sourceOperation(previousID))
-                }
-                if let currentID, previousID != currentID {
-                    AppAlertCoordinator.shared.enqueue(.sourceOperation(currentID))
-                }
-            }
+            ))
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     #if !os(macOS)
@@ -929,7 +927,8 @@ struct SourcesContentView: View {
     private var coordinatedSourceAlert: Binding<SourceAlert?> {
         Binding(
             get: {
-                guard let alert = sourceAlert,
+                guard canPresentSourceAlert,
+                      let alert = sourceAlert,
                       AppAlertCoordinator.shared.activeRequest == .sourceOperation(alert.id) else {
                     return nil
                 }
@@ -1716,7 +1715,7 @@ struct SourcesContentView: View {
 
     /// 拷完时这一页不在的, 回来时补这一次; 给过就不再弹。
     private func presentLocalImportOutcomeIfNeeded() {
-        guard canPresentLocalImportOutcome,
+        guard canPresentSourceAlert,
               let outcome = localImport.takeUnannouncedOutcome() else { return }
         if outcome.copied == 0 {
             sourceAlert = .localImport(SourceLocalImportAlert(

@@ -124,20 +124,22 @@ final class ImmersiveTheaterPuppet: @unchecked Sendable {
 
         var sprites: [String: Sprite] = [:]
         for (id, part) in manifest.parts {
-            guard part.rect.count == 4,
-                  let image = Self.loadImage(named: part.file) else { continue }
-            let rect = CGRect(x: part.rect[0], y: part.rect[1], width: part.rect[2], height: part.rect[3])
-            let area = Double(rect.width * rect.height)
-            let outlines = part.temporary != true && area >= 4000
-            let outline = outlines ? Self.outline(of: image, rect: rect) : nil
-            sprites[id] = Sprite(
-                image: image,
-                rect: rect,
-                outline: outline?.image,
-                outlineRect: outline?.rect ?? rect,
-                outlines: outlines,
-                castsShadow: outlines && area >= 40000
-            )
+            autoreleasepool {
+                guard part.rect.count == 4,
+                      let image = Self.loadImage(named: part.file) else { return }
+                let rect = CGRect(x: part.rect[0], y: part.rect[1], width: part.rect[2], height: part.rect[3])
+                let area = Double(rect.width * rect.height)
+                let outlines = part.temporary != true && area >= 4000
+                let outline = outlines ? Self.outline(of: image, rect: rect) : nil
+                sprites[id] = Sprite(
+                    image: image,
+                    rect: rect,
+                    outline: outline?.image,
+                    outlineRect: outline?.rect ?? rect,
+                    outlines: outlines,
+                    castsShadow: outlines && area >= 40000
+                )
+            }
         }
         guard !sprites.isEmpty else { return nil }
         self.sprites = sprites
@@ -328,33 +330,49 @@ final class ImmersiveTheaterPuppet: @unchecked Sendable {
     }
 }
 
-/// 读过的纸偶留着：换歌只换在场的角色，用过的不再读。
+/// 读过的纸偶留着：换歌只换在场的角色，用过的不再读；退后台或内存告警时释放。
 @MainActor
 enum ImmersiveTheaterPuppetLibrary {
     private static var loaded: [ImmersiveTheaterCharacter: ImmersiveTheaterPuppet] = [:]
     private static var inFlight: [ImmersiveTheaterCharacter: Task<ImmersiveTheaterPuppet?, Never>] = [:]
+    private static var generation: UInt64 = 0
+
+    static var cachedCount: Int { loaded.count }
 
     static func cached(_ character: ImmersiveTheaterCharacter) -> ImmersiveTheaterPuppet? {
         loaded[character]
     }
 
+    static func purge() {
+        generation &+= 1
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        loaded.removeAll()
+    }
+
     /// 读一个角色（后台解码），读过的直接给。
     static func load(_ character: ImmersiveTheaterCharacter) async -> ImmersiveTheaterPuppet? {
+        ImmersiveWatercolorCaches.installObserversIfNeeded()
         if let hit = loaded[character] { return hit }
+        let gen = generation
         let task: Task<ImmersiveTheaterPuppet?, Never>
         if let running = inFlight[character] {
             task = running
         } else {
             task = Task.detached(priority: .userInitiated) {
-                guard let manifest = ImmersiveTheaterManifest.bundled,
+                guard !Task.isCancelled,
+                      let manifest = ImmersiveTheaterManifest.bundled,
                       let entry = manifest.characters[character.rawValue] else { return nil }
                 return ImmersiveTheaterPuppet(character: character, manifest: entry)
             }
             inFlight[character] = task
         }
         let puppet = await task.value
-        inFlight[character] = nil
-        if let puppet { loaded[character] = puppet }
-        return loaded[character] ?? puppet
+        if gen == generation {
+            inFlight[character] = nil
+            if let puppet { loaded[character] = puppet }
+            return loaded[character] ?? puppet
+        }
+        return nil
     }
 }

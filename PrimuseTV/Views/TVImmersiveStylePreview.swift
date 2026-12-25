@@ -46,11 +46,15 @@ struct TVImmersiveStyleLiveStage: View, @MainActor Equatable {
         }
     }
 
+    private var stageAnimates: Bool {
+        animates && scenePhase == .active
+    }
+
     @ViewBuilder
     private func stage(size: CGSize) -> some View {
         if effect.isNative {
             let canvas = Self.nativeCanvas
-            ImmersiveNativeEffectPreview(isAnimating: animates, palette: palette, song: song)
+            ImmersiveNativeEffectPreview(isAnimating: stageAnimates, palette: palette, song: song)
                 .frame(width: canvas.width, height: canvas.height)
                 .scaleEffect(max(size.width / canvas.width, size.height / canvas.height, 0.01))
                 .frame(width: size.width, height: size.height)
@@ -65,7 +69,7 @@ struct TVImmersiveStyleLiveStage: View, @MainActor Equatable {
                 levelsProvider: levelsProvider,
                 scheduledLevelsProvider: scheduledLevelsProvider,
                 elapsed: 108,
-                animates: animates,
+                animates: stageAnimates,
                 // 和全屏页一样给底下的控件排让出位置，构图和真正放的时候一致。
                 controlsInset: metrics.s(150),
                 frameRate: frameRate,
@@ -77,7 +81,7 @@ struct TVImmersiveStyleLiveStage: View, @MainActor Equatable {
 
     /// 跟着声音动的效果读合成频谱；别的照设置页预览，停在演示频谱上。
     private var listensToSpectrum: Bool {
-        effect.readsRealtimeSpectrum && animates
+        effect.readsRealtimeSpectrum && stageAnimates
     }
 
     /// 画频谱的层在自己的 body 里读它，发布一次重画一次，和全屏页读引擎频谱一样；整套舞台不跟着重算。

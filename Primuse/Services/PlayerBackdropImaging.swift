@@ -60,7 +60,7 @@ enum PlayerBackdropImaging {
                 kCIInputBrightnessKey: 0.0,
             ])
             .cropped(to: extent)
-        return ciContext.createCGImage(blurred, from: extent)
+        return renderingContext().createCGImage(blurred, from: extent)
     }
 
     /// 估算背景图（或铺满延伸底图）的代表相对亮度（0…1，取 70 分位以反映高光压字区域同时忽略极小亮斑）。
@@ -135,7 +135,7 @@ enum PlayerBackdropImaging {
                 kCIInputMaskImageKey: edge,
             ])
         } ?? blurred
-        return ciContext.createCGImage(faded, from: extent)
+        return renderingContext().createCGImage(faded, from: extent)
     }
 
     /// 专辑页背景用的封底:缩小后轻轻模糊一次。封底上的曲目单、字都化开成色块和线条,
@@ -155,7 +155,7 @@ enum PlayerBackdropImaging {
             .clampedToExtent()
             .applyingGaussianBlur(sigma: Double(radius))
             .cropped(to: extent)
-        return ciContext.createCGImage(softened, from: extent)
+        return renderingContext().createCGImage(softened, from: extent)
     }
 
     /// 铺满封面下面那一截的底图：封面下沿占高度 `fraction` 的那条，下面接上它的上下镜像，
@@ -183,7 +183,7 @@ enum PlayerBackdropImaging {
             .applyingGaussianBlur(sigma: Double(extent.width * 0.06))
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.16])
             .cropped(to: extent)
-        return ciContext.createCGImage(blurred, from: extent)
+        return renderingContext().createCGImage(blurred, from: extent)
     }
 
     /// 手机横屏铺满封面右边那一截的底图：封面右沿占宽度 `fraction` 的那一条，右边接上它的左右镜像，
@@ -211,7 +211,7 @@ enum PlayerBackdropImaging {
             .applyingGaussianBlur(sigma: Double(extent.height * 0.06))
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.1])
             .cropped(to: extent)
-        return ciContext.createCGImage(blurred, from: extent)
+        return renderingContext().createCGImage(blurred, from: extent)
     }
 
     /// 与清晰封面相同：先裁成居中方图，再按当前横竖屏槽位等比铺满。
@@ -246,7 +246,7 @@ enum PlayerBackdropImaging {
             .clampedToExtent()
             .applyingGaussianBlur(sigma: Double(extent.width * 0.045))
             .cropped(to: extent)
-        return ciContext.createCGImage(blurred, from: extent)
+        return renderingContext().createCGImage(blurred, from: extent)
     }
 
     private nonisolated static let fullBleedTopSofteningWidth: CGFloat = 128
@@ -277,10 +277,28 @@ enum PlayerBackdropImaging {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
     }
 
-    // CIContext 本身线程安全，各处共用一份。
-    private nonisolated static let ciContext = CIContext(options: [
+    /// Returns the CPU software renderer whenever GPU submission is disallowed (e.g. iOS/tvOS background),
+    /// ensuring detached backdrop renders can never submit Metal work while backgrounded.
+    nonisolated static func usesSoftwareRenderer(
+        allowsGPU: Bool = BackgroundGPURenderGate.shared.allowsGPURendering
+    ) -> Bool {
+        !allowsGPU
+    }
+
+    nonisolated static func renderingContext(
+        allowsGPU: Bool = BackgroundGPURenderGate.shared.allowsGPURendering
+    ) -> CIContext {
+        allowsGPU ? gpuCIContext : cpuCIContext
+    }
+
+    // CIContext 本身线程安全，前后台各共用一份。
+    private nonisolated static let gpuCIContext = CIContext(options: [
         .cacheIntermediates: false,
         .useSoftwareRenderer: false,
+    ])
+    private nonisolated static let cpuCIContext = CIContext(options: [
+        .cacheIntermediates: false,
+        .useSoftwareRenderer: true,
     ])
 }
 

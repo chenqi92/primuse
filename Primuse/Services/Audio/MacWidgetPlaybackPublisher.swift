@@ -269,6 +269,9 @@ actor MacWidgetPlaybackPublisher {
                         albumCoverContents[albumEntry.id] = coverContent
                     }
                     RecentAlbumsStore.record(albumEntry)
+                    _ = RecentAlbumsStore.pruneStaleCoverFiles(
+                        keeping: Set(RecentAlbumsStore.load().compactMap(\.coverImageName))
+                    )
                     recentAlbumsChanged = true
                 }
             } else {
@@ -345,9 +348,9 @@ actor MacWidgetPlaybackPublisher {
         }
 
         do {
-            try jpeg.write(
-                to: containerURL.appendingPathComponent(fileName),
-                options: .atomic
+            try RecentAlbumsStore.writeAtomically(
+                jpeg,
+                to: containerURL.appendingPathComponent(fileName)
             )
             return true
         } catch {

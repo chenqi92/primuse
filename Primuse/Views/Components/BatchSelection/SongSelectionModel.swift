@@ -218,6 +218,17 @@ final class SongSelectionGroupMembership {
     }
 }
 
+private final class WeakSongSelectionGroupMembership {
+    weak var value: SongSelectionGroupMembership?
+    init(_ value: SongSelectionGroupMembership) { self.value = value }
+}
+
+private final class SongSelectionMemoryObserverBag {
+    private let token: NSObjectProtocol
+    init(token: NSObjectProtocol) { self.token = token }
+    deinit { NotificationCenter.default.removeObserver(token) }
+}
+
 /// 列表多选态。选中 ID 的集合不参与 Observation；行只观察自己的
 /// `SongSelectionMembership`，计数和批量操作各自走独立的观察边界。
 @MainActor
@@ -232,11 +243,19 @@ final class SongSelectionModel {
     private(set) var hasSelection = false
 
     @ObservationIgnored private var selectedIDsStorage: Set<String> = []
-    @ObservationIgnored private var membershipsByID: [String: SongSelectionMembership] = [:]
+    @ObservationIgnored private let maxRetainedMemberships: Int
+    @ObservationIgnored private let maxRetainedGroupMemberships: Int
+    /// Weak table lets mounted rows retaining a membership share one instance while
+    /// offscreen rows are automatically reclaimed by ARC instead of growing to library scale.
+    @ObservationIgnored private let weakMembershipsByID = NSMapTable<NSString, SongSelectionMembership>.strongToWeakObjects()
+    /// Bounded recent ring keeps transiently-read onscreen rows alive for Observation updates.
+    @ObservationIgnored private var recentMemberships: [SongSelectionMembership] = []
     @ObservationIgnored private var groupSelectionIndex = LibraryFolderSelectionIndex()
-    @ObservationIgnored private var groupMembershipsByNodeID: [
-        LibraryFolderNodeID: SongSelectionGroupMembership
+    @ObservationIgnored private var weakGroupMembershipsByNodeID: [
+        LibraryFolderNodeID: WeakSongSelectionGroupMembership
     ] = [:]
+    @ObservationIgnored private var recentGroupMemberships: [SongSelectionGroupMembership] = []
+    @ObservationIgnored private var memoryPressureObserverBag: SongSelectionMemoryObserverBag?
 
     /// Shift 范围选的锚点。故意不参与 Observation：它只在点击回调里读写，
     /// 让它触发行重建纯属浪费。
@@ -246,6 +265,24 @@ final class SongSelectionModel {
     /// 作用于全部选中的歌(`SongSelectionBatchCommands.swift`)。
     @ObservationIgnored var batchCommandHandler: SongBatchCommandHandler?
 
+    init(
+        maxRetainedMemberships: Int = 512,
+        maxRetainedGroupMemberships: Int = 128
+    ) {
+        self.maxRetainedMemberships = max(1, maxRetainedMemberships)
+        self.maxRetainedGroupMemberships = max(1, maxRetainedGroupMemberships)
+        let token = NotificationCenter.default.addObserver(
+            forName: .primuseMemoryPressure,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isActive, !self.hasSelection else { return }
+                self.releaseMembershipCaches()
+            }
+        }
+        memoryPressureObserverBag = SongSelectionMemoryObserverBag(token: token)
+    }
 }
 
 extension SongSelectionModel {
@@ -253,20 +290,27 @@ extension SongSelectionModel {
 
     var selectedIDs: Set<String> { selectedIDsStorage }
     var isEmpty: Bool { count == 0 }
+    var retainedMembershipCount: Int { recentMemberships.count }
+    var retainedGroupMembershipCount: Int { recentGroupMemberships.count }
+    var registeredFolderGroupCount: Int { groupSelectionIndex.registeredGroupCount }
 
     func contains(_ songID: String) -> Bool {
         selectedIDsStorage.contains(songID)
     }
 
     func membership(for songID: String) -> SongSelectionMembership {
-        if let membership = membershipsByID[songID] {
-            return membership
+        let key = songID as NSString
+        if let existing = weakMembershipsByID.object(forKey: key) {
+            existing.setSelected(selectedIDsStorage.contains(songID))
+            touchRecentMembership(existing)
+            return existing
         }
         let membership = SongSelectionMembership(
             songID: songID,
             isSelected: selectedIDsStorage.contains(songID)
         )
-        membershipsByID[songID] = membership
+        weakMembershipsByID.setObject(membership, forKey: key)
+        touchRecentMembership(membership)
         return membership
     }
 
@@ -281,13 +325,71 @@ extension SongSelectionModel {
             songIDs: songIDs,
             selectedSongIDs: selectedIDsStorage
         )
-        if let membership = groupMembershipsByNodeID[nodeID] {
-            membership.apply(snapshot)
-            return membership
+        if let existing = weakGroupMembershipsByNodeID[nodeID]?.value {
+            existing.apply(snapshot)
+            touchRecentGroupMembership(existing)
+            return existing
         }
         let membership = SongSelectionGroupMembership(snapshot: snapshot)
-        groupMembershipsByNodeID[nodeID] = membership
+        weakGroupMembershipsByNodeID[nodeID] = WeakSongSelectionGroupMembership(membership)
+        touchRecentGroupMembership(membership)
         return membership
+    }
+
+    private func touchRecentMembership(_ membership: SongSelectionMembership) {
+        if let existingIndex = recentMemberships.lastIndex(where: { $0 === membership }) {
+            if existingIndex != recentMemberships.count - 1 {
+                recentMemberships.remove(at: existingIndex)
+                recentMemberships.append(membership)
+            }
+            return
+        }
+        recentMemberships.append(membership)
+        if recentMemberships.count > maxRetainedMemberships {
+            recentMemberships.removeFirst(recentMemberships.count - maxRetainedMemberships)
+        }
+    }
+
+    private func touchRecentGroupMembership(_ membership: SongSelectionGroupMembership) {
+        if let existingIndex = recentGroupMemberships.lastIndex(where: { $0 === membership }) {
+            if existingIndex != recentGroupMemberships.count - 1 {
+                recentGroupMemberships.remove(at: existingIndex)
+                recentGroupMemberships.append(membership)
+            }
+            return
+        }
+        recentGroupMemberships.append(membership)
+        while recentGroupMemberships.count > maxRetainedGroupMemberships {
+            let evictedNodeID: LibraryFolderNodeID = {
+                recentGroupMemberships.removeFirst().nodeID
+            }()
+            if weakGroupMembershipsByNodeID[evictedNodeID]?.value == nil {
+                weakGroupMembershipsByNodeID.removeValue(forKey: evictedNodeID)
+                groupSelectionIndex.remove(nodeID: evictedNodeID)
+            }
+        }
+        if weakGroupMembershipsByNodeID.count > maxRetainedGroupMemberships * 2 {
+            sweepDeadGroupMemberships()
+        }
+    }
+
+    private func sweepDeadGroupMemberships() {
+        var deadNodes: [LibraryFolderNodeID] = []
+        for (nodeID, box) in weakGroupMembershipsByNodeID where box.value == nil {
+            deadNodes.append(nodeID)
+        }
+        for nodeID in deadNodes {
+            weakGroupMembershipsByNodeID.removeValue(forKey: nodeID)
+            groupSelectionIndex.remove(nodeID: nodeID)
+        }
+    }
+
+    func releaseMembershipCaches() {
+        recentMemberships.removeAll(keepingCapacity: false)
+        weakMembershipsByID.removeAllObjects()
+        recentGroupMemberships.removeAll(keepingCapacity: false)
+        weakGroupMembershipsByNodeID.removeAll(keepingCapacity: false)
+        groupSelectionIndex.removeAll()
     }
 
     /// `seed` 是长按/右键进入选择模式时那一行 —— 用户的意图显然是"先选中它"。
@@ -317,6 +419,7 @@ extension SongSelectionModel {
         isActive = false
         replaceSelection(with: [])
         anchorID = nil
+        releaseMembershipCaches()
         SongListPerformanceSignpost.selectionIntent(active: false, count: 0)
     }
 
@@ -360,13 +463,19 @@ extension SongSelectionModel {
         }
         selectionRevision &+= 1
         for songID in changedSongIDs {
-            membershipsByID[songID]?.setSelected(selectedIDsStorage.contains(songID))
+            weakMembershipsByID.object(forKey: songID as NSString)?
+                .setSelected(selectedIDsStorage.contains(songID))
         }
         for snapshot in groupSelectionIndex.selectionDidChange(
             changedSongIDs: changedSongIDs,
             selectedSongIDs: selectedIDsStorage
         ) {
-            groupMembershipsByNodeID[snapshot.nodeID]?.apply(snapshot)
+            if let membership = weakGroupMembershipsByNodeID[snapshot.nodeID]?.value {
+                membership.apply(snapshot)
+            } else {
+                weakGroupMembershipsByNodeID.removeValue(forKey: snapshot.nodeID)
+                groupSelectionIndex.remove(nodeID: snapshot.nodeID)
+            }
         }
     }
 
@@ -414,11 +523,16 @@ extension SongSelectionModel {
     func clear() {
         replaceSelection(with: [])
         anchorID = nil
+        if !isActive {
+            releaseMembershipCaches()
+        }
     }
 
     /// 列表内容变了（歌被删、搜索条件收窄）之后丢弃已经不在列表里的选中项，
     /// 否则批量操作会作用到用户已经看不见的歌上。
     func prune(to available: Set<String>) {
+        recentMemberships.removeAll { !available.contains($0.songID) }
+        sweepDeadGroupMemberships()
         guard !selectedIDsStorage.isEmpty else { return }
         let kept = selectedIDsStorage.intersection(available)
         guard kept.count != selectedIDsStorage.count else { return }

@@ -31,6 +31,7 @@ final class PrimuseAppDelegate: NSObject, UIApplicationDelegate {
         // 第一件事：先把上次没跑完的启动记下来，再给这次立哨兵。排在任何
         // 可能崩的东西之前，否则这次启动自己就报不出来了。
         LaunchDiagnostics.begin()
+        BackgroundGPURenderGate.shared.startObserving()
         // 系统会跨启动保留已翻译的快捷菜单；切换语言后立即更新，无须等曲库恢复或再次退到后台。
         application.shortcutItems = HomeScreenQuickAction.localizedShortcutItems(application.shortcutItems ?? [])
         application.registerForRemoteNotifications()
@@ -1121,14 +1122,9 @@ final class RebuildableMemoryReliefCoordinator {
         library?.releaseRebuildableCaches()
         CachedArtworkView.purgeDecodedImageCache()
         PlayerBackdropMemoryCache.shared.removeAll()
-        AnimatedArtworkFrameCache.applyBudget(
-            DecodedImageCacheBudget.limit(for: .animatedArtwork, inBackground: isDecodedImageBudgetLowered, carPlayActive: false),
-            purge: true
-        )
-        ScrapeReviewImageCache.applyBudgetToAll(
-            DecodedImageCacheBudget.limit(for: .scrapeReview, inBackground: isDecodedImageBudgetLowered, carPlayActive: false),
-            purge: true
-        )
+        ImmersiveWatercolorCaches.purgeAll()
+        AnimatedArtworkFrameCache.applyBudget(DecodedImageCacheBudget.limit(for: .animatedArtwork, inBackground: isDecodedImageBudgetLowered, carPlayActive: false), purge: true)
+        ScrapeReviewImageCache.applyBudgetToAll(DecodedImageCacheBudget.limit(for: .scrapeReview, inBackground: isDecodedImageBudgetLowered, carPlayActive: false), purge: true)
         #if os(iOS)
         if !Self.isCarPlaySceneActive {
             Self.removeCarPlayArtworkCaches()
@@ -1160,6 +1156,7 @@ final class RebuildableMemoryReliefCoordinator {
         }
         CachedArtworkView.applyDecodedImageBudget(limit(.artworkViews), purge: purge)
         PlayerBackdropMemoryCache.shared.applyBudget(limit(.playerBackdrop), purge: purge)
+        if purge { ImmersiveWatercolorCaches.purgeAll() }
         AnimatedArtworkFrameCache.applyBudget(limit(.animatedArtwork), purge: purge)
         ScrapeReviewImageCache.applyBudgetToAll(limit(.scrapeReview), purge: purge)
         if inBackground, purge {

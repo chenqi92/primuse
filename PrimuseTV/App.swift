@@ -68,6 +68,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
         // 冷启动停在启动画面时区分「后台拉起(推送等)」与「前台启动后被冻结」。
         let launchKeys = (launchOptions?.keys.map(\.rawValue) ?? []).sorted()
         plog("🎬 TV launch state=\(application.applicationState.rawValue) options=\(launchKeys)")
+        BackgroundGPURenderGate.shared.startObserving()
         // CKSyncEngine 靠 CloudKit 的静默推送才知道该去拉取。不注册就只剩启动时
         // 那一次和设置页的手动同步 —— 与 iOS / macOS 端注册的理由完全相同。
         application.registerForRemoteNotifications()
@@ -208,6 +209,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
             DecodedImageCacheBudget.limit(for: cache, inBackground: inBackground, carPlayActive: false, isTV: true)
         }
         PlayerBackdropMemoryCache.shared.applyBudget(limit(.playerBackdrop), purge: purge)
+        if purge { ImmersiveWatercolorCaches.purgeAll() }
         AnimatedArtworkFrameCache.applyBudget(limit(.animatedArtwork), purge: purge)
         ScrapeReviewImageCache.applyBudgetToAll(limit(.scrapeReview), purge: purge)
     }

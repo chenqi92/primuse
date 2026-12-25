@@ -1189,12 +1189,10 @@ enum LockScreenWallpaperComposer {
     nonisolated fileprivate static let outputColorSpace = CGColorSpace(name: CGColorSpace.sRGB)
         ?? CGColorSpaceCreateDeviceRGB()
 
-    /// 每次合成用自己的上下文：不缓存中间结果，逐帧合成不攒内存；合成完随任务一起释放。
+    /// 每次合成用自己的软件上下文：锁屏合成常在后台触发，禁止提交 GPU 命令，且不缓存中间结果。
+    nonisolated static let usesSoftwareRenderer = true
     nonisolated fileprivate static func makeContext() -> CIContext {
-        CIContext(options: [
-            .cacheIntermediates: false,
-            .outputColorSpace: outputColorSpace,
-        ])
+        CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true, .outputColorSpace: outputColorSpace])
     }
 
     nonisolated private static func brightnessMatrix(_ factor: Double) -> [String: Any] {

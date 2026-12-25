@@ -8223,7 +8223,7 @@ struct NowPlayingView: View {
                     isLight: appearance.isLight,
                     strength: AppThemePreferences.normalizedAmbientStrength(ambientStrength),
                     usesIncreasedContrast: colorSchemeContrast == .increased,
-                    allowsLoading: isPresentationSettled,
+                    allowsLoading: isPresentationSettled && isVisualSceneActive,
                     edge: .trailing,
                     fadeFraction: anchor.trailingFade
                 )
@@ -8247,7 +8247,7 @@ struct NowPlayingView: View {
                     isLight: appearance.isLight,
                     strength: AppThemePreferences.normalizedAmbientStrength(ambientStrength),
                     usesIncreasedContrast: colorSchemeContrast == .increased,
-                    allowsLoading: isPresentationSettled
+                    allowsLoading: isPresentationSettled && isVisualSceneActive
                 )
             }
             .ignoresSafeArea()
@@ -9715,7 +9715,7 @@ struct NowPlayingView: View {
                         artworkRect: rect,
                         topSafeArea: topSafeArea,
                         appearance: appearance,
-                        allowsLoading: isPresentationSettled,
+                        allowsLoading: isPresentationSettled && isVisualSceneActive,
                         pullMotion: surfaceMotion,
                         grabberOffset: (anchor.chromeLeftInset - anchor.chromeRightInset) / 2,
                         framesSubject: anchor.fillsPage,
@@ -9772,7 +9772,7 @@ struct NowPlayingView: View {
             song: song, coverRevision: subject.coverRevision, fillsPage: fillsPage,
             pageAspect: Double(pageSize.width / pageSize.height), contentTop: contentTop / pageSize.height,
             isLight: appearance.isLight, strength: AppThemePreferences.normalizedAmbientStrength(ambientStrength),
-            usesIncreasedContrast: colorSchemeContrast == .increased, allowsLoading: isPresentationSettled
+            usesIncreasedContrast: colorSchemeContrast == .increased, allowsLoading: isPresentationSettled && isVisualSceneActive
         )
     }
 
@@ -10625,7 +10625,7 @@ struct NowPlayingView: View {
             isPlaying: player.isPlaying,
             isSurfaceVisible: isNowPlayingSurfaceExposed,
             isSceneActive: isVisualSceneActive,
-            allowsImageLoading: isPresentationSettled,
+            allowsImageLoading: isPresentationSettled && isVisualSceneActive,
             motion: surfaceMotion,
             mode: currentBackdropMode
         )

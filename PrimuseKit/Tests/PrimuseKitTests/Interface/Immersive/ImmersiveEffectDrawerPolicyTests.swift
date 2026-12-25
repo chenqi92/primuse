@@ -437,4 +437,31 @@ struct ImmersiveEffectDrawerPolicyTests {
         )
         #expect(!blank)
     }
+
+    @Test("效果抽屉只为居中窗口内且前台活跃的槽位挂载实时预览")
+    func previewWindowCapsMountedStages() {
+        let loop = ImmersiveEffectWheelLoop(itemCount: 15)
+        #expect(loop.slotCount == 45)
+        let center = loop.homeSlot(forItem: 7)!
+
+        let activeMounted = (0..<loop.slotCount).filter { slot in
+            ImmersiveEffectDrawerPolicy.shouldMountPreview(
+                slot: slot,
+                centeredSlot: center,
+                isSceneActive: true
+            )
+        }
+        #expect(activeMounted.count == ImmersiveEffectDrawerPolicy.previewWindowRadius * 2 + 1)
+        #expect(activeMounted == Array((center - 2)...(center + 2)))
+
+        let backgroundMounted = (0..<loop.slotCount).filter { slot in
+            ImmersiveEffectDrawerPolicy.shouldMountPreview(
+                slot: slot,
+                centeredSlot: center,
+                isSceneActive: false
+            )
+        }
+        #expect(backgroundMounted.isEmpty)
+        #expect(!ImmersiveEffectDrawerPolicy.shouldMountPreview(slot: center, centeredSlot: nil, isSceneActive: true))
+    }
 }

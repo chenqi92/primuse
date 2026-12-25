@@ -2638,7 +2638,7 @@ actor MetadataAssetStore {
 }
 
 enum LibraryArtworkImageProcessor {
-    private static let maximumInputBytes = 32 * 1024 * 1024
+    nonisolated static let maximumInputBytes = 32 * 1024 * 1024
     private static let targetLongSides = [1200, 1024, 896, 768, 640]
     private static let qualities: [Double] = [0.86, 0.78, 0.70, 0.62, 0.54, 0.46]
 

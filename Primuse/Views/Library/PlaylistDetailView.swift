@@ -2097,7 +2097,7 @@ struct PlaylistDetailView: View {
             MacPlaylistSelectionIndexCell(
                 index: index, isPinned: isPinned == true,
                 isCurrent: isCurrent, isSelectionActive: selection.isActive,
-                membership: selection.membership(for: song.id),
+                membership: selection.isActive ? selection.membership(for: song.id) : nil,
                 onPlay: { playSong(song) }
             )
             .frame(
@@ -2250,7 +2250,7 @@ struct PlaylistDetailView: View {
         var isPinned = false
         let isCurrent: Bool
         let isSelectionActive: Bool
-        let membership: SongSelectionMembership
+        let membership: SongSelectionMembership?
         var onPlay: (() -> Void)?
 
         var body: some View {
@@ -2258,7 +2258,7 @@ struct PlaylistDetailView: View {
             // 都会经过这里, 不能靠外层包一次事务来驱动。悬停时换成播放键见 `MacSongRowPlayButtonSlot`。
             MacSongRowPlayButtonSlot(isSelectionActive: isSelectionActive, onPlay: onPlay) {
                 if isSelectionActive {
-                    SongSelectionCheckmark(isSelected: membership.isSelected)
+                    SongSelectionCheckmark(isSelected: membership?.isSelected == true)
                         .pmFadeTransition(motion: .list)
                 } else if isPinned {
                     Image(systemName: "pin.fill")

@@ -55,6 +55,20 @@ public struct LibraryFolderSelectionIndex: Sendable {
 
     public init() {}
 
+    public var registeredGroupCount: Int {
+        groupsByNodeID.count
+    }
+
+    public mutating func remove(nodeID: LibraryFolderNodeID) {
+        guard let existing = groupsByNodeID.removeValue(forKey: nodeID) else { return }
+        unregister(nodeID: nodeID, songIDs: existing.songIDs)
+    }
+
+    public mutating func removeAll() {
+        groupsByNodeID.removeAll(keepingCapacity: false)
+        nodeIDsBySongID.removeAll(keepingCapacity: false)
+    }
+
     public mutating func register(
         nodeID: LibraryFolderNodeID,
         version: LibraryFolderSelectionVersion,

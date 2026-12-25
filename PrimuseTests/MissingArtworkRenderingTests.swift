@@ -99,12 +99,12 @@ final class MissingArtworkRenderingTests: XCTestCase {
         let cover = ImageRenderer(content: Color.blue.frame(width: 128, height: 128))
         let cg = try XCTUnwrap(cover.cgImage)
         #if os(macOS)
-        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+        let image = PlatformImage(cgImage: cg, size: NSSize(width: 128, height: 128))
         #else
-        let data = try XCTUnwrap(UIImage(cgImage: cg).pngData())
+        let image = PlatformImage(cgImage: cg)
         #endif
         try withDefaults { defaults in
-            let view = CoverArtView(data: data, size: 128, showsMissingArtworkIcon: true)
+            let view = CoverArtView(image: image, size: 128, showsMissingArtworkIcon: true)
             let original = try render(view, defaults: defaults)
             defaults.set("appIcon", forKey: MissingArtworkStyle.storageKey)
             XCTAssertEqual(original, try render(view, defaults: defaults))

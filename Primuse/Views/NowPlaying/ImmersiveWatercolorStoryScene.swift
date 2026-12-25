@@ -744,29 +744,27 @@ struct ImmersiveWatercolorWashMasks {
     let masks: [ImmersiveWatercolorMask]
 }
 
-/// 最近两首歌的水彩蒙版：设置页预览、效果抽屉和全屏页同一首歌只画一次。
 @MainActor
 enum ImmersiveWatercolorWashCache {
-    private static var entries: [ImmersiveWatercolorWashMasks] = []
+    static var entries: [ImmersiveWatercolorWashMasks] = []
+    static var inFlight: [String: Task<[ImmersiveWatercolorMask], Never>] = [:]
+    static var generation: UInt64 = 0
 
     static func masks(for key: String) -> ImmersiveWatercolorWashMasks? {
         entries.first { $0.key == key }
     }
 
     static func store(_ value: ImmersiveWatercolorWashMasks) {
+        ImmersiveWatercolorCaches.installObserversIfNeeded()
         entries.removeAll { $0.key == value.key }
         entries.insert(value, at: 0)
-        if entries.count > 2 {
-            entries.removeLast(entries.count - 2)
-        }
+        if entries.count > 2 { entries.removeLast(entries.count - 2) }
     }
 
-    /// 正在后台画的那几首。抽屉缩略图、转轮那一面和全屏页同时要同一首时共用一次,不各画一份。
-    private static var inFlight: [String: Task<[ImmersiveWatercolorMask], Never>] = [:]
-
-    /// 有缓存直接给;正在画就等那一次;都没有才起一次后台绘制。画完先存下,调用方被取消也不白画。
     static func paintedMasks(for key: String) async -> ImmersiveWatercolorWashMasks {
+        ImmersiveWatercolorCaches.installObserversIfNeeded()
         if let cached = masks(for: key) { return cached }
+        let gen = generation
         let task: Task<[ImmersiveWatercolorMask], Never>
         if let running = inFlight[key] {
             task = running
@@ -774,11 +772,12 @@ enum ImmersiveWatercolorWashCache {
             let seed = ImmersiveRandom.seed(for: key)
             let count = ImmersiveWatercolorStoryPlan.poolCount
             task = Task.detached(priority: .userInitiated) {
-                ImmersiveWatercolorWashPainter.paint(seed: seed, count: count)
+                autoreleasepool { ImmersiveWatercolorWashPainter.paint(seed: seed, count: count) }
             }
             inFlight[key] = task
         }
         let masks = await task.value
+        guard gen == generation else { return ImmersiveWatercolorWashMasks(key: key, masks: masks) }
         inFlight[key] = nil
         if let cached = Self.masks(for: key) { return cached }
         let value = ImmersiveWatercolorWashMasks(key: key, masks: masks)
