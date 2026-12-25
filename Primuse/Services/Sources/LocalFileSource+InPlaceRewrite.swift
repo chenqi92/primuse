@@ -74,6 +74,7 @@ enum InPlaceFileRewrite {
         let attemptedWriteSHA256: String?
         let attemptedWritePrefixSHA256: String?
         let attemptedWritePrefixByteCount: Int?
+        let damagedSHA256: String?
 
         init(
             id: String,
@@ -89,7 +90,8 @@ enum InPlaceFileRewrite {
             createdAt: Date,
             attemptedWriteSHA256: String? = nil,
             attemptedWritePrefixSHA256: String? = nil,
-            attemptedWritePrefixByteCount: Int? = nil
+            attemptedWritePrefixByteCount: Int? = nil,
+            damagedSHA256: String? = nil
         ) {
             self.id = id
             self.sourceID = sourceID
@@ -105,6 +107,7 @@ enum InPlaceFileRewrite {
             self.attemptedWriteSHA256 = attemptedWriteSHA256
             self.attemptedWritePrefixSHA256 = attemptedWritePrefixSHA256
             self.attemptedWritePrefixByteCount = attemptedWritePrefixByteCount
+            self.damagedSHA256 = damagedSHA256
         }
     }
 
@@ -182,6 +185,7 @@ enum InPlaceFileRewrite {
         let backupName = UUID().uuidString + "." + (url.pathExtension.isEmpty ? "bak" : url.pathExtension)
         let backup = backupDirectory.appendingPathComponent(backupName)
         try fileManager.copyItem(at: url, to: backup)
+        let preWriteBookmark = fileBookmark(for: url)
         let originalSHA = try SHA256FileDigest.hexDigest(at: backup)
         let expectedSHA = try SHA256FileDigest.hexDigest(at: source)
         let attemptedPrefix = distinctAttemptedWritePrefix(
@@ -210,18 +214,21 @@ enum InPlaceFileRewrite {
                 plog("Rewrite in place: original put back and read back")
             } catch let restoreError {
                 let damaged: URLResourceValues?
+                let damagedSHA256: String?
                 if faults.omitDamagedSnapshot {
                     damaged = nil
+                    damagedSHA256 = nil
                 } else {
                     var probe = url
                     probe.removeAllCachedResourceValues()
                     damaged = try? probe.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                    damagedSHA256 = try? SHA256FileDigest.hexDigest(at: url)
                 }
                 record(PendingRestore(
                     id: UUID().uuidString,
                     sourceID: sourceID,
                     filePath: url.path,
-                    fileBookmark: fileBookmark(for: url),
+                    fileBookmark: preWriteBookmark ?? fileBookmark(for: url),
                     backupFileName: backupName,
                     originalSize: originalSize,
                     originalModified: original.contentModificationDate,
@@ -231,7 +238,8 @@ enum InPlaceFileRewrite {
                     createdAt: Date(),
                     attemptedWriteSHA256: expectedSHA,
                     attemptedWritePrefixSHA256: attemptedPrefix?.sha256,
-                    attemptedWritePrefixByteCount: attemptedPrefix?.byteCount
+                    attemptedWritePrefixByteCount: attemptedPrefix?.byteCount,
+                    damagedSHA256: damagedSHA256
                 ), in: backupDirectory)
                 plog("⚠️ Rewrite in place: putting the original back failed (\(restoreError.localizedDescription)); "
                     + "backup kept name=\(backupName), will restore on next access")
@@ -351,13 +359,17 @@ enum InPlaceFileRewrite {
     /// 放回上次没放回的原文件。文件在那之后又被别处换过(相对已知损坏快照变化,或无快照时内容与原摘要一致),
     /// 说明已经安全,清理备份;找不到文件、读不到属性或缺少损坏快照无法证实安全时保留备份待下次再试。返回放回了几个。
     @discardableResult
-    static func restorePending(sourceID: String, backupDirectory: URL = defaultBackupDirectory) -> Int {
+    static func restorePending(
+        sourceID: String,
+        backupDirectory: URL = defaultBackupDirectory,
+        currentPathResolver: ((String) -> URL?)? = nil
+    ) -> Int {
         let entries = pendingRestores(in: backupDirectory).filter { $0.sourceID == sourceID }
         guard !entries.isEmpty else { return 0 }
         var finished: Set<String> = []
         var restored = 0
         for entry in entries {
-            switch restoreEntry(entry, backupDirectory: backupDirectory) {
+            switch restoreEntry(entry, backupDirectory: backupDirectory, currentPathResolver: currentPathResolver) {
             case .restored:
                 finished.insert(entry.id)
                 restored += 1
@@ -377,13 +389,14 @@ enum InPlaceFileRewrite {
 
     private static func restoreEntry(
         _ entry: PendingRestore,
-        backupDirectory: URL
+        backupDirectory: URL,
+        currentPathResolver: ((String) -> URL?)?
     ) -> EntryRestoreOutcome {
         let backup = backupDirectory.appendingPathComponent(entry.backupFileName)
         guard FileManager.default.fileExists(atPath: backup.path) else {
             return .finishedWithoutRestore
         }
-        let url = resolvedURL(entry)
+        let url = resolvedURL(entry, currentPathResolver: currentPathResolver)
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed {
@@ -407,7 +420,8 @@ enum InPlaceFileRewrite {
             damagedModified: entry.damagedModified,
             attemptedWriteSHA256: entry.attemptedWriteSHA256,
             attemptedWritePrefixSHA256: entry.attemptedWritePrefixSHA256,
-            attemptedWritePrefixByteCount: entry.attemptedWritePrefixByteCount
+            attemptedWritePrefixByteCount: entry.attemptedWritePrefixByteCount,
+            damagedSHA256: entry.damagedSHA256
         )
         let decision = InPlaceFileRewriteRestorePolicy.decide(
             recorded: recorded,
@@ -456,7 +470,8 @@ enum InPlaceFileRewrite {
         }
     }
 
-    private static func resolvedURL(_ entry: PendingRestore) -> URL {
+    private static func resolvedURL(_ entry: PendingRestore, currentPathResolver: ((String) -> URL?)?) -> URL {
+        var bookmarkedURL: URL?
         if let data = entry.fileBookmark {
             var stale = false
             if let url = try? URL(
@@ -465,9 +480,21 @@ enum InPlaceFileRewrite {
                 relativeTo: nil,
                 bookmarkDataIsStale: &stale
             ) {
-                return url
+                let accessed = url.startAccessingSecurityScopedResource()
+                let reachable = (try? url.checkResourceIsReachable()) == true
+                if accessed { url.stopAccessingSecurityScopedResource() }
+                if reachable { return url }
+                bookmarkedURL = url
             }
         }
-        return URL(fileURLWithPath: entry.filePath)
+        let storedPathURL = URL(fileURLWithPath: entry.filePath)
+        if (try? storedPathURL.checkResourceIsReachable()) == true {
+            return storedPathURL
+        }
+        if let rebased = currentPathResolver?(entry.filePath),
+           (try? rebased.checkResourceIsReachable()) == true {
+            return rebased
+        }
+        return bookmarkedURL ?? currentPathResolver?(entry.filePath) ?? storedPathURL
     }
 }

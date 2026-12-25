@@ -1171,31 +1171,21 @@ extension SourcesStore {
     func pruneForeignDeviceLocalSources() {
         #if os(iOS) || os(macOS)
         var ownedSourceIDs = LocalBookmarkStore.storedSourceIDs
-        if let copiedSourceID = LocalImportService.existingSourceID {
-            ownedSourceIDs.insert(copiedSourceID)
-        }
+        if let copiedSourceID = LocalImportService.existingSourceID { ownedSourceIDs.insert(copiedSourceID) }
         #if os(macOS)
-        for source in allSources where source.type == .local && !ownedSourceIDs.contains(source.id) {
-            if let path = source.basePath, path.hasPrefix("/"),
-               !Self.isForeignIOSContainerPath(path),
-               FileManager.default.fileExists(atPath: path) {
-                ownedSourceIDs.insert(source.id)
-            }
+        for s in allSources where s.type == .local && !Self.isForeignIOSContainerPath(s.basePath) { ownedSourceIDs.insert(s.id) }
+        for r in sourceDeletionRecords where r.tombstone?.type == .local && !Self.isForeignIOSContainerPath(r.tombstone?.basePath) {
+            ownedSourceIDs.insert(r.id)
         }
         #endif
-        let foreignSourceIDs = MusicSourceCloudSyncPolicy.foreignDeviceLocalSourceIDs(
-            in: allSources,
-            ownedSourceIDs: ownedSourceIDs
-        )
+        let foreignSourceIDs = MusicSourceCloudSyncPolicy.foreignDeviceLocalSourceIDs(in: allSources, ownedSourceIDs: ownedSourceIDs)
         let foreignDeletionIDs: Set<String> = Set(sourceDeletionRecords.lazy.compactMap { record -> String? in
-            guard let tombstone = record.tombstone,
-                  MusicSourceCloudSyncPolicy.isDeviceLocal(tombstone),
+            guard let tombstone = record.tombstone, MusicSourceCloudSyncPolicy.isDeviceLocal(tombstone),
                   !ownedSourceIDs.contains(record.id) else { return nil }
             return record.id
         })
         let removedIDs = foreignSourceIDs.union(foreignDeletionIDs)
         guard !removedIDs.isEmpty else { return }
-
         allSources.removeAll { foreignSourceIDs.contains($0.id) }
         sourceDeletionRecords.removeAll { foreignDeletionIDs.contains($0.id) }
         persist()
@@ -1205,8 +1195,10 @@ extension SourcesStore {
     }
 
     #if os(macOS)
-    nonisolated static func isForeignIOSContainerPath(_ path: String) -> Bool {
-        path.hasPrefix("/var/mobile/Containers/") || path.hasPrefix("/private/var/mobile/Containers/")
+    nonisolated static func isForeignIOSContainerPath(_ path: String?) -> Bool {
+        guard let path else { return false }
+        return path.hasPrefix("/var/mobile/") || path.hasPrefix("/private/var/mobile/")
+            || path == "/var/mobile" || path == "/private/var/mobile"
     }
     #endif
 

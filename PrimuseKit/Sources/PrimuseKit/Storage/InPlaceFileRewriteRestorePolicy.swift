@@ -18,6 +18,7 @@ public enum InPlaceFileRewriteRestorePolicy {
         public let attemptedWriteSHA256: String?
         public let attemptedWritePrefixSHA256: String?
         public let attemptedWritePrefixByteCount: Int?
+        public let damagedSHA256: String?
 
         public init(
             originalSHA256: String,
@@ -25,7 +26,8 @@ public enum InPlaceFileRewriteRestorePolicy {
             damagedModified: Date?,
             attemptedWriteSHA256: String? = nil,
             attemptedWritePrefixSHA256: String? = nil,
-            attemptedWritePrefixByteCount: Int? = nil
+            attemptedWritePrefixByteCount: Int? = nil,
+            damagedSHA256: String? = nil
         ) {
             self.originalSHA256 = originalSHA256
             self.damagedSize = damagedSize
@@ -33,6 +35,7 @@ public enum InPlaceFileRewriteRestorePolicy {
             self.attemptedWriteSHA256 = attemptedWriteSHA256
             self.attemptedWritePrefixSHA256 = attemptedWritePrefixSHA256
             self.attemptedWritePrefixByteCount = attemptedWritePrefixByteCount
+            self.damagedSHA256 = damagedSHA256
         }
     }
 
@@ -70,7 +73,6 @@ public enum InPlaceFileRewriteRestorePolicy {
                 if observed.size == damagedSize && sameDate(observedModified, damagedModified) {
                     return .restoreFromBackup
                 }
-                return .dropBackup
             } else if observed.size == damagedSize && observed.modified == nil {
                 return .restoreFromBackup
             }
@@ -85,6 +87,10 @@ public enum InPlaceFileRewriteRestorePolicy {
         if observed.size == 0 {
             return .restoreFromBackup
         }
+        if let damagedSHA256 = recorded.damagedSHA256,
+           currentSHA256 == damagedSHA256 {
+            return .restoreFromBackup
+        }
         if let attemptedWriteSHA256 = recorded.attemptedWriteSHA256,
            currentSHA256 == attemptedWriteSHA256 {
             return .restoreFromBackup
@@ -95,6 +101,18 @@ public enum InPlaceFileRewriteRestorePolicy {
            observed.size >= Int64(prefixByteCount),
            readTargetPrefixSHA256(prefixByteCount) == prefixSHA256 {
             return .restoreFromBackup
+        }
+        if let damagedSize = recorded.damagedSize,
+           recorded.damagedModified != nil,
+           observed.modified != nil {
+            if observed.size != damagedSize {
+                return .dropBackup
+            }
+            if recorded.damagedSHA256 == nil,
+               recorded.attemptedWriteSHA256 == nil,
+               recorded.attemptedWritePrefixSHA256 == nil {
+                return .dropBackup
+            }
         }
         return .keepBackupForRetry
     }

@@ -1738,21 +1738,22 @@ private struct DuplicateDeletionFailuresView: View {
     @State private var localPickerMode: LocalPicker?
     #endif
 
-    private func latest(_ source: MusicSource) -> MusicSource {
-        sourcesStore.source(id: source.id) ?? source
-    }
+    private func latest(_ source: MusicSource) -> MusicSource { sourcesStore.source(id: source.id) ?? source }
 
     #if os(iOS) || os(macOS)
     private func restoreLocalAccess(_ source: MusicSource, urls: [URL]) {
-        do {
-            try LocalBookmarkStore.reauthorize(source: latest(source), urls: urls)
-            Task { await sourceManager.refreshConnector(for: source.id, force: true) }
-            localSource = nil
-        } catch {
-            #if os(macOS)
-            localSource = nil
-            #endif
-            recoveryError = error.localizedDescription
+        let snapshot = latest(source)
+        Task { @MainActor in
+            do {
+                try await LocalBookmarkStore.reauthorizeOffMain(source: snapshot, urls: urls)
+                await sourceManager.refreshConnector(for: snapshot.id, force: true)
+                localSource = nil
+            } catch {
+                #if os(macOS)
+                localSource = nil
+                #endif
+                recoveryError = error.localizedDescription
+            }
         }
     }
     #endif
@@ -1760,12 +1761,10 @@ private struct DuplicateDeletionFailuresView: View {
     private func helpText(_ reason: SourceFileDeletionFailureReason, source: MusicSource) -> String {
         switch reason {
         case .readOnly:
-            // 飞牛音乐旧版本没有删除接口：说清楚要升级哪个应用。
             source.type == .fnMusic
                 ? MusicServerDeletionError.unsupportedServer(.fnMusic).errorDescription ?? String(localized: "delete_source_read_only")
                 : String(localized: "delete_source_read_only")
         case .permissionDenied:
-            // 音乐服务器：说清楚在服务器的哪个设置里开删除权限。
             source.type == .local
                 ? String(localized: "dup_delete_local_help")
                 : source.type.deletesThroughMusicServer

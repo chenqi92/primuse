@@ -3611,32 +3611,25 @@ struct LyricsFormatConverterView: View {
     }
 
     private func loadFile(_ url: URL) {
-        do {
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-
-            if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-               size > LyricsFileConverter.maximumFileBytes {
-                throw LyricsConverterFileError.tooLarge
-            }
-            let data = try Data(contentsOf: url)
-            let decoded: String
+        let fileName = url.lastPathComponent
+        Task { @MainActor in
             do {
-                decoded = try LyricsFileConverter.decodeText(from: data)
-            } catch LyricsFileDecodeError.tooLarge {
-                throw LyricsConverterFileError.tooLarge
-            } catch LyricsFileDecodeError.encryptedKRC {
-                throw LyricsConverterFileError.encryptedKRC
-            } catch {
-                throw LyricsConverterFileError.cannotDecode
-            }
-
-            sourceFileName = url.lastPathComponent
-            sourceText = decoded
-            targetFormat = LyricsContentParser.isTTML(decoded) ? .lrc : .ttml
-            refreshConversion()
-        } catch {
-            alertMessage = error.localizedDescription
+                let decoded = try await Task.detached(priority: .userInitiated) { () throws -> String in
+                    let didAccess = url.startAccessingSecurityScopedResource()
+                    defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+                    if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                       size > LyricsFileConverter.maximumFileBytes { throw LyricsConverterFileError.tooLarge }
+                    let data = try Data(contentsOf: url)
+                    do { return try LyricsFileConverter.decodeText(from: data) }
+                    catch LyricsFileDecodeError.tooLarge { throw LyricsConverterFileError.tooLarge }
+                    catch LyricsFileDecodeError.encryptedKRC { throw LyricsConverterFileError.encryptedKRC }
+                    catch { throw LyricsConverterFileError.cannotDecode }
+                }.value
+                sourceFileName = fileName
+                sourceText = decoded
+                targetFormat = LyricsContentParser.isTTML(decoded) ? .lrc : .ttml
+                refreshConversion()
+            } catch { alertMessage = error.localizedDescription }
         }
     }
 

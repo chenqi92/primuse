@@ -115,8 +115,7 @@ enum LocalBookmarkStore {
             guard let encoded = UserDefaults.standard.data(forKey: key),
                   var stored = try? JSONDecoder().decode([StoredReference].self, from: encoded),
                   let index = stored.indices.first(where: { index in
-                      !stored[index].isDirectory
-                          && resolve(stored[index].bookmarkData).map { comparablePath($0.url) } == target
+                      !stored[index].isDirectory && storedFileComparablePath(stored[index]) == target
                   }) else { return }
             stored[index] = StoredReference(
                 virtualPathComponent: stored[index].virtualPathComponent,
@@ -147,9 +146,10 @@ enum LocalBookmarkStore {
             var stored = try JSONDecoder().decode([StoredReference].self, from: encoded)
             var matching: [(index: Int, fileName: String)] = []
             for index in stored.indices where !stored[index].isDirectory {
-                guard let fileURL = resolve(stored[index].bookmarkData)?.url,
-                      comparablePath(fileURL).hasPrefix(folderPrefix) else { continue }
-                matching.append((index, fileURL.lastPathComponent))
+                guard let filePath = storedFileComparablePath(stored[index]),
+                      filePath.hasPrefix(folderPrefix),
+                      let name = storedFileLastPathComponent(stored[index]), !name.isEmpty else { continue }
+                matching.append((index, name))
             }
             guard !matching.isEmpty else { throw StoreError.folderDoesNotContainFile }
             for match in matching {
@@ -402,7 +402,7 @@ final class LocalReferenceRefreshService {
     let sourcesStore: SourcesStore
     private let sourceManager: SourceManager
     private let library: MusicLibrary
-    private let scanService: ScanService
+    let scanService: ScanService
     private let scraperService: MusicScraperService
     private let automaticRefreshEnabled: (String) -> Bool
     private let automaticWorkAllowed: () -> Bool
@@ -707,11 +707,11 @@ final class LocalReferenceRefreshService {
         let index = scanService.libraryFolderSyncIndex(for: source.id)
         /// The one plain song stored at `path`, if any.
         func knownSong(at path: String, entry: SourceSyncIndexedItem?) -> Song? {
-            let ids = entry?.songIDs ?? [LocalFileSource.generateID(sourceID: source.id, path: path)]
-            guard ids.count == 1, let id = ids.first, let song = library.storedSong(id: id),
-                  song.sourceID == source.id, song.filePath == path,
-                  !song.isCueTrack, !song.isDiscImageTrack, !song.isStreamDescriptor else { return nil }
-            return song
+            let ids = entry?.songIDs ?? LocalFileSource.candidateGeneratedIDs(sourceID: source.id, path: path)
+            guard (entry == nil || ids.count == 1), let id = ids.first(where: { library.storedSong(id: $0) != nil }) ?? ids.first,
+                  let s = library.storedSong(id: id), s.sourceID == source.id, !s.isCueTrack, !s.isDiscImageTrack, !s.isStreamDescriptor,
+                  s.filePath.precomposedStringWithCanonicalMapping == path.precomposedStringWithCanonicalMapping else { return nil }
+            return s
         }
         for change in changes {
             switch change {

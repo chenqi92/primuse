@@ -3,26 +3,35 @@ import SwiftUI
 import PrimuseKit
 
 struct MacSourceCacheRequest: Identifiable {
-    let id = UUID(), source: MusicSource, songs: SourceCacheSongs
+    let id = UUID()
+    let source: MusicSource
+    let songs: SourceCacheSongs
     let estimate: SourceManager.OfflineSourceCacheEstimate
 }
 
 struct MacSourceCacheRun: Identifiable {
-    let id = UUID(), sourceID: String, sourceName: String, songs: SourceCacheSongs
+    let id = UUID()
+    let sourceID: String
+    let sourceName: String
+    let songs: SourceCacheSongs
     let estimate: SourceManager.OfflineSourceCacheEstimate
 }
 
 struct MacSourceCacheCompletion: Identifiable {
-    let id = UUID(), sourceName: String, result: OfflineDownloadBatchResult
+    let id = UUID()
+    let sourceName: String
+    let result: OfflineDownloadBatchResult
 }
 
 enum MacSourceCacheAlert: Identifiable {
     case confirm(MacSourceCacheRequest), completed(MacSourceCacheCompletion), stopCaching(MusicSource)
+    case localImportOutcome(LocalSourceImportSupport.ImportAlert)
     var id: String {
         switch self {
         case .confirm(let r): "confirm-\(r.id.uuidString)"
         case .completed(let c): "completed-\(c.id.uuidString)"
         case .stopCaching(let s): "stop-\(s.id)"
+        case .localImportOutcome(let a): "import-\(a.id.uuidString)"
         }
     }
 }
@@ -112,6 +121,53 @@ extension MacSourcesView {
                 },
                 secondaryButton: .cancel()
             )
+        case .localImportOutcome(let alert):
+            return Alert(
+                title: Text(alert.title),
+                message: Text(alert.message),
+                dismissButton: .default(Text("ok"))
+            )
+        }
+    }
+
+    func handleMacSourcesURLDrop(_ urls: [URL]) -> Bool {
+        IncomingDocument.handleDroppedMacSourcesURLs(urls)
+    }
+
+    func presentBackgroundLocalImportOutcomeIfNeeded(isAddSheetOpen: Bool) {
+        guard !isAddSheetOpen,
+              ExistingLocalImportCoordinator.shared.hasUnannouncedOutcome,
+              let outcome = ExistingLocalImportCoordinator.shared.takeUnannouncedOutcome(),
+              let alert = LocalSourceImportSupport.alert(for: outcome, dismissOnSuccess: false) else { return }
+        sourceCacheAlert = .localImportOutcome(alert)
+    }
+
+    @ViewBuilder
+    var macBackgroundLocalImportBanner: some View {
+        if let progress = ExistingLocalImportCoordinator.shared.progress {
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("local_import_progress_title")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(PMColor.text)
+                    Text(verbatim: LocalSourceImportSupport.progressMessage(progress))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(PMColor.textMuted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button("cancel") { ExistingLocalImportCoordinator.shared.cancel() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(PMColor.text)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(PMColor.matBtn, in: .rect(cornerRadius: 6))
+                    .disabled(progress.phase == .cancelling)
+            }
+            .padding(12)
+            .pmCard(cornerRadius: PMRadius.l)
         }
     }
 

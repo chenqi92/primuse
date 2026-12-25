@@ -123,8 +123,7 @@ struct AddSourceView: View {
     @State private var pendingGatewayTwoFactor: PendingFnConnectGatewayTwoFactor?
     @State private var pendingSaveGatewayPayload: PreparedFnConnectGatewaySave?
     #if os(macOS)
-    /// URL picked via NSOpenPanel; persisted as a security-scoped bookmark on save.
-    @State private var pendingLocalFolderURL: URL?
+    @State private var localEditDraft = MacLocalSourceEditDraft()
     #endif
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
@@ -869,18 +868,12 @@ struct AddSourceView: View {
             }
         case .local:
             macSection("local_folder") {
-                HStack(spacing: 12) {
-                    Text(basePath.isEmpty ? String(localized: "no_folder_selected") : basePath)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(basePath.isEmpty ? PMColor.textFaint : PMColor.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button("choose_folder") { pickLocalFolder() }
-                        .font(.system(size: 12))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                MacLocalSourceEditSection(
+                    editingSourceID: editingSource?.id,
+                    basePath: $basePath,
+                    name: $name,
+                    draft: $localEditDraft
+                )
             }
         case .appleMusicLibrary:
             macSection(nil) {
@@ -1474,14 +1467,12 @@ struct AddSourceView: View {
         case .local:
             #if os(macOS)
             Section("local_folder") {
-                HStack {
-                    Text(basePath.isEmpty ? String(localized: "no_folder_selected") : basePath)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(basePath.isEmpty ? .secondary : .primary)
-                    Spacer()
-                    Button("choose_folder") { pickLocalFolder() }
-                }
+                MacLocalSourceEditSection(
+                    editingSourceID: editingSource?.id,
+                    basePath: $basePath,
+                    name: $name,
+                    draft: $localEditDraft
+                )
             }
             #else
             EmptyView()
@@ -2705,11 +2696,21 @@ struct AddSourceView: View {
         }
 
         #if os(macOS)
-        if sourceType == .local, let pickedURL = pendingLocalFolderURL {
-            do { try LocalBookmarkStore.save(sourceID: source.id, url: pickedURL) } catch {
-                plog("⚠️ Local bookmark save failed source=\(source.id.prefix(8))…: \(error.localizedDescription)")
-                credentialSaveErrorMessage = error.localizedDescription; showCredentialSaveError = true; return
+        if sourceType == .local, !localEditDraft.pickedURLs.isEmpty {
+            let draftSnapshot = localEditDraft
+            Task { @MainActor in
+                do {
+                    var updated = source
+                    if let updatedBase = try await MacLocalSourceEditHelper.persistBookmarksOffMain(
+                        sourceID: source.id, draft: draftSnapshot
+                    ) { updated.basePath = updatedBase }
+                    completeSave(updated)
+                } catch {
+                    plog("⚠️ Local bookmark save failed source=\(source.id.prefix(8))…: \(error.localizedDescription)")
+                    credentialSaveErrorMessage = error.localizedDescription; showCredentialSaveError = true
+                }
             }
+            return
         }
         #endif
 
@@ -2741,21 +2742,6 @@ struct AddSourceView: View {
         password = ""
         completeSave(source)
     }
-
-    #if os(macOS)
-    private func pickLocalFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "choose_folder")
-        if panel.runModal() == .OK, let url = panel.url {
-            pendingLocalFolderURL = url
-            basePath = url.path
-            if name.isEmpty { name = url.lastPathComponent }
-        }
-    }
-    #endif
 }
 
 // MARK: - Unfinished form

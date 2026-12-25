@@ -40,7 +40,8 @@ extension LocalFileSource {
         if code == EEXIST {
             throw POSIXError(.EEXIST)
         }
-        guard code == ENOTSUP || code == EXDEV else {
+        let fallbackErrors: Set<Int32> = [ENOTSUP, EOPNOTSUPP, ENOSYS, EINVAL, EXDEV]
+        guard fallbackErrors.contains(code) else {
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         try fallbackExclusiveMove(
@@ -71,12 +72,27 @@ extension LocalFileSource {
         crossDevice: Bool,
         linkImpl: (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32
     ) throws {
-        guard !pathExists(destination) else {
-            throw POSIXError(.EEXIST)
-        }
         var sourceStat = stat()
         guard lstat(source.path, &sourceStat) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT)
+        }
+        var destStat = stat()
+        if lstat(destination.path, &destStat) == 0 {
+            if !crossDevice,
+               sourceStat.st_dev == destStat.st_dev,
+               sourceStat.st_ino == destStat.st_ino,
+               sourceStat.st_ino != 0 {
+                let status = source.path.withCString { fromPath in
+                    destination.path.withCString { toPath in
+                        Darwin.rename(fromPath, toPath)
+                    }
+                }
+                if status == 0 { return }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            throw POSIXError(.EEXIST)
+        } else if FileManager.default.fileExists(atPath: destination.path) {
+            throw POSIXError(.EEXIST)
         }
         let sourceIsDirectory = isDirectory || ((sourceStat.st_mode & S_IFMT) == S_IFDIR)
 
@@ -98,7 +114,7 @@ extension LocalFileSource {
                 throw POSIXError(.EEXIST)
             }
             let unsupportedHardLinkErrors: Set<Int32> = [
-                ENOTSUP, EOPNOTSUPP, EPERM, EACCES, EXDEV, EMLINK, EINVAL,
+                ENOTSUP, EOPNOTSUPP, ENOSYS, EPERM, EACCES, EXDEV, EMLINK, EINVAL,
             ]
             guard unsupportedHardLinkErrors.contains(linkErr) else {
                 throw POSIXError(POSIXErrorCode(rawValue: linkErr) ?? .EIO)

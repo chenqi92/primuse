@@ -49,7 +49,16 @@ struct MacSourcesView: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .sheet(isPresented: $showAddSource, onDismiss: { pendingPalveniPrefill = nil }) {
+        .dropDestination(for: URL.self) { urls, _ in
+            handleMacSourcesURLDrop(urls)
+        }
+        .onChange(of: ExistingLocalImportCoordinator.shared.hasUnannouncedOutcome) { _, _ in
+            presentBackgroundLocalImportOutcomeIfNeeded(isAddSheetOpen: showAddSource)
+        }
+        .sheet(isPresented: $showAddSource, onDismiss: {
+            pendingPalveniPrefill = nil
+            presentBackgroundLocalImportOutcomeIfNeeded(isAddSheetOpen: false)
+        }) {
             SourceTypeSelectionView(
                 submitIntent: .continueToConnection,
                 initialPalveniPrefill: pendingPalveniPrefill,
@@ -194,9 +203,8 @@ struct MacSourcesView: View {
         }
         if sources.isEmpty {
             VStack(alignment: .leading, spacing: PMSpace.m14) {
-                palveniCard
-                    .padding(.horizontal, PMSpace.xxxl)
-                    .padding(.top, PMSpace.l)
+                macBackgroundLocalImportBanner.padding(.horizontal, PMSpace.xxxl)
+                palveniCard.padding(.horizontal, PMSpace.xxxl).padding(.top, PMSpace.l)
                 ContentUnavailableView(
                     "no_sources",
                     systemImage: "externaldrive.badge.plus",
@@ -208,6 +216,7 @@ struct MacSourcesView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: PMSpace.m14) {
+                    macBackgroundLocalImportBanner
                     palveniCard
                     ScanStateScope {
                         if !attentionSources.isEmpty {
@@ -933,19 +942,15 @@ struct MacSourcesView: View {
     }
 
     private var summaryText: String {
-        let total = sources.count
-        let online = sources.filter { runtimeState($0) == .online }.count
-        let offline = sources.filter { runtimeState($0) == .offline }.count
-        let scanning = sources.filter { runtimeState($0) == .scanning }.count
-        let unauthorized = sources.filter { runtimeState($0) == .unauthorized }.count
-        let attention = sources.filter { runtimeState($0) == .attention }.count
-        let disabled = sources.filter { !$0.isEnabled }.count
-
+        let total = sources.count, states = sources.map(runtimeState)
+        let online = states.filter { $0 == .online }.count, offline = states.filter { $0 == .offline }.count
+        let scanning = states.filter { $0 == .scanning }.count, unauth = states.filter { $0 == .unauthorized }.count
+        let attention = states.filter { $0 == .attention }.count, disabled = sources.filter { !$0.isEnabled }.count
         var parts = [String(format: String(localized: "sources_count_format"), total)]
         if online > 0 { parts.append("\(online) \(String(localized: "source_state_online"))") }
         if offline > 0 { parts.append("\(offline) \(String(localized: "source_state_offline"))") }
         if scanning > 0 { parts.append("\(scanning) \(String(localized: "scanning"))") }
-        if unauthorized > 0 { parts.append("\(unauthorized) \(String(localized: "source_state_unauthorized"))") }
+        if unauth > 0 { parts.append("\(unauth) \(String(localized: "source_state_unauthorized"))") }
         if attention > 0 { parts.append("\(attention) \(String(localized: "source_state_attention"))") }
         if disabled > 0 { parts.append("\(disabled) \(String(localized: "disabled"))") }
         return parts.joined(separator: " · ")
@@ -1314,24 +1319,11 @@ struct MacSourcesView: View {
     }
 
     private func runScan(_ source: MusicSource) {
-        scanService.scanSource(
-            source,
-            sourceManager: sourceManager,
-            library: library,
-            sourceStore: sourceStore,
-            scraperService: scraperService
-        )
+        scanService.scanSource(source, sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService)
     }
 
     private func runDeepScan(_ source: MusicSource) {
-        scanService.scanSource(
-            source,
-            mode: .deep,
-            sourceManager: sourceManager,
-            library: library,
-            sourceStore: sourceStore,
-            scraperService: scraperService
-        )
+        scanService.scanSource(source, mode: .deep, sourceManager: sourceManager, library: library, sourceStore: sourceStore, scraperService: scraperService)
     }
 
     private func currentSource(for source: MusicSource) -> MusicSource {
