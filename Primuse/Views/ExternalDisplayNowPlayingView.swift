@@ -30,6 +30,8 @@ struct ExternalDisplayNowPlayingView: View {
     @State private var currentLyricIndex = -1
     /// 对唱两人时间重叠时同时在唱的几行(`currentLyricIndex` 是其中最早开口的那一行);只有一行在唱时为 nil。
     @State private var concurrentLyricRows: LyricActiveRows?
+    /// 当前活跃的和声行 ID 集合，由 `updateLyricIndex(for:)` 维护，避免在 `body` 中直接读取 `player.currentTime`。
+    @State private var activeBackgroundLineIDs: Set<String> = []
     @AppStorage(AppThemePreferences.ambientStrengthKey)
     private var ambientStrength = AppThemePreferences.defaultAmbientStrength
 
@@ -209,10 +211,7 @@ struct ExternalDisplayNowPlayingView: View {
                     }
 
                     ForEach(line.background ?? []) { background in
-                        let isBackgroundActive = LyricVoiceTimelinePolicy.isActive(
-                            background,
-                            at: player.currentTime
-                        )
+                        let isBackgroundActive = activeBackgroundLineIDs.contains(background.id)
                         lyricsTypeface.text(background.text, size: current ? 28 : 22, weight: .medium)
                             .foregroundStyle(
                                 Color.white.opacity(isBackgroundActive ? 0.82 : 0.38)
@@ -243,6 +242,9 @@ struct ExternalDisplayNowPlayingView: View {
         guard !lyrics.isEmpty else {
             currentLyricIndex = -1
             concurrentLyricRows = nil
+            if !activeBackgroundLineIDs.isEmpty {
+                activeBackgroundLineIDs = []
+            }
             return
         }
         // 对唱两人同时在唱时停在最早开口的那一行,另一行一起亮着。
@@ -255,6 +257,23 @@ struct ExternalDisplayNowPlayingView: View {
         if concurrent != concurrentLyricRows {
             concurrentLyricRows = concurrent
         }
+        let nextBackgroundIDs = Self.activeBackgroundLineIDs(in: lyrics, at: time)
+        if nextBackgroundIDs != activeBackgroundLineIDs {
+            activeBackgroundLineIDs = nextBackgroundIDs
+        }
+    }
+
+    static func activeBackgroundLineIDs(in lyrics: [LyricLine], at time: TimeInterval) -> Set<String> {
+        var activeIDs: Set<String> = []
+        for line in lyrics {
+            for background in line.background ?? [] where LyricVoiceTimelinePolicy.isActive(
+                background,
+                at: time
+            ) {
+                activeIDs.insert(background.id)
+            }
+        }
+        return activeIDs
     }
 
     private var idleBody: some View {
@@ -280,6 +299,8 @@ struct ExternalDisplayNowPlayingView: View {
         guard let song = player.currentSong else {
             lyrics = []
             currentLyricIndex = -1
+            concurrentLyricRows = nil
+            activeBackgroundLineIDs = []
             return
         }
         let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: song.id)

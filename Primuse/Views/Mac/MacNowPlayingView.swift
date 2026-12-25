@@ -82,6 +82,7 @@ struct MacNowPlayingView: View {
     /// 歌词列表与沉浸层显示的那份：按罗马音设置换过正文或附属罗马音；翻译、跳转仍用 `lyrics`。
     @State private var usesSimulatedWordTiming = false
     @State private var romanizedLyrics: [LyricLine] = []
+    @State private var romanizedLyricsRevision: UInt = 0
     @State private var romanizedLyricsWritingDirection: LyricWritingDirection = .natural
     /// 最近一次真正跑完的歌词加载对应的世代。跟当前世代不一致就说明还在加载。
     /// 用世代号而不是手工置一个 Bool: `reloadLyrics` 有多条退出路径, 漏掉任何
@@ -89,7 +90,9 @@ struct MacNowPlayingView: View {
     @State private var settledLyricsIdentity: LyricsLoadTaskIdentity?
     @State private var pendingLyricsOverride: PendingLyricsOverride?
     @State private var lastManualLyricsScroll = Date.distantPast
+    @State private var isManuallyBrowsingLyrics = false
     @State private var lyricsAutoFollowTask: Task<Void, Never>?
+    @State private var isRenderingVisible = true
     @State var hostWindow: NSWindow?
     /// 当前主窗口是否处于 macOS 全屏。全屏时使用设计稿 SYS-05 的
     /// NP-FullScreen 双栏布局: 隐藏侧栏后放大封面、歌词和浮动控制。
@@ -301,6 +304,7 @@ struct MacNowPlayingView: View {
                 .coordinateSpace(.named(Self.surfaceSpace))
                 .pmLogFrame("nowPlaying")
         }
+        .onRenderingVisibilityChange { isRenderingVisible = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isWindowFullScreen ? .isModal : [])
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -364,12 +368,14 @@ struct MacNowPlayingView: View {
             } else if isImmersiveStageActive {
                 MacImmersivePlayerView(
                     lyrics: romanizedLyrics,
+                    lyricsRevision: romanizedLyricsRevision,
                     showsSimulatedWordTiming: usesSimulatedWordTiming,
                     companionTracks: availableCompanionTracks,
                     trackCatalog: availableTrackCatalog,
                     translatedTextByLineID: lyricTranslationsByLineID,
                     // 安全区由这棵树的宿主决定,沉浸层不能自己再忽略一次。
                     ignoresWindowSafeArea: false,
+                    isQueueShown: isQueueShown,
                     onExitFullScreen: { exitFullScreen() },
                     onToggleQueue: onToggleQueue
                 )
@@ -441,8 +447,8 @@ struct MacNowPlayingView: View {
                         }
                         .padding(.leading, columns.leadingPadding(floatingControlsReserve: floatingControlsWidth + floatingControlsInset + 12))
                         .padding(.trailing, columns.trailingPadding)
-                        .padding(.top, (isWindowFullScreen ? 70 : 50) + topExtra)
-                        .padding(.bottom, isWindowFullScreen ? 80 : 60)
+                        .padding(.top, (isWindowFullScreen ? 56 : 50) + topExtra)
+                        .padding(.bottom, isWindowFullScreen ? 44 : 60)
                     }
                 }
             }
@@ -478,15 +484,13 @@ struct MacNowPlayingView: View {
                 observedWindowFullScreen = isFullScreen
                 // 宿主说已在全屏(播放页是窗口开始变全屏时装上的)而窗口还没标上:等它跟上,别扳回窗口版。
                 if hostIsFullScreen && !isFullScreen { return }
-                guard isFullScreen != isWindowFullScreen else { return }
-                isWindowFullScreen = isFullScreen
-                if isFullScreen {
-                    showsImmersiveStage = fullscreenPlayerEffect != .native
-                    showsMusicVideoStage = isMusicVideoExpected
-                } else {
-                    showsMusicVideoStage = false
-                }
-                musicVideoStageReturnsToFullScreenLayout = false
+                var nextState = fullScreenStageState
+                guard nextState.applyHostFullScreen(
+                    isFullScreen,
+                    effect: fullscreenPlayerEffect,
+                    isMusicVideoExpected: isMusicVideoExpected
+                ) else { return }
+                applyFullScreenStageState(nextState)
             }
         }
         .sheet(item: $commentPresentation) { presentation in
@@ -511,7 +515,9 @@ struct MacNowPlayingView: View {
         }
         .background {
             if !isImmersiveStageActive && !isMusicVideoStageActive {
-                MacNowPlayingTimeObserver { updateIndex(time: $0) }
+                MacNowPlayingTimeObserver(isRenderingVisible: isRenderingVisible) {
+                    updateIndex(time: $0)
+                }
             }
         }
         .onChange(of: lyricsFontScale) { _, _ in
@@ -546,25 +552,29 @@ struct MacNowPlayingView: View {
         // 其他窗口的全屏事件误触发本窗口的布局切换。
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
             guard (note.object as? NSWindow) === hostWindow else { return }
-            isWindowFullScreen = true
-            showsImmersiveStage = fullscreenPlayerEffect != .native
+            var nextState = fullScreenStageState
             // 正在放 MV 时进全屏(MV 上的全屏键、双击画面、⌃⌘F、底栏全屏键)就是要看画面。
-            showsMusicVideoStage = isMusicVideoExpected
-            musicVideoStageReturnsToFullScreenLayout = false
+            nextState.applyDidEnterFullScreen(
+                effect: fullscreenPlayerEffect,
+                isMusicVideoExpected: isMusicVideoExpected
+            )
+            applyFullScreenStageState(nextState)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { note in
             guard (note.object as? NSWindow) === hostWindow else { return }
-            showsNativeFullscreenEffectPicker = false
-            showsImmersiveStage = false
+            var nextState = fullScreenStageState
+            nextState.applyWillExitFullScreen()
+            applyFullScreenStageState(nextState)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
             guard (note.object as? NSWindow) === hostWindow else { return }
-            showsNativeFullscreenEffectPicker = false
-            isWindowFullScreen = false
-            showsImmersiveStage = false
-            // 退出动画期间画面还铺着,窗口回到原位以后才换回窗口版播放页。
-            showsMusicVideoStage = false
-            musicVideoStageReturnsToFullScreenLayout = false
+            var nextState = fullScreenStageState
+            nextState.applyDidExitFullScreen()
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                applyFullScreenStageState(nextState)
+            }
         }
         .onChange(of: fullscreenPlayerEffectRawValue) { _, rawValue in
             guard isWindowFullScreen else { return }
@@ -702,160 +712,21 @@ struct MacNowPlayingView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// 1.6 重设计后的 ambient backdrop — 由 ThemeService 的动态 accent (从封面提取)
-    /// 驱动多色斑模糊, 替代之前的 cover blur + ultraThinMaterial 组合, 让背景跟着
-    /// 当前歌曲色调走, 跟设计稿 AmbientBackdrop 视觉一致。
-    ///
-    /// 关键: 两种外观都先铺不透明底，避免 overlay 穿透到后面的详情页。深色延续
-    /// 高对比的 ambient backdrop；浅色用低饱和封面色斑叠在系统浅色背景上，而不是
-    /// 强制显示深色播放器。
+    /// 复用跨端 `NowPlayingAmbientBackdrop`，使 Mac 设置中的经典/网格渐变、鲜明网格、
+    /// 动效与低频律动、流动色彩、声音律动和背景图选项与 iOS 保持一致。
     private var backdrop: some View {
-        let strength = AppThemePreferences.normalizedAmbientStrength(preferences.ambientStrength)
-        let hasArtworkTheme = theme.hasArtworkAmbient
-        let usesIncreasedContrast = colorSchemeContrast == .increased
-        var lightOverlay = AmbientLightOverlayPolicy.resolve(
-            hasArtworkTheme: hasArtworkTheme,
-            usesIncreasedContrast: usesIncreasedContrast,
-            strength: strength
+        let isSurfaceVisible = !isImmersiveStageActive
+            && !isMusicVideoStageActive
+            && isRenderingVisible
+            && controlActiveState != .inactive
+        return NowPlayingAmbientBackdrop(
+            song: player.isLiveRadio ? nil : player.currentSong,
+            isPlaying: player.isPlaying,
+            isSurfaceVisible: isSurfaceVisible,
+            isSceneActive: scenePhase == .active && isRenderingVisible,
+            allowsImageLoading: true,
+            mode: PlayerBackdropSettingsStore.mode(for: player.currentSong, isLiveRadio: player.isLiveRadio)
         )
-        var primaryOpacity = (usesLightPlayerAppearance
-            ? (hasArtworkTheme ? 0.34 : 0.12)
-            : (hasArtworkTheme ? 0.74 : 0.32)) * strength
-        var secondaryOpacity = (usesLightPlayerAppearance
-            ? (hasArtworkTheme ? 0.22 : 0.08)
-            : (hasArtworkTheme ? 0.58 : 0.24)) * strength
-        // 浅色外观把氛围强度调过默认值:和手机一样往封面颜色上靠,封面色太深时停在文字还看得清的地方(#69)。
-        if usesLightPlayerAppearance, hasArtworkTheme,
-           PlayerBackdropSettingsStore.shared.effectiveSource != .liquid,
-           strength > AppThemePreferences.defaultAmbientStrength {
-            let defaultStrength = AppThemePreferences.defaultAmbientStrength
-            let defaultOverlay = AmbientLightOverlayPolicy.resolve(
-                hasArtworkTheme: true,
-                usesIncreasedContrast: usesIncreasedContrast,
-                strength: defaultStrength
-            )
-            let levels = NowPlayingLightAmbientPolicy.levels(
-                atDefault: NowPlayingLightAmbientLevels(
-                    primaryOpacity: 0.34 * defaultStrength,
-                    secondaryOpacity: 0.22 * defaultStrength,
-                    overlayTopOpacity: defaultOverlay.topOpacity,
-                    overlayBottomOpacity: defaultOverlay.bottomOpacity
-                ),
-                vivid: usesIncreasedContrast
-                    ? NowPlayingLightAmbientLevels(
-                        primaryOpacity: 0.56, secondaryOpacity: 0.40,
-                        overlayTopOpacity: 0.20, overlayBottomOpacity: 0.08
-                    )
-                    : NowPlayingLightAmbientLevels(
-                        primaryOpacity: 0.72, secondaryOpacity: 0.52,
-                        overlayTopOpacity: 0.06, overlayBottomOpacity: 0
-                    ),
-                strength: strength,
-                defaultStrength: defaultStrength,
-                primaryLuma: theme.artworkAccentLuma,
-                secondaryLuma: theme.artworkSecondaryLuma,
-                usesIncreasedContrast: usesIncreasedContrast
-            )
-            primaryOpacity = levels.primaryOpacity
-            secondaryOpacity = levels.secondaryOpacity
-            lightOverlay = AmbientLightOverlay(
-                topOpacity: levels.overlayTopOpacity,
-                bottomOpacity: levels.overlayBottomOpacity
-            )
-        }
-        let darkOverlay = NowPlayingAmbientLegibilityPolicy.darkOverlay(
-            paletteLuminance: theme.artworkLuminance,
-            primaryOpacity: primaryOpacity,
-            secondaryOpacity: secondaryOpacity,
-            usesIncreasedContrast: usesIncreasedContrast
-        )
-
-        return ZStack {
-            if PlayerBackdropSettingsStore.shared.effectiveSource == .liquid {
-                // 设置里选了「流动色彩」:换成几团跟着封面颜色缓缓流动的光(#189)。
-                LiquidArtworkBackdrop(
-                    palette: theme.liquidPalette,
-                    isLight: usesLightPlayerAppearance,
-                    strength: strength,
-                    isVisible: !isImmersiveStageActive && controlActiveState != .inactive,
-                    isSceneActive: scenePhase == .active,
-                    isPlaying: player.isPlaying
-                )
-            } else {
-                AdaptiveNowPlayingBackdrop(
-                    baseColor: usesLightPlayerAppearance ? PMColor.bg : PMColor.ambientDarkBase,
-                    primaryAccent: theme.accentColor,
-                    secondaryAccent: theme.secondaryAccent,
-                    darkAccent: theme.darkAccent,
-                    primaryOpacity: primaryOpacity,
-                    secondaryOpacity: secondaryOpacity,
-                    hasArtworkPalette: hasArtworkTheme,
-                    // 背景图铺满时色场被盖住，停掉它的动画时钟。
-                    isVisible: !isImmersiveStageActive && controlActiveState != .inactive
-                        && !PlayerBackdropResolver.shared.isShowingImage,
-                    isSceneActive: scenePhase == .active,
-                    isPlaying: player.isPlaying,
-                    paletteVibrancy: theme.artworkVibrancy,
-                    paletteLuminance: theme.artworkLuminance
-                )
-            }
-
-            if PlayerBackdropSettingsStore.shared.effectiveSource == .visualizer {
-                // 设置里选了「声音律动」:色场上再画一层跟着声音动的频谱、波形或星尘(#312)。
-                PlayerVisualizerBackdrop(
-                    style: PlayerBackdropSettingsStore.shared.settings.visualizerStyle,
-                    primary: theme.accentColor,
-                    secondary: theme.secondaryAccent,
-                    deep: theme.darkAccent,
-                    isLight: usesLightPlayerAppearance,
-                    strength: strength,
-                    isVisible: !isImmersiveStageActive && controlActiveState != .inactive,
-                    isSceneActive: scenePhase == .active
-                )
-            }
-
-            if usesLightPlayerAppearance {
-                LinearGradient(
-                    colors: [
-                        .white.opacity(lightOverlay.topOpacity),
-                        .white.opacity(lightOverlay.bottomOpacity)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            } else {
-                LinearGradient(
-                    stops: [
-                        .init(
-                            color: .black.opacity(darkOverlay.topOpacity),
-                            location: 0
-                        ),
-                        .init(
-                            color: .black.opacity(darkOverlay.middleOpacity),
-                            location: 0.55
-                        ),
-                        .init(
-                            color: .black.opacity(darkOverlay.bottomOpacity),
-                            location: 1
-                        )
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-
-            // 设置里选了封面模糊 / 专辑封底 / 自选图片时铺在色场上面。
-            PlayerBackdropImageHost(
-                song: player.isLiveRadio ? nil : player.currentSong,
-                isLight: usesLightPlayerAppearance,
-                strength: strength,
-                usesIncreasedContrast: colorSchemeContrast == .increased,
-                isSurfaceVisible: !isImmersiveStageActive && controlActiveState != .inactive
-                    && scenePhase == .active,
-                allowsLoading: true,
-                isPlaying: player.isPlaying
-            )
-        }
         .overlay(alignment: .leading) {
             if showsSidebar && !isWindowFullScreen {
                 // 侧栏这时带着封面色(`macSidebarFollowsPlayer`),左缘这道过渡从同一个颜色起笔。
@@ -869,7 +740,6 @@ struct MacNowPlayingView: View {
                     .accessibilityHidden(true)
             }
         }
-        .animation(.easeInOut(duration: 0.5), value: theme.colorID)
         // 色场接到窗口顶: 播放页开着时标题栏褪透明, 和侧栏一起从顶上铺下来(`MacTitleBarBackdrop`)。
         .macExtendsUnderTitleBar()
         .ignoresSafeArea()
@@ -891,8 +761,7 @@ struct MacNowPlayingView: View {
         let frameAlignment: Alignment = centered ? .center : .leading
         let textAlignment: TextAlignment = centered ? .center : .leading
 
-        return VStack(alignment: horizontalAlignment, spacing: isWindowFullScreen ? 32 : 18) {
-            Spacer(minLength: 0)
+        return VStack(alignment: horizontalAlignment, spacing: isWindowFullScreen ? 20 : 18) {
             ZStack {
                 RadialGradient(
                     colors: [theme.accentColor.opacity(0.36 * preferences.ambientStrength), .clear],
@@ -962,13 +831,14 @@ struct MacNowPlayingView: View {
                         animationRequiresPlayback: true,
                         isPlaying: player.isPlaying,
                         isAnimationVisible: !showsImmersiveStage
+                            && isRenderingVisible
                             && scenePhase == .active
                             && controlActiveState != .inactive
                     )
                     .artworkCrossfade()
                     .aspectRatio(1, contentMode: .fit)
                     .frame(width: coverSize, height: coverSize)
-                    .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: coverSize, cornerRadius: coverRadius, isAwake: player.isPlaying && !showsImmersiveStage && scenePhase == .active && controlActiveState != .inactive))
+                    .modifier(ArtworkCardStaticLook(subject: ArtworkCardGlowSubject(song: song, coverRevision: player.coverRevision), side: coverSize, cornerRadius: coverRadius, isAwake: player.isPlaying && !showsImmersiveStage && isRenderingVisible && scenePhase == .active && controlActiveState != .inactive))
                     .overlay(alignment: .bottom) {
                         MusicVideoPreparationBadge(songID: song.id)
                     }
@@ -1053,7 +923,7 @@ struct MacNowPlayingView: View {
             }
 
             if visibility.showsCoverTransport {
-                VStack(spacing: isWindowFullScreen ? 14 : 10) {
+                VStack(spacing: isWindowFullScreen ? 12 : 10) {
                     MacNowPlayingProgressRow(width: columnWidth, accent: theme.accentColor)
                     MacNowPlayingCoverTransport(
                         isFullScreen: isWindowFullScreen,
@@ -1070,8 +940,6 @@ struct MacNowPlayingView: View {
                 .frame(width: columnWidth)
                 .pmFadeTransition()
             }
-
-            Spacer(minLength: 0)
         }
     }
 
@@ -1089,7 +957,7 @@ struct MacNowPlayingView: View {
         width: CGFloat,
         showsRemainingLabel: Bool
     ) -> some View {
-        VStack(alignment: alignment, spacing: isWindowFullScreen ? 18 : 12) {
+        VStack(alignment: alignment, spacing: isWindowFullScreen ? 14 : 12) {
             SpokenWordPlayerHeading(
                 palette: spokenWordPalette,
                 titleFont: .system(size: isWindowFullScreen ? 48 : 30),
@@ -1261,7 +1129,7 @@ struct MacNowPlayingView: View {
                 )
             }
             .onChange(of: lyricsScrollAnchor) { _, new in
-                guard Date().timeIntervalSince(lastManualLyricsScroll) >= Self.manualLyricsScrollGracePeriod else { return }
+                guard !isManuallyBrowsingLyrics else { return }
                 scrollLyrics(to: new, proxy: proxy, animated: true)
             }
             // A macOS trackpad/mouse wheel scroll is not guaranteed to produce
@@ -1298,6 +1166,7 @@ struct MacNowPlayingView: View {
             .onDisappear {
                 lyricsAutoFollowTask?.cancel()
                 lyricsHeaderActivity.setHoldingInteraction(false)
+                isManuallyBrowsingLyrics = false
             }
         }
         .onContinuousHover { phase in
@@ -1419,6 +1288,9 @@ struct MacNowPlayingView: View {
             guard !Task.isCancelled,
                   Date().timeIntervalSince(lastManualLyricsScroll) >= Self.manualLyricsScrollGracePeriod else { return }
             lyricsHeaderActivity.setHoldingInteraction(false)
+            withAnimation(.smooth(duration: Self.lyricsTransitionDuration, extraBounce: 0)) {
+                isManuallyBrowsingLyrics = false
+            }
             scrollLyrics(to: lyricsScrollAnchor, proxy: proxy, animated: true)
         }
     }
@@ -1427,10 +1299,18 @@ struct MacNowPlayingView: View {
         lyricsAutoFollowTask?.cancel()
         lyricsHeaderActivity.setHoldingInteraction(true)
         lastManualLyricsScroll = Date()
+        if !isManuallyBrowsingLyrics {
+            withAnimation(.easeOut(duration: 0.2)) {
+                isManuallyBrowsingLyrics = true
+            }
+        }
     }
 
     private func endManualLyricsBrowsing(proxy: ScrollViewProxy) {
         lastManualLyricsScroll = Date()
+        if !isManuallyBrowsingLyrics {
+            isManuallyBrowsingLyrics = true
+        }
         scheduleLyricsAutoFollow(proxy: proxy)
     }
 
@@ -1534,6 +1414,7 @@ struct MacNowPlayingView: View {
         return LyricInterludeDots(
             isActive: isActive,
             isPlaying: player.isPlaying,
+            isSceneActive: isRenderingVisible && scenePhase == .active,
             phase: {
                 LyricPlaybackPositionPolicy.phase(
                     of: window,
@@ -1654,11 +1535,15 @@ struct MacNowPlayingView: View {
             }
         }
         .opacity(opacity)
-        .blur(radius: LyricDepthEffectPolicy.blurRadius(
-            forRow: index, activeRow: currentIndex,
-            isEnabled: activeInterludeAnchor != nil && blursInactiveLyrics && !reduceLyricsTransparency
-                && Date().timeIntervalSince(lastManualLyricsScroll) >= Self.manualLyricsScrollGracePeriod,
-            isSynchronized: line.isSynchronized, interludeActive: activeInterludeAnchor != nil
+        .blur(radius: MacNowPlayingLyricsBlurPolicy.blurRadius(
+            forRow: index,
+            currentIndex: currentIndex,
+            isActive: isActive,
+            blursInactiveLyrics: blursInactiveLyrics,
+            reduceTransparency: reduceLyricsTransparency,
+            isManuallyBrowsing: isManuallyBrowsingLyrics,
+            isSynchronized: line.isSynchronized,
+            interludeActive: activeInterludeAnchor != nil
         ))
         .frame(minHeight: scaledSize * 1.3, alignment: frameAlignment)
         .scaleEffect(visualScale, anchor: side.scaleAnchor)
@@ -1701,7 +1586,7 @@ struct MacNowPlayingView: View {
                         textAlignment: textAlignment,
                         writingDirection: lyricsWritingDirection,
                         timeAt: { date in player.interpolatedTime(at: date) },
-                        isPlaybackActive: player.isPlaybackActive,
+                        isPlaybackActive: player.isPlaybackActive && isRenderingVisible,
                         isAnimationEnabled: isActive,
                         animatesSyllableBounce: false,
                         isolatesAnimatedProgressFromLayout: true,
@@ -1744,7 +1629,7 @@ struct MacNowPlayingView: View {
                 textAlignment: textAlignment,
                 writingDirection: lyricsWritingDirection,
                 timeAt: { date in player.interpolatedTime(at: date) },
-                isPlaybackActive: player.isPlaybackActive,
+                isPlaybackActive: player.isPlaybackActive && isRenderingVisible,
                 isAnimationEnabled: isActive,
                 animatesSyllableBounce: false,
                 isolatesAnimatedProgressFromLayout: true,
@@ -1907,26 +1792,37 @@ struct MacNowPlayingView: View {
         }
     }
 
+    private var fullScreenStageState: MacNowPlayingFullScreenStageState {
+        MacNowPlayingFullScreenStageState(
+            isWindowFullScreen: isWindowFullScreen,
+            showsImmersiveStage: showsImmersiveStage,
+            showsMusicVideoStage: showsMusicVideoStage,
+            musicVideoStageReturnsToFullScreenLayout: musicVideoStageReturnsToFullScreenLayout,
+            showsNativeFullscreenEffectPicker: showsNativeFullscreenEffectPicker
+        )
+    }
+
+    private func applyFullScreenStageState(_ state: MacNowPlayingFullScreenStageState) {
+        isWindowFullScreen = state.isWindowFullScreen
+        showsImmersiveStage = state.showsImmersiveStage
+        showsMusicVideoStage = state.showsMusicVideoStage
+        musicVideoStageReturnsToFullScreenLayout = state.musicVideoStageReturnsToFullScreenLayout
+        showsNativeFullscreenEffectPicker = state.showsNativeFullscreenEffectPicker
+    }
+
     /// 跟上宿主为全屏播放提前翻转的全屏状态(见 `hostIsFullScreen`)。不带动画:换版式和窗口的
-    /// 全屏过渡是同一件事,沉浸层再淡入淡出一遍就成了两段。
+    /// 全屏过渡是同一件事,沉浸层与 MV 舞台随宿主壳层同步撤下,不在过渡期错位或闪回双栏。
     private func followHostFullScreen(_ isFullScreen: Bool) {
-        guard isFullScreen != isWindowFullScreen else { return }
-        // 全屏 MV 退出时照旧等窗口回到原位再换(`didExitFullScreen`):过渡里画面还铺着。
-        if !isFullScreen, isMusicVideoStageActive { return }
+        var nextState = fullScreenStageState
+        guard nextState.applyHostFullScreen(
+            isFullScreen,
+            effect: fullscreenPlayerEffect,
+            isMusicVideoExpected: isMusicVideoExpected
+        ) else { return }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            isWindowFullScreen = isFullScreen
-            showsNativeFullscreenEffectPicker = false
-            if isFullScreen {
-                showsImmersiveStage = fullscreenPlayerEffect != .native
-                // 正在放 MV 时进全屏播放,铺的就是画面。
-                showsMusicVideoStage = isMusicVideoExpected
-            } else {
-                showsImmersiveStage = false
-                showsMusicVideoStage = false
-            }
-            musicVideoStageReturnsToFullScreenLayout = false
+            applyFullScreenStageState(nextState)
         }
     }
 
@@ -1953,27 +1849,31 @@ struct MacNowPlayingView: View {
     }
 
     /// MV 上的全屏键、双击画面:画面铺满整屏。已经在全屏双栏里就直接换成 MV 这一层;
-    /// 窗口版就让主窗口进系统全屏,进去以后(`didEnterFullScreen`)看到正在放 MV 再换上这一层。
-    /// 退出走系统全屏的退出,窗口大小、位置、侧栏和播放页都由原来那套恢复。
+    /// 窗口版优先走宿主 `onEnterFullScreen?(nil)` 收起侧栏/队列/推荐并保存返回状态。
     private func enterMusicVideoFullScreen() {
-        showsNativeFullscreenEffectPicker = false
-        plog("MV fullscreen request windowFull=\(isWindowFullScreen) host=\(hostWindow == nil ? "nil" : "ok")")
-        if isWindowFullScreen {
-            musicVideoStageReturnsToFullScreenLayout = true
-            showsMusicVideoStage = true
+        var nextState = fullScreenStageState
+        let action = nextState.requestMusicVideoFullScreen(hasHostFullScreenHandler: onEnterFullScreen != nil)
+        applyFullScreenStageState(nextState)
+        plog("MV fullscreen request windowFull=\(isWindowFullScreen) action=\(action) host=\(hostWindow == nil ? "nil" : "ok")")
+        switch action {
+        case .showInCurrentFullScreen:
             return
-        }
-        guard let window = hostWindow else {
-            PrimuseAppDelegate.shared?.toggleFullScreenPlayer()
+        case .routeToHostFullScreen:
+            onEnterFullScreen?(nil)
             return
+        case .fallbackToggleWindowFullScreen:
+            guard let window = hostWindow else {
+                PrimuseAppDelegate.shared?.toggleFullScreenPlayer()
+                return
+            }
+            // 以前这里直接 `toggleFullScreen`,没补 `.fullScreenPrimary`:SwiftUI 的 WindowGroup 不带它时
+            // 这一下静默无效,按了没反应。正在进全屏的过渡里也别再切一次,那会直接退回去。
+            if !window.collectionBehavior.contains(.fullScreenPrimary) {
+                window.collectionBehavior.insert(.fullScreenPrimary)
+            }
+            guard !window.styleMask.contains(.fullScreen) else { return }
+            window.toggleFullScreen(nil)
         }
-        // 以前这里直接 `toggleFullScreen`,没补 `.fullScreenPrimary`:SwiftUI 的 WindowGroup 不带它时
-        // 这一下静默无效,按了没反应。正在进全屏的过渡里也别再切一次,那会直接退回去。
-        if !window.collectionBehavior.contains(.fullScreenPrimary) {
-            window.collectionBehavior.insert(.fullScreenPrimary)
-        }
-        guard !window.styleMask.contains(.fullScreen) else { return }
-        window.toggleFullScreen(nil)
     }
 
     /// 全屏 MV 的退出键、Esc、双击画面:从全屏双栏点进来的回到双栏;从窗口进来的退出系统全屏、
@@ -2099,7 +1999,10 @@ struct MacNowPlayingView: View {
             playbackTime: player.interpolatedTime(),
             isPlaying: player.isPlaying
         )
-        if merged != romanizedLyrics { romanizedLyrics = merged }
+        if merged != romanizedLyrics {
+            romanizedLyrics = merged
+            romanizedLyricsRevision &+= 1
+        }
         if shouldSimulate, let song = player.currentSong {
             let capturedSourceManager = sourceManager
             alignmentService.alignIfNeeded(
@@ -2187,6 +2090,12 @@ struct MacNowPlayingView: View {
 
     private func seekToLyricLine(_ line: LyricLine) {
         guard canSeekToLyricLine(line) else { return }
+        lyricsAutoFollowTask?.cancel()
+        lyricsHeaderActivity.setHoldingInteraction(false)
+        lastManualLyricsScroll = .distantPast
+        if isManuallyBrowsingLyrics {
+            isManuallyBrowsingLyrics = false
+        }
         player.seekToTappedLine(at: line.timestamp)
     }
 
@@ -2198,47 +2107,6 @@ struct MacNowPlayingView: View {
     }
 
     // 删除歌曲流程已移到 PlayerMoreMenu,这里不再保留 deleteCurrentSong。
-}
-
-@MainActor
-private struct MacNowPlayingTimeObserver: View {
-    @Environment(AudioPlayerService.self) private var player
-    @State private var isRenderingVisible = true
-    let onTimeChange: @MainActor (TimeInterval) -> Void
-
-    private var shouldPoll: Bool {
-        player.isPlaying && player.currentSong != nil && isRenderingVisible
-    }
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onRenderingVisibilityChange { isRenderingVisible = $0 }
-            .task(id: shouldPoll) {
-                onTimeChange(player.interpolatedTime())
-                guard shouldPoll else { return }
-                await observePlaybackTime()
-            }
-            .onChange(of: player.currentTime) { _, _ in
-                if !shouldPoll {
-                    onTimeChange(player.interpolatedTime())
-                }
-            }
-            .onChange(of: player.currentSong?.id) { _, _ in
-                onTimeChange(player.interpolatedTime())
-            }
-    }
-
-    private func observePlaybackTime() async {
-        while !Task.isCancelled {
-            onTimeChange(player.interpolatedTime())
-            do {
-                try await Task.sleep(for: .milliseconds(100))
-            } catch {
-                return
-            }
-        }
-    }
 }
 
 /// 全屏 MV:画面按原比例铺满整屏,比例对不上的地方留黑边(播放图层 `.resizeAspect` 自己留)。

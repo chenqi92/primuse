@@ -68,7 +68,8 @@ public enum MacNowPlayingControlsPolicy {
     }
 
     /// 左栏封面的正方形边长。默认窗口高度（820pt）下保持 380pt 不变；
-    /// 窗口拉矮且左栏挂着内联进度与传输控制时按剩余高度收缩封面，避免将底部传输按钮挤出可视区。
+    /// 窗口拉矮或 13"/14" 全屏双栏且左栏挂着内联进度与传输控制时按真实垂直开销收缩封面，
+    /// 避免将封面顶部或底部传输按钮挤出可视区。
     public static func coverSide(
         surfaceHeight: CGFloat,
         isWindowFullScreen: Bool,
@@ -76,7 +77,8 @@ public enum MacNowPlayingControlsPolicy {
     ) -> CGFloat {
         if isWindowFullScreen {
             guard surfaceHeight > 0 else { return 520 }
-            return min(520, max(280, (surfaceHeight - 360).rounded(.down)))
+            let reservedHeight: CGFloat = showsCoverTransport ? 540 : 440
+            return min(520, max(240, (surfaceHeight - reservedHeight).rounded(.down)))
         }
         guard surfaceHeight > 0 else { return 380 }
         let reservedHeight: CGFloat = showsCoverTransport ? 372 : 270

@@ -10,6 +10,8 @@ import PrimuseKit
 struct MacImmersivePlayerView: View {
     /// 已经由常规播放页加载好的带时间戳歌词，沉浸态继续沿用同一份数据。
     let lyrics: [LyricLine]
+    /// 歌词修订号（随歌词变更单调递增），避免在 `body` 内对整份歌词数组做 O(N) 哈希。
+    var lyricsRevision: UInt = 0
     var showsSimulatedWordTiming = false
     var companionTracks: LyricBundledTranslationPolicy.Tracks = []; var trackCatalog: LyricTrackCatalog = .empty
     /// 翻译任务给出的译文（按行 id），和常规播放页同一份。
@@ -21,6 +23,7 @@ struct MacImmersivePlayerView: View {
     /// 上边界只剩半截，底栏被推到 Dock 底下，而且回到常规全屏也不会自己复原。
     /// 只有把这份视图当成窗口根内容用时（截图取证那条路径）才需要自己忽略。
     var ignoresWindowSafeArea = true
+    var isQueueShown = false
     /// 退出 macOS 全屏
     var onExitFullScreen: () -> Void
     var onToggleQueue: () -> Void
@@ -76,7 +79,8 @@ struct MacImmersivePlayerView: View {
     @State private var restDriftStep = 0
     @State private var restDriftTask: Task<Void, Never>?
     @State private var showsEffectPicker = false
-    @State private var scrubPreview: TimeInterval?
+    @State private var isScrubbing = false
+    @State private var escapeGate = MacImmersiveEscapeGate()
     @State private var activeLyricIndex: Int?
     /// 对唱两人时间重叠时同时在唱的几行(`activeLyricIndex` 是其中最早开口的那一行);只有一行在唱时为 nil。
     @State private var concurrentLyricRows: LyricActiveRows?
@@ -354,16 +358,17 @@ struct MacImmersivePlayerView: View {
             handleKeyPress(press)
         }
         .onExitCommand {
-            // 卡拉 OK 舞台的收起键也认 Esc;焦点落在别处时由这里兜住。第二下 Esc 才退出全屏。
-            if showsKaraoke {
-                leaveKaraoke()
-            } else if showsEffectPicker {
-                closeEffectPicker()
-            } else if presentationEffect == .albumFlow, flowBrowser.isBrowsing {
-                // 封面流里停在别的唱片上：第一下回到正在播的那张。
-                flowBrowser.returnToPlaying()
-            } else {
-                beginExitFullScreen()
+            handleEscapeCommand()
+        }
+        .background {
+            // 控件淡出（showsChrome == false）或焦点落到面板外后，仍常驻一条 `.cancelAction`
+            // 兜底，确保 Esc 永远不会失灵；效果面板和卡拉 OK 自带 `.cancelAction` 时让位。
+            if isRenderingActive && !showsKaraoke && !showsEffectPicker {
+                Button(action: handleEscapeCommand) { EmptyView() }
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -378,16 +383,27 @@ struct MacImmersivePlayerView: View {
         .onRenderingVisibilityChange { visible in
             isWindowVisible = visible
             updateVisualizer(for: presentationEffect)
-            if visible {
-                scheduleChromeHide()
-                scheduleLowPower()
-            } else {
+            switch MacImmersiveVisibilityPowerAction.resolve(
+                visible: visible,
+                isStageReady: isStageReady,
+                isLowPower: isLowPower
+            ) {
+            case .cancelAllTasks:
                 chromeTask?.cancel()
                 idleTask?.cancel()
+                restDriftTask?.cancel()
+                restDriftTask = nil
+            case .restartRestDriftOnly:
+                startRestDriftLoopIfNeeded()
+            case .scheduleChromeAndLowPower:
+                scheduleChromeHide()
+                scheduleLowPower()
+            case .waitForStageReady:
+                break
             }
         }
         .task(id: isRenderingActive) { @MainActor in
-            guard isRenderingActive else { return }
+            guard isRenderingActive, !isStageReady else { return }
             // 先让系统全屏切换完成首轮布局，再挂载包含大图、Canvas 和模糊的
             // 沉浸场景；避免同一帧里同时争用主线程与 GPU。
             await Task.yield()
@@ -399,8 +415,12 @@ struct MacImmersivePlayerView: View {
             transaction.animation = nil
             withTransaction(transaction) { isStageReady = true }
             updateVisualizer(for: presentationEffect)
-            scheduleChromeHide()
-            scheduleLowPower()
+            if isLowPower {
+                startRestDriftLoopIfNeeded()
+            } else {
+                scheduleChromeHide()
+                scheduleLowPower()
+            }
         }
         .task(id: discFaceSongID) {
             guard let songID = discFaceSongID, let song = library.song(id: songID) else {
@@ -413,6 +433,13 @@ struct MacImmersivePlayerView: View {
         }
         .task(id: lyricObservationIdentity) {
             await observeLyricPlayback()
+        }
+        .background {
+            if !player.isPlaying && isRenderingActive {
+                MacImmersivePausedLyricObserver {
+                    updateLyricPlaybackPosition()
+                }
+            }
         }
     }
 
@@ -492,6 +519,17 @@ struct MacImmersivePlayerView: View {
                 showsChrome = true
             } else {
                 revealChrome()
+                restoreKeyFocusIfEligible()
+            }
+        }
+        .onChange(of: isQueueShown) { _, shown in
+            if !shown {
+                restoreKeyFocusIfEligible()
+            }
+        }
+        .onChange(of: showsChrome) { _, shown in
+            if !shown {
+                restoreKeyFocusIfEligible()
             }
         }
         .onChange(of: voiceOverEnabled) { _, enabled in
@@ -707,7 +745,6 @@ struct MacImmersivePlayerView: View {
                 }
                 .buttonStyle(.plain)
                 .pmPointingHand()
-                .keyboardShortcut(showsEffectPicker || showsKaraoke ? nil : .cancelAction)
                 .help(Text("exit_full_screen"))
                 .accessibilityLabel(Text("exit_full_screen"))
             }
@@ -772,16 +809,13 @@ struct MacImmersivePlayerView: View {
         case .spectrum:
             HStack(spacing: metrics.s(20)) {
                 transportStrip
-                Text(player.currentTime.formattedDuration)
-                    .font(.system(size: metrics.s(12), design: .monospaced))
-                    .foregroundStyle(chromeInk.opacity(0.48))
-                MacImmersiveScrubber(accent: seekTint, ink: chromeInk) { fraction in
-                    revealChrome()
-                    player.seek(to: fraction * player.duration)
-                }
-                Text(player.duration.formattedDuration)
-                    .font(.system(size: metrics.s(12), design: .monospaced))
-                    .foregroundStyle(chromeInk.opacity(0.48))
+                MacImmersiveProgressRow(
+                    style: .inlineSpectrum(fontSize: metrics.s(12), spacing: metrics.s(20)),
+                    accent: seekTint,
+                    ink: chromeInk,
+                    onScrubbingChange: handleScrubbingChange,
+                    onInteraction: revealChrome
+                )
                 if showsPlayerVolumeBar {
                     volumeControl
                 }
@@ -830,21 +864,17 @@ struct MacImmersivePlayerView: View {
                     }
                 }
 
-                Text((scrubPreview ?? player.currentTime).formattedDuration)
-                    .font(.system(size: metrics.s(11), weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(chromeInk.opacity(0.52))
-
-                MacImmersiveScrubber(accent: seekTint, ink: chromeInk) { fraction in
-                    revealChrome()
-                    player.seek(to: fraction * player.duration)
-                }
-                .frame(minWidth: metrics.s(120))
-
-                Text(player.duration.formattedDuration)
-                    .font(.system(size: metrics.s(11), weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(chromeInk.opacity(0.52))
+                MacImmersiveProgressRow(
+                    style: .inlineShowcase(
+                        fontSize: metrics.s(11),
+                        spacing: metrics.s(16),
+                        minScrubberWidth: metrics.s(120)
+                    ),
+                    accent: seekTint,
+                    ink: chromeInk,
+                    onScrubbingChange: handleScrubbingChange,
+                    onInteraction: revealChrome
+                )
 
                 if showsLikeButton || canOpenKaraoke {
                     HStack(spacing: metrics.s(10)) {
@@ -1161,32 +1191,46 @@ struct MacImmersivePlayerView: View {
         pmWithAnimation(.panel) {
             showsEffectPicker = false
         }
+        restoreKeyFocusIfEligible()
+    }
+
+    private func restoreKeyFocusIfEligible() {
+        guard isRenderingActive, !showsEffectPicker, !showsKaraoke, !isQueueShown else { return }
+        acceptsKeyInput = true
+    }
+
+    private func handleEscapeCommand() {
+        guard escapeGate.claim() else { return }
+        // 卡拉 OK 舞台的收起键也认 Esc;焦点落在别处时由这里兜住。第二下 Esc 才退出全屏。
+        if showsKaraoke {
+            leaveKaraoke()
+        } else if showsEffectPicker {
+            closeEffectPicker()
+        } else if presentationEffect == .albumFlow, flowBrowser.isBrowsing {
+            // 封面流里停在别的唱片上：第一下回到正在播的那张。
+            flowBrowser.returnToPlaying()
+        } else {
+            beginExitFullScreen()
+        }
+    }
+
+    private func handleScrubbingChange(_ scrubbing: Bool) {
+        guard isScrubbing != scrubbing else { return }
+        isScrubbing = scrubbing
+        if !scrubbing {
+            scheduleChromeHide()
+            scheduleLowPower()
+        }
     }
 
     private var seekBar: some View {
-        VStack(spacing: 0) {
-            ProgressSlider(
-                value: player.currentTime,
-                total: player.duration,
-                interactionID: player.currentSong?.id,
-                fillTint: seekTint,
-                onPreview: {
-                    scrubPreview = $0
-                    revealChrome()
-                },
-                onSeek: {
-                    revealChrome()
-                    player.seek(to: $0)
-                }
-            )
-            HStack {
-                Text((scrubPreview ?? player.currentTime).formattedDuration)
-                Spacer()
-                Text(player.duration.formattedDuration)
-            }
-            .font(.system(size: 12, weight: .medium, design: .monospaced))
-            .foregroundStyle(chromeInk.opacity(0.45))
-        }
+        MacImmersiveProgressRow(
+            style: .stacked,
+            accent: seekTint,
+            ink: chromeInk,
+            onScrubbingChange: handleScrubbingChange,
+            onInteraction: revealChrome
+        )
     }
 
     private var transportStrip: some View {
@@ -1535,8 +1579,14 @@ struct MacImmersivePlayerView: View {
         return lyrics[index + 1].text
     }
 
-    private var lyricObservationIdentity: String {
-        "\(player.currentSong?.id ?? "")|\(lyrics.hashValue)|\(isRenderingActive)|\(player.isPlaying)"
+    private var lyricObservationIdentity: MacImmersiveLyricObservationIdentity {
+        MacImmersiveLyricObservationIdentity(
+            songID: player.currentSong?.id,
+            lyricsRevision: lyricsRevision,
+            lyrics: lyrics,
+            isRenderingActive: isRenderingActive,
+            isPlaying: player.isPlaying
+        )
     }
 
     private var lyricPlaybackTime: TimeInterval {
@@ -1544,6 +1594,41 @@ struct MacImmersivePlayerView: View {
         if usesDemoEvidenceContent { return ImmersiveEvidenceClock.now }
         #endif
         return player.interpolatedTime()
+    }
+
+    private var lyricLookahead: TimeInterval {
+        lyrics.contains { $0.isWordLevel }
+            ? Self.wordLevelLineLookahead
+            : Self.lineLevelLookahead
+    }
+
+    @MainActor
+    private func updateLyricPlaybackPosition(lookahead: TimeInterval? = nil) {
+        guard isRenderingActive, hasSynchronizedLyrics else { return }
+        let playbackTime = lyricPlaybackTime
+        let resolvedLookahead = lookahead ?? lyricLookahead
+        // 对唱两人同时在唱时停在最早开口的那一行,另一行一起亮着。
+        let rows = LyricConcurrentVoicePolicy.activeRows(
+            in: lyrics,
+            at: playbackTime,
+            lookahead: resolvedLookahead
+        )
+        let index = rows?.anchor
+        let concurrent = rows?.isConcurrent == true ? rows : nil
+        let isInterlude: Bool
+        if lyricsMotionEnabled,
+           let index,
+           lyrics.indices.contains(index) {
+            let line = lyrics[index]
+            let estimatedEnd = line.syllables?.last?.end ?? (line.timestamp + 3.5)
+            isInterlude = playbackTime - estimatedEnd > 6
+        } else {
+            isInterlude = false
+        }
+
+        if activeLyricIndex != index { activeLyricIndex = index }
+        if concurrentLyricRows != concurrent { concurrentLyricRows = concurrent }
+        if lyricInterlude != isInterlude { lyricInterlude = isInterlude }
     }
 
     @MainActor
@@ -1554,34 +1639,10 @@ struct MacImmersivePlayerView: View {
         lyricInterlude = false
         guard hasSynchronizedLyrics else { return }
 
-        let lookahead = lyrics.contains { $0.isWordLevel }
-            ? Self.wordLevelLineLookahead
-            : Self.lineLevelLookahead
+        let lookahead = lyricLookahead
         while !Task.isCancelled {
             guard isRenderingActive else { return }
-            let playbackTime = lyricPlaybackTime
-            // 对唱两人同时在唱时停在最早开口的那一行,另一行一起亮着。
-            let rows = LyricConcurrentVoicePolicy.activeRows(
-                in: lyrics,
-                at: playbackTime,
-                lookahead: lookahead
-            )
-            let index = rows?.anchor
-            let concurrent = rows?.isConcurrent == true ? rows : nil
-            let isInterlude: Bool
-            if lyricsMotionEnabled,
-               let index,
-               lyrics.indices.contains(index) {
-                let line = lyrics[index]
-                let estimatedEnd = line.syllables?.last?.end ?? (line.timestamp + 3.5)
-                isInterlude = playbackTime - estimatedEnd > 6
-            } else {
-                isInterlude = false
-            }
-
-            if activeLyricIndex != index { activeLyricIndex = index }
-            if concurrentLyricRows != concurrent { concurrentLyricRows = concurrent }
-            if lyricInterlude != isInterlude { lyricInterlude = isInterlude }
+            updateLyricPlaybackPosition(lookahead: lookahead)
 
             #if DEBUG
             let keepsPolling = visualActivityPolicy.shouldPollLyrics
@@ -1828,6 +1889,7 @@ struct MacImmersivePlayerView: View {
         chromeTask?.cancel()
         idleTask?.cancel()
         restDriftTask?.cancel()
+        restDriftTask = nil
         visualizerRetryTask?.cancel()
         visualizerRetryTask = nil
         visualizer.release(owner: visualizerOwnerID)
@@ -1881,6 +1943,7 @@ struct MacImmersivePlayerView: View {
             return
         }
         guard isRenderingActive,
+              !isLowPower,
               !voiceOverEnabled,
               !showsKaraoke,
               let musicDelay = ImmersiveIdlePowerPolicy.delayToNextStage(from: .awake, restsEarly: false) else { return }
@@ -1896,8 +1959,9 @@ struct MacImmersivePlayerView: View {
                   !ScreenIdleHoldController.shared.keepsImmersivePresentationAwake,
                   isRenderingActive,
                   isStageReady,
+                  !isLowPower,
                   !voiceOverEnabled,
-                  scrubPreview == nil,
+                  !isScrubbing,
                   !showsEffectPicker,
                   !showsKaraoke else { return }
             enterLowPower()
@@ -1911,9 +1975,14 @@ struct MacImmersivePlayerView: View {
             isLowPower = true
         }
         updateVisualizer(for: presentationEffect)
-        restDriftTask?.cancel()
         restDriftStep = 0
-        guard !reduceMotion else { return }
+        startRestDriftLoopIfNeeded()
+    }
+
+    private func startRestDriftLoopIfNeeded() {
+        restDriftTask?.cancel()
+        restDriftTask = nil
+        guard isLowPower, isRenderingActive, !reduceMotion else { return }
         // 防烧屏：隔一阵挪一小步，挪的那几秒缓缓过去，其余时间不重画。
         restDriftTask = Task { @MainActor in
             while !Task.isCancelled {
@@ -1922,7 +1991,7 @@ struct MacImmersivePlayerView: View {
                 } catch {
                     return
                 }
-                guard !Task.isCancelled, isLowPower else { return }
+                guard !Task.isCancelled, isLowPower, isRenderingActive else { return }
                 withAnimation(.easeInOut(duration: ImmersiveIdlePowerPolicy.driftStepDuration)) {
                     restDriftStep += 1
                 }
@@ -1933,6 +2002,7 @@ struct MacImmersivePlayerView: View {
     private func exitLowPower() {
         guard isLowPower else { return }
         restDriftTask?.cancel()
+        restDriftTask = nil
         withAnimation(.easeInOut(duration: 0.35)) {
             isLowPower = false
             restDriftStep = 0
@@ -2102,7 +2172,7 @@ struct MacImmersivePlayerView: View {
               isStageReady,
               player.isPlaying,
               !voiceOverEnabled,
-              scrubPreview == nil,
+              !isScrubbing,
               !showsEffectPicker else { return }
         chromeTask = Task { @MainActor in
             do {
@@ -2114,113 +2184,10 @@ struct MacImmersivePlayerView: View {
                   isRenderingActive,
                   player.isPlaying,
                   !voiceOverEnabled,
-                  scrubPreview == nil,
+                  !isScrubbing,
                   !showsEffectPicker else { return }
             withAnimation(.easeInOut(duration: 0.26)) { showsChrome = false }
         }
-    }
-}
-
-/// 可点击 / 拖动定位的进度条。松手时把 0...1 比例回调出去做 seek。
-private struct MacImmersiveScrubber: View {
-    let accent: Color
-    /// 轨道与滑块描边的颜色：浅色画面上换成深色墨，不然白轨道看不见。
-    var ink: Color = ImmersiveStagePalette.text
-    let onSeek: (Double) -> Void
-
-    @Environment(AudioPlayerService.self) private var player
-    @State private var dragFraction: Double?
-
-    var body: some View {
-        GeometryReader { proxy in
-            let width = max(1, proxy.size.width)
-            let fraction = dragFraction ?? playbackFraction
-            let fillWidth = width * fraction
-
-            ZStack(alignment: .leading) {
-                Capsule().fill(ink.opacity(0.18)).frame(height: 4)
-                Capsule().fill(accent).frame(width: max(4, fillWidth), height: 4)
-                Circle()
-                    .fill(.white)
-                    .overlay { Circle().strokeBorder(ink.opacity(0.22), lineWidth: 0.75) }
-                    .frame(width: 12, height: 12)
-                    .shadow(color: accent.opacity(0.4), radius: 6)
-                    .offset(x: min(max(0, fillWidth - 6), width - 12))
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        dragFraction = min(1, max(0, value.location.x / width))
-                    }
-                    .onEnded { value in
-                        let fraction = min(1, max(0, value.location.x / width))
-                        dragFraction = nil
-                        onSeek(fraction)
-                    }
-            )
-        }
-        .frame(height: 16)
-        .allowsHitTesting(player.duration > 0)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("desktop_lyrics_island_progress"))
-        .accessibilityValue(Text(verbatim: "\(player.currentTime.formattedDuration) / \(player.duration.formattedDuration)"))
-        .accessibilityAdjustableAction { direction in
-            guard player.duration > 0 else { return }
-            let delta: TimeInterval = direction == .increment ? 10 : -10
-            let target = min(player.duration, max(0, player.currentTime + delta))
-            onSeek(target / player.duration)
-        }
-    }
-
-    private var playbackFraction: Double {
-        guard player.duration > 0 else { return 0 }
-        return min(1, max(0, player.currentTime / player.duration))
-    }
-}
-
-/// Scopes the large library array observation to an inert zero-size child.
-/// Metadata-only publications no longer invalidate the full immersive root.
-/// 封面流两侧跟着播放队列走。只在这一层读队列的几个修订号，队列变了才叫一次刷新，
-/// 沉浸页本身不因为队列里的每次改动重算。
-private struct MacImmersiveQueueObserver: View {
-    @Environment(AudioPlayerService.self) private var player
-    let onChange: () -> Void
-
-    private var revision: [Int] {
-        [
-            player.queueGeneration,
-            player.queueEntries.count,
-            player.currentIndex,
-            player.shuffleEnabled ? 1 : 0,
-            player.shufflePosition,
-        ]
-    }
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: revision) { _, _ in onChange() }
-    }
-}
-
-private struct MacImmersiveLibraryCountObserver: View {
-    @Environment(MusicLibrary.self) private var library
-    let onCountChange: () -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: libraryCountToken) { _, _ in onCountChange() }
-    }
-
-    /// 曲库首数变了就变:目录可读时跟目录的成员修订号,否则用曲库总首数。
-    private var libraryCountToken: String {
-        if let host = library.catalogHost, host.revisions.isReadable {
-            return "catalog-\(host.revisions.membership)"
-        }
-        return "count-\(library.totalSongCount)"
     }
 }
 
