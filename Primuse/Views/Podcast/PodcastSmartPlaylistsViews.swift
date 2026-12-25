@@ -167,67 +167,14 @@ struct PodcastSmartPlaylistDetailView: View {
 
     var body: some View {
         Group {
-            if let playlist = playlistStore.playlist(id: playlistID) {
-                let summary = playlistStore.summary(for: playlistID)
-                let entries = playlistStore.resolvedEntries(for: playlistID)
-                List {
-                    #if os(macOS)
-                    PodcastInlineBackButton()
-                        .listRowSeparator(.hidden)
-                    #endif
-                    Section {
-                        header(playlist, entries: entries, summary: summary)
-                            .listRowSeparator(.hidden)
-                    }
-                    if entries.isEmpty {
-                        Text("podcast_no_matching_episodes")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 30)
-                            .listRowSeparator(.hidden)
-                    }
-                    ForEach(EnumeratedRows(entries), id: \.element.id) { index, entry in
-                        let continuing = Array(entries.dropFirst(index + 1).prefix(50).map(\.episode))
-                        PodcastEpisodeRow(
-                            episode: entry.episode,
-                            show: entry.show,
-                            showsArtwork: true,
-                            continuing: continuing
-                        ) {
-                            pushedEpisodeID = entry.episode.id
-                        }
-                        .podcastEpisodeContextMenu(entry.episode, continuing: continuing, openShow: { pushedShowID = $0 })
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                podcastStore.setPlayed(!entry.isFinished, episode: entry.episode)
-                            } label: {
-                                Label(
-                                    entry.isFinished ? "podcast_mark_unplayed" : "podcast_mark_played",
-                                    systemImage: entry.isFinished ? "circle" : "checkmark.circle"
-                                )
-                            }
-                            .tint(tint)
-                        }
-                    }
-                }
-                .listStyle(.plain)
-                #if os(iOS)
-                .navigationTitle(playlist.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("edit") { showsEditor = true }
-                            .tint(tint)
-                    }
-                }
-                #endif
-                .sheet(isPresented: $showsEditor) {
-                    PodcastSmartPlaylistEditorSheet(existing: playlist)
-                }
-            } else {
-                ContentUnavailableView("podcast_smart_playlist_deleted", systemImage: "list.bullet.rectangle")
+            #if os(macOS)
+            VStack(spacing: 0) {
+                macNavigationBar
+                pageBody
             }
+            #else
+            pageBody
+            #endif
         }
         .onAppear {
             playlistStore.refreshSummariesIfNeeded()
@@ -243,6 +190,80 @@ struct PodcastSmartPlaylistDetailView: View {
             pendingPlayEpisodes = []
         }
     }
+
+    @ViewBuilder
+    private var pageBody: some View {
+        if let playlist = playlistStore.playlist(id: playlistID) {
+            let summary = playlistStore.summary(for: playlistID)
+            let entries = playlistStore.resolvedEntries(for: playlistID)
+            List {
+                Section {
+                    header(playlist, entries: entries, summary: summary)
+                        .listRowSeparator(.hidden)
+                }
+                if entries.isEmpty {
+                    Text("podcast_no_matching_episodes")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 30)
+                        .listRowSeparator(.hidden)
+                }
+                ForEach(EnumeratedRows(entries), id: \.element.id) { index, entry in
+                    let continuing = Array(entries.dropFirst(index + 1).prefix(50).map(\.episode))
+                    PodcastEpisodeRow(
+                        episode: entry.episode,
+                        show: entry.show,
+                        showsArtwork: true,
+                        continuing: continuing
+                    ) {
+                        pushedEpisodeID = entry.episode.id
+                    }
+                    .podcastEpisodeContextMenu(entry.episode, continuing: continuing, openShow: { pushedShowID = $0 })
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            podcastStore.setPlayed(!entry.isFinished, episode: entry.episode)
+                        } label: {
+                            Label(
+                                entry.isFinished ? "podcast_mark_unplayed" : "podcast_mark_played",
+                                systemImage: entry.isFinished ? "circle" : "checkmark.circle"
+                            )
+                        }
+                        .tint(tint)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            #if os(iOS)
+            .navigationTitle(playlist.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("edit") { showsEditor = true }
+                        .tint(tint)
+                }
+            }
+            #endif
+            .sheet(isPresented: $showsEditor) {
+                PodcastSmartPlaylistEditorSheet(existing: playlist)
+            }
+        } else {
+            ContentUnavailableView("podcast_smart_playlist_deleted", systemImage: "list.bullet.rectangle")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    #if os(macOS)
+    private var macNavigationBar: some View {
+        HStack {
+            PodcastInlineBackButton()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+    #endif
 
     private func header(
         _ playlist: PodcastSmartPlaylist,

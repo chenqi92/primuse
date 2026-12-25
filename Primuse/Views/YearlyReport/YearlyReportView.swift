@@ -606,8 +606,16 @@ struct YearlyReportBackdrop: View {
 
 // MARK: - 分享图
 
+/// 音乐人格分享卡的显式深色常量，避免 macOS 浅色模式下 `ImageRenderer` 将动态 `NSColor`
+/// 解析成浅色底而导致白字对比度失效。
+enum YearlyPersonalityShareCardStyle {
+    static let backgroundTop = Color(.sRGB, red: 40.0 / 255.0, green: 22.0 / 255.0, blue: 58.0 / 255.0, opacity: 1)
+    static let backgroundBottom = Color(.sRGB, red: 46.0 / 255.0, green: 20.0 / 255.0, blue: 30.0 / 255.0, opacity: 1)
+    static let accent = Color(.sRGB, red: 246.0 / 255.0, green: 168.0 / 255.0, blue: 86.0 / 255.0, opacity: 1)
+}
+
 /// 音乐人格的分享图：固定深色，竖版 360 × 640 点，按 3 倍渲染成 1080 × 1920。
-private struct YearlyPersonalityShareCard: View {
+struct YearlyPersonalityShareCard: View {
     let title: String
     let personality: MusicPersonality
 
@@ -616,7 +624,7 @@ private struct YearlyPersonalityShareCard: View {
             Text(verbatim: title)
                 .font(.system(size: 13, weight: .bold))
                 .tracking(0.8)
-                .foregroundStyle(YearlyReportPalette.accent)
+                .foregroundStyle(YearlyPersonalityShareCardStyle.accent)
                 .padding(.top, 54)
             Spacer(minLength: 12)
             YearlyArtView(art: YearlyArt(
@@ -650,10 +658,13 @@ private struct YearlyPersonalityShareCard: View {
         }
         .padding(.horizontal, 32)
         .frame(width: 360, height: 640)
-        .tint(YearlyReportPalette.accent)
+        .tint(YearlyPersonalityShareCardStyle.accent)
         .background {
             LinearGradient(
-                colors: [YearlyReportTone.personality.color, YearlyReportTone.closing.color],
+                colors: [
+                    YearlyPersonalityShareCardStyle.backgroundTop,
+                    YearlyPersonalityShareCardStyle.backgroundBottom,
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
