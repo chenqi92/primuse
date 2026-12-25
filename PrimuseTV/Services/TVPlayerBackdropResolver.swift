@@ -298,17 +298,9 @@ enum TVPlayerCoverArtwork {
         if let data = await store.songArtworkData(songID: input.songID, coverRef: input.coverRef) {
             return data
         }
-        // 飞牛的封面引用只认源里那张，不拿专辑缓存或在线搜到的顶上（同 `TVArtworkView`）。
-        guard !Task.isCancelled, !input.albumID.isEmpty,
-              FnMusicAPIProtocol.coverID(from: input.coverRef ?? "") == nil else { return nil }
-        if let cached = await MetadataAssetStore.shared.cachedAlbumCover(forAlbumID: input.albumID),
-           let data = await TVArtworkLoader.shared.preparedAlbumArtwork(
-            cached, albumID: input.albumID, animationCacheKey: nil
-           ) {
-            return data
-        }
-        guard !Task.isCancelled else { return nil }
-        return await TVArtworkLoader.shared.cover(key: input.albumID, artist: input.artist, album: input.album)
+        return await TVAlbumCoverFallbackPolicy.resolveAfterSongCoverMiss(
+            coverKey: input.albumID, artist: input.artist, album: input.album
+        )
     }
 }
 

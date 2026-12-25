@@ -1304,7 +1304,9 @@ struct TVArtworkView: View {
            let selectedSong = store.library.song(id: selectedSongID) {
             return songAnimationDiskKey(for: selectedSong)
         }
-        if presentationRole != .animatedHero, !albumKey.isEmpty, !resolvedHasServerCoverReference(song: song) {
+        if TVAlbumCoverFallbackPolicy.prefersCachedAlbumCoverBeforeSongSource(
+            presentationRole: presentationRole, coverKey: albumKey, sourceID: song?.sourceID, coverRef: requestedCoverRef ?? song?.coverArtFileName
+        ) {
             return albumKey
         }
         return !songKey.isEmpty ? songKey : albumKey
@@ -1485,7 +1487,9 @@ struct TVArtworkView: View {
             let targetPixels = TVAlbumArtworkSongs.targetPixels(
                 pagePixels: pagePixels, role: presentationRole, maxPixels: maxPixels
             )
-            if presentationRole != .animatedHero, !coverKey.isEmpty, !hasServerCoverReference,
+            if TVAlbumCoverFallbackPolicy.prefersCachedAlbumCoverBeforeSongSource(
+                presentationRole: presentationRole, coverKey: coverKey, sourceID: resolvedSong?.sourceID, coverRef: coverRef
+               ),
                let cached = await MetadataAssetStore.shared.cachedAlbumCover(forAlbumID: coverKey),
                let data = await TVArtworkLoader.shared.preparedAlbumArtwork(cached, albumID: coverKey, animationCacheKey: albumSourceAnimationDiskKey),
                await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
@@ -1521,20 +1525,12 @@ struct TVArtworkView: View {
                     }
                 }
             }
-            if presentationRole == .animatedHero, !coverKey.isEmpty, !hasServerCoverReference,
-               let cached = await MetadataAssetStore.shared.cachedAlbumCover(forAlbumID: coverKey),
-               let data = await TVArtworkLoader.shared.preparedAlbumArtwork(cached, albumID: coverKey, animationCacheKey: albumSourceAnimationDiskKey),
-               await accept(data, identity: identity, taskIdentity: taskIdentity, paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
+            // ③ 源内封面缺失或读取失败时，回退本机专辑封面缓存与在线 (艺术家, 专辑) 搜索兜底。
+            if let data = await TVAlbumCoverFallbackPolicy.resolveAfterSongCoverMiss(
+                coverKey: coverKey, artist: artist, album: album, animationCacheKey: albumSourceAnimationDiskKey
+            ), await accept(data, identity: identity, taskIdentity: taskIdentity,
+                            paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
                 return
-            }
-            if !coverKey.isEmpty, !hasServerCoverReference {
-                // ③ 本地准确来源都没有时，最后按 (艺术家, 专辑) 在线搜索封面。
-                // 飞牛引用失败时保留占位并重试，不能让模糊搜索永久盖住准确源封面。
-                if let data = await TVArtworkLoader.shared.cover(key: coverKey, artist: artist, album: album),
-                   await accept(data, identity: identity, taskIdentity: taskIdentity,
-                                paletteKey: paletteKey, animationDiskKey: albumSourceAnimationDiskKey) {
-                    return
-                }
             }
             guard activeIdentity == identity,
                   artworkTaskIdentity == taskIdentity,

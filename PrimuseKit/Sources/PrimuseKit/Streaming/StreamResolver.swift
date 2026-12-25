@@ -598,14 +598,13 @@ public enum StreamResolverHTTPTransport {
         )
     }
 
-    private static func redirectedRequest(
-        from original: URLRequest, response: HTTPURLResponse, mode: StreamResolverHTTPRedirectMode
-    ) -> URLRequest? {
+    private static func redirectedRequest(from original: URLRequest, response: HTTPURLResponse, mode: StreamResolverHTTPRedirectMode) -> URLRequest? {
+        if original.value(forHTTPHeaderField: "User-Agent") == BaiduPanStreamResolver.userAgent {
+            return BaiduPanStreamResolver.redirectedRequest(from: original, response: response)
+        }
         switch mode {
-        case .safe:
-            return HTTPRedirectRequestPolicy.redirectedRequest(from: original, response: response)
-        case .media:
-            return HTTPMediaRedirectRequestPolicy.redirectedRequest(from: original, response: response)
+        case .safe: return HTTPRedirectRequestPolicy.redirectedRequest(from: original, response: response)
+        case .media: return HTTPMediaRedirectRequestPolicy.redirectedRequest(from: original, response: response)
         case .fnMusic:
             guard [301, 302, 303, 307, 308].contains(response.statusCode),
                   let sourceURL = response.url ?? original.url,

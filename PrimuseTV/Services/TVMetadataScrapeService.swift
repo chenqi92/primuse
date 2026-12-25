@@ -121,9 +121,8 @@ final class TVMetadataScrapeService {
         var coverReference: String?
         var appliedLyrics: [LyricLine]?
         if request.fields.contains(.cover), let data = coverData {
-            guard let reference = await storeCover(data, forSongID: original.id, origin: .selected) else { return false }
-            appliedCover = data
-            coverReference = reference
+            guard let stored = await storeCover(data, forSongID: original.id, origin: .selected) else { return false }
+            appliedCover = stored.data; coverReference = stored.reference
         }
         if request.fields.contains(.lyrics), let lines = draft.lyrics {
             guard await MetadataAssetStore.shared.cacheLyrics(lines, forSongID: original.id, force: true) else { return false }
@@ -257,9 +256,9 @@ final class TVMetadataScrapeService {
         }
         var appliedCover: Data?
         if apply.fields.contains(.cover), let data = scraped.coverData,
-           let reference = await storeCover(data, forSongID: updated.id, origin: apply.overwrites.contains(.cover) ? .selected : .scraped) {
-            updated.coverArtFileName = reference
-            appliedCover = data
+           let stored = await storeCover(data, forSongID: updated.id, origin: apply.overwrites.contains(.cover) ? .selected : .scraped) {
+            updated.coverArtFileName = stored.reference
+            appliedCover = stored.data
         }
         var appliedLyrics: [LyricLine]?
         if apply.fields.contains(.lyrics), let lines = scraped.lyrics, !lines.isEmpty,
@@ -666,13 +665,11 @@ final class TVMetadataScrapeService {
         let action = LocalMetadataOverridePolicy.assetAction(kind: kind, current: state)
         switch action {
         case .keep, .restore:
-            guard let reference = await storeCover(local, forSongID: entry.songID,
-                                                   origin: kind == .chosen ? .selected : .scraped) else { return }
+            guard let stored = await storeCover(local, forSongID: entry.songID,
+                                                origin: kind == .chosen ? .selected : .scraped) else { return }
             // 快照里这一行可能指着源端的封面引用(飞牛这类引用会先于本机缓存被读取):
             // 挑过的封面要把引用指回本机缓存,补空缺的只在这一行没有封面引用时补上。
-            if kind == .chosen || song.coverArtFileName?.isEmpty != false {
-                song.coverArtFileName = reference
-            }
+            if kind == .chosen || song.coverArtFileName?.isEmpty != false { song.coverArtFileName = stored.reference }
         case .yieldToIncoming:
             await overrides.dropCover(songID: entry.songID)
         }
@@ -745,8 +742,9 @@ final class TVMetadataScrapeService {
         Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
     }
 
-    private func storeCover(_ data: Data, forSongID songID: String, origin: StoredArtworkOrigin) async -> String? {
-        await MetadataAssetStore.shared.storeAttributedCover(data, songID: songID, origin: origin)
+    private func storeCover(_ data: Data, forSongID songID: String, origin: StoredArtworkOrigin) async -> (reference: String, data: Data)? {
+        guard let reference = await MetadataAssetStore.shared.storeAttributedCover(data, songID: songID, origin: origin) else { return nil }
+        return (reference, MetadataAssetStore.shared.readCoverData(named: reference) ?? data)
     }
 
     private static func postArtworkChanged(songs: [Song]) {

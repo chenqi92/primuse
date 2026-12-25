@@ -20,8 +20,25 @@ public actor BaiduPanStreamResolver: StreamResolver {
     private static let osLogger = Logger(subsystem: "com.welape.primuse", category: "BaiduPanStreamResolver")
     #endif
 
+    private struct DirectoryEntry: Sendable {
+        let name: String
+        let fsId: Int64
+    }
+
+    private struct DirectoryListing: Sendable {
+        let entries: [DirectoryEntry]
+        let rawCount: Int
+        var isEmpty: Bool { rawCount == 0 }
+    }
+
+    private static let directoryListingTTL: Duration = .seconds(300)
+    private static let maximumCachedDirectories = 128
+
     private var accessTokens: [String: String] = [:]
     private var accessTokenTasks: [String: (id: UUID, forceRefresh: Bool, task: Task<String, Error>)] = [:]
+    private var directoryListings: [String: (listing: DirectoryListing, expiresAt: ContinuousClock.Instant)] = [:]
+    private var directoryListingOrder: [String] = []
+    private var directoryListingTasks: [String: (id: UUID, task: Task<DirectoryListing, Error>)] = [:]
     private let session: URLSession
     private let requests: CloudResolverRequests
     private let noRedirectSession: URLSession
@@ -37,6 +54,12 @@ public actor BaiduPanStreamResolver: StreamResolver {
     public func invalidateSession(sourceID: String) async {
         accessTokens[sourceID] = nil
         accessTokenTasks.removeValue(forKey: sourceID)?.task.cancel()
+        let prefix = sourceID + "\0"
+        for key in directoryListings.keys where key.hasPrefix(prefix) { directoryListings[key] = nil }
+        directoryListingOrder.removeAll { $0.hasPrefix(prefix) }
+        for key in Array(directoryListingTasks.keys) where key.hasPrefix(prefix) {
+            directoryListingTasks.removeValue(forKey: key)?.task.cancel()
+        }
     }
 
     public func streamURL(for song: Song, source: MusicSource, credential: SourceCredential?) async throws -> URL {
@@ -132,15 +155,30 @@ public actor BaiduPanStreamResolver: StreamResolver {
         let dir = rawDir.isEmpty ? "/" : rawDir
         let name = (path as NSString).lastPathComponent
         let sourcePrefix = CloudResolverRequests.account?.source.id.prefix(8) ?? "?"
-        var entries = try await listEntries(in: dir, token: token)
-        if entries.isEmpty {
+        let (initialListing, cameFromCache) = try await cachedListEntries(in: dir, token: token, forceRefresh: false)
+        var listing = initialListing
+        var usedCache = cameFromCache
+        if listing.isEmpty {
             let nfcDir = dir.precomposedStringWithCanonicalMapping
             if nfcDir != dir {
-                entries = try await listEntries(in: nfcDir, token: token)
+                let nfcResult = try await cachedListEntries(in: nfcDir, token: token, forceRefresh: false)
+                listing = nfcResult.listing
+                usedCache = nfcResult.cameFromCache
             }
         }
-        guard let fsId = Self.fsId(in: entries, name: name) else {
-            Self.log("⚠️ BaiduPanStreamResolver fsId miss source=\(sourcePrefix) dirEntries=\(entries.count) nfcAdjusted=\(name.precomposedStringWithCanonicalMapping != name)")
+        var resolvedFsId = Self.fsId(in: listing.entries, name: name)
+        if resolvedFsId == nil, usedCache {
+            listing = try await cachedListEntries(in: dir, token: token, forceRefresh: true).listing
+            if listing.isEmpty {
+                let nfcDir = dir.precomposedStringWithCanonicalMapping
+                if nfcDir != dir {
+                    listing = try await cachedListEntries(in: nfcDir, token: token, forceRefresh: true).listing
+                }
+            }
+            resolvedFsId = Self.fsId(in: listing.entries, name: name)
+        }
+        guard let fsId = resolvedFsId else {
+            Self.log("⚠️ BaiduPanStreamResolver fsId miss source=\(sourcePrefix) dirEntries=\(listing.rawCount) nfcAdjusted=\(name.precomposedStringWithCanonicalMapping != name)")
             throw StreamResolveError.cannotBuildURL
         }
 
@@ -155,6 +193,57 @@ public actor BaiduPanStreamResolver: StreamResolver {
             throw StreamResolveError.cannotBuildURL
         }
         return dlink
+    }
+
+    private func cachedListEntries(
+        in dir: String,
+        token: String,
+        forceRefresh: Bool
+    ) async throws -> (listing: DirectoryListing, cameFromCache: Bool) {
+        guard let account = CloudResolverRequests.account else {
+            let raw = try await listEntries(in: dir, token: token)
+            return (Self.parseDirectoryListing(raw), false)
+        }
+        let key = account.source.id + "\0" + dir
+        let now = ContinuousClock.now
+        if !forceRefresh, let cached = directoryListings[key] {
+            if cached.expiresAt > now {
+                return (cached.listing, true)
+            }
+            directoryListings[key] = nil
+            directoryListingOrder.removeAll { $0 == key }
+        }
+        if forceRefresh {
+            directoryListings[key] = nil
+            directoryListingOrder.removeAll { $0 == key }
+        } else if let inFlight = directoryListingTasks[key] {
+            return (try await CloudResolverRequests.wait(for: inFlight.task), true)
+        }
+        let taskID = UUID()
+        let task = Task<DirectoryListing, Error> { [self] in
+            defer {
+                if directoryListingTasks[key]?.id == taskID { directoryListingTasks[key] = nil }
+            }
+            return try await CloudResolverRequests.$account.withValue(account) {
+                let raw = try await listEntries(in: dir, token: token)
+                try Task.checkCancellation()
+                let parsed = Self.parseDirectoryListing(raw)
+                storeDirectoryListing(parsed, forKey: key)
+                return parsed
+            }
+        }
+        directoryListingTasks[key] = (taskID, task)
+        return (try await CloudResolverRequests.wait(for: task), false)
+    }
+
+    private func storeDirectoryListing(_ listing: DirectoryListing, forKey key: String) {
+        directoryListings[key] = (listing, ContinuousClock.now.advanced(by: Self.directoryListingTTL))
+        directoryListingOrder.removeAll { $0 == key }
+        directoryListingOrder.append(key)
+        while directoryListingOrder.count > Self.maximumCachedDirectories {
+            let evicted = directoryListingOrder.removeFirst()
+            directoryListings[evicted] = nil
+        }
     }
 
     private func listEntries(in dir: String, token: String) async throws -> [[String: Any]] {
@@ -348,20 +437,30 @@ public actor BaiduPanStreamResolver: StreamResolver {
     }
 
     static func fsId(in entries: [[String: Any]], name: String) -> Int64? {
-        let entry = entries.first { ($0["server_filename"] as? String) == name }
-            ?? {
-                let normalizedName = name.precomposedStringWithCanonicalMapping
-                return entries.first {
-                    guard let serverName = $0["server_filename"] as? String else { return false }
-                    return serverName.precomposedStringWithCanonicalMapping == normalizedName
-                }
-            }()
-        guard let entry else { return nil }
-        if let v = entry["fs_id"] as? Int64 { return v }
-        if let v = entry["fs_id"] as? Int { return Int64(v) }
-        if let v = entry["fs_id"] as? UInt64, v <= UInt64(Int64.max) { return Int64(v) }
-        if let v = (entry["fs_id"] as? NSNumber)?.int64Value { return v }
-        if let s = entry["fs_id"] as? String, let v = Int64(s) { return v }
+        fsId(in: parseDirectoryListing(entries).entries, name: name)
+    }
+
+    private static func parseDirectoryListing(_ entries: [[String: Any]]) -> DirectoryListing {
+        let parsed = entries.compactMap { entry -> DirectoryEntry? in
+            guard let serverName = entry["server_filename"] as? String,
+                  let id = parseFsId(entry["fs_id"]) else { return nil }
+            return DirectoryEntry(name: serverName, fsId: id)
+        }
+        return DirectoryListing(entries: parsed, rawCount: entries.count)
+    }
+
+    private static func fsId(in entries: [DirectoryEntry], name: String) -> Int64? {
+        if let exact = entries.first(where: { $0.name == name }) { return exact.fsId }
+        let normalizedName = name.precomposedStringWithCanonicalMapping
+        return entries.first(where: { $0.name.precomposedStringWithCanonicalMapping == normalizedName })?.fsId
+    }
+
+    private static func parseFsId(_ raw: Any?) -> Int64? {
+        if let v = raw as? Int64 { return v }
+        if let v = raw as? Int { return Int64(v) }
+        if let v = raw as? UInt64, v <= UInt64(Int64.max) { return Int64(v) }
+        if let v = (raw as? NSNumber)?.int64Value { return v }
+        if let s = raw as? String, let v = Int64(s) { return v }
         return nil
     }
 

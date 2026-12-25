@@ -43,8 +43,13 @@ actor TVSourceAssetReader {
 
     nonisolated static func supports(_ type: MusicSourceType) -> Bool {
         type.isSubsonicFamily
-            || [.jellyfin, .emby, .plex, .songloft, .synology, .synologyAudioStation, .audiobookshelf, .tingReader]
-                .contains(type)
+            || [.jellyfin, .emby, .plex, .songloft, .synologyAudioStation, .audiobookshelf, .tingReader].contains(type)
+            || supportsFileArtwork(type)
+    }
+
+    nonisolated static func supportsFileArtwork(_ type: MusicSourceType) -> Bool {
+        TVMetadataReaderPool.resolvedStreamTypes.contains(type)
+            || [.smb, .nfs, .ftp, .sftp, .local].contains(type)
     }
 
     private final class CachedAudiobookshelfClient {
@@ -379,28 +384,8 @@ actor TVSourceAssetReader {
     }
 
     func artworkData(reference: String, source: MusicSource, credential: SourceCredential?, maximumBytes: Int, maximumPixels: Int = 480) async -> Data? {
-        if source.type == .synology {
-            // 文件源保存的是 NAS 上的图片路径,须和音频一样通过 File Station 鉴权读取。
-            guard reference.hasPrefix("/"), !reference.hasPrefix("//"), maximumBytes > 0 else { return nil }
-            let artwork = Song(id: "artwork:\(source.id):\(reference)", title: "", fileFormat: .mp3,
-                               filePath: reference, sourceID: source.id)
-            do {
-                let resolved = try await registry.resolve(for: artwork, source: source, credential: credential)
-                var request = URLRequest(url: resolved.url)
-                for (name, value) in resolved.headers { request.setValue(value, forHTTPHeaderField: name) }
-                let (data, response) = try await StreamResolverHTTPTransport.data(
-                    for: request, session: session, maximumBytes: maximumBytes
-                )
-                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                    pdiag("🖼️ tv artwork fetch failed source=\(source.type.rawValue) ref=\(reference) "
-                        + "http=\((response as? HTTPURLResponse)?.statusCode ?? 0)")
-                    return nil
-                }
-                return data
-            } catch {
-                pdiag("🖼️ tv artwork fetch failed source=\(source.type.rawValue) ref=\(reference) error=\(error.localizedDescription)")
-                return nil
-            }
+        if Self.supportsFileArtwork(source.type) {
+            return await fileArtworkData(reference: reference, source: source, credential: credential, maximumBytes: maximumBytes)
         }
         let routes = await routeCandidates(for: source)
         // A route that dropped the connection mid-transfer says nothing about
@@ -449,6 +434,82 @@ actor TVSourceAssetReader {
             }
         }
         return nil
+    }
+
+    private func fileArtworkData(
+        reference: String,
+        source: MusicSource,
+        credential: SourceCredential?,
+        maximumBytes: Int
+    ) async -> Data? {
+        guard maximumBytes > 0,
+              !reference.isEmpty,
+              !reference.contains("://"),
+              !reference.hasPrefix("//"),
+              !MetadataAssetStore.isLocalCoverFileName(reference) else { return nil }
+        if !source.type.usesOpaqueDirectoryIdentifiers, source.type != .s3 {
+            guard reference.hasPrefix("/") else { return nil }
+        }
+        var interrupted = false
+        defer {
+            if interrupted {
+                SourceArtworkFailureRetention.shared.recordInterruptedTransfer(sourceID: source.id, reference: reference)
+            } else if !Task.isCancelled {
+                SourceArtworkFailureRetention.shared.recordSettledLoad(sourceID: source.id, reference: reference)
+            }
+        }
+        if let reader = TVPlaybackCoordinator.makeDirectReader(
+            source: source, filePath: reference, credential: credential
+        ) {
+            do {
+                let count = try await reader.contentLength()
+                guard count > 0, count <= Int64(maximumBytes) else {
+                    await reader.close()
+                    return nil
+                }
+                let data = try await reader.read(offset: 0, length: count)
+                await reader.close()
+                return data
+            } catch is CancellationError {
+                await reader.close()
+                return nil
+            } catch {
+                if PlainHTTPClient.isInterruptedExchange(error) { interrupted = true }
+                await reader.close()
+                pdiag("🖼️ tv artwork fetch failed source=\(source.type.rawValue) ref=\(reference) error=\(error.localizedDescription)")
+                return nil
+            }
+        }
+        guard TVMetadataReaderPool.resolvedStreamTypes.contains(source.type) else { return nil }
+        let artwork = Song(
+            id: "artwork:\(source.id):\(reference)",
+            title: (reference as NSString).lastPathComponent,
+            fileFormat: .mp3,
+            filePath: reference,
+            sourceID: source.id
+        )
+        do {
+            let resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
+                try await registry.resolve(for: artwork, source: source, credential: credential)
+            }
+            var request = URLRequest(url: resolved.url)
+            for (name, value) in resolved.headers { request.setValue(value, forHTTPHeaderField: name) }
+            let (data, response) = try await StreamResolverHTTPTransport.data(
+                for: request, session: session, maximumBytes: maximumBytes
+            )
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                pdiag("🖼️ tv artwork fetch failed source=\(source.type.rawValue) ref=\(reference) "
+                    + "http=\((response as? HTTPURLResponse)?.statusCode ?? 0)")
+                return nil
+            }
+            return data
+        } catch is CancellationError {
+            return nil
+        } catch {
+            if PlainHTTPClient.isInterruptedExchange(error) { interrupted = true }
+            pdiag("🖼️ tv artwork fetch failed source=\(source.type.rawValue) ref=\(reference) error=\(error.localizedDescription)")
+            return nil
+        }
     }
 
     func lyrics(path: String, source: MusicSource, credential: SourceCredential?) async -> ServerLyricsReadResult {
@@ -680,6 +741,37 @@ extension TVStore {
             )
         }
         return data
+    }
+}
+
+enum TVAlbumCoverFallbackPolicy {
+    static func prefersCachedAlbumCoverBeforeSongSource(
+        presentationRole: ArtworkPresentationRole,
+        coverKey: String,
+        sourceID: String?,
+        coverRef: String?
+    ) -> Bool {
+        presentationRole != .animatedHero
+            && !coverKey.isEmpty
+            && !SourceArtworkPolicy.hasReference(sourceID: sourceID, reference: coverRef)
+            && !StoredArtworkOrigin.preservesLocalChoice(coverRef)
+    }
+
+    static func resolveAfterSongCoverMiss(
+        coverKey: String,
+        artist: String,
+        album: String,
+        animationCacheKey: String? = nil,
+        assets: MetadataAssetStore = .shared,
+        loader: TVArtworkLoader = .shared
+    ) async -> Data? {
+        guard !coverKey.isEmpty, !Task.isCancelled else { return nil }
+        if let cached = await assets.cachedAlbumCover(forAlbumID: coverKey),
+           let data = await loader.preparedAlbumArtwork(cached, albumID: coverKey, animationCacheKey: animationCacheKey) {
+            return data
+        }
+        guard !Task.isCancelled else { return nil }
+        return await loader.cover(key: coverKey, artist: artist, album: album)
     }
 }
 

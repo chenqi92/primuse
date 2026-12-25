@@ -125,25 +125,26 @@ actor TVMetadataReaderPool {
     func markIncomplete() async { await audit.failed() }
     func takeReadStatistics() async -> TVScanReadStatistics { await audit.takeWindow() }
     private let credential: SourceCredential?
+    private let registry: StreamResolverRegistry
     private let session: URLSession
     private var readers: [String: any ByteRangeReader] = [:]
     private var cachedRanges: [RangeKey: Data] = [:]
     private var cachedRangeBytes = 0
     private var rangeTasks: [RangeKey: RangeTask] = [:]
     private var isClosed = false
-    private static let resolvedStreamTypes: Set<MusicSourceType> = [
-        .webdav, .infiniCloud, .openList, .synology, .qnap, .ugreen,
-        .oneDrive, .dropbox, .pcloud, .aliyunDrive, .googleDrive, .pan115, .pan123, .drime, .guangya,
+    static let resolvedStreamTypes: Set<MusicSourceType> = [
+        .webdav, .infiniCloud, .openList, .s3, .synology, .qnap, .ugreen,
+        .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox, .drime, .pan115, .pan123, .guangya, .pcloud,
     ]
     /// 百度按路径取直链要先列父文件夹。这一批歌共用一个连接器,同一个文件夹只列一次。
     private var baiduConnector: (any MusicSourceConnector)?
     private static let maximumCachedRangeBytes = 24 * 1024 * 1024
     private static let maximumIndividualCachedRangeBytes: Int64 = 4 * 1024 * 1024
 
-    init(source: MusicSource, credential: SourceCredential?, rereadMetadata: Bool = false) {
-        self.source = source
-        self.rereadMetadata = rereadMetadata
-        self.credential = credential
+    init(source: MusicSource, credential: SourceCredential?, rereadMetadata: Bool = false,
+         registry: StreamResolverRegistry = .shared, session: URLSession? = nil) {
+        self.source = source; self.rereadMetadata = rereadMetadata
+        self.credential = credential; self.registry = registry
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 12
@@ -151,7 +152,7 @@ actor TVMetadataReaderPool {
         configuration.httpMaximumConnectionsPerHost = MetadataReadingDeviceProfile.current
             .maximumWorkers(offlineSource: false)
         // 与播放/歌词同一套证书策略(TVServerTrust);没有 delegate 时自签 WebDAV 读标签会报 -1202。
-        session = URLSession(configuration: configuration, delegate: TVInsecureTLSDelegate(), delegateQueue: nil)
+        self.session = session ?? URLSession(configuration: configuration, delegate: TVInsecureTLSDelegate(), delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
@@ -179,7 +180,7 @@ actor TVMetadataReaderPool {
     func originalMediaReader(for song: Song) async throws -> any ByteRangeReader {
         if Self.canRead(source) { return try await reader(path: song.filePath, size: song.fileSize) }
         // Use the actual catalogue ID and format for Subsonic raw, Jellyfin/Emby Static, Plex Part, and cloud object URLs.
-        let stream = try await StreamResolverRegistry.shared.resolve(for: song, source: source, credential: credential)
+        let stream = try await registry.resolve(for: song, source: source, credential: credential)
         try Task.checkCancellation()
         guard !isClosed, ["http", "https"].contains(stream.url.scheme?.lowercased() ?? "") else {
             throw TVMetadataError.readerUnavailable
@@ -194,7 +195,7 @@ actor TVMetadataReaderPool {
         let reader: any ByteRangeReader
         if let direct = TVPlaybackCoordinator.makeDirectReader(source: source, filePath: path, credential: credential) {
             reader = direct
-        } else if source.type == .baiduPan,
+        } else if source.type == .baiduPan, registry === StreamResolverRegistry.shared,
                   let connector = baiduConnector ?? TVCloudConnectorFactory.makeConnector(source: source) {
             baiduConnector = connector
             reader = TVCloudConnectorFactory.makeRangeReader(
@@ -215,11 +216,9 @@ actor TVMetadataReaderPool {
                 sourceID: source.id,
                 fileSize: size
             )
-            let resolved = try await StreamResolverRegistry.shared.resolve(
-                for: placeholder,
-                source: source,
-                credential: credential
-            )
+            let resolved = try await BaiduPanStreamResolver.$diagnosticLogger.withValue({ plog($0) }) {
+                try await registry.resolve(for: placeholder, source: source, credential: credential)
+            }
             try Task.checkCancellation()
             reader = TVResolvedStreamMetadataReader(resolved: resolved, contentLength: size, session: session)
         }

@@ -753,20 +753,19 @@ actor MetadataAssetStore {
     }
 
     func storeAttributedCover(_ data: Data, songID: String?, origin: StoredArtworkOrigin) -> String? {
-        guard ArtworkImageCompatibility.isCompleteImage(data),
-              !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else { return nil }
-        let contentID = Self.sha256Hex(data)
+        let prepared = (origin == .selected && !LibraryArtworkImageProcessor.isValidStoredArtwork(data, validateAnimation: true))
+            ? LibraryArtworkImageProcessor.processUpload(data) : data
+        guard let prepared, ArtworkImageCompatibility.isCompleteImage(prepared),
+              !ArtworkImageCompatibility.hasRedundantJPEGSampling(prepared) else { return nil }
+        let contentID = Self.sha256Hex(prepared)
         let reference = origin.rawValue + "-" + contentID + ".jpg"
         if origin == .selected {
-            guard storeCustomArtwork(data) != nil else { return nil }
+            guard storeCustomArtwork(prepared) != nil else { return nil }
         } else {
-            do { try writeContentAddressed(data, refURL: artworkDirectoryURL.appendingPathComponent(reference)) }
+            do { try writeContentAddressed(prepared, refURL: artworkDirectoryURL.appendingPathComponent(reference)) }
             catch { return nil }
         }
-        if let songID {
-            artworkSelections[songID] = "local:" + reference
-            cacheCover(data, forSongID: songID)
-        }
+        if let songID { artworkSelections[songID] = "local:" + reference; cacheCover(prepared, forSongID: songID) }
         return reference
     }
 

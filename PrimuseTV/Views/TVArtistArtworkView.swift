@@ -511,9 +511,12 @@ enum TVArtistArtworkReader {
 
     static func read(reference: String, source: MusicSource?, credential: SourceCredential?) async -> Data? {
         if let source, TVSourceAssetReader.supports(source.type) {
-            return await TVSourceAssetReader.shared.artworkData(
+            guard let data = await TVSourceAssetReader.shared.artworkData(
                 reference: reference, source: source, credential: credential, maximumBytes: maximumBytes
-            )
+            ), !Task.isCancelled else { return nil }
+            return TVSourceAssetReader.supportsFileArtwork(source.type)
+                ? await Task.detached(priority: .utility) { LibraryArtworkImageProcessor.process(data) }.value
+                : data
         }
         do {
             try Task.checkCancellation()
