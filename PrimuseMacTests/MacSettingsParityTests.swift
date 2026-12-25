@@ -193,6 +193,11 @@ final class MacSettingsParityTests: XCTestCase {
         let prevLiked = bridge.setLiked
         let prevToggleBook = bridge.togglePlaybackIfCurrentBook
         let prevResumeBook = bridge.resumeSpokenWordBook
+        let prevStopRadio = bridge.stopRadioStationIfPlaying
+        let prevPlayRadio = bridge.playRadioStation
+        let prevToggleItem = bridge.togglePlaybackIfCurrentItem
+        let prevPlayPodcast = bridge.playPodcastEpisode
+        let prevPlayRecentAlbum = bridge.playRecentAlbum
 
         defer {
             if let previousValue {
@@ -212,7 +217,34 @@ final class MacSettingsParityTests: XCTestCase {
             bridge.setLiked = prevLiked
             bridge.togglePlaybackIfCurrentBook = prevToggleBook
             bridge.resumeSpokenWordBook = prevResumeBook
+            bridge.stopRadioStationIfPlaying = prevStopRadio
+            bridge.playRadioStation = prevPlayRadio
+            bridge.togglePlaybackIfCurrentItem = prevToggleItem
+            bridge.playPodcastEpisode = prevPlayPodcast
+            bridge.playRecentAlbum = prevPlayRecentAlbum
         }
+
+        // Widget-only intents stay hidden from Shortcuts; shared intents remain discoverable.
+        XCTAssertFalse(PrimuseWidgetSetPlayingIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseWidgetNextIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseWidgetPreviousIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseWidgetSetLikedIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseWidgetSkipBackwardIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseWidgetSkipForwardIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseWidgetShuffleAllIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseWidgetSetRepeatModeIntent.isDiscoverable)
+        XCTAssertFalse(PrimuseResumeSpokenWordBookIntent.isDiscoverable)
+        XCTAssertFalse(PrimusePlayListeningWidgetIntent.isDiscoverable)
+        XCTAssertFalse(PrimusePlayRecentAlbumIntent.isDiscoverable)
+
+        XCTAssertTrue(PrimuseSetPlayingIntent.isDiscoverable)
+        XCTAssertTrue(PrimuseNextIntent.isDiscoverable)
+        XCTAssertTrue(PrimusePreviousIntent.isDiscoverable)
+        XCTAssertTrue(PrimuseSetLikedIntent.isDiscoverable)
+        XCTAssertTrue(PrimuseSkipBackwardIntent.isDiscoverable)
+        XCTAssertTrue(PrimuseSkipForwardIntent.isDiscoverable)
+        XCTAssertTrue(PrimuseShuffleAllIntent.isDiscoverable)
+        XCTAssertTrue(PrimuseSetRepeatModeIntent.isDiscoverable)
 
         var invocations = 0
         bridge.hasLoadedPlayback = { true }
@@ -227,32 +259,59 @@ final class MacSettingsParityTests: XCTestCase {
         bridge.setLiked = { _ in invocations += 1 }
         bridge.togglePlaybackIfCurrentBook = { _ in invocations += 1; return true }
         bridge.resumeSpokenWordBook = { _ in invocations += 1; return true }
+        bridge.stopRadioStationIfPlaying = { _ in invocations += 1; return true }
+        bridge.playRadioStation = { _ in invocations += 1; return .playing(name: "Jazz") }
+        bridge.togglePlaybackIfCurrentItem = { _ in invocations += 1; return true }
+        bridge.playPodcastEpisode = { _ in invocations += 1; return true }
+        bridge.playRecentAlbum = { _ in invocations += 1; return true }
 
-        // When Clickable Interaction is OFF, widget playback intents must be no-ops.
+        // When Clickable Interaction is OFF, widget-specific intents must be no-ops.
         defaults.set(false, forKey: PrimuseConstants.widgetClickableInteractionKey)
         XCTAssertFalse(WidgetSettings.clickableInteractionEnabled())
 
+        _ = try await PrimuseWidgetSetPlayingIntent(value: true).perform()
+        _ = try await PrimuseWidgetNextIntent().perform()
+        _ = try await PrimuseWidgetPreviousIntent().perform()
+        _ = try await PrimuseWidgetSetLikedIntent(value: true).perform()
+        _ = try await PrimuseWidgetSkipBackwardIntent().perform()
+        _ = try await PrimuseWidgetSkipForwardIntent().perform()
+        _ = try await PrimuseWidgetShuffleAllIntent().perform()
+        _ = try await PrimuseWidgetSetRepeatModeIntent(mode: .all).perform()
+        _ = try await PrimuseResumeSpokenWordBookIntent(bookID: "book-1").perform()
+        _ = try await PrimusePlayListeningWidgetIntent(itemID: "radio-1", kind: ListeningWidgetKind.radio.rawValue).perform()
+        _ = try await PrimusePlayListeningWidgetIntent(itemID: "ep-1", kind: ListeningWidgetKind.podcast.rawValue).perform()
+        _ = try await PrimusePlayRecentAlbumIntent(albumKey: "album-1").perform()
+        XCTAssertEqual(invocations, 0)
+
+        // Shared Control Center & Shortcuts intents MUST keep working even when widget clicks are OFF.
         _ = try await PrimuseSetPlayingIntent(value: true).perform()
         _ = try await PrimuseNextIntent().perform()
         _ = try await PrimusePreviousIntent().perform()
         _ = try await PrimuseSetLikedIntent(value: true).perform()
         _ = try await PrimuseSkipBackwardIntent().perform()
         _ = try await PrimuseSkipForwardIntent().perform()
-        _ = try await PrimuseResumeSpokenWordBookIntent(bookID: "book-1").perform()
-        XCTAssertEqual(invocations, 0)
+        _ = try await PrimuseShuffleAllIntent().perform()
+        _ = try await PrimuseSetRepeatModeIntent(mode: .one).perform()
+        XCTAssertEqual(invocations, 8)
 
-        // When Clickable Interaction is ON, each widget playback intent invokes the bridge.
+        // When Clickable Interaction is ON, every widget-specific intent invokes the bridge.
+        invocations = 0
         defaults.set(true, forKey: PrimuseConstants.widgetClickableInteractionKey)
         XCTAssertTrue(WidgetSettings.clickableInteractionEnabled())
 
-        _ = try await PrimuseSetPlayingIntent(value: true).perform()
-        _ = try await PrimuseNextIntent().perform()
-        _ = try await PrimusePreviousIntent().perform()
-        _ = try await PrimuseSetLikedIntent(value: true).perform()
-        _ = try await PrimuseSkipBackwardIntent().perform()
-        _ = try await PrimuseSkipForwardIntent().perform()
+        _ = try await PrimuseWidgetSetPlayingIntent(value: true).perform()
+        _ = try await PrimuseWidgetNextIntent().perform()
+        _ = try await PrimuseWidgetPreviousIntent().perform()
+        _ = try await PrimuseWidgetSetLikedIntent(value: true).perform()
+        _ = try await PrimuseWidgetSkipBackwardIntent().perform()
+        _ = try await PrimuseWidgetSkipForwardIntent().perform()
+        _ = try await PrimuseWidgetShuffleAllIntent().perform()
+        _ = try await PrimuseWidgetSetRepeatModeIntent(mode: .all).perform()
         _ = try await PrimuseResumeSpokenWordBookIntent(bookID: "book-1").perform()
-        XCTAssertEqual(invocations, 7)
+        _ = try await PrimusePlayListeningWidgetIntent(itemID: "radio-1", kind: ListeningWidgetKind.radio.rawValue).perform()
+        _ = try await PrimusePlayListeningWidgetIntent(itemID: "ep-1", kind: ListeningWidgetKind.podcast.rawValue).perform()
+        _ = try await PrimusePlayRecentAlbumIntent(albumKey: "album-1").perform()
+        XCTAssertEqual(invocations, 12)
     }
 
     // MARK: - SET-P1-6: Diagnostics Export Logs gating

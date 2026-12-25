@@ -344,42 +344,46 @@ struct ListeningDeskView: View {
     private func transport(_ state: PlaybackState) -> some View {
         HStack(spacing: 12) {
             if let info = state.spokenWord, state.isSpokenWord {
-                transportButton(PrimuseSkipBackwardIntent(), symbol: info.skipBackwardSymbol,
+                transportButton(PrimuseWidgetSkipBackwardIntent(), symbol: info.skipBackwardSymbol,
                                 label: PMString("ext.widget.spokenWord.skipBackFormat", info.skipBackwardSeconds),
                                 leading: true)
                 WidgetPlaybackButton(state: state, size: 36)
-                transportButton(PrimuseSkipForwardIntent(), symbol: info.skipForwardSymbol,
+                transportButton(PrimuseWidgetSkipForwardIntent(), symbol: info.skipForwardSymbol,
                                 label: PMString("ext.widget.spokenWord.skipForwardFormat", info.skipForwardSeconds))
             } else if state.isLiveStream {
                 if entry.canSwitchStation {
-                    transportButton(PrimusePreviousIntent(), symbol: "backward.fill",
+                    transportButton(PrimuseWidgetPreviousIntent(), symbol: "backward.fill",
                                     label: PMString("widget_desk_previous_station"), leading: true)
                 }
                 WidgetPlaybackButton(state: state, size: 36)
                 if entry.canSwitchStation {
-                    transportButton(PrimuseNextIntent(), symbol: "forward.fill",
+                    transportButton(PrimuseWidgetNextIntent(), symbol: "forward.fill",
                                     label: PMString("widget_desk_next_station"))
                 }
             } else {
-                transportButton(PrimusePreviousIntent(), symbol: "backward.fill", label: PMString("ext.control.previous"),
+                transportButton(PrimuseWidgetPreviousIntent(), symbol: "backward.fill", label: PMString("ext.control.previous"),
                                 leading: true)
                 WidgetPlaybackButton(state: state, size: 36)
-                transportButton(PrimuseNextIntent(), symbol: "forward.fill", label: PMString("ext.control.next"))
+                transportButton(PrimuseWidgetNextIntent(), symbol: "forward.fill", label: PMString("ext.control.next"))
             }
             Spacer(minLength: 0)
         }
     }
 
+    @ViewBuilder
     private func transportButton<Intent: AppIntent>(_ intent: Intent, symbol: String, label: String,
                                                     leading: Bool = false) -> some View {
-        Button(intent: intent) {
-            Image(systemName: symbol).font(.system(size: 17))
-                .foregroundStyle(WidgetDesign.controlForeground)
-                .frame(width: 32, height: 36, alignment: leading ? .leading : .center)
-                .contentShape(Rectangle())
+        let icon = Image(systemName: symbol).font(.system(size: 17))
+            .foregroundStyle(WidgetDesign.controlForeground)
+            .frame(width: 32, height: 36, alignment: leading ? .leading : .center)
+            .contentShape(Rectangle())
+        if WidgetSettings.clickableInteractionEnabled() {
+            Button(intent: intent) { icon }
+                .buttonStyle(.plain)
+                .accessibilityLabel(label)
+        } else {
+            icon.accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 
     @ViewBuilder private func destination(_ tile: ListeningDeskTile) -> some View {

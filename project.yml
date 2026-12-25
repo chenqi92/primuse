@@ -531,6 +531,7 @@ targets:
       # 的源文件。perform() 走 PrimuseIntentBridge (PrimuseKit 内), widget 进程
       # 里 bridge 为空, iOS 会唤醒主 app 走真实逻辑。
       - path: Primuse/Services/Intents/PrimuseAppIntents.swift
+      - path: Primuse/Services/Intents/PrimuseWidgetAppIntents.swift
     resources:
       - path: PrimuseWidgetExtension/Resources
     dependencies:

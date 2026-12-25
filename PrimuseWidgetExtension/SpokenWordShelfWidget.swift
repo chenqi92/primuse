@@ -313,33 +313,44 @@ private struct AccessorySpokenWordBook: View {
     let includesProgress: Bool
     let isPlaying: Bool
 
-    /// 锁屏上整块是播放键: 在听的这本点了是暂停, 书名前的图标跟着换成暂停。
+    /// 锁屏上整块是播放键: 在听的这本点了是暂停, 书名前的图标跟着换成暂停;
+    /// 关掉小组件交互时不再套按钮, 点整块按 `widgetURL` 打开 App。
     var body: some View {
-        Button(intent: PrimuseResumeSpokenWordBookIntent(bookID: book.id)) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Image(systemName: isPlaying ? "pause.fill" : ListeningSpace.spokenWord.systemImage)
-                        .font(.system(size: 11, weight: .semibold))
-                        .widgetAccentable()
-                    Text(book.title)
-                        .font(.headline)
-                        .lineLimit(1)
+        Group {
+            if WidgetSettings.clickableInteractionEnabled() {
+                Button(intent: PrimuseResumeSpokenWordBookIntent(bookID: book.id)) {
+                    content
                 }
-                if let detail = SpokenWordShelfText.detail(book, includesProgress: includesProgress) {
-                    Text(detail)
-                        .font(.caption2)
-                        .lineLimit(1)
-                }
-                if includesProgress {
-                    ProgressView(value: min(1, max(0, book.fractionComplete)))
-                        .progressViewStyle(.linear)
-                        .widgetAccentable()
-                }
+                .buttonStyle(.plain)
+            } else {
+                content
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
         .containerBackground(for: .widget) { Color.clear }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Image(systemName: isPlaying ? "pause.fill" : ListeningSpace.spokenWord.systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                    .widgetAccentable()
+                Text(book.title)
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            if let detail = SpokenWordShelfText.detail(book, includesProgress: includesProgress) {
+                Text(detail)
+                    .font(.caption2)
+                    .lineLimit(1)
+            }
+            if includesProgress {
+                ProgressView(value: min(1, max(0, book.fractionComplete)))
+                    .progressViewStyle(.linear)
+                    .widgetAccentable()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

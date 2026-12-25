@@ -565,13 +565,13 @@ private struct NowPlayingControls: View {
     private func spokenWordControls(_ info: SpokenWordPlaybackInfo) -> some View {
         HStack(spacing: compact ? 12 : 22) {
             if isInteractive {
-                Button(intent: PrimuseSkipBackwardIntent()) { controlIcon(symbol: info.skipBackwardSymbol) }
+                Button(intent: PrimuseWidgetSkipBackwardIntent()) { controlIcon(symbol: info.skipBackwardSymbol) }
                     .buttonStyle(.plain).accessibilityLabel(PMString("ext.widget.spokenWord.skipBackFormat", info.skipBackwardSeconds))
-                Button(intent: PrimuseSetPlayingIntent(value: !state.isPlaying)) {
+                Button(intent: PrimuseWidgetSetPlayingIntent(value: !state.isPlaying)) {
                     controlIcon(symbol: state.isPlaying ? "pause.fill" : "play.fill", prominent: true)
                 }
                 .buttonStyle(.plain).accessibilityLabel(PMString(state.isPlaying ? "ext.control.pause" : "ext.control.play"))
-                Button(intent: PrimuseSkipForwardIntent()) { controlIcon(symbol: info.skipForwardSymbol) }
+                Button(intent: PrimuseWidgetSkipForwardIntent()) { controlIcon(symbol: info.skipForwardSymbol) }
                     .buttonStyle(.plain).accessibilityLabel(PMString("ext.widget.spokenWord.skipForwardFormat", info.skipForwardSeconds))
             } else {
                 controlIcon(symbol: info.skipBackwardSymbol)
@@ -590,29 +590,29 @@ private struct NowPlayingControls: View {
         return HStack(spacing: compact ? 10 : fullSpacing) {
             if !state.isLiveStream, !compact {
                 if isInteractive {
-                    Button(intent: PrimuseShuffleAllIntent()) { controlIcon(symbol: "shuffle") }
+                    Button(intent: PrimuseWidgetShuffleAllIntent()) { controlIcon(symbol: "shuffle") }
                         .buttonStyle(.plain).accessibilityLabel(PMString("ext.control.shuffle"))
                 } else { controlIcon(symbol: "shuffle") }
             }
             if !state.isLiveStream, compact, state.currentSongID != nil { likeToggle }
             if !state.isLiveStream {
                 if isInteractive {
-                    Button(intent: PrimusePreviousIntent()) { controlIcon(symbol: "backward.fill") }
+                    Button(intent: PrimuseWidgetPreviousIntent()) { controlIcon(symbol: "backward.fill") }
                         .buttonStyle(.plain).accessibilityLabel(PMString("ext.control.previous"))
                 } else { controlIcon(symbol: "backward.fill") }
             }
             if isInteractive {
-                Button(intent: PrimuseSetPlayingIntent(value: !state.isPlaying)) { controlIcon(symbol: playSymbol, prominent: true) }
+                Button(intent: PrimuseWidgetSetPlayingIntent(value: !state.isPlaying)) { controlIcon(symbol: playSymbol, prominent: true) }
                     .buttonStyle(.plain).accessibilityLabel(playLabel)
             } else { controlIcon(symbol: playSymbol, prominent: true) }
             if !state.isLiveStream {
                 if isInteractive {
-                    Button(intent: PrimuseNextIntent()) { controlIcon(symbol: "forward.fill") }
+                    Button(intent: PrimuseWidgetNextIntent()) { controlIcon(symbol: "forward.fill") }
                         .buttonStyle(.plain).accessibilityLabel(PMString("ext.control.next"))
                 } else { controlIcon(symbol: "forward.fill") }
                 if !compact {
                     if isInteractive {
-                        Button(intent: PrimuseSetRepeatModeIntent(mode: nextRepeatMode)) {
+                        Button(intent: PrimuseWidgetSetRepeatModeIntent(mode: nextRepeatMode)) {
                             controlIcon(symbol: repeatSymbol, active: repeatActive)
                         }
                         .buttonStyle(.plain).accessibilityLabel(PMString("repeat"))
@@ -629,7 +629,7 @@ private struct NowPlayingControls: View {
         let isLiked = state.isLiked ?? false
         let icon = controlIcon(symbol: isLiked ? "heart.fill" : "heart", active: isLiked)
         if isInteractive {
-            Toggle(isOn: isLiked, intent: PrimuseSetLikedIntent(value: !isLiked)) { icon }
+            Toggle(isOn: isLiked, intent: PrimuseWidgetSetLikedIntent(value: !isLiked)) { icon }
                 .toggleStyle(.button).buttonStyle(.plain)
                 .accessibilityLabel(PMString(isLiked ? "ext.widget.unlike" : "ext.widget.like"))
         } else {
@@ -901,7 +901,7 @@ private struct AccessoryLikeToggle: View {
             .font(.system(size: 15, weight: .semibold))
             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         if WidgetSettings.clickableInteractionEnabled() {
-            Toggle(isOn: isLiked, intent: PrimuseSetLikedIntent(value: !isLiked)) { icon }
+            Toggle(isOn: isLiked, intent: PrimuseWidgetSetLikedIntent(value: !isLiked)) { icon }
                 .toggleStyle(.button).buttonStyle(.plain).widgetAccentable()
                 .accessibilityLabel(PMString(isLiked ? "ext.widget.unlike" : "ext.widget.like"))
         } else {
@@ -1302,17 +1302,17 @@ private struct CoverPlayerControls: View {
     var body: some View {
         HStack(spacing: 0) {
             if let info = state.spokenWord, state.isSpokenWord {
-                control(PrimuseSkipBackwardIntent(), symbol: info.skipBackwardSymbol,
+                control(PrimuseWidgetSkipBackwardIntent(), symbol: info.skipBackwardSymbol,
                         label: PMString("ext.widget.spokenWord.skipBackFormat", info.skipBackwardSeconds))
                 playPause
-                control(PrimuseSkipForwardIntent(), symbol: info.skipForwardSymbol,
+                control(PrimuseWidgetSkipForwardIntent(), symbol: info.skipForwardSymbol,
                         label: PMString("ext.widget.spokenWord.skipForwardFormat", info.skipForwardSeconds))
             } else if state.isLiveStream {
                 playPause
             } else {
-                control(PrimusePreviousIntent(), symbol: "backward.fill", label: PMString("ext.control.previous"))
+                control(PrimuseWidgetPreviousIntent(), symbol: "backward.fill", label: PMString("ext.control.previous"))
                 playPause
-                control(PrimuseNextIntent(), symbol: "forward.fill", label: PMString("ext.control.next"))
+                control(PrimuseWidgetNextIntent(), symbol: "forward.fill", label: PMString("ext.control.next"))
             }
         }
         .frame(maxWidth: .infinity)
@@ -1328,7 +1328,7 @@ private struct CoverPlayerControls: View {
         .frame(maxWidth: .infinity, minHeight: symbolSize * 2)
         .contentShape(Rectangle())
         if WidgetSettings.clickableInteractionEnabled() {
-            Button(intent: PrimuseSetPlayingIntent(value: !state.isPlaying)) { key }
+            Button(intent: PrimuseWidgetSetPlayingIntent(value: !state.isPlaying)) { key }
                 .buttonStyle(.plain).invalidatableContent()
                 .accessibilityLabel(PMString(state.isPlaying ? "ext.control.pause" : "ext.control.play"))
         } else {
