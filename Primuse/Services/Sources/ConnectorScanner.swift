@@ -333,7 +333,7 @@ actor ConnectorScanner {
                 if cueListing.invalidDiscPaths.contains(item.path) {
                     let tracks = retainedDiscTracks(item, priorEntry: oldEntry) { existing.discTracks(atPath: $0) }
                     for song in tracks { putSong(song) }
-                    recordSyncItem(item, songIDs: tracks.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &index)
+                    recordSyncItem(item, songIDs: tracks.map(\.id), seenEpoch: scanEpoch, pendingCueRead: cueListing.hasDeferredCueRead, in: &index)
                     continue
                 }
                 if ext == "iso", cueTracks[item.path]?.isEmpty != false { continue }
@@ -391,7 +391,7 @@ actor ConnectorScanner {
                     changedCount += 1
                     continue
                 }
-                if cueListing.skippedQuotaCueSheet {
+                if cueListing.hasDeferredCueRead {
                     let retained = retainedCueTracks(item, directory: directory, priorEntry: oldEntry, existing: existing)
                     if !retained.isEmpty {
                         let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
@@ -428,7 +428,7 @@ actor ConnectorScanner {
                     putSong(adoptingPeerSeed(onto: incoming) ?? incoming)
                     changedCount += 1
                 }
-                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &index)
+                recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.hasDeferredCueRead, in: &index)
             }
 
             if requiresCompleteListings,
@@ -1013,7 +1013,7 @@ actor ConnectorScanner {
                                         let tracks = retainedDiscTracks(item, priorEntry: priorEntry) { existingByID.discTracks(atPath: $0) }
                                         let ids = tracks.map(\.id)
                                         walk.insertSongIDs(ids)
-                                        recordSyncItem(item, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &walk)
+                                        recordSyncItem(item, songIDs: ids, seenEpoch: scanEpoch, pendingCueRead: cueListing.hasDeferredCueRead, in: &walk)
                                         for song in tracks where existingByID[song.id] != song {
                                             if let index = allSongs.index(ofID: song.id) { allSongs[index] = song }
                                             recordRow(song, for: song.id)
@@ -1110,7 +1110,7 @@ actor ConnectorScanner {
                                         }
                                         continue
                                     }
-                                    if cueListing.skippedQuotaCueSheet {
+                                    if cueListing.hasDeferredCueRead {
                                         let retained = retainedCueTracks(item, directory: directory, priorEntry: priorEntry, existing: existingByID)
                                         if !retained.isEmpty {
                                             let cueImage = SidecarHintResolver.cueImageItem(item, index: sidecarIndex)
@@ -1126,7 +1126,7 @@ actor ConnectorScanner {
                                     }
 
                                     walk.insertSongID(songID)
-                                    recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.skippedQuotaCueSheet, in: &walk)
+                                    recordSyncItem(item, songIDs: [songID], seenEpoch: scanEpoch, pendingCueRead: cueListing.hasDeferredCueRead, in: &walk)
 
                                     if let existing = existingByID[songID] {
                                         // Same path can either be unchanged (skip) or a
@@ -1382,7 +1382,7 @@ actor ConnectorScanner {
     // NSString 的路径方法每调一次都往当前的自动释放池里放一个对象。走查跑在并发线程上,
     // 那里的池子要到整次扫描结束才清:每个文件十来个,45 万首就攒下四五百万个、几百 MB。
     // 逐个文件要调的几处都包在小池子里,用完就清。
-    private nonisolated static func lowercasedExtension(_ name: String) -> String {
+    nonisolated static func lowercasedExtension(_ name: String) -> String {
         autoreleasepool { (name as NSString).pathExtension.lowercased() }
     }
 
@@ -1397,7 +1397,7 @@ actor ConnectorScanner {
         autoreleasepool { SidecarHintResolver.scannableItem(item, index: index) }
     }
 
-    private struct CueTrackDescriptor: Sendable, ScannedCueTrack {
+    struct CueTrackDescriptor: Sendable, ScannedCueTrack {
         let cuePath: String
         let usedFallback: Bool
         /// Listed name of the sheet; `cuePath` is an opaque ID on some providers.
@@ -1423,7 +1423,7 @@ actor ConnectorScanner {
         }
     }
 
-    private func retainedCueTracks(
+    func retainedCueTracks(
         _ item: RemoteFileItem, directory: String, priorEntry: SourceSyncIndexedItem?, existing: ScanExistingSongs
     ) -> [Song] {
         let oldPath = priorEntry?.path ?? item.path
@@ -1439,7 +1439,7 @@ actor ConnectorScanner {
         }
     }
 
-    private func fetchScanRange(path: String, offset: Int64, length: Int64) async throws -> Data {
+    func fetchScanRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         if downloadQuotaExhausted {
             throw CloudDriveError.downloadQuotaExceeded(service: "", detail: "")
         }
@@ -1454,92 +1454,7 @@ actor ConnectorScanner {
         }
     }
 
-    private struct CueListing {
-        var tracks: [String: [CueTrackDescriptor]] = [:]
-        var invalidDiscPaths: Set<String> = []
-        var skippedQuotaCueSheet = false
-    }
-
-    private func loadCueTracks(from siblings: [RemoteFileItem]) async throws -> CueListing {
-        var result = CueListing()
-        let regularSiblings = siblings.filter { !$0.isDirectory && !ScanSystemFolderPolicy.skipsFile(fileName: $0.name) }
-        let siblingNames = regularSiblings.map(\.name)
-        var externalSheets: [ISOAlbumMetadataPolicy.Sidecar] = []
-        let ordered = regularSiblings.filter {
-            PrimuseConstants.supportedVirtualTrackExtensions.contains(Self.lowercasedExtension($0.name))
-        }.sorted {
-            Self.lowercasedExtension($0.name) < Self.lowercasedExtension($1.name)
-        }
-        for cueItem in ordered {
-            let cue: CueSheet
-            if Self.lowercasedExtension(cueItem.name) == "iso" {
-                do {
-                    guard let parsed = try await ISOAudioReader.sheet(fileName: cueItem.name, size: cueItem.size, read: { [self] offset, length in
-                        try await self.fetchScanRange(path: cueItem.path, offset: offset, length: length)
-                    }) else { continue }
-                    let tagged = try await SACDMetadataXML.loading(
-                        into: parsed, imageFileName: cueItem.name,
-                        files: regularSiblings.map { .init(name: $0.name, path: $0.path, size: $0.size) }
-                    ) { [self] file, offset, length in
-                        try await self.fetchScanRange(path: file.path, offset: offset, length: length)
-                    }
-                    cue = ISOAlbumMetadataPolicy.merging(tagged, imageFileName: cueItem.name, sidecars: externalSheets)
-                } catch where ISOAudioReader.isDiscFormatError(error) {
-                    result.invalidDiscPaths.insert(cueItem.path)
-                    plog("Skipping ISO track scan for \(cueItem.path): \(error)")
-                    continue
-                } catch where Self.stopsRemoteReads(error) {
-                    result.invalidDiscPaths.insert(cueItem.path)
-                    result.skippedQuotaCueSheet = true
-                    continue
-                }
-            } else {
-                let data: Data
-                do {
-                    data = try await cueSheetData(for: cueItem)
-                } catch where Self.stopsRemoteReads(error) {
-                    result.skippedQuotaCueSheet = true
-                    continue
-                }
-                guard let parsed = CueSheetParser.parse(data: data) else {
-                    plog("⚠️ CUE: unable to parse '\(cueItem.name)'")
-                    continue
-                }
-                cue = parsed
-                externalSheets.append(.init(name: cueItem.name, sheet: parsed))
-            }
-            for cueFile in cue.filesForScanning(sheetFileName: cueItem.name) {
-                guard let match = cue.resolveAudioFileName(
-                    for: cueFile, sheetFileName: cueItem.name, siblingFileNames: siblingNames
-                ), let audioItem = regularSiblings.first(where: {
-                    $0.name.caseInsensitiveCompare(match.fileName) == .orderedSame
-                }), var format = AudioFormat.from(
-                    fileExtension: Self.lowercasedExtension(audioItem.name)
-                ) else {
-                    plog("⚠️ CUE: '\(cueItem.name)' references missing file '\(cueFile.name)'")
-                    continue
-                }
-                if match.usedFallback {
-                    plog("💿 CUE: '\(cueItem.name)' matched '\(audioItem.name)' (declared '\(cueFile.name)')")
-                }
-                if Self.lowercasedExtension(audioItem.name) == "wav", await wavContainsDTS(audioItem) {
-                    format = .dts
-                }
-                for track in cueFile.tracks where track.type == "AUDIO" && track.startTime != nil {
-                    let identity = CueTrackIdentity(sheet: cue, track: track)
-                    result.tracks[audioItem.path, default: []].append(CueTrackDescriptor(
-                        cuePath: cueItem.path, usedFallback: match.usedFallback, cueName: cueItem.name,
-                        albumTitle: identity.albumTitle, albumPerformer: identity.albumArtist,
-                        genre: identity.genre, year: identity.year,
-                        format: track.isoAudioTrack?.format ?? format, track: track
-                    ))
-                }
-            }
-        }
-        return result
-    }
-
-    private func cueSheetData(for item: RemoteFileItem) async throws -> Data {
+    func cueSheetData(for item: RemoteFileItem) async throws -> Data {
         let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedDate, revision: item.revision)
         if !refreshCueSheets, let cached = await cueSheetCache.sheet(path: item.path, version: version) { return cached }
         let requestedLength = min(item.size > 0 ? item.size : 64 * 1024, Int64(CueSheetScanCache.maximumSheetBytes))
@@ -1548,7 +1463,7 @@ actor ConnectorScanner {
         return data
     }
 
-    private func wavContainsDTS(_ item: RemoteFileItem) async -> Bool {
+    func wavContainsDTS(_ item: RemoteFileItem) async -> Bool {
         let version = CueSheetScanCache.FileVersion(size: item.size, modifiedDate: item.modifiedDate, revision: item.revision)
         if let cached = await cueSheetCache.wavIsDTS(path: item.path, version: version) { return cached }
         let requestedLength: Int64 = 256 * 1024
@@ -1613,9 +1528,13 @@ actor ConnectorScanner {
                 usesStableProviderIdentity: connector
                     is any StableProviderSongIdentityConnector
             )
-            let songID = hash(
-                "\(sourceID):\(itemIdentity)#cue:\(descriptor.cuePath)#track:\(descriptor.track.identityKey)"
-            )
+            let songID = Self.canonicalCueSongIDCandidates(
+                sourceID: sourceID,
+                itemIdentity: itemIdentity,
+                cuePath: descriptor.cuePath,
+                trackIdentityKey: descriptor.track.identityKey,
+                hash: hash
+            ).nfcID
             var song = Song(
                 id: songID,
                 title: descriptor.track.title ?? fallbackTitle,

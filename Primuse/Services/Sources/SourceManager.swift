@@ -590,7 +590,7 @@ enum OfflineTransferSizePolicy {
 
     static func minimumAllowedBytes(expectedSize: Int64) -> Int64 {
         guard expectedSize > 0 else { return 0 }
-        return expectedSize - (expectedSize / 20)
+        return expectedSize
     }
 
     static func maximumAllowedBytes(expectedSize: Int64) -> Int64 {
@@ -2332,7 +2332,7 @@ extension RoutedConnectorProxy {
     }
 }
 
-private struct RoutedMusicSourceConnector: RoutedConnectorProxy, OpenListSTRMResolvingConnector,
+struct RoutedMusicSourceConnector: RoutedConnectorProxy, OpenListSTRMResolvingConnector,
     LyricsSidecarTargetResolving, CatalogDriftReportingConnector {
     let sourceID: String
     let routing: SourceConnectionRouter
@@ -4054,15 +4054,18 @@ extension SourceManager {
             guard let self,
                   let sourceIDs = note.userInfo?["ids"] as? [String],
                   !sourceIDs.isEmpty else { return }
-            let currentScopeFingerprints = note.userInfo?["scopeFingerprints"]
-                as? [String: String]
-            let currentCredentialScopeFingerprints =
-                note.userInfo?["credentialScopeFingerprints"] as? [String: String]
+            let currentScopeFingerprints = note.userInfo?["scopeFingerprints"] as? [String: String]
+            let currentCredentialScopeFingerprints = note.userInfo?["credentialScopeFingerprints"] as? [String: String]
+            let scopeTransition = Self.CredentialScopeTransition(note.userInfo)
             MainActor.assumeIsolated {
+                let effectiveCredentialScopes = Self.stabilizedCredentialScopeFingerprints(
+                    currentCredentialScopeFingerprints,
+                    transition: scopeTransition
+                ) { self.knownCredentialScopeFingerprint(for: $0) }
                 self.classifySourceConfigurationChanges(
                     Set(sourceIDs),
                     currentScopeFingerprints: currentScopeFingerprints,
-                    currentCredentialScopeFingerprints: currentCredentialScopeFingerprints
+                    currentCredentialScopeFingerprints: effectiveCredentialScopes
                 )
                 Task { @MainActor [weak self] in
                     guard let self, let sources = try? await self.sourcesProvider() else { return }
@@ -12719,15 +12722,12 @@ extension SourceManager {
         SourceCacheReclamationQueue.enqueue { [songs, legacyWebDAVRoot] in
             await Self.removeLegacyWebDAVCaches(for: songs, root: legacyWebDAVRoot)
         }
-        // 曲库没装好时不知道留下的歌还在用哪些封面、歌词:不知道就不删(多留的缓存以后还能清,删错的回不来)。
-        guard librarySongsAreLoaded() else { return }
-        let retainingSongs = songsProvider()
-        SourceCacheReclamationQueue.enqueue { [songs, songIDs, retainingSongs, removedAt] in
-            guard !Task.isCancelled else { return }
-            await MetadataAssetStore.shared.invalidateRemovedSongCaches(
-                songs: songs, songIDs: songIDs, retainingSongs: retainingSongs, lastWrittenBefore: removedAt
-            )
-        }
+        enqueueRemovedSongAssetCacheCleanup(
+            sourceIDs: sourceIDs,
+            songs: songs,
+            songIDs: songIDs,
+            removedAt: removedAt
+        )
     }
 
     nonisolated static func removeCacheFileFamily(at url: URL) {
@@ -12846,14 +12846,7 @@ extension SourceManager {
         SourceCacheReclamationQueue.enqueue { [stagedPaths] in
             await Self.deleteStagedCacheDirectories(stagedPaths)
         }
-        // 同上:共用的封面缓存要对着「留下的歌」筛,曲库没装好时不筛也不删。
-        guard librarySongsAreLoaded() else { return }
-        let retainingSongs = songsProvider()
-        SourceCacheReclamationQueue.enqueue { [sourceIDs, retainingSongs, removedAt] in
-            await MetadataAssetStore.shared.invalidateSourceArtworkCaches(
-                forSourceIDs: sourceIDs, retainingSongs: retainingSongs, lastWrittenBefore: removedAt
-            )
-        }
+        enqueueRemovedSourceArtworkCacheCleanup(sourceIDs: sourceIDs, removedAt: removedAt)
     }
 
     /// Detach active cache trees with same-parent renames before recursive
@@ -16160,13 +16153,7 @@ extension SourceManager {
         for song: Song,
         paths: [String]
     ) async {
-        guard !paths.isEmpty,
-              let adapter = connectors[song.sourceID] as? any EmbeddedMetadataWritebackAdapter else {
-            return
-        }
-        for path in Set(paths) {
-            await adapter.invalidateMetadataWritebackCache(for: path)
-        }
+        await Self.invalidateWritebackReadCaches(connector: connectors[song.sourceID], paths: paths)
     }
 
     /// 把一次播放回报给"服务端曲库源"(Subsonic/Navidrome、Jellyfin/Emby/Plex 等)。
