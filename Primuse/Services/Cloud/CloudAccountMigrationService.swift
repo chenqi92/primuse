@@ -80,7 +80,8 @@ enum CloudAccountMigrationService {
     static func run(
         sourcesStore: SourcesStore,
         sourceManager: SourceManager,
-        library: MusicLibrary
+        library: MusicLibrary,
+        identify: (@MainActor (MusicSource) async throws -> String)? = nil
     ) async -> Stats {
         var stats = Stats()
 
@@ -88,29 +89,33 @@ enum CloudAccountMigrationService {
         stats.examined = oauthSources.count
         guard !oauthSources.isEmpty else { return stats }
 
-        // (provider, accountUID) → array of source.id, ordered with the
-        // most recently scanned first so the keeper election below is
-        // O(1).
         var grouped: [String: [MusicSource]] = [:]
-        // Every source that failed network identification (dead creds OR
-        // transient), for the credential-free config dedup below.
-        var unidentified: [MusicSource] = []
 
         for source in oauthSources {
             do {
-                let conn = sourceManager.connector(for: source)
-                guard let oauthConn = conn as? OAuthCloudSource else {
-                    plog("☁️ Migration skip: \(source.type.rawValue) connector doesn't implement OAuthCloudSource")
+                let uid: String
+                if let identify {
+                    uid = try await identify(source)
+                } else {
+                    let conn = sourceManager.connector(for: source)
+                    guard let oauthConn = conn as? OAuthCloudSource else {
+                        plog("☁️ Migration skip: \(source.type.rawValue) connector doesn't implement OAuthCloudSource")
+                        continue
+                    }
+                    try await conn.connect()
+                    uid = try await oauthConn.accountIdentifier()
+                }
+                let trimmedUID = uid.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedUID.isEmpty else {
+                    stats.failed += 1
+                    plog("⚠️ Migration: skip source=\(source.id) (\(source.type.rawValue)) — empty accountIdentifier; source retained")
                     continue
                 }
-                try await conn.connect()
-                let uid = try await oauthConn.accountIdentifier()
-                let key = "\(source.type.rawValue):\(uid)"
+                let key = "\(source.type.rawValue):\(trimmedUID)"
                 grouped[key, default: []].append(source)
-                plog("☁️ Migration: source=\(source.id) (\(source.type.rawValue)) → uid=\(uid)")
+                plog("☁️ Migration: source=\(source.id) (\(source.type.rawValue)) → uid=\(trimmedUID)")
             } catch {
                 stats.failed += 1
-                unidentified.append(source)
                 if isDeadCredentialError(error) {
                     plog("⚠️ Migration: phase 1 skip source=\(source.id) (\(source.type.rawValue)) — credentials require re-authorization; source retained — \(error.localizedDescription)")
                 } else {
@@ -176,47 +181,11 @@ enum CloudAccountMigrationService {
                 stats.merged += 1
             }
         }
-
-        // Phase 1.5: credential-free dedup. When *no* live credentials are
-        // available (the classic "clean reinstall → CloudKit pulls every
-        // historical OAuth mount back down, but the tokens are gone so none
-        // can identify over the network" shape), phases 1 & 2 can't help —
-        // grouped is empty so there's no keeper to attribute orphans to, and
-        // the duplicates all just show up in the list.
-        //
-        // But duplicate mounts of the same account share an identical set of
-        // scanned folder ids (cloud folder ids are globally unique and embed
-        // the drive/account id), so we can collapse *exact* config duplicates
-        // with zero network calls. This only merges sources whose scanned
-        // folders are byte-identical — never two distinct accounts (their
-        // folder ids differ), and never same-account-different-folder mounts
-        // (those wait for the credential path once the user re-authenticates).
-        let bySignature = Dictionary(grouping: unidentified.compactMap { source -> (String, MusicSource)? in
-            guard let sig = accountConfigSignature(for: source) else { return nil }
-            return (sig, source)
-        }, by: { $0.0 }).mapValues { $0.map(\.1) }
-        for (_, dupes) in bySignature where dupes.count > 1 {
-            let keeper = electKeeper(among: dupes)
-            let toMerge = dupes.filter { $0.id != keeper.id }
-            linkKeeper(
-                keeper,
-                accountID: nil,
-                directoryNames: mergedDirectoryDisplayNames(from: dupes),
-                in: sourcesStore
-            )
-            plog("☁️ Migration: phase 1.5 config-dedup — \(toMerge.count) exact-duplicate \(keeper.type.rawValue) mount(s) → keeper=\(keeper.id)")
-            let redundantIDs = Set(toMerge.map(\.id))
-            // 同上:答不出这几个挂载上有哪些歌就不软删。
-            guard let repointed = await repointSongs(from: redundantIDs, to: keeper.id, library: library) else {
-                stats.failed += 1
-                continue
-            }
-            stats.songsRepointed += repointed
-            for source in toMerge {
-                sourcesStore.remove(id: source.id)
-                stats.merged += 1
-            }
-        }
+        // Unidentified sources (offline, transient errors, or expired credentials)
+        // are NEVER merged by folder path/root signature: providers share common
+        // root sentinels ("root", "0", "/") and user-visible paths ("/Music"), so
+        // merging without verified `(provider, accountUID)` identity risks deleting
+        // distinct accounts and publishing irreversible CloudKit tombstones.
         return stats
     }
 
@@ -325,19 +294,6 @@ enum CloudAccountMigrationService {
         default:
             return false
         }
-    }
-
-    /// A credential-free account fingerprint: the source's scanned cloud
-    /// folder ids. These ids are globally unique per drive/account and embed
-    /// the account identity, so two OAuth mounts with byte-identical folder
-    /// sets are provably the same account — letting us dedup exact duplicates
-    /// even when no token is available to identify them over the network.
-    /// Returns nil for sources with no scanned folders yet (can't判定, so they
-    /// don't participate in this fallback dedup).
-    private static func accountConfigSignature(for source: MusicSource) -> String? {
-        let dirs = source.scannedDirectories.filter { !$0.isEmpty }
-        guard !dirs.isEmpty else { return nil }
-        return "\(source.type.rawValue)#\(dirs.sorted().joined(separator: "|"))"
     }
 
 }

@@ -46,6 +46,7 @@ final class PalveniConnectService {
     @ObservationIgnored let endpoints: PalveniConnectEndpointPool
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored var client: ConnectClient?
+    @ObservationIgnored var sessionGeneration: UInt64 = 0
     @ObservationIgnored var hasStarted = false
     @ObservationIgnored var backgroundedAt: Date?
     @ObservationIgnored var idleCloseTask: Task<Void, Never>?
@@ -88,6 +89,14 @@ extension PalveniConnectService {
     }
 
     typealias RemoteAccessConsent = PalveniConnectSignInOptions.RemoteAccessConsent
+
+    static func makeForTesting(defaults: UserDefaults, keychainService: String) -> PalveniConnectService {
+        PalveniConnectService(
+            defaults: defaults,
+            keychain: DeviceKeychain(service: keychainService),
+            endpoints: PalveniConnectEndpointPool()
+        )
+    }
 
     static let shared = PalveniConnectService()
     static let keychainService = "com.welape.primuse.palveni-connect"
@@ -194,6 +203,7 @@ extension PalveniConnectService {
             await detachClient()
             return
         }
+        let generation = sessionGeneration
         activity = .restoring
         defer { if activity == .restoring { activity = nil } }
         let keychain = keychain
@@ -202,26 +212,33 @@ extension PalveniConnectService {
             guard (try? keychain.sessionToken()) != nil else { return nil }
             return try? ConnectClient.restore(controlURL: controlURL, alternateURLs: alternateURLs, keychain: keychain)
         }.value
-        guard self.controlURL == controlURL else { return }
+        // Abort if signOut / deleteAccount / signIn / server switch happened while restoring.
+        guard self.sessionGeneration == generation,
+              self.controlURL == controlURL,
+              self.username != nil else { return }
         guard let restored else {
             plog("🔗 Palveni Connect: no stored session, signed out")
             forgetAccount()
             await detachClient()
             return
         }
-        await adopt(restored, user: nil)
+        await adopt(restored, user: nil, expectedGeneration: generation)
+        guard self.sessionGeneration == generation else { return }
         await refreshAccount()
     }
 
     /// 问一遍控制端:账号还在不在、有没有数据中转额度,顺带刷新节点列表。
     func refreshAccount() async {
         guard let client else { return }
+        let generation = sessionGeneration
         do {
             let user = try await client.me()
+            guard self.sessionGeneration == generation, self.client === client else { return }
             remember(user)
             await refreshIdentities()
             await refreshNodes()
         } catch ConnectError.Unauthorized {
+            guard self.sessionGeneration == generation else { return }
             await sessionExpired()
         } catch {
             // 断网时留着会话,下次再问。
@@ -256,7 +273,10 @@ extension PalveniConnectService {
             case .failure(let issue): return Self.message(for: issue)
             }
         }
-        if newURL != controlURL, isSignedIn { await signOut() }
+        if newURL != controlURL {
+            sessionGeneration &+= 1
+            if isSignedIn { await signOut() }
+        }
         serverOverride = trimmed
         defaults.set(trimmed, forKey: Self.serverOverrideKey)
         controlURL = newURL
@@ -267,9 +287,11 @@ extension PalveniConnectService {
     func signIn(username: String, password: String) async -> Bool {
         let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let controlURL, !name.isEmpty, !password.isEmpty, activity == nil else { return false }
+        sessionGeneration &+= 1
+        let generation = sessionGeneration
         activity = .signingIn(.password)
         lastError = nil
-        defer { activity = nil }
+        defer { if activity == .signingIn(.password) { activity = nil } }
         do {
             let client = try await makeClient(controlURL: controlURL)
             let session = try await client.signIn(
@@ -279,7 +301,8 @@ extension PalveniConnectService {
                 platform: Self.platform,
                 keychain: keychain
             )
-            await adopt(client, user: session.user)
+            guard self.sessionGeneration == generation else { return false }
+            await adopt(client, user: session.user, expectedGeneration: generation)
             await refreshIdentities()
             await refreshNodes()
             return true
@@ -295,23 +318,37 @@ extension PalveniConnectService {
     /// (`hasRemoteAccessConsent`)时一个请求都不发;内置 AI 的开关和同意不管这里。
     func signInWithPrimuseAI(using relay: PrimuseAIRelayClient) async -> Bool {
         guard let controlURL, usesDefaultServer, hasRemoteAccessConsent, activity == nil else { return false }
+        sessionGeneration &+= 1
+        let generation = sessionGeneration
         activity = .signingIn(.primuseAI)
         lastError = nil
-        defer { activity = nil }
+        defer { if activity == .signingIn(.primuseAI) { activity = nil } }
+        var wroteSessionToken = false
         do {
             let ticket = try await relay.connectTicket()
             let client = try await makeClient(controlURL: controlURL)
             let session = try await client.exchange(provider: Self.primuseAIProvider, ticket: ticket.ticket)
+            guard self.sessionGeneration == generation else { return false }
             let keychain = keychain
             try keychain.setSessionToken(session.token)
+            wroteSessionToken = true
             let device = try await client.registerDevice(name: deviceName, platform: Self.platform)
             try keychain.setDeviceId(device.id)
-            await adopt(client, user: session.user)
+            guard self.sessionGeneration == generation else {
+                try? keychain.setSessionToken(nil)
+                try? keychain.setDeviceId(nil)
+                return false
+            }
+            await adopt(client, user: session.user, expectedGeneration: generation)
             primuseAILinked = true
             rememberStoreReceiptOutcome(of: nil)
             await refreshNodes()
             return true
         } catch {
+            if wroteSessionToken {
+                try? keychain.setSessionToken(nil)
+                try? keychain.setDeviceId(nil)
+            }
             rememberStoreReceiptOutcome(of: error)
             lastError = Self.ticketSignInMessage(for: error)
             plog("🔗 Palveni Connect primuse-ai sign-in failed: \(Self.logDescription(for: error))")
@@ -358,16 +395,18 @@ extension PalveniConnectService {
 
     func signOut() async {
         guard activity != .signingOut else { return }
+        sessionGeneration &+= 1
         activity = .signingOut
-        defer { activity = nil }
-        if let client {
-            await client.signOut(keychain: keychain)
+        defer { if activity == .signingOut { activity = nil } }
+        let activeClient = client
+        forgetAccount()
+        await detachClient()
+        if let activeClient {
+            await activeClient.signOut(keychain: keychain)
         } else {
             try? keychain.setSessionToken(nil)
             try? keychain.setDeviceId(nil)
         }
-        forgetAccount()
-        await detachClient()
     }
 
     /// 删除这个 Palveni Connect 账号:控制端删掉账号和它的设备、节点、共享与关联的登录方式,本机随之登出。
@@ -376,7 +415,7 @@ extension PalveniConnectService {
         guard let client, activity == nil else { return false }
         activity = .deletingAccount
         lastError = nil
-        defer { activity = nil }
+        defer { if activity == .deletingAccount { activity = nil } }
         do {
             try await client.deleteAccount(keychain: keychain)
         } catch ConnectError.Unauthorized {
@@ -387,6 +426,7 @@ extension PalveniConnectService {
             plog("🔗 Palveni Connect account deletion failed: \(Self.logDescription(for: error))")
             return false
         }
+        sessionGeneration &+= 1
         plog("🔗 Palveni Connect account deleted")
         forgetAccount()
         await detachClient()
@@ -396,6 +436,7 @@ extension PalveniConnectService {
     /// 控制端说会话失效了(在别处登出、过期):本机也登出,钥匙串里的会话清掉,设备私钥留着。
     func sessionExpired() async {
         guard isSignedIn else { return }
+        sessionGeneration &+= 1
         plog("🔗 Palveni Connect session expired")
         try? keychain.setSessionToken(nil)
         forgetAccount()
@@ -483,13 +524,18 @@ extension PalveniConnectService {
         return PalveniFamilySession(client: client, keychain: keychain)
     }
 
-    func adopt(_ client: ConnectClient, user: ConnectUser?) async {
+    func adopt(_ client: ConnectClient, user: ConnectUser?, expectedGeneration: UInt64? = nil) async {
+        if let expectedGeneration, sessionGeneration != expectedGeneration { return }
         self.client = client
         let access = PalveniFamilySession(client: client, keychain: keychain)
         Task { await access.refreshCertificates() }
         if let user { remember(user) }
         await endpoints.attach(client: client, controlURL: controlURL) { [weak self] in
             Task { @MainActor in await self?.sessionExpired() }
+        }
+        if let expectedGeneration, sessionGeneration != expectedGeneration {
+            await detachClient()
+            return
         }
         NotificationCenter.default.post(name: Self.sessionDidBecomeReadyNotification, object: self)
     }

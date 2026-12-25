@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Completion semantics for transfers that promise both a library snapshot and
@@ -368,6 +369,25 @@ public struct LANFinishRequest: Codable, Sendable, Equatable {
     public static func decode(_ data: Data) -> LANFinishRequest {
         (try? JSONDecoder().decode(LANFinishRequest.self, from: data)) ?? LANFinishRequest()
     }
+
+    private static let disallowedStageFields: Set<String> = [
+        "sourcesGz", "libraryGz", "radioStationsGz", "lyricsGz",
+        "credentials", "customAssets", "cachedAssets", "references",
+        "provider", "accessToken", "refreshToken",
+    ]
+
+    /// 供 `TVConfigServer` 校验收尾段请求体:允许空体、`{}` 与合法收尾字段,
+    /// 拒绝把其它阶段(如 `/v2/sources`、`/v2/library`、`/v2/artwork`)的密文重放到 `/v2/finish`。
+    public static func decodeForTransfer(_ data: Data) -> LANFinishRequest? {
+        if data.isEmpty { return LANFinishRequest() }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if object.keys.contains(where: { disallowedStageFields.contains($0) }) {
+            return nil
+        }
+        return try? JSONDecoder().decode(LANFinishRequest.self, from: data)
+    }
 }
 
 /// 手机扫码直传勾选要发送的模块(默认全选)。
@@ -556,12 +576,14 @@ public struct LANPairLink: Sendable, Equatable {
     public static let settingsProtocolVersion = 3
     public static let sourcesOnlyProtocolVersion = 4
     public static let standaloneSettingsProtocolVersion = 5
+    /// 6 = AES-GCM 绑定请求路径、批号与请求序号(AAD)并由 TV 过滤重放 nonce。
+    public static let authenticatedProtocolVersion = 6
     /// Apple TV 二维码当前声明的版本。
-    public static let currentProtocolVersion = standaloneSettingsProtocolVersion
+    public static let currentProtocolVersion = authenticatedProtocolVersion
 
     public init(host: String, port: Int, key: Data, pairCode: String = LANPairLink.randomPairCode(),
                 protocolVersion: Int = 1) {
-        self.host = host
+        self.host = Self.normalizedLANHost(host) ?? host
         self.port = port
         self.key = key
         self.pairCode = LANPairLink.normalizedPairCode(pairCode) ?? LANPairLink.randomPairCode()
@@ -580,13 +602,17 @@ public struct LANPairLink: Sendable, Equatable {
     /// 不发音乐源时,这台 Apple TV 能不能在收尾段单独接收设置,并在只发曲库时保留电视现有音乐源。
     public var supportsStandaloneSettingsTransfer: Bool { protocolVersion >= Self.standaloneSettingsProtocolVersion }
 
-    /// 从扫码得到的 `primuse://pair?...` 解析。
+    /// 这台 Apple TV 是否要求把路径、批次与序号放进 AES-GCM AAD 防跨路由重放。
+    public var supportsAuthenticatedTransfer: Bool { protocolVersion >= Self.authenticatedProtocolVersion }
+
+    /// 从扫码得到的 `primuse://pair?...` 解析。只允许私有局域网 IP、回环地址或单段 `.local` 主机名,
+    /// 并校验端口范围(1...65535),防止外部恶意链接把局域网凭据或 OAuth token 传到公网主机。
     public init?(url: URL) {
         guard url.scheme == "primuse", url.host == "pair",
               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         func q(_ n: String) -> String? { comps.queryItems?.first { $0.name == n }?.value }
-        guard let host = q("host"), !host.isEmpty,
-              let portStr = q("port"), let port = Int(portStr), port > 0,
+        guard let rawHost = q("host"), let host = Self.normalizedLANHost(rawHost),
+              let portStr = q("port"), let port = Int(portStr), (1...65535).contains(port),
               let k = q("k"), let key = Data(base64URLEncoded: k), key.count == 32 else { return nil }
         self.host = host
         self.port = port
@@ -613,10 +639,110 @@ public struct LANPairLink: Sendable, Equatable {
     }
 
     /// iPhone POST 配置的目标 URL(局域网明文 HTTP,载荷已 AES-GCM 加密)。
-    public var configURL: URL? { URL(string: "http://\(host):\(port)/config") }
+    public var configURL: URL? { endpointURL(path: "/config") }
 
     public func url(for stage: LANTransferStage) -> URL? {
-        URL(string: "http://\(host):\(port)\(stage.path)")
+        endpointURL(path: stage.path)
+    }
+
+    /// 经 `URLComponents` 组装局域网请求地址,并再次验证主机与端口,杜绝路径/主机注入。
+    public func endpointURL(path: String) -> URL? {
+        guard let validatedHost = Self.normalizedLANHost(host),
+              (1...65535).contains(port),
+              path.hasPrefix("/") else { return nil }
+        var components = URLComponents()
+        components.scheme = "http"
+        if validatedHost.contains(":") {
+            components.percentEncodedHost = "[\(validatedHost)]"
+        } else {
+            components.host = validatedHost
+        }
+        components.port = port
+        components.path = path
+        return components.url
+    }
+
+    /// 仅接受 RFC 1918 / 链路本地 / 回环 IPv4、ULA / 链路本地 / 回环 IPv6、`localhost` 或严格单段 `.local` 主机名。
+    public static func isAllowedLANHost(_ raw: String) -> Bool {
+        normalizedLANHost(raw) != nil
+    }
+
+    /// 校验并返回规范化后的局域网主机字面量(去掉 IPv6 外层方括号)。不合法或非局域网地址返回 nil。
+    public static func normalizedLANHost(_ raw: String) -> String? {
+        guard !raw.isEmpty, raw.count <= 255 else { return nil }
+        // 拒绝任何空白、控制字符或可能改变 URL 结构的定界符。
+        for scalar in raw.unicodeScalars {
+            guard scalar.isASCII, scalar.value > 0x20, scalar.value < 0x7F else { return nil }
+            switch scalar {
+            case "/", "?", "#", "@", "\\", "%": return nil
+            default: break
+            }
+        }
+        let candidate: String
+        if raw.hasPrefix("["), raw.hasSuffix("]"), raw.count > 2 {
+            candidate = String(raw.dropFirst().dropLast())
+            guard !candidate.contains("["), !candidate.contains("]") else { return nil }
+        } else {
+            guard !raw.contains("["), !raw.contains("]") else { return nil }
+            candidate = raw
+        }
+
+        // 1. IPv4 字面量
+        var ipv4 = in_addr()
+        if inet_pton(AF_INET, candidate, &ipv4) == 1 {
+            let addr = UInt32(bigEndian: ipv4.s_addr)
+            guard isAllowedLANIPv4(addr) else { return nil }
+            return candidate
+        }
+
+        // 2. IPv6 字面量
+        var ipv6 = in6_addr()
+        if inet_pton(AF_INET6, candidate, &ipv6) == 1 {
+            let bytes = withUnsafeBytes(of: ipv6) { Array($0) }
+            guard isAllowedLANIPv6(bytes) else { return nil }
+            return candidate
+        }
+
+        // 3. localhost 或严格单段 `<label>.local` mDNS 主机名
+        let lower = candidate.lowercased()
+        if lower == "localhost" { return "localhost" }
+        guard lower.hasSuffix(".local") else { return nil }
+        let label = String(lower.dropLast(".local".count))
+        guard (1...63).contains(label.count),
+              let first = label.first, let last = label.last,
+              first != "-", last != "-",
+              label.allSatisfy({ ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "-" }) else {
+            return nil
+        }
+        return candidate
+    }
+
+    private static func isAllowedLANIPv4(_ addr: UInt32) -> Bool {
+        let a = (addr >> 24) & 0xFF
+        let b = (addr >> 16) & 0xFF
+        if a == 10 { return true }                       // 10.0.0.0/8 (RFC 1918)
+        if a == 172 && (16...31).contains(b) { return true } // 172.16.0.0/12 (RFC 1918)
+        if a == 192 && b == 168 { return true }          // 192.168.0.0/16 (RFC 1918)
+        if a == 127 { return true }                      // 127.0.0.0/8 (loopback)
+        if a == 169 && b == 254 { return true }          // 169.254.0.0/16 (link-local)
+        return false
+    }
+
+    private static func isAllowedLANIPv6(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count == 16 else { return false }
+        // ::1 loopback
+        if bytes[0..<15].allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true }
+        // fe80::/10 link-local
+        if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }
+        // fc00::/7 ULA
+        if (bytes[0] & 0xFE) == 0xFC { return true }
+        // ::ffff:a.b.c.d IPv4-mapped IPv6
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            let v4 = (UInt32(bytes[12]) << 24) | (UInt32(bytes[13]) << 16)
+                | (UInt32(bytes[14]) << 8) | UInt32(bytes[15])
+            return isAllowedLANIPv4(v4)
+        }
+        return false
     }
 
     public var displayPairCode: String {
@@ -651,13 +777,43 @@ public enum LANSyncCrypto {
         return try? AES.GCM.seal(plaintext, using: SymmetricKey(data: key)).combined
     }
 
+    public static func seal(_ plaintext: Data, key: Data, authenticating aad: Data) -> Data? {
+        guard key.count == 32 else { return nil }
+        return try? AES.GCM.seal(plaintext, using: SymmetricKey(data: key), authenticating: aad).combined
+    }
+
     public static func open(_ box: Data, key: Data) -> Data? {
         guard key.count == 32, let sealed = try? AES.GCM.SealedBox(combined: box) else { return nil }
         return try? AES.GCM.open(sealed, using: SymmetricKey(data: key))
     }
 
+    public static func open(_ box: Data, key: Data, authenticating aad: Data) -> Data? {
+        guard key.count == 32, let sealed = try? AES.GCM.SealedBox(combined: box) else { return nil }
+        return try? AES.GCM.open(sealed, using: SymmetricKey(data: key), authenticating: aad)
+    }
+
     public static func randomKey() -> Data {
         SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    }
+}
+
+/// 局域网请求认证辅助:把 HTTP 路径、封面批次与请求序号绑定进 AES-GCM AAD,
+/// 并从 `combined` 密文盒里取出 12 字节 nonce 用于单会话重放过滤。
+public enum LANSyncRequestAuthentication {
+    public static let sequenceHeaderName = "X-Primuse-Seq"
+
+    public static func associatedData(
+        path: String,
+        batchHeader: String? = nil,
+        sequence: String? = nil
+    ) -> Data {
+        Data("\(path)|\(batchHeader ?? "")|\(sequence ?? "")".utf8)
+    }
+
+    public static func nonce(fromCombinedBox box: Data) -> Data? {
+        // AES-GCM standard combined format: 12-byte nonce + ciphertext + 16-byte tag.
+        guard box.count >= 28 else { return nil }
+        return Data(box.prefix(12))
     }
 }
 

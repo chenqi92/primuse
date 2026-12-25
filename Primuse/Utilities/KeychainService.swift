@@ -16,16 +16,63 @@ enum KeychainService {
     ///    `connector(for:)` calls within a single session.
     private static let cacheLock = NSLock()
     nonisolated(unsafe) private static var memoryCache: [String: String] = [:]
+    /// Isolated cache for `localOnlyPasswordLookup(for:)` so a synchronizable
+    /// secret read via `passwordLookup(for:)` can never leak into local-only reads.
+    nonisolated(unsafe) private static var localOnlyMemoryCache: [String: String] = [:]
+    /// Clears cached passwords when the app returns to foreground so iCloud
+    /// Keychain rotations synced from other devices take effect without relaunch.
+    nonisolated(unsafe) private static let foregroundCacheInvalidationObserver: NSObjectProtocol = {
+        #if os(macOS)
+        let name = Notification.Name("NSApplicationDidBecomeActiveNotification")
+        #else
+        let name = Notification.Name("UIApplicationDidBecomeActiveNotification")
+        #endif
+        return NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+            KeychainService.invalidateCache()
+        }
+    }()
 
-    private static func cacheRead(_ account: String) -> String? {
+    private static func cacheRead(_ account: String, localOnly: Bool = false) -> String? {
+        _ = foregroundCacheInvalidationObserver
         cacheLock.lock(); defer { cacheLock.unlock() }
-        return memoryCache[account]
+        return localOnly ? localOnlyMemoryCache[account] : memoryCache[account]
     }
 
-    private static func cacheWrite(_ password: String?, for account: String) {
+    private static func cacheWrite(
+        _ password: String?,
+        for account: String,
+        localOnly: Bool? = nil
+    ) {
         cacheLock.lock(); defer { cacheLock.unlock() }
-        if let password { memoryCache[account] = password }
-        else { memoryCache.removeValue(forKey: account) }
+        if let password {
+            switch localOnly {
+            case true:
+                localOnlyMemoryCache[account] = password
+                memoryCache[account] = password
+            case false:
+                memoryCache[account] = password
+                localOnlyMemoryCache.removeValue(forKey: account)
+            case nil:
+                memoryCache[account] = password
+            }
+        } else {
+            memoryCache.removeValue(forKey: account)
+            localOnlyMemoryCache.removeValue(forKey: account)
+        }
+    }
+
+    /// Invalidates cached passwords so subsequent reads pick up credentials
+    /// rotated on another device via iCloud Keychain (e.g. on HTTP 401 retry,
+    /// foreground activation, or remote source updates).
+    static func invalidateCache(for account: String? = nil) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if let account {
+            memoryCache.removeValue(forKey: account)
+            localOnlyMemoryCache.removeValue(forKey: account)
+        } else {
+            memoryCache.removeAll()
+            localOnlyMemoryCache.removeAll()
+        }
     }
 
     /// Persists a credential without destroying the last known-good value.
@@ -129,11 +176,14 @@ enum KeychainService {
             return false
         }
 
-        // Now that the new value is durable, remove only the obsolete variant.
-        if Self.supportsSynchronizableKeychainAttributes {
+        // Only delete the obsolete local copy after a synchronizable write
+        // succeeded. When `.credentials` sync is disabled or when falling back
+        // to local-only, leave any existing synchronizable iCloud Keychain item
+        // untouched so other devices under the same Apple ID keep their secrets.
+        if Self.supportsSynchronizableKeychainAttributes, persistedSynchronizable {
             let cleanupStatus = deletePasswordVariant(
                 for: account,
-                synchronizable: !persistedSynchronizable
+                synchronizable: false
             )
             if cleanupStatus != errSecSuccess && cleanupStatus != errSecItemNotFound {
                 plog("⚠️ Keychain obsolete-variant cleanup failed for item=\(account.prefix(8))… status=\(cleanupStatus)")
@@ -141,21 +191,19 @@ enum KeychainService {
                 // synchronizable item, make the undeletable local copy match it
                 // before claiming success; otherwise a relaunch could surface
                 // the stale password.
-                if persistedSynchronizable {
-                    let mirrorStatus = persistPasswordItem(
-                        data,
-                        account: account,
-                        synchronizable: false
-                    )
-                    guard mirrorStatus == errSecSuccess else {
-                        plog("⚠️ Keychain local mirror update failed for item=\(account.prefix(8))… status=\(mirrorStatus)")
-                        return false
-                    }
+                let mirrorStatus = persistPasswordItem(
+                    data,
+                    account: account,
+                    synchronizable: false
+                )
+                guard mirrorStatus == errSecSuccess else {
+                    plog("⚠️ Keychain local mirror update failed for item=\(account.prefix(8))… status=\(mirrorStatus)")
+                    return false
                 }
             }
         }
 
-        cacheWrite(password, for: account)
+        cacheWrite(password, for: account, localOnly: !persistedSynchronizable)
         return true
     }
 
@@ -190,7 +238,7 @@ enum KeychainService {
                 return false
             }
         }
-        cacheWrite(password, for: account)
+        cacheWrite(password, for: account, localOnly: true)
         return true
     }
 
@@ -210,18 +258,19 @@ enum KeychainService {
             Data(secret.utf8),
             account: account,
             synchronizable: false,
-            deviceOnly: true
+            deviceOnly: true,
+            marker: transferredSecretMarker
         )
         guard status == errSecSuccess else {
             plog("⚠️ Transferred secret Keychain write failed item=\(account.prefix(12))… status=\(status)")
             return false
         }
-        cacheWrite(secret, for: account)
+        cacheWrite(secret, for: account, localOnly: true)
         return true
     }
 
     static func localOnlyPasswordLookup(for account: String) -> PasswordLookupResult {
-        if let cached = cacheRead(account) {
+        if let cached = cacheRead(account, localOnly: true) {
             return .found(cached)
         }
 
@@ -252,7 +301,7 @@ enum KeychainService {
               let password = String(data: data, encoding: .utf8) else {
             return .failed(errSecDecode)
         }
-        cacheWrite(password, for: account)
+        cacheWrite(password, for: account, localOnly: true)
         return .found(password)
     }
 
@@ -446,7 +495,7 @@ enum KeychainService {
             plog("⚠️ Device-only source secret write failed item=\(account.prefix(12))… status=\(status)")
             return false
         }
-        cacheWrite(secret, for: account)
+        cacheWrite(secret, for: account, localOnly: true)
         return true
     }
 
@@ -523,6 +572,7 @@ enum KeychainService {
     /// 同一账号若曾走过本机路径、后来改走同步路径，旧标记必须被覆盖掉，否则会
     /// 一直挡住迁移。用非空值而不是空 Data，是不想赌两种钥匙串对空属性的处理。
     static let deviceOnlyItemMarker = Data("primuse.device-only".utf8)
+    static let transferredSecretMarker = Data("primuse.transferred-secret".utf8)
     private static let syncAllowedItemMarker = Data("primuse.sync-allowed".utf8)
 
     /// `kSecAttrAccessible` 里表示「不出设备」的取值。只列未废弃的三种；应用
@@ -533,6 +583,10 @@ enum KeychainService {
         kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly as String,
     ]
 
+    static func isTransferredSecretItem(_ attributes: [String: Any]) -> Bool {
+        (attributes[kSecAttrGeneric as String] as? Data) == transferredSecretMarker
+    }
+
     /// 从 `SecItemCopyMatching` 带回的属性判断该项是否以「仅本机」方式落盘。
     /// 两个信号任一命中即算：可访问性是系统层面的事实（iOS 上一定有），标记是
     /// 应用自己的记号（Mac 上唯一可用）。改这里前先确认 `persistPasswordItem`
@@ -542,14 +596,16 @@ enum KeychainService {
            deviceOnlyAccessibilityValues.contains(accessible) {
             return true
         }
-        return (attributes[kSecAttrGeneric as String] as? Data) == deviceOnlyItemMarker
+        let marker = attributes[kSecAttrGeneric as String] as? Data
+        return marker == deviceOnlyItemMarker || marker == transferredSecretMarker
     }
 
     private static func persistPasswordItem(
         _ data: Data,
         account: String,
         synchronizable: Bool,
-        deviceOnly: Bool = false
+        deviceOnly: Bool = false,
+        marker: Data? = nil
     ) -> OSStatus {
         var identity: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -564,12 +620,13 @@ enum KeychainService {
 
         // 可访问性与本机标记总是成对写入：本机项两者都置上，普通项两者都写回
         // 非本机值，这样 SecItemUpdate 原地更新一个旧的本机项时不会留下半个信号。
+        let resolvedMarker = marker ?? (deviceOnly ? deviceOnlyItemMarker : syncAllowedItemMarker)
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: deviceOnly
                 ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
                 : kSecAttrAccessibleAfterFirstUnlock,
-            kSecAttrGeneric as String: deviceOnly ? deviceOnlyItemMarker : syncAllowedItemMarker,
+            kSecAttrGeneric as String: resolvedMarker,
         ]
         let updateStatus = CredentialKeychain.update(identity, attributes)
         if updateStatus == errSecSuccess {
@@ -703,7 +760,8 @@ enum KeychainService {
             // e1424418 之前按本机方式存下的 AI 密钥才随服务商配置补迁进 iCloud。
             guard AICredentialStoragePolicy.isEligibleForICloudMigration(
                 account: account,
-                storedDeviceOnly: isDeviceOnlyItem(item)
+                storedDeviceOnly: isDeviceOnlyItem(item),
+                isTransferredSecret: isTransferredSecretItem(item)
             ) else {
                 keptDeviceOnlyCount += 1
                 continue
@@ -715,7 +773,8 @@ enum KeychainService {
             else { continue }
             MacCredentialKeychain.shared.promotePassword(data, account: account)
             #else
-            guard let data = item[kSecValueData as String] as? Data,
+            guard !SourceCloudSyncOptOutRegistry.isOptedOut(account: account),
+                  let data = item[kSecValueData as String] as? Data,
                   let password = String(data: data, encoding: .utf8) else { continue }
             setPassword(password, for: account)
             #endif
@@ -739,7 +798,55 @@ enum KeychainService {
 enum CredentialKeychain {
     typealias Query = [String: Any]
 
+    #if DEBUG
+    struct TestDriver: @unchecked Sendable {
+        var copy: (_ query: Query, _ deviceOnly: Bool) -> (OSStatus, AnyObject?)
+        var add: (_ query: Query) -> OSStatus
+        var update: (_ query: Query, _ values: Query) -> OSStatus
+        var delete: (_ query: Query) -> OSStatus
+    }
+
+    private static let testDriverLock = NSLock()
+    nonisolated(unsafe) private static var testDriver: TestDriver?
+
+    private static func swapTestDriver(_ replacement: TestDriver?) -> TestDriver? {
+        testDriverLock.lock()
+        let previous = testDriver
+        testDriver = replacement
+        testDriverLock.unlock()
+        return previous
+    }
+
+    static func withTestDriver<T>(_ driver: TestDriver, body: () throws -> T) rethrows -> T {
+        let previous = swapTestDriver(driver)
+        defer { _ = swapTestDriver(previous) }
+        return try body()
+    }
+
+    static func withTestDriver<T>(
+        _ driver: TestDriver,
+        isolation: isolated (any Actor)? = #isolation,
+        body: () async throws -> T
+    ) async rethrows -> T {
+        let previous = swapTestDriver(driver)
+        defer { _ = swapTestDriver(previous) }
+        return try await body()
+    }
+
+    private static var activeTestDriver: TestDriver? {
+        testDriverLock.lock(); defer { testDriverLock.unlock() }
+        return testDriver
+    }
+    #endif
+
     static func copy(_ query: Query, _ result: UnsafeMutablePointer<CFTypeRef?>?, deviceOnly: Bool = false) -> OSStatus {
+        #if DEBUG
+        if let driver = activeTestDriver {
+            let (status, value) = driver.copy(query, deviceOnly)
+            result?.pointee = value
+            return status
+        }
+        #endif
         #if os(macOS)
         let (status, value) = MacCredentialKeychain.shared.copy(query, deviceOnly: deviceOnly)
         result?.pointee = value
@@ -750,6 +857,9 @@ enum CredentialKeychain {
     }
 
     static func add(_ query: Query) -> OSStatus {
+        #if DEBUG
+        if let driver = activeTestDriver { return driver.add(query) }
+        #endif
         #if os(macOS)
         return MacCredentialKeychain.shared.add(query)
         #else
@@ -758,6 +868,9 @@ enum CredentialKeychain {
     }
 
     static func update(_ query: Query, _ values: Query) -> OSStatus {
+        #if DEBUG
+        if let driver = activeTestDriver { return driver.update(query, values) }
+        #endif
         #if os(macOS)
         return MacCredentialKeychain.shared.update(query, values)
         #else
@@ -766,6 +879,9 @@ enum CredentialKeychain {
     }
 
     static func delete(_ query: Query) -> OSStatus {
+        #if DEBUG
+        if let driver = activeTestDriver { return driver.delete(query) }
+        #endif
         #if os(macOS)
         return MacCredentialKeychain.shared.delete(query)
         #else

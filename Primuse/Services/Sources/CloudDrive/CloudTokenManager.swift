@@ -178,7 +178,7 @@ actor CloudTokenManager {
     func deleteTokens() -> Bool {
         sourceState.replace {
             volatileTokens = nil
-            return Self.keychainDelete(key: tokenKey)
+            return Self.keychainDelete(key: tokenKey, sourceID: sourceID)
         }
     }
 
@@ -459,7 +459,7 @@ actor CloudTokenManager {
     @discardableResult
     func deleteAppCredentials() -> Bool {
         defer { sourceState.access { $0.invalidateRead() } }
-        return Self.keychainDelete(key: appCredentialsKey)
+        return Self.keychainDelete(key: appCredentialsKey, sourceID: sourceID)
     }
 
     enum AppCredentialsEditOutcome: Sendable, Equatable {
@@ -533,8 +533,14 @@ actor CloudTokenManager {
     /// row is removed so a Keychain failure still has a retry target.
     nonisolated static func deleteStoredCredentials(for sourceID: String) -> Bool {
         CloudTokenSourceState.shared(for: sourceID).replace {
-            let tokensDeleted = keychainDelete(key: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID))
-            let appDeleted = keychainDelete(key: CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID))
+            let tokensDeleted = keychainDelete(
+                key: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID),
+                sourceID: sourceID
+            )
+            let appDeleted = keychainDelete(
+                key: CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID),
+                sourceID: sourceID
+            )
             return tokensDeleted && appDeleted
         }
     }
@@ -571,15 +577,26 @@ actor CloudTokenManager {
         Self.supportsSynchronizableKeychainAttributes && CloudCredentialOwnership.ownsChain(sourceID: sourceID)
     }
 
+    private var isOptedOutOfICloudSync: Bool {
+        SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID)
+    }
+
     private func keychainRead(key: String) -> LookupResult<Data> {
         guard Self.supportsSynchronizableKeychainAttributes else {
             return keychainRead(key: key, synchronizable: false)
         }
-        if key == tokenKey, usesDeviceOwnedTokenItem {
+        if isOptedOutOfICloudSync || Self.isTransferredLocalItem(key: key) || (key == tokenKey && usesDeviceOwnedTokenItem) {
             return keychainRead(key: key, synchronizable: false)
         }
 
+        #if os(tvOS)
+        // Prefer local-only (LAN-transferred or local fallback) over synchronizable
+        // on tvOS so a stale item from another Apple ID never shadows a local write;
+        // synchronizable writes delete the local item once persisted.
+        let preferredSynchronizable = false
+        #else
         let preferredSynchronizable = CloudSyncChannel.usesSynchronizableKeychain()
+        #endif
         let preferred: LookupResult<Data>
         #if os(macOS)
         if preferredSynchronizable {
@@ -659,9 +676,15 @@ actor CloudTokenManager {
     }
 
     private func keychainWrite(key: String, data: Data) -> KeychainWriteOutcome {
-        if key == tokenKey, usesDeviceOwnedTokenItem {
+        let transferredLocal = Self.isTransferredLocalItem(key: key)
+        if isOptedOutOfICloudSync || transferredLocal || (key == tokenKey && usesDeviceOwnedTokenItem) {
             // 不删也不改可同步项:在开着 iCloud 钥匙串的设备上删它会连别的设备那份一起删。
-            let stored = Self.upsertKeychainItem(key: key, data: data, synchronizable: false)
+            let stored = Self.upsertKeychainItem(
+                key: key,
+                data: data,
+                synchronizable: false,
+                marker: transferredLocal ? KeychainService.transferredSecretMarker : nil
+            )
             return KeychainWriteOutcome(targetStored: stored, safe: stored)
         }
         let synchronizable = CloudSyncChannel.usesSynchronizableKeychain()
@@ -670,14 +693,16 @@ actor CloudTokenManager {
         guard success else {
             return KeychainWriteOutcome(targetStored: false, safe: false)
         }
-        guard Self.supportsSynchronizableKeychainAttributes else {
+        // Only remove the obsolete local copy after a synchronizable write succeeded.
+        // Never delete `synchronizable: true` when `.credentials` sync is off.
+        guard Self.supportsSynchronizableKeychainAttributes, synchronizable else {
             return KeychainWriteOutcome(targetStored: true, safe: true)
         }
         return KeychainWriteOutcome(
             targetStored: true,
             safe: Self.removeOrMirrorObsoleteItem(
                 key: key,
-                synchronizable: !synchronizable,
+                synchronizable: false,
                 targetData: data
             )
         )
@@ -685,33 +710,12 @@ actor CloudTokenManager {
 
     @discardableResult
     private func keychainWriteLocal(key: String, data: Data) -> Bool {
-        let success = Self.upsertKeychainItem(key: key, data: data, synchronizable: false)
-        guard success else { return false }
-        guard Self.supportsSynchronizableKeychainAttributes else { return true }
-        return Self.removeOrMirrorObsoleteItem(
-            key: key,
-            synchronizable: true,
-            targetData: data
-        )
+        // Local fallback must never delete an existing synchronizable item that
+        // other devices under the same Apple ID still rely on.
+        Self.upsertKeychainItem(key: key, data: data, synchronizable: false)
     }
 
-    @discardableResult
-    private nonisolated static func keychainDelete(key: String) -> Bool {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: key,
-            kSecAttrService as String: Self.serviceName,
-        ]
-        if Self.supportsSynchronizableKeychainAttributes {
-            query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
-        }
-        let status = CredentialKeychain.delete(query)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            plog("⚠️ Cloud credential delete failed key=\(key.prefix(24))… status=\(status)")
-            return false
-        }
-        return true
-    }
+    // MARK: - Legacy Keychain Migration
 
     /// Re-write any pre-iCloud (non-synchronizable) cloud-token entries as synchronizable.
     /// Idempotent — safe to call on every launch.
@@ -744,17 +748,15 @@ actor CloudTokenManager {
 
         for item in items {
             guard let account = item[kSecAttrAccount as String] as? String else { continue }
+            guard shouldMigrateLegacyItem(account: account) else { continue }
             defer {
-                let tokenPrefix = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: "")
-                if account.hasPrefix(tokenPrefix) {
-                    let sourceID = String(account.dropFirst(tokenPrefix.count))
+                if let sourceID = sourceID(fromCloudKey: account),
+                   account == CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID) {
                     CloudTokenSourceState.shared(for: sourceID).access { $0.invalidateRead() }
                 }
             }
             #if os(macOS)
-            let prefix = ["cloud_tokens_", "cloud_creds_"].first(where: account.hasPrefix)
-            guard let prefix, !SourceCloudSyncOptOutRegistry.isOptedOut(account: String(account.dropFirst(prefix.count))),
-                  let data = MacCredentialKeychain.shared.localDataForMigration(service: serviceName, account: account) else { continue }
+            guard let data = MacCredentialKeychain.shared.localDataForMigration(service: serviceName, account: account) else { continue }
             let localModifiedAt = MacCredentialKeychain.originalTokenDate(item) ?? item[kSecAttrModificationDate as String] as? Date
             #else
             guard let data = item[kSecValueData as String] as? Data else { continue }
@@ -811,7 +813,8 @@ actor CloudTokenManager {
     private nonisolated static func upsertKeychainItem(
         key: String,
         data: Data,
-        synchronizable: Bool
+        synchronizable: Bool,
+        marker: Data? = nil
     ) -> Bool {
         var lookup: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -825,10 +828,14 @@ actor CloudTokenManager {
         }
         var updates: [String: Any] = [
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            kSecAttrAccessible as String: marker != nil
+                ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                : kSecAttrAccessibleAfterFirstUnlock,
         ]
         #if os(macOS)
-        updates[kSecAttrGeneric as String] = Data("primuse.cloud-token".utf8)
+        updates[kSecAttrGeneric as String] = marker ?? Data("primuse.cloud-token".utf8)
+        #else
+        if let marker { updates[kSecAttrGeneric as String] = marker }
         #endif
         let updateStatus = CredentialKeychain.update(lookup, updates)
         if updateStatus == errSecSuccess { return true }
@@ -938,31 +945,5 @@ actor CloudTokenManager {
             obsoleteVariantMatchesTarget: mirrored,
             obsoleteVariantCannotOverrideTarget: inaccessible
         )
-    }
-
-    @discardableResult
-    private nonisolated static func deleteKeychainItem(
-        key: String,
-        synchronizable: Bool
-    ) -> OSStatus {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: key,
-            kSecAttrService as String: serviceName,
-        ]
-        if supportsSynchronizableKeychainAttributes {
-            query[kSecAttrSynchronizable as String] = synchronizable
-                ? kCFBooleanTrue as Any
-                : kCFBooleanFalse as Any
-        }
-        return CredentialKeychain.delete(query)
-    }
-
-    private nonisolated static var supportsSynchronizableKeychainAttributes: Bool {
-        #if targetEnvironment(simulator)
-        false
-        #else
-        true
-        #endif
     }
 }

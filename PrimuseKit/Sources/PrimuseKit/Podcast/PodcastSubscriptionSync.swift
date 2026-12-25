@@ -333,7 +333,7 @@ public enum PodcastLikeSync {
     /// 取消喜欢的记录留多久。过了这么久还没同步到的设备,只当那一集没被取消过。
     public static let tombstoneLifetime: TimeInterval = 180 * 24 * 3600
     /// 喜欢的单集最多记这么多;键值存储整份上限 1 MB,一条约 70 字节。
-    public static let maximumLiked = 5000
+    public static let maximumLiked = 1500
 
     public struct Outcome: Equatable, Sendable {
         public var document: PodcastLikeDocument

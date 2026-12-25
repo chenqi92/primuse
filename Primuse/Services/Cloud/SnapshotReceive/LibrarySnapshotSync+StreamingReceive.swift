@@ -567,6 +567,41 @@ extension LibrarySnapshotSync {
         return payload
     }
 
+    enum DeviceRecordBatchOutcome<Record> {
+        case resolved([(entry: LibrarySnapshotDeviceEntry, record: Record)])
+        case unavailable(TVCloudSnapshotFetchFailure)
+    }
+
+    /// Resolves a batch of per-device CloudKit records. Only `CKError.unknownItem`
+    /// is treated as genuinely absent; every other per-record error (network failure,
+    /// service unavailable, rate limit, zone busy, etc.) aborts the batch so Apple TV
+    /// never installs a partial snapshot that wipes another device's catalog.
+    nonisolated static func resolveDeviceRecordBatch<Record>(
+        ordered: [LibrarySnapshotDeviceEntry],
+        ids: [CKRecord.ID],
+        results: [CKRecord.ID: Result<Record, Error>]
+    ) -> DeviceRecordBatchOutcome<Record> {
+        var resolved: [(entry: LibrarySnapshotDeviceEntry, record: Record)] = []
+        for (entry, id) in zip(ordered, ids) {
+            switch results[id] {
+            case .success(let record)?:
+                resolved.append((entry, record))
+            case .failure(let error)?:
+                if let ckError = error as? CKError, ckError.code == .unknownItem {
+                    plog("LibrarySnapshotSync: device library record genuinely absent (.unknownItem) device=\(entry.deviceID.prefix(8))…")
+                    continue
+                }
+                let failure = Self.tvSnapshotFetchFailure(for: error)
+                plog("LibrarySnapshotSync: device library record fetch failed (\(failure)) device=\(entry.deviceID.prefix(8))… — \(error.localizedDescription)")
+                return .unavailable(failure)
+            case nil:
+                plog("LibrarySnapshotSync: device library record omitted from CloudKit batch device=\(entry.deviceID.prefix(8))…")
+                return .unavailable(.transient(retryAfter: nil))
+            }
+        }
+        return .resolved(resolved)
+    }
+
     /// Checks lightweight CloudKit record headers first when a baseline tag/timestamp exists,
     /// avoiding 60MB+ multi-device snapshot downloads and merges on launches where nothing changed.
     func downloadTVPayloadIfNeeded(
@@ -596,10 +631,14 @@ extension LibrarySnapshotSync {
                                 CKRecord.ID(recordName: LibrarySnapshotDeviceManifestPolicy.recordName(forDevice: $0.deviceID))
                             }
                             let deviceHeaders = try await database.records(for: ids, desiredKeys: [])
-                            for (entry, id) in zip(ordered, ids) {
-                                guard case .success(let devHeader)? = deviceHeaders[id] else { continue }
-                                deviceTags[entry.deviceID] = devHeader.recordChangeTag
-                                deviceDates.append(entry.modifiedAt)
+                            switch Self.resolveDeviceRecordBatch(ordered: ordered, ids: ids, results: deviceHeaders) {
+                            case .resolved(let resolvedHeaders):
+                                for (entry, devHeader) in resolvedHeaders {
+                                    deviceTags[entry.deviceID] = devHeader.recordChangeTag
+                                    deviceDates.append(entry.modifiedAt)
+                                }
+                            case .unavailable(let failure):
+                                return .unavailable(failure)
                             }
                         }
                         let candidateTag = LibrarySnapshotDeviceManifestPolicy.compositeChangeTag(
@@ -638,14 +677,17 @@ extension LibrarySnapshotSync {
                         CKRecord.ID(recordName: LibrarySnapshotDeviceManifestPolicy.recordName(forDevice: $0.deviceID))
                     }
                     let results = try await database.records(for: ids)
-                    for (entry, id) in zip(ordered, ids) {
-                        guard case .success(let deviceRecord)? = results[id] else {
-                            plog("LibrarySnapshotSync: device library record missing device=\(entry.deviceID.prefix(8))…")
-                            continue
-                        }
+                    let resolvedDevices: [(entry: LibrarySnapshotDeviceEntry, record: CKRecord)]
+                    switch Self.resolveDeviceRecordBatch(ordered: ordered, ids: ids, results: results) {
+                    case .resolved(let records):
+                        resolvedDevices = records
+                    case .unavailable(let failure):
+                        return .unavailable(failure)
+                    }
+                    for (entry, deviceRecord) in resolvedDevices {
                         guard let raw = try Self.libraryData(from: deviceRecord) else {
                             plog("TV snapshot download: device library unreadable or over limit device=\(entry.deviceID.prefix(8))…")
-                            continue
+                            return .unavailable(.unusable)
                         }
                         libraries.append((entry, raw, deviceRecord["lyricsGz"] as? Data, deviceRecord.recordChangeTag))
                     }
@@ -685,7 +727,7 @@ extension LibrarySnapshotSync {
                     plog("TV snapshot download: gzip failed")
                     return .unavailable(.unusable)
                 }
-                let credentialSnapshot = await downloadCredentialSnapshot()
+                let credentialSnapshot = await downloadCredentialSnapshot(notOlderThan: lastLANInstallAt)
                 let latest = try await database.record(for: recordID)
                 guard latest.recordChangeTag == record.recordChangeTag else { continue }
                 var payload = LANSyncPayload(libraryGz: libraryGz, sourcesGz: sourcesGz,

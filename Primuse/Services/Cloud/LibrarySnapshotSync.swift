@@ -124,7 +124,7 @@ final class LibrarySnapshotSync: Sendable {
 
     /// 本机在账号里的曲库记录 id: 每台上传过曲库的设备各一条, 见 `LibrarySnapshotDeviceManifestPolicy`。
     private static let deviceIDKey = "primuse.librarySnapshot.deviceID"
-    private var deviceID: String {
+    var deviceID: String {
         if let existing = UserDefaults.standard.string(forKey: Self.deviceIDKey), !existing.isEmpty {
             return existing
         }
@@ -257,9 +257,7 @@ final class LibrarySnapshotSync: Sendable {
         // DL7:显式上传加入正在做的自动上传时,那次不再看后台时间、不提前结束(用户等着真结果)。
         if owner == .explicit { automaticAttempt.withLock { if $0.trigger != nil { $0.joinedByExplicit = true } } }
         return await fullUploadSingleFlight.run(owner: owner) { [self] in
-            await withCloudMutationLock {
-                await self.performUploadNowResult(owner: owner)
-            }
+            await self.performUploadNowResult(owner: owner)
         }
     }
 
@@ -291,7 +289,6 @@ final class LibrarySnapshotSync: Sendable {
             return .failure(failure)
         }
         let preparedSnapshot = upload.snapshot
-        let fm = FileManager.default
 
         // 曲库按设备各存一条记录, 单例记录只留源、电台和设备清单, 电视按清单合并。
         // 本机没有可同步的歌(只有本机文件 / Apple Music 资料库)时删掉自己那条,
@@ -299,9 +296,10 @@ final class LibrarySnapshotSync: Sendable {
         // NAS 的两台设备会让电视上的曲库来回变, 这种空曲库设备还会把它清空。
         let uploadsLibrary = preparedSnapshot.eligibleSongCount > 0
         let libraryKeys = ["libraryGz", "library", "lyricsGz"]
-        let catalogKeys = ["sourcesGz", "sources", "radioStationsGz", "radioStations"]
 
         // 1. 本机的曲库记录(`saveDeviceLibraryRecord`;自动上传的大附件交给系统的长时操作,DL7)。
+        // Do NOT hold `cloudMutationLock` across step 1 (already serialized by `fullUploadSingleFlight`
+        // and only touches this device's own `deviceRecordID`), so credential/source mutations stay responsive.
         let libInfo: String
         switch await saveDeviceLibraryRecord(
             upload, uploadsLibrary: uploadsLibrary, libraryKeys: libraryKeys, owner: owner, database: database
@@ -310,112 +308,67 @@ final class LibrarySnapshotSync: Sendable {
         case .failure(let failure): return .failure(failure)
         }
 
-        // 2. 单例记录: 源、电台、设备清单。旧的曲库字段一并清掉(曲库已按设备分开存)。
-        let record: CKRecord
-        do {
-            record = try await database.fetchUploadRecord(recordID)
-        } catch is CancellationError {
-            return .failure(.cancelled)
-        } catch {
-            record = CKRecord(recordType: recordType, recordID: recordID)
-        }
-        guard !Task.isCancelled else { return .failure(.cancelled) }
-        // 这台设备关了同步的源不写本机那行,服务器上原来的那行原样带回去。
-        let remoteSourcesData = sourcesSnapshotData(from: record, fm: fm)
-        for key in libraryKeys + catalogKeys {
-            record[key] = nil
-        }
-        var inlineBudget = Self.inlineRecordBudget
-        var srcInfo = "sources=skip"
-        if let sourcesData = localSourcesData(including: []).flatMap({
-            cloudOutgoingSourcesData($0, carryingRemote: remoteSourcesData)
-        }) {
-            let attached = attachSourcesSnapshot(
-                record,
-                rawData: sourcesData,
-                gzKey: "sourcesGz",
-                assetKey: "sources",
-                inlineLimit: inlineBudget
-            )
-            srcInfo = attached.info
-            inlineBudget -= attached.inlineBytes
-        }
-        var radioAttachment: SnapshotAttachment?
-        if let data = validRadioStationsData(at: radioStationsURL) {
-            radioAttachment = attachSnapshot(
-                record,
-                data: data,
-                gzKey: "radioStationsGz",
-                assetKey: "radioStations",
-                inlineLimit: min(256_000, inlineBudget)
-            )
-            srcInfo += "; \(radioAttachment?.info ?? "radioStations=stage-failed")"
-            inlineBudget -= radioAttachment?.inlineBytes ?? 0
-        }
-        defer {
-            if let stagingURL = radioAttachment?.stagingURL {
-                try? fm.removeItem(at: stagingURL)
+        // 2 & 3. 单例记录(源、电台、设备清单)与凭据包在 `cloudMutationLock` 内串行变更。
+        return await withCloudMutationLock { [self] in
+            guard let database = uploadDatabase else { return .failure(.cloudUnavailable) }
+            let fm = FileManager.default
+            let record: CKRecord
+            switch await fetchSingletonRecordForUpload(in: database) {
+            case .success(let fetched): record = fetched
+            case .failure(let failure): return .failure(failure)
             }
-        }
-        let manifestEntry = LibrarySnapshotDeviceEntry(
-            deviceID: deviceID,
-            deviceName: Self.deviceDisplayName,
-            modifiedAt: Date(),
-            songCount: preparedSnapshot.eligibleSongCount
-        )
-        // 清单永远从服务器那份出发再改自己那一行: 冲突重试时也是, 两台设备同时上传
-        // 才不会互相抹掉对方的行。
-        func applyManifest(to target: CKRecord) {
-            let server = LibrarySnapshotDeviceManifestPolicy.decode(
-                target[LibrarySnapshotDeviceManifestPolicy.manifestFieldKey] as? Data
+            guard !Task.isCancelled else { return .failure(.cancelled) }
+            let manifestEntry = LibrarySnapshotDeviceEntry(
+                deviceID: deviceID,
+                deviceName: Self.deviceDisplayName,
+                modifiedAt: Date(),
+                songCount: preparedSnapshot.eligibleSongCount
             )
-            let merged = uploadsLibrary
-                ? LibrarySnapshotDeviceManifestPolicy.merging(server: server, upserting: manifestEntry)
-                : LibrarySnapshotDeviceManifestPolicy.removing(deviceID: deviceID, from: server)
-            target[LibrarySnapshotDeviceManifestPolicy.manifestFieldKey] =
-                LibrarySnapshotDeviceManifestPolicy.encode(merged).map { $0 as CKRecordValue }
-        }
-        applyManifest(to: record)
-        record["modifiedAt"] = Date() as CKRecordValue
-        guard !Task.isCancelled else { return .failure(.cancelled) }
+            var applied = applySingletonCatalogFields(
+                to: record,
+                libraryKeys: libraryKeys,
+                manifestEntry: manifestEntry,
+                uploadsLibrary: uploadsLibrary,
+                fm: fm
+            )
+            var stagingURLs: [URL] = applied.radioStagingURL.map { [$0] } ?? []
+            defer { for url in stagingURLs { try? fm.removeItem(at: url) } }
+            guard !Task.isCancelled else { return .failure(.cancelled) }
 
-        var outcome = await saveChangedRecord(record, in: database)
-        if case .conflict(let serverRecord) = outcome {
-            // Another device changed the singleton after our fetch. Rebase the
-            // catalog fields onto its current change tag and retry once,
-            // preserving any future/unknown server fields and the other
-            // devices' manifest rows.
-            for key in libraryKeys + catalogKeys + ["modifiedAt"] {
-                serverRecord[key] = record[key]
+            var outcome = await saveChangedRecord(record, in: database)
+            if case .conflict(let serverRecord) = outcome {
+                applied = applySingletonCatalogFields(
+                    to: serverRecord,
+                    libraryKeys: libraryKeys,
+                    manifestEntry: manifestEntry,
+                    uploadsLibrary: uploadsLibrary,
+                    fm: fm
+                )
+                if let retryURL = applied.radioStagingURL { stagingURLs.append(retryURL) }
+                outcome = await saveChangedRecord(serverRecord, in: database)
             }
-            applyManifest(to: serverRecord)
-            outcome = await saveChangedRecord(serverRecord, in: database)
-        }
-        switch outcome {
-        case .success:
-            plog("LibrarySnapshotSync: uploaded snapshot [\(libInfo); \(srcInfo); manifest=\(uploadsLibrary ? "upsert" : "remove"); inlineBudgetLeft=\(inlineBudget)B]")
-        case .conflict:
-            plog("LibrarySnapshotSync: upload conflict persisted after retry")
-            return .failure(.cloudConflict)
-        case .failure(let error):
-            plog("LibrarySnapshotSync: upload failed — \(error?.localizedDescription ?? "no per-record result")")
-            if Self.isCancellation(error) { return .failure(.cancelled) }
-            if let schemaFailure = Self.schemaFailure(error) {
-                return .failure(schemaFailure)
+            switch outcome {
+            case .success:
+                plog("LibrarySnapshotSync: uploaded snapshot [\(libInfo); \(applied.info); manifest=\(uploadsLibrary ? "upsert" : "remove"); inlineBudgetLeft=\(applied.inlineBudgetLeft)B]")
+            case .conflict:
+                plog("LibrarySnapshotSync: upload conflict persisted after retry")
+                return .failure(.cloudConflict)
+            case .failure(let error):
+                plog("LibrarySnapshotSync: upload failed — \(error?.localizedDescription ?? "no per-record result")")
+                if Self.isCancellation(error) { return .failure(.cancelled) }
+                if let schemaFailure = Self.schemaFailure(error) { return .failure(schemaFailure) }
+                return .failure(.cloudUploadFailed(detail: Self.diagnosticDetail(error)))
             }
-            return .failure(.cloudUploadFailed(detail: Self.diagnosticDetail(error)))
-        }
-        #if !os(tvOS)
-        guard !Task.isCancelled else { return .failure(.cancelled) }
-        let credentialResult = await gatherAndUploadCredentialsResult()
-        if case .success = credentialResult {
+            #if !os(tvOS)
+            guard !Task.isCancelled else { return .failure(.cancelled) }
+            let credentialResult = await gatherAndUploadCredentialsResult()
+            if case .success = credentialResult { recordConfirmedUpload(upload) }
+            return credentialResult
+            #else
             recordConfirmedUpload(upload)
+            return .success(())
+            #endif
         }
-        return credentialResult
-        #else
-        recordConfirmedUpload(upload)
-        return .success(())
-        #endif
     }
 
     /// 只覆盖服务器记录里的 `sources` 字段,**不动 library/歌词**。
@@ -647,7 +600,7 @@ final class LibrarySnapshotSync: Sendable {
     /// sandbox or security-scoped bookmark. Incoming device-local rows are
     /// always discarded; downloads preserve this device's existing local rows,
     /// while uploads also remove them from the outgoing payload.
-    private func mergeCloudSourcesJSON(
+    func mergeCloudSourcesJSON(
         localData: Data?,
         incomingData: Data,
         preserveLocalDeviceSources: Bool,
@@ -1013,7 +966,7 @@ final class LibrarySnapshotSync: Sendable {
     /// Sources contain a Synology trusted-device token used to skip TOTP on
     /// this device. Keep that token in the local sources.json, but never put it
     /// into the cross-device snapshot payload.
-    private func attachSourcesSnapshot(
+    func attachSourcesSnapshot(
         _ record: CKRecord,
         rawData: Data? = nil,
         gzKey: String,
@@ -1070,7 +1023,7 @@ final class LibrarySnapshotSync: Sendable {
         return try? encoder.encode(sources)
     }
 
-    private func validRadioStationsData(at url: URL) -> Data? {
+    func validRadioStationsData(at url: URL) -> Data? {
         guard let data = try? Data(contentsOf: url),
               data.count <= Self.maxRadioStationsRawBytes,
               Self.radioStations(from: data) != nil else { return nil }
@@ -1287,7 +1240,7 @@ final class LibrarySnapshotSync: Sendable {
     }
 
     /// 上一次凭据包上传时这台设备带了自己的中继端点。
-    private static let relayPublishedFromThisDeviceKey = "primuse.cloudSnapshot.relayPublishedFromThisDevice"
+    static let relayPublishedFromThisDeviceKey = "primuse.cloudSnapshot.relayPublishedFromThisDevice"
 
     private func uploadCredentialsResult(
         _ bundle: CredentialBundle
@@ -1307,45 +1260,54 @@ final class LibrarySnapshotSync: Sendable {
             return .failure(.credentialUploadFailed(detail: Self.diagnosticDetail(error)))
         }
 
-        // 与服务器现有的那份合并: 别的设备独有的源、本机钥匙串读不到的密码都留着,
-        // 中继只有发布过它的这台设备才能撤。以前是整份替换, Mac 一次自动上传就把
-        // iPhone 的中继端点和它读不到的凭据从 Apple TV 上抹掉了。
+        let localOwnsRelay = UserDefaults.standard.bool(forKey: Self.relayPublishedFromThisDeviceKey)
         let serverBundle = existingRecord
             .flatMap { $0.encryptedValues["credentials"] as? Data }
             .flatMap(CredentialBundle.decode)
         let mergedBundle = CredentialBundlePolicy.mergingUpload(
             local: bundle,
             server: serverBundle,
-            localOwnsRelay: UserDefaults.standard.bool(forKey: Self.relayPublishedFromThisDeviceKey)
+            localOwnsRelay: localOwnsRelay
         )
-        // 这台设备这次带着自己的中继上传, 下次它不带了才算撤销。
-        UserDefaults.standard.set(bundle.relay != nil, forKey: Self.relayPublishedFromThisDeviceKey)
-        guard CredentialBundlePolicy.writeAction(for: mergedBundle) == .deleteRecord else {
-            return await saveCredentialBundleResult(mergedBundle, existingRecord: existingRecord, in: database)
+        let result: Result<Void, AppleTVTransferFailure>
+        if CredentialBundlePolicy.writeAction(for: mergedBundle) != .deleteRecord {
+            result = await saveCredentialBundleResult(
+                mergedBundle,
+                existingRecord: existingRecord,
+                in: database,
+                uploadMergeContext: CredentialUploadMergeContext(local: bundle, localOwnsRelay: localOwnsRelay)
+            )
+        } else if let existingRecord {
+            guard let data = existingRecord.encryptedValues["credentials"] as? Data,
+                  let current = CredentialBundle.decode(data) else {
+                plog("LibrarySnapshotSync: empty credential upload skipped; cloud payload unavailable")
+                return .failure(.credentialUploadFailed(
+                    detail: PMString("send_to_tv_error_existing_credentials_invalid")
+                ))
+            }
+            let plan = CredentialRemovalPlan(
+                sourceIDs: Set(current.entries.keys),
+                relayIfMatching: current.relay
+            )
+            let updated = CredentialBundlePolicy.removing(
+                sourceIDs: plan.sourceIDs,
+                relayIfMatching: plan.relayIfMatching,
+                from: current
+            )
+            result = await saveCredentialBundleResult(
+                updated,
+                existingRecord: existingRecord,
+                in: database,
+                removalPlan: plan
+            )
+        } else {
+            result = .success(())
         }
-        guard let existingRecord else { return .success(()) }
-        guard let data = existingRecord.encryptedValues["credentials"] as? Data,
-              let current = CredentialBundle.decode(data) else {
-            plog("LibrarySnapshotSync: empty credential upload skipped; cloud payload unavailable")
-            return .failure(.credentialUploadFailed(
-                detail: PMString("send_to_tv_error_existing_credentials_invalid")
-            ))
+        // Only record relay ownership after CloudKit confirms the upload.
+        if case .success = result {
+            UserDefaults.standard.set(bundle.relay != nil, forKey: Self.relayPublishedFromThisDeviceKey)
         }
-        let plan = CredentialRemovalPlan(
-            sourceIDs: Set(current.entries.keys),
-            relayIfMatching: current.relay
-        )
-        let updated = CredentialBundlePolicy.removing(
-            sourceIDs: plan.sourceIDs,
-            relayIfMatching: plan.relayIfMatching,
-            from: current
-        )
-        return await saveCredentialBundleResult(
-            updated,
-            existingRecord: existingRecord,
-            in: database,
-            removalPlan: plan
-        )
+        return result
     }
 
     /// Best-effort privacy cleanup on source soft-delete: targeted read-modify-write so a device
@@ -1512,6 +1474,7 @@ final class LibrarySnapshotSync: Sendable {
         existingRecord: CKRecord?,
         in database: CKDatabase,
         removalPlan: CredentialRemovalPlan? = nil,
+        uploadMergeContext: CredentialUploadMergeContext? = nil,
         conflictRetriesRemaining: Int = 1
     ) async -> Result<Void, AppleTVTransferFailure> {
         let data: Data
@@ -1557,6 +1520,26 @@ final class LibrarySnapshotSync: Sendable {
                     removalPlan: removalPlan,
                     conflictRetriesRemaining: conflictRetriesRemaining - 1
                 )
+            }
+            if let uploadMergeContext {
+                guard conflictRetriesRemaining > 0 else {
+                    plog("LibrarySnapshotSync: credential upload conflict persisted after retry")
+                    return .failure(.credentialUploadFailed(
+                        detail: PMString("send_to_tv_error_credential_conflict")
+                    ))
+                }
+                switch rebasedCredentialUploadBundle(serverRecord: serverRecord, context: uploadMergeContext) {
+                case .success(let rebased):
+                    return await saveCredentialBundleResult(
+                        rebased,
+                        existingRecord: serverRecord,
+                        in: database,
+                        uploadMergeContext: uploadMergeContext,
+                        conflictRetriesRemaining: conflictRetriesRemaining - 1
+                    )
+                case .failure(let failure):
+                    return .failure(failure)
+                }
             }
             serverRecord.encryptedValues["credentials"] = data
             serverRecord["modifiedAt"] = record["modifiedAt"]

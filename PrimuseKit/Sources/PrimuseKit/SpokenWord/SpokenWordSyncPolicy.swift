@@ -268,7 +268,7 @@ public enum SpokenWordSyncPolicy {
 
     /// Upper bound for the uploaded document. The key-value store allows 1 MB
     /// for everything the app syncs there; this leaves the settings their room.
-    public static let uploadByteBudget = 300 * 1024
+    public static let uploadByteBudget = 200 * 1024
 
     public static let maximumPositions = SpokenWordProgressPolicy.maximumRememberedItems
     public static let maximumFinished = SpokenWordProgressPolicy.maximumRememberedItems * 4
