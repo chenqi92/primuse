@@ -130,12 +130,7 @@ struct PodcastUpNextList: View {
         // 读这两样让列表跟着收听进度与听完标记刷新。
         let _ = SpokenWordStore.shared.positions.count
         let _ = SpokenWordStore.shared.finishedAt.count
-        let upcoming = Array(
-            player.upcomingQueueEntries
-                .lazy
-                .filter { $0.id.roundOffset == 0 }
-                .prefix(Self.visibleLimit)
-        )
+        let upcoming = player.firstCurrentRoundUpcomingEntries(limit: Self.visibleLimit)
         List {
             if upcoming.isEmpty {
                 emptyState

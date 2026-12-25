@@ -2,6 +2,166 @@
 import SwiftUI
 import PrimuseKit
 
+enum MacQueuePanelPolicy {
+    static func showsMoreMenu(
+        isQueueEmpty: Bool,
+        hasCurrentSong: Bool,
+        isLiveRadio: Bool
+    ) -> Bool {
+        !isLiveRadio && (!isQueueEmpty || hasCurrentSong)
+    }
+}
+
+struct MacQueuePanelSnapshotKey: Equatable {
+    let queueSnapshotRevision: Int
+    let queueEntryCount: Int
+    let queueGeneration: Int
+    let currentIndex: Int
+    let shuffleEnabled: Bool
+    let usesManagedShuffleOrder: Bool
+    let shufflePosition: Int
+    let repeatMode: RepeatMode
+    let queueKeepsOrder: Bool
+    let historyLimit: Int
+    let orderRevision: UInt
+}
+
+struct MacQueuePanelSnapshot {
+    struct IndexedRow: Identifiable {
+        let ordinal: Int
+        let presentation: QueuePresentationEntry
+
+        var id: QueuePresentationEntry.ID { presentation.id }
+    }
+
+    let entryCount: Int
+    let totalDuration: TimeInterval
+    let currentEntry: QueueEntry?
+    let historyRows: [IndexedRow]
+    let queuedRows: [IndexedRow]
+    let autoplayRows: [IndexedRow]
+    let layout: QueueHistoryLayout
+    let order: QueueListOrder
+
+    var isEmpty: Bool { entryCount == 0 }
+}
+
+/// Caches queue presentation rows and total duration across hover, focus, and drag frames.
+/// Deliberately non-@Observable so cache updates inside SwiftUI `body` never schedule extra renders.
+@MainActor
+final class MacQueuePanelSnapshotCache {
+    private var cachedDurationRevision: Int?
+    private var cachedTotalDuration: TimeInterval = 0
+    private var cachedKey: MacQueuePanelSnapshotKey?
+    private var cachedSnapshot: MacQueuePanelSnapshot?
+    private(set) var snapshotBuildCount = 0
+    private(set) var durationBuildCount = 0
+
+    func snapshot(
+        for player: AudioPlayerService,
+        historyLimit: Int,
+        orderRevision: UInt
+    ) -> MacQueuePanelSnapshot {
+        // Touch `queueEntries.count` so SwiftUI registers @Observable tracking on queue mutations.
+        let entryCount = player.queueEntries.count
+        let durationRevision = player.watchQueueSnapshotRevision
+        if cachedDurationRevision != durationRevision {
+            cachedTotalDuration = player.queueEntries.reduce(0) { $0 + max(0, $1.song.duration) }
+            cachedDurationRevision = durationRevision
+            durationBuildCount += 1
+        }
+
+        let key = MacQueuePanelSnapshotKey(
+            queueSnapshotRevision: durationRevision,
+            queueEntryCount: entryCount,
+            queueGeneration: player.queueGeneration,
+            currentIndex: player.currentIndex,
+            shuffleEnabled: player.shuffleEnabled,
+            usesManagedShuffleOrder: player.usesManagedShuffleOrder,
+            shufflePosition: player.shuffleAnchorPosition ?? player.shufflePosition,
+            repeatMode: player.repeatMode,
+            queueKeepsOrder: player.playbackSettings.queueKeepsOrder,
+            historyLimit: historyLimit,
+            orderRevision: orderRevision
+        )
+        if cachedKey == key, let cachedSnapshot {
+            return cachedSnapshot
+        }
+
+        snapshotBuildCount += 1
+        let built: MacQueuePanelSnapshot
+        if entryCount == 0 {
+            built = MacQueuePanelSnapshot(
+                entryCount: 0,
+                totalDuration: 0,
+                currentEntry: nil,
+                historyRows: [],
+                queuedRows: [],
+                autoplayRows: [],
+                layout: QueueHistoryLayout(playedCount: 0, upcomingCount: 0, historyLimit: historyLimit),
+                order: player.queueListOrder
+            )
+        } else {
+            let cur = min(max(player.currentIndex, 0), entryCount - 1)
+            let currentEntry = player.queueEntries[cur]
+            let list = player.queueList(historyLimit: historyLimit)
+            let layout = list.layout
+            let upNext = QueueContinuationPolicy.splitUpcoming(list.upcoming) {
+                player.isAutoContinuationEntry($0.entry)
+            }
+            let historyRows = list.rowsBeforeCurrent.enumerated().map { offset, entry in
+                MacQueuePanelSnapshot.IndexedRow(
+                    ordinal: layout.historyOrdinal(visibleOffset: offset),
+                    presentation: entry
+                )
+            }
+            let queuedRows = upNext.queued.enumerated().map { offset, entry in
+                MacQueuePanelSnapshot.IndexedRow(
+                    ordinal: layout.upcomingOrdinal(offset: offset),
+                    presentation: entry
+                )
+            }
+            let autoplayRows = upNext.autoplay.enumerated().map { offset, entry in
+                MacQueuePanelSnapshot.IndexedRow(
+                    ordinal: layout.upcomingOrdinal(offset: upNext.queued.count + offset),
+                    presentation: entry
+                )
+            }
+            built = MacQueuePanelSnapshot(
+                entryCount: entryCount,
+                totalDuration: cachedTotalDuration,
+                currentEntry: currentEntry,
+                historyRows: historyRows,
+                queuedRows: queuedRows,
+                autoplayRows: autoplayRows,
+                layout: layout,
+                order: list.order
+            )
+        }
+        cachedKey = key
+        cachedSnapshot = built
+        return built
+    }
+}
+
+/// Isolates observation of shuffle/autoplay ordering arrays into a zero-size child
+/// so hover/focus/drag changes in `MacQueuePanel` never re-scan order arrays.
+private struct MacQueueOrderInvalidationObserver: View {
+    @Environment(AudioPlayerService.self) private var player
+    @Binding var orderRevision: UInt
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: player.shuffledIndices) { _, _ in
+                orderRevision &+= 1
+            }
+            .onChange(of: player.autoContinuationEntryIDs) { _, _ in
+                orderRevision &+= 1
+            }
+    }
+}
+
 /// 右侧 slide-in 队列面板,模仿 Apple Music 的「正在播放」队列。跟 sheet
 /// 版 (`QueueView`) 唯一的区别是布局——侧栏紧贴 detail 右边,不劫持
 /// 整个窗口。内部 list / 拖拽逻辑跟 sheet 版保持一致,源数据来自同一个
@@ -18,15 +178,21 @@ struct MacQueuePanel: View {
     @FocusState private var focusedUpcomingID: QueueReorderOccurrenceID?
     /// 已播放最多画几首(从最近的往前数),点「显示更早的」往上加一页。
     @State private var historyLimit = QueueHistoryLayout.pageSize
+    @State private var snapshotCache = MacQueuePanelSnapshotCache()
+    @State private var orderRevision: UInt = 0
 
     var body: some View {
-        let isEmpty = player.queueEntries.isEmpty
+        let snapshot = snapshotCache.snapshot(
+            for: player,
+            historyLimit: historyLimit,
+            orderRevision: orderRevision
+        )
         VStack(spacing: 0) {
-            header(isEmpty: isEmpty)
-            list
+            header(snapshot: snapshot)
+            list(snapshot: snapshot)
             // 空队列时「清除已播放 / 保存为歌单」都无事可做, 整条底栏不画。
-            if !isEmpty {
-                footer
+            if !snapshot.isEmpty {
+                footer(isEmpty: snapshot.isEmpty)
             }
         }
         // 面板永远占满右侧整列: 空态只有一小块内容, 不撑满的话会缩成一个灰块
@@ -44,6 +210,7 @@ struct MacQueuePanel: View {
             .macExtendsUnderTitleBar()
             .ignoresSafeArea()
         }
+        .background(MacQueueOrderInvalidationObserver(orderRevision: $orderRevision))
         .overlay(alignment: .leading) {
             Rectangle().fill(PMColor.divider).frame(width: 0.5)
                 .macExtendsUnderTitleBar()
@@ -54,24 +221,12 @@ struct MacQueuePanel: View {
     // MARK: - List
 
     @ViewBuilder
-    private var list: some View {
-        let entries = player.queueEntries
-        if entries.isEmpty {
+    private func list(snapshot: MacQueuePanelSnapshot) -> some View {
+        if snapshot.isEmpty || snapshot.currentEntry == nil {
             emptyState
-        } else {
-            // currentIndex 在切歌/换队列瞬间可能越界, 钳到合法区间。
-            let cur = min(max(player.currentIndex, 0), entries.count - 1)
-            let currentEntry = entries[cur]
-            // In shuffle mode raw queue offsets are not playback history: Played
-            // and Up Next follow the player's real traversal order of this round.
-            // 分段(默认)或「播放列表保持」时的一整列,见 `QueueListOrder`。
-            let list = player.queueList(historyLimit: historyLimit)
-            let layout = list.layout
-            let order = list.order
-            // 播完后自动续上的相似歌曲单独一段,和自己排的歌分开。
-            let upNext = QueueContinuationPolicy.splitUpcoming(list.upcoming) {
-                player.isAutoContinuationEntry($0.entry)
-            }
+        } else if let currentEntry = snapshot.currentEntry {
+            let layout = snapshot.layout
+            let order = snapshot.order
             let revealsCurrent = player.currentSong != nil && layout.revealsCurrentOnAppear
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
@@ -87,28 +242,28 @@ struct MacQueuePanel: View {
                     VStack(alignment: .leading, spacing: order.showsSectionHeaders ? 12 : 0) {
                         // 从上往下:已播放 → 正在播放 → 接下来(见 `QueueHistoryLayout`)。
                         if layout.playedCount > 0 {
-                            historySection(list.rowsBeforeCurrent, layout: layout, order: order)
+                            historySection(snapshot.historyRows, layout: layout, order: order)
                         }
 
                         if let current = player.currentSong {
                             queueSection(title: order.showsSectionHeaders ? "now_playing" : nil, accent: true) {
-                                queueRow(entry: currentEntry, ordinal: layout.currentOrdinal, totalCount: layout.totalCount, displayedSong: current, isPlaying: true)
+                                queueRow(entry: currentEntry, ordinal: layout.currentOrdinal, totalCount: layout.totalCount, displayedSong: current, isPlaying: true, snapshot: snapshot)
                                     .id(currentEntry.id)
                             }
                             .id(Self.nowPlayingAnchor)
                         }
 
-                        if !upNext.queued.isEmpty {
+                        if !snapshot.queuedRows.isEmpty {
                             queueSection(title: order.showsSectionHeaders ? "up_next" : nil) {
-                                ForEach(EnumeratedRows(upNext.queued), id: \.element.id) { index, entry in
-                                    upcomingRow(entry, currentEntryID: currentEntry.id, ordinal: layout.upcomingOrdinal(offset: index), totalCount: layout.totalCount)
+                                ForEach(snapshot.queuedRows) { row in
+                                    upcomingRow(row.presentation, currentEntryID: currentEntry.id, ordinal: row.ordinal, totalCount: layout.totalCount, snapshot: snapshot)
                                 }
                             }
                         }
-                        if !upNext.autoplay.isEmpty {
+                        if !snapshot.autoplayRows.isEmpty {
                             queueSection(title: "queue_autoplay_section") {
-                                ForEach(EnumeratedRows(upNext.autoplay), id: \.element.id) { index, entry in
-                                    upcomingRow(entry, currentEntryID: currentEntry.id, ordinal: layout.upcomingOrdinal(offset: upNext.queued.count + index), totalCount: layout.totalCount)
+                                ForEach(snapshot.autoplayRows) { row in
+                                    upcomingRow(row.presentation, currentEntryID: currentEntry.id, ordinal: row.ordinal, totalCount: layout.totalCount, snapshot: snapshot)
                                 }
                             }
                             .padding(.top, order.showsSectionHeaders ? 0 : 12)
@@ -141,7 +296,7 @@ struct MacQueuePanel: View {
 
     /// 已播放:最早的在上,刚放完的紧挨正在播放。更早的收在顶上的「显示更早的」里,点一下往上加一页。
     /// 保持时这一段只是列表里排在正在播放前面的那些:不带标题、不压暗。
-    private func historySection(_ played: [QueuePresentationEntry], layout: QueueHistoryLayout, order: QueueListOrder) -> some View {
+    private func historySection(_ played: [MacQueuePanelSnapshot.IndexedRow], layout: QueueHistoryLayout, order: QueueListOrder) -> some View {
         QueueSectionStack {
             if order.showsSectionHeaders { sectionTitle("played", accent: false) }
             if layout.nextRevealCount > 0 {
@@ -157,8 +312,8 @@ struct MacQueuePanel: View {
                 }
             }
         } rows: {
-            ForEach(EnumeratedRows(played), id: \.element.id) { index, entry in
-                queueRow(entry: entry.entry, ordinal: layout.historyOrdinal(visibleOffset: index), totalCount: layout.totalCount, dimmed: order.dimsRowsBeforeCurrent)
+            ForEach(played) { row in
+                queueRow(entry: row.presentation.entry, ordinal: row.ordinal, totalCount: layout.totalCount, dimmed: order.dimsRowsBeforeCurrent)
             }
         }
     }
@@ -204,7 +359,13 @@ struct MacQueuePanel: View {
         .pmAppearFade(.contentAppear)
     }
 
-    private func upcomingRow(_ entry: QueuePresentationEntry, currentEntryID: UUID, ordinal: Int, totalCount: Int) -> some View {
+    private func upcomingRow(
+        _ entry: QueuePresentationEntry,
+        currentEntryID: UUID,
+        ordinal: Int,
+        totalCount: Int,
+        snapshot: MacQueuePanelSnapshot
+    ) -> some View {
         queueRow(
             entry: entry.entry,
             ordinal: ordinal,
@@ -216,7 +377,8 @@ struct MacQueuePanel: View {
             allowsRemoval: player.canRemoveUpcomingQueueEntries
                 && entry.id.queueEntryID != currentEntryID,
             unreachable: isUnreachable(entry.entry.song),
-            restriction: player.appleMusicPlaybackRestriction(for: entry.entry.song)
+            restriction: player.appleMusicPlaybackRestriction(for: entry.entry.song),
+            snapshot: snapshot
         )
         .onAppear {
             if entry.id.roundOffset == 0 {
@@ -225,21 +387,25 @@ struct MacQueuePanel: View {
         }
     }
 
-    private func header(isEmpty: Bool) -> some View {
+    private func header(snapshot: MacQueuePanelSnapshot) -> some View {
         HStack(spacing: 8) {
             Text("queue_title")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(PMColor.text)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("queue.header.title")
-            // 空队列时「0 首歌曲 · 0:00」没有意义; 更多菜单针对当前歌曲, 没歌在播也不给。
-            if !isEmpty {
-                Text(verbatim: queueSummaryText)
+            // 空队列时「0 首歌曲 · 0:00」没有意义; 更多菜单针对当前歌曲, 电台或没歌在播时不给。
+            if !snapshot.isEmpty {
+                Text(verbatim: queueSummaryText(count: snapshot.entryCount, duration: snapshot.totalDuration))
                     .font(.system(size: 11))
                     .foregroundStyle(PMColor.textFaint)
             }
             Spacer(minLength: 0)
-            if !isEmpty || player.currentSong != nil {
+            if MacQueuePanelPolicy.showsMoreMenu(
+                isQueueEmpty: snapshot.isEmpty,
+                hasCurrentSong: player.currentSong != nil,
+                isLiveRadio: player.isLiveRadio
+            ) {
                 PlayerMoreMenu(surface: .queuePanel) {
                     PMRoundBtnIcon(symbol: "ellipsis")
                 }
@@ -294,7 +460,8 @@ struct MacQueuePanel: View {
                           reorderID: QueueReorderOccurrenceID? = nil,
                           allowsRemoval: Bool = false,
                           unreachable: Bool = false,
-                          restriction: AppleMusicPlaybackRestriction? = nil) -> some View {
+                          restriction: AppleMusicPlaybackRestriction? = nil,
+                          snapshot: MacQueuePanelSnapshot? = nil) -> some View {
         let song = displayedSong ?? entry.song
         let isDropTarget = dropTarget == reorderID && reorderID != nil
         // 这一行对旁白是一个整体(子元素收起), 源连不上、没订阅放不了时行里那句说明要一起读出来。
@@ -422,7 +589,9 @@ struct MacQueuePanel: View {
                           let dragged = QueueReorderOccurrenceID(dragPayload: payload) else {
                         return false
                     }
-                    return player.moveUpcomingQueueEntry(dragged, over: reorderID)
+                    let moved = player.moveUpcomingQueueEntry(dragged, over: reorderID)
+                    if moved { orderRevision &+= 1 }
+                    return moved
                 } isTargeted: { isTargeted in
                     if isTargeted {
                         dropTarget = reorderID
@@ -437,7 +606,9 @@ struct MacQueuePanel: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { playEntry(entry) }
                 .accessibilityAdjustableAction { direction in
-                    moveEntry(reorderID, direction: direction)
+                    if let snapshot {
+                        moveEntry(reorderID, direction: direction, snapshot: snapshot)
+                    }
                 }
             if allowsRemoval {
                 accessibleRow
@@ -468,7 +639,7 @@ struct MacQueuePanel: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(isEmpty: Bool) -> some View {
         HStack(spacing: 8) {
             // 只删「已播放」那一段, 当前和接下来的歌都留着; 原来写「清除全部」名不副实。
             Button("queue_clear_played") { player.clearPlayedQueueEntries() }
@@ -476,7 +647,7 @@ struct MacQueuePanel: View {
                 // non-shuffle order. Never delete unrelated raw slots in shuffle.
                 .disabled(!player.canClearPlayedQueueEntries)
             Button("save_as_playlist") { saveQueueAsPlaylist() }
-                .disabled(player.queueEntries.isEmpty)
+                .disabled(isEmpty)
             Spacer(minLength: 0)
         }
         .buttonStyle(.plain)
@@ -489,16 +660,11 @@ struct MacQueuePanel: View {
         }
     }
 
-    private var queueSummaryText: String {
-        let count = player.queueEntries.count
+    private func queueSummaryText(count: Int, duration: TimeInterval) -> String {
         let songCount = count == 1
             ? String(localized: "song_count_singular")
             : "\(count) \(String(localized: "songs_count"))"
-        return "\(songCount) · \(queueDuration.formattedDuration)"
-    }
-
-    private var queueDuration: TimeInterval {
-        player.queueEntries.reduce(0) { $0 + max(0, $1.song.duration) }
+        return "\(songCount) · \(duration.formattedDuration)"
     }
 
     // MARK: - Actions
@@ -520,13 +686,15 @@ struct MacQueuePanel: View {
 
     private func moveEntry(
         _ entryID: QueueReorderOccurrenceID,
-        direction: AccessibilityAdjustmentDirection
+        direction: AccessibilityAdjustmentDirection,
+        snapshot: MacQueuePanelSnapshot
     ) {
-        let sameRound = player.upcomingQueueEntries.compactMap { entry -> QueueReorderOccurrenceID? in
-            guard entry.id.roundOffset == entryID.roundOffset else { return nil }
+        let sameRound = (snapshot.queuedRows + snapshot.autoplayRows).compactMap { row -> QueueReorderOccurrenceID? in
+            let id = row.presentation.id
+            guard id.roundOffset == entryID.roundOffset else { return nil }
             return QueueReorderOccurrenceID(
-                queueEntryID: entry.id.queueEntryID,
-                roundOffset: entry.id.roundOffset
+                queueEntryID: id.queueEntryID,
+                roundOffset: id.roundOffset
             )
         }
         guard let index = sameRound.firstIndex(of: entryID) else { return }
@@ -542,7 +710,9 @@ struct MacQueuePanel: View {
         @unknown default:
             return
         }
-        player.moveUpcomingQueueEntry(entryID, over: sameRound[targetIndex])
+        if player.moveUpcomingQueueEntry(entryID, over: sameRound[targetIndex]) {
+            orderRevision &+= 1
+        }
     }
 
     private func shuffleLibrary() {
@@ -553,11 +723,11 @@ struct MacQueuePanel: View {
     }
 
     private func saveQueueAsPlaylist() {
-        guard !player.queue.isEmpty else { return }
+        guard !player.queueEntries.isEmpty else { return }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         let playlist = library.createPlaylist(name: "\(String(localized: "queue_title")) \(formatter.string(from: Date()))")
-        library.replacePlaylistSongs(playlistID: playlist.id, songIDs: player.queue.map(\.id))
+        library.replacePlaylistSongs(playlistID: playlist.id, songIDs: player.queueEntries.map(\.song.id))
     }
 }
 
