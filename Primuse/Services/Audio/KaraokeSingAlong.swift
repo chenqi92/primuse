@@ -497,7 +497,7 @@ extension KaraokeSingAlong {
     private func updateStem(for song: Song, player: AudioPlayerService) {
         let graphRate = player.audioEngine.outputFormat?.sampleRate ?? 0
         if stemSongID != nil, stemSongID != song.id { removeStem() }
-        if let track = stemTrack, graphRate > 0, abs(track.sampleRate - graphRate) >= 0.5 { removeStem() }
+        if let track = stemTrack, graphRate > 0, !track.matches(graphSampleRate: graphRate) { removeStem() }
         if let track = stemTrack {
             cancelFadeOut()
             if track.preview == nil { return }
@@ -614,7 +614,10 @@ extension KaraokeSingAlong {
         let keepLock = previous?.preview != nil && control.isStemLocked
         stemTrack = track
         if !keepLock {
-            lockPolicy.reset()
+            let tolerance = abs(track.graphSampleRate - track.sampleRate) < 0.5
+                ? 2
+                : max(2, Int(ceil(track.graphSampleRate / track.sampleRate)) * 2)
+            lockPolicy = KaraokeStemLockPolicy(tolerance: tolerance)
             stemGain.reset()
             lastAlignment = nil
         }
@@ -741,20 +744,25 @@ extension KaraokeSingAlong {
         )
         let now = ContinuousClock.now
         if let last = lastAlignment, now - last < interval { return }
-        let window = 8_192
-        guard let live = control.inputRing.latestWindow(window) else { return }
+        let targetWindow = 8_192
+        let graphRate = track.graphSampleRate
+        let liveWindow = abs(graphRate - track.sampleRate) < 0.5
+            ? targetWindow
+            : min(control.inputRing.capacity / 2, max(targetWindow, Int((Double(targetWindow) * graphRate / track.sampleRate).rounded())))
+        guard let live = control.inputRing.latestWindow(liveWindow) else { return }
         lastAlignment = now
         let rate = track.sampleRate
         // 消除单元位于输出缓冲与蓝牙传输延迟上游,输入环末尾对应的时间比听到时刻超前 `outputPresentationLatency`。
         let renderTime = player.interpolatedTime() + max(0, player.audioEngine.outputPresentationLatency)
-        let predicted = Int(renderTime * rate) - window
+        let predicted = Int(renderTime * rate) - targetWindow
         let radius = Int((control.isStemLocked ? 0.4 : 1.5) * rate)
         isAligning = true
         Task { @MainActor [weak self] in
             let result = await KaraokeStemAlignmentResult.compute(
                 track: track,
                 live: live.samples,
-                windowLength: window,
+                liveSampleRate: graphRate,
+                windowLength: targetWindow,
                 predictedIndex: predicted,
                 radius: radius
             )
@@ -764,7 +772,10 @@ extension KaraokeSingAlong {
                   control.currentEpoch == epoch,
                   let result,
                   result.match.confidence >= KaraokeStemAligner.lockConfidence else { return }
-            let delta = result.match.stemIndex - (live.endIndex - window)
+            let matchedGraphIndex = abs(graphRate - rate) < 0.5
+                ? result.match.stemIndex
+                : Int((Double(result.match.stemIndex) * graphRate / rate).rounded())
+            let delta = matchedGraphIndex - (live.endIndex - liveWindow)
             if let adopted = self.lockPolicy.record(delta: delta) {
                 control.publishLock(delta: adopted, epoch: epoch)
                 plog("🎤 SingAlong: stem locked delta=\(adopted) confidence=\(String(format: "%.2f", result.match.confidence))")

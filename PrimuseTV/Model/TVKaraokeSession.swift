@@ -121,7 +121,8 @@ final class TVKaraokeSession {
     @ObservationIgnored private var isAnalyzing = false
     @ObservationIgnored private var tickCount = 0
     @ObservationIgnored private var stemTrack: TVKaraokeStemTrack?
-    @ObservationIgnored private var retiredStems: [TVKaraokeStemTrack] = []
+    @ObservationIgnored private var hasPendingRetiredStems = false
+    @ObservationIgnored private var reclaimStemsTask: Task<Void, Never>?
     @ObservationIgnored private var localStemTask: Task<Void, Never>?
     @ObservationIgnored private var stemGeneration = UUID()
 
@@ -261,6 +262,9 @@ extension TVKaraokeSession {
             loop = nil
         }
         followLoop()
+        if hasPendingRetiredStems {
+            hasPendingRetiredStems = store.engine.karaokeProcessor.reclaimRetiredStems()
+        }
         applySettings()
         updateUnifiedWordTiming()
         let nextMono = store.engine.karaokeProcessor.isEffectivelyMono
@@ -281,7 +285,6 @@ extension TVKaraokeSession {
     }
 
     private func applySettings() {
-        let stem = stemTrack.flatMap { $0.songID == songID ? $0 : nil }
         // In a duet the partner's rows keep the original vocal.
         let duetFactor = KaraokeDuetGatePolicy.reductionFactor(
             windows: windows,
@@ -298,8 +301,6 @@ extension TVKaraokeSession {
             reduction: bypassesVocalReduction ? 0 : Float((1 - vocalLevel) * assistFactor) * duetFactor,
             capturesVocal: isActive && isMicConnected && !bypassesVocalReduction,
             bypassesVocalReduction: bypassesVocalReduction,
-            stemAddress: stem.map { UInt(bitPattern: $0.samples) } ?? 0,
-            stemFrames: stem?.frames ?? 0,
             stemTimeOffset: store.engine.playbackPhysicalStart,
             keyShift: keyShift
         ))
@@ -553,38 +554,56 @@ extension TVKaraokeSession {
         let generation = stemGeneration
         Task { @MainActor [weak self] in
             let track = await Task.detached(priority: .userInitiated) { () -> TVKaraokeStemTrack? in
-                guard let stem = KaraokeStemFile.decode(data) else { return nil }
-                if abs(stem.header.sampleRate - targetRate) < 0.5 {
-                    return TVKaraokeStemTrack(songID: stemSongID, left: stem.left, right: stem.right, sampleRate: targetRate)
-                }
-                guard let resampled = Self.resample(left: stem.left, right: stem.right, from: stem.header.sampleRate, to: targetRate) else { return nil }
-                return TVKaraokeStemTrack(songID: stemSongID, left: resampled.left, right: resampled.right, sampleRate: targetRate)
+                try? TVKaraokeStemTrack.decode(from: data, songID: stemSongID, targetSampleRate: targetRate)
             }.value
             guard let self, self.isActive, generation == self.stemGeneration,
                   let track, track.songID == self.songID,
                   abs(track.sampleRate - self.store.engine.karaokeProcessor.sampleRate) < 0.5 else { return }
             self.cancelLocalSeparation()
-            self.removeStem()
-            self.stemTrack = track
-            self.usesPhoneStem = true
+            self.installStem(track, fromPhone: true)
             self.inferWordTiming(from: track)
             self.phoneSeparationProgress = nil
             self.applySettings()
         }
     }
 
-    /// Takes the stem out of the tap; the samples stay alive a moment in
-    /// case a render cycle already read the old address.
+    private func installStem(_ track: TVKaraokeStemTrack, fromPhone: Bool) {
+        stemTrack = track
+        usesPhoneStem = fromPhone
+        usesLocalStem = !fromPhone
+        if store.engine.karaokeProcessor.setStem(track) {
+            scheduleStemReclaim()
+        } else {
+            hasPendingRetiredStems = false
+        }
+    }
+
+    /// Takes the stem out of the tap; any render callback still reading it keeps it
+    /// pinned until completion, after which the main actor reclaims it off the audio thread.
     private func removeStem() {
-        guard let track = stemTrack else { return }
         stemTrack = nil
         usesPhoneStem = false
         usesLocalStem = false
+        if store.engine.karaokeProcessor.setStem(nil) {
+            scheduleStemReclaim()
+        } else {
+            hasPendingRetiredStems = false
+        }
         applySettings()
-        retiredStems.append(track)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            self?.retiredStems.removeAll { $0 === track }
+    }
+
+    private func scheduleStemReclaim() {
+        hasPendingRetiredStems = true
+        guard reclaimStemsTask == nil else { return }
+        let processor = store.engine.karaokeProcessor
+        reclaimStemsTask = Task { @MainActor [weak self] in
+            defer { self?.reclaimStemsTask = nil }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                let stillPending = processor.reclaimRetiredStems()
+                self?.hasPendingRetiredStems = stillPending
+                if !stillPending { return }
+            }
         }
     }
 
@@ -625,10 +644,11 @@ extension TVKaraokeSession {
             guard !usesLocalStem, localStemTask == nil, !localStemLoadFailed else { return }
             let generation = stemGeneration
             let rate = store.engine.karaokeProcessor.sampleRate
-            localStemTask = Task { @MainActor [weak self, separation] in
-                let samples = await separation.loadStemSamples(for: song, graphSampleRate: rate)
-                let track = await Task.detached(priority: .userInitiated) {
-                    samples.map { TVKaraokeStemTrack(songID: song.id, left: $0.left, right: $0.right, sampleRate: rate) }
+            let url = KaraokeSeparationService.stemURL(for: song)
+            localStemTask = Task { @MainActor [weak self] in
+                let track = await Task.detached(priority: .userInitiated) { () -> TVKaraokeStemTrack? in
+                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+                    return try? TVKaraokeStemTrack.load(fromFileAt: url, songID: song.id, targetSampleRate: rate)
                 }.value
                 guard !Task.isCancelled, let self, self.isActive, self.localAIEnabled,
                       self.stemGeneration == generation, self.songID == song.id, !self.usesPhoneStem else { return }
@@ -638,46 +658,13 @@ extension TVKaraokeSession {
                     self.localStemLoadFailed = true
                     return
                 }
-                self.removeStem()
-                self.stemTrack = track
-                self.usesLocalStem = true
+                self.installStem(track, fromPhone: false)
                 self.inferWordTiming(from: track)
                 self.applySettings()
             }
         case .preparing, .separating, .unsupported, .failed:
             break
         }
-    }
-
-    private nonisolated static func resample(
-        left: [Float],
-        right: [Float],
-        from sourceRate: Double,
-        to targetRate: Double
-    ) -> (left: [Float], right: [Float])? {
-        guard let sourceFormat = AVAudioFormat(standardFormatWithSampleRate: sourceRate, channels: 2),
-              let targetFormat = AVAudioFormat(standardFormatWithSampleRate: targetRate, channels: 2),
-              let converter = AVAudioConverter(from: sourceFormat, to: targetFormat),
-              let input = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: AVAudioFrameCount(left.count)),
-              let channels = input.floatChannelData else { return nil }
-        input.frameLength = AVAudioFrameCount(left.count)
-        left.withUnsafeBufferPointer { channels[0].update(from: $0.baseAddress!, count: left.count) }
-        right.withUnsafeBufferPointer { channels[1].update(from: $0.baseAddress!, count: right.count) }
-        let capacity = AVAudioFrameCount(Double(left.count) * targetRate / sourceRate) + 4_096
-        guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return nil }
-        let pending = TVKaraokeOneShotBuffer(input)
-        var error: NSError?
-        let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            guard let buffer = pending.take() else {
-                inputStatus.pointee = .endOfStream
-                return nil
-            }
-            inputStatus.pointee = .haveData
-            return buffer
-        }
-        guard status != .error, let out = output.floatChannelData else { return nil }
-        let count = Int(output.frameLength)
-        return (Array(UnsafeBufferPointer(start: out[0], count: count)), Array(UnsafeBufferPointer(start: out[1], count: count)))
     }
 
     static func lyricLine(_ line: TVLyricLine) -> LyricLine {
@@ -747,15 +734,6 @@ extension TVKaraokeSession {
         }
         let summary = scorer.summary()
         runningScore = summary.isEmpty ? nil : summary.totalScore
-    }
-}
-/// Hands one buffer to an AVAudioConverter input block, then ends.
-private final class TVKaraokeOneShotBuffer: @unchecked Sendable {
-    private var buffer: AVAudioPCMBuffer?
-    init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
-    func take() -> AVAudioPCMBuffer? {
-        defer { buffer = nil }
-        return buffer
     }
 }
 #endif

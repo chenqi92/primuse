@@ -1,5 +1,6 @@
 import AudioToolbox
 import AVFoundation
+import Darwin
 import Foundation
 import PrimuseKit
 import Synchronization
@@ -108,21 +109,46 @@ final class KaraokeSampleRing: @unchecked Sendable {
     }
 }
 
-/// A pre-separated vocal stem at the playback graph's sample rate, as
-/// 16-bit interleaved stereo. Immutable once built, so the render thread can
-/// read it through a raw pointer.
+/// A pre-separated vocal stem at `sampleRate` (capped at <= 48 kHz; native 44.1 kHz
+/// when driving high-rate > 48 kHz DAC graphs), as 16-bit interleaved stereo.
+/// Immutable once built, so the render thread can read it through a raw pointer.
 final class KaraokeStemTrack: @unchecked Sendable {
+    private enum Backing: @unchecked Sendable {
+        case owned(UnsafeMutablePointer<Int16>)
+        case mapped(NSData)
+    }
+
     let frames: Int
+    /// Actual sample rate of `samples`.
     let sampleRate: Double
-    let samples: UnsafeMutablePointer<Int16>
+    /// Playback graph sample rate this track was loaded for.
+    let graphSampleRate: Double
+    let samples: UnsafePointer<Int16>
     let preview: KaraokeStemFile.Preview?
+    /// Start frame of `preview` in `sampleRate` frames (0 for full tracks).
     let firstFrame: Int
+    private let backing: Backing
+
+    /// Start frame of `preview` expressed in `graphSampleRate` frames.
+    var firstGraphFrame: Int {
+        guard firstFrame > 0 else { return 0 }
+        if abs(graphSampleRate - sampleRate) < 0.5 { return firstFrame }
+        return Int((Double(firstFrame) * graphSampleRate / sampleRate).rounded())
+    }
+
+    func matches(graphSampleRate rate: Double) -> Bool {
+        abs(graphSampleRate - rate) < 0.5
+    }
 
     init(
-        sampleRate: Double, frameCapacity: Int, preview: KaraokeStemFile.Preview? = nil,
+        sampleRate: Double,
+        graphSampleRate: Double? = nil,
+        frameCapacity: Int,
+        preview: KaraokeStemFile.Preview? = nil,
         fill: (UnsafeMutableBufferPointer<Int16>) throws -> Int
     ) throws {
         self.preview = preview
+        self.graphSampleRate = graphSampleRate ?? sampleRate
         firstFrame = preview.map {
             Int((Double($0.range.lowerBound) * sampleRate / KaraokeDemucsLayout.standard.sampleRate).rounded())
         } ?? 0
@@ -133,28 +159,96 @@ final class KaraokeStemTrack: @unchecked Sendable {
             guard count >= 0, count <= frameCapacity else { throw CocoaError(.fileReadCorruptFile) }
             frames = count
             self.sampleRate = sampleRate
-            samples = storage
+            samples = UnsafePointer(storage)
+            backing = .owned(storage)
         } catch {
             storage.deallocate()
             throw error
         }
     }
 
-    init(left: [Float], right: [Float], sampleRate: Double) {
+    init(left: [Float], right: [Float], sampleRate: Double, graphSampleRate: Double? = nil) {
         precondition(left.count == right.count)
         preview = nil
         firstFrame = 0
         frames = left.count
         self.sampleRate = sampleRate
-        samples = .allocate(capacity: max(1, frames * 2))
+        self.graphSampleRate = graphSampleRate ?? sampleRate
+        let storage = UnsafeMutablePointer<Int16>.allocate(capacity: max(1, frames * 2))
         for i in 0..<frames {
-            samples[2 * i] = Int16(max(-32_768, min(32_767, (left[i] * 32_767).rounded())))
-            samples[2 * i + 1] = Int16(max(-32_768, min(32_767, (right[i] * 32_767).rounded())))
+            storage[2 * i] = Int16(max(-32_768, min(32_767, (left[i] * 32_767).rounded())))
+            storage[2 * i + 1] = Int16(max(-32_768, min(32_767, (right[i] * 32_767).rounded())))
+        }
+        samples = UnsafePointer(storage)
+        backing = .owned(storage)
+    }
+
+    init(mappedData: NSData, byteOffset: Int, frames: Int, sampleRate: Double, graphSampleRate: Double) {
+        preview = nil
+        firstFrame = 0
+        self.frames = frames
+        self.sampleRate = sampleRate
+        self.graphSampleRate = graphSampleRate
+        _ = madvise(UnsafeMutableRawPointer(mutating: mappedData.bytes), mappedData.length, MADV_SEQUENTIAL)
+        samples = mappedData.bytes.advanced(by: byteOffset).assumingMemoryBound(to: Int16.self)
+        backing = .mapped(mappedData)
+    }
+
+    /// Streams resampled stereo Int16 chunks into an immediately-unlinked temporary file
+    /// mapped read-only, avoiding resident anonymous heap buffers for full-length 48 kHz tracks.
+    static func makeMappedResampled(
+        sampleRate: Double,
+        graphSampleRate: Double,
+        frameCapacity: Int,
+        produce: ((UnsafeBufferPointer<Int16>) throws -> Void) throws -> Int
+    ) throws -> KaraokeStemTrack {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("karaoke-stem-\(UUID().uuidString).pcm")
+        if FileManager.default.createFile(atPath: tempURL.path, contents: nil) {
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            let handle = try FileHandle(forWritingTo: tempURL)
+            let totalFrames: Int
+            do {
+                totalFrames = try produce { chunk in
+                    let raw = UnsafeRawBufferPointer(chunk)
+                    guard !raw.isEmpty else { return }
+                    try handle.write(contentsOf: raw)
+                }
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+            guard totalFrames > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            let mapped = try NSData(contentsOf: tempURL, options: .mappedIfSafe)
+            guard mapped.length >= totalFrames * 4 else { throw CocoaError(.fileReadCorruptFile) }
+            return KaraokeStemTrack(
+                mappedData: mapped,
+                byteOffset: 0,
+                frames: totalFrames,
+                sampleRate: sampleRate,
+                graphSampleRate: graphSampleRate
+            )
+        }
+
+        return try KaraokeStemTrack(sampleRate: sampleRate, graphSampleRate: graphSampleRate, frameCapacity: frameCapacity) { storage in
+            var writtenSamples = 0
+            let totalFrames = try produce { chunk in
+                guard writtenSamples + chunk.count <= storage.count else { throw CocoaError(.fileReadCorruptFile) }
+                if let base = chunk.baseAddress, !chunk.isEmpty {
+                    (storage.baseAddress! + writtenSamples).update(from: base, count: chunk.count)
+                }
+                writtenSamples += chunk.count
+            }
+            guard totalFrames > 0, totalFrames * 2 <= writtenSamples else { throw CocoaError(.fileReadCorruptFile) }
+            return totalFrames
         }
     }
 
     deinit {
-        samples.deallocate()
+        if case .owned(let storage) = backing {
+            storage.deallocate()
+        }
     }
 
     /// Mono samples of `range` for alignment searches.
@@ -187,6 +281,7 @@ final class KaraokeRenderControl: Sendable {
     private let previewOrigin = Atomic<Int>(-1)
     private let stemAddress = Atomic<UInt>(0)
     private let stemFrames = Atomic<Int>(0)
+    private let stemSampleRateBits = Atomic<UInt64>(Double(44_100).bitPattern)
     /// Aligned windows of one song share an epoch. Seeks and track changes
     /// invalidate all offsets from the previous timeline.
     private let inputEpoch = Atomic<Int>(0)
@@ -288,9 +383,10 @@ final class KaraokeRenderControl: Sendable {
         revision.add(1, ordering: .sequentiallyConsistent)
         if !keepingAlignment || track == nil { inputEpoch.add(1, ordering: .releasing) }
         if track == nil { backingGain = 1 }
-        previewOrigin.store(track?.preview == nil ? -1 : track?.firstFrame ?? -1, ordering: .releasing)
+        previewOrigin.store(track?.preview == nil ? -1 : track?.firstGraphFrame ?? -1, ordering: .releasing)
         stemAddress.store(track.map { UInt(bitPattern: $0.samples) } ?? 0, ordering: .releasing)
         stemFrames.store(track?.frames ?? 0, ordering: .releasing)
+        stemSampleRateBits.store((track?.sampleRate ?? 44_100).bitPattern, ordering: .releasing)
         revision.add(1, ordering: .sequentiallyConsistent)
     }
 
@@ -316,6 +412,7 @@ final class KaraokeRenderControl: Sendable {
     struct RenderStem {
         var samples: UnsafePointer<Int16>
         var frames: Int
+        var sampleRate: Double
         var delta: Int?
         var isPreview: Bool
     }
@@ -327,6 +424,7 @@ final class KaraokeRenderControl: Sendable {
         guard stamp & 1 == 0 else { advanceEpoch(); return nil }
         let origin = previewOrigin.load(ordering: .acquiring)
         let frames = stemFrames.load(ordering: .acquiring)
+        let rate = Double(bitPattern: stemSampleRateBits.load(ordering: .acquiring))
         guard frames > 0,
               let pointer = UnsafePointer<Int16>(bitPattern: stemAddress.load(ordering: .acquiring)) else {
             return nil
@@ -337,7 +435,13 @@ final class KaraokeRenderControl: Sendable {
             advanceEpoch()
             return nil
         }
-        return RenderStem(samples: pointer, frames: frames, delta: delta.map { $0 - max(0, origin) }, isPreview: origin >= 0)
+        return RenderStem(
+            samples: pointer,
+            frames: frames,
+            sampleRate: rate,
+            delta: delta.map { $0 - max(0, origin) },
+            isPreview: origin >= 0
+        )
     }
 
     fileprivate func advanceEpoch() {
@@ -416,6 +520,24 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 stemEnergy += voice * voice
                 cross += centre * voice
             }
+            finishWindow(frames: frames, sampleRate: sampleRate)
+        }
+
+        mutating func observe(
+            mono: UnsafePointer<Float>, vocalMono: UnsafePointer<Float>, frames: Int,
+            scale: Float, sampleRate: Double
+        ) {
+            for i in 0..<frames {
+                let centre = mono[i]
+                let voice = vocalMono[i] * scale
+                inputEnergy += centre * centre
+                stemEnergy += voice * voice
+                cross += centre * voice
+            }
+            finishWindow(frames: frames, sampleRate: sampleRate)
+        }
+
+        private mutating func finishWindow(frames: Int, sampleRate: Double) {
             count += frames
             guard count >= Int(sampleRate * 0.1) else { return }
             // Energy lost by subtracting the stem: |mix|² - |mix - voice|².
@@ -439,12 +561,18 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
 
     /// Everything the render block touches, rebuilt per allocation.
     private final class RenderResources: @unchecked Sendable {
+        static let sincPhases = 256
+        static let sincTaps = 8
+
         let reducer: KaraokeVocalReducer?
         let control: KaraokeRenderControl
         let sampleRate: Double
         let scratch: UnsafeMutablePointer<Float>
         let vocal: UnsafeMutablePointer<Float>
         let mono: UnsafeMutablePointer<Float>
+        let resampledStem: UnsafeMutablePointer<Float>
+        let resampledMono: UnsafeMutablePointer<Float>
+        let sincTable: UnsafeMutablePointer<Float>
         let capacity: Int
         /// Last applied stem gain, ramped per block.
         var stemGain: Float = 0
@@ -468,12 +596,74 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
             vocal.initialize(repeating: 0, count: capacity)
             mono = .allocate(capacity: capacity)
             mono.initialize(repeating: 0, count: capacity)
+            resampledStem = .allocate(capacity: capacity * 2)
+            resampledStem.initialize(repeating: 0, count: capacity * 2)
+            resampledMono = .allocate(capacity: capacity)
+            resampledMono.initialize(repeating: 0, count: capacity)
+            // 256-phase × 8-tap Hann-windowed sinc table (~8 KiB) for allocation-free
+            // realtime upsampling of native 44.1 kHz stems on > 48 kHz DAC graphs.
+            let tableCount = Self.sincPhases * Self.sincTaps
+            sincTable = .allocate(capacity: tableCount)
+            for phase in 0..<Self.sincPhases {
+                let frac = Double(phase) / Double(Self.sincPhases)
+                var sum = 0.0
+                var weights = [Double](repeating: 0, count: Self.sincTaps)
+                for tap in 0..<Self.sincTaps {
+                    let x = frac - Double(tap - 3)
+                    let sinc = abs(x) < 1e-9 ? 1.0 : sin(Double.pi * x) / (Double.pi * x)
+                    let window = 0.5 * (1.0 + cos(Double.pi * x / 4.0))
+                    let value = sinc * window
+                    weights[tap] = value
+                    sum += value
+                }
+                let inv = sum != 0 ? 1.0 / sum : 1.0
+                for tap in 0..<Self.sincTaps {
+                    sincTable[phase * Self.sincTaps + tap] = Float(weights[tap] * inv)
+                }
+            }
+        }
+
+        /// Evaluates the 8-tap polyphase Hann-windowed sinc interpolator at fractional stem position `pos`.
+        @inline(__always)
+        func sampleResampledStem(
+            samples: UnsafePointer<Int16>,
+            stemFrames: Int,
+            position pos: Double
+        ) -> (left: Float, right: Float) {
+            guard pos >= 0, pos < Double(stemFrames) else { return (0, 0) }
+            let base = Int(floor(pos))
+            let frac = pos - Double(base)
+            let phase = min(Self.sincPhases - 1, max(0, Int(frac * Double(Self.sincPhases))))
+            let coeffs = sincTable + phase * Self.sincTaps
+            var leftSum: Float = 0
+            var rightSum: Float = 0
+            if base >= 3 && base + 4 < stemFrames {
+                for tap in 0..<Self.sincTaps {
+                    let idx = base + tap - 3
+                    let c = coeffs[tap]
+                    leftSum += c * Float(samples[2 * idx])
+                    rightSum += c * Float(samples[2 * idx + 1])
+                }
+            } else {
+                for tap in 0..<Self.sincTaps {
+                    let idx = base + tap - 3
+                    guard idx >= 0, idx < stemFrames else { continue }
+                    let c = coeffs[tap]
+                    leftSum += c * Float(samples[2 * idx])
+                    rightSum += c * Float(samples[2 * idx + 1])
+                }
+            }
+            let scale: Float = 1 / 32_767
+            return (leftSum * scale, rightSum * scale)
         }
 
         deinit {
             scratch.deallocate()
             vocal.deallocate()
             mono.deallocate()
+            resampledStem.deallocate()
+            resampledMono.deallocate()
+            sincTable.deallocate()
         }
     }
 
@@ -600,20 +790,55 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 let requested: Float = stem.delta == nil ? 0 : difference * programGain
                 var bridges = stem.delta == nil && bridge != .off
                 var primeBridge = false
-                if bridge == .singAlong, let delta = stem.delta {
-                    let start = startIndex + delta
-                    if start >= 0, start <= stem.frames - frames {
-                        resources.attenuation.observe(
-                            mono: resources.mono, vocal: stem.samples + 2 * start, frames: frames,
-                            scale: programGain, sampleRate: resources.sampleRate
+                let needsResample = abs(stem.sampleRate - resources.sampleRate) >= 0.5
+                let rateRatio = needsResample ? stem.sampleRate / resources.sampleRate : 1.0
+                var hasResampledBlock = false
+                if needsResample, let delta = stem.delta, frames > 0 {
+                    for i in 0..<frames {
+                        let pos = Double(startIndex + i + delta) * rateRatio
+                        let sample = resources.sampleResampledStem(
+                            samples: stem.samples,
+                            stemFrames: stem.frames,
+                            position: pos
                         )
-                        bridges = difference > 0 && !resources.attenuation.usesStem
-                        // Prime the delay line before a stalled preview runs out.
-                        primeBridge = stem.isPreview && difference > 0 && !bridges
-                            && stem.frames - start - frames < Int(resources.sampleRate * 0.25)
+                        resources.resampledStem[2 * i] = sample.left
+                        resources.resampledStem[2 * i + 1] = sample.right
+                        resources.resampledMono[i] = (sample.left + sample.right) * 0.5
+                    }
+                    hasResampledBlock = true
+                }
+
+                if bridge == .singAlong, let delta = stem.delta {
+                    if needsResample {
+                        let startPos = Double(startIndex + delta) * rateRatio
+                        let endPos = Double(startIndex + frames + delta) * rateRatio
+                        if startPos >= 0, endPos <= Double(stem.frames), hasResampledBlock {
+                            resources.attenuation.observe(
+                                mono: resources.mono, vocalMono: resources.resampledMono, frames: frames,
+                                scale: programGain, sampleRate: resources.sampleRate
+                            )
+                            bridges = difference > 0 && !resources.attenuation.usesStem
+                            primeBridge = stem.isPreview && difference > 0 && !bridges
+                                && Double(stem.frames) - endPos < stem.sampleRate * 0.25
+                        } else {
+                            resources.attenuation = StemAttenuation()
+                            bridges = true
+                        }
                     } else {
-                        resources.attenuation = StemAttenuation()
-                        bridges = true
+                        let start = startIndex + delta
+                        if start >= 0, start <= stem.frames - frames {
+                            resources.attenuation.observe(
+                                mono: resources.mono, vocal: stem.samples + 2 * start, frames: frames,
+                                scale: programGain, sampleRate: resources.sampleRate
+                            )
+                            bridges = difference > 0 && !resources.attenuation.usesStem
+                            // Prime the delay line before a stalled preview runs out.
+                            primeBridge = stem.isPreview && difference > 0 && !bridges
+                                && stem.frames - start - frames < Int(resources.sampleRate * 0.25)
+                        } else {
+                            resources.attenuation = StemAttenuation()
+                            bridges = true
+                        }
                     }
                 } else {
                     // Keep a locked stage playing through a direct handoff to sing-along.
@@ -628,24 +853,43 @@ final class KaraokeVocalReducerUnit: AUAudioUnit {
                 let captures = control.capturesVocal
                 if let delta = stem.delta, !bridges, frames > 0,
                    from != 0 || target != 0 || backingFrom != 1 || backingTarget != 1 || captures {
-                    let scale: Float = 1 / 32_767
                     let step = (target - from) / Float(frames)
                     let backingStep = (backingTarget - backingFrom) / Float(frames)
-                    let edge = stem.isPreview ? Float(1 / (resources.sampleRate * 0.04)) : 0
-                    for i in 0..<frames {
-                        let index = startIndex + i + delta
-                        guard index >= 0, index < stem.frames else {
-                            resources.vocal[i] = 0
-                            continue
+                    if needsResample, hasResampledBlock {
+                        let edge = stem.isPreview ? Float(1 / (stem.sampleRate * 0.04)) : 0
+                        for i in 0..<frames {
+                            let pos = Double(startIndex + i + delta) * rateRatio
+                            guard pos >= 0, pos < Double(stem.frames) else {
+                                resources.vocal[i] = 0
+                                continue
+                            }
+                            let stemLeft = resources.resampledStem[2 * i]
+                            let stemRight = resources.resampledStem[2 * i + 1]
+                            let wet = stem.isPreview ? min(1, Float(min(pos, Double(stem.frames - 1) - pos)) * edge) : 1
+                            let gain = (from + step * Float(i)) * wet
+                            let mix = backingFrom + backingStep * Float(i)
+                            left[i] = mix * left[i] - gain * stemLeft
+                            right[i] = mix * right[i] - gain * stemRight
+                            resources.vocal[i] = resources.resampledMono[i]
                         }
-                        let stemLeft = Float(stem.samples[2 * index]) * scale
-                        let stemRight = Float(stem.samples[2 * index + 1]) * scale
-                        let wet = stem.isPreview ? min(1, Float(min(index, stem.frames - 1 - index)) * edge) : 1
-                        let gain = (from + step * Float(i)) * wet
-                        let mix = backingFrom + backingStep * Float(i)
-                        left[i] = mix * left[i] - gain * stemLeft
-                        right[i] = mix * right[i] - gain * stemRight
-                        resources.vocal[i] = (stemLeft + stemRight) * 0.5
+                    } else {
+                        let scale: Float = 1 / 32_767
+                        let edge = stem.isPreview ? Float(1 / (resources.sampleRate * 0.04)) : 0
+                        for i in 0..<frames {
+                            let index = startIndex + i + delta
+                            guard index >= 0, index < stem.frames else {
+                                resources.vocal[i] = 0
+                                continue
+                            }
+                            let stemLeft = Float(stem.samples[2 * index]) * scale
+                            let stemRight = Float(stem.samples[2 * index + 1]) * scale
+                            let wet = stem.isPreview ? min(1, Float(min(index, stem.frames - 1 - index)) * edge) : 1
+                            let gain = (from + step * Float(i)) * wet
+                            let mix = backingFrom + backingStep * Float(i)
+                            left[i] = mix * left[i] - gain * stemLeft
+                            right[i] = mix * right[i] - gain * stemRight
+                            resources.vocal[i] = (stemLeft + stemRight) * 0.5
+                        }
                     }
                     // The separated vocal is the cleanest melody reference.
                     if captures {

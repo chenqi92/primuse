@@ -127,7 +127,7 @@ enum SongScriptFileAnalyzer {
         sink: (AVAudioPCMBuffer) throws -> Bool
     ) throws {
         do {
-            let bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
+            var bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
             budget.install(bridge)
             defer { budget.install(nil) }
             var origin = 0.0
@@ -136,19 +136,25 @@ enum SongScriptFileAnalyzer {
                     try bridge.seek(toTime: window.fileStart)
                     origin = window.fileStart
                 } catch {
+                    try budget.check()
+                    // seekToTime may close the bridge when packet-scan reopen fails; reopen at 0.
+                    bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
+                    budget.install(bridge)
                     origin = 0
                 }
             }
             var anchored = false
             let source = PullSource {
                 try budget.check()
-                let result = try bridge.readNextBuffer()
-                guard let buffer = result.buffer, buffer.frameLength > 0 else { return nil }
-                if !anchored {
-                    anchored = true
-                    if result.hasPresentationTime, result.presentationTime.isFinite { origin = result.presentationTime }
+                return try autoreleasepool {
+                    let result = try bridge.readNextBuffer()
+                    guard let buffer = result.buffer, buffer.frameLength > 0 else { return nil }
+                    if !anchored {
+                        anchored = true
+                        if result.hasPresentationTime, result.presentationTime.isFinite { origin = result.presentationTime }
+                    }
+                    return buffer
                 }
-                return buffer
             }
             try convert(source: source, origin: { origin }, window: window, target: target, sink: sink)
         } catch is CancellationError {
@@ -210,25 +216,28 @@ enum SongScriptFileAnalyzer {
         var skip = AVAudioFramePosition(max(0, (window.fileStart - origin()) * rate).rounded())
         var emptyPasses = 0
         while true {
-            output.frameLength = 0
-            var conversionError: NSError?
-            let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
-                do {
-                    guard let buffer = try source.read() else {
+            let status: AVAudioConverterOutputStatus = try autoreleasepool {
+                output.frameLength = 0
+                var conversionError: NSError?
+                let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+                    do {
+                        guard let buffer = try source.read() else {
+                            inputStatus.pointee = .endOfStream
+                            return nil
+                        }
+                        inputStatus.pointee = .haveData
+                        return buffer
+                    } catch {
+                        source.failure = error
                         inputStatus.pointee = .endOfStream
                         return nil
                     }
-                    inputStatus.pointee = .haveData
-                    return buffer
-                } catch {
-                    source.failure = error
-                    inputStatus.pointee = .endOfStream
-                    return nil
                 }
+                if let failure = source.failure { throw failure }
+                if let conversionError { throw conversionError }
+                guard status != .error else { throw Failure.unreadable }
+                return status
             }
-            if let failure = source.failure { throw failure }
-            if let conversionError { throw conversionError }
-            guard status != .error else { throw Failure.unreadable }
             if output.frameLength > 0 {
                 emptyPasses = 0
                 if skip >= AVAudioFramePosition(output.frameLength) {
@@ -240,7 +249,8 @@ enum SongScriptFileAnalyzer {
                         output.frameLength = AVAudioFrameCount(keep)
                         skip = 0
                     }
-                    if try sink(output) { return }
+                    let done = try autoreleasepool { try sink(output) }
+                    if done { return }
                 }
             } else {
                 emptyPasses += 1
@@ -289,24 +299,29 @@ enum SongScriptFileAnalyzer {
         guard reader.startReading() else { throw Failure.unreadable }
         defer { if reader.status == .reading { reader.cancelReading() } }
         guard let chunk = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: chunkFrames) else { throw Failure.unreadable }
-        while let sample = output.copyNextSampleBuffer() {
-            try budget.check()
-            let frames = CMSampleBufferGetNumSamples(sample)
-            guard frames > 0, let block = CMSampleBufferGetDataBuffer(sample) else { continue }
-            let available = min(frames, CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size)
-            var offset = 0
-            while offset < available {
-                let count = min(available - offset, Int(chunkFrames))
-                guard let channel = chunk.floatChannelData?[0] else { throw Failure.unreadable }
-                let status = CMBlockBufferCopyDataBytes(
-                    block, atOffset: offset * MemoryLayout<Float>.size,
-                    dataLength: count * MemoryLayout<Float>.size, destination: channel
-                )
-                guard status == kCMBlockBufferNoErr else { throw Failure.unreadable }
-                chunk.frameLength = AVAudioFrameCount(count)
-                if try sink(chunk) { return }
-                offset += count
+        while true {
+            let shouldContinue: Bool = try autoreleasepool {
+                guard let sample = output.copyNextSampleBuffer() else { return false }
+                try budget.check()
+                let frames = CMSampleBufferGetNumSamples(sample)
+                guard frames > 0, let block = CMSampleBufferGetDataBuffer(sample) else { return true }
+                let available = min(frames, CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size)
+                var offset = 0
+                while offset < available {
+                    let count = min(available - offset, Int(chunkFrames))
+                    guard let channel = chunk.floatChannelData?[0] else { throw Failure.unreadable }
+                    let status = CMBlockBufferCopyDataBytes(
+                        block, atOffset: offset * MemoryLayout<Float>.size,
+                        dataLength: count * MemoryLayout<Float>.size, destination: channel
+                    )
+                    guard status == kCMBlockBufferNoErr else { throw Failure.unreadable }
+                    chunk.frameLength = AVAudioFrameCount(count)
+                    if try sink(chunk) { return false }
+                    offset += count
+                }
+                return true
             }
+            if !shouldContinue { break }
         }
         if reader.status == .failed { throw reader.error ?? Failure.unreadable }
     }

@@ -463,16 +463,120 @@ enum KaraokeMixdown {
         }
     }
 
-    private final class PendingBuffer: @unchecked Sendable {
-        private var buffer: AVAudioPCMBuffer?
+    /// Streams a take file converted to `targetFormat` in bounded 8,192-frame chunks,
+    /// avoiding full-take PCM allocations and multi-call converter truncation.
+    private final class StreamingTakeReader: @unchecked Sendable {
+        private let file: AVAudioFile
+        private let input: FileInput?
+        private let converter: AVAudioConverter?
+        private let staging: AVAudioPCMBuffer
+        private var stagingOffset = 0
+        private var stagingCount = 0
+        private var reachedEOF = false
 
-        init(_ buffer: AVAudioPCMBuffer) {
-            self.buffer = buffer
+        init(file: AVAudioFile, targetFormat: AVAudioFormat) throws {
+            guard file.length > 0 else { throw MixError.unreadable }
+            self.file = file
+            guard let staging = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 8_192) else {
+                throw MixError.unreadable
+            }
+            self.staging = staging
+            let sourceFormat = file.processingFormat
+            if sourceFormat.sampleRate == targetFormat.sampleRate,
+               sourceFormat.channelCount == targetFormat.channelCount {
+                self.input = nil
+                self.converter = nil
+            } else {
+                guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
+                    throw MixError.unreadable
+                }
+                converter.downmix = sourceFormat.channelCount > targetFormat.channelCount
+                self.converter = converter
+                self.input = try FileInput(file: file)
+            }
         }
 
-        func take() -> AVAudioPCMBuffer? {
-            defer { buffer = nil }
-            return buffer
+        func skip(frames toSkip: Int) throws {
+            var remaining = toSkip
+            while remaining > 0 {
+                if stagingOffset < stagingCount {
+                    let drop = min(remaining, stagingCount - stagingOffset)
+                    stagingOffset += drop
+                    remaining -= drop
+                    continue
+                }
+                if reachedEOF { break }
+                try refill()
+            }
+        }
+
+        func read(frames requested: Int, into destination: AVAudioPCMBuffer) throws -> Int {
+            guard requested > 0,
+                  let destChannels = destination.floatChannelData else { return 0 }
+            let limit = min(requested, Int(destination.frameCapacity))
+            let channelCount = min(Int(destination.format.channelCount), Int(staging.format.channelCount))
+            var copied = 0
+            while copied < limit {
+                if stagingOffset < stagingCount, let srcChannels = staging.floatChannelData {
+                    let take = min(limit - copied, stagingCount - stagingOffset)
+                    for channel in 0..<channelCount {
+                        (destChannels[channel] + copied).update(from: srcChannels[channel] + stagingOffset, count: take)
+                    }
+                    stagingOffset += take
+                    copied += take
+                    continue
+                }
+                if reachedEOF { break }
+                try refill()
+            }
+            destination.frameLength = AVAudioFrameCount(copied)
+            return copied
+        }
+
+        private func refill() throws {
+            guard let converter, let input else {
+                let remaining = file.length - file.framePosition
+                guard remaining > 0 else {
+                    stagingOffset = 0
+                    stagingCount = 0
+                    reachedEOF = true
+                    return
+                }
+                let count = AVAudioFrameCount(min(remaining, AVAudioFramePosition(staging.frameCapacity)))
+                staging.frameLength = 0
+                try file.read(into: staging, frameCount: count)
+                stagingOffset = 0
+                stagingCount = Int(staging.frameLength)
+                if stagingCount == 0 { reachedEOF = true }
+                return
+            }
+
+            var emptyPasses = 0
+            while true {
+                staging.frameLength = 0
+                var conversionError: NSError?
+                let status = converter.convert(to: staging, error: &conversionError) { requested, inputStatus in
+                    let next = input.next(requested)
+                    inputStatus.pointee = next == nil ? .endOfStream : .haveData
+                    return next
+                }
+                if let failure = input.failure { throw failure }
+                if status == .error { throw conversionError ?? MixError.unreadable }
+                if staging.frameLength > 0 {
+                    stagingOffset = 0
+                    stagingCount = Int(staging.frameLength)
+                    if status == .endOfStream { reachedEOF = true }
+                    return
+                }
+                if status == .endOfStream {
+                    stagingOffset = 0
+                    stagingCount = 0
+                    reachedEOF = true
+                    return
+                }
+                emptyPasses += 1
+                guard emptyPasses < 3 else { throw MixError.unreadable }
+            }
         }
     }
 
@@ -524,16 +628,17 @@ enum KaraokeMixdown {
         let sourceFormat = accompanimentFile.processingFormat
         // AAC output must not inherit a DAC's high sample rate or channel layout.
         guard accompanimentFile.length > 0,
+              voiceFile.length > 0,
               let format = AVAudioFormat(
                 standardFormatWithSampleRate: sourceFormat.sampleRate == 44_100 ? 44_100 : 48_000,
                 channels: min(2, sourceFormat.channelCount)
               ),
-              let converter = AVAudioConverter(from: sourceFormat, to: format),
-              let voiceBuffer = try readConverted(voiceFile, to: format) else {
+              let converter = AVAudioConverter(from: sourceFormat, to: format) else {
             throw MixError.unreadable
         }
         converter.downmix = sourceFormat.channelCount > format.channelCount
         let input = try FileInput(file: accompanimentFile)
+        let voiceReader = try StreamingTakeReader(file: voiceFile, targetFormat: format)
 
         let lead = KaraokeRecordingAlignment.microphoneLeadFrames(
             accompanimentFirstHostSeconds: accompaniment.firstHostSeconds,
@@ -542,6 +647,9 @@ enum KaraokeMixdown {
             inputLatency: inputLatency,
             sampleRate: format.sampleRate
         )
+        if lead > 0 {
+            try voiceReader.skip(frames: lead)
+        }
 
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(),
@@ -563,12 +671,13 @@ enum KaraokeMixdown {
 
         let chunk: AVAudioFrameCount = 8_192
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk),
-              let voiceSamples = voiceBuffer.floatChannelData else {
+              let voiceBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else {
             throw MixError.unreadable
         }
-        let voiceLength = Int(voiceBuffer.frameLength)
         var frame = 0
+        var emptyPasses = 0
         while true {
+            buffer.frameLength = 0
             var conversionError: NSError?
             let status = converter.convert(to: buffer, error: &conversionError) { requested, inputStatus in
                 let next = input.next(requested)
@@ -578,16 +687,31 @@ enum KaraokeMixdown {
             if let failure = input.failure { throw failure }
             if status == .error { throw conversionError ?? MixError.unreadable }
             let count = Int(buffer.frameLength)
-            if count == 0, status == .endOfStream { break }
-            guard count > 0, let channels = buffer.floatChannelData else { throw MixError.unreadable }
+            if count == 0 {
+                if status == .endOfStream { break }
+                emptyPasses += 1
+                guard emptyPasses < 3 else { throw MixError.unreadable }
+                continue
+            }
+            emptyPasses = 0
+            guard let channels = buffer.floatChannelData else { throw MixError.unreadable }
+            let voiceStartInChunk = max(0, -lead - frame)
+            let voiceRead: Int
+            if voiceStartInChunk < count {
+                voiceRead = try voiceReader.read(frames: count - voiceStartInChunk, into: voiceBuffer)
+            } else {
+                voiceRead = 0
+            }
+            let voiceChannels = voiceRead > 0 ? voiceBuffer.floatChannelData : nil
             for channel in 0..<Int(format.channelCount) {
                 let voiceChannel = min(channel, Int(voiceBuffer.format.channelCount) - 1)
                 let samples = channels[channel]
+                let voiceSamples = voiceChannels?[voiceChannel]
                 for index in 0..<count {
-                    let voiceIndex = frame + index + lead
                     var value = samples[index]
-                    if voiceIndex >= 0, voiceIndex < voiceLength {
-                        value += voiceGain * voiceSamples[voiceChannel][voiceIndex]
+                    let voiceOffset = index - voiceStartInChunk
+                    if let voiceSamples, voiceOffset >= 0, voiceOffset < voiceRead {
+                        value += voiceGain * voiceSamples[voiceOffset]
                     }
                     // Soft clip instead of wrapping when the two sum hot.
                     samples[index] = value / (1 + abs(value) * 0.25)
@@ -598,43 +722,5 @@ enum KaraokeMixdown {
             if status == .endOfStream { break }
         }
         return destination
-    }
-
-    /// Reads a whole file converted to `format` (rate and channel count).
-    private nonisolated static func readConverted(
-        _ file: AVAudioFile,
-        to format: AVAudioFormat
-    ) throws -> AVAudioPCMBuffer? {
-        let sourceFormat = file.processingFormat
-        let sourceLength = AVAudioFrameCount(file.length)
-        guard sourceLength > 0,
-              let source = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: sourceLength) else {
-            return nil
-        }
-        try file.read(into: source)
-        if sourceFormat.sampleRate == format.sampleRate,
-           sourceFormat.channelCount == format.channelCount {
-            return source
-        }
-        guard let converter = AVAudioConverter(from: sourceFormat, to: format) else { return nil }
-        let ratio = format.sampleRate / sourceFormat.sampleRate
-        let capacity = AVAudioFrameCount(Double(sourceLength) * ratio) + 1_024
-        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
-        // Handed over once, then end of stream. Boxed because the input
-        // block may be treated as @Sendable.
-        let pending = PendingBuffer(source)
-        var conversionError: NSError?
-        let status = converter.convert(to: converted, error: &conversionError) { _, inputStatus in
-            guard let buffer = pending.take() else {
-                inputStatus.pointee = .endOfStream
-                return nil
-            }
-            inputStatus.pointee = .haveData
-            return buffer
-        }
-        if status == .error {
-            throw conversionError ?? MixError.unreadable
-        }
-        return converted
     }
 }

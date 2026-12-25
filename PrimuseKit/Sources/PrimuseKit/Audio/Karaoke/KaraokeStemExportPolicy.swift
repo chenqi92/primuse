@@ -38,12 +38,24 @@ public enum KaraokeStemExportPolicy {
     public static func subtractVocals(_ vocals: [Float], from mix: inout [Float]) {
         let count = min(mix.count, vocals.count)
         if mix.count > count { mix.removeLast(mix.count - count) }
+        guard count > 0 else { return }
         mix.withUnsafeMutableBufferPointer { output in
             vocals.withUnsafeBufferPointer { vocal in
-                for index in 0..<count {
-                    output[index] = min(1, max(-1, output[index] - vocal[index]))
-                }
+                guard let outputBase = output.baseAddress, let vocalBase = vocal.baseAddress else { return }
+                subtractVocals(vocalBase, from: outputBase, count: count)
             }
+        }
+    }
+
+    /// 分块流式导出共用同一条相减与削波规则。
+    public static func subtractVocals(
+        _ vocals: UnsafePointer<Float>,
+        from mix: UnsafeMutablePointer<Float>,
+        count: Int
+    ) {
+        guard count > 0 else { return }
+        for index in 0..<count {
+            mix[index] = min(1, max(-1, mix[index] - vocals[index]))
         }
     }
 

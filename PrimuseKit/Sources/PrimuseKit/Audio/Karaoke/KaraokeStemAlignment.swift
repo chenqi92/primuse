@@ -187,6 +187,8 @@ public enum KaraokeStemFile {
     static let magic: UInt32 = 0x4B56_5354 // "KVST"
     public static let formatVersion: UInt32 = 1
     static let headerSize = 16
+    /// Byte offset where 16-bit little-endian interleaved stereo samples begin.
+    public static let payloadByteOffset = headerSize
 
     public struct Header: Equatable, Sendable {
         public var sampleRate: Double
@@ -363,6 +365,24 @@ public enum KaraokeStemFile {
               range.lowerBound >= 0, range.upperBound <= header.frames else { return nil }
         var left = [Float](repeating: 0, count: range.count)
         var right = left
+        let ok = left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                guard let lBase = l.baseAddress, let rBase = r.baseAddress else { return range.isEmpty }
+                return readFrames(data, range: range, left: lBase, right: rBase)
+            }
+        }
+        return ok ? (left, right) : nil
+    }
+
+    /// Reads `range` directly into caller-owned planar float buffers without allocating intermediate arrays.
+    public static func readFrames(
+        _ data: Data,
+        range: Range<Int>,
+        left: UnsafeMutablePointer<Float>,
+        right: UnsafeMutablePointer<Float>
+    ) -> Bool {
+        guard let header = header(of: data),
+              range.lowerBound >= 0, range.upperBound <= header.frames else { return false }
         let scale: Float = 1 / 32_767
         data.withUnsafeBytes { raw in
             for (i, frame) in range.enumerated() {
@@ -371,7 +391,7 @@ public enum KaraokeStemFile {
                 right[i] = Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: base + 2, as: Int16.self))) * scale
             }
         }
-        return (left, right)
+        return true
     }
 
     public static func decodeMono(_ data: Data) -> (header: Header, samples: [Float])? {
