@@ -68,7 +68,7 @@ private actor TVResolvedStreamMetadataReader: ByteRangeReader {
         let (data, response) = try await StreamResolverHTTPTransport.data(
             for: request,
             session: session,
-            maximumBytes: Int(clamping: length)
+            maximumBytes: Int(clamping: length), redirectMode: .media
         )
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else {

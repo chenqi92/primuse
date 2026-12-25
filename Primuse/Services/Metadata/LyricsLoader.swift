@@ -164,37 +164,38 @@ enum LyricsLoader {
     /// 也不能写进缓存。先拿已经存着的干净歌词验证还原 —— 之前还原过的就是它, 不用再上网; 对不上
     /// 也留着它。没有干净的缓存才去在线歌词源取一份(条件和服务端没有歌词时的在线兜底一样):
     /// 逐行对得上就用服务端的时间轴配上原文, 对不上就用在线那份。
-    nonisolated private static func usableServerDocument(
-        _ parsed: [LyricLine],
-        for song: Song,
-        cachedDocument: [LyricLine]?,
-        trigger: LyricsSourceRefreshTrigger
+    nonisolated static func usableServerDocument(
+        _ parsed: [LyricLine], for song: Song, cachedDocument: [LyricLine]?, trigger: LyricsSourceRefreshTrigger,
+        settings: ScraperSettings? = nil, allowsAutomaticInternetRequests: Bool? = nil,
+        fetchOnline: (@Sendable () async -> [LyricLine]?)? = nil
     ) async -> [LyricLine]? {
         guard LossyDecodedLyricsRepair.isDamaged(parsed) else { return parsed }
-        if let cachedDocument, !cachedDocument.isEmpty,
-           !LossyDecodedLyricsRepair.isDamaged(cachedDocument) {
-            if let restored = LossyDecodedLyricsRepair.restored(parsed, using: cachedDocument) {
-                return restored
-            }
+        if let cachedDocument, !cachedDocument.isEmpty, !LossyDecodedLyricsRepair.isDamaged(cachedDocument) {
+            if let restored = LossyDecodedLyricsRepair.restored(parsed, using: cachedDocument) { return restored }
             plog("📜 server lyrics for '\(song.title)' are lossily decoded upstream; keeping the clean cache")
             return cachedDocument
         }
-
         var online: [LyricLine]?
         var asksOnline = await songAcceptsAutomaticOnlineLyrics(song)
-        if asksOnline, trigger == .automatic {
-            asksOnline = await AutomaticOnlineLyricsLedger.shared.shouldAttempt(songID: song.id)
-        }
+            && AutomaticOnlineLyricsGate.allowsAutomaticFetch(settings: settings ?? ScraperSettings.load())
         if asksOnline {
-            online = await AppServices.shared.scraperService.fetchOnlineLyrics(
-                title: song.title,
-                artist: song.artistName,
-                album: song.albumTitle,
-                duration: song.duration > 0 ? song.duration : nil
-            )
+            if let allowsAutomaticInternetRequests {
+                asksOnline = allowsAutomaticInternetRequests
+            } else {
+                await NetworkMonitor.shared.waitForInitialPath()
+                asksOnline = await NetworkMonitor.shared.allowsAutomaticInternetRequests
+            }
         }
-        let references = online.map { [$0] } ?? []
-        if let usable = LossyDecodedLyricsRepair.usableDocument(parsed, references: references) {
+        if asksOnline, trigger == .automatic { asksOnline = await AutomaticOnlineLyricsLedger.shared.shouldAttempt(songID: song.id) }
+        if asksOnline {
+            online = if let fetchOnline { await fetchOnline() } else {
+                await AppServices.shared.scraperService.fetchOnlineLyrics(
+                    title: song.title, artist: song.artistName, album: song.albumTitle,
+                    duration: song.duration > 0 ? song.duration : nil
+                )
+            }
+        }
+        if let usable = LossyDecodedLyricsRepair.usableDocument(parsed, references: online.map { [$0] } ?? []) {
             plog("📜 server lyrics for '\(song.title)' are lossily decoded upstream; repaired (online reference=\(online != nil))")
             return usable
         }
@@ -1237,41 +1238,40 @@ extension LyricsLoader {
     /// 服务端源确认没有歌词后的在线兜底。播放页、锁屏、小组件、手表各自加载同一首歌,
     /// 以前每处各问一轮在线歌词源(没有歌词的歌半分钟里打四五轮); 现在同一首歌同时只问
     /// 一轮；成功后冷却 6 小时，未取到时 60 秒后允许再试。
-    static func serverFallbackOnlineLyrics(for song: Song) async -> [LyricLine]? {
-        guard await !MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: song.id) else { return nil }
-        // 没网、或者用户不让这个 App 联网时不问，也不记进台账：网络回来后这首照常能问。
-        await NetworkMonitor.shared.waitForInitialPath()
-        guard NetworkMonitor.shared.allowsAutomaticInternetRequests else { return nil }
-        let title = song.title
-        let artist = song.artistName
-        let album = song.albumTitle
-        let duration: TimeInterval? = song.duration > 0 ? song.duration : nil
-        return await AutomaticOnlineLyricsLedger.shared.serverFallbackLyrics(songID: song.id) {
+    static func serverFallbackOnlineLyrics(
+        for song: Song,
+        settings: ScraperSettings? = nil,
+        allowsAutomaticInternetRequests: Bool? = nil,
+        fetchOnline: (@Sendable () async -> [LyricLine]?)? = nil
+    ) async -> [LyricLine]? {
+        guard !Task.isCancelled,
+              await !MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: song.id),
+              AutomaticOnlineLyricsGate.allowsAutomaticFetch(settings: settings ?? ScraperSettings.load()) else { return nil }
+        if let allowsAutomaticInternetRequests {
+            guard allowsAutomaticInternetRequests else { return nil }
+        } else {
+            await NetworkMonitor.shared.waitForInitialPath()
+            guard NetworkMonitor.shared.allowsAutomaticInternetRequests else { return nil }
+        }
+        let fetch: @Sendable () async -> [LyricLine]? = fetchOnline ?? {
             await AppServices.shared.scraperService.fetchOnlineLyrics(
-                title: title,
-                artist: artist,
-                album: album,
-                duration: duration
+                title: song.title, artist: song.artistName, album: song.albumTitle,
+                duration: song.duration > 0 ? song.duration : nil
             )
         }
+        return await AutomaticOnlineLyricsLedger.shared.serverFallbackLyrics(songID: song.id, fetch: fetch)
     }
 
     /// Tier4：本地/网盘等普通源确实没有歌词时，按启用顺序向在线歌词源取一次并写入缓存。
     /// 开关关、没有启用的歌词源、网络不通、台账说最近问过、任务被取消 → nil。
     static func automaticOnlineLyrics(
-        for song: Song,
-        expectedFingerprint: LyricsDocumentFingerprint?
+        for song: Song, expectedFingerprint: LyricsDocumentFingerprint?
     ) async -> [LyricLine]? {
-        guard !Task.isCancelled else { return nil }
-        guard songAcceptsAutomaticOnlineLyrics(song) else { return nil }
-        guard await !MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: song.id) else { return nil }
-        guard AutomaticOnlineLyricsGate.allowsAutomaticFetch(settings: ScraperSettings.load()) else {
-            return nil
-        }
-        // 没网、或者用户不让这个 App 联网时不问，也不记进台账：网络回来后这首照常能问。
+        guard !Task.isCancelled, songAcceptsAutomaticOnlineLyrics(song),
+              await !MetadataAssetStore.shared.hasUserClearedLyrics(forSongID: song.id),
+              AutomaticOnlineLyricsGate.allowsAutomaticFetch(settings: ScraperSettings.load()) else { return nil }
         await NetworkMonitor.shared.waitForInitialPath()
-        guard NetworkMonitor.shared.allowsAutomaticInternetRequests else { return nil }
-        guard !Task.isCancelled else { return nil }
+        guard NetworkMonitor.shared.allowsAutomaticInternetRequests, !Task.isCancelled else { return nil }
 
         let ledger = AutomaticOnlineLyricsLedger.shared
         let fetch: @Sendable () async -> [LyricLine]? = {

@@ -76,7 +76,11 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     func testValidListenBrainzTokenWithForbiddenSubmissionKeepsDurableQueue() async throws {
         let suite = "scrobble-valid-forbidden-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let queueURL = FileManager.default.temporaryDirectory.appendingPathComponent("scrobble-queue-\(UUID().uuidString).json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: queueURL)
+        }
         let settings = ScrobbleSettingsStore.shared
         let wasEnabled = settings.isEnabled
         settings.isEnabled = false
@@ -87,22 +91,23 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
         let valid = await provider.validateCredentials()
         XCTAssertEqual(valid, true)
         fixture.setResponse(status: 403, headers: ["Content-Type": "text/html"], body: "<html>Access denied</html>")
-        let service = ScrobbleService(defaults: defaults, providers: { [provider] })
+        let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] })
         let before = Date().timeIntervalSince1970
         service.handlePlaybackStarted(song: Song(id: "forbidden", title: "Track", albumTitle: "Album", artistName: "Artist",
             duration: 60, fileFormat: .flac, filePath: "/fixture.flac", sourceID: "fixture"))
         service.handleProgressTick(playedDelta: 30)
-        for _ in 0..<1_000 where queueDeadline(defaults, key: "serverRetryAt") < before + 50 {
+        for _ in 0..<1_000 where queueDeadline(queueURL, key: "serverRetryAt") < before + 50 {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(service.pendingCount, 1)
         XCTAssertTrue(service.rejectedCredentials.isEmpty)
-        XCTAssertGreaterThanOrEqual(queueDeadline(defaults, key: "serverRetryAt"), before + 50)
-        let reopened = ScrobbleService(defaults: defaults, providers: { [provider] })
+        XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v2"))
+        XCTAssertGreaterThanOrEqual(queueDeadline(queueURL, key: "serverRetryAt"), before + 50)
+        let reopened = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] })
         reopened.retryPendingNow()
         XCTAssertEqual(reopened.pendingCount, 1)
         XCTAssertTrue(reopened.rejectedCredentials.isEmpty)
-        XCTAssertGreaterThanOrEqual(queueDeadline(defaults), before + 50)
+        XCTAssertGreaterThanOrEqual(queueDeadline(queueURL), before + 50)
         XCTAssertEqual(fixture.count, 2)
     }
 
@@ -253,14 +258,18 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     func testServerDeadlineSurvivesQueuePersistenceAndManualRetry() async throws {
         let suite = "scrobble-queue-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let queueURL = FileManager.default.temporaryDirectory.appendingPathComponent("scrobble-queue-\(UUID().uuidString).json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: queueURL)
+        }
         let settings = ScrobbleSettingsStore.shared
         let wasEnabled = settings.isEnabled
         settings.isEnabled = false // Hold the automatic scheduler while observing the durable contract.
         defer { settings.isEnabled = wasEnabled }
         let fixture = ScrobbleHTTPFixture(status: 503, headers: ["Retry-After": "3600"])
         let provider = ListenBrainzProvider(userToken: UUID().uuidString, session: fixture.session())
-        let service = ScrobbleService(defaults: defaults, providers: { [provider] })
+        let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] })
         let before = Date().timeIntervalSince1970
         let song = Song(id: UUID().uuidString, title: "Queue fixture", albumTitle: "Album", artistName: "Artist",
             duration: 60, fileFormat: .flac, filePath: "/fixture.flac", sourceID: "fixture")
@@ -268,15 +277,16 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
         service.handleProgressTick(playedDelta: 30)
         // Up to ten seconds: the first submission runs on a busy build host's executor too.
         for _ in 0..<1_000 {
-            if queueDeadline(defaults) >= before + 3590 { break }
+            if queueDeadline(queueURL) >= before + 3590 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(service.pendingCount, 1)
-        XCTAssertGreaterThanOrEqual(queueDeadline(defaults), before + 3590)
+        XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v2"))
+        XCTAssertGreaterThanOrEqual(queueDeadline(queueURL), before + 3590)
         service.retryPendingNow()
-        let reopened = ScrobbleService(defaults: defaults, providers: { [provider] })
+        let reopened = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] })
         reopened.retryPendingNow()
-        XCTAssertGreaterThanOrEqual(queueDeadline(defaults), before + 3590, "Manual retry or restart cannot shorten server cooldown")
+        XCTAssertGreaterThanOrEqual(queueDeadline(queueURL), before + 3590, "Manual retry or restart cannot shorten server cooldown")
         XCTAssertEqual(fixture.count, 1)
     }
 
@@ -284,7 +294,11 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     func testRejectedTokenHoldsListensUntilANewTokenSendsThem() async throws {
         let suite = "scrobble-rejected-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let queueURL = FileManager.default.temporaryDirectory.appendingPathComponent("scrobble-queue-\(UUID().uuidString).json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: queueURL)
+        }
         let settings = ScrobbleSettingsStore.shared
         let wasEnabled = settings.isEnabled
         settings.isEnabled = false // Only the explicit retry below may send.
@@ -293,7 +307,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
         let requests = ScrobbleRequests(registry: RequestQuotaRegistry(), cooldowns: ScrobbleCooldownStore(suiteName: suite))
         var provider = ListenBrainzProvider(userToken: UUID().uuidString, session: fixture.session(), requests: requests)
         let rejectedFingerprint = provider.credentialFingerprint
-        let service = ScrobbleService(defaults: defaults, providers: { [provider] })
+        let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] })
         func listen(_ id: String) {
             service.handlePlaybackStarted(song: Song(id: id, title: id, albumTitle: "Album", artistName: "Artist",
                 duration: 60, fileFormat: .flac, filePath: "/\(id).flac", sourceID: "fixture"))
@@ -325,14 +339,14 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     }
     @MainActor
     func testServerSwitchSeparatesQueuedAndInProgressListensAcrossRestart() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let firstURL = URL(string: "https://history.invalid/first")!
             let secondURL = URL(string: "https://history.invalid/second")!
             let first = ScrobbleRecordingProvider(id: .listenBrainz, serverURL: firstURL, token: "old")
             let second = ScrobbleRecordingProvider(id: .listenBrainz, serverURL: secondURL, token: "other")
             let renewed = ScrobbleRecordingProvider(id: .listenBrainz, serverURL: firstURL, token: "new")
             var active = first
-            let service = ScrobbleService(defaults: defaults, providers: { [active] }, spokenWordStore: store)
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [active] }, spokenWordStore: store)
             service.noteCredentialValidation(for: .listenBrainz, isValid: false, fingerprint: first.credentialFingerprint)
             service.handlePlaybackStarted(song: contentSong("queued"))
             service.handleProgressTick(playedDelta: 240)
@@ -342,11 +356,12 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(service.pendingCount, 2)
             XCTAssertTrue(second.listens.isEmpty)
             XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v1"), "Build 137 must not see custom-server listens")
+            XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v2"))
 
-            let saved = try XCTUnwrap(defaults.data(forKey: "primuse.scrobble.queue.v2"))
+            let saved = try readQueueFile(queueURL)
             service.clearQueue()
-            defaults.set(saved, forKey: "primuse.scrobble.queue.v2")
-            let reopened = ScrobbleService(defaults: defaults, providers: { [active] }, spokenWordStore: store)
+            try writeQueueFile(saved, to: queueURL)
+            let reopened = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [active] }, spokenWordStore: store)
             defer { reopened.clearQueue() }
             ScrobbleSettingsStore.shared.isEnabled = true
             reopened.noteCredentialValidation(for: .listenBrainz, isValid: false, fingerprint: first.credentialFingerprint)
@@ -372,13 +387,13 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
 
     @MainActor
     func testSwitchToServerWithoutTokenRetainsListenButRemovingTokenOnOriginalServerDoesNot() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let first = ScrobbleRecordingProvider(id: .listenBrainz)
             let second = URL(string: "https://history.invalid")!
             var ready: [any ScrobbleProvider] = [first]
             var savedURL = ListenBrainzServerAddress.officialURL
-            let service = ScrobbleService(defaults: defaults, providers: { ready }, savedListenBrainzURL: { savedURL },
-                                          spokenWordStore: store)
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { ready },
+                                          savedListenBrainzURL: { savedURL }, spokenWordStore: store)
             defer { service.clearQueue() }
             ScrobbleSettingsStore.shared.isEnabled = true
             ScrobbleSettingsStore.shared.sendNowPlaying = false
@@ -405,7 +420,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     @MainActor
     func testLegacyAndUnknownDestinationsCannotFollowCurrentCustomServer() async throws {
         for legacyOfficial in [true, false] {
-            try await withContentFixture { defaults, store in
+            try await withContentFixture { defaults, queueURL, store in
                 let custom = ScrobbleRecordingProvider(id: .listenBrainz, serverURL: URL(string: "https://history.invalid"))
                 let official = ScrobbleRecordingProvider(id: .listenBrainz)
                 let locked = ScrobbleRecordingProvider(id: .listenBrainz, serverURL: nil)
@@ -413,21 +428,20 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
                 let now = Int(Date().timeIntervalSince1970)
                 let row: [String: Any] = ["entry": ["songID": "legacy", "title": "Legacy", "artist": "Fixture", "startedAt": now],
                                           "pendingProviders": ["listenBrainz", "lastFm"], "attempts": 0, "nextRetryAt": 0]
-                let queueKey = "primuse.scrobble.queue.v2"
                 defaults.set(try JSONSerialization.data(withJSONObject: [row]), forKey: "primuse.scrobble.queue.v1")
                 var active = locked
-                let service = ScrobbleService(defaults: defaults, providers: { [active] },
+                let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [active] },
                                               legacyQueueIsOfficial: { nil },
                                               spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { self.contentSong($0) }) })
                 service.handlePlaybackStarted(song: contentSong("started-while-locked"))
                 active = custom
                 service.handleProgressTick(playedDelta: 240)
                 XCTAssertEqual(service.pendingCount, 2)
-                let saved = try XCTUnwrap(defaults.data(forKey: queueKey))
+                let saved = try readQueueFile(queueURL)
                 service.clearQueue()
-                defaults.set(saved, forKey: queueKey)
+                try writeQueueFile(saved, to: queueURL)
                 var legacyDecision: Bool?
-                let reopened = ScrobbleService(defaults: defaults, providers: { [active, lastFm] },
+                let reopened = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [active, lastFm] },
                                               legacyQueueIsOfficial: { legacyDecision },
                                               spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { self.contentSong($0) }) })
                 defer { reopened.clearQueue() }
@@ -454,7 +468,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
 
     @MainActor
     func testDowngradeQueueImportIsIdempotentAndPreservesNewLegacyTargets() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let v1 = "primuse.scrobble.queue.v1"
             let startedAt = Int(Date().timeIntervalSince1970)
             func legacy(_ id: String, _ targets: [String]) -> [String: Any] {
@@ -467,16 +481,17 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             let lastFm = ScrobbleRecordingProvider(id: .lastFm)
             let official = ScrobbleRecordingProvider(id: .listenBrainz)
             @MainActor func reopen() -> ScrobbleService {
-                ScrobbleService(defaults: defaults, providers: { [lastFm, official] },
+                ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [lastFm, official] },
                                 legacyQueueIsOfficial: { true }, spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { self.contentSong($0) }) })
             }
             let first = reopen()
             XCTAssertNil(defaults.data(forKey: v1))
+            XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v2"))
             XCTAssertEqual(first.pendingCount, 1)
-            let migrated = try XCTUnwrap(defaults.data(forKey: "primuse.scrobble.queue.v2"))
+            let migrated = try readQueueFile(queueURL)
             first.clearQueue()
-            defaults.set(migrated, forKey: "primuse.scrobble.queue.v2")
-            // An interrupted migration can leave the same v1 bytes alongside v2.
+            try writeQueueFile(migrated, to: queueURL)
+            // An interrupted migration can leave the same v1 bytes alongside the migrated queue file.
             defaults.set(incoming, forKey: v1)
             let resumed = reopen()
             XCTAssertNil(defaults.data(forKey: v1))
@@ -506,9 +521,9 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
 
     @MainActor
     func testNonMusicNeverReachesProvidersButKeepsSourcePlaybackFeedback() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let providers = ScrobbleProviderID.allCases.map { ScrobbleRecordingProvider(id: $0) }
-            let service = ScrobbleService(defaults: defaults, providers: { providers },
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { providers },
                                           spokenWordStore: store, songLookup: { .unavailable })
             defer { service.clearQueue() }
             ScrobbleSettingsStore.shared.isEnabled = true
@@ -570,10 +585,10 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     /// 这里只管把每一次开始、听够都交出去，Last.fm 不受这个开关影响。
     @MainActor
     func testServerHandlerSeesEveryPlayWhileLastFmIgnoresTheServerSwitch() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let settings = ScrobbleSettingsStore.shared
             let provider = ScrobbleRecordingProvider(id: .lastFm)
-            let service = ScrobbleService(defaults: defaults, providers: { [provider] },
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] },
                                           spokenWordStore: store, songLookup: { .unavailable })
             var reports = [String]()
             service.serverScrobbleHandler = { song, submission in
@@ -605,9 +620,9 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     /// 调严的计入规则只管音乐；有声内容照默认的一半或 4 分钟回传。
     @MainActor
     func testStricterListenCountRuleAppliesToMusicOnly() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let rule = ListenCountRule(percent: 80, countsAfterFourMinutes: false)
-            let service = ScrobbleService(defaults: defaults, providers: { [] },
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [] },
                                           spokenWordStore: store, songLookup: { .unavailable },
                                           listenCountRule: { rule })
             var played = [String]()
@@ -633,7 +648,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     /// 本机记录默认照旧听满 30 秒就记；跟随计入规则后音乐要听够规则，有声内容照记。
     @MainActor
     func testLocalHistoryFollowsListenCountRuleOnlyWhenAsked() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, _, store in
             let rule = ListenCountRule(percent: 80, countsAfterFourMinutes: false)
             @MainActor func makeHistory(follows: Bool) throws -> PlayHistoryStore {
                 let folder = FileManager.default.temporaryDirectory
@@ -670,9 +685,9 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
 
     @MainActor
     func testSwitchingToSpokenWordAndReclassificationDoNotSubmitMusicSession() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let provider = ScrobbleRecordingProvider(id: .lastFm)
-            let service = ScrobbleService(defaults: defaults, providers: { [provider] },
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] },
                                           spokenWordStore: store, songLookup: { .unavailable })
             defer { service.clearQueue() }
             service.handlePlaybackStarted(song: contentSong("music"))
@@ -692,7 +707,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
 
     @MainActor
     func testLegacyQueueFiltersKnownNonMusicAndHoldsUnknownUntilLibraryResolves() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let provider = ScrobbleRecordingProvider(id: .lastFm)
             let podcastID = PodcastIdentity.episodeID(showID: "fixture", guid: "episode")
             store.setKind(.spokenWord, forSongIDs: ["marked-book"])
@@ -703,7 +718,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
                  "pendingProviders": ["lastFm"], "attempts": 0, "nextRetryAt": 0]
             }
             defaults.set(try JSONSerialization.data(withJSONObject: rows), forKey: "primuse.scrobble.queue.v1")
-            let service = ScrobbleService(defaults: defaults, providers: { [provider] },
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] },
                                           spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { songs[$0] }) })
             defer { service.clearQueue() }
             XCTAssertEqual(service.pendingCount, 2)
@@ -714,12 +729,13 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(service.pendingCount, 1, "Unknown legacy records remain pending without being sent")
 
             ScrobbleSettingsStore.shared.isEnabled = false
-            let saved = try XCTUnwrap(defaults.data(forKey: "primuse.scrobble.queue.v2"))
+            let saved = try readQueueFile(queueURL)
             XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v1"))
+            XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v2"))
             service.clearQueue()
-            defaults.set(saved, forKey: "primuse.scrobble.queue.v2")
+            try writeQueueFile(saved, to: queueURL)
             songs["unknown"] = contentSong("unknown")
-            let reopened = ScrobbleService(defaults: defaults, providers: { [provider] },
+            let reopened = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [provider] },
                                            spokenWordStore: store, songLookup: { ScrobbleSongLookup(single: { songs[$0] }) })
             defer { reopened.clearQueue() }
             ScrobbleSettingsStore.shared.isEnabled = true
@@ -732,9 +748,9 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
 
     @MainActor
     func testPersistedContentSupportsRetryWithoutLibraryAndRechecksFolderClassification() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let initial = ScrobbleRecordingProvider(id: .lastFm)
-            let service = ScrobbleService(defaults: defaults, providers: { [initial] },
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [initial] },
                                           spokenWordStore: store, songLookup: { .unavailable })
             defer { service.clearQueue() }
             for song in [contentSong("music"), contentSong("later-book", path: "/Books/part.mp3")] {
@@ -742,14 +758,14 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
                 service.handleProgressTick(playedDelta: 240)
             }
             XCTAssertEqual(service.pendingCount, 2)
-            let saved = try XCTUnwrap(defaults.data(forKey: "primuse.scrobble.queue.v2"))
+            let saved = try readQueueFile(queueURL)
             for _ in 0..<500 where service.pendingCount > 0 { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(service.pendingCount, 0)
             service.clearQueue()
-            defaults.set(saved, forKey: "primuse.scrobble.queue.v2")
+            try writeQueueFile(saved, to: queueURL)
             store.setFolderKind(.spokenWord, sourceID: "fixture", path: "/Books")
             let online = ScrobbleRecordingProvider(id: .lastFm)
-            let reopened = ScrobbleService(defaults: defaults, providers: { [online] },
+            let reopened = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [online] },
                                            spokenWordStore: store, songLookup: { .unavailable })
             defer { reopened.clearQueue() }
             XCTAssertEqual(reopened.pendingCount, 1)
@@ -764,7 +780,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     /// 整理补报队列与重试一轮时,整队只取一次查歌对象、按批查歌,不再一条一取一查(REQ-224 的主线程卡顿)。
     @MainActor
     func testQueueRoundsTakeOneLookupAndQueryInBatches() async throws {
-        try await withContentFixture { defaults, store in
+        try await withContentFixture { defaults, queueURL, store in
             let now = Int(Date().timeIntervalSince1970)
             let rows: [[String: Any]] = (0..<5_000).map { index in
                 ["entry": ["songID": "song-\(index)", "title": "Song", "artist": "Fixture", "startedAt": now - index],
@@ -773,7 +789,7 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             defaults.set(try JSONSerialization.data(withJSONObject: ["entries": rows]), forKey: "primuse.scrobble.queue.v2")
             var lookups = 0
             var batches: [Int] = []
-            let service = ScrobbleService(defaults: defaults, providers: { [] }, spokenWordStore: store, songLookup: {
+            let service = ScrobbleService(defaults: defaults, queueFileURL: queueURL, providers: { [] }, spokenWordStore: store, songLookup: {
                 lookups += 1
                 return ScrobbleSongLookup { ids in
                     batches.append(ids.count)
@@ -784,6 +800,8 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(lookups, 1, "Opening the queue prunes it once")
             XCTAssertEqual(batches, Array(repeating: 500, count: 10))
             XCTAssertEqual(service.pendingCount, 4_500, "Spoken-word rows are still dropped")
+            XCTAssertNil(defaults.data(forKey: "primuse.scrobble.queue.v2"), "One-time migration clears UserDefaults queue")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: queueURL.path))
 
             lookups = 0
             batches = []
@@ -798,11 +816,12 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
-    private func withContentFixture(_ body: @MainActor (UserDefaults, SpokenWordStore) async throws -> Void) async throws {
+    private func withContentFixture(_ body: @MainActor (UserDefaults, URL, SpokenWordStore) async throws -> Void) async throws {
         let suite = "scrobble-content-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let queueURL = folder.appendingPathComponent("scrobble-queue.json")
         let store = SpokenWordStore(storeURL: folder.appendingPathComponent("spoken.json"))
         store.updateFolderTagSources([
             MusicSource(id: "fixture", name: "Fixture", type: .webdav),
@@ -821,10 +840,11 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
             settings.sendNowPlaying = previous.2
             settings.isEnabled = previous.0
             store.persistLocally()
+            ScrobbleService.flushPendingQueueWrites()
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
-        try await body(defaults, store)
+        try await body(defaults, queueURL, store)
     }
 
     private func contentSong(_ id: String, path: String = "/fixture.flac", genre: String? = nil,
@@ -833,8 +853,19 @@ final class ScrobbleRequestTests: XCTestCase, @unchecked Sendable {
              filePath: path, sourceID: sourceID, genre: genre)
     }
 
-    private func queueDeadline(_ defaults: UserDefaults, key: String = "nextRetryAt") -> TimeInterval {
-        guard let data = defaults.data(forKey: "primuse.scrobble.queue.v2"),
+    private func readQueueFile(_ url: URL) throws -> Data {
+        ScrobbleService.flushPendingQueueWrites()
+        return try Data(contentsOf: url)
+    }
+
+    private func writeQueueFile(_ data: Data, to url: URL) throws {
+        ScrobbleService.flushPendingQueueWrites()
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func queueDeadline(_ queueURL: URL, key: String = "nextRetryAt") -> TimeInterval {
+        ScrobbleService.flushPendingQueueWrites()
+        guard let data = try? Data(contentsOf: queueURL),
               let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = state["entries"] as? [[String: Any]] else { return 0 }
         return rows.first?[key] as? Double ?? 0

@@ -241,7 +241,7 @@ public actor NFSClient {
                     count: chunkLen,
                     auth: auth,
                     timeout: self.configuration.timeout
-                ).data
+                )
             }
 
         case .v4(let session, _):
@@ -260,7 +260,7 @@ public actor NFSClient {
                     chunkSize: chunkSize,
                     shouldContinue: shouldContinue
                 ) { chunkOffset, chunkLen in
-                    try await session.readChunk(opened: opened, offset: chunkOffset, count: chunkLen).data
+                    try await session.readChunk(opened: opened, offset: chunkOffset, count: chunkLen)
                 }
                 await session.closeFile(opened)
                 return data
@@ -274,53 +274,83 @@ public actor NFSClient {
     public func download(_ path: String, to localURL: URL) async throws {
         let normalized = Self.normalizePath(path)
         let backend = try requireBackend()
-        _ = FileManager.default.createFile(atPath: localURL.path, contents: nil)
-        let output = try FileHandle(forWritingTo: localURL)
-        defer { try? output.close() }
+        let fm = FileManager.default
+        try fm.createDirectory(at: localURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let stagingURL = localURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(localURL.lastPathComponent).\(UUID().uuidString.prefix(8)).part")
+        guard fm.createFile(atPath: stagingURL.path, contents: nil) else {
+            throw NFSError.transportError("Failed to create NFS download staging file", posixCode: EIO)
+        }
+        let output = try FileHandle(forWritingTo: stagingURL)
 
-        switch backend {
-        case .v3(let rpc, let rootFH, _, _, let auth, let rtmax, _):
-            let fh = try await resolveV3Handle(path: normalized, rpc: rpc, rootFH: rootFH, auth: auth)
-            let chunkSize = min(Self.maximumTransferSize, max(16_384, rtmax))
-            var offset: UInt64 = 0
-            while true {
-                try Task.checkCancellation()
-                let (chunk, eof) = try await NFSv3Operations.readChunk(
-                    rpc: rpc,
-                    fh: fh,
-                    offset: offset,
-                    count: chunkSize,
-                    auth: auth,
-                    timeout: configuration.timeout
-                )
-                if !chunk.isEmpty {
-                    try output.write(contentsOf: chunk)
-                    offset += UInt64(chunk.count)
-                }
-                if eof || chunk.isEmpty { break }
-            }
-
-        case .v4(let session, _):
-            let (parentPath, name) = try Self.splitParentAndName(normalized)
-            let parentFH = try await resolveV4Handle(path: parentPath, session: session)
-            let chunkSize = min(Self.maximumTransferSize, max(16_384, await session.maxReadBytes))
-            let opened = try await session.openForRead(parentDirFH: parentFH, fileName: name)
-            do {
+        do {
+            switch backend {
+            case .v3(let rpc, let rootFH, _, _, let auth, let rtmax, _):
+                let fh = try await resolveV3Handle(path: normalized, rpc: rpc, rootFH: rootFH, auth: auth)
+                let chunkSize = min(Self.maximumTransferSize, max(16_384, rtmax))
                 var offset: UInt64 = 0
                 while true {
                     try Task.checkCancellation()
-                    let (chunk, eof) = try await session.readChunk(opened: opened, offset: offset, count: chunkSize)
+                    let (chunk, eof) = try await NFSv3Operations.readChunk(
+                        rpc: rpc,
+                        fh: fh,
+                        offset: offset,
+                        count: chunkSize,
+                        auth: auth,
+                        timeout: configuration.timeout
+                    )
                     if !chunk.isEmpty {
                         try output.write(contentsOf: chunk)
                         offset += UInt64(chunk.count)
                     }
-                    if eof || chunk.isEmpty { break }
+                    if eof { break }
+                    if chunk.isEmpty {
+                        throw NFSError.transportError(
+                            "Unexpected zero-byte non-EOF NFSv3 read at offset \(offset)",
+                            posixCode: EIO
+                        )
+                    }
                 }
-                await session.closeFile(opened)
-            } catch {
-                await session.closeFile(opened)
-                throw error
+
+            case .v4(let session, _):
+                let (parentPath, name) = try Self.splitParentAndName(normalized)
+                let parentFH = try await resolveV4Handle(path: parentPath, session: session)
+                let chunkSize = min(Self.maximumTransferSize, max(16_384, await session.maxReadBytes))
+                let opened = try await session.openForRead(parentDirFH: parentFH, fileName: name)
+                do {
+                    var offset: UInt64 = 0
+                    while true {
+                        try Task.checkCancellation()
+                        let (chunk, eof) = try await session.readChunk(opened: opened, offset: offset, count: chunkSize)
+                        if !chunk.isEmpty {
+                            try output.write(contentsOf: chunk)
+                            offset += UInt64(chunk.count)
+                        }
+                        if eof { break }
+                        if chunk.isEmpty {
+                            throw NFSError.transportError(
+                                "Unexpected zero-byte non-EOF NFSv4 read at offset \(offset)",
+                                posixCode: EIO
+                            )
+                        }
+                    }
+                    await session.closeFile(opened)
+                } catch {
+                    await session.closeFile(opened)
+                    throw error
+                }
             }
+            try output.synchronize()
+            try output.close()
+            if fm.fileExists(atPath: localURL.path) {
+                _ = try fm.replaceItemAt(localURL, withItemAt: stagingURL)
+            } else {
+                try fm.moveItem(at: stagingURL, to: localURL)
+            }
+        } catch {
+            try? output.close()
+            try? fm.removeItem(at: stagingURL)
+            throw error
         }
     }
 
@@ -358,18 +388,27 @@ public actor NFSClient {
                 try Task.checkCancellation()
                 let chunk = try input.read(upToCount: chunkSize) ?? Data()
                 if chunk.isEmpty { break }
-                let written = try await NFSv3Operations.writeChunk(
-                    rpc: rpc,
-                    fh: fileFH,
-                    offset: offset,
-                    data: chunk[...],
-                    auth: auth,
-                    timeout: configuration.timeout
-                )
-                guard written > 0 else {
-                    throw NFSError.transportError("Zero bytes written to NFSv3 file", posixCode: EIO)
+                var sliceOffset = 0
+                while sliceOffset < chunk.count {
+                    try Task.checkCancellation()
+                    let remaining = chunk[(chunk.startIndex + sliceOffset)..<chunk.endIndex]
+                    let written = try await NFSv3Operations.writeChunk(
+                        rpc: rpc,
+                        fh: fileFH,
+                        offset: offset,
+                        data: remaining,
+                        auth: auth,
+                        timeout: configuration.timeout
+                    )
+                    guard written > 0, written <= remaining.count else {
+                        throw NFSError.transportError(
+                            "Invalid short write count \(written) for \(remaining.count) remaining bytes on NFSv3",
+                            posixCode: EIO
+                        )
+                    }
+                    sliceOffset += written
+                    offset += UInt64(written)
                 }
-                offset += UInt64(written)
             }
             cacheHandle(fileFH, for: normalized)
 
@@ -388,11 +427,20 @@ public actor NFSClient {
                     try Task.checkCancellation()
                     let chunk = try input.read(upToCount: chunkSize) ?? Data()
                     if chunk.isEmpty { break }
-                    let written = try await session.writeChunk(opened: opened, offset: offset, data: chunk[...])
-                    guard written > 0 else {
-                        throw NFSError.transportError("Zero bytes written to NFSv4 file", posixCode: EIO)
+                    var sliceOffset = 0
+                    while sliceOffset < chunk.count {
+                        try Task.checkCancellation()
+                        let remaining = chunk[(chunk.startIndex + sliceOffset)..<chunk.endIndex]
+                        let written = try await session.writeChunk(opened: opened, offset: offset, data: remaining)
+                        guard written > 0, written <= remaining.count else {
+                            throw NFSError.transportError(
+                                "Invalid short write count \(written) for \(remaining.count) remaining bytes on NFSv4",
+                                posixCode: EIO
+                            )
+                        }
+                        sliceOffset += written
+                        offset += UInt64(written)
                     }
-                    offset += UInt64(written)
                 }
                 await session.closeFile(opened)
                 cacheHandle(opened.fh, for: normalized)

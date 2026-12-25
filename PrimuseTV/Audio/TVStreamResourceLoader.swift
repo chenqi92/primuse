@@ -951,8 +951,8 @@ final class TVInsecureTLSDelegate: NSObject, URLSessionTaskDelegate, @unchecked 
         await TVServerTrust.disposition(for: challenge)
     }
 
-    /// 没有这一项时 URLSession 会把原请求的头原样带到跳转目标;自定义请求头只许留在
-    /// 配置它的源站上,每一跳都按源站重新规整(同源保留,换了主机就摘掉)。
+    /// 没有这一项时 URLSession 会把原请求的头原样带到跳转目标;每一跳都经统一策略校验:
+    /// 拒绝 HTTPS→HTTP 降级、限制跳转次数、跨源时剥离凭据/Cookie/Referer 与源自定义头。
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -972,7 +972,7 @@ final class TVInsecureTLSDelegate: NSObject, URLSessionTaskDelegate, @unchecked 
             completionHandler(redirected)
             return
         }
-        completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
+        completionHandler(HTTPAuthenticatedRedirectPolicy.handleRedirect(task: task, response: response, newRequest: request))
     }
 }
 

@@ -398,13 +398,22 @@ public actor SMBClient {
         guard cResp.header.status.isSuccess else {
             throw SMBError.serverStatus(cResp.header.status, command: .create)
         }
+        let created = try SMBTreeOperations.parseCreateResponse(cResp.rawPDU)
         if rResp.header.status == .endOfFile {
             return Data()
         }
         guard rResp.header.status.isSuccess else {
             throw SMBError.serverStatus(rResp.header.status, command: .read)
         }
-        return try SMBTreeOperations.parseReadResponse(rResp.rawPDU)
+        let data = try SMBTreeOperations.parseReadResponse(rResp.rawPDU)
+        let expected = created.attributes.size > Int64(offset)
+            ? Int(min(Int64(length), created.attributes.size - Int64(offset)))
+            : 0
+        guard data.count >= expected else {
+            // Compound READ returned a short read before EOF; fall back to openReader + looped reads.
+            return nil
+        }
+        return data
     }
 
     // MARK: - Connection, Unicode Fallback & Reconnect Helpers
