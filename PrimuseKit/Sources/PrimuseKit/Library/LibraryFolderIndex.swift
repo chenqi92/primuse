@@ -1456,16 +1456,17 @@ public enum LibraryFolderIndexBuilder {
         )
     }
 
-    /// 扫描根(或服务端给的根目录)先建好:里面一首歌都没有的根也要出现。
+    /// 扫描根(或服务端给的根目录)先建好:里面一首歌都没有的根也要出现,除非它自己标成「不放进资料库」(`leavesOut`)。
     fileprivate static func seedScanRoots(
         source: LibraryFolderSourceDescriptor,
         policy: LibraryFolderPathPolicy,
         providerResolver: LibraryFolderProviderHierarchyResolver?,
         sourceAccumulator: LibraryFolderNodeAccumulator,
-        accumulators: inout [LibraryFolderNodeID: LibraryFolderNodeAccumulator]
+        accumulators: inout [LibraryFolderNodeID: LibraryFolderNodeAccumulator],
+        leavesOut: (String) -> Bool = { _ in false }
     ) {
         if let providerResolver {
-            for root in providerResolver.roots {
+            for root in providerResolver.roots where !leavesOut(root.path) {
                 let rootID = LibraryFolderNodeID(
                     sourceID: source.sourceID,
                     kind: .scanRoot,
@@ -1479,7 +1480,7 @@ public enum LibraryFolderIndexBuilder {
                 )
             }
         } else if source.pathSemantics == .hierarchical {
-            for root in policy.scanRoots {
+            for root in policy.scanRoots where !leavesOut(root.normalizedPath) {
                 let rootID = LibraryFolderNodeID(
                     sourceID: source.sourceID,
                     kind: .scanRoot,
@@ -1742,29 +1743,6 @@ public enum LibraryFolderIndexBuilder {
     }
 }
 
-/// 按曲库目录建文件夹索引的输入。
-public struct LibraryFolderCatalogInput: Sendable {
-    public let catalog: LibraryCatalog
-    /// 已启用源里的哪些类别进索引:nil 是全部可见的歌(首页、车机、电视),`[.music]` 只要音乐(歌曲页、搜索)。
-    public var kinds: Set<LibraryCatalogContentKind>?
-    /// 全是有声(有声书、播客)的文件夹按书架的章节顺序读,相当于旧接口传进整库的有声 id。
-    public var ordersSpokenWordLikeShelf: Bool
-    /// 只建这一个源(按源看的歌曲页):只读这个源的行。
-    public var sourceID: String?
-
-    public init(
-        catalog: LibraryCatalog,
-        kinds: Set<LibraryCatalogContentKind>?,
-        ordersSpokenWordLikeShelf: Bool,
-        sourceID: String? = nil
-    ) {
-        self.catalog = catalog
-        self.kinds = kinds
-        self.ordersSpokenWordLikeShelf = ordersSpokenWordLikeShelf
-        self.sourceID = sourceID
-    }
-}
-
 extension LibraryFolderIndexBuilder {
     /// 按曲库目录建:节点、名字、计数、子节点顺序与按整库 `[Song]` 建的那份完全一样,但每首歌只留
     /// 4 字节行号,不留 id 字典。歌按库内顺序分批从目录流式读(只读行号、源、文件夹键、路径、类别);
@@ -1814,7 +1792,7 @@ extension LibraryFolderIndexBuilder {
         /// 已经排好顺序的文件夹;停在半路时排过的不重排。
         private var direct: [LibraryFolderNodeID: ContiguousArray<Int32>] = [:]
 
-        init(source: LibraryFolderSourceDescriptor) {
+        init(source: LibraryFolderSourceDescriptor, input: LibraryFolderCatalogInput) {
             self.source = source
             policy = LibraryFolderPathPolicy(
                 scanRoots: source.scanRoots,
@@ -1835,7 +1813,8 @@ extension LibraryFolderIndexBuilder {
                 policy: policy,
                 providerResolver: providerResolver,
                 sourceAccumulator: sourceAccumulator,
-                accumulators: &accumulators
+                accumulators: &accumulators,
+                leavesOut: { input.leavesOut(root: $0, sourceID: source.sourceID) }
             )
         }
 
@@ -1921,7 +1900,7 @@ extension LibraryFolderIndexBuilder {
             let members = LibraryFolderCatalogMembers(
                 catalog: input.catalog,
                 sourceID: source.sourceID,
-                kinds: input.kinds,
+                kinds: input.listedKinds,
                 direct: direct,
                 songCount: songCount,
                 nodeTable: nodeTable,
@@ -1997,9 +1976,7 @@ public final class LibraryFolderIndexBuild: ResumableLibraryWalk, @unchecked Sen
         if let output { return output }
         while !hasReadEveryRow {
             if shouldStop() { return nil }
-            let batch = try catalog.folderRows(
-                kinds: input.kinds, sourceID: input.sourceID, after: lastRowid, limit: Self.batchSize
-            )
+            let batch = try catalog.folderRows(input.scope, after: lastRowid, limit: Self.batchSize)
             for row in batch.rows { place(row) }
             rowsRead += batch.rows.count
             lastRowid = batch.lastRowid
@@ -2018,7 +1995,7 @@ public final class LibraryFolderIndexBuild: ResumableLibraryWalk, @unchecked Sen
                 )
                 continue
             }
-            let build = builds[sourceID] ?? LibraryFolderIndexBuilder.CatalogSourceBuild(source: source)
+            let build = builds[sourceID] ?? LibraryFolderIndexBuilder.CatalogSourceBuild(source: source, input: input)
             guard let partition = try build.finish(
                 input: input, catalogSourceIDs: catalogSourceIDs, shouldStop: shouldStop
             ) else { return nil }
@@ -2046,7 +2023,7 @@ public final class LibraryFolderIndexBuild: ResumableLibraryWalk, @unchecked Sen
                 rejected.insert(row.sourceID)
                 return
             }
-            build = LibraryFolderIndexBuilder.CatalogSourceBuild(source: descriptor)
+            build = LibraryFolderIndexBuilder.CatalogSourceBuild(source: descriptor, input: input)
             builds[row.sourceID] = build
         }
         autoreleasepool { build.add(row) }

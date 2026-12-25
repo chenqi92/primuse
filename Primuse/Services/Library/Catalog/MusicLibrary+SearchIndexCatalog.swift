@@ -72,7 +72,7 @@ extension MusicLibrary {
                       let catalog = mirror.caughtUpCatalog, !catalog.isFrozenView else { return nil }
                 let statistics = mirror.statistics
                 let spell = statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs
-                    + statistics.importRuns + statistics.groupingRebuilds + statistics.failures
+                    + statistics.importRuns + statistics.regroupings + statistics.failures
                 return (catalog, spell)
             },
             acknowledgeWrites: {

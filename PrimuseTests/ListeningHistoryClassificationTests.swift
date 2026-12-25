@@ -271,6 +271,23 @@ final class ListeningHistoryClassificationTests: XCTestCase {
         XCTAssertEqual(context.resolvingSongsInSlices(for: entries).resolvedSongs, batched.resolvedSongs)
     }
 
+    /// 文件夹标成「不放进资料库」(#651):标之前听过的、之后从文件页放的都照旧算,按它本来是什么分;书不会因此算成歌。
+    func testAnExcludedFolderKeepsItsListeningAsWhatItIs() async throws {
+        let loop = song("loop", path: "/Samples/loop.mp3"), chapter = song("chapter", path: "/Samples/part.m4b")
+        let elsewhere = song("elsewhere")
+        history.record(song: loop, startedAt: now.addingTimeInterval(-600), listenedSec: 120)
+        spoken.updateFolderTagSources([MusicSource(id: "nas", name: "NAS", type: .smb)])
+        spoken.setFolderKind(.excluded, sourceID: "nas", path: "/Samples")
+        for (index, song) in [loop, chapter, elsewhere].enumerated() {
+            history.record(song: song, startedAt: now.addingTimeInterval(-300 + Double(index) * 60), listenedSec: 120)
+        }
+        let library = try await library([loop, chapter, elsewhere])
+        history.refreshClassification(library: library)
+        await history.waitForClassification()
+        XCTAssertEqual(history.musicEntries.map(\.songID).sorted(), ["elsewhere", "loop", "loop"])
+        XCTAssertEqual(history.entries.first { $0.songID == "chapter" }?.content?.kind, .spokenWord)
+    }
+
     func testLegacyIdentityRecoveryDoesNotGuessFromTitleAlone() async throws {
         let book = song("new-book", genre: "Audiobook")
         var old = entry(book)

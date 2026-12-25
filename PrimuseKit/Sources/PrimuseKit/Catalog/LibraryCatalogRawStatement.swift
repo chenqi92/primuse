@@ -28,13 +28,22 @@ enum CatalogValue: Equatable {
     }
 }
 
+extension Statement {
+    /// 自己绑参数、自己 `sqlite3_step` 时用的句柄,先复位。GRDB 执行完不复位,到下一次执行才复位;别处写了一字不差的 SQL 时,
+    /// `cachedStatement` 给的是同一条语句,直接绑参数会报 21(误用),这一笔写入整个失败。
+    var readyHandle: OpaquePointer {
+        sqlite3_reset(sqliteStatement)
+        return sqliteStatement
+    }
+}
+
 enum CatalogStatement {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let empty: [CChar] = [0]
 
     /// 从第 `offset` 个参数起绑定(1 起数)。
     static func bind(_ values: some Collection<CatalogValue>, to statement: Statement, startingAt offset: Int32 = 1) {
-        let handle = statement.sqliteStatement
+        let handle = statement.readyHandle
         var index = offset
         for value in values {
             switch value {

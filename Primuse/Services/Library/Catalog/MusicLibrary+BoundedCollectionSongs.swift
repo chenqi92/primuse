@@ -345,13 +345,13 @@ extension MusicLibrary {
         guard !members.isEmpty else { return [] }
         guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
         let pinned = pinnedSongIDs(forPlaylist: playlistID)
-        let disabled = disabledPlaybackSourceIDs
+        let visibility = songVisibility
         do {
             let rows = try await Self.readOffTheMain {
                 try Self.firstVisibleRows(order.memberIDs(members, pinned: pinned) ?? members,
-                                          limit: limit, disabled: disabled, lookup: lookup)
+                                          limit: limit, visibility: visibility, lookup: lookup)
             }
-            let songs = admittingStoredSongs(rows).compactMap { $0.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
+            let songs = stillVisible(admittingStoredSongs(rows), asked: visibility)
             guard let sortOrder = order.songSortOrder else { return songs }
             let values = sortOrder.criterion == .playCount
                 ? SongListSortValues(playCountsBySongID: try await PlayHistoryStore.shared.lifetimeStats(for: songs.map(\.id)).mapValues(\.playCount))
@@ -368,12 +368,12 @@ extension MusicLibrary {
     func visibleSongsOffTheMain(ids: [String], limit: Int = LibraryScale.maxMaterializedRows) async -> [Song]? {
         guard limit > 0, !ids.isEmpty else { return [] }
         guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
-        let disabled = disabledPlaybackSourceIDs
+        let visibility = songVisibility
         do {
             let rows = try await Self.readOffTheMain {
-                try Self.firstVisibleRows(ids, limit: min(limit, LibraryScale.maxMaterializedRows), disabled: disabled, lookup: lookup)
+                try Self.firstVisibleRows(ids, limit: min(limit, LibraryScale.maxMaterializedRows), visibility: visibility, lookup: lookup)
             }
-            return admittingStoredSongs(rows).compactMap { $0.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
+            return stillVisible(admittingStoredSongs(rows), asked: visibility)
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
@@ -394,15 +394,15 @@ extension MusicLibrary {
         return songs
     }
 
-    /// 按 `ids` 的先后读出不在停用源里的行,读够 `limit` 行就停;一批至多 `limit` 个 id(不少于 128 个)。
+    /// 按 `ids` 的先后读出看得见的行,读够 `limit` 行就停;一批至多 `limit` 个 id(不少于 128 个)。
     private nonisolated static func firstVisibleRows(
-        _ ids: [String], limit: Int, disabled: Set<String>, lookup: LibraryCatalogSongLookup
+        _ ids: [String], limit: Int, visibility: LibrarySongVisibility, lookup: LibraryCatalogSongLookup
     ) throws -> [Song?] {
         var rows: [Song?] = []
         var start = 0
         while start < ids.count, rows.count < limit {
             let end = start + min(max(128, limit - rows.count), ids.count - start)
-            for case let song? in try lookup.songs(ids: Array(ids[start..<end])) where !disabled.contains(song.sourceID) {
+            for case let song? in try lookup.songs(ids: Array(ids[start..<end])) where visibility.shows(song) {
                 rows.append(song)
                 if rows.count == limit { break }
             }
@@ -423,6 +423,7 @@ extension MusicLibrary {
     }
 
     /// 同上,按批读(一句几百个 id,不逐首点查),批与批之间让出主线程:「保持离线」每轮核对都要把几万首的歌单整份读一遍。
+    /// 标成「不放进资料库」的不给:不再替它们下载,已经下好的转回普通缓存,放回资料库再接着保持。
     /// nil:有一批读不出来(或目录此刻答不了)—— 调用方不能拿缺了一截的成员去替换下载清单。
     func storedSongs(forPlaylist playlistID: String, batchSize: Int) async -> [Song]? {
         let ids = playlistMemberIDs(playlistID)
@@ -433,7 +434,8 @@ extension MusicLibrary {
         while start < ids.count {
             let batch = Array(ids[start..<min(ids.count, start + batchSize)])
             guard let rows = rowsForWritingWithoutTheModel(batch, lookup: lookup) else { return nil }
-            songs.append(contentsOf: batch.compactMap { rows[$0] })
+            let exclusions = shownExclusions
+            songs.append(contentsOf: batch.compactMap { rows[$0] }.filter { exclusions?.excludes($0) != true })
             start += batch.count
             await Task.yield()
         }
@@ -515,8 +517,9 @@ extension MusicLibrary {
         guard let lookup = lookupOutsideTheModel else { return nil }
         do {
             let stored = try await Self.readOffTheMain { try lookup.songs(ids: ids) }
+            let visibility = songVisibility
             return admittingStoredSongs(stored).compactMap { song in
-                song.flatMap { isVisibleOutsideTheModel($0) && $0.sourceID == sourceID ? $0 : nil }
+                song.flatMap { $0.sourceID == sourceID && visibility.shows($0) ? $0 : nil }
             }
         } catch {
             noteCatalogByIDReadFailure(error)
@@ -737,8 +740,9 @@ extension MusicLibrary {
         observeCatalogSongs()
         let bySource = songCountsBySourceID()
         if !bySource.isEmpty || hasAuthoritativeCatalog {
+            let excluded = excludedSongCountsBySourceID()
             return bySource.reduce(into: 0) { sum, entry in
-                if !disabledSourceIDs.contains(entry.key) { sum += entry.value }
+                if !disabledSourceIDs.contains(entry.key) { sum += max(0, entry.value - excluded[entry.key, default: 0]) }
             }
         }
         guard let catalog = catalogHost?.mirror.caughtUpCatalog else { return 0 }

@@ -5,7 +5,7 @@ import PrimuseKit
 
 // MARK: - 歌单列表与每张歌单的可见歌数:按 id 读目录的那几步也能在主线程外做(DL9)
 
-/// 歌单列表(停用源藏起哪些歌单)与每张歌单的可见歌数都要按 id 读曲库目录(`LibraryCatalogSongLookup.sourceIDs`)。
+/// 歌单列表(停用源、「不放进资料库」的文件夹藏起哪些歌单)与每张歌单的可见歌数都要按 id 读曲库目录(`LibraryCatalogSongLookup.sourceIDs`)。
 /// 视图在主线程上问(`playlists`、`songCount(forPlaylist:)`,有缓存);后台读者用 `playlistsOffTheMain()`、
 /// `songCountsOffTheMain(forPlaylists:)`:主线程上只取成员 id、停用源、缓存键这些内存里的东西,读目录在全局队列上做,
 /// 回到主线程再按本机移除筛、记缓存,答案与主线程上那两个相同。
@@ -27,8 +27,8 @@ extension MusicLibrary {
         let localPodcastRevision: UInt64
     }
 
-    /// 按 id 读目录得到的、一张歌单在启用源里的成员(按成员顺序)。有本机移除的歌时连整首一起读出(与 `enabledIDs`
-    /// 一一对应),留给主线程按身份筛。
+    /// 按 id 读目录得到的、一张歌单在启用源里、没标成「不放进资料库」的成员(按成员顺序)。有本机移除的歌时连整首一起读出
+    /// (与 `enabledIDs` 一一对应),留给主线程按身份筛。
     struct PlaylistMemberRead: Sendable {
         let enabledIDs: [String]
         let rows: [Song?]?
@@ -80,14 +80,13 @@ extension MusicLibrary {
         return summary
     }
 
-    /// 这些成员里可见的(停用源里的、本机移除的不算),按成员顺序;nil:目录此刻答不了。
+    /// 这些成员里可见的(停用源里的、「不放进资料库」的、本机移除的不算),按成员顺序;nil:目录此刻答不了。
     func visibleMemberIDsOutsideTheModel(_ ids: [String]) -> [String]? {
         guard !ids.isEmpty else { return [] }
         guard let lookup = lookupOutsideTheModel else { return nil }
         do {
             return visibleMemberIDs(from: try Self.readPlaylistMembers(
-                ids, lookup: lookup, disabled: preparingDisabledSourceIDs ?? disabledSourceIDs,
-                readsRows: !deviceLocalExcludedSongIdentities.isEmpty
+                ids, lookup: lookup, visibility: songVisibility, readsRows: !deviceLocalExcludedSongIdentities.isEmpty
             ))
         } catch {
             noteCatalogByIDReadFailure(error)
@@ -95,17 +94,22 @@ extension MusicLibrary {
         }
     }
 
-    /// 读目录(哪个线程都行):这些 id 各在哪个源,去掉不在曲库里的与停用源里的;`readsRows` 时把留下的整首读出来。
+    /// 读目录(哪个线程都行):这些 id 各在哪个源,去掉不在曲库里的、停用源里的与标成「不放进资料库」的(按目录里的类别认,
+    /// 不为它解整首歌);`readsRows` 时把留下的整首读出来。
     nonisolated static func readPlaylistMembers(
-        _ ids: [String], lookup: LibraryCatalogSongLookup, disabled: Set<String>, readsRows: Bool
+        _ ids: [String], lookup: LibraryCatalogSongLookup, visibility: LibrarySongVisibility, readsRows: Bool
     ) throws -> PlaylistMemberRead {
         #if DEBUG
         notePlaylistMemberRead(lookup)
         #endif
         let sources = try lookup.sourceIDs(ids: ids)
-        let enabled = zip(ids, sources).compactMap { id, source -> String? in
-            guard let source, !disabled.contains(source) else { return nil }
+        var enabled = zip(ids, sources).compactMap { id, source -> String? in
+            guard let source, !visibility.disabledSourceIDs.contains(source) else { return nil }
             return id
+        }
+        if visibility.exclusions != nil {
+            let hidden = try lookup.catalog.excludedSongIDs(among: enabled)
+            if !hidden.isEmpty { enabled.removeAll { hidden.contains($0) } }
         }
         guard readsRows, !enabled.isEmpty else { return PlaylistMemberRead(enabledIDs: enabled, rows: nil) }
         return PlaylistMemberRead(enabledIDs: enabled, rows: try lookup.songs(ids: enabled))
@@ -146,7 +150,7 @@ extension MusicLibrary {
             for entry in asked { counts[entry.id] = pendingMemberCount(entry.id, visible: nil) }
             return counts
         }
-        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
+        let visibility = songVisibility
         let readsRows = !deviceLocalExcludedSongIdentities.isEmpty
         let toRead = asked
         let reads = await Self.readCatalogOffTheMain { isCancelled -> [Result<PlaylistMemberRead, Error>]? in
@@ -154,7 +158,7 @@ extension MusicLibrary {
             for entry in toRead {
                 if isCancelled() { return nil }
                 reads.append(Result {
-                    try Self.readPlaylistMembers(entry.members, lookup: lookup, disabled: disabled, readsRows: readsRows)
+                    try Self.readPlaylistMembers(entry.members, lookup: lookup, visibility: visibility, readsRows: readsRows)
                 })
             }
             return reads
@@ -172,16 +176,16 @@ extension MusicLibrary {
         return counts
     }
 
-    // MARK: 停用源藏起的歌单
+    // MARK: 停用源、「不放进资料库」的文件夹藏起的歌单
 
-    /// 自动隐藏只影响显示；保留歌单和完整成员，重新启用源时即可恢复。
+    /// 自动隐藏只影响显示；保留歌单和完整成员，重新启用源、把文件夹放回资料库时即可恢复。
     /// 「不喜欢」「随机时连播」这几份歌单只是记录，不进歌单列表（见 `recordPlaylistIDs`）。
     /// 后台读者用 `playlistsOffTheMain()`。
     var playlists: [Playlist] {
         listedPlaylists(hidingBySource: playlistIDsHiddenByDisabledSources())
     }
 
-    /// `playlists` 的筛法;停用源藏起的那些由调用方给。歌单、藏起的镜像与这几个条件都没变时给上一次筛好的
+    /// `playlists` 的筛法;停用源、「不放进资料库」的文件夹藏起的那些由调用方给。歌单、藏起的镜像与这几个条件都没变时给上一次筛好的
     /// (`PlaylistListingMemo`):资料库首页一次重画要问十几遍。每次都读一遍这几个属性,观察登记照旧。
     func listedPlaylists(hidingBySource hiddenBySource: Set<String>) -> [Playlist] {
         let filter = PlaylistListingFilter(
@@ -192,16 +196,22 @@ extension MusicLibrary {
         return playlistListingMemo.listed(allPlaylists, suppressions: mirrorPlaylistSuppressions, filter: filter)
     }
 
-    /// 同 `playlists`,停用源藏起哪些歌单要读目录时在全局队列上读。nil:任务被取消。
+    /// 此刻有没有歌单可能整张藏起来:有停用的源,或有标成「不放进资料库」的文件夹。
+    var hidesSomePlaylists: Bool { !disabledSourceIDs.isEmpty || shownExclusions != nil }
+
+    /// 同 `playlists`,藏起哪些歌单要读目录时在全局队列上读。nil:任务被取消。
     func playlistsOffTheMain() async -> [Playlist]? {
-        guard !disabledSourceIDs.isEmpty else { return listedPlaylists(hidingBySource: []) }
+        guard hidesSomePlaylists else { return listedPlaylists(hidingBySource: []) }
         if let cached = cachedPlaylistIDsHiddenByDisabledSources() { return listedPlaylists(hidingBySource: cached) }
         guard let lookup = lookupOutsideTheModel else { return listedPlaylists(hidingBySource: []) }
         let disabled = disabledSourceIDs
+        let hidesExcluded = shownExclusions != nil
         let cacheKey = disabledSourcePlaylistCacheKey
         let candidates = disabledSourcePlaylistCandidates()
         let hidden = await Self.readCatalogOffTheMain { isCancelled in
-            Self.playlistIDsHidden(byDisabledSources: disabled, among: candidates, lookup: lookup, isCancelled: isCancelled)
+            Self.playlistIDsHidden(
+                byDisabledSources: disabled, hidesExcluded: hidesExcluded, among: candidates, lookup: lookup, isCancelled: isCancelled
+            )
         }
         guard let hidden, !Task.isCancelled else { return nil }
         disabledSourcePlaylistCache = (disabled, cacheKey.playlists, cacheKey.membership, cacheKey.songs, hidden)
@@ -209,12 +219,13 @@ extension MusicLibrary {
     }
 
     func playlistIDsHiddenByDisabledSources() -> Set<String> {
-        guard !disabledSourceIDs.isEmpty else { return [] }
+        guard hidesSomePlaylists else { return [] }
         if let cached = cachedPlaylistIDsHiddenByDisabledSources() { return cached }
         guard let lookup = lookupOutsideTheModel else { return [] }
         let cacheKey = disabledSourcePlaylistCacheKey
         let ids = Self.playlistIDsHidden(
-            byDisabledSources: disabledSourceIDs, among: disabledSourcePlaylistCandidates(), lookup: lookup
+            byDisabledSources: disabledSourceIDs, hidesExcluded: shownExclusions != nil,
+            among: disabledSourcePlaylistCandidates(), lookup: lookup
         ) ?? []
         disabledSourcePlaylistCache = (disabledSourceIDs, cacheKey.playlists, cacheKey.membership, cacheKey.songs, ids)
         return ids
@@ -243,17 +254,24 @@ extension MusicLibrary {
         }
     }
 
-    /// 文件夹歌单绑着停用的源、空的服务器歌单镜像来自停用的源、成员全在同一个停用的源里:这几种藏起来(读目录,哪个线程
-    /// 都行;一张读不出来的照常显示)。nil:`isCancelled` 说停。
+    /// 文件夹歌单绑着停用的源、空的服务器歌单镜像来自停用的源、成员全在同一个停用的源里、成员全标成了「不放进资料库」
+    /// (`hidesExcluded`):这几种藏起来(读目录,哪个线程都行;一张读不出来的照常显示)。nil:`isCancelled` 说停。
     nonisolated static func playlistIDsHidden(
-        byDisabledSources disabled: Set<String>, among candidates: [DisabledSourcePlaylistCandidate],
+        byDisabledSources disabled: Set<String>, hidesExcluded: Bool, among candidates: [DisabledSourcePlaylistCandidate],
         lookup: LibraryCatalogSongLookup, isCancelled: () -> Bool = { false }
     ) -> Set<String>? {
         var ids = Set<String>()
+        // 各歌单的头一首先一句问完:头一首看得见,整张就不会因为文件夹藏起来。绝大多数歌单到这里就有答案,主线程上不用一张张去读。
+        let hiddenFirstMembers = hidesExcluded
+            ? (try? lookup.catalog.excludedSongIDs(among: candidates.compactMap(\.members.first))) ?? [] : []
+        func isAllExcluded(_ members: [String]) -> Bool {
+            guard let first = members.first, hiddenFirstMembers.contains(first) else { return false }
+            return (try? lookup.catalog.areAllExcluded(members)) == true
+        }
         for playlist in candidates {
             if isCancelled() { return nil }
             if let sourceID = playlist.folderSourceID {
-                if disabled.contains(sourceID) { ids.insert(playlist.id) }
+                if disabled.contains(sourceID) || isAllExcluded(playlist.members) { ids.insert(playlist.id) }
                 continue
             }
             if playlist.members.isEmpty {
@@ -266,7 +284,11 @@ extension MusicLibrary {
             #if DEBUG
             notePlaylistMemberRead(lookup)
             #endif
-            guard let sources = try? lookup.sourceIDs(ids: playlist.members),
+            if isAllExcluded(playlist.members) {
+                ids.insert(playlist.id)
+                continue
+            }
+            guard !disabled.isEmpty, let sources = try? lookup.sourceIDs(ids: playlist.members),
                   sources.count == playlist.members.count,
                   let firstSourceID = sources.first ?? nil,
                   disabled.contains(firstSourceID),
@@ -335,7 +357,7 @@ extension PlaylistDisplay {
 
 extension MusicLibrary {
     var playlistsForDisplay: [Playlist] {
-        guard !disabledSourceIDs.isEmpty else { return listedPlaylists(hidingBySource: []) }
+        guard hidesSomePlaylists else { return listedPlaylists(hidingBySource: []) }
         if let hidden = cachedPlaylistIDsHiddenByDisabledSources() { return listedPlaylists(hidingBySource: hidden) }
         _ = playlistDisplay.revision
         _ = catalogHost?.revisions.isReadable
@@ -357,7 +379,7 @@ extension MusicLibrary {
         return nil
     }
 
-    /// 歌单顺序下的全部展示行，跳过停用源，保留未匹配的曲目。
+    /// 歌单顺序下的全部展示行，跳过停用源和「不放进资料库」的文件夹，保留未匹配的曲目。
     func entries(forPlaylist playlistID: String) -> [PlaylistEntry] {
         _ = visibleSongCollectionRevision
         _ = playlistSongIDs
@@ -366,8 +388,9 @@ extension MusicLibrary {
         guard !memberIDs.isEmpty else { return [] }
         if let lookup = rangeLookupOutsideTheModel,
            let rows = storedSongsOutsideTheModel(memberIDs, lookup: lookup, observed: true) {
+            let visibility = songVisibility
             return zip(memberIDs, rows).compactMap { id, song -> PlaylistEntry? in
-                if let song { return isVisibleOutsideTheModel(song) ? .song(song) : nil }
+                if let song { return visibility.shows(song) ? .song(song) : nil }
                 return (playlistPendingEntries[id] ?? waiting[id]).map(PlaylistEntry.pending)
             }
         }

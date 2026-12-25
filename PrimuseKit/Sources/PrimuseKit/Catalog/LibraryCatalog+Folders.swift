@@ -28,11 +28,11 @@ struct LibraryCatalogFolderLookup: Sendable {
 }
 
 extension LibraryCatalog {
-    /// 范围(已启用源里的这些类别,nil 为全部)内每首歌的文件夹投影的一批:行号大于 `rowid` 的下 `limit` 首,按库内顺序。
+    /// 范围内每首歌的文件夹投影的一批:行号大于 `rowid` 的下 `limit` 首,按库内顺序。
     /// 一批一个短的读事务,不让整库遍历长时间占着一个读快照;批与批之间写进来的新行(行号更大)会出现在后面的批里,
     /// 删掉的行不再出现。`lastRowid` 是下一批的起点,`isLast` 为 true 时走到头了。
     func folderRows(
-        kinds: Set<LibraryCatalogContentKind>?, sourceID: String? = nil, after rowid: Int64, limit: Int
+        _ scope: LibrarySongScope, after rowid: Int64, limit: Int
     ) throws -> (rows: [LibraryCatalogFolderRow], lastRowid: Int64, isLast: Bool) {
         var batch: [LibraryCatalogFolderRow] = []
         batch.reserveCapacity(limit)
@@ -45,7 +45,7 @@ extension LibraryCatalog {
                 let key: Int64 = row[0]
                 sourceIDs[key] = row[1]
             }
-            let (sql, arguments) = try LibrarySongScope(kinds: kinds, sourceID: sourceID).whereClauseForRowidOrder(in: db)
+            let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
             var batchArguments = arguments
             batchArguments += [rowid, limit]
             let rows = try Row.fetchCursor(

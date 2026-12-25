@@ -4,18 +4,26 @@ import os
 import SQLite3
 
 extension LibraryCatalog {
-    /// 换分组输入。与上次重建时的指纹相同(仅歌单的歌不算,见 `reconcileCollectionOnlyKinds`)就只改仅歌单那几行,
-    /// 否则整库重建(可取消、可续;`restBetweenBatches` 见 `rebuildGrouping`)。
+    /// 换分组输入。与上次重建时的指纹相同(仅歌单的歌不算,见 `reconcileCollectionOnlyKinds`)就只改仅歌单那几行;只换了
+    /// 文件夹标签时只重判那些文件夹里的歌(`reclassifyTaggedFolders`);否则整库重建(可取消、可续;`restBetweenBatches`
+    /// 见 `rebuildGrouping`)。
     public func setGroupingConfiguration(
         _ configuration: LibraryGroupingConfiguration,
         isCancelled: @Sendable () -> Bool = { false },
         restBetweenBatches: () -> Void = {}
     ) throws {
+        let previous = groupingConfiguration
         replaceGroupingConfiguration(configuration)
         if try pool.write({ db in
             try recordGroupingIfCurrent(configuration, in: db)
                 || upgradeSingleGrouping(configuration, in: db, isCancelled: isCancelled)
         }) {
+            try reconcileCollectionOnlyKinds()
+            return
+        }
+        if try reclassifyTaggedFolders(
+            to: configuration, previous: previous, isCancelled: isCancelled, restBetweenBatches: restBetweenBatches
+        ) != nil {
             try reconcileCollectionOnlyKinds()
             return
         }
@@ -59,13 +67,14 @@ extension LibraryCatalog {
             try grouping.flush()
         }
         try Self.setMeta(MetaKey.groupingFingerprint, configuration.fingerprint, in: db)
+        try Self.noteFolderTags(of: configuration, in: db)
         if grouping.work.rowsWritten > 0 { try Self.bumpRevision(in: db, albumCreditRelevant: false) }
         return true
     }
 
     /// 目录里的分组正是按这份输入建的(指纹认得、没有做到一半的整库重建)时,把它记成当前输入并返回 true;
-    /// 只可能写一次 meta(旧指纹换记成新指纹)。仅歌单那几行的类别不在这里改,接着调 `reconcileCollectionOnlyKinds`。
-    /// 不是时什么都不动、返回 false(之后要用 `setGroupingConfiguration` 整库重建)。
+    /// 只可能写 meta(旧指纹换记成新指纹、头一次记下文件夹标签)。仅歌单那几行的类别不在这里改,接着调
+    /// `reconcileCollectionOnlyKinds`。不是时什么都不动、返回 false(之后要用 `setGroupingConfiguration`)。
     /// 曲库还没发布、手上只有预估的输入时用:预估与目录里的一致才敢照着它写派生。
     public func adoptGroupingConfigurationIfCurrent(_ configuration: LibraryGroupingConfiguration) throws -> Bool {
         guard try pool.write({ db in try recordGroupingIfCurrent(configuration, in: db) }) else { return false }
@@ -262,6 +271,7 @@ extension LibraryCatalog {
                     try Self.setMeta(MetaKey.releaseCategories, ReleaseCategoryState.complete.metaValue, in: db)
                     try Self.removeMeta(MetaKey.groupingRebuildPhase, in: db)
                     try Self.removeMeta(MetaKey.groupingRebuildCursor, in: db)
+                    try Self.noteFolderTags(of: configuration, in: db)
                     let generation = (try Self.metaValue(MetaKey.groupingGeneration, in: db).flatMap(Int64.init) ?? 0) + 1
                     try Self.setMeta(MetaKey.groupingGeneration, String(generation), in: db)
                     try Self.bumpRevision(in: db, albumCreditRelevant: false)
@@ -338,11 +348,11 @@ extension LibraryCatalog {
         if isCancelled() { throw LibraryCatalogError.cancelled }
 
         let assign = try db.cachedStatement(sql: "INSERT INTO \(Self.albumAssignmentTable) (songRowid, albumRef) VALUES (?, ?)")
-        let assignHandle = assign.sqliteStatement
+        let assignHandle = assign.readyHandle
         let hasCredit = try db.cachedStatement(
             sql: "SELECT 1 FROM songArtist WHERE songRowid = ? AND artistRef = ? LIMIT 1"
         )
-        let creditHandle = hasCredit.sqliteStatement
+        let creditHandle = hasCredit.readyHandle
         var albumOrder: [Int64] = []
         var albumIdentitiesByKey: [Int64: AlbumGroupingIdentity] = [:]
         var members: [Int64: [AlbumMember]] = [:]
@@ -389,7 +399,7 @@ extension LibraryCatalog {
                         )
                     }
                     isCredited = code == SQLITE_ROW
-                    if isCredited { creditedAlbums.insert(albumKey) }
+                    if isCredited, row.kind != LibraryCatalogContentKind.excluded.rawValue { creditedAlbums.insert(albumKey) }
                 }
                 let validatedSourceAlbumArtists = AlbumArtistCreditPolicy.validatedSourceArtistNames(
                     songAlbumArtistName: row.albumArtistName,

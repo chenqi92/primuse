@@ -159,6 +159,7 @@ extension SpokenWordStore {
         var podcastSongIDs: [String]?
         // crash-pattern: allow song-id-collection-property explicit user overrides marking individual tracks as ambient sound
         var ambientSongIDs: [String]?
+        var excludedFolderTags: [String]?
         var ledger: SpokenWordSyncLedger?
         var remoteListeningAt: [String: Date]?
     }
@@ -498,11 +499,6 @@ extension SpokenWordStore {
         return table
     }
 
-    /// Whether `path` of a source is tagged as spoken word.
-    func isSpokenWordFolder(sourceID: String, path: String) -> Bool {
-        overrides[SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: path)] == .spokenWord
-    }
-
     /// Tags (or untags) a scanned folder. The library is reclassified shortly
     /// after, once for a burst of changes.
     func setSpokenWordFolder(_ isSpokenWord: Bool, sourceID: String, path: String) {
@@ -512,13 +508,8 @@ extension SpokenWordStore {
     private func setFolderTag(_ kind: ListeningContentKind?, sourceID: String, path: String) {
         let key = SpokenWordFolderTag.overrideKey(sourceID: sourceID, path: path)
         guard overrides[key] != kind else { return }
-        let wasPodcast = overrides[key] == .podcast
-        let wasAmbient = overrides[key] == .ambient
-        let now = Date()
+        ledger.noteKindChange(key, from: overrides[key], to: kind, at: Date())
         overrides[key] = kind
-        ledger.overrideChangedAt[key] = now
-        if wasPodcast || kind == .podcast { ledger.podcastMarkChangedAt[key] = now }
-        if wasAmbient || kind == .ambient { ledger.ambientMarkChangedAt[key] = now }
         didChange(cloud: .prompt)
         scheduleFolderTagReclassification()
     }
@@ -615,12 +606,7 @@ extension SpokenWordStore {
                   !entry.directories.contains(where: {
                       SourceDirectorySelectionPolicy.covers($0, tag.path, for: entry.type)
                   }) else { continue }
-            switch overrides.removeValue(forKey: key) {
-            case .podcast: ledger.podcastMarkChangedAt[key] = now
-            case .ambient: ledger.ambientMarkChangedAt[key] = now
-            default: break
-            }
-            ledger.overrideChangedAt[key] = now
+            ledger.noteKindChange(key, from: overrides.removeValue(forKey: key), to: nil, at: now)
             removed = true
         }
         let descriptorsChanged = descriptors != folderTagSources
@@ -686,20 +672,16 @@ extension SpokenWordStore {
     }
 
     /// Applies an explicit kind to whole selections (a song, an album, a
-    /// folder). Passing nil returns those songs to inference.
+    /// folder). Passing nil returns those songs to inference. 「不放进资料库」只标在文件夹上;单曲用「从资料库移除」。
     func setKind(_ kind: ListeningContentKind?, forSongIDs songIDs: [String]) {
-        guard !songIDs.isEmpty else { return }
+        guard !songIDs.isEmpty, kind != .excluded else { return }
         var changed = false
         let now = Date()
         for songID in songIDs where overrides[songID] != kind {
-            let wasPodcast = overrides[songID] == .podcast
-            let wasAmbient = overrides[songID] == .ambient
-            overrides[songID] = kind
             // Stamped so a later correction on another device wins, and a
             // return to inference is not undone by an older override.
-            ledger.overrideChangedAt[songID] = now
-            if wasPodcast || kind == .podcast { ledger.podcastMarkChangedAt[songID] = now }
-            if wasAmbient || kind == .ambient { ledger.ambientMarkChangedAt[songID] = now }
+            ledger.noteKindChange(songID, from: overrides[songID], to: kind, at: now)
+            overrides[songID] = kind
             changed = true
         }
         // Positions and finished marks stay when an item becomes music: only
@@ -1053,7 +1035,8 @@ extension SpokenWordStore {
         overrides = SpokenWordOverrideStorage.overrides(
             from: payload.overrides,
             podcastSongIDs: Set(payload.podcastSongIDs ?? []),
-            ambientSongIDs: Set(payload.ambientSongIDs ?? [])
+            ambientSongIDs: Set(payload.ambientSongIDs ?? []),
+            excludedFolderTags: Set(payload.excludedFolderTags ?? [])
         )
         positions = payload.positions
         bookmarks = payload.bookmarks ?? [:]
@@ -1089,6 +1072,7 @@ extension SpokenWordStore {
                     finishedAt: finishedAt, bookRates: bookRates, archivedAt: archivedAt,
                     podcastSongIDs: SpokenWordOverrideStorage.podcastIDs(overrides).sorted(),
                     ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides).sorted(),
+                    excludedFolderTags: SpokenWordOverrideStorage.excludedFolderTags(overrides).sorted(),
                     ledger: ledger, remoteListeningAt: confirmed
                 ))
             }
@@ -1114,7 +1098,8 @@ extension SpokenWordStore {
                 positions: positions.mapValues { .init(position: $0.position, duration: $0.duration, updatedAt: $0.updatedAt) },
                 finishedAt: finishedAt, bookmarks: bookmarks, overrides: SpokenWordOverrideStorage.storedValues(overrides),
                 bookRates: bookRates, archivedAt: archivedAt, podcastSongIDs: SpokenWordOverrideStorage.podcastIDs(overrides),
-                ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides), ledger: ledger
+                ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides),
+                excludedFolderTags: SpokenWordOverrideStorage.excludedFolderTags(overrides), ledger: ledger
             )
         }
     }
@@ -1212,7 +1197,8 @@ extension SpokenWordStore {
         let nextOverrides = SpokenWordOverrideStorage.overrides(
             from: records.overrides,
             podcastSongIDs: records.podcastSongIDs,
-            ambientSongIDs: records.ambientSongIDs
+            ambientSongIDs: records.ambientSongIDs,
+            excludedFolderTags: records.excludedFolderTags
         )
         let overridesChanged = nextOverrides != overrides || records.ledger.podcastMarkChangedAt != ledger.podcastMarkChangedAt
         let contentChanged = nextPositions != positions

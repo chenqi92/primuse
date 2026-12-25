@@ -502,7 +502,7 @@ extension TVStore {
         guard let catalog = caughtUpCatalog else { return [] }
         return await Task.detached(priority: .utility) {
             var ids: [String] = []
-            try? catalog.forEachSongIdentity(.source(sourceID)) { _, id, _ in
+            try? catalog.forEachSongIdentity(catalog.everythingListed(sourceID: sourceID)) { _, id, _ in
                 ids.append(id)
                 return true
             }
@@ -544,7 +544,7 @@ extension TVStore {
         let sourceID = source.id, sourceType = source.type
         return await Task.detached(priority: .utility) { () -> [String] in
             var ids: [String] = []
-            try? catalog.forEachSong(.source(sourceID)) { _, song in
+            try? catalog.forEachSong(catalog.everythingListed(sourceID: sourceID)) { _, song in
                 if Self.needsContainerCodecRead(song, sourceType: sourceType),
                    ContainerAudioCodecPolicy.catalogBitRateWarrantsHeaderRead(
                        bitRateKbps: song.bitRate,

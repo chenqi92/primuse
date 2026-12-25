@@ -172,10 +172,10 @@ struct SearchPlaylistButtons: View {
             let next: SearchFolderSelection.Status? = await library.untilTheCatalogAnswers {
                 guard let ids = await result.resolvedSongIDs(in: library),
                       let lookup = library.lookupOutsideTheModel else { return nil }
-                let disabled = library.disabledPlaybackSourceIDs
+                let visibility = library.songVisibility
                 let worker = Task.detached(priority: .utility) {
                     SearchFolderSelection.status(of: ids, liked: liked) { id in
-                        guard let song = try? lookup.song(id: id), !disabled.contains(song.sourceID) else { return nil }
+                        guard let song = try? lookup.song(id: id), visibility.shows(song) else { return nil }
                         return song
                     }
                 }

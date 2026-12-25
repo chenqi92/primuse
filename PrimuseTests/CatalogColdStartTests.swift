@@ -159,7 +159,7 @@ final class CatalogColdStartTests: XCTestCase {
         ) { event in
             switch event {
             case .releaseCategoriesConfirmed: events.withLock { $0.confirmations += 1 }
-            case .invalidatedAll(let reason): events.withLock { $0.invalidations.append(reason) }
+            case .invalidatedAll(let reason, _): events.withLock { $0.invalidations.append(reason) }
             default: break
             }
         }

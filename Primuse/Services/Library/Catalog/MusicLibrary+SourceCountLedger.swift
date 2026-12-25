@@ -24,6 +24,8 @@ final class SourceCountLedger {
     weak var owner: MusicLibrary?
     var totals: [String: Int] = [:]
     var playable: [String: Int] = [:]
+    /// `totals` 里标成「不放进资料库」的那些:看得见几首要减掉它们。
+    var excluded: [String: Int] = [:]
     /// 至少有过一次权威值。没有时账本什么都不答。
     var seeded = false
     /// 此刻增量没有断过。不成立时值只是「上一次的值」。
@@ -45,24 +47,30 @@ struct SourceCountDelta {
     var isKnown = false
     var totals: [String: Int] = [:]
     var playable: [String: Int] = [:]
+    var excluded: [String: Int] = [:]
     var gainedPlayable: Set<String> = []
 
     /// 算不出来的那一种:只留「新来的可播放歌」这一半。
-    static func unknown(upserts: [Song], disabled: Set<String>) -> SourceCountDelta {
+    static func unknown(
+        upserts: [Song], disabled: Set<String>, exclusions: SpokenWordFolderRules? = nil
+    ) -> SourceCountDelta {
         var delta = SourceCountDelta()
-        for song in upserts where LibraryCatalogSongFlags.isPlayable(song) && !disabled.contains(song.sourceID) {
+        let visibility = LibrarySongVisibility(disabledSourceIDs: disabled, exclusions: exclusions)
+        for song in upserts where !delta.gainedPlayable.contains(song.sourceID)
+            && LibraryCatalogSongFlags.isPlayable(song) && visibility.shows(song) {
             delta.gainedPlayable.insert(song.sourceID)
         }
         return delta
     }
 
     /// `previousRows`:每个 upsert 落地之前的样子(与 upserts 一一对应,没有的是 nil),`nil` 表示读不出来;
-    /// `removedRows`:要删的 id 里找得到的行,`nil` 表示读不出来。
+    /// `removedRows`:要删的 id 里找得到的行,`nil` 表示读不出来。`hasExclusions` 是本机移除的歌在不在;
+    /// `exclusions` 是目录此刻按哪些「不放进资料库」的标签列歌(标签一换,账本随目录那一趟整本重数)。
     static func make(
         upserts: [Song], previousRows: [Song?]?, removedRows: [Song]?, hasRenames: Bool, hasExclusions: Bool,
-        disabled: Set<String>
+        disabled: Set<String>, exclusions: SpokenWordFolderRules? = nil
     ) -> SourceCountDelta {
-        var delta = unknown(upserts: upserts, disabled: disabled)
+        var delta = unknown(upserts: upserts, disabled: disabled, exclusions: exclusions)
         guard !hasRenames, !hasExclusions, let previousRows, let removedRows,
               previousRows.count == upserts.count else { return delta }
         // 同一个 id 在一批里出现两次、又被同时删掉:前后状态对不上,交给重数。
@@ -71,7 +79,9 @@ struct SourceCountDelta {
               removedRows.allSatisfy({ seen.insert($0.id).inserted }) else { return delta }
         func contribute(_ song: Song, _ sign: Int) {
             delta.totals[song.sourceID, default: 0] += sign
-            if LibraryCatalogSongFlags.isPlayable(song), !disabled.contains(song.sourceID) {
+            if exclusions?.excludes(song) == true {
+                delta.excluded[song.sourceID, default: 0] += sign
+            } else if LibraryCatalogSongFlags.isPlayable(song), !disabled.contains(song.sourceID) {
                 delta.playable[song.sourceID, default: 0] += sign
             }
         }
@@ -124,7 +134,7 @@ extension MusicLibrary {
     private func currentSourceCountSpell() -> Int {
         guard let statistics = catalogHost?.mirror.statistics else { return 0 }
         return statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
-            + statistics.groupingRebuilds + statistics.failures
+            + statistics.regroupings + statistics.failures
     }
 
     // MARK: Answering
@@ -142,6 +152,13 @@ extension MusicLibrary {
             if !allowingStale { return nil }
         }
         return ledger.totals
+    }
+
+    /// 账本里各源标成「不放进资料库」的歌数;账本此刻不可信时 nil,调用方从目录读那几行。
+    func ledgerExcludedSongCounts() -> [String: Int]? {
+        let ledger = sourceCountLedger
+        guard Self.sourceCountsAreIncremental, ledger.seeded, ledger.valid, ledger.spell == currentSourceCountSpell() else { return nil }
+        return ledger.excluded
     }
 
     /// 曲库有多大的粗判(账本的总数之和):大库里目录事件不在主线程上读,小库照旧同步读。没播过种时为 false。
@@ -175,8 +192,10 @@ extension MusicLibrary {
         if delta.isKnown, ledger.seeded, ledger.valid {
             for (sourceID, change) in delta.totals { ledger.totals[sourceID, default: 0] += change }
             for (sourceID, change) in delta.playable { ledger.playable[sourceID, default: 0] += change }
+            for (sourceID, change) in delta.excluded { ledger.excluded[sourceID, default: 0] += change }
             ledger.totals = ledger.totals.filter { $0.value > 0 }
             ledger.playable = ledger.playable.filter { $0.value > 0 }
+            ledger.excluded = ledger.excluded.filter { $0.value > 0 }
             publishSourceCountLedger(ledger)
             return
         }
@@ -196,11 +215,14 @@ extension MusicLibrary {
     }
 
     /// 一次已经读到的权威值(路上没有未落盘的改动)收进账本;`publishing` 为 false 时调用方自己已经发布过。
-    func seedSourceCountLedger(totals: [String: Int], playable: [String: Int], publishing: Bool) {
+    func seedSourceCountLedger(
+        totals: [String: Int], playable: [String: Int], excluded: [String: Int], publishing: Bool
+    ) {
         guard Self.sourceCountsAreIncremental else { return }
         let ledger = sourceCountLedger
         ledger.totals = totals.filter { $0.value > 0 }
         ledger.playable = playable.filter { $0.value > 0 }
+        ledger.excluded = excluded.filter { $0.value > 0 }
         ledger.seeded = true
         ledger.valid = true
         ledger.spell = currentSourceCountSpell()
@@ -262,7 +284,9 @@ extension MusicLibrary {
         guard let counts = try? await host.reader.read({ try $0.songAndPlayableCountsBySource() }) else { return false }
         // 读的途中落过一批、或目录不是读之前那个样子:这份可能是旧的,不收。
         guard serverSyncReadToken() == token, ledger.batchSerial == serial else { return false }
-        seedSourceCountLedger(totals: counts.totals, playable: counts.playableCounts, publishing: true)
+        seedSourceCountLedger(
+            totals: counts.totals, playable: counts.playableCounts, excluded: counts.excludedCounts, publishing: true
+        )
         return true
     }
 }

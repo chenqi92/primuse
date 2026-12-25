@@ -172,7 +172,7 @@ final class LibrarySongTieDetector {
 /// 逐行走一句已绑好参数的查询:直接 `sqlite3_step`,不经 GRDB 的游标(未优化编译里那一层每行比读索引还贵)。
 enum LibraryCatalogRawRows {
     static func forEach(_ statement: Statement, in db: Database, _ body: (OpaquePointer?) throws -> Void) throws {
-        let handle = statement.sqliteStatement
+        let handle = statement.readyHandle
         defer { sqlite3_reset(handle) }
         while true {
             let code = sqlite3_step(handle)

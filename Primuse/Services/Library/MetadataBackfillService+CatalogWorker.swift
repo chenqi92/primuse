@@ -44,6 +44,9 @@ extension MetadataBackfillService {
         let catalog: LibraryCatalog
         /// 还在路上、目录镜像还没落下的按 id 改动:刚发布完上一批就紧接着选下一批时,时长等字段按最新一版算。
         let pending: [String: LibrarySongOverlay.Lookup]
+        /// 「不放进资料库」的标签,只拿来问还在路上的那几首。目录里的按类别就能去掉(`LibraryCatalog.everythingListed`),
+        /// 选一批要走大半个曲库,不逐行拿路径去比标签。
+        var hiddenFolders: SpokenWordFolderRules?
         /// 这台设备移除了的行目录里可能还在(别的设备的快照带来的),选批时跳过。
         let admits: @Sendable (Song) -> Bool
         /// 只看还有事的那几行(要读的都在里面);nil 时整段走。
@@ -60,7 +63,7 @@ extension MetadataBackfillService {
             backfillableSourceIDs().map { ($0, library.sourceIdentityResolver?($0)) }.compactMap { id, prefix in prefix.map { (id, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        return CatalogBatchSelection(catalog: catalog, pending: pending) { song in
+        return CatalogBatchSelection(catalog: catalog, pending: pending, hiddenFolders: library.shownExclusions) { song in
             exclusions.isEmpty || LibrarySongAdmissionPolicy.verdict(
                 for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
             ) != .blockedByDeviceExclusion
@@ -90,13 +93,9 @@ extension MetadataBackfillService {
         guard let store = input.maintenance else { throw LibraryCatalogReaderError.unavailable }
         let catalog = selection.catalog
         // 单源补读直接按源索引遍历。尚未落库的更新可能把歌曲移入或移出该源，须按原行序叠加后再筛选。
-        let scope: LibrarySongScope
-        if let sourceID = input.scopedSourceID, selection.pending.isEmpty {
-            scope = .source(sourceID)
-        } else {
-            scope = .everything
-        }
-        let total = try catalog.songCount(scope)
+        let scopedSourceID = selection.pending.isEmpty ? input.scopedSourceID : nil
+        let scope = try catalog.everythingListed(sourceID: scopedSourceID)
+        let total = try catalog.listedSongCount(sourceID: scopedSourceID)
         let pendingBaseOffset = 1_000_000_000
         let renamedTargets = CatalogSongStreamSnapshot.renamedTargets(from: selection.pending)
         var restarts = !cursor.usesCatalog
@@ -148,6 +147,7 @@ extension MetadataBackfillService {
                         currentSong = moved
                     case .present(let updated)?:
                         seenPending.insert(song.id)
+                        guard selection.hiddenFolders?.excludes(updated) != true else { return true }
                         currentSong = updated
                     case .renamed?:
                         seenPending.insert(song.id)
@@ -178,18 +178,14 @@ extension MetadataBackfillService {
                 for start in stride(from: startIndex, to: sortedPendingIDs.count, by: LibraryScale.importBatchSize) {
                     if Task.isCancelled { return picked }
                     let end = min(start + LibraryScale.importBatchSize, sortedPendingIDs.count)
-                    // 续选时本轮只看到了游标之后的行。按页核对行号，避免把前一批已经读过的更新又当作新歌。
-                    if resumed {
-                        let ids = sortedPendingIDs[start..<end]
-                        let rows = try catalog.rowids(forIDs: Array(ids))
-                        for (id, row) in zip(ids, rows) where row != nil { seenPending.insert(id) }
-                    }
+                    // 续选时本轮只看到了游标之后的行。按页核对在不在范围里，避免把前一批已经读过的更新又当作新歌。
+                    if resumed { seenPending.formUnion(try catalog.songIDs(sortedPendingIDs[start..<end], inScope: scope)) }
                     for idx in start..<end {
                         let id = sortedPendingIDs[idx]
                         cursor.offset = pendingBaseOffset + idx + 1
                         cursor.previousSongID = id
                         guard !seenPending.contains(id),
-                              case .present(let added)? = selection.pending[id],
+                              case .present(let added)? = selection.pending[id], selection.hiddenFolders?.excludes(added) != true,
                               input.admits(added), selection.admits(added),
                               let priority = selectionPriority(added, input: input, row: store.row(id))
                         else { continue }
@@ -248,6 +244,8 @@ extension MetadataBackfillService {
     struct CatalogRemainingCountsSource: Sendable {
         let catalog: LibraryCatalog
         let pending: [String: LibrarySongOverlay.Lookup]
+        /// 同 `CatalogBatchSelection.hiddenFolders`。
+        var hiddenFolders: SpokenWordFolderRules?
         let admits: @Sendable (Song) -> Bool
     }
 
@@ -262,7 +260,7 @@ extension MetadataBackfillService {
             backfillableSourceIDs().map { ($0, library.sourceIdentityResolver?($0)) }.compactMap { id, prefix in prefix.map { (id, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        return CatalogRemainingCountsSource(catalog: catalog, pending: pending) { song in
+        return CatalogRemainingCountsSource(catalog: catalog, pending: pending, hiddenFolders: library.shownExclusions) { song in
             exclusions.isEmpty || LibrarySongAdmissionPolicy.verdict(
                 for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
             ) != .blockedByDeviceExclusion

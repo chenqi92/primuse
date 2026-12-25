@@ -263,8 +263,7 @@ extension AudioPlayerService {
     /// after everything already queued; under shuffle they are appended to the
     /// end of the current order, so nothing already heard comes round again.
     /// Songs that left the library since the request are skipped.
-    /// `allowsCatalog`: P2 过渡 —— 目录可读时这一批从目录取(`refillQueueFromCatalog`),
-    /// 目录读失败后那一次传 false 走内存模型。
+    /// `allowsCatalog`: 目录可读时这一批从目录取(`refillQueueFromCatalog`),读失败后那一次传 false。
     func refillQueueFromContinuationIfNeeded(allowsCatalog: Bool = true) {
         guard var continuation = queueContinuation,
               !isInstallingMedleyQueue,
@@ -295,6 +294,7 @@ extension AudioPlayerService {
             return
         }
 
+        let keepsExcluded = playsOnlyExcludedSongs
         var additions: [Song] = []
         while additions.count < QueueWindowPolicy.refillBatch {
             let ids = continuation.takeNext(
@@ -303,7 +303,7 @@ extension AudioPlayerService {
             )
             guard !ids.isEmpty else { break }
             for id in ids {
-                guard let song = library.unobservedVisibleSong(id: id), song.isPlayable else { continue }
+                guard let song = library.queueableSong(id: id, keepsExcluded: keepsExcluded), song.isPlayable else { continue }
                 if let sources = continuation.musicSourceIDs,
                    !sources.contains(song.sourceID) || !library.isWholeLibraryPlaybackSong(id: id) { continue }
                 additions.append(song)

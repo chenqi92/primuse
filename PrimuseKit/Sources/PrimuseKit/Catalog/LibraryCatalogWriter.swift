@@ -589,7 +589,7 @@ struct SongWriteContext {
             insertStatement = resolved
             statement = resolved
         }
-        let handle = statement.sqliteStatement
+        let handle = statement.readyHandle
         CatalogStatement.bindText(row.song.id, handle: handle, index: 1)
         CatalogStatement.bindInt(orderKey, handle: handle, index: 2)
         CatalogStatement.bindInt(source.key, handle: handle, index: 3)

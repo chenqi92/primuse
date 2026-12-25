@@ -15,6 +15,8 @@ struct SourceFileDetailSheet: View {
     /// 同一层里已入库的歌,点「播放」从这首接着往下。
     let folderQueue: [Song] // crash-pattern: allow library-array-property bounded songs in the current source directory
     let isInScanScope: Bool
+    /// 所在的文件夹标成了「不放进资料库」。
+    let isExcluded: Bool
     /// 这个源能不能挪文件(本机、WebDAV、SMB、群晖、SFTP)。
     let canMove: Bool
     let onChanged: () -> Void
@@ -51,6 +53,7 @@ struct SourceFileDetailSheet: View {
         songs: [Song],
         folderQueue: [Song],
         isInScanScope: Bool,
+        isExcluded: Bool = false,
         canMove: Bool,
         onChanged: @escaping () -> Void,
         onDeleted: @escaping (String) -> Void,
@@ -62,6 +65,7 @@ struct SourceFileDetailSheet: View {
         self.songs = songs
         self.folderQueue = folderQueue
         self.isInScanScope = isInScanScope
+        self.isExcluded = isExcluded
         self.canMove = canMove
         self.onChanged = onChanged
         self.onDeleted = onDeleted
@@ -204,13 +208,16 @@ struct SourceFileDetailSheet: View {
     @ViewBuilder
     private var libraryStateSection: some View {
         Section {
+            if isExcluded { SourceExcludedFolderNote(hidesAfterScan: source.type.usesOpaqueDirectoryIdentifiers) }
             if let song = displayedSong {
-                Label {
-                    Text(songs.count > 1
-                         ? String(format: String(localized: "source_file_in_library_count_format"), songs.count)
-                         : String(localized: "source_file_in_library"))
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                if !isExcluded {
+                    Label {
+                        Text(songs.count > 1
+                             ? String(format: String(localized: "source_file_in_library_count_format"), songs.count)
+                             : String(localized: "source_file_in_library"))
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
                 }
                 if song.sourceID != AppleMusicLibraryService.systemSourceID {
                     SongOfflineActionButtons(
@@ -219,13 +226,15 @@ struct SourceFileDetailSheet: View {
                     )
                 }
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("source_files_not_in_library", systemImage: "circle.dashed")
-                        .foregroundStyle(.orange)
-                    Text(notInLibraryHintKey)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                if !isExcluded {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("source_files_not_in_library", systemImage: "circle.dashed")
+                            .foregroundStyle(.orange)
+                        Text(notInLibraryHintKey)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if isInScanScope, let onScanFolder {
                     Button {
@@ -281,7 +290,10 @@ struct SourceFileDetailSheet: View {
     }
 
     private func explainNotInLibrary() {
-        if isInScanScope {
+        if isInScanScope, isExcluded {
+            // 扫描了也不会出现在曲库里,但改名、改标签要先扫描过。
+            unavailableReason = String(localized: "source_file_not_scanned_hint")
+        } else if isInScanScope {
             unavailableReason = String(localized: "source_file_not_in_library_hint")
         } else {
             unavailableReason = String(localized: "source_file_outside_scope_hint")

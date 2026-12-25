@@ -187,7 +187,7 @@ extension LibraryCatalog {
     /// 直接用 `sqlite3_*` 绑定、取列,不经 GRDB 的参数与行对象(那一层比点查本身还贵)。
     static func fetchMaintenanceRows(_ db: Database, songIDs: some Sequence<String>) throws -> [LibraryCatalogMaintenanceRow] {
         let statement = try db.cachedStatement(sql: maintenanceRowSQL)
-        let handle = statement.sqliteStatement
+        let handle = statement.readyHandle
         var rows: [LibraryCatalogMaintenanceRow] = []
         rows.reserveCapacity(songIDs.underestimatedCount)
         for id in songIDs {
@@ -434,7 +434,7 @@ extension LibraryCatalog {
             var batch: [(Int32, Song, LibraryCatalogMaintenanceRow)] = []
             // 每一批读与回调各放掉一次自动释放对象(同 `forEachSong`):补读的计数与选批一走就是整库。
             try autoreleasepool { try pool.read { db in
-                let (sql, arguments) = try scope.whereClause(in: db)
+                let (sql, arguments) = try scope.whereClauseForRowidOrder(in: db)
                 var batchArguments = arguments
                 batchArguments += [lastRowid, LibraryScale.importBatchSize]
                 let rows = try Row.fetchCursor(

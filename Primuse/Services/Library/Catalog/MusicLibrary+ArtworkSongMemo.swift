@@ -158,6 +158,7 @@ extension MusicLibrary {
         var songs: [Song] = []
         songs.reserveCapacity(rows.count)
         var replacedAny = false
+        let visibility = songVisibility
         for row in rows {
             var song = row
             if let entry = pending[row.id] {
@@ -172,7 +173,7 @@ extension MusicLibrary {
                     replacedAny = true
                 }
             }
-            guard isVisibleOutsideTheModel(song), admittedOutsideTheModel(song) != nil else { continue }
+            guard visibility.shows(song), admittedOutsideTheModel(song) != nil else { continue }
             // 等模型的整行替换已经排了字段改动的行:叠上,与按 id 读到的同一行一致。它还算不算这一组照目录
             // 提交的那一份(排队的替换要等模型才重新分组);内容变了,调用方按同一规则再排一次。
             if queuedSongFieldEdits[song.id] != nil, let edited = withQueuedFieldEdits(song) {

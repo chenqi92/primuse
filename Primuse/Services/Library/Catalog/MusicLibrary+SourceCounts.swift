@@ -7,18 +7,18 @@ extension LibraryCatalogSongLookup {
     /// 有时在同一个读版本里一并读出改动涉及的 id 所在的源。`pending` 是读之前取的那份覆盖层快照,
     /// 调用方接着套「路上的可播放歌」「总数为零」两条规则时要用它,不能另取一份。
     func songCountsWithPlayable() throws -> (
-        totals: [String: Int], playable: [String: Int], pending: [String: LibrarySongOverlay.Lookup]
+        totals: [String: Int], playable: [String: Int], excluded: [String: Int], pending: [String: LibrarySongOverlay.Lookup]
     ) {
         let (pending, ids) = try pendingOverlayIDs(treatingAsRemoved: [])
         guard !ids.isEmpty else {
             let fused = try catalog.songAndPlayableCountsBySource()
-            return (fused.totals, fused.playableCounts, pending)
+            return (fused.totals, fused.playableCounts, fused.excludedCounts, pending)
         }
         let (counts, catalogSource) = try catalog.readingOneVersion { version in
             try version.songAndPlayableCountsAndSources(forIDs: ids)
         }.value
         let totals = Self.counts(counts.totals, applying: pending, treatingAsRemoved: [], ids: ids, catalogSource: catalogSource)
-        return (totals, counts.playableCounts, pending)
+        return (totals, counts.playableCounts, counts.excludedCounts, pending)
     }
 }
 
@@ -45,7 +45,7 @@ extension MusicLibrary {
                       serverSyncReadToken() == token, sourceCountLedger.batchSerial == serial else { continue }
                 let totals = counts.totals
                 let playable = counts.playableCounts
-                seedSourceCountLedger(totals: totals, playable: playable, publishing: false)
+                seedSourceCountLedger(totals: totals, playable: playable, excluded: counts.excludedCounts, publishing: false)
                 songCountBySourceID = totals
                 sourceIDsWithPlayableSongs = Set(playable.keys).subtracting(disabledSourceIDs)
                 if let classification { applyCatalogClassification(classification) }
@@ -104,12 +104,14 @@ extension MusicLibrary {
         let readable = catalogHost?.mirror.readableCatalog
         var totals: [String: Int]?
         var playable: [String: Int]?
+        var excluded: [String: Int] = [:]
         var overlayAtRead: [String: LibrarySongOverlay.Lookup]?
         if readable != nil, let lookup {
             noteSourceCountScan()
             if let both = try? lookup.songCountsWithPlayable() {
                 totals = both.totals
                 playable = both.playable
+                excluded = both.excluded
                 overlayAtRead = both.pending
             }
         }
@@ -124,7 +126,7 @@ extension MusicLibrary {
         if totalsLookup != nil, let totals { songCountBySourceID = totals }
         // 路上没有未落盘的改动时这一次读到的就是权威值:给每源歌数账本播种(之后入库的一批按增量走,不再整表读)。
         if let totals, let playable, overlayAtRead?.isEmpty == true {
-            seedSourceCountLedger(totals: totals, playable: playable, publishing: false)
+            seedSourceCountLedger(totals: totals, playable: playable, excluded: excluded, publishing: false)
         }
 
         guard var counts = playable else { return }
@@ -133,11 +135,11 @@ extension MusicLibrary {
             // 另取一份会是空的,刚删光的源就会带着读到的旧可播放数留在「有可播放歌」里,要等下一次目录变化才纠正。
             let pending = overlayAtRead ?? lookup.pendingWrites.pendingLookups()
             if !pending.isEmpty {
-                let disabled = disabledSourceIDs
+                let visibility = songVisibility
                 for state in pending.values {
                     if case .present(let song) = state,
                        song.isPlayable,
-                       !disabled.contains(song.sourceID),
+                       visibility.shows(song),
                        admittedOutsideTheModel(song) != nil {
                         counts[song.sourceID, default: 0] = max(1, counts[song.sourceID, default: 0])
                     }

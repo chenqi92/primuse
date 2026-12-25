@@ -44,13 +44,12 @@ struct RecentPlaybackSection<Trailing: View>: View {
     }
 
     private var tiles: [RecentPlaybackTile] {
+        let visibility = library.songVisibility
         if library.isUsable, let loaded, loaded.key.songsOnly == songsOnly {
-            return Array(loaded.tiles.filter {
-                $0.song.map { !library.disabledSourceIDs.contains($0.sourceID) } ?? true
-            }.prefix(limit))
+            return Array(loaded.tiles.filter { $0.song.map { visibility.shows($0) } ?? true }.prefix(limit))
         }
         return startupSongs.prefix(limit).filter {
-            $0.isPlayable && !library.disabledSourceIDs.contains($0.sourceID)
+            $0.isPlayable && visibility.shows($0)
         }.map { RecentPlaybackTile(id: "song:\($0.id)", content: .song($0), playedAt: nil) }
     }
 

@@ -8611,7 +8611,7 @@ extension SourceManager {
     func offlinePlayableAlbumIDs(in library: MusicLibrary, localSourceIDs: Set<String>) async -> Set<String>? {
         guard let reader = PlaybackCatalogAccess.reader(for: library) else { return nil }
         do {
-            let rowids = try await reader.rowList(kinds: Set(LibraryCatalogContentKind.allCases), visibility: .visible).rowids
+            let rowids = try await reader.rowList(kinds: LibraryCatalogContentKind.libraryKinds, visibility: .visible).rowids
             var albumIDs = Set<String>()
             var start = 0
             while start < rowids.count {

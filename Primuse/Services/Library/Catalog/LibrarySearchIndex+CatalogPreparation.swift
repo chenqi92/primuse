@@ -18,6 +18,24 @@ struct LibrarySearchCatalogSource: Sendable {
 }
 
 extension LibrarySearchIndex {
+    /// 命中里去掉「不放进资料库」的(`hidden`)再截到 `limit`。它们照旧在索引里,改回来不用重建;直接截的话,一大堆看不见的
+    /// 会把看得见的挤掉。先按要的条数取,不够再放宽,最多看 `LibraryScale.maxMaterializedRows` 条。`fetch` 按名次取前几条。
+    static func shownHits(
+        limit: Int, hiding hidden: (@Sendable ([String]) -> Set<String>)?, _ fetch: (Int) throws -> [String]
+    ) rethrows -> [String] {
+        guard let hidden else { return try fetch(limit) }
+        var window = limit
+        while true {
+            let ids = try fetch(window)
+            let dropped = hidden(ids)
+            let shown = dropped.isEmpty ? ids : ids.filter { !dropped.contains($0) }
+            if shown.count >= limit || ids.count < window || window >= LibraryScale.maxMaterializedRows {
+                return Array(shown.prefix(limit))
+            }
+            window = min(window * 8, LibraryScale.maxMaterializedRows)
+        }
+    }
+
     /// 从曲库目录准备的结果。
     enum CatalogPreparationOutcome: Equatable, Sendable {
         /// 不欠准备(或者等的途中别处已经做完了)。

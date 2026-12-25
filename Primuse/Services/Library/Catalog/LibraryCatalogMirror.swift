@@ -39,6 +39,8 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         var inputs: LibraryCatalogMirrorInputs?
         var appliedInputs: LibraryCatalogMirrorInputs?
         var appliedFastInputs: FastInputs?
+        /// 分组输入只差文件夹标签,等下一圈逐批重判(`applyGroupingInputs`)。目录此刻一致,读者照读实时目录,不用冻着。
+        var folderTagsAreWaiting = false
         var folderIndex: AlbumArtistFolderIndex?
         var folderIndexGeneration: UInt64 = 0
         var fileNameIndexes: [String: SourceSyncIndex?] = [:]
@@ -224,6 +226,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
         let isAuth = lock.withLock { () -> Bool in
             guard state.inputs != inputs else { return false }
             state.inputs = inputs
+            state.folderTagsAreWaiting = false
             return state.authoritative
         }
         if isAuth { scheduleAuthoritativeDrain(pendingWrites: nil) }
@@ -615,7 +618,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 let fast = FastInputs(disabledSourceIDs: inputs.disabledSourceIDs, sourceNames: inputs.sourceNames)
                 if state.appliedFastInputs != fast { return true }
                 if state.appliedInputs != inputs {
-                    let readsProtected = state.frozenView != nil || !state.readable
+                    let readsProtected = state.frozenView != nil || !state.readable || state.folderTagsAreWaiting
                     if !defersHeavy || !readsProtected { return true }
                 }
             }
@@ -633,7 +636,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                 let fast = FastInputs(disabledSourceIDs: inputs.disabledSourceIDs, sourceNames: inputs.sourceNames)
                 let fastChanged = state.appliedFastInputs != fast
                 let fullChanged = state.inputs != state.appliedInputs
-                let needsFreezeCheck = fullChanged && state.frozenView == nil && state.readable
+                let needsFreezeCheck = fullChanged && state.frozenView == nil && state.readable && !state.folderTagsAreWaiting
                 if fastChanged || (fullChanged && (allowHeavyRebuild || needsFreezeCheck)) {
                     selectedInputs = inputs
                 }
@@ -684,43 +687,9 @@ final class LibraryCatalogMirror: @unchecked Sendable {
                     sourceNames: inputs.sourceNames
                 )
             }
-            let isAuthoritative = lock.withLock { state.authoritative }
-            if try catalog.adoptGroupingConfigurationIfCurrent(inputs.grouping) {
-                // 只有仅歌单的歌变了:只改那几行,不整库重建(见 `LibraryCatalog.reconcileCollectionOnlyKinds`)。
-                if let changed = try catalog.reconcileCollectionOnlyKinds() {
-                    environment.log("📚 collection-only kinds reconciled rows=\(changed.updatedRowids.count)")
-                    invalidated = true
-                }
-                if isAuthoritative {
-                    if readsAreFrozen {
-                        releaseFrozenView(reason: "configuration")
-                        invalidated = true
-                    }
-                    setReadable(true)
-                }
-                lock.withLock { state.appliedInputs = inputs }
-            } else if allowHeavyRebuild {
-                try freezeReadsOrMakeUnreadable(catalog)
-                try catalog.setGroupingConfiguration(inputs.grouping, isCancelled: { [self] in
-                    shouldCancelGroupingRebuild(target: inputs.grouping, startedDuringSyncFlush: startedDuringSyncFlush)
-                }, restBetweenBatches: { [self] in
-                    restWhileInBackground { groupingRebuildIsWaitedOn(target: inputs.grouping) }
-                })
-                if isAuthoritative {
-                    noteReleaseCategoryState(catalog)
-                    releaseFrozenView(reason: "configuration")
-                    setReadable(true)
-                    invalidated = true
-                    lock.withLock {
-                        state.statistics.groupingRebuilds += 1
-                        state.appliedInputs = inputs
-                    }
-                } else {
-                    lock.withLock { state.appliedInputs = inputs }
-                }
-            } else {
-                try freezeReadsOrMakeUnreadable(catalog)
-            }
+            if try applyGroupingInputs(
+                inputs, allowHeavyRebuild: allowHeavyRebuild, startedDuringSyncFlush: startedDuringSyncFlush, catalog: catalog
+            ) { invalidated = true }
         }
         if let folderParents {
             let folderIndex = folderParents.index
@@ -779,7 +748,7 @@ final class LibraryCatalogMirror: @unchecked Sendable {
             invalidated = true
         }
         if invalidated, lock.withLock({ state.authoritative }) {
-            events(.invalidatedAll(reason: "configuration"))
+            events(.invalidatedAll(reason: "configuration", revision: (try? catalog.currentRevision()) ?? 0))
         }
     }
 

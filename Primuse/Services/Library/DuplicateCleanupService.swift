@@ -223,13 +223,13 @@ extension DuplicateCleanupService {
         return cleanup(verified)
     }
 
-    /// 这首歌此刻在整个资料库(含停用源)里的副本,库内顺序,从曲库目录流式查找。
+    /// 这首歌此刻在整个资料库(含停用源,不含「不放进资料库」的文件夹)里的副本,库内顺序,从曲库目录流式查找。
     private func currentCopies(of song: Song) async -> [Song] {
         guard let reader = await library.catalogReaderCaughtUp() else { return [] }
         do {
             return try await reader.read { catalog in
                 try DuplicateDetector.copies(of: song) { body in
-                    try catalog.forEachSong(.everything) { _, candidate in
+                    try catalog.forEachSong(catalog.everythingListed()) { _, candidate in
                         try body(candidate)
                         return true
                     }
@@ -241,11 +241,12 @@ extension DuplicateCleanupService {
         }
     }
 
-    /// 此刻整个资料库(含停用源)的重复分组,在曲库目录上两趟流式查找(`DuplicateCatalogScan`)。
+    /// 此刻整个资料库(含停用源)的重复分组,在曲库目录上两趟流式查找(`DuplicateCatalogScan`)。「不放进资料库」的文件夹
+    /// 里的不算:看不见的文件不列出来,也不会被当成多余的一份删掉。
     private func currentGroups() async -> [DuplicateGroup] {
         guard let reader = await library.catalogReaderCaughtUp() else { return [] }
         do {
-            return try await DuplicateCatalogScan.detect(reader: reader, scope: .everything)
+            return try await DuplicateCatalogScan.detect(reader: reader, scope: reader.read { try $0.everythingListed() })
         } catch {
             plog("Duplicate cleanup catalog scan failed: \(error.localizedDescription)")
             return []

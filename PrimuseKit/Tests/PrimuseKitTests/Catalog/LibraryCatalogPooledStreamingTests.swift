@@ -175,7 +175,7 @@ struct LibraryCatalogPooledStreamingTests {
         // 文件夹投影由调用方一批一批取(`LibraryFolderIndexBuild`):每批不超过要的行数,拼起来一首不少。
         var (folderRows, after, isLast) = (0, Int64(0), false)
         while !isLast {
-            let batch = try catalog.folderRows(kinds: nil, after: after, limit: rows)
+            let batch = try catalog.folderRows(.visible, after: after, limit: rows)
             #expect(batch.rows.count <= rows)
             (folderRows, after, isLast) = (folderRows + batch.rows.count, batch.lastRowid, batch.isLast)
         }

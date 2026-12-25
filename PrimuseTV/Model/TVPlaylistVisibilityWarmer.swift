@@ -2,10 +2,10 @@
 import Foundation
 import Observation
 
-/// 歌单页先要藏掉「整张都在停用的源里」的歌单,判断时得按歌单里的每首歌去目录查来源。视图在主线程上问
+/// 歌单页先要藏掉「整张都在停用的源、不放进资料库的文件夹里」的歌单,判断时得按歌单里的每首歌去目录查。视图在主线程上问
 /// `MusicLibrary.playlists`(有缓存),缓存没暖好就在主线程上现查:有停用源的库每次曲库有变动后再进歌单页,
 /// 切页那一帧要卡半秒多。这里在后台先算好:曲库内容、歌单或停用的源一变,等一会儿调一次
-/// `playlistsOffTheMain()` 把那份缓存填上。没有停用的源时什么都不做。
+/// `playlistsOffTheMain()` 把那份缓存填上。没有停用的源、也没有这种文件夹时什么都不做。
 @MainActor
 final class TVPlaylistVisibilityWarmer {
     static let shared = TVPlaylistVisibilityWarmer()
@@ -41,7 +41,7 @@ final class TVPlaylistVisibilityWarmer {
         task?.cancel()
         task = Task { [weak self] in
             try? await Task.sleep(for: Self.settleDelay)
-            guard !Task.isCancelled, let library = self?.store?.library, !library.disabledSourceIDs.isEmpty else { return }
+            guard !Task.isCancelled, let library = self?.store?.library, library.hidesSomePlaylists else { return }
             _ = await library.playlistsOffTheMain()
         }
     }

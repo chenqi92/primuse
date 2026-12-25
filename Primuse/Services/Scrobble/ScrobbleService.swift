@@ -709,6 +709,7 @@ extension ScrobbleService {
     }
 
     /// 一条记录能不能上报:`song` 是曲库里这首(查不到为 nil),`inputs` 是这一轮取的分类输入。
+    /// 文件夹标成「不放进资料库」只管资料库里列不列:从文件页放的歌照旧上报,书照旧不上报。
     nonisolated static func reportability(
         of entry: ScrobbleEntry, song: Song?, inputs: SpokenWordClassificationInputs
     ) -> Bool? {
@@ -716,14 +717,14 @@ extension ScrobbleService {
         if let song {
             return ListeningHistorySpacePolicy.space(
                 songID: song.id, sourceID: song.sourceID, spokenWordSongIDs: []
-            ) == .music && inputs.kind(of: song) == .music
+            ) == .music && inputs.listeningKind(of: song) == .music
         }
         if let kind = inputs.overrides[entry.songID] {
             // 环境音不上报;关了「单独归类环境音」时它就是普通音乐。
             return kind == .music || (kind == .ambient && !inputs.separatesAmbient)
         }
         guard let content = entry.content else { return nil }
-        return inputs.kind(
+        return inputs.listeningKind(
             songID: entry.songID, sourceID: content.sourceID, filePath: content.filePath,
             genre: content.genre, serverLibraryID: content.serverLibraryID
         ) == .music

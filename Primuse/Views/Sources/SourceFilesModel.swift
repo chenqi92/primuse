@@ -124,12 +124,15 @@ extension SourceFilesModel {
         return listing
     }
 
-    func queue(underFolder path: String, library: MusicLibrary) async -> [Song]? {
+    /// `isExcluded`:这个文件夹标成了「不放进资料库」,放的就是它里面的那些(见 `sourceFolderQueueRowids`)。
+    func queue(underFolder path: String, isExcluded: Bool = false, library: MusicLibrary) async -> [Song]? {
         guard let reader = library.readableCatalogReader else { return nil }
         let sourceID = sourceID
         do {
             return try await reader.read { catalog -> [Song]? in
-                guard let rowids = try catalog.sourceFolderQueueRowids(sourceID: sourceID, folder: path) else { return nil }
+                guard let rowids = try catalog.sourceFolderQueueRowids(
+                    sourceID: sourceID, folder: path, includesExcluded: isExcluded
+                ) else { return nil }
                 return try catalog.songs(rowids: rowids)
             }
         } catch {

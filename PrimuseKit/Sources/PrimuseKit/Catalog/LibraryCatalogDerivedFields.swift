@@ -245,4 +245,9 @@ public enum LibraryCatalogContentKind: Int, Sendable, CaseIterable {
     case ambient = 3
     /// 只因镜像歌单才在库里的条目:可播、可搜、在歌单里,但不进音乐列表与书架。
     case collectionOnly = 4
+    /// 在标成「不放进资料库」的文件夹里:行照旧留着,哪儿都不列(见 `LibraryCatalog+Exclusion.swift`)。
+    case excluded = 5
+
+    /// 资料库里看得见的各类。「所有类别」一律写它,不写 `allCases`。
+    public static let libraryKinds = Set(allCases).subtracting([.excluded])
 }

@@ -1,17 +1,16 @@
 import Foundation
 
-/// What kind of listening an item is for. Music is played as a collection;
-/// spoken word is played as one long thing you come back to. A podcast is
-/// spoken word too — it plays the same way — but lives with the podcasts
-/// rather than on the book shelf.
-///
+/// What kind of listening an item is for. Music is played as a collection; spoken word is played as one long
+/// thing you come back to. A podcast plays the same way but lives with the podcasts, not on the book shelf.
 /// 环境音(白噪音、雨声、海浪、自然声、助眠声)不是「一首歌」:不进音乐的各个列表、统计与推荐,
 /// 但播放方式更像音乐 —— 不记收听位置、没有快进快退键、不用有声的单独倍速,放的时候默认无缝单曲循环。
+/// `excluded` 只用作文件夹标签:里面的文件不进资料库、留在原处。怎么播看 `SpokenWordClassificationInputs.listeningKind`。
 public enum ListeningContentKind: String, Codable, Sendable, CaseIterable {
     case music
     case spokenWord
     case podcast
     case ambient
+    case excluded
 
     /// Played the spoken-word way: per-item position, skip buttons, own speed.
     /// 只有有声书与播客;环境音照音乐的方式播。

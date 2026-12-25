@@ -65,7 +65,7 @@ public enum FolderPlaylistMembershipPolicy {
         let index = try LibraryFolderIndexBuilder.build(
             sources: [descriptor],
             catalog: LibraryFolderCatalogInput(
-                catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: false, sourceID: source.id
+                catalog: catalog, kinds: nil, ordersSpokenWordLikeShelf: false, sourceID: source.id, includesExcluded: true
             ),
             isCancelled: isCancelled
         )

@@ -100,12 +100,7 @@ struct SourceFolderOperations {
         if let playing {
             resumePlayback?(moved.first { $0.id == playing.id } ?? playing)
         }
-        // 目录上打的「有声」标签跟着走。
-        let tags = SpokenWordStore.shared
-        if tags.isSpokenWordFolder(sourceID: source.id, path: path) {
-            tags.setSpokenWordFolder(true, sourceID: source.id, path: newPath)
-            tags.setSpokenWordFolder(false, sourceID: source.id, path: path)
-        }
+        SpokenWordStore.shared.relocateFolderTags(sourceID: source.id, from: path, to: newPath)
         return newPath
     }
 

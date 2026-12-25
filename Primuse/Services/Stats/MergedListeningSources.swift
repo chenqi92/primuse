@@ -86,7 +86,8 @@ struct CatalogRemoteIDResolver: ServerListeningRemoteIDResolving {
     func songIDs(forRemoteTrackIDs remoteIDs: Set<String>, sourceID: String) async -> [String: String]? {
         try? await reader.read { [remoteIDs] catalog -> [String: String] in
             var found: [String: String] = [:]
-            try catalog.forEachSongIdentity(LibrarySongScope(sourceID: sourceID)) { _, id, filePath in
+            // 标成「不放进资料库」的也认:听过的照样算数,认不出来会和本机的记录重复算一遍。
+            try catalog.forEachSongIdentity(LibrarySongScope(sourceID: sourceID, includesExcluded: true)) { _, id, filePath in
                 let remoteID = ((filePath as NSString).lastPathComponent as NSString).deletingPathExtension
                 if remoteIDs.contains(remoteID), found[remoteID] == nil { found[remoteID] = id }
                 return true

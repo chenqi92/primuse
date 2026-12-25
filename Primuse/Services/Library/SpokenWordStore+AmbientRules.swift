@@ -2,18 +2,20 @@ import Foundation
 import PrimuseKit
 
 /// 播放器多次读取当前曲目的收听空间。只复用流派的文本判定，曲目更正、目录和规则每次照常匹配。
+/// 问的是怎么听(`listeningKind`):「不放进资料库」的文件夹里的歌照它本来是什么算。
 struct RecentListeningGenres {
     private var verdicts: [String: ListeningContentKind] = [:]
     private var separatesAmbient = true
 
     mutating func kind(of song: Song, using inputs: SpokenWordClassificationInputs) -> ListeningContentKind {
-        guard let genre = song.genre, genre.utf8.count <= 256 else { return inputs.kind(of: song) }
+        guard let genre = song.genre, genre.utf8.count <= 256 else { return inputs.listeningKind(of: song) }
         // fileKind 记下的是应用环境音开关之后的结果。
         if separatesAmbient != inputs.separatesAmbient || (verdicts.count >= 16 && verdicts[genre] == nil) {
             verdicts.removeAll(keepingCapacity: true)
             separatesAmbient = inputs.separatesAmbient
         }
-        return inputs.kind(of: song, genreVerdicts: &verdicts)
+        let kind = inputs.kind(of: song, genreVerdicts: &verdicts)
+        return kind == .excluded ? inputs.listeningKind(of: song) : kind
     }
 }
 

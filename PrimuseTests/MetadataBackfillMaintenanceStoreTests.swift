@@ -103,6 +103,87 @@ final class MetadataBackfillMaintenanceStoreTests: XCTestCase {
         }
     }
 
+    /// 标成「不放进资料库」的文件夹(#651):选批、数剩余、扫描后重试要走大半个曲库,目录里的照它记着的类别去掉,不逐行拿路径去比
+    /// 标签;还在路上的改动目录还不知道,只有那几首才拿路径问 —— 挪出来的照读,挪进去的、新来在里面的不读。
+    @MainActor
+    func testTheKindInTheCatalogDecidesWhichRowsAreLeftOut() throws {
+        let nas = MusicSource(id: "local", name: "Local", type: .smb)
+        let tags = SpokenWordFolderRules(
+            folderTags: [nas.id: ["/Samples": .excluded]], sources: [LibraryFolderSourceDescriptor(source: nas)]
+        )
+        func row(_ id: String, _ folder: String) -> Song {
+            Song(id: id, title: "Track", fileFormat: .flac, filePath: "\(folder)/\(id).flac", sourceID: nas.id)
+        }
+        let catalog = try makeCatalog()
+        try catalog.setGroupingConfiguration(.init(classification: .init(folderRules: tags)))
+        _ = try catalog.apply(upserts: [row("a", "/Music"), row("b", "/Samples"), row("c", "/Music"), row("d", "/Samples")])
+        let store = MetadataBackfillMaintenanceStore(storage: .memory)
+
+        func picked(_ pending: [String: LibrarySongOverlay.Lookup], limit: Int) throws -> [String] {
+            let selection = MetadataBackfillService.CatalogBatchSelection(
+                catalog: catalog, pending: pending, hiddenFolders: tags, admits: { _ in true }
+            )
+            var cursor = MetadataBackfillService.BatchSelectionCursor()
+            var ids: [String] = []
+            for _ in 0..<12 {
+                let batch = try MetadataBackfillService.selectBatchFromCatalog(localBatch(limit: limit), from: selection, cursor: &cursor)
+                if batch.isEmpty { return ids }
+                ids += batch.map(\.id)
+            }
+            XCTFail("choosing never ends: \(ids)")
+            return ids
+        }
+        func counted(_ pending: [String: LibrarySongOverlay.Lookup]) throws -> [String] {
+            var ids: [String] = []
+            var tracking: RemainingRowsTracking?
+            let source = MetadataBackfillService.CatalogRemainingCountsSource(
+                catalog: catalog, pending: pending, hiddenFolders: tags, admits: { _ in true }
+            )
+            try MetadataBackfillService.streamRemainingCounts(
+                from: source,
+                input: .init(
+                    sourceIDs: [nas.id], bareOnlySourceIDs: [], containerCodecOnlySourceIDs: [], songs: [],
+                    disabledSourceIDs: [], maintenance: store, sourceTransientFailureCounts: [:], isWaitingForWiFi: false,
+                    spokenWordSongIDs: [], catalog: source, requiresCatalog: true
+                ),
+                tracking: &tracking
+            ) { song, _ in ids.append(song.id); return true }
+            return ids
+        }
+        func streamed(_ pending: [String: LibrarySongOverlay.Lookup], skipsExcluded: Bool = true) throws -> [[String]] {
+            let stream = MetadataBackfillService.CatalogSongStreamSnapshot(
+                catalog: catalog, pending: pending, skipsExcluded: skipsExcluded, hiddenFolders: skipsExcluded ? tags : nil,
+                admits: { _ in true }
+            )
+            return try [LibrarySongScope.everything, .source(nas.id)].flatMap { scope -> [[String]] in
+                var plain: [String] = [], withRows: [String] = []
+                try stream.forEachSong(scope: scope) { plain.append($0.id); return true }
+                try stream.forEachSongWithMaintenance(scope: scope, store: store) { song, _ in withRows.append(song.id); return true }
+                return [plain, withRows]
+            }
+        }
+
+        let settled = try SpokenWordFolderMatches.during {
+            XCTAssertEqual(try picked([:], limit: 8), ["a", "c"])
+            XCTAssertEqual(try picked([:], limit: 1), ["a", "c"])
+            XCTAssertEqual(try counted([:]), ["a", "c"])
+            XCTAssertEqual(try streamed([:]), Array(repeating: ["a", "c"], count: 4))
+        }
+        XCTAssertEqual(settled.matches, 0, "the kind stored in the catalog is enough")
+
+        let pending: [String: LibrarySongOverlay.Lookup] = [
+            "b": .present(row("b", "/Music")), "c": .present(row("c", "/Samples")), "e": .present(row("e", "/Samples")),
+        ]
+        XCTAssertEqual(try picked(pending, limit: 8), ["a", "b"])
+        XCTAssertEqual(try picked(pending, limit: 1), ["a", "b"])
+        XCTAssertEqual(try counted(pending), ["a", "b"])
+        XCTAssertEqual(try streamed(pending), Array(repeating: ["a", "b"], count: 4))
+        XCTAssertEqual(
+            try streamed(pending, skipsExcluded: false), Array(repeating: ["a", "b", "c", "d", "e"], count: 4),
+            "repairs that run once still see every row"
+        )
+    }
+
     func testMemoryStorageBehavesLikeTheOldSets() {
         let store = MetadataBackfillMaintenanceStore(storage: .memory)
         let failed = MetadataBackfillFlagSet(.failed, store)

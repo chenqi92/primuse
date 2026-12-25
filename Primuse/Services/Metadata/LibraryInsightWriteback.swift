@@ -751,7 +751,7 @@ final class LibraryFolderMarksService {
     // MARK: 读回
 
     /// 每个专辑文件夹记一个歌曲 id 签名(`LibraryFolderMarksSignatures`),没变就不再读:
-    /// 重装后第一次扫描全读一遍,之后只在歌曲 id 变了(删源重加、改了连接)时重读。
+    /// 重装后第一次扫描全读一遍,之后只在歌曲 id 变了(删源重加、改了连接)时重读。标成「不放进资料库」的文件夹不读。
     private func importMarks(sourceID: String) async {
         guard library.isReady || library.isUsable,
               let source = sourcesStore.source(id: sourceID), !source.isDeleted, source.isEnabled,
@@ -763,7 +763,7 @@ final class LibraryFolderMarksService {
             var rowidsByAlbum: [String: [Int32]] = [:]
             var idsByAlbum: [String: [String]] = [:]
             var others: [String] = []
-            try catalog.forEachSong(.source(sourceID)) { rowid, song in
+            try catalog.forEachSong(catalog.everythingListed(sourceID: sourceID)) { rowid, song in
                 guard !song.filePath.isEmpty else { return true }
                 if let albumID = song.albumID, !song.isStreamDescriptor {
                     tracksByAlbum[albumID, default: []].append(song.filePath)

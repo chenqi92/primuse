@@ -134,6 +134,7 @@ extension AudioPlayerService {
         guard queueContinuationReadTask == nil else { return true }
         let repeatsAll = repeatMode == .all
         let token = continuation.token
+        let keepsExcluded = playsOnlyExcludedSongs
         queueContinuationReadTask = Task { [weak self] in
             var remainder = continuation
             var additions: [Song] = []
@@ -145,7 +146,9 @@ extension AudioPlayerService {
                     )
                     guard !ids.isEmpty else { break }
                     // 同内存路径:还在可见曲库里、能放的才接上,先后不变。
-                    let found = try await reader.orderedSongs(ids: ids, visibility: .visible, playableOnly: true)
+                    let found = try await reader.orderedSongs(
+                        ids: ids, visibility: .visible, playableOnly: true, includesExcluded: keepsExcluded
+                    )
                     if found.count == ids.count {
                         additions.append(contentsOf: found)
                     } else {
@@ -177,6 +180,13 @@ extension AudioPlayerService {
         return true
     }
 
+    /// 眼下排着的全是标成「不放进资料库」的歌:这条队列是从音乐源的文件页点的,后面的照样接上。别的队列(播放中才把文件夹
+    /// 标掉的)已经排着的照放,接下一批时不再要它们。
+    var playsOnlyExcludedSongs: Bool {
+        guard let exclusions = library?.shownExclusions, !queueEntries.isEmpty else { return false }
+        return queueEntries.allSatisfy { exclusions.excludes($0.song) }
+    }
+
     /// 启动期间曲库尚未可用(`!library.isUsable`)时续接下一批:指定了音乐源范围时走 `prepareStartupSongs` 过滤。
     func prepareColdStartupContinuation(
         _ request: QueueContinuation,
@@ -184,7 +194,7 @@ extension AudioPlayerService {
         library: MusicLibrary
     ) async -> PreparedQueueRequest<Song>? {
         guard let sources = request.musicSourceIDs else {
-            return await library.prepareStartupContinuation(request, repeatsAll: repeatsAll)
+            return await library.prepareStartupContinuation(request, repeatsAll: repeatsAll, keepsExcluded: playsOnlyExcludedSongs)
         }
         var remainder = request
         var items: [Song] = []
@@ -212,12 +222,15 @@ extension AudioPlayerService {
     static func catalogPlayableSongs(
         ids: Set<String>,
         library: MusicLibrary,
-        visibility: LibraryCatalogVisibility
+        visibility: LibraryCatalogVisibility,
+        includesExcluded: Bool = false
     ) async -> [String: Song]? {
         guard let reader = PlaybackCatalogAccess.reader(for: library) else { return nil }
         guard !ids.isEmpty else { return [:] }
         do {
-            let rows = try await reader.songsByID(ids, visibility: visibility, playableOnly: true)
+            let rows = try await reader.songsByID(
+                ids, visibility: visibility, playableOnly: true, includesExcluded: includesExcluded
+            )
             // 目录还没跟上内存(上次退出前刚加的歌还没写进目录)时,缺的那几首内存里能放就整批读内存,
             // 免得恢复出来的队列少歌、当前那首被当成不可用。
             let lagging = ids.contains { id in
@@ -236,7 +249,7 @@ extension AudioPlayerService {
         }
     }
 
-    /// 恢复会话时按 id 取能放的歌。`catalogCouldNotAnswer`:曲库有目录却读不了(没跟上、读失败),这次拿不到的歌
+    /// 恢复会话时按 id 取能放的歌(上次退出时排着的都要,标成「不放进资料库」的也在内)。`catalogCouldNotAnswer`:曲库有目录却读不了(没跟上、读失败),这次拿不到的歌
     /// 不能当成「歌没了」;没有目录的曲库以内存模型为准,照旧。
     static func restoreLookupSongs(
         ids: Set<String>,
@@ -244,12 +257,14 @@ extension AudioPlayerService {
         startupSourceIDs: Set<String>?
     ) async -> (songs: [Song], catalogCouldNotAnswer: Bool) {
         if let startupSourceIDs, let saved = await library.prepareStartupSongs(
-            ids: Array(ids), sourceIDs: startupSourceIDs
+            ids: Array(ids), sourceIDs: startupSourceIDs, keepsExcluded: true
         ) {
             return (saved.filter(\.isPlayable), false)
         }
         await library.whenUsable()
-        if let catalogRows = await catalogPlayableSongs(ids: ids, library: library, visibility: .visible) {
+        if let catalogRows = await catalogPlayableSongs(
+            ids: ids, library: library, visibility: .visible, includesExcluded: true
+        ) {
             return (Array(catalogRows.values), false)
         }
         return await MainActor.run {

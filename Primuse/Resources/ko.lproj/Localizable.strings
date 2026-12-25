@@ -5895,7 +5895,10 @@
 "tv_spoken_word_rate_unavailable" = "AirPlay 등 외부 기기로 재생 중일 때는 기본 속도로만 재생됩니다.";
 "stats_spoken_word_time" = "오디오북 청취 시간";
 "directory_tag_menu_title" = "이 폴더의 콘텐츠";
-"directory_tag_hint" = "선택한 폴더 옆의 태그를 탭하고 오디오북을 선택하면 그 안의 콘텐츠가 음악이 아닌 오디오북 서가로 들어갑니다. 하위 폴더는 상위 폴더를 따르며 따로 바꿀 수도 있습니다.";
+"directory_tag_hint" = "선택한 폴더 옆의 태그를 탭하고 오디오북을 선택하면 그 안의 콘텐츠가 음악이 아닌 오디오북 서가로 들어갑니다. 하위 폴더는 상위 폴더를 따르며 따로 바꿀 수도 있습니다. ‘보관함에서 제외’를 선택하면 폴더가 보관함에 표시되지 않고 파일은 그대로 남습니다.";
+"directory_tag_excluded" = "보관함에서 제외";
+"directory_tag_excluded_caption" = "보관함에 표시되지 않으며 파일은 삭제되지 않습니다";
+"directory_tag_excluded_drive_caption" = "스캔이 끝나면 보관함에 표시되지 않으며 파일은 삭제되지 않습니다";
 "directory_tag_follows_format" = "‘%@’ 따름";
 "directory_tag_follows_parent" = "상위 폴더 따름";
 "home_filter_clear_hint" = "다시 탭하면 전체를 표시합니다";
@@ -8172,6 +8175,8 @@
 "source_files_folder_count_format" = "보관함에 %d곡";
 "source_files_folder_outside" = "스캔 안 함";
 "source_files_not_in_library" = "아직 보관함에 없음";
+"source_files_excluded_hint" = "이 폴더는 보관함에 표시되지 않지만 여기서는 파일을 계속 재생할 수 있습니다. 폴더 태그를 바꾸면 노래가 재생 목록, 좋아요와 함께 돌아옵니다.";
+"source_files_excluded_drive_hint" = "스캔 중에 여기에서 찾은 노래는 스캔이 끝나면 보관함에서 숨겨집니다.";
 "source_files_cue_songs_format" = "%d곡";
 "source_files_other_files_format" = "그 밖의 파일 %d개";
 "source_files_empty" = "이 폴더는 비어 있음";
@@ -8183,6 +8188,7 @@
 "source_file_in_library" = "보관함에 있음";
 "source_file_in_library_count_format" = "보관함에 있음 · %d곡";
 "source_file_not_in_library_hint" = "이 파일은 아직 보관함에 없습니다. 이 폴더를 한 번 스캔하면 나타납니다.";
+"source_file_not_scanned_hint" = "이 파일은 아직 스캔되지 않았습니다. 이 폴더를 한 번 스캔하면 이름과 태그를 바꿀 수 있습니다.";
 "source_file_outside_scope_hint" = "이 폴더는 스캔 범위 밖입니다. 먼저 ‘디렉터리 관리’에서 선택하세요.";
 "source_file_scan_folder" = "이 폴더 스캔";
 "source_file_path" = "경로";

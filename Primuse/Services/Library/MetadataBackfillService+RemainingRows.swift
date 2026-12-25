@@ -352,6 +352,8 @@ extension MetadataBackfillService {
         var stopped = false
         let walk = maintenance.beginWalk() // 叠账按遍历登记(见 `MetadataBackfillMaintenanceStore.Walk`)
         defer { maintenance.endWalk(walk) }
+        /// 按账数的时候各源的规则。账把标成「不放进资料库」的行也判过(改回来就不用重看),数的时候再去掉。
+        var countedByLedger: [String: Int]?
 
         func count(_ song: Song, _ row: LibraryCatalogMaintenanceRow) -> Bool {
             let current: Song
@@ -365,6 +367,7 @@ extension MetadataBackfillService {
                 current = moved
             case .present(let updated)?:
                 seenPending.insert(song.id)
+                guard source.hiddenFolders?.excludes(updated) != true else { return true }
                 current = updated
             case .renamed?:
                 seenPending.insert(song.id)
@@ -373,7 +376,11 @@ extension MetadataBackfillService {
                 current = song
             }
             guard sourceIDs.contains(current.sourceID), source.admits(current) else { return true }
-            let keepGoing = visit(current, maintenance.overlaid(row, for: current.id, in: walk))
+            let row = maintenance.overlaid(row, for: current.id, in: walk)
+            // 没事的行本来就不计数,不必拿路径去比标签。
+            if let rule = countedByLedger?[current.sourceID], let hiddenFolders = source.hiddenFolders,
+               isUnfinished(current, row, rule: rule), hiddenFolders.excludes(current) { return true }
+            let keepGoing = visit(current, row)
             if !keepGoing { stopped = true }
             return keepGoing
         }
@@ -384,16 +391,19 @@ extension MetadataBackfillService {
             remainingRowsReadForTesting.withLock { $0.run }?()
             #endif
             let rules = rowRules(of: sourceIDs, bareOnly: input.bareOnlySourceIDs, containerCodecOnly: input.containerCodecOnlySourceIDs)
+            countedByLedger = rules
             try tracking?.walk(source.catalog, rules: rules, pending: source.pending.keys + unsaved) { count($0, $1) }
         } else {
             tracking = nil
             // 没有跨源在途改动且只问一个源(状态页)时按源查;否则整库按库内顺序。
-            let scope: LibrarySongScope = sourceIDs.count == 1 && source.pending.isEmpty ? .source(sourceIDs.first!) : .everything
+            let scope = try source.catalog.everythingListed(
+                sourceID: sourceIDs.count == 1 && source.pending.isEmpty ? sourceIDs.first : nil
+            )
             try source.catalog.forEachSongMaintenance(scope) { _, song, row in count(song, row) }
         }
         guard !stopped, !source.pending.isEmpty else { return }
         for id in source.pending.keys.sorted() where !seenPending.contains(id) {
-            guard case .present(let added)? = source.pending[id],
+            guard case .present(let added)? = source.pending[id], source.hiddenFolders?.excludes(added) != true,
                   sourceIDs.contains(added.sourceID), source.admits(added) else { continue }
             if !visit(added, maintenance.row(id)) { return }
         }

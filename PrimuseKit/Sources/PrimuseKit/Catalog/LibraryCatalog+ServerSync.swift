@@ -29,7 +29,7 @@ extension LibraryCatalog {
             let (whereSQL, arguments) = try scope.whereClause(in: db)
             typealias Column = LibraryCatalogSongCodec.Column
             let albumColumn = withAlbumID
-                ? "(SELECT alb.id FROM album alb WHERE alb.key = s.effectiveAlbumRef AND +s.sourceKey IN (\(Self.enabledSourcesSQL)))"
+                ? "(SELECT alb.id FROM album alb WHERE alb.key = s.effectiveAlbumRef AND \(Self.shownSongTerm) AND +s.sourceKey IN (\(Self.enabledSourcesSQL)))"
                 : "NULL"
             let rows = try Row.fetchCursor(
                 db,

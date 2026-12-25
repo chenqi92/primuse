@@ -3577,8 +3577,8 @@ extension AlwaysDownloadCoordinator {
             plog("📌 AlwaysDownload reconcile pass trigger=\(reasons) queued=\(queuedCount) freeMB=\(freeMB)\(skip) took=\(took)")
         }
         guard libraryReady else { return reconcileWhenLibraryIsReady() }
-        let visiblePlaylistIDs = Set(library.playlists.map(\.id))
-        let cleanedIDs = enabledPlaylistIDs.intersection(visiblePlaylistIDs)
+        let keptPlaylistIDs = Set(library.playlists.map(\.id)).union(library.playlistIDsHiddenByDisabledSources()) // 只是藏着的,设置留着
+        let cleanedIDs = enabledPlaylistIDs.intersection(keptPlaylistIDs)
         if cleanedIDs != enabledPlaylistIDs {
             enabledPlaylistIDs = cleanedIDs
             persistPreferences()
@@ -3664,7 +3664,7 @@ extension AlwaysDownloadCoordinator {
             if !current.isEmpty, current != record.songIDs {
                 records[bookID]?.songIDs = current
             }
-            let songs = members.compactMap { library.storedSong(id: $0) }.filteredPlayable()
+            let songs = members.compactMap { library.unobservedVisibleSong(id: $0) }.filteredPlayable()
             result.append((AudiobookOfflinePolicy.ownerID(forBook: bookID), songs))
         }
         if records != enabledBooks {

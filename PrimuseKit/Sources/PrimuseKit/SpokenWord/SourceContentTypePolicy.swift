@@ -53,6 +53,7 @@ public enum ServerLibraryChoice: String, Hashable, Sendable {
     case excluded
 
     /// 编辑已有源时按排除项、已存库标签与服务端库类型确定每一行的当前选择。
+    /// 库标签里的 `excluded` 只给文件夹用,库这里没有这一项;真遇上时跟着整源那一行,不能当成「不同步」——保存一次就把库里的歌删了。
     public static func initialChoice(
         for library: ServerLibraryDescriptor,
         sourceType: MusicSourceType,
@@ -67,6 +68,7 @@ public enum ServerLibraryChoice: String, Hashable, Sendable {
             case .music: return .music
             case .podcast: return .podcast
             case .ambient: return .ambient
+            case .excluded: return .followSource
             case .spokenWord:
                 if library.kind == .podcasts, !hasExplicitPodcastDecision { return .podcast }
                 return .spokenWord

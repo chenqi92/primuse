@@ -189,9 +189,9 @@ final class LibraryCatalogEventRelay: @unchecked Sendable {
                 invalidatesEverything: false,
                 catalogRevision: summary.revision
             )
-        case .invalidatedAll:
+        case .invalidatedAll(_, let revision):
             rowCache.removeAll()
-            change = .everything()
+            change = .everything(revision: revision)
         case .releaseCategoriesConfirmed:
             change = nil
             confirmsReleaseCategories = true

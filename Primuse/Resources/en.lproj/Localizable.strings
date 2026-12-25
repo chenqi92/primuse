@@ -5665,7 +5665,10 @@
 "tv_spoken_word_rate_unavailable" = "Playback speed can't be changed when playing through an external device such as AirPlay.";
 "stats_spoken_word_time" = "Audiobook Time";
 "directory_tag_menu_title" = "What’s in This Folder";
-"directory_tag_hint" = "Tap the tag next to a selected folder and choose Audiobooks to put its contents on the audiobook shelf instead of in your music. Subfolders follow the folder above them and can be changed on their own.";
+"directory_tag_hint" = "Tap the tag next to a selected folder and choose Audiobooks to put its contents on the audiobook shelf instead of in your music. Subfolders follow the folder above them and can be changed on their own. Choose Excluded to keep a folder out of the library; its files stay where they are.";
+"directory_tag_excluded" = "Excluded";
+"directory_tag_excluded_caption" = "Stays out of your library; files aren’t deleted";
+"directory_tag_excluded_drive_caption" = "Hidden from your library once scanning finishes; files aren’t deleted";
 "directory_tag_follows_format" = "Follows “%@”";
 "directory_tag_follows_parent" = "Follows the folder above";
 "home_filter_clear_hint" = "Tap again to show everything";
@@ -7941,6 +7944,8 @@
 "source_files_folder_count_format" = "In library: %d";
 "source_files_folder_outside" = "Not scanned";
 "source_files_not_in_library" = "Not in library yet";
+"source_files_excluded_hint" = "This folder is kept out of your library. You can still play its files here. Change the folder’s tag to bring its songs back, with their playlists and likes.";
+"source_files_excluded_drive_hint" = "Songs that a running scan finds here are hidden when it finishes.";
 "source_files_cue_songs_format" = "%d songs";
 "source_files_other_files_format" = "Other files: %d";
 "source_files_empty" = "This folder is empty";
@@ -7952,6 +7957,7 @@
 "source_file_in_library" = "In your library";
 "source_file_in_library_count_format" = "In your library · %d songs";
 "source_file_not_in_library_hint" = "This file isn’t in your library yet. Scan this folder once and it will show up.";
+"source_file_not_scanned_hint" = "This file hasn’t been scanned yet. Scan this folder once to rename it or edit its tags.";
 "source_file_outside_scope_hint" = "This folder isn’t in the scan scope. Add it in Manage Directories first.";
 "source_file_scan_folder" = "Scan This Folder";
 "source_file_path" = "Path";

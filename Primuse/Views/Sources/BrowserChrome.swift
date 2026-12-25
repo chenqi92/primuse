@@ -336,149 +336,6 @@ struct DirectoryRescanButton: View {
     }
 }
 
-// MARK: - Folder tags
-
-extension ListeningContentKind {
-    var directorySpace: ListeningSpace {
-        switch self {
-        case .music: .music
-        case .spokenWord: .spokenWord
-        case .podcast: .podcast
-        case .ambient: .ambient
-        }
-    }
-}
-
-/// A selected scan folder's content tag; music keeps the usual file inference.
-/// A folder without a tag of its own shows the nearest tagged parent's, which
-/// is what its songs are classified by.
-struct DirectoryFolderTag {
-    let state: SpokenWordFolderTagState
-    /// 跟随的那一级上级叫什么;给不出时菜单里用通用说法。
-    let parentTitle: String?
-    let set: (ListeningContentKind) -> Void
-
-    var kind: ListeningContentKind { state.kind }
-    var space: ListeningSpace { kind.directorySpace }
-    var followsParent: Bool { state.followsParent }
-
-    /// 菜单标题下那一行:跟着上级时写明跟着谁。
-    var followCaption: String? {
-        guard followsParent else { return nil }
-        guard let parentTitle, !parentTitle.isEmpty else {
-            return String(localized: "directory_tag_follows_parent")
-        }
-        return String(format: String(localized: "directory_tag_follows_format"), parentTitle)
-    }
-
-    /// The tag for `path` of `source`, or nil for sources that offer no
-    /// folders to choose (media servers and other whole-catalogue servers).
-    /// `ancestors` are the folders passed on the way here, outermost first —
-    /// on an item-id cloud drive they are the only way to know the parents.
-    @MainActor
-    static func forFolder(
-        path: String,
-        of source: MusicSource,
-        ancestors: [String] = [],
-        parentTitle: (@MainActor (String) -> String?)? = nil,
-        store: SpokenWordStore = .shared
-    ) -> DirectoryFolderTag? {
-        guard SpokenWordFolderTag.supportsFolderTags(for: source.type) else { return nil }
-        let sourceID = source.id
-        let state = store.folderTagState(
-            sourceID: sourceID,
-            sourceType: source.type,
-            path: path,
-            ancestors: ancestors
-        )
-        let title: String?
-        if let parent = state.inheritedFrom, state.followsParent {
-            title = SourceDirectorySelectionPolicy.isRootPath(parent)
-                ? (source.basePath ?? source.name)
-                : parentTitle?(parent)
-        } else {
-            title = nil
-        }
-        return DirectoryFolderTag(
-            state: state,
-            parentTitle: title,
-            set: { store.setFolderKind($0, sourceID: sourceID, path: path, following: state) }
-        )
-    }
-}
-
-/// The capsule on a selected folder row; tapping it picks what is inside.
-struct DirectoryFolderTagMenu: View {
-    let tag: DirectoryFolderTag
-
-    private var space: ListeningSpace { tag.space }
-
-    var body: some View {
-        Menu {
-            Section {
-                // 关了「单独归类环境音」时不给这一项;已经标成环境音的目录照样列出,好改回去。
-                ForEach(ListeningContentKind.allCases.filter {
-                    $0 != .ambient || SpokenWordStore.shared.separatesAmbient || tag.kind == .ambient
-                }, id: \.rawValue) { kind in
-                    option(kind.directorySpace, kind: kind)
-                }
-            } header: {
-                if let caption = tag.followCaption {
-                    Text(verbatim: caption)
-                } else {
-                    Text("directory_tag_menu_title")
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: space.systemImage)
-                    .font(.caption2.weight(.semibold))
-                Text(space.title)
-                    .font(.caption.weight(.semibold))
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .opacity(0.7)
-            }
-            .foregroundStyle(space.tint)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background {
-                // 跟着上级的用虚线框:看得出是有声书,也看得出不是这一级自己标的。
-                if tag.followsParent {
-                    Capsule()
-                        .strokeBorder(space.tint.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-                } else {
-                    Capsule().fill(space.tint.opacity(0.14))
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .fixedSize()
-        .accessibilityLabel(Text("directory_tag_menu_title"))
-        .accessibilityValue(Text(verbatim: spokenValue))
-    }
-
-    /// 读屏念的值:跟着上级时连同跟着谁一起念。
-    private var spokenValue: String {
-        guard let caption = tag.followCaption else { return space.title }
-        return space.title + ", " + caption
-    }
-
-    private func option(_ space: ListeningSpace, kind: ListeningContentKind) -> some View {
-        Button {
-            tag.set(kind)
-        } label: {
-            if tag.kind == kind {
-                Label(space.title, systemImage: "checkmark")
-            } else {
-                Label(space.title, systemImage: space.systemImage)
-            }
-        }
-    }
-}
-
 /// The rounded tile a folder row leads with.
 struct DirectoryFolderTile: View {
     let icon: String
@@ -600,11 +457,11 @@ struct BrowserBottomBar: View {
 
     #if os(iOS)
     private func chipView(_ chip: BrowserSelectionChip) -> some View {
-        let space = chip.kind.directorySpace
+        let style = DirectoryFolderTagStyle(chip.kind)
         return HStack(spacing: 6) {
-            Image(systemName: chip.kind == .music ? "folder.fill" : space.systemImage)
+            Image(systemName: chip.kind == .music ? "folder.fill" : style.systemImage)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(space.tint)
+                .foregroundStyle(style.tint)
             Text(verbatim: chip.title)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(1)

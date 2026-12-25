@@ -27,7 +27,7 @@ extension LibraryCatalog {
             let rows = try Row.fetchAll(db, sql: """
                 SELECT a.id, a.name, a.albumCount, a.songCount, a.thumbnailPath,
                        (SELECT total(songCount) FROM artistSourceStat st
-                           WHERE st.artistRef = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
+                           WHERE st.artistRef = a.key AND \(Self.shownStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
                 FROM artistRef r
                 JOIN artist a ON a.key = r.ref
                 WHERE r.id IN (\(Self.placeholders(orderedIDs.count)))\(filter)

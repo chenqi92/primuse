@@ -2354,7 +2354,7 @@ extension MetadataBackfillService {
     }
 
     private func recoverBackfillAfterScan(sourceID: String) async {
-        guard let stream = makeCatalogSongStream(extraSourceIDs: [sourceID]) else { return }
+        guard let stream = makeCatalogSongStream(extraSourceIDs: [sourceID], skipsExcluded: true) else { return }
         let reasons = makeRowWorkReasons()
         let store = maintenance
         let excludedFlags: MetadataBackfillMaintenanceFlags = [.failed, .sourceIssue, .sessionStallParked]
@@ -2991,7 +2991,7 @@ extension MetadataBackfillService {
                 sourceID: song.sourceID,
                 sourceRetryCounts: sourceTransientFailureCounts
             )
-            || library.disabledSourceIDs.contains(song.sourceID)
+            || !library.isVisibleOutsideTheModel(song)
             || (isWaitingForWiFi && needsBackfill(song, row))
         let confirmedFailure = row.flags.contains(.failed)
         let incomplete = row.flags.contains(.incomplete)
@@ -3570,7 +3570,7 @@ extension MetadataBackfillService {
         startImmediately: Bool = true
     ) async -> Int {
         guard hasBlockedInspectionRows,
-              let stream = makeCatalogSongStream(extraSourceIDs: sourceID.map { [$0] } ?? []) else { return 0 }
+              let stream = makeCatalogSongStream(extraSourceIDs: sourceID.map { [$0] } ?? [], skipsExcluded: true) else { return 0 }
         let reasons = makeRowWorkReasons()
         let sourceRetryCounts = sourceTransientFailureCounts
         let scope: LibrarySongScope = sourceID.map { .source($0) } ?? .everything
@@ -7675,7 +7675,7 @@ extension MetadataBackfillService {
             retryCounts: transientFailureCounts,
             sourceRetryCounts: sourceTransientFailureCounts
         ) else { return false }
-        guard isStillReadable(song) else { return false }
+        guard library.isVisibleOutsideTheModel(song), isStillReadable(song) else { return false }
         // 这里和下面各处取的都是库里存着的那一行, 不是可见集里的: 扫描提交后可见集
         // 延后发布, 期间可见集还是提交前读过标签的旧行。拿它判断, 重扫刚退回裸行的
         // 歌会被当成已读完逐首跳过, 选批却按整库数组一次次选回同一批, 两轮一样就整批挂起;

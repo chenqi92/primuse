@@ -5801,7 +5801,10 @@
 "tv_spoken_word_rate_unavailable" = "Ao tocar em outro dispositivo (como AirPlay), só é possível usar a velocidade normal.";
 "stats_spoken_word_time" = "Tempo de audiolivros";
 "directory_tag_menu_title" = "Conteúdo desta pasta";
-"directory_tag_hint" = "Toque na etiqueta ao lado de uma pasta selecionada e escolha Audiolivros para que o conteúdo vá para a estante de audiolivros em vez da sua música. As subpastas seguem a pasta acima e podem ser alteradas separadamente.";
+"directory_tag_hint" = "Toque na etiqueta ao lado de uma pasta selecionada e escolha Audiolivros para que o conteúdo vá para a estante de audiolivros em vez da sua música. As subpastas seguem a pasta acima e podem ser alteradas separadamente. Escolha Fora da biblioteca para que a pasta não apareça nela; os arquivos ficam onde estão.";
+"directory_tag_excluded" = "Fora da biblioteca";
+"directory_tag_excluded_caption" = "Não aparece na biblioteca; os arquivos não são apagados";
+"directory_tag_excluded_drive_caption" = "Sai da biblioteca quando o escaneamento termina; os arquivos não são apagados";
 "directory_tag_follows_format" = "Segue “%@”";
 "directory_tag_follows_parent" = "Segue a pasta acima";
 "home_filter_clear_hint" = "Toque de novo para mostrar tudo";
@@ -8078,6 +8081,8 @@
 "source_files_folder_count_format" = "Na biblioteca: %d";
 "source_files_folder_outside" = "Não escaneada";
 "source_files_not_in_library" = "Ainda não está na biblioteca";
+"source_files_excluded_hint" = "Esta pasta fica fora da sua biblioteca. Você ainda pode tocar os arquivos por aqui. Mude a etiqueta da pasta para trazer as músicas de volta, com as playlists e as curtidas.";
+"source_files_excluded_drive_hint" = "As músicas que um escaneamento em andamento encontrar aqui são ocultadas quando ele termina.";
 "source_files_cue_songs_format" = "%d músicas";
 "source_files_other_files_format" = "Outros arquivos: %d";
 "source_files_empty" = "Esta pasta está vazia";
@@ -8089,6 +8094,7 @@
 "source_file_in_library" = "Na sua biblioteca";
 "source_file_in_library_count_format" = "Na sua biblioteca · %d músicas";
 "source_file_not_in_library_hint" = "Este arquivo ainda não está na sua biblioteca. Escaneie esta pasta e ele aparecerá.";
+"source_file_not_scanned_hint" = "Este arquivo ainda não foi escaneado. Escaneie esta pasta uma vez para renomeá-lo ou editar as tags.";
 "source_file_outside_scope_hint" = "Esta pasta está fora do escaneamento. Adicione-a primeiro em Gerenciar diretórios.";
 "source_file_scan_folder" = "Escanear esta pasta";
 "source_file_path" = "Caminho";

@@ -98,8 +98,8 @@ struct LibraryCatalogMirrorInputs: Equatable, Sendable {
 enum LibraryCatalogMirrorEvent: Sendable {
     /// 一次增量写入。`touchedSourceIDs` 只含这次写入的歌所在的源(删除的行不知道源,算全局;空的也算全局)。
     case applied(LibraryCatalogChangeSummary, touchedSourceIDs: Set<String>)
-    /// 导入、整库分组重建、对账、换配置:整个目录都可能变了。
-    case invalidatedAll(reason: String)
+    /// 导入、整库分组重建、对账、换配置:整个目录都可能变了。`revision` 是目录此刻的修订号(0:没去读)。
+    case invalidatedAll(reason: String, revision: Int64 = 0)
     /// 打开后头一次查明发行类别本来就是齐的:目录一行都没变,只有问「齐了没有」的地方要再问一次。
     case releaseCategoriesConfirmed
     /// 目录能不能读(导入、分组都做完、没有待对账)。
@@ -118,6 +118,8 @@ struct LibraryCatalogMirrorStatistics: Sendable, Equatable {
     var journalCatchUpFallbacks = 0
     var resyncFallbacksToImport = 0
     var groupingRebuilds = 0
+    /// 只换了文件夹标签、只重判那些文件夹里的歌的次数。
+    var folderTagPasses = 0
     var frozenReads = 0
     var unreadableSpells = 0
     var appliedOperations = 0
@@ -128,6 +130,9 @@ struct LibraryCatalogMirrorStatistics: Sendable, Equatable {
     var failures = 0
     var memoryReleases = 0
     var backgroundRests = 0
+
+    /// 歌的类别与分组可能成片换过几次:读之前、读完各取一次对得上,才算读的是同一个版本。
+    var regroupings: Int { groupingRebuilds + folderTagPasses }
 }
 
 struct LibraryCatalogMirrorEnvironment: Sendable {

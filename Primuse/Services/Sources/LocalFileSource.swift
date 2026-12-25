@@ -1906,7 +1906,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     ) -> [String: RemoteFileItem] {
         guard let first = siblings.first else { return [:] }
         let names = siblings.map(\.name)
-        let isSpoken = classification.inferredKind(sourceID: sourceID, filePath: first.path, genre: nil).isSpokenWordListening
+        let isSpoken = classification.listeningKind(songID: "", sourceID: sourceID, filePath: first.path, genre: nil).isSpokenWordListening
             || SpokenTranscriptImportMatcher.directoryNamesSpokenWord(path: first.path, fileNames: names)
         guard isSpoken else { return [:] }
         let byName = Dictionary(siblings.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1941,7 +1941,7 @@ extension LocalFileSource: LyricsSidecarTargetResolving {
         let base = try await LyricsSidecarTargetPolicy.resolve(for: song, using: self, request: request)
         guard !base.exists, !song.isCueTrack else { return base }
         let snapshot = SpokenWordStore.currentClassificationSnapshot
-        let isSpoken = snapshot.kind(of: song).isSpokenWordListening
+        let isSpoken = snapshot.listeningKind(of: song).isSpokenWordListening
             || SpokenTranscriptImportMatcher.directoryNamesSpokenWord(path: song.filePath, fileNames: [])
         guard isSpoken else { return base }
         let items = try await listFiles(at: base.containerPath)

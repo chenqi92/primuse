@@ -5801,7 +5801,10 @@
 "tv_spoken_word_rate_unavailable" = "Başka bir cihazda (ör. AirPlay) çalarken yalnızca normal hız kullanılabilir.";
 "stats_spoken_word_time" = "Sesli kitap süresi";
 "directory_tag_menu_title" = "Bu klasördeki içerik";
-"directory_tag_hint" = "Seçili bir klasörün yanındaki etikete dokunup Sesli kitaplar’ı seçerseniz içindekiler müziğiniz yerine sesli kitap rafına gider. Alt klasörler üst klasörü izler ve tek tek değiştirilebilir.";
+"directory_tag_hint" = "Seçili bir klasörün yanındaki etikete dokunup Sesli kitaplar’ı seçerseniz içindekiler müziğiniz yerine sesli kitap rafına gider. Alt klasörler üst klasörü izler ve tek tek değiştirilebilir. Arşiv dışında’yı seçerseniz klasör arşivde görünmez, dosyaları yerinde kalır.";
+"directory_tag_excluded" = "Arşiv dışında";
+"directory_tag_excluded_caption" = "Arşivde görünmez, dosyalar silinmez";
+"directory_tag_excluded_drive_caption" = "Tarama bitince arşivde görünmez, dosyalar silinmez";
 "directory_tag_follows_format" = "“%@” ile aynı";
 "directory_tag_follows_parent" = "Üst klasörle aynı";
 "home_filter_clear_hint" = "Tümünü göstermek için tekrar dokunun";
@@ -8078,6 +8081,8 @@
 "source_files_folder_count_format" = "Arşivde %d şarkı";
 "source_files_folder_outside" = "Taranmıyor";
 "source_files_not_in_library" = "Henüz arşivde değil";
+"source_files_excluded_hint" = "Bu klasör arşivinin dışında tutuluyor. Dosyalarını buradan çalmaya devam edebilirsin. Klasörün etiketini değiştirirsen şarkılar çalma listeleri ve beğenileriyle geri gelir.";
+"source_files_excluded_drive_hint" = "Süren bir taramanın burada bulduğu şarkılar, tarama bitince gizlenir.";
 "source_files_cue_songs_format" = "%d şarkı";
 "source_files_other_files_format" = "%d başka dosya";
 "source_files_empty" = "Bu klasör boş";
@@ -8089,6 +8094,7 @@
 "source_file_in_library" = "Arşivinde";
 "source_file_in_library_count_format" = "Arşivinde · %d şarkı";
 "source_file_not_in_library_hint" = "Bu dosya henüz arşivinde değil. Bu klasörü bir kez tararsan görünür.";
+"source_file_not_scanned_hint" = "Bu dosya henüz taranmadı. Adını veya etiketlerini değiştirmek için bu klasörü bir kez tara.";
 "source_file_outside_scope_hint" = "Bu klasör tarama kapsamında değil. Önce Dizinleri Yönet’ten ekle.";
 "source_file_scan_folder" = "Bu klasörü tara";
 "source_file_path" = "Yol";

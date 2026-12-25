@@ -165,6 +165,13 @@ struct SourceFolderPage: View {
         model.isEditingScope && Self.canEditScope(current)
     }
 
+    /// 这个文件夹标成了「不放进资料库」(跟着上级的也算)。
+    private func isExcluded(_ path: String, ancestors: [String]) -> Bool {
+        DirectoryFolderTag.forFolder(path: path, of: current, ancestors: ancestors)?.kind == .excluded
+    }
+
+    private var isExcludedHere: Bool { isExcluded(location.path, ancestors: location.ancestors) }
+
     /// 根页只列已添加的音乐目录,不再把整个源列出来、用蓝色灰色分在不在扫描范围里;
     /// 点「管理」才列出全部、就地勾选。整个都扫的源(本机等)、选了根目录的源照旧列全部。
     private var showsSelectedDirectoriesOnly: Bool {
@@ -205,6 +212,7 @@ struct SourceFolderPage: View {
                         onScanHere: { scanHere(location, mode: $0) },
                         onManage: manageDirectories
                     )
+                    if isExcludedHere { SourceExcludedFolderNote(hidesAfterScan: current.type.usesOpaqueDirectoryIdentifiers) }
                 }
             }
             if selectedOnly {
@@ -262,6 +270,7 @@ struct SourceFolderPage: View {
                 songs: model.songs(atPath: selection.file.entry.path),
                 folderQueue: folderQueue(),
                 isInScanScope: scope.isScanned,
+                isExcluded: isExcluded(selection.folder.path, ancestors: selection.folder.ancestors),
                 canMove: canMutateFolders,
                 onChanged: { fileDidChange() },
                 onDeleted: { name in
@@ -395,10 +404,11 @@ struct SourceFolderPage: View {
         let childScope = SourceFolderScope.resolve(path: child.path, ancestors: child.ancestors, source: current)
         let count = countsFolders ? model.folderCount(folder.path) : nil
         let folderTag = localFolderTag(path: child.path, ancestors: child.ancestors)
+        let isExcluded = isExcluded(child.path, ancestors: child.ancestors)
         return HStack(spacing: 8) {
             Button { openedFolder = child } label: {
-                SourceFolderRow(name: folder.name, songCount: count, scope: childScope,
-                                showsOutside: countsFolders, showsChevron: folderTag == nil)
+                SourceFolderRow(name: folder.name, songCount: count, scope: childScope, showsOutside: countsFolders,
+                                showsChevron: folderTag == nil, isExcluded: isExcluded && folderTag == nil)
             }
             .buttonStyle(.plain)
             if let folderTag {
@@ -413,8 +423,8 @@ struct SourceFolderPage: View {
                 FolderScanMenuItems { scanHere(child, mode: $0) }
                     .disabled(!current.isEnabled || scanService.scanningSourceIDs.contains(current.id))
             }
-            if let count, count > 0 {
-                Button { playFolder(child.path) } label: { Label("source_files_play_folder", systemImage: "play") }
+            if (count ?? 0) > 0 || (isExcluded && countsFolders) {
+                Button { playFolder(child.path, isExcluded: isExcluded) } label: { Label("source_files_play_folder", systemImage: "play") }
             }
             if current.type.itemPathsCarryFileNames {
                 Button { copyPath(folder.path) } label: { Label("source_files_copy_path", systemImage: "doc.on.doc") }
@@ -440,7 +450,7 @@ struct SourceFolderPage: View {
             SourceAudioFileRow(
                 file: file,
                 songs: songs,
-                showsNotInLibrary: tracksLibraryState && scope.isScanned && songs.isEmpty && model.isLoaded
+                showsNotInLibrary: tracksLibraryState && scope.isScanned && songs.isEmpty && model.isLoaded && !isExcludedHere
             )
         }
         .buttonStyle(.plain)
@@ -556,6 +566,7 @@ struct SourceFolderPage: View {
     private func selectedDirectoryRow(_ path: String) -> some View {
         let target = selectedDirectoryLocation(path)
         let count = countsFolders ? model.folderCount(path) : nil
+        let isExcluded = isExcluded(path, ancestors: target.ancestors)
         return Button {
             openedFolder = target
         } label: {
@@ -564,7 +575,8 @@ struct SourceFolderPage: View {
                 songCount: count,
                 scope: .included,
                 showsOutside: false,
-                detail: selectedDirectoryDetail(path)
+                detail: selectedDirectoryDetail(path),
+                isExcluded: isExcluded
             )
         }
         .buttonStyle(.plain)
@@ -573,8 +585,8 @@ struct SourceFolderPage: View {
                 FolderScanMenuItems { scanHere(target, mode: $0) }
                     .disabled(!current.isEnabled || scanService.scanningSourceIDs.contains(current.id))
             }
-            if let count, count > 0 {
-                Button { playFolder(path) } label: {
+            if (count ?? 0) > 0 || (isExcluded && countsFolders) {
+                Button { playFolder(path, isExcluded: isExcluded) } label: {
                     Label("source_files_play_folder", systemImage: "play")
                 }
             }
@@ -974,10 +986,10 @@ struct SourceFolderPage: View {
         Task { await player.play(queue: queue, startingAt: start ?? 0, startsAtChosenSong: true) }
     }
 
-    private func playFolder(_ path: String) {
+    private func playFolder(_ path: String, isExcluded: Bool) {
         // 模型不在内存里时队列从目录按同一个先后取,答不了不放(U12)。
         Task {
-            guard let queue = await model.queue(underFolder: path, library: library), !queue.isEmpty else { return }
+            guard let queue = await model.queue(underFolder: path, isExcluded: isExcluded, library: library), !queue.isEmpty else { return }
             await player.play(queue: queue, startingAt: 0)
         }
     }
@@ -1040,117 +1052,6 @@ private struct SourceFilesRootHeader: View {
 }
 
 // MARK: - 行
-
-private struct SourceFolderRow: View {
-    let name: String
-    let songCount: Int?
-    let scope: SourceFolderScope
-    /// 按 ID 寻址的源认不出子目录在不在范围里,不写「不扫描」。
-    let showsOutside: Bool
-    /// 根页「音乐目录」里写上完整路径,同名的目录分得开。
-    var detail: String?
-    var showsChevron = true
-
-    var body: some View {
-        HStack(spacing: 12) {
-            DirectoryFolderTile(
-                icon: "folder.fill",
-                tint: scope.isScanned || scope == .containsSelections ? .blue : .gray
-            )
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let detail {
-                    Text(verbatim: detail)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            Spacer(minLength: 8)
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-        }
-        .contentShape(Rectangle())
-    }
-
-    private var subtitle: String? {
-        if let songCount, songCount > 0 {
-            return String(format: String(localized: "source_files_folder_count_format"), songCount)
-        }
-        if scope == .outside, showsOutside {
-            return String(localized: "source_files_folder_outside")
-        }
-        return nil
-    }
-}
-
-private struct SourceAudioFileRow: View {
-    let file: SourceFileBrowserPolicy.AudioFile
-    let songs: [Song] // crash-pattern: allow library-array-property bounded tracks belonging to a single source audio file
-    let showsNotInLibrary: Bool
-
-    @Environment(SourceManager.self) private var sourceManager
-
-    var body: some View {
-        HStack(spacing: 12) {
-            SourceFormatTile(file: file)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(file.entry.name)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                HStack(spacing: 6) {
-                    if showsNotInLibrary {
-                        Text("source_files_not_in_library")
-                            .foregroundStyle(.orange)
-                    } else if let detail {
-                        Text(detail)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let lyrics = file.lyrics.first {
-                        Text((lyrics.name as NSString).pathExtension.uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                    }
-                }
-                .font(.caption)
-                .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if let song = songs.first, song.sourceID != AppleMusicLibraryService.systemSourceID {
-                OfflineAudioStatusBadge(snapshot: sourceManager.offlineAudioSnapshotEntry(for: song).snapshot)
-            }
-        }
-        .contentShape(Rectangle())
-    }
-
-    private var detail: String? {
-        var parts: [String] = []
-        if songs.count > 1 {
-            parts.append(String(format: String(localized: "source_files_cue_songs_format"), songs.count))
-        } else if let song = songs.first {
-            if let quality = SourceFileQualityText.make(for: song) { parts.append(quality) }
-        }
-        if file.entry.size > 0 {
-            parts.append(SourceByteText.string(file.entry.size))
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-}
 
 /// 文件行开头的格式小方块:无损偏青、有损偏灰。
 struct SourceFormatTile: View {

@@ -5,6 +5,7 @@ import PrimuseKit
 /// 按批物化(每批至多物化上限那么多),每批交给模型在内存里时的同一个计算(`computeRemainingCounts`,同一套判断、同一种
 /// 展示行),账从记账存储按块取(同它在内存里那条路);有声与本机播客从目录的类别列认(同不装模型的启动)。展示行按批接起来
 /// 就是库内顺序,与模型在内存里时一行不差;这个源的待办计数(页面头上那几个数)同一遍数出来。
+/// 标成「不放进资料库」的文件夹里的不列:补读也不读它们。
 /// 列出来的歌能不能「重读标签」也在这一遍里定下(同 `canRereadTags(songID:expectedSourceID:)`),行上不再逐首点查。
 /// 目录读不了、读失败、取消时 nil:答不了,页面留着上一份或占用模型,不当成「没有待办」。
 extension MetadataBackfillService {
@@ -55,7 +56,7 @@ extension MetadataBackfillService {
                     }
                     batch.removeAll(keepingCapacity: true)
                 }
-                try catalog.forEachSong(.source(sourceID)) { _, song in
+                try catalog.forEachSong(catalog.everythingListed(sourceID: sourceID)) { _, song in
                     guard !cancellation.isCancelled else { return false }
                     batch.append(song)
                     if batch.count >= batchSize { try flush() }

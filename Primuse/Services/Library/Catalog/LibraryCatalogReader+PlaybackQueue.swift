@@ -46,15 +46,18 @@ enum CatalogLibraryQueuePlan: Sendable {
 /// 播放队列和续播在主线程外按需读取歌曲。
 extension LibraryCatalogReader {
     /// 按 id 批量取成字典(超过 `LibraryScale.maxMaterializedRows` 的分批取)。结果以 `ids` 为界:
-    /// 队列窗口、恢复的会话、续接的一批。
+    /// 队列窗口、恢复的会话、续接的一批。`includesExcluded`:标成「不放进资料库」的文件夹里的也给(已经排在队列里的)。
     func songsByID(
         _ ids: some Collection<String>,
         visibility: LibraryCatalogVisibility,
-        playableOnly: Bool = false
+        playableOnly: Bool = false,
+        includesExcluded: Bool = false
     ) async throws -> [String: Song] {
         let unique = Array(Set(ids))
         guard !unique.isEmpty else { return [:] }
-        let scope = LibrarySongScope(includesDisabledSources: visibility.includesDisabledSources, playableOnly: playableOnly)
+        let scope = LibrarySongScope(
+            includesDisabledSources: visibility.includesDisabledSources, playableOnly: playableOnly, includesExcluded: includesExcluded
+        )
         return try await read { catalog in
             try Self.songsByID(unique, scope: scope, in: catalog)
         }
@@ -78,10 +81,11 @@ extension LibraryCatalogReader {
     func orderedSongs(
         ids: [String],
         visibility: LibraryCatalogVisibility,
-        playableOnly: Bool = false
+        playableOnly: Bool = false,
+        includesExcluded: Bool = false
     ) async throws -> [Song] {
         guard !ids.isEmpty else { return [] }
-        let byID = try await songsByID(ids, visibility: visibility, playableOnly: playableOnly)
+        let byID = try await songsByID(ids, visibility: visibility, playableOnly: playableOnly, includesExcluded: includesExcluded)
         return ids.compactMap { byID[$0] }
     }
 
@@ -230,11 +234,11 @@ extension LibraryCatalogReader {
     }
 
     /// 沉浸播放页的封面墙样本,与 `ImmersivePlayerView.refreshGallerySongs` 的内存路径同一套取法:
-    /// 整库(含停用源)按库内顺序,从当前这首的 id 算出的起点按固定步长跳着看,收有封面的;
+    /// 整库(含停用源,不含「不放进资料库」的)按库内顺序,从当前这首的 id 算出的起点按固定步长跳着看,收有封面的;
     /// 不够时从头按顺序补(最多看前两万首)。只物化落点上的歌,至多几千首,分批取。
     func immersiveGallerySample(limit maxCount: Int, currentID: String?) async throws -> [Song] {
         try await read { catalog in
-            let rowids = try catalog.rowList(.everything).rowids
+            let rowids = try catalog.rowList(catalog.everythingListed()).rowids
             let total = rowids.count
             guard total > 0, maxCount > 0 else { return [] }
             let limit = min(maxCount, total)

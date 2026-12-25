@@ -2598,16 +2598,16 @@ struct ListeningKindMoveButtons: View {
         }
     }
 
-    /// 当前分类以外的几项, 顺序固定。
+    /// 当前分类以外的几项, 顺序固定。「不放进资料库」只标在文件夹上, 单曲有「从资料库移除」。
     static func targets(from current: ListeningContentKind?, separatesAmbient: Bool = true) -> [ListeningContentKind] {
-        ListeningContentKind.allCases.filter { $0 != current && ($0 != .ambient || separatesAmbient) }
+        ListeningContentKind.allCases.filter { $0 != current && $0 != .excluded && ($0 != .ambient || separatesAmbient) }
     }
 
     @MainActor
     static func label(for kind: ListeningContentKind) -> (title: String, systemImage: String) {
         // 三条分支各写各的 key: 拼出来的键提取不到, 会以键名原样上屏。
         switch kind {
-        case .music:
+        case .music, .excluded:
             (String(localized: "mark_as_music"), "music.note")
         case .spokenWord:
             (String(localized: "mark_as_spoken_word"), "books.vertical")

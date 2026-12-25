@@ -419,7 +419,7 @@ enum ServerPlaylistMirror {
         let remainingMirrors = library.allPlaylists.filter { $0.id.hasPrefix(prefix) }
         let remainingIDs = Set(remainingMirrors.filter { !$0.isDeleted }.map(\.id))
         let visibleIDs: Set<String>
-        if source.type != .appleMusic, library.disabledSourceIDs.isEmpty {
+        if source.type != .appleMusic, !library.hidesSomePlaylists {
             visibleIDs = remainingIDs.subtracting(suppressedIDs)
         } else {
             visibleIDs = Set(library.listedPlaylists(hidingBySource: library.playlistIDsHiddenByDisabledSources()).map(\.id)).intersection(remainingIDs)

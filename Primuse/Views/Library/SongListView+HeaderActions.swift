@@ -60,9 +60,9 @@ enum SongListHeaderSongs {
         }.value
         switch fetched {
         case .success(let songs?):
-            let disabled = library.disabledPlaybackSourceIDs
+            let visibility = library.songVisibility
             return songs.compactMap { song in
-                guard !disabled.contains(song.sourceID), !playableOnly || song.isPlayable else { return nil }
+                guard visibility.shows(song), !playableOnly || song.isPlayable else { return nil }
                 return library.admittedOutsideTheModel(song)
             }
         case .success(nil):

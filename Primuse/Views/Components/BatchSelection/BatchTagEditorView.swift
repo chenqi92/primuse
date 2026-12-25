@@ -21,14 +21,14 @@ extension BatchSongSelection {
         let year = Calendar.current.component(.year, from: Date())
         let limit = LibraryScale.maxMaterializedRows
         return try? await reader.read { catalog -> BatchSongSelection in
-            let total = try catalog.songCount(.everything)
+            let scope = try catalog.everythingListed(), total = try catalog.songCount(scope)
             if total <= limit {
                 var all: [Song] = []; all.reserveCapacity(total)
-                try catalog.forEachSong(.everything) { _, song in all.append(song); return true }
+                try catalog.forEachSong(scope) { _, song in all.append(song); return true }
                 return BatchSongSelection(songs: all)
             }
             var flagged: [Song] = []
-            try catalog.forEachSong(.everything) { _, song in
+            try catalog.forEachSong(scope) { _, song in
                 let c = BatchTagEditService.cleanupSong(song)
                 if TagCleanupPolicy.needsAttention(c) || !TagCleanupPolicy.proposals(for: [c], currentYear: year).isEmpty {
                     flagged.append(song)

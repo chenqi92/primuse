@@ -194,17 +194,20 @@ extension PlayHistoryStore {
                 songID: entry.songID, sourceID: entry.sourceID, spokenWordSongIDs: []
             )
             if identity != .music { return identity }
+            let content = recoveredContent[entry.songID] ?? entry.content
+            let recorded: ListeningSpace? = content.map { $0.kind == .ambient && !inputs.separatesAmbient ? .music : $0.kind }
             if let song = librarySong(id: entry.songID) {
-                return space(inputs.kind(of: song))
+                let kind = inputs.kind(of: song)
+                // 文件夹后来标成了「不放进资料库」:听过的照旧算记录里的那一类,没记的照它本来是什么算。
+                return kind == .excluded ? recorded ?? space(inputs.listeningKind(of: song)) : space(kind)
             }
             if let kind = inputs.overrides[entry.songID] { return space(kind) }
-            let content = recoveredContent[entry.songID] ?? entry.content
             if let kind = inputs.folderRules.kind(sourceID: content?.sourceID ?? entry.sourceID,
                                                   filePath: content?.filePath ?? "",
-                                                  serverLibraryID: content?.serverLibraryID) {
+                                                  serverLibraryID: content?.serverLibraryID), kind != .excluded {
                 return space(kind)
             }
-            if let content { return content.kind == .ambient && !inputs.separatesAmbient ? .music : content.kind }
+            if let recorded { return recorded }
             if legacySpokenWordIDs.contains(entry.songID) { return .spokenWord }
             return legacyAmbientIDs.contains(entry.songID) ? .ambient : .music
         }
@@ -247,7 +250,7 @@ extension PlayHistoryStore {
                 guard wantedTitles.contains(song.title.trimmingCharacters(in: .whitespacesAndNewlines)),
                       let key = key(title: song.title, artist: song.artistName, album: song.albumTitle),
                       wanted.contains(key) else { return true }
-                let kind = space(inputs.kind(of: song))
+                let kind = space(inputs.listeningKind(of: song))
                 if let previous = matches[key], previous.kind != kind { ambiguous.insert(key) }
                 matches[key] = Content(kind: kind, filePath: song.filePath, genre: song.genre,
                                        serverLibraryID: song.serverLibraryID, sourceID: song.sourceID)

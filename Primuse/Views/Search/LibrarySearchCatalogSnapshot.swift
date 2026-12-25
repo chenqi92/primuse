@@ -28,8 +28,9 @@ enum LibrarySearchCatalogSnapshot {
         let searchesMetadata = wantsAlbums || matchKinds.contains(.metadata) || matchKinds.contains(.fuzzy)
         let scansMetadata = searchesMetadata && trimmed.count < 3 && containsHan(trimmed)
         let scansPaths = matchKinds.contains(.path) && trimmed.count < 3 && songLimit > 0
+        let hidden = try await hiddenSongIDs(in: reader)
         guard !trimmed.isEmpty, scansMetadata || scansPaths else {
-            return LibrarySearchSongSnapshot(sourceTypes: sourceTypes) { ids in
+            var snapshot = LibrarySearchSongSnapshot(sourceTypes: sourceTypes) { ids in
                 do {
                     let songs = try await reader.songsChunked(ids: Array(ids), scope: scope)
                     return Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -40,6 +41,8 @@ enum LibrarySearchCatalogSnapshot {
                     return [:]
                 }
             }
+            snapshot.hiddenSongIDs = hidden
+            return snapshot
         }
 
         let limit = songLimit * 2
@@ -89,10 +92,19 @@ enum LibrarySearchCatalogSnapshot {
         }
         let catalog = try await reader.catalogHandle()
         let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return LibrarySearchSongSnapshot(candidates, sourceTypes: sourceTypes) { id in
+        var snapshot = LibrarySearchSongSnapshot(candidates, sourceTypes: sourceTypes) { id in
             if let song = byID[id] { return song }
             return try? catalog.songs(ids: [id], scope: scope).first
         }
+        snapshot.hiddenSongIDs = hidden
+        return snapshot
+    }
+
+    /// 曲库里有标成「不放进资料库」的歌时,给出「这些 id 里哪些是」的问法;没有时 nil,搜索与从前一样。
+    private static func hiddenSongIDs(in reader: LibraryCatalogReader) async throws -> (@Sendable ([String]) -> Set<String>)? {
+        let catalog = try await reader.catalogHandle()
+        guard try await reader.read({ try $0.hasExcludedSongs() }) else { return nil }
+        return { ids in (try? catalog.excludedSongIDs(among: ids)) ?? [] }
     }
 
     // MARK: - Mirrors of the private helpers in `LibrarySearchIndex` (MusicLibrary.swift)

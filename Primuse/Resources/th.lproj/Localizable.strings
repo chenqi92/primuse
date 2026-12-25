@@ -5801,7 +5801,10 @@
 "tv_spoken_word_rate_unavailable" = "ขณะเล่นผ่านอุปกรณ์อื่น (เช่น AirPlay) จะเล่นได้เฉพาะความเร็วปกติ";
 "stats_spoken_word_time" = "เวลาฟังหนังสือเสียง";
 "directory_tag_menu_title" = "เนื้อหาในโฟลเดอร์นี้";
-"directory_tag_hint" = "แตะป้ายข้างโฟลเดอร์ที่เลือกแล้วเลือก หนังสือเสียง เพื่อให้เนื้อหาในโฟลเดอร์ไปอยู่บนชั้นหนังสือเสียงแทนที่จะปนกับเพลง โฟลเดอร์ย่อยจะตามโฟลเดอร์ด้านบน และเปลี่ยนแยกเองได้";
+"directory_tag_hint" = "แตะป้ายข้างโฟลเดอร์ที่เลือกแล้วเลือก หนังสือเสียง เพื่อให้เนื้อหาในโฟลเดอร์ไปอยู่บนชั้นหนังสือเสียงแทนที่จะปนกับเพลง โฟลเดอร์ย่อยจะตามโฟลเดอร์ด้านบน และเปลี่ยนแยกเองได้ เลือก ไม่รวมในคลัง เพื่อไม่ให้โฟลเดอร์แสดงในคลัง โดยไฟล์ยังอยู่ที่เดิม";
+"directory_tag_excluded" = "ไม่รวมในคลัง";
+"directory_tag_excluded_caption" = "ไม่แสดงในคลัง และไม่ลบไฟล์";
+"directory_tag_excluded_drive_caption" = "เมื่อสแกนเสร็จจะไม่แสดงในคลัง และไม่ลบไฟล์";
 "directory_tag_follows_format" = "ตาม “%@”";
 "directory_tag_follows_parent" = "ตามโฟลเดอร์ด้านบน";
 "home_filter_clear_hint" = "แตะอีกครั้งเพื่อแสดงทั้งหมด";
@@ -8078,6 +8081,8 @@
 "source_files_folder_count_format" = "มีในคลัง %d เพลง";
 "source_files_folder_outside" = "ไม่สแกน";
 "source_files_not_in_library" = "ยังไม่อยู่ในคลัง";
+"source_files_excluded_hint" = "โฟลเดอร์นี้ไม่แสดงในคลัง แต่ยังเล่นไฟล์จากหน้านี้ได้ เปลี่ยนป้ายของโฟลเดอร์แล้วเพลงจะกลับมาพร้อมเพลย์ลิสต์และเพลงที่ชอบ";
+"source_files_excluded_drive_hint" = "เพลงที่พบที่นี่ระหว่างสแกนจะถูกซ่อนเมื่อสแกนเสร็จ";
 "source_files_cue_songs_format" = "%d เพลง";
 "source_files_other_files_format" = "ไฟล์อื่นอีก %d ไฟล์";
 "source_files_empty" = "โฟลเดอร์นี้ว่างเปล่า";
@@ -8089,6 +8094,7 @@
 "source_file_in_library" = "อยู่ในคลังเพลง";
 "source_file_in_library_count_format" = "อยู่ในคลังเพลง · %d เพลง";
 "source_file_not_in_library_hint" = "ไฟล์นี้ยังไม่อยู่ในคลัง สแกนโฟลเดอร์นี้หนึ่งครั้งแล้วจะปรากฏ";
+"source_file_not_scanned_hint" = "ไฟล์นี้ยังไม่ได้สแกน สแกนโฟลเดอร์นี้หนึ่งครั้งเพื่อเปลี่ยนชื่อหรือแก้ไขแท็ก";
 "source_file_outside_scope_hint" = "โฟลเดอร์นี้อยู่นอกขอบเขตการสแกน เลือกโฟลเดอร์นี้ใน “จัดการไดเรกทอรี” ก่อน";
 "source_file_scan_folder" = "สแกนโฟลเดอร์นี้";
 "source_file_path" = "พาธ";

@@ -233,7 +233,7 @@ extension MusicLibrary {
     func visibleMusicScrapeIDs(beside checkpointURL: URL) async -> ScrapeIDList? {
         guard let lookup = authoritativeCatalogLookup ?? rangeLookupOutsideTheModel else { return nil }
         let pending = lookup.pendingWrites.pendingLookups()
-        let disabled = disabledPlaybackSourceIDs
+        let visibility = songVisibility
         let inlineLimit = Self.scrapeBatchSize
         let all: ScrapeIDList
         do {
@@ -253,7 +253,7 @@ extension MusicLibrary {
                     case .renamed:
                         if handedOutRenames.insert(id).inserted { try writer.append(id) }
                     case .present(let newer):
-                        if !disabled.contains(newer.sourceID) { try writer.append(id) }
+                        if visibility.shows(newer) { try writer.append(id) }
                     case .deleted:
                         if let newID = renamed[id], handedOutRenames.insert(newID).inserted { try writer.append(newID) }
                     }

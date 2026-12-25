@@ -26,7 +26,7 @@ extension MusicLibrary {
         return ServerSyncReadToken(
             pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence, catalog: ObjectIdentifier(catalog),
             spell: statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
-                + statistics.groupingRebuilds + statistics.failures,
+                + statistics.regroupings + statistics.failures,
             exclusions: deviceLocalExclusionRevision
         )
     }

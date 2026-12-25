@@ -328,9 +328,9 @@ extension AppServices {
             host.flushAuthoritativeWritesBriefly()
             if let catalog = host.mirror.caughtUpCatalog,
                let fetched = try? catalog.readingOneVersion({ try Self.materializeShowSongs(showID: showID, in: $0) }).value {
-                let disabled = library.disabledPlaybackSourceIDs
+                let visibility = library.songVisibility
                 songs = fetched.compactMap { song in
-                    guard !disabled.contains(song.sourceID), song.isPlayable else { return nil }
+                    guard visibility.shows(song), song.isPlayable else { return nil }
                     return library.admittedOutsideTheModel(song)
                 }
             }
@@ -438,9 +438,9 @@ extension AppServices {
             plog("🎙️ Siri podcast show plan: catalog read failed (\(error))")
             return .unavailable
         }
-        let disabled = library.disabledPlaybackSourceIDs
+        let visibility = library.songVisibility
         let songs = rawSongs.compactMap { song -> Song? in
-            guard !disabled.contains(song.sourceID), song.isPlayable else { return nil }
+            guard visibility.shows(song), song.isPlayable else { return nil }
             return library.admittedOutsideTheModel(song)
         }
         return .answered(makeLibraryPodcastPlan(
@@ -486,10 +486,10 @@ extension AppServices {
             plog("🎙️ Siri in-progress podcast: catalog read failed (\(error))")
             return .unavailable
         }
-        let disabled = library.disabledPlaybackSourceIDs
+        let visibility = library.songVisibility
         for candidate in resolvedCandidates {
             let admitted = candidate.songs.compactMap { song -> Song? in
-                guard !disabled.contains(song.sourceID), song.isPlayable else { return nil }
+                guard visibility.shows(song), song.isPlayable else { return nil }
                 return library.admittedOutsideTheModel(song)
             }
             guard admitted.contains(where: { $0.id == candidate.episodeID }) else { continue }

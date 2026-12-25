@@ -3,30 +3,35 @@ import GRDB
 
 /// 查询范围:内容类别、单个音乐源、是否含停用源、只要可播放、只要已下载。
 public struct LibrarySongScope: Sendable, Hashable {
-    /// nil 表示所有类别。
+    /// nil 表示所有类别(标成「不放进资料库」的除外,见 `includesExcluded`)。
     public var kinds: Set<LibraryCatalogContentKind>?
     public var sourceID: String?
     public var includesDisabledSources: Bool
     public var playableOnly: Bool
     public var downloadedOnly: Bool
+    /// 不限类别时,连标成「不放进资料库」的文件夹里的歌一起给:音乐源的文件页、绑在文件夹上的歌单要它们。
+    /// 含停用源的范围(扫描、同步、备份、按 id 找歌)本来就一首不少,不看这一项。
+    public var includesExcluded: Bool
 
     public init(
         kinds: Set<LibraryCatalogContentKind>? = nil,
         sourceID: String? = nil,
         includesDisabledSources: Bool = false,
         playableOnly: Bool = false,
-        downloadedOnly: Bool = false
+        downloadedOnly: Bool = false,
+        includesExcluded: Bool = false
     ) {
         self.kinds = kinds
         self.sourceID = sourceID
         self.includesDisabledSources = includesDisabledSources
         self.playableOnly = playableOnly
         self.downloadedOnly = downloadedOnly
+        self.includesExcluded = includesExcluded
     }
 
-    /// 整库,含停用源(历史记录按 id 找歌用)。
+    /// 整库,含停用源与标成「不放进资料库」的(历史记录按 id 找歌用)。
     public static let everything = LibrarySongScope(includesDisabledSources: true)
-    /// 已启用源里的全部歌曲。
+    /// 资料库里看得见的全部歌曲:已启用源里的,去掉标成「不放进资料库」的。
     public static let visible = LibrarySongScope()
     /// 已启用源里的音乐(歌曲列表的默认范围)。
     public static let visibleMusic = LibrarySongScope(kinds: [.music])
@@ -63,6 +68,9 @@ public struct LibrarySongScope: Sendable, Hashable {
         }
         if !includesDisabledSources {
             terms.append("\(sourceColumn) NOT IN (SELECT key FROM source WHERE enabled = 0)")
+        }
+        if kinds == nil, !includesDisabledSources, !includesExcluded, try LibraryCatalog.hasExcludedSongs(in: db) {
+            terms.append(LibraryCatalog.shownSongTerm)
         }
         if playableOnly {
             terms.append("(s.flags & \(LibraryCatalogSongFlags.playable)) != 0")

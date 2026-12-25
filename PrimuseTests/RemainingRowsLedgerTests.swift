@@ -42,6 +42,8 @@ final class RemainingRowsLedgerTests: XCTestCase {
         var waitsForWiFi = false
         var spokenWord: Set<String> = []
         var excluded: Set<String> = []
+        /// 「不放进资料库」的文件夹标签(#651)。
+        var hiddenFolders: SpokenWordFolderRules?
         var pending: [String: LibrarySongOverlay.Lookup] = [:]
 
         init(at folder: URL) async throws {
@@ -80,7 +82,7 @@ final class RemainingRowsLedgerTests: XCTestCase {
                 sourceIDs: sources, bareOnlySourceIDs: bareOnly, containerCodecOnlySourceIDs: codecOnly, songs: [],
                 disabledSourceIDs: disabled, maintenance: store, sourceTransientFailureCounts: failures,
                 isWaitingForWiFi: waitsForWiFi, spokenWordSongIDs: spokenWord, displaySourceID: nil,
-                catalog: Service.CatalogRemainingCountsSource(catalog: catalog, pending: pending) { !hidden.contains($0.id) },
+                catalog: Service.CatalogRemainingCountsSource(catalog: catalog, pending: pending, hiddenFolders: hiddenFolders) { !hidden.contains($0.id) },
                 requiresCatalog: true, tracking: tracked ? tracking : nil
             )
         }
@@ -147,6 +149,41 @@ final class RemainingRowsLedgerTests: XCTestCase {
     }
 
     // MARK: - Same numbers as a full count
+
+    /// 标成「不放进资料库」的文件夹不计数;账照样把里面的行判过,改回来时不用把整库重看一遍。
+    func testAFolderKeptOutOfTheLibraryIsNotCountedAndComesBackWithoutAFullRead() async throws {
+        let bench = try await Bench(at: root)
+        let drive = LibraryFolderSourceDescriptor(source: MusicSource(id: "drive", name: "Drive", type: .smb))
+        func rules(_ tags: [String: [String: ListeningContentKind]]) -> LibraryGroupingConfiguration {
+            .init(classification: .init(folderRules: SpokenWordFolderRules(folderTags: tags, sources: [drive])))
+        }
+        func row(_ id: String, _ folder: String) -> Song {
+            Song(id: id, title: "Lantern \(id)", fileFormat: .flac, filePath: "\(folder)/\(id).flac", sourceID: "drive")
+        }
+        let samples = ["drive": ["/Samples": ListeningContentKind.excluded]]
+        try bench.catalog.setGroupingConfiguration(rules(samples))
+        bench.hiddenFolders = SpokenWordFolderRules(folderTags: samples, sources: [drive])
+        _ = try bench.catalog.apply(upserts: [row("a", "/Music"), row("b", "/Samples"), row("c", "/Samples")])
+
+        let hidden = await bench.count()
+        assertSame(hidden, bench.countWhole(), "with the folder left out")
+        XCTAssertEqual(hidden.remainingTotal, 1, "only the song outside the folder waits to be read")
+        XCTAssertEqual(bench.tracking.ledger?.rowCount, 3, "the rows inside are judged all the same")
+
+        _ = try bench.catalog.apply(upserts: [row("d", "/Samples")])
+        bench.pending = ["e": .present(row("e", "/Samples")), "f": .present(row("f", "/Music"))]
+        let added = await bench.count()
+        assertSame(added, bench.countWhole(), inOrder: false, "a new song inside and two still on their way")
+        XCTAssertEqual(added.remainingTotal, 2)
+        bench.pending = [:]
+
+        XCTAssertEqual(try bench.catalog.reclassifyTaggedFolders(to: rules([:])), 3)
+        bench.hiddenFolders = nil
+        let shown = await bench.count()
+        assertSame(shown, bench.countWhole(), inOrder: false, "the folder is back")
+        XCTAssertEqual(shown.remainingTotal, 4)
+        XCTAssertFalse(bench.tracking.readWholeLibrary, "nothing is looked through again")
+    }
 
     /// 一步改一样,每一步之后接着账数与从头数比。
     func testEveryKindOfChangeGivesTheNumbersOfAFullCount() async throws {

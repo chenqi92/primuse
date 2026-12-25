@@ -240,7 +240,6 @@ extension MusicLibrary {
         host.flushAuthoritativeWritesSync()
         let coarseKeys = Set(removed.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
         guard !coarseKeys.isEmpty else { return [:] }
-        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
         let subjects = removed.map { PlaylistEntryMatcher.subject(of: $0) }
         do {
             guard let candidatesWithRowid = try lookup.catalog.readingOneVersion({ version in
@@ -252,17 +251,9 @@ extension MusicLibrary {
                 )
             }).value else { return nil }
             let candidates = candidatesWithRowid.map(\.song).filter {
-                !removedIDs.contains($0.id) && !disabled.contains($0.sourceID) && admittedOutsideTheModel($0) != nil
+                !removedIDs.contains($0.id) && admittedOutsideTheModel($0) != nil
             }
-            guard !candidates.isEmpty else { return [:] }
-            let matcher = PlaylistEntryMatcher(songs: candidates)
-            var result: [String: String] = [:]
-            for song in removed {
-                if let best = matcher.match(PlaylistEntryMatcher.subject(of: song)).best {
-                    result[song.id] = best.id
-                }
-            }
-            return result
+            return Self.siblingReplacements(for: removed, among: candidates, visibility: songVisibility)
         } catch {
             noteCatalogByIDReadFailure(error)
             return nil
@@ -482,7 +473,6 @@ extension MusicLibrary {
         let playlistReferencedSongs = removal.referencedSongs.filter { playlistReferencedIDs.contains($0.id) }
         var replacements: [String: String] = [:]
         if !playlistReferencedSongs.isEmpty, let catalog = host.mirror.caughtUpCatalog {
-            let disabled = disabledSourceIDs
             let subjects = playlistReferencedSongs.map { PlaylistEntryMatcher.subject(of: $0) }
             if let found = try? catalog.readingOneVersion({ version in
                 try version.siblingCandidates(
@@ -491,17 +481,11 @@ extension MusicLibrary {
                 )
             }).value {
                 let candidates = found.map(\.song).filter {
-                    !removal.removedSongIDs.contains($0.id) && !disabled.contains($0.sourceID)
-                        && admittedOutsideTheModel($0) != nil
+                    !removal.removedSongIDs.contains($0.id) && admittedOutsideTheModel($0) != nil
                 }
-                if !candidates.isEmpty {
-                    let matcher = PlaylistEntryMatcher(songs: candidates)
-                    for song in playlistReferencedSongs {
-                        if let best = matcher.match(PlaylistEntryMatcher.subject(of: song)).best {
-                            replacements[song.id] = best.id
-                        }
-                    }
-                }
+                replacements = Self.siblingReplacements(
+                    for: playlistReferencedSongs, among: candidates, visibility: songVisibility
+                )
             }
         }
 
@@ -686,6 +670,7 @@ extension MusicLibrary {
         catalogCollectionLookups = CatalogCollectionLookups()
         // 等启动发布把这一轮的分类和源数一起读完，期间收到的变更由读前、读后版本校验处理。
         if isPreparing, change != nil { return }
+        refreshIfShownExclusionsChanged()
         // 大库(账本里的总数过了物化上限)每个目录事件都在主线程上整表读两遍,扫描时两条读连接又常被占着:
         // 请求一次主线程外的重数,也不再为判断库的大小读 `count(*)`;小库照旧同步读。
         let isLarge = backgroundOnly || sourceCountLedgerIsLarge

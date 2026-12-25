@@ -5896,7 +5896,10 @@
 "tv_spoken_word_rate_unavailable" = "AirPlay などの外部デバイスで再生中は、標準速度でのみ再生できます。";
 "stats_spoken_word_time" = "オーディオブック再生時間";
 "directory_tag_menu_title" = "このフォルダの内容";
-"directory_tag_hint" = "選択したフォルダの横のタグをタップして「オーディオブック」を選ぶと、中身がミュージックではなくオーディオブックの棚に入ります。サブフォルダは上のフォルダに従い、個別に変更することもできます。";
+"directory_tag_hint" = "選択したフォルダの横のタグをタップして「オーディオブック」を選ぶと、中身がミュージックではなくオーディオブックの棚に入ります。サブフォルダは上のフォルダに従い、個別に変更することもできます。「ライブラリに入れない」を選ぶと、中の曲はライブラリに表示されず、ファイルは元の場所に残ります。";
+"directory_tag_excluded" = "ライブラリに入れない";
+"directory_tag_excluded_caption" = "曲はライブラリに表示されず、ファイルは残ります";
+"directory_tag_excluded_drive_caption" = "スキャンが終わると曲はライブラリに表示されなくなり、ファイルは残ります";
 "directory_tag_follows_format" = "「%@」に従う";
 "directory_tag_follows_parent" = "上のフォルダに従う";
 "home_filter_clear_hint" = "もう一度タップするとすべて表示します";
@@ -8173,6 +8176,8 @@
 "source_files_folder_count_format" = "ライブラリに %d 曲";
 "source_files_folder_outside" = "スキャン対象外";
 "source_files_not_in_library" = "まだライブラリにありません";
+"source_files_excluded_hint" = "このフォルダはライブラリに入れない設定です。ファイルはここで再生できます。フォルダのタグを変えると、曲がプレイリストや「好き」と一緒に戻ります。";
+"source_files_excluded_drive_hint" = "スキャン中にここで見つかった曲は、スキャンが終わるとライブラリから隠れます。";
 "source_files_cue_songs_format" = "%d 曲";
 "source_files_other_files_format" = "ほかに %d 個のファイル";
 "source_files_empty" = "このフォルダは空です";
@@ -8184,6 +8189,7 @@
 "source_file_in_library" = "ライブラリにあります";
 "source_file_in_library_count_format" = "ライブラリにあります · %d 曲";
 "source_file_not_in_library_hint" = "このファイルはまだライブラリにありません。このフォルダを一度スキャンすると追加されます。";
+"source_file_not_scanned_hint" = "このファイルはまだスキャンされていません。このフォルダを一度スキャンすると、名前やタグを変更できます。";
 "source_file_outside_scope_hint" = "このフォルダはスキャン対象外です。先に「ディレクトリを管理」で選択してください。";
 "source_file_scan_folder" = "このフォルダをスキャン";
 "source_file_path" = "パス";

@@ -1005,6 +1005,22 @@ def closure_as_lock_state(lines):
             yield line_of(text, found.start())
 
 
+RAW_STATEMENT_FILE = "PrimuseKit/Sources/PrimuseKit/Catalog/LibraryCatalogRawStatement.swift"
+
+
+@rule("raw-statement-handle",
+      "直接拿 `sqliteStatement` 去绑参数:GRDB 执行完不复位,别处写了一字不差的 SQL 时拿到的是同一条语句,系统自带的 SQLite "
+      "不会自动复位,绑参数报 21(误用),这一笔写入整个失败。用 `readyHandle`(先复位再给)",
+      "#651 给文件夹换标签的两句 SQL 和写歌的热路径撞上了:换过标签后,紧接着的一批曲库写入必定失败(2026-12-25,"
+      "`LibraryCatalogFolderTagKindsTests` 八个种子全部复现)",
+      paths=lambda path: product_code(path) and path != RAW_STATEMENT_FILE,
+      hints=("sqliteStatement",))
+def raw_statement_handle(lines):
+    for number, line in enumerate(code_only(lines), 1):
+        if re.search(r"\.sqliteStatement\b", line):
+            yield number
+
+
 LIBRARY_MODEL_PREFIX = "Primuse/Services/Library/"
 
 
@@ -2476,6 +2492,8 @@ SELF_TEST = [
                             "deinit {\n  sessionStorage?.invalidateAndCancel()\n}", False),
     ("lazy-self-in-deinit", "lazy var formatter: DateFormatter = {\n  DateFormatter()\n}()\n"
                             "deinit {\n  print(formatter)\n}", False),
+    ("raw-statement-handle", "let handle = statement.sqliteStatement\nsqlite3_bind_int64(handle, 1, rowid)", True),
+    ("raw-statement-handle", "let handle = statement.readyHandle\nsqlite3_bind_int64(handle, 1, rowid)", False),
     ("index-as-count", "buffer.removeFirst(range.upperBound)", True),
     ("index-as-count", "let head = data.prefix(match.lowerBound)", True),
     ("index-as-count", "buffer.removeSubrange(..<range.upperBound)", False),

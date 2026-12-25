@@ -40,6 +40,8 @@ public final class LibraryCatalog: @unchecked Sendable {
     let walkedRowCounts = OSAllocatedUnfairLock(initialState: LibraryCatalogWalkedRows())
     public var walkedRows: LibraryCatalogWalkedRows { walkedRowCounts.withLock { $0 } }
     let spokenWordTotalsMemo = OSAllocatedUnfairLock<SpokenWordTotalsMemo?>(initialState: nil)
+    /// 换了文件夹标签之后重判到哪儿了(`LibraryCatalog+FolderTagKinds.swift`)。
+    let folderTagProgress = OSAllocatedUnfairLock<FolderTagProgress?>(initialState: nil)
     private let groupingState = OSAllocatedUnfairLock(initialState: LibraryGroupingConfiguration())
     let writeWorkState = OSAllocatedUnfairLock(initialState: LibraryCatalogWriteWorkState())
     /// `bulkInsert` 跨批复用的整数引用与艺人解析结果(写事务串行,不会并发用)。

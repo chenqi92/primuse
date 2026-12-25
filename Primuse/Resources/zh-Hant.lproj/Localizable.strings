@@ -5872,7 +5872,10 @@
 "tv_spoken_word_rate_unavailable" = "透過 AirPlay 等外部裝置輸出時，只能以原速播放。";
 "stats_spoken_word_time" = "聽書時長";
 "directory_tag_menu_title" = "資料夾裡的內容";
-"directory_tag_hint" = "點一下已選資料夾旁的標籤改成「有聲書」，裡面的內容會放進有聲書架，不和音樂混在一起。子資料夾跟著上層走，也能單獨改。";
+"directory_tag_hint" = "點一下已選資料夾旁的標籤改成「有聲書」，裡面的內容會放進有聲書架，不和音樂混在一起。子資料夾跟著上層走，也能單獨改。選「不放進資料庫」，裡面的歌就不出現在資料庫裡，檔案還在原處。";
+"directory_tag_excluded" = "不放進資料庫";
+"directory_tag_excluded_caption" = "裡面的歌不出現在資料庫，檔案不刪";
+"directory_tag_excluded_drive_caption" = "掃描完成後，裡面的歌不出現在資料庫，檔案不刪";
 "directory_tag_follows_format" = "跟隨「%@」";
 "directory_tag_follows_parent" = "跟隨上層資料夾";
 "home_filter_clear_hint" = "再點一次回到全部";
@@ -8149,6 +8152,8 @@
 "source_files_folder_count_format" = "%d 首已入庫";
 "source_files_folder_outside" = "不掃描";
 "source_files_not_in_library" = "還沒入庫";
+"source_files_excluded_hint" = "這個資料夾標成了不放進資料庫，在這裡仍然可以播放。把標籤改回來，裡面的歌連同播放清單、喜歡和播放記錄都會回來。";
+"source_files_excluded_drive_hint" = "正在掃描時，這裡新找到的歌要等掃描完才會從資料庫裡隱藏。";
 "source_files_cue_songs_format" = "%d 首";
 "source_files_other_files_format" = "另有 %d 個其他檔案";
 "source_files_empty" = "這個資料夾是空的";
@@ -8160,6 +8165,7 @@
 "source_file_in_library" = "在曲庫中";
 "source_file_in_library_count_format" = "在曲庫中 · %d 首";
 "source_file_not_in_library_hint" = "這個檔案還沒入庫，掃描一次這個資料夾就會出現在曲庫裡。";
+"source_file_not_scanned_hint" = "這個檔案還沒掃描過，掃描一次這個資料夾就能改名、改標籤。";
 "source_file_outside_scope_hint" = "這個資料夾不在掃描範圍內，先在「管理目錄」裡勾選它。";
 "source_file_scan_folder" = "掃描此目錄";
 "source_file_path" = "路徑";

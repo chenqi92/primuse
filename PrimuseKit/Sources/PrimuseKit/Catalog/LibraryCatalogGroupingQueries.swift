@@ -117,9 +117,9 @@ extension LibraryCatalog {
                 SELECT a.key, a.id, a.title, a.artistID, a.artistName, a.year, a.genre, a.songCount, a.duration,
                        a.sourceID, a.sourceArtistNames,
                        (SELECT total(songCount) FROM albumSourceStat st
-                           WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL))),
+                           WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL))),
                        (SELECT total(duration) FROM albumSourceStat st
-                           WHERE st.albumKey = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL))), a.version
+                           WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL))), a.version
                 FROM album a WHERE a.key IN (\(Self.placeholders(chunk.count)))
                 """, arguments: StatementArguments(chunk.map(Int64.init)))
             for row in rows {
@@ -148,7 +148,7 @@ extension LibraryCatalog {
         try rowList(orderBy: "s.discKey, s.trackKey, s.title COLLATE \(LibraryCatalogSchema.localizedStandardCollation), s.id") { _ in
             ("""
              s.effectiveAlbumRef = (SELECT key FROM album WHERE id = ?)
-             \(musicOnly ? "AND s.kind = 0" : "")
+             AND \(musicOnly ? "s.kind = 0" : Self.shownSongTerm)
              AND s.sourceKey IN (\(Self.enabledSourcesSQL))
              """, [albumID])
         }
@@ -158,8 +158,8 @@ extension LibraryCatalog {
     public func preferredArtworkSongID(albumID: String) throws -> String? {
         try reader.read { db in
             try String.fetchOne(db, sql: """
-                SELECT id FROM song WHERE effectiveAlbumRef = (SELECT key FROM album WHERE id = ?)
-                AND sourceKey IN (\(Self.enabledSourcesSQL))
+                SELECT id FROM song s WHERE effectiveAlbumRef = (SELECT key FROM album WHERE id = ?)
+                AND \(Self.shownSongTerm) AND sourceKey IN (\(Self.enabledSourcesSQL))
                 ORDER BY \(Self.artworkFallbackOrder) LIMIT 1
                 """, arguments: [albumID])
         }
@@ -407,7 +407,7 @@ extension LibraryCatalog {
             for chunk in Self.chunks(of: ids) {
                 for row in try Row.fetchAll(db, sql: """
                     SELECT s.id, a.id FROM song s JOIN album a ON a.key = s.effectiveAlbumRef
-                    WHERE s.id IN (\(Self.placeholders(chunk.count))) AND +s.sourceKey IN (\(Self.enabledSourcesSQL))
+                    WHERE s.id IN (\(Self.placeholders(chunk.count))) AND \(Self.shownSongTerm) AND +s.sourceKey IN (\(Self.enabledSourcesSQL))
                     """, arguments: StatementArguments(Array(chunk))) {
                     result[row[0]] = row[1]
                 }
@@ -430,9 +430,9 @@ extension LibraryCatalog {
         let select = """
             SELECT a.key, a.id, a.releaseTitleFlags, a.songCount,
                    (SELECT max(st.releaseFlags & 1) | max(st.releaseFlags & 2) | max(st.releaseFlags & 4)
-                      FROM albumSourceStat st WHERE st.albumKey = a.key AND st.sourceKey IN (\(enabledSourcesSQL))),
+                      FROM albumSourceStat st WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(enabledSourcesSQL))),
                    (SELECT total(st.songCount) FROM albumSourceStat st
-                      WHERE st.albumKey = a.key AND st.sourceKey IN (\(enabledSourcesSQL)))
+                      WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(enabledSourcesSQL)))
             FROM album a
             """
         func visit(_ rows: RowCursor) throws {
@@ -494,7 +494,7 @@ extension LibraryCatalog {
             let rows = try Row.fetchAll(db, sql: """
                 SELECT a.key, a.id, a.name, a.albumCount, a.songCount, a.thumbnailPath,
                        (SELECT total(songCount) FROM artistSourceStat st
-                           WHERE st.artistRef = a.key AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
+                           WHERE st.artistRef = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
                 FROM artist a WHERE a.key IN (\(Self.placeholders(chunk.count)))
                 """, arguments: StatementArguments(chunk.map(Int64.init)))
             for row in rows {
@@ -529,7 +529,7 @@ extension LibraryCatalog {
             ("""
              s.rowid IN (SELECT songRowid FROM songArtistLookup
                  WHERE artistRef = (SELECT ref FROM artistRef WHERE id = ?))
-             \(musicOnly ? "AND s.kind = 0" : "")
+             AND \(musicOnly ? "s.kind = 0" : Self.shownSongTerm)
              AND s.sourceKey IN (\(Self.enabledSourcesSQL))
              """, [artistID])
         }
@@ -538,9 +538,9 @@ extension LibraryCatalog {
     public func preferredArtworkSongID(artistID: String) throws -> String? {
         try reader.read { db in
             try String.fetchOne(db, sql: """
-                SELECT id FROM song WHERE rowid IN (SELECT songRowid FROM songArtistLookup
+                SELECT id FROM song s WHERE rowid IN (SELECT songRowid FROM songArtistLookup
                     WHERE artistRef = (SELECT ref FROM artistRef WHERE id = ?))
-                AND sourceKey IN (\(Self.enabledSourcesSQL)) ORDER BY \(Self.artworkFallbackOrder) LIMIT 1
+                AND \(Self.shownSongTerm) AND sourceKey IN (\(Self.enabledSourcesSQL)) ORDER BY \(Self.artworkFallbackOrder) LIMIT 1
                 """, arguments: [artistID])
         }
     }

@@ -302,11 +302,13 @@ public enum LibraryGroupingReference {
     /// 后台 derive albums / artists 集合。纯函数 ── 给定 songs 数组, 算出
     /// 派生集合, 不操作 self。
     /// `inferredAlbumArtists` 非空时必须是对同一批歌、同一份 `folders` 算出的推断。
+    /// `isExcluded`:在标成「不放进资料库」的文件夹里的歌,它们的署名不让那张专辑算进专辑艺人的专辑数。
     public static func computeAlbumsAndArtists(
         songs: [Song],
         configuration: ArtistNameConfiguration = .defaultValue,
         folders: AlbumArtistFolderIndex = .empty,
         inferredAlbumArtists: [String: String]? = nil,
+        isExcluded: (Song) -> Bool = { _ in false },
         unknownArtist: String
     ) -> (albums: [Album], artists: [Artist], albumIDCorrections: [String: String]) {
         computeAlbumsAndArtists(
@@ -314,6 +316,7 @@ public enum LibraryGroupingReference {
             configuration: configuration,
             folders: folders,
             precomputedInference: inferredAlbumArtists,
+            isExcluded: isExcluded,
             unknownArtist: unknownArtist,
             cancellationCheck: { false }
         )!
@@ -347,6 +350,7 @@ public enum LibraryGroupingReference {
         configuration: ArtistNameConfiguration,
         folders: AlbumArtistFolderIndex,
         precomputedInference: [String: String]? = nil,
+        isExcluded: (Song) -> Bool = { _ in false },
         unknownArtist: String,
         cancellationCheck: () -> Bool
     ) -> (albums: [Album], artists: [Artist], albumIDCorrections: [String: String])? {
@@ -488,7 +492,7 @@ public enum LibraryGroupingReference {
             for entry in entries {
                 let songIndex = Int(entry.song)
                 let albumSlot = Int(albumSlotBySong[songIndex])
-                if albumSlot >= 0, albumArtistIDBySlot[albumSlot] == id {
+                if albumSlot >= 0, albumArtistIDBySlot[albumSlot] == id, !isExcluded(songs[songIndex]) {
                     albumIDs.insert(albumIDBySlot[albumSlot])
                 }
                 if thumbnailPath == nil {

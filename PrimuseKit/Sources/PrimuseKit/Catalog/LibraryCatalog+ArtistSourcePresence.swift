@@ -20,9 +20,10 @@ extension LibraryCatalog {
             let row = try Row.fetchOne(db, sql: """
                 SELECT EXISTS (SELECT 1 FROM songArtistLookup l JOIN song s ON s.rowid = l.songRowid
                                WHERE l.artistRef = (SELECT ref FROM artistRef WHERE id = ?1)
-                                 AND s.sourceKey IN (\(Self.enabledSourcesSQL))),
+                                 AND \(Self.shownSongTerm) AND s.sourceKey IN (\(Self.enabledSourcesSQL))),
                        EXISTS (SELECT 1 FROM songArtistLookup l JOIN song s ON s.rowid = l.songRowid
                                WHERE l.artistRef = (SELECT ref FROM artistRef WHERE id = ?1)
+                                 AND \(Self.shownSongTerm)
                                  AND s.sourceKey = (SELECT key FROM source WHERE id = ?2 AND enabled = 1))
                 """, arguments: [artistID, sourceID])
             let hasSongs: Bool = row?[0] ?? false

@@ -340,10 +340,10 @@ extension AppServices {
             host.flushAuthoritativeWritesBriefly()
             if let catalog = host.mirror.caughtUpCatalog {
                 var songs: [Song] = []
-                let disabled = library.disabledPlaybackSourceIDs
+                let visibility = library.songVisibility
                 try? catalog.forEachSong(LibrarySongScope(kinds: [kind])) { _, song in
                     guard songs.count < LibraryScale.maxMaterializedRows else { return false }
-                    guard !disabled.contains(song.sourceID),
+                    guard visibility.shows(song),
                           let admitted = library.admittedOutsideTheModel(song) else { return true }
                     songs.append(admitted)
                     return true
@@ -356,7 +356,7 @@ extension AppServices {
         case .podcast: return library.catalogLocalPodcastSongs()
         case .ambient: return library.catalogAmbientSongs()
         case .music: return library.catalogScopedSongs(.visibleMusic)
-        case .collectionOnly: return []
+        case .collectionOnly, .excluded: return []
         }
     }
 

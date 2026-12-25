@@ -5895,7 +5895,10 @@
 "tv_spoken_word_rate_unavailable" = "Lors de la lecture sur un autre appareil (AirPlay, par exemple), seule la vitesse normale est possible.";
 "stats_spoken_word_time" = "Temps de livres audio";
 "directory_tag_menu_title" = "Contenu de ce dossier";
-"directory_tag_hint" = "Touchez l’étiquette à côté d’un dossier sélectionné et choisissez Livres audio pour ranger son contenu dans l’étagère des livres audio plutôt qu’avec la musique. Les sous-dossiers suivent le dossier parent et peuvent être modifiés séparément.";
+"directory_tag_hint" = "Touchez l’étiquette à côté d’un dossier sélectionné et choisissez Livres audio pour ranger son contenu dans l’étagère des livres audio plutôt qu’avec la musique. Les sous-dossiers suivent le dossier parent et peuvent être modifiés séparément. Choisissez Exclu pour garder un dossier hors de la bibliothèque, ses fichiers restent à leur place.";
+"directory_tag_excluded" = "Exclu";
+"directory_tag_excluded_caption" = "Absent de la bibliothèque, fichiers conservés";
+"directory_tag_excluded_drive_caption" = "Absent de la bibliothèque une fois l’analyse terminée, fichiers conservés";
 "directory_tag_follows_format" = "Suit « %@ »";
 "directory_tag_follows_parent" = "Suit le dossier parent";
 "home_filter_clear_hint" = "Touchez à nouveau pour tout afficher";
@@ -8172,6 +8175,8 @@
 "source_files_folder_count_format" = "Dans la bibliothèque : %d";
 "source_files_folder_outside" = "Non analysé";
 "source_files_not_in_library" = "Pas encore dans la bibliothèque";
+"source_files_excluded_hint" = "Ce dossier reste en dehors de votre bibliothèque. Vous pouvez toujours lire ses fichiers ici. Changez l’étiquette du dossier pour retrouver ses morceaux, avec leurs listes de lecture et vos « J’aime ».";
+"source_files_excluded_drive_hint" = "Les morceaux trouvés ici pendant une analyse sont masqués dès qu’elle est terminée.";
 "source_files_cue_songs_format" = "%d morceaux";
 "source_files_other_files_format" = "Autres fichiers : %d";
 "source_files_empty" = "Ce dossier est vide";
@@ -8183,6 +8188,7 @@
 "source_file_in_library" = "Dans votre bibliothèque";
 "source_file_in_library_count_format" = "Dans votre bibliothèque · %d morceaux";
 "source_file_not_in_library_hint" = "Ce fichier n’est pas encore dans la bibliothèque. Analysez ce dossier une fois pour l’ajouter.";
+"source_file_not_scanned_hint" = "Ce fichier n’a pas encore été analysé. Analysez ce dossier une fois pour le renommer ou modifier ses tags.";
 "source_file_outside_scope_hint" = "Ce dossier n’est pas dans la zone analysée. Ajoutez-le d’abord dans « Gérer les dossiers ».";
 "source_file_scan_folder" = "Analyser ce dossier";
 "source_file_path" = "Chemin";

@@ -131,7 +131,7 @@ extension MusicLibrary {
         return IncomingRowsState(
             pendingWrites: ObjectIdentifier(writes), sequence: writes.lastSequence, catalog: ObjectIdentifier(catalog),
             spell: statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
-                + statistics.groupingRebuilds + statistics.failures,
+                + statistics.regroupings + statistics.failures,
             exclusions: deviceLocalExclusionRevision, tombstones: deletedSongIdentitiesRevision,
             membership: playlistMembershipRevision, artistNames: artistNameConfiguration,
             artwork: automaticArtistArtworkCatalogRevision
@@ -609,16 +609,15 @@ extension MusicLibrary {
 
     /// 被手动歌单引用的要删的歌 → 同一首歌的另一份(同 `siblingReplacements(for:)`)。候选是读好的那几行(目录里标题粗筛
     /// 对得上的,库内顺序)叠上这一批落地之后的样子:改了的行换成合并结果(标题变得对不上的去掉,变得对得上的按它的库内位置
-    /// 补进来),新行按追加的先后排在最后;去掉要删的、停用源里的、本机移除的 —— 与拿落地之后的整库数组筛出的相同。
+    /// 补进来),新行按追加的先后排在最后;去掉要删的、本机移除的 —— 与拿落地之后的整库数组筛出的相同。看不看得见由匹配那一步筛。
     private func siblingReplacements(
         for referenced: [Song], base: IncomingRowsBase, current: [String: Song], changed: Set<String>,
         appendedOrder: [String], removedIDs: Set<String>
     ) -> [String: String] {
         let keys = Set(referenced.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
         guard !keys.isEmpty, let read = base.siblingCandidates else { return [:] }
-        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
         func eligible(_ song: Song) -> Bool {
-            !removedIDs.contains(song.id) && !disabled.contains(song.sourceID)
+            !removedIDs.contains(song.id)
                 && keys.contains(Self.coarseTitleKey(song.title)) && admittedOutsideTheModel(song) != nil
         }
         var placed: [(rowid: Int32, song: Song)] = []
@@ -637,13 +636,7 @@ extension MusicLibrary {
         for id in appendedOrder {
             if let row = current[id], eligible(row) { candidates.append(row) }
         }
-        guard !candidates.isEmpty else { return [:] }
-        let matcher = PlaylistEntryMatcher(songs: candidates)
-        var result: [String: String] = [:]
-        for song in referenced {
-            if let best = matcher.match(PlaylistEntryMatcher.subject(of: song)).best { result[song.id] = best.id }
-        }
-        return result
+        return Self.siblingReplacements(for: referenced, among: candidates, visibility: songVisibility)
     }
 
     private static func inLibraryOrder(_ songs: [Song], rowids: [String: Int32]) -> [Song] {
@@ -813,7 +806,7 @@ extension MusicLibrary {
         hasher.combine(host.mirror.mirroredStoreRevision)
         let stats = host.mirror.statistics
         hasher.combine(stats.appliedOperations)
-        hasher.combine(stats.groupingRebuilds)
+        hasher.combine(stats.regroupings)
         hasher.combine(stats.importRuns)
         hasher.combine(visibleAlbumsRevision)
         hasher.combine(songMutationGeneration)
@@ -827,7 +820,7 @@ extension MusicLibrary {
         hasher.combine(host.mirror.mirroredStoreRevision)
         let stats = host.mirror.statistics
         hasher.combine(stats.appliedOperations)
-        hasher.combine(stats.groupingRebuilds)
+        hasher.combine(stats.regroupings)
         hasher.combine(stats.importRuns)
         hasher.combine(albumArtistCreditsRevision)
         hasher.combine(songMutationGeneration)

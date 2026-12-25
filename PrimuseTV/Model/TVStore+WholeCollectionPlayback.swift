@@ -156,8 +156,8 @@ extension MusicLibrary {
         }
     }
 
-    /// `ids` 里此刻还看得见的,先后不变、重复的也留着:停用的源、删掉的(包括还没写进目录的)、本机移除过的都不给。
-    /// 一段一段在主线程外读,只问每首在哪个源里,不取整首歌。nil 的意思同上。
+    /// `ids` 里此刻还看得见的,先后不变、重复的也留着:停用的源、标成「不放进资料库」的、删掉的(包括还没写进目录的)、
+    /// 本机移除过的都不给。一段一段在主线程外读,只问每首在哪个源里,不取整首歌。nil 的意思同上。
     func visibleIDsOffTheMain(_ ids: [String]) async -> [String]? {
         var visible: [String] = []
         for start in stride(from: 0, to: ids.count, by: LibraryScale.maxMaterializedRows) {
@@ -172,12 +172,14 @@ extension MusicLibrary {
             }
             let pending = lookup.pendingWrites.pendingLookups()
             do {
-                let sources = try await reader.readCancellable { catalog, _ in try catalog.sourceIDs(forIDs: page) }
-                let disabled = disabledPlaybackSourceIDs
+                let (sources, hidden) = try await reader.readCancellable { catalog, _ -> ([String: String], Set<String>) in
+                    (try catalog.sourceIDs(forIDs: page), try catalog.excludedSongIDs(among: page))
+                }
+                let visibility = songVisibility
                 visible += page.filter { id in
                     switch pending[id] ?? .unknown {
-                    case .unknown: sources[id].map { !disabled.contains($0) } ?? false
-                    case .present(let song): !disabled.contains(song.sourceID)
+                    case .unknown: sources[id].map { !visibility.disabledSourceIDs.contains($0) && !hidden.contains(id) } ?? false
+                    case .present(let song): visibility.shows(song)
                     case .deleted: false
                     case .renamed: unobservedVisibleSong(id: id) != nil
                     }

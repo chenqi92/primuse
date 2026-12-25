@@ -5895,7 +5895,10 @@
 "tv_spoken_word_rate_unavailable" = "Bei Wiedergabe über ein anderes Gerät (z. B. AirPlay) ist nur normale Geschwindigkeit möglich.";
 "stats_spoken_word_time" = "Hörbuchzeit";
 "directory_tag_menu_title" = "Inhalt dieses Ordners";
-"directory_tag_hint" = "Tippe auf das Etikett neben einem ausgewählten Ordner und wähle „Hörbücher“, damit sein Inhalt ins Hörbuchregal statt zur Musik kommt. Unterordner übernehmen das Etikett des Ordners darüber und lassen sich einzeln ändern.";
+"directory_tag_hint" = "Tippe auf das Etikett neben einem ausgewählten Ordner und wähle „Hörbücher“, damit sein Inhalt ins Hörbuchregal statt zur Musik kommt. Unterordner übernehmen das Etikett des Ordners darüber und lassen sich einzeln ändern. Mit „Ausgeschlossen“ bleibt ein Ordner außerhalb der Mediathek, seine Dateien bleiben, wo sie sind.";
+"directory_tag_excluded" = "Ausgeschlossen";
+"directory_tag_excluded_caption" = "Nicht in der Mediathek, Dateien bleiben erhalten";
+"directory_tag_excluded_drive_caption" = "Nach dem Scan nicht mehr in der Mediathek, Dateien bleiben erhalten";
 "directory_tag_follows_format" = "Folgt „%@“";
 "directory_tag_follows_parent" = "Folgt dem übergeordneten Ordner";
 "home_filter_clear_hint" = "Erneut tippen, um alles anzuzeigen";
@@ -8172,6 +8175,8 @@
 "source_files_folder_count_format" = "%d Titel in der Mediathek";
 "source_files_folder_outside" = "Wird nicht gescannt";
 "source_files_not_in_library" = "Noch nicht in der Mediathek";
+"source_files_excluded_hint" = "Dieser Ordner bleibt außerhalb deiner Mediathek. Hier kannst du seine Dateien weiterhin abspielen. Ändere das Etikett des Ordners, dann kommen die Titel samt Wiedergabelisten und „Gefällt mir“ zurück.";
+"source_files_excluded_drive_hint" = "Titel, die ein laufender Scan hier findet, werden ausgeblendet, sobald er fertig ist.";
 "source_files_cue_songs_format" = "%d Titel";
 "source_files_other_files_format" = "%d weitere Dateien";
 "source_files_empty" = "Dieser Ordner ist leer";
@@ -8183,6 +8188,7 @@
 "source_file_in_library" = "In deiner Mediathek";
 "source_file_in_library_count_format" = "In deiner Mediathek · %d Titel";
 "source_file_not_in_library_hint" = "Diese Datei ist noch nicht in der Mediathek. Scanne den Ordner einmal, dann erscheint sie.";
+"source_file_not_scanned_hint" = "Diese Datei wurde noch nicht gescannt. Scanne den Ordner einmal, dann kannst du sie umbenennen und ihre Tags bearbeiten.";
 "source_file_outside_scope_hint" = "Dieser Ordner liegt nicht im Scan-Bereich. Füge ihn zuerst unter „Verzeichnisse verwalten“ hinzu.";
 "source_file_scan_folder" = "Diesen Ordner scannen";
 "source_file_path" = "Pfad";

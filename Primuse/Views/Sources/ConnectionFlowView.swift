@@ -1710,8 +1710,8 @@ struct DirectoryCheckRow: View {
     private var rowLabel: some View {
         HStack(spacing: 12) {
             DirectoryFolderTile(
-                icon: taggedSpace?.systemImage ?? icon,
-                tint: taggedSpace?.tint ?? iconColor
+                icon: taggedStyle?.systemImage ?? icon,
+                tint: taggedStyle?.tint ?? iconColor
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
@@ -1739,9 +1739,9 @@ struct DirectoryCheckRow: View {
         .contentShape(Rectangle())
     }
 
-    private var taggedSpace: ListeningSpace? {
+    private var taggedStyle: DirectoryFolderTagStyle? {
         guard isSelected || isIncluded, let folderTag, folderTag.kind != .music else { return nil }
-        return folderTag.space
+        return folderTag.style
     }
     #endif
 

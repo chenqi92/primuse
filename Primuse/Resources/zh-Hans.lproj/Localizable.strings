@@ -5988,7 +5988,10 @@
 "tv_spoken_word_rate_unavailable" = "通过隔空播放等外部设备输出时，只能按原速播放。";
 "stats_spoken_word_time" = "听书时长";
 "directory_tag_menu_title" = "目录里的内容";
-"directory_tag_hint" = "点一下已选目录旁的标签改成「有声书」，里面的内容会放进有声书架，不和音乐混在一起。子目录跟着上级走，也能单独改。";
+"directory_tag_hint" = "点一下已选目录旁的标签改成「有声书」，里面的内容会放进有声书架，不和音乐混在一起。子目录跟着上级走，也能单独改。选「不放进资料库」，里面的歌就不出现在资料库里，文件还在原处。";
+"directory_tag_excluded" = "不放进资料库";
+"directory_tag_excluded_caption" = "里面的歌不出现在资料库，文件不删";
+"directory_tag_excluded_drive_caption" = "扫描完成后，里面的歌不出现在资料库，文件不删";
 "directory_tag_follows_format" = "跟随「%@」";
 "directory_tag_follows_parent" = "跟随上级目录";
 "home_filter_clear_hint" = "再点一次回到全部";
@@ -8265,6 +8268,8 @@
 "source_files_folder_count_format" = "%d 首已入库";
 "source_files_folder_outside" = "不扫描";
 "source_files_not_in_library" = "还没入库";
+"source_files_excluded_hint" = "这个文件夹标成了不放进资料库，在这里仍然可以播放。把标签改回来，里面的歌连同歌单、喜欢和播放记录都会回来。";
+"source_files_excluded_drive_hint" = "正在扫描时，这里新找到的歌要等扫描完才会从资料库里隐藏。";
 "source_files_cue_songs_format" = "%d 首";
 "source_files_other_files_format" = "另有 %d 个其他文件";
 "source_files_empty" = "这个文件夹是空的";
@@ -8276,6 +8281,7 @@
 "source_file_in_library" = "在曲库中";
 "source_file_in_library_count_format" = "在曲库中 · %d 首";
 "source_file_not_in_library_hint" = "这个文件还没入库，扫描一次这个文件夹就会出现在曲库里。";
+"source_file_not_scanned_hint" = "这个文件还没扫描过，扫描一次这个文件夹就能改名、改标签。";
 "source_file_outside_scope_hint" = "这个文件夹不在扫描范围内，先在「管理目录」里勾上它。";
 "source_file_scan_folder" = "扫描此目录";
 "source_file_path" = "路径";

@@ -7,6 +7,9 @@ extension MetadataBackfillService {
     struct CatalogSongStreamSnapshot: Sendable {
         let catalog: LibraryCatalog
         let pending: [String: LibrarySongOverlay.Lookup]
+        /// 跳过标成「不放进资料库」的文件夹。目录里的按类别去掉,不逐行拿路径去比标签;还没写进目录的那几首照 `hiddenFolders` 问。
+        var skipsExcluded = false
+        var hiddenFolders: SpokenWordFolderRules?
         let admits: @Sendable (Song) -> Bool
 
         /// 改过、还没写进目录的那几首此刻的样子。
@@ -30,7 +33,7 @@ extension MetadataBackfillService {
             let scopedSourceID = Self.singleSourceID(of: scope)
             var seenPending = Set<String>()
             var stopped = false
-            try catalog.forEachSong(scope) { _, song in
+            try catalog.forEachSong(listed(scope)) { _, song in
                 let current: Song
                 switch pending[song.id] {
                 case .deleted?:
@@ -42,6 +45,7 @@ extension MetadataBackfillService {
                     current = moved
                 case .present(let updated)?:
                     seenPending.insert(song.id)
+                    guard hiddenFolders?.excludes(updated) != true else { return true }
                     current = updated
                 case .renamed?:
                     seenPending.insert(song.id)
@@ -57,7 +61,7 @@ extension MetadataBackfillService {
             }
             guard !stopped, !pending.isEmpty else { return }
             for id in pending.keys.sorted() where !seenPending.contains(id) {
-                guard case .present(let added)? = pending[id] else { continue }
+                guard case .present(let added)? = pending[id], hiddenFolders?.excludes(added) != true else { continue }
                 if let scopedSourceID, added.sourceID != scopedSourceID { continue }
                 guard admits(added) else { continue }
                 if !visit(added) { return }
@@ -92,7 +96,7 @@ extension MetadataBackfillService {
             let scopedSourceID = Self.singleSourceID(of: scope)
             var seenPending = Set<String>()
             var stopped = false
-            try catalog.forEachSongMaintenance(scope, afterRowid: rowid, plan: plan) { reached, song, row in
+            try catalog.forEachSongMaintenance(listed(scope), afterRowid: rowid, plan: plan) { reached, song, row in
                 defer { rowid = reached }
                 let current: Song
                 switch pending[song.id] {
@@ -105,6 +109,7 @@ extension MetadataBackfillService {
                     current = moved
                 case .present(let updated)?:
                     seenPending.insert(song.id)
+                    guard hiddenFolders?.excludes(updated) != true else { return true }
                     current = updated
                 case .renamed?:
                     seenPending.insert(song.id)
@@ -120,7 +125,7 @@ extension MetadataBackfillService {
             }
             guard !stopped, !pending.isEmpty else { return }
             for id in pending.keys.sorted() where !seenPending.contains(id) {
-                guard case .present(let added)? = pending[id] else { continue }
+                guard case .present(let added)? = pending[id], hiddenFolders?.excludes(added) != true else { continue }
                 if let scopedSourceID, added.sourceID != scopedSourceID { continue }
                 guard admits(added) else { continue }
                 if !visit(added, store.row(id)) { return }
@@ -165,6 +170,11 @@ extension MetadataBackfillService {
                 }
             }
             return targets
+        }
+
+        private func listed(_ scope: LibrarySongScope) throws -> LibrarySongScope {
+            guard skipsExcluded, scope == .everything || Self.singleSourceID(of: scope) != nil else { return scope }
+            return try catalog.everythingListed(sourceID: scope.sourceID)
         }
 
         private static func singleSourceID(of scope: LibrarySongScope) -> String? {
@@ -231,7 +241,9 @@ extension MetadataBackfillService {
         return true
     }
 
-    func makeCatalogSongStream(extraSourceIDs: Set<String> = []) -> CatalogSongStreamSnapshot? {
+    /// `skipsExcluded`:挑要读的歌时跳过标成「不放进资料库」的文件夹。默认不跳:一次性修复、清掉读不到的封面这类改行的活
+    /// 只做一遍,跳过的歌放回资料库之后就再也修不到了。
+    func makeCatalogSongStream(extraSourceIDs: Set<String> = [], skipsExcluded: Bool = false) -> CatalogSongStreamSnapshot? {
         guard library.isUsable,
               let host = library.catalogHost,
               host.revisions.isReadable,
@@ -250,7 +262,10 @@ extension MetadataBackfillService {
             knownSources.compactMap { id in library.sourceIdentityResolver?(id).map { (id, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        return CatalogSongStreamSnapshot(catalog: catalog, pending: pending) { song in
+        return CatalogSongStreamSnapshot(
+            catalog: catalog, pending: pending, skipsExcluded: skipsExcluded,
+            hiddenFolders: skipsExcluded ? library.shownExclusions : nil
+        ) { song in
             exclusions.isEmpty || LibrarySongAdmissionPolicy.verdict(
                 for: song, prefix: prefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
             ) != .blockedByDeviceExclusion

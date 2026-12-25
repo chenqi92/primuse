@@ -5801,7 +5801,10 @@
 "tv_spoken_word_rate_unavailable" = "Podczas odtwarzania na innym urządzeniu (np. przez AirPlay) dostępna jest tylko normalna prędkość.";
 "stats_spoken_word_time" = "Czas audiobooków";
 "directory_tag_menu_title" = "Zawartość tego folderu";
-"directory_tag_hint" = "Stuknij etykietę obok wybranego folderu i wybierz Audiobooki, aby jego zawartość trafiła na półkę z audiobookami zamiast do muzyki. Podfoldery dziedziczą etykietę folderu nadrzędnego i można je zmienić osobno.";
+"directory_tag_hint" = "Stuknij etykietę obok wybranego folderu i wybierz Audiobooki, aby jego zawartość trafiła na półkę z audiobookami zamiast do muzyki. Podfoldery dziedziczą etykietę folderu nadrzędnego i można je zmienić osobno. Wybierz Wykluczony, aby folder był poza biblioteką; jego pliki zostają na swoim miejscu.";
+"directory_tag_excluded" = "Wykluczony";
+"directory_tag_excluded_caption" = "Nie widać go w bibliotece, pliki zostają";
+"directory_tag_excluded_drive_caption" = "Po zakończeniu skanowania nie widać go w bibliotece, pliki zostają";
 "directory_tag_follows_format" = "Jak w „%@”";
 "directory_tag_follows_parent" = "Jak w folderze nadrzędnym";
 "home_filter_clear_hint" = "Stuknij ponownie, aby pokazać wszystko";
@@ -8078,6 +8081,8 @@
 "source_files_folder_count_format" = "W bibliotece: %d";
 "source_files_folder_outside" = "Nieskanowany";
 "source_files_not_in_library" = "Jeszcze nie w bibliotece";
+"source_files_excluded_hint" = "Ten folder jest poza biblioteką. Nadal możesz tu odtwarzać jego pliki. Zmień etykietę folderu, a utwory wrócą razem z playlistami i polubieniami.";
+"source_files_excluded_drive_hint" = "Utwory znalezione tu podczas skanowania znikają z biblioteki po jego zakończeniu.";
 "source_files_cue_songs_format" = "Utwory: %d";
 "source_files_other_files_format" = "Inne pliki: %d";
 "source_files_empty" = "Ten folder jest pusty";
@@ -8089,6 +8094,7 @@
 "source_file_in_library" = "W bibliotece";
 "source_file_in_library_count_format" = "W bibliotece · utwory: %d";
 "source_file_not_in_library_hint" = "Tego pliku nie ma jeszcze w bibliotece. Zeskanuj ten folder, a się pojawi.";
+"source_file_not_scanned_hint" = "Ten plik nie był jeszcze skanowany. Zeskanuj ten folder, aby zmienić jego nazwę lub tagi.";
 "source_file_outside_scope_hint" = "Ten folder jest poza zakresem skanowania. Najpierw dodaj go w „Zarządzaj katalogami”.";
 "source_file_scan_folder" = "Skanuj ten folder";
 "source_file_path" = "Ścieżka";

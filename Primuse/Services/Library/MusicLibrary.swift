@@ -543,6 +543,8 @@ struct LibrarySearchSongSnapshot: Sendable {
     let sourceTypes: [String: MusicSourceType]
     let lookup: (@Sendable (String) -> Song?)?
     fileprivate let startupLookup: (@Sendable (Set<String>) async -> [String: Song])?
+    /// 这些 id 里标成「不放进资料库」的(`LibrarySearchIndex.shownHits`);曲库里没有这种歌时 nil。
+    var hiddenSongIDs: (@Sendable ([String]) -> Set<String>)?
 
     init(_ songs: [Song], sourceTypes: [String: MusicSourceType] = [:], lookup: (@Sendable (String) -> Song?)? = nil) {
         self.songs = songs
@@ -1142,7 +1144,7 @@ actor LibrarySearchIndex {
                     ftsTable: "metadataLexicalFts",
                     stateTable: "metadataSearchState",
                     pattern: Self.quotedFTS(trimmed),
-                    limit: songLimit * 2
+                    limit: songLimit * 2, hiding: snapshot.hiddenSongIDs
                 )
                 Self.appendUnique(ids, to: &metadataIDs, seen: &seenMetadata)
             } else if searchesMetadata, shortHan, snapshot.startupLookup != nil {
@@ -1152,7 +1154,7 @@ actor LibrarySearchIndex {
                     let phrase = Self.normalizedLatinQuery(pinyin).spaced
                     if !phrase.isEmpty {
                         metadataIDs = try Self.matchingSongIDs(pool: pool, ftsTable: "metadataPinyinFts",
-                            stateTable: "metadataSearchState", pattern: Self.quotedFTS(phrase), limit: songLimit * 2)
+                            stateTable: "metadataSearchState", pattern: Self.quotedFTS(phrase), limit: songLimit * 2, hiding: snapshot.hiddenSongIDs)
                     }
                 }
             } else if searchesMetadata, shortHan {
@@ -1173,7 +1175,7 @@ actor LibrarySearchIndex {
                         ftsTable: "metadataPinyinFts",
                         stateTable: "metadataSearchState",
                         pattern: terms.joined(separator: " OR "),
-                        limit: songLimit * 2
+                        limit: songLimit * 2, hiding: snapshot.hiddenSongIDs
                     )
                     Self.appendUnique(ids, to: &metadataIDs, seen: &seenMetadata)
                 }
@@ -1183,7 +1185,7 @@ actor LibrarySearchIndex {
                         ftsTable: "metadataPinyinSubstringFts",
                         stateTable: "metadataSearchState",
                         pattern: Self.quotedFTS(normalized.compact),
-                        limit: songLimit * 2
+                        limit: songLimit * 2, hiding: snapshot.hiddenSongIDs
                     )
                     Self.appendUnique(ids, to: &metadataIDs, seen: &seenMetadata)
                 }
@@ -1196,7 +1198,7 @@ actor LibrarySearchIndex {
                     ftsTable: "metadataPathFts",
                     stateTable: "metadataSearchState",
                     pattern: Self.quotedFTS(trimmed),
-                    limit: songLimit * 2
+                    limit: songLimit * 2, hiding: snapshot.hiddenSongIDs
                 )
                 Self.appendUnique(ids, to: &pathIDs, seen: &seenPaths)
             } else if searchesPaths, songLimit > 0 {
@@ -1219,7 +1221,7 @@ actor LibrarySearchIndex {
                     pool: pool,
                     ftsTable: "lyricsOriginalFts",
                     pattern: Self.quotedFTS(trimmed),
-                    limit: songLimit
+                    limit: songLimit, hiding: snapshot.hiddenSongIDs
                 )
                 let documents = try Self.lyricsDocuments(ids: originalIDs, pool: pool)
                 for id in originalIDs where !seenLyrics.contains(id) {
@@ -1242,7 +1244,7 @@ actor LibrarySearchIndex {
                             pool: pool,
                             ftsTable: "lyricsPinyinFts",
                             pattern: terms.joined(separator: " OR "),
-                            limit: songLimit
+                            limit: songLimit, hiding: snapshot.hiddenSongIDs
                         )
                         Self.appendUnique(ids, to: &pinyinIDs, seen: &seenPinyin)
                     }
@@ -1251,7 +1253,7 @@ actor LibrarySearchIndex {
                             pool: pool,
                             ftsTable: "lyricsPinyinSubstringFts",
                             pattern: Self.quotedFTS(normalized.compact),
-                            limit: songLimit
+                            limit: songLimit, hiding: snapshot.hiddenSongIDs
                         )
                         Self.appendUnique(ids, to: &pinyinIDs, seen: &seenPinyin)
                     }
@@ -1813,9 +1815,9 @@ actor LibrarySearchIndex {
         ftsTable: String,
         stateTable: String,
         pattern: String,
-        limit: Int
+        limit: Int, hiding hidden: (@Sendable ([String]) -> Set<String>)?
     ) throws -> [String] {
-        try pool.read { db in
+        try shownHits(limit: limit, hiding: hidden) { count in try pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT state.songID
                 FROM \(ftsTable)
@@ -1823,21 +1825,21 @@ actor LibrarySearchIndex {
                 WHERE \(ftsTable) MATCH ?
                 ORDER BY rank
                 LIMIT ?
-                """, arguments: [pattern, limit])
+                """, arguments: [pattern, count])
             return rows.map { row in
                 let songID: String = row["songID"]
                 return songID
             }
-        }
+        } }
     }
 
     private static func matchingLyricsIDs(
         pool: DatabasePool,
         ftsTable: String,
         pattern: String,
-        limit: Int
+        limit: Int, hiding hidden: (@Sendable ([String]) -> Set<String>)?
     ) throws -> [String] {
-        try pool.read { db in
+        try shownHits(limit: limit, hiding: hidden) { count in try pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT documents.songID
                 FROM \(ftsTable)
@@ -1845,12 +1847,12 @@ actor LibrarySearchIndex {
                 WHERE \(ftsTable) MATCH ?
                 ORDER BY rank
                 LIMIT ?
-                """, arguments: [pattern, limit])
+                """, arguments: [pattern, count])
             return rows.map { row in
                 let songID: String = row["songID"]
                 return songID
             }
-        }
+        } }
     }
 
     private static func lyricsDocuments(
@@ -4143,7 +4145,7 @@ extension MusicLibrary {
 
     func prepareStartupSongs(
         ids: [String], sourceIDs: Set<String>, fallbackToFirstPage: Bool = false,
-        musicOnly: Bool = false
+        musicOnly: Bool = false, keepsExcluded: Bool = false
     ) async -> [Song]? {
         guard !isReady else { return nil }
         let enabledIDs = sourceIDs.subtracting(preparingDisabledSourceIDs ?? disabledSourceIDs)
@@ -4151,7 +4153,7 @@ extension MusicLibrary {
         if !ids.isEmpty, let rows = await prepareStartupSavedQueue(ids: ids) {
             let classification = SpokenWordStore.shared.classificationSnapshot
             let matched = ids.compactMap { id -> Song? in
-                guard let song = rows[id], enabledIDs.contains(song.sourceID) else { return nil }
+                guard let song = rows[id], enabledIDs.contains(song.sourceID), keepsExcluded || !classification.folderRules.excludes(song) else { return nil }
                 if musicOnly {
                     guard song.isPlayable,
                           !classification.collectionOnlySongIDs.contains(song.id),
@@ -4203,7 +4205,7 @@ extension MusicLibrary {
         return isUsable || Task.isCancelled ? nil : result
     }
 
-    func prepareStartupContinuation(_ request: QueueContinuation, repeatsAll: Bool) async -> PreparedQueueRequest<Song>? {
+    func prepareStartupContinuation(_ request: QueueContinuation, repeatsAll: Bool, keepsExcluded: Bool = false) async -> PreparedQueueRequest<Song>? {
         if let sources = request.musicSourceIDs {
             return await prepareStartupPlayback(shuffled: false, sourceIDs: sources, continuing: request)
         }
@@ -4213,8 +4215,8 @@ extension MusicLibrary {
             let ids = remainder.takeNext(maxCount: QueueWindowPolicy.refillBatch - items.count, repeatsAll: repeatsAll)
             guard !ids.isEmpty else { break }
             guard let rows = await prepareStartupSavedQueue(ids: ids) else { return nil }
-            let disabled = disabledPlaybackSourceIDs
-            items.append(contentsOf: ids.compactMap { rows[$0] }.filter { !disabled.contains($0.sourceID) })
+            let visibility = keepsExcluded ? LibrarySongVisibility(disabledSourceIDs: disabledPlaybackSourceIDs) : songVisibility
+            items.append(contentsOf: ids.compactMap { rows[$0] }.filter { visibility.shows($0) })
         }
         return PreparedQueueRequest(items: items, selectedIndex: 0, continuation: remainder.isExhausted ? nil : remainder)
     }
@@ -6277,7 +6279,7 @@ extension MusicLibrary {
             })
         }
         let catalog = catalogHost?.mirror.caughtUpCatalog
-        let disabled = disabledSourceIDs
+        let visibility = songVisibility
         let nonMusic = musicOnly ? nonMusicSongIDs : []
         let collectionOnly = musicOnly ? visibleContentClassification.collectionOnlySongIDs : []
         let exclusions = deviceLocalExcludedSongIdentities
@@ -6288,10 +6290,10 @@ extension MusicLibrary {
             }
         }
         let resolvedPrefixes = prefixes
-        return LibrarySearchSongSnapshot([], sourceTypes: sourceTypes) { id in
+        var snapshot = LibrarySearchSongSnapshot([], sourceTypes: sourceTypes) { id in
             guard !nonMusic.contains(id), !collectionOnly.contains(id),
                   let song = try? catalog?.song(id: id),
-                  !disabled.contains(song.sourceID) else { return nil }
+                  visibility.shows(song) else { return nil }
             if !exclusions.isEmpty {
                 let verdict = LibrarySongAdmissionPolicy.verdict(
                     for: song, prefix: resolvedPrefixes[song.sourceID], tombstones: [], deviceExclusions: exclusions
@@ -6300,6 +6302,8 @@ extension MusicLibrary {
             }
             return song
         }
+        if visibility.exclusions != nil { snapshot.hiddenSongIDs = { (try? catalog?.excludedSongIDs(among: $0)) ?? [] } }
+        return snapshot
     }
 
     func prepareStartupMusicMatches(ids: Set<String>, sourceIDs: Set<String>) async -> [String: Song] {
@@ -6332,7 +6336,7 @@ extension MusicLibrary {
     func visibleSongCount(forSourceID sourceID: String) -> Int {
         _ = visibleSongCollectionRevision
         guard !disabledSourceIDs.contains(sourceID) else { return 0 }
-        return songCountsBySourceID()[sourceID, default: 0]
+        return max(0, songCountsBySourceID()[sourceID, default: 0] - excludedSongCountsBySourceID()[sourceID, default: 0])
     }
 
     func exactSongCount(forSourceID sourceID: String) -> Int {
@@ -9523,25 +9527,24 @@ extension MusicLibrary {
         ) ?? [:]
     }
 
+    /// 在看得见的里找;原来那首自己就在「不放进资料库」的文件夹里、外面又没有同一首的,再看这些文件夹里的
+    /// (扫描照旧看得到文件在里面换了地方),歌单成员接着跟住它。
     nonisolated static func siblingReplacements(
-        for removed: [Song], songs: [Song], disabledSourceIDs: Set<String>
+        for removed: [Song], among candidates: [Song], visibility: LibrarySongVisibility
     ) -> [String: String] {
-        let coarseKeys = Set(removed.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
-        guard !coarseKeys.isEmpty else { return [:] }
-        let removedIDs = Set(removed.map(\.id))
-        let candidates = songs.filter {
-            !removedIDs.contains($0.id)
-                && !disabledSourceIDs.contains($0.sourceID)
-                && coarseKeys.contains(Self.coarseTitleKey($0.title))
-        }
-        guard !candidates.isEmpty else { return [:] }
-        let matcher = PlaylistEntryMatcher(songs: candidates)
         var result: [String: String] = [:]
-        for song in removed {
-            if let best = matcher.match(PlaylistEntryMatcher.subject(of: song)).best {
-                result[song.id] = best.id
+        func match(_ songs: [Song], among pool: [Song]) {
+            guard !songs.isEmpty, !pool.isEmpty else { return }
+            let matcher = PlaylistEntryMatcher(songs: pool)
+            for song in songs {
+                if let best = matcher.match(PlaylistEntryMatcher.subject(of: song)).best { result[song.id] = best.id }
             }
         }
+        match(removed, among: candidates.filter { visibility.shows($0) })
+        guard let exclusions = visibility.exclusions else { return result }
+        match(removed.filter { result[$0.id] == nil && exclusions.excludes($0) }, among: candidates.filter {
+            !visibility.disabledSourceIDs.contains($0.sourceID) && exclusions.excludes($0)
+        })
         return result
     }
     struct CarriedSongMarksCheckState: Equatable {
@@ -14579,23 +14582,13 @@ extension MusicLibrary {
     ) -> [String: String]? {
         let coarseKeys = Set(removed.map { Self.coarseTitleKey($0.title) }.filter { !$0.isEmpty })
         guard !coarseKeys.isEmpty else { return [:] }
-        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
+        let visibility = songVisibility
         do {
             guard let matching = try lookup.songs(titleMatching: { coarseKeys.contains(Self.coarseTitleKey($0)) }) else {
                 return siblingReplacementsFromFlushedCatalog(for: removed, excluding: removedIDs, lookup: lookup)
             }
-            let candidates = matching.filter {
-                !removedIDs.contains($0.id) && !disabled.contains($0.sourceID) && admittedOutsideTheModel($0) != nil
-            }
-            guard !candidates.isEmpty else { return [:] }
-            let matcher = PlaylistEntryMatcher(songs: candidates)
-            var result: [String: String] = [:]
-            for song in removed {
-                if let best = matcher.match(PlaylistEntryMatcher.subject(of: song)).best {
-                    result[song.id] = best.id
-                }
-            }
-            return result
+            let candidates = matching.filter { !removedIDs.contains($0.id) && admittedOutsideTheModel($0) != nil }
+            return Self.siblingReplacements(for: removed, among: candidates, visibility: visibility)
         } catch {
             if let fallback = siblingReplacementsFromFlushedCatalog(for: removed, excluding: removedIDs, lookup: lookup) {
                 return fallback
@@ -14975,10 +14968,7 @@ extension MusicLibrary {
         return lookup
     }
 
-    func isVisibleOutsideTheModel(_ song: Song) -> Bool {
-        let disabled = preparingDisabledSourceIDs ?? disabledSourceIDs
-        return !disabled.contains(song.sourceID)
-    }
+    func isVisibleOutsideTheModel(_ song: Song) -> Bool { songVisibility.shows(song) }
 
     func admittedOutsideTheModel(_ song: Song?) -> Song? {
         guard let song else { return nil }
@@ -15037,7 +15027,8 @@ extension MusicLibrary {
     /// 这些 id 里可见的歌,按给的顺序(歌单成员)。
     func visibleSongsOutsideTheModel(ids: [String], lookup: LibraryCatalogSongLookup) -> [Song]? {
         guard let stored = storedSongsOutsideTheModel(ids, lookup: lookup, observed: true) else { return nil }
-        return stored.compactMap { song in song.flatMap { isVisibleOutsideTheModel($0) ? $0 : nil } }
+        let visibility = songVisibility
+        return stored.compactMap { song in song.flatMap { visibility.shows($0) ? $0 : nil } }
     }
 
     /// 目录给的一组行号(目录已经按它的可见口径筛过、排好序),至多 `LibraryScale.maxMaterializedRows` 行:
@@ -15311,6 +15302,7 @@ extension MusicLibrary: LibraryCatalogOwner {
               !persistenceBlockedByCorruption else { return }
         catalogAttached = true
         syncCatalogInputs()
+        refreshIfShownExclusionsChanged()
         // 准备期间收到的那份在这里就生效。还没收到就不交:空表会被当成「源都删了」,把目录里的文件夹行全删掉。
         if let folders = takePreparingAlbumArtistFolders() { receivedAlbumArtistFolders = folders }
         if let receivedAlbumArtistFolders { catalogHost.mirror.updateFolderParents(receivedAlbumArtistFolders) }

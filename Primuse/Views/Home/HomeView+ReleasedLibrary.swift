@@ -131,7 +131,7 @@ extension HomeView {
             var legs = [Leg(.visibleMusic) { _, song in self.consider(song) }]
             if key.tracksAlbums {
                 // 非音乐的可见内容(有声、播客、环境音、只在歌单里的)也算专辑的加入时间,同内存路径用 `visibleSongs`。
-                let otherKinds = Set(LibraryCatalogContentKind.allCases).subtracting([.music])
+                let otherKinds = LibraryCatalogContentKind.libraryKinds.subtracting([.music])
                 legs.append(Leg(LibrarySongScope(kinds: otherKinds)) { _, song in self.noteAlbumDate(song) })
             }
             return LibraryCatalogWalk(legs) { _ in

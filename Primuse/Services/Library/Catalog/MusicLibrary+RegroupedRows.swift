@@ -481,7 +481,7 @@ extension MusicLibrary {
 
     private nonisolated static func regroupSpell(_ statistics: LibraryCatalogMirrorStatistics) -> Int {
         statistics.frozenReads + statistics.unreadableSpells + statistics.resyncs + statistics.importRuns
-            + statistics.groupingRebuilds + statistics.failures
+            + statistics.regroupings + statistics.failures
     }
 }
 

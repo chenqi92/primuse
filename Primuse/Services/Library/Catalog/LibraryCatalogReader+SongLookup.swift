@@ -223,6 +223,8 @@ extension LibraryCatalogReader {
             if !scope.includesDisabledSources, !pathRowids.isEmpty {
                 if !disabledSourceIDs.isEmpty {
                     result.removeAll { disabledSourceIDs.contains($0.sourceID) }
+                    let hidden = try catalog.excludedSongIDs(among: result.map(\.id))
+                    if !hidden.isEmpty { result.removeAll { hidden.contains($0.id) } }
                 } else {
                     var visibleIDs = Set<String>()
                     var chunkStart = 0
@@ -262,6 +264,8 @@ extension LibraryCatalogReader {
                 }
                 start = end
             }
+            // 标成「不放进资料库」的同停用的源:这里看不见,别处有同一首就认那一首。
+            present.subtract(try catalog.excludedSongIDs(among: present))
             return present
         }
         let missingEvents = events.filter { !present.contains($0.songID) }

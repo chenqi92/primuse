@@ -655,7 +655,7 @@ extension LibraryCatalog {
             )
             overview.spokenWordCountsBySource = try Self.spokenWordCountsBySource(in: db)
             overview.musicVideoCount = try Self.musicVideoSongCount(in: db)
-            let (visSQL, visArgs) = try LibrarySongScope.visible.whereClause(in: db)
+            let (visSQL, visArgs) = try LibrarySongScope(includesExcluded: true).whereClause(in: db)
             let sourceCursor = try Row.fetchCursor(
                 db,
                 sql: "SELECT source.id, count(*) FROM song s JOIN source ON source.key = s.sourceKey WHERE \(visSQL) GROUP BY s.sourceKey",
@@ -663,6 +663,10 @@ extension LibraryCatalog {
             )
             while let row = try sourceCursor.next() {
                 overview.visibleCountBySource[row[0]] = row[1]
+            }
+            for hidden in try Self.excludedSongCounts(matching: visSQL, arguments: visArgs, in: db) where hidden.matching > 0 {
+                let shown = (overview.visibleCountBySource[hidden.sourceID] ?? 0) - hidden.matching
+                overview.visibleCountBySource[hidden.sourceID] = shown > 0 ? shown : nil
             }
             let (playSQL, playArgs) = try LibrarySongScope(playableOnly: true).whereClause(in: db)
             overview.hasPlayableVisibleSong = try Bool.fetchOne(

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// 分组派生依赖的 App 输入。任何一项变了都要整库重建(`setGroupingConfiguration`)。
+/// 分组派生依赖的 App 输入。变了要整库重建(`setGroupingConfiguration`),只有文件夹标签与仅歌单的歌只改对应的行。
 public struct LibraryGroupingConfiguration: Sendable, Equatable {
     public var artistNames: ArtistNameConfiguration
     /// 本地化的「未知艺人」:进专辑身份与艺人 id 的哈希。
@@ -401,14 +401,17 @@ struct GroupingMaintenance {
         genreVerdicts: inout [String: ListeningContentKind]
     ) -> Int {
         let classification = configuration.classification
-        if classification.collectionOnlySongIDs.contains(song.id) {
+        let kind = classification.kind(of: song, genreVerdicts: &genreVerdicts)
+        // 不放进资料库的文件夹排在最前:歌单里列着它也一样。
+        if kind != .excluded, classification.collectionOnlySongIDs.contains(song.id) {
             return LibraryCatalogContentKind.collectionOnly.rawValue
         }
-        switch classification.kind(of: song, genreVerdicts: &genreVerdicts) {
+        switch kind {
         case .music: return LibraryCatalogContentKind.music.rawValue
         case .spokenWord: return LibraryCatalogContentKind.spokenWord.rawValue
         case .podcast: return LibraryCatalogContentKind.podcast.rawValue
         case .ambient: return LibraryCatalogContentKind.ambient.rawValue
+        case .excluded: return LibraryCatalogContentKind.excluded.rawValue
         }
     }
 
@@ -608,7 +611,7 @@ struct GroupingMaintenance {
         let insertArtist = try db.cachedStatement(sql: """
             INSERT INTO songArtist (songRowid, ordinal, artistRef, artwork) VALUES (?, ?, ?, ?)
             """)
-        let artistHandle = insertArtist.sqliteStatement
+        let artistHandle = insertArtist.readyHandle
         let artwork: Int64 = values.hasArtistArtwork ? 1 : 0
         for (ordinal, id) in values.artistIDs.enumerated() {
             let ref = try refs.artistRef(id, in: db)
@@ -623,7 +626,7 @@ struct GroupingMaintenance {
             }
         }
         let insertLookup = try db.cachedStatement(sql: "INSERT OR IGNORE INTO songArtistLookup (songRowid, artistRef) VALUES (?, ?)")
-        let lookupHandle = insertLookup.sqliteStatement
+        let lookupHandle = insertLookup.readyHandle
         for id in values.lookupIDs {
             let ref = try refs.artistRef(id, in: db)
             CatalogStatement.bindInt(rowid, handle: lookupHandle, index: 1)
@@ -634,7 +637,7 @@ struct GroupingMaintenance {
             }
         }
         let insertGenre = try db.cachedStatement(sql: "INSERT INTO songGenre (songRowid, ordinal, genreRef) VALUES (?, ?, ?)")
-        let genreHandle = insertGenre.sqliteStatement
+        let genreHandle = insertGenre.readyHandle
         for (ordinal, genre) in values.genres.enumerated() {
             let ref = try refs.genreRef(name: genre.name, id: genre.id, in: db)
             CatalogStatement.bindInt(rowid, handle: genreHandle, index: 1)
@@ -646,7 +649,7 @@ struct GroupingMaintenance {
             let insertBook = try db.cachedStatement(sql: """
                 INSERT INTO songBook (songRowid, kind, folderLink, albumLink) VALUES (?, ?, ?, ?)
                 """)
-            let bookHandle = insertBook.sqliteStatement
+            let bookHandle = insertBook.readyHandle
             let storedFolder = links.folder.map(LibraryCatalogDerivedFields.columnText)
             let storedAlbum = links.album.map(LibraryCatalogDerivedFields.columnText)
             CatalogStatement.bindInt(rowid, handle: bookHandle, index: 1)

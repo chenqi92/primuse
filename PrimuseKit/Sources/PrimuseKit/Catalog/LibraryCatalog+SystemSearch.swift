@@ -153,8 +153,8 @@ extension LibraryCatalogVersionRead {
         // 只有一首的，不论在哪个源里，能列出来就是那一首看得见。
         guard album.countsHiddenSongs, album.songCount != 1 else { return album.songCount }
         let count = try Double.fetchOne(db.cachedStatement(sql: """
-            SELECT total(songCount) FROM albumSourceStat
-            WHERE albumKey = ? AND sourceKey IN (\(LibraryCatalog.enabledSourcesSQL))
+            SELECT total(songCount) FROM albumSourceStat st
+            WHERE albumKey = ? AND \(LibraryCatalog.shownStatTerm) AND sourceKey IN (\(LibraryCatalog.enabledSourcesSQL))
             """), arguments: [album.key])
         return Int(count ?? 0)
     }
