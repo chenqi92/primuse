@@ -51,8 +51,10 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         return player
     }
 
+    /// 订阅了两档节目:一档是从 Apple 播客目录里订的、按此刻的店面核过,哪个店面都显示;另一档是按地址加的,
+    /// 只有放开手填地址的店面才显示(中国大陆、还没取到店面时藏着,模拟器一直取不到店面)。
     private func makePodcastStore(_ name: String) async throws -> (
-        store: PodcastStore, rssShow: PodcastShow, rssEpisodes: [PodcastEpisode]
+        store: PodcastStore, rssShow: PodcastShow, rssEpisodes: [PodcastEpisode], byAddress: PodcastShow
     ) {
         let suite = "u13-pod-\(name)-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -61,37 +63,47 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         let episodesDir = storeDir.appendingPathComponent("Episodes", isDirectory: true)
         try FileManager.default.createDirectory(at: episodesDir, withIntermediateDirectories: true)
 
-        let feedURL = try XCTUnwrap(URL(string: "https://example.com/podcasts/morning-news.xml"))
-        let parsed = PodcastFeed(
-            title: "Morning News",
-            author: "Newsroom",
-            summary: "Daily briefing",
-            isSerial: false,
-            items: (1...3).map { index in
-                PodcastFeedItem(
-                    guid: "rss-guid-\(index)",
-                    title: "Briefing \(index)",
-                    publishedAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(index * 86_400)),
-                    duration: 900,
-                    enclosureURL: URL(string: "https://example.com/podcasts/ep-\(index).mp3")!,
-                    enclosureType: "audio/mpeg",
-                    enclosureLength: 1_000_000,
-                    season: 1,
-                    number: index
-                )
-            }
+        func subscribe(_ title: String, path: String, directoryID: Int?) throws -> PodcastFeedMerge.Result {
+            let feed = PodcastFeed(
+                title: title,
+                author: "Newsroom",
+                summary: "Daily briefing",
+                isSerial: false,
+                items: (1...3).map { index in
+                    PodcastFeedItem(
+                        guid: "\(path)-guid-\(index)",
+                        title: "Briefing \(index)",
+                        publishedAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(index * 86_400)),
+                        duration: 900,
+                        enclosureURL: URL(string: "https://example.com/podcasts/\(path)-\(index).mp3")!,
+                        enclosureType: "audio/mpeg",
+                        enclosureLength: 1_000_000,
+                        season: 1,
+                        number: index
+                    )
+                }
+            )
+            return PodcastFeedMerge.subscribe(
+                feed: feed,
+                feedURL: try XCTUnwrap(URL(string: "https://example.com/podcasts/\(path).xml")),
+                directoryID: directoryID,
+                now: Date(timeIntervalSince1970: 1_750_500_000)
+            )
+        }
+        let subscribed = try subscribe("Morning News", path: "morning-news", directoryID: 4_242)
+        let byAddress = try subscribe("Harbour Notes", path: "harbour-notes", directoryID: nil)
+        let check = PodcastRegionGate.Check(
+            country: PodcastAvailabilityService.shared.policy.directoryCountry, available: true, checkedAt: Date()
         )
-        let subscribed = PodcastFeedMerge.subscribe(
-            feed: parsed,
-            feedURL: feedURL,
-            now: Date(timeIntervalSince1970: 1_750_500_000)
-        )
+        defaults.set(try JSONEncoder().encode([subscribed.show.id: check]), forKey: "primuse.podcast.regionChecks.v1")
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        try encoder.encode(PersistedPodcastLibrary(shows: [subscribed.show], removed: [:]))
+        try encoder.encode(PersistedPodcastLibrary(shows: [subscribed.show, byAddress.show], removed: [:]))
             .write(to: storeDir.appendingPathComponent("shows.json"))
-        let episodesURL = episodesDir.appendingPathComponent(PodcastIdentity.digest(subscribed.show.id) + ".json")
-        try encoder.encode(subscribed.episodes).write(to: episodesURL)
+        for result in [subscribed, byAddress] {
+            try encoder.encode(result.episodes)
+                .write(to: episodesDir.appendingPathComponent(PodcastIdentity.digest(result.show.id) + ".json"))
+        }
 
         let store = PodcastStore(defaults: defaults, directory: storeDir)
         store.loadIfNeeded()
@@ -99,7 +111,7 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(store.isLoaded)
-        return (store, subscribed.show, subscribed.episodes)
+        return (store, subscribed.show, subscribed.episodes, byAddress.show)
     }
 
     private static func podcastSongsFixture(_ prefix: String) -> [Song] {
@@ -223,7 +235,7 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         let archiveShowID = try XCTUnwrap(source.localPodcastBookIDs["\(prefix)-arch-1"])
         let siriDailyID = "library-show:\(dailyShowID)"
 
-        let (podcastStore, rssShow, rssEpisodes) = try await makePodcastStore(prefix)
+        let (podcastStore, rssShow, rssEpisodes, _) = try await makePodcastStore(prefix)
         let settingsSuite = "u13-show-settings-\(UUID().uuidString)"
         let settingsDefaults = try XCTUnwrap(UserDefaults(suiteName: settingsSuite))
         defer { settingsDefaults.removePersistentDomain(forName: settingsSuite) }
@@ -313,6 +325,14 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
             return XCTFail("Expected local podcast resume plan on loaded library")
         }
         XCTAssertEqual(localWinQueue.map(\.id), ["\(prefix)-daily-2", "\(prefix)-daily-3"])
+        for (request, episode) in [("named-rssShow", rssEpisodes[0]), ("inProgress-rssWins", rssEpisodes[1])] {
+            guard case .podcast(let plan)? = loadedAnswers[request], case .subscription(let playing, _) = plan.playback else {
+                XCTFail("\(request): expected an episode of the subscribed show, got \(String(describing: loadedAnswers[request]))")
+                continue
+            }
+            XCTAssertEqual(playing.id, episode.id, "\(request): the episode in progress")
+            XCTAssertEqual(plan.showTitle, rssShow.title, request)
+        }
         XCTAssertEqual(loadedAnswers["named-strongRadio"], .tryRadio)
         XCTAssertEqual(loadedAnswers["named-weakUnknown"], SiriPodcastPlayResolution.none)
 
@@ -331,7 +351,7 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         let (library, _) = try makeLaunchedTwin(prefix, songs: songs)
         await assertShadowMatches(library, "fixture")
         let dailyShowID = try XCTUnwrap(library.localPodcastBookIDs["\(prefix)-daily-1"])
-        let (podcastStore, rssShow, rssEpisodes) = try await makePodcastStore(prefix)
+        let (podcastStore, rssShow, rssEpisodes, showByAddress) = try await makePodcastStore(prefix)
         let progress = SpokenWordStore(storeURL: directory.appendingPathComponent("hold-progress.json"))
         progress.rememberPosition(250, duration: 1_800, forSongID: "\(prefix)-daily-2")
 
@@ -358,6 +378,11 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
         )
         XCTAssertNotNil(rssPlan)
         XCTAssertNotNil(rssResume)
+        let addressPlan = await AppServices.podcastPlanForIntentAnswering(
+            showID: showByAddress.id, library: library, podcastStore: podcastStore, progress: rssOnlyProgress
+        )
+        XCTAssertEqual(addressPlan != nil, PodcastAvailabilityService.shared.allowsCustomFeeds,
+                       "a show added by its address is found only where the store shows it")
         assertNoLoadAndNoArrayRead(library, since: before, "RSS-only Siri podcast while catalog refuses")
 
         // 本机节目在目录拒绝回答时给出明确不可答结果,恢复目录后恢复完整计划。
@@ -397,7 +422,8 @@ final class RemainingSurfaceGapsWithoutTheModelTests: LibraryReleasedTwinTestCas
             listenedSec: 150
         )
 
-        _ = await ShufflePlayCountStore.shared.waitForAutomaticCatalogWarmForTesting(for: source)
+        let warmedWhileLoaded = await ShufflePlayCountStore.shared.waitForAutomaticCatalogWarmForTesting(for: source)
+        XCTAssertTrue(warmedWhileLoaded, "the reference order needs the same counts and signals as the others")
         var loadedOrders: [ShufflePreference: [String]] = [:]
         let store = ShufflePlayCountStore.shared
         for preference in [ShufflePreference.frequentSongs, .rareSongs, .frequentArtists, .rareArtists] {

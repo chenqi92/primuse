@@ -46,16 +46,29 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
         }
     }
 
+    /// 每个用例用自己的源 id。缓存目录属于哪份连接设置按源 id 记着(进程里记清理的代次,也存盘):别的用例拿同一个 id
+    /// 配过别的服务器的话,这里的目录一直核对不完,每一首都在碰到连接之前失败、各重试几轮,一轮要拖上一分钟。
+    private static func sourceID(_ name: String) -> String { "\(name)-source" }
+
     private func setup(
-        _ name: String, type: MusicSourceType = .webdav, connector: any MusicSourceConnector
+        _ name: String, type: MusicSourceType = .webdav,
+        connector makeConnector: (String) -> any MusicSourceConnector = { HangingConnector(sourceID: $0) }
     ) async throws -> Setup {
-        let (library, _) = try makeLaunchedTwin(name, songs: Self.catalogFixture(prefix: name))
+        let sourceID = Self.sourceID(name)
+        let fixture = Self.catalogFixture(prefix: name).map { song -> Song in
+            guard song.sourceID == Self.sourceA else { return song }
+            var own = song
+            own.sourceID = sourceID
+            return own
+        }
+        let (library, _) = try makeLaunchedTwin(name, songs: [], extra: fixture)
         await assertShadowMatches(library, "fixture")
-        let songs = SourceManager.offlineBatchCandidates(library.playableSongs(forSourceID: Self.sourceA))
+        let songs = SourceManager.offlineBatchCandidates(library.playableSongs(forSourceID: sourceID))
         let source = MusicSource(
-            id: Self.sourceA, name: "Attic NAS", type: type, host: "attic.invalid", useSsl: true, authType: .none,
+            id: sourceID, name: "Attic NAS", type: type, host: "attic.invalid", useSsl: true, authType: .none,
             songCount: songs.count
         )
+        let connector = makeConnector(sourceID)
         let manager = SourceManager(
             sourcesProvider: { [source] }, songsProvider: { songs }, connectorFactory: { _ in connector }
         )
@@ -67,6 +80,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
         await SourceCachePlayableSources.shared.waitForAnswer()
         // 先把离线目录校验推到完成,否则每首都在碰到连接之前就结束。
         await manager.ensureOfflineAudioSnapshot(for: try XCTUnwrap(songs.first))
+        XCTAssertTrue(manager.audioCacheReadsAreAllowed(for: sourceID), "the cache folder is known to belong to this connection")
         return Setup(
             source: source, songs: songs, library: library, manager: manager,
             services: SourceOfflineDownloadFlow.Services(library: library, sourceManager: manager, sourcesStore: store)
@@ -84,7 +98,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
     }
 
     func testTheDownloadIsConfirmedWithItsSongCountAndSize() async throws {
-        let setup = try await setup("flow-confirm", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-confirm")
         let expected = await setup.manager.offlineSourceCacheEstimate(for: setup.songs)
         XCTAssertEqual(setup.entry(), .available)
         setup.tap()
@@ -103,7 +117,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
     }
 
     func testTappingAgainWhilePreparingCancels() async throws {
-        let setup = try await setup("flow-cancel", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-cancel")
         setup.tap()
         XCTAssertEqual(setup.entry(), .preparing)
         setup.tap()
@@ -115,7 +129,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
     }
 
     func testAnUnreadableCatalogAsksNothingAndStartsNothing() async throws {
-        let setup = try await setup("flow-unreadable", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-unreadable")
         let revisions = try XCTUnwrap(setup.library.catalogHost?.revisions)
         revisions.setReadable(false)
         defer { revisions.setReadable(true) }
@@ -128,8 +142,8 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 测试里明文连接的提示一律按「不同意」答。
     func testDecliningPlainHTTPAsksNothingFurther() async throws {
-        let setup = try await setup("flow-http", connector: HangingConnector(sourceID: Self.sourceA))
-        let source = MusicSource(id: Self.sourceA, name: "Attic Server", type: .navidrome, host: "music.example.com", useSsl: false)
+        let setup = try await setup("flow-http")
+        let source = MusicSource(id: setup.source.id, name: "Attic Server", type: .navidrome, host: "music.example.com", useSsl: false)
         XCTAssertNotNil(source.untrustedPlainHTTPTarget)
         XCTAssertNil(setup.source.untrustedPlainHTTPTarget, "HTTPS needs no extra consent")
         let share = MusicSource(id: "cellar", name: "Cellar NAS", type: .smb, host: "music.example.com")
@@ -142,7 +156,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 全局和这个源自己的离线开关都开着:恢复联网要两个都关,只关一个的话每首歌都会失败。
     func testOfflineModeExplainsItselfAndGoesFullyOnline() async throws {
-        let setup = try await setup("flow-offline", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-offline")
         setup.manager.setSourceManuallyOffline(true, sourceID: setup.source.id)
         setup.manager.setGlobalOfflineMode(true)
         defer {
@@ -166,7 +180,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
     }
 
     func testStoppingARunIsNotReportedAsAFailure() async throws {
-        let setup = try await setup("flow-stop", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-stop")
         defer { setup.manager.deleteSourceCaches(sourceID: setup.source.id) }
         setup.tap()
         let request = try await confirmation(setup.flow)
@@ -196,7 +210,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 源要求重新登录:几首之后停下,结果说明原因。
     func testAFinishedRunReportsItsResult() async throws {
-        let setup = try await setup("flow-result", connector: SignInRequiredConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-result", connector: { SignInRequiredConnector(sourceID: $0) })
         defer { setup.manager.deleteSourceCaches(sourceID: setup.source.id) }
         setup.tap()
         let request = try await confirmation(setup.flow)
@@ -221,7 +235,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 别处直接下同一个源会顶掉正在下的这一轮:源还在下,不能报「部分失败」。
     func testAReplacedRunReportsNothing() async throws {
-        let setup = try await setup("flow-replaced", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-replaced")
         defer { setup.manager.deleteSourceCaches(sourceID: setup.source.id) }
         setup.tap()
         let request = try await confirmation(setup.flow)
@@ -270,7 +284,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 被别的源占着时点一下,问的是要不要停下那一个。
     func testABlockedTapOffersToStopTheOtherSource() async throws {
-        let setup = try await setup("flow-blocked", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-blocked")
         let other = MusicSource(id: "cellar", name: "Cellar NAS", type: .smb, host: "cellar.invalid", songCount: 3)
         setup.flow.tap(.blockedByAnotherSource(sourceID: setup.source.id), source: other, services: setup.services)
         guard case .stop(let sourceID, let name)? = setup.flow.prompt else {
@@ -282,9 +296,12 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
     }
 
     func testDownloadingTheRootFolderCountsAsTheSameDownload() async throws {
-        let setup = try await setup("flow-root", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-root")
         defer { setup.manager.deleteSourceCaches(sourceID: setup.source.id) }
-        let index = LibraryHubPinsReleasedTests.memoryFolderIndex(setup.library)
+        let index = LibraryFolderIndexBuilder.build(
+            sources: [LibraryFolderSourceDescriptor(source: setup.source)], songs: setup.library.visibleSongs,
+            spokenWordSongIDs: setup.library.spokenWordSongIDs
+        )
         let root = try XCTUnwrap(index.sourceNode(for: setup.source.id))
         let ownerID = SourceManager.rootFolderBatchOwnerID(sourceID: setup.source.id)
         XCTAssertEqual(FolderOfflineDownloadRequest.ownerID(for: root.id), ownerID)
@@ -299,14 +316,14 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 本机文件夹里的 `.strm` 指向网上的音频:看得见的按钮不摆,长按菜单里照旧能整源下载。
     func testALocalSourceKeepsItsMenuItem() async throws {
-        let setup = try await setup("flow-local", type: .local, connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-local", type: .local)
         XCTAssertEqual(setup.entry(.button), .hidden)
         XCTAssertEqual(setup.entry(.contextMenu), .available)
     }
 
     /// 目录还没答出时,没有歌的源不先摆出按钮;有歌的源不等它。
     func testTheButtonDoesNotFlashOnAnEmptySource() async throws {
-        let setup = try await setup("flow-flash", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-flash")
         var empty = setup.source
         empty.songCount = 0
         let sources = SourceCachePlayableSources()
@@ -319,7 +336,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
     }
 
     func testLeavingTheSourcesPageDropsTheEstimate() async throws {
-        let setup = try await setup("flow-leave", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-leave")
         setup.tap()
         setup.flow.ownerDidLeave()
         XCTAssertNil(setup.flow.preparingSourceID)
@@ -367,7 +384,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 详情页那一行:来源页给了下载状态才有;点一下就开始估算。
     func testTheSourcePageRowStartsTheDownload() async throws {
-        let setup = try await setup("flow-row", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-row")
         try await withWindow { window in
             let list = List { SourceConnectionRows(source: setup.source) }
                 .environment(setup.library).environment(setup.manager).environment(setup.services.sourcesStore)
@@ -430,7 +447,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 详情页上开着「编辑」这类弹出页时来了提示:先留着,弹出页收起来再弹。
     func testAPromptWaitsForTheSheetOverThePage() async throws {
-        let setup = try await setup("flow-sheet", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-sheet")
         try await withWindow { window in
             let pages = try await openSourcePage(setup, in: window)
             pages.showsEditor = true
@@ -451,7 +468,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 估算途中往里点开子文件夹:估算照常跑完,回到详情页再问。
     func testOpeningASubfolderKeepsTheEstimate() async throws {
-        let setup = try await setup("flow-subfolder", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-subfolder")
         try await withWindow { window in
             let pages = try await openSourcePage(setup, in: window)
             setup.tap()
@@ -476,8 +493,8 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 在详情页上开始的下载,退回列表以后才停下:结果在列表上弹。
     func testADownloadFromTheSourcePageReportsOnTheList() async throws {
-        let connector = SignInRequiredConnector(sourceID: Self.sourceA, waitsForRelease: true)
-        let setup = try await setup("flow-back", connector: connector)
+        let connector = SignInRequiredConnector(sourceID: Self.sourceID("flow-back"), waitsForRelease: true)
+        let setup = try await setup("flow-back", connector: { _ in connector })
         defer { setup.manager.deleteSourceCaches(sourceID: setup.source.id) }
         try await withWindow { window in
             let pages = try await openSourcePage(setup, in: window)
@@ -505,7 +522,7 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
 
     /// 窄屏和辅助功能大字号下,「下载」和旁边两颗胶囊都完整地留在屏幕里,互不压着。
     func testTheDownloadCapsuleFitsOnTheCard() async throws {
-        let setup = try await setup("flow-capsule", connector: HangingConnector(sourceID: Self.sourceA))
+        let setup = try await setup("flow-capsule")
         // 选过目录的源才有「自动刷新」和「扫描」。
         var source = setup.source
         source.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: source.type)

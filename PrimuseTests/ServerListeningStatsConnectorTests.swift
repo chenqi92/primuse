@@ -1672,9 +1672,6 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
     func testAirsonicPlaylistPendingLifecycle() async throws { try await subsonic(.airsonic) }
     func testGonicPlaylistPendingLifecycle() async throws { try await subsonic(.gonic) }
     func testZSpacePlaylistPendingLifecycle() async throws { try await subsonic(.zspace) }
-    func testJellyfinPlaylistPendingLifecycle() async throws { try await media(.jellyfin, type: .jellyfin) }
-    func testEmbyPlaylistPendingLifecycle() async throws { try await media(.emby, type: .emby) }
-    func testPlexPlaylistPendingLifecycle() async throws { try await media(.plex, type: .plex) }
 
     private func subsonic(_ type: MusicSourceType) async throws {
         let configuration = URLSessionConfiguration.ephemeral
@@ -1690,37 +1687,6 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         if type == .airsonic || type == .gonic {
             XCTAssertEqual(snapshot.playlists.last?.tracks.first?.title, "某首歌")
         }
-        try await lifecycle(playlist, type: type)
-        await connector.disconnect()
-    }
-
-    private func media(_ kind: MediaServerSource.Kind, type: MusicSourceType) async throws {
-        let connector = MediaServerSource(sourceID: type.rawValue, kind: kind, host: "pending.invalid",
-            port: nil, useSsl: true, basePath: nil, username: "qa", secret: "test", authType: .apiKey,
-            requestDataLoader: { request in
-                let path = request.url!.path
-                let body: String
-                switch path {
-                case "/Users/Me": body = #"{"Id":"user"}"#
-                case "/Users/user/Items":
-                    body = #"{"Items":[{"Id":"playlist","Name":"歌单"}],"TotalRecordCount":1}"#
-                case "/Playlists/playlist/Items":
-                    body = #"{"Items":[{"Id":"missing","Name":"某首歌","Artists":["原唱","嘉宾"],"Album":"专辑","RunTimeTicks":1800000000},{"Id":"known","Name":"已入库"},{"Id":"id-only"}],"TotalRecordCount":3}"#
-                case "", "/": body = #"{"MediaContainer":{"machineIdentifier":"fixture"}}"#
-                case "/playlists":
-                    body = #"{"MediaContainer":{"size":1,"totalSize":1,"Metadata":[{"ratingKey":"playlist","title":"歌单","playlistType":"audio"}]}}"#
-                case "/playlists/playlist/items":
-                    body = #"{"MediaContainer":{"size":3,"totalSize":3,"Metadata":[{"ratingKey":"missing","title":"某首歌","originalTitle":"原唱 / 嘉宾","grandparentTitle":"合集歌手","parentTitle":"专辑","duration":180000},{"ratingKey":"known","title":"已入库"},{"ratingKey":"id-only"}]}}"#
-                default: throw URLError(.unsupportedURL)
-                }
-                return try Self.response(request, body)
-            })
-        let snapshot = try await connector.fetchServerPlaylists()
-        XCTAssertTrue(snapshot.failedPlaylistIDs.isEmpty)
-        let playlist = try XCTUnwrap(snapshot.playlists.first)
-        XCTAssertEqual(playlist.tracks[0].duration, 180)
-        XCTAssertEqual(playlist.tracks[0].album, "专辑")
-        XCTAssertEqual(playlist.tracks[0].artists, type == .plex ? ["原唱 / 嘉宾"] : ["原唱", "嘉宾"])
         try await lifecycle(playlist, type: type)
         await connector.disconnect()
     }
@@ -1856,12 +1822,12 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         _ = await library.persistNowAndWait()
     }
 
-    private func lifecycle(_ playlist: ServerPlaylist, type: MusicSourceType, expectedTitle: String = "某首歌") async throws {
+    func lifecycle(_ playlist: ServerPlaylist, type: MusicSourceType, expectedTitle: String = "某首歌") async throws {
         XCTAssertEqual(playlist.trackIDs.count, 3, type.rawValue)
         guard playlist.trackIDs.count == 3 else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PlaylistPending-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let library = MusicLibrary(storageDirectory: root)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: root))
         let source = MusicSource(id: "fixture-\(type.rawValue)", name: type.rawValue, type: type)
         library.addSongs([Song(id: "known", title: "已入库", fileFormat: .flac,
                                filePath: "/tracks/\(playlist.trackIDs[1]).flac", sourceID: source.id)])
@@ -1870,6 +1836,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         ServerPlaylistMirror.ProgressiveApplier(source: source, library: library).apply(playlist)
         let members = library.rawSongIDs(forPlaylist: id)
         XCTAssertEqual(members.count, 3, type.rawValue)
+        guard members.count == 3 else { return }
         XCTAssertEqual(members[1], "known")
         XCTAssertEqual(library.pendingEntryCount(forPlaylist: id), 2)
         XCTAssertEqual(library.pendingEntry(id: members[0])?.title, expectedTitle)
@@ -1893,7 +1860,7 @@ final class AllSourcePlaylistPendingTests: XCTestCase {
         _ = await library.persistNowAndWait()
     }
 
-    nonisolated private static func response(_ request: URLRequest, _ body: String, status: Int = 200) throws -> (Data, URLResponse) {
+    nonisolated static func response(_ request: URLRequest, _ body: String, status: Int = 200) throws -> (Data, URLResponse) {
         (Data(body.utf8), try XCTUnwrap(HTTPURLResponse(url: request.url!, statusCode: status,
             httpVersion: nil, headerFields: ["Content-Type": "application/json"])))
     }

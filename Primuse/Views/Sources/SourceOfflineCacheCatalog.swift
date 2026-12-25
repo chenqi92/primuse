@@ -68,7 +68,8 @@ enum SourceCacheSongs: Sendable {
 final class SourceCachePlayableSources {
     /// 目录答出的、有可播歌曲的源;nil:还没答出。
     private(set) var sourceIDs: Set<String>?
-    @ObservationIgnored private var hostID: ObjectIdentifier?
+    /// 认对象本身,不认内存地址:上一个曲库释放以后,新的可能正好落在同一处,会一直用着上一个的答案。
+    @ObservationIgnored private weak var host: LibraryCatalogHost?
     @ObservationIgnored private weak var library: MusicLibrary?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var pending = false
@@ -105,10 +106,9 @@ extension SourceCachePlayableSources {
     private func follow(_ library: MusicLibrary) {
         guard let host = library.catalogHost else { return }
         self.library = library
-        let id = ObjectIdentifier(host)
-        guard hostID != id || !following else { return }
-        if hostID != id { sourceIDs = nil }
-        hostID = id
+        guard self.host !== host || !following else { return }
+        if self.host !== host { sourceIDs = nil }
+        self.host = host
         following = true
         observe(host)
         reload(host)
@@ -125,7 +125,7 @@ extension SourceCachePlayableSources {
             _ = revisions.everything
         } onChange: { [weak self, weak host] in
             Task { @MainActor in
-                guard let self, let host, self.hostID == ObjectIdentifier(host) else { return }
+                guard let self, let host, self.host === host else { return }
                 guard let library = self.library, Self.readsTheCatalog(library) else {
                     self.following = false
                     return
@@ -144,19 +144,17 @@ extension SourceCachePlayableSources {
         }
         pending = false
         let reader = host.reader
-        let id = ObjectIdentifier(host)
-        task = Task { @MainActor [weak self] in
+        task = Task { @MainActor [weak self, weak host] in
             let counts = try? await reader.read {
                 try $0.songCountsBySource(LibrarySongScope(playableOnly: true))
             }
             guard let self else { return }
             self.task = nil
-            guard self.hostID == id else { return }
-            if let counts {
+            if let counts, let host, self.host === host {
                 let next = Set(counts.filter { $0.value > 0 }.keys)
                 if next != self.sourceIDs { self.sourceIDs = next }
             }
-            if self.pending { self.reload(host) }
+            if self.pending, let current = self.host { self.reload(current) }
         }
     }
 }

@@ -386,7 +386,7 @@ actor AudioCacheManager {
     private var accessLog: [String: Date] = [:]
     private var offlineManifest: [String: OfflineManifestEntry] = [:]
     private var automaticPlaylistProtectedPaths: Set<String> = []
-    private var automaticPlaylistReconciliationGeneration = 0
+    var automaticPlaylistReconciliationGeneration = 0 // 已经对过账的最大一代,比它小的是过时的一轮
     private var trackedFileSizes: [String: Int64] = [:]
     private var trackedFileModificationDates: [String: Date] = [:]
     private var trackedTotalSize: Int64 = 0

@@ -731,12 +731,15 @@ extension ShufflePlayCountStore {
         let identity = ObjectIdentifier(library)
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            if catalogServerCounts(for: library) != nil { return true }
+            // 次数先存下,喜欢、近期播放、大专辑这些信号随后才算好:在途的那一次整个做完才算。只等次数的话,
+            // 第一次加权有时带着信号、有时不带,排出来的先后就不一样。
             if let inflight = catalogServerCountsRefresh[identity], inflight.library.value === library {
                 await inflight.task.value
-                if catalogServerCounts(for: library) != nil { return true }
+            } else if catalogServerCounts(for: library) != nil {
+                return true
+            } else {
+                try? await Task.sleep(for: .milliseconds(20))
             }
-            try? await Task.sleep(for: .milliseconds(20))
         }
         return catalogServerCounts(for: library) != nil
     }

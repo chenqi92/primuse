@@ -529,19 +529,15 @@ final class LyricsDocumentSourcesResolutionTests: XCTestCase {
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in fixture })
         let sources = SourcesStore(storageDirectoryURL: directory)
         sources.add(source)
-        let library = MusicLibrary(storageDirectory: directory, deferredMaintenanceAllowed: { false })
+        // 登记得晚的先做:写完、停写、关掉曲库的每一条连接之后才删目录。只等曲库对象释放不行:它写的歌词通知、预热的
+        // 播放次数还会拿着它一小会儿,机器忙时比用例长。
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: directory, deferredMaintenanceAllowed: { false }))
         library.addSongs([song])
-        var retainedLibrary: MusicLibrary? = library
-        addTeardownBlock { @MainActor [weak library] in
-            try await retainedLibrary?.persistNowAndWait().get()
-            await retainedLibrary?.waitForPendingIndex()
-            retainedLibrary = nil
+        addTeardownBlock { @MainActor in
+            _ = try await library.persistNowAndWait().get()
             LyricsDocumentPinStore.shared.clearPin(forSongID: song.id)
             await MetadataAssetStore.shared.invalidateCaches(forSongIDs: [song.id])
-            guard library == nil else {
-                return XCTFail("The test library is still open at \(directory.path)")
-            }
-            try FileManager.default.removeItem(at: directory)
         }
 
         func versions(for song: Song) async throws -> [LyricsDocumentCatalog.Entry] {

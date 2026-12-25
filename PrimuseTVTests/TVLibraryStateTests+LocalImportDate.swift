@@ -193,10 +193,10 @@ extension TVLibraryStateTests {
             let source = try store.prepareTransferSource()
             let name = UUID().uuidString
             defer { try? FileManager.default.removeItem(at: TVLocalTransferSource.root.appendingPathComponent(name)) }
-            // 电视先列完选中的两个,再依次列它们里面的 Inner、Later。
+            // 电视先列完选中的两个,再依次列它们里面的 Inner、Middle、Later。Middle 列完会存断点,那时跳过的 Inner 已经不在待列的里面。
             let roots = ["/\(name)/A", "/\(name)/B"]
-            let inner = roots[0] + "/Inner", later = roots[1] + "/Later"
-            let files = [roots[0] + "/One.wav", inner + "/Two.wav", later + "/Three.wav", later + "/Gone.wav"]
+            let inner = roots[0] + "/Inner", middle = roots[0] + "/Middle", later = roots[1] + "/Later"
+            let files = [roots[0] + "/One.wav", inner + "/Two.wav", middle + "/Four.wav", later + "/Three.wav", later + "/Gone.wav"]
             for file in files {
                 let url = try TVLocalTransferSource.url(for: file)
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -207,7 +207,7 @@ extension TVLibraryStateTests {
             }
             let complete = await store.runScan(source: source, lister: TVLocalDirectoryLister(), dirs: roots)
             XCTAssertTrue(complete)
-            XCTAssertEqual(files.map { isInLibrary($0) }, [true, true, true, true])
+            XCTAssertEqual(files.map { isInLibrary($0) }, [true, true, true, true, true])
 
             // 上次扫完的时间只记到秒,挪早一点,免得和接下来的断点落在同一秒。
             try fixture.sources.updateLocalDurably(source.id) { $0.lastScannedAt = Date().addingTimeInterval(-60) }
@@ -218,11 +218,11 @@ extension TVLibraryStateTests {
             XCTAssertTrue(paused)
             guard case .failed = store.scanner.phase else { return XCTFail("The last folder should interrupt the scan") }
 
-            try FileManager.default.removeItem(at: TVLocalTransferSource.url(for: files[3]))
+            try FileManager.default.removeItem(at: TVLocalTransferSource.url(for: files[4]))
             let resumed = await store.runScan(source: scanned, lister: InterruptedListing(path: roots[0]), dirs: roots)
             XCTAssertTrue(resumed)
             XCTAssertEqual(store.scanner.phase, .done, "Only the last folder is left to list")
-            XCTAssertEqual(files.map { isInLibrary($0) }, [true, true, true, hasLockedFolder])
+            XCTAssertEqual(files.map { isInLibrary($0) }, [true, true, true, true, hasLockedFolder])
         }
     }
 
@@ -247,7 +247,8 @@ extension TVLibraryStateTests {
         func list(_ directory: String) async throws -> [TVDirEntry] {
             if directory == path { throw CocoaError(.fileReadUnknown) }
             if directory == locked { throw RemoteLocationUnreadableError.accessDenied(directory) }
-            return try await TVLocalDirectoryLister().list(directory)
+            // 系统列目录不保证先后,按名字排好,中断才总停在同一处。
+            return try await TVLocalDirectoryLister().list(directory).sorted { $0.name < $1.name }
         }
     }
 }

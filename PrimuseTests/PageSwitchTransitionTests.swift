@@ -626,7 +626,7 @@ final class PageSwitchTransitionTests: XCTestCase {
                 XCTAssertEqual(window.subviews, before)
                 XCTAssertEqual(probe.actions, 0)
                 selection.select(3, stored: .constant(0), afterTransition: true)
-                for _ in 0..<50 where probe.actions == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+                for _ in 0..<50 where probe.actions == 0 || probe.list?.window !== window { try? await Task.sleep(for: .milliseconds(20)) }
             }
             return true
         }
@@ -748,7 +748,8 @@ final class PageSwitchTransitionTests: XCTestCase {
         let cover = try XCTUnwrap(window.subviews.last)
         XCTAssertEqual(window.subviews.count, before + 1)
         UIView.performWithoutAnimation { tabs.selectedIndex = 1 }
-        for _ in 0..<15 where cover.alpha != 0 { try await Task.sleep(for: .milliseconds(5)) }
+        // 第二页画出第一帧以后系统才截得出它(最后那次换页要用),机器忙的时候得多等几帧。
+        for _ in 0..<200 where cover.alpha != 0 || second.view.snapshotView(afterScreenUpdates: false) == nil { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(cover.alpha, 0)
         let unrelated = CABasicAnimation(keyPath: "cornerRadius")
         unrelated.duration = 3

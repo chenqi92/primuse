@@ -101,6 +101,8 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         CatalogEnrichmentURLProtocol.timeOutSongPage(host, offset: 1)
         let (source, session) = makeSource(host: host, store: nil)
         defer { session.invalidateAndCancel(); CatalogEnrichmentURLProtocol.remove(host) }
+        let scanID = UUID()
+        try await source.beginCatalogEnrichment(scanID: scanID, revision: nil)
         var ids: [String] = []
         for try await scanned in try await source.scanSongs(from: "/") {
             ids.append(SubsonicStreamResolver.songID(from: scanned.song.filePath) ?? "")
@@ -109,6 +111,9 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         let offsets = CatalogEnrichmentURLProtocol.offsets(host, albums: false)
         XCTAssertEqual(offsets.filter { $0 == 1 }.count, 2)
         XCTAssertEqual(offsets.filter { $0 == 0 }.count, 1)
+        // 歌曲读完时专辑还在后台读。等它读完再作废会话: 在作废的会话上建请求会终止整个进程。
+        _ = try await source.finishCatalogEnrichment(scanID: scanID, progress: nil)
+        await source.endCatalogEnrichment(scanID: scanID)
     }
 
     func testRecreatedConnectorUsesCompleteSharedAlbumCache() async throws {

@@ -820,7 +820,7 @@ final class FolderPlaylistTests: XCTestCase {
     }
 
     /// Yandex Disk 一阵 PROPFIND 之后对列目录回 429: 连接器等过 Retry-After 仍被限流时,
-    /// 扫描要停下并把没列的目录全部留给续扫, 而不是逐个撞成失败。503 仍按单个目录失败处理。
+    /// 扫描要停下并把没列的目录全部留给续扫, 而不是逐个撞成失败。503 先把别的目录列完, 再单独多试几趟那一个, 还不行才留给续扫。
     func testRateLimitedListingStopsTheWalkAndKeepsRemainingDirectoriesForResume() async throws {
         let children = ["A", "B", "C", "D"].map {
             RemoteFileItem(name: $0, path: "/Music/\($0)", isDirectory: true, size: 0, modifiedDate: nil)
@@ -831,7 +831,7 @@ final class FolderPlaylistTests: XCTestCase {
                 failingPath: "/Music/B",
                 statusCode: statusCode
             )
-            let scanner = ConnectorScanner(connector: connector, sourceID: "source")
+            let scanner = ConnectorScanner(connector: connector, sourceID: "source", requestPauses: [0.01, 0.02, 0.03])
             var final: ConnectorScanner.ScanUpdate?
             do {
                 for try await update in await scanner.scan(directories: ["/Music"]) {
@@ -847,7 +847,7 @@ final class FolderPlaylistTests: XCTestCase {
                 XCTAssertEqual(listed, ["/Music", "/Music/A", "/Music/B"])
                 XCTAssertEqual(pending, ["/Music/B", "/Music/C", "/Music/D"])
             } else {
-                XCTAssertEqual(listed, ["/Music", "/Music/A", "/Music/B", "/Music/C", "/Music/D"])
+                XCTAssertEqual(listed, ["/Music", "/Music/A", "/Music/B", "/Music/C", "/Music/D", "/Music/B", "/Music/B", "/Music/B"])
                 XCTAssertEqual(pending, ["/Music/B"])
             }
         }

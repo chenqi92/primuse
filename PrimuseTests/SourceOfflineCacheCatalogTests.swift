@@ -135,6 +135,23 @@ final class SourceOfflineCacheCatalogTests: LibraryReadyCatalogFixture {
         assertNoLoadAndNoArrayRead(library, since: before, "released, catalog unreadable")
     }
 
+    /// 上一个曲库还没读完就换了一个:新的那个照样要读,不能一直停在「还没答出」。
+    func testSwitchingLibrariesWhileReadingAnswersForTheNewOne() async throws {
+        let (first, _) = try makeLaunchedTwin("switch-first", songs: Self.catalogFixture(prefix: "switch-first"))
+        let moved = Self.catalogFixture(prefix: "switch-second").map { song -> Song in
+            var own = song
+            own.sourceID = "switch-second"
+            return own
+        }
+        let (second, _) = try makeLaunchedTwin("switch-second", songs: [], extra: moved)
+        let sources = SourceCachePlayableSources()
+        _ = sources.hasPlayableSongs(Self.sourceA, library: first)
+        _ = sources.hasPlayableSongs("switch-second", library: second)
+        XCTAssertNil(sources.sourceIDs, "neither library has answered yet")
+        await sources.waitForAnswer()
+        XCTAssertEqual(sources.sourceIDs, ["switch-second"])
+    }
+
     func testSourceCacheAfterALaunchThatDidNotLoadTheSongModel() async throws {
         let unloaded = try await launchWithoutTheSongModel("source-cache-unloaded")
         let expected = try await expected(unloaded.source, manager: manager(for: unloaded.source))
@@ -148,31 +165,39 @@ final class SourceOfflineCacheCatalogTests: LibraryReadyCatalogFixture {
     func testPagedSourceCacheRunEqualsTheArrayRun() async throws {
         OfflineSourceCachePages.pageSize = 2
         let prefix = "source-cache-run"
-        let (library, _) = try makeLaunchedTwin(prefix, songs: Self.catalogFixture(prefix: prefix))
+        // 自己的源 id:同一个 id 在别的用例里配过别的服务器的话,缓存目录一直核对不完,一首都到不了连接,两条路径都是 0 首也算「相同」。
+        let sourceID = "\(prefix)-source"
+        let fixture = Self.catalogFixture(prefix: prefix).map { song -> Song in
+            guard song.sourceID == Self.sourceA else { return song }
+            var own = song
+            own.sourceID = sourceID
+            return own
+        }
+        let (library, _) = try makeLaunchedTwin(prefix, songs: [], extra: fixture)
         await assertShadowMatches(library, "fixture")
-        let songs = SourceManager.offlineBatchCandidates(library.playableSongs(forSourceID: Self.sourceA))
-        let source = MusicSource(id: Self.sourceA, name: "Run fixture", type: .webdav, host: "nas.invalid", authType: .none)
+        let songs = SourceManager.offlineBatchCandidates(library.playableSongs(forSourceID: sourceID))
+        let source = MusicSource(id: sourceID, name: "Run fixture", type: .webdav, host: "nas.invalid", authType: .none)
 
         func run(paged: Bool) async throws -> (result: OfflineDownloadBatchResult, attempts: Int) {
-            let connector = LoginRequiredConnector(sourceID: Self.sourceA)
+            let connector = LoginRequiredConnector(sourceID: sourceID)
             let manager = SourceManager(
                 sourcesProvider: { [source] }, songsProvider: { songs }, connectorFactory: { _ in connector }
             )
-            defer { manager.deleteSourceCaches(sourceID: Self.sourceA) }
+            defer { manager.deleteSourceCaches(sourceID: sourceID) }
             await manager.ensureOfflineAudioSnapshot(for: songs[0])
             let result: OfflineDownloadBatchResult
             if paged {
-                let plan = await OfflineSourceCachePages.plan(sourceID: Self.sourceA, library: library)
+                let plan = await OfflineSourceCachePages.plan(sourceID: sourceID, library: library)
                 let pages = try XCTUnwrap(plan)
                 XCTAssertGreaterThan(pages.pageCount, 3)
                 result = await manager.downloadSourceForOffline(
-                    sourceID: Self.sourceA, pages: pages, tally: OfflineSourceCacheTally(sizes: songs.map(\.fileSize))
+                    sourceID: sourceID, pages: pages, tally: OfflineSourceCacheTally(sizes: songs.map(\.fileSize))
                 )
             } else {
-                result = await manager.downloadSourceForOffline(sourceID: Self.sourceA, songs: songs)
+                result = await manager.downloadSourceForOffline(sourceID: sourceID, songs: songs)
             }
             XCTAssertTrue(manager.activeOfflineSourceCacheSourceIDs.isEmpty)
-            XCTAssertNil(manager.offlineSourceCacheTallies[Self.sourceA], "the run's tally is cleared")
+            XCTAssertNil(manager.offlineSourceCacheTallies[sourceID], "the run's tally is cleared")
             return (result, await connector.attempts)
         }
 
@@ -180,6 +205,7 @@ final class SourceOfflineCacheCatalogTests: LibraryReadyCatalogFixture {
         let before = try await releaseForReal(library)
         let paged = try await run(paged: true)
         assertNoLoadAndNoArrayRead(library, since: before, "paged run")
+        XCTAssertGreaterThanOrEqual(array.attempts, 3, "the songs reached the connection before the run stopped")
         XCTAssertEqual(paged.attempts, array.attempts, "the same songs were tried")
         XCTAssertEqual(paged.result.requestedCount, array.result.requestedCount)
         XCTAssertEqual(paged.result.requestedCount, songs.count)
