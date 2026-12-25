@@ -197,7 +197,7 @@ enum TopShelfPublisher {
     /// 每次发布不再把十张 608/1216 像素的图重新画一遍、编码一遍、写一遍。
     private static func radioCover(for station: RadioStation, logo: Data?) -> String? {
         if let logo {
-            let name = inputCoverName(key: station.id, variant: "logo-v1", input: sha256Hex(logo))
+            let name = inputCoverName(key: station.id, variant: "logo-v2", input: sha256Hex(logo))
             if let name = existingOrRendered(name, render: { radioLogoCover(logo) }) {
                 return name
             }
@@ -234,26 +234,43 @@ enum TopShelfPublisher {
         SHA256.hash(data: data).prefix(bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// 台标尺寸五花八门(常见几十像素的 favicon、透明底 PNG),统一铺满到深色方形底上,
-    /// 与 app 内电台卡片的 scaledToFill 裁切一致。
-    private static func radioLogoCover(_ data: Data) -> Data? {
-        guard let logo = UIImage(data: data), logo.size.width > 0, logo.size.height > 0 else { return nil }
-        // 同一个文件同时给 1x 与 2x 的位置用：画布跟着台标本身的像素走，大图保住 2x 的细节，
-        // 几十像素的 favicon 也不必放大到 1216。
-        let side: CGFloat = min(1216, max(608, min(logo.size.width, logo.size.height)))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        format.preferredRange = .standard
-        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { rc in
-            UIColor(white: 0.11, alpha: 1).setFill()
-            rc.fill(CGRect(x: 0, y: 0, width: side, height: side))
-            let scale = max(side / logo.size.width, side / logo.size.height)
-            let w = logo.size.width * scale
-            let h = logo.size.height * scale
-            logo.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+    /// 台标尺寸五花八门(常见几十像素的 favicon、透明底 PNG),先经 ImageIO 下采样至至多 1216px 再铺满深色方形底,
+    /// 与 app 内电台卡片的 scaledToFill 裁切一致;解码失败返回 nil,避免原图无上限解码。
+    static func radioLogoCover(_ data: Data) -> Data? {
+        let maxPixel = 1_216
+        return autoreleasepool {
+            guard !data.isEmpty,
+                  let source = CGImageSourceCreateWithData(
+                      data as CFData,
+                      [kCGImageSourceShouldCache: false] as CFDictionary
+                  ),
+                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceShouldCacheImmediately: true,
+                      kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+                  ] as CFDictionary),
+                  thumbnail.width > 0, thumbnail.height > 0 else { return nil }
+            let logo = UIImage(cgImage: thumbnail)
+            let width = CGFloat(thumbnail.width)
+            let height = CGFloat(thumbnail.height)
+            // 同一个文件同时给 1x 与 2x 的位置用：画布跟着下采样后的台标像素走，大图保住 2x 的细节，
+            // 几十像素的 favicon 也不必放大到 1216。
+            let side: CGFloat = min(CGFloat(maxPixel), max(608, min(width, height)))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            format.preferredRange = .standard
+            let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { rc in
+                UIColor(white: 0.11, alpha: 1).setFill()
+                rc.fill(CGRect(x: 0, y: 0, width: side, height: side))
+                let scale = max(side / width, side / height)
+                let w = width * scale
+                let h = height * scale
+                logo.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+            }
+            return image.jpegData(compressionQuality: 0.9)
         }
-        return image.jpegData(compressionQuality: 0.9)
     }
 
     /// 取封面写入 App Group 封面目录,返回文件名。优先准确的本地专辑/歌曲封面,
@@ -300,42 +317,52 @@ enum TopShelfPublisher {
         guard !key.isEmpty else { return nil }
         // 把实际图像内容纳入 URL：占位后来被真实封面替换时，tvOS 不会继续命中旧图缓存。
         // 文件名由内容决定，已经写过的同一张图不再重写。
-        let name = sha256Hex(Data("\(key)|topshelf-art-v4|\(sha256Hex(output))".utf8), bytes: 16) + ".jpg"
+        let name = sha256Hex(Data("\(key)|topshelf-art-v5|\(sha256Hex(output))".utf8), bytes: 16) + ".jpg"
         return existingOrRendered(name) { downsampledTopShelfJPEG(output) }
     }
 
-    private static func downsampledTopShelfJPEG(_ data: Data) -> Data? {
+    /// 强制经 ImageIO 下采样并编码为有界 JPEG；任何解码/缩略图/编码失败均返回 nil，绝不把未缩放或损坏的原字节透传给 Top Shelf 扩展。
+    static func downsampledTopShelfJPEG(_ data: Data) -> Data? {
         let maxPixel = 1_216
-        guard let source = CGImageSourceCreateWithData(
-            data as CFData,
-            [kCGImageSourceShouldCache: false] as CFDictionary
-        ) else { return data }
-        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let width = properties[kCGImagePropertyPixelWidth] as? Int,
-           let height = properties[kCGImagePropertyPixelHeight] as? Int,
-           max(width, height) <= maxPixel,
-           let type = CGImageSourceGetType(source) as String?,
-           UTType(type)?.conforms(to: .jpeg) == true {
-            return data
+        let maxPassThroughBytes = 1_500_000
+        return autoreleasepool {
+            guard !data.isEmpty,
+                  let source = CGImageSourceCreateWithData(
+                      data as CFData,
+                      [kCGImageSourceShouldCache: false] as CFDictionary
+                  ),
+                  CGImageSourceGetCount(source) > 0 else { return nil }
+            if data.count <= maxPassThroughBytes,
+               !ArtworkImageCompatibility.hasRedundantJPEGSampling(data),
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let width = properties[kCGImagePropertyPixelWidth] as? Int,
+               let height = properties[kCGImagePropertyPixelHeight] as? Int,
+               width > 0, height > 0,
+               max(width, height) <= maxPixel,
+               let type = CGImageSourceGetType(source) as String?,
+               UTType(type)?.conforms(to: .jpeg) == true {
+                return data
+            }
+            guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            ] as CFDictionary) else { return nil }
+            let encoded = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(
+                encoded,
+                UTType.jpeg.identifier as CFString,
+                1,
+                nil
+            ) else { return nil }
+            CGImageDestinationAddImage(
+                destination,
+                thumbnail,
+                [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary
+            )
+            return CGImageDestinationFinalize(destination) ? (encoded as Data) : nil
         }
-        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-        ] as CFDictionary) else { return data }
-        let encoded = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            encoded,
-            UTType.jpeg.identifier as CFString,
-            1,
-            nil
-        ) else { return data }
-        CGImageDestinationAddImage(
-            destination,
-            thumbnail,
-            [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary
-        )
-        return CGImageDestinationFinalize(destination) ? (encoded as Data) : data
     }
 
     /// 文件名随内容或输入变化，更新后的封面会换新文件。仅清理一周前且不在 `referenced`

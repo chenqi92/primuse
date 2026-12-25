@@ -489,7 +489,7 @@ struct TVArtistArtworkView: View {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ] as CFDictionary) else {
-            return UIImage(data: data)
+            return nil
         }
         return UIImage(cgImage: cgImage)
     }

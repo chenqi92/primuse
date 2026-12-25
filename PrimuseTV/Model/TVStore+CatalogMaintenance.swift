@@ -55,7 +55,28 @@ extension TVStore {
         connection: String, roots: [String], evidenceURL: URL
     ) throws -> (kept: Set<String>, removalCount: Int, staleRetained: Bool, collectionOnly: Set<String>,
                  evidence: ScanDeletionEvidence?, hold: TVCatalogDeletionHold?) {
-        var kept = Set(listed.lazy.map(\.id))
+        try scanPruningPlan(
+            listedIDs: Set(listed.lazy.map(\.id)),
+            sourceID: sourceID,
+            catalog: catalog,
+            folders: folders,
+            retained: retained,
+            tracked: tracked,
+            mode: mode,
+            connection: connection,
+            roots: roots,
+            evidenceURL: evidenceURL
+        )
+    }
+
+    /// Streaming overload using only discovered song IDs without retaining whole-source `[Song]` in memory.
+    nonisolated static func scanPruningPlan(
+        listedIDs: Set<String>, sourceID: String, catalog: LibraryCatalog, folders: [String]?,
+        retained: [SongLocalRemovalEntry], tracked: Set<String>, mode: ServerCatalogRemovalMode,
+        connection: String, roots: [String], evidenceURL: URL
+    ) throws -> (kept: Set<String>, removalCount: Int, staleRetained: Bool, collectionOnly: Set<String>,
+                 evidence: ScanDeletionEvidence?, hold: TVCatalogDeletionHold?) {
+        var kept = listedIDs
         func outside(_ path: String) -> Bool {
             guard let folders else { return false }
             return !folders.contains { TVFolderRescanPolicy.contains(filePath: path, inDirectory: $0) }
@@ -95,6 +116,35 @@ extension TVStore {
         ) : nil
         let evidence = ScanDeletionEvidence(connectionIdentity: connection, roots: roots, missingCounts: plan.missingCounts)
         return (kept, missing.count - plan.pendingSongIDs.count, stale, collectionOnly, evidence, hold)
+    }
+
+    struct SettledSnapshotPreservation: Sendable {
+        let token: MusicLibrary.ServerSyncReadToken?
+        let catalogURL: URL?
+        let sourceIDs: Set<String>
+    }
+
+    /// Waits for the local catalog to settle so `prepareTVPayloadInstall` can stream locally-scanned
+    /// songs directly from SQLite (`preservingCatalogURL`) without loading `[Song]` into RAM.
+    func settledLocallyScannedCatalogForSnapshot(settle: Duration = .seconds(30)) async -> SettledSnapshotPreservation? {
+        guard !locallyScannedSourceIDs.isEmpty else {
+            return SettledSnapshotPreservation(token: nil, catalogURL: nil, sourceIDs: [])
+        }
+        let deadline = ContinuousClock.now.advanced(by: settle)
+        var token = await library.settledServerSyncRead()
+        while token == nil, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+            token = await library.settledServerSyncRead()
+        }
+        guard let token, let catalog = library.catalogHost?.mirror.caughtUpCatalog, !catalog.isFrozenView else {
+            plog("⚠️ TVStore: catalog not settled; snapshot install skipped to keep TV-scanned songs")
+            return nil
+        }
+        return SettledSnapshotPreservation(
+            token: token,
+            catalogURL: URL(fileURLWithPath: catalog.path),
+            sourceIDs: locallyScannedSourceIDs
+        )
     }
 
     /// 装手机或 iCloud 快照前读电视本机扫过的歌(随新快照留下)。读不全就 nil,这次别装:漏读的歌会随整库替换从目录删掉,
@@ -426,6 +476,112 @@ extension TVStore {
     /// 也和手机一样不含线路：手机上点选线路、加外网地址或隧道、Plex 地址自动刷新，都不让电视整库重扫。
     func serverCatalogIdentity(for source: MusicSource) -> String {
         ServerCatalogAutoRefreshPolicy.routeIndependentIdentity(for: source)
+    }
+
+    struct TVFolderMarkPlan: Sendable {
+        let folders: [String: String]
+        let rowidsByAlbum: [String: [Int32]]
+        // crash-pattern: allow library-array-property 仅含写队列中尚未落盘的少量挂起曲目
+        let pendingSongsByAlbum: [String: [Song]]
+    }
+
+    /// Streams every row of `sourceID` without truncating at `LibraryScale.maxMaterializedRows`
+    /// so `album.nfo` folder marks cover 100% of albums and never wipe signatures past row 5,000.
+    func folderMarkAlbumPlan(sourceID: String) async -> TVFolderMarkPlan? {
+        guard let lookup = library.rangeLookupOutsideTheModel else { return nil }
+        let catalog = lookup.catalog
+        let pending = lookup.pendingWrites.pendingLookups()
+        let result = await Task.detached(priority: .utility) { () throws -> TVFolderMarkPlan in
+            var pathsByAlbum: [String: [String]] = [:]
+            var rowidsByAlbum: [String: [Int32]] = [:]
+            var pendingSongsByAlbum: [String: [Song]] = [:]
+            var others: [String] = []
+            var handledIDs = Set<String>()
+            try catalog.forEachFolderMarkRow(sourceID: sourceID) { row in
+                try Task.checkCancellation()
+                let effectiveID = row.id
+                switch pending[effectiveID] {
+                case .deleted:
+                    handledIDs.insert(effectiveID)
+                    return true
+                case .present(let song):
+                    handledIDs.insert(effectiveID)
+                    guard song.sourceID == sourceID, !song.filePath.isEmpty else { return true }
+                    if let albumID = song.albumID, !song.isStreamDescriptor {
+                        pathsByAlbum[albumID, default: []].append(song.filePath)
+                        pendingSongsByAlbum[albumID, default: []].append(song)
+                    } else {
+                        others.append(song.filePath)
+                    }
+                    return true
+                case .unknown, .renamed, nil:
+                    guard !row.filePath.isEmpty else { return true }
+                    let ext = (row.filePath as NSString).pathExtension.lowercased()
+                    let isStreamDesc = PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext)
+                    if let albumID = row.albumID, !albumID.isEmpty, !isStreamDesc {
+                        pathsByAlbum[albumID, default: []].append(row.filePath)
+                        rowidsByAlbum[albumID, default: []].append(row.rowid)
+                    } else {
+                        others.append(row.filePath)
+                    }
+                    return true
+                }
+            }
+            for (id, entry) in pending where !handledIDs.contains(id) {
+                guard case .present(let song) = entry,
+                      song.sourceID == sourceID, !song.filePath.isEmpty else { continue }
+                if let albumID = song.albumID, !song.isStreamDescriptor {
+                    pathsByAlbum[albumID, default: []].append(song.filePath)
+                    pendingSongsByAlbum[albumID, default: []].append(song)
+                } else {
+                    others.append(song.filePath)
+                }
+            }
+            let folders = LibraryInsightFolderPolicy.albumFolders(
+                tracksByAlbum: pathsByAlbum,
+                otherTrackPaths: others
+            )
+            return TVFolderMarkPlan(
+                folders: folders,
+                rowidsByAlbum: rowidsByAlbum,
+                pendingSongsByAlbum: pendingSongsByAlbum
+            )
+        }.result
+        guard case .success(let plan) = result, !Task.isCancelled else { return nil }
+        return plan
+    }
+
+    /// Materializes a single album's tracks off `@MainActor` for `album.nfo` mark application.
+    func folderMarkSongsForAlbum(
+        sourceID: String,
+        rowids: [Int32],
+        pendingSongs: [Song]
+    ) async -> [Song]? {
+        guard let lookup = library.rangeLookupOutsideTheModel else {
+            return pendingSongs.isEmpty ? nil : pendingSongs
+        }
+        let catalog = lookup.catalog
+        let pending = lookup.pendingWrites.pendingLookups()
+        let result = await Task.detached(priority: .utility) { () throws -> [Song] in
+            guard !rowids.isEmpty else { return [] }
+            var loaded: [Song] = []
+            loaded.reserveCapacity(rowids.count)
+            for start in stride(from: 0, to: rowids.count, by: LibraryScale.maxMaterializedRows) {
+                try Task.checkCancellation()
+                let slice = Array(rowids[start..<min(rowids.count, start + LibraryScale.maxMaterializedRows)])
+                loaded.append(contentsOf: try catalog.songs(rowids: slice))
+            }
+            return loaded
+        }.result
+        guard case .success(let loaded) = result, !Task.isCancelled else { return nil }
+        var combined = library.currentSongs(fromRows: loaded, pending: pending) { $0.sourceID == sourceID }.songs
+        if !pendingSongs.isEmpty {
+            var seen = Set(combined.lazy.map(\.id))
+            for song in pendingSongs where seen.insert(song.id).inserted {
+                combined.append(song)
+            }
+        }
+        return combined
     }
 
     func folderMarkSongs(sourceID: String) async -> [Song]? {

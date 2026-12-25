@@ -16,42 +16,82 @@ extension TVSourceScanner {
     }
 
     func scanAudiobookshelf(
-        source: MusicSource, credential: SourceCredential?, existing: [Song], reread: Bool,
-        keep: (Song) -> Void, onSong: (Song) async throws -> Void
+        source: MusicSource,
+        credential: SourceCredential?,
+        existing: TVScanExistingSongCatalog,
+        reread: Bool,
+        retainsResultSongs: Bool,
+        keepID: (String) -> Void,
+        keepSong: (Song) -> Void,
+        onSong: (Song) async throws -> Void
     ) async throws {
         let client = AudiobookshelfServiceClient(source: source, credential: credential)
         let excluded = Set(source.excludedServerLibraryIDs)
         let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
         let hints = audiobookEventHints[source.id] ?? []
-        if !reread, !existing.isEmpty {
+        let existingCount = existing.songCount()
+        if !reread, existingCount > 0 {
+            let deltaRows = try await Task.detached(priority: .utility) {
+                try existing.audiobookshelfDeltaRows(isCancelled: { Task.isCancelled })
+            }.value
             let delta: AudiobookshelfCatalogDelta?
             do {
                 delta = try await client.catalogDelta(
-                    libraries: libraries, localCount: existing.count, forced: hints, legacyTitle: { existing[$0].albumTitle }
+                    libraries: libraries,
+                    localCount: deltaRows.count,
+                    forced: hints,
+                    legacyTitle: { deltaRows[$0].albumTitle }
                 ) {
-                    (existing[$0].filePath, existing[$0].revision)
+                    (deltaRows[$0].filePath, deltaRows[$0].revision)
                 }
             } catch AudiobookshelfDeltaError.needsFullWalk {
                 delta = nil
             }
             if let delta {
-                for start in stride(from: 0, to: existing.count, by: 500) {
+                for start in stride(from: 0, to: deltaRows.count, by: 500) {
                     try Task.checkCancellation()
-                    let slice = existing[start...].prefix(500)
-                    let kept = try await Task.detached(priority: .utility) {
-                        let rows = slice.compactMap { song -> (Song, String)? in
-                            guard let id = AudiobookshelfAPIProtocol.itemID(fromTrackPath: song.filePath),
-                                  !delta.affectedItems.contains(id) else { return nil }
-                            return (song, id)
+                    let slice = Array(deltaRows[start..<min(deltaRows.count, start + 500)])
+                    let (keptIDs, upgradedByID) = try await Task.detached(priority: .utility) { () -> ([String], [String: String]) in
+                        let rows = slice.compactMap { row -> (LibraryCatalogAudiobookshelfScanRow, String)? in
+                            guard let itemID = AudiobookshelfAPIProtocol.itemID(fromTrackPath: row.filePath),
+                                  !delta.affectedItems.contains(itemID) else { return nil }
+                            return (row, itemID)
                         }
                         let signatures = try delta.upgradedSignatures(for: Set(rows.map(\.1)))
-                        return rows.map { song, id in
-                            var kept = song
-                            if let signature = signatures[id] { kept.revision?.append(":" + signature) }
-                            return kept
+                        var ids: [String] = []
+                        var upgraded: [String: String] = [:]
+                        ids.reserveCapacity(rows.count)
+                        for (row, itemID) in rows {
+                            ids.append(row.id)
+                            if let signature = signatures[itemID] {
+                                upgraded[row.id] = signature
+                            }
                         }
+                        return (ids, upgraded)
                     }.value
-                    for song in kept { keep(song) }
+                    if retainsResultSongs || !upgradedByID.isEmpty {
+                        let idsToFetch = retainsResultSongs ? keptIDs : Array(upgradedByID.keys)
+                        let fetched = await Task.detached(priority: .utility) {
+                            existing.songs(ids: idsToFetch)
+                        }.value
+                        let fetchedByID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                        for id in keptIDs {
+                            if var song = fetchedByID[id] {
+                                if let signature = upgradedByID[id] {
+                                    song.revision?.append(":" + signature)
+                                    if !retainsResultSongs {
+                                        try await onSong(song)
+                                        continue
+                                    }
+                                }
+                                keepSong(song)
+                            } else {
+                                keepID(id)
+                            }
+                        }
+                    } else {
+                        for id in keptIDs { keepID(id) }
+                    }
                 }
                 let progress = delta.replacements.isEmpty ? [:] : await client.progressByItem()
                 for change in delta.replacements {

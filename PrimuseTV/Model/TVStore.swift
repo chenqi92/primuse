@@ -790,6 +790,9 @@ final class TVStore {
         self.snapshotRecovery = recover
         self.scanPersistence = scanPersistence
         self.sessionStore = sessionStore
+        self.folderTopologyStore = TVCloudFolderTopologyStore(
+            directoryURL: sessionStore.url.deletingLastPathComponent()
+        )
         hasPendingSnapshotImport = pendingSnapshotImport
         hasPendingSnapshotRecovery = pendingSnapshotRecovery
         locallyRemovedSourceIDs = Set(defaults.stringArray(forKey: "tv.removedSourceIDs") ?? [])
@@ -803,22 +806,9 @@ final class TVStore {
         pendingAppleMusicLikes = defaults.data(forKey: Self.pendingAppleMusicLikesKey).flatMap {
             try? JSONDecoder().decode([String: PendingAppleMusicLike].self, from: $0)
         } ?? [:]
-        if let data = try? Data(contentsOf: Self.albumArtistFoldersURL(sessionStore: sessionStore)),
-           let parents = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
-            albumArtistFolderParents = parents
-            self.library.updateAlbumArtistFolders(AlbumArtistFolderIndex(parentsBySource: parents))
-        }
-        if let data = try? Data(contentsOf: Self.folderDirectoryParentsURL(sessionStore: sessionStore)),
-           let parents = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
-            folderDirectoryParents = parents
-        }
-        if let data = try? Data(contentsOf: Self.folderItemNamesURL(sessionStore: sessionStore)),
-           let names = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
-            folderItemNames = names
-        }
         // 目录上的「有声」标签与分书源类型要先于目录上下级和曲库准备交给 SpokenWordStore。
         SpokenWordStore.shared.updateFolderTagSources(initialSources.allSources, pruningStaleTags: false)
-        publishSpokenWordFolderTopologies()
+        Task { [weak self] in await self?.hydrateCloudFolderTopologies() }
         self.library.updateCatalogSourceNames(Dictionary(
             initialSources.sources.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
         ))
@@ -888,15 +878,14 @@ final class TVStore {
             forName: .primuseSongsRemoved, object: nil, queue: .main
         ) { [weak self] note in
             let senderID = (note.object as AnyObject?).map(ObjectIdentifier.init)
-            let songIDs = (note.userInfo?["songIDs"] as? Set<String>) ?? {
-                let songs = (note.userInfo?["songs"] as? [Song]) ?? []
-                return Set(songs.map(\.id))
-            }()
+            let songs = (note.userInfo?["songs"] as? [Song]) ?? []
+            let songIDs = (note.userInfo?["songIDs"] as? Set<String>) ?? Set(songs.map(\.id))
             guard !songIDs.isEmpty else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if let senderID, senderID != ObjectIdentifier(self.library) { return }
                 self.removeTransferredSongsFromQueue(songIDs)
+                self.handleRemovedSongsAssetCleanup(songs: songs, songIDs: songIDs)
             }
         }
         sourceCatalogPrunedObserver = NotificationCenter.default.addObserver(
@@ -916,6 +905,14 @@ final class TVStore {
                 guard let self else { return }
                 if let senderID, senderID != ObjectIdentifier(self.library) { return }
                 self.reconcileQueueAfterSourcePrune(sourceIDs: sourceIDs)
+                let clearedIDs = sourceIDs.filter { id in
+                    self.sourceSongCount(id) == 0
+                        && (self.sourcesStore.source(id: id)?.isDeleted != false
+                            || self.locallyRemovedSourceIDs.contains(id))
+                }
+                if !clearedIDs.isEmpty {
+                    self.cleanupSourceState(sourceIDs: clearedIDs, removesPersistedArtifacts: true)
+                }
             }
         }
         if library == nil {
@@ -1081,7 +1078,6 @@ final class TVStore {
 
     // crash-pattern: allow library-array-property 扫描中途提交缓冲(每满 200 首或 15 秒立即提交并清空，扫描结束置空)
     @ObservationIgnored private var pendingScanSongs: [Song] = []
-    @ObservationIgnored private var scanExistingIDsByFile: [String: String] = [:]
     @ObservationIgnored private var lastScanFlush = Date.distantPast
     /// 本次扫描因为和库里一模一样而没有提交的行数,收尾日志与测试读它。
     @ObservationIgnored private(set) var scanUnchangedSkippedCount = 0
@@ -1091,9 +1087,9 @@ final class TVStore {
     /// 所以中途提交不在回调里等:交给这条串行任务,下一次提交(或收尾)前再等它。
     @ObservationIgnored private var scanCommitTask: Task<Void, Error>?
     /// 服务器曲库变化检查(启动后一次、回到前台一次)。见文件末尾的扩展。
-    @ObservationIgnored private var serverCatalogMarkers: [String: TVServerCatalogMarker]?
-    @ObservationIgnored private var serverCatalogLastProbeAt: [String: Date] = [:]
-    @ObservationIgnored private var pendingServerCatalogRefreshes: [String: TVServerCatalogMarker] = [:]
+    @ObservationIgnored var serverCatalogMarkers: [String: TVServerCatalogMarker]?
+    @ObservationIgnored var serverCatalogLastProbeAt: [String: Date] = [:]
+    @ObservationIgnored var pendingServerCatalogRefreshes: [String: TVServerCatalogMarker] = [:]
     @ObservationIgnored private var serverCatalogCheckTask: Task<Void, Never>?
     @ObservationIgnored private var checkingServerCatalogs = false
     @ObservationIgnored private var serverCatalogRetryTask: Task<Void, Never>?
@@ -1126,7 +1122,7 @@ final class TVStore {
     private var locallyRemovedSourceIDs: Set<String>
     var locallyScannedSourceIDs: Set<String>
     /// 「服务端删掉的歌」选了「立即移除」的源。和手机、Mac 一样按源记在本机。
-    private(set) var immediateCatalogRemovalSourceIDs: Set<String> = []
+    var immediateCatalogRemovalSourceIDs: Set<String> = []
     /// 上一次完整扫描后还先留着的服务端已删歌曲(见 `TVCatalogDeletionHold`),源页上写出来。
     private(set) var catalogDeletionHolds: [String: TVCatalogDeletionHold] = [:]
     /// 这次完整扫描算出来的保留情况,扫描提交成功后才换上去。
@@ -1175,18 +1171,10 @@ final class TVStore {
     @ObservationIgnored private var appleMusicCatalogListening: AppleMusicListeningPolicy.Progress?
     @ObservationIgnored private var playbackRecoveryAttempt = 0
     @ObservationIgnored private var playbackRestoreAttempted = false
-    @ObservationIgnored private var sessionStore = PlaybackSessionStore()
-    /// 按文件 ID 寻址的网盘(Google Drive、OneDrive、阿里云盘…)的歌曲父目录,
-    /// 专辑艺术家推断按它分文件夹(见 `AlbumArtistFolderIndex`)。电视扫描完成后
-    /// 检查点连同同步索引一起删掉, 所以目录单独存一份, 启动时交给资料库。
-    @ObservationIgnored private var albumArtistFolderParents: [String: [String: String]] = [:]
-    /// 同一批网盘的目录上下级。目录上的「有声」标签(手机上打、经 iCloud 同步来)要顺着
-    /// 文件的父目录一路往上找,和上面那份一起交给 `SpokenWordStore`。
-    @ObservationIgnored private var folderDirectoryParents: [String: [String: String]] = [:]
-    /// 同一批网盘里文件与目录的显示名。分书要按真实目录和文件名认书、排章节,歌曲路径只是文件 ID。
-    @ObservationIgnored private var folderItemNames: [String: [String: String]] = [:]
+    @ObservationIgnored var sessionStore = PlaybackSessionStore()
+    @ObservationIgnored let folderTopologyStore: TVCloudFolderTopologyStore
     /// 上一次交给分书的网盘扫描根名字(随源保存,扫描索引里没有扫描根这一行)。
-    @ObservationIgnored private var publishedScanRootNames: [String: [String: String]] = [:]
+    @ObservationIgnored var publishedScanRootNames: [String: [String: String]] = [:]
 
     /// 曲库目录可读时改读目录的那几样(计数、专辑曲目、喜欢的专辑/艺人……,见 `TVCatalogLookups`)。
     @ObservationIgnored private(set) lazy var catalogLookups = TVCatalogLookups(library: self.library)
@@ -1201,11 +1189,12 @@ final class TVStore {
     @ObservationIgnored var recentlyAddedAlbumIDsCache: (includesExternal: Bool, ids: [String])?
     @ObservationIgnored private var cachedNormalPlaylists: [TVPlaylist] = []
     @ObservationIgnored private var cachedSmartPlaylists: [TVPlaylist] = []
-    @ObservationIgnored private var cachedRatingPlaylists: [TVPlaylist] = []
+    @ObservationIgnored var cachedRatingPlaylists: [TVPlaylist] = []
     // crash-pattern: allow song-id-collection-property 仅保存用户手写评分(3–5 星)曲目的 3 组自动星级歌单 ID
-    @ObservationIgnored private var ratingPlaylistSongIDs: [String: [String]] = [:]
-    @ObservationIgnored private var ratingPlaylistReviewRevision = -1
-    @ObservationIgnored private var ratingPlaylistContentRevision = -1
+    @ObservationIgnored var ratingPlaylistSongIDs: [String: [String]] = [:]
+    @ObservationIgnored var ratingPlaylistReviewRevision = -1
+    @ObservationIgnored var ratingPlaylistContentRevision = -1
+    var ratingPlaylistsRevision = 0
     var playHistoryRevision = 0
     @ObservationIgnored var sourceTypeByID: [String: MusicSourceType] = [:]
     @ObservationIgnored private var lookupRevision: LookupRevision?
@@ -1323,10 +1312,10 @@ final class TVStore {
         (mode: ArtistBrowseMode, library: Int, favorites: Int, artists: [Artist])?
     /// 媒体服务器实时搜索到的未入库临时曲目，只用于即时流式播放与队列切歌，不写入本地资料库。
     // crash-pattern: allow library-array-property 仅保存单次服务器搜索结果(每源上限 25 首)，切回本地曲库即清空
-    @ObservationIgnored private var transientServerSongs: [String: Song] = [:]
+    @ObservationIgnored var transientServerSongs: [String: Song] = [:]
     /// 当前搜索页展示的媒体服务器未入库候选，供封面视图按需解析 `sourceID`。
     // crash-pattern: allow library-array-property 仅保存当前搜索页的服务器候选窗口(每源上限 25 首)，每次搜索替换
-    @ObservationIgnored private var serverSearchPreviewSongs: [String: Song] = [:]
+    @ObservationIgnored var serverSearchPreviewSongs: [String: Song] = [:]
 
     // MARK: 艺人页的专辑
 
@@ -1625,7 +1614,7 @@ extension TVStore {
 
     // MARK: 服务端删掉的歌
 
-    private static let immediateCatalogRemovalKey = "tv.immediateCatalogRemovalSourceIDs"
+    static let immediateCatalogRemovalKey = "tv.immediateCatalogRemovalSourceIDs"
     private static let catalogDeletionHoldsKey = "tv.catalogDeletionHolds"
 
     /// 换行、间奏提示点与它们的心跳共用的提前量。
@@ -1943,7 +1932,8 @@ extension TVStore {
     var ratingPlaylists: [TVPlaylist] {
         _ = libraryContentRevision
         _ = library.libraryReviewRevision
-        rebuildRatingPlaylistCacheIfNeeded()
+        _ = ratingPlaylistsRevision
+        scheduleRatingPlaylistRebuildIfNeeded()
         return cachedRatingPlaylists
     }
     /// 歌单页按排序方式摆好的歌单:「我喜欢」在最前、智能歌单在最后,中间的普通歌单
@@ -2047,6 +2037,8 @@ extension TVStore {
     func recentlyAddedAlbums(includingExternalSongs: Bool) -> [TVAlbum] {
         _ = libraryContentRevision
         _ = albumArtworkPaletteRevision
+        let fromHome = recentlyAddedAlbumsForHome(includingExternalSongs: includingExternalSongs)
+        if !fromHome.isEmpty { return fromHome }
         if recentlyAddedAlbumIDsCache?.includesExternal != includingExternalSongs {
             recentlyAddedAlbumIDsCache = nil
         }
@@ -2427,49 +2419,6 @@ extension TVStore {
         cachedNormalPlaylists = liked + disliked + normal.filter { $0.kind != .liked }
         normalPlaylistCacheRevision = libraryContentRevision
         normalPlaylistCollectionRevision = playlistRevision
-    }
-
-    private func rebuildRatingPlaylistCacheIfNeeded() {
-        let reviewRevision = library.libraryReviewRevision
-        guard ratingPlaylistReviewRevision != reviewRevision
-                || ratingPlaylistContentRevision != libraryContentRevision else {
-            return
-        }
-        var rated: [(id: String, rating: Int, version: TimeInterval)] = []
-        let lowest = Self.ratingPlaylistRatings.min() ?? 1
-        for review in library.allLibraryReviews where review.subject.kind == .song && !review.isDeleted {
-            guard let rating = LibraryReviewPreferences.normalizedRating(review.rating),
-                  rating >= lowest,
-                  library.visibleSong(id: review.subject.entityID) != nil else { continue }
-            rated.append((review.subject.entityID, rating, review.ratingVersion))
-        }
-        // 星多的在前,同样几星的最近打的在前。
-        rated.sort { $0.rating != $1.rating ? $0.rating > $1.rating : $0.version > $1.version }
-        ratingPlaylistSongIDs = [:]
-        cachedRatingPlaylists = Self.ratingPlaylistRatings.compactMap { threshold -> TVPlaylist? in
-            let ids = rated.filter { $0.rating >= threshold }.map(\.id)
-            guard !ids.isEmpty else { return nil }
-            let id = "rating:\(threshold)"
-            ratingPlaylistSongIDs[id] = ids
-            let covers = ids.prefix(4).compactMap { library.song(id: $0) }
-            // 满星那张就是「5 星」,其余写「4 星以上」,别让人以为只有正好四星的歌。
-            let format = threshold >= 5
-                ? String(localized: "library_review_star_format")
-                : String(localized: "library_review_star_at_least_format")
-            return TVPlaylist(
-                id: id,
-                name: String(format: format, threshold),
-                kind: .rated,
-                count: ids.count,
-                artworkSignature: "\(id):" + covers.map(\.id).joined(separator: ","),
-                artworkCandidates: covers.map {
-                    TVPlaylistArtworkCandidate(id: $0.id, kind: .song, songID: $0.id,
-                                               coverRef: $0.coverArtFileName, sourceID: $0.sourceID)
-                }
-            )
-        }
-        ratingPlaylistReviewRevision = reviewRevision
-        ratingPlaylistContentRevision = libraryContentRevision
     }
 
     private func rebuildSmartPlaylistCacheIfNeeded() {
@@ -3196,7 +3145,7 @@ extension TVStore {
         var holdsSnapshotWrite = true
         defer { if holdsSnapshotWrite { library.endExternalSnapshotWrite() } }
         guard let localSources = try? sourcesStore.validatedSourcesForSnapshot() else { return false }
-        guard let before = await locallyScannedSongs() else { return false } // 读不全不装,见 locallyScannedSongs
+        guard let preserved = await settledLocallyScannedCatalogForSnapshot() else { return false }
         let previousCredentialReference = try? Data(contentsOf: TVCredentialStore.pairedBundleReferenceURL)
         let incomingCredentials: CredentialBundle? = {
             guard let incoming = payload.credentials else { return nil }
@@ -3217,7 +3166,9 @@ extension TVStore {
         let installSignpost = PrimuseSignposts.hitch.beginInterval("tv.installPayload")
         let prepared = await preparedSnapshotFiles(
             payload, credentialReference: reference, fromCloud: fromCloud,
-            preservingSongs: before,
+            preservingCatalogURL: preserved.catalogURL,
+            preservingSourceIDs: preserved.sourceIDs,
+            preservingToken: preserved.token,
             localSources: localSources, excluding: clearedSourceIDsExcludedFromSnapshots, generation: generation
         )
         let didInstall: Bool
@@ -3242,7 +3193,7 @@ extension TVStore {
             }
         }
         let reloadSignpost = PrimuseSignposts.hitch.beginInterval("tv.reloadMerging")
-        await reloadMerging(before: before, installed: prepared)
+        await reloadMerging(installed: prepared)
         PrimuseSignposts.hitch.endInterval("tv.reloadMerging", reloadSignpost)
         await library.waitForPendingIndex()
         // 重载 + 合并之后内存里就是导入结果与本地改动合并后的真相, 这时候放行
@@ -3276,20 +3227,21 @@ extension TVStore {
 
     private func preparedSnapshotFiles(
         _ payload: LANSyncPayload, credentialReference: Data?, fromCloud: Bool,
-        preservingSongs: [Song], localSources: [MusicSource], excluding excludedSourceIDs: Set<String>, generation: Int
+        preservingCatalogURL: URL?, preservingSourceIDs: Set<String>, preservingToken: MusicLibrary.ServerSyncReadToken?,
+        localSources: [MusicSource], excluding excludedSourceIDs: Set<String>, generation: Int
     ) async -> LibrarySnapshotSync.TVPayloadInstallPlan? {
         let sync = LibrarySnapshotSync.shared
         for attempt in 0..<2 {
-            // 基线的读取也放进这个任务: `library-cache.json` 可以有几十 MB,
-            // 在主 actor 上读它 (而且负载无效时白读一次、重算时再读一次) 正是
-            // 这次改动要去掉的开销。身份仍然先于字节抓取, 落盘前再回主 actor 复核。
             let prepared = await Task.detached(priority: .userInitiated) { () -> PreparedSnapshotInstall? in
                 guard let baseline = sync.readTVPayloadInstallBaseline(localSources: localSources) else {
                     return nil
                 }
                 guard let plan = sync.prepareTVPayloadInstall(
                     payload, credentialReference: credentialReference, fromCloud: fromCloud, excludedSourceIDs: excludedSourceIDs,
-                    preservingSongs: preservingSongs, localSources: localSources,
+                    preservingSongs: [],
+                    preservingCatalogURL: preservingCatalogURL,
+                    preservingSourceIDs: preservingSourceIDs,
+                    localSources: localSources,
                     existingLibraryData: baseline.existingLibraryData,
                     existingSourcesData: baseline.existingSourcesData,
                     hasExistingRadioStations: baseline.hasExistingRadioStations
@@ -3300,8 +3252,10 @@ extension TVStore {
             }.value
             guard generation == installGeneration, isApplyingSnapshot else { return nil }
             guard let prepared else { return nil }
-            // 事务会重写 library-cache.json 和 sources.json 两个文件, 两份基线
-            // 都要还没被改过才能落盘。
+            if let preservingToken, library.serverSyncReadToken() != preservingToken {
+                plog("⚠️ TVStore: catalog changed while streaming TV-scanned songs; snapshot install skipped")
+                return nil
+            }
             if SnapshotBaselineGate.isStillValid(captured: prepared.libraryIdentity,
                                                  current: sync.currentTVLibraryIdentity()),
                SnapshotBaselineGate.isStillValid(captured: prepared.sourcesIdentity,
@@ -3363,6 +3317,23 @@ extension TVStore {
         let succeeded = await task.value
         pendingImportTask = nil
         return succeeded
+    }
+
+    /// Streaming reload path used by `installSnapshot`: preserved locally-scanned songs were already
+    /// streamed into the installed snapshot by `prepareTVPayloadInstall(preservingCatalogURL:preservingSourceIDs:)`.
+    func reloadMerging(installed plan: LibrarySnapshotSync.TVPayloadInstallPlan) async {
+        scanner.invalidateFnMusicClients()
+        await library.reloadFromDiskInBackground()
+        sourcesStore.reloadFromDisk()
+        applySongIDReplacements(plan.replacedSongIDs, remapLibrary: false, lyrics: plan.replacedLyricsSongIDs)
+        plog("TVStore: snapshot named \(plan.replacedSongIDs.count) songs by another id; written once under this TV's own")
+        _ = await canonicalizeLegacySongIDs()
+        installRadioStations(from: plan)
+        refreshVisibility()
+        publishTopShelf()
+        flushPendingDeepLink()
+        pruneCredentialBundlesToActiveSources()
+        await metadataScraper.replayOverrides()
     }
 
     /// 应用手机快照后重载,并把「TV 本机扫的、手机快照里没有的源」的歌合并回来,
@@ -4193,7 +4164,7 @@ extension TVStore {
                     // 源的路径写法变了(新加源、改地址)时目录标签要重新匹配;没变是空操作。
                     SpokenWordStore.shared.updateFolderTagSources(self.sourcesStore.allSources,
                                                                  pruningStaleTags: false)
-                    self.republishSpokenWordScanRootsIfChanged()
+                    self.scheduleRepublishSpokenWordScanRootsIfChanged()
                     self.refreshVisibilityOffMain()
                     // 电台的可见性跟着音乐源的启用 / 删除走,源一变电台列表也要重算。
                     self.reloadRadioStations(fromDisk: false)
@@ -4281,7 +4252,7 @@ extension TVStore {
         libraryContentRevision &+= 1
     }
 
-    private func syncTrackNavigationCommands() {
+    func syncTrackNavigationCommands() {
         let availability = trackNavigationAvailability
         engine.setRemoteTrackCommandAvailability(
             previous: availability.canGoPrevious,
@@ -4307,6 +4278,7 @@ extension TVStore {
         // 歌还在库里、只是藏起来了。同一个网盘当新源再加回来时 id 全换,评分、「我喜欢」
         // 和歌单成员要能跟到新扫出来的那一份上(看板 PRIM-37)。
         library.carryMarksFromHiddenSource(id)
+        cleanupSourceState(sourceIDs: [id], removesPersistedArtifacts: false)
         sourcesRevision += 1
     }
 
@@ -4325,6 +4297,10 @@ extension TVStore {
             cancelScan(sourceID: id)
             serverFeedback.cancel(sourceID: id)
             if currentSongID.flatMap({ library.song(id: $0)?.sourceID }) == id { pausePlayback() }
+            TVAlbumBackArtwork.invalidate(sourceIDs: [id])
+            TVAlbumFolderPictures.invalidate(sourceIDs: [id])
+            TVAlbumDiscArtwork.invalidate(sourceIDs: [id])
+            Task(priority: .utility) { await TVSourceAssetReader.shared.invalidate(sourceIDs: [id]) }
         }
         refreshVisibility()
         sourcesRevision += 1
@@ -4659,6 +4635,10 @@ extension TVStore {
         scanner.invalidateFnMusicClient(sourceID: source.id)
         MetadataAssetStore.shared.revalidateArtwork(sourceID: source.id)
         serverFeedback.cancel(sourceID: source.id)
+        TVAlbumBackArtwork.invalidate(sourceIDs: [source.id])
+        TVAlbumFolderPictures.invalidate(sourceIDs: [source.id])
+        TVAlbumDiscArtwork.invalidate(sourceIDs: [source.id])
+        Task(priority: .utility) { await TVSourceAssetReader.shared.invalidate(sourceIDs: [source.id]) }
         if let originalSource,
            connectionChanged || originalSource.connectionConfiguration != source.connectionConfiguration
                 || originalSource.authType != source.authType || originalSource.username != source.username {
@@ -4669,6 +4649,7 @@ extension TVStore {
             library.persistNow()
             locallyScannedSourceIDs.remove(source.id)
             defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
+            cleanupSourceState(sourceIDs: [source.id], removesPersistedArtifacts: true)
         }
         if source.authType == .none {
             credentialBundle?.entries.removeValue(forKey: source.id)
@@ -4883,6 +4864,9 @@ extension TVStore {
         default: outcome = .cancelled
         }
         let after = sourceSongCount(sourceID)
+        TVAlbumBackArtwork.invalidate(sourceIDs: [sourceID])
+        TVAlbumFolderPictures.invalidate(sourceIDs: [sourceID])
+        TVAlbumDiscArtwork.invalidate(sourceIDs: [sourceID])
         plog("📂 TV folder rescan source=\(LogRedactionPolicy.digest(sourceID)) levels=\(anchor.levelsAbove)"
              + " songs=\(before)->\(after) result=\(outcome)")
         return outcome
@@ -4916,16 +4900,25 @@ extension TVStore {
     ) async throws {
         var addMs = 0, persistMs = 0
         if !batch.isEmpty {
-            var replacements: [String: String] = [:]
-            for song in batch {
-                let key = Self.scanFileIdentity(song)
-                if let old = scanExistingIDsByFile[key], old != song.id,
-                   library.song(id: old) != nil {
-                    replacements[old] = song.id
+            if let lookup = library.rangeLookupOutsideTheModel {
+                let batchPaths = batch.map(\.filePath)
+                let existingByPath = await Task.detached(priority: .utility) {
+                    (try? lookup.catalog.existingScanSongs(sourceID: sourceID, ids: [], filePaths: batchPaths)) ?? []
+                }.value
+                var existingIDByFile: [String: String] = [:]
+                for row in existingByPath {
+                    let key = Self.scanFileIdentity(row)
+                    if existingIDByFile[key] == nil { existingIDByFile[key] = row.id }
                 }
-                scanExistingIDsByFile[key] = song.id
+                var replacements: [String: String] = [:]
+                for song in batch {
+                    let key = Self.scanFileIdentity(song)
+                    if let old = existingIDByFile[key], old != song.id, library.song(id: old) != nil {
+                        replacements[old] = song.id
+                    }
+                }
+                applySongIDReplacements(replacements)
             }
-            applySongIDReplacements(replacements)
             // 逐首的派生字段先在后台算好, 主线程上只做合并; addMs 只算合并这一段。
             let prepared = await library.prepareIncomingSongsOffMain(batch)
             let addStartedAt = ProcessInfo.processInfo.systemUptime
@@ -4954,131 +4947,10 @@ extension TVStore {
              + " sinceLast=" + String(format: "%.1f", min(sinceLastCommit, 99_999)) + "s")
     }
 
-    private static func albumArtistFoldersURL(sessionStore: PlaybackSessionStore) -> URL {
-        sessionStore.url.deletingLastPathComponent()
-            .appendingPathComponent("album-artist-folders.json")
-    }
-
-    private static func folderDirectoryParentsURL(sessionStore: PlaybackSessionStore) -> URL {
-        sessionStore.url.deletingLastPathComponent()
-            .appendingPathComponent("folder-directory-parents.json")
-    }
-
-    private static func folderItemNamesURL(sessionStore: PlaybackSessionStore) -> URL {
-        sessionStore.url.deletingLastPathComponent()
-            .appendingPathComponent("folder-item-names.json")
-    }
-
-    /// 走完整个源的那次扫描替换这个源的目录; 半路见到目录变动的那次只补上
-    /// 它列到的文件, 没列到的沿用上一次。已删除的源顺手清掉。
-    private func recordAlbumArtistFolders(
-        sourceID: String,
-        index: [String: SourceSyncIndexedItem],
-        isCompleteListing: Bool
-    ) {
-        let isLive: (String) -> Bool = { [sourcesStore] in sourcesStore.source(id: $0)?.isDeleted == false }
-        let directories = SpokenWordFolderTopology.directoryParents(fromSyncIndex: index)
-        var nextDirectories = folderDirectoryParents
-        nextDirectories[sourceID] = isCompleteListing
-            ? directories
-            : (nextDirectories[sourceID] ?? [:]).merging(directories) { _, listed in listed }
-        nextDirectories = nextDirectories.filter { isLive($0.key) && !$0.value.isEmpty }
-        let directoriesChanged = nextDirectories != folderDirectoryParents
-        if directoriesChanged {
-            folderDirectoryParents = nextDirectories
-            do {
-                try JSONEncoder().encode(nextDirectories).write(
-                    to: Self.folderDirectoryParentsURL(sessionStore: sessionStore),
-                    options: .atomic
-                )
-            } catch {
-                plog("⚠️ TV folder directories not saved: \(error.localizedDescription)")
-            }
-        }
-        let names = SpokenWordFolderTopology.names(fromSyncIndex: index)
-        var nextNames = folderItemNames
-        nextNames[sourceID] = isCompleteListing
-            ? names
-            : (nextNames[sourceID] ?? [:]).merging(names) { _, listed in listed }
-        nextNames = nextNames.filter { isLive($0.key) && !$0.value.isEmpty }
-        let namesChanged = nextNames != folderItemNames
-        if namesChanged {
-            folderItemNames = nextNames
-            do {
-                try JSONEncoder().encode(nextNames).write(
-                    to: Self.folderItemNamesURL(sessionStore: sessionStore),
-                    options: .atomic
-                )
-            } catch {
-                plog("⚠️ TV folder names not saved: \(error.localizedDescription)")
-            }
-        }
-
-        let parents = AlbumArtistFolderIndex.parents(fromSyncIndex: index)
-        var next = albumArtistFolderParents
-        next[sourceID] = isCompleteListing
-            ? parents
-            : (next[sourceID] ?? [:]).merging(parents) { _, listed in listed }
-        next = next.filter { isLive($0.key) && !$0.value.isEmpty }
-        guard next != albumArtistFolderParents else {
-            if directoriesChanged || namesChanged { publishSpokenWordFolderTopologies() }
-            return
-        }
-        albumArtistFolderParents = next
-        do {
-            try JSONEncoder().encode(next).write(
-                to: Self.albumArtistFoldersURL(sessionStore: sessionStore),
-                options: .atomic
-            )
-        } catch {
-            plog("⚠️ TV album-artist folders not saved: \(error.localizedDescription)")
-        }
-        library.updateAlbumArtistFolders(AlbumArtistFolderIndex(parentsBySource: next))
-        publishSpokenWordFolderTopologies()
-    }
-
-    private func publishSpokenWordFolderTopologies() {
-        let rootNames = spokenWordScanRootNames()
-        publishedScanRootNames = rootNames
-        var topologies: [String: SpokenWordFolderTopology] = [:]
-        for (sourceID, files) in albumArtistFolderParents {
-            topologies[sourceID] = SpokenWordFolderTopology(
-                fileParents: files,
-                directoryParents: folderDirectoryParents[sourceID] ?? [:],
-                names: folderItemNames[sourceID] ?? [:],
-                rootNames: rootNames[sourceID] ?? [:]
-            )
-        }
-        SpokenWordStore.shared.updateFolderTopologies(topologies)
-    }
-
-    /// 网盘每个扫描根的名字:源 ID → 扫描目录 → 名字,不知道为空串(分书用目录 ID 代替)。
-    /// 扫描索引里没有扫描根这一行,用户直接勾了书的目录时,分书只能靠它认出这本书。
-    /// 名字随源保存:电视选目录开始扫描时存下,或手机经 iCloud 同步来。
-    private func spokenWordScanRootNames() -> [String: [String: String]] {
-        var result: [String: [String: String]] = [:]
-        for source in sourcesStore.allSources where !source.isDeleted && source.type.usesOpaqueDirectoryIdentifiers {
-            let roots = SpokenWordFolderTopology.scanRootNames(
-                scannedDirectories: source.scannedDirectories,
-                displayNames: source.scannedDirectoryDisplayNames
-            )
-            if !roots.isEmpty { result[source.id] = roots }
-        }
-        return result
-    }
-
-    /// 源变了而扫描根的名字也变了(扫描保存了新目录、同步来了名字)才重送,其余源变更不动。
-    private func republishSpokenWordScanRootsIfChanged() {
-        guard spokenWordScanRootNames() != publishedScanRootNames else { return }
-        publishSpokenWordFolderTopologies()
-    }
-
     /// 这一轮已交出的 ID 可能还在排队。即使库里仍是原值也要再提交，覆盖排队的那一行。
     private func changedScanRows(_ songs: [Song]) async -> [Song] {
-        func canReuse(_ song: Song) -> Bool {
-            !scanAcceptedSongIDs.contains(song.id) && scanExistingIDsByFile[Self.scanFileIdentity(song)] == song.id
-        }
-        guard songs.contains(where: canReuse) else {
+        let reusableCandidates = songs.contains { !scanAcceptedSongIDs.contains($0.id) }
+        guard reusableCandidates else {
             await Task.yield()
             return songs
         }
@@ -5088,12 +4960,19 @@ extension TVStore {
             if let rows, rows.count == songs.count, lookup.pendingWrites.lastSequence == sequence,
                library.rangeLookupOutsideTheModel?.catalog === lookup.catalog {
                 return zip(songs, library.admittingStoredSongs(rows)).compactMap { song, current in
-                    guard canReuse(song), let current else { return song }
+                    guard !scanAcceptedSongIDs.contains(song.id),
+                          let current,
+                          Self.scanFileIdentity(current) == Self.scanFileIdentity(song) else { return song }
                     return library.matchesStoredSong(song, current: current) ? nil : song
                 }
             }
         }
-        return songs.filter { !canReuse($0) || !library.matchesStoredSong($0) }
+        return songs.filter { song in
+            guard !scanAcceptedSongIDs.contains(song.id),
+                  let current = library.song(id: song.id),
+                  Self.scanFileIdentity(current) == Self.scanFileIdentity(song) else { return true }
+            return !library.matchesStoredSong(song, current: current)
+        }
     }
 
     private func markSourceLocallyScanned(_ sourceID: String) {
@@ -5146,16 +5025,17 @@ extension TVStore {
         defer {
             pendingScanSongs = []
             scanAcceptedSongIDs = []
-            scanExistingIDsByFile = [:]
         }
-        let existingSourceSongs: [Song]
-        do {
-            (existingSourceSongs, scanExistingIDsByFile) = try await storedSongsInSource(source.id)
-        } catch {
+        guard await library.settledServerSyncRead() != nil, let existingCatalog = caughtUpCatalog else {
             if !Task.isCancelled { scanner.phase = .failed(PMString("ext.tv.persistence.failed")) }
             return false
         }
         guard isCurrentScan(source: source, generation: generation) else { return false }
+        let retainedEntries = library.locallyRemovedEntries(forSourceID: source.id)
+        let retainedFileSegments = retainedEntries.map(\.song).filter(SourceFileDeletionPolicy.isFileSegment)
+        let retainedExclusionKeys = Set(retainedEntries.map {
+            SongLocalRemovalPolicy.segmentExclusionKey(for: $0.song) ?? $0.song.filePath
+        })
         lastScanFlush = .distantPast
         scanCatalogDeletionHold = nil
         let cred = TVCredentialStore.credential(for: source, bundle: credentialBundle)
@@ -5200,8 +5080,10 @@ extension TVStore {
             lister: lister,
             dirs: dirs,
             credential: cred,
-            existingSongs: existingSourceSongs
-                + library.locallyRemovedEntries(forSourceID: source.id).map(\.song).filter(SourceFileDeletionPolicy.isFileSegment),
+            existingSongs: retainedFileSegments,
+            existingCatalog: existingCatalog,
+            retainsResultSongs: false,
+            retainedExclusionKeys: retainedExclusionKeys,
             rereadMetadata: rereadMetadata,
             defersMetadata: !rereadMetadata,
             scanStartedAt: scanStartedAt, resumeState: resumeDirectories ? checkpoint?.state : nil,
@@ -5224,7 +5106,9 @@ extension TVStore {
             } else if result.canPrune, isCompleteListing || folder != nil ||
                         (mode == .incremental && TVFolderRescanPolicy.supports(source.type)) {
                 pruningRecovery = try await reconcileScanListing(
-                    result.songs, source: source, generation: generation,
+                    listedIDs: result.listedIdentities,
+                    retainedIDMatches: result.retainedIDMatches,
+                    source: source, generation: generation,
                     folders: isCompleteListing ? nil : folder.map { [$0] } ?? roots,
                     connection: connection, roots: roots,
                     evidenceURL: checkpointURL.deletingLastPathComponent()
@@ -5298,11 +5182,22 @@ extension TVStore {
     }
 
     private func reconcileScanListing(
-        _ listed: [Song], source: MusicSource, generation: UUID, folders: [String]?,
+        listedIDs: Set<String>, retainedIDMatches: [String: String], source: MusicSource, generation: UUID, folders: [String]?,
         connection: String, roots: [String], evidenceURL: URL
     ) async throws -> MusicLibrary.ScanPruningRecovery? {
         let id = source.id
-        library.adoptScannedIDsForRetainedSongs(listed, sourceID: id)
+        if !retainedIDMatches.isEmpty {
+            let matchedStubs: [Song] = library.locallyRemovedEntries(forSourceID: id).compactMap { entry in
+                let key = SongLocalRemovalPolicy.segmentExclusionKey(for: entry.song) ?? entry.song.filePath
+                guard let scannedID = retainedIDMatches[key], scannedID != entry.song.id else { return nil }
+                var stub = entry.song
+                stub.id = scannedID
+                return stub
+            }
+            if !matchedStubs.isEmpty {
+                library.adoptScannedIDsForRetainedSongs(matchedStubs, sourceID: id)
+            }
+        }
         for _ in 0..<3 {
             guard let token = await library.settledServerSyncRead(), let catalog = caughtUpCatalog else {
                 throw LibraryCatalogReaderError.unavailable
@@ -5313,7 +5208,7 @@ extension TVStore {
             let retained = library.locallyRemovedEntries(forSourceID: id)
             let read = Task.detached(priority: .utility) {
                 try Self.scanPruningPlan(
-                    listed, sourceID: id, catalog: catalog, folders: folders, retained: retained, tracked: tracked,
+                    listedIDs: listedIDs, sourceID: id, catalog: catalog, folders: folders, retained: retained, tracked: tracked,
                     mode: mode, connection: connection, roots: roots, evidenceURL: evidenceURL
                 )
             }
@@ -5415,7 +5310,11 @@ extension TVStore {
                 }
                 guard fence() else { throw CancellationError() }
                 if source.type.usesOpaqueDirectoryIdentifiers {
-                    self.recordAlbumArtistFolders(sourceID: source.id, index: index, isCompleteListing: isCompleteListing)
+                    await self.recordAlbumArtistFoldersOffMain(
+                        sourceID: source.id,
+                        index: index,
+                        isCompleteListing: isCompleteListing
+                    )
                 }
                 if source.type == .fnMusic {
                     await self.syncFnMusicLibrary(source: source, credential: credential, applyFence: fence)
@@ -5495,30 +5394,32 @@ extension TVStore {
               !TVSourceScanner.serverCatalogTypes.contains(source.type),
               let lister = scanner.makeLister(source: source, credential: credential) else { return }
         let sourceID = source.id
-        guard let snapshot = await folderMarkSongs(sourceID: sourceID), fence() else { return }
-        let layout = await Task.detached(priority: .utility) {
-            MusicLibrary.folderMarkLayout(of: snapshot, sourceID: sourceID)
-        }.value
-        guard fence() else { return }
+        guard let plan = await folderMarkAlbumPlan(sourceID: sourceID), fence() else { return }
         let signaturesURL = LibraryFolderMarksSignatures.defaultURL()
         let stored = signaturesURL.map(LibraryFolderMarksSignatures.load(from:)) ?? [:]
         let fileName = LibraryInsightNFO.fileName(for: .album)
         var updates: [String: String] = [:]
         var readFiles = 0
         var matchedSongs = 0
-        for (albumID, folder) in layout.folders.sorted(by: { $0.value < $1.value }) {
-            guard fence() else { break }
-            guard let songs = layout.groups[albumID] else { continue }
+        var completedTraversal = true
+        for (albumID, folder) in plan.folders.sorted(by: { $0.value < $1.value }) {
+            guard fence() else { completedTraversal = false; break }
+            let rowids = plan.rowidsByAlbum[albumID] ?? []
+            let pendingSongs = plan.pendingSongsByAlbum[albumID] ?? []
+            guard let songs = await folderMarkSongsForAlbum(
+                sourceID: sourceID, rowids: rowids, pendingSongs: pendingSongs
+            ), !songs.isEmpty, fence() else {
+                if !fence() { completedTraversal = false; break }
+                continue
+            }
             let key = LibraryFolderMarksSignatures.key(sourceID: sourceID, folder: folder)
             let signature = MusicLibrary.folderMarksSignature(of: songs)
             guard stored[key] != signature else { continue }
             do {
                 let files = try await lister.list(folder).filter { !$0.isDir }
-                // 区分大小写的存储上可能同时有 Album.nfo 和 album.nfo:先认原样的那个,和手机、Mac 写的是同一个。
                 let entry = files.first(where: { $0.name == fileName })
                     ?? files.first(where: { $0.name.caseInsensitiveCompare(fileName) == .orderedSame })
                 if let entry, entry.size > 0, entry.size <= Int64(LibraryInsightNFO.maximumReadBytes) {
-                    // 一个文件夹一个读取池,读完就关:几百张专辑不会同时占着几百条连接。
                     let pool = TVMetadataReaderPool(source: source, credential: credential)
                     var data: Data
                     do {
@@ -5530,8 +5431,7 @@ extension TVStore {
                     await pool.closeAll()
                     if data.starts(with: [0xEF, 0xBB, 0xBF]) { data = data.dropFirst(3) }
                     readFiles += 1
-                    // 读的这一会儿扫描被取消了:不合并,也不记签名,下次再读。
-                    guard fence() else { break }
+                    guard fence() else { completedTraversal = false; break }
                     if let text = String(data: data, encoding: .utf8),
                        let marks = LibraryFolderMarksNFO.read(text) {
                         matchedSongs += library.applyFolderMarks(
@@ -5541,14 +5441,21 @@ extension TVStore {
                 }
                 updates[key] = signature
             } catch {
-                // 读不了(网络断了、文件太大):签名不记,下次扫描再读。
                 continue
             }
         }
         if let signaturesURL {
+            let currentFolders: Set<String>
+            if completedTraversal {
+                currentFolders = Set(plan.folders.values)
+            } else {
+                let prefix = sourceID + "|"
+                let existing = stored.keys.compactMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
+                currentFolders = Set(existing).union(plan.folders.values)
+            }
             LibraryFolderMarksSignatures.update(
                 at: signaturesURL, sourceID: sourceID,
-                currentFolders: Set(layout.folders.values), setting: updates
+                currentFolders: currentFolders, setting: updates
             )
         }
         if readFiles > 0 {
@@ -6876,6 +6783,7 @@ extension TVStore {
             return
         }
         // 必须在 `markRadioPlayed` 之前记:它会把这个台按最近播放排到最前。
+        cancelQueueAround()
         endMedley()
         if recordsNavigationOrder {
             radioNavigationOrder = radioStations.map(\.id)
@@ -7013,8 +6921,15 @@ extension TVStore {
             return
         }
         endMedley()
-        setQueueAround(song)
+        install(TVQueueInstallation(
+            queue: [song.id],
+            canonicalQueue: [song.id],
+            queueCanonicalIndices: [0],
+            queueIndex: 0,
+            continuation: nil
+        ))
         startPlaying(song)
+        scheduleQueueAround(song)
     }
 
     /// 播放媒体服务器实时搜索到的未入库曲目：直接流式起播，并把本次结果作为临时播放队列。
@@ -7874,7 +7789,7 @@ extension TVStore {
 
     /// 当前这首真正出声后, 按实际播放顺序给后面几首预取开头, 让自动切到下一首时
     /// 不用等网络。换歌、换电台、串烧都会先停掉上一轮。
-    private func scheduleUpcomingPrefetch() {
+    func scheduleUpcomingPrefetch() {
         upcomingPrefetchTask?.cancel()
         upcomingPrefetchTask = nil
         preparedStreamRefreshTask?.cancel()
@@ -7966,27 +7881,8 @@ extension TVStore {
         startPlaying(s)
     }
 
-    /// 通用单曲入口的队列范围:当前可见曲库顺序(专辑范围只留给显式的专辑播放),
-    /// 曲库里找不到这首(例如刚接收、尚未可见)时退化为单曲队列,避免队列与实际播放不一致。
-    private func setQueueAround(_ song: TVSong) {
-        let musicSongIDs = songIDs
-        let selected = musicSongIDs.firstIndex(of: song.id)
-        let scope = selected == nil ? [song.id] : musicSongIDs
-        let plan = TVPlaybackQueuePolicy.plan(
-            count: scope.count,
-            selectedIndex: selected,
-            shuffled: shuffleEnabled,
-            weights: shuffleEnabled ? shuffleWeights(for: scope) : nil,
-            links: shuffleEnabled ? library.shuffleLinkGraph : .empty,
-            songIDs: scope
-        )
-        install(TVQueueInstallation.make(songIDs: scope, plan: plan))
-        if shuffleEnabled {
-            scheduleTVSmartShuffleArrangement(preservingLeadingCount: 1)
-        }
-    }
-
     private func install(_ installation: TVQueueInstallation) {
+        cancelQueueAround()
         resetTVShuffleSessionFeedback()
         resetAutoContinuation()
         canonicalQueue = installation.canonicalQueue
@@ -7999,7 +7895,7 @@ extension TVStore {
         }
     }
 
-    private func setQueueContinuation(_ continuation: QueueContinuation?) {
+    func setQueueContinuation(_ continuation: QueueContinuation?) {
         guard continuation != nil || queueContinuation != nil else { return }
         queueContinuation = continuation
         persistQueueContinuation()
@@ -8251,6 +8147,7 @@ extension TVStore {
             return
         }
         appleMusicSelection = nil
+        cancelQueueAround()
         endMedley()
         leaveSpokenWordItem()
         finishListeningSession()
@@ -8788,7 +8685,7 @@ extension TVStore {
         }
     }
 
-    private func persistPlaybackSession() {
+    func persistPlaybackSession() {
         guard !isMedleyActive, !isLiveRadio, let id = currentSongID,
               queueCanonicalIndices.indices.contains(queueIndex) else { return }
         let mode: PrimuseKit.RepeatMode = repeatMode == .off ? .off : (repeatMode == .all ? .all : .one)
@@ -9259,6 +9156,7 @@ extension TVStore {
     }
 
     private func startMedleySelection(_ slice: Song, at time: Double = 0, autoPlay: Bool = true) {
+        cancelQueueAround()
         medleyPlayback?.stop()
         medleyPlayback = nil
         coordinator.cancelAuxiliaryTasks()

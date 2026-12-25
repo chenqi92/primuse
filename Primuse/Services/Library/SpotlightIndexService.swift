@@ -108,6 +108,7 @@ final class SpotlightIndexService {
         /// 前 `catalogPriorityCount` 首是优先的;`catalogVisibleSongCount` 是可见歌曲总数。
         var catalogPriorityCount: Int?
         var catalogVisibleSongCount: Int?
+        var albumRepresentativeCovers: [String: LibraryCatalogAlbumRepresentativeCover] = [:]
 
         var visibleSongCount: Int { catalogVisibleSongCount ?? songs.count }
     }
@@ -128,12 +129,12 @@ final class SpotlightIndexService {
     /// The first pass attaches only thumbnails already on disk, so every item
     /// becomes searchable at the text-only rate; covers that still have to be
     /// decoded follow in a second pass under the per-batch decode budget.
-    private enum ThumbnailPass {
+    enum ThumbnailPass {
         case cachedOnly
         case generating
     }
 
-    private enum ThumbnailOutcome {
+    enum ThumbnailOutcome {
         case none
         case attached
         /// A cover exists but has no thumbnail yet; indexed text-only for now.
@@ -147,6 +148,7 @@ final class SpotlightIndexService {
         let payloadsByIdentifier: [String: IndexPayload]
         let exceedsSongLimit: Bool
         let showsArtwork: Bool
+        var referencedThumbnailFileNames: Set<String>? = nil
     }
 
     struct ClientStateResult {
@@ -389,8 +391,10 @@ final class SpotlightIndexService {
     /// A running Core Spotlight commit is allowed to finish its current batch;
     /// cancellation is observed before any subsequent batch or manifest save.
     func cancelPendingSynchronization() {
-        defer { endBackgroundTaskIfHeld() }
-        guard workPhase != .idle else { return }
+        guard workPhase != .idle else {
+            endBackgroundTaskIfHeld()
+            return
+        }
         persistSynchronizationPending()
         hasQueuedSynchronization = false
         pendingTask?.cancel()
@@ -399,6 +403,7 @@ final class SpotlightIndexService {
             pendingTask = nil
             pendingGeneration = nil
             workPhase = .idle
+            endBackgroundTaskIfHeld()
         }
     }
 
@@ -406,7 +411,10 @@ final class SpotlightIndexService {
         #if os(iOS)
         guard UIApplication.shared.applicationState == .background,
               backgroundTime == nil else { return }
-        let assertion = BackgroundTimeAssertion("primuse.spotlight") { [weak self] in self?.suspendSynchronization() }
+        let assertion = BackgroundTimeAssertion("primuse.spotlight") { [weak self] in
+            self?.backgroundTime = nil
+            self?.suspendSynchronization()
+        }
         backgroundTime = assertion.isExpired ? nil : assertion
         #endif
     }
@@ -427,7 +435,7 @@ final class SpotlightIndexService {
         let revision = Self.synchronizationGeneration
         Task.detached(priority: .utility) { [weak self] in
             guard let request = await self?.changeRequest(library: library),
-                  let prepared = try? await Self.readChanges(request, contents: [:], since: nil).prepared else {
+                  let prepared = try? await Self.readChanges(request, contents: [:], since: nil, payloadRetention: .none).prepared else {
                 await self?.measureAgainLater()
                 return
             }
@@ -780,6 +788,10 @@ final class SpotlightIndexService {
             artists += try await reader.artists(keys: page)
             await LibraryPasses.restInBackground()
         }
+        let albumIDsForCovers = albums.map(\.id)
+        let repCovers = base.showsArtwork
+            ? ((try? await reader.read { try $0.albumRepresentativeCovers(albumIDs: albumIDsForCovers) }) ?? [:])
+            : [:]
         return LibrarySnapshot(
             songs: base.songs,
             prioritySongIDs: base.prioritySongIDs,
@@ -789,7 +801,8 @@ final class SpotlightIndexService {
             artistNameConfiguration: base.artistNameConfiguration,
             showsArtwork: base.showsArtwork,
             catalogPriorityCount: base.catalogPriorityCount,
-            catalogVisibleSongCount: base.catalogVisibleSongCount
+            catalogVisibleSongCount: base.catalogVisibleSongCount,
+            albumRepresentativeCovers: repCovers
         )
     }
 
@@ -883,7 +896,8 @@ final class SpotlightIndexService {
                         missingFromIndex: losses,
                         recovery: recovery,
                         connection: connection,
-                        ledger: everything.ledger
+                        ledger: everything.ledger,
+                        payloadResolver: Self.makeBatchPayloadResolver(request: request)
                     )
                     if succeeded { Self.settle(losses: losses, recovery: nil, journal: journal, besides: manifestURL) }
                 }
@@ -974,6 +988,7 @@ final class SpotlightIndexService {
         recovery: SpotlightIndexRecoveryRequest? = nil,
         connection: SpotlightIndexConnection? = nil,
         ledger: SpotlightIndexLedger? = nil,
+        payloadResolver: (@Sendable ([String]) async throws -> [String: IndexPayload])? = nil,
         querySignatures: @Sendable () async -> [String: String]? = { await indexedSignatures() }
     ) async -> Bool {
         guard canPerformIndexing, !Task.isCancelled else {
@@ -1044,16 +1059,28 @@ final class SpotlightIndexService {
                 }
             }
             if verified, let settledState { save(ledger?.restarted(clientState: settledState), besides: manifestURL) }
+            if verified {
+                _ = pruneOrphanedThumbnails(
+                    in: thumbnailDirectoryURL, showsArtwork: prepared.showsArtwork, keeping: prepared.referencedThumbnailFileNames
+                )
+            }
             let shown = coverage(of: plan, stored: previousManifest, alreadyFound: initiallyFound, found: initiallyFound)
             await status.report(shown, isIndexing: false, exceedsSongLimit: prepared.exceedsSongLimit)
             return verified
         }
-        return await write(
+        let written = await write(
             plan, payloads: prepared.payloadsByIdentifier, over: previousManifest, alreadyFound: initiallyFound,
             resumesRecovery: recovery != nil, exceedsSongLimit: prepared.exceedsSongLimit,
             bookkeeping: ledger.map { Bookkeeping(finished: $0) }, to: index, manifestURL: manifestURL,
-            thumbnailDirectoryURL: thumbnailDirectoryURL, status: status, querySignatures: querySignatures
+            thumbnailDirectoryURL: thumbnailDirectoryURL, status: status,
+            payloadResolver: payloadResolver, querySignatures: querySignatures
         )
+        if written {
+            _ = pruneOrphanedThumbnails(
+                in: thumbnailDirectoryURL, showsArtwork: prepared.showsArtwork, keeping: prepared.referencedThumbnailFileNames
+            )
+        }
+        return written
     }
 
     /// What the settings page shows while and after a plan is written.
@@ -1089,6 +1116,7 @@ final class SpotlightIndexService {
         thumbnailDirectoryURL: URL,
         status: SpotlightIndexStatus,
         whenRecorded: () -> Void = {},
+        payloadResolver: (@Sendable ([String]) async throws -> [String: IndexPayload])? = nil,
         querySignatures: @Sendable () async -> [String: String]? = { await indexedSignatures() }
     ) async -> Bool {
         var ledger = bookkeeping?.underway
@@ -1224,10 +1252,15 @@ final class SpotlightIndexService {
                     searchableItems.reserveCapacity(maxItemsPerBatch)
                     var confirmed: [String: String] = [:]
                     var thumbnailCacheMissCount = 0
+                    let (batchPayloads, batchEnd) = try await resolveBatchPayloads(
+                        identifiers: identifiers, start: upsertCursor, batchLimit: maxItemsPerBatch,
+                        preloaded: payloads, resolver: payloadResolver,
+                        skipID: { resumesRecovery && pass == .cachedOnly && progress.needsOnlyThumbnail(for: $0) }
+                    )
 
                     var missingPayload = false
                     autoreleasepool {
-                        while upsertCursor < identifiers.count,
+                        while upsertCursor < batchEnd,
                               searchableItems.count < maxItemsPerBatch,
                               thumbnailCacheMissCount < maxThumbnailCacheMissesPerBatch {
                             let identifier = identifiers[upsertCursor]
@@ -1236,7 +1269,7 @@ final class SpotlightIndexService {
                                 upsertCursor += 1
                                 continue
                             }
-                            guard let payload = payloads[identifier],
+                            guard let payload = batchPayloads[identifier],
                                   let signature = signatures[identifier] else {
                                 spotlightDiagnostic("payload missing; sync remains pending")
                                 missingPayload = true
@@ -1434,20 +1467,16 @@ final class SpotlightIndexService {
         }
 
         for album in albums {
-            let identifier = "album:\(album.id)"
-            let cover = showsArtwork
-                ? coverSource(
-                    reference: album.coverArtPath,
-                    songID: nil,
-                    availableFileNames: availableFileNames,
-                    identities: &coverIdentities
-                )
-                : nil
-            records.append(SpotlightIndexRecord(
-                identifier: identifier,
-                signature: contentSignature([album.title, album.artistName, cover?.contentIdentifier])
+            let rep = snapshot.albumRepresentativeCovers[album.id]
+            let fallbackSong = rep == nil ? songsByAlbum[album.id]?.first : nil
+            append(albumEntry(
+                album,
+                representativeSongID: rep?.songID ?? fallbackSong?.id,
+                representativeCoverRef: rep?.coverRef ?? fallbackSong?.coverArtFileName,
+                showsArtwork: showsArtwork,
+                availableFileNames: availableFileNames,
+                identities: &coverIdentities
             ))
-            payloads[identifier] = .album(album, cover: cover)
         }
 
         let artistSubtitle = String(localized: "spotlight_artist_subtitle")
@@ -1560,91 +1589,6 @@ final class SpotlightIndexService {
         attrs.keywords = [song.title, artistDisplayName, song.albumTitle].compactMap { $0 }
         if song.duration > 0 { attrs.duration = NSNumber(value: song.duration) }
         return attrs
-    }
-
-    /// Spotlight renders results in its own process, which cannot open files
-    /// in the app container, so the thumbnail travels as data. A thumbnailURL
-    /// into Application Support showed only the generic icon.
-    private nonisolated static func attachThumbnail(
-        _ cover: CoverSource?,
-        to attrs: CSSearchableItemAttributeSet,
-        pass: ThumbnailPass,
-        directoryURL: URL
-    ) -> ThumbnailOutcome {
-        guard let cover else { return .none }
-        let url = thumbnailURL(for: cover, directoryURL: directoryURL)
-        if let data = try? Data(contentsOf: url), !data.isEmpty {
-            attrs.thumbnailData = data
-            return .attached
-        }
-        guard pass == .generating else { return .deferred }
-        // A cover that cannot be decoded stays without a thumbnail until it
-        // changes; retrying it every run would only repeat the failure.
-        if let data = makeThumbnail(for: cover, at: url) {
-            attrs.thumbnailData = data
-        }
-        return .generated
-    }
-
-    private nonisolated static func thumbnailURL(
-        for cover: CoverSource,
-        directoryURL: URL
-    ) -> URL {
-        let cacheKey = SHA256.hash(data: Data(cover.contentIdentifier.utf8))
-            .prefix(20)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        return directoryURL.appendingPathComponent("\(cacheKey).jpg")
-    }
-
-    /// Writes a persistent 128 px JPEG keyed by the cover's content identity.
-    /// Builds decode at most eight new covers per batch; later runs and
-    /// metadata-only updates read the cached file.
-    private nonisolated static func makeThumbnail(for cover: CoverSource, at url: URL) -> Data? {
-        let encoded: Data? = autoreleasepool {
-            guard let raw = MetadataAssetStore.shared.readCoverData(named: cover.fileName),
-                  !ArtworkImageCompatibility.hasRedundantJPEGSampling(raw) else {
-                return nil
-            }
-            let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-            guard let source = CGImageSourceCreateWithData(raw as CFData, sourceOptions) else {
-                return nil
-            }
-            let thumbnailOptions = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: 128,
-            ] as CFDictionary
-            guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(
-                source,
-                0,
-                thumbnailOptions
-            ) else {
-                return nil
-            }
-            let output = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(
-                output,
-                UTType.jpeg.identifier as CFString,
-                1,
-                nil
-            ) else {
-                return nil
-            }
-            CGImageDestinationAddImage(destination, thumbnail, [
-                kCGImageDestinationLossyCompressionQuality: 0.7,
-            ] as CFDictionary)
-            guard CGImageDestinationFinalize(destination) else { return nil }
-            return output as Data
-        }
-        guard let encoded else { return nil }
-        do {
-            try encoded.write(to: url, options: .atomic)
-        } catch {
-            spotlightError("thumbnail cache write", error)
-        }
-        return encoded
     }
 
     private nonisolated static func applyBatch(

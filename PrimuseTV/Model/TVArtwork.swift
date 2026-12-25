@@ -1366,10 +1366,14 @@ struct TVArtworkView: View {
         }
     }
 
-    private func hasCachedPalette(resolvedSongID: String?) -> Bool {
-        if !coverKey.isEmpty { return store.artworkPalettes[coverKey] != nil }
-        guard let resolvedSongID, !resolvedSongID.isEmpty else { return false }
-        return store.artworkColors(forSongID: resolvedSongID) != nil
+    static func isSongScopedPalette(coverKey: String, requestedSongID: String?, resolvedSongID: String?, override: LibraryArtworkOverrideResolution?) -> Bool {
+        let usesAlbumOverride = switch override { case .uploaded, .selectedSong: true; case .automatic, nil: false }
+        return !usesAlbumOverride && (coverKey.isEmpty || requestedSongID?.isEmpty == false) && resolvedSongID?.isEmpty == false
+    }
+
+    private func hasCachedPalette(resolvedSongID: String?, override: LibraryArtworkOverrideResolution?) -> Bool {
+        if Self.isSongScopedPalette(coverKey: coverKey, requestedSongID: requestedSongID, resolvedSongID: resolvedSongID, override: override), let resolvedSongID { return store.artworkColors(forSongID: resolvedSongID) != nil }
+        return !coverKey.isEmpty ? store.artworkPalettes[coverKey] != nil : (resolvedSongID.map { !$0.isEmpty && store.artworkColors(forSongID: $0) != nil } ?? false)
     }
 
     var body: some View {
@@ -1428,7 +1432,7 @@ struct TVArtworkView: View {
                 return
             }
             if !animationPlaybackPolicy.shouldAnimate, presentationRole == .staticFirstFrame,
-               (pagePixels != nil || maxSampleSide != nil || size < 220 || hasCachedPalette(resolvedSongID: resolvedSongID)),
+               (pagePixels != nil || maxSampleSide != nil || size < 220 || hasCachedPalette(resolvedSongID: resolvedSongID, override: resolvedOverride)),
                let cached = TVDecodedArtworkCache.shared.image(forKey: decodedKey) {
                 activeIdentity = identity; loadedIdentity = identity; paletteAppliedIdentity = identity
                 image = cached; onResolutionChange(true)
@@ -1498,11 +1502,13 @@ struct TVArtworkView: View {
             if let songID, !songID.isEmpty {
                 // ② 再查歌曲自身缓存/安全远程引用，避免准确散曲封面被模糊专辑搜索覆盖。
                 let songAnimationKey = songSourceAnimationDiskKey
+                let isSongScoped = Self.isSongScopedPalette(coverKey: coverKey, requestedSongID: requestedSongID, resolvedSongID: songID, override: resolvedOverride)
+                let targetPaletteKey = isSongScoped ? "song:\(songID)" : paletteKey
                 if let data = await store.songArtworkData(
                     songID: songID, coverRef: coverRef, animationCacheKey: songAnimationKey,
                     sourceID: resolvedSong?.sourceID, maximumPixels: targetPixels
                 ), await accept(data, identity: identity, taskIdentity: taskIdentity,
-                                paletteKey: "song:\(songID)", animationDiskKey: songAnimationKey, songScoped: true) {
+                                paletteKey: targetPaletteKey, animationDiskKey: songAnimationKey, songScoped: isSongScoped) {
                     return
                 }
                 // 借来兜底的那首读不出封面时换专辑里另一首有封面的歌,
@@ -1763,27 +1769,15 @@ struct TVArtworkView: View {
               artworkTaskIdentity == taskIdentity,
               !Task.isCancelled else { return false }
 
-        let usesAlbumOverride: Bool
-        if let albumArtworkOverride {
-            switch albumArtworkOverride {
-            case .uploaded, .selectedSong:
-                usesAlbumOverride = true
-            case .automatic:
-                usesAlbumOverride = false
-            }
-        } else {
-            usesAlbumOverride = false
-        }
-        let targetPaletteKey = usesAlbumOverride || songID?.isEmpty != false
-            ? paletteKey
-            : "song:\(songID ?? "")"
+        let isSongScoped = Self.isSongScopedPalette(coverKey: coverKey, requestedSongID: requestedSongID, resolvedSongID: songID, override: albumArtworkOverride)
+        let targetPaletteKey = isSongScoped ? "song:\(songID ?? "")" : paletteKey
         return await accept(
             displayData,
             identity: identity,
             taskIdentity: taskIdentity,
             paletteKey: targetPaletteKey,
             animationDiskKey: diskKey,
-            songScoped: !usesAlbumOverride && songID?.isEmpty == false
+            songScoped: isSongScoped
         )
     }
 

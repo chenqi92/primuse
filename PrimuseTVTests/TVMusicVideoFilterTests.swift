@@ -43,6 +43,7 @@ final class TVMusicVideoFilterTests: XCTestCase {
             sourcesStore: sources, library: library, defaults: defaults,
             sessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json"))
         )
+        _ = await store.prepareMusicVideoSongIDs()
         XCTAssertEqual(store.shownMusicVideoSongIDs, [cantonese, unknown, rap], "newest first")
         XCTAssertNil(store.musicVideoFilterOptions, "no menus before the videos are classified")
         await store.classifyMusicVideos()

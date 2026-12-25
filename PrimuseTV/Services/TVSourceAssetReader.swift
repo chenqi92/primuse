@@ -692,6 +692,29 @@ actor TVSourceAssetReader {
         audioStationClients[source.id] = CachedAudioStationClient(identity: identity, client: client)
         return client
     }
+
+    /// Invalidates cached connectors, protocol clients, and intro/outro snapshots for deleted,
+    /// disabled, or reconfigured sources so sessions and memory do not linger after removal.
+    func invalidate(sourceIDs: Set<String>) async {
+        guard !sourceIDs.isEmpty else { return }
+        for id in sourceIDs {
+            if let stale = connectors.removeValue(forKey: id) {
+                await stale.connector.disconnect()
+            }
+            if let stale = audioStationClients.removeValue(forKey: id) {
+                await stale.client.invalidateSession()
+            }
+            if let stale = audiobookshelfClients.removeValue(forKey: id) {
+                await stale.client.invalidateSession()
+            }
+            if let stale = tingReaderClients.removeValue(forKey: id) {
+                await stale.client.invalidateSession()
+            }
+        }
+        tingReaderSkipSnapshots = tingReaderSkipSnapshots.filter { key, _ in
+            !sourceIDs.contains { id in key == id || key.hasPrefix(id + ":") || key.hasPrefix(id + "|") }
+        }
+    }
 }
 
 @MainActor

@@ -261,3 +261,63 @@ extension LibraryCatalogVersionRead {
     /// 每段问的 id 数(同 `LibraryCatalog.chunks` 的默认段长:老版本 SQLite 一条语句至多 999 个参数)。
     static let queueRequestChunk = 900
 }
+
+/// Bounded queue window computed from `LibraryRowList` around a chosen visible music song.
+public struct LibraryCatalogQueueAroundWindow: Sendable, Equatable {
+    // crash-pattern: allow song-id-collection-property bounded by QueueWindowPolicy.windowLimit (1,000)
+    public let songIDs: [String]
+    public let selectedIndex: Int
+
+    public init(songIDs: [String], selectedIndex: Int) {
+        self.songIDs = songIDs
+        self.selectedIndex = selectedIndex
+    }
+}
+
+extension LibraryCatalog {
+    /// Builds a bounded visible-music queue window (at most `limit`, clamped to `QueueWindowPolicy.windowLimit`)
+    /// around `songID` using compact `Int32` rowids instead of materializing a whole-library `[String]` array.
+    public func boundedQueueWindowAround(
+        songID: String,
+        shuffled: Bool,
+        limit: Int = QueueWindowPolicy.windowLimit
+    ) throws -> LibraryCatalogQueueAroundWindow? {
+        let cap = max(1, min(limit, QueueWindowPolicy.windowLimit))
+        guard let targetRowid = try songRowid(id: songID) else { return nil }
+        var rowids = try rowList(.visibleMusic).rowids
+        guard let selectedPos = rowids.firstIndex(of: targetRowid) else { return nil }
+        if !shuffled {
+            let range: Range<Int>
+            if rowids.count > cap {
+                let lead = min(QueueWindowPolicy.leadingHistory, max(0, cap - 1))
+                let lower = max(0, min(selectedPos - lead, rowids.count - cap))
+                range = lower..<(lower + cap)
+            } else {
+                range = 0..<rowids.count
+            }
+            let slice = Array(rowids[range])
+            let resolved = try songIDs(atRowids: slice).compactMap { $0 }
+            guard let resolvedIndex = resolved.firstIndex(of: songID) else { return nil }
+            return LibraryCatalogQueueAroundWindow(songIDs: resolved, selectedIndex: resolvedIndex)
+        }
+        // Partial Fisher-Yates shuffle on compact Int32 rowids: place targetRowid at index 0,
+        // then sample at most `cap - 1` distinct remaining rowids in O(cap) swaps.
+        rowids.swapAt(0, selectedPos)
+        let sampleCount = min(rowids.count, cap)
+        if sampleCount > 1 {
+            var rng = SystemRandomNumberGenerator()
+            for index in 1..<sampleCount {
+                let pick = Int.random(in: index..<rowids.count, using: &rng)
+                if pick != index { rowids.swapAt(index, pick) }
+            }
+        }
+        let sampled = Array(rowids[0..<sampleCount])
+        var resolved = try songIDs(atRowids: sampled).compactMap { $0 }
+        guard let targetIdx = resolved.firstIndex(of: songID) else { return nil }
+        if targetIdx != 0 {
+            resolved.remove(at: targetIdx)
+            resolved.insert(songID, at: 0)
+        }
+        return LibraryCatalogQueueAroundWindow(songIDs: resolved, selectedIndex: 0)
+    }
+}

@@ -55,41 +55,38 @@ final class TVRecommendationCandidatesCache {
 
         let library = store.library
         let preparedAt = ProcessInfo.processInfo.systemUptime
-        let input: MusicDiscoveryEngine.RecommendationInput
-        if let host = library.catalogHost, host.revisions.isReadable {
-            let recentSongs = library.recentlyPlayedSongs(limit: 12)
-            // 播放记录逐条判定音乐要按 id 查歌,放到主线程外做(冷启动首页挑候选时几千条记录在主线程上要卡一阵)。
-            let historyEntries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
-            let libraryRevision = library.musicSongsRevision
-            let excludedSongIDs = library.dislikedSongIDs
-            let pendingSnapshot = host.pendingWrites.pendingLookups()
-            let maxRows = LibraryScale.maxMaterializedRows
-            if let songs = try? await host.reader.read({ dbCatalog -> [Song] in
-                let list = try dbCatalog.rowList(.visibleMusic)
-                let slice = ContiguousArray(list.rowids.prefix(maxRows))
-                let rows = try dbCatalog.songs(rowids: slice)
-                return rows.compactMap { row in
-                    switch pendingSnapshot[row.id] ?? .unknown {
-                    case .deleted: return nil
-                    case .present(let updated): return updated
-                    case .unknown, .renamed: return row
-                    }
-                }
-            }) {
-                input = MusicDiscoveryEngine.RecommendationSnapshot(
-                    songs: songs,
-                    recentSongs: recentSongs,
-                    historyEntries: historyEntries,
-                    now: now,
-                    libraryRevision: libraryRevision,
-                    excludedSongIDs: excludedSongIDs
-                ).makeInput()
-            } else {
-                input = MusicDiscoveryEngine.recommendationInput(in: library, now: now)
-            }
-        } else {
-            input = MusicDiscoveryEngine.recommendationInput(in: library, now: now)
+        guard let host = library.catalogHost, host.revisions.isReadable else {
+            return []
         }
+        let recentSongs = library.recentlyPlayedSongs(limit: 12)
+        // 播放记录逐条判定音乐要按 id 查歌,放到主线程外做(冷启动首页挑候选时几千条记录在主线程上要卡一阵)。
+        let historyEntries = await PlayHistoryStore.shared.musicEntriesOffTheMain()
+        let libraryRevision = library.musicSongsRevision
+        let excludedSongIDs = library.dislikedSongIDs
+        let pendingSnapshot = host.pendingWrites.pendingLookups()
+        let maxRows = LibraryScale.maxMaterializedRows
+        guard let songs = try? await host.reader.read({ dbCatalog -> [Song] in
+            let list = try dbCatalog.rowList(.visibleMusic)
+            let slice = ContiguousArray(list.rowids.prefix(maxRows))
+            let rows = try dbCatalog.songs(rowids: slice)
+            return rows.compactMap { row in
+                switch pendingSnapshot[row.id] ?? .unknown {
+                case .deleted: return nil
+                case .present(let updated): return updated
+                case .unknown, .renamed: return row
+                }
+            }
+        }) else {
+            return []
+        }
+        let input = MusicDiscoveryEngine.RecommendationSnapshot(
+            songs: songs,
+            recentSongs: recentSongs,
+            historyEntries: historyEntries,
+            now: now,
+            libraryRevision: libraryRevision,
+            excludedSongIDs: excludedSongIDs
+        ).makeInput()
         plog("TV recommendation input ms=\(Int((ProcessInfo.processInfo.systemUptime - preparedAt) * 1000))")
         guard !Task.isCancelled, generation == workerGeneration else {
             return []

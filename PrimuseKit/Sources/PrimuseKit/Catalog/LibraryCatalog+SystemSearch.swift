@@ -26,6 +26,8 @@ public struct LibraryCatalogSearchAlbum: Sendable {
     public let id: String
     public let title: String
     public let artistName: String
+    public let representativeSongID: String?
+    public let representativeCoverRef: String?
     let key: Int64
     let songCount: Int
     /// 有停用的源：`songCount` 里可能含着看不见的歌。
@@ -139,10 +141,25 @@ extension LibraryCatalogVersionRead {
         let filter = hidesSources
             ? "WHERE +a.key IN (SELECT albumKey FROM albumSourceStat WHERE kind = 0 AND sourceKey IN (\(LibraryCatalog.enabledSourcesSQL)))"
             : ""
-        let rows = try Row.fetchCursor(db, sql: "SELECT a.key, a.id, a.title, a.artistName, a.songCount FROM album a \(filter)")
+        let songJoinFilter = hidesSources
+            ? "AND s.sourceKey IN (\(LibraryCatalog.enabledSourcesSQL))"
+            : ""
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT a.key, a.id, a.title, a.artistName, a.songCount, s.id, s.coverArtFileName
+            FROM album a
+            LEFT JOIN song s ON s.rowid = a.firstRowid \(songJoinFilter)
+            \(filter)
+            """)
         try rows.forEachReleasingTemporaries { row in
             try body(LibraryCatalogSearchAlbum(
-                id: row[1], title: row[2], artistName: row[3], key: row[0], songCount: row[4], countsHiddenSongs: hidesSources
+                id: row[1],
+                title: row[2],
+                artistName: row[3],
+                representativeSongID: row[5],
+                representativeCoverRef: row[6],
+                key: row[0],
+                songCount: row[4],
+                countsHiddenSongs: hidesSources
             ))
             return true
         }
@@ -168,6 +185,73 @@ extension LibraryCatalogVersionRead {
         try rows.forEachReleasingTemporaries { row in
             try body(row[0], row[1])
             return true
+        }
+    }
+}
+
+/// Representative visible song identity & cover reference for an album (from `album.firstRowid`).
+public struct LibraryCatalogAlbumRepresentativeCover: Sendable, Equatable {
+    public let songID: String
+    public let coverRef: String?
+}
+
+extension LibraryCatalog {
+    /// Batch lookup of representative song cover references for albums (matching `forEachVisibleAlbum`).
+    public func albumRepresentativeCovers(
+        albumIDs: some Collection<String>
+    ) throws -> [String: LibraryCatalogAlbumRepresentativeCover] {
+        let unique = Array(Set(albumIDs))
+        guard !unique.isEmpty else { return [:] }
+        return try reader.read { db in
+            let hidesSources = try Self.visibleSplitsLibrary(in: db)
+            let songJoinFilter = hidesSources
+                ? "AND s.sourceKey IN (\(Self.enabledSourcesSQL))"
+                : ""
+            var result: [String: LibraryCatalogAlbumRepresentativeCover] = [:]
+            result.reserveCapacity(unique.count)
+            for chunk in Self.chunks(of: unique) {
+                let rows = try Row.fetchCursor(
+                    db,
+                    sql: """
+                        SELECT a.id, s.id, s.coverArtFileName
+                        FROM album a
+                        JOIN song s ON s.rowid = a.firstRowid \(songJoinFilter)
+                        WHERE a.id IN (\(Self.placeholders(chunk.count)))
+                        """,
+                    arguments: StatementArguments(chunk)
+                )
+                while let row = try rows.next() {
+                    let albumID: String = row[0]
+                    let songID: String = row[1]
+                    let coverRef: String? = row[2]
+                    result[albumID] = LibraryCatalogAlbumRepresentativeCover(
+                        songID: songID,
+                        coverRef: coverRef
+                    )
+                }
+            }
+            return result
+        }
+    }
+
+    /// Batch lookup of visible artists by ID (bounded by `LibraryScale.maxMaterializedRows`).
+    public func artists(visibleIDs ids: some Collection<String>) throws -> [Artist] {
+        let requested = Array(ids.prefix(LibraryScaleGuard.admitMaterialization(count: ids.count)))
+        guard !requested.isEmpty else { return [] }
+        return try reader.read { db in
+            let splits = try Self.visibleSplitsLibrary(in: db)
+            let filter = splits ? " AND \(Self.visibleArtistProbe("artist.key"))" : ""
+            var keyByID: [String: Int32] = [:]
+            for chunk in Self.chunks(of: Array(Set(requested))) {
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT artist.id, artist.key FROM artist
+                    WHERE artist.id IN (\(Self.placeholders(chunk.count)))\(filter)
+                    """, arguments: StatementArguments(Array(chunk)))
+                for row in rows { keyByID[row[0]] = try Self.rowid32(row[1]) }
+            }
+            var seen = Set<String>()
+            let keys = requested.compactMap { id in seen.insert(id).inserted ? keyByID[id] : nil }
+            return try Self.fetchArtists(keys: keys, splits: splits, in: db)
         }
     }
 }

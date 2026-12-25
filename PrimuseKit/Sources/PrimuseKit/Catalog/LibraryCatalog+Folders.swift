@@ -189,4 +189,123 @@ extension LibraryCatalog {
         }
         return result
     }
+
+    /// Returns visible song `(rowid, id)` pairs for a folder in CarPlay play order
+    /// (`discNumber`, `trackNumber`, `title.localizedStandardCompare`) reading only
+    /// compact sort columns without materializing whole-library `[Song]` arrays.
+    public func visibleCarPlayFolderPlayOrder(
+        in nodeID: LibraryFolderNodeID,
+        scope: LibraryFolderSongScope,
+        index: LibraryFolderIndex,
+        isCancelled: () -> Bool = { false }
+    ) throws -> [(rowid: Int32, id: String)] {
+        struct Entry {
+            let rowid: Int32
+            let id: String
+            let discNumber: Int?
+            let trackNumber: Int?
+            let title: String
+        }
+        var entries: [Entry] = []
+        var seen = Set<String>()
+        typealias Column = LibraryCatalogSongCodec.Column
+
+        func collect(from rows: RowCursor, extraIndex: Int, strings: inout [Int: String], doubles: inout [Int: UInt64]) throws {
+            while let row = try rows.next() {
+                let rowid = try Self.rowid32(row[0])
+                var id: String = row[1]
+                var title: String = row[2]
+                if let blob = row.dataNoCopy(atIndex: extraIndex) {
+                    strings.removeAll(keepingCapacity: true)
+                    var reader = ExtraReader(blob)
+                    try LibraryCatalogSongCodec.decodeOverrides(&reader, strings: &strings, doubles: &doubles)
+                    if let overrideID = strings[Column.id] { id = overrideID }
+                    if let overrideTitle = strings[Column.title] { title = overrideTitle }
+                }
+                guard seen.insert(id).inserted else { continue }
+                entries.append(Entry(
+                    rowid: rowid,
+                    id: id,
+                    discNumber: row[3],
+                    trackNumber: row[4],
+                    title: title
+                ))
+            }
+        }
+
+        let extraExpr = """
+            CASE WHEN s.extra IS NOT NULL AND (instr(s.id, char(65533)) > 0
+                     OR instr(s.title, char(65533)) > 0) THEN s.extra END
+            """
+        var strings: [Int: String] = [:]
+        var doubles: [Int: UInt64] = [:]
+
+        if index.isCatalogBacked(sourceID: nodeID.sourceID), let rowids = index.rowids(in: nodeID, scope: scope) {
+            entries.reserveCapacity(rowids.count)
+            var start = rowids.startIndex
+            while start < rowids.endIndex {
+                if isCancelled() { throw CancellationError() }
+                let end = min(rowids.endIndex, start + LibraryScale.maxMaterializedRows)
+                let slice = Array(rowids[start..<end])
+                try autoreleasepool {
+                    try reader.read { db in
+                        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db, filterOnly: true)
+                        for chunk in Self.chunks(of: slice) {
+                            if isCancelled() { throw CancellationError() }
+                            var arguments = StatementArguments(chunk.map(Int64.init))
+                            arguments += scopeArguments
+                            let rows = try Row.fetchCursor(
+                                db,
+                                sql: """
+                                    SELECT s.rowid, s.id, s.title, s.discNumber, s.trackNumber, \(extraExpr)
+                                    FROM song s JOIN source ON source.key = s.sourceKey
+                                    WHERE s.rowid IN (\(Self.placeholders(chunk.count))) AND \(scopeSQL)
+                                    """,
+                                arguments: arguments
+                            )
+                            try collect(from: rows, extraIndex: 5, strings: &strings, doubles: &doubles)
+                        }
+                    }
+                }
+                start = end
+            }
+        } else {
+            let ids = index.songIDs(in: nodeID, scope: scope)
+            entries.reserveCapacity(ids.count)
+            var start = 0
+            while start < ids.count {
+                if isCancelled() { throw CancellationError() }
+                let end = min(ids.count, start + LibraryScale.maxMaterializedRows)
+                let slice = Array(ids[start..<end])
+                try autoreleasepool {
+                    try reader.read { db in
+                        let (scopeSQL, scopeArguments) = try LibrarySongScope.visible.whereClause(in: db, filterOnly: true)
+                        for chunk in Self.chunks(of: slice) {
+                            if isCancelled() { throw CancellationError() }
+                            var arguments = StatementArguments(chunk)
+                            arguments += scopeArguments
+                            let rows = try Row.fetchCursor(
+                                db,
+                                sql: """
+                                    SELECT s.rowid, s.id, s.title, s.discNumber, s.trackNumber, \(extraExpr)
+                                    FROM song s JOIN source ON source.key = s.sourceKey
+                                    WHERE s.id IN (\(Self.placeholders(chunk.count))) AND \(scopeSQL)
+                                    """,
+                                arguments: arguments
+                            )
+                            try collect(from: rows, extraIndex: 5, strings: &strings, doubles: &doubles)
+                        }
+                    }
+                }
+                start = end
+            }
+        }
+        if isCancelled() { throw CancellationError() }
+        entries.sort { lhs, rhs in
+            if lhs.discNumber != rhs.discNumber { return (lhs.discNumber ?? 0) < (rhs.discNumber ?? 0) }
+            if lhs.trackNumber != rhs.trackNumber { return (lhs.trackNumber ?? 0) < (rhs.trackNumber ?? 0) }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+        return entries.map { ($0.rowid, $0.id) }
+    }
 }

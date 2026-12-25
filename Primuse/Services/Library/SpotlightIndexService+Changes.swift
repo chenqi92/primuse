@@ -26,6 +26,12 @@ extension SpotlightIndexService {
 
     typealias IndexEntry = (record: SpotlightIndexRecord, payload: IndexPayload)
 
+    enum PayloadRetention: Sendable {
+        case all
+        case incrementalOnly
+        case none
+    }
+
     /// 与索引里的比过之后，要写、要拿掉的条目。
     struct ChangeRead: Sendable {
         /// 要写的条目，按写的先后。从头读（索引当作空的）时就是全部。
@@ -38,6 +44,8 @@ extension SpotlightIndexService {
         let playlists: [String: String]
         /// 收录的歌这一次是不是全部重读过。
         let readEverySong: Bool
+        /// 完整扫描且开启封面时所有活着的缩略图文件名，供同步完成后回收孤儿文件。
+        let referencedThumbnailFileNames: Set<String>?
 
         var count: Int { prepared.records.count + removed.count }
     }
@@ -182,7 +190,9 @@ extension SpotlightIndexService {
             recovery?.markUnconfirmed(in: &contents) { parse(uniqueIdentifier: $0) != nil }
             for identifier in losses where contents[identifier] != nil { contents[identifier] = SpotlightIndexCheckpoint.unconfirmedSignature }
             do {
-                changes = try await readChanges(request, contents: contents, since: since)
+                changes = try await readChanges(
+                    request, contents: contents, since: since, payloadRetention: .incrementalOnly
+                )
             } catch {
                 note(readFailure: error)
                 return false
@@ -206,6 +216,13 @@ extension SpotlightIndexService {
             settled.finish(as: finished)
             if settled != ledger { save(settled, besides: manifestURL) }
             settle(losses: losses, recovery: recovery, journal: journal, besides: manifestURL)
+            if !request.content.showsArtwork || changes.readEverySong {
+                _ = pruneOrphanedThumbnails(
+                    in: thumbnailDirectoryURL,
+                    showsArtwork: request.content.showsArtwork,
+                    keeping: changes.referencedThumbnailFileNames
+                )
+            }
             await report()
             spotlightDiagnostic("nothing to write read=\(read) items=\(changes.total)")
             return true
@@ -226,16 +243,26 @@ extension SpotlightIndexService {
             plan, payloads: changes.prepared.payloadsByIdentifier, over: previous, exceedsSongLimit: changes.prepared.exceedsSongLimit,
             bookkeeping: Bookkeeping(finished: finished, underway: underway), to: connection.index, manifestURL: manifestURL,
             thumbnailDirectoryURL: thumbnailDirectoryURL, status: status,
-            whenRecorded: { settle(losses: losses, recovery: recovery, journal: journal, besides: manifestURL) }
+            whenRecorded: { settle(losses: losses, recovery: recovery, journal: journal, besides: manifestURL) },
+            payloadResolver: changes.prepared.payloadsByIdentifier.isEmpty ? makeBatchPayloadResolver(request: request) : nil
         )
-        if written, staged { await report() }
+        if written {
+            if !request.content.showsArtwork || changes.readEverySong {
+                _ = pruneOrphanedThumbnails(
+                    in: thumbnailDirectoryURL,
+                    showsArtwork: request.content.showsArtwork,
+                    keeping: changes.referencedThumbnailFileNames
+                )
+            }
+            if staged { await report() }
+        }
         return written
     }
 
-    /// 从头建、与系统索引整份核对时用：要收录的每一条都读出来。
+    /// 从头建、与系统索引整份核对时用：只读轻量签名与缩略图集合，载荷按批懒加载，不在内存同时持有全量 Song/Album/Artist。
     nonisolated static func readEverything(_ request: ChangeRequest) async -> (prepared: PreparedSnapshot, ledger: SpotlightIndexLedger)? {
         do {
-            let read = try await readChanges(request, contents: [:], since: nil)
+            let read = try await readChanges(request, contents: [:], since: nil, payloadRetention: .none)
             let now = Date().timeIntervalSinceReferenceDate
             return (read.prepared, SpotlightIndexLedger(
                 clientState: Data(), inputs: request.inputs, cursor: read.cursor, songsReadAt: now, checkedAt: now, playlists: read.playlists
@@ -268,7 +295,8 @@ extension SpotlightIndexService {
         return ChangeRead(
             prepared: PreparedSnapshot(records: difference.changed, payloadsByIdentifier: payloads, exceedsSongLimit: false,
                                        showsArtwork: request.content.showsArtwork),
-            removed: difference.removed, total: difference.total, cursor: cursor, playlists: playlists, readEverySong: false
+            removed: difference.removed, total: difference.total, cursor: cursor, playlists: playlists, readEverySong: false,
+            referencedThumbnailFileNames: nil
         )
     }
 
@@ -276,8 +304,11 @@ extension SpotlightIndexService {
     ///
     /// 收哪些歌、有哪些专辑和艺人每次都从目录重新列一遍（只读名字，不取整首歌），所以删掉的、藏起的、停用了源的马上就能
     /// 看出来；歌的内容只重读 `cursor` 之后流水里记着变过的。`cursor` 为 nil，或者流水已经够不到那儿，收录的歌全部重读。
+    /// `payloadRetention` 控制是否在本次读完时把载荷留在内存：`.incrementalOnly` 仅在游标命中增量（`touched != nil`）
+    /// 时保留载荷，游标失效退回整库扫描或 `.none` 时仅产出签名与活缩略图集合，写入阶段按批懒加载。
     nonisolated static func readChanges(
-        _ request: ChangeRequest, contents: [String: String], since cursor: LibraryCatalogChangeCursor?
+        _ request: ChangeRequest, contents: [String: String], since cursor: LibraryCatalogChangeCursor?,
+        payloadRetention: PayloadRetention = .all
     ) async throws -> ChangeRead {
         let content = request.content
         let artistSubtitle = String(localized: "spotlight_artist_subtitle")
@@ -289,14 +320,37 @@ extension SpotlightIndexService {
                 touched = Set(batch.songIDs)
                 position = batch.cursor
             }
+            let includePayloads: Bool = switch payloadRetention {
+            case .all: true
+            case .incrementalOnly: touched != nil
+            case .none: false
+            }
             let selection = try catalog.searchSelection(
                 prioritySongIDs: content.prioritySongIDs, limit: maxIndexedSongs, check: cancellation.check
             )
 
             var difference = SpotlightIndexDifference(contents: contents)
             var payloads: [String: IndexPayload] = [:]
+            let tracksLiveThumbnails = touched == nil && content.showsArtwork
+            var liveThumbnails: Set<String>? = tracksLiveThumbnails ? [] : nil
+            func noteThumbnail(_ payload: IndexPayload) {
+                guard tracksLiveThumbnails else { return }
+                switch payload {
+                case .song(_, _, let cover?), .album(_, let cover?):
+                    liveThumbnails?.insert(thumbnailFileName(for: cover))
+                default:
+                    break
+                }
+            }
             func want(_ record: SpotlightIndexRecord, _ payload: @autoclosure () -> IndexPayload) {
-                if difference.want(record) { payloads[record.identifier] = payload() }
+                let changed = difference.want(record)
+                if tracksLiveThumbnails {
+                    let built = payload()
+                    noteThumbnail(built)
+                    if includePayloads && changed { payloads[record.identifier] = built }
+                } else if includePayloads && changed {
+                    payloads[record.identifier] = payload()
+                }
             }
 
             // 歌：没变过的留着，其余的要取出来。顺便记下每张专辑收录了哪一首（只有一首时）。
@@ -309,8 +363,8 @@ extension SpotlightIndexService {
                 if let touched, !touched.contains(song.id), difference.keep("song:" + song.id) { continue }
                 if offset < selection.priorityCount { priority.append(song.id) } else { rest.append(song.id) }
             }
-            // 要看的歌多时，封面目录走一遍比逐首去开不存在的文件省。
-            let coverFileNames = content.showsArtwork && priority.count + rest.count > 2_000 ? availableCoverFileNames() : nil
+            // 开启封面时走一遍封面目录，避免歌曲与专辑逐条 stat 不存在的文件。
+            let coverFileNames = content.showsArtwork ? availableCoverFileNames() : nil
             var coverIdentities: [String: String?] = [:]
             func readSongs(_ ids: [String]) throws {
                 for start in stride(from: 0, to: ids.count, by: 500) {
@@ -337,10 +391,15 @@ extension SpotlightIndexService {
                     try checkNowAndThen()
                     if let song = onlySong[album.id], !sharedAlbums.contains(album.id), song.isPlayable,
                        repeatsOnlySong(albumTitle: album.title, songTitle: song.title), try read.visibleSongCount(of: album) == 1 { return }
-                    let record = SpotlightIndexRecord(
-                        identifier: "album:" + album.id, signature: contentSignature([album.title, album.artistName, nil])
+                    let entry = albumEntry(
+                        Album(id: album.id, title: album.title, artistName: album.artistName),
+                        representativeSongID: album.representativeSongID,
+                        representativeCoverRef: album.representativeCoverRef,
+                        showsArtwork: content.showsArtwork,
+                        availableFileNames: coverFileNames,
+                        identities: &coverIdentities
                     )
-                    want(record, .album(Album(id: album.id, title: album.title, artistName: album.artistName), cover: nil))
+                    want(entry.record, entry.payload)
                 }
                 try read.forEachVisibleArtist { id, name in
                     try checkNowAndThen()
@@ -358,10 +417,12 @@ extension SpotlightIndexService {
             return ChangeRead(
                 prepared: PreparedSnapshot(
                     records: difference.changed, payloadsByIdentifier: payloads,
-                    exceedsSongLimit: selection.visibleCount > maxIndexedSongs, showsArtwork: content.showsArtwork
+                    exceedsSongLimit: selection.visibleCount > maxIndexedSongs, showsArtwork: content.showsArtwork,
+                    referencedThumbnailFileNames: liveThumbnails
                 ),
                 removed: difference.removed, total: difference.total, cursor: position, playlists: playlists,
-                readEverySong: touched == nil
+                readEverySong: touched == nil,
+                referencedThumbnailFileNames: liveThumbnails
             )
         }
     }
