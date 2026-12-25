@@ -17,7 +17,6 @@ struct MacNowPlayingControlsPolicyTests {
         )
         #expect(!state.showsCoverTransport)
         #expect(!state.showsFloatingSearch)
-        #expect(!state.showsFloatingLyricsToggle)
         #expect(state.showsFloatingClose)
         #expect(!state.showsFloatingQueue)
         #expect(!state.showsFloatingCast)
@@ -37,7 +36,6 @@ struct MacNowPlayingControlsPolicyTests {
         )
         #expect(withVolumeBar.showsCoverTransport)
         #expect(!withVolumeBar.showsFloatingSearch)
-        #expect(!withVolumeBar.showsFloatingLyricsToggle)
         #expect(withVolumeBar.showsFloatingClose)
         #expect(withVolumeBar.showsFloatingQueue)
         #expect(!withVolumeBar.showsFloatingCast)
@@ -69,7 +67,6 @@ struct MacNowPlayingControlsPolicyTests {
         )
         #expect(state.showsCoverTransport)
         #expect(state.showsFloatingSearch)
-        #expect(!state.showsFloatingLyricsToggle)
         #expect(!state.showsFloatingClose)
         #expect(state.showsFloatingQueue)
         #expect(state.showsFloatingCast)
@@ -103,8 +100,15 @@ struct MacNowPlayingControlsPolicyTests {
         // 矮窗口（例如 640pt 可用高）下按内联控制留白收缩但保底 220pt
         #expect(Policy.coverSide(surfaceHeight: 640, isWindowFullScreen: false, showsCoverTransport: true) == 268)
         #expect(Policy.coverSide(surfaceHeight: 500, isWindowFullScreen: false, showsCoverTransport: true) == 220)
-        // 全屏保持 520pt 上限
-        #expect(Policy.coverSide(surfaceHeight: 960, isWindowFullScreen: true, showsCoverTransport: true) == 520)
+        // 13" MacBook Air (~860pt) 与 14" MacBook Pro (~949pt) 全屏双栏按真实左栏开销留白，不裁切封面与主传输键
+        #expect(Policy.coverSide(surfaceHeight: 860, isWindowFullScreen: true, showsCoverTransport: true) == 320)
+        #expect(Policy.coverSide(surfaceHeight: 949, isWindowFullScreen: true, showsCoverTransport: true) == 409)
+        // 极矮全屏保底 240pt；无封面传输条时多留给封面空间
+        #expect(Policy.coverSide(surfaceHeight: 700, isWindowFullScreen: true, showsCoverTransport: true) == 240)
+        #expect(Policy.coverSide(surfaceHeight: 860, isWindowFullScreen: true, showsCoverTransport: false) == 420)
+        // 大屏全屏保持 520pt 上限
+        #expect(Policy.coverSide(surfaceHeight: 1080, isWindowFullScreen: true, showsCoverTransport: true) == 520)
+        #expect(Policy.coverSide(surfaceHeight: 0, isWindowFullScreen: true, showsCoverTransport: true) == 520)
     }
 
     @Test("Wide windows keep the standard 380pt cover column and leading inset")

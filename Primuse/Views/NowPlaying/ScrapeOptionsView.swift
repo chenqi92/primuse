@@ -16,6 +16,10 @@ struct ScrapeContentPreferences: DynamicProperty {
 
     var parts: ScrapeParts { storedParts }
 
+    nonmutating func setParts(_ newValue: ScrapeParts) {
+        storedParts = newValue
+    }
+
     func binding(for part: ScrapeParts) -> Binding<Bool> {
         Binding(
             get: { storedParts.contains(part) },
@@ -78,6 +82,59 @@ private struct ScrapeSearchScope: Equatable {
     let limit: Int
 }
 
+/// Mac 刮削窗口内联范围条的草稿状态：保存时才写回持久化偏好，取消或放弃重搜时原样回滚。
+struct ScrapeMacScopeDraft: Equatable {
+    private(set) var parts: ScrapeParts
+    private(set) var searchLimit: Int
+    private(set) var committedParts: ScrapeParts
+    private(set) var committedSearchLimit: Int
+
+    init(parts: ScrapeParts = .all, searchLimit: Int = 20) {
+        self.parts = parts
+        self.searchLimit = searchLimit
+        self.committedParts = parts
+        self.committedSearchLimit = searchLimit
+    }
+
+    mutating func syncLoaded(parts: ScrapeParts, searchLimit: Int) {
+        self.parts = parts
+        self.searchLimit = searchLimit
+        self.committedParts = parts
+        self.committedSearchLimit = searchLimit
+    }
+
+    mutating func setPart(_ part: ScrapeParts, enabled: Bool) {
+        if enabled {
+            parts.insert(part)
+        } else {
+            parts.remove(part)
+        }
+    }
+
+    mutating func setSearchLimit(_ limit: Int) {
+        searchLimit = limit
+    }
+
+    mutating func restore(parts: ScrapeParts, searchLimit: Int) {
+        self.parts = parts
+        self.searchLimit = searchLimit
+    }
+
+    @discardableResult
+    mutating func rollbackToCommitted() -> (parts: ScrapeParts, searchLimit: Int) {
+        parts = committedParts
+        searchLimit = committedSearchLimit
+        return (committedParts, committedSearchLimit)
+    }
+
+    @discardableResult
+    mutating func commit() -> (parts: ScrapeParts, searchLimit: Int) {
+        committedParts = parts
+        committedSearchLimit = searchLimit
+        return (parts, searchLimit)
+    }
+}
+
 /// 单曲刮削的入口为什么开不了。入口不置灰到点不动，点了用它说明原因、给去处。
 private enum ScrapeEntryBlocker: Hashable {
     /// 标签、封面、歌词一项都没选。
@@ -105,6 +162,8 @@ private enum ScrapeEntryBlocker: Hashable {
 }
 
 struct ScrapeOptionsView: View {
+    static let macSaveShortcut = KeyboardShortcut(.return, modifiers: .command)
+
     let song: Song
     var onComplete: ((Song) -> Void)?
     var onCloseRequest: (() -> Void)? = nil
@@ -127,6 +186,7 @@ struct ScrapeOptionsView: View {
     @State private var automaticID: UUID?
     @State private var showsDiscard = false
     @State private var pendingDiscard: (() -> Void)?
+    @State private var pendingDiscardCancel: (() -> Void)?
     @State private var errorMessage: String?
     @State private var blocker: ScrapeEntryBlocker?
     @State private var showsRules = false
@@ -136,6 +196,8 @@ struct ScrapeOptionsView: View {
     @State private var partials: ScrapeReviewPartials?
     @State private var streamingDraft = false
     #if os(macOS)
+    @State private var macScopeDraft = ScrapeMacScopeDraft()
+    @State private var macScopeDraftInitialized = false
     @State private var macDisplayTitle: String?
     @State private var macSidecarBaseNameOverride: String?
     @State private var macUsesMediaServerWriteback = false
@@ -143,8 +205,21 @@ struct ScrapeOptionsView: View {
     @State private var macCoverEmbeddingMode: CoverEmbeddingMode = .off
     #endif
 
-    private var parts: ScrapeParts { contentPreferences.parts }
-    private var currentScope: ScrapeSearchScope { ScrapeSearchScope(parts: parts, limit: searchLimit) }
+    private var parts: ScrapeParts {
+        #if os(macOS)
+        macScopeDraftInitialized ? macScopeDraft.parts : contentPreferences.parts
+        #else
+        contentPreferences.parts
+        #endif
+    }
+    private var activeSearchLimit: Int {
+        #if os(macOS)
+        macScopeDraftInitialized ? macScopeDraft.searchLimit : searchLimit
+        #else
+        searchLimit
+        #endif
+    }
+    private var currentScope: ScrapeSearchScope { ScrapeSearchScope(parts: parts, limit: activeSearchLimit) }
     private var loading: Bool { searchTask.isRunning || automaticID != nil }
     private var busy: Bool { loading }
     /// 结果已经摆出来、后面的还在搜：卡片照常能挑、能保存，只在上面留一行「正在搜索」。
@@ -166,7 +241,15 @@ struct ScrapeOptionsView: View {
 
     var body: some View {
         screen
-            .onAppear { windowActions?.request = { action in protect(action) } }
+            .onAppear {
+                #if os(macOS)
+                if !macScopeDraftInitialized {
+                    macScopeDraft.syncLoaded(parts: contentPreferences.parts, searchLimit: searchLimit)
+                    macScopeDraftInitialized = true
+                }
+                #endif
+                windowActions?.request = { action in protect(action) }
+            }
             .task {
                 let remoteName = RemoteDisplayNameLookup(sourceManager)
                 let title = await scraperService.suggestedScrapeTitle(for: song, remoteName: remoteName)
@@ -195,10 +278,16 @@ struct ScrapeOptionsView: View {
                 windowActions?.request = nil
             }
             .alert("lyrics_sources_discard_title", isPresented: $showsDiscard) {
-                Button("lyrics_editor_keep_editing", role: .cancel) { pendingDiscard = nil }
+                Button("lyrics_editor_keep_editing", role: .cancel) {
+                    let cancelAction = pendingDiscardCancel
+                    pendingDiscard = nil
+                    pendingDiscardCancel = nil
+                    cancelAction?()
+                }
                 Button("lyrics_sources_discard", role: .destructive) {
                     let action = pendingDiscard
                     pendingDiscard = nil
+                    pendingDiscardCancel = nil
                     action?()
                 }
             }
@@ -273,7 +362,7 @@ struct ScrapeOptionsView: View {
             HStack {
                 Button("cancel") { protect(closeView) }.keyboardShortcut(.cancelAction)
                 Spacer()
-                saveButton.keyboardShortcut(.defaultAction)
+                saveButton.keyboardShortcut(Self.macSaveShortcut)
             }.padding(14)
         }
         .background(PMColor.bg).ignoresSafeArea(.container, edges: .top)
@@ -430,11 +519,22 @@ struct ScrapeOptionsView: View {
         await LyricsLoader.load(for: song, sourceManager: sourceManager, allowsAutomaticOnlineLyrics: false)
     }
 
-    private func protect(_ action: @escaping () -> Void) {
-        if draft?.isEdited == true { pendingDiscard = action; showsDiscard = true } else { action() }
+    private func protect(_ action: @escaping () -> Void, onCancel: (() -> Void)? = nil) {
+        if draft?.isEdited == true {
+            pendingDiscard = action
+            pendingDiscardCancel = onCancel
+            showsDiscard = true
+        } else {
+            action()
+        }
     }
 
     private func closeView() {
+        #if os(macOS)
+        let restored = macScopeDraft.rollbackToCommitted()
+        contentPreferences.setParts(restored.parts)
+        searchLimit = restored.searchLimit
+        #endif
         searchTask.cancel()
         if let onCloseRequest { onCloseRequest() } else { dismiss() }
     }
@@ -485,8 +585,10 @@ struct ScrapeOptionsView: View {
         streamingDraft = false
         let stream = ScrapeReviewPartials { showPartial($0) }
         partials = stream
+        let requestedParts = parts
+        let requestedLimit = activeSearchLimit
         searchTask.start {
-            let catalog = await scraperService.fieldReview(for: song, query: text, parts: parts, searchLimit: searchLimit) {
+            let catalog = await scraperService.fieldReview(for: song, query: text, parts: requestedParts, searchLimit: requestedLimit) {
                 await stream.receive($0)
             }
             stream.finish()
@@ -515,6 +617,11 @@ struct ScrapeOptionsView: View {
     /// 保存后立刻收起，写入交给 `ScrapeWritebackCenter` 在后台做，进度在 App 最上层的卡片里看。
     private func saveDraft() {
         guard let draft, draft.hasChanges, !busy || streamingResults else { return }
+        #if os(macOS)
+        let committed = macScopeDraft.commit()
+        contentPreferences.setParts(committed.parts)
+        searchLimit = committed.searchLimit
+        #endif
         let onComplete = onComplete
         ScrapeWritebackCenter.shared.startManual(.init(
             draft: draft,
@@ -529,14 +636,22 @@ struct ScrapeOptionsView: View {
 
     #if os(macOS)
     /// Mac 的刮削窗口直接进结果页，iPhone 选项页上的「刮哪几项」和「每个来源结果上限」放在搜索框下面，
-    /// 存同一组设置；改了就按新设置重新搜一遍。
+    /// 用草稿态承载：点保存才落盘，取消或拒绝放弃改动时回滚。
     private var macScopeBar: some View {
         HStack(spacing: 14) {
-            Toggle("metadata", isOn: contentPreferences.binding(for: .metadata))
-            Toggle("cover", isOn: contentPreferences.binding(for: .cover))
-            Toggle("lyrics_title", isOn: contentPreferences.binding(for: .lyrics))
+            Toggle("metadata", isOn: Binding(snapshot: parts.contains(.metadata)) {
+                updateMacScopePart(.metadata, enabled: $0)
+            })
+            Toggle("cover", isOn: Binding(snapshot: parts.contains(.cover)) {
+                updateMacScopePart(.cover, enabled: $0)
+            })
+            Toggle("lyrics_title", isOn: Binding(snapshot: parts.contains(.lyrics)) {
+                updateMacScopePart(.lyrics, enabled: $0)
+            })
             Spacer(minLength: 8)
-            Picker("search_limit_per_source", selection: $searchLimit) {
+            Picker("search_limit_per_source", selection: Binding(snapshot: activeSearchLimit) {
+                updateMacScopeLimit($0)
+            }) {
                 ForEach([10, 20, 30, 50, 100], id: \.self) { Text("\($0)").tag($0) }
             }
             .pickerStyle(.menu)
@@ -545,15 +660,31 @@ struct ScrapeOptionsView: View {
         .toggleStyle(.checkbox)
         .font(.system(size: 12))
         .disabled(busy)
-        .onChange(of: parts) { _, _ in searchAgainAfterScopeChange() }
-        .onChange(of: searchLimit) { _, _ in searchAgainAfterScopeChange() }
     }
 
-    private func searchAgainAfterScopeChange() {
+    private func updateMacScopePart(_ part: ScrapeParts, enabled: Bool) {
+        let previousParts = parts
+        let previousLimit = activeSearchLimit
+        guard previousParts.contains(part) != enabled else { return }
+        macScopeDraft.setPart(part, enabled: enabled)
+        searchAgainAfterScopeChange(previousParts: previousParts, previousLimit: previousLimit)
+    }
+
+    private func updateMacScopeLimit(_ limit: Int) {
+        let previousParts = parts
+        let previousLimit = activeSearchLimit
+        guard previousLimit != limit else { return }
+        macScopeDraft.setSearchLimit(limit)
+        searchAgainAfterScopeChange(previousParts: previousParts, previousLimit: previousLimit)
+    }
+
+    private func searchAgainAfterScopeChange(previousParts: ScrapeParts, previousLimit: Int) {
         // 一项都不选时不搜，搜索键看得出不可用，点了再说明。
         guard !busy, !parts.isEmpty else { return }
-        plog("ScrapeOptions: scope changed on Mac parts=\(parts.rawValue) limit=\(searchLimit), searching again")
-        protect(startSearch)
+        plog("ScrapeOptions: scope changed on Mac parts=\(parts.rawValue) limit=\(activeSearchLimit), searching again")
+        protect(startSearch, onCancel: {
+            macScopeDraft.restore(parts: previousParts, searchLimit: previousLimit)
+        })
     }
 
     private var writebackDetails: some View {

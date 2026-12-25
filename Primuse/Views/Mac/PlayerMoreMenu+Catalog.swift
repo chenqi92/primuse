@@ -71,17 +71,57 @@ enum MacSimilarSongsPopoverRows {
 import AppKit
 import SwiftUI
 
-private final class MacCascadingEventMonitors {
+private final class MacCascadingPanelCleanupBox: @unchecked Sendable {
+    let panels: [MacCascadingSubmenuPanel]
+
+    init(_ panels: [MacCascadingSubmenuPanel]) {
+        self.panels = panels
+    }
+
+    @MainActor
+    func tearDown() {
+        for panel in panels {
+            panel.onFittingSizeChange = nil
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            panel.contentViewController = nil
+        }
+    }
+}
+
+private final class MacCascadingMenuResources {
     var localMouseMonitor: Any?
     var localKeyMonitor: Any?
     var resignObserver: NSObjectProtocol?
+    var recordsByLevel: [Int: MacCascadingMenuCoordinator.PanelRecord] = [:]
+    var pendingTimersByLevel: [Int: DispatchWorkItem] = [:]
 
     init() {}
 
     deinit {
+        for (_, timer) in pendingTimersByLevel {
+            timer.cancel()
+        }
+        pendingTimersByLevel.removeAll()
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        if !recordsByLevel.isEmpty {
+            let panels = recordsByLevel.keys.sorted(by: >).compactMap { recordsByLevel[$0]?.panel }
+            recordsByLevel.removeAll()
+            let box = MacCascadingPanelCleanupBox(panels)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    box.tearDown()
+                }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        box.tearDown()
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -92,11 +132,9 @@ private final class MacCascadingEventMonitors {
 @Observable
 final class MacCascadingMenuCoordinator {
     var openIDsByLevel: [Int: String] = [:]
-    @ObservationIgnored private var recordsByLevel: [Int: PanelRecord] = [:]
-    @ObservationIgnored private var pendingTimersByLevel: [Int: DispatchWorkItem] = [:]
     @ObservationIgnored private weak var rootWindow: NSWindow?
     @ObservationIgnored private var onDismissRoot: (() -> Void)?
-    @ObservationIgnored private let monitors = MacCascadingEventMonitors()
+    @ObservationIgnored private let resources = MacCascadingMenuResources()
     @ObservationIgnored var hoverOpenDelay: TimeInterval = 0.065
     @ObservationIgnored var hoverSwitchDelay: TimeInterval = 0.13
     @ObservationIgnored var hoverCloseDelay: TimeInterval = 0.15
@@ -124,11 +162,17 @@ extension MacCascadingMenuCoordinator {
     }
 
     var openLevelCount: Int {
-        recordsByLevel.count
+        resources.recordsByLevel.count
+    }
+
+    var hasInstalledMonitors: Bool {
+        resources.localMouseMonitor != nil
+            || resources.localKeyMonitor != nil
+            || resources.resignObserver != nil
     }
 
     func submenuPanel(at level: Int) -> NSPanel? {
-        recordsByLevel[level]?.panel
+        resources.recordsByLevel[level]?.panel
     }
 
     func attachRoot(window: NSWindow?, onDismissRoot: (() -> Void)?) {
@@ -144,22 +188,22 @@ extension MacCascadingMenuCoordinator {
     }
 
     func closeAll() {
-        for (_, timer) in pendingTimersByLevel {
+        for (_, timer) in resources.pendingTimersByLevel {
             timer.cancel()
         }
-        pendingTimersByLevel.removeAll()
+        resources.pendingTimersByLevel.removeAll()
         closeSubmenus(from: 0)
         uninstallMonitors()
     }
 
     func closeSubmenus(from startLevel: Int) {
-        for level in pendingTimersByLevel.keys where level >= startLevel {
-            pendingTimersByLevel[level]?.cancel()
-            pendingTimersByLevel.removeValue(forKey: level)
+        for level in resources.pendingTimersByLevel.keys where level >= startLevel {
+            resources.pendingTimersByLevel[level]?.cancel()
+            resources.pendingTimersByLevel.removeValue(forKey: level)
         }
-        let levels = recordsByLevel.keys.filter { $0 >= startLevel }.sorted(by: >)
+        let levels = resources.recordsByLevel.keys.filter { $0 >= startLevel }.sorted(by: >)
         for level in levels {
-            if let record = recordsByLevel.removeValue(forKey: level) {
+            if let record = resources.recordsByLevel.removeValue(forKey: level) {
                 record.panel.onFittingSizeChange = nil
                 record.panel.parent?.removeChildWindow(record.panel)
                 record.panel.orderOut(nil)
@@ -167,19 +211,19 @@ extension MacCascadingMenuCoordinator {
             }
             openIDsByLevel.removeValue(forKey: level)
         }
-        if recordsByLevel.isEmpty {
+        if resources.recordsByLevel.isEmpty {
             uninstallMonitors()
         }
     }
 
     func hoverNonSubmenuRow(at level: Int) {
         cancelTimer(at: level)
-        guard recordsByLevel[level] != nil else { return }
+        guard resources.recordsByLevel[level] != nil else { return }
         scheduleClose(from: level, delay: effectiveCloseDelay(for: level))
     }
 
     func scheduleCloseIfOutside(from level: Int) {
-        guard recordsByLevel[level] != nil else { return }
+        guard resources.recordsByLevel[level] != nil else { return }
         scheduleClose(from: level, delay: effectiveCloseDelay(for: level))
     }
 
@@ -191,16 +235,16 @@ extension MacCascadingMenuCoordinator {
         @ViewBuilder content: @escaping () -> Content
     ) {
         cancelTimer(at: level)
-        if openIDsByLevel[level] == id, recordsByLevel[level] != nil {
+        if openIDsByLevel[level] == id, resources.recordsByLevel[level] != nil {
             closeSubmenus(from: level + 1)
             return
         }
-        let hasSiblingOpen = recordsByLevel[level] != nil
+        let hasSiblingOpen = resources.recordsByLevel[level] != nil
         let delay = hasSiblingOpen ? effectiveCloseDelay(for: level, base: hoverSwitchDelay) : hoverOpenDelay
         let work = DispatchWorkItem { [weak self, weak anchorView] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.pendingTimersByLevel.removeValue(forKey: level)
+                self.resources.pendingTimersByLevel.removeValue(forKey: level)
                 let mouse = NSEvent.mouseLocation
                 if hasSiblingOpen, self.isMouseInsideOpenPanels(from: level, point: mouse) {
                     return
@@ -218,7 +262,7 @@ extension MacCascadingMenuCoordinator {
                 )
             }
         }
-        pendingTimersByLevel[level] = work
+        resources.pendingTimersByLevel[level] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
@@ -247,14 +291,14 @@ extension MacCascadingMenuCoordinator {
         @ViewBuilder content: @escaping () -> Content
     ) {
         guard let anchorView,
-              let parentWindow = anchorView.window ?? (level == 0 ? rootWindow : recordsByLevel[level - 1]?.panel),
+              let parentWindow = anchorView.window ?? (level == 0 ? rootWindow : resources.recordsByLevel[level - 1]?.panel),
               let rowScreenRect = Self.screenRect(of: anchorView) else {
             return
         }
         if level == 0, rootWindow == nil {
             rootWindow = parentWindow
         }
-        if openIDsByLevel[level] == id, let existing = recordsByLevel[level] {
+        if openIDsByLevel[level] == id, let existing = resources.recordsByLevel[level] {
             closeSubmenus(from: level + 1)
             reposition(record: existing, parentWindow: parentWindow, rowScreenRect: rowScreenRect)
             return
@@ -263,7 +307,7 @@ extension MacCascadingMenuCoordinator {
         closeSubmenus(from: level)
 
         let inheritedDirection: HorizontalDirection = level > 0
-            ? (recordsByLevel[level - 1]?.direction ?? .trailing)
+            ? (resources.recordsByLevel[level - 1]?.direction ?? .trailing)
             : .trailing
 
         let panel = MacCascadingSubmenuPanel(
@@ -299,14 +343,15 @@ extension MacCascadingMenuCoordinator {
         panel.setFrame(placement.frame, display: true)
 
         let record = PanelRecord(id: id, panel: panel, direction: placement.direction, anchorView: anchorView)
-        recordsByLevel[level] = record
+        resources.recordsByLevel[level] = record
         openIDsByLevel[level] = id
 
+        let direction = placement.direction
         panel.onFittingSizeChange = { [weak self, weak panel, weak parentWindow, weak anchorView] newSize in
             guard let self,
                   let panel,
                   let parentWindow,
-                  self.recordsByLevel[level]?.panel === panel else { return }
+                  self.resources.recordsByLevel[level]?.panel === panel else { return }
             let rowRect = Self.screenRect(of: anchorView) ?? rowScreenRect
             let screenFrame = (parentWindow.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8)
                 ?? visibleFrame
@@ -315,7 +360,7 @@ extension MacCascadingMenuCoordinator {
                 rowScreenRect: rowRect,
                 parentWindowFrame: parentWindow.frame,
                 visibleFrame: screenFrame,
-                preferredDirection: record.direction
+                preferredDirection: direction
             )
             if abs(panel.frame.width - updated.frame.width) > 0.5
                 || abs(panel.frame.height - updated.frame.height) > 0.5
@@ -394,12 +439,12 @@ extension MacCascadingMenuCoordinator {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.pendingTimersByLevel.removeValue(forKey: level)
+                self.resources.pendingTimersByLevel.removeValue(forKey: level)
                 let mouse = NSEvent.mouseLocation
                 if self.isMouseInsideOpenPanels(from: level, point: mouse) {
                     return
                 }
-                if let anchor = self.recordsByLevel[level]?.anchorView,
+                if let anchor = self.resources.recordsByLevel[level]?.anchorView,
                    let rect = Self.screenRect(of: anchor),
                    rect.insetBy(dx: -2, dy: -2).contains(mouse) {
                     return
@@ -407,13 +452,13 @@ extension MacCascadingMenuCoordinator {
                 self.closeSubmenus(from: level)
             }
         }
-        pendingTimersByLevel[level] = work
+        resources.pendingTimersByLevel[level] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func effectiveCloseDelay(for level: Int, base: TimeInterval? = nil) -> TimeInterval {
         let baseDelay = base ?? hoverCloseDelay
-        guard let record = recordsByLevel[level] else { return baseDelay }
+        guard let record = resources.recordsByLevel[level] else { return baseDelay }
         let mouse = NSEvent.mouseLocation
         let panelFrame = record.panel.frame
         if mouse.y >= panelFrame.minY - 24 && mouse.y <= panelFrame.maxY + 24 {
@@ -423,7 +468,7 @@ extension MacCascadingMenuCoordinator {
     }
 
     private func isMouseInsideOpenPanels(from startLevel: Int, point: NSPoint) -> Bool {
-        for (level, record) in recordsByLevel where level >= startLevel {
+        for (level, record) in resources.recordsByLevel where level >= startLevel {
             if record.panel.frame.insetBy(dx: -3, dy: -3).contains(point) {
                 return true
             }
@@ -432,8 +477,8 @@ extension MacCascadingMenuCoordinator {
     }
 
     private func cancelTimer(at level: Int) {
-        pendingTimersByLevel[level]?.cancel()
-        pendingTimersByLevel.removeValue(forKey: level)
+        resources.pendingTimersByLevel[level]?.cancel()
+        resources.pendingTimersByLevel.removeValue(forKey: level)
     }
 
     static func screenRect(of view: NSView?) -> NSRect? {
@@ -443,13 +488,13 @@ extension MacCascadingMenuCoordinator {
     }
 
     private func installMonitorsIfNeeded() {
-        if monitors.localMouseMonitor == nil {
-            monitors.localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+        if resources.localMouseMonitor == nil {
+            resources.localMouseMonitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
             ) { [weak self] event in
                 let windowNumber = event.windowNumber
                 MainActor.assumeIsolated {
-                    guard let self, !self.recordsByLevel.isEmpty else { return }
+                    guard let self, !self.resources.recordsByLevel.isEmpty else { return }
                     let targetWindow = NSApp.window(withWindowNumber: windowNumber)
                     if !self.belongsToMenuHierarchy(window: targetWindow) {
                         self.dismissEntireMenu()
@@ -458,22 +503,23 @@ extension MacCascadingMenuCoordinator {
                 return event
             }
         }
-        if monitors.localKeyMonitor == nil {
-            monitors.localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+        if resources.localKeyMonitor == nil {
+            resources.localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
                 let keyCode = event.keyCode
+                let eventWindow = event.window
                 let consumed = MainActor.assumeIsolated { () -> Bool in
-                    guard let self, !self.recordsByLevel.isEmpty, keyCode == 53 else { return false }
-                    if let deepest = self.recordsByLevel.keys.max() {
-                        self.closeSubmenus(from: deepest)
-                        return true
-                    }
-                    return false
+                    guard let self else { return false }
+                    return self.handleKeyDown(
+                        keyCode: keyCode,
+                        keyWindowFirstResponder: NSApp.keyWindow?.firstResponder,
+                        eventWindowFirstResponder: eventWindow?.firstResponder
+                    )
                 }
                 return consumed ? nil : event
             }
         }
-        if monitors.resignObserver == nil {
-            monitors.resignObserver = NotificationCenter.default.addObserver(
+        if resources.resignObserver == nil {
+            resources.resignObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didResignActiveNotification,
                 object: nil,
                 queue: .main
@@ -485,25 +531,51 @@ extension MacCascadingMenuCoordinator {
         }
     }
 
+    static func shouldPassEscapeThrough(
+        keyWindowFirstResponder: NSResponder? = NSApp.keyWindow?.firstResponder,
+        eventWindowFirstResponder: NSResponder? = nil
+    ) -> Bool {
+        keyWindowFirstResponder is NSTextView || eventWindowFirstResponder is NSTextView
+    }
+
+    func handleKeyDown(
+        keyCode: UInt16,
+        keyWindowFirstResponder: NSResponder? = NSApp.keyWindow?.firstResponder,
+        eventWindowFirstResponder: NSResponder? = nil
+    ) -> Bool {
+        guard !resources.recordsByLevel.isEmpty, keyCode == 53 else { return false }
+        if Self.shouldPassEscapeThrough(
+            keyWindowFirstResponder: keyWindowFirstResponder,
+            eventWindowFirstResponder: eventWindowFirstResponder
+        ) {
+            return false
+        }
+        if let deepest = resources.recordsByLevel.keys.max() {
+            closeSubmenus(from: deepest)
+            return true
+        }
+        return false
+    }
+
     private func uninstallMonitors() {
-        if let localMouseMonitor = monitors.localMouseMonitor {
+        if let localMouseMonitor = resources.localMouseMonitor {
             NSEvent.removeMonitor(localMouseMonitor)
-            monitors.localMouseMonitor = nil
+            resources.localMouseMonitor = nil
         }
-        if let localKeyMonitor = monitors.localKeyMonitor {
+        if let localKeyMonitor = resources.localKeyMonitor {
             NSEvent.removeMonitor(localKeyMonitor)
-            monitors.localKeyMonitor = nil
+            resources.localKeyMonitor = nil
         }
-        if let resignObserver = monitors.resignObserver {
+        if let resignObserver = resources.resignObserver {
             NotificationCenter.default.removeObserver(resignObserver)
-            monitors.resignObserver = nil
+            resources.resignObserver = nil
         }
     }
 
     private func belongsToMenuHierarchy(window: NSWindow?) -> Bool {
         guard let window else { return true }
         if window === rootWindow { return true }
-        for record in recordsByLevel.values where record.panel === window {
+        for record in resources.recordsByLevel.values where record.panel === window {
             return true
         }
         let className = NSStringFromClass(type(of: window))
@@ -513,7 +585,7 @@ extension MacCascadingMenuCoordinator {
         var parent = window.parent
         while let current = parent {
             if current === rootWindow { return true }
-            if recordsByLevel.values.contains(where: { $0.panel === current }) { return true }
+            if resources.recordsByLevel.values.contains(where: { $0.panel === current }) { return true }
             parent = current.parent
         }
         return false
@@ -580,8 +652,16 @@ private final class MacSizingHostingController<Content: View>: NSViewController 
     }
 }
 
+final class MacCascadingMenuCoordinatorWeakBox: @unchecked Sendable {
+    weak var coordinator: MacCascadingMenuCoordinator?
+
+    init(_ coordinator: MacCascadingMenuCoordinator?) {
+        self.coordinator = coordinator
+    }
+}
+
 private struct MacCascadingMenuCoordinatorKey: EnvironmentKey {
-    static let defaultValue: MacCascadingMenuCoordinator? = nil
+    static let defaultValue: MacCascadingMenuCoordinatorWeakBox? = nil
 }
 
 private struct MacCascadingMenuLevelKey: EnvironmentKey {
@@ -589,9 +669,16 @@ private struct MacCascadingMenuLevelKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var macCascadingMenuCoordinator: MacCascadingMenuCoordinator? {
+    /// Holds only a weak box so SwiftUI's `_EnvironmentKeyWritingModifier` inside
+    /// submenu panels never retains `MacCascadingMenuCoordinator` strongly.
+    var macCascadingMenuCoordinatorBox: MacCascadingMenuCoordinatorWeakBox? {
         get { self[MacCascadingMenuCoordinatorKey.self] }
         set { self[MacCascadingMenuCoordinatorKey.self] = newValue }
+    }
+
+    var macCascadingMenuCoordinator: MacCascadingMenuCoordinator? {
+        get { self[MacCascadingMenuCoordinatorKey.self]?.coordinator }
+        set { self[MacCascadingMenuCoordinatorKey.self] = newValue.map(MacCascadingMenuCoordinatorWeakBox.init) }
     }
 
     var macCascadingMenuLevel: Int {
@@ -601,15 +688,27 @@ extension EnvironmentValues {
 }
 
 private struct MacCascadingSubmenuShell<Content: View>: View {
-    let coordinator: MacCascadingMenuCoordinator
+    let coordinatorBox: MacCascadingMenuCoordinatorWeakBox
     let level: Int
     let colorScheme: ColorScheme
     @ViewBuilder let content: () -> Content
 
+    init(
+        coordinator: MacCascadingMenuCoordinator,
+        level: Int,
+        colorScheme: ColorScheme,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.coordinatorBox = MacCascadingMenuCoordinatorWeakBox(coordinator)
+        self.level = level
+        self.colorScheme = colorScheme
+        self.content = content
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         content()
-            .environment(\.macCascadingMenuCoordinator, coordinator)
+            .environment(\.macCascadingMenuCoordinatorBox, coordinatorBox)
             .environment(\.macCascadingMenuLevel, level)
             .environment(\.colorScheme, colorScheme)
             .background(PMColor.bg)
@@ -650,8 +749,8 @@ struct MacCascadingMenuRootReader: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = MacPassthroughAnchorNSView(frame: .zero)
-        DispatchQueue.main.async { [weak view] in
-            coordinator.attachRoot(window: view?.window, onDismissRoot: onDismissRoot)
+        DispatchQueue.main.async { [weak coordinator, weak view] in
+            coordinator?.attachRoot(window: view?.window, onDismissRoot: onDismissRoot)
         }
         return view
     }
@@ -668,9 +767,39 @@ struct MacCascadingMenuRootReader: NSViewRepresentable {
 final class PlayerMoreMenuTransientState {
     var currentHasTranscript: Bool?
     var sourceLyricsReloadingSongID: String?
-    var isScrapingCurrentSong = false
+    @ObservationIgnored var cachedTranscriptSongID: String?
+    @ObservationIgnored var transcriptCacheLookupCount = 0
 
     init() {}
+}
+
+extension PlayerMoreMenuTransientState {
+    /// 仅在菜单真正打开（`isMenuShown == true`）时才返回需要查询缓存的 `songID`；
+    /// 菜单未打开时切歌只失效旧状态，避免多处挂载实例在后台并发读歌词缓存。
+    func prepareLyricsCacheRefresh(songID: String?, isMenuShown: Bool) -> String? {
+        guard let songID else {
+            currentHasTranscript = nil
+            cachedTranscriptSongID = nil
+            return nil
+        }
+        if cachedTranscriptSongID != songID {
+            currentHasTranscript = nil
+        }
+        guard isMenuShown, cachedTranscriptSongID != songID else { return nil }
+        return songID
+    }
+
+    func invalidateLyricsCache(forSongID changedSongID: String) {
+        if cachedTranscriptSongID == changedSongID {
+            cachedTranscriptSongID = nil
+        }
+    }
+
+    func recordLyricsCacheResult(hasTranscript: Bool, forSongID songID: String) {
+        transcriptCacheLookupCount += 1
+        cachedTranscriptSongID = songID
+        currentHasTranscript = hasTranscript
+    }
 }
 
 struct PlayerMoreMenuFontSizePanel: View {
@@ -784,10 +913,14 @@ struct MacCascadingSubmenuTrigger<RowLabel: View, SubmenuContent: View>: View {
     @ViewBuilder let label: (_ isSubmenuOpen: Bool) -> RowLabel
     @ViewBuilder let submenu: () -> SubmenuContent
 
-    @Environment(\.macCascadingMenuCoordinator) private var coordinator
+    @Environment(\.macCascadingMenuCoordinatorBox) private var coordinatorBox
     @Environment(\.macCascadingMenuLevel) private var level
     @Environment(\.colorScheme) private var colorScheme
     @State private var anchorBox = MacSubmenuAnchorBox()
+
+    private var coordinator: MacCascadingMenuCoordinator? {
+        coordinatorBox?.coordinator
+    }
 
     var body: some View {
         let isOpen = coordinator?.isOpen(id: id, at: level) == true
@@ -833,13 +966,13 @@ extension View {
 }
 
 private struct MacCascadingNonSubmenuHoverModifier: ViewModifier {
-    @Environment(\.macCascadingMenuCoordinator) private var coordinator
+    @Environment(\.macCascadingMenuCoordinatorBox) private var coordinatorBox
     @Environment(\.macCascadingMenuLevel) private var level
 
     func body(content: Content) -> some View {
         content.onHover { hovering in
             if hovering {
-                coordinator?.hoverNonSubmenuRow(at: level)
+                coordinatorBox?.coordinator?.hoverNonSubmenuRow(at: level)
             }
         }
     }

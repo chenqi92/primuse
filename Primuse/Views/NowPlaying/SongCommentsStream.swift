@@ -274,7 +274,7 @@ struct SongCommentsStreamBody: View {
                             )
                             .padding(.top, isCarousel ? 8 : 6)
                         }
-                        ForEach(Array(sections.regular.enumerated()), id: \.element.id) { index, item in
+                        ForEach(EnumeratedRows(sections.regular), id: \.element.id) { index, item in
                             commentRow(item, showsDivider: !isCarousel && index < sections.regular.count - 1)
                                 .onAppear {
                                     if index >= sections.regular.count - 3 {

@@ -321,14 +321,50 @@ struct MacEqualizerMenuPanel: View {
 /// 「更多」里播放速度的第二层:和 iPhone 播放页那颗速度键同一组档位。有声内容按书记速度,
 /// 音乐用全局那一档;高保真直通下音乐不能变速,这里先说明原因。
 struct MacPlaybackRatePanel: View {
+    enum Availability: Equatable {
+        case available
+        case casting
+        case highFidelity
+        case appleMusic
+        case liveRadio
+    }
+
     let player: AudioPlayerService
     let onPicked: () -> Void
 
     static let presets: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
-    /// 有声内容总走效果链,语速随时可调;音乐只有效果模式能变速。
+    static func availability(_ player: AudioPlayerService) -> Availability {
+        if player.isLiveRadio { return .liveRadio }
+        if player.isAppleMusicMode { return .appleMusic }
+        if player.isCastingMode { return .casting }
+        if player.currentItemIsSpokenWord || player.playbackSettings.outputMode == .effects {
+            return .available
+        }
+        return .highFidelity
+    }
+
+    /// 有声内容总走本机效果链,语速随时可调;音乐只有本机效果模式能变速;投屏、电台、Apple Music 均不可调。
     static func canChangeRate(_ player: AudioPlayerService) -> Bool {
-        player.currentItemIsSpokenWord || player.playbackSettings.outputMode == .effects
+        availability(player) == .available
+    }
+
+    static func shortUnavailableReason(for player: AudioPlayerService) -> String? {
+        switch availability(player) {
+        case .available, .liveRadio: nil
+        case .casting: String(localized: "playback_pitch_casting_unavailable")
+        case .highFidelity: String(localized: "eq_menu_high_fidelity_unavailable")
+        case .appleMusic: String(localized: "player_controls_unavailable_speed_apple_music")
+        }
+    }
+
+    static func detailUnavailableMessage(for player: AudioPlayerService) -> String? {
+        switch availability(player) {
+        case .available, .liveRadio: nil
+        case .casting: String(localized: "playback_pitch_casting_unavailable")
+        case .highFidelity: String(localized: "player_controls_unavailable_speed_high_fidelity")
+        case .appleMusic: String(localized: "player_controls_unavailable_speed_apple_music")
+        }
     }
 
     static func currentRate(_ player: AudioPlayerService) -> Float {
@@ -346,8 +382,9 @@ struct MacPlaybackRatePanel: View {
     }
 
     var body: some View {
+        let currentAvailability = Self.availability(player)
         Group {
-            if Self.canChangeRate(player) {
+            if currentAvailability == .available {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Self.presets, id: \.self) { rate in
                         rateRow(rate)
@@ -357,8 +394,9 @@ struct MacPlaybackRatePanel: View {
             } else {
                 MacPlaybackUnavailableNotice(
                     title: String(localized: "playback_rate"),
-                    message: String(localized: "player_controls_unavailable_speed_high_fidelity"),
-                    offersEffectsOutput: true,
+                    message: Self.detailUnavailableMessage(for: player)
+                        ?? String(localized: "player_controls_unavailable_speed_high_fidelity"),
+                    offersEffectsOutput: currentAvailability == .highFidelity,
                     playbackSettings: player.playbackSettings
                 )
             }

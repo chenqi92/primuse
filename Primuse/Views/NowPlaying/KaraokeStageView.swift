@@ -100,6 +100,7 @@ private struct KaraokeStageContent: View {
     @Environment(\.pmHeightClass) private var heightClass
     /// 「…」里点的「导出伴奏 / 人声」(#362)。
     @State private var stemExportRequest: KaraokeStemExportRequest?
+    @State private var isRenderingVisible = true
 
     private var player: AudioPlayerService { session.player }
 
@@ -133,9 +134,10 @@ private struct KaraokeStageContent: View {
         .padding(.horizontal, isSideBySide ? 12 : 20)
         .padding(.bottom, isSideBySide ? 8 : 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onRenderingVisibilityChange { isRenderingVisible = $0 }
         .background {
             if drawsBackdrop {
-                KaraokeStageBackdrop(isPlaying: player.isPlaying)
+                KaraokeStageBackdrop(isPlaying: player.isPlaying, isVisible: isRenderingVisible)
             }
         }
         .animation(.easeInOut(duration: 0.25), value: session.microphoneState)
@@ -165,25 +167,9 @@ private struct KaraokeStageContent: View {
         } else if session.windows.isEmpty {
             KaraokeNotice(systemImage: "text.quote", message: String(localized: "karaoke_no_lyrics"))
         } else {
-            TimelineView(.animation(minimumInterval: Self.stageFrameInterval, paused: !player.isPlaying)) { context in
-                KaraokeLyricsStage(
-                    snapshot: session.stageLyrics,
-                    part: session.part,
-                    time: player.interpolatedTime(at: context.date),
-                    isPlaying: player.isPlaying
-                )
-            }
-            .padding(.vertical, 12)
+            KaraokeLyricsTimelineHost(session: session, isRenderingVisible: isRenderingVisible)
+                .padding(.vertical, 12)
         }
-    }
-
-    /// 舞台上整行扫光。Mac 的屏幕多是 120Hz,每秒 30 帧时看得出一顿一顿的。
-    private static var stageFrameInterval: TimeInterval {
-        #if os(macOS)
-        1.0 / 60.0
-        #else
-        1.0 / 30.0
-        #endif
     }
 
     private var blockingMessage: String? {
@@ -1396,6 +1382,7 @@ struct KaraokeStageBackdrop: View {
     @Environment(ThemeService.self) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isRenderingVisible = true
 
     private static let baseColor = Color(red: 0.035, green: 0.043, blue: 0.055)
 
@@ -1419,8 +1406,8 @@ struct KaraokeStageBackdrop: View {
                 primaryOpacity: primaryOpacity,
                 secondaryOpacity: secondaryOpacity,
                 hasArtworkPalette: hasArtwork,
-                isVisible: isVisible,
-                isSceneActive: scenePhase == .active,
+                isVisible: isVisible && isRenderingVisible,
+                isSceneActive: scenePhase == .active && isRenderingVisible,
                 isPlaying: isPlaying,
                 paletteVibrancy: hasArtwork ? theme.artworkVibrancy : 0,
                 paletteLuminance: hasArtwork ? theme.artworkLuminance : 0.18
@@ -1435,6 +1422,7 @@ struct KaraokeStageBackdrop: View {
                 endPoint: .bottom
             )
         }
+        .onRenderingVisibilityChange { isRenderingVisible = $0 }
         .animation(.easeInOut(duration: 0.5), value: theme.colorID)
         .ignoresSafeArea()
         .allowsHitTesting(false)

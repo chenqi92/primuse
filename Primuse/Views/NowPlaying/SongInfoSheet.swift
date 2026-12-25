@@ -9,6 +9,7 @@ struct SongInfoSheet: View {
     }
     private var contentMetadata: SongContentMetadata? { catalogSong.contentMetadata }
     @Environment(\.dismiss) private var dismiss
+    @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @Environment(MusicLibrary.self) private var library
     @Environment(SourceManager.self) private var sourceManager
     @Environment(MetadataBackfillService.self) private var metadataBackfill
@@ -44,6 +45,29 @@ struct SongInfoSheet: View {
         guard !PodcastPlaybackSong.isEpisode(current) else { return nil }
         guard current.sourceID == AppleMusicLibraryService.systemSourceID else { return current }
         return library.song(id: NowPlayingLibraryActions.locationSongID(for: current, library: library))
+    }
+
+    @MainActor
+    static func showsSimilarSongs(for song: Song, store: SpokenWordStore = .shared) -> Bool {
+        !PodcastPlaybackSong.isEpisode(song) && store.isMusic(song)
+    }
+
+    @MainActor
+    static func syncUpdatedSongAfterTagSave(_ updated: Song, original: Song, player: AudioPlayerService?) {
+        CachedArtworkView.invalidateCache(for: updated.id)
+        if let oldRef = original.coverArtFileName {
+            CachedArtworkView.invalidateCache(for: oldRef)
+        }
+        guard let player else { return }
+        player.syncSongMetadata(updated)
+        if player.currentSong?.id == updated.id || player.currentSong?.id == original.id {
+            player.forceRefreshNowPlayingArtwork()
+        }
+    }
+
+    private func handleTagEditorSaved(_ updated: Song, original: Song) {
+        editedSong = updated
+        Self.syncUpdatedSongAfterTagSave(updated, original: original, player: player)
     }
 
     var body: some View {
@@ -167,13 +191,15 @@ struct SongInfoSheet: View {
             .navigationTitle(String(localized: "song_info"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showSimilarSongs = true
-                    } label: {
-                        Label(String(localized: "similar_songs"), systemImage: "sparkles")
+                if Self.showsSimilarSongs(for: current) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            showSimilarSongs = true
+                        } label: {
+                            Label(String(localized: "similar_songs"), systemImage: "sparkles")
+                        }
+                        .accessibilityHint(Text("similar_songs_accessibility_hint"))
                     }
-                    .accessibilityHint(Text("similar_songs_accessibility_hint"))
                 }
                 if tagEditorSong != nil {
                     ToolbarItem(placement: .topBarLeading) {
@@ -187,7 +213,7 @@ struct SongInfoSheet: View {
             }
             .sheet(isPresented: $showTagEditor) {
                 if let target = tagEditorSong {
-                    TagEditorView(song: target) { editedSong = $0 }
+                    TagEditorView(song: target) { handleTagEditorSaved($0, original: target) }
                         .presentationDetents([.large])
                         .playerPresentationColorScheme()
                 }
@@ -248,15 +274,20 @@ struct SongInfoSheet: View {
                         .foregroundStyle(PMColor.textMuted)
                         .lineLimit(1)
                         .textSelection(.enabled)
-                    HStack(spacing: 8) {
-                        macHeaderButton("similar_songs", systemImage: "sparkles") { showSimilarSongs = true }
-                            .accessibilityHint(Text("similar_songs_accessibility_hint"))
-                        if tagEditorSong != nil {
-                            macHeaderButton("edit", systemImage: "pencil") { showTagEditor = true }
-                                .accessibilityIdentifier("songInfo.edit")
+                    let showsSimilar = Self.showsSimilarSongs(for: current)
+                    if showsSimilar || tagEditorSong != nil {
+                        HStack(spacing: 8) {
+                            if showsSimilar {
+                                macHeaderButton("similar_songs", systemImage: "sparkles") { showSimilarSongs = true }
+                                    .accessibilityHint(Text("similar_songs_accessibility_hint"))
+                            }
+                            if tagEditorSong != nil {
+                                macHeaderButton("edit", systemImage: "pencil") { showTagEditor = true }
+                                    .accessibilityIdentifier("songInfo.edit")
+                            }
                         }
+                        .padding(.top, 5)
                     }
-                    .padding(.top, 5)
                 }
                 .accessibilityElement(children: .contain)
 
@@ -344,7 +375,7 @@ struct SongInfoSheet: View {
         .similarSongsPanel(isPresented: $showSimilarSongs, seed: current)
         .sheet(isPresented: $showTagEditor) {
             if let target = tagEditorSong {
-                TagEditorView(song: target) { editedSong = $0 }
+                TagEditorView(song: target) { handleTagEditorSaved($0, original: target) }
             }
         }
     }

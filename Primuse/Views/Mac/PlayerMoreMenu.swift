@@ -14,32 +14,54 @@ enum PlayerMoreMenuSurface: Equatable {
     }
 }
 
+enum PlayerMoreMenuPopover: Equatable {
+    case menu
+    case sleepTimer
+}
+
+enum PlayerMoreMenuMode: Equatable {
+    case liveRadio
+    case spokenWord
+    case music
+}
+
+struct PlayerMoreMenuSheetTargets: Equatable {
+    var songInfo: Song?
+    var tagEditor: Song?
+    var comments: Song?
+
+    mutating func openSongInfo(for song: Song?) { songInfo = song }
+    mutating func openTagEditor(for song: Song?) { tagEditor = song }
+    mutating func openComments(for song: Song?) { comments = song }
+}
+
 enum PlayerMoreMenuPolicy {
+    static func mode(isLiveRadio: Bool, isSpokenWord: Bool) -> PlayerMoreMenuMode {
+        isLiveRadio ? .liveRadio : (isSpokenWord ? .spokenWord : .music)
+    }
+
+    static func showsSongActions(isLiveRadio: Bool) -> Bool { !isLiveRadio }
+
     static func repeatTitleKey(for mode: RepeatMode) -> String {
         switch mode {
-        case .off: return "repeat"
-        case .all: return "play_mode_repeat_all"
-        case .one: return "play_mode_repeat_one"
+        case .off: "repeat"
+        case .all: "play_mode_repeat_all"
+        case .one: "play_mode_repeat_one"
         }
     }
 
     static func repeatChoiceTitleKey(for mode: RepeatMode) -> LocalizedStringKey {
         switch mode {
-        case .off: return "repeat_behavior_off"
-        case .all: return "play_mode_repeat_all"
-        case .one: return "play_mode_repeat_one"
+        case .off: "repeat_behavior_off"
+        case .all: "play_mode_repeat_all"
+        case .one: "play_mode_repeat_one"
         }
     }
 
     static func playbackOrderSummary(shuffleEnabled: Bool, repeatMode: RepeatMode, bundle: Bundle = .main) -> String {
         var parts: [String] = []
-        if shuffleEnabled {
-            parts.append(bundle.localizedString(forKey: "shuffle", value: nil, table: nil))
-        }
-        if repeatMode != .off {
-            let key = repeatTitleKey(for: repeatMode)
-            parts.append(bundle.localizedString(forKey: key, value: nil, table: nil))
-        }
+        if shuffleEnabled { parts.append(bundle.localizedString(forKey: "shuffle", value: nil, table: nil)) }
+        if repeatMode != .off { parts.append(bundle.localizedString(forKey: repeatTitleKey(for: repeatMode), value: nil, table: nil)) }
         return parts.joined(separator: " · ")
     }
 }
@@ -98,11 +120,13 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         surface: PlayerMoreMenuSurface = .playerBar,
         maxPopoverHeightOverride: CGFloat? = nil,
         rendersInlineForTesting: Bool = false,
+        submenuCoordinator: MacCascadingMenuCoordinator? = nil,
         @ViewBuilder label: @escaping () -> MenuLabel
     ) {
         self.surface = surface
         self.maxPopoverHeightOverride = maxPopoverHeightOverride
         self.rendersInlineForTesting = rendersInlineForTesting
+        self._submenuCoordinator = State(initialValue: submenuCoordinator ?? MacCascadingMenuCoordinator())
         self.label = label
     }
 
@@ -120,17 +144,15 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     @State private var libraryActions = NowPlayingLibraryActions()
     @State private var showScrapeOptions = false
     @State private var showNoScraperSourceAlert = false
-    @State private var showSongInfo = false
+    /// 歌曲信息 / 标签编辑 / 评论目标在点击打开时冻结, 自然切歌不会替换正在编辑或查看的歌曲。
+    @State private var sheetTargets = PlayerMoreMenuSheetTargets()
     /// 播放时间段编辑面板的目标(整首)与页签;打开时冻结,自然切歌后仍改这一首。
     @State private var playbackRangeEditorRequest: SongPlaybackRangeEditor.Request?
     @State private var savedTransitionRequest: SavedTransitionEditorRequest?
     @State private var shareSong: Song?
-    @State private var showTagEditor = false
     @State private var lyricsEditorTargetSong: Song?
     /// 「生成文稿」(#314):打开给哪一集的面板;这一集现在有没有文稿(读缓存得出)。
     @State private var transcriptGenerationSong: Song?
-    @State private var showComments = false
-    @State private var showSleepTimer = false
     @State private var showChapterList = false
     @State private var showKaraoke = false
     @State private var deletionTarget: SongFileDeletionRequest?
@@ -145,34 +167,38 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     /// 「重新读取服务器文字稿」碰上用户自己编辑、导入的那份时问一句;「导入文字稿」给哪本书(#461)。
     @State private var serverTranscriptReplaceSong: Song?
     @State private var transcriptImportRequest: SpokenTranscriptImportRequest?
-    /// 用 Button + Popover 自己画菜单,不用 SwiftUI Menu。原因:
-    /// SwiftUI Menu + .borderlessButton 在 macOS 上落到 NSPopUpButton,
-    /// 它的 hit test 只覆盖可见图标,玻璃圆环空白区会穿透到下层(歌词)。
-    /// Button 是真 Button,整个 frame 都是 hit-testable。
-    @State private var menuShown = false
+    /// 用 Button + 单一 Popover 路由菜单与睡眠定时, 避免同锚点双 Popover 切换竞态;
+    /// 不用 SwiftUI Menu 则是因为 .borderlessButton 在 macOS 上落到 NSPopUpButton,
+    /// hit test 只覆盖可见图标, 玻璃圆环空白区会穿透到下层。
+    @State private var activePopover: PlayerMoreMenuPopover?
     @State private var submenuCoordinator = MacCascadingMenuCoordinator()
     @State private var lyricsExportRequest: LyricsExportRequest?
     /// 播客单集的详情(「转到这本书」对单集是空页, 换成这一页)。
     @State private var podcastSheet: PodcastPlayerSheetTarget?
 
-    var body: some View {
-        Group {
-            if rendersInlineForTesting {
-                popoverMenuContent
-            } else {
-                baseBody
-                    .popover(isPresented: $showSleepTimer, arrowEdge: .top) {
-                        MacSleepTimerPopover {
-                            showSleepTimer = false
-                        }
-                        .focusEffectDisabled()
-                    }
+    private var isPopoverPresented: Binding<Bool> {
+        Binding(
+            get: { activePopover != nil },
+            set: { presented in
+                if !presented {
+                    activePopover = nil
+                }
             }
+        )
+    }
+
+    var body: some View {
+        if rendersInlineForTesting {
+            popoverMenuContent
+        } else {
+            baseBody
         }
     }
 
     private var baseBody: some View {
-        Button { menuShown.toggle() } label: {
+        Button {
+            activePopover = activePopover == nil ? .menu : nil
+        } label: {
             label()
                 .opacity(libraryActions.isBusy ? 0 : 1)
                 .overlay {
@@ -182,16 +208,31 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         .buttonStyle(.plain)
         .help(Text("more"))
         .accessibilityLabel(Text("more"))
-        .popover(isPresented: $menuShown, arrowEdge: .top) {
-            popoverMenuContent
+        .popover(isPresented: isPopoverPresented, arrowEdge: .top) {
+            switch activePopover {
+            case .sleepTimer:
+                MacSleepTimerPopover {
+                    activePopover = nil
+                }
+                .focusEffectDisabled()
+            case .menu, nil:
+                popoverMenuContent
+            }
         }
-        .onChange(of: menuShown) { _, shown in
-            if !shown {
+        .onChange(of: activePopover) { _, popover in
+            if popover != .menu {
                 submenuCoordinator.closeAll()
             }
         }
-        // 开着菜单时换成有声内容(或反过来)收起已展开的子菜单:播放顺序等子菜单只给音乐。
+        .onDisappear {
+            submenuCoordinator.closeAll()
+            activePopover = nil
+        }
+        // 开着菜单时换成有声内容或电台(或反过来)收起已展开的子菜单: 播放顺序等子菜单只给音乐。
         .onChange(of: isSpokenWord) { _, _ in
+            submenuCoordinator.closeAll()
+        }
+        .onChange(of: player.isLiveRadio) { _, _ in
             submenuCoordinator.closeAll()
         }
         .sheet(item: $libraryActions.playlistSong) { song in
@@ -216,10 +257,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             }
             showScrapeOptions = false
         }
-        .sheet(isPresented: $showSongInfo) {
-            if let song = player.currentSong {
-                SongInfoSheet(song: song)
-            }
+        .sheet(item: $sheetTargets.songInfo) { song in
+            SongInfoSheet(song: song)
         }
         .sheet(item: $playbackRangeEditorRequest) { SongPlaybackRangeEditor(song: $0.song, purpose: $0.purpose) }
         .sheet(item: $savedTransitionRequest) { SavedTransitionEditor(request: $0) }
@@ -233,10 +272,10 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         .sheet(item: $podcastSheet) { target in
             NowPlayingPodcastSheet(target: target, onClose: { podcastSheet = nil })
         }
-        .sheet(isPresented: $showTagEditor) {
-            if let song = tagEditorSong {
-                TagEditorView(song: song) { updated in
-                    player.syncSongMetadata(updated)
+        .sheet(item: $sheetTargets.tagEditor) { song in
+            TagEditorView(song: song) { updated in
+                player.syncSongMetadata(updated)
+                if player.currentSong?.id == updated.id {
                     player.forceRefreshNowPlayingArtwork()
                 }
             }
@@ -244,11 +283,12 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         .sheet(isPresented: $showKaraoke) {
             KaraokeStageView()
         }
-        .sheet(isPresented: $showComments) {
-            SongCommentsSheet(song: player.currentSong)
+        .sheet(item: $sheetTargets.comments) { song in
+            SongCommentsSheet(song: song)
         }
         .modifier(PlayerMoreMenuTranscriptGeneration(
             songID: player.currentSong?.id,
+            isMenuShown: rendersInlineForTesting || activePopover == .menu,
             transcriptGenerationSong: $transcriptGenerationSong,
             transientState: transientState,
             lyricsExportRequest: $lyricsExportRequest
@@ -302,7 +342,12 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     private func dismissEntireMenu() {
         submenuCoordinator.closeAll()
-        menuShown = false
+        activePopover = nil
+    }
+
+    private func openSleepTimerPopover() {
+        submenuCoordinator.closeAll()
+        activePopover = .sleepTimer
     }
 
     private var maximumPopoverHeight: CGFloat {
@@ -344,7 +389,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     private var hasEditingItems: Bool {
-        !isPodcastEpisode
+        guard PlayerMoreMenuPolicy.showsSongActions(isLiveRadio: player.isLiveRadio) else { return false }
+        return !isPodcastEpisode
             || playbackRangeSong != nil
             || transcriptGenerationRow != nil
             || canImportTranscripts
@@ -396,9 +442,9 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     /// 标签编辑器改的那一行。Apple Music 正在放的可能是目录里的那一份(id 不同),改动要存在
-    /// 资料库那一行上;资料库里没有的目录歌没处存,不给改。
+    /// 资料库那一行上;资料库里没有的目录歌和直播电台没处存,不给改。
     private var tagEditorSong: Song? {
-        guard let song = player.currentSong else { return nil }
+        guard !player.isLiveRadio, let song = player.currentSong else { return nil }
         guard song.sourceID == AppleMusicLibraryService.systemSourceID else { return song }
         return library.song(id: NowPlayingLibraryActions.locationSongID(for: song, library: library))
     }
@@ -441,11 +487,14 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             .frame(width: 260)
         }
         .frame(width: 260)
-        .environment(\.macCascadingMenuCoordinator, submenuCoordinator)
+        .environment(\.macCascadingMenuCoordinatorBox, MacCascadingMenuCoordinatorWeakBox(submenuCoordinator))
         .environment(\.macCascadingMenuLevel, 0)
         .background(MacCascadingMenuRootReader(coordinator: submenuCoordinator) {
-            menuShown = false
+            activePopover = nil
         })
+        .onDisappear {
+            submenuCoordinator.closeAll()
+        }
         // 迷你播放器是深色面板, 系统 popover 的半透材质叠在它上面会把菜单染得发灰/
         // 发白、文字对比度很低。铺一层 flat 不透明 bg (不画圆角描边 —— 系统 chrome
         // 已经裁圆角带边框, 自己再画会变双框)。
@@ -461,6 +510,46 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     @ViewBuilder
     private var rootMenuRows: some View {
+        if !PlayerMoreMenuPolicy.showsSongActions(isLiveRadio: player.isLiveRadio) {
+            radioRootMenuRows
+        } else {
+            if surface.showsHeaderAndTransport {
+                if let song = player.currentSong {
+                    menuHeader(song)
+                    divider()
+                }
+                menuRow(
+                    title: player.isPlaying ? "pause" : "play",
+                    symbol: player.isPlaying ? "pause.fill" : "play.fill",
+                    disabled: player.currentSong == nil && !player.isLiveRadio
+                ) {
+                    player.togglePlayPause()
+                }
+                menuRow(title: "previous_song", symbol: "backward.fill") { Task { await player.previous() } }
+                menuRow(title: "next_song", symbol: "forward.fill") { Task { await player.next() } }
+                // 「播放列表保持」:队列按原来的顺序一整列显示,和设置 › 播放里是同一个开关。
+                checkRow(title: "queue_keep_order", symbol: "list.number", isChecked: player.playbackSettings.queueKeepsOrder) {
+                    player.playbackSettings.queueKeepsOrder.toggle()
+                }.help(Text("queue_keep_order_footer"))
+                divider()
+            }
+
+            rootCurateAndShareSection
+            divider()
+            rootDiscoverAndNavigateSection
+            divider()
+            rootPlaybackAndSessionSection
+            divider()
+            rootSubpagesSection
+            divider()
+            rootSettingsAndDeleteSection
+        }
+    }
+
+    /// 直播电台播放时的防御性收敛菜单: 屏蔽曲目收藏、海报分享、相似歌曲、标签/歌词编辑、
+    /// 在线刮削、播放顺序与删歌等对合成电台条目无效的入口, 仅保留适用操作。
+    @ViewBuilder
+    private var radioRootMenuRows: some View {
         if surface.showsHeaderAndTransport {
             if let song = player.currentSong {
                 menuHeader(song)
@@ -473,24 +562,48 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             ) {
                 player.togglePlayPause()
             }
-            menuRow(title: "previous_song", symbol: "backward.fill") { Task { await player.previous() } }
-            menuRow(title: "next_song", symbol: "forward.fill") { Task { await player.next() } }
-            // 「播放列表保持」:队列按原来的顺序一整列显示,和设置 › 播放里是同一个开关。
-            checkRow(title: "queue_keep_order", symbol: "list.number", isChecked: player.playbackSettings.queueKeepsOrder) {
-                player.playbackSettings.queueKeepsOrder.toggle()
-            }.help(Text("queue_keep_order_footer"))
+            menuRow(
+                title: "previous_song",
+                symbol: "backward.fill",
+                disabled: !player.canSwitchRadioStation
+            ) {
+                Task { await player.previous() }
+            }
+            menuRow(
+                title: "next_song",
+                symbol: "forward.fill",
+                disabled: !player.canSwitchRadioStation
+            ) {
+                Task { await player.next() }
+            }
             divider()
         }
-
-        rootCurateAndShareSection
+        if !player.isAppleMusicMode, player.castingRenderer == nil {
+            equalizerRow
+        }
+        sleepTimerRow
+        if let url = player.currentRadioStation?.url {
+            ShareLink(item: url) {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.and.arrow.up")
+                        .frame(width: 18)
+                        .foregroundStyle(PMColor.textMuted)
+                    Text("share")
+                        .font(.callout)
+                        .foregroundStyle(PMColor.text)
+                    Spacer()
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .pmRowBackground(cornerRadius: 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .macCascadingSubmenuDismissOnHover()
+        }
         divider()
-        rootDiscoverAndNavigateSection
-        divider()
-        rootPlaybackAndSessionSection
-        divider()
-        rootSubpagesSection
-        divider()
-        rootSettingsAndDeleteSection
+        menuRow(titleText: playbackSettingsTitle, symbol: "gearshape") {
+            openSettingsWindow()
+        }
     }
 
     @ViewBuilder
@@ -507,7 +620,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         SongCommentsEntryGate(isEligible: !isSpokenWord && !player.isLiveRadio && player.currentSong != nil) {
             menuRow(title: "comments_view_action", symbol: "bubble.left.and.text.bubble.right") {
-                showComments = true
+                sheetTargets.openComments(for: player.currentSong)
             }
         }
         if player.canDislikeCurrentSong {
@@ -559,7 +672,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                     disabled: player.currentSong == nil
                 ) {
                     guard let seed = player.currentSong else { return }
-                    menuShown = false
                     Task { @MainActor in
                         let radio = await SongRadioBuilder.queueForPlayback(from: seed, in: library)
                         await radio?.play(on: player)
@@ -621,7 +733,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             }
             menuRow(title: "song_info", symbol: "info.circle",
                     disabled: player.currentSong == nil) {
-                showSongInfo = true
+                sheetTargets.openSongInfo(for: player.currentSong)
             }
         }
     }
@@ -807,8 +919,9 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     private var lyricsDisplaySubmenu: some View {
         // 字号三级菜单 —— 悬停侧边展开。
         submenuRow(id: "fontSize", symbol: "textformat.size", title: "lyrics_font_size") {
-            PlayerMoreMenuFontSizePanel {
-                submenuCoordinator.closeSubmenus(from: 1)
+            let coordinator = submenuCoordinator
+            PlayerMoreMenuFontSizePanel { [weak coordinator] in
+                coordinator?.closeSubmenus(from: 1)
             }
         }
         // 歌词字体:每一种用它自己写个样字,要下载的选了就开始下。
@@ -875,10 +988,29 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
                 varispeedRow
             }
         }
-        menuRow(title: player.isSleepTimerActive ? "sleep_timer_active" : "sleep_timer",
-                symbol: player.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz") {
-            showSleepTimer = true
+        sleepTimerRow
+    }
+
+    private var sleepTimerRow: some View {
+        Button {
+            openSleepTimerPopover()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: player.isSleepTimerActive ? "moon.zzz.fill" : "moon.zzz")
+                    .frame(width: 18)
+                    .foregroundStyle(PMColor.textMuted)
+                    .contentTransition(.symbolEffect(.replace))
+                Text(player.isSleepTimerActive ? "sleep_timer_active" : "sleep_timer")
+                    .font(.callout)
+                    .foregroundStyle(PMColor.text)
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .pmRowBackground(cornerRadius: 6)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .macCascadingSubmenuDismissOnHover()
     }
 
     @ViewBuilder
@@ -905,7 +1037,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         if !isPodcastEpisode {
             menuRow(title: "tag_editor_menu", symbol: "tag", disabled: tagEditorSong == nil) {
-                showTagEditor = true
+                sheetTargets.openTagEditor(for: tagEditorSong)
             }
             menuRow(title: "lyrics_editor_menu", symbol: "quote.bubble", disabled: player.currentSong == nil) {
                 lyricsEditorTargetSong = player.currentSong
@@ -927,7 +1059,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         // 在线刮削查的是音乐资料库, 拿有声内容的章节名去搜只会配错。
         if !isSpokenWord {
             menuRow(title: "scrape_song", symbol: "wand.and.stars",
-                    disabled: player.currentSong == nil || transientState.isScrapingCurrentSong) {
+                    disabled: player.currentSong == nil || isScrapingCurrentSong) {
                 requestScrapeOptions()
             }
         }
@@ -1271,6 +1403,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     /// 均衡器 —— 悬停侧边展开预设面板,行尾带着当前值。高保真直通下整行画灰、写明原因,悬停仍可查看说明。
     private var equalizerRow: some View {
         let isBypassed = player.isEqualizerBypassedByOutput
+        let coordinator = submenuCoordinator
         return submenuRow(
             id: "equalizer", symbol: "slider.vertical.3", title: "equalizer",
             value: player.equalizerService.menuSelectionTitle,
@@ -1278,20 +1411,23 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         ) {
             MacEqualizerMenuPanel(
                 player: player,
-                onPicked: { submenuCoordinator.closeSubmenus(from: 1) },
-                onAdjust: { dismissEntireMenu(); SettingsWindowController.shared.show(tab: .equalizer) }
+                onPicked: { [weak coordinator] in coordinator?.closeSubmenus(from: 1) },
+                onAdjust: { [weak coordinator] in
+                    coordinator?.dismissEntireMenu()
+                    SettingsWindowController.shared.show(tab: .equalizer)
+                }
             )
         }
     }
 
-    /// 播放速度 —— 悬停侧边展开速度面板,行尾带着当前值。高保真直通下画灰、写明原因,悬停可一键切到音效输出。
+    /// 播放速度 —— 悬停侧边展开速度面板,行尾带着当前值。高保真直通或投屏时画灰、写明原因。
     private var playbackRateRow: some View {
-        let isUnavailable = !MacPlaybackRatePanel.canChangeRate(player)
+        let coordinator = submenuCoordinator
         return submenuRow(
             id: "playbackRate", symbol: "speedometer", title: "playback_rate",
             value: MacPlaybackRatePanel.valueLabel(MacPlaybackRatePanel.currentRate(player)),
-            unavailableReason: isUnavailable ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
-        ) { MacPlaybackRatePanel(player: player) { submenuCoordinator.closeSubmenus(from: 1) } }
+            unavailableReason: MacPlaybackRatePanel.shortUnavailableReason(for: player)
+        ) { MacPlaybackRatePanel(player: player) { [weak coordinator] in coordinator?.closeSubmenus(from: 1) } }
     }
 
     /// 伴唱:行尾是原唱留多少或在准备什么;放不了时画灰、第二行写原因,悬停仍可查看说明。
@@ -1357,7 +1493,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         case .baidu: "lyrics_translation_mode_baidu"
         }
     }
-
     private func lyricsTranslationChoiceResource(_ choice: LyricsTranslationMode?) -> String.LocalizationValue {
         switch choice {
         case nil: "lyrics_translation_mode_off"
@@ -1368,25 +1503,29 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     private var lyricsFontPickerPopover: some View {
-        // 字体块按宽度折行,一排四块。
-        ScrollView {
-            LyricsLanguageFontPicker()
-                .padding(16)
-        }
-        .frame(width: 460, height: 520)
-        .focusEffectDisabled()
+        ScrollView { LyricsLanguageFontPicker().padding(16) }.frame(width: 460, height: 520).focusEffectDisabled()
+    }
+
+    static func isScrapingSong(_ song: Song?, in scraperService: MusicScraperService) -> Bool {
+        guard let songID = song?.id else { return false }
+        return scraperService.isSingleScrapeActive(
+            songID: songID,
+            purposes: [.metadataApply, .lyricsApply, .metadataPreview, .lyricsPreview]
+        )
+    }
+
+    private var isScrapingCurrentSong: Bool {
+        Self.isScrapingSong(player.currentSong, in: scraperService)
     }
 
     private func requestScrapeOptions() {
         scraperSettings.performSingleSongScrapeAction(
-            from: .macPlayerMenu,
-            onProceed: { showScrapeOptions = true },
-            onRequireSource: { showNoScraperSourceAlert = true }
+            from: .macPlayerMenu, onProceed: { showScrapeOptions = true }, onRequireSource: { showNoScraperSourceAlert = true }
         )
     }
 
     private var canReloadLyricsFromSource: Bool {
-        guard let song = player.currentSong else { return false }
+        guard !player.isLiveRadio, let song = player.currentSong else { return false }
         return LyricsAuthoritativeSourcePolicy.supportsServerDocument(
             sourcesStore.source(id: song.sourceID)?.type
         )
@@ -1498,16 +1637,16 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     private func deleteCurrentSong(_ song: Song) {
-        guard player.currentSong?.id == song.id, canDeleteSourceFile(song) else { return }
+        guard !player.isLiveRadio, player.currentSong?.id == song.id, canDeleteSourceFile(song) else { return }
         if SourceFileDeletionPolicy.isFileSegment(song) {
             batchRemoval.remove([song], mode: .sourceFiles)
             return
         }
         let songID = song.id
-        // 先切歌、等 next() 内部 play(song:) 完成,再删缓存/库记录 ——
-        // 否则正在播放/预载的音频文件会被抽走 (异步 next() 与同步删除竞态)。
+        // 删除文件前先离开该曲目(单曲队列或无其他可播曲目时先 stop() 释放解码器/文件句柄),
+        // 避免播放与删除底层文件竞态。
         Task {
-            await player.next()
+            await player.prepareForDeletingSong(withID: songID)
 
             let deleteSidecars = await CatalogSidecarDeletion.shouldDeleteSidecars(for: song, in: library)
             let result = await sourceManager.deleteSourceFilesAndCaches(
@@ -1527,10 +1666,8 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
             let remaining = library.deleteSong(song, sourceFileDeleted: true)
             sourcesStore.updateLocal(song.sourceID) { $0.songCount = remaining }
 
-            // AudioPlayerService 不监听 .primuseSongsRemoved, 删除后这首歌仍留在
-            // 播放队列里 —— 用户点上一首或在队列面板点该行就会再次播放一首库里已不
-            // 存在的歌。这里把它从队列剔除, 并修正 currentIndex 指向当前在播的歌。
-            removeFromPlayerQueue(songID)
+            // 原地移除队列里对应槽位, 不拷贝整列 [Song] 也不破坏随机顺序。
+            _ = player.removeQueuedSongs(withID: songID)
         }
     }
 
@@ -1545,23 +1682,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         let summary = String(localized: "delete_song_failed_message")
         guard let detail = result.failedPaths.first?.message, !detail.isEmpty else { return summary }
         return "\(summary)\n\(detail)"
-    }
-
-    /// 把已删除的歌从播放队列剔除。AudioPlayerService 没有"按 id 移除单曲"的 API,
-    /// 用公开的 setQueue 重建队列即可:过滤掉该曲, 并把起点对齐到当前在播的歌。
-    /// 若队列原本只有这一首 (next() 又把它重播了), 过滤后为空 → 停止播放并清队列。
-    private func removeFromPlayerQueue(_ songID: String) {
-        let filtered = player.queue.filter { $0.id != songID }
-        guard filtered.count != player.queue.count else { return }
-        guard !filtered.isEmpty else {
-            player.stop()
-            player.clearQueue()
-            return
-        }
-        let startIndex = player.currentSong.flatMap { current in
-            filtered.firstIndex { $0.id == current.id }
-        } ?? 0
-        player.setQueue(filtered, startAt: startIndex, keepsContinuation: true)
     }
 
     private var goToAlbumTitle: String {
@@ -1598,354 +1718,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     private func openSettingsWindow() {
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-}
-
-/// 睡眠定时面板。选项按正在播的空间给 (`SleepTimerOptionPolicy`): 音乐是分钟数
-/// + 本曲结束; 电台只有分钟数 (直播流没有「结束」); 有声是分钟数 + 本章 /
-/// 本集 / 整本结束。底栏的月亮键和「更多」菜单打开的是同一个面板。
-struct MacSleepTimerPopover: View {
-    var onClose: () -> Void
-
-    @Environment(AudioPlayerService.self) private var player
-    @State private var customMinutes: Double = 30
-    @State private var now = Date()
-    @AppStorage(SleepTimerSchedulePolicy.finishesTrackPreferenceKey) private var finishesTrack = false
-    /// 和 iPhone / iPad 的定时面板同一个键:上次选的「到几点停」。
-    @AppStorage("primuse.sleepTimer.clockMinuteOfDay") private var clockMinuteOfDay = 23 * 60
-    /// 环境音那一行快捷定时记下的选择(右栏那一行读同一份);在这里关掉定时记成不限时。
-    @AppStorage(AmbientQuickTimerRow.storageKey) private var ambientQuickTimerMinutes = 0
-
-    private var space: ListeningSpace {
-        // 底栏的空间分不出环境音(按音乐算),定时这里要分开:环境音没有「播完这首」。
-        if player.currentItemIsAmbient { return .ambient }
-        return MacListeningSpaceStyle.playingSpace(of: player) ?? .music
-    }
-
-    private var options: [SleepTimerOption] {
-        SleepTimerOptionPolicy.options(for: space, hasChapters: player.hasChapters)
-    }
-
-    private var presets: [Int] {
-        options.compactMap { option in
-            if case .minutes(let minutes) = option { return minutes }
-            return nil
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-
-            if space == .ambient {
-                // 环境音:与右栏、环境音页那一行快捷定时同一套,含「不限时」,亮的是同一颗。
-                AmbientQuickTimerRow(onChoose: onClose)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
-            } else {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(presets, id: \.self) { minutes in
-                        presetButton(minutes)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    endOptionRow(option)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(Lz("Custom (minutes)"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(PMColor.textFaint)
-                        Spacer()
-                        Text("\(Int(customMinutes))")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(PMColor.textMuted)
-                    }
-                    Slider(value: $customMinutes, in: 5...120, step: 5)
-                        .tint(PMColor.brand)
-                        .accessibilityLabel(Text(Lz("Custom (minutes)")))
-                        .accessibilityValue(Text(verbatim: "\(Int(customMinutes))"))
-                    Button {
-                        player.scheduleSleep(minutes: Int(customMinutes))
-                        onClose()
-                    } label: {
-                        Text(Lz("Set Custom Timer"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 28)
-                            .background(PMColor.brand, in: .rect(cornerRadius: 7))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                clockRow
-
-                if space == .music, !player.isLiveRadio {
-                    Toggle(isOn: $finishesTrack) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("sleep_timer_finish_track")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(PMColor.text)
-                            Text("sleep_timer_finish_track_footer")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(PMColor.textFaint)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 12)
-
-            footer
-        }
-        .frame(width: 280)
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { value in
-            now = value
-        }
-    }
-
-    private var clockTime: Binding<Date> {
-        Binding(
-            snapshot: Calendar.current.startOfDay(for: now).addingTimeInterval(TimeInterval(clockMinuteOfDay * 60)),
-            set: { date in
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                clockMinuteOfDay = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-            }
-        )
-    }
-
-    private var clockEndDate: Date {
-        SleepTimerSchedulePolicy.nextOccurrence(hour: clockMinuteOfDay / 60, minute: clockMinuteOfDay % 60, after: now)
-    }
-
-    /// 「到几点停」:比现在早的时刻算明天,旁边写清是今天还是明天。
-    private var clockRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("sleep_timer_custom_mode_clock")
-                .font(.system(size: 11))
-                .foregroundStyle(PMColor.textFaint)
-            HStack(spacing: 8) {
-                DatePicker(selection: clockTime, displayedComponents: .hourAndMinute) {
-                    Text("sleep_timer_custom_mode_clock")
-                }
-                .datePickerStyle(.field)
-                .labelsHidden()
-                .fixedSize()
-                Text(verbatim: SleepTimerStatusText.stopTime(clockEndDate, now: now))
-                    .font(.system(size: 11))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 4)
-                Button {
-                    player.scheduleSleep(until: clockEndDate)
-                    onClose()
-                } label: {
-                    Text("sleep_timer_start")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(PMColor.brand, in: .rect(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    /// 「……结束后停止」这几行。分钟数在上面的网格里, 这里不出现。
-    @ViewBuilder
-    private func endOptionRow(_ option: SleepTimerOption) -> some View {
-        switch option {
-        case .minutes:
-            EmptyView()
-        case .endOfTrack:
-            endRow(
-                title: space.playbackFamily == .spokenWord
-                    ? String(localized: "sleep_at_item_end")
-                    : String(localized: "sleep_at_track_end"),
-                symbol: "play.fill",
-                isSelected: player.sleepStopAfterSongID != nil
-            ) {
-                player.scheduleSleepAtTrackEnd()
-            }
-        case .endOfChapter:
-            endRow(
-                title: String(localized: "sleep_at_chapter_end"),
-                symbol: "list.bullet.indent",
-                isSelected: player.sleepStopAfterChapter != nil
-            ) {
-                player.scheduleSleepAtChapterEnd()
-            }
-            .disabled(player.currentChapterIndex == nil)
-        case .endOfBook:
-            endRow(
-                title: String(localized: "sleep_at_book_end"),
-                symbol: "book.closed",
-                isSelected: player.sleepStopAfterBook != nil
-            ) {
-                player.scheduleSleepAtBookEnd()
-            }
-        }
-    }
-
-    private func endRow(
-        title: String,
-        symbol: String,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button {
-            action()
-            onClose()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10))
-                Text(verbatim: title)
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-            }
-            .foregroundStyle(PMColor.text)
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(PMColor.glassBtn, in: .rect(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(Lz("Sleep Timer"))
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 6)
-    }
-
-    private func presetButton(_ minutes: Int) -> some View {
-        let selected = selectedPreset == minutes
-        return Button {
-            player.scheduleSleep(minutes: minutes)
-            onClose()
-        } label: {
-            Text("\(minutes) \(String(localized: "minutes"))")
-                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? .white : PMColor.text)
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background(selected ? PMColor.brand : PMColor.glassBtn, in: .rect(cornerRadius: 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(selected ? .clear : PMColor.cardBorder, lineWidth: 0.5)
-                }
-        }
-        .buttonStyle(.plain)
-        // 带 value: —— 这个面板每秒会被倒计时刷新一次, 不带触发值的 .animation
-        // 会每秒开一次事务。
-        .pmAnimation(.hover, value: selected)
-    }
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(statusText)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(player.isSleepTimerActive ? PMColor.brand : PMColor.textFaint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            if player.isSleepTimerActive {
-                footerActions
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) {
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-        }
-    }
-
-    private var footerActions: some View {
-        HStack(spacing: 6) {
-            if player.sleepTimerEndDate != nil {
-                // 倒数中:往后推几分钟,不用重新选。
-                ForEach(SleepTimerSchedulePolicy.extensionMinutes, id: \.self) { minutes in
-                    Button {
-                        player.extendSleep(minutes: minutes)
-                    } label: {
-                        Text(verbatim: String(format: String(localized: "sleep_timer_extend_format"), minutes))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(PMColor.text)
-                            .padding(.horizontal, 7)
-                            .frame(height: 22)
-                            .background(PMColor.glassBtn, in: .rect(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Spacer(minLength: 4)
-            Button {
-                player.cancelSleep()
-                if space == .ambient {
-                    ambientQuickTimerMinutes = AmbientQuickTimerSelection.unlimitedMinutes
-                }
-                onClose()
-            } label: {
-                Text("cancel_timer")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(PMColor.bad)
-                    .frame(height: 24)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var selectedPreset: Int? {
-        guard let end = player.sleepTimerEndDate else { return nil }
-        let minutes = round(end.timeIntervalSince(now) / 60.0).finiteInt()
-        return presets.min(by: { abs($0 - minutes) < abs($1 - minutes) })
-            .flatMap { abs($0 - minutes) <= 1 ? $0 : nil }
-    }
-
-    private var statusText: String {
-        if let end = player.sleepTimerEndDate {
-            let remaining = max(0, end.timeIntervalSince(now).finiteInt())
-            return "\(Lz("Remaining")) \(TimeInterval(remaining).formattedDuration) · "
-                + SleepTimerStatusText.stopTime(end, now: now)
-        }
-        if player.sleepStopAfterSongID != nil {
-            return Lz("Stop After Current Song")
-        }
-        if player.sleepStopAfterChapter != nil {
-            return String(localized: "sleep_at_chapter_end")
-        }
-        if player.sleepStopAfterBook != nil {
-            return String(localized: "sleep_at_book_end")
-        }
-        return Lz("Not Enabled")
     }
 }
 
@@ -2241,33 +2013,39 @@ struct MacSimilarSongsPopover: View {
 /// 「生成文字稿」的面板,和「这一集现在有没有文字稿」(读缓存得出,歌词一变就重读)(#314)。
 /// 单独成一个修饰,不再加长菜单那条修饰链。
 private struct PlayerMoreMenuTranscriptGeneration: ViewModifier {
+    private struct CacheTaskKey: Equatable {
+        let songID: String?
+        let isMenuShown: Bool
+    }
+
     let songID: String?
+    let isMenuShown: Bool
     @Binding var transcriptGenerationSong: Song?
     let transientState: PlayerMoreMenuTransientState
-    /// 「导出歌词 / 文字稿」(#362)。
     @Binding var lyricsExportRequest: LyricsExportRequest?
 
     func body(content: Content) -> some View {
         content
             .modifier(LyricsExportPresenter(request: $lyricsExportRequest))
             .sheet(item: $transcriptGenerationSong) { song in
-                SpokenTranscriptGenerationSheet(song: song)
-                    .environment(AppServices.shared.musicIntelligence)
+                SpokenTranscriptGenerationSheet(song: song).environment(AppServices.shared.musicIntelligence)
             }
-            .task(id: songID) { await refresh(songID) }
+            .task(id: CacheTaskKey(songID: songID, isMenuShown: isMenuShown)) { await refreshIfNeeded() }
             .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
-                guard let changed = note.object as? String, changed == songID else { return }
-                Task { await refresh(changed) }
+                guard let changed = note.object as? String else { return }
+                transientState.invalidateLyricsCache(forSongID: changed)
+                guard isMenuShown, changed == songID else { return }
+                Task { await refreshIfNeeded() }
             }
     }
 
-    private func refresh(_ songID: String?) async {
-        guard let songID else {
-            transientState.currentHasTranscript = nil
+    private func refreshIfNeeded() async {
+        guard let targetSongID = transientState.prepareLyricsCacheRefresh(songID: songID, isMenuShown: isMenuShown) else {
             return
         }
-        let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: songID)
-        transientState.currentHasTranscript = cached?.isEmpty == false
+        let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: targetSongID)
+        guard !Task.isCancelled, songID == targetSongID else { return }
+        transientState.recordLyricsCacheResult(hasTranscript: cached?.isEmpty == false, forSongID: targetSongID)
     }
 }
 #endif

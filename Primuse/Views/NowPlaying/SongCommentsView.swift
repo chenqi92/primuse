@@ -33,6 +33,9 @@ final class SongCommentsSession {
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
     @ObservationIgnored private var loadMoreTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var contentRevision: UInt = 0
+    @ObservationIgnored private(set) var visibleSectionsComputeCount = 0
+    @ObservationIgnored private var cachedVisibleSections: CachedVisibleSections?
 
     init(service: SongCommentService = .shared) {
         self.service = service
@@ -40,6 +43,8 @@ final class SongCommentsSession {
 }
 
 extension SongCommentsSession {
+    static let maxCachedComments = 500
+
     enum Phase: Equatable {
         case idle
         case loading
@@ -55,23 +60,52 @@ extension SongCommentsSession {
         let storeRevision: UInt
     }
 
-    /// 供界面渲染的「精彩热评」与「全部评论」（实时应用本地隐藏与屏蔽规则）。
+    private struct VisibleSectionsCacheKey: Equatable {
+        let contentRevision: UInt
+        let sort: SongCommentSort
+        let moderation: SongCommentModeration
+    }
+
+    private struct CachedVisibleSections {
+        let key: VisibleSectionsCacheKey
+        let hot: [SongCommentItem]
+        let regular: [SongCommentItem]
+    }
+
+    /// 供界面渲染的「精彩热评」与「全部评论」（实时应用本地隐藏与屏蔽规则，并按修订号缓存过滤去重结果）。
     func visibleSections(using moderation: SongCommentModerationStore) -> (hot: [SongCommentItem], regular: [SongCommentItem]) {
-        let filteredHot = moderation.filter(hotComments)
-        let filteredRegular = moderation.filter(comments)
-        if sort == .hot {
+        let currentSort = sort
+        let rawHot = hotComments
+        let rawRegular = comments
+        let currentModeration = moderation.moderation
+        let key = VisibleSectionsCacheKey(
+            contentRevision: contentRevision,
+            sort: currentSort,
+            moderation: currentModeration
+        )
+        if let cached = cachedVisibleSections, cached.key == key {
+            return (cached.hot, cached.regular)
+        }
+
+        visibleSectionsComputeCount += 1
+        let filteredHot = moderation.filter(rawHot)
+        let filteredRegular = moderation.filter(rawRegular)
+        let resolved: (hot: [SongCommentItem], regular: [SongCommentItem])
+        if currentSort == .hot {
             if !filteredHot.isEmpty {
                 let hotIDs = Set(filteredHot.map(\.id))
                 let deduped = filteredRegular.filter { !hotIDs.contains($0.id) }
-                return (filteredHot, deduped)
+                resolved = (filteredHot, deduped)
+            } else {
+                resolved = ([], filteredRegular)
             }
-            return ([], filteredRegular)
+        } else if !filteredRegular.isEmpty {
+            resolved = ([], filteredRegular)
         } else {
-            if !filteredRegular.isEmpty {
-                return ([], filteredRegular)
-            }
-            return ([], filteredHot)
+            resolved = ([], filteredHot)
         }
+        cachedVisibleSections = CachedVisibleSections(key: key, hot: resolved.hot, regular: resolved.regular)
+        return resolved
     }
 
     func cancel() {
@@ -138,6 +172,7 @@ extension SongCommentsSession {
             phase = .loading
             hotComments = []
             comments = []
+            contentRevision &+= 1
             totalCount = nil
             hasMore = false
         } else {
@@ -161,9 +196,10 @@ extension SongCommentsSession {
                 if let result {
                     self.activeServer = result.server
                     self.totalCount = result.page.total
-                    self.hotComments = result.page.hotComments
-                    self.comments = result.page.comments
-                    self.hasMore = result.page.hasMore
+                    self.hotComments = Array(result.page.hotComments.prefix(Self.maxCachedComments))
+                    self.comments = Array(result.page.comments.prefix(Self.maxCachedComments))
+                    self.contentRevision &+= 1
+                    self.hasMore = result.page.hasMore && self.comments.count < Self.maxCachedComments
                     self.nextCursor = result.page.nextCursor
                     self.nextPage = 2
                     self.phase = result.page.isEmpty ? .empty : .loaded
@@ -172,6 +208,7 @@ extension SongCommentsSession {
                     self.totalCount = 0
                     self.hotComments = []
                     self.comments = []
+                    self.contentRevision &+= 1
                     self.hasMore = false
                     self.nextCursor = nil
                     self.nextPage = 2
@@ -187,6 +224,10 @@ extension SongCommentsSession {
 
     func loadMore(query: SongCommentQuery?) {
         guard hasMore, !isLoadingMore, let query, let server = activeServer else { return }
+        if comments.count >= Self.maxCachedComments {
+            hasMore = false
+            return
+        }
         isLoadingMore = true
         loadMoreError = nil
         let targetPage = nextPage
@@ -205,13 +246,17 @@ extension SongCommentsSession {
                     cursor: cursor
                 )
                 guard !Task.isCancelled, let self else { return }
+                let remainingBudget = max(0, Self.maxCachedComments - self.comments.count)
                 let existingIDs = Set(self.comments.map(\.id)).union(self.hotComments.map(\.id))
-                let appended = page.comments.filter { !existingIDs.contains($0.id) }
-                self.comments.append(contentsOf: appended)
+                let appended = Array(page.comments.filter { !existingIDs.contains($0.id) }.prefix(remainingBudget))
+                if !appended.isEmpty {
+                    self.comments.append(contentsOf: appended)
+                    self.contentRevision &+= 1
+                }
                 if let total = page.total { self.totalCount = total }
                 self.nextCursor = page.nextCursor
                 self.nextPage = targetPage + 1
-                self.hasMore = page.hasMore && !appended.isEmpty
+                self.hasMore = page.hasMore && !appended.isEmpty && self.comments.count < Self.maxCachedComments
                 self.isLoadingMore = false
             } catch {
                 guard !Task.isCancelled, let self else { return }
@@ -221,12 +266,37 @@ extension SongCommentsSession {
         }
     }
 
+    /// 供单元测试验证有界分页与按修订号缓存过滤去重行为。
+    func installSnapshotForTesting(
+        hotComments: [SongCommentItem] = [],
+        comments: [SongCommentItem] = [],
+        hasMore: Bool = false
+    ) {
+        self.hotComments = Array(hotComments.prefix(Self.maxCachedComments))
+        self.comments = Array(comments.prefix(Self.maxCachedComments))
+        self.hasMore = hasMore && self.comments.count < Self.maxCachedComments
+        self.phase = (self.hotComments.isEmpty && self.comments.isEmpty) ? .empty : .loaded
+        self.contentRevision &+= 1
+    }
+
+    func appendNextPageForTesting(_ incoming: [SongCommentItem], serverHasMore: Bool) {
+        let remainingBudget = max(0, Self.maxCachedComments - comments.count)
+        let existingIDs = Set(comments.map(\.id)).union(hotComments.map(\.id))
+        let appended = Array(incoming.filter { !existingIDs.contains($0.id) }.prefix(remainingBudget))
+        if !appended.isEmpty {
+            comments.append(contentsOf: appended)
+            contentRevision &+= 1
+        }
+        hasMore = serverHasMore && !appended.isEmpty && comments.count < Self.maxCachedComments
+    }
+
     private func resetContent(phase: Phase) {
         self.phase = phase
         activeServer = nil
         totalCount = nil
         hotComments = []
         comments = []
+        contentRevision &+= 1
         hasMore = false
         isLoadingMore = false
         loadMoreError = nil
