@@ -181,54 +181,16 @@ struct MacSmartRuleGroupCard: View {
     @Binding var group: SmartPlaylistRuleGroup
     let canDelete: Bool
     var depth: Int = 0
+    var showsCardChrome: Bool = false
     let onDelete: () -> Void
+
+    private var showsHeader: Bool { depth > 0 || showsCardChrome }
+    private var drawsContainer: Bool { showsHeader || group.isExcluded }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if depth > 0 {
-                HStack(spacing: 8) {
-                    Text(String(localized: "smart_mac_match_satisfy"))
-                        .font(.system(size: 11)).foregroundStyle(PMColor.textMuted)
-
-                    Menu {
-                        Button(String(localized: "smart_combinator_all_and")) { group.combinator = .and }
-                        Button(String(localized: "smart_combinator_any_or")) { group.combinator = .or }
-                    } label: {
-                        MacSmartSelectControl(title: combinatorTitle, width: 110)
-                    }
-                    .buttonStyle(.plain)
-
-                    Text(String(localized: "smart_mac_subrules"))
-                        .font(.system(size: 11)).foregroundStyle(PMColor.textMuted)
-
-                    Button {
-                        group.isExcluded.toggle()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: group.isExcluded ? "minus.circle.fill" : "minus.circle")
-                            Text("smart_rule_group_exclude")
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(group.isExcluded ? Color.red : PMColor.textMuted)
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(PMColor.glassBtn, in: .rect(cornerRadius: 5))
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer(minLength: 0)
-
-                    if canDelete {
-                        Button(action: onDelete) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(PMColor.textMuted)
-                                .frame(width: 24, height: 24)
-                                .background(PMColor.glassBtn, in: .rect(cornerRadius: 5))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+            if showsHeader {
+                groupHeader
             }
 
             ForEach($group.rules) { $rule in
@@ -247,6 +209,7 @@ struct MacSmartRuleGroupCard: View {
                             group: $sub,
                             canDelete: true,
                             depth: depth + 1,
+                            showsCardChrome: true,
                             onDelete: { group.subgroups.removeAll { $0.id == sub.id } }
                         )
                         .padding(.leading, 14)
@@ -278,19 +241,69 @@ struct MacSmartRuleGroupCard: View {
             }
             .padding(.top, 2)
         }
-        .padding(.horizontal, depth > 0 ? 12 : 0)
-        .padding(.vertical, depth > 0 ? 10 : 0)
+        .padding(.horizontal, drawsContainer ? 12 : 0)
+        .padding(.vertical, drawsContainer ? 10 : 0)
         .background {
-            if depth > 0 {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(PMColor.bgElev.opacity(0.42))
+            if drawsContainer {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(group.isExcluded ? Color.red.opacity(0.05) : PMColor.bgElev.opacity(0.42))
             }
         }
         .overlay {
-            if depth > 0 {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PMColor.divider, lineWidth: 0.5)
+            if drawsContainer {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(group.isExcluded ? Color.red.opacity(0.32) : PMColor.divider, lineWidth: 0.5)
             }
         }
         .padding(.top, depth > 0 ? 6 : 0)
+    }
+
+    private var groupHeader: some View {
+        HStack(spacing: 8) {
+            if depth == 0 {
+                Label(
+                    group.isExcluded ? "smart_rule_group_excluded" : "smart_rule_group",
+                    systemImage: group.isExcluded ? "minus.circle" : "line.3.horizontal.decrease.circle"
+                )
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(group.isExcluded ? Color.red : PMColor.text)
+                .lineLimit(1)
+            } else {
+                Text(String(localized: "smart_mac_match_satisfy"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(PMColor.textMuted)
+            }
+
+            Menu {
+                Button(String(localized: "smart_combinator_all_and")) { group.combinator = .and }
+                Button(String(localized: "smart_combinator_any_or")) { group.combinator = .or }
+            } label: {
+                MacSmartSelectControl(title: combinatorTitle, width: 120)
+            }
+            .buttonStyle(.plain)
+
+            if depth > 0 {
+                Text(String(localized: "smart_mac_subrules"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(PMColor.textMuted)
+            }
+
+            MacSmartExcludeToggleButton(isExcluded: $group.isExcluded)
+
+            Spacer(minLength: 0)
+
+            if canDelete {
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(PMColor.textMuted)
+                        .frame(width: 24, height: 24)
+                        .background(PMColor.glassBtn, in: .rect(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(depth == 0 ? "smart_rule_group_delete" : "smart_rule_subgroup_delete"))
+            }
+        }
     }
 
     private var combinatorTitle: String {
@@ -336,20 +349,22 @@ private struct MacSmartRuleRow: View {
                     }
                 }
             } label: {
-                MacSmartSelectControl(title: rule.field.editorDisplayLabel, width: 120)
+                MacSmartSelectControl(title: rule.field.editorDisplayLabel, width: 126)
             }
             .buttonStyle(.plain)
 
             Menu {
                 ForEach(rule.field.editorSupportedOperators, id: \.self) { op in
-                    Button(opLabel(op)) { rule.op = op }
+                    Button(opLabel(op)) {
+                        SmartPlaylistRuleEditorPolicy.applyOperatorSelection(op, to: &rule)
+                    }
                 }
             } label: {
-                MacSmartSelectControl(title: opLabel(rule.op), width: 70)
+                MacSmartSelectControl(title: opLabel(rule.op), width: 108)
             }
             .buttonStyle(.plain)
 
-            macValueControl
+            MacSmartRuleValueControl(rule: $rule)
             if rule.field == .mood { CustomTagRuleMenu(value: $rule.value) }
 
             Button(action: onDelete) {
@@ -374,66 +389,12 @@ private struct MacSmartRuleRow: View {
         }
     }
 
-    @ViewBuilder
-    private var macValueControl: some View {
-        if rule.field == .isFavorite {
-            Menu {
-                Button { rule.value = "true" } label: { Label("smart_value_favorite_yes", systemImage: LikeSymbolStyle.current.filled) }
-                Button { rule.value = "false" } label: { Label("smart_value_favorite_no", systemImage: LikeSymbolStyle.current.slash) }
-            } label: {
-                let isFalse = rule.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "false"
-                MacSmartSelectControl(
-                    title: String(localized: isFalse ? "smart_value_favorite_no" : "smart_value_favorite_yes"),
-                    width: 140
-                )
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onAppear {
-                if rule.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { rule.value = "true" }
-            }
-        } else {
-            TextField(String(localized: "smart_value_placeholder"), text: $rule.value)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(PMColor.text)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .frame(maxWidth: .infinity)
-                .background(PMColor.bgElev, in: .rect(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(PMColor.dividerStrong, lineWidth: 0.5) }
-        }
-    }
-
     private func opLabel(_ op: SmartPlaylistOperator) -> String {
         switch op {
         case .greaterThan: return ">"
         case .lessThan: return "<"
         default: return String(localized: LocalizedStringResource(stringLiteral: "smart_op_\(op.rawValue)"))
         }
-    }
-}
-
-private struct MacSmartSelectControl: View {
-    let title: String
-    let width: CGFloat
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(verbatim: title)
-                .font(.system(size: 12))
-                .foregroundStyle(PMColor.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(PMColor.textFaint)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: width, height: 28)
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(PMColor.dividerStrong, lineWidth: 0.5) }
     }
 }
 #endif
@@ -504,7 +465,11 @@ private struct SmartPlaylistRuleEditorRow: View {
     private var opMenu: some View {
         Menu {
             ForEach(supportedOps, id: \.self) { o in
-                Button { rule.op = o } label: { Text(opLabel(o)) }
+                Button {
+                    SmartPlaylistRuleEditorPolicy.applyOperatorSelection(o, to: &rule)
+                } label: {
+                    Text(opLabel(o))
+                }
             }
         } label: {
             HStack(spacing: 4) {
@@ -523,37 +488,33 @@ private struct SmartPlaylistRuleEditorRow: View {
     @ViewBuilder
     private var valueInput: some View {
         Group {
-            switch rule.field.valueKind {
+            switch SmartPlaylistRuleEditorPolicy.valueControlKind(for: rule.field, op: rule.op) {
+            case .playlist:
+                SmartPlaylistPicker(value: $rule.value)
+            case .fileFormat:
+                SmartFormatPicker(value: $rule.value)
+            case .source:
+                SmartSourcePicker(value: $rule.value)
             case .text:
-                if rule.field == .isInPlaylist {
-                    SmartPlaylistPicker(value: $rule.value)
-                } else if rule.field == .fileFormat {
-                    SmartFormatPicker(value: $rule.value)
-                } else if rule.field == .sourceID {
-                    SmartSourcePicker(value: $rule.value)
-                } else {
-                    TextField(String(localized: "smart_value_placeholder"), text: $rule.value)
-                        .textInputAutocapitalization(.never)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(primuseRuleBoxBackground())
-                }
-            case .integer, .double:
-                if rule.op == .between {
-                    BetweenInput(value: $rule.value)
-                } else {
-                    TextField(String(localized: "smart_value_placeholder"), text: $rule.value)
-                        .keyboardType(.decimalPad)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(primuseRuleBoxBackground())
-                }
+                TextField(String(localized: "smart_value_placeholder"), text: $rule.value)
+                    .textInputAutocapitalization(.never)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(primuseRuleBoxBackground())
+            case .between:
+                BetweenInput(value: $rule.value)
+            case .numeric:
+                TextField(String(localized: "smart_value_placeholder"), text: $rule.value)
+                    .keyboardType(.decimalPad)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(primuseRuleBoxBackground())
             case .date:
                 DateValueEditor(value: $rule.value)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(primuseRuleBoxBackground())
-            case .boolean:
+            case .favorite:
                 SmartFavoritePicker(value: $rule.value)
             }
         }
@@ -566,23 +527,13 @@ private struct SmartPlaylistRuleEditorRow: View {
     private static func supportedOps(for field: SmartPlaylistField) -> [SmartPlaylistOperator] { field.editorSupportedOperators }
 }
 
-private extension SmartPlaylistRule {
+extension SmartPlaylistRule {
     mutating func applyFieldSelection(_ newField: SmartPlaylistField) {
-        let oldField = field
-        field = newField
-        if !newField.editorSupportedOperators.contains(op) {
-            op = newField.editorDefaultOperator
-        }
-        if newField == .isFavorite {
-            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if normalized != "true" && normalized != "false" { value = "true" }
-        } else if oldField == .isFavorite {
-            value = ""
-        }
+        SmartPlaylistRuleEditorPolicy.applyFieldSelection(newField, to: &self)
     }
 }
 
-private extension SmartPlaylistField {
+extension SmartPlaylistField {
     var editorIconName: String {
         switch self {
         case .title: "music.note"
@@ -622,13 +573,11 @@ private extension SmartPlaylistField {
     }
 
     var editorSupportedOperators: [SmartPlaylistOperator] {
-        if self == .isInPlaylist || self == .isFavorite { return [.equals, .notEquals] }
-        if valueKind == .date { return [.equals, .notEquals, .greaterThan, .lessThan] }
-        return SmartPlaylistOperator.allCases.filter { $0.supports(valueKind) }
+        SmartPlaylistRuleEditorPolicy.supportedOperators(for: self)
     }
 
     var editorDefaultOperator: SmartPlaylistOperator {
-        valueKind == .text ? (self == .isInPlaylist ? .equals : .contains) : .equals
+        SmartPlaylistRuleEditorPolicy.defaultOperator(for: self)
     }
 }
 
@@ -691,15 +640,13 @@ private struct DateValueEditor: View {
 private struct BetweenInput: View {
     @Binding var value: String
 
-    private var parts: (String, String) {
-        let split = value.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-        return (split.first.map(String.init) ?? "", split.count > 1 ? String(split[1]) : "")
-    }
-
     var body: some View {
-        let (lo, hi) = parts
+        let bounds = SmartPlaylistRuleEditorPolicy.betweenBounds(value)
         HStack(spacing: 8) {
-            TextField("min", text: Binding(get: { lo }, set: { value = "\($0)|\(hi)" }))
+            TextField("min", text: Binding(
+                get: { bounds.lower },
+                set: { value = SmartPlaylistRuleEditorPolicy.encodeBetween(lower: $0, upper: bounds.upper) }
+            ))
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
@@ -708,7 +655,10 @@ private struct BetweenInput: View {
 
             Text(verbatim: "─").foregroundStyle(.secondary)
 
-            TextField("max", text: Binding(get: { hi }, set: { value = "\(lo)|\($0)" }))
+            TextField("max", text: Binding(
+                get: { bounds.upper },
+                set: { value = SmartPlaylistRuleEditorPolicy.encodeBetween(lower: bounds.lower, upper: $0) }
+            ))
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)

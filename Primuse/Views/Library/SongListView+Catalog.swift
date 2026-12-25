@@ -32,7 +32,7 @@ final class SongListCatalogList {
     @ObservationIgnored private weak var revisions: LibraryCatalogRevisions?
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
     @ObservationIgnored private var rowModels: [String: SongListRowModel] = [:]
-    /// 多选进行中时这份列表的歌曲 id(按显示顺序);全选、范围选择、批量操作排序用。
+    /// 多选进行中且行数不超过 `maxSelectionIDs` 时这份列表的歌曲 id(按显示顺序)；大库保持 nil 避免常驻整库 id 集合。
     @ObservationIgnored private(set) var selectionIDs: [String]?
     @ObservationIgnored private var selectionTask: Task<Void, Never>?
     @ObservationIgnored private var wantsSelectionIDs = false
@@ -41,6 +41,8 @@ final class SongListCatalogList {
     @ObservationIgnored private let retryDelay: @Sendable (Int) -> Duration
     /// 多选用的 id 取好之后回调(页面拿它修剪已选项)。
     @ObservationIgnored var selectionIDsDidLoad: (@MainActor ([String]) -> Void)?
+    /// 超出 `maxSelectionIDs` 时目录变化后触发的按需修剪回调（只查已选项，不物化整库 id）。
+    @ObservationIgnored var selectionNeedsPrune: (@MainActor () -> Void)?
 
     init(retryDelay: @escaping @Sendable (Int) -> Duration = { LibraryIndexMaintenancePolicy.catalogUnavailableRetryDelay(afterWaits: $0) }) {
         self.retryDelay = retryDelay
@@ -48,6 +50,8 @@ final class SongListCatalogList {
 }
 
 extension SongListCatalogList {
+    static let maxSelectionIDs = LibraryScale.maxMaterializedRows
+
     /// 没读出来不是「没有歌」:隔一会儿放开这个键,页面看到它又能用了就再取一次。
     private func retryLater(_ key: Key) {
         failedKey = key
@@ -68,12 +72,26 @@ extension SongListCatalogList {
         let baseScope: LibrarySongScope
         /// 「播放次数」排序用的计数;别的排序为 nil。
         var playCounts: LibrarySongPlayCounts?
+        #if os(macOS)
+        /// Mac 按「评分」列排序时的稀疏评分表;未按评分排序时为 nil。
+        var ratingSort: MacSongCatalogRatingSort? = nil
+        #endif
         /// 页内查找的词;没在查找时为 nil。
         var find: LibraryFindPolicy.Query?
 
-        /// 列表模型的数据来源。播放次数排序总按页面给的计数排(没给就是都没播过:id 的先后,与内存排序一致),
-        /// 不走目录里没人写的 `songStat`。
+        /// 列表模型的数据来源。播放次数与评分排序走稀疏分数表,不物化整库 `[Song]`。
         var content: LibrarySongListQuery.Content {
+            #if os(macOS)
+            if let ratingSort {
+                let counts = LibrarySongPlayCounts(
+                    revision: nil,
+                    counts: ratingSort.sortScores,
+                    historyVersion: UInt64(bitPattern: Int64(ratingSort.revision)),
+                    resolution: ratingSort.order.isAscending ? 1 : 0
+                )
+                return .playCounts(counts, ascending: ratingSort.order.isAscending, scope)
+            }
+            #endif
             if order.criterion == .playCount {
                 let counts = playCounts ?? LibrarySongPlayCounts(revision: nil, counts: [:])
                 return .playCounts(counts, ascending: order.isAscending, scope)
@@ -288,17 +306,36 @@ extension SongListCatalogList {
         swapRevision &+= 1
     }
 
-    /// 眼前这份列表的歌曲 id(按显示顺序)。只在播放、多选这些动作里取,不进 body。
+    /// 眼前这份列表的歌曲 id(按显示顺序)。大曲库在主线程外查询行号并解析 id，不在 `@MainActor` 逐行遍历整库。
     func orderedSongIDs() async -> [String]? {
         guard let entry = current, let reader else { return nil }
         let model = entry.model
-        var rowids = ContiguousArray<Int32>()
-        rowids.reserveCapacity(model.count)
-        for index in 0..<model.count {
-            if let rowid = model.rowid(at: index) { rowids.append(rowid) }
+        let count = model.count
+        guard count > 0 else { return [] }
+        if count <= Self.maxSelectionIDs {
+            return await boundedSelectionSongIDs(limit: count)
         }
+        let query = model.query
+        let scope = entry.key.scope
         do {
-            return try await reader.songIDs(rowids: rowids, scope: entry.key.scope)
+            let ids = try await reader.read { catalog -> [String] in
+                let rowids = try query.fetchRows(catalog).ids
+                guard !rowids.isEmpty else { return [] }
+                let order = rowids.indices.sorted { rowids[$0] < rowids[$1] }
+                var result = [String?](repeating: nil, count: rowids.count)
+                var cursor = 0
+                try catalog.forEachSongIdentity(scope) { rowid, id, _ in
+                    while cursor < order.count, rowids[order[cursor]] < rowid { cursor += 1 }
+                    while cursor < order.count, rowids[order[cursor]] == rowid {
+                        result[order[cursor]] = id
+                        cursor += 1
+                    }
+                    return cursor < order.count
+                }
+                return result.compactMap { $0 }
+            }
+            guard current?.key == entry.key else { return nil }
+            return ids
         } catch {
             plog("📚 catalog song list ids failed: \(error)")
             return nil
@@ -355,13 +392,67 @@ extension SongListCatalogList {
         return rowids
     }
 
-    /// 按行号区间解析歌曲 id（不触发中间未加载分页的物化，支持跨页 Shift 区间多选）。
+    /// 多选「全选」与小列表预载用的有界 id 列表（至多 `maxSelectionIDs` 首），避免在 `@MainActor` 构造整库级 id 数组。
+    func boundedSelectionSongIDs(limit: Int = maxSelectionIDs) async -> [String]? {
+        guard let entry = current, let reader else { return nil }
+        let model = entry.model
+        let cap = min(model.count, max(0, min(limit, Self.maxSelectionIDs)))
+        guard cap > 0 else { return [] }
+        var rowids = ContiguousArray<Int32>()
+        rowids.reserveCapacity(cap)
+        for index in 0..<cap {
+            if let rowid = model.rowid(at: index) { rowids.append(rowid) }
+        }
+        do {
+            let ids = try await reader.songIDs(rowids: rowids, scope: entry.key.scope)
+            guard current?.key == entry.key else { return nil }
+            return ids
+        } catch {
+            plog("📚 catalog bounded selection ids failed: \(error)")
+            return nil
+        }
+    }
+
+    /// 按需核验已选歌曲 id 是否仍在当前目录列表内（复杂度仅与已选数量成正比，不构建整库 id 集合）。
+    func existingSongIDs(among candidates: Set<String>) async -> Set<String>? {
+        guard let entry = current, let reader else { return nil }
+        guard !candidates.isEmpty else { return [] }
+        let scope = entry.key.scope
+        let find = entry.key.find
+        let batch = Array(candidates)
+        do {
+            let kept = try await reader.read { catalog -> Set<String> in
+                guard let find else {
+                    return try catalog.songIDs(batch, inScope: scope)
+                }
+                var matched = Set<String>()
+                var start = 0
+                while start < batch.count {
+                    let end = min(batch.count, start + LibraryScale.maxMaterializedRows)
+                    let songs = try catalog.songs(ids: Array(batch[start..<end]), scope: scope)
+                    for song in songs where LibraryFindPolicy.matches(find, song: song) {
+                        matched.insert(song.id)
+                    }
+                    start = end
+                }
+                return matched
+            }
+            guard current?.key == entry.key else { return nil }
+            return kept
+        } catch {
+            plog("📚 catalog selection membership check failed: \(error)")
+            return nil
+        }
+    }
+
+    /// 按行号区间解析歌曲 id（不触发中间未加载分页的物化，支持跨页 Shift 区间多选，单次区间上限 `maxSelectionIDs`）。
     func orderedSongIDs(in range: ClosedRange<Int>) async -> [String]? {
         guard let entry = current, let reader else { return nil }
         let model = entry.model
         guard model.count > 0 else { return [] }
         let lower = max(0, min(range.lowerBound, model.count - 1))
-        let upper = max(lower, min(range.upperBound, model.count - 1))
+        let clampedUpper = max(lower, min(range.upperBound, model.count - 1))
+        let upper = min(clampedUpper, lower + Self.maxSelectionIDs - 1)
         var rowids = ContiguousArray<Int32>()
         rowids.reserveCapacity(upper - lower + 1)
         for index in lower...upper {
@@ -405,10 +496,15 @@ extension SongListCatalogList {
 
     private func reloadSelectionIDs() {
         selectionTask?.cancel()
-        guard current != nil else { return }
+        guard let entry = current else { return }
+        if entry.model.count > Self.maxSelectionIDs {
+            selectionIDs = nil
+            selectionNeedsPrune?()
+            return
+        }
         selectionTask = Task { [weak self] in
             guard let self else { return }
-            let ids = await self.orderedSongIDs()
+            let ids = await self.boundedSelectionSongIDs()
             guard !Task.isCancelled, self.wantsSelectionIDs, let ids else { return }
             self.selectionIDs = ids
             self.selectionIDsDidLoad?(ids)
@@ -458,13 +554,7 @@ extension SongListCatalogList {
                 var cover: Song?
                 if detailed {
                     countsBySource = try catalog.songCountsBySource(key.baseScope)
-                    try catalog.forEachSong(key.baseScope) { _, song in
-                        if song.coverArtFileName?.isEmpty == false {
-                            cover = song
-                            return false
-                        }
-                        return true
-                    }
+                    cover = try catalog.firstSongWithCover(in: key.baseScope)
                 }
                 return Summary(base: base, list: list, countsBySource: countsBySource, coverSong: cover)
             }
@@ -518,6 +608,68 @@ enum SongListCatalogPolicy {
     }
 }
 
+/// 目录列表里定位查行号的身份:哪首、对哪一版行号。
+struct SongListCatalogLocateKey: Equatable {
+    let songID: String?
+    let rowRevision: Int
+}
+
+struct SongListCatalogLocatedRow: Equatable {
+    let key: SongListCatalogLocateKey
+    let position: Int
+}
+
+/// 多选开始 / 结束时让目录列表取 / 放这份列表的有界 id，并按当前是否走目录路径绑定全选异步解析。
+struct SongListCatalogSelectionObserver: View {
+    let selection: SongSelectionModel
+    let catalogList: SongListCatalogList
+    let isCatalogActive: Bool
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: selection.isActive, initial: true) { _, isActive in
+                catalogList.setWantsSelectionIDs(isActive)
+            }
+            .onChange(of: isCatalogActive, initial: true) { _, active in
+                updateSelectAllResolver(active: active)
+            }
+    }
+
+    private func updateSelectAllResolver(active: Bool) {
+        if active {
+            let catalog = catalogList
+            selection.selectAllResolver = { done in
+                Task { @MainActor in
+                    guard catalog.hasCurrent else { return }
+                    let ids = await catalog.boundedSelectionSongIDs()
+                    LibraryReadFailureNotice.deliver(ids, done)
+                }
+            }
+        } else {
+            selection.selectAllResolver = nil
+        }
+    }
+}
+
+extension SongListCatalogList {
+    func bindSelectionPruning(to selection: SongSelectionModel) {
+        selectionIDsDidLoad = { [weak selection] ids in
+            guard let selection, selection.isActive, !selection.isEmpty else { return }
+            selection.prune(to: Set(ids))
+        }
+        selectionNeedsPrune = { [weak self, weak selection] in
+            guard let self, let selection, selection.isActive, !selection.isEmpty else { return }
+            let snapshot = selection.selectedIDs
+            Task { @MainActor in
+                guard let kept = await self.existingSongIDs(among: snapshot) else { return }
+                selection.prune(to: kept)
+            }
+        }
+    }
+}
+
 /// Mac 目录列表「已下载」一列什么时候重问:列表换了或物化了新的一页、离线状态变了。
 struct CatalogDownloadedColumnProbe: Equatable {
     let needed: Bool
@@ -526,7 +678,7 @@ struct CatalogDownloadedColumnProbe: Equatable {
 }
 
 #if os(macOS)
-private struct MacSongVerticalDockModifier: ViewModifier {
+struct MacSongVerticalDockModifier: ViewModifier {
     let chromeModel: MacSongScrollChromeModel
 
     func body(content: Content) -> some View {
@@ -716,173 +868,4 @@ struct MacSongStickyHeaderOverlay<StickyChrome: View, TableHeader: View>: View {
     }
 }
 
-struct MacSongNativeLocateRequest: Equatable {
-    let requestID: UUID?
-    let songID: String
-    let rowIndex: Int
-}
-
-private struct MacSongHeroCollapseModifier: ViewModifier {
-    let chromeModel: MacSongScrollChromeModel
-
-    func body(content: Content) -> some View {
-        content.offset(y: -chromeModel.clampedVerticalOffset)
-    }
-}
-
-private struct MacSongTableTopInsetModifier: ViewModifier {
-    let chromeModel: MacSongScrollChromeModel
-
-    func body(content: Content) -> some View {
-        content.padding(.top, max(0, chromeModel.heroHeight - chromeModel.clampedVerticalOffset) + chromeModel.stickyBarHeight)
-    }
-}
-
-/// Hosts the scrollable hero header, responsive docked toolbar, and native AppKit
-/// NSTableView (with cell reuse pool, preparedContentRect pre-preparation, and
-/// native pinned NSTableHeaderView + column resize/reorder).
-struct MacSongNativeTableSurface<HeroChrome: View, StickyChrome: View, EmptyState: View>: View {
-    let config: MacSongNativeTableConfig
-    let chromeModel: MacSongScrollChromeModel
-    @ViewBuilder let heroChrome: HeroChrome
-    @ViewBuilder let stickyChrome: StickyChrome
-    @ViewBuilder let emptyState: EmptyState
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .topLeading) {
-                Group {
-                    if config.rowCount == 0 {
-                        ScrollView(.vertical) {
-                            emptyState
-                                .frame(width: max(0, width), alignment: .center)
-                                .padding(.bottom, 112)
-                        }
-                        .onAppear {
-                            if chromeModel.clampedVerticalOffset != 0 {
-                                chromeModel.clampedVerticalOffset = 0
-                            }
-                        }
-                    } else {
-                        MacSongNativeTableView(config: config, reduceMotion: reduceMotion)
-                    }
-                }
-                .modifier(MacSongTableTopInsetModifier(chromeModel: chromeModel))
-
-                heroChrome
-                    .frame(width: max(0, width), alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        guard abs(chromeModel.heroHeight - height) > 0.5 else { return }
-                        chromeModel.heroHeight = height
-                    }
-                    .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
-                    .modifier(MacSongHeroCollapseModifier(chromeModel: chromeModel))
-
-                stickyChrome
-                    .frame(width: max(0, width), alignment: .leading)
-                    .background(PMColor.bg)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        guard abs(chromeModel.stickyBarHeight - height) > 0.5 else { return }
-                        chromeModel.stickyBarHeight = height
-                    }
-                    .overlay { MacSongStickyWheelForwarder(chromeModel: chromeModel) }
-                    .modifier(MacSongVerticalDockModifier(chromeModel: chromeModel))
-            }
-            .clipped()
-        }
-    }
-}
-
-@MainActor
-struct MacSongNativeTableConfig {
-    let rowCount: Int
-    let rowRevision: Int
-    let loadedGeneration: UInt64
-    let visualRevision: Int
-    let isCompact: Bool
-    let rowHeight: CGFloat
-    let showsRowNumbers: Bool
-    let ordinalWidth: CGFloat
-    let showsHeader: Bool
-    let columns: [MacSongsColumn]
-    let columnWidths: [MacSongsColumn: CGFloat]
-    let sortOrder: LibrarySongSortOrder?
-    let currentSongID: String?
-    let locatedSongID: String?
-    let selectionIsActive: Bool
-    let selectionRevision: UInt64
-    let locale: Locale
-    let playCountsBySongID: [String: Int]
-    let isSongDownloaded: @MainActor (String) -> Bool
-    let sourceLookup: [String: (name: String, color: NSColor)]
-    let resetKey: String
-    let locateRequest: MacSongNativeLocateRequest?
-    let chromeModel: MacSongScrollChromeModel
-    let tableLayout: MacSongTableLayout
-    let library: MusicLibrary
-    let sourceManager: SourceManager
-    let selection: SongSelectionModel
-    let songAt: @MainActor (Int) -> Song?
-    let cachedSongAt: @MainActor (Int) -> Song?
-    let orderedSongIDs: @MainActor () -> [String]
-    let resolveAllSongIDs: @MainActor (@escaping @MainActor ([String]) -> Void) -> Void
-    let resolveRangeSongIDs: @MainActor (ClosedRange<Int>, @escaping @MainActor ([String]) -> Void) -> Void
-    let onPrefetchRange: @MainActor (Range<Int>) -> Void
-    let onPlay: @MainActor (Song) -> Void
-    let onSort: @MainActor (LibrarySongSortCriterion) -> Void
-    var enablesMetadataLinks: Bool = false
-    var onOpenArtist: (@MainActor (Song) -> Void)? = nil
-    var onOpenAlbum: (@MainActor (Song) -> Void)? = nil
-    let buildContextMenu: @MainActor (Song) -> NSMenu
-    let onScrollInteractionChanged: @MainActor (Bool) -> Void
-    let onLocateRevealed: @MainActor (String, UUID?) -> Void
-}
-
-@MainActor
-final class MacSongNativeScrollView: NSScrollView {
-    weak var chromeModel: MacSongScrollChromeModel?
-
-    var topRestingOriginY: CGFloat {
-        let headerHeight = (documentView as? NSTableView)?.headerView?.frame.height ?? 0
-        return -(headerHeight + contentInsets.top)
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        if abs(event.scrollingDeltaY) > 0.5 {
-            (documentView as? MacSongNativeTableNSView)?.clearHoverForScroll()
-        }
-        if let chromeModel, chromeModel.heroHeight > 0.5,
-           abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
-           event.scrollingDeltaY != 0 {
-            let deltaY = event.hasPreciseScrollingDeltas
-                ? event.scrollingDeltaY
-                : event.scrollingDeltaY * 12
-            let currentCollapse = chromeModel.clampedVerticalOffset
-            let maxCollapse = chromeModel.heroHeight
-            let atTop = contentView.bounds.minY <= topRestingOriginY + 0.5
-
-            if deltaY < 0, currentCollapse < maxCollapse - 0.5 {
-                let next = min(maxCollapse, currentCollapse - deltaY)
-                applyHeroCollapse(next, on: chromeModel)
-                if next < maxCollapse - 0.5 { return }
-            } else if deltaY > 0, atTop, currentCollapse > 0.5 {
-                let next = max(0, currentCollapse - deltaY)
-                applyHeroCollapse(next, on: chromeModel)
-                if next > 0.5 { return }
-            }
-        }
-        super.scrollWheel(with: event)
-    }
-
-    private func applyHeroCollapse(_ value: CGFloat, on model: MacSongScrollChromeModel) {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            model.clampedVerticalOffset = value
-        }
-    }
-}
 #endif

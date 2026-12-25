@@ -58,11 +58,12 @@ struct SmartPlaylistDetailView: View {
     /// Mac 表格的多选(⌘ 点、⇧ 点、⌘A),批量操作同普通歌单。
     @State private var selection = SongSelectionModel()
     @State private var macTableRowsTop: CGFloat = 0
+    @State private var tableLayout = MacSongTableLayout(scope: .playlist)
+    @State private var showViewOptions = false
+    @State private var songPlays = SongPlayCountPage()
 
     private nonisolated static let macScrollContentSpace = "smartPlaylistMacScrollContent"
-    private static let macSongRowHeight: CGFloat = 44
     private static let macRowSpacing: CGFloat = 1
-    private static var macRowStride: CGFloat { macSongRowHeight + macRowSpacing }
     #endif
 
     /// 手机横屏 (纵向紧凑) 才把头部换成矮横带。Mac 没有纵向尺寸等级, 恒为 false。
@@ -643,7 +644,9 @@ struct SmartPlaylistDetailView: View {
         Group {
             if let smart {
                 GeometryReader { geometry in
-                    ScrollView(.vertical, showsIndicators: false) {
+                    let rowHeight = tableLayout.rowDensity.rowHeight
+                    let rowStride = rowHeight + Self.macRowSpacing
+                    ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 0) {
                             macHeader(smart, matched: matched)
 
@@ -672,8 +675,13 @@ struct SmartPlaylistDetailView: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.top, 32)
                                 } else {
-                                    macSongTable(matched, rows: rows, viewportHeight: geometry.size.height)
-                                        .pmAppearFade(.contentAppear)
+                                    macSongTable(
+                                        matched,
+                                        rows: rows,
+                                        viewportWidth: max(0, geometry.size.width - PMSpace.xxxl * 2),
+                                        viewportHeight: geometry.size.height
+                                    )
+                                    .pmAppearFade(.contentAppear)
                                 }
                             }
                             .padding(.horizontal, PMSpace.xxxl)
@@ -685,15 +693,14 @@ struct SmartPlaylistDetailView: View {
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .songLocationScrollPosition(
                         songLocation,
-                        revision: [AnyHashable(rows.map(\.id)), AnyHashable(macTableRowsTop)]
+                        revision: [AnyHashable(rows.map(\.id)), AnyHashable(macTableRowsTop), AnyHashable(rowHeight)]
                     ) { songID, viewportHeight in
                         guard let index = rows.firstIndex(where: { $0.id == songID }) else { return nil }
-                        return macTableRowsTop + CGFloat(index) * Self.macRowStride
-                            + Self.macSongRowHeight / 2 - viewportHeight / 2
+                        return macTableRowsTop + CGFloat(index) * rowStride + rowHeight / 2 - viewportHeight / 2
                     }
                     .onScrollGeometryChange(for: Int.self) { scroll in
                         let offset = max(0, scroll.visibleRect.minY - macTableRowsTop)
-                        let row = Int(floor(offset / Self.macRowStride))
+                        let row = Int(floor(offset / max(1, rowStride)))
                         return row / SongListScrollWindow.rowStride * SongListScrollWindow.rowStride
                     } action: { _, row in
                         var transaction = Transaction(animation: nil)
@@ -730,14 +737,19 @@ struct SmartPlaylistDetailView: View {
             coverSong: matched.first(where: { $0.coverArtFileName?.isEmpty == false }) ?? matched.first,
             accent: Color(red: 0.62, green: 0.44, blue: 0.90),
             darkAccent: Color(red: 0.22, green: 0.24, blue: 0.42),
-            onBack: onMacInlineBack,
+            onBack: onMacInlineBack.map { onBack in
+                {
+                    selection.deactivate()
+                    onBack()
+                }
+            },
             backAccessibilityIdentifier: "smartPlaylistInlineBack",
             canPlay: matched.contains(where: \.isPlayable) || matchedCache.showsFailure,
             onPlay: { playAll() },
             onShuffle: {
                 playAll(shuffled: true)
             },
-            moreMenu: smartMoreMenu(smart, matched: matched)
+            makeMoreMenu: { smartMoreMenu(smart, matched: matched) }
         )
     }
 
@@ -862,213 +874,102 @@ struct SmartPlaylistDetailView: View {
             if !matched.isEmpty {
                 MacLibraryFindField(text: $findText, prompt: "playlist_find_prompt")
             }
+            MacControlIconButton(systemImage: "slider.horizontal.3", help: "songs_view_options") {
+                showViewOptions.toggle()
+            }
+            .accessibilityIdentifier("smartPlaylistDetail.viewOptions")
+            .popover(isPresented: $showViewOptions, arrowEdge: .bottom) {
+                MacSongTableViewOptionsPopover(layout: tableLayout)
+            }
         }
         // 和歌单页同一条工具条: 26 高(`MacControlTier.toolbar`)。
         .macControlTier(.toolbar)
         .padding(.top, -2)
     }
 
-    private func macSongTable(_ matched: [Song], rows: [ShownRow], viewportHeight: CGFloat) -> some View {
+    private func macSongTable(
+        _ matched: [Song],
+        rows: [ShownRow],
+        viewportWidth: CGFloat,
+        viewportHeight: CGFloat
+    ) -> some View {
         let ordinalWidth = MacOrdinalColumn.width(
-            for: matched.count, minimum: 28, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
+            for: matched.count, minimum: 32, fontSize: 11, locale: locale, showsNumbers: showsRowNumbers
         )
-        let window = SongListScrollWindow.range(
-            totalCount: rows.count,
+        let rowHeight = tableLayout.rowDensity.rowHeight
+        let columns = tableLayout.activeColumns
+        let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, tableLayout.width($0)) })
+        let playCounts = songPlays.counts
+        let ratings = columns.contains(.rating) ? MacSongRatingLookup.ratingsByID(in: library) : [:]
+        let sourcesByID = columns.contains(.source)
+            ? Dictionary(sourcesStore.sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            : [:]
+        let offsets = SongListScrollRowOffsets(
+            rowHeights: Array(repeating: Double(rowHeight + Self.macRowSpacing), count: rows.count)
+        )
+        return MacSongTableWindowedContainer(
+            layout: tableLayout,
+            ordinalWidth: ordinalWidth,
+            isSelectionActive: selection.isActive,
+            viewportWidth: viewportWidth,
+            viewportHeight: viewportHeight,
+            rows: rows,
+            offsets: offsets,
+            minRowHeight: rowHeight,
+            rowSpacing: Self.macRowSpacing,
             firstVisibleRow: macTableFirstVisibleRow,
-            viewportHeight: Double(viewportHeight),
-            rowHeight: Double(Self.macRowStride)
-        )
-        return VStack(spacing: 0) {
-            HStack(spacing: PMSpace.s10) {
-                Text(showsRowNumbers ? "#" : "").frame(width: ordinalWidth, alignment: .center)
-                Color.clear.frame(width: 36)
-                Text("sort_title").frame(maxWidth: .infinity, alignment: .leading)
-                Text("sort_artist").frame(width: 180, alignment: .leading)
-                Text("sort_album").frame(width: 180, alignment: .leading)
-                Text("sort_format").frame(width: 64, alignment: .leading)
-                Text("track_duration_short").frame(width: 56, alignment: .trailing)
-            }
-            .font(.system(size: 10.5, weight: .semibold))
-            .textCase(.uppercase)
-            .foregroundStyle(PMColor.textFaint)
-            .padding(.horizontal, PMSpace.s8)
-            .padding(.vertical, 6)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
-            VStack(spacing: 0) {
-                Color.clear
-                    .frame(height: CGFloat(window.lowerBound) * Self.macRowStride)
-                    .accessibilityHidden(true)
-
-                ForEach(Array(rows[window].enumerated()), id: \.element.id) { offset, row in
-                    macSongRow(row.song, index: window.lowerBound + offset, ordinalWidth: ordinalWidth, orderedIDs: { rows.map(\.id) })
-                        .songLocationRow(row.song.id)
-                        .songSelectable(
-                            songID: row.song.id, selection: selection, orderedIDs: { rows.map(\.id) },
-                            defaultAction: { playSong(row.song) }
-                        )
-                        .contextMenu {
-                            // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                            SongSelectionAwareContextMenu(selection: selection, songID: row.song.id) {
-                                macSmartSongContextMenu(for: row.song)
-                            }
-                        }
-                        .frame(height: Self.macSongRowHeight)
-                        .padding(.bottom, Self.macRowSpacing)
+            scrollContentSpace: Self.macScrollContentSpace,
+            onRowsTopChange: { if abs(macTableRowsTop - $0) > 0.5 { macTableRowsTop = $0 } }
+        ) { row, rowWidth in
+            let song = row.song
+            let isCurrent = player.currentSong?.id == song.id
+            let source = sourcesByID[song.sourceID]
+            MacSongTableRowButton(
+                number: row.offset + 1,
+                isCurrent: isCurrent,
+                ordinalWidth: ordinalWidth,
+                rowWidth: rowWidth,
+                rowHeight: rowHeight,
+                cells: MacSongTableRowCells(
+                    song: song,
+                    isEmphasized: isCurrent,
+                    enablesMetadataLinks: tableLayout.enablesMetadataLinks,
+                    isSelectionActive: selection.isActive,
+                    liked: library.isLiked(songID: song.id),
+                    disliked: library.isDisliked(songID: song.id),
+                    plays: playCounts[song.id, default: 0],
+                    rating: MacSongRatingLookup.rating(for: song, in: library, cached: ratings),
+                    artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
+                    sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
+                    sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
+                    columns: columns,
+                    columnWidths: columnWidths
+                ),
+                playButtonAction: { playSong(song) }
+            ) {
+                selection.performRowPrimaryAction(songID: song.id, orderedIDs: { rows.map(\.id) }) {
+                    playSong(song)
                 }
-
-                Color.clear
-                    .frame(height: CGFloat(rows.count - window.upperBound) * Self.macRowStride)
-                    .accessibilityHidden(true)
             }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.frame(in: .named(Self.macScrollContentSpace)).minY
-            } action: { top in
-                guard abs(macTableRowsTop - top) > 0.5 else { return }
-                macTableRowsTop = top
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
-    private func macSongRow(_ song: Song, index: Int, ordinalWidth: CGFloat, orderedIDs: @escaping () -> [String]) -> some View {
-        let isCurrent = player.currentSong?.id == song.id
-        return Button { selection.performRowPrimaryAction(songID: song.id, orderedIDs: orderedIDs) { playSong(song) } } label: {
-            HStack(spacing: PMSpace.s10) {
-                ZStack {
-                    if isCurrent {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PMColor.brand)
-                    } else if showsRowNumbers {
-                        Text(verbatim: (index + 1).formatted(.number.locale(locale)))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(PMColor.textFaint)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(width: ordinalWidth, alignment: .center)
-
-                CachedArtworkView(
-                    coverRef: song.coverArtFileName, songID: song.id,
-                    size: 32, cornerRadius: PMRadius.xs,
-                    sourceID: song.sourceID, filePath: song.filePath,
-                    fileFormat: song.fileFormat
-                )
-
-                Text(song.title)
-                    .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
-                    .foregroundStyle(isCurrent ? PMColor.brand : PMColor.text)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(library.artistDisplayName(for: song) ?? "—")
-                    .font(.system(size: 12))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .frame(width: 180, alignment: .leading)
-
-                Text(song.albumTitle ?? "—")
-                    .font(.system(size: 12))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                    .frame(width: 180, alignment: .leading)
-
-                PMFormatPill.forFormat(song.codecFormat.displayName)
-                    .frame(width: 64, alignment: .leading)
-
-                Text(song.duration.formattedDuration)
-                    .font(.system(size: 11, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(PMColor.textFaint)
-                    .frame(width: 56, alignment: .trailing)
-            }
-            .padding(.horizontal, PMSpace.s8)
-            .padding(.vertical, 6)
-            .pmRowBackground(selected: isCurrent)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func macSmartSongContextMenu(for song: Song) -> some View {
-        let latest = library.song(id: song.id) ?? song
-        Section {
-            Button {
-                playSong(latest)
-            } label: {
-                Label(String(localized: "play"), systemImage: "play.fill")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.insertNextInQueue([latest])
-            } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.appendToQueue([latest])
-            } label: {
-                Label(String(localized: "add_to_queue"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-        }
-
-        Section {
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .info)
-            } label: {
-                Label(String(localized: "song_info"), systemImage: "info.circle")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            SongCopyTitleButton(song: latest)
-
-            MacSongMetadataMenuItems(song: latest) { action in
-                macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
-            }
-
-            MacPlaylistQuickAddMenuContent(song: latest) {
-                macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            }
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .similar)
-            } label: {
-                Label(String(localized: "similar_songs"), systemImage: "sparkles")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-
-        if latest.sourceID != AppleMusicLibraryService.systemSourceID {
-            Section {
-                SongOfflineActionButtons(
-                    song: latest,
-                    snapshot: sourceManager.offlineAudioSnapshotEntry(for: latest).snapshot
-                )
-                .task(id: latest.id) {
-                    await sourceManager.ensureOfflineAudioSnapshot(for: latest)
+            .songLocationRow(song.id)
+            .songSelectable(
+                songID: song.id,
+                selection: selection,
+                orderedIDs: { rows.map(\.id) },
+                defaultAction: { playSong(song) }
+            )
+            .contextMenu {
+                SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+                    MacSongContextMenuContent(
+                        song: song,
+                        selection: selection,
+                        onPlay: { playSong($0) },
+                        onPerformAction: { macSongAction = SongRowActionRequest(song: $0, action: $1) }
+                    )
                 }
             }
         }
-
-        Section {
-            SongFeedbackMenuButtons(songID: latest.id)
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .share)
-            } label: {
-                Label(String(localized: "share"), systemImage: "square.and.arrow.up")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
+        .songPlayCounts($songPlays, for: matchTaskID, when: columns.contains(.plays)) { matched }
     }
     #endif
 

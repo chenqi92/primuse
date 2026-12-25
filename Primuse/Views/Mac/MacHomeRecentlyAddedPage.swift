@@ -15,11 +15,11 @@ struct MacHomeRecentlyAddedPage: View {
     @State private var list: LibraryListModel<MacHomeRecentlyAddedQuery>?
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 18) {
                 MacHomeCollectionHeader(
                     eyebrow: "library_title",
-                    title: LocalizedStringKey(HomeDiscoveryText.string("recent_albums")),
+                    title: Text(verbatim: HomeDiscoveryText.string("recent_albums")),
                     detail: LibraryCountText.albums(shownTotal),
                     onBack: onBack
                 )
@@ -115,7 +115,7 @@ struct MacHomeAlbumCard: View {
 /// 首页「查看全部」那几页的页头:小标题、大标题、数目与返回键。
 struct MacHomeCollectionHeader: View {
     let eyebrow: LocalizedStringKey
-    let title: LocalizedStringKey
+    let title: Text
     let detail: String
     let onBack: () -> Void
 
@@ -128,7 +128,7 @@ struct MacHomeCollectionHeader: View {
                     .textCase(.uppercase)
                     .foregroundStyle(PMColor.textMuted)
                 HStack(alignment: .lastTextBaseline, spacing: 12) {
-                    Text(title)
+                    title
                         .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(PMColor.text)
                     Text(verbatim: detail)
@@ -151,6 +151,29 @@ struct MacHomeCollectionLoading: View {
         ProgressView()
             .controlSize(.small)
             .frame(maxWidth: .infinity, minHeight: 160)
+    }
+}
+
+enum MacAlbumGridEmptyKind: Equatable, Sendable {
+    case search(String)
+    case offlineOnly
+    case likedOnly
+    case filtered(String?)
+    case emptyLibrary
+
+    static func resolve(
+        query: String,
+        effectiveOfflineOnly: Bool,
+        showsLikedOnly: Bool,
+        releaseCategory: AlbumReleaseCategory?,
+        hidesSingleSongAlbums: Bool
+    ) -> Self {
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .search(query) }
+        if effectiveOfflineOnly { return .offlineOnly }
+        if showsLikedOnly { return .likedOnly }
+        if let releaseCategory { return .filtered(releaseCategory.titleKey) }
+        if hidesSingleSongAlbums { return .filtered(nil) }
+        return .emptyLibrary
     }
 }
 #endif

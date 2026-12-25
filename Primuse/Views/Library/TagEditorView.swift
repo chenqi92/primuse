@@ -25,7 +25,7 @@ struct TagEditorView: View {
     var onSave: ((Song) -> Void)? = nil
     var onNavigate: ((Song) -> Void)? = nil
 
-    @Environment(MusicLibrary.self) private var library
+    @Environment(MusicLibrary.self) var library
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
     @Environment(\.dismiss) private var dismiss
@@ -52,7 +52,7 @@ struct TagEditorView: View {
     @State private var lyricsHaveSourceConflict = false
     @State private var lyricsSourceSnapshot: LyricsWriteback.EditableSourceSnapshot = .unknown
     @State private var lyricsCacheSnapshot: LyricsDocumentFingerprint?
-    @State private var lyricsLoading = true
+    @State var lyricsLoading = true
     @State private var lyricsTarget: LyricsWriteback.Target = .checking
     @State private var lyricsEmbeddingMode: LyricsEmbeddingMode = .off
     @State private var tagMetadataPersistenceMode: TagMetadataPersistenceMode?
@@ -75,12 +75,12 @@ struct TagEditorView: View {
     @State private var writebackErrorMessage: String?
     @State private var writebackNoticeMessage: String?
     @State private var savedSongPendingNotice: Song?
-    @State private var isSaving = false
+    @State var isSaving = false
     @State private var saveTask: Task<Void, Never>?
     @State private var activeSaveID: UUID?
     @State private var resolvedServerFilePath: String?
     @State private var coverImportID = UUID()
-    @State private var isLoadingCover = false
+    @State var isLoadingCover = false
     @State private var showLyricsDeleteConfirm = false
     @State private var showLyricsEditor = false
 
@@ -106,17 +106,20 @@ struct TagEditorView: View {
     @State private var displayPictureID: String?
     @State private var savedDisplayPicture: Data?
     @State private var inspectingPictures = false
-    @State private var choosingPictureFile = false
+    @State var choosingPictureFile = false
+    #if os(macOS)
+    @State var choosingPhotoLibrary = false
+    #endif
 
     /// PhotosPicker 的 selection token。change 时把它解码成 Data 存到
     /// pickedCoverData。
-    @State private var coverPickerItem: PhotosPickerItem?
+    @State var coverPickerItem: PhotosPickerItem?
     @State private var didApplySplit = false
     /// 候选 chip 的数据源。同目录文件名 / 艺术家 / 流派候选都要扫库，
-    /// 放进 body 每敲一个字就全库扫一遍；进入时算一次缓存住。
-    @State private var cachedSiblingNames: [String] = []
-    @State private var cachedArtistChips: [String] = []
-    @State private var cachedGenreChips: [String] = []
+    /// 放进 body 每敲一个字就全库扫一遍；进入时在后台算一次缓存住。
+    @State var cachedSiblingNames: [String] = []
+    @State var cachedArtistChips: [String] = []
+    @State var cachedGenreChips: [String] = []
     @State private var initialSong: Song
 
     init(song: Song, queue: [Song] = [], onSave: ((Song) -> Void)? = nil, onNavigate: ((Song) -> Void)? = nil) {
@@ -145,7 +148,6 @@ struct TagEditorView: View {
             legacyBody
             #endif
         }
-        #if os(iOS)
         .fileImporter(isPresented: $choosingPictureFile, allowedContentTypes: [.image]) { result in
             guard case .success(let url) = result else { return }
             let target = coverImportTarget
@@ -160,7 +162,6 @@ struct TagEditorView: View {
                 } catch { writebackErrorMessage = error.localizedDescription }
             }
         }
-        #endif
         .task(id: song.id) { await loadEmbeddedPictures(for: library.visibleSong(id: song.id) ?? song) }
         .task(id: song.id) {
             resolvedServerFilePath = nil
@@ -183,10 +184,29 @@ struct TagEditorView: View {
                 }
                 resetEditorState(for: song)
             }
-            computeCandidates()
+            let requestedSong = song
+            let currentLocationSong = locationSong
+            let currentFileName = fileNameDisplay
+            let currentSourceType = sourcesStore.source(id: requestedSong.sourceID)?.type
+            let currentLibrary = library
+            let candidatesTask = Task { @MainActor in
+                await TagEditorCandidateLoader.load(
+                    for: requestedSong,
+                    locationSong: currentLocationSong,
+                    fileNameDisplay: currentFileName,
+                    sourceType: currentSourceType,
+                    library: currentLibrary
+                )
+            }
+            defer { candidatesTask.cancel() }
             let canRename = await sourceManager.canRenameSongFile(song)
             guard !Task.isCancelled, song.id == requestedSongID else { return }
             canRenameFile = canRename
+            let candidates = await candidatesTask.value
+            guard !Task.isCancelled, song.id == requestedSongID else { return }
+            cachedSiblingNames = candidates.siblingNames
+            cachedArtistChips = candidates.artistChips
+            cachedGenreChips = candidates.genreChips
             await loadLyricsEditor()
             guard !Task.isCancelled, song.id == requestedSongID else { return }
             let mode = await sourceManager.tagMetadataPersistenceMode(for: song)
@@ -469,7 +489,7 @@ struct TagEditorView: View {
         return current
     }
 
-    private static func filenamePath(for song: Song, sourceType: MusicSourceType?) -> String? {
+    nonisolated static func filenamePath(for song: Song, sourceType: MusicSourceType?) -> String? {
         if let path = song.serverFilePath { return path }
         if sourceType?.isServerLibrary == true || sourceType == .upnp { return nil }
         return song.filePath
@@ -534,57 +554,6 @@ struct TagEditorView: View {
     /// 一整个文件夹放在一起看就分得清了。
     private var suggestedPattern: FilenameTagParser.Pattern {
         FilenameTagParser.suggestedPattern(for: cachedSiblingNames)
-    }
-
-    /// 扫库拿候选。只在进入编辑器 / 翻页换歌时跑一次。
-    private func computeCandidates() {
-        let sourceType = sourcesStore.source(id: song.sourceID)?.type
-        let path = Self.filenamePath(for: locationSong, sourceType: sourceType)
-        let directory = path.map { ($0 as NSString).deletingLastPathComponent } ?? ""
-        let siblings: [String]
-        if directory.isEmpty {
-            siblings = [fileNameDisplay]
-        } else {
-            let directorySongs = (try? library.catalogHost?.mirror.caughtUpCatalog?.directorySongs(
-                sourceID: song.sourceID,
-                directory: AlbumArtistInferencePolicy.directory(ofPath: locationSong.filePath),
-                scope: .visible,
-                limit: 60
-            )) ?? nil
-            let names = (directorySongs ?? []).lazy
-                .compactMap { Self.filenamePath(for: $0, sourceType: sourceType) }
-                .filter { ($0 as NSString).deletingLastPathComponent == directory }
-                .prefix(60)
-                .map { ($0 as NSString).lastPathComponent }
-            siblings = names.isEmpty ? [fileNameDisplay] : Array(names)
-        }
-        cachedSiblingNames = siblings
-
-        var artists: [String] = []
-        var seenArtists = Set<String>()
-        func appendArtist(_ value: String?) {
-            guard let value, !value.isEmpty,
-                  seenArtists.insert(value.lowercased()).inserted else { return }
-            artists.append(value)
-        }
-        for candidate in FilenameTagParser.candidates(for: fileNameDisplay) {
-            appendArtist(candidate.tags.artist)
-        }
-        for neighbour in FilenameTagParser.neighbouringArtists(from: siblings) {
-            appendArtist(neighbour)
-        }
-        if let albumID = song.albumID, !albumID.isEmpty {
-            let albumArtist = library.albumSongs(albumID).first {
-                $0.artistName?.isEmpty == false
-            }?.artistName
-            appendArtist(albumArtist)
-        }
-        cachedArtistChips = Array(artists.prefix(5))
-
-        cachedGenreChips = library.catalogGenres()
-            .sorted { $0.songCount == $1.songCount ? $0.name.lowercased() < $1.name.lowercased() : $0.songCount > $1.songCount }
-            .prefix(12)
-            .map(\.name)
     }
 
     private func applyFilenameSplit() {
@@ -1033,7 +1002,7 @@ struct TagEditorView: View {
     // MARK: - 批量翻页
 
     /// 翻页队列排除当前这首，用它判断底部条要不要出现。
-    private var navigationQueue: [Song] {
+    var navigationQueue: [Song] {
         queue.count > 1 ? queue : []
     }
 
@@ -1096,10 +1065,10 @@ struct TagEditorView: View {
     }
 
     /// 翻页前先把当前这首存掉 —— 用户在这一屏做的修改不该因为翻页而丢失。
-    private func navigate(to target: Song) {
+    func navigate(to target: Song) {
         guard let onNavigate else { return }
         if canSubmitChanges {
-            startSave { if $0 { onNavigate(target) } }
+            startSave(dismissesOnSuccess: false) { if $0 { onNavigate(target) } }
         } else {
             onNavigate(target)
         }
@@ -1145,31 +1114,17 @@ struct TagEditorView: View {
                         }
                 }
 
-                PhotosPicker(
-                    selection: $coverPickerItem,
-                    matching: .images,
-                    preferredItemEncoding: .current,
-                    photoLibrary: .shared()
-                ) {
-                    Label(String(localized: "tag_editor_mac_change_cover"), systemImage: "photo.on.rectangle")
-                        .font(PMFont.bodyM)
-                        .foregroundStyle(PMColor.text)
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(PMColor.glassBtn, in: .rect(cornerRadius: 5))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-                        }
-                }
-                .buttonStyle(.plain)
-                .disabled(coverPickerUnavailable)
-                .accessibilityIdentifier("tagEditor.cover.replace")
+                macCoverPickerControl
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
 
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
+
+            if !navigationQueue.isEmpty {
+                macQueueNavigationBar
+                Rectangle().fill(PMColor.divider).frame(height: 0.5)
+            }
 
             ScrollView {
                 VStack(spacing: 6) {
@@ -1266,6 +1221,7 @@ struct TagEditorView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 .disabled(isLoadingCover)
+                .accessibilityIdentifier("tagEditor.cancel")
 
                 Button {
                     requestSave()
@@ -1281,11 +1237,13 @@ struct TagEditorView: View {
                     }
                     .frame(height: 26)
                     .padding(.horizontal, 14)
-                    .background(hasChanges ? PMColor.brand : PMColor.textFaint.opacity(0.45),
+                    .background(canSubmitChanges ? PMColor.brand : PMColor.textFaint.opacity(0.45),
                                 in: .rect(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut("s", modifiers: .command)
                 .disabled(!canSubmitChanges)
+                .accessibilityIdentifier("tagEditor.save")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
@@ -1636,7 +1594,7 @@ struct TagEditorView: View {
         }
     }
 
-    private var coverPickerUnavailable: Bool {
+    var coverPickerUnavailable: Bool {
         inspectingPictures || isSaving || isLoadingCover || (coverSlots.count > 1 && tagMetadataPersistenceMode != .embedded)
     }
 
@@ -1914,6 +1872,7 @@ struct TagEditorView: View {
     private func startSave(
         allowLyricsRemoval: Bool = false,
         resolvedConflict: TagWriteConflict.Resolution? = nil,
+        dismissesOnSuccess: Bool = true,
         onSaved: ((Bool) -> Void)? = nil
     ) {
         guard canSubmitChanges || (resolvedConflict != nil && !isSaving && !isLoadingCover) else { return }
@@ -1921,7 +1880,12 @@ struct TagEditorView: View {
         activeSaveID = saveID
         isSaving = true
         saveTask = Task { @MainActor in
-            let succeeded = await save(allowLyricsRemoval: allowLyricsRemoval, resolvedConflict: resolvedConflict, saveID: saveID)
+            let succeeded = await save(
+                allowLyricsRemoval: allowLyricsRemoval,
+                resolvedConflict: resolvedConflict,
+                dismissesOnSuccess: dismissesOnSuccess,
+                saveID: saveID
+            )
             guard activeSaveID == saveID else { return }
             activeSaveID = nil
             saveTask = nil
@@ -1941,6 +1905,7 @@ struct TagEditorView: View {
     private func save(
         allowLyricsRemoval: Bool = false,
         resolvedConflict: TagWriteConflict.Resolution? = nil,
+        dismissesOnSuccess: Bool = true,
         saveID: UUID
     ) async -> Bool {
         var isSaveActive: Bool { activeSaveID == saveID && !Task.isCancelled }
@@ -2228,7 +2193,7 @@ struct TagEditorView: View {
             return false
         }
         onSave?(updated)
-        dismiss()
+        if dismissesOnSuccess { dismiss() }
         return true
     }
 
@@ -2470,6 +2435,10 @@ struct TagEditorView: View {
         showLyricsDeleteConfirm = false; showLyricsEditor = false; showResetConfirm = false; showEncodingFixes = false
         stagedPictures = [:]; displayPictureID = nil; savedDisplayPicture = nil
         pickedCoverData = nil; coverPickerItem = nil; didApplySplit = false
+        choosingPictureFile = false
+        #if os(macOS)
+        choosingPhotoLibrary = false
+        #endif
         cachedSiblingNames.removeAll(keepingCapacity: true)
         cachedArtistChips.removeAll(keepingCapacity: true)
         cachedGenreChips.removeAll(keepingCapacity: true)

@@ -46,7 +46,7 @@ struct SmartPlaylistEditorView: View {
             _groupCombinator = State(initialValue: existing.effectiveGroupCombinator)
             _sortField = State(initialValue: existing.sortField)
             _sortDirection = State(initialValue: existing.sortDirection)
-            _limitText = State(initialValue: existing.limit.map(String.init) ?? "")
+            _limitText = State(initialValue: existing.limit.flatMap { $0 > 0 ? String($0) : nil } ?? "")
         } else {
             // 新建从一条空规则开始 (空值规则在保存/预览时会被过滤掉, 等于"匹配全部"),
             // 不再预填 "70s Classic Rock" 示例模板 —— 那个模板在真实库里几乎匹配不到。
@@ -178,7 +178,6 @@ struct SmartPlaylistEditorView: View {
     private var macBody: some View {
         VStack(spacing: 0) {
             macHeader
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     macSmartTopRow
@@ -189,32 +188,22 @@ struct SmartPlaylistEditorView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
             }
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-            HStack(spacing: 10) {
-                Spacer()
+            MacSheetFooter {
                 Button("cancel") { dismiss() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(PMColor.text)
-                    .padding(.horizontal, 14)
-                    .frame(height: 32)
-                    .background(PMColor.glassBtn, in: .rect(cornerRadius: 7))
+                    .buttonStyle(.macSheet)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("smartPlaylist.cancel")
 
                 Button(String(localized: "smart_mac_save")) { save() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .frame(height: 32)
-                    .background(canSave ? PMColor.brand : PMColor.textFaint, in: .rect(cornerRadius: 7))
+                    .buttonStyle(.macSheetPrimary)
+                    .keyboardShortcut("s", modifiers: .command)
                     .disabled(!canSave)
+                    .accessibilityIdentifier("smartPlaylist.save")
             }
-            .frame(height: 64)
-            .padding(.horizontal, 20)
-            .background(PMColor.bg)
         }
         .frame(width: 820, height: 620)
         .background(PMColor.bg)
+        .tint(PMColor.brand)
         .task(id: macPreviewKey) {
             if hasLoadedMacPreview {
                 guard (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
@@ -230,78 +219,38 @@ struct SmartPlaylistEditorView: View {
     }
 
     private var macHeader: some View {
-        HStack(spacing: 12) {
-            Text(String(format: String(localized: "smart_mac_header_format"),
-                        name.isEmpty ? String(localized: "smart_mac_header_new") : name))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-            Spacer()
+        MacSheetHeader(
+            Text(verbatim: String(
+                format: String(localized: "smart_mac_header_format"),
+                name.isEmpty ? String(localized: "smart_mac_header_new") : name
+            )),
+            systemImage: "sparkles"
+        ) {
+            MacSheetCloseButton(handlesEscape: false) { dismiss() }
+                .accessibilityIdentifier("smartPlaylist.close")
         }
-        .frame(height: 44)
-        .padding(.horizontal, 16)
-        .background(PMColor.bg)
     }
 
     private var macSmartTopRow: some View {
-        HStack(spacing: 12) {
-            TextField("smart_playlist_name", text: $name)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(PMColor.bgElev, in: .rect(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(PMColor.dividerStrong, lineWidth: 0.5) }
-
-            Text(String(localized: "smart_mac_match")).font(.system(size: 12)).foregroundStyle(PMColor.textMuted)
-
-            Menu {
-                Button(String(localized: "smart_combinator_all_and")) { if !ruleGroups.isEmpty { ruleGroups[0].combinator = .and } }
-                Button(String(localized: "smart_combinator_any_or")) { if !ruleGroups.isEmpty { ruleGroups[0].combinator = .or } }
-            } label: {
-                macStaticSelect(macRootCombinatorTitle, width: 120)
-            }
-            .buttonStyle(.plain)
-            .disabled(ruleGroups.isEmpty)
-
-            Text(String(localized: "smart_mac_following_rules")).font(.system(size: 12)).foregroundStyle(PMColor.textMuted)
-        }
-        .padding(.bottom, 18)
-    }
-
-    private var macRootCombinatorTitle: String {
-        guard let first = ruleGroups.first else { return String(localized: "smart_combinator_all_and") }
-        return String(localized: first.combinator == .and ? "smart_combinator_all_and" : "smart_combinator_any_or")
+        TextField("smart_playlist_name", text: $name)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(PMColor.text)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(PMColor.bgElev, in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(PMColor.dividerStrong, lineWidth: 0.5) }
+            .padding(.bottom, 14)
     }
 
     private var macRulesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !ruleGroups.isEmpty {
-                MacSmartRuleGroupCard(group: $ruleGroups[0], canDelete: false, depth: 0, onDelete: {})
-                if ruleGroups.count > 1 { macGroupCombinatorRow }
-                ForEach($ruleGroups.dropFirst()) { $group in
-                    MacSmartRuleGroupCard(group: $group, canDelete: true, depth: 1, onDelete: { removeGroup(id: group.id) })
-                }
-            }
-        }
-    }
-
-    private var macGroupCombinatorRow: some View {
-        HStack(spacing: 8) {
-            Text(String(localized: "smart_mac_between_groups")).font(.system(size: 11)).foregroundStyle(PMColor.textMuted)
-            Menu {
-                Button(String(localized: "smart_combinator_all_groups_match")) { groupCombinator = .and }
-                Button(String(localized: "smart_combinator_any_group_match")) { groupCombinator = .or }
-            } label: {
-                macStaticSelect(
-                    String(localized: groupCombinator == .and ? "smart_combinator_all_groups_and" : "smart_combinator_any_group_or"),
-                    width: 150
-                )
-            }
-            .buttonStyle(.plain)
-            Spacer()
-        }
-        .padding(.top, 2)
+        MacSmartRuleGroupsEditor(
+            groups: $ruleGroups,
+            groupCombinator: $groupCombinator,
+            footerHint: "smart_rule_group_footer",
+            onAddGroup: { SmartPlaylistRuleEditorPolicy.appendTopLevelGroup(to: &ruleGroups) },
+            onRemoveGroup: { removeGroup(id: $0) }
+        )
     }
 
     private var macSortInlineCard: some View {
@@ -338,14 +287,14 @@ struct SmartPlaylistEditorView: View {
 
             Spacer()
 
-            HStack(spacing: 7) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 14, height: 14)
-                    .background(PMColor.brand, in: .rect(cornerRadius: 3))
-                Text(String(localized: "smart_mac_live_update")).font(.system(size: 12)).foregroundStyle(PMColor.textMuted)
-            }
+            Label(String(localized: "smart_mac_live_update"), systemImage: "arrow.triangle.2.circlepath")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(PMColor.textMuted)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(PMColor.bgElev.opacity(0.84), in: Capsule())
+                .overlay { Capsule().strokeBorder(PMColor.cardBorder, lineWidth: 0.5) }
+                .accessibilityIdentifier("smartPlaylist.liveUpdateBadge")
         }
         .padding(.top, 20)
     }
@@ -414,7 +363,7 @@ struct SmartPlaylistEditorView: View {
             groupCombinator: groupCombinator,
             sortField: sortField,
             sortDirection: sortDirection,
-            limit: Int(limitText.trimmingCharacters(in: .whitespaces)),
+            limit: Self.parsedPositiveLimit(from: limitText),
             collectionRevision: library.visibleSongCollectionRevision,
             replacementToken: library.songReplacementToken,
             librarySongs: SmartPlaylistPreviewRevision.librarySongs(library),
@@ -429,13 +378,18 @@ struct SmartPlaylistEditorView: View {
         let fallbackName = String(localized: "smart_mac_default_name")
         var smart = existing ?? SmartPlaylist(id: "draft-preview", name: fallbackName)
         smart.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? fallbackName : name
-        smart.ruleGroups = macCleanedGroups
-        smart.rules = macCleanedGroups.first?.rules ?? []
-        smart.combinator = macCleanedGroups.first?.combinator ?? .and
+        smart.ruleGroups = macCleanedGroups.isEmpty ? nil : macCleanedGroups
+        if let firstIncluded = macCleanedGroups.first(where: { !$0.isExcluded }) {
+            smart.rules = firstIncluded.rules
+            smart.combinator = firstIncluded.combinator
+        } else {
+            smart.rules = []
+            smart.combinator = .and
+        }
         smart.groupCombinator = groupCombinator
         smart.sortField = sortField
         smart.sortDirection = sortDirection
-        smart.limit = Int(limitText.trimmingCharacters(in: .whitespaces))
+        smart.limit = Self.parsedPositiveLimit(from: limitText)
         smart.kind = .rules
         smart.aiConfiguration = nil
         return smart
@@ -472,11 +426,19 @@ struct SmartPlaylistEditorView: View {
         smart.groupCombinator = groupCombinator
         smart.sortField = sortField
         smart.sortDirection = sortDirection
-        smart.limit = Int(limitText.trimmingCharacters(in: .whitespaces))
+        smart.limit = Self.parsedPositiveLimit(from: limitText)
         smart.kind = .rules
         smart.aiConfiguration = nil
         library.saveSmartPlaylist(smart)
         dismiss()
+    }
+
+    /// Parses a user-entered limit strictly greater than 0. Empty, non-numeric, zero, or
+    /// negative values resolve to `nil` (unlimited) so `<= 0` never silently yields 0 songs.
+    static func parsedPositiveLimit(from text: String) -> Int? {
+        guard let value = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              value > 0 else { return nil }
+        return value
     }
 
     private func removeGroup(id: String) {

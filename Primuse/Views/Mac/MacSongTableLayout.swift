@@ -72,7 +72,8 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
         case .duration, .plays: 72
         case .sourcePlays, .source: 110
         case .downloaded: 88
-        case .year, .rating: 60
+        case .year: 60
+        case .rating: 76
         case .dateAdded: 100
         case .bitRate: 90
         case .bitDepth: 82
@@ -90,6 +91,7 @@ enum MacSongsColumn: String, CaseIterable, Hashable, Identifiable {
         case .source: 72
         case .dateAdded: 84
         case .bitRate, .bitDepth: 70
+        case .rating: 64
         default: 54
         }
     }
@@ -309,6 +311,8 @@ struct MacSongTableHeader: View {
     let sortOrder: LibrarySongSortOrder?
     var sortableCriteria: Set<LibrarySongSortCriterion>?
     let onSort: (LibrarySongSortCriterion) -> Void
+    var ratingSortOrder: MacSongRatingSortOrder? = nil
+    var onSortByRating: (() -> Void)? = nil
 
     @State private var isHeaderHovered = false
     @State private var hoveredHandleColumn: MacSongsColumn?
@@ -343,7 +347,11 @@ struct MacSongTableHeader: View {
 
     private func columnHeader(_ column: MacSongsColumn) -> some View {
         Group {
-            if let criterion = column.sortCriterion, sortableCriteria?.contains(criterion) ?? true {
+            if column == .rating, let onSortByRating {
+                Button(action: onSortByRating) { columnLabel(column) }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(Text(verbatim: ratingSortDirection))
+            } else if let criterion = column.sortCriterion, sortableCriteria?.contains(criterion) ?? true {
                 Button { onSort(criterion) } label: { columnLabel(column) }
                     .buttonStyle(.plain)
                     .accessibilityValue(Text(verbatim: sortDirection(for: criterion)))
@@ -401,7 +409,10 @@ struct MacSongTableHeader: View {
     private func columnLabel(_ column: MacSongsColumn) -> some View {
         HStack(spacing: 4) {
             Text(verbatim: column.title).lineLimit(1).truncationMode(.tail)
-            if let order = sortOrder, column.sortCriterion == order.criterion {
+            if column == .rating, let ratingSortOrder {
+                Image(systemName: ratingSortOrder.isAscending ? "arrow.up" : "arrow.down")
+                    .font(.system(size: 8.5, weight: .bold))
+            } else if ratingSortOrder == nil, let order = sortOrder, column.sortCriterion == order.criterion {
                 Image(systemName: order.isAscending ? "arrow.up" : "arrow.down")
                     .font(.system(size: 8.5, weight: .bold))
             }
@@ -409,8 +420,13 @@ struct MacSongTableHeader: View {
         .frame(width: layout.width(column), alignment: column.alignment)
     }
 
+    private var ratingSortDirection: String {
+        guard let ratingSortOrder else { return "" }
+        return String(localized: ratingSortOrder.isAscending ? "smart_sort_ascending" : "smart_sort_descending")
+    }
+
     private func sortDirection(for criterion: LibrarySongSortCriterion) -> String {
-        guard let order = sortOrder, order.criterion == criterion else { return "" }
+        guard ratingSortOrder == nil, let order = sortOrder, order.criterion == criterion else { return "" }
         return String(localized: order.isAscending ? "smart_sort_ascending" : "smart_sort_descending")
     }
 }

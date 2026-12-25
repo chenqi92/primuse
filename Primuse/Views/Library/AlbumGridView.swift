@@ -467,7 +467,7 @@ struct AlbumGridView: View {
                                 .controlSize(.small)
                                 .frame(maxWidth: .infinity, minHeight: 280)
                         } else if count == 0 {
-                            ContentUnavailableView.search(text: albumFilter)
+                            macAlbumEmptyState
                                 .frame(maxWidth: .infinity, minHeight: 280)
                                 .padding(.horizontal, PMSpace.xxxl)
                         } else if albumViewMode == .grid {
@@ -541,33 +541,19 @@ struct AlbumGridView: View {
     /// 还没物化到的网格格子:与 `macAlbumTile` 同样的尺寸。
     private func macAlbumTilePlaceholder(artworkSize: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            RoundedRectangle(cornerRadius: PMRadius.m, style: .continuous)
-                .fill(.quaternary)
+            RoundedRectangle(cornerRadius: PMRadius.m, style: .continuous).fill(.quaternary)
                 .frame(width: artworkSize, height: artworkSize)
-            Text(verbatim: "Album title")
-                .font(.system(size: 12.5, weight: .semibold))
-                .lineLimit(2, reservesSpace: true)
-                .padding(.top, 10)
-            Text(verbatim: "Artist")
-                .font(.system(size: 11.5))
-                .lineLimit(1)
-                .padding(.top, 1)
-            Text(verbatim: "2000 · 10")
-                .font(.system(size: 10.5))
-                .lineLimit(1)
-                .padding(.top, 2)
+            Text(verbatim: "Album title").font(.system(size: 12.5, weight: .semibold)).lineLimit(2, reservesSpace: true).padding(.top, 10)
+            Text(verbatim: "Artist").font(.system(size: 11.5)).lineLimit(1).padding(.top, 1)
+            Text(verbatim: "2000 · 10").font(.system(size: 10.5)).lineLimit(1).padding(.top, 2)
         }
-        .redacted(reason: .placeholder)
-        .frame(width: artworkSize, alignment: .leading)
-        .accessibilityHidden(true)
+        .redacted(reason: .placeholder).frame(width: artworkSize, alignment: .leading).accessibilityHidden(true)
     }
 
     /// 还没物化到的列表行:与 `macAlbumListRow` 同样的高度。
     private var macAlbumListRowPlaceholder: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(.quaternary)
-                .frame(width: 44, height: 44)
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.quaternary).frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: "Album title").font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                 Text(verbatim: "Artist · 2000").font(.system(size: 10.5)).lineLimit(1)
@@ -575,17 +561,35 @@ struct AlbumGridView: View {
             .redacted(reason: .placeholder)
             Spacer()
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .accessibilityHidden(true)
+        .padding(.horizontal, 10).padding(.vertical, 8).accessibilityHidden(true)
     }
 
-    private func openAlbum(_ album: Album) {
-        selectedAlbumID = album.id
-    }
+    private func openAlbum(_ album: Album) { selectedAlbumID = album.id }
+    private func closeAlbum() { selectedAlbumID = nil }
 
-    private func closeAlbum() {
-        selectedAlbumID = nil
+    @ViewBuilder
+    private var macAlbumEmptyState: some View {
+        switch MacAlbumGridEmptyKind.resolve(
+            query: albumFilter,
+            effectiveOfflineOnly: effectiveOfflineOnly,
+            showsLikedOnly: showsLikedOnly,
+            releaseCategory: AlbumReleaseCategory(rawValue: releaseCategory),
+            hidesSingleSongAlbums: hidesSingleSongAlbums
+        ) {
+        case .search(let query):
+            ContentUnavailableView.search(text: query)
+        case .offlineOnly:
+            ContentUnavailableView("filter_offline_available", systemImage: "wifi.slash",
+                                   description: Text("filter_offline_available_empty_desc"))
+        case .likedOnly:
+            ContentUnavailableView("no_albums", systemImage: LikeSymbolStyle.current.outline,
+                                   description: Text("favorites_empty_description"))
+        case .filtered(let categoryTitleKey):
+            ContentUnavailableView(LocalizedStringKey(categoryTitleKey ?? "no_albums"),
+                                   systemImage: "line.3.horizontal.decrease.circle")
+        case .emptyLibrary:
+            ContentUnavailableView("no_albums", systemImage: "square.stack", description: Text("no_albums_desc"))
+        }
     }
 
     /// 和电台、播客页同一种页头: 标题一行, 右侧控件同一档 32 高(`MacControlTier.header`),
@@ -680,7 +684,7 @@ struct AlbumGridView: View {
             .pickerStyle(.inline)
             Section {
                 Toggle(isOn: Binding(
-                    get: { effectiveOfflineOnly },
+                    snapshot: effectiveOfflineOnly,
                     set: { if !sourceManager.isGlobalOfflineMode { showsOfflineOnly = $0 } }
                 )) {
                     Label("filter_offline_available", systemImage: "wifi.slash")
@@ -735,38 +739,21 @@ struct AlbumGridView: View {
     }
 
     private func macAlbumListRow(_ album: Album) -> some View {
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             AlbumArtworkView(album: album, size: 44, cornerRadius: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.displayTitle)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                    .lineLimit(1)
-                Text(verbatim: [album.artistName, albumMetaLine(album)]
-                    .compactMap { $0?.isEmpty == false ? $0 : nil }
-                    .joined(separator: " · "))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(PMColor.textFaint)
-                    .lineLimit(1)
+                Text(album.displayTitle).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(PMColor.text).lineLimit(1)
+                Text(verbatim: [album.artistName, albumMetaLine(album)].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "))
+                    .font(.system(size: 10.5)).foregroundStyle(PMColor.textFaint).lineLimit(1)
             }
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(PMColor.textFaint)
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(PMColor.textFaint)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .pmRowBackground(cornerRadius: 6)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 10).padding(.vertical, 8).pmRowBackground(cornerRadius: 6).contentShape(Rectangle())
     }
 
     private func albumMetaLine(_ album: Album) -> String {
-        var parts: [String] = []
-        if let year = album.year {
-            parts.append("\(year)")
-        }
-        parts.append(LibraryCountText.songs(album.songCount))
-        return parts.joined(separator: " · ")
+        [album.year.map(String.init), LibraryCountText.songs(album.songCount)].compactMap { $0 }.joined(separator: " · ")
     }
     #endif
 }

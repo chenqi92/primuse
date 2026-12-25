@@ -805,7 +805,7 @@ struct ArtistDetailView: View {
 
     #if os(macOS)
     private var macBody: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 macHero
 
@@ -865,7 +865,8 @@ struct ArtistDetailView: View {
             canPlay: !playableSongs.isEmpty,
             onPlay: playAll,
             onShuffle: shuffleAll,
-            moreMenu: artistMoreMenu,
+            makeMoreMenu: { artistMoreMenu },
+            favorite: Self.makeFavoriteToggle(artistName: artist.name),
             showArtistSelections: { showsSelections = true },
             synopsis: AnyView(LibraryInsightSynopsis(
                 subject: insightIdentity,
@@ -944,7 +945,14 @@ struct ArtistDetailView: View {
                         )
                         .contextMenu {
                             // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
-                            SongSelectionAwareContextMenu(selection: selection, songID: song.id) { macTopSongContextMenu(for: song) }
+                            SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+                                MacSongContextMenuContent(
+                                    song: song,
+                                    selection: selection,
+                                    onPlay: { playSong($0) },
+                                    onPerformAction: { macSongAction = SongRowActionRequest(song: $0, action: $1) }
+                                )
+                            }
                         }
                     }
                 }
@@ -975,94 +983,6 @@ struct ArtistDetailView: View {
         Text(verbatim: title)
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(PMColor.text)
-    }
-
-    @ViewBuilder
-    private func macTopSongContextMenu(for song: Song) -> some View {
-        let latest = library.song(id: song.id) ?? song
-        Section {
-            Button {
-                playSong(latest)
-            } label: {
-                Label(String(localized: "play"), systemImage: "play.fill")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.insertNextInQueue([latest])
-            } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.appendToQueue([latest])
-            } label: {
-                Label(String(localized: "add_to_queue"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-        }
-
-        Section {
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .info)
-            } label: {
-                Label(String(localized: "song_info"), systemImage: "info.circle")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            SongCopyTitleButton(song: latest)
-
-            MacSongMetadataMenuItems(song: latest) { action in
-                macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
-            }
-
-            MacPlaylistQuickAddMenuContent(song: latest) {
-                macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            }
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .similar)
-            } label: {
-                Label(String(localized: "similar_songs"), systemImage: "sparkles")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-
-        if latest.sourceID != AppleMusicLibraryService.systemSourceID {
-            Section {
-                SongOfflineActionButtons(
-                    song: latest,
-                    snapshot: sourceManager.offlineAudioSnapshotEntry(for: latest).snapshot
-                )
-                .task(id: latest.id) {
-                    await sourceManager.ensureOfflineAudioSnapshot(for: latest)
-                }
-            }
-        }
-
-        Section {
-            SongFeedbackMenuButtons(songID: latest.id)
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .share)
-            } label: {
-                Label(String(localized: "share"), systemImage: "square.and.arrow.up")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            if !selection.isActive {
-                Button {
-                    selection.activate(seed: latest.id)
-                } label: {
-                    Label("batch_select", systemImage: "checkmark.circle")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-        }
     }
 
     private func macAlbumTile(_ album: Album, showsPlayCount: Bool) -> some View {

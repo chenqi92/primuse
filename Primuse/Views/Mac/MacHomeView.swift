@@ -8,16 +8,18 @@ private final class MacHomeRefreshCoordinator {
     var debounceTask: Task<Void, Never>?
     /// 正在算的那一轮。算完才清空; 期间来的刷新请求不打断它, 等它放出结果后再补算。
     var computeTask: Task<Void, Never>?
+    /// 目录读取失败后的退避重读任务。
+    var retryTask: Task<Void, Never>?
     /// 上一次真正做完整库重算的时刻, 给资料库版本驱动的刷新做节流。
     var lastRefreshAt: Date?
-    let retry = CatalogRetryTimer()
 
     func cancelAll() {
-        retry.cancel()
         debounceTask?.cancel()
         computeTask?.cancel()
+        retryTask?.cancel()
         debounceTask = nil
         computeTask = nil
+        retryTask = nil
     }
 }
 
@@ -58,7 +60,6 @@ struct MacHomeView: View {
     @Environment(ScanService.self) private var scanService
     @Environment(MetadataBackfillService.self) private var backfill
     @Environment(MusicScraperService.self) private var scraperService
-    @Environment(ThemeService.self) private var theme
     @Environment(RadioStationsStore.self) private var radioStationsStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("primuse.home.showRadio") private var showRadio = true
@@ -109,6 +110,8 @@ struct MacHomeView: View {
     final class Model {
         var snapshot = MacHomeDashboardSnapshot()
         var isPrepared = false
+        var catalogFailureCount = 0
+        var hasCatalogReadFailed = false
         @ObservationIgnored let spokenWordBooks = SpokenWordBooksModel()
         @ObservationIgnored let diagnostics = MacHomePerformanceDiagnostics()
         @ObservationIgnored var signature: DerivedSignature?
@@ -246,8 +249,14 @@ struct MacHomeView: View {
         }) {
             switch homePresentationState {
             case .loading:
-                homeLoadingSkeleton
-                    .pmAppearFade(.contentAppear)
+                if model.hasCatalogReadFailed {
+                    LibraryReadFailedView { retryCatalogSnapshot() }
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                        .pmAppearFade(.contentAppear)
+                } else {
+                    homeLoadingSkeleton
+                        .pmAppearFade(.contentAppear)
+                }
             case .content:
                 resolvedDashboardContent(hasContent: true)
             case .empty:
@@ -277,7 +286,13 @@ struct MacHomeView: View {
     private func resolvedDashboardContent(hasContent: Bool) -> some View {
         if let freeformScheme = HomeFreeformWorkspace.decode(homeFreeformRawValue).activeFreeformScheme {
             if freeformScheme.showsClassicHero {
-                heroOrAlbumPick
+                MacHomeHeroOrAlbumPick(
+                    showAlbumPick: showAlbumPick,
+                    hasContent: hasContent,
+                    onShuffleLibrary: { playLibrary(shuffled: true) }
+                ) {
+                    heroSection
+                }
             }
             HomeFreeformCanvasView(
                 scheme: freeformScheme,
@@ -299,13 +314,14 @@ struct MacHomeView: View {
         } else {
             // 每个区块自己淡入: 骨架换内容、推荐/电台这些异步算完才出现的区块都只动透明度。
             // 成对分支不做交叉淡入 —— 过渡期间新旧两块会同时占着这个 VStack 的位置。
-            heroOrAlbumPick
-            if showRadio,
-               player.isLiveRadio,
-               let currentStation = player.currentRadioStation {
-                radioNowPlayingStrip(currentStation)
-                    .pmAppearFade(.contentAppear)
+            MacHomeHeroOrAlbumPick(
+                showAlbumPick: showAlbumPick,
+                hasContent: hasContent,
+                onShuffleLibrary: { playLibrary(shuffled: true) }
+            ) {
+                heroSection
             }
+            MacHomeRadioNowPlayingStrip(showRadio: showRadio, onToggleRadio: toggleRadio)
             if !hasContent {
                 emptyState
                     .pmAppearFade(.contentAppear)
@@ -354,7 +370,7 @@ struct MacHomeView: View {
                     .pmAppearFade(.contentAppear)
             }
         case .recentlyAdded:
-            if hasContent, showRecentlyAdded, PlaybackSurfaceCountsModel.visibleAlbumCount(in: library) != 0 {
+            if hasContent, showRecentlyAdded, model.snapshot.albumCount > 0 {
                 recentlyAddedSection
                     .pmAppearFade(.contentAppear)
             }
@@ -766,10 +782,10 @@ struct MacHomeView: View {
         refreshDerivedFromCatalog(signature: signature, refresh: refresh, startedAt: startedAt)
     }
 
-    /// 从曲库目录读首页这几块(`MacHomeDashboardSnapshot.fromCatalog`);推荐先摆上一份(按 id 换成目录里的歌),再在目录建的特征表上
-    /// 算今天的(R2)。目录这会儿不可读时留着上一份,变回可读时重算;读失败时隔一会儿再读,不停在骨架上。
+    /// 从曲库目录读首页快照(`MacHomeDashboardSnapshot.fromCatalog`)，不物化整库数组；
+    /// 读失败时按 `MacHomeCatalogRetryPolicy.retryDelays` 退避重读，用尽后展示重试视图。
     private func refreshDerivedFromCatalog(signature: DerivedSignature, refresh: Int, startedAt: TimeInterval) {
-        let (diagnostics, startedCPU) = (model.diagnostics, CatalogRetry.cpuTime())
+        let diagnostics = model.diagnostics
         guard let reader = library.readableCatalogReader else {
             diagnostics.mark("refresh_skip", "refresh=\(refresh) reason=catalog_unreadable")
             diagnostics.refreshStage = "idle"
@@ -778,6 +794,8 @@ struct MacHomeView: View {
         let nonMusicSongIDs = library.nonMusicSongIDs
         let recentIDs = signature.recentSongIDs.filter { !nonMusicSongIDs.contains($0) }
         diagnostics.refreshStage = "catalog"
+        refreshCoordinator.retryTask?.cancel()
+        refreshCoordinator.retryTask = nil
         refreshCoordinator.computeTask = Task { @MainActor in
             var result: MacHomeDashboardSnapshot?
             do {
@@ -789,7 +807,17 @@ struct MacHomeView: View {
             if diagnostics.refreshSequence == refresh { diagnostics.refreshStage = "idle" }
             guard var snapshot = result else {
                 refreshCoordinator.computeTask = nil
-                refreshCoordinator.retry.failed(cost: CatalogRetry.cpuTime() - startedCPU) { refreshDerivedIfNeeded() }
+                model.catalogFailureCount += 1
+                if let delay = MacHomeCatalogRetryPolicy.nextRetryDelay(failureCount: model.catalogFailureCount) {
+                    model.hasCatalogReadFailed = false
+                    refreshCoordinator.retryTask = Task { @MainActor in
+                        try? await Task.sleep(for: delay)
+                        guard !Task.isCancelled else { return }
+                        refreshDerivedIfNeeded()
+                    }
+                } else {
+                    model.hasCatalogReadFailed = true
+                }
                 return
             }
             // 推荐先摆这次进程里上一份;一份都没有(这次启动没装模型)时取存着的上一次那组(UB)。
@@ -799,7 +827,8 @@ struct MacHomeView: View {
             }
             model.snapshot = snapshot
             model.isPrepared = true
-            refreshCoordinator.retry.succeeded()
+            model.catalogFailureCount = 0
+            model.hasCatalogReadFailed = false
             model.signature = signature
             model.recommendationSignature = signature
             diagnostics.mark("snapshot_ready", "refresh=\(refresh) source=catalog total_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - startedAt))")
@@ -813,42 +842,15 @@ struct MacHomeView: View {
         }
     }
 
+    private func retryCatalogSnapshot() {
+        refreshCoordinator.retryTask?.cancel()
+        refreshCoordinator.retryTask = nil
+        model.catalogFailureCount = 0
+        model.hasCatalogReadFailed = false
+        refreshDerivedIfNeeded()
+    }
+
     // MARK: - Hero
-
-    /// 主卡:有情景推荐专辑时换成推荐(与 iPhone、电视首页同源),否则仍是曲库叙事。
-    @ViewBuilder
-    private var heroOrAlbumPick: some View {
-        let picks = AlbumRecommendationService.shared
-        if showAlbumPick, hasContent,
-           let pick = picks.currentPick,
-           let album = library.visibleAlbum(id: pick.albumID),
-           let moment = picks.moment {
-            MacHomeAlbumPickHero(
-                pick: pick,
-                album: album,
-                moment: moment,
-                canShowAnother: picks.canShowAnother,
-                onPlay: { playAlbumPick(pick.albumID) },
-                onPlayNext: { player.insertNextInQueue(picks.songsInTrackOrder(albumID: pick.albumID, library: library)) },
-                onAddToQueue: { player.appendToQueue(picks.songsInTrackOrder(albumID: pick.albumID, library: library)) },
-                onAnother: { pmWithAnimation(.contentAppear) { picks.showAnother() } },
-                onDismiss: { pmWithAnimation(.contentAppear) { picks.dismiss(albumID: pick.albumID) } },
-                onShuffleLibrary: { playLibrary(shuffled: true) }
-            )
-            .pmAppearFade(.contentAppear)
-        } else {
-            heroSection
-                .pmAppearFade(.contentAppear)
-        }
-    }
-
-    /// 整张播放:按碟号、轨号的原曲序排队,随机先关掉。
-    private func playAlbumPick(_ albumID: String) {
-        let songs = AlbumRecommendationService.shared.songsInTrackOrder(albumID: albumID, library: library).skippingDisliked(library.dislikedSongIDs)
-        guard !songs.isEmpty else { return }
-        player.shuffleEnabled = false
-        Task { await player.play(queue: songs, startingAt: 0, recentItem: .init(kind: .album, entityID: albumID)) }
-    }
 
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: Date())
@@ -860,13 +862,25 @@ struct MacHomeView: View {
         }
     }
 
+    @MainActor
+    private static let heroCountFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter
+    }()
+
+    @MainActor
+    static func formatHeroSongCount(_ count: Int, locale: Locale = .autoupdatingCurrent) -> String {
+        if heroCountFormatter.locale != locale {
+            heroCountFormatter.locale = locale
+        }
+        return heroCountFormatter.string(from: NSNumber(value: count)) ?? "\(count)"
+    }
+
     /// "今晚, 你的资料库里藏着 11,248 个故事" 这样的动态叙事。
     /// 1.6 重设计后用它替代静态 "Primuse", 把首页从"应用展示页"变成"用户专属仪表盘"。
     private var heroNarrative: String {
-        let count = model.snapshot.songCount
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        let formatted = formatter.string(from: NSNumber(value: count)) ?? "\(count)"
+        let formatted = Self.formatHeroSongCount(model.snapshot.songCount)
         let key: String
         let hour = Calendar.current.component(.hour, from: Date())
         switch hour {
@@ -961,80 +975,6 @@ struct MacHomeView: View {
                 }
                 Spacer(minLength: 0)
             }
-        }
-    }
-
-    /// Playing radio is contextual, so promote only the active station beneath
-    /// the hero instead of letting the complete station library dominate the
-    /// top of Home. The full shelf remains lower with the other recent content.
-    private func radioNowPlayingStrip(_ station: RadioStation) -> some View {
-        let isActive = player.isPlaying || player.isLoading
-
-        return HStack(spacing: PMSpace.m14) {
-            PMScrollingButton {
-                NotificationCenter.default.post(name: .primuseSelectRadio, object: nil)
-            } label: {
-                HStack(spacing: PMSpace.m14) {
-                    RadioStationArtworkContent(station: station, decodeSize: 54)
-                        .frame(width: 54, height: 54)
-                        .clipShape(RoundedRectangle(cornerRadius: PMRadius.m10, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(isActive ? Color.red : PMColor.textFaint)
-                                .frame(width: 6, height: 6)
-                            Text("radio_live")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(isActive ? PMColor.brand : PMColor.textMuted)
-                        }
-
-                        Text(station.name)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(PMColor.text)
-                            .lineLimit(1)
-
-                        Text(player.radioMetadataTitle ?? station.playbackSubtitle)
-                            .font(PMFont.caption)
-                            .foregroundStyle(PMColor.textMuted)
-                            .lineLimit(1)
-                    }
-                }
-                .contentShape(.rect)
-            }
-
-            Spacer(minLength: PMSpace.m)
-
-            PMScrollingButton {
-                NotificationCenter.default.post(name: .primuseSelectRadio, object: nil)
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(PMColor.textMuted)
-                    .frame(width: 30, height: 30)
-                    .background(PMColor.glassBtn, in: Circle())
-            }
-            .pmScrollingHelp(Text("home_section_view_all"))
-            .accessibilityLabel(Text("home_section_view_all"))
-
-            PMScrollingButton {
-                toggleRadio(station)
-            } label: {
-                Image(systemName: isActive ? "pause.fill" : "play.fill")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(PMColor.brand, in: Circle())
-            }
-            .pmScrollingHelp(Text(isActive ? "pause" : "play"))
-            .accessibilityLabel(Text(isActive ? "pause" : "play"))
-        }
-        .padding(PMSpace.m14)
-        .pmCard(cornerRadius: PMRadius.l14, overOpaqueBackground: true)
-        .overlay {
-            RoundedRectangle(cornerRadius: PMRadius.l14, style: .continuous)
-                .strokeBorder(PMColor.brand.opacity(0.35), lineWidth: 1)
         }
     }
 
@@ -1201,62 +1141,6 @@ struct MacHomeView: View {
         MacHomeSourceStatusCard()
     }
 
-    /// 当前正在扫描的源 (含其 sourceID 对应的 MusicSource) —— scanStates 的 key 才是
-    /// sourceID, .values 拿不到, 所以这里遍历配对。
-    private var activeScanEntry: (source: MusicSource, state: ScanService.ScanState)? {
-        for (id, state) in scanService.scanStates where state.isScanning || state.canResume {
-            if let src = sourcesStore.sources.first(where: { $0.id == id }) {
-                return (src, state)
-            }
-        }
-        return nil
-    }
-
-    /// 设计稿的「源任务」进度块: 源名 · 阶段 + 当前文件 + 带百分比的进度条。
-    private func sourceTaskBox(title: String, phase: String, detail: String,
-                               progress: Double, indeterminate: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Circle().fill(PMColor.brand).frame(width: 6, height: 6)
-                Text(verbatim: title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                    .lineLimit(1)
-                Text(verbatim: "· \(phase)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            if !detail.isEmpty {
-                Text(verbatim: detail)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textFaint)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            HStack(spacing: 8) {
-                if indeterminate {
-                    ProgressView().controlSize(.small)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    taskProgressBar(progress)
-                    Text(verbatim: "\((min(max(progress, 0), 1) * 100).finiteInt())%")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(PMColor.textMuted)
-                        .monospacedDigit()
-                        .frame(width: 36, alignment: .trailing)
-                }
-            }
-        }
-        .padding(10)
-        .background(PMColor.bgDeep.opacity(0.35), in: .rect(cornerRadius: 9))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-        }
-    }
-
     private func homeCard<C: View>(title: LocalizedStringKey, spec: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: PMSpace.m14) {
             HStack {
@@ -1328,55 +1212,10 @@ struct MacHomeView: View {
         }
     }
 
-    private func scanProgressBar(_ scan: ScanService.ScanState) -> some View {
-        let pct = scan.totalCount > 0 ? min(scan.progress, 1) : 0
-        return taskProgressBar(pct)
-    }
-
-    private func taskProgressBar(_ pct: Double) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(PMColor.divider)
-                Capsule().fill(PMColor.brand).frame(width: geo.size.width * min(max(pct, 0), 1))
-            }
-        }
-        .frame(height: 5)
-    }
-
     // MARK: - Pipeline
 
     private var pipelineSection: some View {
         MacHomePipelineSection(hasContent: hasContent)
-    }
-
-    private func pipelineNode(_ icon: String, _ title: String,
-                              statusText: String, isActive: Bool) -> some View {
-        VStack(alignment: .center, spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(PMColor.brand)
-                .frame(width: 52, height: 52)
-                .background(
-                    (isActive ? PMColor.brand.opacity(0.18) : PMColor.brand.opacity(0.10)),
-                    in: .rect(cornerRadius: 12, style: .continuous)
-                )
-            Text(verbatim: title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-                .lineLimit(1)
-            Text(statusText)
-                .font(.system(size: 11))
-                .foregroundStyle(PMColor.textFaint)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private func pipelineConnector(isActive: Bool) -> some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(isActive ? PMColor.text.opacity(0.6) : PMColor.textFaint.opacity(0.4))
-            .padding(.horizontal, 6)
     }
 
     // MARK: - Recommendations
@@ -1398,7 +1237,7 @@ struct MacHomeView: View {
 
     private var recentlyAddedSection: some View {
         VStack(alignment: .leading, spacing: PMSpace.m) {
-            sectionHeader(title: LocalizedStringKey(HomeDiscoveryText.string("recent_albums")),
+            sectionHeader(title: Text(verbatim: HomeDiscoveryText.string("recent_albums")),
                           subtitle: "home_recently_added_subtitle",
                           destination: .recentlyAdded,
                           onPlay: { playRecentlyAdded(shuffled: false) })
@@ -1452,7 +1291,7 @@ struct MacHomeView: View {
 
     private var artistsSection: some View {
         VStack(alignment: .leading, spacing: PMSpace.m) {
-            sectionHeader(title: "tab_artists",
+            sectionHeader(title: Text("tab_artists"),
                           subtitle: "home_artists_subtitle",
                           destination: .artists)
 
@@ -1514,7 +1353,7 @@ struct MacHomeView: View {
     }
 
     private func sectionHeader(
-        title: LocalizedStringKey,
+        title: Text,
         subtitle: LocalizedStringKey?,
         destination: HomeSectionDestination? = nil,
         onPlay: (() -> Void)? = nil
@@ -1525,7 +1364,7 @@ struct MacHomeView: View {
                     if PMScrollingControls.usesButtons {
                         Menu {
                             Toggle("home_show_preview_albums", isOn: $showsExternalAlbums)
-                        } label: { Text(title) }
+                        } label: { title }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         .accessibilityIdentifier("home.recentAlbums.options")
@@ -1538,12 +1377,12 @@ struct MacHomeView: View {
                                     action: { showsExternalAlbums.toggle() }
                                 )
                             ])
-                        } label: { Text(title) }
+                        } label: { title }
                         .fixedSize()
                         .accessibilityIdentifier("home.recentAlbums.options")
                     }
                 } else {
-                    Text(title)
+                    title
                 }
             }
             .font(.system(size: 17, weight: .semibold))
@@ -1621,7 +1460,7 @@ struct MacHomeView: View {
         VStack(spacing: 0) {
             MacHomeCollectionHeader(
                 eyebrow: "library_title",
-                title: "tab_artists",
+                title: Text("tab_artists"),
                 detail: LibraryCountText.artists(model.snapshot.artistCount),
                 onBack: onBack
             )
@@ -1668,28 +1507,6 @@ struct MacHomeView: View {
         }
         .frame(maxWidth: .infinity)
     }
-
-    // MARK: - Derived
-
-    private var activeScans: [ScanService.ScanState] {
-        scanService.scanStates.values.filter { $0.isScanning || $0.canResume }
-    }
-
-    /// "扫描中" = 文件扫描任务 + 正在进行的元数据刮削 (扫描标签)。
-    private var activeTaskCount: Int {
-        activeScans.count
-            + (scraperService.isScraping ? 1 : 0)
-            + ((backfill.isRunning || backfill.hasPendingWork) ? 1 : 0)
-    }
-
-    /// 刮削进行中的状态文案: "已处理/总数 · 当前歌曲" (当前曲名拿得到才拼)。
-    private var scrapingStatusText: String {
-        let counts = "\(scraperService.processedCount)/\(scraperService.totalCount)"
-        let title = scraperService.currentSongTitle
-        return title.isEmpty ? counts : "\(counts) · \(title)"
-    }
-
-    private var enabledSourcesCount: Int { sourcesStore.sources.filter(\.isEnabled).count }
 
     // MARK: - Actions
 
@@ -1768,7 +1585,7 @@ private struct MacHomeSourceStatusCard: View {
             PMScrollingButton { Task { await backfill.retryFailed() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.clockwise").foregroundStyle(PMColor.bad)
-                    Text(String(format: String(localized: "backfill_retry_failed"), backfill.failedCount))
+                    Text(verbatim: String(format: String(localized: "backfill_retry_failed"), backfill.failedCount))
                         .font(.system(size: 12))
                         .foregroundStyle(PMColor.textMuted)
                 }
@@ -1953,7 +1770,7 @@ private struct MacHomePipelineSection: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(PMColor.text)
                 .lineLimit(1)
-            Text(statusText)
+            Text(verbatim: statusText)
                 .font(.system(size: 11))
                 .foregroundStyle(PMColor.textFaint)
                 .lineLimit(1)
@@ -1966,55 +1783,6 @@ private struct MacHomePipelineSection: View {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(isActive ? PMColor.text.opacity(0.6) : PMColor.textFaint.opacity(0.4))
             .padding(.horizontal, 6)
-    }
-}
-
-private struct MacWindowSafeClickArea: NSViewRepresentable {
-    var action: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(action: action)
-    }
-
-    func makeNSView(context: Context) -> NSButton {
-        let button = WindowSafeNSButton()
-        button.target = context.coordinator
-        button.action = #selector(Coordinator.performClick)
-        button.title = ""
-        button.isBordered = false
-        button.setButtonType(.momentaryChange)
-        button.bezelStyle = .regularSquare
-        button.wantsLayer = true
-        button.layer?.backgroundColor = NSColor.clear.cgColor
-        return button
-    }
-
-    func updateNSView(_ nsView: NSButton, context: Context) {
-        context.coordinator.action = action
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 1, height: proposal.height ?? 1)
-    }
-
-    final class Coordinator: NSObject {
-        var action: () -> Void
-
-        init(action: @escaping () -> Void) {
-            self.action = action
-        }
-
-        @objc func performClick() {
-            action()
-        }
-    }
-}
-
-private final class WindowSafeNSButton: NSButton {
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        true
     }
 }
 
@@ -2063,6 +1831,8 @@ private struct MacHomeBooksStrip: View {
                     }
                     .padding(.vertical, 4)
                 }
+                .pmForceHideScrollers()
+                .pmEnableHorizontalDragScroll()
             }
             .pmAppearFade(.contentAppear)
         }
@@ -2160,6 +1930,107 @@ enum MacHomeBookText {
             parts.append(author)
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// macOS 有声书架页排序方式（与 `Binding(snapshot:set:)` 配合供系统菜单选择器安全读取）。
+enum SpokenWordShelfSortOrder: String, CaseIterable, Sendable {
+    case custom
+    case recent
+    case title
+    case author
+
+    static let storageKey = "spokenWord.shelf.sortOrder.v1"
+
+    static func resolved(_ rawValue: String) -> Self {
+        Self(rawValue: rawValue) ?? .custom
+    }
+
+    var titleKey: String {
+        switch self {
+        case .custom: "home_spotlight_order_custom"
+        case .recent: "home_spotlight_order_recent"
+        case .title: "sort_title"
+        case .author: "player_preview_sample_author"
+        }
+    }
+
+    var label: String {
+        String(localized: String.LocalizationValue(titleKey))
+    }
+
+    func sort(_ entries: [SpokenWordLibrarySnapshot.Entry]) -> [SpokenWordLibrarySnapshot.Entry] {
+        sortItems(
+            entries,
+            title: { $0.book.title },
+            author: { $0.book.author },
+            lastListenedAt: { $0.book.lastListenedAt }
+        )
+    }
+
+    func sortItems<Item>(
+        _ items: [Item],
+        title: (Item) -> String,
+        author: (Item) -> String?,
+        lastListenedAt: (Item) -> Date?
+    ) -> [Item] {
+        guard self != .custom, items.count > 1 else { return items }
+        let indexed = Array(items.enumerated())
+        switch self {
+        case .custom:
+            return items
+        case .recent:
+            return indexed.sorted { lhs, rhs in
+                switch (lastListenedAt(lhs.element), lastListenedAt(rhs.element)) {
+                case let (l?, r?): return l != r ? l > r : lhs.offset < rhs.offset
+                case (.some, nil): return true
+                case (nil, .some): return false
+                case (nil, nil): return lhs.offset < rhs.offset
+                }
+            }.map(\.element)
+        case .title:
+            return indexed.sorted { lhs, rhs in
+                let cmp = title(lhs.element).localizedStandardCompare(title(rhs.element))
+                return cmp == .orderedSame ? lhs.offset < rhs.offset : cmp == .orderedAscending
+            }.map(\.element)
+        case .author:
+            return indexed.sorted { lhs, rhs in
+                let lAuthor = (author(lhs.element) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let rAuthor = (author(rhs.element) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if lAuthor.isEmpty != rAuthor.isEmpty { return !lAuthor.isEmpty }
+                let cmp = lAuthor.localizedStandardCompare(rAuthor)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                let titleCmp = title(lhs.element).localizedStandardCompare(title(rhs.element))
+                return titleCmp == .orderedSame ? lhs.offset < rhs.offset : titleCmp == .orderedAscending
+            }.map(\.element)
+        }
+    }
+}
+
+struct SpokenWordMacSortMenu: View {
+    @Binding var rawValue: String
+
+    var body: some View {
+        let current = SpokenWordShelfSortOrder.resolved(rawValue)
+        Menu {
+            Picker(
+                "sort_by",
+                selection: Binding(snapshot: current, set: { rawValue = $0.rawValue })
+            ) {
+                ForEach(SpokenWordShelfSortOrder.allCases, id: \.self) { order in
+                    Text(LocalizedStringKey(order.titleKey)).tag(order)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            MacControlMenuLabel(verbatim: current.label, systemImage: "arrow.up.arrow.down")
+        }
+        .macControlMenuStyle()
+        .macControlTier(.toolbar)
+        .help(Text("sort_by"))
+        .accessibilityLabel(Text("sort_by"))
+        .accessibilityIdentifier("spokenWord.shelf.sort")
     }
 }
 #endif

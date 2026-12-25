@@ -988,7 +988,7 @@ struct PlaylistListView: View {
 
     private var macBrowseBody: some View {
         let sections = pageSections
-        return ScrollView(.vertical, showsIndicators: false) {
+        return ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 18) {
                 macPageHeader
 
@@ -1466,138 +1466,6 @@ struct PlaylistListView: View {
         SiriMediaInteractionDonor.donate(.playlist(id: playlist.id), shuffled: shuffled)
     }
 }
-
-#if os(macOS)
-struct MacNewPlaylistSheet: View {
-    @Binding var name: String
-    @Binding var description: String
-    var onCancel: () -> Void
-    var onCreate: (String) -> Void
-
-    private var canCreate: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("new_playlist")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                }
-                Spacer()
-                Button(action: onCancel) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(PMColor.textMuted)
-                        .frame(width: 26, height: 26)
-                        .background(PMColor.glassBtn, in: .circle)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
-            VStack(alignment: .center, spacing: 16) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(PMColor.rowHover)
-                    .frame(width: 120, height: 120)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(PMColor.dividerStrong, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                    }
-                    .overlay {
-                        VStack(spacing: 6) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 22, weight: .medium))
-                            Text("playlist_drop_cover")
-                                .font(.system(size: 10.5))
-                            Text("playlist_use_first_song_cover")
-                                .font(.system(size: 9))
-                                .opacity(0.70)
-                        }
-                        .foregroundStyle(PMColor.textFaint)
-                    }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("smart_playlist_name")
-                        .font(.system(size: 11))
-                        .foregroundStyle(PMColor.textMuted)
-                    TextField("", text: $name, prompt: Text("playlist_name_example"))
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(PMColor.text)
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                        .background(PMColor.bgElev, in: .rect(cornerRadius: 8))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(PMColor.brand, lineWidth: 1.5)
-                        }
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("playlist_description_optional")
-                        .font(.system(size: 11))
-                        .foregroundStyle(PMColor.textMuted)
-                    TextEditor(text: $description)
-                        .font(.system(size: 12))
-                        .scrollContentBackground(.hidden)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .frame(height: 64)
-                        .background(PMColor.bgElev, in: .rect(cornerRadius: 8))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(PMColor.dividerStrong, lineWidth: 0.5)
-                        }
-                }
-            }
-            .padding(20)
-
-            Spacer(minLength: 0)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-            HStack {
-                Spacer()
-                Button("cancel", action: onCancel)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(PMColor.text)
-                    .padding(.horizontal, 14)
-                    .frame(height: 28)
-                    .background(PMColor.glassBtn, in: .rect(cornerRadius: 6))
-                Button("create") {
-                    onCreate(name.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(height: 28)
-                .background(canCreate ? PMColor.brand : PMColor.textFaint, in: .rect(cornerRadius: 6))
-                .disabled(!canCreate)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-        }
-        .frame(width: 420, height: 460)
-        .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.ultraThinMaterial)
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(PMColor.bg.opacity(0.86))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-        }
-    }
-}
-#endif
 
 // MARK: - Playlist List Sort
 

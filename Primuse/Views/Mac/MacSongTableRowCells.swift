@@ -234,6 +234,12 @@ final class MacSongLikedCellView: NSTableCellView {
 
 @MainActor
 final class MacSongLinkTextCellView: NSTableCellView {
+    struct Segment {
+        let title: String
+        let accessibilityIdentifier: String?
+        let onOpen: (@MainActor () -> Void)?
+    }
+
     private struct WidthKey: Hashable {
         let text: String
         let fontSize: CGFloat
@@ -252,43 +258,62 @@ final class MacSongLinkTextCellView: NSTableCellView {
     }
 
     private let button = NSButton()
-    private var onOpen: (@MainActor () -> Void)?
-    private var displayText = ""
-    private var displayFont: NSFont = .systemFont(ofSize: 12.5)
-    private var measuredTextWidth: CGFloat = 0
-    private var isInteractive = false
-    private var isHovered = false
-    private var hoverTrackingArea: NSTrackingArea?
+    var extraButtons: [NSButton] = []
+    var separatorFields: [NSTextField] = []
+    var segments: [Segment] = []
+    var measuredSegmentWidths: [CGFloat] = []
+    var separatorText = " · "
+    var measuredSeparatorWidth: CGFloat = 0
+    var displayFont: NSFont = .systemFont(ofSize: 12.5)
+    var helpText: String?
+    var hoveredSegmentIndex: Int?
+    var segmentTrackingAreas: [NSTrackingArea] = []
+
+    var primaryButton: NSButton { button }
+
+    var interactiveButtons: [NSButton] {
+        ([button] + extraButtons).prefix(segments.count).enumerated().compactMap { index, btn in
+            !btn.isHidden && segments[index].onOpen != nil ? btn : nil
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        button.isBordered = false
-        button.bezelStyle = .inline
-        button.alignment = .left
-        button.lineBreakMode = .byTruncatingTail
-        button.focusRingType = .none
-        button.target = self
-        button.action = #selector(handleClick(_:))
+        configureChipButton(button, tag: 0)
         addSubview(button)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private static func measuredWidth(for text: String, font: NSFont) -> CGFloat {
+    func configureChipButton(_ btn: NSButton, tag: Int) {
+        btn.tag = tag
+        btn.isBordered = false
+        btn.bezelStyle = .inline
+        btn.alignment = .left
+        btn.lineBreakMode = .byTruncatingTail
+        btn.focusRingType = .none
+        btn.target = self
+        btn.action = #selector(handleClick(_:))
+    }
+
+    static func measuredWidth(for text: String, font: NSFont, extra: CGFloat = 4) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let key = WidthKey(text: text, fontSize: font.pointSize)
-        if let cached = textWidthCache[key] { return cached }
+        if let cached = textWidthCache[key] { return cached + (extra - 4) }
         let width = ceil((text as NSString).size(withAttributes: [.font: font]).width) + 4
         if textWidthCache.count >= 512 { textWidthCache.removeAll(keepingCapacity: true) }
         textWidthCache[key] = width
-        return width
+        return width + (extra - 4)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        onOpen = nil
-        isInteractive = false
-        isHovered = false
+        segments = []
+        measuredSegmentWidths = []
+        hoveredSegmentIndex = nil
+        helpText = nil
+        for btn in extraButtons { btn.isHidden = true }
+        for sep in separatorFields { sep.isHidden = true }
     }
 
     func configure(
@@ -298,101 +323,48 @@ final class MacSongLinkTextCellView: NSTableCellView {
         accessibilityIdentifier: String?,
         onOpen: (@MainActor () -> Void)?
     ) {
-        let textChanged = displayText != text || displayFont.pointSize != font.pointSize
-        let interactiveChanged = isInteractive != (onOpen != nil)
-        displayText = text
-        displayFont = font
-        if textChanged {
-            measuredTextWidth = Self.measuredWidth(for: text, font: font)
-        }
-        self.onOpen = onOpen
-        isInteractive = onOpen != nil
-        if !isInteractive { isHovered = false }
-        button.toolTip = isInteractive ? help : nil
-        button.setAccessibilityLabel(text)
-        button.setAccessibilityHelp(isInteractive ? help : nil)
-        button.setAccessibilityIdentifier(accessibilityIdentifier)
-        applyAttributedTitle()
-        if interactiveChanged { updateTrackingAreas() }
-        needsLayout = true
+        configure(
+            segments: [Segment(title: text, accessibilityIdentifier: accessibilityIdentifier, onOpen: onOpen)],
+            separator: " · ",
+            font: font,
+            help: help
+        )
     }
 
-    private func applyAttributedTitle() {
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        style.alignment = .left
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: displayFont,
-            .foregroundColor: NSColor(isInteractive && isHovered ? PMColor.text : PMColor.textMuted),
-            .paragraphStyle: style,
-        ]
-        if isInteractive && isHovered {
-            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
-        }
-        button.attributedTitle = NSAttributedString(string: displayText, attributes: attrs)
-    }
-
-    @objc private func handleClick(_ sender: Any?) {
-        guard isInteractive, !Self.hasBypassModifiers(modifierFlagsProvider()) else { return }
-        onOpen?()
+    @objc func handleClick(_ sender: NSButton) {
+        let index = sender.tag
+        guard index >= 0, index < segments.count,
+              let onOpen = segments[index].onOpen,
+              !Self.hasBypassModifiers(modifierFlagsProvider()) else { return }
+        onOpen()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard isInteractive, !Self.hasBypassModifiers(modifierFlagsProvider()) else { return nil }
-        let local = convert(point, from: superview)
-        return button.frame.contains(local) ? button : nil
+        hitTestSegmentButton(point)
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let hoverTrackingArea {
-            removeTrackingArea(hoverTrackingArea)
-            self.hoverTrackingArea = nil
-        }
-        guard isInteractive else { return }
-        let area = NSTrackingArea(
-            rect: button.frame,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .cursorUpdate],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
+        rebuildSegmentTrackingAreas()
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if isInteractive && !Self.hasBypassModifiers(modifierFlagsProvider()) {
-            NSCursor.pointingHand.set()
-        } else {
-            super.cursorUpdate(with: event)
-        }
+        if !updateSegmentCursor(with: event) { super.cursorUpdate(with: event) }
     }
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        guard isInteractive, !Self.hasBypassModifiers(modifierFlagsProvider()) else { return }
-        isHovered = true
-        applyAttributedTitle()
-        NSCursor.pointingHand.set()
+        handleSegmentMouseEntered(with: event)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        guard isHovered else { return }
-        isHovered = false
-        applyAttributedTitle()
-        NSCursor.arrow.set()
+        handleSegmentMouseExited(with: event)
     }
 
     override func layout() {
         super.layout()
-        let width = min(bounds.width, measuredTextWidth)
-        let height: CGFloat = 18
-        let nextFrame = NSRect(x: 0, y: (bounds.height - height) / 2, width: width, height: height)
-        if button.frame != nextFrame {
-            button.frame = nextFrame
-            updateTrackingAreas()
-        }
+        layoutSegments()
     }
 }
 
@@ -486,6 +458,7 @@ struct MacSongTableRowCells: View, Equatable {
     /// 标了「不喜欢」:标题与封面压暗,标题后面带一枚标记(#584)。不挪位置。
     var disliked = false
     let plays: Int
+    var rating: Int? = nil
     let artistName: String?
     let sourceName: String?
     let sourceDotColor: Color?
@@ -604,10 +577,7 @@ struct MacSongTableRowCells: View, Equatable {
                 .foregroundStyle(PMColor.textMuted)
                 .lineLimit(1)
         case .rating:
-            Text(verbatim: "—")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(PMColor.textFaint)
-                .lineLimit(1)
+            MacSongTableRatingCell(song: song, overrideRating: rating)
         case .dateAdded:
             // 资料库外补上的那首没加进过资料库:服务器给了入库日期就写它(资料库里服务器的歌也是这个日期),
             // 没给时写「—」,不拿现取的那一刻充数。

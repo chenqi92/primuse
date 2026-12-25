@@ -32,7 +32,8 @@ struct PlaylistDetailView: View {
     /// 歌曲表手工分窗：页面滚到的首行 (按 SongListScrollWindow.rowStride 取整) 和表格行在页面里的起点。
     @State private var macTableFirstVisibleRow = 0
     @State private var macTableRowsTop: CGFloat = 0
-    @State private var macTableRowsCache = MacTableRowsCache()
+    @State private var macTableRowsCache = MacPlaylistTableRowsCache()
+    @State private var macRatingSortOrder: MacSongRatingSortOrder? = nil
     /// 歌曲右键菜单里的刮削数据、编辑标签、编辑歌词、重新读取文件标签，交给 `macSongActionHost`。
     @State private var macSongAction: SongRowActionRequest?
     #endif
@@ -91,6 +92,7 @@ struct PlaylistDetailView: View {
     /// (镜像 `effectiveOfflineOnly`):闭包 `Binding` 在 iOS 18 导航栏里会反复失效,卡住主线程(#400)。
     @State private var showsOfflineOnly = false
     @State private var offlineOnlyMenuValue = false
+    @State private var offlineFilterRevision: UInt64 = 0
     // crash-pattern: allow song-id-collection-property 这张歌单里离线能放的歌,以歌单长度为界
     @State private var offlineSongIDs: Set<String>? = nil
     #if os(iOS)
@@ -194,6 +196,16 @@ struct PlaylistDetailView: View {
 
     /// 播放、入队、下载和导出沿用显示顺序。「我喜欢」默认最新添加在前，其他歌单默认保持歌单顺序。
     var songs: [Song] {
+        #if os(macOS)
+        if let ratingOrder = macRatingSortOrder {
+            return MacSongRatingLookup.sortSongs(
+                storedSongs,
+                ratings: MacSongRatingLookup.ratingsByID(in: library),
+                order: ratingOrder,
+                pinned: library.pinnedSongIDs(forPlaylist: playlist.id)
+            )
+        }
+        #endif
         guard let order = displaySortOrder else { return storedSongs }
         let usesPlayCounts = order.criterion == .playCount
         let key = PlaylistSortedSongsCache.Key(
@@ -212,8 +224,15 @@ struct PlaylistDetailView: View {
     /// 整张歌单的行: 歌单顺序下置灰的占位留在原位; 选了别的排序时它们没有可比的
     /// 值, 统一排到最后。按加入先后排时占位也有自己的先后, 跟着整张一起倒, 置顶的仍在最上面。
     var orderedEntries: [MusicLibrary.PlaylistEntry] {
-        guard displaySortOrder != nil else { return playlistEntries }
-        if let newestFirst = addedOrderNewestFirst {
+        #if os(macOS)
+        let hasCustomOrder = displaySortOrder != nil || macRatingSortOrder != nil
+        let usesAddedOrder = macRatingSortOrder == nil
+        #else
+        let hasCustomOrder = displaySortOrder != nil
+        let usesAddedOrder = true
+        #endif
+        guard hasCustomOrder else { return playlistEntries }
+        if usesAddedOrder, let newestFirst = addedOrderNewestFirst {
             let entries = playlistEntries
             guard newestFirst else { return entries }
             return PlaylistPinnedSongsPolicy.pinnedFirst(
@@ -242,7 +261,10 @@ struct PlaylistDetailView: View {
 
     private func refreshOfflineSongIDs() async {
         guard effectiveOfflineOnly else {
-            offlineSongIDs = nil
+            if offlineSongIDs != nil {
+                offlineSongIDs = nil
+                offlineFilterRevision &+= 1
+            }
             return
         }
         let localSourceIDs = SourceManager.localDeviceSourceIDs(in: sourcesStore.sources)
@@ -251,7 +273,10 @@ struct PlaylistDetailView: View {
             localSourceIDs: localSourceIDs
         )
         guard !Task.isCancelled else { return }
-        offlineSongIDs = resolved
+        if offlineSongIDs != resolved {
+            offlineSongIDs = resolved
+            offlineFilterRevision &+= 1
+        }
     }
 
     /// 列表里的行: 在歌单里找歌或开启离线筛选时只留命中的, 顺序不变。
@@ -335,9 +360,17 @@ struct PlaylistDetailView: View {
     @ViewBuilder
     private var sortMenuOptions: some View {
         Button {
+            #if os(macOS)
+            macRatingSortOrder = nil
+            #endif
             displaySortRawValue = ""
         } label: {
-            if displaySortOrder == nil {
+            #if os(macOS)
+            let isPlaylistOrder = displaySortOrder == nil && macRatingSortOrder == nil
+            #else
+            let isPlaylistOrder = displaySortOrder == nil
+            #endif
+            if isPlaylistOrder {
                 // 当前排序与升降序只靠图标表达；macOS 27 起菜单默认隐藏图标。
                 Label("playlist_order_title", systemImage: "checkmark")
                     .labelStyle(.titleAndIcon)
@@ -379,6 +412,9 @@ struct PlaylistDetailView: View {
     }
 
     private func selectSort(_ criterion: LibrarySongSortCriterion) {
+        #if os(macOS)
+        macRatingSortOrder = nil
+        #endif
         if let order = displaySortOrder {
             displaySortRawValue = order.selecting(criterion).rawValue
         } else {
@@ -388,6 +424,11 @@ struct PlaylistDetailView: View {
 
     /// 工具条按钮上显示当前排的是哪一项。
     private var sortMenuTitle: String {
+        #if os(macOS)
+        if macRatingSortOrder != nil {
+            return String(localized: "songs_column_rating")
+        }
+        #endif
         guard let order = displaySortOrder else {
             return String(localized: "playlist_order_title")
         }
@@ -1574,7 +1615,7 @@ struct PlaylistDetailView: View {
     private var macPlaylistDetail: some View {
         GeometryReader { geometry in
             let table = macTableRows()
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     MacLibraryHeader(
                         eyebrow: "server_share_kind_playlist",
@@ -1594,7 +1635,7 @@ struct PlaylistDetailView: View {
                         onShuffle: {
                             playAll(shuffled: true)
                         },
-                        moreMenu: playlistMoreMenu,
+                        makeMoreMenu: { playlistMoreMenu },
                         favorite: playlistFavorite
                     )
 
@@ -1619,7 +1660,7 @@ struct PlaylistDetailView: View {
                         // smart rule callout (放在 SmartPlaylistDetailView 里)。原来这里
                         // 给所有非 Liked/AM 歌单都套了一个 "reorder + 导出" 工具卡, 不在
                         // 设计稿里, 现在直接换成 toolbar (排序/导出/更多) 工具条。
-                        macPlaylistToolbar(filteredCount: findQuery != nil ? table.rows.count : nil)
+                        macPlaylistToolbar(filteredCount: (findQuery != nil || effectiveOfflineOnly) ? table.rows.count : nil)
 
                         if songs.isEmpty && pendingEntryCount == 0 {
                             playlistEmptyState
@@ -1629,6 +1670,14 @@ struct PlaylistDetailView: View {
                             ContentUnavailableView.search(text: findText)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 32)
+                        } else if table.rows.isEmpty, effectiveOfflineOnly {
+                            EmptyStateView(
+                                titleKey: "filter_offline_available",
+                                descriptionKey: "filter_offline_available_empty_desc",
+                                systemImage: "wifi.slash"
+                            )
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 32)
                         } else {
                             macSongTable(
                                 table,
@@ -1695,37 +1744,6 @@ struct PlaylistDetailView: View {
         return String(localized: "tab_playlists")
     }
 
-    @ViewBuilder
-    private var macPlaylistRuleCard: some View {
-        if playlist.id != MusicLibrary.likedSongsPlaylistID,
-           allowsManualMembership {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(PMColor.brand)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("tab_playlists")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text(verbatim: "\(LibraryCountText.songs(library.songCount(forPlaylist: playlist.id))) · \(String(localized: "playlist_reorder")) / M3U8 / JSON / CSV")
-                        .font(.system(size: 12))
-                        .foregroundStyle(PMColor.textMuted)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button { beginSongReordering() } label: {
-                    Text("playlist_reorder")
-                        .macControlChrome()
-                }
-                .buttonStyle(.plain)
-                .macControlTier(.toolbar)
-                .disabled(displayEntries.count < 2)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .pmGlass(cornerRadius: PMRadius.m10)
-        }
-    }
-
     /// 设计稿 PlaylistDetail: header(含"更多"菜单) 之下直接是一行 "歌曲" 小标题 +
     /// 曲目表, 不再单独放重排/导出工具条 —— 那些动作都收进了 header 的更多菜单。
     private func macPlaylistToolbar(filteredCount: Int?) -> some View {
@@ -1747,6 +1765,17 @@ struct PlaylistDetailView: View {
             }
             if !selection.isActive { playlistAddSongsButton }
             macFindField
+            MacControlIconButton(
+                systemImage: "wifi.slash",
+                help: "filter_offline_available",
+                style: effectiveOfflineOnly ? .selected : .glass
+            ) {
+                if !sourceManager.isGlobalOfflineMode {
+                    showsOfflineOnly.toggle()
+                }
+            }
+            .disabled(sourceManager.isGlobalOfflineMode)
+            .accessibilityIdentifier("playlistDetail.offlineOnly")
             Menu {
                 sortMenuOptions
             } label: {
@@ -1907,19 +1936,6 @@ struct PlaylistDetailView: View {
         ]))
     }
 
-    /// 歌曲与待匹配条目都按当前显示顺序编号。
-    private struct MacTableRow: Identifiable {
-        let entry: MusicLibrary.PlaylistEntry
-        let songIndex: Int
-        var id: String { entry.id }
-    }
-
-    private struct MacTableRows {
-        let rows: [MacTableRow]
-        let songCount: Int
-        let offsets: SongListScrollRowOffsets
-    }
-
     /// 行高固定, 歌曲表才能只建页面滚到的那一段 (见 macSongTable)。
     private static let macSongRowHeight: CGFloat = 44
     private static let macPendingRowHeight: CGFloat = 60
@@ -1933,44 +1949,23 @@ struct PlaylistDetailView: View {
         }
     }
 
-    /// 页面每滚过一段 (SongListScrollWindow.rowStride 行) 就重算一次页面; 整张表的行与
-    /// 行高偏移只随歌单内容、排序与找歌的字变, 几万首的歌单不必每次重建。
-    private final class MacTableRowsCache {
-        struct Key: Equatable {
-            let content: MusicLibrary.PlaylistContentVersion
-            let playlistID: String
-            let order: LibrarySongSortOrder?
-            let playCountsVersion: UInt64
-            let findText: String
-        }
-
-        private var key: Key?
-        private var rows: MacTableRows?
-
-        func rows(for key: Key, make: () -> MacTableRows) -> MacTableRows {
-            if key == self.key, let rows { return rows }
-            let made = make()
-            self.key = key
-            rows = made
-            return made
-        }
-    }
-
-    private func macTableRows() -> MacTableRows {
+    private func macTableRows() -> MacPlaylistTableRows {
         let order = displaySortOrder
-        let key = MacTableRowsCache.Key(
+        let key = MacPlaylistTableRowsCache.Key(
             content: library.playlistContentVersion, playlistID: playlist.id, order: order,
             playCountsVersion: order?.criterion == .playCount ? songPlays.revision : 0,
-            findText: findText
+            findText: findText, effectiveOfflineOnly: effectiveOfflineOnly,
+            offlineFilterRevision: offlineFilterRevision, ratingSortOrder: macRatingSortOrder,
+            reviewRevision: macRatingSortOrder != nil ? library.libraryReviewRevision : 0
         )
         return macTableRowsCache.rows(for: key, make: makeMacTableRows)
     }
 
-    private func makeMacTableRows() -> MacTableRows {
+    private func makeMacTableRows() -> MacPlaylistTableRows {
         let rows = displayEntries.enumerated().map { index, entry in
-            MacTableRow(entry: entry, songIndex: index)
+            MacPlaylistTableRow(entry: entry, songIndex: index)
         }
-        return MacTableRows(
+        return MacPlaylistTableRows(
             rows: rows,
             songCount: rows.count,
             offsets: SongListScrollRowOffsets(
@@ -1982,8 +1977,9 @@ struct PlaylistDetailView: View {
     /// 横向可滚的表格放在纵向滚动的页面里, 里面不能用 LazyVStack: 横向 ScrollView 给不了它
     /// 有限的高度, 每次布局都要把整张歌单逐行估一遍高度, 「我喜欢」这种上千首的歌单一点进去
     /// 主线程就卡死。这里按页面的滚动位置只建可见的一段行, 上下用占位撑出整张表的高度。
-    private func macSongTable(_ table: MacTableRows, viewportWidth: CGFloat, viewportHeight: CGFloat) -> some View {
+    private func macSongTable(_ table: MacPlaylistTableRows, viewportWidth: CGFloat, viewportHeight: CGFloat) -> some View {
         let playCounts = songPlays.counts
+        let ratings = tableLayout.activeColumns.contains(.rating) ? MacSongRatingLookup.ratingsByID(in: library) : [:]
         // 置顶的歌给「取消置顶」, 其余给「置顶」; 镜像与文件夹歌单都没有。
         let pinned = pinnedSongIDSet
         let indexColumnWidth = MacOrdinalColumn.width(
@@ -2003,7 +1999,9 @@ struct PlaylistDetailView: View {
                         layout: tableLayout, ordinalWidth: indexColumnWidth,
                         isSelectionActive: selection.isActive, sortOrder: displaySortOrder,
                         sortableCriteria: Set(Self.sortCriteria),
-                        onSort: selectSort
+                        onSort: selectSort,
+                        ratingSortOrder: macRatingSortOrder,
+                        onSortByRating: { macRatingSortOrder = macRatingSortOrder?.toggled ?? .descending }
                     )
                     .padding(.horizontal, MacSongTableLayout.horizontalPadding)
                     .padding(.vertical, 8)
@@ -2026,6 +2024,7 @@ struct PlaylistDetailView: View {
                                     index: row.songIndex,
                                     indexColumnWidth: indexColumnWidth,
                                     playCount: playCounts[song.id, default: 0],
+                                    rating: MacSongRatingLookup.rating(for: song, in: library, cached: ratings),
                                     isPinned: rowPinned
                                 )
                                     .songLocationRow(song.id)
@@ -2039,7 +2038,18 @@ struct PlaylistDetailView: View {
                                     .contextMenu {
                                         // 菜单里读曲库、离线状态、多选状态：放进小视图，建行时不读。
                                         SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
-                                            macSongContextMenu(for: song, isPinned: rowPinned)
+                                            MacSongContextMenuContent(
+                                                song: song,
+                                                selection: selection,
+                                                onPlay: { playSong($0) },
+                                                onPerformAction: { macSongAction = SongRowActionRequest(song: $0, action: $1) },
+                                                pinState: rowPinned,
+                                                onTogglePin: { target, shouldPin in
+                                                    if shouldPin { pinSongs([target.id]) } else { unpinSongs([target.id]) }
+                                                },
+                                                onRemoveFromPlaylist: canRemove(library.song(id: song.id) ?? song)
+                                                    ? { removeSongs([$0]) } : nil
+                                            )
                                         }
                                     }
                             case .pending(let pending):
@@ -2086,6 +2096,7 @@ struct PlaylistDetailView: View {
         index: Int,
         indexColumnWidth: CGFloat,
         playCount: Int,
+        rating: Int?,
         isPinned: Bool?
     ) -> some View {
         let isCurrent = player.currentSong?.id == song.id
@@ -2105,12 +2116,15 @@ struct PlaylistDetailView: View {
                 alignment: selection.isActive ? .center : .leading
             )
 
-            MacPlaylistSongCells(
+            MacSongTableRowCells(
                 song: song,
                 isEmphasized: isCurrent,
-                enablesLinks: tableLayout.enablesMetadataLinks && !selection.isActive,
+                enablesMetadataLinks: tableLayout.enablesMetadataLinks,
+                isSelectionActive: selection.isActive,
                 liked: library.isLiked(songID: song.id),
+                disliked: library.isDisliked(songID: song.id),
                 plays: playCount,
+                rating: rating,
                 artistName: columns.contains(.artist) ? library.artistDisplayName(for: song) : nil,
                 sourceName: source.map(MacSongTableLayout.sourceDisplayName(for:)),
                 sourceDotColor: source.map(MacSongTableLayout.sourceDotColor(for:)),
@@ -2126,119 +2140,6 @@ struct PlaylistDetailView: View {
         .macSongScrollingRowSurface(selected: isCurrent)
         .onTapGesture { selection.performRowPrimaryAction(songID: song.id, orderedIDs: { selectableSongIDs }) { playSong(song) } }
         .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func macSongContextMenu(for song: Song, isPinned: Bool?) -> some View {
-        let latest = library.song(id: song.id) ?? song
-        Section {
-            Button {
-                playSong(latest)
-            } label: {
-                Label(String(localized: "play"), systemImage: "play.fill")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.insertNextInQueue([latest])
-            } label: {
-                Label("insert_next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-
-            Button {
-                player.appendToQueue([latest])
-            } label: {
-                Label(String(localized: "add_to_queue"), systemImage: "text.badge.plus")
-                    .labelStyle(.titleAndIcon)
-            }
-            .disabled(!latest.isPlayable)
-        }
-
-        Section {
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .info)
-            } label: {
-                Label(String(localized: "song_info"), systemImage: "info.circle")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            SongCopyTitleButton(song: latest)
-
-            MacSongMetadataMenuItems(song: latest) { action in
-                macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? latest, action: action)
-            }
-
-            MacPlaylistQuickAddMenuContent(song: latest) {
-                macSongAction = SongRowActionRequest(song: latest, action: .addToPlaylist)
-            }
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .similar)
-            } label: {
-                Label(String(localized: "similar_songs"), systemImage: "sparkles")
-                    .labelStyle(.titleAndIcon)
-            }
-        }
-
-        if latest.sourceID != AppleMusicLibraryService.systemSourceID {
-            Section {
-                SongOfflineActionButtons(
-                    song: latest,
-                    snapshot: sourceManager.offlineAudioSnapshotEntry(for: latest).snapshot
-                )
-                .task(id: latest.id) {
-                    await sourceManager.ensureOfflineAudioSnapshot(for: latest)
-                }
-            }
-        }
-
-        Section {
-            SongFeedbackMenuButtons(songID: latest.id)
-
-            Button {
-                macSongAction = SongRowActionRequest(song: latest, action: .share)
-            } label: {
-                Label(String(localized: "share"), systemImage: "square.and.arrow.up")
-                    .labelStyle(.titleAndIcon)
-            }
-
-            if !selection.isActive {
-                Button {
-                    selection.activate(seed: latest.id)
-                } label: {
-                    Label("batch_select", systemImage: "checkmark.circle")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-
-            if isPinned == true {
-                Button {
-                    unpinSongs([latest.id])
-                } label: {
-                    Label("playlist_unpin", systemImage: "pin.slash")
-                        .labelStyle(.titleAndIcon)
-                }
-            } else if isPinned == false {
-                Button {
-                    pinSongs([latest.id])
-                } label: {
-                    Label("radio_manage_pin_top", systemImage: "arrow.up.to.line")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-
-            if canRemove(latest) {
-                Button(role: .destructive) {
-                    removeSongs([latest])
-                } label: {
-                    Label("remove_from_playlist", systemImage: "trash")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-        }
     }
 
     private struct MacPlaylistSelectionIndexCell: View {
@@ -2833,142 +2734,6 @@ struct PlaylistReorderSheet: View {
     #endif
 }
 
-#if os(macOS)
-/// 歌单表格一行里封面与各列的格子, 同歌曲页的 `MacSongTableRowContent`: 父视图每重算
-/// 一次, 只有输入真变了的行重建。
-private struct MacPlaylistSongCells: View, Equatable {
-    let song: Song
-    let isEmphasized: Bool
-    var enablesLinks = false
-    let liked: Bool
-    let plays: Int
-    let artistName: String?
-    let sourceName: String?
-    let sourceDotColor: Color?
-    let columns: [MacSongsColumn]
-    let columnWidths: [MacSongsColumn: CGFloat]
-
-    var body: some View {
-        HStack(spacing: 12) {
-            CachedArtworkView(
-                coverRef: song.coverArtFileName, songID: song.id,
-                size: 28, cornerRadius: 4,
-                sourceID: song.sourceID, filePath: song.filePath,
-                fileFormat: song.fileFormat
-            )
-            .frame(width: 32, alignment: .leading)
-
-            ForEach(columns) { column in
-                cell(column)
-                    .frame(width: columnWidths[column] ?? 0, alignment: column.alignment)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cell(_ column: MacSongsColumn) -> some View {
-        Group {
-            switch column {
-            case .title:
-                HStack(spacing: 6) {
-                    Text(song.title)
-                        .font(.system(size: 12.5, weight: isEmphasized ? .semibold : .medium))
-                        .foregroundStyle(isEmphasized ? PMColor.brand : PMColor.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if liked && !columns.contains(.liked) {
-                        Image(systemName: LikeSymbolStyle.current.filled)
-                            .font(.system(size: 10))
-                            .foregroundStyle(PMColor.brand)
-                    }
-                }
-            case .artist:
-                MacSongTableArtistCell(song: song, displayName: artistName, enablesLinks: enablesLinks)
-            case .album:
-                MacSongTableAlbumCell(song: song, enablesLinks: enablesLinks)
-            case .format:
-                HStack(spacing: 6) {
-                    PMFormatPill.forFormat(song.codecFormat.displayName)
-                    if let sampleRate = song.formattedSampleRate {
-                        Text(verbatim: sampleRate)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(PMColor.textFaint)
-                    }
-                }
-            case .liked:
-                MacSongTableLikeButton(songID: song.id, isLiked: liked)
-            case .duration:
-                Text(song.duration.formattedDuration)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(PMColor.textMuted)
-            case .plays:
-                playCountText(plays)
-            case .sourcePlays:
-                playCountText(song.serverPlayCount ?? 0)
-            case .downloaded:
-                MacSongTableDownloadIndicator(song: song)
-            case .source:
-                sourceCell
-            case .year:
-                Text(song.year.map(String.init) ?? "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textMuted)
-            case .rating:
-                Text(verbatim: "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textFaint)
-            case .dateAdded:
-                Text(song.dateAdded, style: .date)
-                    .font(.system(size: 11))
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-            case .bitRate:
-                Text(song.formattedBitRate ?? "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textMuted)
-            case .bitDepth:
-                Text(song.formattedBitDepth ?? "—")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textMuted)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func playCountText(_ plays: Int) -> some View {
-        if plays > 0 {
-            Text("\(plays)")
-                .font(.system(size: 11.5, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(PMColor.textMuted)
-        } else {
-            Text(verbatim: "—")
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(PMColor.textFaint)
-        }
-    }
-
-    private var sourceCell: some View {
-        HStack(spacing: 5) {
-            if let sourceName {
-                Circle()
-                    .fill(sourceDotColor ?? PMColor.textFaint)
-                    .frame(width: 6, height: 6)
-                Text(verbatim: sourceName)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(PMColor.textFaint)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else {
-                Text(verbatim: "—")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(PMColor.textFaint)
-            }
-        }
-    }
-}
-#endif
 
 /// 选了排序维度时, 歌单页一次重绘要读好几遍排好序的歌; 每读一遍都整份重排。
 /// 按歌单内容、排序方式和播放次数的版本记住。

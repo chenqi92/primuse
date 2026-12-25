@@ -7,16 +7,13 @@ import SwiftUI
 extension AmbientSoundRulesEditorView {
     var macBody: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("ambient_rules_title")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                Spacer()
+            MacSheetHeader(
+                Text("ambient_rules_title"),
+                systemImage: ListeningSpace.ambient.systemImage
+            ) {
+                MacSheetCloseButton(handlesEscape: false) { dismiss() }
+                    .accessibilityIdentifier("ambientRules.close")
             }
-            .frame(height: 44)
-            .padding(.horizontal, 16)
-            .background(PMColor.bg)
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     if !SpokenWordStore.shared.separatesAmbient { macOffNotice }
@@ -25,7 +22,6 @@ extension AmbientSoundRulesEditorView {
                         .foregroundStyle(PMColor.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 16)
-                    macTopRow
                     macRulesCard
                     if !draft.hasIncludedGroup {
                         Text("ambient_rules_needs_included_group")
@@ -38,11 +34,11 @@ extension AmbientSoundRulesEditorView {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
             }
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
             macFooter
         }
         .frame(width: 820, height: 620)
         .background(PMColor.bg)
+        .tint(PMColor.brand)
         .alert("ambient_rules_clear", isPresented: $showsClearConfirm) {
             Button("cancel", role: .cancel) {}
             Button("delete", role: .destructive) { clearRules() }
@@ -67,46 +63,14 @@ extension AmbientSoundRulesEditorView {
         .padding(.bottom, 16)
     }
 
-    private var macTopRow: some View {
-        HStack(spacing: 12) {
-            Text(String(localized: "smart_mac_match")).font(.system(size: 12)).foregroundStyle(PMColor.textMuted)
-            Menu {
-                Button(String(localized: "smart_combinator_all_and")) { if !groups.isEmpty { groups[0].combinator = .and } }
-                Button(String(localized: "smart_combinator_any_or")) { if !groups.isEmpty { groups[0].combinator = .or } }
-            } label: {
-                macSelect(groups.first?.combinator == .or ? "smart_combinator_any_or" : "smart_combinator_all_and", width: 120)
-            }
-            .buttonStyle(.plain)
-            .disabled(groups.isEmpty)
-            Text(String(localized: "smart_mac_following_rules")).font(.system(size: 12)).foregroundStyle(PMColor.textMuted)
-            Spacer()
-        }
-        .padding(.bottom, 18)
-    }
-
     private var macRulesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !groups.isEmpty {
-                MacSmartRuleGroupCard(group: $groups[0], canDelete: false, depth: 0, onDelete: {})
-                if groups.count > 1 {
-                    HStack(spacing: 8) {
-                        Text(String(localized: "smart_mac_between_groups")).font(.system(size: 11)).foregroundStyle(PMColor.textMuted)
-                        Menu {
-                            Button(String(localized: "smart_combinator_all_groups_match")) { groupCombinator = .and }
-                            Button(String(localized: "smart_combinator_any_group_match")) { groupCombinator = .or }
-                        } label: {
-                            macSelect(groupCombinator == .and ? "smart_combinator_all_groups_and" : "smart_combinator_any_group_or", width: 150)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                    }
-                    .padding(.top, 2)
-                }
-                ForEach($groups.dropFirst()) { $group in
-                    MacSmartRuleGroupCard(group: $group, canDelete: true, depth: 1, onDelete: { removeGroup(id: group.id) })
-                }
-            }
-        }
+        MacSmartRuleGroupsEditor(
+            groups: $groups,
+            groupCombinator: $groupCombinator,
+            footerHint: nil,
+            onAddGroup: { SmartPlaylistRuleEditorPolicy.appendTopLevelGroup(to: &groups) },
+            onRemoveGroup: { removeGroup(id: $0) }
+        )
     }
 
     private var macPreviewCard: some View {
@@ -157,41 +121,23 @@ extension AmbientSoundRulesEditorView {
     }
 
     private var macFooter: some View {
-        HStack(spacing: 10) {
+        MacSheetFooter {
             if hasSavedRules {
-                MacSTButton(title: String(localized: "ambient_rules_clear"), destructive: true) { showsClearConfirm = true }
+                Button("ambient_rules_clear") { showsClearConfirm = true }
+                    .buttonStyle(.macSheetDestructive)
+                    .accessibilityIdentifier("ambientRules.clear")
             }
-            Spacer()
+        } trailing: {
             Button("cancel") { dismiss() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(PMColor.text)
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .background(PMColor.glassBtn, in: .rect(cornerRadius: 7))
+                .buttonStyle(.macSheet)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("ambientRules.cancel")
             Button("save") { save() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(height: 32)
-                .background(canSave ? PMColor.brand : PMColor.textFaint, in: .rect(cornerRadius: 7))
+                .buttonStyle(.macSheetPrimary)
+                .keyboardShortcut("s", modifiers: .command)
                 .disabled(!canSave)
+                .accessibilityIdentifier("ambientRules.save")
         }
-        .frame(height: 64)
-        .padding(.horizontal, 20)
-        .background(PMColor.bg)
-    }
-
-    private func macSelect(_ key: String, width: CGFloat) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: String(localized: String.LocalizationValue(key))).font(.system(size: 12)).foregroundStyle(PMColor.text)
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(PMColor.textFaint)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: width, height: 28)
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(PMColor.dividerStrong, lineWidth: 0.5) }
     }
 }
 #endif
