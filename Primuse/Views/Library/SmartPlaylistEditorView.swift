@@ -243,65 +243,25 @@ struct SmartPlaylistEditorView: View {
     }
 
     private var macSmartTopRow: some View {
-        HStack(spacing: 12) {
-            TextField("smart_playlist_name", text: $name)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(PMColor.bgElev, in: .rect(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(PMColor.dividerStrong, lineWidth: 0.5) }
-
-            Text(String(localized: "smart_mac_match")).font(.system(size: 12)).foregroundStyle(PMColor.textMuted)
-
-            Menu {
-                Button(String(localized: "smart_combinator_all_and")) { if !ruleGroups.isEmpty { ruleGroups[0].combinator = .and } }
-                Button(String(localized: "smart_combinator_any_or")) { if !ruleGroups.isEmpty { ruleGroups[0].combinator = .or } }
-            } label: {
-                macStaticSelect(macRootCombinatorTitle, width: 120)
-            }
-            .buttonStyle(.plain)
-            .disabled(ruleGroups.isEmpty)
-
-            Text(String(localized: "smart_mac_following_rules")).font(.system(size: 12)).foregroundStyle(PMColor.textMuted)
-        }
-        .padding(.bottom, 18)
-    }
-
-    private var macRootCombinatorTitle: String {
-        guard let first = ruleGroups.first else { return String(localized: "smart_combinator_all_and") }
-        return String(localized: first.combinator == .and ? "smart_combinator_all_and" : "smart_combinator_any_or")
+        TextField("smart_playlist_name", text: $name)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(PMColor.text)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(PMColor.bgElev, in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(PMColor.dividerStrong, lineWidth: 0.5) }
+            .padding(.bottom, 14)
     }
 
     private var macRulesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !ruleGroups.isEmpty {
-                MacSmartRuleGroupCard(group: $ruleGroups[0], canDelete: false, depth: 0, onDelete: {})
-                if ruleGroups.count > 1 { macGroupCombinatorRow }
-                ForEach($ruleGroups.dropFirst()) { $group in
-                    MacSmartRuleGroupCard(group: $group, canDelete: true, depth: 1, onDelete: { removeGroup(id: group.id) })
-                }
-            }
-        }
-    }
-
-    private var macGroupCombinatorRow: some View {
-        HStack(spacing: 8) {
-            Text(String(localized: "smart_mac_between_groups")).font(.system(size: 11)).foregroundStyle(PMColor.textMuted)
-            Menu {
-                Button(String(localized: "smart_combinator_all_groups_match")) { groupCombinator = .and }
-                Button(String(localized: "smart_combinator_any_group_match")) { groupCombinator = .or }
-            } label: {
-                macStaticSelect(
-                    String(localized: groupCombinator == .and ? "smart_combinator_all_groups_and" : "smart_combinator_any_group_or"),
-                    width: 150
-                )
-            }
-            .buttonStyle(.plain)
-            Spacer()
-        }
-        .padding(.top, 2)
+        MacSmartRuleGroupsEditor(
+            groups: $ruleGroups,
+            groupCombinator: $groupCombinator,
+            footerHint: "smart_rule_group_footer",
+            onAddGroup: { SmartPlaylistRuleEditorPolicy.appendTopLevelGroup(to: &ruleGroups) },
+            onRemoveGroup: { removeGroup(id: $0) }
+        )
     }
 
     private var macSortInlineCard: some View {
@@ -429,9 +389,14 @@ struct SmartPlaylistEditorView: View {
         let fallbackName = String(localized: "smart_mac_default_name")
         var smart = existing ?? SmartPlaylist(id: "draft-preview", name: fallbackName)
         smart.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? fallbackName : name
-        smart.ruleGroups = macCleanedGroups
-        smart.rules = macCleanedGroups.first?.rules ?? []
-        smart.combinator = macCleanedGroups.first?.combinator ?? .and
+        smart.ruleGroups = macCleanedGroups.isEmpty ? nil : macCleanedGroups
+        if let firstIncluded = macCleanedGroups.first(where: { !$0.isExcluded }) {
+            smart.rules = firstIncluded.rules
+            smart.combinator = firstIncluded.combinator
+        } else {
+            smart.rules = []
+            smart.combinator = .and
+        }
         smart.groupCombinator = groupCombinator
         smart.sortField = sortField
         smart.sortDirection = sortDirection
