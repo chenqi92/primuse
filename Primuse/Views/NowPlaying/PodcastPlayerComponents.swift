@@ -58,7 +58,17 @@ struct NowPlayingPodcastSheet: View {
             }
         }
         #if os(macOS)
+        .environment(\.macSheetDismiss, dismiss)
         .frame(minWidth: 460, minHeight: 560)
+        .onExitCommand(perform: close)
+        .background {
+            Button("") { close() }
+                .keyboardShortcut(.cancelAction)
+                .labelsHidden()
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
         #endif
     }
 }

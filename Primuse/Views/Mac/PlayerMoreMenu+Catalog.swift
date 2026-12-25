@@ -506,13 +506,14 @@ extension MacCascadingMenuCoordinator {
         if resources.localKeyMonitor == nil {
             resources.localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
                 let keyCode = event.keyCode
+                let eventWindow = event.window
                 let consumed = MainActor.assumeIsolated { () -> Bool in
-                    guard let self, !self.resources.recordsByLevel.isEmpty, keyCode == 53 else { return false }
-                    if let deepest = self.resources.recordsByLevel.keys.max() {
-                        self.closeSubmenus(from: deepest)
-                        return true
-                    }
-                    return false
+                    guard let self else { return false }
+                    return self.handleKeyDown(
+                        keyCode: keyCode,
+                        keyWindowFirstResponder: NSApp.keyWindow?.firstResponder,
+                        eventWindowFirstResponder: eventWindow?.firstResponder
+                    )
                 }
                 return consumed ? nil : event
             }
@@ -528,6 +529,32 @@ extension MacCascadingMenuCoordinator {
                 }
             }
         }
+    }
+
+    static func shouldPassEscapeThrough(
+        keyWindowFirstResponder: NSResponder? = NSApp.keyWindow?.firstResponder,
+        eventWindowFirstResponder: NSResponder? = nil
+    ) -> Bool {
+        keyWindowFirstResponder is NSTextView || eventWindowFirstResponder is NSTextView
+    }
+
+    func handleKeyDown(
+        keyCode: UInt16,
+        keyWindowFirstResponder: NSResponder? = NSApp.keyWindow?.firstResponder,
+        eventWindowFirstResponder: NSResponder? = nil
+    ) -> Bool {
+        guard !resources.recordsByLevel.isEmpty, keyCode == 53 else { return false }
+        if Self.shouldPassEscapeThrough(
+            keyWindowFirstResponder: keyWindowFirstResponder,
+            eventWindowFirstResponder: eventWindowFirstResponder
+        ) {
+            return false
+        }
+        if let deepest = resources.recordsByLevel.keys.max() {
+            closeSubmenus(from: deepest)
+            return true
+        }
+        return false
     }
 
     private func uninstallMonitors() {
@@ -740,9 +767,39 @@ struct MacCascadingMenuRootReader: NSViewRepresentable {
 final class PlayerMoreMenuTransientState {
     var currentHasTranscript: Bool?
     var sourceLyricsReloadingSongID: String?
-    var isScrapingCurrentSong = false
+    @ObservationIgnored var cachedTranscriptSongID: String?
+    @ObservationIgnored var transcriptCacheLookupCount = 0
 
     init() {}
+}
+
+extension PlayerMoreMenuTransientState {
+    /// 仅在菜单真正打开（`isMenuShown == true`）时才返回需要查询缓存的 `songID`；
+    /// 菜单未打开时切歌只失效旧状态，避免多处挂载实例在后台并发读歌词缓存。
+    func prepareLyricsCacheRefresh(songID: String?, isMenuShown: Bool) -> String? {
+        guard let songID else {
+            currentHasTranscript = nil
+            cachedTranscriptSongID = nil
+            return nil
+        }
+        if cachedTranscriptSongID != songID {
+            currentHasTranscript = nil
+        }
+        guard isMenuShown, cachedTranscriptSongID != songID else { return nil }
+        return songID
+    }
+
+    func invalidateLyricsCache(forSongID changedSongID: String) {
+        if cachedTranscriptSongID == changedSongID {
+            cachedTranscriptSongID = nil
+        }
+    }
+
+    func recordLyricsCacheResult(hasTranscript: Bool, forSongID songID: String) {
+        transcriptCacheLookupCount += 1
+        cachedTranscriptSongID = songID
+        currentHasTranscript = hasTranscript
+    }
 }
 
 struct PlayerMoreMenuFontSizePanel: View {

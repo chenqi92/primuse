@@ -599,7 +599,7 @@ struct SpokenWordActionTiles: View {
         }
         #else
         .popover(isPresented: $showsAudioEffects, arrowEdge: .top) {
-            SpokenWordAudioEffectsSheet()
+            SpokenWordAudioEffectsSheet(onClose: { showsAudioEffects = false })
                 .frame(width: 340)
         }
         #endif

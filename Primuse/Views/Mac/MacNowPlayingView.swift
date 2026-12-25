@@ -434,7 +434,8 @@ struct MacNowPlayingView: View {
                                 AmbientNowPlayingSidePane(
                                     primary: playerPrimaryColor,
                                     secondary: playerSecondaryColor,
-                                    accent: theme.accentColor
+                                    accent: theme.accentColor,
+                                    isRenderingVisible: isRenderingVisible && !isImmersiveStageActive && !isMusicVideoStageActive
                                 )
                             } else if showsSidePane {
                                 lyricsPane
@@ -724,11 +725,11 @@ struct MacNowPlayingView: View {
             isPlaying: player.isPlaying,
             isSurfaceVisible: isSurfaceVisible,
             isSceneActive: scenePhase == .active && isRenderingVisible,
-            allowsImageLoading: true,
+            allowsImageLoading: isRenderingVisible,
             mode: PlayerBackdropSettingsStore.mode(for: player.currentSong, isLiveRadio: player.isLiveRadio)
         )
         .overlay(alignment: .leading) {
-            if showsSidebar && !isWindowFullScreen {
+            if showsSidebar && !isWindowFullScreen && isRenderingVisible {
                 // 侧栏这时带着封面色(`macSidebarFollowsPlayer`),左缘这道过渡从同一个颜色起笔。
                 MacSidebarBackdrop()
                     .environment(\.macSidebarFollowsPlayer, true)
@@ -971,7 +972,7 @@ struct MacNowPlayingView: View {
                         NotificationCenter.default.post(name: .primuseDetailOpenSpokenWordBook, object: bookID)
                     }
                 },
-                onOpenContents: {}
+                onOpenContents: { revealContents(.contents) }
             )
             .sheet(item: $podcastSheet) { target in
                 NowPlayingPodcastSheet(target: target, onClose: { podcastSheet = nil })
@@ -986,7 +987,7 @@ struct MacNowPlayingView: View {
                 showsContents: false,
                 tileHeight: isWindowFullScreen ? 58 : 50,
                 onSleep: { showsSpokenWordSleepTimer = true },
-                onContents: {},
+                onContents: { revealContents(.contents) },
                 // 目录面板常驻右栏:「接下来」只是把它翻到那一页。
                 onUpNext: { revealContents(.upNext) }
             )
@@ -2646,104 +2647,51 @@ private struct MacNowPlayingMetadataLink: View {
     }
 }
 
-/// 有声内容的一行小控件, 跟 iPhone 播放页 `nowPlayingChapterLink` 同一套:
-/// 当前章节 (点开章节与书签)、上一章/下一章、加书签、听书速度。
-/// 音乐且不带章节时整行不出现。单独成视图, 章节随播放头变化只重算这一行。
+/// 带章节标记的音乐曲目在封面标题下方显示的章节切换行(有声内容走上方专用 `spokenWordDetails` 分支)。
 private struct MacNowPlayingSpokenWordRow: View {
     let foreground: Color
 
     @Environment(AudioPlayerService.self) private var player
     @State private var showsChapterList = false
-    @State private var bookmarkFeedbackToken = 0
-
-    private var store: SpokenWordStore { SpokenWordStore.shared }
 
     var body: some View {
-        let isSpokenWord = player.currentItemIsSpokenWord && !player.isLiveRadio
-        if player.hasChapters || isSpokenWord {
+        if player.hasChapters {
             HStack(spacing: 14) {
-                if player.hasChapters || hasCurrentBookmarks {
-                    Button { showsChapterList = true } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: player.hasChapters ? "list.bullet.indent" : "bookmark")
-                                .font(.caption)
-                            if player.hasChapters {
-                                Text(verbatim: player.currentChapter?.title
-                                    ?? String(localized: "chapters_title"))
-                                    .lineLimit(1)
-                            } else {
-                                Text("spoken_word_bookmarks_title")
-                                    .lineLimit(1)
-                            }
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                        }
+                Button { showsChapterList = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "list.bullet.indent")
+                            .font(.caption)
+                        Text(verbatim: player.currentChapter?.title ?? String(localized: "chapters_title"))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(Text("spoken_word_chapters_and_bookmarks"))
+                .accessibilityLabel(Text("chapters_title"))
+                .layoutPriority(1)
+
+                Button { player.seekToPreviousChapter() } label: {
+                    Image(systemName: "backward.end")
+                        .frame(minWidth: 24, minHeight: 24)
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(Text("spoken_word_chapters_and_bookmarks"))
-                    .accessibilityLabel(Text("chapters_title"))
-                    .layoutPriority(1)
                 }
+                .buttonStyle(.plain)
+                .disabled(player.currentChapterIndex == nil)
+                .help(Text("spoken_word_previous_chapter"))
+                .accessibilityLabel(Text("spoken_word_previous_chapter"))
 
-                if player.hasChapters {
-                    Button { player.seekToPreviousChapter() } label: {
-                        Image(systemName: "backward.end")
-                            .frame(minWidth: 24, minHeight: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(player.currentChapterIndex == nil)
-                    .help(Text("spoken_word_previous_chapter"))
-                    .accessibilityLabel(Text("spoken_word_previous_chapter"))
-
-                    Button { player.seekToNextChapter() } label: {
-                        Image(systemName: "forward.end")
-                            .frame(minWidth: 24, minHeight: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled((player.currentChapterIndex ?? -1) + 1 >= player.spokenWordChapters.count)
-                    .help(Text("spoken_word_next_chapter"))
-                    .accessibilityLabel(Text("spoken_word_next_chapter"))
+                Button { player.seekToNextChapter() } label: {
+                    Image(systemName: "forward.end")
+                        .frame(minWidth: 24, minHeight: 24)
+                        .contentShape(Rectangle())
                 }
-
-                if isSpokenWord {
-                    Button {
-                        if player.addSpokenWordBookmark() { bookmarkFeedbackToken += 1 }
-                    } label: {
-                        Image(systemName: "bookmark")
-                            .symbolEffect(.bounce, value: bookmarkFeedbackToken)
-                            .frame(minWidth: 24, minHeight: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(Text("spoken_word_add_bookmark"))
-                    .accessibilityLabel(Text("spoken_word_add_bookmark"))
-
-                    Menu {
-                        Picker(selection: rateBinding) {
-                            ForEach(SpokenWordPlaybackRatePolicy.presets, id: \.self) { rate in
-                                Text(verbatim: SpokenWordPlaybackRatePolicy.label(for: rate)).tag(rate)
-                            }
-                        } label: {
-                            Text("spoken_word_playback_rate")
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Text(verbatim: SpokenWordPlaybackRatePolicy.label(
-                            for: rateAdjustable ? player.currentSpokenWordRate : 1
-                        ))
-                        .monospacedDigit()
-                        .fontWeight(.semibold)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .disabled(!rateAdjustable)
-                    .help(Text("spoken_word_playback_rate"))
-                    .accessibilityLabel(Text("spoken_word_playback_rate"))
-                }
+                .buttonStyle(.plain)
+                .disabled((player.currentChapterIndex ?? -1) + 1 >= player.spokenWordChapters.count)
+                .help(Text("spoken_word_next_chapter"))
+                .accessibilityLabel(Text("spoken_word_next_chapter"))
             }
             .foregroundStyle(foreground)
             .sheet(isPresented: $showsChapterList) {
@@ -2751,24 +2699,6 @@ private struct MacNowPlayingSpokenWordRow: View {
                     .frame(minWidth: 380, minHeight: 440)
             }
         }
-    }
-
-    /// 高保真直通输出不能变速, 速度菜单那时只显示 1× 且不可点。
-    private var rateAdjustable: Bool {
-        player.playbackSettings.outputMode == .effects
-    }
-
-    private var hasCurrentBookmarks: Bool {
-        guard let songID = player.currentSong?.id else { return false }
-        _ = store.revision
-        return !store.bookmarks(forSongID: songID).isEmpty
-    }
-
-    private var rateBinding: Binding<Float> {
-        Binding(
-            get: { player.currentSpokenWordRate },
-            set: { player.setSpokenWordRateForCurrentBook($0) }
-        )
     }
 }
 

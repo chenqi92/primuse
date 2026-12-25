@@ -179,7 +179,6 @@ final class MacPlaybackBarPlacementTests: XCTestCase {
             XCTAssertTrue(detached.showsFloatingFullScreenEntry)
             XCTAssertTrue(detached.showsVolumePill)
             XCTAssertFalse(detached.showsFloatingSearch)
-            XCTAssertFalse(detached.showsFloatingLyricsToggle)
         }
     }
 }

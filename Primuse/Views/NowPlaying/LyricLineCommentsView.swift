@@ -93,6 +93,8 @@ struct LyricLineCommentsSheet: View {
     @State private var exporting = false
     @State private var exportFailed = false
 
+    static let macSaveShortcut = KeyboardShortcut(.return, modifiers: .command)
+
     private var title: LocalizedStringKey {
         selectedAnchor == nil ? "lyrics_comments_title" : "library_review_comment_title"
     }
@@ -126,7 +128,7 @@ struct LyricLineCommentsSheet: View {
                 if selectedAnchor != nil {
                     Button("save", action: save)
                         .buttonStyle(.macSheetPrimary)
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(Self.macSaveShortcut)
                         .disabled(loadFailed)
                 } else {
                     exportButton

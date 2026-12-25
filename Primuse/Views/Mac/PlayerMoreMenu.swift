@@ -30,54 +30,38 @@ struct PlayerMoreMenuSheetTargets: Equatable {
     var tagEditor: Song?
     var comments: Song?
 
-    mutating func openSongInfo(for song: Song?) {
-        songInfo = song
-    }
-
-    mutating func openTagEditor(for song: Song?) {
-        tagEditor = song
-    }
-
-    mutating func openComments(for song: Song?) {
-        comments = song
-    }
+    mutating func openSongInfo(for song: Song?) { songInfo = song }
+    mutating func openTagEditor(for song: Song?) { tagEditor = song }
+    mutating func openComments(for song: Song?) { comments = song }
 }
 
 enum PlayerMoreMenuPolicy {
     static func mode(isLiveRadio: Bool, isSpokenWord: Bool) -> PlayerMoreMenuMode {
-        if isLiveRadio { return .liveRadio }
-        return isSpokenWord ? .spokenWord : .music
+        isLiveRadio ? .liveRadio : (isSpokenWord ? .spokenWord : .music)
     }
 
-    static func showsSongActions(isLiveRadio: Bool) -> Bool {
-        !isLiveRadio
-    }
+    static func showsSongActions(isLiveRadio: Bool) -> Bool { !isLiveRadio }
 
     static func repeatTitleKey(for mode: RepeatMode) -> String {
         switch mode {
-        case .off: return "repeat"
-        case .all: return "play_mode_repeat_all"
-        case .one: return "play_mode_repeat_one"
+        case .off: "repeat"
+        case .all: "play_mode_repeat_all"
+        case .one: "play_mode_repeat_one"
         }
     }
 
     static func repeatChoiceTitleKey(for mode: RepeatMode) -> LocalizedStringKey {
         switch mode {
-        case .off: return "repeat_behavior_off"
-        case .all: return "play_mode_repeat_all"
-        case .one: return "play_mode_repeat_one"
+        case .off: "repeat_behavior_off"
+        case .all: "play_mode_repeat_all"
+        case .one: "play_mode_repeat_one"
         }
     }
 
     static func playbackOrderSummary(shuffleEnabled: Bool, repeatMode: RepeatMode, bundle: Bundle = .main) -> String {
         var parts: [String] = []
-        if shuffleEnabled {
-            parts.append(bundle.localizedString(forKey: "shuffle", value: nil, table: nil))
-        }
-        if repeatMode != .off {
-            let key = repeatTitleKey(for: repeatMode)
-            parts.append(bundle.localizedString(forKey: key, value: nil, table: nil))
-        }
+        if shuffleEnabled { parts.append(bundle.localizedString(forKey: "shuffle", value: nil, table: nil)) }
+        if repeatMode != .off { parts.append(bundle.localizedString(forKey: repeatTitleKey(for: repeatMode), value: nil, table: nil)) }
         return parts.joined(separator: " · ")
     }
 }
@@ -304,6 +288,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
         .modifier(PlayerMoreMenuTranscriptGeneration(
             songID: player.currentSong?.id,
+            isMenuShown: rendersInlineForTesting || activePopover == .menu,
             transcriptGenerationSong: $transcriptGenerationSong,
             transientState: transientState,
             lyricsExportRequest: $lyricsExportRequest
@@ -1074,7 +1059,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         // 在线刮削查的是音乐资料库, 拿有声内容的章节名去搜只会配错。
         if !isSpokenWord {
             menuRow(title: "scrape_song", symbol: "wand.and.stars",
-                    disabled: player.currentSong == nil || transientState.isScrapingCurrentSong) {
+                    disabled: player.currentSong == nil || isScrapingCurrentSong) {
                 requestScrapeOptions()
             }
         }
@@ -1435,14 +1420,13 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         }
     }
 
-    /// 播放速度 —— 悬停侧边展开速度面板,行尾带着当前值。高保真直通下画灰、写明原因,悬停可一键切到音效输出。
+    /// 播放速度 —— 悬停侧边展开速度面板,行尾带着当前值。高保真直通或投屏时画灰、写明原因。
     private var playbackRateRow: some View {
-        let isUnavailable = !MacPlaybackRatePanel.canChangeRate(player)
         let coordinator = submenuCoordinator
         return submenuRow(
             id: "playbackRate", symbol: "speedometer", title: "playback_rate",
             value: MacPlaybackRatePanel.valueLabel(MacPlaybackRatePanel.currentRate(player)),
-            unavailableReason: isUnavailable ? String(localized: "eq_menu_high_fidelity_unavailable") : nil
+            unavailableReason: MacPlaybackRatePanel.shortUnavailableReason(for: player)
         ) { MacPlaybackRatePanel(player: player) { [weak coordinator] in coordinator?.closeSubmenus(from: 1) } }
     }
 
@@ -1509,7 +1493,6 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
         case .baidu: "lyrics_translation_mode_baidu"
         }
     }
-
     private func lyricsTranslationChoiceResource(_ choice: LyricsTranslationMode?) -> String.LocalizationValue {
         switch choice {
         case nil: "lyrics_translation_mode_off"
@@ -1520,20 +1503,24 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
     }
 
     private var lyricsFontPickerPopover: some View {
-        // 字体块按宽度折行,一排四块。
-        ScrollView {
-            LyricsLanguageFontPicker()
-                .padding(16)
-        }
-        .frame(width: 460, height: 520)
-        .focusEffectDisabled()
+        ScrollView { LyricsLanguageFontPicker().padding(16) }.frame(width: 460, height: 520).focusEffectDisabled()
+    }
+
+    static func isScrapingSong(_ song: Song?, in scraperService: MusicScraperService) -> Bool {
+        guard let songID = song?.id else { return false }
+        return scraperService.isSingleScrapeActive(
+            songID: songID,
+            purposes: [.metadataApply, .lyricsApply, .metadataPreview, .lyricsPreview]
+        )
+    }
+
+    private var isScrapingCurrentSong: Bool {
+        Self.isScrapingSong(player.currentSong, in: scraperService)
     }
 
     private func requestScrapeOptions() {
         scraperSettings.performSingleSongScrapeAction(
-            from: .macPlayerMenu,
-            onProceed: { showScrapeOptions = true },
-            onRequireSource: { showNoScraperSourceAlert = true }
+            from: .macPlayerMenu, onProceed: { showScrapeOptions = true }, onRequireSource: { showNoScraperSourceAlert = true }
         )
     }
 
@@ -2026,33 +2013,39 @@ struct MacSimilarSongsPopover: View {
 /// 「生成文字稿」的面板,和「这一集现在有没有文字稿」(读缓存得出,歌词一变就重读)(#314)。
 /// 单独成一个修饰,不再加长菜单那条修饰链。
 private struct PlayerMoreMenuTranscriptGeneration: ViewModifier {
+    private struct CacheTaskKey: Equatable {
+        let songID: String?
+        let isMenuShown: Bool
+    }
+
     let songID: String?
+    let isMenuShown: Bool
     @Binding var transcriptGenerationSong: Song?
     let transientState: PlayerMoreMenuTransientState
-    /// 「导出歌词 / 文字稿」(#362)。
     @Binding var lyricsExportRequest: LyricsExportRequest?
 
     func body(content: Content) -> some View {
         content
             .modifier(LyricsExportPresenter(request: $lyricsExportRequest))
             .sheet(item: $transcriptGenerationSong) { song in
-                SpokenTranscriptGenerationSheet(song: song)
-                    .environment(AppServices.shared.musicIntelligence)
+                SpokenTranscriptGenerationSheet(song: song).environment(AppServices.shared.musicIntelligence)
             }
-            .task(id: songID) { await refresh(songID) }
+            .task(id: CacheTaskKey(songID: songID, isMenuShown: isMenuShown)) { await refreshIfNeeded() }
             .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
-                guard let changed = note.object as? String, changed == songID else { return }
-                Task { await refresh(changed) }
+                guard let changed = note.object as? String else { return }
+                transientState.invalidateLyricsCache(forSongID: changed)
+                guard isMenuShown, changed == songID else { return }
+                Task { await refreshIfNeeded() }
             }
     }
 
-    private func refresh(_ songID: String?) async {
-        guard let songID else {
-            transientState.currentHasTranscript = nil
+    private func refreshIfNeeded() async {
+        guard let targetSongID = transientState.prepareLyricsCacheRefresh(songID: songID, isMenuShown: isMenuShown) else {
             return
         }
-        let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: songID)
-        transientState.currentHasTranscript = cached?.isEmpty == false
+        let cached = await MetadataAssetStore.shared.cachedLyrics(forSongID: targetSongID)
+        guard !Task.isCancelled, songID == targetSongID else { return }
+        transientState.recordLyricsCacheResult(hasTranscript: cached?.isEmpty == false, forSongID: targetSongID)
     }
 }
 #endif

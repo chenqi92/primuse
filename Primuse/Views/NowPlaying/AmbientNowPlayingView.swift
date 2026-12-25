@@ -13,12 +13,14 @@ struct AmbientNowPlayingLayout<Volume: View>: View {
     /// 封面取出来的控件色,光环按它和环境音自己的颜色呼吸。
     let accent: Color
     let showsVolume: Bool
+    var isRenderingVisible = true
     @ViewBuilder let volume: () -> Volume
     let onShowSleepTimer: () -> Void
     let onEnterFullscreen: () -> Void
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let isLandscape = size.width > size.height * 1.15
@@ -73,7 +75,12 @@ struct AmbientNowPlayingLayout<Volume: View>: View {
         return ZStack {
             ImmersiveBreathingHalo(
                 palette: ImmersiveArtworkPalette(primary: motifTint, secondary: accent),
-                isAnimating: player.isPlaying && !reduceMotion,
+                isAnimating: AmbientNowPlayingSidePane.shouldAnimateHalo(
+                    isPlaying: player.isPlaying,
+                    reduceMotion: reduceMotion,
+                    isRenderingVisible: isRenderingVisible,
+                    isSceneActive: scenePhase == .active
+                ),
                 diameter: side
             )
             CachedArtworkView(
@@ -229,17 +236,34 @@ struct AmbientNowPlayingSidePane: View {
     let primary: Color
     let secondary: Color
     let accent: Color
+    var isRenderingVisible = true
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    static func shouldAnimateHalo(
+        isPlaying: Bool,
+        reduceMotion: Bool,
+        isRenderingVisible: Bool,
+        isSceneActive: Bool
+    ) -> Bool {
+        isPlaying && !reduceMotion && isRenderingVisible && isSceneActive
+    }
 
     var body: some View {
         let loops = player.repeatMode == .one
+        let isSurfaceAwake = isRenderingVisible && scenePhase == .active
         VStack(spacing: 22) {
             ZStack {
                 ImmersiveBreathingHalo(
                     palette: ImmersiveArtworkPalette(primary: accent, secondary: ListeningSpace.ambient.tint),
-                    isAnimating: player.isPlaying && !reduceMotion,
+                    isAnimating: Self.shouldAnimateHalo(
+                        isPlaying: player.isPlaying,
+                        reduceMotion: reduceMotion,
+                        isRenderingVisible: isRenderingVisible,
+                        isSceneActive: scenePhase == .active
+                    ),
                     diameter: 170
                 )
                 Image(systemName: ListeningSpace.ambient.systemImage)
@@ -279,7 +303,7 @@ struct AmbientNowPlayingSidePane: View {
                 .fixedSize(horizontal: true, vertical: false)
 
             if let end = player.sleepTimerEndDate {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
+                TimelineView(.animation(minimumInterval: 1, paused: !isSurfaceAwake)) { context in
                     Text(verbatim: AmbientSleepRemainingText.text(until: end, now: context.date))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(secondary)

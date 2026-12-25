@@ -8,8 +8,6 @@ public enum MacNowPlayingControlsPolicy {
         public let showsCoverTransport: Bool
         /// 右上角是否展示曲库搜索按钮（仅全屏无标题栏时需要，窗口态标题栏本身常驻搜索框）。
         public let showsFloatingSearch: Bool
-        /// 右上角是否展示与收起键重复的歌词气泡开关。
-        public let showsFloatingLyricsToggle: Bool
         /// 右上角最右侧是否展示收起播放页按钮。
         public let showsFloatingClose: Bool
         /// 右上角是否补齐待播队列面板开关。
@@ -26,7 +24,6 @@ public enum MacNowPlayingControlsPolicy {
         public init(
             showsCoverTransport: Bool,
             showsFloatingSearch: Bool,
-            showsFloatingLyricsToggle: Bool,
             showsFloatingClose: Bool,
             showsFloatingQueue: Bool,
             showsFloatingCast: Bool,
@@ -36,7 +33,6 @@ public enum MacNowPlayingControlsPolicy {
         ) {
             self.showsCoverTransport = showsCoverTransport
             self.showsFloatingSearch = showsFloatingSearch
-            self.showsFloatingLyricsToggle = showsFloatingLyricsToggle
             self.showsFloatingClose = showsFloatingClose
             self.showsFloatingQueue = showsFloatingQueue
             self.showsFloatingCast = showsFloatingCast
@@ -57,7 +53,6 @@ public enum MacNowPlayingControlsPolicy {
         return Visibility(
             showsCoverTransport: !isLiveRadio && lacksWindowBottomBar,
             showsFloatingSearch: !isLiveRadio && isWindowFullScreen,
-            showsFloatingLyricsToggle: false,
             showsFloatingClose: !isWindowFullScreen,
             showsFloatingQueue: !isLiveRadio && lacksWindowBottomBar,
             showsFloatingCast: !isLiveRadio && lacksWindowBottomBar && isCasting,
