@@ -1870,25 +1870,25 @@ struct LibraryArtworkEditorSheet: View {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                errorMessage = String(localized: "artwork_invalid_image")
-                return
+            Task { @MainActor in
+                let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    return try? Data(contentsOf: url)
+                }.value
+                guard let data else { errorMessage = String(localized: "artwork_invalid_image"); return }
+                #if os(macOS)
+                chosenFolderPictureID = nil
+                #endif
+                processUpload(data)
             }
-            #if os(macOS)
-            chosenFolderPictureID = nil
-            #endif
-            processUpload(data)
         case .failure(let error):
-            guard !isUserCancellation(error) else { return }
-            errorMessage = error.localizedDescription
+            if !isUserCancellation(error) { errorMessage = error.localizedDescription }
         }
     }
 
     private func isUserCancellation(_ error: Error) -> Bool {
-        error is CancellationError
-            || (error as? CocoaError)?.code == .userCancelled
+        error is CancellationError || (error as? CocoaError)?.code == .userCancelled
     }
 
     private func songChoice(_ song: PrimuseKit.Song) -> some View {

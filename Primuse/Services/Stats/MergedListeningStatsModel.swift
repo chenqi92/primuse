@@ -31,6 +31,7 @@ final class MergedListeningStatsModel {
     private(set) var snapshot: ListeningStatsChartsView.StatsSnapshot?
     private(set) var snapshotKey: MergedListeningStatsKey?
     private(set) var notes = MergedListeningNotes()
+    private(set) var readFailed = false
 
     @ObservationIgnored fileprivate var computedFor: Request?
 
@@ -50,6 +51,19 @@ extension MergedListeningStatsModel {
         snapshotKey == key ? snapshot : nil
     }
 
+    /// 清空失败标记与去重请求记录，供用户手动点击「重试」时重新读取曲库与统计快照。
+    func prepareRetry() {
+        readFailed = false
+        computedFor = nil
+    }
+
+    #if DEBUG
+    func setReadFailedForTesting(_ failed: Bool) {
+        readFailed = failed
+        if failed { computedFor = nil }
+    }
+    #endif
+
     /// 更新来源状态，必要时重算合并结果。取消后不留半截结果。
     func update(
         key: MergedListeningStatsKey,
@@ -67,7 +81,7 @@ extension MergedListeningStatsModel {
         let store = PlayHistoryStore.shared
         let request = Request(key: key, history: store.snapshotRevision, serverIdentity: gathered.identity,
                               membership: MergedListeningServers.membershipRevision(of: library))
-        guard computedFor != request else { return }
+        guard computedFor != request || readFailed else { return }
 
         do {
             let input = try await store.statisticsInput(
@@ -75,13 +89,17 @@ extension MergedListeningStatsModel {
                 library: library, gathered: gathered, configuration: key.artistNameConfiguration, limit: key.rankLimit
             )
             guard !Task.isCancelled, store.snapshotRevision == request.history else { return }
+            readFailed = false
             snapshot = input.snapshot
             snapshotKey = key
             notes = input.notes
             computedFor = request
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled else { return }
             plog("Listening charts: \(error.localizedDescription)")
+            readFailed = true
+            computedFor = nil
         }
     }
 

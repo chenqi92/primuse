@@ -242,17 +242,41 @@ extension ConnectorScanner {
         }
         let prior = Dictionary(grouping: storedTracks, by: trackKey)
         let counts = Dictionary(grouping: incoming.indices, by: { trackKey(incoming[$0]) })
+        let usesProviderID = connector is any StableProviderSongIdentityConnector
         for index in incoming.indices {
             let song = incoming[index]
             let key = trackKey(song)
             let matches = prior[key] ?? []
             let exact = matches.filter { $0.cueSheetPath == song.cueSheetPath && $0.cueStartTime == song.cueStartTime }
-            let stored = exact.count == 1 ? exact.first
+            var stored = exact.count == 1 ? exact.first
                 : (matches.count == 1 && counts[key]?.count == 1 ? matches.first : nil)
+            if stored == nil, !usesProviderID, let cuePath = song.cueSheetPath {
+                for rawForm in [
+                    (song.filePath, cuePath),
+                    (song.filePath.decomposedStringWithCanonicalMapping, cuePath.decomposedStringWithCanonicalMapping),
+                ] {
+                    let legacyKey: String
+                    if let iso = song.isoAudioTrack {
+                        legacyKey = iso.key
+                    } else if let num = song.sacdTrackNumber ?? song.trackNumber {
+                        let frames = Int(((song.cueStartTime ?? 0) * 75.0).rounded())
+                        legacyKey = "\(num)@\(frames)"
+                    } else {
+                        continue
+                    }
+                    let legacyID = hash("\(sourceID):\(rawForm.0)#cue:\(rawForm.1)#track:\(legacyKey)")
+                    if let legacy = existing[legacyID],
+                       legacy.isCueTrack,
+                       existing.originalFilePath(forID: legacyID) == song.filePath {
+                        stored = legacy
+                        break
+                    }
+                }
+            }
             if let stored {
                 incoming[index].id = stored.id
                 incoming[index].dateAdded = stored.dateAdded
-            } else if !(connector is any StableProviderSongIdentityConnector) {
+            } else if !usesProviderID {
                 // 旧位置重新放入一张盘时，移动过的分轨仍占用按旧路径生成的 ID。
                 incoming[index].id = PathSongIdentityPolicy.unoccupiedID(
                     generatedID: song.id, path: song.filePath, existingPath: existing.originalFilePath(forID:),

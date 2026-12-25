@@ -161,34 +161,6 @@ struct OfflineDownloadBatchResult: Sendable {
     }
 }
 
-#if os(iOS) || os(macOS)
-/// A capacity reservation for one incoming peer-to-peer cache file. The
-/// staging path lives on the cache volume so the verified file can be moved
-/// into place atomically without copying a second full payload.
-struct AudioCacheSyncImportReservation: Sendable {
-    let id: UUID
-    let songID: String
-    let sourceID: String
-    let filePath: String
-    let cacheFileName: String
-    let relativePath: String
-    let stagingURL: URL
-    let targetURL: URL
-    let expectedByteCount: Int64
-    let maximumByteCount: Int64
-    let lease: AudioCachePathLease
-}
-
-enum AudioCacheSyncImportError: Error, Sendable {
-    case invalidRequest
-    case songChanged
-    case sourceUnavailable
-    case alreadyCached
-    case artifactBusy
-    case incomplete
-}
-#endif
-
 struct AlwaysDownloadDesiredSong: Sendable {
     let song: Song
     let playlistIDs: Set<String>
@@ -618,7 +590,7 @@ enum OfflineTransferSizePolicy {
 
     static func minimumAllowedBytes(expectedSize: Int64) -> Int64 {
         guard expectedSize > 0 else { return 0 }
-        return expectedSize - (expectedSize / 20)
+        return expectedSize
     }
 
     static func maximumAllowedBytes(expectedSize: Int64) -> Int64 {
@@ -2360,7 +2332,7 @@ extension RoutedConnectorProxy {
     }
 }
 
-private struct RoutedMusicSourceConnector: RoutedConnectorProxy, OpenListSTRMResolvingConnector,
+struct RoutedMusicSourceConnector: RoutedConnectorProxy, OpenListSTRMResolvingConnector,
     LyricsSidecarTargetResolving, CatalogDriftReportingConnector {
     let sourceID: String
     let routing: SourceConnectionRouter
@@ -3717,7 +3689,7 @@ final class SourceManager {
     @ObservationIgnored private var connectorConstructionSignatures: [String: String] = [:]
     @ObservationIgnored private var sidecarConnectorConstructionSignatures: [String: String] = [:]
     let sourcesProvider: @Sendable () async throws -> [MusicSource]
-    private let songsProvider: @MainActor () -> [Song]
+    let songsProvider: @MainActor () -> [Song]
     /// 曲库目录此刻可读时的读接口(P2d);nil 时照旧用 `songsProvider` 的整库数组。
     /// 由 `AppServices` 接上 `MusicLibrary.catalogHost`。
     @ObservationIgnored var catalogReaderProvider: @MainActor () -> LibraryCatalogReader? = { nil }
@@ -4082,15 +4054,18 @@ extension SourceManager {
             guard let self,
                   let sourceIDs = note.userInfo?["ids"] as? [String],
                   !sourceIDs.isEmpty else { return }
-            let currentScopeFingerprints = note.userInfo?["scopeFingerprints"]
-                as? [String: String]
-            let currentCredentialScopeFingerprints =
-                note.userInfo?["credentialScopeFingerprints"] as? [String: String]
+            let currentScopeFingerprints = note.userInfo?["scopeFingerprints"] as? [String: String]
+            let currentCredentialScopeFingerprints = note.userInfo?["credentialScopeFingerprints"] as? [String: String]
+            let scopeTransition = Self.CredentialScopeTransition(note.userInfo)
             MainActor.assumeIsolated {
+                let effectiveCredentialScopes = Self.stabilizedCredentialScopeFingerprints(
+                    currentCredentialScopeFingerprints,
+                    transition: scopeTransition
+                ) { self.knownCredentialScopeFingerprint(for: $0) }
                 self.classifySourceConfigurationChanges(
                     Set(sourceIDs),
                     currentScopeFingerprints: currentScopeFingerprints,
-                    currentCredentialScopeFingerprints: currentCredentialScopeFingerprints
+                    currentCredentialScopeFingerprints: effectiveCredentialScopes
                 )
                 Task { @MainActor [weak self] in
                     guard let self, let sources = try? await self.sourcesProvider() else { return }
@@ -7641,11 +7616,11 @@ extension SourceManager {
     /// 缓存文件名使用 filePath 的稳定哈希，并补音频格式扩展名。OneDrive 等的 filePath
     /// 是无扩展名的 item id,缓存文件没扩展名时命中后 file:// 播放会因 pathExtension 为空
     /// 被判 "Unsupported format" 而秒退(表现为"播放后瞬间消失")。
-    private func cacheFileName(for song: Song) -> String {
+    func cacheFileName(for song: Song) -> String {
         Self.cacheFileName(for: song)
     }
 
-    private nonisolated static func cacheFileName(for song: Song) -> String {
+    nonisolated static func cacheFileName(for song: Song) -> String {
         CacheFileNamePolicy.make(
             path: song.filePath,
             preferredExtension: song.isDiscImageTrack ? "iso" : song.fileFormat.rawValue
@@ -7940,185 +7915,6 @@ extension SourceManager {
         }
         return url
     }
-
-    #if os(iOS) || os(macOS)
-    /// Reserves the canonical cache path and enough disk/cache-budget capacity
-    /// before a peer starts sending bytes. The current library row is looked
-    /// up again here so a stale discovery plan cannot install into a source
-    /// that was edited or removed in the meantime.
-    func beginAudioCacheSyncImport(
-        for requestedSong: Song,
-        expectedByteCount: Int64
-    ) async throws -> AudioCacheSyncImportReservation {
-        guard expectedByteCount > 0,
-              let currentSong = songsProvider().first(where: {
-                  $0.id == requestedSong.id
-                      && $0.sourceID == requestedSong.sourceID
-              }),
-              currentSong.filePath == requestedSong.filePath,
-              currentSong.fileFormat == requestedSong.fileFormat else {
-            throw AudioCacheSyncImportError.invalidRequest
-        }
-        if currentSong.fileSize > 0 {
-            do {
-                try OfflineTransferSizePolicy.validate(
-                    actualSize: expectedByteCount,
-                    expectedSize: currentSong.fileSize
-                )
-            } catch {
-                throw AudioCacheSyncImportError.invalidRequest
-            }
-        }
-        guard await ensureAudioCacheScopeValidated(for: currentSong.sourceID),
-              audioCacheReadsAreAllowed(for: currentSong.sourceID) else {
-            throw AudioCacheSyncImportError.sourceUnavailable
-        }
-        if cachedPlaybackURL(for: currentSong) != nil {
-            throw AudioCacheSyncImportError.alreadyCached
-        }
-
-        let relativePath = audioCacheRelativePath(for: currentSong)
-        guard let lease = await AudioCacheManager.shared.acquirePathFamilyLease(
-            path: relativePath,
-            reserveBytes: 0
-        ) else {
-            throw AudioCacheSyncImportError.artifactBusy
-        }
-
-        do {
-            let maximumByteCount = try await prepareOfflineTransferCapacity(
-                expectedSize: expectedByteCount,
-                lease: lease,
-                respectsConfiguredCacheLimit: false
-            )
-            guard audioCacheReadsAreAllowed(for: currentSong.sourceID) else {
-                throw AudioCacheSyncImportError.sourceUnavailable
-            }
-
-            let targetURL = audioCacheTargetURL(for: currentSong)
-            let incomingDirectory = targetURL.deletingLastPathComponent()
-            try await Task.detached(priority: .utility) {
-                try FileManager.default.createDirectory(
-                    at: incomingDirectory,
-                    withIntermediateDirectories: true
-                )
-            }.value
-            let stagingURL = incomingDirectory
-                .appendingPathComponent("\(UUID().uuidString).cache-sync")
-                .appendingPathExtension("partial")
-            setOfflineAudioSnapshot(
-                OfflineAudioCacheSnapshot(
-                    state: .downloading,
-                    progress: 0,
-                    byteCount: nil,
-                    errorMessage: nil
-                ),
-                for: currentSong.id
-            )
-            return AudioCacheSyncImportReservation(
-                id: UUID(),
-                songID: currentSong.id,
-                sourceID: currentSong.sourceID,
-                filePath: currentSong.filePath,
-                cacheFileName: cacheFileName(for: currentSong),
-                relativePath: relativePath,
-                stagingURL: stagingURL,
-                targetURL: targetURL,
-                expectedByteCount: expectedByteCount,
-                maximumByteCount: maximumByteCount,
-                lease: lease
-            )
-        } catch {
-            await AudioCacheManager.shared.releasePathFamilyLease(lease)
-            throw error
-        }
-    }
-
-    /// Verifies the exact peer-advertised length and installs the staging file
-    /// through the same atomic path used by ordinary offline downloads.
-    func finishAudioCacheSyncImport(
-        _ reservation: AudioCacheSyncImportReservation
-    ) async throws {
-        do {
-            guard let currentSong = songsProvider().first(where: {
-                $0.id == reservation.songID
-                    && $0.sourceID == reservation.sourceID
-            }),
-                  currentSong.filePath == reservation.filePath,
-                  cacheFileName(for: currentSong) == reservation.cacheFileName,
-                  audioCacheReadsAreAllowed(for: reservation.sourceID) else {
-                throw AudioCacheSyncImportError.songChanged
-            }
-
-            let targetAlreadyUsable = await Task.detached(priority: .utility) {
-                Self.isUsableCacheFile(
-                    at: reservation.targetURL,
-                    expectedSize: currentSong.fileSize
-                )
-            }.value
-            if targetAlreadyUsable {
-                try? await Task.detached(priority: .utility) {
-                    try FileManager.default.removeItem(at: reservation.stagingURL)
-                }.value
-            } else {
-                try await Task.detached(priority: .utility) {
-                    let attributes = try FileManager.default.attributesOfItem(
-                        atPath: reservation.stagingURL.path
-                    )
-                    let actual = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-                    guard actual == reservation.expectedByteCount else {
-                        throw AudioCacheSyncImportError.incomplete
-                    }
-                    try Self.validateCompleteCacheFile(
-                        at: reservation.stagingURL,
-                        expectedSize: reservation.expectedByteCount,
-                        maximumBytes: reservation.maximumByteCount
-                    )
-                    try Self.installCacheFile(
-                        from: reservation.stagingURL,
-                        to: reservation.targetURL,
-                        move: true
-                    )
-                }.value
-            }
-
-            guard await AudioCacheManager.shared.markDownloaded(
-                path: reservation.relativePath,
-                byteCount: reservation.expectedByteCount,
-                pinned: true
-            ) else { throw CocoaError(.fileWriteUnknown) }
-            setOfflineAudioSnapshot(
-                OfflineAudioCacheSnapshot(
-                    state: .pinned,
-                    progress: nil,
-                    byteCount: reservation.expectedByteCount,
-                    errorMessage: nil
-                ),
-                for: reservation.songID
-            )
-            await AudioCacheManager.shared.releasePathFamilyLease(reservation.lease)
-        } catch {
-            await AudioCacheManager.shared.releasePathFamilyLease(reservation.lease)
-            throw error
-        }
-    }
-
-    func cancelAudioCacheSyncImport(
-        _ reservation: AudioCacheSyncImportReservation
-    ) async {
-        try? await Task.detached(priority: .utility) {
-            try FileManager.default.removeItem(at: reservation.stagingURL)
-        }.value
-        await AudioCacheManager.shared.releasePathFamilyLease(reservation.lease)
-        if let currentSong = songsProvider().first(where: {
-            $0.id == reservation.songID && $0.sourceID == reservation.sourceID
-        }) {
-            await refreshOfflineAudioSnapshot(for: currentSong)
-        } else {
-            setOfflineAudioSnapshot(.notCached, for: reservation.songID)
-        }
-    }
-    #endif
 
     /// Read-only cache lookup for artwork and other scrolling-adjacent work.
     /// Legacy migration remains on explicit playback/cache paths; a recycled
@@ -8921,7 +8717,7 @@ extension SourceManager {
         return result
     }
 
-    private nonisolated static func isUsableCacheFile(
+    nonisolated static func isUsableCacheFile(
         at url: URL,
         expectedSize: Int64
     ) -> Bool {
@@ -12926,15 +12722,12 @@ extension SourceManager {
         SourceCacheReclamationQueue.enqueue { [songs, legacyWebDAVRoot] in
             await Self.removeLegacyWebDAVCaches(for: songs, root: legacyWebDAVRoot)
         }
-        // 曲库没装好时不知道留下的歌还在用哪些封面、歌词:不知道就不删(多留的缓存以后还能清,删错的回不来)。
-        guard librarySongsAreLoaded() else { return }
-        let retainingSongs = songsProvider()
-        SourceCacheReclamationQueue.enqueue { [songs, songIDs, retainingSongs, removedAt] in
-            guard !Task.isCancelled else { return }
-            await MetadataAssetStore.shared.invalidateRemovedSongCaches(
-                songs: songs, songIDs: songIDs, retainingSongs: retainingSongs, lastWrittenBefore: removedAt
-            )
-        }
+        enqueueRemovedSongAssetCacheCleanup(
+            sourceIDs: sourceIDs,
+            songs: songs,
+            songIDs: songIDs,
+            removedAt: removedAt
+        )
     }
 
     nonisolated static func removeCacheFileFamily(at url: URL) {
@@ -13053,14 +12846,7 @@ extension SourceManager {
         SourceCacheReclamationQueue.enqueue { [stagedPaths] in
             await Self.deleteStagedCacheDirectories(stagedPaths)
         }
-        // 同上:共用的封面缓存要对着「留下的歌」筛,曲库没装好时不筛也不删。
-        guard librarySongsAreLoaded() else { return }
-        let retainingSongs = songsProvider()
-        SourceCacheReclamationQueue.enqueue { [sourceIDs, retainingSongs, removedAt] in
-            await MetadataAssetStore.shared.invalidateSourceArtworkCaches(
-                forSourceIDs: sourceIDs, retainingSongs: retainingSongs, lastWrittenBefore: removedAt
-            )
-        }
+        enqueueRemovedSourceArtworkCacheCleanup(sourceIDs: sourceIDs, removedAt: removedAt)
     }
 
     /// Detach active cache trees with same-parent renames before recursive
@@ -14578,7 +14364,7 @@ extension SourceManager {
         return maximum
     }
 
-    private nonisolated static func availableAudioCacheDiskBytes() -> Int64 {
+    nonisolated static func availableAudioCacheDiskBytes() -> Int64 {
         let base = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         guard let attributes = try? FileManager.default.attributesOfFileSystem(
             forPath: base.path
@@ -16367,13 +16153,7 @@ extension SourceManager {
         for song: Song,
         paths: [String]
     ) async {
-        guard !paths.isEmpty,
-              let adapter = connectors[song.sourceID] as? any EmbeddedMetadataWritebackAdapter else {
-            return
-        }
-        for path in Set(paths) {
-            await adapter.invalidateMetadataWritebackCache(for: path)
-        }
+        await Self.invalidateWritebackReadCaches(connector: connectors[song.sourceID], paths: paths)
     }
 
     /// 把一次播放回报给"服务端曲库源"(Subsonic/Navidrome、Jellyfin/Emby/Plex 等)。
@@ -16999,11 +16779,8 @@ extension SourceManager {
     }
 
     func supportsSidecarWriting(for song: Song) async -> Bool {
-        guard let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == song.sourceID }) else {
-            return false
-        }
-        return Self.supportsSidecarWriting(sourceType: source.type)
+        guard let source = (try? await sourcesProvider())?.first(where: { $0.id == song.sourceID }) else { return false }
+        return source.type == .local ? connector(for: source).supportsSidecarWriting : Self.supportsSidecarWriting(sourceType: source.type)
     }
 
     func tagMetadataPersistenceMode(for song: Song) async -> TagMetadataPersistenceMode {

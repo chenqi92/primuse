@@ -841,6 +841,10 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Owner
             LSItemContentTypes: [com.welape.primuse.listening-share]
+          - CFBundleTypeName: Audio
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio]
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.welape.primuse.listening-share
             UTTypeDescription: Primuse Share

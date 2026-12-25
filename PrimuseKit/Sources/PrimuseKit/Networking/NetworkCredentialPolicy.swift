@@ -59,4 +59,34 @@ public enum NetworkCredentialPolicy {
     ) -> Bool {
         now.timeIntervalSince(capturedAt) < unavailableConnectorRetryDelay
     }
+
+    public static func allowsCredentialChallenge(
+        from configuredEndpoint: NetworkEndpointIdentity?,
+        to challengeEndpoint: NetworkEndpointIdentity?
+    ) -> Bool {
+        guard let configuredEndpoint else { return true }
+        guard let challengeEndpoint,
+              configuredEndpoint.host == challengeEndpoint.host else {
+            return false
+        }
+        if configuredEndpoint == challengeEndpoint {
+            return true
+        }
+        return configuredEndpoint.scheme == "http"
+            && challengeEndpoint.scheme == "https"
+            && configuredEndpoint.port == 80
+            && challengeEndpoint.port == 443
+    }
+
+    public static func allowsCredentialChallenge(
+        from configuredEndpoint: NetworkEndpointIdentity?,
+        scheme: String,
+        host: String,
+        port: Int?
+    ) -> Bool {
+        allowsCredentialChallenge(
+            from: configuredEndpoint,
+            to: NetworkEndpointIdentity(scheme: scheme, host: host, port: port)
+        )
+    }
 }

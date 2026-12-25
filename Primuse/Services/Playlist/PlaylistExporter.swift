@@ -139,25 +139,113 @@ enum PlaylistExporter {
     }
 
     #if os(macOS)
-    /// macOS: 弹 `NSSavePanel` 让用户选择保存位置, 把已导出到临时目录的文件
-    /// 拷贝过去 (而不是走 iOS 那种系统分享面板)。用户取消返回 `false`, 写入
-    /// 失败 throw。
+    /// macOS: 异步弹 `NSSavePanel`（不阻塞 `@MainActor`），原子覆盖已有目标，
+    /// 无论保存成功、取消或失败都清理临时目录里的 `exportedURL`。
     @discardableResult
-    static func presentSavePanel(for exportedURL: URL) throws -> Bool {
+    static func presentSavePanelAsync(for exportedURL: URL) async throws -> Bool {
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: exportedURL) }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = exportedURL.lastPathComponent
         if let type = UTType(filenameExtension: exportedURL.pathExtension) {
             panel.allowedContentTypes = [type]
         }
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url else { return false }
-
-        let fm = FileManager.default
-        if fm.fileExists(atPath: destination.path) {
-            try fm.removeItem(at: destination)
+        let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
+            if let host = savePanelHostWindow() {
+                panel.beginSheetModal(for: host) { continuation.resume(returning: $0) }
+            } else {
+                panel.begin { continuation.resume(returning: $0) }
+            }
         }
-        try fm.copyItem(at: exportedURL, to: destination)
+        guard response == .OK, let destination = panel.url else { return false }
+        try deliverExportedFile(from: exportedURL, to: destination, removeSource: false)
         return true
+    }
+
+    /// 兼容同步调用方的非阻塞入口：通过 `beginSheetModal` / `begin` 异步弹出保存面板，
+    /// 原子替换目标并始终清理临时导出文件。
+    @discardableResult
+    static func presentSavePanel(
+        for exportedURL: URL,
+        onError: (@MainActor (Error) -> Void)? = nil
+    ) throws -> Bool {
+        guard FileManager.default.fileExists(atPath: exportedURL.path) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        Task { @MainActor in
+            do {
+                _ = try await presentSavePanelAsync(for: exportedURL)
+            } catch {
+                plog("⚠️ Save panel export failed: \(error.localizedDescription)")
+                if let onError {
+                    onError(error)
+                } else if let host = savePanelHostWindow() ?? NSApp.windows.first(where: \.isVisible) {
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = String(localized: "songs_export_failed")
+                    alert.informativeText = error.localizedDescription
+                    alert.beginSheetModal(for: host, completionHandler: nil)
+                }
+            }
+        }
+        return true
+    }
+
+    /// 将临时导出文件交付到目标路径：目标已存在时先拷至同卷暂存位置再用 `replaceItemAt`
+    /// 原子替换，失败不会破坏原文件；`removeSource` 为 true 时在退出时清理临时文件。
+    static func deliverExportedFile(
+        from exportedURL: URL,
+        to destination: URL,
+        removeSource: Bool = true
+    ) throws {
+        let fm = FileManager.default
+        let sameFile = exportedURL.standardizedFileURL == destination.standardizedFileURL
+        defer {
+            if removeSource && !sameFile {
+                try? fm.removeItem(at: exportedURL)
+            }
+        }
+        guard !sameFile else { return }
+
+        if fm.fileExists(atPath: destination.path) {
+            if let replacementDir = try? fm.url(
+                for: .itemReplacementDirectory,
+                in: .userDomainMask,
+                appropriateFor: destination,
+                create: true
+            ) {
+                defer { try? fm.removeItem(at: replacementDir) }
+                let staging = replacementDir.appendingPathComponent(destination.lastPathComponent)
+                try fm.copyItem(at: exportedURL, to: staging)
+                _ = try fm.replaceItemAt(
+                    destination,
+                    withItemAt: staging,
+                    backupItemName: nil,
+                    options: []
+                )
+            } else {
+                let staging = destination.deletingLastPathComponent().appendingPathComponent(
+                    ".\(destination.lastPathComponent).primuse-export-\(UUID().uuidString)"
+                )
+                defer { try? fm.removeItem(at: staging) }
+                try fm.copyItem(at: exportedURL, to: staging)
+                _ = try fm.replaceItemAt(
+                    destination,
+                    withItemAt: staging,
+                    backupItemName: nil,
+                    options: []
+                )
+            }
+        } else {
+            try fm.copyItem(at: exportedURL, to: destination)
+        }
+    }
+
+    private static func savePanelHostWindow() -> NSWindow? {
+        if let key = NSApp.keyWindow, key.isVisible, key.attachedSheet == nil { return key }
+        if let main = NSApp.mainWindow, main.isVisible, main.attachedSheet == nil { return main }
+        return nil
     }
     #endif
 
@@ -176,8 +264,13 @@ enum PlaylistExporter {
         return lines
     }
 
-    private static func m3u8Lines(for songs: [Song], sourcesStore: SourcesStore) -> [String] {
+    static func m3u8Lines(for songs: [Song], sourcesStore: SourcesStore) -> [String] {
+        let sourceNamesByID = Dictionary(
+            sourcesStore.allSources.map { ($0.id, sanitizeM3ULine($0.name)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         var lines: [String] = []
+        lines.reserveCapacity(songs.count * 2)
         for song in songs {
             // EXTINF: 时长 (秒, 整数), 艺术家 - 歌曲名
             let duration = max(0, song.duration.rounded().finiteInt())
@@ -186,7 +279,7 @@ enum PlaylistExporter {
             let title = displayArtist.isEmpty ? songTitle : "\(displayArtist) - \(songTitle)"
             lines.append("#EXTINF:\(duration),\(title)")
             // 把源名拼到路径前面, 让对端肉眼能区分 (匹配仍走 basename)
-            let sourceName = sanitizeM3ULine(sourcesStore.allSources.first(where: { $0.id == song.sourceID })?.name ?? "?")
+            let sourceName = sourceNamesByID[song.sourceID] ?? "?"
             let cleanPath = sanitizeM3ULine(song.filePath)
             let relPath = cleanPath.hasPrefix("/") ? cleanPath : "/" + cleanPath
             let exportedPath = "\(sourceName)\(relPath)"

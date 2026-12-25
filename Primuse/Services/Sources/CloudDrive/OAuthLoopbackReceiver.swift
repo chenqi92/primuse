@@ -11,9 +11,10 @@ import PrimuseKit
 /// 接口上临时开一个系统分配的端口,收到带 `code` / `error` / `state` 的请求就回一页「可以回到 Primuse」、
 /// 关掉端口。别的请求(比如浏览器顺手要的 favicon)回 404,接着等。十分钟没回来就放弃。
 final class OAuthLoopbackReceiver: @unchecked Sendable {
-    private static let timeout: TimeInterval = 600
+    static let defaultTimeout: TimeInterval = 600
     private static let maxRequestBytes = 16 * 1024
 
+    private let timeout: TimeInterval
     private let queue = DispatchQueue(label: "com.welape.yuanyin.oauth-loopback")
     // 以下状态只在 `queue` 上读写。
     private var listener: NWListener?
@@ -21,11 +22,36 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
     private var portContinuation: CheckedContinuation<UInt16, Error>?
     private var callbackContinuation: CheckedContinuation<URL, Error>?
     private var outcome: Result<URL, Error>?
+    private var timeoutWorkItem: DispatchWorkItem?
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
 
-    /// 开端口,返回系统分配的端口号。
+    init(timeout: TimeInterval = defaultTimeout) {
+        self.timeout = timeout
+    }
+
+    /// 开端口,返回系统分配的端口号。任务取消时立刻收口,不挂起。
     func start() async throws -> UInt16 {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async { self.startOnQueue(continuation) }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let isCancelled = Task.isCancelled
+                queue.async {
+                    if let outcome = self.outcome {
+                        switch outcome {
+                        case .success: continuation.resume(throwing: OAuthError.userCancelled)
+                        case .failure(let error): continuation.resume(throwing: error)
+                        }
+                        return
+                    }
+                    if isCancelled {
+                        self.finish(.failure(OAuthError.userCancelled))
+                        continuation.resume(throwing: OAuthError.userCancelled)
+                        return
+                    }
+                    self.startOnQueue(continuation)
+                }
+            }
+        } onCancel: {
+            self.cancel()
         }
     }
 
@@ -33,9 +59,13 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
     func callbackURL() async throws -> URL {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
+                let isCancelled = Task.isCancelled
                 queue.async {
                     if let outcome = self.outcome {
                         continuation.resume(with: outcome)
+                    } else if isCancelled {
+                        self.finish(.failure(OAuthError.userCancelled))
+                        continuation.resume(throwing: OAuthError.userCancelled)
                     } else {
                         self.callbackContinuation = continuation
                     }
@@ -48,6 +78,16 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
 
     func cancel() {
         queue.async { self.finish(.failure(OAuthError.userCancelled)) }
+    }
+
+    func activeConnectionCountForTesting() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.activeConnections.count) }
+        }
+    }
+
+    func simulateListenerStateForTesting(_ state: NWListener.State) {
+        queue.async { self.handleListenerState(state) }
     }
 
     // MARK: - Queue
@@ -66,31 +106,51 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
         self.listener = listener
         portContinuation = continuation
         listener.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                self.port = self.listener?.port?.rawValue ?? 0
-                guard self.port != 0 else {
-                    self.finish(.failure(OAuthError.authSessionFailed("Loopback listener has no port")))
-                    return
-                }
-                plog("☁️ OAuth loopback listening on 127.0.0.1:\(self.port)")
-                self.portContinuation?.resume(returning: self.port)
-                self.portContinuation = nil
-            case .failed(let error):
-                self.finish(.failure(OAuthError.authSessionFailed("Loopback listener failed: \(error.localizedDescription)")))
-            default:
-                break
-            }
+            self?.handleListenerState(state)
         }
         listener.newConnectionHandler = { [weak self] connection in
-            guard let self else { connection.cancel(); return }
+            guard let self, self.outcome == nil else { connection.cancel(); return }
+            let id = ObjectIdentifier(connection)
+            self.activeConnections[id] = connection
+            connection.stateUpdateHandler = { [weak self, weak connection] state in
+                guard let self, let connection else { return }
+                switch state {
+                case .cancelled, .failed:
+                    self.activeConnections.removeValue(forKey: ObjectIdentifier(connection))
+                default:
+                    break
+                }
+            }
             connection.start(queue: self.queue)
             self.receive(on: connection, buffer: Data())
         }
         listener.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + Self.timeout) { [weak self] in
+        let workItem = DispatchWorkItem { [weak self] in
             self?.finish(.failure(OAuthError.authSessionFailed("Timed out waiting for the browser")))
+        }
+        timeoutWorkItem = workItem
+        queue.asyncAfter(deadline: .now() + timeout, execute: workItem)
+    }
+
+    private func handleListenerState(_ state: NWListener.State) {
+        switch state {
+        case .ready:
+            self.port = self.listener?.port?.rawValue ?? 0
+            guard self.port != 0 else {
+                self.finish(.failure(OAuthError.authSessionFailed("Loopback listener has no port")))
+                return
+            }
+            plog("☁️ OAuth loopback listening on 127.0.0.1:\(self.port)")
+            self.portContinuation?.resume(returning: self.port)
+            self.portContinuation = nil
+        case .waiting(let error):
+            self.finish(.failure(OAuthError.authSessionFailed("Loopback listener waiting: \(error.localizedDescription)")))
+        case .failed(let error):
+            self.finish(.failure(OAuthError.authSessionFailed("Loopback listener failed: \(error.localizedDescription)")))
+        case .cancelled:
+            self.finish(.failure(OAuthError.userCancelled))
+        default:
+            break
         }
     }
 
@@ -102,6 +162,7 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
             if let target = Self.requestTarget(in: buffer) {
                 self.handle(target: target, on: connection)
             } else if error != nil || isComplete || buffer.count >= Self.maxRequestBytes {
+                self.activeConnections.removeValue(forKey: ObjectIdentifier(connection))
                 connection.cancel()
             } else {
                 self.receive(on: connection, buffer: buffer)
@@ -119,7 +180,7 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
         }
         let message = String(localized: "oauth_loopback_done")
         respond(on: connection, status: "200 OK", body: Self.donePage(message: message))
-        finish(.success(url))
+        finish(.success(url), keeping: connection)
     }
 
     private func respond(on connection: NWConnection, status: String, body: String) {
@@ -131,11 +192,19 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
         })
     }
 
-    private func finish(_ result: Result<URL, Error>) {
+    private func finish(_ result: Result<URL, Error>, keeping respondingConnection: NWConnection? = nil) {
         guard outcome == nil else { return }
         outcome = result
+        timeoutWorkItem?.cancel()
+        timeoutWorkItem = nil
         listener?.cancel()
         listener = nil
+        let keepingID = respondingConnection.map(ObjectIdentifier.init)
+        let connectionsToCancel = activeConnections.values.filter { ObjectIdentifier($0) != keepingID }
+        activeConnections.removeAll()
+        for connection in connectionsToCancel {
+            connection.cancel()
+        }
         if let portContinuation {
             self.portContinuation = nil
             switch result {
@@ -152,9 +221,14 @@ final class OAuthLoopbackReceiver: @unchecked Sendable {
     // MARK: - HTTP
 
     /// 请求头收全以后取请求行里的地址;只认 GET。
-    private static func requestTarget(in buffer: Data) -> String? {
-        guard let text = String(data: buffer, encoding: .utf8), text.contains("\r\n\r\n"),
-              let line = text.split(separator: "\r\n", maxSplits: 1).first else { return nil }
+    /// 按字节切片提取请求行并用 ISO-8859-1 解码,避免 Cookie 等请求头里含非 UTF-8 字节导致解析失败。
+    static func requestTarget(in buffer: Data) -> String? {
+        let headerEnd = Data([0x0D, 0x0A, 0x0D, 0x0A])
+        guard buffer.range(of: headerEnd) != nil else { return nil }
+        let lineEnd = Data([0x0D, 0x0A])
+        guard let firstLineEnd = buffer.range(of: lineEnd)?.lowerBound else { return nil }
+        let requestLine = buffer[buffer.startIndex..<firstLineEnd]
+        guard let line = String(data: requestLine, encoding: .isoLatin1) else { return "" }
         let parts = line.split(separator: " ")
         guard parts.count == 3, parts[0] == "GET" else { return "" }
         return String(parts[1])

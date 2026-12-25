@@ -90,10 +90,12 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     @State private var pendingType: MusicSourceType?
     #endif
     @State private var presentedLocalImportMode: LocalImportPickerMode?
-    @State private var localImportTask: Task<Void, Never>?
-    @State private var localImportSession: LocalImportService.CopySession?
-    @State private var localImportProgress: LocalImportService.CopyProgress?
-    @State private var localImportAlert: LocalImportAlert?
+    @State private var localImportAlert: LocalSourceImportSupport.ImportAlert?
+    @State private var startedLocalImportHere = false
+
+    private var localImportProgress: LocalImportService.CopyProgress? {
+        ExistingLocalImportCoordinator.shared.progress
+    }
 
     var body: some View {
         content
@@ -106,7 +108,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             if let progress = localImportProgress {
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text(localImportProgressMessage(progress))
+                    Text(LocalSourceImportSupport.progressMessage(progress))
                     Button("cancel", action: cancelLocalImport)
                         .disabled(progress.phase == .cancelling)
                 }
@@ -115,9 +117,20 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             }
         }
         #endif
-        .interactiveDismissDisabled(localImportProgress != nil)
-        .onDisappear {
-            cancelLocalImport()
+        .onChange(of: ExistingLocalImportCoordinator.shared.hasUnannouncedOutcome) { _, hasOutcome in
+            guard hasOutcome,
+                  let outcome = ExistingLocalImportCoordinator.shared.takeUnannouncedOutcome() else { return }
+            startedLocalImportHere = false
+            if let alert = LocalSourceImportSupport.alert(for: outcome, dismissOnSuccess: true) {
+                localImportAlert = alert
+            } else if outcome.copied > 0 {
+                dismiss()
+            }
+        }
+        .onChange(of: ExistingLocalImportCoordinator.shared.cleanCompletionGeneration) { _, _ in
+            guard startedLocalImportHere else { return }
+            startedLocalImportHere = false
+            dismiss()
         }
         .alert(item: $localImportAlert) { alert in
             Alert(
@@ -149,7 +162,9 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             discoveryService.startDiscovery()
             resumeRestoredCloudDraftIfNeeded()
         }
-        .onDisappear { discoveryService.stopDiscovery() }
+        .onDisappear {
+            discoveryService.stopDiscovery()
+        }
     }
 
     /// Apple 分组:Apple Music 订阅资料库(两端都有), 外加 macOS 的本机
@@ -730,15 +745,12 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                 dismiss()
             }
         } catch {
-            #if os(iOS)
-            localImportAlert = LocalImportAlert(
+            plog("⛔ Source persistence failed — \(error.localizedDescription)")
+            localImportAlert = LocalSourceImportSupport.ImportAlert(
                 title: String(localized: "local_import_err_title"),
                 message: error.localizedDescription,
                 dismissAfterOK: false
             )
-            #else
-            plog("⛔ Source persistence failed — \(error.localizedDescription)")
-            #endif
         }
     }
 
@@ -783,15 +795,12 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
             connectionWasCommitted = true
             addTarget = nil
         } catch {
-            #if os(iOS)
-            localImportAlert = LocalImportAlert(
+            plog("⛔ Source persistence failed — \(error.localizedDescription)")
+            localImportAlert = LocalSourceImportSupport.ImportAlert(
                 title: String(localized: "credential_save_failed_title"),
                 message: error.localizedDescription,
                 dismissAfterOK: false
             )
-            #else
-            plog("⛔ Source persistence failed — \(error.localizedDescription)")
-            #endif
         }
     }
 
@@ -954,7 +963,7 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
                         .tint(.accentColor)
                 }
 
-                Text(localImportProgressMessage(progress))
+                Text(LocalSourceImportSupport.progressMessage(progress))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("localImport.progress")
@@ -974,6 +983,23 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     #endif
 
     private func addLocalReferences(_ id: String, _ selection: LocalFileSelection) throws {
+        if let overlap = LocalSourceOverlapPolicy.detectOverlap(for: selection, in: sourceStore.sources) {
+            LocalBookmarkStore.remove(sourceID: id)
+            let services = AppServices.shared
+            services.scanService.scanSource(
+                overlap.existingSource,
+                sourceManager: services.sourceManager,
+                library: services.musicLibrary,
+                sourceStore: services.sourcesStore,
+                scraperService: services.scraperService
+            )
+            localImportAlert = LocalSourceImportSupport.ImportAlert(
+                title: String(localized: "add_source"),
+                message: String(format: String(localized: "radio_batch_duplicate_of %@"), overlap.existingSource.name),
+                dismissAfterOK: true
+            )
+            return
+        }
         let first = selection.items[0]
         let suggested = first.isDirectory ? first.url.lastPathComponent : first.url.deletingPathExtension().lastPathComponent
         let name = selection.items.count == 1
@@ -987,245 +1013,31 @@ struct SourceTypeSelectionView<ConnectionContent: View>: View {
     }
 
     private func startLocalImport(_ urls: [URL]) {
-        guard localImportSession == nil, localImportTask == nil else { return }
         localImportAlert = nil
-        localImportProgress = LocalImportService.CopyProgress(
-            phase: .discovering,
-            currentFileName: "",
-            processed: 0,
-            total: 0,
-            copied: 0,
-            duplicateSkipped: 0,
-            failed: 0
-        )
-        let session = LocalImportService.copySession(urls)
-        localImportSession = session
-        localImportTask = Task {
-            var finalResult: LocalImportService.CopyResult?
-            for await event in session.events {
-                switch event {
-                case .progress(let progress):
-                    localImportProgress = progress
-                case .finished(let result):
-                    finalResult = result
-                }
-            }
-            guard let outcome = finalResult else { return }
-            localImportTask = nil
-            localImportSession = nil
-            localImportProgress = nil
-
-            if outcome.cancelled { return }
-            guard outcome.copied > 0 else {
-                plog("📥 LocalImport: 没有可导入的音频 (选了 \(urls.count) 项)")
-                localImportAlert = LocalImportAlert(
-                    title: localImportFailureTitle(outcome),
-                    message: localImportFailureMessage(outcome),
-                    dismissAfterOK: false
-                )
-                return
-            }
-
+        let targetID = LocalImportService.sourceID
+        let started = ExistingLocalImportCoordinator.shared.start(
+            urls,
+            sourceID: targetID,
+            cleanupPickedCopies: false
+        ) { _ in
             do {
-                try onAdd(LocalImportService.makeSource(
-                    name: String(localized: "local_import_source_name")
-                ))
+                _ = try LocalSourceImportSupport.ensureManagedImportSourceAndScan()
             } catch {
-                localImportAlert = LocalImportAlert(
-                    title: String(localized: "local_import_err_title"),
+                PMToastPresenter.shared.show(PMToastItem(
+                    key: "macLocalImportPersist",
                     message: error.localizedDescription,
-                    dismissAfterOK: false
-                )
-                return
+                    systemImage: "exclamationmark.circle",
+                    tone: .error
+                ))
             }
-            if outcome.skipped > 0 {
-                localImportAlert = LocalImportAlert(
-                    title: String(localized: "local_import_partial_title"),
-                    message: localImportCompletionMessage(outcome),
-                    dismissAfterOK: true
-                )
-            } else {
-                dismiss()
-            }
+        }
+        if started {
+            startedLocalImportHere = true
         }
     }
 
     private func cancelLocalImport() {
-        guard let localImportSession else {
-            localImportTask?.cancel()
-            localImportTask = nil
-            localImportProgress = nil
-            return
-        }
-        if var current = localImportProgress {
-            current.phase = .cancelling
-            localImportProgress = current
-        }
-        localImportSession.cancel()
-    }
-
-    private func localImportProgressMessage(_ progress: LocalImportService.CopyProgress) -> String {
-        switch progress.phase {
-        case .discovering:
-            return String(localized: "local_import_progress_discovering")
-        case .indexing:
-            return String(localized: "local_import_progress_indexing")
-        case .copying:
-            if progress.total > 0 {
-                let base = String(
-                    format: String(localized: "local_import_progress_copying_format"),
-                    progress.processed,
-                    progress.total,
-                    progress.copied,
-                    progress.duplicateSkipped
-                )
-                return base + " · " + String(
-                    format: String(localized: "local_import_progress_failed_format"),
-                    progress.failed
-                )
-            }
-            return String(localized: "local_import_progress_preparing")
-        case .validating:
-            return String(localized: "local_import_progress_validating")
-        case .committing:
-            return String(localized: "local_import_progress_committing")
-        case .cancelling:
-            return String(localized: "local_import_progress_cancelling")
-        case .finished:
-            return String(localized: "local_import_progress_finishing")
-        case .cancelled:
-            return String(localized: "local_import_cancelled")
-        }
-    }
-
-    private func localImportCompletionMessage(_ result: LocalImportService.CopyResult) -> String {
-        var message = String(
-            format: String(localized: "local_import_done_message_format"),
-            result.copied,
-            result.duplicateSkipped
-        )
-        message += "\n" + String(
-            format: String(localized: "local_import_failed_count_format"),
-            result.failed
-        )
-        if let firstFailure = result.failures.first {
-            message += "\n" + String(
-                format: String(localized: "local_import_failure_reason_format"),
-                localImportFailureDescription(firstFailure)
-            )
-            if localImportNeedsProviderHint(firstFailure.reason) {
-                message += "\n" + String(localized: "local_import_provider_hint")
-            }
-        }
-        return message
-    }
-
-    private func localImportFailureMessage(_ result: LocalImportService.CopyResult) -> String {
-        let attempted = max(result.discovered, result.skipped)
-        // 网盘把后端错误响应当文件内容交出来(而非占位): 用更精准的文案直接引导内置云盘源。
-        if result.copied == 0,
-           let errFailure = result.failures.first(where: { $0.reason == .providerReturnedError }) {
-            return String(
-                format: String(localized: "local_import_provider_error_message_format"),
-                attempted,
-                result.skipped,
-                localImportFailureDescription(errFailure)
-            )
-        }
-        if let firstFailure = result.failures.first,
-           localImportIsProviderOnlyFailure(result) {
-            return String(
-                format: String(localized: "local_import_provider_failure_message_format"),
-                attempted,
-                result.skipped,
-                localImportFailureDescription(firstFailure)
-            )
-        }
-
-        var message = String(
-            format: String(localized: "local_import_none_added_message_format"),
-            attempted,
-            result.skipped
-        )
-        guard let firstFailure = result.failures.first else {
-            return message
-        }
-        message += "\n" + String(
-            format: String(localized: "local_import_failure_reason_format"),
-            localImportFailureDescription(firstFailure)
-        )
-        if localImportNeedsProviderHint(firstFailure.reason) {
-            message += "\n" + String(localized: "local_import_provider_hint")
-        }
-        return message
-    }
-
-    private func localImportFailureTitle(_ result: LocalImportService.CopyResult) -> String {
-        if result.copied == 0,
-           result.failures.contains(where: { $0.reason == .providerReturnedError }) {
-            return String(localized: "local_import_provider_error_title")
-        }
-        if localImportIsProviderOnlyFailure(result) {
-            return String(localized: "local_import_provider_title")
-        }
-        return String(localized: "local_import_err_title")
-    }
-
-    private func localImportIsProviderOnlyFailure(_ result: LocalImportService.CopyResult) -> Bool {
-        result.copied == 0 && result.failures.contains { localImportNeedsProviderHint($0.reason) }
-    }
-
-    private func localImportFailureDescription(_ failure: LocalImportService.CopyFailure) -> String {
-        var reason = localImportReasonText(failure.reason)
-        if failure.reason == .invalidAudioFile || failure.reason == .providerReturnedError,
-           let detail = failure.detail,
-           !detail.isEmpty {
-            reason += " (\(detail))"
-        }
-        return String(
-            format: String(localized: "local_import_failure_item_format"),
-            failure.fileName,
-            reason
-        )
-    }
-
-    private func localImportReasonText(_ reason: LocalImportService.FailureReason) -> String {
-        switch reason {
-        case .unsupportedFormat:
-            return String(localized: "local_import_reason_unsupported")
-        case .notFound:
-            return String(localized: "local_import_reason_not_found")
-        case .permissionDenied:
-            return String(localized: "local_import_reason_permission")
-        case .notEnoughSpace:
-            return String(localized: "local_import_reason_space")
-        case .coordinatedReadFailed:
-            return String(localized: "local_import_reason_provider")
-        case .invalidAudioFile:
-            return String(localized: "local_import_reason_invalid_audio")
-        case .providerReturnedError:
-            return String(localized: "local_import_reason_provider_error")
-        case .databaseFailed:
-            return String(localized: "local_import_reason_database")
-        case .copyFailed:
-            return String(localized: "local_import_reason_copy")
-        }
-    }
-
-    private func localImportNeedsProviderHint(_ reason: LocalImportService.FailureReason) -> Bool {
-        switch reason {
-        case .coordinatedReadFailed, .invalidAudioFile, .providerReturnedError:
-            return true
-        case .unsupportedFormat, .notFound, .permissionDenied, .notEnoughSpace, .databaseFailed, .copyFailed:
-            return false
-        }
-    }
-
-    private struct LocalImportAlert: Identifiable {
-        let id = UUID()
-        let title: String
-        let message: String
-        let dismissAfterOK: Bool
+        ExistingLocalImportCoordinator.shared.cancel()
     }
 
     #if os(iOS)

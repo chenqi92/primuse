@@ -1,10 +1,81 @@
 import Foundation
 
+import PrimuseKit
+
 extension TrustedHTTPTransport {
-    enum ResponseBodyPolicy {
+    enum DigestCredentials {
+        struct Context: Sendable {
+            let username: String
+            let password: String
+            let endpoint: NetworkEndpointIdentity?
+            let onChallenge: (@Sendable (HTTPDigestChallengePolicy.Challenge) -> Void)?
+        }
+
+        @TaskLocal static var current: Context?
+    }
+
+    static func digestRetryRequest(
+        for request: URLRequest,
+        response: URLResponse
+    ) -> URLRequest? {
+        guard let http = response as? HTTPURLResponse,
+              http.statusCode == 401,
+              let targetURL = http.url ?? request.url,
+              let challenge = HTTPDigestChallengePolicy.preferredChallenge(from: http) else {
+            return nil
+        }
+        let existingAuth = request.value(forHTTPHeaderField: "Authorization")
+        if let sentNonce = HTTPDigestChallengePolicy.extractDigestNonce(fromAuthorizationHeader: existingAuth),
+           sentNonce == challenge.nonce, !challenge.isStale {
+            return nil
+        }
+        let credentials: (username: String, password: String)?
+        if let context = DigestCredentials.current,
+           NetworkCredentialPolicy.allowsCredentialChallenge(
+               from: context.endpoint, to: NetworkEndpointIdentity(url: targetURL)
+           ) {
+            context.onChallenge?(challenge)
+            credentials = (context.username, context.password)
+        } else if let basic = HTTPDigestChallengePolicy.basicCredentials(fromAuthorizationHeader: existingAuth),
+                  NetworkCredentialPolicy.allowsCredentialChallenge(
+                      from: request.url.flatMap(NetworkEndpointIdentity.init(url:)),
+                      to: NetworkEndpointIdentity(url: targetURL)
+                  ) {
+            credentials = basic
+        } else {
+            credentials = nil
+        }
+        guard let credentials, (!credentials.username.isEmpty || !credentials.password.isEmpty),
+              let digestHeader = HTTPDigestChallengePolicy.authorizationHeader(
+                  for: challenge, username: credentials.username, password: credentials.password,
+                  method: request.httpMethod ?? "GET", url: targetURL, body: request.httpBody
+              ) else { return nil }
+        var retried = request
+        retried.url = targetURL
+        retried.setValue(digestHeader, forHTTPHeaderField: "Authorization")
+        return retried
+    }
+
+    enum ResponseBodyPolicy: Equatable {
         case complete
         // Only a 206 body may supply bytes. The caller still needs other statuses and Retry-After.
         case cloudRange
+        // Like cloudRange, except a 200 OK body up to maxWholeBodyBytes is retained for small whole-file acceptance.
+        case cloudRangeAllowingWholeResource(maxWholeBodyBytes: Int)
+
+        var isCloudRangeStyle: Bool {
+            switch self {
+            case .complete: false
+            case .cloudRange, .cloudRangeAllowingWholeResource: true
+            }
+        }
+
+        var wholeResourceLimit: Int? {
+            if case .cloudRangeAllowingWholeResource(let limit) = self, limit > 0 {
+                return limit
+            }
+            return nil
+        }
     }
 
     /// URLSession's `data(for:)` buffers the entire response before callers can
@@ -17,6 +88,23 @@ extension TrustedHTTPTransport {
         session: URLSession,
         maxBytes: Int,
         policy: ResponseBodyPolicy = .complete
+    ) async throws -> (Data, URLResponse) {
+        let first = try await singleBoundedSessionData(
+            for: request, session: session, maxBytes: maxBytes, policy: policy
+        )
+        guard let retryRequest = digestRetryRequest(for: request, response: first.1) else {
+            return first
+        }
+        return try await singleBoundedSessionData(
+            for: retryRequest, session: session, maxBytes: maxBytes, policy: policy
+        )
+    }
+
+    private static func singleBoundedSessionData(
+        for request: URLRequest,
+        session: URLSession,
+        maxBytes: Int,
+        policy: ResponseBodyPolicy
     ) async throws -> (Data, URLResponse) {
         try Task.checkCancellation()
         guard maxBytes >= 0 else { throw URLError(.dataLengthExceedsMaximum) }
@@ -42,6 +130,9 @@ final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @unchecke
     private var continuation: CheckedContinuation<(Data, URLResponse), Error>?
     private var isCancelled = false
     private var completedEarly = false
+    private var wholeResourceOverflowed = false
+    private var readingWholeResourceOn200 = false
+    private var effectiveLimit: Int
     private var terminalError: Error?
     private var response: URLResponse?
     private var data = Data()
@@ -51,6 +142,7 @@ final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @unchecke
         self.maxBytes = maxBytes
         self.policy = policy
         self.progress = progress
+        self.effectiveLimit = maxBytes
     }
 
     func start(
@@ -94,15 +186,25 @@ final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @unchecke
             return
         }
         self.response = response
-        if policy == .cloudRange, (response as? HTTPURLResponse)?.statusCode != 206 || maxBytes == 0 {
-            completedEarly = true
-            lock.unlock()
-            progress?(0)
-            completionHandler(.cancel)
-            return
+        if policy.isCloudRangeStyle {
+            let statusCode = (response as? HTTPURLResponse)?.statusCode
+            if statusCode == 200,
+               let wholeLimit = policy.wholeResourceLimit,
+               maxBytes > 0,
+               response.expectedContentLength <= Int64(wholeLimit) {
+                readingWholeResourceOn200 = true
+                effectiveLimit = wholeLimit
+            } else if statusCode != 206 || maxBytes == 0 {
+                if statusCode == 200 { wholeResourceOverflowed = true }
+                completedEarly = true
+                lock.unlock()
+                progress?(0)
+                completionHandler(.cancel)
+                return
+            }
         }
         if response.expectedContentLength > 0,
-           response.expectedContentLength <= Int64(maxBytes) {
+           response.expectedContentLength <= Int64(effectiveLimit) {
             data.reserveCapacity(min(Int(response.expectedContentLength), 4 * 1_024 * 1_024))
         }
         lock.unlock()
@@ -118,27 +220,30 @@ final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @unchecke
             lock.unlock()
             return
         }
-        let remaining = maxBytes - data.count
+        let remaining = effectiveLimit - data.count
         if policy == .complete, chunk.count > remaining {
             terminalError = URLError(.dataLengthExceedsMaximum)
+        } else if readingWholeResourceOn200, chunk.count > remaining {
+            wholeResourceOverflowed = true
+            completedEarly = true
         } else {
             let accepted = min(remaining, chunk.count)
             data.append(chunk.prefix(accepted))
             unreported += accepted
             if unreported >= stride {
-                toReport = policy == .cloudRange ? unreported / stride * stride : unreported
+                toReport = policy.isCloudRangeStyle ? unreported / stride * stride : unreported
                 unreported -= toReport
             }
             // Let exact Content-Length requests finish normally so the connection can be reused.
-            if policy == .cloudRange, data.count == maxBytes,
-               chunk.count > remaining || response?.expectedContentLength != Int64(maxBytes) {
+            if policy.isCloudRangeStyle, !readingWholeResourceOn200, data.count == effectiveLimit,
+               chunk.count > remaining || response?.expectedContentLength != Int64(effectiveLimit) {
                 completedEarly = true
             }
         }
         let stop = completedEarly || terminalError != nil
         lock.unlock()
         if let progress, toReport > 0 {
-            if policy == .cloudRange {
+            if policy.isCloudRangeStyle {
                 for _ in 0..<(toReport / stride) { progress(stride) }
             } else {
                 progress(toReport)
@@ -158,10 +263,12 @@ final class BoundedDataTaskDelegate: NSObject, URLSessionDataDelegate, @unchecke
         self.task = nil
         let isCancelled = self.isCancelled
         let completedEarly = self.completedEarly
+        let wholeResourceOverflowed = self.wholeResourceOverflowed
+        let effectiveLimit = self.effectiveLimit
         let terminalError = self.terminalError
         let finalResponse = self.response ?? task.response
-        let finalData = self.data
-        let remainingProgress = self.unreported
+        let finalData = wholeResourceOverflowed ? Data(count: effectiveLimit + 1) : self.data
+        let remainingProgress = wholeResourceOverflowed ? 0 : self.unreported
         self.data = Data()
         self.unreported = 0
         lock.unlock()

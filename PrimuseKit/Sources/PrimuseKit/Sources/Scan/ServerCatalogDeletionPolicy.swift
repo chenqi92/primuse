@@ -187,8 +187,10 @@ public enum ServerCatalogDeletionConfirmationPolicy {
         let isRepeatedObservation = currentRevision != nil
             && currentRevision == previousEvidenceRevision
 
-        let isMassDisappearance = missing.count >= massDisappearanceFloor
-            && Double(missing.count) >= Double(existingCount) * massDisappearanceRatio
+        let isTotalWipeout = existingCount > 0 && missing.count >= existingCount
+        let isMassDisappearance = isTotalWipeout
+            || (missing.count >= massDisappearanceFloor
+                && Double(missing.count) >= Double(existingCount) * massDisappearanceRatio)
         let witnessBar = requiredWitnesses(
             for: authority,
             isMassDisappearance: isMassDisappearance,

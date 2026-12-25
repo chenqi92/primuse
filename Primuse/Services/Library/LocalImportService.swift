@@ -608,7 +608,7 @@ enum LocalImportService {
             guard !Task.isCancelled else { return }
         }
         #endif
-        waitForProviderMaterializationIfNeeded(sourceURL, fm: .default)
+        await waitForProviderMaterializationIfNeeded(sourceURL, fm: .default)
 
         let stagedResult = coordinatedStageCopy(
             from: sourceURL,
@@ -853,7 +853,7 @@ enum LocalImportService {
         if PrimuseConstants.supportedStreamDescriptorExtensions.contains(ext) {
             guard byteCount > 0,
                   byteCount <= Int64(STRMDescriptorParser.maximumByteCount),
-                  let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                  let data = try? Data(contentsOf: url),
                   (try? STRMDescriptorParser.parse(data)) != nil else {
                 return CopyFailure(
                     fileName: originalName,
@@ -983,10 +983,12 @@ enum LocalImportService {
                     options: [.skipsHiddenFiles]
                 ) else { return }
                 while let file = enumerator.nextObject() as? URL {
-                    let regular = (try? file.resourceValues(
-                        forKeys: [.isRegularFileKey]
-                    ).isRegularFile) == true
-                    if regular, isImportableMediaDescriptor(file) { count += 1 }
+                    if Task.isCancelled { break }
+                    let isImportable = autoreleasepool {
+                        let regular = (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                        return regular && isImportableMediaDescriptor(file)
+                    }
+                    if isImportable { count += 1 }
                 }
             }
         }
@@ -1067,56 +1069,52 @@ enum LocalImportService {
     }
     #endif
 
-    /// 导入是一个目录一个目录走下来的, 所以带语言后缀的字幕索引只按"当前目录"
-    /// 建一次。让每个文件各列一次目录, 大文件夹的开销就是平方级的。
     struct LanguageTaggedSidecarCache {
         private var directoryPath: String?
         private var cached = LanguageTaggedLyricsIndex(fileNames: [])
+        private var cueDirectoryPath: String?
+        private var cachedSiblingNames: [String] = []
+        private var cachedCueSheets: [(url: URL, sheet: CueSheet)] = []
 
         mutating func index(for directory: URL) -> LanguageTaggedLyricsIndex {
             let path = directory.standardizedFileURL.path
             guard directoryPath != path else { return cached }
             directoryPath = path
-            cached = LanguageTaggedLyricsIndex(
-                fileNames: (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
-            )
+            cached = LanguageTaggedLyricsIndex(fileNames: (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [])
             return cached
+        }
+
+        mutating func cueSheets(in directory: URL) -> (siblingNames: [String], sheets: [(url: URL, sheet: CueSheet)]) {
+            let path = directory.standardizedFileURL.path
+            guard cueDirectoryPath != path else { return (cachedSiblingNames, cachedCueSheets) }
+            cueDirectoryPath = path
+            let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+            let siblings = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+            cachedSiblingNames = siblings.compactMap { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0.lastPathComponent : nil }
+            cachedCueSheets = siblings.compactMap { cueURL in
+                guard cueURL.pathExtension.caseInsensitiveCompare("cue") == .orderedSame,
+                      let size = try? cueURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1024 * 1024,
+                      let data = try? Data(contentsOf: cueURL), let sheet = CueSheetParser.parse(data: data) else { return nil }
+                return (cueURL, sheet)
+            }
+            return (cachedSiblingNames, cachedCueSheets)
         }
     }
 
-    /// 把音频同目录的歌词/封面 sidecar 一并带进沙箱 —— 否则导入后
-    /// SidecarMetadataLoader 在沙箱里按名找不到, 歌词/封面/MV 全丢。复用它的查找
-    /// 规则(同名 .lrc; 同名 MV; 同名 / `<曲名>-cover` / 目录级 cover.jpg 三档封面)定位
-    /// 源文件, 统一改名成目标音频的 base(歌词→`<base>.lrc`, 封面→
-    /// `<base>-cover.<原扩展>`, MV→`<base>.<原扩展>`), 这样即便音频重名被追加了序号 sidecar 仍能命中。
     static func copySidecarsAtomically(
-        forAudio srcURL: URL,
-        audioDest: URL,
-        transaction: LocalImportFileTransaction,
+        forAudio srcURL: URL, audioDest: URL, transaction: LocalImportFileTransaction,
         taggedSidecars: inout LanguageTaggedSidecarCache
     ) -> [LocalImportFileTransaction.CommittedFile] {
-        let fm = FileManager.default
-        let destDir = audioDest.deletingLastPathComponent()
+        let fm = FileManager.default, destDir = audioDest.deletingLastPathComponent()
         let destBase = audioDest.deletingPathExtension().lastPathComponent
         var copied: [LocalImportFileTransaction.CommittedFile] = []
 
         func importSidecar(_ source: URL, destinationName: String) {
             let destination = destDir.appendingPathComponent(destinationName)
             guard !fm.fileExists(atPath: destination.path) else { return }
-            switch coordinatedStageCopy(
-                from: source,
-                transaction: transaction,
-                options: [],
-                fallbackReason: .copyFailed,
-                itemOrdinal: -1
-            ) {
+            switch coordinatedStageCopy(from: source, transaction: transaction, options: [], fallbackReason: .copyFailed, itemOrdinal: -1) {
             case .success(let staged):
-                do {
-                    copied.append(try transaction.commit(
-                        staged,
-                        suggestedFileName: destinationName
-                    ))
-                } catch {
+                do { copied.append(try transaction.commit(staged, suggestedFileName: destinationName)) } catch {
                     transaction.discard(staged)
                     plog("⚠️ LocalImport: sidecar commit failed for \(source.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -1144,36 +1142,27 @@ enum LocalImportService {
         if let mv = SidecarMetadataLoader.findMusicVideo(for: srcURL) {
             importSidecar(mv, destinationName: "\(destBase).\(mv.pathExtension)")
         }
-        guard srcURL.lastPathComponent == audioDest.lastPathComponent,
-              let siblings = try? fm.contentsOfDirectory(
-                  at: srcURL.deletingLastPathComponent(),
-                  includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
-                  options: [.skipsHiddenFiles]
-              ) else { return copied }
-        let siblingNames = siblings.compactMap {
-            (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0.lastPathComponent : nil
-        }
-        for cueURL in siblings where cueURL.pathExtension.caseInsensitiveCompare("cue") == .orderedSame {
-            guard let values = try? cueURL.resourceValues(forKeys: [.fileSizeKey]), (values.fileSize ?? 0) <= 1024 * 1024,
-                  let data = try? Data(contentsOf: cueURL, options: .mappedIfSafe),
-                  let cue = CueSheetParser.parse(data: data),
-                  cue.filesForScanning(sheetFileName: cueURL.lastPathComponent).contains(where: {
-                      cue.resolveAudioFileName(for: $0, sheetFileName: cueURL.lastPathComponent, siblingFileNames: siblingNames)?
-                          .fileName.caseInsensitiveCompare(srcURL.lastPathComponent) == .orderedSame
-                  }) else { continue }
+        guard srcURL.lastPathComponent == audioDest.lastPathComponent else { return copied }
+        let cueSnapshot = taggedSidecars.cueSheets(in: sourceDirectory)
+        for (cueURL, cue) in cueSnapshot.sheets {
+            guard cue.filesForScanning(sheetFileName: cueURL.lastPathComponent).contains(where: {
+                cue.resolveAudioFileName(
+                    for: $0, sheetFileName: cueURL.lastPathComponent, siblingFileNames: cueSnapshot.siblingNames
+                )?.fileName.caseInsensitiveCompare(srcURL.lastPathComponent) == .orderedSame
+            }) else { continue }
             importSidecar(cueURL, destinationName: cueURL.lastPathComponent)
         }
         return copied
     }
 
-    private static func waitForProviderMaterializationIfNeeded(_ url: URL, fm: FileManager) {
+    private static func waitForProviderMaterializationIfNeeded(_ url: URL, fm: FileManager) async {
         guard Task.isCancelled == false,
               isLikelyTinyProviderItem(url, fm: fm) else {
             return
         }
 
         requestProviderDownloadIfNeeded(url, fm: fm, force: true)
-        Thread.sleep(forTimeInterval: providerMaterializationRetryDelay)
+        try? await Task.sleep(for: .milliseconds(800))
 
         guard Task.isCancelled == false else { return }
         let size = copiedFileSize(url, fm: fm)
@@ -1290,57 +1279,50 @@ enum LocalImportService {
 
 }
 
-#if os(iOS)
+#if os(iOS) || os(macOS)
 /// 音乐源页「导入本机已有文件」的那一次拷贝。归它而不归页面: 切到别的标签页、退回设置都
 /// 照常拷完并扫描; 回到音乐源页看到的是同一份进度。拷完要告诉用户的结果(一首没拷进来、
 /// 有跳过的)留着, 等页面在的时候给一次。
 @MainActor
 @Observable
 final class ExistingLocalImportCoordinator {
-    static let shared = ExistingLocalImportCoordinator()
-
     private(set) var targetSourceID: String?
     private(set) var progress: LocalImportService.CopyProgress?
-    /// 拷完、还没给用户看的结果。用户取消、全部拷进来没有跳过的不留。
     private(set) var unannouncedOutcome: LocalImportService.CopyResult?
+    private(set) var cleanCompletionGeneration: UInt64 = 0
     @ObservationIgnored private var session: LocalImportService.CopySession?
     @ObservationIgnored private var task: Task<Void, Never>?
 
     private init() {}
+}
 
+@MainActor
+extension ExistingLocalImportCoordinator {
+    static let shared = ExistingLocalImportCoordinator()
     var hasUnannouncedOutcome: Bool { unannouncedOutcome != nil }
 
-    /// 开始拷贝; 已有一次在拷时不再开。`onCopied` 在拷进来至少一首时调用(用来扫描),
-    /// 不依赖发起的页面还在不在。
     @discardableResult
     func start(
         _ urls: [URL],
         sourceID: String,
+        cleanupPickedCopies: Bool = true,
         onCopied: @escaping @MainActor (LocalImportService.CopyResult) -> Void
     ) -> Bool {
         guard session == nil, task == nil else { return false }
         targetSourceID = sourceID
         unannouncedOutcome = nil
         progress = LocalImportService.CopyProgress(
-            phase: .discovering,
-            currentFileName: "",
-            processed: 0,
-            total: 0,
-            copied: 0,
-            duplicateSkipped: 0,
-            failed: 0
+            phase: .discovering, currentFileName: "", processed: 0, total: 0, copied: 0, duplicateSkipped: 0, failed: 0
         )
-        let session = LocalImportService.copySession(urls, cleanupPickedCopies: true)
+        let session = LocalImportService.copySession(urls, cleanupPickedCopies: cleanupPickedCopies)
         self.session = session
         plog("Local import: started files=\(urls.count)")
         task = Task { [weak self] in
             var finalResult: LocalImportService.CopyResult?
             for await event in session.events {
                 switch event {
-                case .progress(let value):
-                    self?.progress = value
-                case .finished(let result):
-                    finalResult = result
+                case .progress(let value): self?.progress = value
+                case .finished(let result): finalResult = result
                 }
             }
             guard let self else { return }
@@ -1350,9 +1332,13 @@ final class ExistingLocalImportCoordinator {
             guard let outcome = finalResult else { return }
             plog("Local import: finished copied=\(outcome.copied) skipped=\(outcome.skipped) cancelled=\(outcome.cancelled)")
             if outcome.cancelled { return }
-            if outcome.copied > 0 { onCopied(outcome) }
+            if outcome.copied > 0 || (outcome.duplicateSkipped > 0 && LocalImportService.hasPendingScan) {
+                onCopied(outcome)
+            }
             if outcome.copied == 0 || outcome.skipped > 0 {
                 self.unannouncedOutcome = outcome
+            } else {
+                self.cleanCompletionGeneration &+= 1
             }
         }
         return true
@@ -1372,7 +1358,6 @@ final class ExistingLocalImportCoordinator {
         session.cancel()
     }
 
-    /// 取出还没给用户看的结果, 取出即算给过。
     func takeUnannouncedOutcome() -> LocalImportService.CopyResult? {
         let outcome = unannouncedOutcome
         unannouncedOutcome = nil

@@ -1,6 +1,89 @@
 import Foundation
 import PrimuseKit
 
+/// Reference-counted security-scope token for active local file / folder roots.
+/// Normal connector retirement (`refreshConnector(force: true)`) drops the
+/// connector's reference while any in-flight `streamData` reader retains its
+/// lease until the `FileHandle` closes; `willUnmount` revokes immediately so
+/// Finder can eject external drives without `EBUSY`.
+final class LocalSecurityScopeLease: @unchecked Sendable {
+    let sourceID: String
+    let url: URL
+    private let lock = NSLock()
+    private var usesPrimaryScope: Bool
+    private var currentFolderURL: URL?
+    private var usesFolderScope: Bool
+    private var isRevoked = false
+
+    init(
+        sourceID: String,
+        url: URL,
+        usesPrimaryScope: Bool,
+        folderURL: URL? = nil,
+        usesFolderScope: Bool = false
+    ) {
+        self.sourceID = sourceID
+        self.url = url
+        self.usesPrimaryScope = usesPrimaryScope
+        self.currentFolderURL = folderURL
+        self.usesFolderScope = usesFolderScope
+    }
+
+    func attachFolder(_ folderURL: URL, usesScope: Bool) {
+        let previousToStop: URL? = lock.withLock {
+            guard !isRevoked else { return usesScope ? folderURL : nil }
+            let old = usesFolderScope ? currentFolderURL : nil
+            currentFolderURL = folderURL
+            usesFolderScope = usesScope
+            return old
+        }
+        previousToStop?.stopAccessingSecurityScopedResource()
+    }
+
+    #if os(iOS) || os(macOS)
+    func matchesVolumePath(_ volumePath: String?) -> Bool {
+        guard let volumePath, !volumePath.isEmpty else { return true }
+        let (primaryURL, folderURL) = lock.withLock { (url, currentFolderURL) }
+        if LocalVolumeEventLog.path(
+            LocalVolumeEventLog.normalizedPath(for: primaryURL),
+            isInsideVolume: volumePath
+        ) {
+            return true
+        }
+        if let folderURL,
+           LocalVolumeEventLog.path(
+            LocalVolumeEventLog.normalizedPath(for: folderURL),
+            isInsideVolume: volumePath
+           ) {
+            return true
+        }
+        return false
+    }
+    #endif
+
+    @discardableResult
+    func revokeImmediately() -> Bool {
+        let actions: (stopPrimary: Bool, folderToStop: URL?) = lock.withLock {
+            guard !isRevoked else { return (false, nil) }
+            isRevoked = true
+            let stopPrimary = usesPrimaryScope
+            let folder = usesFolderScope ? currentFolderURL : nil
+            usesPrimaryScope = false
+            usesFolderScope = false
+            return (stopPrimary, folder)
+        }
+        if actions.stopPrimary {
+            url.stopAccessingSecurityScopedResource()
+        }
+        actions.folderToStop?.stopAccessingSecurityScopedResource()
+        return actions.stopPrimary || actions.folderToStop != nil
+    }
+
+    deinit {
+        _ = revokeImmediately()
+    }
+}
+
 struct LocalReferenceResolutionState: Sendable {
     #if os(macOS)
     static let defaultUnavailableRetryCooldownNanoseconds: UInt64 = 5_000_000_000
@@ -10,6 +93,7 @@ struct LocalReferenceResolutionState: Sendable {
 
     var hasResolved = false
     var bookmarksUnavailable = false
+    var wasReleasedForUnmount = false
     var observedVolumeGeneration: UInt64 = 0
     var lastUnavailableUptime: UInt64?
     var lastUnreachableAttemptUptime: UInt64?
@@ -24,6 +108,7 @@ struct LocalReferenceResolutionState: Sendable {
 
 extension LocalFileSource {
     var referenceResolutionCount: Int { referenceState.resolutionCount }
+    var activeReferenceRootCountForTesting: Int { referenceRoots.count }
 
     func setUnavailableRetryCooldownForTesting(_ nanoseconds: UInt64) {
         referenceState.unavailableRetryCooldownNanoseconds = nanoseconds
@@ -55,6 +140,24 @@ extension LocalFileSource {
             }
             return nowUptime &- lastForced >= referenceState.unavailableRetryCooldownNanoseconds
         }()
+        #if os(macOS)
+        let candidateUnmountPaths = referenceRoots.isEmpty
+            ? [basePath.path]
+            : referenceRoots.map(\.url.path)
+        if LocalVolumeEventLog.shared.isVolumeUnmounting(
+            forRootPaths: candidateUnmountPaths,
+            nowUptime: nowUptime
+        ) {
+            for root in referenceRoots {
+                root.scopeLease?.revokeImmediately()
+            }
+            releaseReferenceRoots()
+            referenceState.hasResolved = false
+            referenceState.wasReleasedForUnmount = true
+            return
+        }
+        #endif
+
         var volumeAffected = false
         var shouldRetryUnavailable = false
 
@@ -110,6 +213,7 @@ extension LocalFileSource {
                 || recoveredFromUnreachable else { return }
 
         let wasUnavailable = referenceState.bookmarksUnavailable
+        let wasReleasedForUnmount = referenceState.wasReleasedForUnmount
         let previousPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
         referenceState.hasResolved = true
         let resolvedGeneration = LocalVolumeEventLog.shared.currentGeneration
@@ -151,19 +255,45 @@ extension LocalFileSource {
             return
         }
 
+        #if os(macOS)
+        if !references.isEmpty,
+           LocalVolumeEventLog.shared.isVolumeUnmounting(
+               forRootPaths: references.map(\.url.path) + references.compactMap { $0.folderURL?.path },
+               nowUptime: nowUptime
+           ) {
+            releaseReferenceRoots()
+            referenceState.hasResolved = false
+            referenceState.wasReleasedForUnmount = true
+            return
+        }
+        #endif
+
         referenceState.bookmarksUnavailable = false
+        referenceState.wasReleasedForUnmount = false
         referenceState.lastUnavailableUptime = nil
         referenceRoots = references.map { reference in
             let folderURL = reference.isDirectory ? nil : reference.folderURL
+            let usesPrimaryScope = reference.url.startAccessingSecurityScopedResource()
+            let usesFolderScope = folderURL?.startAccessingSecurityScopedResource() ?? false
+            let lease = LocalSecurityScopeLease(
+                sourceID: sourceID,
+                url: reference.url,
+                usesPrimaryScope: usesPrimaryScope,
+                folderURL: folderURL,
+                usesFolderScope: usesFolderScope
+            )
+            LocalFileSourceVolumeRegistry.shared.registerLease(lease)
             return LocalReferenceRoot(
                 virtualPathComponent: reference.virtualPathComponent,
                 url: reference.url,
                 isDirectory: reference.isDirectory,
-                usesSecurityScope: reference.url.startAccessingSecurityScopedResource(),
+                usesSecurityScope: usesPrimaryScope,
                 folderURL: folderURL,
-                folderUsesSecurityScope: folderURL?.startAccessingSecurityScopedResource() ?? false
+                folderUsesSecurityScope: usesFolderScope,
+                scopeLease: lease
             )
         }
+        LocalFileSourceVolumeRegistry.shared.register(self)
         if referenceRoots.count == 1, referenceRoots[0].virtualPathComponent == nil {
             basePath = referenceRoots[0].url
         }
@@ -186,6 +316,7 @@ extension LocalFileSource {
 
         let currentPaths = referenceRoots.map { $0.url.standardizedFileURL.path }
         if wasUnavailable
+            || wasReleasedForUnmount
             || (!previousPaths.isEmpty && previousPaths != currentPaths)
             || volumeAffected
             || (recoveredFromUnreachable && allRootsReachable) {
@@ -202,12 +333,60 @@ extension LocalFileSource {
         #endif
     }
 
-    func releaseReferenceRoots() {
-        for root in referenceRoots where root.usesSecurityScope {
-            root.url.stopAccessingSecurityScopedResource()
+    #if os(iOS) || os(macOS)
+    /// Releases held security-scoped reference roots residing on `volumePath`
+    /// (or all roots when `volumePath` is `nil`/empty) so Finder can safely
+    /// eject an external drive without seeing Primuse hold open scopes.
+    @discardableResult
+    func releaseReferenceRootsIfAffected(byVolumePath volumePath: String?) -> Bool {
+        guard !referenceRoots.isEmpty else { return false }
+        let affected: Bool
+        if let volumePath, !volumePath.isEmpty {
+            affected = referenceRoots.contains { root in
+                if LocalVolumeEventLog.path(
+                    LocalVolumeEventLog.normalizedPath(for: root.url),
+                    isInsideVolume: volumePath
+                ) {
+                    return true
+                }
+                if let folderURL = root.folderURL,
+                   LocalVolumeEventLog.path(
+                    LocalVolumeEventLog.normalizedPath(for: folderURL),
+                    isInsideVolume: volumePath
+                   ) {
+                    return true
+                }
+                return false
+            }
+        } else {
+            affected = true
         }
-        for root in referenceRoots where root.folderUsesSecurityScope {
-            root.folderURL?.stopAccessingSecurityScopedResource()
+        guard affected else { return false }
+        for root in referenceRoots {
+            root.scopeLease?.revokeImmediately()
+        }
+        releaseReferenceRoots()
+        referenceState.hasResolved = false
+        referenceState.bookmarksUnavailable = false
+        referenceState.wasReleasedForUnmount = true
+        referenceState.lastUnavailableUptime = nil
+        referenceState.lastUnreachableAttemptUptime = nil
+        referenceState.unreachableObservedVolumeGeneration = nil
+        referenceState.lastForcedRetryUptime = nil
+        referenceState.forcedRetryObservedVolumeGeneration = nil
+        hasCheckedPendingRewrites = false
+        return true
+    }
+    #endif
+
+    func releaseReferenceRoots() {
+        for root in referenceRoots where root.scopeLease == nil {
+            if root.usesSecurityScope {
+                root.url.stopAccessingSecurityScopedResource()
+            }
+            if root.folderUsesSecurityScope {
+                root.folderURL?.stopAccessingSecurityScopedResource()
+            }
         }
         referenceRoots.removeAll()
         cachedPathResolver = nil
@@ -223,7 +402,10 @@ extension LocalFileSource {
         guard !hasCheckedPendingRewrites else { return }
         // 上次原地改写失败、放回也没成的文件:这个源一被用到就先试着放回。
         hasCheckedPendingRewrites = true
-        await Self.restorePendingRewrites(sourceID: sourceID)
+        let candidateRoots: [(url: URL, isDirectory: Bool)] = referenceRoots.isEmpty
+            ? [(Self.canonicalURL(basePath), true)]
+            : referenceRoots.map { (Self.canonicalURL($0.url), $0.isDirectory) }
+        await Self.restorePendingRewrites(sourceID: sourceID, candidateRoots: candidateRoots)
     }
 
     func localURLResolvingRemountIfNeeded(for path: String) async throws -> URL {

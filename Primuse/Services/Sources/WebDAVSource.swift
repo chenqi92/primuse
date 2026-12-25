@@ -30,13 +30,16 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     /// 服务器无故回过 401 之后,列目录一次只发一个;nil = 照常并发。
     private var directoryListingTurns: WebDAVDirectoryListingTurns?
     private var connectTask: Task<Void, Error>?
-    private var didLogWholeResourceMetadataFallback = false
+    var prefersDigestAuth = false
+    private var cachedDigestChallenge: HTTPDigestChallengePolicy.Challenge?
+    private var digestNonceCounter: UInt32 = 0
+    var didLogWholeResourceMetadataFallback = false
     private var didLogFirstRangeRequest = false
     /// 给整库读取的日志限幅 —— 细节见 DiagnosticLogSampler。
-    private var metadataStatusLogSampler = DiagnosticLogSampler(detailLimit: 20)
+    var metadataStatusLogSampler = DiagnosticLogSampler(detailLimit: 20)
     private var metadataRedirectLogSampler = DiagnosticLogSampler(detailLimit: 10)
     private var metadataSuccessLogSampler = DiagnosticLogSampler(detailLimit: 3)
-    private static let diagnosticBodyByteLimit = 4096
+    static let diagnosticBodyByteLimit = 4096
     private var metadataSuffixRangeCapabilityCache = MetadataSuffixRangeCapabilityCache()
     private var completeMetadataFallbackTasks: [String: Task<URL, Error>] = [:]
     /// The server (or a reverse proxy in front of it) answered a byte-range
@@ -189,6 +192,8 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         connectionGeneration = UUID()
         isConnected = false
         verifiedRouteGeneration = nil
+        cachedDigestChallenge = nil
+        digestNonceCounter = 0
         let turns = directoryListingTurns
         directoryListingTurns = nil
         connectTask?.cancel()
@@ -396,6 +401,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                     "WebDAV download failed: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"
                 )
             }
+            try validateDownloadedMediaPayload(at: downloadedURL, response: http, path: path)
             try FileManager.default.moveItem(at: downloadedURL, to: tempPath)
             if FileManager.default.fileExists(atPath: localPath.path) {
                 try? FileManager.default.removeItem(at: tempPath)
@@ -410,11 +416,13 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     }
 
     private func mutationData(for request: URLRequest, maxBytes: Int = 1024 * 1024) async throws -> (Data, URLResponse) {
-        if let mutationSession {
-            try Task.checkCancellation()
-            return try await TrustedHTTPTransport.data(for: request, session: mutationSession, maxBytes: maxBytes)
+        try await withDigestChallengeContext {
+            if let mutationSession {
+                try Task.checkCancellation()
+                return try await TrustedHTTPTransport.data(for: request, session: mutationSession, maxBytes: maxBytes)
+            }
+            return try await TrustedHTTPTransport.data(for: request, session: try requireTransportSession(rangeSession), maxBytes: maxBytes)
         }
-        return try await TrustedHTTPTransport.data(for: request, session: try requireTransportSession(rangeSession), maxBytes: maxBytes)
     }
 
     func deleteFile(at path: String) async throws {
@@ -597,8 +605,10 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                 throw EmbeddedMetadataWritebackSourceError.missingStrongRevision
             }
             move.setValue(destinationCondition, forHTTPHeaderField: "If")
-            let (_, moveResponse) = try await TrustedHTTPTransport.data(
-                for: move, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024)
+            let (_, moveResponse) = try await withDigestChallengeContext {
+                try await TrustedHTTPTransport.data(
+                    for: move, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024)
+            }
             if (moveResponse as? HTTPURLResponse)?.statusCode == 412 {
                 // 有的服务器（群晖这类前面隔着反向代理的）不按我们写的地址形式匹配 `If` 里的目标，
                 // 每次带条件的覆盖都回 412，重扫也没用。重新读一次目标：仍是下载、编辑的那一份
@@ -610,8 +620,10 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                 }
                 plog("⚠️ WebDAV conditional MOVE answered 412 although the destination is unchanged; replacing without the If condition path=\(path)")
                 move.setValue(nil, forHTTPHeaderField: "If")
-                let (_, retryResponse) = try await TrustedHTTPTransport.data(
-                    for: move, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024)
+                let (_, retryResponse) = try await withDigestChallengeContext {
+                    try await TrustedHTTPTransport.data(
+                        for: move, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024)
+                }
                 try validateMutationResponse(retryResponse, operation: "MOVE")
             } else {
                 try validateMutationResponse(moveResponse, operation: "MOVE")
@@ -799,177 +811,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         ))
     }
 
-    private func fetchMetadataRange(
-        request: URLRequest,
-        mediaPath path: String,
-        offset: Int64,
-        length: Int64,
-        intent: MetadataRangeReadIntent
-    ) async throws -> Data {
-        let requestStartedAt = Date()
-        if offset < 0 {
-            return try await fetchMetadataSuffix(
-                request: request,
-                mediaPath: path,
-                offset: offset,
-                length: length,
-                intent: intent
-            )
-        }
-        // 离开头超过 16 MB 的读取(几 GB 的 mdat 之后的 moov 等): 服务器不认 Range 回 200 时,
-        // 得先流过整段前缀才拿得到这几个字节。端点已知不认 Range 就不再发请求。
-        let consumesPrefix = WholeResourceMetadataRangePolicy.consumesWholeResponsePrefix(
-            requestedOffset: offset,
-            requestedLength: length
-        )
-        if !consumesPrefix {
-            if intent == .explicitSingleFileCompleteFallback,
-               let cachedURL = cachedCompleteMetadataFallbackURL(for: path) {
-                return try boundedMetadataSlice(cachedURL, offset: offset, length: length)
-            }
-            if metadataSuffixRangeIsKnownUnsupported(for: request.url) {
-                return try await farMetadataRangeWithoutRangeSupport(
-                    request: request,
-                    mediaPath: path,
-                    offset: offset,
-                    length: length,
-                    intent: intent
-                )
-            }
-        }
-        if let url = request.url, TrustedHTTPTransport.requiresPlainSocket(for: url) {
-            let requestedBodyBytes = Int(clamping: max(length, 0))
-            let maximumRangedBodyBytes = requestedBodyBytes > Int.max - 64 * 1024
-                ? Int.max
-                : requestedBodyBytes + 64 * 1024
-            let wholeResponsePrefixLimit = WholeResourceMetadataRangePolicy
-                .wholeResponsePrefixLimit(
-                    requestedOffset: offset,
-                    requestedLength: length
-                )
-            let (temporaryURL, response) = try await TrustedHTTPTransport.download(
-                for: request,
-                session: try requireTransportSession(rangeSession),
-                maximumRangedBodyBytes: maximumRangedBodyBytes,
-                wholeResponsePrefixLimit: wholeResponsePrefixLimit
-            )
-            defer { try? FileManager.default.removeItem(at: temporaryURL) }
-            guard let http = response as? HTTPURLResponse else {
-                throw SourceError.connectionFailed("Invalid WebDAV metadata response")
-            }
-            let bodyLength = try temporaryResponseBodyLength(at: temporaryURL)
-            let responsePrefix = try boundedMetadataSlice(
-                temporaryURL,
-                offset: 0,
-                length: min(bodyLength, 4 * 1024)
-            )
-            switch http.statusCode {
-            case 206:
-                try rejectNonMediaResponseIfNeeded(http, data: responsePrefix, path: path)
-                guard HTTPByteRangeResponsePolicy.validatedTotalLength(
-                    contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-                    contentLength: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
-                    bodyLength: Int(clamping: bodyLength),
-                    requestedOffset: offset,
-                    requestedLength: length
-                ) != nil else {
-                    throw MetadataRangeReadError.invalidRangeResponse
-                }
-                return try boundedMetadataSlice(temporaryURL, offset: 0, length: length)
-            case 200:
-                guard consumesPrefix else {
-                    // 前缀限额是 0, 响应体没读。
-                    rememberUnsupportedMetadataSuffixRange(
-                        requestedURL: request.url,
-                        responseURL: response.url
-                    )
-                    return try await farMetadataRangeWithoutRangeSupport(
-                        request: request,
-                        mediaPath: path,
-                        offset: offset,
-                        length: length,
-                        intent: intent
-                    )
-                }
-                try rejectNonMediaResponseIfNeeded(http, data: responsePrefix, path: path)
-                let slice = try boundedMetadataSlice(temporaryURL, offset: offset, length: length)
-                if !didLogWholeResourceMetadataFallback {
-                    didLogWholeResourceMetadataFallback = true
-                    plog("WebDAV metadata fallback: public HTTP server ignored Range; using a disk-backed metadata slice")
-                }
-                return slice
-            default:
-                throw metadataStatusError(
-                    http,
-                    path: path,
-                    request: request,
-                    bodyPrefix: responsePrefix,
-                    startedAt: requestStartedAt
-                )
-            }
-        }
-        let (bytes, response) = try await bytesFollowingMediaRedirects(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw SourceError.connectionFailed("Invalid WebDAV metadata response")
-        }
-        switch http.statusCode {
-        case 206:
-            var data = Data()
-            data.reserveCapacity(Int(clamping: length))
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count > Int(clamping: length) { break }
-            }
-            try rejectNonMediaResponseIfNeeded(http, data: data, path: path)
-            guard HTTPByteRangeResponsePolicy.validatedTotalLength(
-                contentRange: http.value(forHTTPHeaderField: "Content-Range"),
-                contentLength: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
-                bodyLength: data.count,
-                requestedOffset: offset,
-                requestedLength: length
-            ) != nil else {
-                throw MetadataRangeReadError.invalidRangeResponse
-            }
-            return data
-        case 200:
-            guard consumesPrefix else {
-                // 一个字节都不读, 断开这次传输。
-                bytes.task.cancel()
-                rememberUnsupportedMetadataSuffixRange(
-                    requestedURL: request.url,
-                    responseURL: response.url
-                )
-                return try await farMetadataRangeWithoutRangeSupport(
-                    request: request,
-                    mediaPath: path,
-                    offset: offset,
-                    length: length,
-                    intent: intent
-                )
-            }
-            let data = try await boundedMetadataSlice(
-                bytes,
-                offset: offset,
-                length: length
-            )
-            try rejectNonMediaResponseIfNeeded(http, data: data, path: path)
-            if !didLogWholeResourceMetadataFallback {
-                didLogWholeResourceMetadataFallback = true
-                plog("WebDAV metadata fallback: server ignored Range; streaming a bounded metadata slice without relaxing playback validation")
-            }
-            return data
-        default:
-            throw metadataStatusError(
-                http,
-                path: path,
-                request: request,
-                bodyPrefix: await errorBodyPrefix(bytes),
-                startedAt: requestStartedAt
-            )
-        }
-    }
-
-    private func fetchMetadataSuffix(
+    func fetchMetadataSuffix(
         request: URLRequest,
         mediaPath path: String,
         offset: Int64,
@@ -1065,7 +907,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
 
     /// 离开头太远、而端点不认 Range: 批量读取直接拒绝(跟尾部读取一样); 用户点的单曲重读
     /// 整首下载一次, 和尾部读取共用那份缓存。
-    private func farMetadataRangeWithoutRangeSupport(
+    func farMetadataRangeWithoutRangeSupport(
         request: URLRequest,
         mediaPath path: String,
         offset: Int64,
@@ -1084,13 +926,17 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
     }
 
-    private func metadataSuffixRangeIsKnownUnsupported(for url: URL?) -> Bool {
+    func metadataSuffixRangeIsKnownUnsupported(for url: URL?) -> Bool {
+        metadataSuffixRangeIsKnownUnsupportedInternal(for: url)
+    }
+
+    private func metadataSuffixRangeIsKnownUnsupportedInternal(for url: URL?) -> Bool {
         metadataSuffixRangeCapabilityCache.isUnsupported(
             endpointKey: metadataEndpointKey(for: url)
         )
     }
 
-    private func rememberUnsupportedMetadataSuffixRange(
+    func rememberUnsupportedMetadataSuffixRange(
         requestedURL: URL?,
         responseURL: URL?
     ) {
@@ -1104,7 +950,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
     }
 
-    private func metadataEndpointKey(for url: URL?) -> String? {
+    func metadataEndpointKey(for url: URL?) -> String? {
         guard let url, let endpoint = NetworkEndpointIdentity(url: url) else { return nil }
         return endpoint.key
     }
@@ -1112,7 +958,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     /// 带上真正回这个状态的主机。挂载代理(alist/OpenList 之类)自己报的 5xx 和
     /// 跟随 302 之后由对象存储报的 5xx, 原本在界面上分不出来 —— 而这两端要查的
     /// 东西完全不同。
-    private func metadataStatusError(
+    func metadataStatusError(
         _ response: HTTPURLResponse,
         path: String,
         request: URLRequest?,
@@ -1221,25 +1067,9 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         plog(line)
     }
 
-    /// 错误响应体一般只有几百字节。读一小段留给日志, 读失败就算了 —— 诊断
-    /// 信息不值得盖过真正的错误。
-    private func errorBodyPrefix(_ bytes: URLSession.AsyncBytes) async -> Data {
-        var prefix = Data()
-        prefix.reserveCapacity(Self.diagnosticBodyByteLimit)
-        do {
-            for try await byte in bytes {
-                prefix.append(byte)
-                if prefix.count >= Self.diagnosticBodyByteLimit { break }
-            }
-        } catch {
-            // 读不到就少一条线索, 不改变结论。
-        }
-        return prefix
-    }
-
     /// 错误响应体往往是一小段 JSON 或一整页 HTML。折成一行、截断, 并且不让
     /// 二进制内容进日志。
-    private static func printableBodyPrefix(_ data: Data, limit: Int = 400) -> String {
+    static func printableBodyPrefix(_ data: Data, limit: Int = 400) -> String {
         guard !data.prefix(64).contains(0) else { return "<binary \(data.count) bytes>" }
         let text = String(decoding: data.prefix(limit * 4), as: UTF8.self)
         let collapsed = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
@@ -1263,7 +1093,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     }
 
     /// host[:端口], 默认端口省掉 —— 这行是给人看的, 不参与任何判断。
-    private static func originDescription(for url: URL?) -> String? {
+    static func originDescription(for url: URL?) -> String? {
         guard let url, let host = url.host, !host.isEmpty else { return nil }
         let scheme = url.scheme?.lowercased() ?? "http"
         guard let port = url.port,
@@ -1273,7 +1103,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         return "\(host):\(port)"
     }
 
-    private func cachedCompleteMetadataFallbackURL(for path: String) -> URL? {
+    func cachedCompleteMetadataFallbackURL(for path: String) -> URL? {
         let url = completeMetadataFallbackCacheURL(for: path)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
@@ -1379,13 +1209,15 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         discard: @escaping @Sendable (Payload) -> Void
     ) async throws -> (Payload, URLResponse) {
         let generation = connectionGeneration
-        return try await requireTransportSession(redirectedMediaSession).withSession { session in
-            try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
-                for: request, session: session,
-                validate: { try await self.checkMediaGeneration(generation) },
-                redirectRequest: { await self.redirectedMediaRequest(from: $0, response: $1) },
-                load: load, discard: discard
-            )
+        return try await withDigestChallengeContext {
+            try await requireTransportSession(redirectedMediaSession).withSession { session in
+                try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
+                    for: request, session: session,
+                    validate: { try await self.checkMediaGeneration(generation) },
+                    redirectRequest: { await self.redirectedMediaRequest(from: $0, response: $1) },
+                    load: load, discard: discard
+                )
+            }
         }
     }
 
@@ -1409,7 +1241,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         )
     }
 
-    private func downloadFollowingMediaRedirects(
+    func downloadFollowingMediaRedirects(
         for request: URLRequest,
         maximumBytes: Int? = nil,
         wholeResponsePrefixLimit: Int? = nil
@@ -1427,13 +1259,18 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         )
     }
 
-    private func bytesFollowingMediaRedirects(
+    func bytesFollowingMediaRedirects(
         for request: URLRequest
     ) async throws -> (URLSession.AsyncBytes, URLResponse) {
         try await mediaResponseFollowingRedirects(
             for: request,
-            load: { request, session in try await session.bytes(for: request) },
-            discard: { _ in }
+            load: { request, session in
+                if let url = request.url, TrustedHTTPTransport.requiresPlainSocket(for: url) {
+                    _ = try await TrustedHTTPTransport.trustedPublicHTTPHost(for: url, request: request)
+                }
+                return try await session.bytes(for: request)
+            },
+            discard: { $0.task.cancel() }
         )
     }
 
@@ -1459,10 +1296,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         request.httpMethod = "GET"
         request.setValue(rangeHeader, forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        if !username.isEmpty || !password.isEmpty {
-            let credential = Data("\(username):\(password)".utf8).base64EncodedString()
-            request.setValue("Basic \(credential)", forHTTPHeaderField: "Authorization")
-        }
+        applyAuthorizationHeader(to: &request)
         request.timeoutInterval = 30
         logFirstRangeRequestIfNeeded(url: url, rangeHeader: rangeHeader)
         return request
@@ -1473,7 +1307,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     private func logFirstRangeRequestIfNeeded(url: URL, rangeHeader: String) {
         guard !didLogFirstRangeRequest else { return }
         didLogFirstRangeRequest = true
-        let credentials = username.isEmpty && password.isEmpty ? "none" : "basic"
+        let credentials = username.isEmpty && password.isEmpty ? "none" : (prefersDigestAuth ? "digest" : "basic")
         plog("🌐 WebDAV range request endpoint=\(metadataEndpointKey(for: url) ?? "?") range=\(rangeHeader) accept-encoding=identity auth=\(credentials)")
     }
 
@@ -1519,7 +1353,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
     }
 
-    private func rejectNonMediaResponseIfNeeded(
+    func rejectNonMediaResponseIfNeeded(
         _ http: HTTPURLResponse,
         data: Data,
         path: String
@@ -1538,93 +1372,6 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             }
             throw SourceError.connectionFailed("WebDAV returned a non-media response")
         }
-    }
-
-    private func boundedMetadataSlice(
-        _ bytes: URLSession.AsyncBytes,
-        offset: Int64,
-        length: Int64
-    ) async throws -> Data {
-        guard length > 0 else { return Data() }
-        if offset >= 0 {
-            guard let end = SafeByteRange.exclusiveEnd(offset: offset, length: length) else {
-                return Data()
-            }
-            var position: Int64 = 0
-            var result = Data()
-            result.reserveCapacity(Int(clamping: length))
-            for try await byte in bytes {
-                if position >= offset, position < end { result.append(byte) }
-                position += 1
-                if position >= end { break }
-            }
-            guard !result.isEmpty else {
-                throw SourceError.connectionFailed("WebDAV metadata response was empty")
-            }
-            return result
-        }
-
-        guard offset != Int64.min else { return Data() }
-        let windowLength = max(length, -offset)
-        guard windowLength <= 64 * 1024 * 1024 else {
-            throw SourceError.connectionFailed("WebDAV metadata suffix window is too large")
-        }
-        let capacity = Int(windowLength)
-        var ring = [UInt8](repeating: 0, count: capacity)
-        var total: Int64 = 0
-        for try await byte in bytes {
-            ring[Int(total % windowLength)] = byte
-            total += 1
-        }
-        let retainedCount = Int(min(total, windowLength))
-        let retainedStart = total > windowLength ? Int(total % windowLength) : 0
-        var retained = Data()
-        retained.reserveCapacity(retainedCount)
-        for index in 0..<retainedCount {
-            retained.append(ring[(retainedStart + index) % capacity])
-        }
-        let absoluteStart = max(0, total + offset)
-        let retainedAbsoluteStart = total - Int64(retainedCount)
-        let relativeStart = max(0, absoluteStart - retainedAbsoluteStart)
-        let relativeEnd = min(Int64(retainedCount), relativeStart + length)
-        guard relativeStart < relativeEnd else {
-            throw SourceError.connectionFailed("WebDAV metadata response was empty")
-        }
-        return retained.subdata(in: Int(relativeStart)..<Int(relativeEnd))
-    }
-
-    private func temporaryResponseBodyLength(at fileURL: URL) throws -> Int64 {
-        let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
-        guard let fileSize = values.fileSize else {
-            throw SourceError.connectionFailed("WebDAV metadata response size was unavailable")
-        }
-        return Int64(fileSize)
-    }
-
-    private func boundedMetadataSlice(
-        _ fileURL: URL,
-        offset: Int64,
-        length: Int64
-    ) throws -> Data {
-        guard length > 0 else { return Data() }
-        let total = try temporaryResponseBodyLength(at: fileURL)
-        guard offset != Int64.min else {
-            throw SourceError.connectionFailed("WebDAV metadata response was empty")
-        }
-        let start = offset < 0 ? max(0, total + offset) : offset
-        guard start < total,
-              let requestedEnd = SafeByteRange.exclusiveEnd(offset: start, length: length) else {
-            throw SourceError.connectionFailed("WebDAV metadata response was empty")
-        }
-        let end = min(total, requestedEnd)
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(start))
-        let data = try handle.read(upToCount: Int(clamping: end - start)) ?? Data()
-        guard !data.isEmpty else {
-            throw SourceError.connectionFailed("WebDAV metadata response was empty")
-        }
-        return data
     }
 
     private func listFilesUsingTrustedTransport(at path: String, completedRateLimitWaits: Int = 0, separatesUnauthorized: Bool = false) async throws -> [RemoteFileItem] {
@@ -1689,14 +1436,31 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         try Task.checkCancellation()
         guard connectionGeneration == generation else { throw CancellationError() }
         directoryCredentialsAccepted = generation
-        let entries = try WebDAVMultistatusParser.parse(data)
+        let parseResult = try WebDAVMultistatusParser.parseResult(data)
         guard let currentSourcePath = RemotePathScopePolicy(rootPath: "/")
             .resolvedPath(forStoredPath: path) else {
             throw SourceError.connectionFailed("Invalid WebDAV directory path")
         }
 
-        let resolvedEntries = entries.compactMap { entry -> (WebDAVMultistatusEntry, String)? in
-            guard let sourcePath = sourcePath(forWebDAVHref: entry.href, baseURL: baseURL) else {
+        for failed in parseResult.failedEntries {
+            guard let failedPath = sourcePath(
+                forWebDAVHref: failed.href, baseURL: baseURL, requestURL: directoryURL
+            ) else { continue }
+            if failedPath == currentSourcePath {
+                throw SourceError.connectionFailed("WebDAV directory propstat failed")
+            }
+            let inCurrentScope = currentSourcePath == "/"
+                ? failedPath.hasPrefix("/")
+                : failedPath.hasPrefix(currentSourcePath + "/")
+            if inCurrentScope, failed.isNonAuthoritativeDirectoryFailure {
+                throw SourceError.connectionFailed("WebDAV directory listing had non-authoritative child failure")
+            }
+        }
+
+        let resolvedEntries = parseResult.entries.compactMap { entry -> (WebDAVMultistatusEntry, String)? in
+            guard let sourcePath = sourcePath(
+                forWebDAVHref: entry.href, baseURL: baseURL, requestURL: directoryURL
+            ) else {
                 return nil
             }
             return (entry, sourcePath)
@@ -1730,8 +1494,10 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
 
     private func directoryResponse(for request: URLRequest, generation: UUID) async throws -> (Data, URLResponse) {
         guard connectionGeneration == generation else { throw CancellationError() }
-        return try await withDirectorySession { session in
-            try await TrustedHTTPTransport.data(for: request, session: session, maxBytes: 16 * 1024 * 1024)
+        return try await withDigestChallengeContext {
+            try await withDirectorySession { session in
+                try await TrustedHTTPTransport.data(for: request, session: session, maxBytes: 16 * 1024 * 1024)
+            }
         }
     }
 
@@ -1760,17 +1526,70 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 60
-        if !username.isEmpty || !password.isEmpty {
-            let encoded = Data("\(username):\(password)".utf8).base64EncodedString()
-            request.setValue("Basic \(encoded)", forHTTPHeaderField: "Authorization")
-        }
+        applyAuthorizationHeader(to: &request)
         return request
+    }
+
+    private func applyAuthorizationHeader(to request: inout URLRequest) {
+        guard !username.isEmpty || !password.isEmpty else { return }
+        if prefersDigestAuth {
+            guard let challenge = cachedDigestChallenge, let url = request.url else { return }
+            digestNonceCounter = digestNonceCounter == .max ? 1 : digestNonceCounter + 1
+            if let digest = HTTPDigestChallengePolicy.authorizationHeader(
+                for: challenge, username: username, password: password,
+                method: request.httpMethod ?? "GET", url: url,
+                body: request.httpBody, nonceCount: digestNonceCounter
+            ) {
+                request.setValue(digest, forHTTPHeaderField: "Authorization")
+            }
+            return
+        }
+        let encoded = Data("\(username):\(password)".utf8).base64EncodedString()
+        request.setValue("Basic \(encoded)", forHTTPHeaderField: "Authorization")
+    }
+
+    private final class DigestChallengeBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: HTTPDigestChallengePolicy.Challenge?
+        func store(_ challenge: HTTPDigestChallengePolicy.Challenge) { lock.withLock { value = challenge } }
+        func load() -> HTTPDigestChallengePolicy.Challenge? { lock.withLock { value } }
+    }
+
+    private func recordDigestChallenge(_ challenge: HTTPDigestChallengePolicy.Challenge) {
+        prefersDigestAuth = true
+        cachedDigestChallenge = challenge
+        digestNonceCounter = 1
+    }
+
+    private func withDigestChallengeContext<T>(
+        _ operation: () async throws -> T
+    ) async rethrows -> T {
+        guard !username.isEmpty || !password.isEmpty else {
+            return try await operation()
+        }
+        let box = DigestChallengeBox()
+        let context = TrustedHTTPTransport.DigestCredentials.Context(
+            username: username,
+            password: password,
+            endpoint: NetworkEndpointIdentity(scheme: useSsl ? "https" : "http", host: host, port: port),
+            onChallenge: { box.store($0) }
+        )
+        defer {
+            if let challenge = box.load() {
+                recordDigestChallenge(challenge)
+            }
+        }
+        return try await TrustedHTTPTransport.DigestCredentials.$current.withValue(
+            context,
+            operation: operation
+        )
     }
 
     private func resourceMetadata(at path: String) async throws -> WebDAVMultistatusEntry? {
         let requestStartedAt = Date()
         let baseURL = try serverURL()
-        var request = try makeWebDAVRequest(url: fileURL(for: path), method: "PROPFIND")
+        let resourceURL = try fileURL(for: path)
+        var request = try makeWebDAVRequest(url: resourceURL, method: "PROPFIND")
         request.setValue("0", forHTTPHeaderField: "Depth")
         request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(
@@ -1808,8 +1627,22 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             .resolvedPath(forStoredPath: path) else {
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
         }
-        return try WebDAVMultistatusParser.parse(data).first { entry in
-            guard let sourcePath = sourcePath(forWebDAVHref: entry.href, baseURL: baseURL) else {
+        let parseResult = try WebDAVMultistatusParser.parseResult(data)
+        if let failed = parseResult.failedEntries.first(where: {
+            sourcePath(forWebDAVHref: $0.href, baseURL: baseURL, requestURL: resourceURL) == target
+        }) {
+            if !failed.statusCodes.isEmpty, failed.statusCodes.allSatisfy({ $0 == 404 || $0 == 410 }) {
+                return nil
+            }
+            if failed.statusCodes.contains(401) || failed.statusCodes.contains(403) {
+                throw SourceError.authenticationFailed
+            }
+            throw SourceError.connectionFailed("WebDAV resource propstat failed")
+        }
+        return parseResult.entries.first { entry in
+            guard let sourcePath = sourcePath(
+                forWebDAVHref: entry.href, baseURL: baseURL, requestURL: resourceURL
+            ) else {
                 return false
             }
             return sourcePath == target
@@ -1822,10 +1655,12 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     ) async throws -> URL {
         var request = try makeWebDAVRequest(url: fileURL(for: path), method: "GET")
         request.setValue(expectedETag, forHTTPHeaderField: "If-Match")
-        let (downloadURL, response) = try await TrustedHTTPTransport.download(
-            for: request,
-            session: try requireTransportSession(rangeSession)
-        )
+        let (downloadURL, response) = try await withDigestChallengeContext {
+            try await TrustedHTTPTransport.download(
+                for: request,
+                session: try requireTransportSession(rangeSession)
+            )
+        }
         guard let http = response as? HTTPURLResponse else {
             try? FileManager.default.removeItem(at: downloadURL)
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
@@ -1859,11 +1694,13 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         if let expectedETag {
             request.setValue(expectedETag, forHTTPHeaderField: "If-Match")
         }
-        let (data, response) = try await TrustedHTTPTransport.data(
-            for: request,
-            session: try requireTransportSession(rangeSession),
-            maxBytes: maximumBytes
-        )
+        let (data, response) = try await withDigestChallengeContext {
+            try await TrustedHTTPTransport.data(
+                for: request,
+                session: try requireTransportSession(rangeSession),
+                maxBytes: maximumBytes
+            )
+        }
         guard let http = response as? HTTPURLResponse else {
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
         }
@@ -1876,19 +1713,29 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     }
 
     private func send(data: Data, for request: URLRequest) async throws -> URLResponse {
-        if let mutationSession {
-            var request = request
-            request.httpBody = data
-            return try await TrustedHTTPTransport.data(for: request, session: mutationSession).1
-        }
-        if let url = request.url, TrustedHTTPTransport.requiresPlainSocket(for: url) {
-            var request = request
-            request.httpBody = data
-            return try await TrustedHTTPTransport.data(
-                for: request, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024).1
-        }
-        return try await requireTransportSession(rangeSession).withSession {
-            try await $0.upload(for: request, from: data).1
+        try await withDigestChallengeContext {
+            if let mutationSession {
+                var request = request
+                request.httpBody = data
+                return try await TrustedHTTPTransport.data(for: request, session: mutationSession).1
+            }
+            if let url = request.url, TrustedHTTPTransport.requiresPlainSocket(for: url) {
+                var request = request
+                request.httpBody = data
+                return try await TrustedHTTPTransport.data(
+                    for: request, session: try requireTransportSession(rangeSession), maxBytes: 1024 * 1024).1
+            }
+            return try await requireTransportSession(rangeSession).withSession { session in
+                let first = try await session.upload(for: request, from: data).1
+                var probe = request
+                probe.httpBody = data
+                if let retry = TrustedHTTPTransport.digestRetryRequest(for: probe, response: first) {
+                    var retryUpload = retry
+                    retryUpload.httpBody = nil
+                    return try await session.upload(for: retryUpload, from: data).1
+                }
+                return first
+            }
         }
     }
 
@@ -1944,9 +1791,9 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     /// baseURL + 这里算出来的 source path", href 的 scheme/主机/端口从不用来发请求,
     /// 拿它做校验只会把整页条目连同目录自身那条一起丢掉。越界与 `..` 由
     /// `WebDAVPathPolicy` 按路径拦。
-    private func sourcePath(forWebDAVHref href: String, baseURL: URL) -> String? {
-        WebDAVPathPolicy(basePath: baseURL.path)
-            .sourcePath(forHref: href, baseURL: baseURL)
+    private func sourcePath(forWebDAVHref href: String, baseURL: URL, requestURL: URL? = nil) -> String? {
+        WebDAVPathPolicy(basePath: basePath ?? baseURL.path)
+            .sourcePath(forHref: href, baseURL: baseURL, requestURL: requestURL ?? baseURL)
     }
 
     func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
@@ -2047,6 +1894,12 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                     "OpenList STRM download failed: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"
                 )
             }
+            try validateDownloadedMediaPayload(
+                at: downloadedURL,
+                response: http,
+                path: remoteURL.path.isEmpty ? reference : remoteURL.path,
+                isOpenListSTRM: true
+            )
             try FileManager.default.moveItem(at: downloadedURL, to: temporaryTarget)
             if FileManager.default.fileExists(atPath: localURL.path) {
                 try? FileManager.default.removeItem(at: temporaryTarget)

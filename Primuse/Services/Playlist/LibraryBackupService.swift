@@ -11,6 +11,28 @@ import PrimuseKit
 /// 待找回的账本, 歌单里留置灰占位, 以后扫到了自动补上。
 @MainActor
 enum LibraryBackupService {
+    enum BackupError: LocalizedError, Equatable {
+        /// 资料库仍在准备中：拒绝导出残缺备份或执行恢复。
+        case libraryNotReady
+        /// 目录查询不可用或失败：不回落成空候选把现有曲目错判为占位。
+        case catalogUnavailable(String?)
+
+        var errorDescription: String? {
+            switch self {
+            case .libraryNotReady:
+                return String(localized: "library_preparing")
+            case .catalogUnavailable(let detail):
+                if let detail, !detail.isEmpty { return detail }
+                return String(localized: "library_preparing")
+            }
+        }
+    }
+
+    struct CatalogQueries: Sendable {
+        let existingSongIDs: @Sendable ([String]) async throws -> Set<String>
+        let matchingCoreTitles: @Sendable (Set<String>) async throws -> [Song]
+    }
+
     struct Restore: Sendable {
         let backup: LibraryUserDataBackup
         let plan: LibraryUserDataRestorePolicy.Plan
@@ -21,6 +43,41 @@ enum LibraryBackupService {
         var liked = 0
         var playlists = 0
         var waiting = 0
+    }
+
+    private struct ReviewRecord: Sendable {
+        let songID: String
+        let rating: Int?
+        let comment: String?
+        let updatedAt: Date
+    }
+
+    private struct PlaylistSnapshot: Sendable {
+        let id: String
+        let name: String
+        let createdAt: Date
+        let updatedAt: Date
+        let rawMemberIDs: [String]
+    }
+
+    private struct PendingSnapshot: Sendable {
+        let title: String
+        let artists: [String]
+        let album: String?
+        let duration: TimeInterval?
+    }
+
+    private struct TrackSnapshot: Sendable {
+        let id: String
+        let title: String
+        let artists: [String]
+        let album: String?
+        let duration: TimeInterval?
+        let trackNumber: Int?
+        let discNumber: Int?
+        let fileName: String?
+        let fileSize: Int64?
+        let sourceName: String?
     }
 
     // MARK: - 导出
@@ -128,9 +185,248 @@ enum LibraryBackupService {
         )
     }
 
+    /// 异步构建备份：守卫 `library.isReady`，通过目录在后台批量取曲目并离主线程组装快照。
+    static func makeBackupAsync(
+        library: MusicLibrary,
+        sourcesStore: SourcesStore
+    ) async throws -> LibraryUserDataBackup {
+        guard library.isReady else { throw BackupError.libraryNotReady }
+
+        let sourceNames = Dictionary(
+            sourcesStore.allSources.map { ($0.id, $0.name) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var reviews: [ReviewRecord] = []
+        var referencedSongIDs = Set<String>()
+        var referencedPendingIDs = Set<String>()
+
+        for review in library.allLibraryReviews where review.subject.kind == .song && !review.isDeleted {
+            let rating = LibraryReviewPreferences.normalizedRating(review.rating)
+            let comment = review.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard rating != nil || !comment.isEmpty else { continue }
+            reviews.append(ReviewRecord(
+                songID: review.subject.entityID,
+                rating: rating,
+                comment: comment.isEmpty ? nil : comment,
+                updatedAt: review.updatedAt
+            ))
+            referencedSongIDs.insert(review.subject.entityID)
+        }
+
+        let likedRawIDs = library.rawSongIDs(forPlaylist: MusicLibrary.likedSongsPlaylistID)
+        for id in likedRawIDs {
+            if PlaylistPendingEntry.isPendingID(id) {
+                referencedPendingIDs.insert(id)
+            } else {
+                referencedSongIDs.insert(id)
+            }
+        }
+
+        let playlists = library.playlistImportMergeTargets.map { playlist in
+            let members = library.rawSongIDs(forPlaylist: playlist.id)
+            for id in members {
+                if PlaylistPendingEntry.isPendingID(id) {
+                    referencedPendingIDs.insert(id)
+                } else {
+                    referencedSongIDs.insert(id)
+                }
+            }
+            return PlaylistSnapshot(
+                id: playlist.id,
+                name: playlist.name,
+                createdAt: playlist.createdAt,
+                updatedAt: playlist.updatedAt,
+                rawMemberIDs: members
+            )
+        }
+
+        var pendingByID: [String: PendingSnapshot] = [:]
+        for id in referencedPendingIDs {
+            if let entry = library.pendingEntry(id: id) {
+                pendingByID[id] = PendingSnapshot(
+                    title: entry.title,
+                    artists: entry.artists,
+                    album: entry.album,
+                    duration: entry.duration
+                )
+            }
+        }
+        let carriedMarks = library.carriedSongMarksList()
+
+        var trackSnapshots: [String: TrackSnapshot] = [:]
+        if !referencedSongIDs.isEmpty {
+            let reader = await library.catalogReaderCaughtUp() ?? LibraryCatalogAccess.reader(for: library)
+            guard library.isReady else { throw BackupError.libraryNotReady }
+            if let reader {
+                let songsByID = try await reader.songsByID(referencedSongIDs)
+                guard library.isReady else { throw BackupError.libraryNotReady }
+                for (id, song) in songsByID {
+                    trackSnapshots[id] = makeTrackSnapshot(for: song, sourceNames: sourceNames)
+                }
+            } else {
+                throw BackupError.catalogUnavailable(nil)
+            }
+            for id in referencedSongIDs where trackSnapshots[id] == nil {
+                if let song = library.storedSong(id: id) {
+                    trackSnapshots[id] = makeTrackSnapshot(for: song, sourceNames: sourceNames)
+                }
+            }
+        }
+
+        let capturedTracks = trackSnapshots
+        let capturedPending = pendingByID
+        let capturedReviews = reviews
+        let capturedLiked = likedRawIDs
+        let capturedPlaylists = playlists
+        let capturedCarried = carriedMarks
+
+        return await Task.detached(priority: .userInitiated) {
+            assembleBackup(
+                reviews: capturedReviews,
+                likedRawIDs: capturedLiked,
+                playlists: capturedPlaylists,
+                carriedMarks: capturedCarried,
+                tracksBySongID: capturedTracks,
+                pendingByID: capturedPending
+            )
+        }.value
+    }
+
+    private static func makeTrackSnapshot(
+        for song: Song,
+        sourceNames: [String: String]
+    ) -> TrackSnapshot {
+        TrackSnapshot(
+            id: song.id,
+            title: song.title,
+            artists: PlaylistEntryMatcher.artists(of: song),
+            album: song.albumTitle,
+            duration: song.duration > 0 ? song.duration : nil,
+            trackNumber: song.trackNumber,
+            discNumber: song.discNumber,
+            fileName: CarriedSongMarks.fileName(fromPath: song.filePath),
+            fileSize: song.fileSize > 0 ? song.fileSize : nil,
+            sourceName: sourceNames[song.sourceID]
+        )
+    }
+
+    private nonisolated static func assembleBackup(
+        reviews: [ReviewRecord],
+        likedRawIDs: [String],
+        playlists: [PlaylistSnapshot],
+        carriedMarks: [CarriedSongMarks],
+        tracksBySongID: [String: TrackSnapshot],
+        pendingByID: [String: PendingSnapshot]
+    ) -> LibraryUserDataBackup {
+        var tracks: [LibraryUserDataBackup.Track] = []
+        var keyBySongID: [String: String] = [:]
+        var keyByPendingID: [String: String] = [:]
+
+        func trackKey(forSongID id: String) -> String? {
+            if let key = keyBySongID[id] { return key }
+            guard let song = tracksBySongID[id] else { return nil }
+            let key = "t\(tracks.count + 1)"
+            tracks.append(LibraryUserDataBackup.Track(
+                key: key,
+                songID: song.id,
+                title: song.title,
+                artists: song.artists,
+                album: song.album,
+                duration: song.duration,
+                trackNumber: song.trackNumber,
+                discNumber: song.discNumber,
+                fileName: song.fileName,
+                fileSize: song.fileSize,
+                sourceName: song.sourceName
+            ))
+            keyBySongID[id] = key
+            return key
+        }
+
+        func memberTrackKey(_ id: String) -> String? {
+            guard PlaylistPendingEntry.isPendingID(id) else { return trackKey(forSongID: id) }
+            if let key = keyByPendingID[id] { return key }
+            guard let entry = pendingByID[id] else { return nil }
+            let key = "t\(tracks.count + 1)"
+            tracks.append(LibraryUserDataBackup.Track(
+                key: key,
+                title: entry.title,
+                artists: entry.artists,
+                album: entry.album,
+                duration: entry.duration
+            ))
+            keyByPendingID[id] = key
+            return key
+        }
+
+        var ratings: [LibraryUserDataBackup.Rating] = []
+        for review in reviews {
+            guard let key = trackKey(forSongID: review.songID) else { continue }
+            ratings.append(LibraryUserDataBackup.Rating(
+                track: key,
+                rating: review.rating,
+                comment: review.comment,
+                ratedAt: review.updatedAt
+            ))
+        }
+
+        let liked = likedRawIDs.compactMap(memberTrackKey)
+
+        let playlistRecords = playlists.map { playlist in
+            LibraryUserDataBackup.PlaylistRecord(
+                id: playlist.id,
+                name: playlist.name,
+                createdAt: playlist.createdAt,
+                updatedAt: playlist.updatedAt,
+                tracks: playlist.rawMemberIDs.compactMap(memberTrackKey)
+            )
+        }
+
+        var waitingLiked: [String] = []
+        for entry in carriedMarks {
+            let key = "t\(tracks.count + 1)"
+            tracks.append(LibraryUserDataBackup.Track(
+                key: key,
+                songID: entry.id.hasPrefix("backup:") ? nil : entry.id,
+                title: entry.title,
+                artists: entry.artists,
+                album: entry.album,
+                duration: entry.duration,
+                fileName: entry.fileName,
+                fileSize: entry.fileSize
+            ))
+            if entry.rating != nil || !(entry.comment ?? "").isEmpty {
+                ratings.append(LibraryUserDataBackup.Rating(
+                    track: key, rating: entry.rating, comment: entry.comment, ratedAt: entry.createdAt
+                ))
+            }
+            if entry.liked { waitingLiked.append(key) }
+        }
+
+        return LibraryUserDataBackup(
+            tracks: tracks,
+            ratings: ratings,
+            liked: liked + waitingLiked,
+            playlists: playlistRecords
+        )
+    }
+
     /// 写到临时目录, 交给系统分享面板(iOS)或存储面板(Mac)。
     static func exportFile(library: MusicLibrary, sourcesStore: SourcesStore) throws -> URL {
+        guard library.isReady else { throw BackupError.libraryNotReady }
         let backup = makeBackup(library: library, sourcesStore: sourcesStore)
+        return try writeBackupToTemporaryFile(backup)
+    }
+
+    /// 异步构建并离主线程编码写入临时备份文件。
+    static func exportFileAsync(library: MusicLibrary, sourcesStore: SourcesStore) async throws -> URL {
+        let backup = try await makeBackupAsync(library: library, sourcesStore: sourcesStore)
+        return try await Task.detached(priority: .userInitiated) {
+            try writeBackupToTemporaryFile(backup)
+        }.value
+    }
+
+    private nonisolated static func writeBackupToTemporaryFile(_ backup: LibraryUserDataBackup) throws -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
@@ -143,27 +439,45 @@ enum LibraryBackupService {
 
     // MARK: - 恢复
 
-    /// 读文件、对曲库, 得出预览用的计划。整库匹配在后台跑。
-    static func prepareRestore(data: Data, library: MusicLibrary) async throws -> Restore {
+    /// 读文件、对曲库, 得出预览用的计划。整库匹配在后台跑；目录查询失败直接抛错，不静默退化为空候选。
+    static func prepareRestore(
+        data: Data,
+        library: MusicLibrary,
+        catalogQueries: CatalogQueries? = nil
+    ) async throws -> Restore {
+        guard library.isReady else { throw BackupError.libraryNotReady }
         let backup = try await Task.detached(priority: .userInitiated) {
             try LibraryUserDataBackup.decode(data)
         }.value
+        guard library.isReady else { throw BackupError.libraryNotReady }
 
-        // 曲库目录可读时按 id 查目录、按标题只取同歌名主体的候选;读失败时照旧走内存。
-        let catalogReader = LibraryCatalogAccess.reader(for: library)
-        var catalogIDs: Set<String>?
-        if let catalogReader {
-            do {
-                catalogIDs = try await catalogReader.existingSongIDs(backup.tracks.compactMap(\.songID))
-            } catch {
-                plog("Library backup restore: catalog id lookup failed, using in-memory library: \(error.localizedDescription)")
+        let catalogReader: LibraryCatalogReader?
+        if catalogQueries == nil {
+            catalogReader = await library.catalogReaderCaughtUp() ?? LibraryCatalogAccess.reader(for: library)
+            guard library.isReady else { throw BackupError.libraryNotReady }
+            if !backup.tracks.isEmpty, catalogReader == nil {
+                throw BackupError.catalogUnavailable(nil)
             }
+        } else {
+            catalogReader = nil
         }
+
+        let backupSongIDs = backup.tracks.compactMap(\.songID)
+        let catalogIDs: Set<String>
+        if let catalogQueries {
+            catalogIDs = try await catalogQueries.existingSongIDs(backupSongIDs)
+        } else if let catalogReader, !backupSongIDs.isEmpty {
+            catalogIDs = try await catalogReader.existingSongIDs(backupSongIDs)
+        } else {
+            catalogIDs = []
+        }
+        guard library.isReady else { throw BackupError.libraryNotReady }
+
         var resolutions: [String: String] = [:]
         var unresolved: [CarriedSongMarks] = []
         for track in backup.tracks {
             // 目录跟写内存有一小段滞后:目录里没有的 id 再问内存模型(刚加进来的歌)。
-            if let id = track.songID, catalogIDs?.contains(id) == true || library.storedSong(id: id) != nil {
+            if let id = track.songID, catalogIDs.contains(id) || library.storedSong(id: id) != nil {
                 resolutions[track.key] = id
                 continue
             }
@@ -181,26 +495,20 @@ enum LibraryBackupService {
         }
         if !unresolved.isEmpty {
             let cache = library.playlistEntryMatchKeyCache
-            var catalogCandidates: [Song]?
-            let reader: LibraryCatalogReader?
-            if let catalogReader {
-                reader = catalogReader
+            let titles = Set(unresolved.map { ExternalTrackMatchPolicy.normalizedCoreTitle($0.matchSubject.title) })
+            let candidates: [Song]
+            if let catalogQueries {
+                candidates = try await catalogQueries.matchingCoreTitles(titles)
+            } else if let catalogReader {
+                candidates = try await catalogReader.songs(matchingCoreTitles: titles, scope: .visible)
             } else {
-                reader = await library.catalogReaderCaughtUp()
+                throw BackupError.catalogUnavailable(nil)
             }
-            if let reader {
-                // `matchCarriedMarks` 只按歌名主体分桶找(`PlaylistEntryMatcher`),同主体的候选就够。
-                let titles = Set(unresolved.map { ExternalTrackMatchPolicy.normalizedCoreTitle($0.matchSubject.title) })
-                do {
-                    catalogCandidates = try await reader.songs(matchingCoreTitles: titles, scope: .visible)
-                } catch {
-                    plog("Library backup restore: catalog candidates failed: \(error.localizedDescription)")
-                }
-            }
-            let candidates = catalogCandidates ?? []
+            guard library.isReady else { throw BackupError.libraryNotReady }
             let matched = await Task.detached(priority: .userInitiated) {
                 MusicLibrary.matchCarriedMarks(unresolved, against: candidates, keyCache: cache)
             }.value
+            guard library.isReady else { throw BackupError.libraryNotReady }
             for (entryID, songID) in matched {
                 resolutions[String(entryID.dropFirst("backup-key:".count))] = songID
             }
@@ -229,6 +537,7 @@ enum LibraryBackupService {
         overwritingConflicts: Bool,
         library: MusicLibrary
     ) -> Outcome {
+        guard library.isReady else { return Outcome() }
         let plan = restore.plan
         var outcome = Outcome()
         var reviews = plan.reviewWrites
@@ -299,35 +608,47 @@ final class LibraryBackupFlow {
     var notice: Notice?
 
     func export(library: MusicLibrary, sourcesStore: SourcesStore) {
-        do {
-            let url = try LibraryBackupService.exportFile(library: library, sourcesStore: sourcesStore)
-            #if os(macOS)
-            try PlaylistExporter.presentSavePanel(for: url)
-            #else
-            exportedFile = ExportedFile(url: url)
-            #endif
-        } catch {
+        guard !isWorking else { return }
+        guard library.isReady else {
             notice = Notice(
                 title: String(localized: "library_backup_export_failed"),
-                message: error.localizedDescription
+                message: String(localized: "library_preparing")
             )
+            return
+        }
+        isWorking = true
+        Task { @MainActor in
+            defer { isWorking = false }
+            do {
+                let url = try await LibraryBackupService.exportFileAsync(
+                    library: library,
+                    sourcesStore: sourcesStore
+                )
+                #if os(macOS)
+                try await PlaylistExporter.presentSavePanelAsync(for: url)
+                #else
+                exportedFile = ExportedFile(url: url)
+                #endif
+            } catch {
+                notice = Notice(
+                    title: String(localized: "library_backup_export_failed"),
+                    message: error.localizedDescription
+                )
+            }
         }
     }
 
     func importFile(_ result: Result<[URL], Error>, library: MusicLibrary) {
         guard !isWorking else { return }
-        let data: Data
+        guard library.isReady else {
+            notice = Self.readFailure(String(localized: "library_preparing"))
+            return
+        }
+        let url: URL
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                data = try Data(contentsOf: url)
-            } catch {
-                notice = Self.readFailure(error.localizedDescription)
-                return
-            }
+            guard let picked = urls.first else { return }
+            url = picked
         case .failure(let error):
             notice = Self.readFailure(error.localizedDescription)
             return
@@ -336,7 +657,9 @@ final class LibraryBackupFlow {
         Task { @MainActor in
             defer { isWorking = false }
             do {
+                let data = try await Self.readSecurityScopedData(from: url)
                 let restore = try await LibraryBackupService.prepareRestore(data: data, library: library)
+                guard library.isReady else { throw LibraryBackupService.BackupError.libraryNotReady }
                 if restore.plan.hasChanges {
                     pendingRestore = restore
                 } else {
@@ -358,6 +681,13 @@ final class LibraryBackupFlow {
     func confirmRestore(overwritingConflicts: Bool, library: MusicLibrary) {
         guard let restore = pendingRestore else { return }
         pendingRestore = nil
+        guard library.isReady else {
+            notice = Notice(
+                title: String(localized: "library_backup_restore_title"),
+                message: String(localized: "library_preparing")
+            )
+            return
+        }
         let outcome = LibraryBackupService.apply(restore, overwritingConflicts: overwritingConflicts, library: library)
         var message = String(
             format: String(localized: "library_backup_restored_format"),
@@ -400,5 +730,15 @@ final class LibraryBackupFlow {
 
     private static func readFailure(_ message: String) -> Notice {
         Notice(title: String(localized: "library_backup_error_title"), message: message)
+    }
+}
+
+private extension LibraryBackupFlow {
+    nonisolated static func readSecurityScopedData(from url: URL) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return try Data(contentsOf: url)
+        }.value
     }
 }

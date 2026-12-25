@@ -20,6 +20,9 @@ struct MacRadioStationEditorView: View {
     @State private var urlString: String
     @State private var logoData: Data?
     @State private var logoURLString: String
+    @State private var logoError: String?
+    @State private var isProcessingLogo = false
+    @State private var logoLoadTask: Task<Void, Never>?
     @State private var isTesting = false
     @State private var isSaving = false
     @State private var testResult: TestResult?
@@ -54,6 +57,7 @@ struct MacRadioStationEditorView: View {
         RadioStationValidation.isValid(name: name, urlString: urlString)
             && isLogoURLAcceptable
             && !isSaving
+            && !isProcessingLogo
     }
 
     /// 订阅电台的名称和地址归清单所有，这里只读。
@@ -90,6 +94,10 @@ struct MacRadioStationEditorView: View {
         .frame(width: 540, height: 460)
         .background(PMColor.bg)
         .foregroundStyle(PMColor.text)
+        .onDisappear {
+            logoLoadTask?.cancel()
+            logoLoadTask = nil
+        }
         .alert("insecure_http_warning_title", isPresented: Binding(
             get: { insecureHTTPHost != nil },
             set: { if !$0 { insecureHTTPHost = nil; pendingTestAfterTrust = false } }
@@ -177,8 +185,7 @@ struct MacRadioStationEditorView: View {
         HStack(spacing: PMSpace.m14) {
             Group {
                 if let logoData, let image = NSImage(data: logoData) {
-                    // 选图失败时会原样留下用户挑的文件，那张图可能带透明通道；
-                    // 垫一块由台标自己定色的底，别让它直接压在弹框背景上。
+                    // 已有或同步来的透明台标垫一块由台标自己定色的底，别让它直接压在弹框背景上。
                     let backdrop = RadioLogoBackdropSampler.backdrop(for: image.platformCGImage)
                     ZStack {
                         backdrop.color
@@ -216,22 +223,32 @@ struct MacRadioStationEditorView: View {
                     Button {
                         pickLogo()
                     } label: {
-                        Text("radio_choose_logo")
-                            .font(PMFont.bodyM)
-                            .foregroundStyle(PMColor.text)
-                            .frame(height: 24)
-                            .padding(.horizontal, 12)
-                            .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
-                                    .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
+                        HStack(spacing: 6) {
+                            if isProcessingLogo {
+                                ProgressView().controlSize(.small)
                             }
+                            Text("radio_choose_logo")
+                                .font(PMFont.bodyM)
+                                .foregroundStyle(PMColor.text)
+                        }
+                        .frame(height: 24)
+                        .padding(.horizontal, 12)
+                        .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
+                                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
+                        }
                     }
                     .buttonStyle(.plain)
+                    .disabled(isProcessingLogo)
 
                     if logoData != nil {
                         Button {
+                            logoLoadTask?.cancel()
+                            logoLoadTask = nil
+                            isProcessingLogo = false
                             logoData = nil
+                            logoError = nil
                         } label: {
                             Text("radio_remove_logo")
                                 .font(PMFont.bodyM)
@@ -241,6 +258,13 @@ struct MacRadioStationEditorView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                }
+
+                if let logoError {
+                    Label(logoError, systemImage: "exclamationmark.triangle.fill")
+                        .font(PMFont.caption)
+                        .foregroundStyle(PMColor.bad)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -391,15 +415,40 @@ struct MacRadioStationEditorView: View {
     // MARK: - Actions
 
     /// macOS 没有 PhotosPicker 的沙箱直读，走 NSOpenPanel 更符合桌面习惯。
+    /// 读盘与压缩放后台执行，处理失败时不回退原始字节，改为提示 `radio_logo_invalid`。
     private func pickLogo() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK,
-              let url = panel.url,
-              let raw = try? Data(contentsOf: url) else { return }
-        logoData = MacRadioLogoProcessor.process(raw) ?? raw
+        Task { @MainActor in
+            let response: NSApplication.ModalResponse
+            if let host = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) {
+                response = await panel.beginSheetModal(for: host)
+            } else {
+                response = await panel.begin()
+            }
+            guard response == .OK, let url = panel.url else { return }
+            loadLogo(from: url)
+        }
+    }
+
+    private func loadLogo(from url: URL) {
+        logoLoadTask?.cancel()
+        logoError = nil
+        isProcessingLogo = true
+        logoLoadTask = Task {
+            let processed = await MacRadioLogoProcessor.loadAndProcess(from: url)
+            guard !Task.isCancelled else { return }
+            isProcessingLogo = false
+            logoLoadTask = nil
+            let outcome = MacRadioLogoProcessor.resolveSelection(
+                processed: processed,
+                existingLogoData: logoData
+            )
+            logoData = outcome.logoData
+            logoError = outcome.isInvalid ? String(localized: "radio_logo_invalid") : nil
+        }
     }
 
     private func detach() {
@@ -449,7 +498,12 @@ struct MacRadioStationEditorView: View {
     private func save() {
         guard let normalizedURL = RadioStationValidation.normalizedURLString(urlString),
               let url = URL(string: normalizedURL),
-              isLogoURLAcceptable else { return }
+              isLogoURLAcceptable,
+              !isProcessingLogo else { return }
+        if let logoData, logoData.count > RadioStationValidation.maximumLogoBytes {
+            logoError = String(localized: "radio_logo_invalid")
+            return
+        }
         isSaving = true
         Task {
             let id = station?.id ?? UUID().uuidString
@@ -506,7 +560,71 @@ struct MacRadioStationEditorView: View {
 
 /// 把选中的图缩到 512 长边再转 JPEG，控制在 store 的体积上限内。
 enum MacRadioLogoProcessor {
-    static func process(_ data: Data) -> Data? {
+    enum SelectionOutcome: Equatable, Sendable {
+        case accepted(Data)
+        case invalid(preserving: Data?)
+
+        var logoData: Data? {
+            switch self {
+            case .accepted(let data): data
+            case .invalid(let existing): existing
+            }
+        }
+
+        var isInvalid: Bool {
+            if case .invalid = self { return true }
+            return false
+        }
+
+        var errorLocalizationKey: String? {
+            isInvalid ? "radio_logo_invalid" : nil
+        }
+    }
+
+    /// 处理失败时保留原有台标并返回错误键，绝不把未处理的原始字节直接写入 `logoData`。
+    static func resolveSelection(processed: Data?, existingLogoData: Data?) -> SelectionOutcome {
+        guard let processed, !processed.isEmpty, processed.count <= RadioStationValidation.maximumLogoBytes else {
+            return .invalid(preserving: existingLogoData)
+        }
+        return .accepted(processed)
+    }
+
+    static func resolveSelection(
+        rawData: Data?,
+        existingLogoData: Data?,
+        maximumBytes: Int = RadioStationValidation.maximumLogoBytes
+    ) -> SelectionOutcome {
+        guard let rawData, let processed = process(rawData, maximumBytes: maximumBytes) else {
+            return .invalid(preserving: existingLogoData)
+        }
+        return .accepted(processed)
+    }
+
+    /// 在主线程外读取并处理图片，避免大图解码或远端挂载盘阻塞编辑器界面。
+    static func loadAndProcess(
+        from url: URL,
+        maximumBytes: Int = RadioStationValidation.maximumLogoBytes
+    ) async -> Data? {
+        let worker = Task.detached(priority: .userInitiated) { () -> Data? in
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed { url.stopAccessingSecurityScopedResource() }
+            }
+            guard !Task.isCancelled, let raw = try? Data(contentsOf: url) else { return nil }
+            guard !Task.isCancelled else { return nil }
+            return process(raw, maximumBytes: maximumBytes)
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    static func process(
+        _ data: Data,
+        maximumBytes: Int = RadioStationValidation.maximumLogoBytes
+    ) -> Data? {
         // 矢量图先栅格化再往下走：`logoData` 会进 CloudKit 同步，被电视端、
         // 小组件和锁屏直接读，那些地方没有矢量解析器。
         // NSOpenPanel 的 `.image` 类型包含 SVG，所以这条路是走得到的。
@@ -515,19 +633,21 @@ enum MacRadioLogoProcessor {
                 from: data,
                 maximumPixelSize: 512
             ) else { return nil }
-            return process(rasterized)
+            return process(rasterized, maximumBytes: maximumBytes)
         }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat else {
+              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+              width > 0,
+              height > 0 else {
             return nil
         }
         let maxDimension: CGFloat = 512
         let scale = min(1, maxDimension / max(width, height))
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: Int(max(width, height) * scale),
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(max(width, height) * scale)),
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
@@ -542,7 +662,8 @@ enum MacRadioLogoProcessor {
             [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary
         )
         guard CGImageDestinationFinalize(destination),
-              output.length <= RadioStationValidation.maximumLogoBytes else { return nil }
+              output.length > 0,
+              output.length <= maximumBytes else { return nil }
         return output as Data
     }
 }

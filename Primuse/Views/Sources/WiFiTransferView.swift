@@ -73,6 +73,9 @@ struct WiFiTransferView: View {
     @State private var closeAfterStopping = false
     @State private var dismissWhenStopped = false
     @State private var showReceiveHistory = false
+    #if os(macOS)
+    @State private var sleepAssertion = MacTransferSleepAssertion()
+    #endif
 
     init(initialMode: String = "send") { _mode = State(initialValue: initialMode) }
 
@@ -134,6 +137,8 @@ struct WiFiTransferView: View {
             if active {
                 ScreenWakeLeases.update(owner: Self.screenWakeOwner, holds: true)
             } else { restoreIdleTimer() }
+            #else
+            sleepAssertion.update(holds: active, reason: "Primuse Wi-Fi transfer")
             #endif
         }
     }
@@ -423,6 +428,8 @@ struct WiFiTransferView: View {
         sender.cancel()
         #if os(iOS)
         restoreIdleTimer()
+        #else
+        sleepAssertion.release()
         #endif
     }
 

@@ -3631,26 +3631,6 @@ struct ShareSheet: UIViewControllerRepresentable {
 
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
-#else
-/// macOS 等价物 ── 调用 NSSharingServicePicker。SwiftUI sheet 里用 onAppear
-/// 在第一次显示时拉起系统分享面板, 然后立即 dismiss 自身。
-struct ShareSheet: View {
-    let items: [Any]
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        Color.clear
-            .frame(width: 1, height: 1)
-            .onAppear {
-                let picker = NSSharingServicePicker(items: items)
-                if let window = NSApp.keyWindow,
-                   let view = window.contentView {
-                    picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
-                }
-                dismiss()
-            }
-    }
-}
 #endif
 
 // MARK: - Family Sharing Settings

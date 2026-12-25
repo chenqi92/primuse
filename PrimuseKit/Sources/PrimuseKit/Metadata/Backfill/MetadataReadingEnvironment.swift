@@ -18,15 +18,9 @@ public enum MetadataReadingMode: String, CaseIterable, Sendable {
     /// "暂停自动读取"而停在零并发上。暂停在那里按最保守的读取档位执行。
     public var resolvedForExplicitWork: Self { self == .paused ? .energySaving : self }
 
-    /// 档位选择只对要操心发热、耗电和后台配额的设备有意义。Mac 一直插着电、
-    /// 散热余量也够, 读取速度不该让用户自己权衡: 桌面端不显示这个选择, 固定
-    /// 按全速跑。播放中、高温和低电量下的自动降速仍然照常生效。
+    /// iOS、macOS 与 tvOS 统一提供读取档位与暂停控制，避免云盘挂载源被无条件全速并发压跨。
     public static var offersUserSelection: Bool {
-        #if os(macOS)
-        false
-        #else
         true
-        #endif
     }
 
     public static func resolve(
@@ -152,6 +146,8 @@ public struct MetadataReadingEnvironment: Sendable {
     /// 单会话源就不成立 —— 多开的读取位会一起堵在那条串行会话上。
     public var pooledHTTPRemoteSource: Bool
     public var device: MetadataReadingDeviceProfile
+    public var sourceType: MusicSourceType?
+    public var activeSourceScanInProgress: Bool
 
     public init(
         thermalState: MetadataReadingThermalState = .nominal,
@@ -159,7 +155,9 @@ public struct MetadataReadingEnvironment: Sendable {
         playbackActive: Bool = false,
         offlineSource: Bool = false,
         pooledHTTPRemoteSource: Bool = false,
-        device: MetadataReadingDeviceProfile = .baseline
+        device: MetadataReadingDeviceProfile = .baseline,
+        sourceType: MusicSourceType? = nil,
+        activeSourceScanInProgress: Bool = false
     ) {
         self.thermalState = thermalState
         self.lowPowerMode = lowPowerMode
@@ -167,12 +165,16 @@ public struct MetadataReadingEnvironment: Sendable {
         self.offlineSource = offlineSource
         self.pooledHTTPRemoteSource = pooledHTTPRemoteSource
         self.device = device
+        self.sourceType = sourceType
+        self.activeSourceScanInProgress = activeSourceScanInProgress
     }
 
     public static func current(
         playbackActive: Bool,
         offlineSource: Bool,
-        pooledHTTPRemoteSource: Bool = false
+        pooledHTTPRemoteSource: Bool = false,
+        sourceType: MusicSourceType? = nil,
+        activeSourceScanInProgress: Bool = false
     ) -> Self {
         let thermal: MetadataReadingThermalState = switch ProcessInfo.processInfo.thermalState {
         case .nominal: .nominal
@@ -188,6 +190,7 @@ public struct MetadataReadingEnvironment: Sendable {
         #endif
         return Self(thermalState: thermal, lowPowerMode: lowPower,
                     playbackActive: playbackActive, offlineSource: offlineSource,
-                    pooledHTTPRemoteSource: pooledHTTPRemoteSource, device: .current)
+                    pooledHTTPRemoteSource: pooledHTTPRemoteSource, device: .current,
+                    sourceType: sourceType, activeSourceScanInProgress: activeSourceScanInProgress)
     }
 }
