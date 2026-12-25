@@ -1318,7 +1318,7 @@ struct SearchView: View {
             #if os(macOS)
             macBody
             #else
-            NavigationStack(path: $path) { iosBody }
+            NavigationStack(path: $path) { iosBody }.searchStack()
             #endif
         }
         .mediaZoomNamespace(searchZoomNamespace)
@@ -1566,7 +1566,7 @@ struct SearchView: View {
         .minimalPageHeader(isPresented: { selection.isActive }) {
             SongSelectionMinimalHeader(selection: selection, orderedIDs: { selectableSongIDs })
         }
-        .minimalNavigationRoot()
+        .minimalNavigationRoot().navigationStackDebugRoot("search")
         .toolbar {
             if !usesMinimalNavigation, let contextualScope {
                 ToolbarItem(placement: .topBarTrailing) {

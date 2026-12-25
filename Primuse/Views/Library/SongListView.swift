@@ -2730,6 +2730,7 @@ struct SongListView: View {
                 .padding(.bottom, 112)
             }
         }
+        .macDetailBack(macFolderPath.isEmpty ? nil : { navigateMacFolder(to: macFolderPath.dropLast().last) })
         .scrollIndicators(.visible, axes: .vertical)
         .songLocationReader(songLocation, revision: FolderSongLocationRevision(
             nodeID: macFolderPath.last,
@@ -5049,7 +5050,6 @@ private struct MacLibraryFolderInlineContent: View {
             .foregroundStyle(PMColor.text)
             .help(parentTitle)
             .accessibilityLabel(Text(verbatim: parentTitle))
-
             Divider()
                 .frame(height: 18)
 

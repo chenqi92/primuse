@@ -466,3 +466,492 @@ extension StandardLibrarySectionTabsTests {
         assertMinimalShowsSection(.favorites, label: "tap-favorites-section")
     }
 }
+
+/// 摆出整个 `ContentView`（宽窗口是 iPad 的侧栏布局）或者资料库页，里面是一份小资料库；iPhone 模拟器上也按 iPad 的尺寸跑。
+@MainActor
+class SidebarChoiceTestCase: XCTestCase {
+    static let sidebarKey = "primuse.navigation.sidebarItem.v1"
+    static let pageKey = "primuse.navigation.libraryPage.v1"
+    static let narrow = CGSize(width: 390, height: 844), wide = CGSize(width: 1180, height: 820)
+
+    var hosted: SidebarChoiceWindow!
+    var defaults: UserDefaults!
+    var library: MusicLibrary!
+    var sources: SourcesStore!
+    /// 那一个音乐源的 id，也是每首歌 id 的开头。
+    var suite = ""
+
+    /// 一个音乐源，里面 Harbour 套着 Pier Nine，另有一个 Orchard；三张专辑、两位歌手、一种流派。
+    override func setUp() async throws {
+        try await super.setUp()
+        let suite = "SidebarChoice-\(UUID().uuidString)"
+        self.suite = suite
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        library = closingAtTeardown(MusicLibrary(storageDirectory: directory, searchIndexDefaults: defaults))
+        // 登记得晚的先做：页面先撤掉，曲库再关。
+        let hosted = SidebarChoiceWindow()
+        self.hosted = hosted
+        addTeardownBlock { @MainActor in hosted.close() }
+        await library.whenReady()
+        sources = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        sources.add(MusicSource(
+            id: suite, name: "Attic Shelf", type: .webdav,
+            extraConfig: MusicSource.encodeScannedDirectories(["/music"], into: nil, type: .webdav)
+        ))
+        let shelves = [
+            ("Harbour", "Low Tide", "Mira Holt"), ("Harbour/Pier Nine", "Lantern Walk", "Mira Holt"), ("Orchard", "Windfall", "Owen Reed"),
+        ]
+        var songs: [Song] = []
+        for (shelf, (folder, album, artist)) in shelves.enumerated() {
+            for track in 1...2 {
+                songs.append(Song(
+                    id: "\(suite)-\(shelf)-\(track)", title: "Take \(shelf)\(track)", albumTitle: album, artistName: artist,
+                    trackNumber: track, duration: 180, fileFormat: .flac, filePath: "/music/\(folder)/\(track).flac",
+                    sourceID: suite, genre: "Folk"
+                ))
+            }
+        }
+        await library.addSongsAndWaitForCatalog(songs)
+    }
+
+    override func tearDown() async throws {
+        hosted = nil
+        library = nil
+        sources = nil
+        try await super.tearDown()
+    }
+
+    func showContent(
+        item: SidebarItem, tab: Int? = nil, page: String = "", size: CGSize = wide, width: UIUserInterfaceSizeClass = .regular
+    ) throws {
+        LaunchDiagnostics.exitSafeMode()
+        defaults.set(true, forKey: "primuse.hasSeenOnboarding")
+        defaults.set(AppNavigationMode.standard.rawValue, forKey: AppNavigationMode.storageKey)
+        defaults.set(tab ?? item.rawValueTab, forKey: AppTabSelection.key)
+        defaults.set(item.rawValue, forKey: Self.sidebarKey)
+        defaults.set(page, forKey: Self.pageKey)
+        try hosted.show(
+            services(ContentView(homeModel: HomeView.Model())).environment(\.allowsSidebarLayout, true), size: size, width: width
+        )
+    }
+
+    /// App 注入给根视图的那些服务，资料库和音乐源换成这里自己的。
+    func services<Content: View>(_ content: Content) -> some View {
+        let s = AppServices.shared
+        return content
+            .environment(s.themeService).environment(s.playerService).environment(s.playerService.audioEngine)
+            .environment(s.playerService.equalizerService).environment(s.playerService.audioEffectsService)
+            .environment(library).environment(sources).environment(s.radioStationsStore).environment(s.sourceManager)
+            .environment(s.scraperSettingsStore).environment(s.scraperService).environment(s.playbackSettingsStore)
+            .environment(s.scanService).environment(s.serverCatalogAutoRefresh).environment(s.cloudSync)
+            .environment(s.metadataBackfill).environment(s.updateChecker).environment(s.coverTintProvider)
+            .environment(s.appleMusic).environment(s.appleMusicLibrary).environment(s.dlnaRenderer)
+            .environment(s.visualizer).environment(s.duplicateCleanup).environment(s.batchRemoval)
+            .environment(s.serverListeningStats).environment(s.musicIntelligence).environment(s.audioCacheSync)
+            .environment(\.appNavigationMode, .standard)
+            .environment(\.scenePhase, .active)
+            .defaultAppStorage(defaults)
+    }
+
+    /// 第一页上面盖着几页。
+    var depth: Int { (hosted.stack?.viewControllers.count ?? 1) - 1 }
+
+    var shownTitle: String? { hosted.stack?.topViewController?.navigationItem.title }
+
+    /// 停在第 `pages` 层，没有哪一页还在进出。
+    func rests(at pages: Int) -> Bool {
+        guard let stack = hosted.stack, stack.transitionCoordinator == nil else { return false }
+        return stack.viewControllers.count == pages + 1
+    }
+
+    func waitUntil(
+        _ step: String, timeout: Duration = .seconds(10), file: StaticString = #filePath, line: UInt = #line,
+        _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(
+            condition(), "\(step): timed out, depth=\(depth) title=\(shownTitle ?? "none")", file: file, line: line
+        )
+    }
+}
+
+/// 在侧栏（或者从别处跳进来）选了资料库的一类，看到的总是那一类自己的第一页，之前点进去几层、那几页在不在路径里都一样（#658）。
+@MainActor
+final class LibrarySidebarChoiceTests: SidebarChoiceTestCase {
+    // MARK: 宽窗口：侧栏
+
+    /// 反馈里的步骤：从资料库总览进「文件夹」，点开两层，再选侧栏上的别的分类。
+    func testEveryOtherEntryShowsItsOwnPageAfterFoldersWereOpened() async throws {
+        try showWideWindow(item: .library, page: "section:folders")
+        try await waitUntil("the library opens at Folders") { self.rests(at: 1) }
+        try await openFolder("Attic Shelf")
+        try await openFolder("Harbour")
+        XCTAssertEqual(depth, 3)
+        choose(.libraryAlbums)
+        try await assertShowsRoot(of: .albums)
+
+        for (item, section) in [(SidebarItem.libraryArtists, LibrarySection.artists), (.librarySongs, .songs), (.libraryGenres, .genres)] {
+            choose(.libraryFolders)
+            try await openFolder("Attic Shelf")
+            try await openFolder("Harbour")
+            try await openFolder("Pier Nine")
+            XCTAssertEqual(depth, 3)
+            choose(item)
+            try await assertShowsRoot(of: section)
+        }
+    }
+
+    /// 走路径推进去的页（专辑、流派）和盖在它们上面的文件夹一样让开。
+    func testAlbumAndGenrePagesGiveWayToo() async throws {
+        let album = try XCTUnwrap(library.catalogAlbums().first { $0.title == "Low Tide" })
+        let genre = try XCTUnwrap(library.catalogGenres().first)
+        try showWideWindow(item: .library)
+        try await waitUntil("the library overview") { self.showsOverview }
+        try await openFromCard { LibraryDebugNavigation.push(album, in: .albums) }
+        choose(.libraryArtists)
+        try await assertShowsRoot(of: .artists)
+
+        defaults.set("", forKey: Self.pageKey)
+        choose(.library)
+        try await waitUntil("back at the overview") { self.showsOverview }
+        try await openFromCard { LibraryDebugNavigation.push(genre, in: .genres) }
+        choose(.libraryAlbums)
+        try await assertShowsRoot(of: .albums)
+    }
+
+    /// 文件夹还在推进来的时候连着换两项：停在最后选的那一项。
+    func testTheLastEntryWinsWhileAFolderIsStillOpening() async throws {
+        try showWideWindow(item: .libraryFolders)
+        try await openFolder("Attic Shelf")
+        try await openFolder("Harbour", waitsForPush: false)
+        choose(.libraryAlbums)
+        try await Task.sleep(for: .milliseconds(60))
+        choose(.librarySongs)
+        try await Task.sleep(for: .milliseconds(60))
+        choose(.libraryArtists)
+        try await assertShowsRoot(of: .artists)
+    }
+
+    /// 再点一下当前这一行：回到这一项的第一页，选中的还是它。每一行的旁听都挂在自己的单元格上，只有当前那一行会响应。
+    func testChoosingTheCurrentEntryAgainReturnsToItsRoot() async throws {
+        try showWideWindow(item: .libraryFolders)
+        try await openFolder("Attic Shelf")
+        try await openFolder("Harbour")
+        hosted.showSidebar()
+        try await waitUntil("the sidebar lists its rows") { self.hosted.sidebarRows.count > 5 }
+        let rows = hosted.sidebarRows
+        XCTAssertTrue(rows.allSatisfy { $0.row != nil }, "the listener sits on the list's own cell")
+        XCTAssertEqual(rows.filter(\.isCurrent).count, 1)
+        for row in rows where !row.isCurrent { row.rowTapped() }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(depth, 2, "another row's tap is the list's own business")
+
+        try XCTUnwrap(rows.first(where: \.isCurrent)).rowTapped()
+        try await waitUntil("back at Folders") { self.rests(at: 0) }
+        XCTAssertEqual(defaults.string(forKey: Self.sidebarKey), SidebarItem.libraryFolders.rawValue)
+        try await openFolder("Attic Shelf")
+        XCTAssertEqual(depth, 1, "folders open as usual afterwards")
+
+        // 资料库一打开就停在上次那一类，它的第一页从没露过面。
+        try showWideWindow(item: .library, page: "section:folders")
+        try await waitUntil("the library opens at Folders") { self.rests(at: 1) }
+        try await openFolder("Attic Shelf")
+        XCTAssertEqual(depth, 2)
+        hosted.showSidebar()
+        try await waitUntil("the sidebar of the new window") { self.hosted.sidebarRows.contains(where: \.isCurrent) }
+        try XCTUnwrap(hosted.sidebarRows.first(where: \.isCurrent)).rowTapped()
+        try await waitUntil("back at the overview") { self.showsOverview }
+        XCTAssertEqual(defaults.string(forKey: Self.pageKey), "", "the overview is where the library opens next time")
+    }
+
+    /// 换进来的页面自己接着打开了一页（恢复上次的位置、「在资料库中显示」）：留下来的文件夹退掉，它打开的那一页留着。
+    func testAPageTheNewEntryOpensItselfStays() async throws {
+        try showWideWindow(item: .libraryFolders)
+        try await openFolder("Attic Shelf")
+        try await openFolder("Harbour")
+        defaults.set("section:artists", forKey: Self.pageKey)
+        choose(.library)
+        try await waitUntil("the library with Artists on top") {
+            self.rests(at: 1) && self.shownTitle == LibrarySection.artists.localizedTitle
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(depth, 1)
+        XCTAssertEqual(shownTitle, LibrarySection.artists.localizedTitle)
+
+        // 这一页和点进去的专辑都是资料库自己的；换走以后一页也不留。
+        LibraryDebugNavigation.push(try XCTUnwrap(library.catalogAlbums().first), in: .artists)
+        try await waitUntil("an album on top of Artists") { self.rests(at: 2) }
+        choose(.libraryFolders)
+        try await waitUntil("Folders shows its own page") { self.rests(at: 0) }
+        try await openFolder("Attic Shelf")
+        XCTAssertEqual(depth, 1)
+    }
+
+    /// 文件夹那一页上还弹着编辑页：先不动，关掉以后才换成选的那一项。
+    func testAnEditorOnTopOfAFolderIsNotTornDown() async throws {
+        try showWideWindow(item: .libraryFolders)
+        try await openFolder("Attic Shelf")
+        let editor = UIViewController()
+        try XCTUnwrap(hosted.stack?.topViewController).present(editor, animated: false)
+        choose(.libraryAlbums)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertNotNil(editor.presentingViewController, "what is being written stays on screen")
+        XCTAssertEqual(depth, 1)
+        editor.dismiss(animated: false)
+        try await assertShowsRoot(of: .albums)
+    }
+
+    /// 选过的分类记给窄窗口：拖窄换成标签栏以后资料库还开在这一类。
+    func testTheChosenSectionIsRememberedForANarrowWindow() async throws {
+        try showWideWindow(item: .library)
+        try await waitUntil("the library overview") { self.showsOverview }
+        choose(.libraryArtists)
+        try await assertShowsRoot(of: .artists)
+        XCTAssertEqual(defaults.string(forKey: Self.pageKey), "section:artists")
+    }
+
+    // MARK: 窄窗口：资料库标签
+
+    /// 手机上、iPad 拖窄以后从首页的分类、小组件、播放页跳进资料库：同一类、别的类、一张专辑，都不被点进去的文件夹盖住。
+    func testJumpingIntoTheLibraryFromElsewhereLeavesOpenedFolders() async throws {
+        let album = try XCTUnwrap(library.catalogAlbums().first { $0.title == "Windfall" })
+        for size in [Self.narrow, CGSize(width: 820, height: 1180)] {
+            let probe = SidebarChoiceProbe()
+            try hosted.show(services(SidebarChoiceHarness(probe: probe)), size: size, width: .compact)
+            for (link, pages, remembered) in [
+                (LibraryDeepLink.section(.folders), 1, "section:folders"), (.section(.albums), 1, "section:albums"),
+                (.album(album), 1, "album:\(album.id)"), (.root, 0, ""),
+            ] as [(LibraryDeepLink, Int, String)] {
+                probe.deepLink = .section(.folders)
+                try await waitUntil("Folders at \(size.width)") { self.rests(at: 1) && self.shownTitle != album.title }
+                try await openFolder("Attic Shelf")
+                try await openFolder("Harbour")
+                XCTAssertEqual(depth, 3)
+                probe.deepLink = link
+                try await waitUntil("\(remembered) at \(size.width)") {
+                    self.rests(at: pages) && self.defaults.string(forKey: Self.pageKey) == remembered
+                }
+                try await Task.sleep(for: .milliseconds(300))
+                XCTAssertEqual(depth, pages, remembered)
+                XCTAssertEqual(defaults.string(forKey: Self.pageKey), remembered)
+                XCTAssertNil(probe.deepLink)
+            }
+        }
+    }
+
+    /// 极简模式：要去的那一类和要去的那一页是同一拍变的。停在点进去的文件夹里时也落在那一页上，不是只停在那一类。
+    func testMinimalModeJumpsReachTheirPageFromInsideAFolder() async throws {
+        let album = try XCTUnwrap(library.catalogAlbums().first { $0.title == "Windfall" })
+        // 歌曲页按文件夹列着时，「在资料库中显示」会接着打开那首歌所在的文件夹：看得出这首歌有没有找着。
+        let browseKey = LibrarySongBrowseModePreference.storageKey
+        let previousBrowse = UserDefaults.standard.object(forKey: browseKey)
+        defer { UserDefaults.standard.set(previousBrowse, forKey: browseKey) }
+        for store in [UserDefaults.standard, defaults!] { store.set(LibrarySongBrowseMode.folder.rawValue, forKey: browseKey) }
+
+        for (link, section, landmark) in [
+            (LibraryDeepLink.album(album), LibrarySection.albums, album.title), (.song("\(suite)-2-1"), .songs, "Take 21"),
+        ] {
+            let probe = SidebarChoiceProbe()
+            probe.minimalSection = .folders
+            try hosted.show(services(SidebarChoiceHarness(probe: probe)), size: Self.narrow, width: .compact)
+            try await waitUntil("Folders") { self.rests(at: 1) }
+            try await openFolder("Attic Shelf")
+            try await openFolder("Harbour")
+            XCTAssertEqual(depth, 3)
+            probe.minimalSection = section
+            probe.deepLink = link
+            // 分类页垫在底下，要去的那一页在它上面。
+            try await waitUntil(landmark) { self.rests(at: 2) && !self.hosted.elements(named: landmark).isEmpty }
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(depth, 2, landmark)
+            XCTAssertFalse(hosted.elements(named: landmark).isEmpty, landmark)
+            XCTAssertEqual(probe.minimalSection, section)
+            XCTAssertNil(probe.deepLink)
+        }
+    }
+
+    // MARK: 搭台
+
+    /// 在侧栏换到 `item`：侧栏那一行写的就是这个键。
+    private func choose(_ item: SidebarItem) {
+        defaults.set(item.rawValue, forKey: Self.sidebarKey)
+    }
+
+    private func showWideWindow(item: SidebarItem, page: String = "") throws {
+        try showContent(item: item, page: page)
+    }
+
+    private var showsOverview: Bool { rests(at: 0) && shownTitle == String(localized: "library_title") }
+
+    /// 像点一下总览上的卡片那样，沿着路径打开专辑、流派。
+    private func openFromCard(_ tap: () -> Void) async throws {
+        // 换完页马上就点，人没有这么快。
+        try await Task.sleep(for: .milliseconds(200))
+        tap()
+        try await waitUntil("the page of that card opens") { self.rests(at: 1) }
+    }
+
+    /// 像点一下那样打开名字里带 `name` 的文件夹。
+    private func openFolder(_ name: String, waitsForPush: Bool = true) async throws {
+        // 换完页马上就点，人没有这么快。
+        try await Task.sleep(for: .milliseconds(200))
+        let before = depth
+        try await waitUntil("\(name) is listed") { !self.hosted.elements(named: name).isEmpty }
+        for element in hosted.elements(named: name) where depth == before {
+            if element.accessibilityActivate() { try await waitForPush(above: before) }
+        }
+        // 列表里的行由列表的选中来打开。
+        if depth == before, hosted.selectListRow(named: name) { try await waitForPush(above: before) }
+        XCTAssertEqual(depth, before + 1, "\(name) opens")
+        guard waitsForPush else { return }
+        try await waitUntil("\(name) has opened") { self.rests(at: before + 1) }
+    }
+
+    private func waitForPush(above pages: Int) async throws {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while depth == pages, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    private func assertShowsRoot(of section: LibrarySection, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await waitUntil("\(section) shows its own page", file: file, line: line) {
+            self.rests(at: 0) && self.shownTitle == section.localizedTitle
+        }
+        // 退掉的页不会自己再回来。
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(depth, 0, "\(section)", file: file, line: line)
+        XCTAssertEqual(shownTitle, section.localizedTitle, file: file, line: line)
+    }
+}
+
+/// 摆着被测页面的那个窗口，和从里面找东西的办法。
+@MainActor
+final class SidebarChoiceWindow {
+    private var window: UIWindow?
+    private var previousKeyWindow: UIWindow?
+
+    func show<Content: View>(_ content: Content, size: CGSize, width: UIUserInterfaceSizeClass) throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.session.role == .windowApplication })
+        if let window {
+            window.isHidden = true
+            window.rootViewController = nil
+        } else {
+            previousKeyWindow = scene.keyWindow
+        }
+        let window = AccessibilityTreeForTests.makeWindow(in: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.traitOverrides.horizontalSizeClass = width
+        window.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = UIHostingController(rootView: content)
+        window.makeKeyAndVisible()
+        self.window = window
+    }
+
+    /// 像拖动窗口边缘那样换个大小，页面还是那一份。
+    func resize(to size: CGSize, width: UIUserInterfaceSizeClass) {
+        window?.frame = CGRect(origin: .zero, size: size)
+        window?.traitOverrides.horizontalSizeClass = width
+        window?.layoutIfNeeded()
+    }
+
+    func close() {
+        guard let window else { return }
+        AccessibilityTreeForTests.tearDown(window)
+        window.rootViewController = nil
+        self.window = nil
+        previousKeyWindow?.makeKey()
+        previousKeyWindow = nil
+    }
+
+    /// 屏幕上正用着的那条导航栈：宽窗口里是详情栏，窄窗口里是选中那个标签的。直接从视图控制器里找，不靠被测的探针。
+    var stack: UINavigationController? {
+        let detail = controllers.lazy.compactMap { $0 as? UISplitViewController }.first?.viewController(for: .secondary)
+        return Self.controllers(in: detail ?? window?.rootViewController).lazy.compactMap { $0 as? UINavigationController }
+            .first { $0.viewIfLoaded?.window != nil && Self.isOnSelectedTab($0) }
+    }
+
+    /// 设置那个标签会提前排好版，没选中时也可能在窗口里。
+    private static func isOnSelectedTab(_ controller: UIViewController) -> Bool {
+        var page = controller
+        while let parent = page.parent {
+            if let tabs = parent as? UITabBarController, tabs.selectedViewController !== page { return false }
+            page = parent
+        }
+        return true
+    }
+
+    var sidebarRows: [SidebarReselectProbe.ProbeView] { window.map { Self.views(in: $0) } ?? [] }
+
+    var hasSidebar: Bool { controllers.contains { $0 is UISplitViewController } }
+
+    func showSidebar() {
+        controllers.lazy.compactMap { $0 as? UISplitViewController }.first?.show(.primary)
+    }
+
+    /// 最上面那一页上名字里带 `name` 的元素，按钮排在前面。
+    func elements(named name: String) -> [NSObject] {
+        guard let page = stack?.topViewController?.viewIfLoaded else { return [] }
+        page.layoutIfNeeded()
+        var buttons: [NSObject] = [], others: [NSObject] = []
+        _ = AccessibilityTreeForTests.first(in: page) { node in
+            guard node.accessibilityLabel?.contains(name) == true else { return false }
+            if node.accessibilityTraits.contains(.button) { buttons.append(node) } else { others.append(node) }
+            return false
+        }
+        return buttons + others
+    }
+
+    func selectListRow(named name: String) -> Bool {
+        guard let page = stack?.topViewController?.viewIfLoaded else { return false }
+        for list in Self.views(in: page) as [UICollectionView] {
+            let cell = list.visibleCells.first { cell in
+                AccessibilityTreeForTests.first(in: cell) { $0.accessibilityLabel?.contains(name) == true } != nil
+            }
+            guard let cell, let position = list.indexPath(for: cell) else { continue }
+            list.delegate?.collectionView?(list, didSelectItemAt: position)
+            return true
+        }
+        return false
+    }
+
+    private var controllers: [UIViewController] { Self.controllers(in: window?.rootViewController) }
+
+    private static func controllers(in root: UIViewController?) -> [UIViewController] {
+        var found = [root].compactMap { $0 }
+        var next = 0
+        while next < found.count {
+            found.append(contentsOf: found[next].children)
+            next += 1
+        }
+        return found
+    }
+
+    private static func views<Kind: UIView>(in view: UIView) -> [Kind] {
+        ((view as? Kind).map { [$0] } ?? []) + view.subviews.flatMap { views(in: $0) as [Kind] }
+    }
+}
+
+@MainActor @Observable
+private final class SidebarChoiceProbe {
+    var deepLink: LibraryDeepLink?
+    /// 给了就是极简模式，停在这一类。
+    var minimalSection: LibrarySection?
+}
+
+/// 资料库页外面那一层。极简模式里停在哪一类由外面说了算，页面自己换了类也告诉外面，和 `ContentView` 一样。
+private struct SidebarChoiceHarness: View {
+    @Bindable var probe: SidebarChoiceProbe
+
+    var body: some View {
+        LibraryView(deepLink: $probe.deepLink, targetMinimalSection: probe.minimalSection) { section in
+            if probe.minimalSection != nil, let section { probe.minimalSection = section }
+        }
+        .environment(\.appNavigationMode, probe.minimalSection == nil ? .standard : .minimal)
+    }
+}

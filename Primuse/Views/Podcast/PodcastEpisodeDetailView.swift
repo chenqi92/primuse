@@ -32,7 +32,7 @@ struct PodcastEpisodeDetailView: View {
                 ContentUnavailableView("podcast_episode_missing", systemImage: ListeningSpace.podcast.systemImage)
             }
         }
-        .podcastPushedPageChrome()
+        .podcastPushedPageChrome(onBack: onMacInlineBack)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

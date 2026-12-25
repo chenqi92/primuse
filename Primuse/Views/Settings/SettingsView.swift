@@ -14,6 +14,9 @@ struct SettingsView: View {
     @Binding private var scraperSettingsRoute: ScraperSettingsRouteState
     @State private var path: [SettingsDestination] = []
     @State private var pendingSearchDestination: SettingsDestination?
+    /// 不在 `path` 里的页(某个音乐源、它的文件……):从别处跳进来换路径之前先退掉,见 `NavigationStackPages`。
+    @State private var stackPages = NavigationStackPages(item: "settings")
+    @Environment(\.detailStackPages) private var detailPages
     @State private var search: SettingsSearchState
     @State private var rootItemID: String?
     @State private var rootFocusRevision = UUID()
@@ -119,6 +122,7 @@ struct SettingsView: View {
             }
             .minimalNavigationRoot(showsTopChrome: false)
             #endif
+            .navigationStackDebugRoot("settings")
             .navigationDestination(for: SettingsDestination.self) { destination in
                 switch destination {
                 case .page(let page, let itemID):
@@ -134,17 +138,16 @@ struct SettingsView: View {
             }
             .onChange(of: !isPrewarm && scraperSettingsRoute.isMetadataScrapingPresented, initial: true) { _, requested in
                 guard requested else { return }
-                path = [.page(.scraping, nil)]
+                stackPages.changePath(from: { path.count }, in: detailPages) { path = [.page(.scraping, nil)] }
                 scraperSettingsRoute.setMetadataScrapingPresented(false)
             }
             .onChange(of: isPrewarm ? nil : SettingsNavigation.shared.request, initial: true) { _, request in
                 guard let request, SettingsNavigation.shared.presentedToken != request.token,
                       let item = SettingsCatalog.byID[request.settingID] else { return }
                 SettingsNavigation.shared.presentedToken = request.token
-                path = []
-                open(item)
+                stackPages.changePath(from: { path.count }, in: detailPages) { path = []; open(item) }
             }
-        }
+        }.navigationStackPages(stackPages)
     }
 
     @ViewBuilder private var searchResults: some View {
@@ -170,11 +173,8 @@ struct SettingsView: View {
             rootItemID = item.id
             rootFocusRevision = UUID()
         } else {
-            SettingsSearchNavigationDismissal.route(
-                .page(page, item.isPage ? nil : item.id),
-                isSearchPresented: search.isPresented,
-                path: &path, pendingDestination: &pendingSearchDestination
-            )
+            SettingsSearchNavigationDismissal.route(.page(page, item.isPage ? nil : item.id), isSearchPresented: search.isPresented,
+                                                    path: &path, pendingDestination: &pendingSearchDestination)
         }
     }
 

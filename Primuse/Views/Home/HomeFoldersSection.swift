@@ -1188,28 +1188,27 @@ struct HomeFolderBrowser: View {
     }
 
     private var macBackButton: some View {
-        Button {
-            songLocation = SongListLocation()
-            pendingSongLocation = nil
-            if macFolderPath.isEmpty {
-                dismiss()
-            } else {
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    macSongAction = nil
-                    closeMacSearch()
-                    macFolderPath.removeLast()
-                }
-            }
-        } label: {
-            Image(systemName: "chevron.left")
-                .macControlChrome(iconOnly: true)
+        Button(action: leaveMacFolder) {
+            Image(systemName: "chevron.left").macControlChrome(iconOnly: true)
         }
         .buttonStyle(.plain)
         .help(Text("back"))
         .accessibilityLabel("back")
         .accessibilityIdentifier("folderInlineBack")
+        .macDetailBack(leaveMacFolder)
+    }
+
+    private func leaveMacFolder() {
+        songLocation = SongListLocation()
+        pendingSongLocation = nil
+        guard !macFolderPath.isEmpty else { return dismiss() }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            macSongAction = nil
+            closeMacSearch()
+            macFolderPath.removeLast()
+        }
     }
 
     @ViewBuilder

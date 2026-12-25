@@ -59,6 +59,9 @@ struct PodcastShowDetailView: View {
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #else
+        // 还在读、读不出来的时候这一页上没有返回键, 也要退得掉。
+        .macDetailBack { if let onMacInlineBack { onMacInlineBack() } else { dismiss() } }
         #endif
         .task { await load() }
         // 进来时看到的新单集算看过了;待在页里时刷出来的新集,离开时一并算上。
@@ -159,7 +162,7 @@ struct PodcastShowDetailView: View {
             }
         }
         .listStyle(.plain)
-        .podcastPushedPageChrome()
+        .podcastPushedPageChrome(onBack: onMacInlineBack)
         #if os(iOS)
         .navigationTitle(show.title)
         .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))
@@ -761,12 +764,24 @@ struct PodcastShowSettingsView: View {
 
 extension View {
     /// Mac 的窗口工具栏不放页面内容: 推进来的播客页自己画返回键(`PodcastInlineBackButton`), 系统的返回箭头要藏掉。
-    /// 其他平台原样返回。
-    func podcastPushedPageChrome() -> some View {
+    /// 那颗键多半在列表的第一行里, 往下一滚就没了, 所以整页另外登记一份(见 `macDetailBack`)。
+    /// `onBack` 同返回键的: 没给时退回上一页。其他平台原样返回。
+    func podcastPushedPageChrome(onBack: (() -> Void)? = nil) -> some View {
         #if os(macOS)
-        navigationBarBackButtonHidden(true)
+        navigationBarBackButtonHidden(true).modifier(MacPodcastPageBack(onBack: onBack))
         #else
         self
         #endif
     }
 }
+
+#if os(macOS)
+private struct MacPodcastPageBack: ViewModifier {
+    let onBack: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content.macDetailBack { if let onBack { onBack() } else { dismiss() } }
+    }
+}
+#endif

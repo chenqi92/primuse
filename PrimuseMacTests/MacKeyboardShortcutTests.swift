@@ -448,6 +448,198 @@ final class MacKeyboardShortcutTests: XCTestCase {
         XCTAssertEqual(closedNowPlaying, 1)
         XCTAssertEqual(pathDepth, 1)
     }
+
+    private func openWindow<Page: View>(_ page: Page) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: page)
+        window.orderFront(nil)
+        return window
+    }
+
+    private func closeWindow(_ window: NSWindow) {
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+    }
+
+    private func waitUntil(
+        _ step: String, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool
+    ) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition(), step, file: file, line: line)
+    }
+
+    /// 页面自己画的返回键也算一层：⌘[ 退的是它，走的是最新那份动作；侧栏再点当前那一项靠它知道还没到最上面（#658）。
+    func testPageDrawnBackButtonsTakePartInGoingBack() async throws {
+        let routeSwitch = MacRouteSwitch()
+        let probe = PageDrawnBackProbe()
+        let window = openWindow(PageDrawnBackPage(probe: probe).environment(\.macDetailBackRouter, routeSwitch))
+        defer { closeWindow(window) }
+
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(routeSwitch.canPopDetail, "the section's own page has nothing to go back to")
+        probe.folders = ["Harbour"]
+        try await waitUntil("an open folder counts") { routeSwitch.canPopDetail }
+        probe.folders = ["Harbour", "Pier Nine"]
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(routeSwitch.popDetailIfPossible())
+        XCTAssertEqual(probe.folders, ["Harbour"], "one level up, not all the way")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(routeSwitch.popDetailIfPossible())
+        XCTAssertEqual(probe.folders, [])
+        try await waitUntil("back at the section's own page") { !routeSwitch.canPopDetail }
+
+        // 真的目录页上那个返回键也登记了。
+        window.contentView = NSHostingView(rootView: HomeFolderBrowser(showsInlineBack: true)
+            .environment(HomeDiscoveryModel())
+            .applyPrimuseEnvironments()
+            .environment(\.macDetailBackRouter, routeSwitch))
+        try await waitUntil("the folder page counts") { routeSwitch.canPopDetail }
+        window.contentView = nil
+        try await waitUntil("the folder page is gone") { !routeSwitch.canPopDetail }
+    }
+
+    /// 页面换了样子（读着、读好了、读不出来），登记的还是那一份：新的样子先出现、旧的才离开，不能跟着旧的一起撤了。
+    /// 到了这一栏的最上面就没有可退的，再往里点又有了。
+    func testGoingBackStaysRegisteredWhileThePageChangesShape() async throws {
+        let routeSwitch = MacRouteSwitch()
+        let probe = PageDrawnBackProbe()
+        probe.folders = ["Harbour"]
+        let window = openWindow(PageLevelBackPage(probe: probe).environment(\.macDetailBackRouter, routeSwitch))
+        defer { closeWindow(window) }
+        try await waitUntil("an open folder counts") { routeSwitch.canPopDetail }
+        for isLoaded in [true, false, true] {
+            probe.isLoaded = isLoaded
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertTrue(routeSwitch.canPopDetail, "loaded: \(isLoaded)")
+        }
+        XCTAssertTrue(routeSwitch.popDetailIfPossible())
+        XCTAssertEqual(probe.folders, [])
+        try await waitUntil("nothing left to go back to") { !routeSwitch.canPopDetail }
+        probe.folders = ["Orchard"]
+        try await waitUntil("another folder counts again") { routeSwitch.canPopDetail }
+    }
+
+    /// 一档本地节目往下滚，返回键那一行滚走就没了，这一页照样退得回去，侧栏点「播客」也有反应。
+    func testAScrolledPodcastShowCanStillBeLeft() async throws {
+        let songs = (1...150).map { (number: Int) in
+            Song(id: "harbour-talks-\(number)", title: "Talk \(number)", albumTitle: "Harbour Talks", artistName: "Mira Holt",
+                 trackNumber: number, duration: 900, fileFormat: .mp3,
+                 filePath: "/shows/Harbour Talks/\(number).mp3", sourceID: "attic-shelf", genre: "Podcast")
+        }
+        let show = try XCTUnwrap(SpokenWordBookGrouping.books(from: songs.map { song in
+            SpokenWordBookItem(id: song.id, title: song.title, albumTitle: song.albumTitle, artist: song.artistName,
+                               trackNumber: song.trackNumber, duration: song.duration, fileName: song.filePath, sourceID: song.sourceID)
+        }).first)
+        let routeSwitch = MacRouteSwitch()
+        var left = 0
+        let window = openWindow(
+            LocalPodcastShowDetailView(entry: .init(book: show, songs: songs), onMacInlineBack: { left += 1 })
+                .applyPrimuseEnvironments()
+                .environment(\.macDetailBackRouter, routeSwitch)
+        )
+        defer { closeWindow(window) }
+        try await waitUntil("the show counts") { routeSwitch.canPopDetail }
+        try await scrollToTheEnd(of: window)
+        XCTAssertTrue(routeSwitch.canPopDetail, "the row with the back button has scrolled away")
+        XCTAssertTrue(routeSwitch.popDetailIfPossible())
+        XCTAssertEqual(left, 1)
+    }
+
+    /// 歌曲页按文件夹列着：打开的文件夹往下滚也一样；一层层退到最上面就不算了。
+    func testAScrolledFolderOnTheSongsPageCanStillBeLeft() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SongsFolderBack-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let library = closingAtTeardown(MusicLibrary(storageDirectory: folder.appendingPathComponent("library")))
+        await library.whenReady()
+        let sources = SourcesStore(storageDirectoryURL: folder.appendingPathComponent("sources"))
+        sources.add(MusicSource(id: "attic-shelf", name: "Attic Shelf", type: .webdav,
+                                extraConfig: MusicSource.encodeScannedDirectories(["/music"], into: nil, type: .webdav)))
+        await library.addSongsAndWaitForCatalog((1...150).map { (number: Int) in
+            Song(id: "low-tide-\(number)", title: "Take \(number)", albumTitle: "Low Tide", artistName: "Mira Holt",
+                 trackNumber: number, duration: 180, fileFormat: .flac,
+                 filePath: "/music/Harbour/\(number).flac", sourceID: "attic-shelf")
+        })
+        let browseKey = LibrarySongBrowseModePreference.storageKey
+        let previousBrowse = UserDefaults.standard.object(forKey: browseKey)
+        defer { UserDefaults.standard.set(previousBrowse, forKey: browseKey) }
+        UserDefaults.standard.set(LibrarySongBrowseMode.folder.rawValue, forKey: browseKey)
+
+        let routeSwitch = MacRouteSwitch()
+        let window = openWindow(
+            SongsFolderPage()
+                .environment(library).environment(sources)
+                .applyPrimuseEnvironments()
+                .environment(\.macDetailBackRouter, routeSwitch)
+        )
+        defer { closeWindow(window) }
+        try await waitUntil("the folder of the located song is open") { routeSwitch.canPopDetail }
+        try await scrollToTheEnd(of: window)
+        XCTAssertTrue(routeSwitch.canPopDetail, "the bar with the back button has scrolled away")
+        for _ in 0..<4 where routeSwitch.canPopDetail {
+            XCTAssertTrue(routeSwitch.popDetailIfPossible())
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        XCTAssertFalse(routeSwitch.canPopDetail, "back at the top of Songs")
+    }
+
+    private func scrollToTheEnd(of window: NSWindow) async throws {
+        func scrollViews(in view: NSView) -> [NSScrollView] {
+            ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap { scrollViews(in: $0) }
+        }
+        func height(_ scroll: NSScrollView) -> CGFloat { scroll.documentView?.frame.height ?? 0 }
+        var isLongEnough = false
+        for _ in 0..<8 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            if let scroll = window.contentView.map({ scrollViews(in: $0) })?.max(by: { height($0) < height($1) }) {
+                isLongEnough = height(scroll) > scroll.contentSize.height * 3
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: max(0, height(scroll) - scroll.contentSize.height)))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        XCTAssertTrue(isLongEnough, "the page has to be long enough to scroll its first row away")
+    }
+}
+
+/// 歌曲页，一出来就定位到一首歌：按文件夹列着时会打开它所在的文件夹。
+private struct SongsFolderPage: View {
+    @State private var request: SongLibraryLocationRequest? = SongLibraryLocationRequest(songID: "low-tide-1")
+
+    var body: some View { SongListView(locationRequest: $request) }
+}
+
+@MainActor @Observable
+private final class PageDrawnBackProbe {
+    var folders: [String] = []
+    var isLoaded = false
+}
+
+/// 登记挂在整页上，页面自己在几种样子之间换。
+private struct PageLevelBackPage: View {
+    let probe: PageDrawnBackProbe
+
+    var body: some View {
+        Group {
+            if probe.isLoaded { Text(verbatim: "Loaded") } else { ProgressView() }
+        }
+        .macDetailBack(probe.folders.isEmpty ? nil : { probe.folders.removeLast() })
+    }
+}
+
+private struct PageDrawnBackPage: View {
+    let probe: PageDrawnBackProbe
+
+    var body: some View {
+        if let current = probe.folders.last {
+            Button("Back") {}
+                .macDetailBack { probe.folders.removeAll { $0 == current } }
+        } else {
+            Color.clear
+        }
+    }
 }
 
 private class StubMainWindow: NSWindow {

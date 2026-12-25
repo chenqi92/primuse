@@ -56,6 +56,8 @@ struct LocalPodcastShowDetailView: View {
         .listStyle(.plain)
         #if os(iOS)
         .navigationTitle(book.title)
+        #else
+        .macDetailBack(leaveMacPage)
         #endif
         .accessibilityIdentifier("podcast.localShow.detail")
         .sheet(isPresented: $showsReorder) {
@@ -72,13 +74,7 @@ struct LocalPodcastShowDetailView: View {
 
     #if os(macOS)
     private var macBackButton: some View {
-        Button {
-            if let onMacInlineBack {
-                onMacInlineBack()
-            } else {
-                dismiss()
-            }
-        } label: {
+        Button(action: leaveMacPage) {
             Label("back", systemImage: "chevron.left")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -86,6 +82,14 @@ struct LocalPodcastShowDetailView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("podcast.back")
+    }
+
+    private func leaveMacPage() {
+        if let onMacInlineBack {
+            onMacInlineBack()
+        } else {
+            dismiss()
+        }
     }
     #endif
 

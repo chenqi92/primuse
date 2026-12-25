@@ -591,6 +591,78 @@ final class AlbumMetadataTests: XCTestCase {
         }
     }
 
+    /// The first screens can be browsed while the library is still being read. Whatever the listener opened
+    /// meanwhile stays when it is ready: it is not closed, and the page left last time no longer replaces it.
+    @MainActor
+    func testPagesOpenedWhileTheLibraryWasPreparingStayAfterPublication() async throws {
+        for opensPlainPage in [true, false] {
+            let suite = "StartupOpenedPages.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: directory)
+            }
+            var local = song("restorable", title: "Restorable Track")
+            local.albumTitle = "Restorable Album"
+            local.artistName = "Archive Artist"
+            local.albumArtistName = "Archive Artist"
+            MusicLibrary.fillDerivedIDs(&local)
+            let restorable = Album(id: try XCTUnwrap(local.albumID), title: "Restorable Album", songCount: 1, sourceID: "source")
+            defaults.set("album:\(restorable.id)", forKey: "primuse.navigation.libraryPage.v1")
+            let store = try IncrementalSongStore(path: directory.appendingPathComponent("library-songs.sqlite").path)
+            try store.replaceAll(with: [local])
+            try store.markMigrationCompleted(version: 10)
+            let library = MusicLibrary.makePreparing(storageDirectory: directory)
+            let sources = SourcesStore(storageDirectoryURL: directory)
+            sources.add(MusicSource(id: "source", name: "Startup Source", type: .local))
+            let player = AudioPlayerService(
+                library: library,
+                playbackSettings: PlaybackSettingsStore(defaults: defaults),
+                playbackSessionStore: PlaybackSessionStore(url: directory.appendingPathComponent("session.json")),
+                activateAudioSession: { _ in XCTFail("Browsing must not play audio") }
+            )
+            let view = startupLibraryView(LibraryView(), library: library, sources: sources, player: player,
+                                          defaults: defaults, directory: directory)
+                .environment(\.allowsSidebarLayout, false)
+            let window = try show(view, size: CGSize(width: 390, height: 844))
+            defer { window.isHidden = true; window.rootViewController = nil }
+            try await Task.sleep(for: .milliseconds(600))
+            let stack = try XCTUnwrap(window.rootViewController.flatMap { navigationStack(in: $0) })
+            XCTAssertEqual(stack.viewControllers.count, 1, "Nothing can be restored before the library is ready")
+
+            if opensPlainPage {
+                // A collected folder or book on the overview: a plain link, outside the navigation path.
+                NavigationStackDebugPage.open("Attic Shelf", in: "library")
+            } else {
+                // One album, then another one from it: both are in the path.
+                LibraryDebugNavigation.push(Album(id: "attic", title: "Attic Tapes", songCount: 1, sourceID: "source"), in: .albums)
+                LibraryDebugNavigation.push(restorable, in: .albums)
+            }
+            let opened = opensPlainPage ? 2 : 3
+            for _ in 0..<150 where stack.viewControllers.count != opened || stack.transitionCoordinator != nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(stack.viewControllers.count, opened)
+            let page = try XCTUnwrap(stack.topViewController)
+            XCTAssertFalse(library.isReady)
+
+            library.publish(await MusicLibrary.prepareStartup(storageDirectory: directory))
+            await library.whenUsable()
+            await library.waitForCatalogMirror()
+            try await Task.sleep(for: .milliseconds(800))
+            XCTAssertEqual(stack.viewControllers.count, opened, "plain page: \(opensPlainPage)")
+            XCTAssertTrue(stack.topViewController === page, "plain page: \(opensPlainPage)")
+        }
+    }
+
+    @MainActor
+    private func navigationStack(in controller: UIViewController) -> UINavigationController? {
+        if let navigation = controller as? UINavigationController { return navigation }
+        return controller.children.lazy.compactMap { self.navigationStack(in: $0) }.first
+    }
+
     /// Wakes on the model's own change notification. The timeout only bounds a read that never succeeds.
     @MainActor
     private func waitUntilPrepared(_ model: HomeView.Model) async {

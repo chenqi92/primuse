@@ -137,7 +137,6 @@ struct SourceFolderPage: View {
     /// 这个源能不能直接改名、删除目录(本机、WebDAV、SMB)。
     @State private var canMutateFolders = false
     @State private var folderAction: SourceFolderAction?
-    /// 根页只列已添加的目录时不去列整个源;点「管理」要勾选时才列。
 
     private var current: MusicSource {
         sourcesStore.source(id: source.id) ?? source
@@ -248,6 +247,7 @@ struct SourceFolderPage: View {
             model.isRootVisible = false
             finishScopeEditingIfLeft()
         }
+        .onPageRemoved { if location.isRoot { finishScopeEditing(trigger: "leave") } }
         .onChange(of: isSourceScanning) { wasScanning, isScanning in
             // 扫完一次,入库状态变了:由当前顶层目录页刷新共享索引(推入子目录后根页未必触发 onChange)。
             guard wasScanning, !isScanning, openedFolder == nil else { return }
@@ -750,7 +750,7 @@ struct SourceFolderPage: View {
         }
     }
 
-    /// 根页被退出文件页(不是推进下一层)时,勾到一半的目录也按新范围扫。
+    /// 根页被退出文件页(不是推进下一层)时,勾到一半的目录也按新范围扫。停在下一层时连着根页一起退掉的走 `onPageRemoved`。
     private func finishScopeEditingIfLeft() {
         guard model.isEditingScope else { return }
         Task { @MainActor in

@@ -476,6 +476,60 @@ struct MacNavigationBackButton: View {
     }
 }
 
+/// 页面自己画的返回键(目录、歌曲页的文件夹、播客节目……)也登记到详情区: ⌘[、鼠标侧键退的是这一层, 侧栏再点一下
+/// 当前那一项回到这一栏的最上面。没登记的话侧栏以为已经在最上面了, 点了没有反应。
+private struct MacDetailBackRegistration: ViewModifier {
+    /// 往里又点了一层时动作会换新的, 登记出去的始终走最新那一份。不是可观察对象, 换它不会让谁重画。
+    @MainActor
+    final class Holder {
+        private var action: (() -> Void)?
+        /// 内容此刻在屏幕上有几份。换样子时(读着换成读好了)新的先出现、旧的才离开, 按份数记才不会跟着旧的把登记撤了。
+        var appearances = 0
+
+        var canGoBack: Bool { action != nil && appearances > 0 }
+
+        func use(_ action: (() -> Void)?) { self.action = action }
+        func goBack() { action?() }
+    }
+
+    let action: (() -> Void)?
+    @Environment(\.macDetailBackRouter) private var backRouter
+    @State private var handlerID = UUID()
+    @State private var holder = Holder()
+
+    func body(content: Content) -> some View {
+        let _ = holder.use(action)
+        content
+            .onAppear {
+                holder.appearances += 1
+                updateRegistration()
+            }
+            .onDisappear {
+                holder.appearances -= 1
+                updateRegistration()
+            }
+            .onChange(of: action == nil) { _, _ in updateRegistration() }
+    }
+
+    private func updateRegistration() {
+        guard holder.canGoBack else {
+            backRouter?.unregisterDetailBackHandler(id: handlerID)
+            return
+        }
+        backRouter?.registerDetailBackHandler(id: handlerID) { [holder] in holder.goBack() }
+    }
+}
+
+extension View {
+    /// `action` 为空表示此刻已经在这一栏的最上面, 没有可退的。
+    ///
+    /// 挂在这一页一直在的那一层上, 不要挂在列表、懒加载栈的一行里: 往下一滚, 那一行连同登记一起没了。
+    /// `MacNavigationBackButton` 自己会登记, 但放在列表的一行里时页面上照样要挂这个。
+    func macDetailBack(_ action: (() -> Void)?) -> some View {
+        modifier(MacDetailBackRegistration(action: action))
+    }
+}
+
 // MARK: - 页头与工具条的控件
 
 /// Mac 资料库页右上角那一排控件的尺寸档。同一行只用一档:

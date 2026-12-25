@@ -240,16 +240,7 @@ enum MinimalNavigationPolicy {
         }
     }
 
-    static func section(for deepLink: LibraryDeepLink) -> LibrarySection? {
-        switch deepLink {
-        case .root: return nil
-        case .section(let section): return section
-        case .album: return .albums
-        case .artist: return .artists
-        case .playlist: return .playlists
-        case .song: return .songs
-        }
-    }
+    static func section(for deepLink: LibraryDeepLink) -> LibrarySection? { deepLink.landingSection }
 }
 
 enum MinimalNavigationDetailScope: Hashable, Sendable {
@@ -1287,6 +1278,7 @@ struct ContentView: View {
     /// 走 TabView。iPad 上按 horizontalSizeClass 适配 Stage Manager / 分屏;
     /// iPhone 为什么不切侧边栏见 `AppNavigationLayoutPolicy`。
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.allowsSidebarLayout) private var allowsSidebarLayout
     /// 手机横屏是紧凑高度。用它把「regular 宽度 = iPad」的旧判断分开:大屏机型横屏
     /// 也是 regular 宽,但纵向只剩三百多点,不该套 iPad 那一套版面。
     @Environment(\.pmHeightClass) private var heightClass
@@ -1295,7 +1287,7 @@ struct ContentView: View {
     private var navigationModeRawValue = AppNavigationMode.standard.rawValue
     @State private var tabSelection = AppTabSelection()
     @AppStorage(AppTabSelection.key) private var storedTab = 0
-    private var selectedTab: Int { tabSelection.value(stored: storedTab) }
+    var selectedTab: Int { tabSelection.value(stored: storedTab) }
     @AppStorage(AppTabConfiguration.storageKey) private var hiddenTabsMask = 0
     @AppStorage(AppTabConfiguration.joinsSearchTabStorageKey) private var joinsSearchTab = false
     @State var supplementaryTab: AppNavigationTab?
@@ -1309,12 +1301,19 @@ struct ContentView: View {
     /// 跟着这一层走。
     @Namespace private var librarySubpaneZoomNamespace
     @State private var searchText = ""
-    @State private var searchPath = NavigationPath()
+    @State var searchPath = NavigationPath()
     @State private var searchNavigation = LibrarySearchNavigation()
     @State private var searchScope: LibrarySearchScope?
     @State private var searchContext: LibrarySearchScope?
+    /// iPad 侧栏布局的详情栏里推上来的页：换一项时把上一栏留下来的退掉。
+    @State var detailPages = NavigationStackPages()
+    @State var detailItemReleases = 0 // 编辑页关掉、详情栏可以换了就加一，让 body 重新问一次 `shownDetailItem`。
+    /// 标签栏布局里搜索那一条栈：点名要去搜索时退掉上次点进去的结果页，见 `openSearch`。
+    @State var searchPages = NavigationStackPages(item: "search")
     /// 用户刚点了搜索入口, 搜索页据此直接弹出键盘。
     @State var searchFieldActivationRequested = false
+    /// 侧栏换到了搜索，上一项点进去的页还盖在上面：等它们退掉再弹键盘。
+    @State var searchFieldAwaitsRoot = false
     /// 极简导航没有系统导航栏, 「调整搜索结果」的入口在自绘顶栏里, 由搜索页负责弹出。
     @State private var searchLayoutEditorRequested = false
     @State private var settingsSearch = SettingsSearchState()
@@ -1326,10 +1325,10 @@ struct ContentView: View {
     @State private var nowPlayingPresentationID = UUID()
     @State private var batchSelectionActive = false
     @State private var carPlayEditorActive = false
-    @State private var libraryDeepLink: LibraryDeepLink?
+    @State var libraryDeepLink: LibraryDeepLink?
     @State var minimalLibrarySection: LibrarySection?
     @State private var mountedLibrarySection: LibrarySection?
-    @AppStorage("primuse.navigation.libraryPage.v1") private var standardLibraryPageID = ""
+    @AppStorage("primuse.navigation.libraryPage.v1") var standardLibraryPageID = ""
     @State private var minimalDetailLedger =
         MinimalNavigationDetailLedger<MinimalNavigationDetailScope>()
     /// 账本的改动先排在这里，下一拍按到达顺序合成一次写回（见 `changeMinimalDetailLedger`）。
@@ -1345,7 +1344,7 @@ struct ContentView: View {
     /// 进搜索、设置之前停的那一页；「取消」与设置的返回键回到这里。
     @State private var minimalReturnPage: MinimalNavigationPage?
     /// 点顶栏换页的过渡（旧页截屏淡出、新页轻推、选中指示滑过去）。普通引用，记下换页不会让谁重算。
-    @State private var minimalPageSwitchMotion = MinimalPageSwitchMotion()
+    @State var minimalPageSwitchMotion = MinimalPageSwitchMotion()
     @State var showsMinimalQueue = false
     @State private var scraperSettingsRoute = ScraperSettingsRouteState()
     /// 首启 onboarding —— @AppStorage 持久, 关掉后永久 true。
@@ -1394,11 +1393,10 @@ struct ContentView: View {
         AppNavigationMode.resolve(navigationModeRawValue)
     }
 
-    private var rootLayout: AppNavigationRootLayout {
+    var rootLayout: AppNavigationRootLayout {
         AppNavigationLayoutPolicy.rootLayout(
-            mode: navigationMode,
-            usesRegularWidth: sizeClass == .regular,
-            allowsSidebar: UIDevice.current.userInterfaceIdiom == .pad
+            mode: navigationMode, usesRegularWidth: sizeClass == .regular,
+            allowsSidebar: allowsSidebarLayout ?? (UIDevice.current.userInterfaceIdiom == .pad)
         )
     }
 
@@ -1595,6 +1593,7 @@ struct ContentView: View {
                        contextualScope: searchContext, onShowInLibrary: showSongInLibrary)
             .id("primuse.tab.search")
             .environment(\.minimalNavigationDetailScope, .search)
+            .environment(\.searchStackPages, searchPages)
         case .settings:
             SettingsView(scraperSettingsRoute: $scraperSettingsRoute, search: settingsSearch)
                 .environment(\.minimalNavigationDetailScope, .settings)
@@ -1735,7 +1734,7 @@ struct ContentView: View {
                         onSelectSection: { section in
                             animateMinimalSelection(to: .librarySection(section))
                         },
-                        onSearch: { selectMinimalPage(.search) },
+                        onSearch: { openSearch() },
                         onSettings: { selectMinimalPage(.settings) }
                     )
                 }
@@ -1810,32 +1809,20 @@ struct ContentView: View {
     }
 
     private var padRoot: some View {
-        NavigationSplitView {
+        let shown = shownDetailItem
+        return NavigationSplitView {
             let selection = Binding<SidebarItem?>(
-                get: { sidebarSelection },
-                set: { if let v = $0 {
-                    // 从侧栏点「搜索」进来就直接弹出键盘。
-                    if v == .search, sidebarSelection != .search {
-                        searchFieldActivationRequested = true
-                    }
-                    selectTab(v.rawValueTab)
-                    sidebarSelection = v
-                } }
+                get: { shown }, // 不直接用侧栏选中的那一项：列表的选中一变，系统就把详情栏退回第一页。
+                set: { if let item = $0 { chooseSidebarItem(item) } }
             )
             List(selection: selection) {
                 // 顶层 4 项 ── Home / 资料库 / 搜索 / 设置。资料库下面再开 section
                 // 列子项,让 iPad 用户少一层点击直达。
                 Section {
-                    ForEach(SidebarItem.topLevel) { item in
-                        Label(String(localized: item.titleKey), systemImage: item.icon)
-                            .tag(item as SidebarItem?)
-                    }
+                    ForEach(SidebarItem.topLevel) { sidebarRow($0) }
                 }
                 Section(String(localized: "library_title")) {
-                    ForEach(librarySidebarItems) { item in
-                        Label(String(localized: item.titleKey), systemImage: item.icon)
-                            .tag(item as SidebarItem?)
-                    }
+                    ForEach(librarySidebarItems) { sidebarRow($0) }
                 }
             }
             .listStyle(.sidebar)
@@ -1850,15 +1837,16 @@ struct ContentView: View {
             .navigationTitle("Primuse")
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
         } detail: {
-            padDetail(for: sidebarSelection)
-                .environment(\.librarySearchTab, sidebarSelection.rawValueTab)
+            padDetail(for: shown)
+                .environment(\.librarySearchTab, shown.rawValueTab)
+                .environment(\.detailStackPages, detailPages)
                 .navigationStackBottomReserve(miniPlayerVisible ? padAccessoryHeight : 0)
         }
         .softNavigationScrollEdges()
         .overlay {
             // 迷你条不放进详情栏：那里的 NavigationStack 并进分栏自己的导航控制器，挂在外层的
             // 东西只落在根页上，推进专辑、艺人页就被盖住了。浮在分栏外面、摆在侧栏以外的那段。
-            Color.clear
+            sidebarFollower(showing: shown)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
                 } action: { width in
@@ -2030,6 +2018,9 @@ struct ContentView: View {
         // 首页模型放进环境：设置里的界面编辑器要就地渲染真实首页，编辑的必须是
         // 同一份状态，另起一个实例会看到不一样的快照。
         .environment(homeModel)
+        #if DEBUG
+        .modifier(EntryDebugCommands(perform: perform))
+        #endif
         // Spotlight 点击 ── identifier 形如 "song:<id>" / "album:<id>" 等;Spotlight 的
         // 「在 App 中搜索」;Handoff 从另一台设备带来的完整播放上下文。场景代理也会收到
         // 同一次点按, 都交给 `SystemActivityRouter`, 由它去重、等库发布后播放。
@@ -2055,7 +2046,7 @@ struct ContentView: View {
                 showNowPlaying = false
                 openLibraryDeepLink(link)
             case .search(let query):
-                selectMinimalPage(.search, requestedSearch: query)
+                openSearch(query: query)
             }
         }
         // 主屏幕快捷菜单的「搜索」。请求先记在快捷菜单那边,这里接手:冷启动时同样
@@ -2063,11 +2054,7 @@ struct ContentView: View {
         .onChange(of: HomeScreenQuickActionCenter.shared.pendingSearch, initial: true) { _, pending in
             guard pending else { return }
             HomeScreenQuickActionCenter.shared.consumeSearchRequest()
-            // 搜索框由标签栏托管时不由代码弹键盘, 见 searchTabHostsSearchField。
-            if !searchTabHostsSearchField {
-                searchFieldActivationRequested = true
-            }
-            selectMinimalPage(.search)
+            openSearch()
         }
         // 小组件上点播放键以外的地方: 打开电台、播客或有声书那一页(资料库里的那一类,
         // 极简模式下就是顶栏那一格)。同样只有外层挂着时也接得住。
@@ -2076,6 +2063,7 @@ struct ContentView: View {
                   let space = ListeningSpaceOpenRequest.shared.consume(),
                   let section = LibrarySection(listeningSpace: space) else { return }
             if navigationMode == .minimal {
+                libraryDeepLink = .section(section) // 已经在这一类里面的详情页上时，也回到这一类自己的第一页。
                 selectMinimalPage(.librarySection(section))
             } else {
                 showNowPlaying = false
@@ -2159,10 +2147,7 @@ struct ContentView: View {
                 }
             )
                 .environment(\.playerNavigationAction) { destination in
-                    if destination == .search, !searchTabHostsSearchField {
-                        searchFieldActivationRequested = true
-                    }
-                    selectMinimalPage(destination == .search ? .search : .settings)
+                    if destination == .search { openSearch() } else { openSettings() }
                 }
                 .zIndex(2)
         }
@@ -2563,7 +2548,7 @@ struct ContentView: View {
         }
     }
 
-    private func synchronizeSidebarForCurrentSelection() {
+    func synchronizeSidebarForCurrentSelection() {
         switch selectedTab {
         case 0:
             sidebarSelection = .home

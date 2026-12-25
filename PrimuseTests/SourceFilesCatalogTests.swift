@@ -100,6 +100,65 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
             !elements("source.files.manageDirectories").isEmpty && elements(chooseID).isEmpty
         }
     }
+
+    /// 在下一层勾着目录，连同文件页一口气退掉（在侧栏换一项、再点一下选中的标签、长按返回键）：勾好的照样存下来，
+    /// 和一层一层退回去一样。根页那时被盖着，它的 `onDisappear` 早在推进下一层时就来过了。
+    func testFolderChoicesAreSavedWhenThePagesAreLeftAllAtOnce() async throws {
+        // 停用着的源存了新的目录也不会开始扫，这里只看存没存。
+        let source = MusicSource(
+            id: UUID().uuidString, name: "Attic Shelf", type: .sftp, isEnabled: false,
+            extraConfig: MusicSource.encodeScannedDirectories(["/Harbour"], into: nil, type: .sftp)
+        )
+        let files = SourceFilesModel(sourceID: source.id)
+        let (library, _) = try makeLaunchedTwin("files-left-at-once", songs: [])
+        let connector = ScanTreeConnector(sourceID: source.id, tree: [
+            "/Harbour/Pier Nine/1.flac": (size: 1_000, revision: "a"), "/Orchard/1.flac": (size: 1_000, revision: "a"),
+        ])
+        let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
+        manager.catalogReaderProvider = { [weak library] in library?.readableCatalogReader }
+        let store = SourcesStore(storageDirectoryURL: directory.appendingPathComponent("sources"))
+        store.upsert(source)
+        let services = AppServices.shared
+        let actions = SourceDetailActions(
+            scan: { _, _ in XCTFail("Leaving must not scan a disabled source") },
+            connectionSheet: { _, _, _ in AnyView(EmptyView()) },
+            connectionSheetDidClose: {}, editSheet: { _ in AnyView(EmptyView()) }
+        )
+        let page = SourceFolderPage(source: source, location: .root(for: source), model: files, actions: actions)
+            .sourceStorageUsage(files.storage, songCount: 0)
+        // 列出来以后自己点进 Harbour，不靠辅助功能去点行。
+        setenv("PRIMUSE_DEBUG_SOURCE_FOLDER", "Harbour", 1)
+        defer { unsetenv("PRIMUSE_DEBUG_SOURCE_FOLDER") }
+        files.beginScopeEditing(directories: source.scannedDirectories)
+        let window = try host(
+            SourceFilesOpener { page }
+                .environment(manager).environment(store).environment(library)
+                .environment(services.scanService).environment(services.scraperService)
+                .environment(services.metadataBackfill).environment(services.playerService)
+                .environment(services.themeService)
+        )
+        defer { unhost(window) }
+
+        func navigationStack(in controller: UIViewController) -> UINavigationController? {
+            if let navigation = controller as? UINavigationController { return navigation }
+            return controller.children.lazy.compactMap { navigationStack(in: $0) }.first
+        }
+        let stack = try XCTUnwrap(window.rootViewController.flatMap { navigationStack(in: $0) })
+        try await waitUntil("a folder is open on top of the files page") {
+            stack.viewControllers.count == 3 && stack.transitionCoordinator == nil
+        }
+        files.updateScopeEditingDraft(["/Harbour", "/Orchard"])
+        // 只是往下一层走不算离开：那一下的判断早过了，还在勾选。
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertTrue(files.isEditingScope)
+        XCTAssertEqual(store.source(id: source.id)?.scannedDirectories, ["/Harbour"])
+
+        stack.popToRootViewController(animated: false)
+        try await waitUntil("the choices are saved") {
+            store.source(id: source.id)?.scannedDirectories.sorted() == ["/Harbour", "/Orchard"]
+        }
+        XCTAssertFalse(files.isEditingScope)
+    }
     #endif
 
     /// 两层列出来的文件:一层四首加一个不在曲库里的,一层是 CUE 两轨共用的文件。
@@ -149,6 +208,27 @@ final class SourceFilesCatalogTests: LibraryReadyCatalogFixture {
         XCTAssertGreaterThan(picture.queues["/Music"]?.count ?? 0, 5)
         return picture
     }
+
+    #if os(iOS)
+    /// 音乐源那一页：点一下卡片打开文件页。这里一出来就打开，退回来不再打开。
+    private struct SourceFilesOpener<Page: View>: View {
+        @ViewBuilder let page: Page
+        @State private var isOpen = false
+        @State private var opened = false
+
+        var body: some View {
+            NavigationStack {
+                Color.clear
+                    .navigationDestination(isPresented: $isOpen) { page }
+                    .onAppear {
+                        guard !opened else { return }
+                        opened = true
+                        isOpen = true
+                    }
+            }
+        }
+    }
+    #endif
 
     private func assertFromTheCatalog(
         _ library: MusicLibrary, _ expected: Picture, _ step: String, file: StaticString = #filePath, line: UInt = #line

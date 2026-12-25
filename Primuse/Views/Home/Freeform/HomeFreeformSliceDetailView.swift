@@ -73,6 +73,7 @@ struct HomeFreeformSliceDetailView: View {
                             Label(String(localized: "back"), systemImage: "chevron.left")
                         }
                         .buttonStyle(.bordered)
+                        .macDetailBack(onClose)
                     }
                     Spacer()
                     TextField(String(localized: "search_title"), text: $query)

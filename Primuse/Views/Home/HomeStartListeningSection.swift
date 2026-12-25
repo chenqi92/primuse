@@ -1516,15 +1516,15 @@ struct ListeningIntentSongsView: View {
         }
         // 停用或重新启用音乐源时重新列一遍,停用的源里的歌不留在这里。
         .task(id: "\(intent.id)|\(library.disabledSourceIDs.sorted())") {
-            guard let result = await library.untilTheCatalogAnswers({
-                await service.matchingSongIDs(for: intent, library: library)
-            }) else { return }
+            guard let result = await library.untilTheCatalogAnswers({ await service.matchingSongIDs(for: intent, library: library) }) else { return }
             (songIDs, total, loadedIntentID) = (result.ids, result.total, intent.id)
         }
         #if os(iOS)
         .navigationTitle(service.title(for: intent))
         .navigationBarTitleDisplayMode(.inline)
         .minimalNavigationDetail()
+        #else
+        .macDetailBack(onBack)
         #endif
     }
 
