@@ -9196,10 +9196,9 @@
 "about_feedback" = "फ़ीडबैक और डायग्नॉस्टिक्स";
 "developer_tips" = "डेवलपर का समर्थन करें";
 "developer_tips_keyword" = "टिप";
-"developer_tips_note" = "टिप देना आपकी इच्छा है। यह एक बार का भुगतान है और सुविधाएँ नहीं बदलतीं।";
-"developer_tips_thanks_small" = "टिप के लिए धन्यवाद!";
-"developer_tips_thanks_medium" = "आपके सहयोग के लिए धन्यवाद!";
-"developer_tips_thanks_large" = "आपकी उदारता के लिए धन्यवाद!";
+"developer_tips_note" = "Primuse मुफ़्त है। अगर आपको पसंद आए, तो टिप दे सकते हैं। टिप न देने पर भी सब कुछ वैसा ही रहेगा।";
+"developer_tips_terms" = "एक बार का भुगतान, अपने आप रिन्यू नहीं होता।";
+"developer_tips_thanks" = "आपके सहयोग के लिए धन्यवाद!";
 "developer_tips_pending" = "टिप की मंज़ूरी का इंतज़ार है";
 "developer_tips_unverified" = "भुगतान सत्यापित नहीं हो सका। पहले App Store में अपनी ख़रीदारी देखें।";
 "developer_tips_failed" = "भुगतान पूरा नहीं हुआ। बाद में फिर कोशिश करें।";

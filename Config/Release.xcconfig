@@ -37,8 +37,9 @@ PRIMUSE_MAC_APP_STORE_ID =
 // Substituted into `aps-environment` in entitlements at sign time.
 APS_ENVIRONMENT = production
 
-// TestFlight 默认不开放打赏。仅在正式送审归档时传入 PRIMUSE_ENABLE_TIPS=YES。
-PRIMUSE_ENABLE_TIPS = NO
+// 打赏在 TestFlight 和正式版都开放：同一个包两用。TestFlight 里付款走沙盒，系统弹窗会写明不扣钱。
+// 要关掉时归档传入 PRIMUSE_ENABLE_TIPS=NO。
+PRIMUSE_ENABLE_TIPS = YES
 PRIMUSE_TIPS_FLAG_YES = PRIMUSE_ENABLE_TIPS
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(PRIMUSE_TIPS_FLAG_$(PRIMUSE_ENABLE_TIPS))
 

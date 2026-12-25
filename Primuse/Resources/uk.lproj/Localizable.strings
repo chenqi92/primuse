@@ -9196,10 +9196,9 @@
 "about_feedback" = "Відгуки й діагностика";
 "developer_tips" = "Підтримати розробника";
 "developer_tips_keyword" = "Чайові";
-"developer_tips_note" = "Чайові — разовий добровільний платіж. Усі функції залишаються без змін.";
-"developer_tips_thanks_small" = "Дякую за чайові!";
-"developer_tips_thanks_medium" = "Дякую за підтримку!";
-"developer_tips_thanks_large" = "Дякую за вашу щедрість!";
+"developer_tips_note" = "Primuse безкоштовний. Якщо застосунок вам подобається, можна залишити чайові. Без них усе працює так само.";
+"developer_tips_terms" = "Разовий платіж, без автоматичного поновлення.";
+"developer_tips_thanks" = "Дякую за підтримку!";
 "developer_tips_pending" = "Чайові очікують на схвалення";
 "developer_tips_unverified" = "Не вдалося підтвердити платіж. Спершу перевірте історію покупок в App Store.";
 "developer_tips_failed" = "Платіж не завершено. Спробуйте пізніше.";

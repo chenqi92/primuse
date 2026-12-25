@@ -9267,10 +9267,9 @@
 "about_feedback" = "意見回饋與診斷";
 "developer_tips" = "支持開發者";
 "developer_tips_keyword" = "贊助";
-"developer_tips_note" = "贊助完全自願，單次付款，不影響任何功能。";
-"developer_tips_thanks_small" = "謝謝贊助！";
-"developer_tips_thanks_medium" = "感謝老闆！";
-"developer_tips_thanks_large" = "感謝老闆的大力支持！";
+"developer_tips_note" = "Primuse 免費使用。覺得好用可以贊助支持一下，不贊助功能也一樣。";
+"developer_tips_terms" = "單次付款，不會自動續訂。";
+"developer_tips_thanks" = "謝謝支持！";
 "developer_tips_pending" = "贊助正在等待核准";
 "developer_tips_unverified" = "暫時無法驗證付款，請先查看 App Store 購買記錄。";
 "developer_tips_failed" = "付款未完成，請稍後再試。";

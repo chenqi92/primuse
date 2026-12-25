@@ -9941,7 +9941,7 @@ private struct MacSTAboutView: View {
             case .developerTips:
                 DeveloperTipView()
                     .macSheetPage(title: Text("developer_tips"), systemImage: "heart", onClose: { panel = nil })
-                    .frame(width: 480, height: 440)
+                    .frame(width: 480, height: 340)
             default: EmptyView()
             }
         }

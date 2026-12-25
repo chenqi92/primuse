@@ -9291,10 +9291,9 @@
 "about_feedback" = "フィードバックと診断";
 "developer_tips" = "開発者を応援";
 "developer_tips_keyword" = "チップ";
-"developer_tips_note" = "チップは任意で、1回限りのお支払いです。利用できる機能は変わりません。";
-"developer_tips_thanks_small" = "チップありがとうございます！";
-"developer_tips_thanks_medium" = "応援ありがとうございます！";
-"developer_tips_thanks_large" = "温かいご支援に感謝します！";
+"developer_tips_note" = "Primuseは無料です。気に入ったらチップで応援できます。チップがなくても機能は同じです。";
+"developer_tips_terms" = "1回限りのお支払いで、自動更新はありません。";
+"developer_tips_thanks" = "応援ありがとうございます！";
 "developer_tips_pending" = "チップの承認を待っています";
 "developer_tips_unverified" = "お支払いを確認できません。まずはApp Storeの購入履歴をご確認ください。";
 "developer_tips_failed" = "お支払いが完了しませんでした。後ほどお試しください。";

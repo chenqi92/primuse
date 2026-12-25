@@ -1,0 +1,139 @@
+{
+  "version": "1.15.2",
+  "build": "155",
+  "previousBuild": "154",
+  "date": "2026-12-25",
+  "changes": [
+    {
+      "id": "tips",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "可以打赏开发者了",
+          "在「设置 › 关于 › 支持开发者」里。想打赏就打赏，不打赏功能也一样。"
+        ],
+        "en": [
+          "You can leave a tip",
+          "Find it in Settings › About › Support the Developer. Everything works the same without one."
+        ],
+        "zh-Hant": [
+          "可以贊助開發者了",
+          "在「設定 › 關於 › 支持開發者」裡。想贊助就贊助，不贊助功能也一樣。"
+        ],
+        "de": [
+          "Du kannst ein Trinkgeld geben",
+          "Unter „Einstellungen › Über › Entwickler unterstützen“. Ohne Trinkgeld funktioniert alles genauso."
+        ],
+        "fr": [
+          "Vous pouvez laisser un pourboire",
+          "Dans Réglages › À propos › Soutenir le développeur. Sans pourboire, tout fonctionne de la même façon."
+        ],
+        "es-MX": [
+          "Ya puedes dejar una propina",
+          "En Configuración › Acerca de › Apoya al desarrollador. Sin propina, la app funciona igual."
+        ],
+        "pt-BR": [
+          "Agora dá para deixar uma gorjeta",
+          "Em Ajustes › Sobre › Apoiar o desenvolvedor. Sem gorjeta, tudo funciona igual."
+        ],
+        "ja": [
+          "チップで応援できるようになりました",
+          "「設定 › 情報 › 開発者を応援」にあります。チップがなくても機能は同じです。"
+        ],
+        "ko": [
+          "개발자를 후원할 수 있습니다",
+          "설정 › 정보 › 개발자 후원에 있습니다. 후원하지 않아도 기능은 똑같습니다."
+        ],
+        "ar": [
+          "يمكنك الآن ترك إكرامية",
+          "في الإعدادات › نبذة › دعم المطوّر. ومن دونها يبقى كل شيء كما هو."
+        ],
+        "hi": [
+          "अब आप टिप दे सकते हैं",
+          "सेटिंग्स › के बारे में › डेवलपर का समर्थन करें में। टिप न देने पर भी सब कुछ वैसा ही रहेगा।"
+        ],
+        "pl": [
+          "Możesz zostawić napiwek",
+          "W menu Ustawienia › O › Wesprzyj twórcę. Bez napiwku wszystko działa tak samo."
+        ],
+        "ru": [
+          "Теперь можно оставить чаевые",
+          "«Настройки › О нас › Поддержать разработчика». Без чаевых всё работает точно так же."
+        ],
+        "th": [
+          "ให้ทิปนักพัฒนาได้แล้ว",
+          "อยู่ที่ การตั้งค่า › เกี่ยวกับ › สนับสนุนนักพัฒนา ไม่ให้ทิปก็ใช้ได้ครบเหมือนกัน"
+        ],
+        "tr": [
+          "Artık bahşiş bırakabilirsin",
+          "Ayarlar › Hakkında › Geliştiriciyi destekle bölümünde. Bahşiş vermesen de her şey aynı çalışır."
+        ],
+        "uk": [
+          "Тепер можна залишити чайові",
+          "«Параметри › Про › Підтримати розробника». Без чайових усе працює так само."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "在「设置 › 关于 › 支持开发者」里试一次打赏。测试版付款时系统会写明不扣钱。若有异常，请反馈系统版本和看到的提示。",
+      "en": "Try a tip in Settings › About › Support the Developer. In TestFlight the payment sheet says you won’t be charged. If something goes wrong, report your OS version and the message you saw.",
+      "zh-Hant": "在「設定 › 關於 › 支持開發者」裡試一次贊助。測試版付款時系統會寫明不扣款。若有異常，請回報系統版本和看到的提示。",
+      "de": "Probiere ein Trinkgeld unter „Einstellungen › Über › Entwickler unterstützen“ aus. In TestFlight wird nichts berechnet. Melde bei Problemen die Systemversion und die Meldung.",
+      "fr": "Essayez un pourboire dans Réglages › À propos › Soutenir le développeur. Avec TestFlight, rien n’est débité. En cas de problème, indiquez la version du système et le message affiché.",
+      "es-MX": "Prueba una propina en Configuración › Acerca de › Apoya al desarrollador. En TestFlight no se cobra nada. Si algo falla, indica la versión del sistema y el mensaje.",
+      "pt-BR": "Teste uma gorjeta em Ajustes › Sobre › Apoiar o desenvolvedor. No TestFlight nada é cobrado. Se algo falhar, informe a versão do sistema e a mensagem.",
+      "ja": "「設定 › 情報 › 開発者を応援」でチップを試してください。TestFlightでは請求されません。問題があればOSのバージョンと表示された内容をお知らせください。",
+      "ko": "설정 › 정보 › 개발자 후원에서 후원을 한 번 해 보세요. TestFlight에서는 요금이 청구되지 않습니다. 문제가 있으면 OS 버전과 표시된 내용을 알려 주세요.",
+      "ar": "جرّب ترك إكرامية في الإعدادات › نبذة › دعم المطوّر. لا يُخصم أي مبلغ في TestFlight. عند حدوث مشكلة اذكر إصدار النظام والرسالة الظاهرة.",
+      "hi": "सेटिंग्स › के बारे में › डेवलपर का समर्थन करें में टिप आज़माएँ। TestFlight में पैसे नहीं कटते। समस्या हो तो सिस्टम संस्करण और दिखा संदेश बताएँ।",
+      "pl": "Wypróbuj napiwek w menu Ustawienia › O › Wesprzyj twórcę. W TestFlight nic nie zostanie pobrane. W razie problemu podaj wersję systemu i treść komunikatu.",
+      "ru": "Попробуйте оставить чаевые: «Настройки › О нас › Поддержать разработчика». В TestFlight деньги не списываются. При проблеме укажите версию системы и текст сообщения.",
+      "th": "ลองให้ทิปที่ การตั้งค่า › เกี่ยวกับ › สนับสนุนนักพัฒนา ใน TestFlight จะไม่ถูกเรียกเก็บเงิน หากพบปัญหา แจ้งเวอร์ชันระบบและข้อความที่เห็น",
+      "tr": "Ayarlar › Hakkında › Geliştiriciyi destekle bölümünde bahşişi deneyin. TestFlight’ta ücret alınmaz. Sorun olursa sistem sürümünü ve gördüğünüz iletiyi bildirin.",
+      "uk": "Спробуйте залишити чайові: «Параметри › Про › Підтримати розробника». У TestFlight гроші не списуються. У разі проблеми вкажіть версію системи й текст повідомлення."
+    },
+    "MAC_OS": {
+      "zh-Hans": "在「设置 › 关于 › 支持开发者」里试一次打赏。测试版付款时系统会写明不扣钱。若有异常，请反馈系统版本和看到的提示。",
+      "en": "Try a tip in Settings › About › Support the Developer. In TestFlight the payment sheet says you won’t be charged. If something goes wrong, report your OS version and the message you saw.",
+      "zh-Hant": "在「設定 › 關於 › 支持開發者」裡試一次贊助。測試版付款時系統會寫明不扣款。若有異常，請回報系統版本和看到的提示。",
+      "de": "Probiere ein Trinkgeld unter „Einstellungen › Über › Entwickler unterstützen“ aus. In TestFlight wird nichts berechnet. Melde bei Problemen die Systemversion und die Meldung.",
+      "fr": "Essayez un pourboire dans Réglages › À propos › Soutenir le développeur. Avec TestFlight, rien n’est débité. En cas de problème, indiquez la version du système et le message affiché.",
+      "es-MX": "Prueba una propina en Configuración › Acerca de › Apoya al desarrollador. En TestFlight no se cobra nada. Si algo falla, indica la versión del sistema y el mensaje.",
+      "pt-BR": "Teste uma gorjeta em Ajustes › Sobre › Apoiar o desenvolvedor. No TestFlight nada é cobrado. Se algo falhar, informe a versão do sistema e a mensagem.",
+      "ja": "「設定 › 情報 › 開発者を応援」でチップを試してください。TestFlightでは請求されません。問題があればOSのバージョンと表示された内容をお知らせください。",
+      "ko": "설정 › 정보 › 개발자 후원에서 후원을 한 번 해 보세요. TestFlight에서는 요금이 청구되지 않습니다. 문제가 있으면 OS 버전과 표시된 내용을 알려 주세요.",
+      "ar": "جرّب ترك إكرامية في الإعدادات › نبذة › دعم المطوّر. لا يُخصم أي مبلغ في TestFlight. عند حدوث مشكلة اذكر إصدار النظام والرسالة الظاهرة.",
+      "hi": "सेटिंग्स › के बारे में › डेवलपर का समर्थन करें में टिप आज़माएँ। TestFlight में पैसे नहीं कटते। समस्या हो तो सिस्टम संस्करण और दिखा संदेश बताएँ।",
+      "pl": "Wypróbuj napiwek w menu Ustawienia › O › Wesprzyj twórcę. W TestFlight nic nie zostanie pobrane. W razie problemu podaj wersję systemu i treść komunikatu.",
+      "ru": "Попробуйте оставить чаевые: «Настройки › О нас › Поддержать разработчика». В TestFlight деньги не списываются. При проблеме укажите версию системы и текст сообщения.",
+      "th": "ลองให้ทิปที่ การตั้งค่า › เกี่ยวกับ › สนับสนุนนักพัฒนา ใน TestFlight จะไม่ถูกเรียกเก็บเงิน หากพบปัญหา แจ้งเวอร์ชันระบบและข้อความที่เห็น",
+      "tr": "Ayarlar › Hakkında › Geliştiriciyi destekle bölümünde bahşişi deneyin. TestFlight’ta ücret alınmaz. Sorun olursa sistem sürümünü ve gördüğünüz iletiyi bildirin.",
+      "uk": "Спробуйте залишити чайові: «Параметри › Про › Підтримати розробника». У TestFlight гроші не списуються. У разі проблеми вкажіть версію системи й текст повідомлення."
+    },
+    "TV_OS": {
+      "zh-Hans": "在「设置 › 关于 › 支持开发者」里试一次打赏。测试版付款时系统会写明不扣钱。若有异常，请反馈系统版本和看到的提示。",
+      "en": "Try a tip in Settings › About › Support the Developer. In TestFlight the payment sheet says you won’t be charged. If something goes wrong, report your OS version and the message you saw.",
+      "zh-Hant": "在「設定 › 關於 › 支持開發者」裡試一次贊助。測試版付款時系統會寫明不扣款。若有異常，請回報系統版本和看到的提示。",
+      "de": "Probiere ein Trinkgeld unter „Einstellungen › Über › Entwickler unterstützen“ aus. In TestFlight wird nichts berechnet. Melde bei Problemen die Systemversion und die Meldung.",
+      "fr": "Essayez un pourboire dans Réglages › À propos › Soutenir le développeur. Avec TestFlight, rien n’est débité. En cas de problème, indiquez la version du système et le message affiché.",
+      "es-MX": "Prueba una propina en Configuración › Acerca de › Apoya al desarrollador. En TestFlight no se cobra nada. Si algo falla, indica la versión del sistema y el mensaje.",
+      "pt-BR": "Teste uma gorjeta em Ajustes › Sobre › Apoiar o desenvolvedor. No TestFlight nada é cobrado. Se algo falhar, informe a versão do sistema e a mensagem.",
+      "ja": "「設定 › 情報 › 開発者を応援」でチップを試してください。TestFlightでは請求されません。問題があればOSのバージョンと表示された内容をお知らせください。",
+      "ko": "설정 › 정보 › 개발자 후원에서 후원을 한 번 해 보세요. TestFlight에서는 요금이 청구되지 않습니다. 문제가 있으면 OS 버전과 표시된 내용을 알려 주세요.",
+      "ar": "جرّب ترك إكرامية في الإعدادات › نبذة › دعم المطوّر. لا يُخصم أي مبلغ في TestFlight. عند حدوث مشكلة اذكر إصدار النظام والرسالة الظاهرة.",
+      "hi": "सेटिंग्स › के बारे में › डेवलपर का समर्थन करें में टिप आज़माएँ। TestFlight में पैसे नहीं कटते। समस्या हो तो सिस्टम संस्करण और दिखा संदेश बताएँ।",
+      "pl": "Wypróbuj napiwek w menu Ustawienia › O › Wesprzyj twórcę. W TestFlight nic nie zostanie pobrane. W razie problemu podaj wersję systemu i treść komunikatu.",
+      "ru": "Попробуйте оставить чаевые: «Настройки › О нас › Поддержать разработчика». В TestFlight деньги не списываются. При проблеме укажите версию системы и текст сообщения.",
+      "th": "ลองให้ทิปที่ การตั้งค่า › เกี่ยวกับ › สนับสนุนนักพัฒนา ใน TestFlight จะไม่ถูกเรียกเก็บเงิน หากพบปัญหา แจ้งเวอร์ชันระบบและข้อความที่เห็น",
+      "tr": "Ayarlar › Hakkında › Geliştiriciyi destekle bölümünde bahşişi deneyin. TestFlight’ta ücret alınmaz. Sorun olursa sistem sürümünü ve gördüğünüz iletiyi bildirin.",
+      "uk": "Спробуйте залишити чайові: «Параметри › Про › Підтримати розробника». У TestFlight гроші не списуються. У разі проблеми вкажіть версію системи й текст повідомлення."
+    }
+  }
+}

@@ -9196,10 +9196,9 @@
 "about_feedback" = "الملاحظات والتشخيصات";
 "developer_tips" = "دعم المطوّر";
 "developer_tips_keyword" = "إكرامية";
-"developer_tips_note" = "الإكرامية اختيارية وتُدفع مرة واحدة. تظل الميزات كما هي.";
-"developer_tips_thanks_small" = "شكرًا على الإكرامية!";
-"developer_tips_thanks_medium" = "شكرًا على دعمك!";
-"developer_tips_thanks_large" = "شكرًا على كرمك!";
+"developer_tips_note" = "Primuse مجاني. إذا أعجبك، يمكنك ترك إكرامية. ومن دونها تبقى كل الميزات كما هي.";
+"developer_tips_terms" = "دفعة واحدة، دون تجديد تلقائي.";
+"developer_tips_thanks" = "شكرًا على دعمك!";
 "developer_tips_pending" = "الإكرامية بانتظار الموافقة";
 "developer_tips_unverified" = "تعذّر التحقق من الدفع. راجع أولًا سجل مشترياتك في App Store.";
 "developer_tips_failed" = "لم تكتمل عملية الدفع. حاول لاحقًا.";

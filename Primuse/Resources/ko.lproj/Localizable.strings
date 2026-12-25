@@ -9290,10 +9290,9 @@
 "about_feedback" = "피드백 및 진단";
 "developer_tips" = "개발자 후원";
 "developer_tips_keyword" = "후원";
-"developer_tips_note" = "후원은 선택 사항이며 한 번만 결제됩니다. 모든 기능은 그대로 이용할 수 있습니다.";
-"developer_tips_thanks_small" = "후원해 주셔서 감사합니다!";
-"developer_tips_thanks_medium" = "응원해 주셔서 감사합니다!";
-"developer_tips_thanks_large" = "아낌없는 후원에 감사드립니다!";
+"developer_tips_note" = "Primuse는 무료입니다. 마음에 드셨다면 후원하실 수 있습니다. 후원하지 않아도 기능은 똑같습니다.";
+"developer_tips_terms" = "한 번만 결제되며 자동으로 갱신되지 않습니다.";
+"developer_tips_thanks" = "응원해 주셔서 감사합니다!";
 "developer_tips_pending" = "후원 승인 대기 중";
 "developer_tips_unverified" = "결제를 확인할 수 없습니다. 먼저 App Store 구입 내역을 확인해 주세요.";
 "developer_tips_failed" = "결제가 완료되지 않았습니다. 나중에 다시 시도해 주세요.";

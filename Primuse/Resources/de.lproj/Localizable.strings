@@ -9290,10 +9290,9 @@
 "about_feedback" = "Feedback und Diagnose";
 "developer_tips" = "Entwickler unterstützen";
 "developer_tips_keyword" = "Trinkgeld";
-"developer_tips_note" = "Trinkgeld ist freiwillig und einmalig. Alle Funktionen bleiben gleich.";
-"developer_tips_thanks_small" = "Danke für das Trinkgeld!";
-"developer_tips_thanks_medium" = "Danke für deine Unterstützung!";
-"developer_tips_thanks_large" = "Danke für deine Großzügigkeit!";
+"developer_tips_note" = "Primuse ist kostenlos. Wenn dir die App gefällt, kannst du ein Trinkgeld geben. Ohne Trinkgeld funktioniert alles genauso.";
+"developer_tips_terms" = "Einmalige Zahlung, keine automatische Verlängerung.";
+"developer_tips_thanks" = "Danke für deine Unterstützung!";
 "developer_tips_pending" = "Dein Trinkgeld wartet auf Genehmigung";
 "developer_tips_unverified" = "Zahlung nicht bestätigt. Prüfe zuerst deine Kaufhistorie im App Store.";
 "developer_tips_failed" = "Zahlung nicht abgeschlossen. Versuche es später erneut.";

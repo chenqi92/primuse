@@ -9383,10 +9383,9 @@
 "about_feedback" = "反馈与诊断";
 "developer_tips" = "支持开发者";
 "developer_tips_keyword" = "打赏";
-"developer_tips_note" = "打赏完全自愿，单次付款，不影响任何功能。";
-"developer_tips_thanks_small" = "谢谢打赏！";
-"developer_tips_thanks_medium" = "感谢老板！";
-"developer_tips_thanks_large" = "感谢老板的大力支持！";
+"developer_tips_note" = "Primuse 免费使用。觉得好用可以打赏支持一下，不打赏功能也一样。";
+"developer_tips_terms" = "一次性付款，不会自动续费。";
+"developer_tips_thanks" = "谢谢支持！";
 "developer_tips_pending" = "打赏正在等待批准";
 "developer_tips_unverified" = "暂时无法验证付款，请先查看 App Store 购买记录。";
 "developer_tips_failed" = "付款未完成，请稍后再试。";

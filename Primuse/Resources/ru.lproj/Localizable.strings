@@ -9196,10 +9196,9 @@
 "about_feedback" = "Отзывы и диагностика";
 "developer_tips" = "Поддержать разработчика";
 "developer_tips_keyword" = "Чаевые";
-"developer_tips_note" = "Чаевые — разовый добровольный платёж. Все функции остаются прежними.";
-"developer_tips_thanks_small" = "Спасибо за чаевые!";
-"developer_tips_thanks_medium" = "Спасибо за поддержку!";
-"developer_tips_thanks_large" = "Спасибо за вашу щедрость!";
+"developer_tips_note" = "Primuse бесплатен. Если приложение вам нравится, можно оставить чаевые. Без них всё работает точно так же.";
+"developer_tips_terms" = "Разовый платёж, без автоматического продления.";
+"developer_tips_thanks" = "Спасибо за поддержку!";
 "developer_tips_pending" = "Чаевые ожидают одобрения";
 "developer_tips_unverified" = "Не удалось проверить платёж. Сначала проверьте историю покупок в App Store.";
 "developer_tips_failed" = "Платёж не завершён. Повторите попытку позже.";

@@ -9196,10 +9196,9 @@
 "about_feedback" = "Feedback e diagnóstico";
 "developer_tips" = "Apoiar o desenvolvedor";
 "developer_tips_keyword" = "Gorjeta";
-"developer_tips_note" = "A gorjeta é opcional e paga uma única vez. Os recursos continuam os mesmos.";
-"developer_tips_thanks_small" = "Valeu pela gorjeta!";
-"developer_tips_thanks_medium" = "Agradeço pelo apoio!";
-"developer_tips_thanks_large" = "Agradeço pela generosidade!";
+"developer_tips_note" = "O Primuse é gratuito. Se você gosta dele, pode deixar uma gorjeta. Sem gorjeta, tudo funciona igual.";
+"developer_tips_terms" = "Pagamento único, sem renovação automática.";
+"developer_tips_thanks" = "Agradeço pelo apoio!";
 "developer_tips_pending" = "Sua gorjeta aguarda aprovação";
 "developer_tips_unverified" = "Não foi possível verificar o pagamento. Confira primeiro o histórico de compras da App Store.";
 "developer_tips_failed" = "Pagamento não concluído. Tente novamente mais tarde.";

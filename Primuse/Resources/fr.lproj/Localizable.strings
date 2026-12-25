@@ -9290,10 +9290,9 @@
 "about_feedback" = "Avis et diagnostics";
 "developer_tips" = "Soutenir le développeur";
 "developer_tips_keyword" = "Pourboire";
-"developer_tips_note" = "Le pourboire est facultatif et ponctuel. Les fonctionnalités restent les mêmes.";
-"developer_tips_thanks_small" = "Merci pour le pourboire !";
-"developer_tips_thanks_medium" = "Merci pour votre soutien !";
-"developer_tips_thanks_large" = "Merci pour votre générosité !";
+"developer_tips_note" = "Primuse est gratuit. Si vous l’aimez, vous pouvez laisser un pourboire. Sans pourboire, tout fonctionne de la même façon.";
+"developer_tips_terms" = "Paiement unique, sans renouvellement automatique.";
+"developer_tips_thanks" = "Merci pour votre soutien !";
 "developer_tips_pending" = "Pourboire en attente d’approbation";
 "developer_tips_unverified" = "Impossible de vérifier le paiement. Consultez d’abord votre historique d’achats sur l’App Store.";
 "developer_tips_failed" = "Le paiement n’a pas abouti. Réessayez plus tard.";

@@ -9059,10 +9059,9 @@
 "about_feedback" = "Feedback & Diagnostics";
 "developer_tips" = "Support the Developer";
 "developer_tips_keyword" = "Tip";
-"developer_tips_note" = "Tips are optional, one-time payments. All features stay the same.";
-"developer_tips_thanks_small" = "Thanks for the tip!";
-"developer_tips_thanks_medium" = "Thanks for your support!";
-"developer_tips_thanks_large" = "Thank you for your generosity!";
+"developer_tips_note" = "Primuse is free. If you like it, you can leave a tip. Everything works the same without one.";
+"developer_tips_terms" = "One-time payment. It doesn’t renew.";
+"developer_tips_thanks" = "Thanks for your support!";
 "developer_tips_pending" = "Your tip is awaiting approval";
 "developer_tips_unverified" = "We couldn’t verify the payment. Please check your App Store purchase history first.";
 "developer_tips_failed" = "Payment didn’t go through. Please try again later.";

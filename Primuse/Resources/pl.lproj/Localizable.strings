@@ -9196,10 +9196,9 @@
 "about_feedback" = "Opinie i diagnostyka";
 "developer_tips" = "Wesprzyj twórcę";
 "developer_tips_keyword" = "Napiwek";
-"developer_tips_note" = "Napiwek jest dobrowolny i jednorazowy. Funkcje pozostają bez zmian.";
-"developer_tips_thanks_small" = "Dziękuję za napiwek!";
-"developer_tips_thanks_medium" = "Dziękuję za wsparcie!";
-"developer_tips_thanks_large" = "Dziękuję za hojność!";
+"developer_tips_note" = "Primuse jest darmowy. Jeśli Ci się podoba, możesz zostawić napiwek. Bez napiwku wszystko działa tak samo.";
+"developer_tips_terms" = "Jednorazowa płatność, bez automatycznego odnawiania.";
+"developer_tips_thanks" = "Dziękuję za wsparcie!";
 "developer_tips_pending" = "Napiwek czeka na zatwierdzenie";
 "developer_tips_unverified" = "Nie można potwierdzić płatności. Najpierw sprawdź historię zakupów w App Store.";
 "developer_tips_failed" = "Płatność nie została ukończona. Spróbuj ponownie później.";

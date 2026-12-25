@@ -9196,10 +9196,9 @@
 "about_feedback" = "Geri Bildirim ve Tanılama";
 "developer_tips" = "Geliştiriciyi destekle";
 "developer_tips_keyword" = "Bahşiş";
-"developer_tips_note" = "Bahşiş isteğe bağlı ve tek seferliktir. Özellikler değişmez.";
-"developer_tips_thanks_small" = "Bahşiş için teşekkürler!";
-"developer_tips_thanks_medium" = "Desteğin için teşekkürler!";
-"developer_tips_thanks_large" = "Cömertliğin için çok teşekkürler!";
+"developer_tips_note" = "Primuse ücretsizdir. Beğendiysen bahşiş bırakabilirsin. Bahşiş vermesen de her şey aynı çalışır.";
+"developer_tips_terms" = "Tek seferlik ödeme, otomatik yenilenmez.";
+"developer_tips_thanks" = "Desteğin için teşekkürler!";
 "developer_tips_pending" = "Bahşişin onay bekliyor";
 "developer_tips_unverified" = "Ödeme doğrulanamadı. Önce App Store satın alma geçmişini kontrol et.";
 "developer_tips_failed" = "Ödeme tamamlanmadı. Daha sonra tekrar dene.";
