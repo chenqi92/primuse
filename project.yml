@@ -26,7 +26,11 @@ settings:
   configs:
     Release:
       "ARCHS[sdk=macosx*]": arm64
-      "STRINGS_FILE_OUTPUT_ENCODING[sdk=macosx*]": binary
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      GCC_OPTIMIZATION_LEVEL: s
+      ASSETCATALOG_COMPILER_OPTIMIZATION: space
+      DEAD_CODE_STRIPPING: YES
+      STRINGS_FILE_OUTPUT_ENCODING: UTF-8
 
 packages:
   # 各目标一律链接 GRDB-dynamic：主程序、PrimuseKit 和扩展都要用它，
@@ -399,6 +403,10 @@ targets:
         # Bridging header re-declares SFBInputSource's hidden -initWithURL:
         # so we can subclass it from Swift for streaming cloud playback.
         SWIFT_OBJC_BRIDGING_HEADER: Primuse/Primuse-Bridging-Header.h
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
 
   PrimuseKit:
     type: framework
@@ -417,6 +425,11 @@ targets:
         SKIP_INSTALL: YES
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         MACOSX_DEPLOYMENT_TARGET: "15.0"
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          STRIP_STYLE: non-global
 
   PrimuseTests:
     type: bundle.unit-test
@@ -558,6 +571,10 @@ targets:
         # 扩展不应重复注册的 AppShortcutsProvider，播放 intent 本身两端共用。
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PRIMUSE_WIDGET_EXTENSION"
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
 
   PrimuseKaraokeModelDownloader:
     # 卡拉OK AI 人声模型的下载扩展: App Store 托管的按需资源包由系统经它下载。
@@ -590,6 +607,10 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Config/PrimuseKaraokeModelDownloader.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Config/PrimuseKaraokeModelDownloader-macOS.entitlements
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks"
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
 
   PrimuseWatchApp:
     type: application
@@ -639,6 +660,10 @@ targets:
         # 道主 app 是谁, 把整个 archive 标成 "Generic Xcode Archive"。
         SKIP_INSTALL: YES
         CODE_SIGN_ENTITLEMENTS: Config/PrimuseWatchApp.entitlements
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
 
   PrimuseWatchWidgets:
     type: app-extension
@@ -666,6 +691,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "4"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_ENTITLEMENTS: Config/PrimuseWatchWidgets.entitlements
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
 
   PrimuseMac:
     type: application
@@ -935,6 +964,10 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Config/PrimuseMac.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Primuse/Primuse-Bridging-Header.h
         # 版本号统一继承顶部 settings.base(不再单独维护 macOS 版本流)。
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
 
   PrimuseTV:
     type: application
@@ -1448,6 +1481,10 @@ targets:
         # Palveni Connect 的 tvOS 模拟器库只有 arm64(Rust 没有 x86_64 tvOS 模拟器的预编译标准库),
         # 模拟器上只编 arm64;真机本来就只有 arm64。宿主测试跟着一起。
         "EXCLUDED_ARCHS[sdk=appletvsimulator*]": x86_64
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
 
   PrimuseTVTests:
     type: bundle.unit-test
@@ -1514,3 +1551,7 @@ targets:
         SKIP_INSTALL: YES
         TVOS_DEPLOYMENT_TARGET: "17.0"
         CODE_SIGN_ENTITLEMENTS: Config/PrimuseTopShelf.entitlements
+      configs:
+        Release:
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES

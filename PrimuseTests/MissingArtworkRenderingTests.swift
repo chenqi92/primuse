@@ -606,4 +606,32 @@ final class MissingArtworkRenderingTests: XCTestCase {
         let calls = await counter.count
         XCTAssertEqual(calls, 0)
     }
+
+    func testBundledWatercolorTheaterSpritesAndCompressedAssetsDecodeCleanly() throws {
+        let manifest = try XCTUnwrap(ImmersiveTheaterManifest.bundled, "WatercolorTheater/manifest.json must bundle")
+        XCTAssertFalse(manifest.characters.isEmpty)
+        for character in ImmersiveTheaterCharacter.allCases {
+            let entry = try XCTUnwrap(manifest.characters[character.rawValue], "Missing manifest for \(character.rawValue)")
+            let puppet = try XCTUnwrap(ImmersiveTheaterPuppet(character: character, manifest: entry), "Failed to load \(character.rawValue)")
+            XCTAssertEqual(puppet.sprites.count, entry.parts.count, "Every HEIC sprite part must decode for \(character.rawValue)")
+            for (partID, sprite) in puppet.sprites {
+                XCTAssertGreaterThan(sprite.image.width, 0, "\(character.rawValue)/\(partID)")
+                XCTAssertGreaterThan(sprite.image.height, 0, "\(character.rawValue)/\(partID)")
+                let alpha = sprite.image.alphaInfo
+                XCTAssertTrue(
+                    alpha == .premultipliedFirst || alpha == .premultipliedLast || alpha == .first || alpha == .last,
+                    "WatercolorTheater sprite \(character.rawValue)/\(partID) must preserve alpha channel"
+                )
+            }
+        }
+        #if !os(tvOS)
+        for name in ["HomeFilterPaper", "MascotJump", "MascotListen", "AppIconPreview", "AppIconMascotPreview"] {
+            #if os(macOS)
+            XCTAssertNotNil(NSImage(named: name), "Missing macOS image asset \(name)")
+            #else
+            XCTAssertNotNil(UIImage(named: name), "Missing iOS image asset \(name)")
+            #endif
+        }
+        #endif
+    }
 }

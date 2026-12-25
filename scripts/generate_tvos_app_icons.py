@@ -27,9 +27,10 @@ def save_preview(name, back, front):
     folder.mkdir(exist_ok=True)
     back.paste(front, mask=front.getchannel("A"))
     back.save(folder / f"{preview}.png", optimize=True)
-    write_json(folder / "Contents.json", {"images": [
-        {"filename": f"{preview}.png", "idiom": "tv", "scale": "1x"}
-    ]})
+    write_json(folder / "Contents.json", {
+        "images": [{"filename": f"{preview}.png", "idiom": "tv", "scale": "1x"}],
+        "properties": {"compression-type": "lossy"},
+    })
 
 
 def save_stack(name, design, glyph, plate):
@@ -53,7 +54,10 @@ def save_stack(name, design, glyph, plate):
     for layer_name, images in layers.items():
         layer = stack / f"{layer_name}.imagestacklayer"
         write_json(layer / "Contents.json", {})
-        write_json(layer / "Content.imageset/Contents.json", {"images": images})
+        write_json(layer / "Content.imageset/Contents.json", {
+            "images": images,
+            "properties": {"compression-type": "lossy"},
+        })
     write_json(stack / "Contents.json", {"layers": [
         {"filename": "Front.imagestacklayer"}, {"filename": "Back.imagestacklayer"}
     ]})
