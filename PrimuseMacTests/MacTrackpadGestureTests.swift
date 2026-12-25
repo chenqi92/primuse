@@ -736,4 +736,82 @@ final class MacTrackpadGestureTests: XCTestCase {
         XCTAssertEqual(mainBackCalls, 0)
         XCTAssertEqual(mainForwardCalls, 0)
     }
+
+    func testMultiLevelSheetSharesSingleWindowMonitorAndNeverDoublePopsOnOneSwipe() {
+        let registry = MacSwipeNavigationRegistry.shared
+        let sheetWindow = makeTestWindow()
+
+        let page1Surface = MacSwipeNavigationSurfaceNSView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        page1Surface.usesWindowBounds = true
+        page1Surface.isSwipeTrackingFromScrollEventsEnabled = { true }
+
+        let page2Surface = MacSwipeNavigationSurfaceNSView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        page2Surface.usesWindowBounds = true
+        page2Surface.isSwipeTrackingFromScrollEventsEnabled = { true }
+
+        sheetWindow.contentView?.addSubview(page1Surface)
+        sheetWindow.contentView?.addSubview(page2Surface)
+        defer {
+            page2Surface.removeFromSuperview()
+            page1Surface.removeFromSuperview()
+        }
+
+        XCTAssertEqual(registry.registeredSurfaceCount(for: sheetWindow), 2)
+        XCTAssertTrue(registry.hasActiveMonitor(for: sheetWindow))
+
+        let token1 = UUID()
+        let token2 = UUID()
+        defer {
+            registry.unregisterBack(token: token1, from: sheetWindow)
+            registry.unregisterBack(token: token2, from: sheetWindow)
+        }
+
+        var popped: [String] = []
+        registry.registerBack(token: token1, for: sheetWindow, priority: .detail) {
+            popped.append("page1")
+            registry.unregisterBack(token: token1, from: sheetWindow)
+            page1Surface.removeFromSuperview()
+        }
+        registry.registerBack(token: token2, for: sheetWindow, priority: .detail) {
+            popped.append("page2")
+            registry.unregisterBack(token: token2, from: sheetWindow)
+            page2Surface.removeFromSuperview()
+        }
+
+        let point = NSPoint(x: 320, y: 240)
+        // One continuous two-finger swipe across threshold with extra changed/ended frames:
+        // must pop ONLY page2, never spilling into page1.
+        XCTAssertFalse(page2Surface.handleScrollWheel(
+            phase: .began, deltaX: 28, deltaY: 0,
+            isDirectionInverted: true, isRTL: false,
+            locationInWindow: point, in: sheetWindow
+        ))
+        XCTAssertTrue(page2Surface.handleScrollWheel(
+            phase: .changed, deltaX: 48, deltaY: 0,
+            isDirectionInverted: true, isRTL: false,
+            locationInWindow: point, in: sheetWindow
+        ))
+        XCTAssertEqual(popped, ["page2"])
+        XCTAssertEqual(registry.registeredSurfaceCount(for: sheetWindow), 1)
+        XCTAssertTrue(registry.hasActiveMonitor(for: sheetWindow))
+
+        // Remaining frames of the same gesture delivered to the underlying surface are ignored.
+        XCTAssertFalse(page1Surface.handleScrollWheel(
+            phase: .changed, deltaX: 60, deltaY: 0,
+            isDirectionInverted: true, isRTL: false,
+            locationInWindow: point, in: sheetWindow
+        ))
+        XCTAssertFalse(page1Surface.handleScrollWheel(
+            phase: .ended, deltaX: 40, deltaY: 0,
+            isDirectionInverted: true, isRTL: false,
+            locationInWindow: point, in: sheetWindow
+        ))
+        XCTAssertEqual(popped, ["page2"])
+
+        // A distinct second swipe pops page1 and tears down the window's single monitor.
+        XCTAssertTrue(performTwoFingerSwipe(on: page1Surface, in: sheetWindow, direction: .back))
+        XCTAssertEqual(popped, ["page2", "page1"])
+        XCTAssertEqual(registry.registeredSurfaceCount(for: sheetWindow), 0)
+        XCTAssertFalse(registry.hasActiveMonitor(for: sheetWindow))
+    }
 }

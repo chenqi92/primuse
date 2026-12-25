@@ -30,6 +30,7 @@ struct PrimuseSearchInAppIntent: ShowInAppSearchResultsIntent {
         SystemActivityRouter.shared.showSearch(query, route: "intent")
         #elseif os(macOS)
         MacSystemActivityRouter.shared.showSearch(query, route: "intent")
+        PrimuseAppDelegate.shared?.openMainWindow()
         #endif
         return .result()
     }

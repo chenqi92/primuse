@@ -210,6 +210,26 @@ public enum MacKeyboardShortcutAction: String, Codable, CaseIterable, Sendable {
             )
         }
     }
+
+    /// Actions that open or toggle app-level windows/surfaces and remain available
+    /// when the main window is closed or the Settings window is focused, provided
+    /// the bound shortcut carries a modifier and the user is neither editing text
+    /// nor recording a shortcut.
+    public var isAppLevelWindowAction: Bool {
+        switch self {
+        case .openMainWindow,
+             .showMiniPlayer,
+             .showDesktopLyrics,
+             .toggleDesktopLyricsLock,
+             .toggleLyricsIsland,
+             .toggleMenuBarLyrics,
+             .toggleFullScreenPlayer,
+             .openEqualizer:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 public enum MacKeyboardShortcutValidation: Equatable, Sendable {
@@ -293,6 +313,16 @@ public enum MacKeyboardShortcutPolicy {
         }
     }
 
+    /// Standard US shifted symbols mapped back to their unshifted base keys so
+    /// Shift+digit/punctuation shortcuts match consistently across legacy stored
+    /// bindings and AppKit's `charactersIgnoringModifiers` behavior.
+    public static let shiftedSymbolToBaseKey: [String: String] = [
+        "!": "1", "@": "2", "#": "3", "$": "4", "%": "5",
+        "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
+        "_": "-", "+": "=", "{": "[", "}": "]", "|": "\\",
+        ":": ";", "\"": "'", "<": ",", ">": ".", "?": "/", "~": "`",
+    ]
+
     public static func shortcutsMatch(
         _ lhs: MacKeyboardShortcut,
         _ rhs: MacKeyboardShortcut
@@ -302,6 +332,13 @@ public enum MacKeyboardShortcutPolicy {
            let rhsKey = rhs.keyEquivalent, !rhsKey.isEmpty {
             if lhsKey.lowercased() == rhsKey.lowercased() {
                 return true
+            }
+            if lhs.modifiers & MacKeyboardShortcut.shiftModifier != 0 {
+                let lhsBase = shiftedSymbolToBaseKey[lhsKey] ?? lhsKey.lowercased()
+                let rhsBase = shiftedSymbolToBaseKey[rhsKey] ?? rhsKey.lowercased()
+                if lhsBase == rhsBase {
+                    return true
+                }
             }
             // Non-Latin keyboard layouts (Cyrillic, Greek, Arabic, Hebrew, etc.) produce
             // non-ASCII charactersIgnoringModifiers; fall back to physical keyCode while
@@ -397,6 +434,21 @@ public enum MacKeyboardShortcutPolicy {
         isRecordingShortcut: Bool
     ) -> Bool {
         !isEditingText && isEligibleWindow && !isRecordingShortcut
+    }
+
+    public static func shouldHandleAction(
+        _ action: MacKeyboardShortcutAction,
+        shortcut: MacKeyboardShortcut,
+        isEditingText: Bool,
+        isEligibleWindow: Bool,
+        allowsAppLevelWindowShortcuts: Bool,
+        isRecordingShortcut: Bool
+    ) -> Bool {
+        guard !isEditingText, !isRecordingShortcut else { return false }
+        if isEligibleWindow { return true }
+        return allowsAppLevelWindowShortcuts
+            && action.isAppLevelWindowAction
+            && shortcut.hasShortcutModifier
     }
 
     public static func shouldPerform(

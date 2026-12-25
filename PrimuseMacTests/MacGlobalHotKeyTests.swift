@@ -323,9 +323,12 @@ final class MacGlobalHotKeyTests: XCTestCase {
 
         controller.beginRecording(.nextTrack)
         XCTAssertTrue(store.isRecordingShortcut)
-        XCTAssertFalse(store.suspendsMenuKeyEquivalents)
+        XCTAssertTrue(store.suspendsMenuKeyEquivalents)
+        XCTAssertNil(store.menuKeyboardShortcut(for: .openMainWindow))
         controller.cancelRecording()
         XCTAssertFalse(store.isRecordingShortcut)
+        XCTAssertFalse(store.suspendsMenuKeyEquivalents)
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .openMainWindow))
 
         let shared = MacKeyboardShortcutStore.shared
         XCTAssertEqual(

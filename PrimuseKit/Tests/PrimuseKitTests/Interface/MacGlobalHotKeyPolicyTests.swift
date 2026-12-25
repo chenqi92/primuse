@@ -171,4 +171,32 @@ struct MacGlobalHotKeyPolicyTests {
             .playPause: .nextTrack,
         ])
     }
+
+    @Test("Shifted number-row symbols cannot bypass reserved screenshot shortcuts ⇧⌘3/4/5")
+    func shiftedSymbolsCannotBypassReservedScreenshotHotKeys() throws {
+        let cmdShift = MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier
+        let shiftedReserved: [(UInt16, String)] = [
+            (20, "#"), (21, "$"), (23, "%"),
+            (20, "§"), (20, "£"), (21, "€"),
+        ]
+        for (keyCode, symbol) in shiftedReserved {
+            #expect(MacGlobalHotKeyPolicy.validate(
+                MacKeyboardShortcut(keyCode: keyCode, modifiers: cmdShift, keyEquivalent: symbol)
+            ) == .reserved)
+        }
+
+        // Legacy persisted ⇧⌘# (from before unshifted normalization) is rejected on decode.
+        let legacyData = Data("""
+        {"version":1,"enabled":true,"bindings":[
+          {"action":"playPause","shortcut":{"keyCode":20,"modifiers":\(cmdShift),"keyEquivalent":"#"}}
+        ]}
+        """.utf8)
+        let decoded = MacGlobalHotKeyPolicy.decode(legacyData)
+        #expect(decoded.bindings[.playPause] == nil)
+
+        // Non-reserved shifted number keys (e.g. ⇧⌘1) remain accepted.
+        #expect(MacGlobalHotKeyPolicy.validate(
+            MacKeyboardShortcut(keyCode: 18, modifiers: cmdShift, keyEquivalent: "1")
+        ) == .accepted)
+    }
 }

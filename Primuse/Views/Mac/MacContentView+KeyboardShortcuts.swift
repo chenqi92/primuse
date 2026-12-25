@@ -39,6 +39,32 @@ struct MacKeyboardShortcutCommandReceiver: ViewModifier {
     }
 }
 
+/// 菜单栏「工具」与「显示」里的几条命令发来的通知。单独成一个修饰器, 主容器那条长修饰链
+/// 再加 onReceive 会超出类型检查的时间上限。
+struct MacPanelCommandReceiver: ViewModifier {
+    let onOpenTool: (MacTool) -> Void
+    let onToggleRecommendations: () -> Void
+    let onOpenListeningStats: () -> Void
+    let onFocusSearch: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .primuseOpenMacTool)) { note in
+                guard let tool = (note.object as? String).flatMap(MacTool.init(rawValue:)) else { return }
+                onOpenTool(tool)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .primuseToggleRecommendationsPanel)) { _ in
+                onToggleRecommendations()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .primuseOpenListeningStats)) { _ in
+                onOpenListeningStats()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .primuseFocusSearch)) { _ in
+                onFocusSearch()
+            }
+    }
+}
+
 @MainActor
 enum MacMainWindowNavigation {
     struct OverlayState: Equatable {
@@ -49,6 +75,26 @@ enum MacMainWindowNavigation {
         var isFullScreenNowPlaying: Bool {
             isWindowFullScreen && isNowPlayingPresented
         }
+    }
+
+    /// Sidebar and its resize handle must stay hidden during full-screen Now Playing
+    /// even if the user manually expanded the sidebar while in library full-screen.
+    static func showsSidebar(
+        sidebarCollapsed: Bool,
+        isFullScreenNowPlaying: Bool
+    ) -> Bool {
+        !sidebarCollapsed && !isFullScreenNowPlaying
+    }
+
+    /// Defers shell chrome restoration from `willExitFullScreen` to `didExitFullScreen`
+    /// while a full-screen Music Video or Immersive stage is active so title bar, sidebar,
+    /// bottom bar, and trailing panels do not reveal mid-transition over the exiting stage.
+    static func shouldDeferFullScreenExitShellRestore(
+        isFullScreenNowPlaying: Bool,
+        isMusicVideoActive: Bool,
+        isImmersiveEffectActive: Bool
+    ) -> Bool {
+        isFullScreenNowPlaying && (isMusicVideoActive || isImmersiveEffectActive)
     }
 
     static func canGoBack(routeSwitch: MacRouteSwitch, overlay: OverlayState) -> Bool {
@@ -246,6 +292,65 @@ extension MacContentView {
         let sectionOffset = index - 1
         guard visibleSections.indices.contains(sectionOffset) else { return }
         requestRoute(.section(visibleSections[sectionOffset]))
+    }
+
+    var defersFullScreenExitShellRestoreUntilDidExit: Bool {
+        MacMainWindowNavigation.shouldDeferFullScreenExitShellRestore(
+            isFullScreenNowPlaying: isFullScreenNowPlaying,
+            isMusicVideoActive: player.isMusicVideoPlaybackActive || player.pendingMusicVideoPlayID != nil,
+            isImmersiveEffectActive: fullscreenPlayerEffect != .native
+                && MacFullScreenPlayerPolicy.offersEffects(
+                    hasCurrentSong: player.currentSong != nil,
+                    isLiveRadio: player.isLiveRadio,
+                    isSpokenWord: player.currentItemIsSpokenWord && !player.isLiveRadio
+                )
+        )
+    }
+
+    func syncHostWindow(_ window: NSWindow?) {
+        let previous = hostWindow
+        if hostWindow !== window {
+            hostWindow = window
+        }
+        if let window {
+            MacMainWindowCommandQueue.shared.attach(window: window)
+        } else if let previous {
+            MacMainWindowCommandQueue.shared.detach(window: previous)
+        }
+    }
+
+    func consumePendingSystemActivityIfNeeded() {
+        guard library.isUsable,
+              MacSystemActivityRouter.shared.pending != nil,
+              let request = MacSystemActivityRouter.shared.consume() else { return }
+        switch request {
+        case .item(let item):
+            openSpotlightItem(item)
+        case .search(let query):
+            searchText = query
+            selectRoute(.search)
+        }
+    }
+
+    func openSpotlightItem(_ item: SpotlightItem) {
+        switch item {
+        case .song(let id):
+            let request = CatalogLibraryQueueRequest(
+                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true, startsAtChosenSong: true
+            )
+            Task {
+                _ = await player.playLibraryFromCatalog(request, caller: "Spotlight")
+            }
+        case .album(let id):
+            guard let album = library.visibleAlbum(id: id) else { return }
+            NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
+        case .artist(let id):
+            guard let artist = library.visibleArtist(id: id) else { return }
+            NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: artist)
+        case .playlist(let id):
+            guard let playlist = library.playlists.first(where: { $0.id == id }) else { return }
+            selectRoute(.playlist(playlist))
+        }
     }
 }
 #endif

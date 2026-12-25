@@ -149,8 +149,8 @@ struct MacContentView: View {
     @State var nowPlayingPresented = false
     @State var queuePresented = false
     @State var isWindowFullScreen = false
-    @State private var hostWindow: NSWindow?
-    @State private var searchText = ""
+    @State var hostWindow: NSWindow?
+    @State var searchText = ""
     @State private var songLocationRequest: SongLibraryLocationRequest?
     /// 等「有声」一栏的详情栈建好后要压进去的书; 详情容器取走后清空。
     @State private var spokenWordBookRequest: String?
@@ -206,6 +206,9 @@ struct MacContentView: View {
                 LibraryPreparingView()
             }
         }
+        .onAppear {
+            MainWindowOpener.register(openWindow)
+        }
         // Spotlight 送来的挂在最外层:冷启动时主界面还没挂上也接得住,先交给路由记着。
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             MacSystemActivityRouter.shared.handle(activity, route: "swiftui")
@@ -247,7 +250,10 @@ struct MacContentView: View {
             }
 
             HStack(spacing: 0) {
-                if !sidebarCollapsed {
+                if MacMainWindowNavigation.showsSidebar(
+                    sidebarCollapsed: sidebarCollapsed,
+                    isFullScreenNowPlaying: isFullScreenNowPlaying
+                ) {
                     MacSidebar(routeSwitch: routeSwitch, onSelectRoute: requestRoute)
                         .frame(width: preferences.sidebarWidth)
                         // 播放页开着时侧栏底色跟着染上封面颜色, 和播放页接得上。
@@ -307,7 +313,11 @@ struct MacContentView: View {
 
                     MacStateSlot(value: $nowPlayingPresented) { isPresented in
                         if isPresented {
-                            MacNowPlayingView(showsSidebar: !sidebarCollapsed,
+                            MacNowPlayingView(
+                                showsSidebar: MacMainWindowNavigation.showsSidebar(
+                                    sidebarCollapsed: sidebarCollapsed,
+                                    isFullScreenNowPlaying: isFullScreenNowPlaying
+                                ),
                                 onClose: { pmWithAnimation(.panel) { nowPlayingPresented = false } },
                                 isScrapingCurrentSong: isScrapingCurrentSong,
                                 canTranscribeAudio: canTranscribeCurrentSongAudio,
@@ -403,7 +413,10 @@ struct MacContentView: View {
             // 手柄放在整个 HStack 的顶层 overlay,保证跨进正文的右半边不会被
             // MacDetailContainer 里的 NSScrollView / NSClipView 抢走鼠标事件。
             .overlay(alignment: .leading) {
-                if !sidebarCollapsed {
+                if MacMainWindowNavigation.showsSidebar(
+                    sidebarCollapsed: sidebarCollapsed,
+                    isFullScreenNowPlaying: isFullScreenNowPlaying
+                ) {
                     SidebarResizeHandle(preferences: preferences)
                         .frame(width: 10)
                         .frame(maxHeight: .infinity)
@@ -527,10 +540,11 @@ struct MacContentView: View {
     }
 
     private var libraryCommands: some View {
-        windowPresentations.task {
+        windowPresentations.task(id: library.isUsable) {
+            guard library.isUsable else { return }
             restorePersistedRouteIfNeeded()
-            MainWindowOpener.register(openWindow)
-            if library.isUsable && !hasSeenOnboarding && sourcesStore.sources.isEmpty {
+            consumePendingSystemActivityIfNeeded()
+            if !hasSeenOnboarding && sourcesStore.sources.isEmpty {
                 hasSeenOnboarding = true
                 showInitialOnboarding = true
             }
@@ -604,23 +618,15 @@ struct MacContentView: View {
             nowPlayingPresented = false
         }
         // 在 Spotlight 里点开的一项:歌直接放,专辑、艺人、歌单打开详情;「在 Primuse 中搜索」带着字进搜索页。
-        // 收到的时候记在路由上(见 `MacSystemActivityRouter`),主界面这时一定已经挂上。
-        .onChange(of: MacSystemActivityRouter.shared.pending, initial: true) { _, request in
-            guard request != nil, let request = MacSystemActivityRouter.shared.consume() else { return }
-            switch request {
-            case .item(let item):
-                openSpotlightItem(item)
-            case .search(let query):
-                searchText = query
-                selectRoute(.search)
-            }
+        // 收到的时候记在路由上(见 `MacSystemActivityRouter`),曲库可用后立刻消费。
+        .onChange(of: MacSystemActivityRouter.shared.pending, initial: true) { _, _ in
+            consumePendingSystemActivityIfNeeded()
         }
         .background {
-            PMWindowResolver { window in
-                if hostWindow !== window {
-                    hostWindow = window
-                }
-            }
+            PMWindowResolver { syncHostWindow($0) }
+        }
+        .onDisappear {
+            MacMainWindowCommandQueue.shared.detach(window: hostWindow)
         }
         .modifier(MacWindowFullScreenObserver(
             isHostWindow: { $0 === hostWindow },
@@ -652,7 +658,7 @@ struct MacContentView: View {
         }
     }
 
-    private var isFullScreenNowPlaying: Bool {
+    var isFullScreenNowPlaying: Bool {
         isWindowFullScreen && nowPlayingPresented
     }
 
@@ -661,7 +667,7 @@ struct MacContentView: View {
         isFullScreenNowPlaying ? 0 : PMSize.titlebar
     }
 
-    private var fullscreenPlayerEffect: FullscreenPlayerEffect {
+    var fullscreenPlayerEffect: FullscreenPlayerEffect {
         FullscreenPlayerEffect(rawValue: fullscreenPlayerEffectRawValue) ?? .defaultValue
     }
 
@@ -850,11 +856,12 @@ struct MacContentView: View {
         adoptFullScreenLayout(animated: true)
     }
 
-    /// 窗口开始退出全屏。全屏播放进来的,这一刻就换成退出后的样子(不带动画):从资料库进来的
-    /// 收起播放页,不先退回窗口版播放页再让人自己关;侧栏和右侧面板也不等窗口回到原位再滑出来。
+    /// 窗口开始退出全屏。原生全屏播放进来的在此时恢复退出后的样子；MV 或沉浸舞台退出时
+    /// 等 `didExitFullScreen` 与舞台同步收尾，避免过渡期间提前露出标题栏/侧栏/底栏。
     private func windowWillExitFullScreen() {
         fullScreenPlayerEntryRequestedAt = nil
         guard let point = fullScreenPlayerReturnPoint else { return }
+        guard !defersFullScreenExitShellRestoreUntilDidExit else { return }
         fullScreenPlayerReturnPoint = nil
         withoutAnimation {
             restore(from: point)
@@ -864,8 +871,15 @@ struct MacContentView: View {
 
     private func windowDidExitFullScreen() {
         fullScreenPlayerEntryRequestedAt = nil
-        fullScreenPlayerReturnPoint = nil
-        adoptWindowedLayout(animated: true)
+        if let point = fullScreenPlayerReturnPoint {
+            fullScreenPlayerReturnPoint = nil
+            withoutAnimation {
+                restore(from: point)
+                adoptWindowedLayout(animated: false)
+            }
+            return
+        }
+        adoptWindowedLayout(animated: !nowPlayingPresented)
     }
 
     /// 正在为当前这首刮削（含 Apple Music 歌曲换成资料库那一行的那一小段）：按钮转圈、不能再点。
@@ -990,33 +1004,9 @@ struct MacContentView: View {
         applyRoute(route, recordsHistory: recordsHistory)
     }
 
-    private func openSpotlightItem(_ item: SpotlightItem) {
-        switch item {
-        case .song(let id):
-            // 命中歌 + 整库剩下的拼起来当队列,跟 iOS 与 Siri 同款;只交 ID。
-            // 目录可读时由目录确认这首还在可见曲库里、整库那一段(全部可见内容)也在目录里拼;
-            // 否则照旧查内存模型。
-            let request = CatalogLibraryQueueRequest(
-                leadingIDs: [id], kinds: nil, excludedIDs: [id], requiresFirstLeadingSong: true, startsAtChosenSong: true
-            )
-            Task {
-                _ = await player.playLibraryFromCatalog(request, caller: "Spotlight")
-            }
-        case .album(let id):
-            guard let album = library.visibleAlbum(id: id) else { return }
-            NotificationCenter.default.post(name: .primuseDetailOpenAlbum, object: album)
-        case .artist(let id):
-            guard let artist = library.visibleArtist(id: id) else { return }
-            NotificationCenter.default.post(name: .primuseDetailOpenArtist, object: artist)
-        case .playlist(let id):
-            guard let playlist = library.playlists.first(where: { $0.id == id }) else { return }
-            selectRoute(.playlist(playlist))
-        }
-    }
-
     /// 代码里换页(通知、「在资料库中显示」、恢复上次的页)。一步换完: 有的调用方在换页前
     /// 放了要交给新页的请求(定位到某首歌), 旧页多活一轮会先把它取走。
-    private func selectRoute(_ route: MacRoute, recordsHistory: Bool = true) {
+    func selectRoute(_ route: MacRoute, recordsHistory: Bool = true) {
         if route == .home { homeModel.diagnostics.navigationRequested() }
         #if DEBUG
         MacRouteTiming.begin(route)
@@ -1095,7 +1085,7 @@ struct MacContentView: View {
     }
 
     private func restorePersistedRouteIfNeeded() {
-        guard !didRestorePersistedRoute else { return }
+        guard library.isUsable, !didRestorePersistedRoute else { return }
         didRestorePersistedRoute = true
         let target = MacPersistedRouteCodec.resolvedLaunchRoute(library: library, sourcesStore: sourcesStore)
         guard target != routeSwitch.shown || target != routeSwitch.requested else { return }
@@ -1498,32 +1488,6 @@ private struct MacPlaybackStartPresenter: View {
                 openPlayer()
             }
         }
-    }
-}
-
-/// 菜单栏「工具」与「显示」里的几条命令发来的通知。单独成一个修饰器, 主容器那条长修饰链
-/// 再加 onReceive 会超出类型检查的时间上限。
-private struct MacPanelCommandReceiver: ViewModifier {
-    let onOpenTool: (MacTool) -> Void
-    let onToggleRecommendations: () -> Void
-    let onOpenListeningStats: () -> Void
-    let onFocusSearch: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .onReceive(NotificationCenter.default.publisher(for: .primuseOpenMacTool)) { note in
-                guard let tool = (note.object as? String).flatMap(MacTool.init(rawValue:)) else { return }
-                onOpenTool(tool)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .primuseToggleRecommendationsPanel)) { _ in
-                onToggleRecommendations()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .primuseOpenListeningStats)) { _ in
-                onOpenListeningStats()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .primuseFocusSearch)) { _ in
-                onFocusSearch()
-            }
     }
 }
 
