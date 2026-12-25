@@ -230,10 +230,11 @@ extension LibrarySnapshotSync {
 
             let effectivePageSize = max(1, pageSize)
             let catalogForPreserved: LibraryCatalog?
-            if !preservingSourceIDs.isEmpty,
-               let preservingCatalogURL,
-               FileManager.default.fileExists(atPath: preservingCatalogURL.path) {
-                catalogForPreserved = try? LibraryCatalog(path: preservingCatalogURL.path)
+            if !preservingSourceIDs.isEmpty, let preservingCatalogURL {
+                guard FileManager.default.fileExists(atPath: preservingCatalogURL.path) else {
+                    return nil
+                }
+                catalogForPreserved = try LibraryCatalog(path: preservingCatalogURL.path)
             } else {
                 catalogForPreserved = nil
             }

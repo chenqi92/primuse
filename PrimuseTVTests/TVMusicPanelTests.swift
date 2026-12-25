@@ -476,6 +476,7 @@ final class TVMusicPanelTests: XCTestCase {
         }
         store.queue = ["panel-2", "panel-3"]
         let before = store.queueSongIDs
+        await store.prepareRatingPlaylists()
         let index = TVPlaylistIndex(ordered: store.normalPlaylists, rated: store.ratingPlaylists, ratingsEnabled: true)
         XCTAssertEqual(index.ratings.map(\.count), [1, 2, 3])
         XCTAssertEqual(store.playlistTrackIDs(index.liked), ["panel-5"])
@@ -527,6 +528,7 @@ final class TVMusicPanelTests: XCTestCase {
         }
         #endif
         library.updateLibraryReview(for: .song(songs[1].id), rating: 2, comment: "")
+        await store.prepareRatingPlaylists()
         XCTAssertEqual(store.playlistTrackIDs(index.ratings[1]), ["panel-0"])
         XCTAssertEqual(store.queueSongIDs, before)
         store.engine.stop()

@@ -40,8 +40,13 @@ extension TVStore {
 
     var musicVideoSongCount: Int {
         _ = libraryContentRevision
-        if let catalog = caughtUpCatalog, let count = try? catalog.musicVideoRowList().rowids.count {
-            return count
+        let mvRevision = library.musicVideoContentRevision &+ (library.catalogHost?.revisions.songs ?? 0)
+        if let cache = musicVideoBrowse.songIDsCache, cache.revision == mvRevision {
+            return cache.ids.count
+        }
+        if catalogLookups.isReadable {
+            if let count = catalogLookups.musicVideoCount(mvRevision: mvRevision) { return count }
+            return catalogLookups.lastAnswer(.musicVideoCount) ?? 0
         }
         return library.catalogMusicVideoSongs().count
     }
@@ -49,8 +54,8 @@ extension TVStore {
     var totalMusicDuration: TimeInterval {
         _ = libraryContentRevision
         if let duration = catalogLookups.totalMusicDuration() { return duration }
-        if let catalog = caughtUpCatalog, let agg = try? catalog.aggregates(.visibleMusic) {
-            return agg.totalDuration
+        if catalogLookups.isReadable {
+            return catalogLookups.lastAnswer(.totalMusicDuration) ?? 0
         }
         return 0
     }
@@ -114,23 +119,17 @@ extension TVStore {
 
     /// 有 MV 的音乐(独立 MV 与带同名 MV 的歌),新添加的在前。资料库「MV」页列的是筛过的 `shownMusicVideoSongIDs`。
     var musicVideoSongIDs: [String] {
+        _ = libraryContentRevision
         let revision = library.musicVideoContentRevision &+ (library.catalogHost?.revisions.songs ?? 0)
         if let cache = musicVideoBrowse.songIDsCache, cache.revision == revision { return cache.ids }
-        let ids: [String]
-        if let catalog = caughtUpCatalog, let rows = try? catalog.musicVideoRowList().rowids {
-            var pairs: [(id: String, added: Date)] = []
-            for chunk in stride(from: 0, to: rows.count, by: 512) {
-                let slice = Array(rows[chunk..<min(rows.count, chunk + 512)])
-                if let batch = try? catalog.songs(rowids: slice) {
-                    for song in batch where song.hasMusicVideo {
-                        pairs.append((song.id, song.dateAdded))
-                    }
-                }
+        if catalogLookups.isReadable {
+            if let ids = catalogLookups.musicVideoSongIDs(mvRevision: revision) {
+                musicVideoBrowse.songIDsCache = (revision, ids)
+                return ids
             }
-            ids = pairs.sorted { $0.added > $1.added }.map(\.id)
-        } else {
-            ids = library.catalogMusicVideoSongs().sorted { $0.dateAdded > $1.dateAdded }.map(\.id)
+            return catalogLookups.lastAnswer(.musicVideoSongIDs) ?? []
         }
+        let ids = library.catalogMusicVideoSongs().sorted { $0.dateAdded > $1.dateAdded }.map(\.id)
         musicVideoBrowse.songIDsCache = (revision, ids)
         return ids
     }
@@ -189,7 +188,8 @@ extension TVStore {
         return TVArtistList(source: library.catalogArtists(), mapper: TVArtistMapper())
     }
 
-    /// 按需从目录读取可见音乐 ID 列表(只读两列,不常驻整库数组)。
+    #if DEBUG
+    /// 按需从目录读取可见音乐 ID 列表(仅供测试断言,生产代码走 `boundedQueueWindowAround` 或行号分页)。
     var songIDs: [String] {
         _ = libraryContentRevision
         _ = library.catalogHost?.revisions.songs
@@ -203,6 +203,7 @@ extension TVStore {
         }
         return ids
     }
+    #endif
 
     // MARK: - Album, Artist, and Song Browse Walls
 
@@ -230,8 +231,25 @@ extension TVStore {
         let revision = albumBrowseRevision(order)
         let cached = albumBrowseLayoutCache?.order == order ? albumBrowseLayoutCache : nil
         if let cached, cached.revision == revision { return }
-        let albums = order == .liked ? likedLibraryAlbums() : library.catalogAlbums()
         let unknownArtistName = String(localized: "unknown_artist")
+        let albums: [Album]
+        if order == .liked, let reader = readableCatalogReader {
+            let favorites = LibraryFavoritesStore.shared
+            let favRev = favorites.revision
+            let likedOrder = Self.likedOrder(favorites, .album)
+            if let fetched = try? await reader.likedAlbums(
+                likedOrder: likedOrder,
+                unknownArtistName: unknownArtistName
+            ) {
+                likedAlbumsCache = (libraryContentRevision, favRev, fetched)
+                albums = fetched
+            } else {
+                albums = likedLibraryAlbums(favorites)
+            }
+        } else {
+            albums = order == .liked ? likedLibraryAlbums() : library.catalogAlbums()
+        }
+        guard !Task.isCancelled, revision == albumBrowseRevision(order) else { return }
         let startedAt = ProcessInfo.processInfo.systemUptime
         let result = await Task.detached(priority: .userInitiated) {
             let fingerprint = LibraryAlbumBrowseLayoutBuilder.fingerprint(albums: albums)
@@ -292,97 +310,6 @@ extension TVStore {
         case .liked:
             return albums &+ LibraryFavoritesStore.shared.revision
         }
-    }
-
-    /// 资料库「只看喜欢」的专辑墙(`prepareAlbumBrowseLayout(.liked)`,排墙要整份)与首页那一排读不了时用:
-    /// 答案还在路上、也没有上一版时同步读。
-    func likedLibraryAlbums(_ favorites: LibraryFavoritesStore = .shared) -> [Album] {
-        let favoritesRevision = favorites.revision
-        if let albums = catalogLookups.likedAlbums(
-            favoritesRevision: favoritesRevision, likedOrder: Self.likedOrder(favorites, .album)
-        ) {
-            return albums
-        }
-        // 新答案还在路上时先给上一版的,不为它同步读整库专辑(没有上一版的冷启动照旧读)。
-        if let albums: [Album] = catalogLookups.answerWhileRefreshing(.likedAlbums, tag: favoritesRevision) {
-            return albums
-        }
-        if let albums = cachedLikedAlbums(favoritesRevision) { return albums }
-        let albums = favorites.likedAlbums(in: library.catalogAlbums())
-        likedAlbumsCache = (libraryContentRevision, favoritesRevision, albums)
-        return albums
-    }
-
-    func cachedLikedAlbums(_ favoritesRevision: Int) -> [Album]? {
-        guard let cache = likedAlbumsCache, cache.library == libraryContentRevision,
-              cache.favorites == favoritesRevision else { return nil }
-        return cache.albums
-    }
-
-    private func likedLibraryArtists(_ mode: ArtistBrowseMode) -> [Artist] {
-        let favorites = LibraryFavoritesStore.shared
-        let favoritesRevision = favorites.revision
-        if mode == .allArtists, let artists = catalogLookups.likedArtists(
-            favoritesRevision: favoritesRevision, likedOrder: Self.likedOrder(favorites, .artist)
-        ) {
-            return artists
-        }
-        if let cache = likedArtistsCache, cache.mode == mode,
-           cache.library == libraryContentRevision, cache.favorites == favoritesRevision {
-            return cache.artists
-        }
-        let artists = favorites.likedArtists(in: browsableArtists(mode))
-        likedArtistsCache = (mode, libraryContentRevision, favoritesRevision, artists)
-        return artists
-    }
-
-    static func likedOrder(_ favorites: LibraryFavoritesStore, _ kind: LibraryFavoriteKind) -> [String: Int] {
-        Dictionary(
-            favorites.ledger.active(kind).enumerated().map { ($0.element.id, $0.offset) },
-            uniquingKeysWith: { first, _ in first }
-        )
-    }
-
-    func likedArtistBrowseLayout(_ mode: ArtistBrowseMode) -> TVBrowseLayout<TVArtistMapper> {
-        _ = libraryContentRevision
-        return TVBrowseLayout(
-            items: TVArtistList(source: likedLibraryArtists(mode), mapper: TVArtistMapper()),
-            sections: []
-        )
-    }
-
-    func browsableArtists(_ mode: ArtistBrowseMode) -> [Artist] {
-        _ = libraryContentRevision
-        guard mode == .albumArtists else { return library.catalogArtists() }
-        guard let catalog = caughtUpCatalog else { return [] }
-        let keeping: Set<String>?
-        if hidesSingleOnlyAlbumArtists,
-           let overrides = LibraryCatalogHost.releaseCategoryOverrides(
-               AlbumReleaseCategoryStore.shared.snapshot, catalog: catalog
-           ) {
-            keeping = try? LibraryFullReleaseArtistFilter(overrides: overrides).artistIDs(catalog: catalog)
-        } else {
-            keeping = nil
-        }
-        guard let browse = try? catalog.albumArtistBrowse(order: .library, keeping: keeping) else { return [] }
-        let slice = browse.keys.prefix(LibraryScale.maxMaterializedRows)
-        guard let byKey = try? catalog.albumArtists(keys: slice, in: browse) else { return [] }
-        return slice.compactMap { byKey[$0] }
-    }
-
-    func browsableArtistCount(_ mode: ArtistBrowseMode) -> Int {
-        _ = libraryContentRevision
-        if mode == .allArtists { return visibleArtistCount }
-        if let layout = artistBrowseLayout(.albumArtists) { return layout.items.count }
-        return browsableArtists(.albumArtists).count
-    }
-
-    func containsBrowsableArtist(id: String, mode: ArtistBrowseMode) -> Bool {
-        if let layout = artistBrowseLayout(mode) {
-            return layout.items.index(ofID: id, near: nil) != nil
-        }
-        if mode == .allArtists { return library.visibleArtist(id: id) != nil }
-        return browsableArtists(.albumArtists).contains { $0.id == id }
     }
 
     func artistBrowseLayout(_ mode: ArtistBrowseMode) -> TVBrowseLayout<TVArtistMapper>? {

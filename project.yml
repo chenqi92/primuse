@@ -1108,6 +1108,7 @@ targets:
       - path: Primuse/Services/Sources/CloudBackedLocalSourceRegistry.swift
       - path: Primuse/Services/Sources/MusicSourceSecurityRevision.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
+      - path: Primuse/Services/Metadata/MetadataAssetStore+CatalogCleanup.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
       - path: Primuse/Services/Metadata/FileMetadataReader+Containers.swift

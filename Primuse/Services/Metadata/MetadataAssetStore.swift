@@ -51,8 +51,8 @@ enum ArtworkStoreLimitSetting {
 actor MetadataAssetStore {
     static let shared = MetadataAssetStore()
 
-    private let artworkDirectory: URL
-    private let lyricsDirectory: URL
+    let artworkDirectory: URL
+    let lyricsDirectory: URL
     private let albumArtworkDirectory: URL
     private let artistArtworkDirectory: URL
     private let customArtworkDirectory: URL
@@ -61,7 +61,7 @@ actor MetadataAssetStore {
     /// 引导文件。50 首同专辑歌从前各存一份 200KB JPEG 共 10MB,现在共用一份。
     private let artworkContentDirectory: URL
     let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    let decoder = JSONDecoder()
     var lyricsMutationReservations: [String: UUID] = [:]
     private let lyricsPreferencesDirectory: URL
     private var lyricsPreferenceNames: Set<String>?
@@ -521,7 +521,7 @@ actor MetadataAssetStore {
         let epoch: String
     }
 
-    private struct ArtworkMirror: Codable {
+    struct ArtworkMirror: Codable {
         var reference: String
         var sourceID: String?
         var cacheID: String
@@ -1914,13 +1914,13 @@ actor MetadataAssetStore {
         catch { plog("Source artwork cleanup deferred: \(error.localizedDescription)") }
     }
 
-    private static func localAssetName(_ reference: String?, extension pathExtension: String) -> String? {
+    static func localAssetName(_ reference: String?, extension pathExtension: String) -> String? {
         guard let reference, !reference.contains("/"), !reference.contains("\\"),
               (reference as NSString).pathExtension == pathExtension else { return nil }
         return reference
     }
 
-    private func collectUnreferencedArtwork(lastWrittenBefore cutoff: Date, pacer: inout CacheCleanupPacer) async throws {
+    func collectUnreferencedArtwork(lastWrittenBefore cutoff: Date, pacer: inout CacheCleanupPacer) async throws {
         let fm = FileManager.default
         var referenced = Set<String>()
         let contents = (try? fm.contentsOfDirectory(at: artworkContentDirectory, includingPropertiesForKeys: nil)) ?? []
@@ -1949,7 +1949,7 @@ actor MetadataAssetStore {
         }
     }
 
-    private func removeCacheAsset(_ url: URL, lastWrittenBefore cutoff: Date) {
+    func removeCacheAsset(_ url: URL, lastWrittenBefore cutoff: Date) {
         contentMutationLock.withLock {
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                   attributes[.type] as? FileAttributeType == .typeRegular,
@@ -2086,7 +2086,7 @@ actor MetadataAssetStore {
         "\(hashedBaseName(for: key)).\(ext)"
     }
 
-    nonisolated private func hashedBaseName(for key: String) -> String {
+    nonisolated func hashedBaseName(for key: String) -> String {
         let digest = SHA256.hash(data: Data(key.utf8))
         let hex = Array("0123456789abcdef".utf8)
         var bytes = [UInt8]()
@@ -2253,7 +2253,7 @@ actor MetadataAssetStore {
             .appendingPathComponent(hashedFileName(for: sourceID, pathExtension: "json"))
     }
 
-    nonisolated private static func modificationDate(of url: URL) -> Date? {
+    nonisolated static func modificationDate(of url: URL) -> Date? {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 

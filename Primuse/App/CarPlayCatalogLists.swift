@@ -1,4 +1,5 @@
 #if os(iOS)
+@preconcurrency import CarPlay
 import Foundation
 import Observation
 import PrimuseKit
@@ -172,14 +173,17 @@ extension CarPlayCatalogLists {
         return shelf
     }
 
-    /// 打开的文件夹这一层的歌(碟号、曲号、标题排好),id 从目录索引取、歌按 id 分段从目录取,在主线程外排。
+    /// 打开的文件夹这一层的歌(碟号、曲号、标题排好),只读紧凑列在主线程外排序并按车机上限有界物化。
     func folderSongs(_ nodeID: LibraryFolderNodeID, in library: MusicLibrary,
                      folders: CarPlayFolderLibrary = .shared) -> [Song]? {
         guard let index = folders.index else { return nil }
         let indexRevision = UInt64(truncatingIfNeeded: folders.revision)
+        let limit = max(1, min(CPListTemplate.maximumItemCount, LibraryScale.maxMaterializedRows))
         return songs(.folderSongs(nodeID), in: library,
                      revisions: { [indexRevision, $0.songs, $0.membership, $0.everything] }) { reader in
-            .songs(try await CarPlayFolderLibrary.catalogSongs(in: nodeID, scope: .direct, index: index, reader: reader))
+            .songs(try await CarPlayFolderLibrary.catalogSongs(
+                in: nodeID, scope: .direct, index: index, reader: reader, limit: limit
+            ))
         }
     }
 

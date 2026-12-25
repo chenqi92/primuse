@@ -185,6 +185,27 @@ final class TVPlayerBackdropResolver {
 }
 
 extension TVPlayerBackdropResolver {
+    /// Drops failure memoization and (when playback is not active) clears the decoded frame
+    /// so background memory trim and memory-pressure events reclaim backdrop bitmaps.
+    func releaseMemoryCaches(keepingActiveFrame: Bool) {
+        failedKeys.removeAll(keepingCapacity: false)
+        if !keepingActiveFrame {
+            clear()
+        }
+    }
+
+    /// Clears failure memoization and active album-back frames when a source is deleted or cleared.
+    func invalidateForSources(_ sourceIDs: Set<String>) {
+        guard !sourceIDs.isEmpty else { return }
+        failedKeys = failedKeys.filter { key, _ in
+            !sourceIDs.contains { id in key.contains("|\(id)|") || key.hasPrefix("back|\(id)|") }
+        }
+        if let frame, frame.source == .albumBack,
+           sourceIDs.contains(where: { frame.id.hasPrefix("back|\($0)|") }) {
+            clear()
+        }
+    }
+
     /// 后台取图（读盘、取图、缩放、模糊）并估亮度，两样一起存进内存缓存，好了再换上。
     /// 估亮度只把图画进 16×16 的小图取 70 分位，不重新解码。
     private func startLoading(
@@ -324,6 +345,17 @@ enum TVAlbumBackArtwork {
     private nonisolated static let maximumBytes: Int64 = 40 * 1024 * 1024
     private nonisolated static let maxPixel = PlayerBackdropPixelPolicy.televisionPixel
     private static var listings: [String: [File]] = [:]
+
+    static func clearMemoryCaches() {
+        listings.removeAll(keepingCapacity: false)
+    }
+
+    static func invalidate(sourceIDs: Set<String>) {
+        guard !sourceIDs.isEmpty else { return }
+        listings = listings.filter { key, _ in
+            !sourceIDs.contains { key.hasPrefix($0 + "|") }
+        }
+    }
 
     static func directoryKey(for song: Song) -> String {
         "\(song.sourceID)|\((song.filePath as NSString).deletingLastPathComponent)"
@@ -526,6 +558,22 @@ extension TVAlbumBackdropCache {
         var keys = Set(usage.map(\.id))
         if let prefetchDirectory { keys.insert(prefetchDirectory) }
         for key in keys { await clearCollection(key) }
+    }
+
+    func clearCollections(forSourceIDs sourceIDs: Set<String>) async {
+        guard !sourceIDs.isEmpty else { return }
+        let matchingTaskKeys = tasks.keys.filter { key in sourceIDs.contains { key.hasPrefix($0 + "|") } }
+        for key in matchingTaskKeys {
+            tasks.removeValue(forKey: key)?.cancel()
+            taskIDs[key] = nil
+            syncing.remove(key)
+        }
+        lastAttempts = lastAttempts.filter { key, _ in !sourceIDs.contains { key.hasPrefix($0 + "|") } }
+        await reloadUsage()
+        let matchingKeys = usage.map(\.id).filter { key in sourceIDs.contains { key.hasPrefix($0 + "|") } }
+        for key in matchingKeys {
+            await clearCollection(key)
+        }
     }
 
     private func collection(for song: Song) -> AlbumBackdropCache.Collection {
@@ -739,6 +787,17 @@ enum TVAlbumFolderPictures {
     private nonisolated static let maximumBytes: Int64 = 40 * 1024 * 1024
     private static var listings: [String: Listing] = [:]
 
+    static func clearMemoryCaches() {
+        listings.removeAll(keepingCapacity: false)
+    }
+
+    static func invalidate(sourceIDs: Set<String>) {
+        guard !sourceIDs.isEmpty else { return }
+        listings = listings.filter { key, _ in
+            !sourceIDs.contains { key.hasPrefix($0 + "|") }
+        }
+    }
+
     /// 这首歌的文件夹里的图片;源列不了目录时为空,列失败为 nil。
     static func listing(for song: Song, store: TVStore) async -> Listing? {
         let key = TVAlbumBackArtwork.directoryKey(for: song)
@@ -809,6 +868,17 @@ enum TVAlbumFolderPictures {
 enum TVAlbumDiscArtwork {
     /// 专辑 → 读好的盘面在内存缓存里的键。开盒动画等不及列目录,只用现成的。
     private static var albumFaceKeys: [String: String] = [:]
+
+    static func clearMemoryCaches() {
+        albumFaceKeys.removeAll(keepingCapacity: false)
+    }
+
+    static func invalidate(sourceIDs: Set<String>) {
+        guard !sourceIDs.isEmpty else { return }
+        albumFaceKeys = albumFaceKeys.filter { _, value in
+            !sourceIDs.contains { value.contains("back|\($0)|") }
+        }
+    }
 
     static func cachedFace(forAlbumID albumID: String) -> CGImage? {
         albumFaceKeys[albumID].flatMap { PlayerBackdropMemoryCache.shared.image(forKey: $0) }

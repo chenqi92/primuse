@@ -40,6 +40,10 @@ extension TVCatalogLookups {
         case albumSongIDs(String)
         case likedAlbums
         case likedArtists
+        case likedAlbumArtists(hidesSingleOnly: Bool)
+        case albumArtistCount(hidesSingleOnly: Bool)
+        case musicVideoSongIDs
+        case musicVideoCount
     }
 
     private struct Entry {
@@ -118,6 +122,60 @@ extension TVCatalogLookups {
         })
     }
 
+    /// 喜欢的专辑艺人(完整分批扫描,不截断 5,000 行)。
+    func likedAlbumArtists(
+        hidesSingleOnly: Bool,
+        tag: Int,
+        likedOrder: @autoclosure () -> [String: Int],
+        releaseChoices: @autoclosure () -> AlbumReleaseCategoryStore.Snapshot?
+    ) -> [Artist]? {
+        let unknown = String(localized: "unknown_artist")
+        return value(.likedAlbumArtists(hidesSingleOnly: hidesSingleOnly), tag: tag, makeFetch: {
+            () -> @Sendable (LibraryCatalogReader) async throws -> [Artist] in
+            let order = likedOrder()
+            let choices = hidesSingleOnly ? releaseChoices() : nil
+            return { reader in
+                try await reader.likedAlbumArtists(
+                    likedOrder: order,
+                    unknownArtistName: unknown,
+                    hidesSingleOnly: hidesSingleOnly,
+                    releaseChoices: choices
+                )
+            }
+        })
+    }
+
+    /// 专辑艺人的可见总数(不截断 5,000 行)。
+    func albumArtistCount(
+        hidesSingleOnly: Bool,
+        tag: Int,
+        releaseChoices: @autoclosure () -> AlbumReleaseCategoryStore.Snapshot?
+    ) -> Int? {
+        value(.albumArtistCount(hidesSingleOnly: hidesSingleOnly), tag: tag, makeFetch: {
+            () -> @Sendable (LibraryCatalogReader) async throws -> Int in
+            let choices = hidesSingleOnly ? releaseChoices() : nil
+            return { reader in
+                try await reader.albumArtistCount(hidesSingleOnly: hidesSingleOnly, releaseChoices: choices)
+            }
+        })
+    }
+
+    /// 带 MV 的可见曲目 id(按添加时间降序,主线程外读取)。
+    func musicVideoSongIDs(mvRevision: UInt64) -> [String]? {
+        let tag = Int(truncatingIfNeeded: mvRevision)
+        return value(.musicVideoSongIDs, tag: tag, makeFetch: {
+            { reader in try await reader.musicVideoSongIDsByDateAdded() }
+        })
+    }
+
+    /// 带 MV 的可见曲目数量(主线程外读取)。
+    func musicVideoCount(mvRevision: UInt64) -> Int? {
+        let tag = Int(truncatingIfNeeded: mvRevision)
+        return value(.musicVideoCount, tag: tag, makeFetch: {
+            { reader in try await reader.musicVideoSongCount() }
+        })
+    }
+
     /// 这个答案在新一版目录上的请求已经在路上时,上一版的答案(没有则 nil)。请求没排出去、失败过、
     /// 或目录不可读时给 nil,调用方照旧同步读 —— 「读不出来」不能当成「还在路上」。
     /// `tag`:同一版目录里答案还取决于别的东西时的标签(喜欢的修订号);上一版答案的标签对不上就不给。
@@ -182,9 +240,11 @@ extension TVCatalogLookups {
                 result = nil
             }
             guard let self else { return }
-            if self.inFlight[key] == request { self.inFlight[key] = nil }
+            guard self.inFlight[key] == request else { return }
+            self.inFlight[key] = nil
             guard let result else {
                 self.failed[key] = request
+                self.tokens[key]?.revision &+= 1
                 return
             }
             guard revisions.isReadable, revisions.songs == request.generation else { return }
@@ -230,8 +290,10 @@ extension TVCatalogLookups {
 private extension TVCatalogLookups.Key {
     var keepsPreviousAnswer: Bool {
         switch self {
-        case .likedAlbums, .likedArtists: true
-        default: false
+        case .likedAlbums, .likedArtists, .likedAlbumArtists, .albumArtistCount, .musicVideoSongIDs, .musicVideoCount:
+            true
+        default:
+            false
         }
     }
 
@@ -244,6 +306,10 @@ private extension TVCatalogLookups.Key {
         case .albumSongIDs: "albumSongIDs"
         case .likedAlbums: "likedAlbums"
         case .likedArtists: "likedArtists"
+        case .likedAlbumArtists: "likedAlbumArtists"
+        case .albumArtistCount: "albumArtistCount"
+        case .musicVideoSongIDs: "musicVideoSongIDs"
+        case .musicVideoCount: "musicVideoCount"
         }
     }
 }

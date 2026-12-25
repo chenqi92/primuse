@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import PrimuseKit
 #if os(macOS)
 import AppKit
@@ -358,9 +359,10 @@ actor SongCommentService {
     }
 }
 
-/// 评论头像有界内存缓存（最多 80 张、上限 8 MB），防止长列表滚动闪烁与内存失控。
+/// 评论头像有界内存缓存（最多 80 张、上限 8 MB 解码像素字节），经 ImageIO 下采样解码，防止长列表闪烁与内存失控。
 final class CommentAvatarCache: @unchecked Sendable {
     static let shared = CommentAvatarCache()
+    static let defaultMaxPixelSize = 160
 
     private let cache: NSCache<NSString, CommentAvatarPlatformImage> = {
         let cache = NSCache<NSString, CommentAvatarPlatformImage>()
@@ -369,18 +371,49 @@ final class CommentAvatarCache: @unchecked Sendable {
         return cache
     }()
 
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 8
-        config.urlCache = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 16 * 1024 * 1024)
-        return URLSession(configuration: config)
-    }()
+    private let session: URLSession
+
+    init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.default
+            config.timeoutIntervalForRequest = 8
+            config.urlCache = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 16 * 1024 * 1024)
+            self.session = URLSession(configuration: config)
+        }
+    }
 
     func cachedImage(for urlString: String) -> CommentAvatarPlatformImage? {
         cache.object(forKey: urlString as NSString)
     }
 
-    func loadImage(from urlString: String) async -> CommentAvatarPlatformImage? {
+    nonisolated static func decodeDownsampledAvatar(
+        from data: Data,
+        maxPixelSize: Int = defaultMaxPixelSize
+    ) -> (image: CommentAvatarPlatformImage, byteCost: Int)? {
+        guard !data.isEmpty, maxPixelSize > 0 else { return nil }
+        guard let source = CGImageSourceCreateWithData(
+            data as CFData,
+            [kCGImageSourceShouldCache: false] as CFDictionary
+        ), let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ] as CFDictionary) else {
+            return nil
+        }
+        let byteCost = max(1, cgImage.bytesPerRow * cgImage.height)
+        #if os(macOS)
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        #else
+        let image = UIImage(cgImage: cgImage)
+        #endif
+        return (image, byteCost)
+    }
+
+    func loadImage(from urlString: String, maxPixelSize: Int = defaultMaxPixelSize) async -> CommentAvatarPlatformImage? {
         if let existing = cachedImage(for: urlString) { return existing }
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
@@ -392,9 +425,12 @@ final class CommentAvatarCache: @unchecked Sendable {
                   (200..<300).contains(http.statusCode),
                   data.count <= 2 * 1024 * 1024
             else { return nil }
-            guard let image = CommentAvatarPlatformImage(data: data) else { return nil }
-            cache.setObject(image, forKey: urlString as NSString, cost: data.count)
-            return image
+            let decoded = await Task.detached(priority: .utility) {
+                Self.decodeDownsampledAvatar(from: data, maxPixelSize: maxPixelSize)
+            }.value
+            guard let decoded else { return nil }
+            cache.setObject(decoded.image, forKey: urlString as NSString, cost: decoded.byteCost)
+            return decoded.image
         } catch {
             return nil
         }

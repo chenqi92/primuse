@@ -1001,8 +1001,10 @@ private enum TVScanBatchKind {
 }
 
 struct TVScanResult: Sendable {
-    // crash-pattern: allow library-array-property 单个源一轮走查交回的结果行(剪枝提交后即放掉)
+    // crash-pattern: allow library-array-property 仅单测或显式保留结果时携带行；生产流式扫描传 retainsResultSongs=false 时为空
     let songs: [Song]
+    let listedIdentities: Set<String>
+    let retainedIDMatches: [String: String]
     let enumerationCompleted: Bool
     let metadataCompleted: Bool
     let metadataFailureCount: Int
@@ -1016,6 +1018,30 @@ struct TVScanResult: Sendable {
     /// Songs under it were not listed this time, so this walk cannot vouch for
     /// their removal either; the next full walk lists its parent and can.
     var listingGapObserved = false
+
+    init(
+        songs: [Song],
+        listedIdentities: Set<String>? = nil,
+        retainedIDMatches: [String: String] = [:],
+        enumerationCompleted: Bool,
+        metadataCompleted: Bool,
+        metadataFailureCount: Int,
+        completion: TVScanCompletion,
+        resumeState: SourceScanResumeState,
+        catalogDriftObserved: Bool = false,
+        listingGapObserved: Bool = false
+    ) {
+        self.songs = songs
+        self.listedIdentities = listedIdentities ?? Set(songs.lazy.map(\.id))
+        self.retainedIDMatches = retainedIDMatches
+        self.enumerationCompleted = enumerationCompleted
+        self.metadataCompleted = metadataCompleted
+        self.metadataFailureCount = metadataFailureCount
+        self.completion = completion
+        self.resumeState = resumeState
+        self.catalogDriftObserved = catalogDriftObserved
+        self.listingGapObserved = listingGapObserved
+    }
 
     /// The walk reached the end: its songs may be committed as a finished scan.
     var canCommit: Bool {
@@ -1310,6 +1336,9 @@ extension TVSourceScanner {
         dirs: [String],
         credential: SourceCredential?,
         existingSongs: [Song],
+        existingCatalog: LibraryCatalog? = nil,
+        retainsResultSongs: Bool = true,
+        retainedExclusionKeys: Set<String> = [],
         rereadMetadata: Bool = false,
         defersMetadata: Bool = false,
         scanStartedAt: Date = Date(),
@@ -1323,11 +1352,18 @@ extension TVSourceScanner {
         currentFile = ""
         metadataIssueCount = 0
         needsTwoFactor = false
+        let existingStore = TVScanExistingSongCatalog(
+            sourceID: source.id,
+            catalog: existingCatalog,
+            inlineSongs: existingSongs
+        )
         if Self.serverCatalogTypes.contains(source.type) {
             return await scanServerCatalog(
                 source: source,
                 credential: credential,
-                existingSongs: existingSongs,
+                existingStore: existingStore,
+                retainsResultSongs: retainsResultSongs,
+                retainedExclusionKeys: retainedExclusionKeys,
                 rereadMetadata: rereadMetadata,
                 onSkeletonBatch: onSkeletonBatch
             )
@@ -1337,7 +1373,9 @@ extension TVSourceScanner {
             lister: lister,
             dirs: dirs,
             credential: credential,
-            existingSongs: existingSongs,
+            existingStore: existingStore,
+            retainsResultSongs: retainsResultSongs,
+            retainedExclusionKeys: retainedExclusionKeys,
             rereadMetadata: rereadMetadata,
             defersMetadata: defersMetadata && !rereadMetadata,
             localImportDate: source.type == .local ? ServerSongCatalogMergePolicy.normalizedAddedDate(scanStartedAt) : nil,
@@ -1382,203 +1420,183 @@ extension TVSourceScanner {
     private func scanServerCatalog(
         source: MusicSource,
         credential: SourceCredential?,
-        existingSongs: [Song],
+        existingStore: TVScanExistingSongCatalog,
+        retainsResultSongs: Bool,
+        retainedExclusionKeys: Set<String>,
         rereadMetadata: Bool,
         onSkeletonBatch: @escaping TVScanBatchHandler
     ) async -> TVScanResult {
         catalogDriftObserved = false
-        let (existingByID, existingByLocation, songIDsByServerSongID) = await Task.detached(priority: .utility) {
-            let (byID, byLocation) = Self.scanIndices(existingSongs)
-            // Navidrome 升级后还要按路径里的服务端 ID 接回旧行。
-            let serverIDs = source.type.isSubsonicFamily
-                ? SubsonicSongIdentityCarryPolicy.songIDsByServerSongID(existingSongs) { NavidromeCanonicalIDPolicy.canonicalID($0) }
-                : [:]
-            return (byID, byLocation, serverIDs)
+        let (existingSubsonicIDs, songIDsByServerSongID) = await Task.detached(priority: .utility) {
+            existingStore.subsonicIdentityContext(
+                isSubsonicFamily: source.type.isSubsonicFamily,
+                isCancelled: { Task.isCancelled }
+            )
         }.value
         var songsByID: [String: Song] = [:]
         var songOrder: [String] = []
         var discoveredIDs: Set<String> = []
-        var pendingBatch: [Song] = []
+        var retainedIDMatches: [String: String] = [:]
+        var rawPending: [Song] = []
+        rawPending.reserveCapacity(TVScanPipelinePolicy.publicationBatchSize)
+
+        func noteRetained(_ song: Song) {
+            guard !retainedExclusionKeys.isEmpty else { return }
+            let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) ?? song.filePath
+            if retainedExclusionKeys.contains(key), retainedIDMatches[key] == nil {
+                retainedIDMatches[key] = song.id
+            }
+        }
+
+        func deliverRawPending(ignoringCancellation: Bool) async throws {
+            guard !rawPending.isEmpty else { return }
+            let rawSlice = rawPending
+            rawPending.removeAll(keepingCapacity: true)
+            let reconciled: [Song] = await Task.detached(priority: .utility) {
+                var candidates: [Song] = []
+                candidates.reserveCapacity(rawSlice.count)
+                var lookupIDs: [String] = []
+                var lookupPaths: [String] = []
+                lookupIDs.reserveCapacity(rawSlice.count)
+                lookupPaths.reserveCapacity(rawSlice.count)
+                for rawSong in rawSlice {
+                    var candidate = rawSong
+                    candidate.id = TVScanPipelinePolicy.canonicalSongID(candidate.id)
+                    if let carried = SubsonicSongIdentityCarryPolicy.carriedSongID(
+                        for: candidate,
+                        isExistingSongID: { existingSubsonicIDs.contains(TVScanPipelinePolicy.canonicalSongID($0)) },
+                        songIDsByServerSongID: songIDsByServerSongID
+                    ) {
+                        candidate.id = TVScanPipelinePolicy.canonicalSongID(carried)
+                    }
+                    candidates.append(candidate)
+                    lookupIDs.append(candidate.id)
+                    lookupPaths.append(candidate.filePath)
+                }
+                let (byID, byLocation) = existingStore.lookupBatch(ids: lookupIDs, filePaths: lookupPaths)
+                return candidates.map { candidate in
+                    let existing = existingStore.existingMatch(for: candidate, batchByID: byID, batchByLocation: byLocation)
+                    return rereadMetadata
+                        ? Self.rereadServerSong(existing: existing, incoming: candidate)
+                        : TVScanPipelinePolicy.reconciledSkeleton(existing: existing, candidate: candidate)
+                }
+            }.value
+            for song in reconciled {
+                if discoveredIDs.insert(song.id).inserted, retainsResultSongs { songOrder.append(song.id) }
+                if retainsResultSongs { songsByID[song.id] = song }
+                noteRetained(song)
+            }
+            self.indexed = discoveredIDs.count
+            if let last = reconciled.last { self.currentFile = last.title }
+            var batch = reconciled
+            try await flush(&batch, to: onSkeletonBatch, ignoringCancellation: ignoringCancellation)
+        }
 
         let accept: (Song) async throws -> Void = { rawSong in
             try Task.checkCancellation()
-            var candidate = rawSong
-            candidate.id = TVScanPipelinePolicy.canonicalSongID(candidate.id)
-            if let carried = SubsonicSongIdentityCarryPolicy.carriedSongID(
-                for: candidate,
-                isExistingSongID: { existingByID[TVScanPipelinePolicy.canonicalSongID($0)] != nil },
-                songIDsByServerSongID: songIDsByServerSongID
-            ) {
-                candidate.id = TVScanPipelinePolicy.canonicalSongID(carried)
+            rawPending.append(rawSong)
+            self.currentFile = rawSong.title
+            if rawPending.count >= TVScanPipelinePolicy.publicationBatchSize {
+                try await deliverRawPending(ignoringCancellation: false)
             }
-            let existing = (existingByID[candidate.id] ?? existingByLocation[Self.locationKey(candidate)])
-                .map { existingSongs[$0] }
-            let song = rereadMetadata
-                ? Self.rereadServerSong(existing: existing, incoming: candidate)
-                : TVScanPipelinePolicy.reconciledSkeleton(existing: existing, candidate: candidate)
-            if discoveredIDs.insert(song.id).inserted {
-                songOrder.append(song.id)
-            }
-            songsByID[song.id] = song
-            pendingBatch.append(song)
-            self.indexed = discoveredIDs.count
-            self.currentFile = song.title
-            if pendingBatch.count >= TVScanPipelinePolicy.publicationBatchSize {
-                let batch = Array(
-                    pendingBatch.prefix(TVScanPipelinePolicy.publicationBatchSize)
-                )
-                do {
-                    try await onSkeletonBatch(batch)
-                    pendingBatch.removeFirst(batch.count)
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    throw TVScanPipelineError.skeletonDelivery(
-                        error.localizedDescription
-                    )
-                }
-            }
+        }
+
+        func makeResult(
+            enumerationCompleted: Bool,
+            metadataCompleted: Bool,
+            completion: TVScanCompletion,
+            drift: Bool = false
+        ) -> TVScanResult {
+            TVScanResult(
+                songs: retainsResultSongs ? songOrder.compactMap { songsByID[$0] } : [],
+                listedIdentities: discoveredIDs,
+                retainedIDMatches: retainedIDMatches,
+                enumerationCompleted: enumerationCompleted,
+                metadataCompleted: metadataCompleted,
+                metadataFailureCount: 0,
+                completion: completion,
+                resumeState: SourceScanResumeState(pendingDirectories: []),
+                catalogDriftObserved: drift
+            )
         }
 
         do {
             if source.type == .fnMusic {
-                _ = try await withRoutedSource(source) { routedSource in
-                    try await self.scanFnMusic(
-                        source: routedSource,
-                        credential: credential,
-                        onSong: accept
-                    )
+                try await withRoutedSource(source) { routedSource in
+                    try await self.scanFnMusic(source: routedSource, credential: credential, onSong: accept)
                 }
             } else if source.type == .songloft {
-                _ = try await withRoutedSource(source) { routedSource in
+                try await withRoutedSource(source) { routedSource in
                     try await self.scanSongloft(
-                        source: routedSource, credential: credential, existing: existingSongs, reread: rereadMetadata,
-                        keep: { song in
-                            if discoveredIDs.insert(song.id).inserted { songOrder.append(song.id) }
-                            songsByID[song.id] = song
+                        source: routedSource, credential: credential, existing: existingStore, reread: rereadMetadata,
+                        retainsResultSongs: retainsResultSongs,
+                        keepID: { id in _ = discoveredIDs.insert(id) },
+                        keepSong: { song in
+                            if discoveredIDs.insert(song.id).inserted, retainsResultSongs { songOrder.append(song.id) }
+                            if retainsResultSongs { songsByID[song.id] = song }
+                            noteRetained(song)
                         }, onSong: accept
                     )
                 }
             } else if source.type == .audiobookshelf {
-                _ = try await withRoutedSource(source) { routedSource in
+                try await withRoutedSource(source) { routedSource in
                     try await self.scanAudiobookshelf(
-                        source: routedSource, credential: credential, existing: existingSongs, reread: rereadMetadata,
-                        keep: { song in
-                            if discoveredIDs.insert(song.id).inserted { songOrder.append(song.id) }
-                            songsByID[song.id] = song
+                        source: routedSource, credential: credential, existing: existingStore, reread: rereadMetadata,
+                        retainsResultSongs: retainsResultSongs,
+                        keepID: { id in _ = discoveredIDs.insert(id) },
+                        keepSong: { song in
+                            if discoveredIDs.insert(song.id).inserted, retainsResultSongs { songOrder.append(song.id) }
+                            if retainsResultSongs { songsByID[song.id] = song }
+                            noteRetained(song)
                         }, onSong: accept
                     )
                 }
             } else if source.type == .tingReader {
-                _ = try await withRoutedSource(source) { routedSource in
+                try await withRoutedSource(source) { routedSource in
                     try await self.scanTingReader(source: routedSource, credential: credential, onSong: accept)
                 }
             } else if source.type == .synologyAudioStation {
-                _ = try await withRoutedSource(source) { routedSource in
-                    try await self.scanSynologyAudioStation(
-                        source: routedSource,
-                        credential: credential,
-                        onSong: accept
-                    )
+                try await withRoutedSource(source) { routedSource in
+                    try await self.scanSynologyAudioStation(source: routedSource, credential: credential, onSong: accept)
                 }
             } else if source.type == .jellyfin || source.type == .emby || source.type == .plex {
-                _ = try await withRoutedSource(source) { routedSource in
-                    try await self.scanMediaServer(
-                        source: routedSource,
-                        credential: credential,
-                        onSong: accept
-                    )
+                try await withRoutedSource(source) { routedSource in
+                    try await self.scanMediaServer(source: routedSource, credential: credential, onSong: accept)
                 }
             } else if source.type.isSubsonicFamily {
-                _ = try await withRoutedSource(source) { routedSource in
-                    try await self.scanSubsonic(
-                        source: routedSource,
-                        credential: credential,
-                        onSong: accept
-                    )
+                try await withRoutedSource(source) { routedSource in
+                    try await self.scanSubsonic(source: routedSource, credential: credential, onSong: accept)
                 }
             } else {
-                _ = try await withRoutedSource(source) { routedSource in
-                    try await self.scanDaoLiYu(
-                        source: routedSource,
-                        credential: credential,
-                        onSong: accept
-                    )
+                try await withRoutedSource(source) { routedSource in
+                    try await self.scanDaoLiYu(source: routedSource, credential: credential, onSong: accept)
                 }
             }
             try Task.checkCancellation()
-            try await flush(
-                &pendingBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: false
-            )
+            try await deliverRawPending(ignoringCancellation: false)
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: true,
-                metadataCompleted: true,
-                metadataFailureCount: 0,
-                completion: .completed,
-                resumeState: SourceScanResumeState(pendingDirectories: []),
-                catalogDriftObserved: catalogDriftObserved
-            )
+            return makeResult(enumerationCompleted: true, metadataCompleted: true, completion: .completed, drift: catalogDriftObserved)
         } catch is CancellationError {
-            try? await flush(
-                &pendingBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: true
-            )
+            try? await deliverRawPending(ignoringCancellation: true)
             phase = .idle
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: 0,
-                completion: .cancelled,
-                resumeState: SourceScanResumeState(pendingDirectories: [])
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .cancelled)
         } catch let error as TVScanPipelineError {
-            try? await flush(
-                &pendingBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: true
-            )
-            let message = error.message
-            phase = .failed(message)
+            try? await deliverRawPending(ignoringCancellation: true)
+            phase = .failed(error.message)
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: 0,
-                completion: .skeletonDeliveryFailed(message),
-                resumeState: SourceScanResumeState(pendingDirectories: [])
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .skeletonDeliveryFailed(error.message))
         } catch {
-            try? await flush(
-                &pendingBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: true
-            )
-            if let resolveError = error as? StreamResolveError, case .needs2FA = resolveError {
-                needsTwoFactor = true
-            }
+            try? await deliverRawPending(ignoringCancellation: true)
+            if let resolveError = error as? StreamResolveError, case .needs2FA = resolveError { needsTwoFactor = true }
             let message = scanErrorMessage(error)
             phase = .failed(message)
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: 0,
-                completion: .enumerationFailed(message),
-                resumeState: SourceScanResumeState(pendingDirectories: [])
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .enumerationFailed(message))
         }
     }
 
-    static func rereadServerSong(existing: Song?, incoming: Song) -> Song {
+    nonisolated static func rereadServerSong(existing: Song?, incoming: Song) -> Song {
         var song = incoming
         if let existing {
             if !ServerSongCatalogMergePolicy.contentChanged(existing: existing, incoming: incoming) {
@@ -1611,7 +1629,9 @@ extension TVSourceScanner {
         lister: TVDirectoryLister,
         dirs: [String],
         credential: SourceCredential?,
-        existingSongs: [Song],
+        existingStore: TVScanExistingSongCatalog,
+        retainsResultSongs: Bool,
+        retainedExclusionKeys: Set<String>,
         rereadMetadata: Bool,
         defersMetadata: Bool,
         localImportDate: Date?,
@@ -1620,12 +1640,6 @@ extension TVSourceScanner {
         onSkeletonBatch: @escaping TVScanBatchHandler,
         onMetadataBatch: @escaping TVScanBatchHandler
     ) async -> TVScanResult {
-        let (existingByID, existingByLocation, existingCueSongsByPath, systemFolderSongs) = await Task.detached(priority: .utility) {
-            let (byID, byLocation) = Self.scanIndices(existingSongs)
-            let cueSongs = Dictionary(grouping: existingSongs.filter { $0.sourceID == source.id && $0.isCueTrack }, by: \.filePath)
-            let systemSongs = ScanSystemFolderPolicy.songsBySystemFolder(existingSongs, folders: TVNFSPathPolicy.systemFolders(enclosing:))
-            return (byID, byLocation, cueSongs, systemSongs)
-        }.value
         await (lister as? TVConnectorLister)?.beginScan(sourceID: source.id, roots: dirs, deep: rereadMetadata)
         var state: SourceScanResumeState
         let isResuming = suppliedResumeState?.isUsable == true
@@ -1649,6 +1663,7 @@ extension TVSourceScanner {
         var songsByID: [String: Song] = [:]
         var songOrder: [String] = []
         var discoveredIDs = state.encounteredSongIDs
+        var retainedIDMatches: [String: String] = [:]
         var pendingSkeletonBatch: [Song] = []
         var skippedMissingDirectory = false
         var listingRetries = ScanDirectoryRetryLedger()
@@ -1658,28 +1673,164 @@ extension TVSourceScanner {
         let readerPool = TVMetadataReaderPool(source: source, credential: credential, rereadMetadata: rereadMetadata)
         let cueSheetCache = CueSheetScanCache(directory: CueSheetScanCache.directory(sourceID: source.id))
         var coverRevisions = CoverRevisionPass(sourceID: source.id)
-        // 分碟子文件夹 → 上一层专辑文件夹的封面图(没有封面也记下)。
         var discFolderParentCovers: [String: TVDirEntry?] = [:]
-        // 读标签也在这次扫描里做完,在屏封面等新图存好再重读。
+        var metadataFailureCount = 0
         defer { Self.finishCoverRevisions(coverRevisions) }
 
-        // A resumed walk already published completed directories. Seed the
-        // final authoritative result without emitting the same skeletons again.
-        if isResuming {
-            for id in discoveredIDs.sorted() {
-                guard let index = existingByID[id] else { continue }
-                var song = existingSongs[index]
+        func noteRetained(_ song: Song) {
+            guard !retainedExclusionKeys.isEmpty else { return }
+            let key = SongLocalRemovalPolicy.segmentExclusionKey(for: song) ?? song.filePath
+            if retainedExclusionKeys.contains(key), retainedIDMatches[key] == nil {
+                retainedIDMatches[key] = song.id
+            }
+        }
+
+        func makeResult(
+            enumerationCompleted: Bool,
+            metadataCompleted: Bool,
+            completion: TVScanCompletion,
+            listingGap: Bool = false
+        ) -> TVScanResult {
+            TVScanResult(
+                songs: retainsResultSongs ? songOrder.compactMap { songsByID[$0] } : [],
+                listedIdentities: discoveredIDs,
+                retainedIDMatches: retainedIDMatches,
+                enumerationCompleted: enumerationCompleted,
+                metadataCompleted: metadataCompleted,
+                metadataFailureCount: metadataFailureCount,
+                completion: completion,
+                resumeState: state,
+                listingGapObserved: listingGap
+            )
+        }
+
+        // A resumed walk already published completed directories. Seed only when needed.
+        if isResuming, retainsResultSongs || !defersMetadata {
+            let resumedIDs = discoveredIDs.sorted()
+            let resumedSongs = await Task.detached(priority: .utility) { existingStore.songs(ids: resumedIDs) }.value
+            for var song in resumedSongs {
                 song.id = TVScanPipelinePolicy.canonicalSongID(song.id)
-                songsByID[song.id] = song
-                songOrder.append(song.id)
-                if !defersMetadata {
-                    items.append(ScanItem(
-                    song: song,
-                    candidate: song,
-                    existing: song,
-                    sidecars: SidecarDirectoryIndex<TVDirEntry>([])
-                    ))
+                if retainsResultSongs {
+                    songsByID[song.id] = song
+                    songOrder.append(song.id)
                 }
+                noteRetained(song)
+                if !defersMetadata {
+                    items.append(ScanItem(song: song, candidate: song, existing: song, sidecars: SidecarDirectoryIndex<TVDirEntry>([])))
+                }
+            }
+        }
+
+        func enrichMetadataItems(_ metadataItems: [ScanItem]) async throws {
+            guard !metadataItems.isEmpty else { return }
+            var pendingMetadataBatch: [Song] = []
+            let scheduler = MetadataReadScheduler<Int, TVMetadataEnrichmentResult>()
+            metadataScheduler = scheduler
+            _ = readingEnvironment(source.type == .local)
+            let observers = [ProcessInfo.thermalStateDidChangeNotification,
+                             UserDefaults.didChangeNotification,
+                             UIApplication.didEnterBackgroundNotification,
+                             UIApplication.didBecomeActiveNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                    Task { @MainActor in scheduler.configurationChanged() }
+                }
+            }
+            defer {
+                observers.forEach { NotificationCenter.default.removeObserver($0) }
+                if metadataScheduler === scheduler { metadataScheduler = nil }
+            }
+            var deliveryError: (any Error)?
+            var recentProcessingDuration: TimeInterval?
+            let metadataLimits: @MainActor () -> MetadataBackfillExecutionLimits = { [self] in
+                MetadataBackfillExecutionPolicy.limits(
+                    for: UIApplication.shared.applicationState == .background ? .background : .standard,
+                    preference: readingMode().resolvedForExplicitWork,
+                    environment: readingEnvironment(source.type == .local),
+                    recentProcessingDuration: recentProcessingDuration
+                )
+            }
+            _ = await readerPool.takeReadStatistics()
+            scanReadWindow = TVScanReadStatistics()
+            scanReadWindowStartedAt = ProcessInfo.processInfo.systemUptime
+            do {
+                let cancelled = await scheduler.run(
+                    items: Array(metadataItems.indices),
+                    limits: metadataLimits,
+                    shouldContinue: { deliveryError == nil },
+                    fastPath: { [self] position in
+                        let item = metadataItems[position]
+                        guard !rereadMetadata, TVScanPipelinePolicy.canReuseMetadata(
+                            existing: item.existing, candidate: item.candidate
+                        ), let existing = item.existing,
+                           await metadataInspections.isCurrent(
+                            existing, or: item.song, sidecars: item.sidecars
+                           ) else { return nil }
+                        var reused = item.song
+                        reused.coverArtFileName = existing.coverArtFileName
+                        reused.lyricsFileName = existing.lyricsFileName
+                        scanReadWindow.recordSong(seconds: 0, reused: true)
+                        return TVMetadataEnrichmentResult(song: reused, status: .enriched,
+                                                          errorDescription: nil, inspectionComplete: true)
+                    },
+                    read: { [self] position in
+                        let item = metadataItems[position]
+                        let startedAt = ProcessInfo.processInfo.systemUptime
+                        let cpuBefore = Self.processCPUTime()
+                        var readSong = item.song
+                        if item.candidate.isCueTrack, let hinted = item.candidate.lyricsFileName {
+                            readSong.lyricsFileName = hinted
+                        }
+                        let result = await readMetadata(readSong, item.sidecars, readerPool)
+                        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+                        let cost = MetadataBackfillExecutionPolicy.processingDuration(
+                            cpuTimeBefore: cpuBefore, cpuTimeAfter: Self.processCPUTime(),
+                            fallback: elapsed, concurrentReads: max(1, scheduler.inFlightCount)
+                        )
+                        recentProcessingDuration = recentProcessingDuration.map { max(cost, $0 * 0.8 + cost * 0.2) } ?? cost
+                        scanReadWindow.recordSong(seconds: elapsed, reused: false)
+                        return result
+                    }
+                ) { [self] position, result in
+                    switch result.status {
+                    case .enriched:
+                        if !result.inspectionComplete { metadataFailureCount += 1 }
+                        await metadataInspections.record(
+                            result.song, sidecars: metadataItems[position].sidecars, complete: result.inspectionComplete
+                        )
+                        if retainsResultSongs { songsByID[result.song.id] = result.song }
+                        pendingMetadataBatch.append(result.song)
+                    case .failed, .timedOut:
+                        metadataFailureCount += 1
+                    case .cancelled:
+                        deliveryError = CancellationError()
+                        return
+                    }
+                    metadataIssueCount = metadataFailureCount
+                    currentFile = result.song.filePath
+                    if scanReadWindow.songs >= 100 {
+                        await logScanReadWindow(readerPool, limits: metadataLimits(), final: false)
+                    }
+                    if pendingMetadataBatch.count >= TVScanPipelinePolicy.publicationBatchSize {
+                        let batch = Array(pendingMetadataBatch.prefix(TVScanPipelinePolicy.publicationBatchSize))
+                        do {
+                            try await onMetadataBatch(batch)
+                            pendingMetadataBatch.removeFirst(batch.count)
+                        } catch is CancellationError {
+                            deliveryError = CancellationError()
+                        } catch {
+                            deliveryError = TVScanPipelineError.metadataDelivery(error.localizedDescription)
+                        }
+                    }
+                }
+                await metadataInspections.flush()
+                await logScanReadWindow(readerPool, limits: metadataLimits(), final: true)
+                if let deliveryError { throw deliveryError }
+                if cancelled { throw CancellationError() }
+                try Task.checkCancellation()
+                try await flush(&pendingMetadataBatch, to: onMetadataBatch, ignoringCancellation: false, kind: .metadata)
+            } catch {
+                try? await flush(&pendingMetadataBatch, to: onMetadataBatch, ignoringCancellation: true, kind: .metadata)
+                throw error
             }
         }
 
@@ -1749,11 +1900,18 @@ extension TVSourceScanner {
 
                 for entry in entries where entry.isDir {
                     if ScanSystemFolderPolicy.skips(folderName: entry.name) {
-                        let kept = ScanSystemFolderPolicy.songsToKeep(
-                            systemFolderSongs[entry.path] ?? [], seen: &discoveredIDs, canonicalID: TVScanPipelinePolicy.canonicalSongID)
-                        for song in kept { songsByID[song.id] = song }
-                        songOrder += kept.map(\.id)
-                        Self.recordIndexedItem(entry, parentPath: work.path, songIDs: kept.map(\.id), sidecarFingerprint: nil, seenEpoch: 1, in: &state.index)
+                        if retainsResultSongs {
+                            let found = await Task.detached(priority: .utility) { existingStore.systemFolderSongs(folderPath: entry.path) }.value
+                            let kept = ScanSystemFolderPolicy.songsToKeep(
+                                found, seen: &discoveredIDs, canonicalID: TVScanPipelinePolicy.canonicalSongID)
+                            for song in kept { songsByID[song.id] = song }
+                            songOrder += kept.map(\.id)
+                            Self.recordIndexedItem(entry, parentPath: work.path, songIDs: kept.map(\.id), sidecarFingerprint: nil, seenEpoch: 1, in: &state.index)
+                        } else {
+                            let foundIDs = await Task.detached(priority: .utility) { existingStore.systemFolderSongIDs(folderPath: entry.path) }.value
+                            let keptIDs = foundIDs.filter { discoveredIDs.insert($0).inserted }
+                            Self.recordIndexedItem(entry, parentPath: work.path, songIDs: keptIDs, sidecarFingerprint: nil, seenEpoch: 1, in: &state.index)
+                        }
                         continue
                     }
                     Self.recordIndexedItem(
@@ -1773,6 +1931,17 @@ extension TVSourceScanner {
                 }
 
                 let files = entries.filter { !$0.isDir }
+                let needsCueFallbackPaths = files.compactMap { entry -> String? in
+                    let ext = (entry.name as NSString).pathExtension.lowercased()
+                    return (ext == "iso" || cueLoad.failureMessage != nil) ? entry.path : nil
+                }
+                let dirCueSongsByPath: [String: [Song]] = needsCueFallbackPaths.isEmpty
+                    ? [:]
+                    : await Task.detached(priority: .utility) { existingStore.cueSongs(forFilePaths: needsCueFallbackPaths) }.value
+                let dirLookupPaths = files.map(\.path)
+                let (dirExistingByID, dirExistingByLocation) = dirLookupPaths.isEmpty
+                    ? ([String: Song](), [String: Song]())
+                    : await Task.detached(priority: .utility) { existingStore.lookupBatch(ids: [], filePaths: dirLookupPaths) }.value
                 for entry in files {
                     try Task.checkCancellation()
                     if SourceArtistArtworkCatalog.isSupportedCandidateFileName(entry.name) {
@@ -1795,7 +1964,7 @@ extension TVSourceScanner {
                         } ?? []
                         candidates = TVScanPipelinePolicy.sacdScanCandidates(
                             parsedTracks: parsed,
-                            previousTracks: existingCueSongsByPath[entry.path] ?? [],
+                            previousTracks: dirCueSongsByPath[entry.path] ?? [],
                             readFailed: cueLoad.failedISOPaths.contains(entry.path)
                         )
                     } else if PrimuseConstants.supportedAudioExtensions.contains(ext)
@@ -1813,7 +1982,7 @@ extension TVSourceScanner {
                                 cueImageCount: cueLoad.tracksByAudioPath.count
                             )
                         } else if cueLoad.failureMessage != nil {
-                            let priorCueSongs = existingCueSongsByPath[entry.path] ?? []
+                            let priorCueSongs = dirCueSongsByPath[entry.path] ?? []
                             candidates = priorCueSongs.isEmpty
                                 ? [Self.makeSong(
                                     entry: entry,
@@ -1858,15 +2027,18 @@ extension TVSourceScanner {
                         continue
                     }
 
+                    let unmatchedIDs = candidates.map(\.id).filter { dirExistingByID[$0] == nil }
+                    let extraByID: [String: Song] = unmatchedIDs.isEmpty
+                        ? [:]
+                        : await Task.detached(priority: .utility) { existingStore.lookupBatch(ids: unmatchedIDs, filePaths: []).byID }.value
                     var indexedSongIDs: [String] = []
                     for candidate in candidates {
                         guard discoveredIDs.insert(candidate.id).inserted else {
                             indexedSongIDs.append(candidate.id)
                             continue
                         }
-                        let existing = (existingByID[candidate.id] ?? existingByLocation[Self.locationKey(candidate)])
-                            .map { existingSongs[$0] }
-                        // 手动改过封面的歌读标签时不会重读封面,缓存丢了就补不回来。
+                        let existing = extraByID[candidate.id]
+                            ?? existingStore.existingMatch(for: candidate, batchByID: dirExistingByID, batchByLocation: dirExistingByLocation)
                         if let existing,
                            existing.userMetadataEditedAt == nil,
                            let coverPath = candidate.coverArtFileName,
@@ -1882,45 +2054,37 @@ extension TVSourceScanner {
                         if existing == nil, let localImportDate { song.dateAdded = localImportDate }
                         if !defersMetadata {
                             items.append(ScanItem(
-                            song: song,
-                            candidate: candidate,
-                            existing: existing,
-                            sidecars: sidecars
+                                song: song,
+                                candidate: candidate,
+                                existing: existing,
+                                sidecars: sidecars
                             ))
                         }
-                        songsByID[song.id] = song
-                        songOrder.append(song.id)
+                        if retainsResultSongs {
+                            songsByID[song.id] = song
+                            songOrder.append(song.id)
+                        }
+                        noteRetained(song)
                         state.encounteredSongIDs.insert(song.id)
                         indexedSongIDs.append(song.id)
                         pendingSkeletonBatch.append(song)
                         indexed = discoveredIDs.count
                         currentFile = entry.path
-                        if pendingSkeletonBatch.count
-                            >= TVScanPipelinePolicy.publicationBatchSize {
-                            let batch = Array(
-                                pendingSkeletonBatch.prefix(
-                                    TVScanPipelinePolicy.publicationBatchSize
-                                )
-                            )
+                        if pendingSkeletonBatch.count >= TVScanPipelinePolicy.publicationBatchSize {
+                            let batch = Array(pendingSkeletonBatch.prefix(TVScanPipelinePolicy.publicationBatchSize))
                             do {
                                 try await onSkeletonBatch(batch)
                                 pendingSkeletonBatch.removeFirst(batch.count)
                                 songsSinceCheckpoint += batch.count
-                                if songsSinceCheckpoint >= 200
-                                    || Date().timeIntervalSince(lastCheckpointAt) >= 1.5 {
-                                    try await emitCheckpoint(
-                                        state,
-                                        to: onCheckpoint
-                                    )
+                                if songsSinceCheckpoint >= 200 || Date().timeIntervalSince(lastCheckpointAt) >= 1.5 {
+                                    try await emitCheckpoint(state, to: onCheckpoint)
                                     songsSinceCheckpoint = 0
                                     lastCheckpointAt = Date()
                                 }
                             } catch is CancellationError {
                                 throw CancellationError()
                             } catch {
-                                throw TVScanPipelineError.skeletonDelivery(
-                                    error.localizedDescription
-                                )
+                                throw TVScanPipelineError.skeletonDelivery(error.localizedDescription)
                             }
                         }
                     }
@@ -1968,271 +2132,76 @@ extension TVSourceScanner {
                 try await emitCheckpoint(state, to: onCheckpoint)
                 songsSinceCheckpoint = 0
                 lastCheckpointAt = Date()
+                if !retainsResultSongs, !defersMetadata, items.count >= 512 {
+                    let chunk = items
+                    items.removeAll(keepingCapacity: true)
+                    try await enrichMetadataItems(chunk)
+                }
             }
-            try await flush(
-                &pendingSkeletonBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: false
-            )
+            try await flush(&pendingSkeletonBatch, to: onSkeletonBatch, ignoringCancellation: false)
             try await emitCheckpoint(state, to: onCheckpoint)
         } catch is CancellationError {
-            try? await flush(
-                &pendingSkeletonBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: true
-            )
+            try? await flush(&pendingSkeletonBatch, to: onSkeletonBatch, ignoringCancellation: true)
             await readerPool.closeAll()
             phase = .idle
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: 0,
-                completion: .cancelled,
-                resumeState: state
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .cancelled)
         } catch let error as TVScanPipelineError {
-            try? await flush(
-                &pendingSkeletonBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: true
-            )
+            try? await flush(&pendingSkeletonBatch, to: onSkeletonBatch, ignoringCancellation: true)
             await readerPool.closeAll()
             phase = .failed(error.message)
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: 0,
-                completion: .skeletonDeliveryFailed(error.message),
-                resumeState: state
-            )
+            let completion: TVScanCompletion
+            if case .metadataDelivery(let msg) = error { completion = .metadataDeliveryFailed(msg) }
+            else { completion = .skeletonDeliveryFailed(error.message) }
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: completion)
         } catch {
-            try? await flush(
-                &pendingSkeletonBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: true
-            )
+            try? await flush(&pendingSkeletonBatch, to: onSkeletonBatch, ignoringCancellation: true)
             await readerPool.closeAll()
-            if let resolveError = error as? StreamResolveError, case .needs2FA = resolveError {
-                needsTwoFactor = true
-            }
+            if let resolveError = error as? StreamResolveError, case .needs2FA = resolveError { needsTwoFactor = true }
             let message = scanErrorMessage(error)
             phase = .failed(message)
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: 0,
-                completion: .enumerationFailed(message),
-                resumeState: state
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .enumerationFailed(message))
         }
 
         if defersMetadata {
             await readerPool.closeAll()
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: true,
-                metadataCompleted: false, metadataFailureCount: 0, completion: .completed,
-                resumeState: state, listingGapObserved: skippedMissingDirectory
-            )
+            return makeResult(enumerationCompleted: true, metadataCompleted: false, completion: .completed, listingGap: skippedMissingDirectory)
         }
 
-        var pendingMetadataBatch: [Song] = []
-        var metadataFailureCount = 0
-        let metadataItems = items
-        let scheduler = MetadataReadScheduler<Int, TVMetadataEnrichmentResult>()
-        metadataScheduler = scheduler
-        // Read thermalState before observing it, as required by ProcessInfo.
-        _ = readingEnvironment(source.type == .local)
-        let observers = [ProcessInfo.thermalStateDidChangeNotification,
-                         UserDefaults.didChangeNotification,
-                         UIApplication.didEnterBackgroundNotification,
-                         UIApplication.didBecomeActiveNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
-                Task { @MainActor in scheduler.configurationChanged() }
-            }
-        }
-        defer {
-            observers.forEach { NotificationCenter.default.removeObserver($0) }
-            if metadataScheduler === scheduler { metadataScheduler = nil }
-        }
-        var deliveryError: (any Error)?
-        var recentProcessingDuration: TimeInterval?
-        let metadataLimits: @MainActor () -> MetadataBackfillExecutionLimits = { [self] in
-            MetadataBackfillExecutionPolicy.limits(
-                for: UIApplication.shared.applicationState == .background ? .background : .standard,
-                // 扫描的标签富集是用户刚点下的工作, 不能被"暂停自动读取"停在零并发上。
-                preference: readingMode().resolvedForExplicitWork,
-                environment: readingEnvironment(source.type == .local),
-                recentProcessingDuration: recentProcessingDuration
-            )
-        }
-        // 列目录阶段读 CUE 的请求不算进读标签的窗口。
-        _ = await readerPool.takeReadStatistics()
-        scanReadWindow = TVScanReadStatistics()
-        scanReadWindowStartedAt = ProcessInfo.processInfo.systemUptime
         do {
-            let cancelled = await scheduler.run(
-                items: Array(metadataItems.indices),
-                limits: metadataLimits,
-                shouldContinue: { deliveryError == nil },
-                fastPath: { [self] position in
-                    let item = metadataItems[position]
-                    guard !rereadMetadata, TVScanPipelinePolicy.canReuseMetadata(
-                        existing: item.existing, candidate: item.candidate
-                    ), let existing = item.existing,
-                       await metadataInspections.isCurrent(
-                        existing, or: item.song, sidecars: item.sidecars
-                       ) else { return nil }
-                    var reused = item.song
-                    reused.coverArtFileName = existing.coverArtFileName
-                    reused.lyricsFileName = existing.lyricsFileName
-                    scanReadWindow.recordSong(seconds: 0, reused: true)
-                    return TVMetadataEnrichmentResult(song: reused, status: .enriched,
-                                                      errorDescription: nil, inspectionComplete: true)
-                },
-                read: { [self] position in
-                    let item = metadataItems[position]
-                    let startedAt = ProcessInfo.processInfo.systemUptime
-                    let cpuBefore = Self.processCPUTime()
-                    // 骨架沿用库里已缓存的歌词引用;CUE 分轨按曲目挑中的歌词文件只在这次列目录的候选里,读的时候要交给富集。
-                    var readSong = item.song
-                    if item.candidate.isCueTrack, let hinted = item.candidate.lyricsFileName {
-                        readSong.lyricsFileName = hinted
-                    }
-                    let result = await readMetadata(readSong, item.sidecars, readerPool)
-                    let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
-                    let cost = MetadataBackfillExecutionPolicy.processingDuration(
-                        cpuTimeBefore: cpuBefore, cpuTimeAfter: Self.processCPUTime(),
-                        fallback: elapsed, concurrentReads: max(1, scheduler.inFlightCount)
-                    )
-                    recentProcessingDuration = recentProcessingDuration.map { max(cost, $0 * 0.8 + cost * 0.2) } ?? cost
-                    scanReadWindow.recordSong(seconds: elapsed, reused: false)
-                    return result
-                }
-            ) { [self] position, result in
-                switch result.status {
-                case .enriched:
-                    if !result.inspectionComplete { metadataFailureCount += 1 }
-                    await metadataInspections.record(
-                        result.song, sidecars: metadataItems[position].sidecars, complete: result.inspectionComplete
-                    )
-                    songsByID[result.song.id] = result.song
-                    pendingMetadataBatch.append(result.song)
-                case .failed, .timedOut:
-                    metadataFailureCount += 1
-                case .cancelled:
-                    deliveryError = CancellationError()
-                    return
-                }
-                metadataIssueCount = metadataFailureCount
-                currentFile = result.song.filePath
-                if scanReadWindow.songs >= 100 {
-                    await logScanReadWindow(readerPool, limits: metadataLimits(), final: false)
-                }
-                if pendingMetadataBatch.count >= TVScanPipelinePolicy.publicationBatchSize {
-                    let batch = Array(pendingMetadataBatch.prefix(TVScanPipelinePolicy.publicationBatchSize))
-                    do {
-                        try await onMetadataBatch(batch)
-                        pendingMetadataBatch.removeFirst(batch.count)
-                    } catch is CancellationError {
-                        deliveryError = CancellationError()
-                    } catch {
-                        deliveryError = TVScanPipelineError.metadataDelivery(error.localizedDescription)
-                    }
-                }
-            }
-            // 读完(或被取消)先把检查记录落盘:电视切走后进程很快被挂起,等不到 10 秒的定时器。
-            await metadataInspections.flush()
-            await logScanReadWindow(readerPool, limits: metadataLimits(), final: true)
-            if let deliveryError { throw deliveryError }
-            if cancelled { throw CancellationError() }
-            try Task.checkCancellation()
-            try await flush(
-                &pendingMetadataBatch,
-                to: onMetadataBatch,
-                ignoringCancellation: false,
-                kind: .metadata
-            )
+            try await enrichMetadataItems(items)
+            items.removeAll(keepingCapacity: false)
         } catch is CancellationError {
-            try? await flush(
-                &pendingMetadataBatch,
-                to: onMetadataBatch,
-                ignoringCancellation: true,
-                kind: .metadata
-            )
             await readerPool.closeAll()
             phase = .idle
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: metadataFailureCount,
-                completion: .cancelled,
-                resumeState: state
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .cancelled)
         } catch let error as TVScanPipelineError {
-            try? await flush(
-                &pendingMetadataBatch,
-                to: onMetadataBatch,
-                ignoringCancellation: true,
-                kind: .metadata
-            )
             await readerPool.closeAll()
             phase = .failed(error.message)
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: metadataFailureCount,
-                completion: .metadataDeliveryFailed(error.message),
-                resumeState: state
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .metadataDeliveryFailed(error.message))
         } catch {
-            try? await flush(
-                &pendingMetadataBatch,
-                to: onMetadataBatch,
-                ignoringCancellation: true,
-                kind: .metadata
-            )
             await readerPool.closeAll()
             let message = error.localizedDescription
             phase = .failed(message)
             currentFile = ""
-            return TVScanResult(
-                songs: songOrder.compactMap { songsByID[$0] },
-                enumerationCompleted: false,
-                metadataCompleted: false,
-                metadataFailureCount: metadataFailureCount,
-                completion: .metadataDeliveryFailed(message),
-                resumeState: state
-            )
+            return makeResult(enumerationCompleted: false, metadataCompleted: false, completion: .metadataDeliveryFailed(message))
         }
 
         await readerPool.closeAll()
         currentFile = ""
-        let completion: TVScanCompletion
-        if metadataFailureCount > 0 {
-            completion = .completedWithMetadataFailures(metadataFailureCount)
-        } else {
-            completion = .completed
-        }
-        return TVScanResult(
-            songs: songOrder.compactMap { songsByID[$0] },
+        let completion: TVScanCompletion = metadataFailureCount > 0
+            ? .completedWithMetadataFailures(metadataFailureCount)
+            : .completed
+        return makeResult(
             enumerationCompleted: true,
             metadataCompleted: metadataFailureCount == 0,
-            metadataFailureCount: metadataFailureCount,
             completion: completion,
-            resumeState: state,
-            listingGapObserved: skippedMissingDirectory
+            listingGap: skippedMissingDirectory
         )
     }
 
@@ -2484,13 +2453,13 @@ extension TVSourceScanner {
         source: MusicSource,
         credential: SourceCredential?,
         onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
+    ) async throws {
         let client = fnMusicClient(source: source, credential: credential)
         var page = 1
         var pageSize = FnMusicPagingPolicy.pageSize
         var received = 0
+        var emittedCount = 0
         var walk = CatalogWalkDriftTracker()
-        var songs: [Song] = []
         var cueGroups = FnMusicCueTrackGroups()
         defer { if walk.driftObserved { catalogDriftObserved = true } }
 
@@ -2498,9 +2467,9 @@ extension TVSourceScanner {
             guard let song = track.makeSong(sourceID: source.id) else {
                 throw FnMusicServiceError.invalidResponse(PMString("error.catalog.trackMissingFormat", track.title))
             }
-            songs.append(song)
+            emittedCount += 1
             try await onSong(song)
-            indexed = songs.count
+            indexed = emittedCount
             currentFile = track.title
         }
 
@@ -2549,7 +2518,6 @@ extension TVSourceScanner {
             try Task.checkCancellation()
             try await append(track)
         }
-        return songs
     }
 
 /// Jellyfin / Emby / Plex:直接复用 iOS 那份 `MediaServerSource`(它本来就编进了
@@ -2558,16 +2526,15 @@ extension TVSourceScanner {
         source: MusicSource,
         credential: SourceCredential?,
         onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
+    ) async throws {
         guard let connector = TVServerCatalogConnectorFactory.make(
             source: source,
             credential: credential
         ) else {
             throw TVScanError.unsupported
         }
-        let songs = try await collectCatalog(from: connector, onSong: onSong)
+        try await collectCatalogStreaming(from: connector, onSong: onSong)
         await registerDefaultSpokenWordLibraries(observedBy: connector, sourceID: source.id)
-        return songs
     }
 
     /// 服务端标成有声书的库第一次见到就归到有声(手机上也是扫描收尾时做的);标签经
@@ -2586,17 +2553,16 @@ extension TVSourceScanner {
         source: MusicSource,
         credential: SourceCredential?,
         onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
+    ) async throws {
         guard let connector = TVServerCatalogConnectorFactory.make(
             source: source,
             credential: credential
         ) else {
             throw TVScanError.unsupported
         }
-        let songs = try await collectCatalog(from: connector, onSong: onSong)
+        try await collectCatalogStreaming(from: connector, onSong: onSong)
         // Navidrome 的多库:库名是「有声书」之类的第一次见到默认归有声。
         await registerDefaultSpokenWordLibraries(observedBy: connector, sourceID: source.id)
-        return songs
     }
 
     func collectCatalog(
@@ -2640,38 +2606,34 @@ extension TVSourceScanner {
         source: MusicSource,
         credential: SourceCredential?,
         onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
+    ) async throws {
         let client = SynologyAudioStationClient(
             source: source, credential: credential,
             deviceName: source.deviceId?.isEmpty == false ? SynologyAudioStationStreamResolver.trustedDeviceName : nil
         )
         let catalog = await client.songs()
-        var songs: [Song] = []
         do {
             for try await track in catalog {
                 try Task.checkCancellation()
-                // 认不出格式的条目没法播放,跳过而不是让整轮扫描失败(与 iPhone 端一致)。
                 guard let song = track.makeSong(sourceID: source.id) else { continue }
                 let scanned = ConnectorScannedSong(
                     song: song,
                     displayName: song.title,
                     titleMetadataInspected: track.hasUsableTitle
                 )
-                songs.append(scanned.song)
                 try await onSong(scanned.song)
             }
         } catch {
             throw SynologyAudioStationStreamResolver.streamError(from: error)
         }
         if await client.takeCatalogDriftObservation() { catalogDriftObserved = true }
-        return songs
     }
 
     private func scanDaoLiYu(
         source: MusicSource,
         credential: SourceCredential?,
         onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
+    ) async throws {
         let client = DaoLiYuServiceClient(source: source, credential: credential)
         guard let baseURL = DaoLiYuAPIProtocol.serverBaseURL(
             host: source.host ?? "",
@@ -2682,8 +2644,8 @@ extension TVSourceScanner {
             throw DaoLiYuServiceError.invalidURL
         }
         var skip = 0
+        var emittedCount = 0
         var walk = CatalogWalkDriftTracker()
-        var songs: [Song] = []
         defer { if walk.driftObserved { catalogDriftObserved = true } }
 
         while true {
@@ -2706,9 +2668,9 @@ extension TVSourceScanner {
                 guard let song = track.makeSong(sourceID: source.id, serverBaseURL: baseURL) else {
                     throw DaoLiYuServiceError.invalidResponse(PMString("error.catalog.trackMissingFormat", track.title))
                 }
-                songs.append(song)
+                emittedCount += 1
                 try await onSong(song)
-                indexed = songs.count
+                indexed = emittedCount
                 currentFile = track.title
             }
             skip += page.rawCount
@@ -2719,7 +2681,6 @@ extension TVSourceScanner {
                 break
             }
         }
-        return songs
     }
 
     /// Ting Reader:书目一次取全,再逐本取章节;一章是一首歌。章节列表里带着当前账号每章的位置,
@@ -2728,7 +2689,7 @@ extension TVSourceScanner {
         source: MusicSource,
         credential: SourceCredential?,
         onSong: (Song) async throws -> Void
-    ) async throws -> [Song] {
+    ) async throws {
         let client = TingReaderServiceClient(source: source, credential: credential)
         let excluded = Set(source.excludedServerLibraryIDs)
         let libraryIDs = Set(try await client.libraries().map(\.id).filter { !excluded.contains($0) })
@@ -2737,23 +2698,22 @@ extension TVSourceScanner {
             sourceID: source.id,
             with: Dictionary(books.map { ($0.id, $0.skip) }, uniquingKeysWith: { first, _ in first })
         )
-        var songs: [Song] = []
+        var emittedCount = 0
         var progress: [SpokenWordStore.ServerProgress] = []
         try await TingReaderCatalogWalk.forEachBook(books, client: client) { catalogBook in
             try Task.checkCancellation()
             let bookSongs = await Task.detached(priority: .utility) { catalogBook.makeSongs(sourceID: source.id) }.value
             for (chapter, song) in zip(catalogBook.chapters, bookSongs) {
-                songs.append(song)
+                emittedCount += 1
                 if let p = TingReaderProgressPolicy.progress(for: chapter) {
                     progress.append((song.id, p.position, p.duration, p.isFinished, p.updatedAt))
                 }
                 try await onSong(song)
-                indexed = songs.count
+                indexed = emittedCount
                 currentFile = song.title
             }
         }
         await Self.adoptListeningProgress(progress, service: "Ting Reader")
-        return songs
     }
 
     @MainActor
@@ -3182,13 +3142,6 @@ extension TVSourceScanner {
         return TVSourceErrorText.message(error: error)
     }
 
-    private nonisolated static func scanIndices(_ songs: [Song]) -> ([String: Int], [String: Int]) {
-        let indices = songs.indices
-        let byID = Dictionary(indices.lazy.map { (TVScanPipelinePolicy.canonicalSongID(songs[$0].id), $0) }, uniquingKeysWith: { first, _ in first })
-        let byLocation = Dictionary(indices.lazy.map { (locationKey(songs[$0]), $0) }, uniquingKeysWith: { first, _ in first })
-        return (byID, byLocation)
-    }
-
     nonisolated static func processCPUTime() -> TimeInterval? {
         var usage = rusage()
         guard getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
@@ -3211,11 +3164,6 @@ extension TVSourceScanner {
         }
         state.encounteredSongIDs = Set(state.index.values.flatMap { $0.songIDs })
         return state
-    }
-
-    private nonisolated static func locationKey(_ song: Song) -> String {
-        [song.sourceID, song.filePath, song.cueSheetPath ?? "",
-         song.isCueTrack ? song.trackNumber.map(String.init) ?? "" : ""].joined(separator: "\u{1F}")
     }
 
     private static func recordIndexedItem(

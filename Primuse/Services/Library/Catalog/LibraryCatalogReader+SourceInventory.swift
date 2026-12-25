@@ -88,6 +88,72 @@ extension LibraryCatalogReader {
         }
     }
 
+    /// 专辑艺人的可见总数(不截断 5,000 行,在主线程外查)。
+    func albumArtistCount(
+        hidesSingleOnly: Bool,
+        releaseChoices: AlbumReleaseCategoryStore.Snapshot?
+    ) async throws -> Int {
+        try await read { catalog in
+            var keeping: Set<String>?
+            if hidesSingleOnly, let releaseChoices {
+                guard let overrides = LibraryCatalogHost.releaseCategoryOverrides(releaseChoices, catalog: catalog) else {
+                    return 0
+                }
+                keeping = try LibraryFullReleaseArtistFilter(overrides: overrides).artistIDs(catalog: catalog)
+            }
+            return try catalog.albumArtistBrowse(order: .library, keeping: keeping).keys.count
+        }
+    }
+
+    /// 喜欢的专辑艺人(完整分批扫描全部专辑艺人键,不截断 5,000 行,在主线程外查)。
+    func likedAlbumArtists(
+        likedOrder: [String: Int],
+        unknownArtistName: String,
+        hidesSingleOnly: Bool,
+        releaseChoices: AlbumReleaseCategoryStore.Snapshot?
+    ) async throws -> [Artist] {
+        guard !likedOrder.isEmpty else { return [] }
+        return try await read { catalog in
+            var keeping: Set<String>?
+            if hidesSingleOnly, let releaseChoices {
+                guard let overrides = LibraryCatalogHost.releaseCategoryOverrides(releaseChoices, catalog: catalog) else {
+                    return []
+                }
+                keeping = try LibraryFullReleaseArtistFilter(overrides: overrides).artistIDs(catalog: catalog)
+            }
+            let browse = try catalog.albumArtistBrowse(order: .library, keeping: keeping)
+            var matched: [(artist: Artist, offset: Int)] = []
+            var start = 0
+            while start < browse.keys.count {
+                let end = min(browse.keys.count, start + LibraryScale.maxMaterializedRows)
+                let slice = browse.keys[start..<end]
+                let byKey = try catalog.albumArtists(keys: slice, in: browse)
+                for key in slice {
+                    guard let artist = byKey[key] else { continue }
+                    let favoriteKey = LibraryFavoriteKey.id(
+                        kind: .artist, albumTitle: "", artistName: artist.name,
+                        unknownArtistName: unknownArtistName
+                    )
+                    if let offset = likedOrder[favoriteKey] {
+                        matched.append((artist, offset))
+                    }
+                }
+                start = end
+            }
+            return matched.sorted { $0.offset < $1.offset }.map(\.artist)
+        }
+    }
+
+    /// 带 MV 的可见曲目 id(按添加时间降序,在主线程外只投影轻量列)。
+    func musicVideoSongIDsByDateAdded() async throws -> [String] {
+        try await read { try $0.musicVideoSongIDsByDateAdded() }
+    }
+
+    /// 带 MV 的可见曲目数量(在主线程外查)。
+    func musicVideoSongCount() async throws -> Int {
+        try await read { try $0.musicVideoRowList().rowids.count }
+    }
+
     // MARK: Paths
 
     /// 某源里某个精确路径上的所有歌曲 id(CUE 分轨共用一个文件),库内顺序,含停用源。

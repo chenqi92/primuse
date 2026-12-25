@@ -34,4 +34,20 @@ extension LibraryCatalog {
             ) ?? 0
         }
     }
+
+    /// Returns visible music-video song IDs ordered newest-added first without decoding full `Song` rows.
+    public func musicVideoSongIDsByDateAdded() throws -> [String] {
+        try reader.read { db in
+            let (sql, arguments) = try LibrarySongScope.visibleMusic.whereClause(in: db, filterOnly: true)
+            return try String.fetchAll(
+                db,
+                sql: """
+                    SELECT s.id FROM song s
+                    WHERE \(sql) AND (s.flags & \(LibraryCatalogSongFlags.hasMusicVideo)) != 0
+                    ORDER BY s.dateAdded DESC, +s.rowid
+                    """,
+                arguments: arguments
+            )
+        }
+    }
 }

@@ -8,9 +8,13 @@ struct TVSongloftBaseline {
         private var value = 0
 
         mutating func add(_ song: Song) {
+            add(id: song.id, revision: song.revision)
+        }
+
+        mutating func add(id: String, revision: String?) {
             var hasher = Hasher()
-            hasher.combine(song.id)
-            hasher.combine(song.revision)
+            hasher.combine(id)
+            hasher.combine(revision)
             value &+= hasher.finalize()
             count += 1
         }
@@ -35,18 +39,25 @@ extension TVSourceScanner {
     }
 
     func scanSongloft(
-        source: MusicSource, credential: SourceCredential?, existing: [Song], reread: Bool,
-        keep: (Song) -> Void, onSong: (Song) async throws -> Void
+        source: MusicSource,
+        credential: SourceCredential?,
+        existing: TVScanExistingSongCatalog,
+        reread: Bool,
+        retainsResultSongs: Bool,
+        keepID: (String) -> Void,
+        keepSong: (Song) -> Void,
+        onSong: (Song) async throws -> Void
     ) async throws {
         let client = SongloftServiceClient(source: source, credential: credential)
         let books = try await client.audiobookIndex()
         let start = try await client.catalogSnapshot(books: books.revision)
         if !reread, let baseline = songloftBaselines[source.id],
            Date().timeIntervalSince(baseline.walked) < ServerCatalogIncrementalSyncPolicy.completeWalkInterval,
-           baseline.local.count == existing.count,
+           baseline.local.count == existing.songCount(),
            try await applySongloftChanges(
                 sourceID: source.id, existing: existing, client: client, books: books,
-                from: baseline, through: start, keep: keep, onSong: onSong
+                from: baseline, through: start, retainsResultSongs: retainsResultSongs,
+                keepID: keepID, keepSong: keepSong, onSong: onSong
            ) { return }
 
         let limit = SongloftAPIProtocol.pageSize
@@ -74,17 +85,19 @@ extension TVSourceScanner {
     }
 
     private func applySongloftChanges(
-        sourceID: String, existing: [Song], client: SongloftServiceClient, books: SongloftAudiobookIndex,
-        from old: TVSongloftBaseline, through next: SongloftCatalogSnapshot,
-        keep: (Song) -> Void, onSong: (Song) async throws -> Void
+        sourceID: String,
+        existing: TVScanExistingSongCatalog,
+        client: SongloftServiceClient,
+        books: SongloftAudiobookIndex,
+        from old: TVSongloftBaseline,
+        through next: SongloftCatalogSnapshot,
+        retainsResultSongs: Bool,
+        keepID: (String) -> Void,
+        keepSong: (Song) -> Void,
+        onSong: (Song) async throws -> Void
     ) async throws -> Bool {
         let signature = try await Task.detached(priority: .utility) {
-            var result = TVSongloftBaseline.LocalSignature()
-            for song in existing {
-                try Task.checkCancellation()
-                result.add(song)
-            }
-            return result
+            try existing.songloftSignature(isCancelled: { Task.isCancelled })
         }.value
         guard signature == old.local,
               let changes = try await client.changedTracks(since: old.snapshot, through: next, books: books.revision),
@@ -94,17 +107,51 @@ extension TVSourceScanner {
         var replacements = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         guard replacements.count == songs.count else { return false }
         var local = TVSongloftBaseline.LocalSignature()
-        for (index, prior) in existing.enumerated() {
-            if index.isMultiple(of: 256) {
-                try Task.checkCancellation()
-                await Task.yield()
+        if let catalog = existing.catalog {
+            let rows = try await Task.detached(priority: .utility) { () -> [LibraryCatalogScanIdentityRevision] in
+                var list: [LibraryCatalogScanIdentityRevision] = []
+                try catalog.forEachScanIdentityRevision(sourceID: sourceID) { row in
+                    try Task.checkCancellation()
+                    list.append(row)
+                    return true
+                }
+                return list
+            }.value
+            var keptIDsForHydration: [String] = []
+            for (index, prior) in rows.enumerated() {
+                if index.isMultiple(of: 256) {
+                    try Task.checkCancellation()
+                    await Task.yield()
+                }
+                if let replacement = replacements.removeValue(forKey: prior.id), replacement.revision != prior.revision {
+                    try await onSong(replacement)
+                    local.add(replacement)
+                } else {
+                    keepID(prior.id)
+                    if retainsResultSongs { keptIDsForHydration.append(prior.id) }
+                    local.add(id: prior.id, revision: prior.revision)
+                }
             }
-            if let replacement = replacements.removeValue(forKey: prior.id), replacement.revision != prior.revision {
-                try await onSong(replacement)
-                local.add(replacement)
-            } else {
-                keep(prior)
-                local.add(prior)
+            if retainsResultSongs, !keptIDsForHydration.isEmpty {
+                for start in stride(from: 0, to: keptIDsForHydration.count, by: LibraryScale.importBatchSize) {
+                    let slice = Array(keptIDsForHydration[start..<min(keptIDsForHydration.count, start + LibraryScale.importBatchSize)])
+                    for song in existing.songs(ids: slice) { keepSong(song) }
+                }
+            }
+        } else {
+            for (index, prior) in existing.inlineSongs.enumerated() {
+                if index.isMultiple(of: 256) {
+                    try Task.checkCancellation()
+                    await Task.yield()
+                }
+                if let replacement = replacements.removeValue(forKey: prior.id), replacement.revision != prior.revision {
+                    try await onSong(replacement)
+                    local.add(replacement)
+                } else {
+                    keepID(prior.id)
+                    if retainsResultSongs { keepSong(prior) }
+                    local.add(prior)
+                }
             }
         }
         for song in songs.reversed() where replacements[song.id] != nil {

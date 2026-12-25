@@ -41,6 +41,7 @@ extension CarPlaySceneDelegate {
 
     /// 开始播放,再等一小会儿看有没有真的放起来:放起来了按设置推「正在播放」,没放起来(远端 401、断网)弹提示。
     func presentPlayback(failureTitle: String, start: @escaping @MainActor (AudioPlayerService) async -> Void) {
+        CarPlayFolderLibrary.shared.cancelPendingFolderPlayback()
         let player = AppServices.shared.playerService
         let requestID = UUID()
         nowPlayingPresentationTask?.cancel()
