@@ -1,21 +1,23 @@
 import Foundation
-import AuthenticationServices
 import CryptoKit
 import PrimuseKit
 #if os(iOS)
+import AuthenticationServices
 import UIKit
-#else
+#elseif os(macOS)
 import AppKit
 #endif
 
 /// Handles the complete OAuth 2.0 Authorization Code + PKCE flow for cloud drive sources.
-/// Uses ASWebAuthenticationSession for system-level browser authentication.
+/// Uses ASWebAuthenticationSession on iOS and system-browser callback bridging on macOS.
 @MainActor
-final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProviding {
+final class OAuthService: NSObject {
 
     static let shared = OAuthService()
 
+    #if os(iOS)
     private var currentSession: ASWebAuthenticationSession?
+    #endif
 
     private let tokenSession: URLSession
     private let tokenRequests: OAuthTokenRequests
@@ -541,39 +543,18 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         return URL(string: tokenURL)?.host ?? "unknown"
     }
 
-    // MARK: - ASWebAuthenticationPresentationContextProviding
+}
 
+#if os(iOS)
+extension OAuthService: ASWebAuthenticationPresentationContextProviding {
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         // ASWebAuthenticationSession calls this on main thread, but we need nonisolated for the protocol
         MainActor.assumeIsolated {
-            #if os(iOS)
-            return WebAuthenticationReply.presentationWindow ?? ASPresentationAnchor()
-            #else
-            // macOS: anchor 选取规则（按优先级）——
-            // 1. 正在挂着 sheet 的非 sheet 窗口（OAuth sheet 实际的父窗口，
-            //    比如 "Manage Sources"），这样 ASWebAuth 的浏览器窗口
-            //    会出现在用户当前看到的窗口上方，不会被遮挡；
-            // 2. 任意可见且非 sheet 的可成为 key 的窗口；
-            // 3. mainWindow / keyWindow / 空 anchor 兜底。
-            let windows = NSApplication.shared.windows
-            plog("☁️ OAuth presentationAnchor: windows=\(windows.map { "[\(type(of: $0))|\($0.title)|sheet=\($0.isSheet)|visible=\($0.isVisible)|key=\($0.canBecomeKey)|attachedSheet=\($0.attachedSheet != nil)]" })")
-            if let host = windows.first(where: { $0.isVisible && !$0.isSheet && $0.attachedSheet != nil }) {
-                plog("☁️ OAuth presentationAnchor → host \(type(of: host)) title=\(host.title)")
-                return host
-            }
-            if let parent = windows.first(where: { $0.isVisible && !$0.isSheet && $0.canBecomeKey }) {
-                plog("☁️ OAuth presentationAnchor → \(type(of: parent)) title=\(parent.title)")
-                return parent
-            }
-            let fallback = NSApplication.shared.mainWindow
-                ?? NSApplication.shared.keyWindow
-                ?? ASPresentationAnchor()
-            plog("☁️ OAuth presentationAnchor fallback → \(type(of: fallback))")
-            return fallback
-            #endif
+            WebAuthenticationReply.presentationWindow ?? ASPresentationAnchor()
         }
     }
 }
+#endif
 
 /// 网页登录会话的一次性回执:完成回调与 `start()` 返回 false 都可能来报结果,后到的丢掉。
 final class WebAuthenticationReply: @unchecked Sendable {

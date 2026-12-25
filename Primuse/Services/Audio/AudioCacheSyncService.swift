@@ -315,7 +315,7 @@ private struct AudioCacheSyncNetworkProgress: Sendable {
     let currentItemID: String?
 }
 
-private enum AudioCacheSyncSocketError: Error {
+enum AudioCacheSyncSocketError: Error {
     case connectionFailed
     case connectionClosed
     case invalidFrame
@@ -573,11 +573,12 @@ extension AudioCacheSyncService {
                 self.operation = .idle
                 self.activePeerID = nil
                 self.operationTask = nil
+            } catch is CancellationError {
+                guard self.activeOperationID == operationID else { return }
+                self.operation = .idle; self.activePeerID = nil; self.operationTask = nil
             } catch {
                 guard self.activeOperationID == operationID else { return }
-                self.failCurrentOperation(
-                    CacheSyncLocalization.text("cache_sync_error_connection")
-                )
+                self.failCurrentOperation(CacheSyncLocalization.text("cache_sync_error_connection"))
             }
         }
     }
@@ -1341,7 +1342,10 @@ extension AudioCacheSyncService {
             try await session.sendJSON(
                 AudioCacheSyncWireRequest(action: action, items: manifest.items)
             )
-            let plan = try await session.receiveJSON(AudioCacheSyncWirePlan.self)
+            let plan = try await session.receiveJSON(
+                AudioCacheSyncWirePlan.self,
+                timeout: AudioCacheSyncPolicy.planFrameTimeout
+            )
             return try validated(plan: plan, manifest: manifest)
         } onCancel: {
             socket.cancel()
@@ -1371,7 +1375,10 @@ extension AudioCacheSyncService {
             try await session.sendJSON(
                 AudioCacheSyncWireRequest(action: .transfer, items: manifest.items)
             )
-            let receivedPlan = try await session.receiveJSON(AudioCacheSyncWirePlan.self)
+            let receivedPlan = try await session.receiveJSON(
+                AudioCacheSyncWirePlan.self,
+                timeout: AudioCacheSyncPolicy.planFrameTimeout
+            )
             let wirePlan = try validated(plan: receivedPlan, manifest: manifest)
             let files = manifest.filesByID
             let totalBytes = wirePlan.missingItemIDs.reduce(Int64(0)) { total, id in
@@ -1613,7 +1620,10 @@ extension AudioCacheSyncService {
                     sessionID: hello.sessionID,
                     role: .server
                 )
-                let request = try await session.receiveJSON(AudioCacheSyncWireRequest.self)
+                let request = try await session.receiveJSON(
+                    AudioCacheSyncWireRequest.self,
+                    timeout: AudioCacheSyncPolicy.planFrameTimeout
+                )
                 let incomingPlan = await service.prepareIncomingPlan(request)
                 try await session.sendJSON(incomingPlan.response)
                 guard request.action == .transfer else { return }
@@ -1624,6 +1634,7 @@ extension AudioCacheSyncService {
                 var failed = 0
                 var transferredBytes: Int64 = 0
                 for itemID in incomingPlan.response.missingItemIDs {
+                    try Task.checkCancellation()
                     let header = try await session.receiveJSON(AudioCacheSyncWireFileHeader.self)
                     guard header.itemID == itemID else {
                         throw AudioCacheSyncSocketError.invalidMessage
@@ -1689,16 +1700,10 @@ extension AudioCacheSyncService {
                             AudioCacheSyncWireFileResult(itemID: itemID, succeeded: true)
                         )
                     } catch {
-                        if !installed {
-                            await service.cancelIncomingImport(reservation)
-                        }
+                        if !installed { await service.cancelIncomingImport(reservation) }
                         failed += 1
-                        try? await session.sendJSON(
-                            AudioCacheSyncWireFileResult(itemID: itemID, succeeded: false)
-                        )
-                        if error is AudioCacheSyncSocketError {
-                            throw error
-                        }
+                        if AudioCacheSyncPolicy.shouldAbortReceiveLoop(for: error) { throw error }
+                        try? await session.sendJSON(AudioCacheSyncWireFileResult(itemID: itemID, succeeded: false))
                     }
                 }
 
@@ -1751,15 +1756,16 @@ private final class AudioCacheSyncSecureSession: @unchecked Sendable {
         try await send(JSONEncoder().encode(value))
     }
 
-    func receiveJSON<T: Decodable>(_ type: T.Type) async throws -> T {
+    func receiveJSON<T: Decodable>(
+        _ type: T.Type,
+        timeout: TimeInterval = AudioCacheSyncPolicy.frameIdleTimeout
+    ) async throws -> T {
         let data = try await receive(
-            maximumPlaintextLength: AudioCacheSyncPolicy.maximumControlFrameByteCount
+            maximumPlaintextLength: AudioCacheSyncPolicy.maximumControlFrameByteCount,
+            timeout: timeout
         )
-        do {
-            return try JSONDecoder().decode(type, from: data)
-        } catch {
-            throw AudioCacheSyncSocketError.invalidMessage
-        }
+        do { return try JSONDecoder().decode(type, from: data) }
+        catch { throw AudioCacheSyncSocketError.invalidMessage }
     }
 
     func send(_ plaintext: Data) async throws {
@@ -1785,9 +1791,13 @@ private final class AudioCacheSyncSecureSession: @unchecked Sendable {
         }
     }
 
-    func receive(maximumPlaintextLength: Int) async throws -> Data {
+    func receive(
+        maximumPlaintextLength: Int,
+        timeout: TimeInterval = AudioCacheSyncPolicy.frameIdleTimeout
+    ) async throws -> Data {
         let combined = try await socket.receiveFrame(
-            maximumLength: maximumPlaintextLength + 64
+            maximumLength: maximumPlaintextLength + 64,
+            timeout: timeout
         )
         let sequence = receiveSequence
         receiveSequence &+= 1
@@ -1875,18 +1885,15 @@ private final class AudioCacheSyncSocket: @unchecked Sendable {
         }
     }
 
-    func receiveFrame(maximumLength: Int) async throws -> Data {
+    func receiveFrame(
+        maximumLength: Int,
+        timeout: TimeInterval = AudioCacheSyncPolicy.frameIdleTimeout
+    ) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            let gate = AudioCacheSyncReceiveGate(
-                connection: connection,
-                continuation: continuation
-            )
+            let gate = AudioCacheSyncReceiveGate(connection: connection, continuation: continuation)
             queue.async { [self] in
                 readFrame(maximumLength: maximumLength, gate: gate)
-                gate.scheduleTimeout(
-                    on: queue,
-                    after: AudioCacheSyncPolicy.frameIdleTimeout
-                )
+                gate.scheduleTimeout(on: queue, after: timeout)
             }
         }
     }
@@ -1939,23 +1946,15 @@ private final class AudioCacheSyncReceiveGate: @unchecked Sendable {
     private var continuation: CheckedContinuation<Data, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
 
-    init(
-        connection: NWConnection,
-        continuation: CheckedContinuation<Data, Error>
-    ) {
+    init(connection: NWConnection, continuation: CheckedContinuation<Data, Error>) {
         self.connection = connection
         self.continuation = continuation
     }
 
     func scheduleTimeout(on queue: DispatchQueue, after seconds: TimeInterval) {
-        let item = DispatchWorkItem { [weak self] in
-            self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed))
-        }
+        let item = DispatchWorkItem { [weak self] in self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed)) }
         lock.lock()
-        guard continuation != nil else {
-            lock.unlock()
-            return
-        }
+        guard continuation != nil else { lock.unlock(); return }
         timeoutWorkItem = item
         lock.unlock()
         queue.asyncAfter(deadline: .now() + seconds, execute: item)
@@ -1963,21 +1962,15 @@ private final class AudioCacheSyncReceiveGate: @unchecked Sendable {
 
     func finish(with result: Result<Data, Error>) {
         lock.lock()
-        guard let continuation else {
-            lock.unlock()
-            return
-        }
+        guard let continuation else { lock.unlock(); return }
         self.continuation = nil
         let timeoutWorkItem = self.timeoutWorkItem
         self.timeoutWorkItem = nil
         lock.unlock()
         timeoutWorkItem?.cancel()
         switch result {
-        case .success(let data):
-            continuation.resume(returning: data)
-        case .failure(let error):
-            connection.cancel()
-            continuation.resume(throwing: error)
+        case .success(let data): continuation.resume(returning: data)
+        case .failure(let error): connection.cancel(); continuation.resume(throwing: error)
         }
     }
 }
@@ -1988,23 +1981,15 @@ private final class AudioCacheSyncConnectionStartGate: @unchecked Sendable {
     private var continuation: CheckedContinuation<Void, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
 
-    init(
-        connection: NWConnection,
-        continuation: CheckedContinuation<Void, Error>
-    ) {
+    init(connection: NWConnection, continuation: CheckedContinuation<Void, Error>) {
         self.connection = connection
         self.continuation = continuation
     }
 
     func scheduleTimeout(on queue: DispatchQueue, after seconds: TimeInterval) {
-        let item = DispatchWorkItem { [weak self] in
-            self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed))
-        }
+        let item = DispatchWorkItem { [weak self] in self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed)) }
         lock.lock()
-        guard continuation != nil else {
-            lock.unlock()
-            return
-        }
+        guard continuation != nil else { lock.unlock(); return }
         timeoutWorkItem = item
         lock.unlock()
         queue.asyncAfter(deadline: .now() + seconds, execute: item)
@@ -2012,21 +1997,15 @@ private final class AudioCacheSyncConnectionStartGate: @unchecked Sendable {
 
     func finish(with result: Result<Void, Error>) {
         lock.lock()
-        guard let continuation else {
-            lock.unlock()
-            return
-        }
+        guard let continuation else { lock.unlock(); return }
         self.continuation = nil
         let timeoutWorkItem = self.timeoutWorkItem
         self.timeoutWorkItem = nil
         lock.unlock()
         timeoutWorkItem?.cancel()
         switch result {
-        case .success:
-            continuation.resume()
-        case .failure(let error):
-            connection.cancel()
-            continuation.resume(throwing: error)
+        case .success: continuation.resume()
+        case .failure(let error): connection.cancel(); continuation.resume(throwing: error)
         }
     }
 }

@@ -16792,11 +16792,8 @@ extension SourceManager {
     }
 
     func supportsSidecarWriting(for song: Song) async -> Bool {
-        guard let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == song.sourceID }) else {
-            return false
-        }
-        return Self.supportsSidecarWriting(sourceType: source.type)
+        guard let source = (try? await sourcesProvider())?.first(where: { $0.id == song.sourceID }) else { return false }
+        return source.type == .local ? connector(for: source).supportsSidecarWriting : Self.supportsSidecarWriting(sourceType: source.type)
     }
 
     func tagMetadataPersistenceMode(for song: Song) async -> TagMetadataPersistenceMode {

@@ -17,7 +17,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     static let revisionFoldsSidecarFingerprints = true
 
     let sourceID: String
-    nonisolated let supportsSidecarWriting: Bool
+    nonisolated var supportsSidecarWriting: Bool {
+        #if os(iOS) || os(macOS)
+        LocalBookmarkStore.supportsSidecarWriting(sourceID: sourceID)
+        #else
+        true
+        #endif
+    }
     /// 能改目录结构(改名、移动、删文件夹):只有选的都是文件夹时。单独添加的文件补授权了所在
     /// 文件夹,能写的也只是它旁边的歌词、封面文件,不是这个开关。
     nonisolated let supportsDirectoryMutation: Bool
@@ -53,15 +59,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         var folderUsesSecurityScope = false
     }
 
-    /// Maps files back to source paths with the roots canonicalised once.
-    ///
-    /// Canonicalising a path costs an existence check plus a symlink walk over
-    /// every component, and the mapping used to repeat that for the entry and
-    /// for each root it was compared with — four walks per directory entry.
-    /// Listing a folder of 1,200 songs spent nine tenths of its time there,
-    /// and every track change (sidecar lyric lookup) and launch reconciliation
-    /// lists that folder. An entry listed from a canonical directory is
-    /// already canonical unless it is itself a symlink, so only symlinks walk.
+    /// Maps files back to source paths with the roots canonicalised once; listed
+    /// entries from a canonical directory only walk symlinks when `isSymbolicLink != false`.
     struct PathResolver: Sendable {
         struct Root: Sendable {
             let virtualPathComponent: String?
@@ -119,10 +118,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         self.sourceID = sourceID
         var resolvedBasePath = basePath
         #if os(iOS) || os(macOS)
-        self.supportsSidecarWriting = LocalBookmarkStore.supportsSidecarWriting(sourceID: sourceID)
         self.supportsDirectoryMutation = LocalBookmarkStore.referencesAreAllDirectories(sourceID: sourceID)
         #else
-        self.supportsSidecarWriting = true
         self.supportsDirectoryMutation = true
         #endif
         #if os(iOS)

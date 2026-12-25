@@ -264,8 +264,13 @@ enum PlaylistExporter {
         return lines
     }
 
-    private static func m3u8Lines(for songs: [Song], sourcesStore: SourcesStore) -> [String] {
+    static func m3u8Lines(for songs: [Song], sourcesStore: SourcesStore) -> [String] {
+        let sourceNamesByID = Dictionary(
+            sourcesStore.allSources.map { ($0.id, sanitizeM3ULine($0.name)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         var lines: [String] = []
+        lines.reserveCapacity(songs.count * 2)
         for song in songs {
             // EXTINF: 时长 (秒, 整数), 艺术家 - 歌曲名
             let duration = max(0, song.duration.rounded().finiteInt())
@@ -274,7 +279,7 @@ enum PlaylistExporter {
             let title = displayArtist.isEmpty ? songTitle : "\(displayArtist) - \(songTitle)"
             lines.append("#EXTINF:\(duration),\(title)")
             // 把源名拼到路径前面, 让对端肉眼能区分 (匹配仍走 basename)
-            let sourceName = sanitizeM3ULine(sourcesStore.allSources.first(where: { $0.id == song.sourceID })?.name ?? "?")
+            let sourceName = sourceNamesByID[song.sourceID] ?? "?"
             let cleanPath = sanitizeM3ULine(song.filePath)
             let relPath = cleanPath.hasPrefix("/") ? cleanPath : "/" + cleanPath
             let exportedPath = "\(sourceName)\(relPath)"

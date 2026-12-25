@@ -543,12 +543,8 @@ final class LocalReferenceRefreshService {
         pendingReconcileAll = false
         pendingReconcileSourceIDs.removeAll()
         pendingForceReplaceSourceIDs.removeAll()
-        for task in refreshTasks.values {
-            task.cancel()
-        }
-        for task in retryTasks.values {
-            task.cancel()
-        }
+        for task in refreshTasks.values { task.cancel() }
+        for task in retryTasks.values { task.cancel() }
         retryTasks.removeAll()
         retryAttempts.removeAll()
         for (sourceID, changes) in processingChanges {
@@ -574,16 +570,11 @@ final class LocalReferenceRefreshService {
             #endif
         }
         let monitoredSourceIDs = LocalReferenceRefreshPolicy.monitoredSourceIDs(
-            in: sourcesStore.sources,
-            bookmarkedSourceIDs: bookmarked,
+            in: sourcesStore.sources, bookmarkedSourceIDs: bookmarked,
             additionalRootSourceIDs: Set(fallbackRoots.keys),
-            automaticRefreshEnabledSourceIDs: Set(sourcesStore.sources.compactMap {
-                automaticRefreshEnabled($0.id) ? $0.id : nil
-            })
+            automaticRefreshEnabledSourceIDs: Set(sourcesStore.sources.compactMap { automaticRefreshEnabled($0.id) ? $0.id : nil })
         )
-        let unmonitoredSourceIDs = refreshTasks.keys.filter {
-            !monitoredSourceIDs.contains($0)
-        }
+        let unmonitoredSourceIDs = refreshTasks.keys.filter { !monitoredSourceIDs.contains($0) }
         for sourceID in unmonitoredSourceIDs {
             refreshTasks.removeValue(forKey: sourceID)?.cancel()
             processingChanges[sourceID] = nil
@@ -748,12 +739,15 @@ final class LocalReferenceRefreshService {
                     // read tells a replaced file from a deleted one.
                     files[song.id] = true
                 } else if await local.isOwnWrite(path) {
-                    // A cover or lyrics file this app just wrote beside a song.
                     summary.ownWrite += 1
                 } else {
                     directories.insert(LocalReferenceChange.parent(of: path))
                 }
             }
+        }
+        guard canContinue(source.id) else {
+            requeue(changes, triggers: triggers, sourceID: source.id)
+            return
         }
         // Some providers accompany an exact child event with a generic root callback.
         for hint in hints where !exactPaths.contains(where: { SourceDirectorySelectionPolicy.covers(hint, $0, for: .local) }) {
@@ -762,6 +756,7 @@ final class LocalReferenceRefreshService {
         var updates: [(previous: Song, updated: Song)] = []
         var applied = 0
         func publishUpdates() {
+            guard library.isReady else { return }
             let songs = updates.compactMap { previous, updated -> Song? in
                 guard let live = library.storedSong(id: previous.id), live.sourceID == source.id,
                       live.filePath == previous.filePath, live.revision == previous.revision,
@@ -783,9 +778,13 @@ final class LocalReferenceRefreshService {
                 requeue(changes, triggers: triggers, sourceID: source.id)
                 return
             }
-            guard let previous = library.storedSong(id: id), previous.sourceID == source.id,
-                  let outcome = try? await local.refreshLocalSong(previous, notified: notified),
-                  !Task.isCancelled else { continue }
+            guard let previous = library.storedSong(id: id), previous.sourceID == source.id else { continue }
+            let outcome = try? await local.refreshLocalSong(previous, notified: notified)
+            guard canContinue(source.id) else {
+                requeue(changes, triggers: triggers, sourceID: source.id)
+                return
+            }
+            guard let outcome else { continue }
             switch outcome {
             case .updated(let updated):
                 retryAttempts[id] = nil
@@ -850,8 +849,9 @@ final class LocalReferenceRefreshService {
         }
     }
 
-    private func canContinue(_ sourceID: String) -> Bool {
-        !Task.isCancelled && isPresenting && pendingPresenterSourceIDs.contains(sourceID) && automaticRefreshEnabled(sourceID)
+    func canContinue(_ sourceID: String) -> Bool {
+        !Task.isCancelled && isPresenting && library.isReady
+            && pendingPresenterSourceIDs.contains(sourceID) && automaticRefreshEnabled(sourceID)
     }
 }
 

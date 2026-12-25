@@ -1,5 +1,6 @@
 #if os(iOS) || os(macOS)
 import Foundation
+import os
 import PrimuseKit
 
 /// A capacity reservation for one incoming peer-to-peer cache file. The
@@ -16,7 +17,47 @@ struct AudioCacheSyncImportReservation: Sendable {
     let targetURL: URL
     let expectedByteCount: Int64
     let maximumByteCount: Int64
-    let lease: AudioCachePathLease
+    private let leaseBox: OSAllocatedUnfairLock<AudioCachePathLease?>
+
+    init(
+        id: UUID,
+        songID: String,
+        sourceID: String,
+        filePath: String,
+        cacheFileName: String,
+        relativePath: String,
+        stagingURL: URL,
+        targetURL: URL,
+        expectedByteCount: Int64,
+        maximumByteCount: Int64,
+        lease: AudioCachePathLease
+    ) {
+        self.id = id
+        self.songID = songID
+        self.sourceID = sourceID
+        self.filePath = filePath
+        self.cacheFileName = cacheFileName
+        self.relativePath = relativePath
+        self.stagingURL = stagingURL
+        self.targetURL = targetURL
+        self.expectedByteCount = expectedByteCount
+        self.maximumByteCount = maximumByteCount
+        self.leaseBox = OSAllocatedUnfairLock(initialState: lease)
+    }
+
+    var isLeaseHeld: Bool {
+        leaseBox.withLock { $0 != nil }
+    }
+
+    /// Atomically takes ownership of the path-family lease at most once so
+    /// failing `finishAudioCacheSyncImport` followed by `cancelAudioCacheSyncImport`
+    /// never double-releases the lease.
+    func consumeLease() -> AudioCachePathLease? {
+        leaseBox.withLock { stored in
+            defer { stored = nil }
+            return stored
+        }
+    }
 }
 
 enum AudioCacheSyncImportError: Error, Sendable {
@@ -219,9 +260,14 @@ extension SourceManager {
                 ),
                 for: reservation.songID
             )
-            await audioCacheManager.releasePathFamilyLease(reservation.lease)
+            if let lease = reservation.consumeLease() {
+                await audioCacheManager.releasePathFamilyLease(lease)
+            }
         } catch {
-            await audioCacheManager.releasePathFamilyLease(reservation.lease)
+            await cancelAudioCacheSyncImport(
+                reservation,
+                audioCacheManager: audioCacheManager
+            )
             throw error
         }
     }
@@ -230,10 +276,13 @@ extension SourceManager {
         _ reservation: AudioCacheSyncImportReservation,
         audioCacheManager: AudioCacheManager = .shared
     ) async {
+        let consumedLease = reservation.consumeLease()
         try? await Task.detached(priority: .utility) {
             try FileManager.default.removeItem(at: reservation.stagingURL)
         }.value
-        await audioCacheManager.releasePathFamilyLease(reservation.lease)
+        if let consumedLease {
+            await audioCacheManager.releasePathFamilyLease(consumedLease)
+        }
         if let currentSong = await currentSongForAudioCacheSync(
             songID: reservation.songID,
             sourceID: reservation.sourceID

@@ -920,7 +920,6 @@ struct MacDirTreeBrowser: View {
             rootLoaded = true
             Task { await loadRoot() }
         }
-        .transportTrustAlerts()
     }
 
     // MARK: 顶栏 / 底栏
@@ -1375,13 +1374,16 @@ struct MacDirTreeBrowser: View {
     private func focus(_ row: MacDirTreeRow) async {
         focusedPath = row.path
         do {
-            focusedItems = try await listing(row.path)
+            let items = try await listing(row.path)
+            guard focusedPath == row.path else { return }
+            focusedItems = items
         } catch {
+            guard focusedPath == row.path else { return }
             focusedItems = []
         }
     }
 
-    /// 拉取某个远端目录的列表 (带 cache 与 SSL 信任重试)。
+    /// 拉取某个远端目录的列表 (带 cache 与 SSL / 明文 HTTP 信任重试)。
     private func listing(_ path: String) async throws -> [RemoteFileItem] {
         if let cached = cache[path] { return cached }
         do {
@@ -1391,7 +1393,7 @@ struct MacDirTreeBrowser: View {
             cache[path] = items
             return items
         } catch {
-            let trusted = await promptSSLTrust(for: error)
+            let trusted = await DirectoryBrowserTransportTrust.promptTrust(for: error)
             guard trusted else { throw error }
             let items = try await DirectoryBrowserNetworkRetry.loadWithLocalNetworkAuthorizationGrace {
                 try await load(path)
@@ -1399,13 +1401,6 @@ struct MacDirTreeBrowser: View {
             cache[path] = items
             return items
         }
-    }
-
-    // MARK: SSL 信任
-
-    private func promptSSLTrust(for error: Error) async -> Bool {
-        guard let domain = SSLTrustStore.sslErrorDomain(from: error) else { return false }
-        return await SSLTrustStore.shared.requestTrust(domain: domain)
     }
 }
 #endif

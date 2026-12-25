@@ -48,6 +48,22 @@ enum AudioCacheSyncNetworkPolicy {
     }
 }
 
+extension AudioCacheSyncPolicy {
+    /// Large manifests (up to 25,000 items) require SQLite catalog lookups and
+    /// disk cache existence checks on the peer before it replies with a plan.
+    static let planFrameTimeout: TimeInterval = 120
+
+    static func shouldAbortReceiveLoop(
+        for error: Error,
+        isTaskCancelled: Bool = Task.isCancelled
+    ) -> Bool {
+        isTaskCancelled
+            || error is CancellationError
+            || error is NWError
+            || error is AudioCacheSyncSocketError
+    }
+}
+
 extension AudioCacheSyncService {
     /// Enables peer-to-peer AWDL on macOS only while the Cache Sync sheet is
     /// presented, avoiding 24/7 AWDL radio wakeups during normal idle use.

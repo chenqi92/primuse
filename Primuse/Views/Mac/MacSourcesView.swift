@@ -4,13 +4,13 @@ import PrimuseKit
 
 /// macOS-native sources management view (SRC-23..28).
 struct MacSourcesView: View {
-    @Environment(SourceManager.self) private var sourceManager
+    @Environment(SourceManager.self) var sourceManager
     @Environment(SourcesStore.self) private var sourceStore
-    @Environment(MusicLibrary.self) private var library
+    @Environment(MusicLibrary.self) var library
     @Environment(ScanService.self) private var scanService
     @Environment(MusicScraperService.self) private var scraperService
     @Environment(MetadataBackfillService.self) private var backfill
-    @Environment(ThemeService.self) private var theme
+    @Environment(ThemeService.self) var theme
     @Environment(AppleMusicService.self) private var appleMusic
     @Environment(AppleMusicLibraryService.self) private var appleMusicLibrary
     @Environment(\.scenePhase) private var scenePhase
@@ -30,6 +30,10 @@ struct MacSourcesView: View {
     @State private var cloudDirectoryNameRefreshID = UUID()
     @State private var detailSource: MusicSource?
     @State private var nowPlayingSource: MusicSource?
+    @State var sourceCacheAlert: MacSourceCacheAlert?
+    @State var activeCacheRun: MacSourceCacheRun?
+    @State var preparingCacheSourceID: String?
+    @State var cachePreparationTask: Task<Void, Never>?
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -60,27 +64,17 @@ struct MacSourcesView: View {
                         runScan(source)
                     }
                 },
-                onConnectionStart: { source in
-                    beginDirectorySelectionSession(for: currentSource(for: source))
-                },
-                onConnectionFinish: { _ in
-                    finishDirectorySelectionSession()
-                },
+                onConnectionStart: { beginDirectorySelectionSession(for: currentSource(for: $0)) },
+                onConnectionFinish: { _ in finishDirectorySelectionSession() },
                 onConnectionCancel: { source in
                     cancelDirectorySelectionSession()
                     Task { await sourceManager.removeConnector(for: source.id) }
                 }
             ) { source, stagedDirectories, onConfirm in
-                connectionSheet(
-                    for: currentSource(for: source),
-                    stagedDirectories: stagedDirectories,
-                    onConfirm: onConfirm
-                )
+                connectionSheet(for: currentSource(for: source), stagedDirectories: stagedDirectories, onConfirm: onConfirm)
             }
         }
-        .sheet(item: $editingSource) { source in
-            editSheet(for: source)
-        }
+        .sheet(item: $editingSource) { editSheet(for: $0) }
         .sheet(item: $connectingRequest, onDismiss: finishConnectionSheet) { request in
             connectionSheet(for: request.source, requestReauthorization: request.requestReauthorization,
                             onEditAddress: { requestAddressEdit(for: request.source) })
@@ -88,49 +82,39 @@ struct MacSourcesView: View {
             .macConnectionSheetFrame(isReauthorization: request.requestReauthorization)
             .onAppear { if !request.requestReauthorization { beginDirectorySelectionSession(for: request.source) } }
         }
-        .sheet(item: $diagnosingSource) { source in
-            SourceDiagnosticsView(source: source)
-        }
+        .sheet(item: $diagnosingSource) { SourceDiagnosticsView(source: $0) }
         .sheet(item: $detailSource) { source in
-            NavigationStack {
+            MacSourcesModalSheet(title: Text(source.name), subtitle: Text(verbatim: hostLine(source)),
+                                 onClose: { detailSource = nil }) {
                 SourceDetailPage(source: source, actions: detailActions)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("done") { detailSource = nil }
-                        }
-                    }
             }
             .frame(minWidth: 720, idealWidth: 820, minHeight: 560, idealHeight: 680)
         }
         .sheet(item: $nowPlayingSource) { source in
             MacSourceCredentialAccess(source: source) {
-                NavigationStack {
+                MacSourcesModalSheet(title: Text("server_now_playing_title"), subtitle: Text(source.name),
+                                     systemImage: "dot.radiowaves.left.and.right", onClose: { nowPlayingSource = nil }) {
                     ServerNowPlayingPage(source: currentSource(for: source))
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("done") { nowPlayingSource = nil } } }
                 }
             }
             .frame(minWidth: 520, idealWidth: 600, minHeight: 400, idealHeight: 500)
         }
-        .sheet(item: $inspectingHiddenPlaylistsSource) { source in
-            SourceHiddenPlaylistsView(source: source)
-        }
+        .sheet(item: $inspectingHiddenPlaylistsSource) { SourceHiddenPlaylistsView(source: $0) }
         .sheet(item: $inspectingMetadataSource) { source in
             NavigationStack {
-                SourceMetadataStatusView(source: source).sourceMetadataStatusPage(sourceID: source.id) // 待补列表从目录算,答不了时那一次占用(U12)
+                SourceMetadataStatusView(source: source, showsModalFooter: true).sourceMetadataStatusPage(sourceID: source.id)
             }
             .frame(minWidth: 720, idealWidth: 820, minHeight: 560, idealHeight: 680)
         }
         .sheet(item: $inspectingLocalRemovalsSource) { source in
-            NavigationStack {
+            MacSourcesModalSheet(title: Text("local_removals_title"), subtitle: Text(source.name),
+                                 systemImage: "arrow.uturn.backward.circle", onClose: { inspectingLocalRemovalsSource = nil }) {
                 SourceLocalRemovalsView(source: source)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("done") { inspectingLocalRemovalsSource = nil }
-                        }
-                    }
             }
             .frame(minWidth: 560, idealWidth: 640, minHeight: 420, idealHeight: 520)
         }
+        .alert(item: $sourceCacheAlert) { macSourceCacheAlert($0) }
+        .onDisappear { cachePreparationTask?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: CloudDirectoryNameStore.didChangeNotification)) { _ in
             cloudDirectoryNameRefreshID = UUID()
         }
@@ -457,6 +441,8 @@ struct MacSourcesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
 
+            macSourceCacheProgressSection(source)
+
             if !source.type.isServerLibrary {
                 macLocalRemovalsButton(source)
                 hiddenPlaylistsButton(source)
@@ -540,6 +526,7 @@ struct MacSourcesView: View {
                         || scanService.scanningSourceIDs.contains(source.id)
                 )
             }
+            macSourceCacheMenuButton(source)
             Divider()
             Button(role: .destructive) { sourceToDelete = source } label: {
                 Label("delete", systemImage: "trash")
@@ -818,6 +805,7 @@ struct MacSourcesView: View {
             }
 
             // 移除音乐源 —— 之前只藏在右键菜单里, 用户找不到; 这里给个显式入口。
+            macSourceCacheActionPill(source)
             pill("delete", systemImage: "trash", tint: PMColor.bad) { sourceToDelete = source }
         } toggle: {
             macSwitch(sourceName: source.name, isOn: source.isEnabled) { setEnabled(source, $0) }

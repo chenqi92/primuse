@@ -422,7 +422,12 @@ struct MacRadioStationEditorView: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         Task { @MainActor in
-            let response = await panel.begin()
+            let response: NSApplication.ModalResponse
+            if let host = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) {
+                response = await panel.beginSheetModal(for: host)
+            } else {
+                response = await panel.begin()
+            }
             guard response == .OK, let url = panel.url else { return }
             loadLogo(from: url)
         }
