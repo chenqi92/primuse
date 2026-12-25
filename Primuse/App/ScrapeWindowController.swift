@@ -60,7 +60,10 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
     private override init() { super.init() }
 
     func show(song: Song, onComplete: ((Song) -> Void)? = nil) {
-        if let window, window.isVisible {
+        if let window, window.isVisible || window.isMiniaturized {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
             window.makeKeyAndOrderFront(nil)
             if presentedSongID == song.id { return }
             if let request = actions?.request {
@@ -81,6 +84,9 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
         if let win = window {
             Self.install(host, in: win)
             Self.ensureUsableSize(win, defaultSize: defaultSize)
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
             return
@@ -158,11 +164,44 @@ final class ScrapeWindowController: NSObject, NSWindowDelegate {
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
+    static let frameAutosaveName = "PrimuseSettings"
+    static let defaultContentSize = NSSize(width: 960, height: 720)
+    static let minimumContentSize = NSSize(width: 940, height: 680)
 
     private let navigation = MacSettingsNavigationModel()
     private var window: NSWindow?
 
     private override init() { super.init() }
+
+    static func canCloseWindow(_ window: NSWindow) -> Bool {
+        window.attachedSheet == nil
+    }
+
+    static func configureWindow(
+        _ win: NSWindow,
+        host: NSViewController,
+        autosaveName: String = frameAutosaveName
+    ) {
+        win.title = String(localized: "settings_title")
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.toolbar = nil
+        win.backgroundColor = .clear
+        win.contentMinSize = minimumContentSize
+        win.minSize = minimumContentSize
+        win.isReleasedWhenClosed = false
+        ScrapeWindowController.install(host, in: win)
+        win.center()
+        if !autosaveName.isEmpty {
+            win.setFrameUsingName(autosaveName)
+            win.setFrameAutosaveName(autosaveName)
+        }
+        let current = win.contentRect(forFrameRect: win.frame).size
+        if current.width < minimumContentSize.width || current.height < minimumContentSize.height {
+            win.setContentSize(defaultContentSize)
+            win.center()
+        }
+    }
 
     /// 打开设置窗口 (Cmd+, / 菜单触发)。已开则置前。
     func show(tab: MacSettingsTab? = nil, settingID: String? = nil) {
@@ -173,7 +212,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         if let win = window {
             if win.contentViewController == nil {
-                win.contentViewController = makeHost()
+                ScrapeWindowController.install(makeHost(), in: win)
+            }
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
             }
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
@@ -181,20 +223,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
+            contentRect: NSRect(origin: .zero, size: Self.defaultContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.toolbar = nil
-        win.backgroundColor = .clear
-        win.minSize = NSSize(width: 940, height: 680)
-        win.center()
-        win.setFrameAutosaveName("PrimuseSettings")
-        win.isReleasedWhenClosed = false
-        win.contentViewController = makeHost()
+        Self.configureWindow(win, host: makeHost())
         win.delegate = self
         self.window = win
         NSApp.activate(ignoringOtherApps: true)
@@ -202,21 +236,27 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeHost() -> NSViewController {
-        NSHostingController(
-            rootView: MacSettingsView(navigation: navigation)
+        ScrapeWindowController.makeWindowSizedHost(
+            MacSettingsView(navigation: navigation)
                 .applyPrimuseEnvironments()
                 .environment(AppServices.shared.serverListeningStats)
                 .environment(AppServices.shared.audioCacheSync)
         )
     }
 
-    private func close() {
+    private func requestClose(_ sender: NSWindow?) {
+        let target = sender ?? window
+        if let target, !Self.canCloseWindow(target) {
+            NSSound.beep()
+            return
+        }
+        _ = target?.makeFirstResponder(nil)
         window?.orderOut(nil)
         window?.contentViewController = nil
     }
 
     nonisolated func windowShouldClose(_ sender: NSWindow) -> Bool {
-        Task { @MainActor in self.close() }
+        Task { @MainActor in self.requestClose(sender) }
         return false
     }
 }

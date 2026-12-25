@@ -98,6 +98,20 @@ extension MacKeyboardShortcutStore {
         shortcuts[action]
     }
 
+    static func allowsDuringTextEditing(
+        action: MacKeyboardShortcutAction,
+        shortcut: MacKeyboardShortcut,
+        isEligibleWindow: Bool,
+        isRecordingShortcut: Bool
+    ) -> Bool {
+        guard action == .toggleFullScreenPlayer,
+              isEligibleWindow,
+              !isRecordingShortcut else {
+            return false
+        }
+        return (shortcut.modifiers & MacKeyboardShortcut.commandModifier) != 0
+    }
+
     func menuKeyboardShortcut(for action: MacKeyboardShortcutAction) -> KeyboardShortcut? {
         guard let shortcut = shortcuts[action] else { return nil }
         guard MacKeyboardShortcutPolicy.shouldHandleAction(
@@ -106,6 +120,11 @@ extension MacKeyboardShortcutStore {
             isEditingText: isEditingText,
             isEligibleWindow: isEligibleWindow,
             allowsAppLevelWindowShortcuts: allowsAppLevelWindowShortcuts,
+            isRecordingShortcut: isRecordingShortcut
+        ) || Self.allowsDuringTextEditing(
+            action: action,
+            shortcut: shortcut,
+            isEligibleWindow: isEligibleWindow,
             isRecordingShortcut: isRecordingShortcut
         ) else {
             return nil
@@ -155,6 +174,7 @@ extension MacKeyboardShortcutStore {
     }
 
     func reloadFromDefaults() {
+        recordingAction = nil
         let decoded = MacKeyboardShortcutPolicy.decode(
             defaults.data(forKey: MacKeyboardShortcutPolicy.storageKey)
         )

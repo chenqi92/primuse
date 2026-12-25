@@ -46,6 +46,7 @@ struct MacPanelCommandReceiver: ViewModifier {
     let onToggleRecommendations: () -> Void
     let onOpenListeningStats: () -> Void
     let onFocusSearch: () -> Void
+    var onToggleSidebar: () -> Void = {}
 
     func body(content: Content) -> some View {
         content
@@ -62,6 +63,133 @@ struct MacPanelCommandReceiver: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .primuseFocusSearch)) { _ in
                 onFocusSearch()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .primuseToggleSidebar)) { _ in
+                onToggleSidebar()
+            }
+    }
+}
+
+/// Isolates `player.currentSong?.id` observation out of `MacContentView.body`.
+struct MacCurrentSongDismissObserver: View {
+    @Environment(AudioPlayerService.self) private var player
+    let onPlaybackCleared: @MainActor () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: player.currentSong?.id) { oldID, newID in
+                if oldID != nil, newID == nil {
+                    onPlaybackCleared()
+                }
+            }
+    }
+}
+
+/// Isolates `preferences.sidebarWidth` reads during 60–120Hz live drag resize so
+/// `MacContentView.body` does not re-evaluate on every pixel dragged.
+struct MacSidebarWidthModifier: ViewModifier {
+    let preferences: MacUIPreferences
+
+    func body(content: Content) -> some View {
+        content.frame(width: preferences.sidebarWidth)
+    }
+}
+
+struct MacSidebarResizeHandleOverlay: View {
+    let preferences: MacUIPreferences
+
+    var body: some View {
+        SidebarResizeHandle(preferences: preferences)
+            .frame(width: 10)
+            .frame(maxHeight: .infinity)
+            .offset(x: preferences.sidebarWidth - 5)
+    }
+}
+
+struct SidebarResizeHandle: NSViewRepresentable {
+    let preferences: MacUIPreferences
+
+    func makeNSView(context: Context) -> NSView {
+        ResizeHandleNSView(preferences: preferences)
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        CGSize(width: 10, height: proposal.height ?? 0)
+    }
+}
+
+private final class ResizeHandleNSView: NSView {
+    private let preferences: MacUIPreferences
+    private var startWidth: CGFloat = 0
+    private var startX: CGFloat = 0
+    private var trackingAreaRef: NSTrackingArea?
+
+    init(preferences: MacUIPreferences) {
+        self.preferences = preferences
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        invalidateCursorRects()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        invalidateCursorRects()
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingAreaRef {
+            removeTrackingArea(trackingAreaRef)
+        }
+        let trackingArea = NSTrackingArea(
+            rect: .zero,
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(trackingArea)
+        trackingAreaRef = trackingArea
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+    override func mouseEntered(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+    override func mouseMoved(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+
+    override func mouseDown(with event: NSEvent) {
+        NSCursor.resizeLeftRight.set()
+        startWidth = preferences.sidebarWidth
+        startX = event.locationInWindow.x
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        NSCursor.resizeLeftRight.set()
+        let dx = event.locationInWindow.x - startX
+        preferences.sidebarWidth = min(
+            PMSize.sidebarMax,
+            max(PMSize.sidebarMin, startWidth + dx)
+        )
+    }
+
+    private func invalidateCursorRects() {
+        window?.invalidateCursorRects(for: self)
+        updateTrackingAreas()
     }
 }
 
@@ -213,6 +341,7 @@ extension MacContentView {
     func toggleQueuePanelFromShortcut() {
         pmWithAnimation(.panel) {
             queuePresented.toggle()
+            showsFullscreenEffectPicker = false
             if queuePresented { showsRecommendationsPanel = false }
         }
     }
@@ -220,8 +349,19 @@ extension MacContentView {
     func toggleNowPlayingFromShortcut() {
         guard player.currentSong != nil || nowPlayingPresented else { return }
         pmWithAnimation(.panel) {
-            nowPlayingPresented.toggle()
-            if nowPlayingPresented { showsRecommendationsPanel = false }
+            _ = MacBottomBarSlot.toggleNowPlaying(
+                hasCurrentSong: player.currentSong != nil,
+                nowPlayingPresented: &nowPlayingPresented,
+                showsRecommendationsPanel: &showsRecommendationsPanel,
+                showsFullscreenEffectPicker: &showsFullscreenEffectPicker
+            )
+        }
+    }
+
+    func toggleSidebarFromCommand() {
+        guard !isFullScreenNowPlaying else { return }
+        pmWithAnimation(.panel) {
+            sidebarCollapsed.toggle()
         }
     }
 

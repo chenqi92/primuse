@@ -354,6 +354,26 @@ struct IslandScrubber: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("desktop_lyrics_island_progress"))
         .accessibilityValue(Text(verbatim: "\(Self.format(player.currentTime)) / \(Self.format(player.duration))"))
+        .accessibilityAdjustableAction { direction in
+            guard let target = Self.adjustedSeekTime(
+                current: displayedTime,
+                duration: player.duration,
+                isIncrement: direction == .increment
+            ) else { return }
+            player.seek(to: target)
+        }
+    }
+
+    static func adjustedSeekTime(
+        current: TimeInterval,
+        duration: TimeInterval,
+        isIncrement: Bool,
+        step: TimeInterval = 10
+    ) -> TimeInterval? {
+        guard duration.isFinite, duration > 0 else { return nil }
+        let safeCurrent = current.isFinite ? current : 0
+        let delta = isIncrement ? step : -step
+        return min(duration, max(0, safeCurrent + delta))
     }
 
     private var displayedTime: TimeInterval {

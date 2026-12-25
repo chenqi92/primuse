@@ -41,6 +41,16 @@ final class DesktopLyricsInteraction {
     }
 }
 
+final class DesktopLyricsPanel: NSPanel {
+    var allowsKeyFocus = true
+
+    override var canBecomeKey: Bool {
+        allowsKeyFocus && !ignoresMouseEvents
+    }
+
+    override var canBecomeMain: Bool { false }
+}
+
 /// Borderless transparent NSPanel that floats over every other window. The
 /// SwiftUI content (`DesktopLyricsView`) re-fetches lyrics on song change and
 /// follows playback time. Position is persisted via the panel's auto-save
@@ -49,17 +59,23 @@ final class DesktopLyricsInteraction {
 final class DesktopLyricsWindowController {
     nonisolated static let islandVisibleKey = MacLyricsVisibilityPreferences.islandKey
     nonisolated static let lockedKey = "desktopLyricsLocked"
+    nonisolated static let layoutKey = "desktopLyricsLayout"
     nonisolated static let clickThroughToastKey = "desktopLyrics.clickThrough"
 
     private let defaults: UserDefaults
+    private let workspaceNotificationCenter: NotificationCenter
     private var panel: NSPanel?
     private var hostingController: NSViewController?
     private var clickThrough: Bool
+    private(set) var isDisplayOrSystemSleeping = false
     private weak var playbackBarWindow: NSWindow?
     private var playbackBarReturn: (frame: NSRect, wasShowing: Bool)?
 
     private lazy var island: DesktopLyricsIslandController = {
-        let island = DesktopLyricsIslandController(defaults: defaults)
+        let island = DesktopLyricsIslandController(
+            defaults: defaults,
+            workspaceNotificationCenter: workspaceNotificationCenter
+        )
         island.onToggleDesktop = { [weak self] in self?.toggle() }
         island.onClose = { [weak self] in self?.setIslandVisible(false) }
         return island
@@ -69,6 +85,8 @@ final class DesktopLyricsWindowController {
     /// (MainActor) 写、deinit 读, 无并发竞争, 让 Swift 6 的 nonisolated deinit 可访问。
     nonisolated(unsafe) private var preferencesObserver: NSObjectProtocol?
     nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var workspaceSleepObservers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var visibilityToastTask: Task<Void, Never>?
     private var lastKnownLocked: Bool
 
     /// autosave name 带 v2 后缀:之前默认 600x140 太窄会截断长歌词,
@@ -141,8 +159,28 @@ final class DesktopLyricsWindowController {
     /// 顶部悬浮工具栏占掉的高度,跟 DesktopLyricsView.topToolbarHeight 对齐。
     private static let toolbarAllowance: CGFloat = 38
 
-    init(defaults: UserDefaults = .standard, restoreOnLaunch: Bool = true) {
+    static func minimumPanelSize(for layout: DesktopLyricsLayout) -> NSSize {
+        switch layout {
+        case .single: return NSSize(width: 360, height: 100)
+        case .dual: return NSSize(width: 360, height: 140)
+        case .vertical: return NSSize(width: 260, height: 220)
+        }
+    }
+
+    private var currentLayout: DesktopLyricsLayout {
+        DesktopLyricsLayout(rawValue: defaults.string(forKey: Self.layoutKey) ?? "") ?? .dual
+    }
+
+    var hasActivePointerMonitors: Bool { !pointerMonitors.isEmpty }
+    var isPointerPollTimerRunning: Bool { pointerTimer != nil }
+
+    init(
+        defaults: UserDefaults = .standard,
+        restoreOnLaunch: Bool = true,
+        workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
         self.defaults = defaults
+        self.workspaceNotificationCenter = workspaceNotificationCenter
         self.clickThrough = defaults.bool(forKey: DesktopLyricsInteraction.clickThroughKey)
         self.lastKnownLocked = defaults.bool(forKey: Self.lockedKey)
         if restoreOnLaunch {
@@ -168,17 +206,75 @@ final class DesktopLyricsWindowController {
                 self?.clampPanelToVisibleScreen()
             }
         }
+        observeWorkspaceSleepNotifications()
     }
 
     deinit {
+        visibilityToastTask?.cancel()
         if let preferencesObserver {
             NotificationCenter.default.removeObserver(preferencesObserver)
         }
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
+        for observer in workspaceSleepObservers {
+            workspaceNotificationCenter.removeObserver(observer)
+        }
         for monitor in pointerMonitors { NSEvent.removeMonitor(monitor) }
         pointerTimer?.invalidate()
+    }
+
+    private func observeWorkspaceSleepNotifications() {
+        let sleepNames: [Notification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.willSleepNotification,
+        ]
+        let wakeNames: [Notification.Name] = [
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.didWakeNotification,
+        ]
+        for name in sleepNames {
+            workspaceSleepObservers.append(
+                workspaceNotificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handleSystemSleepChanged(sleeping: true)
+                    }
+                }
+            )
+        }
+        for name in wakeNames {
+            workspaceSleepObservers.append(
+                workspaceNotificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handleSystemSleepChanged(sleeping: false)
+                    }
+                }
+            )
+        }
+    }
+
+    func handleSystemSleepChanged(sleeping: Bool) {
+        guard isDisplayOrSystemSleeping != sleeping else { return }
+        isDisplayOrSystemSleeping = sleeping
+        if sleeping {
+            stopPointerTracking()
+        } else {
+            configurePointerTracking()
+        }
+    }
+
+    func syncVisibilityFromDefaults() {
+        refreshInteractionPreferences()
+        let visibility = MacLyricsVisibilityPreferences.restore(in: defaults)
+        if MacPlaybackBarPlacement.shared.mode != .desktopLyrics {
+            if visibility.desktop && !isShowing {
+                show(notifyUser: false)
+            } else if !visibility.desktop && isShowing {
+                hide(notifyUser: false)
+            }
+        }
+        setIslandVisible(visibility.island)
+        island.reloadFromDefaults()
     }
 
     func toggle() {
@@ -216,6 +312,8 @@ final class DesktopLyricsWindowController {
     }
 
     private func dismissFloatingPanel() {
+        visibilityToastTask?.cancel()
+        visibilityToastTask = nil
         dragAnchor = nil
         stopPointerTracking()
         DesktopLyricsInteraction.shared.contentRect = .null
@@ -259,6 +357,8 @@ final class DesktopLyricsWindowController {
     }
 
     private func presentVisibilityFeedback(shown: Bool) {
+        visibilityToastTask?.cancel()
+        visibilityToastTask = nil
         let key = "desktopLyrics.visibility"
         guard shown else {
             PMToastPresenter.shared.show(
@@ -284,13 +384,14 @@ final class DesktopLyricsWindowController {
         }
         let sourceManager = services.sourceManager
         let sourceType = services.sourcesStore.source(id: song.sourceID)?.type
-        Task { @MainActor in
+        visibilityToastTask = Task { @MainActor [weak self] in
             let loaded = await LyricsLoader.loadForDisplay(
                 for: song,
                 sourceManager: sourceManager,
                 sourceType: sourceType
             )
-            guard self.isShowing else { return }
+            guard !Task.isCancelled, let self, self.isShowing else { return }
+            self.visibilityToastTask = nil
             // 等歌词的这段时间里可能已经换了歌(或换成电台):「这首没有歌词」只对还在放的那一首说。
             let lacksLyrics = loaded.isEmpty && player.currentSong?.id == song.id && !player.isLiveRadio
             PMToastPresenter.shared.show(
@@ -325,7 +426,10 @@ final class DesktopLyricsWindowController {
         if panel.contentView == nil {
             panel.contentView = makeContentView(for: panel)
         }
-        Self.applyLockedResizability(isLockedNow, to: panel)
+        let locked = isLockedNow
+        panel.minSize = Self.minimumPanelSize(for: currentLayout)
+        (panel as? DesktopLyricsPanel)?.allowsKeyFocus = !locked && !clickThrough
+        Self.applyLockedResizability(locked, to: panel)
         prepare(panel)
         moveOnScreenIfNeeded(panel)
         panel.alphaValue = 1
@@ -377,9 +481,21 @@ final class DesktopLyricsWindowController {
     /// 避免从某个角"长"出来或切竖排时底部滑出屏幕。
     private func applyLayoutSize(_ layout: DesktopLyricsLayout) {
         guard let panel else { return }
+        let minSize = Self.minimumPanelSize(for: layout)
+        panel.minSize = minSize
         let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? Self.referenceScreen
-        guard let newFrame = Self.layoutFrame(current: panel.frame, layout: layout, visibleFrame: visibleFrame) else {
+        let fallbackFrame: NSRect? = (panel.frame.width < minSize.width || panel.frame.height < minSize.height)
+            ? Self.clampedFrame(
+                NSRect(
+                    origin: panel.frame.origin,
+                    size: NSSize(width: max(panel.frame.width, minSize.width), height: max(panel.frame.height, minSize.height))
+                ),
+                within: visibleFrame
+            )
+            : nil
+        guard let newFrame = Self.layoutFrame(current: panel.frame, layout: layout, visibleFrame: visibleFrame)
+            ?? fallbackFrame else {
             return
         }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -414,6 +530,7 @@ final class DesktopLyricsWindowController {
         clickThrough = enabled
         if locked { dragAnchor = nil }
         if let panel {
+            (panel as? DesktopLyricsPanel)?.allowsKeyFocus = !locked && !enabled
             Self.applyLockedResizability(locked, to: panel)
         }
         if enabled && !previousClickThrough {
@@ -450,16 +567,22 @@ final class DesktopLyricsWindowController {
 
     private func configurePointerTracking() {
         guard isShowing else { return }
-        if clickThrough {
+        if clickThrough || isDisplayOrSystemSleeping {
             stopPointerTracking()
+            if !isDisplayOrSystemSleeping {
+                updatePassthrough()
+            }
         } else {
             startPointerTracking()
+            updatePassthrough()
         }
-        updatePassthrough()
     }
 
     private func startPointerTracking() {
-        guard pointerTimer == nil else { return }
+        guard pointerMonitors.isEmpty, !isDisplayOrSystemSleeping else {
+            syncPointerPollTimer()
+            return
+        }
         let mask: NSEvent.EventTypeMask = [
             .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
             .leftMouseDown, .rightMouseDown, .scrollWheel
@@ -484,16 +607,30 @@ final class DesktopLyricsWindowController {
         }) {
             pointerMonitors.append(local)
         }
+        syncPointerPollTimer()
+    }
 
-        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.updatePassthrough()
+    private func syncPointerPollTimer() {
+        let interaction = DesktopLyricsInteraction.shared
+        let shouldPoll = isShowing
+            && !clickThrough
+            && !isDisplayOrSystemSleeping
+            && !pointerMonitors.isEmpty
+            && (interaction.engaged || interaction.keepsEngaged || dragAnchor != nil)
+        if shouldPoll {
+            guard pointerTimer == nil else { return }
+            let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.updatePassthrough()
+                }
             }
+            timer.tolerance = 0.25
+            RunLoop.main.add(timer, forMode: .common)
+            pointerTimer = timer
+        } else {
+            pointerTimer?.invalidate()
+            pointerTimer = nil
         }
-        timer.tolerance = 0.25
-        RunLoop.main.add(timer, forMode: .common)
-        pointerTimer = timer
     }
 
     private func stopPointerTracking() {
@@ -515,10 +652,14 @@ final class DesktopLyricsWindowController {
     /// 看不见的把手,用户再也够不到「显示背板」,也拖不动歌词。锁定同理:碰到
     /// 字要能浮出解锁提示,锁定本身只管禁掉拖动、把 chrome 换成解锁按钮。
     private func updatePassthrough() {
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible else {
+            syncPointerPollTimer()
+            return
+        }
         DesktopLyricsInteraction.shared.updateMouseHandling(for: panel, clickThrough: clickThrough) {
             pointerEngagesPanel(panel)
         }
+        syncPointerPollTimer()
     }
 
     private func pointerEngagesPanel(_ panel: NSPanel) -> Bool {
@@ -595,6 +736,7 @@ final class DesktopLyricsWindowController {
     private func endWindowDrag() {
         guard dragAnchor != nil else { return }
         dragAnchor = nil
+        syncPointerPollTimer()
         if playbackBarReturn != nil {
             if let panel, isOverPlaybackBarDock(below: panel) {
                 MacPlaybackBarPlacement.shared.set(.docked)
@@ -647,17 +789,28 @@ final class DesktopLyricsWindowController {
         ))
     }
 
-    static func makeFloatingPanel(initialSize: NSSize, locked: Bool = false) -> NSPanel {
+    static func makeFloatingPanel(
+        initialSize: NSSize,
+        locked: Bool = false,
+        clickThrough: Bool = false,
+        layout: DesktopLyricsLayout = .dual
+    ) -> DesktopLyricsPanel {
         // .resizable + .borderless 让 panel 没有标题条但仍可从四边
         // 拖拽改尺寸。锁定态移除 .resizable，避免悬停后仍能从四边拖拉缩放并挪动原点。
         var styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
         if !locked { styleMask.insert(.resizable) }
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 80, width: initialSize.width, height: initialSize.height),
+        let minSize = minimumPanelSize(for: layout)
+        let clampedSize = NSSize(
+            width: max(initialSize.width, minSize.width),
+            height: max(initialSize.height, minSize.height)
+        )
+        let panel = DesktopLyricsPanel(
+            contentRect: NSRect(x: 0, y: 80, width: clampedSize.width, height: clampedSize.height),
             styleMask: styleMask,
             backing: .buffered,
             defer: false
         )
+        panel.allowsKeyFocus = !locked && !clickThrough
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -670,7 +823,7 @@ final class DesktopLyricsWindowController {
         panel.isFloatingPanel = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        panel.minSize = NSSize(width: 90, height: 70)
+        panel.minSize = minSize
         // 让本地监视器在指针压在面板自己头上时也能收到移动事件 —— 面板不
         // 穿透的那段时间就靠它保持同步。
         panel.acceptsMouseMovedEvents = true
@@ -678,7 +831,14 @@ final class DesktopLyricsWindowController {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = Self.makeFloatingPanel(initialSize: Self.horizontalSize, locked: isLockedNow)
+        let layout = currentLayout
+        let initialSize = layout == .vertical ? Self.verticalSize(for: Self.referenceScreen) : Self.horizontalSize
+        let panel = Self.makeFloatingPanel(
+            initialSize: initialSize,
+            locked: isLockedNow,
+            clickThrough: clickThrough,
+            layout: layout
+        )
         panel.setFrameAutosaveName(Self.frameAutosaveName)
         // setFrameAutosaveName 只登记"以后自动存",不会把上次存的 frame 读回来
         // (读是 setFrameUsingName 的事)。少了这一步,每次开桌面歌词都回到
@@ -709,7 +869,8 @@ final class DesktopLyricsWindowController {
                     // 这里顺手重算一次,免得热区跟着歌词变了状态还是旧的。
                     self?.updatePassthrough()
                 },
-                onEnterIsland: { [weak self] in self?.setIslandVisible(true) }
+                onEnterIsland: { [weak self] in self?.setIslandVisible(true) },
+                onSetIslandVisible: { [weak self] in self?.setIslandVisible($0) }
             ).applyPrimuseEnvironments()
         )
         host.sizingOptions = []

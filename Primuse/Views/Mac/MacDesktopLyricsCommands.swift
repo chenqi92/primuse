@@ -78,6 +78,12 @@ struct MacDesktopLyricsCommands: Commands {
     var body: some Commands {
         let placement = MacPlaybackBarPlacement.shared
         let desktopLyricsVisible = keepsDesktopLyricsVisible || placement.mode == .desktopLyrics
+        CommandGroup(replacing: .sidebar) {
+            Button("sidebar_toggle") {
+                PrimuseAppDelegate.shared?.postToMainWindow(.primuseToggleSidebar)
+            }
+            .keyboardShortcut("s", modifiers: [.control, .command])
+        }
         CommandGroup(after: .toolbar) {
             Button(desktopLyricsVisible ? "hide_desktop_lyrics" : "show_desktop_lyrics") {
                 PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.showDesktopLyrics)
@@ -89,7 +95,7 @@ struct MacDesktopLyricsCommands: Commands {
                     Toggle(
                         mode.menuTitle,
                         isOn: Binding(
-                            get: { placement.mode == mode },
+                            snapshot: placement.mode == mode,
                             set: { isSelected in
                                 guard isSelected else { return }
                                 MacPlaybackBarMenuController.select(mode, currentMode: placement.mode)

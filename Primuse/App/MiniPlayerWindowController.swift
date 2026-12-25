@@ -189,6 +189,15 @@ final class MiniPlayerWindowController: NSWindowController, NSWindowDelegate {
         if window?.isVisible == true { hide() } else { show() }
     }
 
+    func syncVisibilityFromDefaults(defaults: UserDefaults = .standard) {
+        let shouldShow = defaults.bool(forKey: Self.visibleKey)
+        if shouldShow && window?.isVisible != true {
+            show()
+        } else if !shouldShow && window?.isVisible == true {
+            hide()
+        }
+    }
+
     func show() {
         let panel = ensurePanel()
         let needsMount = hosting == nil || panel.contentView == nil

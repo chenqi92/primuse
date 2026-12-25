@@ -144,7 +144,7 @@ struct MacContentView: View {
     @State private var homeModel = MacHomeView.Model()
     @State private var listeningStatsModel = ListeningStatsScreen.Model()
     @State var routeSwitch = MacRouteSwitch(initial: MacPersistedRouteCodec.initialStaticRoute())
-    @State private var sidebarCollapsed: Bool = false
+    @State var sidebarCollapsed: Bool = false
     @State private var savedSidebarCollapsed: Bool = false
     @State var nowPlayingPresented = false
     @State var queuePresented = false
@@ -239,7 +239,7 @@ struct MacContentView: View {
                         isRecommendationsShown: isRecommendationsShown,
                         onToggleRecommendations: toggleRecommendationsPanel,
                         onOpenListeningStats: openListeningStats,
-                        onOpenTool: { activeTool = $0 }
+                        onOpenTool: openTool
                     )
                 }
                 // 播放页开着时标题栏底色褪掉, 露出下面接上来的侧栏、播放页底色(`macExtendsUnderTitleBar`)。
@@ -255,7 +255,7 @@ struct MacContentView: View {
                     isFullScreenNowPlaying: isFullScreenNowPlaying
                 ) {
                     MacSidebar(routeSwitch: routeSwitch, onSelectRoute: requestRoute)
-                        .frame(width: preferences.sidebarWidth)
+                        .modifier(MacSidebarWidthModifier(preferences: preferences))
                         // 播放页开着时侧栏底色跟着染上封面颜色, 和播放页接得上。
                         .modifier(MacSidebarFollowsPlayerScope(isNowPlayingPresented: $nowPlayingPresented))
                         .modifier(MacModalCoverScope(isCovered: $showsFullscreenEffectPicker))
@@ -381,10 +381,11 @@ struct MacContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .macSwipeNavigationSurface(handler: mainWindowNavigationHandler)
                 .modifier(MacPanelCommandReceiver(
-                    onOpenTool: { activeTool = $0 },
+                    onOpenTool: openTool,
                     onToggleRecommendations: toggleRecommendationsPanel,
                     onOpenListeningStats: openListeningStats,
-                    onFocusSearch: focusSearchFromFullScreenPlayer
+                    onFocusSearch: focusSearchFromFullScreenPlayer,
+                    onToggleSidebar: toggleSidebarFromCommand
                 ))
                 #if DEBUG
                 .task {
@@ -417,10 +418,7 @@ struct MacContentView: View {
                     sidebarCollapsed: sidebarCollapsed,
                     isFullScreenNowPlaying: isFullScreenNowPlaying
                 ) {
-                    SidebarResizeHandle(preferences: preferences)
-                        .frame(width: 10)
-                        .frame(maxHeight: .infinity)
-                        .offset(x: preferences.sidebarWidth - 5)
+                    MacSidebarResizeHandleOverlay(preferences: preferences)
                 }
             }
             // BottomBar 用 safeAreaInset 挂在内容 HStack 底部, 而不是当 VStack 的
@@ -554,11 +552,7 @@ struct MacContentView: View {
                 openPlayer: openNowPlayingAfterUserPlayback,
                 enterMusicVideoFullScreen: enterMusicVideoFullScreenAfterUserPlayback
             )
-        }
-        .onChange(of: player.currentSong?.id) { oldID, newID in
-            if oldID != nil, newID == nil {
-                nowPlayingPresented = false
-            }
+            MacCurrentSongDismissObserver { nowPlayingPresented = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseSidebarRequestNewPlaylist)) { _ in
             newPlaylistName = ""
@@ -990,7 +984,7 @@ struct MacContentView: View {
 
     func requestRoute(_ route: MacRoute, recordsHistory: Bool) {
         if !nowPlayingPresented,
-           routeSwitch.pending == nil,
+           !showsFullscreenEffectPicker,
            !routeSwitch.isSwitching,
            route.stableID == routeSwitch.shown.stableID,
            !routeSwitch.canPopDetail {
@@ -1019,18 +1013,23 @@ struct MacContentView: View {
         MacRouteTiming.markAfterCommit("page committed")
         #endif
         let previousShown = routeSwitch.shown
-        if recordsHistory {
+        let previousSourceStillExists: Bool = {
+            guard case .source(let id) = previousShown else { return true }
+            return sourcesStore.sources.contains(where: { $0.id == id })
+        }()
+        if !previousSourceStillExists {
+            routeSwitch.removeRowHighlight(for: previousShown)
+        } else if recordsHistory {
             routeSwitch.recordTransition(from: previousShown, to: route)
         }
         if previousShown.stableID != route.stableID {
             library.catalogHost?.warmPool.parkAll()
         }
-        routeSwitch.pending = nil
-        routeSwitch.pendingRecordsHistory = true
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             nowPlayingPresented = false
+            showsFullscreenEffectPicker = false
             routeSwitch.requested = route
             routeSwitch.isSwitching = false
             routeSwitch.shown = route
@@ -1045,6 +1044,7 @@ struct MacContentView: View {
 
     /// 在搜索栏里接着搜时, 盖在结果上的播放页先收起来, 和从别的栏开始搜一样。
     private func closeNowPlayingForSearch() {
+        showsFullscreenEffectPicker = false
         guard nowPlayingPresented else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -1053,11 +1053,17 @@ struct MacContentView: View {
         }
     }
 
+    private func openTool(_ tool: MacTool) {
+        showsFullscreenEffectPicker = false
+        activeTool = tool
+    }
+
     /// 全屏播放时标题栏没挂着(`windowLayout`), 搜索框收不到 `.primuseFocusSearch`。
     /// 这里只收起播放页(窗口留在系统全屏里, 和点专辑名、艺人名一样, 不切系统全屏), 等这一轮把标题栏
     /// 装上以后再补发一次: 补发的那次标题栏接得到, 这里因为已经不在全屏播放而直接返回, 不会转圈。
     /// 窗口版里标题栏一直在, 聚焦和收起播放页都由它自己处理, 这里不插手。
     private func focusSearchFromFullScreenPlayer() {
+        showsFullscreenEffectPicker = false
         guard isFullScreenNowPlaying else { return }
         closeNowPlayingForSearch()
         MacFrameCommit.afterCurrentCommit {
@@ -1069,12 +1075,14 @@ struct MacContentView: View {
         #if DEBUG
         PMWindowChromeTrace.start("stats sheet")
         #endif
+        showsFullscreenEffectPicker = false
         showsListeningStats = true
     }
 
     private func toggleRecommendationsPanel() {
         pmWithAnimation(.panel) {
             showsRecommendationsPanel.toggle()
+            showsFullscreenEffectPicker = false
             if showsRecommendationsPanel { queuePresented = false }
         }
     }
@@ -1321,116 +1329,6 @@ private struct MacTrailingPanelsHost: View {
                     .transition(.move(edge: .trailing))
             }
         }
-    }
-}
-
-// MARK: - Sidebar resize handle
-
-/// 侧栏宽度拖拽手柄。设计稿里侧栏可在 180–300pt 之间拖动调整。
-///
-/// 用 AppKit NSView 而不是 SwiftUI DragGesture: 手柄需要自己持有鼠标追踪、
-/// resize 光标和拖拽生命周期, 避免跟窗口拖动或 SwiftUI 命中测试互相抢事件。
-/// 这里的 NSView 把 `mouseDownCanMoveWindow` 返回 false, 拖拽完全由它自己处理,
-/// 实时改 `MacUIPreferences.sidebarWidth` (夹到 [min, max] 并持久化)。
-private struct SidebarResizeHandle: NSViewRepresentable {
-    let preferences: MacUIPreferences
-
-    func makeNSView(context: Context) -> NSView {
-        ResizeHandleNSView(preferences: preferences)
-    }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-
-    /// overlay 默认贴在侧栏 trailing 内侧, 右移半个宽度让 10pt 命中区跨在边界线上。
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
-        CGSize(width: 10, height: proposal.height ?? 0)
-    }
-}
-
-private final class ResizeHandleNSView: NSView {
-    private let preferences: MacUIPreferences
-    private var startWidth: CGFloat = 0
-    private var startX: CGFloat = 0
-    private var trackingAreaRef: NSTrackingArea?
-
-    init(preferences: MacUIPreferences) {
-        self.preferences = preferences
-        super.init(frame: .zero)
-    }
-    required init?(coder: NSCoder) { return nil }
-
-    /// 关键: 落在手柄上的 mouseDown 不触发窗口移动。
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        true
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        invalidateCursorRects()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        invalidateCursorRects()
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .resizeLeftRight)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingAreaRef {
-            removeTrackingArea(trackingAreaRef)
-        }
-
-        let trackingArea = NSTrackingArea(
-            rect: .zero,
-            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(trackingArea)
-        trackingAreaRef = trackingArea
-    }
-
-    override func cursorUpdate(with event: NSEvent) {
-        NSCursor.resizeLeftRight.set()
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        NSCursor.resizeLeftRight.set()
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        NSCursor.resizeLeftRight.set()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        NSCursor.arrow.set()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        NSCursor.resizeLeftRight.set()
-        startWidth = preferences.sidebarWidth
-        startX = event.locationInWindow.x
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        NSCursor.resizeLeftRight.set()
-        // 用窗口坐标系里的绝对位移算, 避免 deltaX 累加在夹紧后产生死区。
-        let dx = event.locationInWindow.x - startX
-        preferences.sidebarWidth = min(
-            PMSize.sidebarMax,
-            max(PMSize.sidebarMin, startWidth + dx)
-        )
-    }
-
-    private func invalidateCursorRects() {
-        window?.invalidateCursorRects(for: self)
-        updateTrackingAreas()
     }
 }
 

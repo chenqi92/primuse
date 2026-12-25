@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import ImageIO
 import SwiftUI
 import PrimuseKit
 
@@ -36,6 +37,7 @@ enum MainWindowIdentity {
 /// observable state every time the user opens it.
 @MainActor
 final class MacMenuBarController: NSObject, NSPopoverDelegate {
+    private let defaults: UserDefaults
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
 
@@ -43,8 +45,13 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         self.init(popover: nil)
     }
 
-    init(popover: NSPopover?) {
+    init(popover: NSPopover?, defaults: UserDefaults = .standard) {
         self.popover = popover
+        self.defaults = defaults
+        self.lyricsEnabled = defaults.bool(forKey: MacMenuBarController.lyricsEnabledKey)
+        self.lastKnownShowTitle = defaults.object(forKey: "menuBarShowTitle") as? Bool ?? true
+        self.lastKnownIslandVisible = defaults.bool(forKey: DesktopLyricsWindowController.islandVisibleKey)
+        self.lastKnownCompactWithIsland = defaults.bool(forKey: MacMenuBarController.compactWithIslandKey)
         super.init()
     }
 
@@ -65,40 +72,46 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
     /// the icon. Stored in UserDefaults so it survives launches; users who
     /// prefer a clean menu bar can turn it off.
     private var showTitle: Bool {
-        UserDefaults.standard.object(forKey: "menuBarShowTitle") as? Bool ?? true
+        defaults.object(forKey: "menuBarShowTitle") as? Bool ?? true
     }
     /// Max characters of song title shown in the status bar — Apple's
     /// system bar caps text width and squeezes other items if too long.
     private static let titleLimit = 28
     /// 菜单栏歌词比歌名长，给宽一点，但仍然不能把其他菜单栏图标挤走。
     private static let lyricLimit = 40
+    nonisolated static let statusBarThumbnailMaxPixels = 36
 
     /// 设置里的「菜单栏歌词」开关。默认关：菜单栏宽度随歌词逐行变化，
     /// 不是每个人都想要。
     nonisolated static let lyricsEnabledKey = "menuBarLyricsEnabled"
     nonisolated static let compactWithIslandKey = "menuBarCompactWithLyricsIsland"
-    private var lyricsEnabled = UserDefaults.standard.bool(forKey: MacMenuBarController.lyricsEnabledKey)
-    private var lastKnownShowTitle = UserDefaults.standard.object(forKey: "menuBarShowTitle") as? Bool ?? true
-    private var lastKnownIslandVisible = UserDefaults.standard.bool(forKey: DesktopLyricsWindowController.islandVisibleKey)
-    private var lastKnownCompactWithIsland = UserDefaults.standard.bool(forKey: MacMenuBarController.compactWithIslandKey)
+    private(set) var lyricsEnabled: Bool
+    private var lastKnownShowTitle: Bool
+    private var lastKnownIslandVisible: Bool
+    private var lastKnownCompactWithIsland: Bool
     /// 只保留带时间戳的行：纯文本歌词没有可跟的播放位置。
     private var lyrics: [LyricLine] = []
     private var lyricsSongID: String?
     private var lyricsFileName: String?
+    private var lyricsDisplayRevision: UInt = 0
     private let lyricsCacheObserver = LyricsCacheObserver()
     private var lyricsTask: Task<Void, Never>?
     private var activeLyricIndex: Int?
-    private var isTrackingLyricTime = false
+    private(set) var isTrackingLyricTime = false
+    private var lyricTimeTrackingGeneration: UInt = 0
     nonisolated(unsafe) private var notificationTokens: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var artworkLoadTask: Task<Void, Never>?
     private struct ArtworkCacheKey: Equatable {
         let songID: String
         let coverFileName: String?
         let coverRevision: Int
     }
     private var cachedArtworkKey: ArtworkCacheKey?
+    private var loadingArtworkKey: ArtworkCacheKey?
     private var cachedArtworkImage: NSImage?
 
     deinit {
+        artworkLoadTask?.cancel()
         for token in notificationTokens {
             NotificationCenter.default.removeObserver(token)
         }
@@ -109,6 +122,7 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         if let button = item.button {
             button.image = statusBarImage()
             button.imagePosition = .imageLeading
+            button.setAccessibilityLabel(PMAppDisplayName())
             button.target = self
             button.action = #selector(togglePopover(_:))
         }
@@ -151,9 +165,13 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
     private func observePlayerState() {
         let player = AppServices.shared.playerService
         let library = AppServices.shared.musicLibrary
+        let tracksLyrics = lyricsEnabled
         withObservationTracking {
             _ = player.currentSong?.id
-            _ = player.currentSong?.lyricsFileName
+            if tracksLyrics {
+                _ = player.currentSong?.lyricsFileName
+                _ = LyricsTrackSelectionStore.shared.displayRevision()
+            }
             _ = player.currentSong?.title
             _ = player.currentSong?.artistName
             _ = player.currentSong?.sourceArtistNames
@@ -170,36 +188,39 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         }
     }
 
+    func reloadFromDefaults() {
+        let enabled = defaults.bool(forKey: Self.lyricsEnabledKey)
+        let showsTitle = defaults.object(forKey: "menuBarShowTitle") as? Bool ?? true
+        let islandVisible = defaults.bool(forKey: DesktopLyricsWindowController.islandVisibleKey)
+        let compactWithIsland = defaults.bool(forKey: Self.compactWithIslandKey)
+        let lyricsChanged = enabled != lyricsEnabled
+        let displayChanged = lyricsChanged
+            || showsTitle != lastKnownShowTitle
+            || islandVisible != lastKnownIslandVisible
+            || compactWithIsland != lastKnownCompactWithIsland
+        guard displayChanged else { return }
+        lastKnownShowTitle = showsTitle
+        lastKnownIslandVisible = islandVisible
+        lastKnownCompactWithIsland = compactWithIsland
+        if lyricsChanged {
+            lyricsEnabled = enabled
+            resetLyrics()
+            reloadLyricsIfNeeded(for: AppServices.shared.playerService.currentSong)
+        }
+        refreshStatusTitle()
+    }
+
     private func observeLyricsNotifications() {
         let center = NotificationCenter.default
+        let observedDefaults = defaults
         // 不挂主队列: 写 UserDefaults 的线程会同步等主队列上的回调跑完 (#200)。
         notificationTokens.append(center.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: nil,
+            object: observedDefaults,
             queue: nil
         ) { [weak self] _ in
-            let defaults = UserDefaults.standard
-            let enabled = defaults.bool(forKey: Self.lyricsEnabledKey)
-            let showsTitle = defaults.object(forKey: "menuBarShowTitle") as? Bool ?? true
-            let islandVisible = defaults.bool(forKey: DesktopLyricsWindowController.islandVisibleKey)
-            let compactWithIsland = defaults.bool(forKey: Self.compactWithIslandKey)
             Task { @MainActor in
-                guard let self else { return }
-                let lyricsChanged = enabled != self.lyricsEnabled
-                let displayChanged = lyricsChanged
-                    || showsTitle != self.lastKnownShowTitle
-                    || islandVisible != self.lastKnownIslandVisible
-                    || compactWithIsland != self.lastKnownCompactWithIsland
-                guard displayChanged else { return }
-                self.lastKnownShowTitle = showsTitle
-                self.lastKnownIslandVisible = islandVisible
-                self.lastKnownCompactWithIsland = compactWithIsland
-                if lyricsChanged {
-                    self.lyricsEnabled = enabled
-                    self.resetLyrics()
-                    self.reloadLyricsIfNeeded(for: AppServices.shared.playerService.currentSong)
-                }
-                self.refreshStatusTitle()
+                self?.reloadFromDefaults()
             }
         })
         // 用户在编辑器里改了歌词或手动刮削后，菜单栏跟着换成新歌词。
@@ -211,6 +232,7 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
             let songID = note.object as? String
             MainActor.assumeIsolated {
                 guard let self,
+                      self.lyricsEnabled,
                       songID == AppServices.shared.playerService.currentSong?.id else { return }
                 self.resetLyrics()
                 self.reloadLyricsIfNeeded(for: AppServices.shared.playerService.currentSong)
@@ -230,6 +252,9 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
                 guard let self,
                       let currentID = AppServices.shared.playerService.currentSong?.id,
                       isForAllSongs || songID == currentID else { return }
+                self.artworkLoadTask?.cancel()
+                self.artworkLoadTask = nil
+                self.loadingArtworkKey = nil
                 self.cachedArtworkKey = nil
                 self.cachedArtworkImage = nil
                 self.refreshStatusItem()
@@ -242,11 +267,68 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         let image = (NSImage(named: "BrandGlyph")?.copy() as? NSImage) ?? NSImage()
         image.size = NSSize(width: 17, height: 17)
         image.isTemplate = true
+        image.accessibilityDescription = PMAppDisplayName()
         return image
     }
 
-    private func statusBarArtworkImage(for song: Song?, coverRevision: Int) -> NSImage? {
+    nonisolated static func downsampledThumbnailCGImage(
+        from data: Data,
+        maxPixelSize: Int = statusBarThumbnailMaxPixels
+    ) -> CGImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return nil
+        }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
+    }
+
+    nonisolated static func makeThumbnailImage(
+        from cgImage: CGImage,
+        pointSize: NSSize = NSSize(width: 18, height: 18)
+    ) -> NSImage {
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        rep.size = pointSize
+        let image = NSImage(size: pointSize)
+        image.addRepresentation(rep)
+        image.isTemplate = false
+        return image
+    }
+
+    nonisolated static func downsampledThumbnailImage(
+        from data: Data,
+        maxPixelSize: Int = statusBarThumbnailMaxPixels,
+        pointSize: NSSize = NSSize(width: 18, height: 18)
+    ) -> NSImage? {
+        guard let cgImage = downsampledThumbnailCGImage(from: data, maxPixelSize: maxPixelSize) else {
+            return nil
+        }
+        return makeThumbnailImage(from: cgImage, pointSize: pointSize)
+    }
+
+    nonisolated private static func loadDownsampledCoverCGImage(
+        candidates: [String],
+        store: MetadataAssetStore
+    ) async -> CGImage? {
+        for name in candidates {
+            if Task.isCancelled { return nil }
+            guard let data = store.readCoverData(named: name),
+                  let cgImage = downsampledThumbnailCGImage(from: data) else { continue }
+            return cgImage
+        }
+        return nil
+    }
+
+    private func scheduleStatusBarArtworkLoad(for song: Song?, coverRevision: Int) -> NSImage? {
         guard let song else {
+            artworkLoadTask?.cancel()
+            artworkLoadTask = nil
+            loadingArtworkKey = nil
             cachedArtworkKey = nil
             cachedArtworkImage = nil
             return nil
@@ -255,32 +337,54 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         if cachedArtworkKey == key, let cachedArtworkImage {
             return cachedArtworkImage
         }
+        if loadingArtworkKey == key, artworkLoadTask != nil {
+            return cachedArtworkKey?.songID == song.id ? cachedArtworkImage : nil
+        }
+        artworkLoadTask?.cancel()
+        loadingArtworkKey = key
         let store = MetadataAssetStore.shared
         let candidates = [
             store.expectedCoverFileName(for: song.id),
             song.coverArtFileName,
-        ].compactMap { $0 }
+        ]
+        .compactMap { $0 }
+        .filter { !$0.isEmpty && !$0.contains("/") && !$0.contains("://") }
 
-        for name in candidates where !name.isEmpty && !name.contains("/") && !name.contains("://") {
-            guard let data = store.readCoverData(named: name),
-                  let image = NSImage(data: data) else { continue }
-            image.size = NSSize(width: 18, height: 18)
-            image.isTemplate = false
-            cachedArtworkKey = key
-            cachedArtworkImage = image
-            return image
+        guard !candidates.isEmpty else {
+            loadingArtworkKey = nil
+            cachedArtworkKey = nil
+            cachedArtworkImage = nil
+            return nil
         }
-        // 没读到的不记: 记下来的话, 封面稍后才落盘的这首歌会一直是品牌图标。
-        cachedArtworkKey = nil
-        cachedArtworkImage = nil
-        return nil
+        let description = PMAppDisplayName()
+        artworkLoadTask = Task { @MainActor [weak self] in
+            let cgImage = await Self.loadDownsampledCoverCGImage(candidates: candidates, store: store)
+            guard !Task.isCancelled, let self, self.loadingArtworkKey == key else { return }
+            self.loadingArtworkKey = nil
+            self.artworkLoadTask = nil
+            let player = AppServices.shared.playerService
+            guard player.currentSong?.id == key.songID,
+                  player.coverRevision == key.coverRevision else { return }
+            if let cgImage {
+                let loaded = Self.makeThumbnailImage(from: cgImage)
+                loaded.accessibilityDescription = description
+                self.cachedArtworkKey = key
+                self.cachedArtworkImage = loaded
+                self.statusItem?.button?.image = loaded
+            } else {
+                self.cachedArtworkKey = nil
+                self.cachedArtworkImage = nil
+                self.statusItem?.button?.image = self.statusBarImage()
+            }
+        }
+        return cachedArtworkKey?.songID == song.id ? cachedArtworkImage : nil
     }
 
     private func refreshStatusItem() {
         guard let button = statusItem?.button else { return }
         let player = AppServices.shared.playerService
 
-        button.image = statusBarArtworkImage(for: player.currentSong, coverRevision: player.coverRevision) ?? statusBarImage()
+        button.image = scheduleStatusBarArtworkLoad(for: player.currentSong, coverRevision: player.coverRevision) ?? statusBarImage()
         button.imagePosition = .imageLeading
 
         reloadLyricsIfNeeded(for: player.currentSong)
@@ -297,7 +401,6 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
             player.currentSong.flatMap { library.artistDisplayName(for: $0) },
         ].compactMap { $0 }.joined(separator: " — ")
 
-        let defaults = UserDefaults.standard
         let islandVisible = defaults.bool(forKey: DesktopLyricsWindowController.islandVisibleKey)
         button.title = Self.statusTitle(
             songTitle: player.currentSong?.title,
@@ -308,7 +411,11 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
         )
         let showsSongInfo = !button.title.isEmpty
             || (islandVisible && defaults.bool(forKey: Self.compactWithIslandKey))
-        button.toolTip = showsSongInfo && !songToolTip.isEmpty ? songToolTip : "Primuse"
+        let appName = PMAppDisplayName()
+        button.toolTip = showsSongInfo && !songToolTip.isEmpty ? songToolTip : appName
+        button.setAccessibilityLabel(
+            songToolTip.isEmpty ? appName : "\(appName) — \(songToolTip)"
+        )
     }
 
     static func statusTitle(
@@ -328,36 +435,52 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
 
     // MARK: - Menu bar lyrics
 
+    static func synchronizedMenuBarLyrics(from rawLines: [LyricLine], for song: Song?) -> [LyricLine] {
+        let offsetApplied = SpokenWordTranscriptOffsetStore.shared.presenting(rawLines, for: song)
+        return LyricsTrackSelectionStore.shared
+            .presentingDisplayLines(offsetApplied, forSongID: song?.id)
+            .filter(\.isSynchronized)
+    }
+
     private func resetLyrics() {
         lyricsTask?.cancel()
         lyricsTask = nil
+        lyricTimeTrackingGeneration &+= 1
+        isTrackingLyricTime = false
         lyrics = []
         lyricsSongID = nil
         lyricsFileName = nil
+        lyricsDisplayRevision = 0
         activeLyricIndex = nil
     }
 
     private func reloadLyricsIfNeeded(for song: Song?) {
         let player = AppServices.shared.playerService
-        lyricsCacheObserver.select(songID: lyricsEnabled && !player.isLiveRadio ? song?.id : nil) { [weak self] _, lines in
-            guard let self else { return }
+        guard lyricsEnabled, let song, !player.isLiveRadio else {
+            lyricsCacheObserver.select(songID: nil) { _, _ in }
+            if lyricsSongID != nil || lyricsTask != nil || isTrackingLyricTime { resetLyrics() }
+            return
+        }
+        lyricsCacheObserver.select(songID: song.id) { [weak self] _, lines in
+            guard let self, self.lyricsEnabled else { return }
             self.lyricsTask?.cancel()
             self.lyricsTask = nil
-            // 和首次加载(loadForDisplay)同一份显示时间轴:CUE 分轨、按这首的偏移(#426)。
-            self.lyrics = SpokenWordTranscriptOffsetStore.shared
-                .presenting(lines, for: AppServices.shared.playerService.currentSong)
-                .filter { $0.isSynchronized }
+            // 和首次加载(loadForDisplay)同一份显示时间轴:CUE 分轨、按这首的偏移(#426)与音译/轨道选择。
+            self.lyrics = Self.synchronizedMenuBarLyrics(
+                from: lines,
+                for: AppServices.shared.playerService.currentSong
+            )
             self.updateLyricLine()
             self.observeLyricTime()
         }
-        guard lyricsEnabled, let song, !player.isLiveRadio else {
-            if lyricsSongID != nil || lyricsTask != nil { resetLyrics() }
-            return
-        }
-        guard lyricsSongID != song.id || lyricsFileName != song.lyricsFileName else { return }
+        let currentDisplayRevision = LyricsTrackSelectionStore.shared.displayRevision()
+        guard lyricsSongID != song.id
+            || lyricsFileName != song.lyricsFileName
+            || lyricsDisplayRevision != currentDisplayRevision else { return }
         resetLyrics()
         lyricsSongID = song.id
         lyricsFileName = song.lyricsFileName
+        lyricsDisplayRevision = currentDisplayRevision
         let services = AppServices.shared
         lyricsTask = Task { @MainActor [weak self] in
             let loaded = await LyricsLoader.loadForDisplay(
@@ -367,6 +490,7 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
             )
             guard !Task.isCancelled,
                   let self,
+                  self.lyricsEnabled,
                   self.lyricsSongID == song.id else { return }
             self.lyricsTask = nil
             self.lyrics = loaded.filter { $0.isSynchronized }
@@ -380,12 +504,15 @@ final class MacMenuBarController: NSObject, NSPopoverDelegate {
     private func observeLyricTime() {
         guard !isTrackingLyricTime, lyricsEnabled, !lyrics.isEmpty else { return }
         isTrackingLyricTime = true
+        let generation = lyricTimeTrackingGeneration
         let player = AppServices.shared.playerService
         withObservationTracking {
             _ = player.currentTime
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      self.lyricTimeTrackingGeneration == generation,
+                      self.lyricsEnabled else { return }
                 self.isTrackingLyricTime = false
                 self.updateLyricLine()
                 self.observeLyricTime()

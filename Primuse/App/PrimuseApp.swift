@@ -467,7 +467,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static weak var shared: PrimuseAppDelegate?
     @MainActor var menuBar: MacMenuBarController?
     @MainActor private(set) var desktopLyrics: DesktopLyricsWindowController?
-    @MainActor private var miniPlayer: MiniPlayerWindowController?
+    @MainActor private(set) var miniPlayer: MiniPlayerWindowController?
     @MainActor private var keyboardShortcutMonitor: Any?
 
     func application(_ application: NSApplication,
@@ -633,7 +633,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                 let isRecording = shortcutStore.isRecordingShortcut
                 let isEligibleWindow = Self.acceptsKeyboardShortcut(in: window)
                 let allowsAppLevel = Self.acceptsAppLevelWindowShortcut(in: window)
-                guard !isEditingText, !isRecording, isEligibleWindow || allowsAppLevel else {
+                guard !isRecording, isEligibleWindow || allowsAppLevel else {
                     return input
                 }
                 let shortcut = MacKeyboardShortcut.appKitShortcut(from: event)
@@ -648,6 +648,11 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                         isEligibleWindow: isEligibleWindow,
                         allowsAppLevelWindowShortcuts: allowsAppLevel,
                         isRecordingShortcut: isRecording
+                    ) || MacKeyboardShortcutStore.allowsDuringTextEditing(
+                        action: action,
+                        shortcut: shortcut,
+                        isEligibleWindow: isEligibleWindow,
+                        isRecordingShortcut: isRecording
                     ) else { return input }
                     if MacKeyboardShortcutPolicy.shouldPerform(
                         action: action,
@@ -657,6 +662,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                     }
                     return nil
                 }
+                guard !isEditingText else { return input }
                 if isEligibleWindow,
                    let sidebarIndex = MacSidebarShortcutPolicy.destinationIndex(
                     for: shortcut,
@@ -1891,15 +1897,7 @@ struct PrimuseApp: App {
                     await updateChecker.checkForUpdate()
                 }
                 #if os(macOS)
-                // 把 macOS 桌面小组件需要的快照(歌词/统计/音乐源/年度报告)写进
-                // App Group。keyed 在当前歌曲上: 启动跑一次, 之后每次换歌刷新。
-                .task(id: playerService.currentSong?.id) {
-                    MacWidgetDataPublisher.publishAll(
-                        player: playerService,
-                        sources: sourcesStore,
-                        sourceManager: sourceManager
-                    )
-                }
+                .background { MacWidgetSnapshotSongObserver() }
                 #endif
                 .task {
                     // Stage 2b: 只是把已经构造好的服务挂到 AppDelegate 上。
@@ -2601,8 +2599,6 @@ struct PrimuseApp: App {
         .defaultSize(width: 1280, height: 820)
         .windowResizability(.contentMinSize)
         .commands {
-            SidebarCommands()
-            ToolbarCommands()
             CommandGroup(replacing: .newItem) {}
             // 自定义设置窗口 (独立 NSWindow, 见 SettingsWindowController) 取代
             // SwiftUI `Settings {}` scene —— 后者强制原生标题栏盖住自绘标题栏。

@@ -24,8 +24,93 @@ struct MenuBarPlayerView: View {
     @State private var submenuCoordinator = MacCascadingMenuCoordinator()
     @State private var libraryActions = NowPlayingLibraryActions()
 
+    struct FloatingLyricsControlsVisibility: Equatable {
+        let showsDesktopLyricsToggle: Bool
+        let showsDesktopLyricsLock: Bool
+        let showsDesktopLyricsClickThrough: Bool
+        let showsLyricsIslandToggle: Bool
+        let showsMenuBarLyricsToggle: Bool
+    }
+
+    static func floatingLyricsControlsVisibility(
+        isLiveRadio: Bool,
+        desktopLyricsVisible: Bool,
+        desktopLyricsLocked: Bool,
+        desktopLyricsClickThrough: Bool,
+        desktopLyricsIslandVisible: Bool,
+        menuBarLyricsEnabled: Bool
+    ) -> FloatingLyricsControlsVisibility {
+        guard isLiveRadio else {
+            return FloatingLyricsControlsVisibility(
+                showsDesktopLyricsToggle: true,
+                showsDesktopLyricsLock: true,
+                showsDesktopLyricsClickThrough: true,
+                showsLyricsIslandToggle: true,
+                showsMenuBarLyricsToggle: true
+            )
+        }
+        return FloatingLyricsControlsVisibility(
+            showsDesktopLyricsToggle: desktopLyricsVisible,
+            showsDesktopLyricsLock: desktopLyricsLocked,
+            showsDesktopLyricsClickThrough: desktopLyricsClickThrough,
+            showsLyricsIslandToggle: desktopLyricsIslandVisible,
+            showsMenuBarLyricsToggle: menuBarLyricsEnabled
+        )
+    }
+
+    struct DisplayMetadata: Equatable {
+        let title: String
+        let subtitle: String
+        let detail: String?
+    }
+
+    static func resolveDisplayMetadata(
+        isLiveRadio: Bool,
+        isSpokenWord: Bool,
+        radioStationName: String?,
+        radioMetadataTitle: String?,
+        spokenBookTitle: String?,
+        spokenPartTitle: String?,
+        spokenAuthor: String?,
+        songTitle: String?,
+        artistName: String?,
+        albumTitle: String?
+    ) -> DisplayMetadata {
+        if isLiveRadio {
+            let station = (radioStationName?.isEmpty == false) ? radioStationName : nil
+            let streamTitle = (radioMetadataTitle?.isEmpty == false) ? radioMetadataTitle : nil
+            return DisplayMetadata(
+                title: station ?? songTitle ?? "—",
+                subtitle: streamTitle ?? artistName ?? "",
+                detail: nil
+            )
+        }
+        if isSpokenWord {
+            let title = (spokenBookTitle?.isEmpty == false ? spokenBookTitle : songTitle) ?? "—"
+            let part = (spokenPartTitle?.isEmpty == false) ? spokenPartTitle : nil
+            let author = (spokenAuthor?.isEmpty == false) ? spokenAuthor : nil
+            let subtitle = part ?? author ?? ""
+            let detail = (part != nil && author != nil && author != part) ? author : nil
+            return DisplayMetadata(title: title, subtitle: subtitle, detail: detail)
+        }
+        let album = (albumTitle?.isEmpty == false) ? albumTitle : nil
+        return DisplayMetadata(
+            title: songTitle ?? "—",
+            subtitle: artistName ?? "",
+            detail: album
+        )
+    }
+
     var body: some View {
         let desktopLyricsVisible = keepsDesktopLyricsVisible || MacPlaybackBarPlacement.shared.mode == .desktopLyrics
+        let lyricsVisibility = Self.floatingLyricsControlsVisibility(
+            isLiveRadio: player.isLiveRadio,
+            desktopLyricsVisible: desktopLyricsVisible,
+            desktopLyricsLocked: desktopLyricsLocked,
+            desktopLyricsClickThrough: desktopLyricsClickThrough,
+            desktopLyricsIslandVisible: desktopLyricsIsland,
+            menuBarLyricsEnabled: menuBarLyricsEnabled
+        )
         VStack(alignment: .leading, spacing: 12) {
             coverRow
             scrubber
@@ -36,28 +121,34 @@ struct MenuBarPlayerView: View {
 
             Divider().background(PMColor.divider).padding(.vertical, 2)
 
-            if !player.isLiveRadio {
+            if lyricsVisibility.showsDesktopLyricsToggle {
                 menuRow(icon: "text.bubble",
                         title: desktopLyricsVisible ? "hide_desktop_lyrics" : "show_desktop_lyrics",
                         shortcut: shortcut(.showDesktopLyrics),
                         active: desktopLyricsVisible) {
                     PrimuseAppDelegate.shared?.toggleDesktopLyrics()
                 }
+            }
 
+            if lyricsVisibility.showsDesktopLyricsLock {
                 menuRow(icon: desktopLyricsLocked ? "lock.fill" : "lock",
                         title: "lock_desktop_lyrics",
                         shortcut: shortcut(.toggleDesktopLyricsLock),
                         active: desktopLyricsLocked) {
                     pmWithAnimation(.control) { desktopLyricsLocked.toggle() }
                 }
+            }
 
+            if lyricsVisibility.showsDesktopLyricsClickThrough {
                 menuRow(icon: "cursorarrow",
                         title: "desktop_lyrics_click_through",
                         active: desktopLyricsClickThrough) {
                     pmWithAnimation(.control) { desktopLyricsClickThrough.toggle() }
                 }
                 .accessibilityIdentifier("menuBar.desktopLyricsClickThrough")
+            }
 
+            if lyricsVisibility.showsLyricsIslandToggle {
                 menuRow(icon: "rectangle.tophalf.inset.filled",
                         title: "desktop_lyrics_island",
                         shortcut: shortcut(.toggleLyricsIsland),
@@ -65,7 +156,9 @@ struct MenuBarPlayerView: View {
                     PrimuseAppDelegate.shared?.toggleDesktopLyricsIsland()
                 }
                 .help(Text("desktop_lyrics_island_description"))
+            }
 
+            if lyricsVisibility.showsMenuBarLyricsToggle {
                 menuRow(icon: "menubar.rectangle",
                         title: "menu_bar_lyrics",
                         shortcut: shortcut(.toggleMenuBarLyrics),
@@ -73,13 +166,6 @@ struct MenuBarPlayerView: View {
                     pmWithAnimation(.control) { menuBarLyricsEnabled.toggle() }
                 }
                 .help(Text("menu_bar_lyrics_description"))
-            } else if desktopLyricsClickThrough {
-                menuRow(icon: "cursorarrow",
-                        title: "desktop_lyrics_click_through",
-                        active: desktopLyricsClickThrough) {
-                    pmWithAnimation(.control) { desktopLyricsClickThrough.toggle() }
-                }
-                .accessibilityIdentifier("menuBar.desktopLyricsClickThrough")
             }
 
             menuRow(icon: "rectangle.inset.filled.on.rectangle",
@@ -143,28 +229,38 @@ struct MenuBarPlayerView: View {
     // MARK: - Cover row
 
     private var coverRow: some View {
-        HStack(alignment: .top, spacing: 10) {
+        let isSpokenWord = player.currentItemIsSpokenWord && !player.isLiveRadio
+        let meta = Self.resolveDisplayMetadata(
+            isLiveRadio: player.isLiveRadio,
+            isSpokenWord: isSpokenWord,
+            radioStationName: player.currentRadioStation?.name,
+            radioMetadataTitle: player.radioMetadataTitle,
+            spokenBookTitle: isSpokenWord ? SpokenWordPlayerText.bookTitle(player) : nil,
+            spokenPartTitle: isSpokenWord ? SpokenWordPlayerText.partTitle(player) : nil,
+            spokenAuthor: isSpokenWord ? SpokenWordPlayerText.author(player) : nil,
+            songTitle: player.currentSong?.title,
+            artistName: player.currentSong.flatMap { library.artistDisplayName(for: $0) },
+            albumTitle: player.currentSong?.albumDisplayTitle
+        )
+        return HStack(alignment: .top, spacing: 10) {
             artwork.frame(width: 64, height: 64)
 
             // 换歌只让文字淡一下。动画分别挂在每行上而不是这个 VStack 上 ——
             // 专辑行是 if let 插入的, 它一进一出会改 NSPopover 的高度, 而 SwiftUI
             // 的过渡跟 popover 自己的尺寸动画不同步, 会出现「字先变、框后变」。
             VStack(alignment: .leading, spacing: 2) {
-                Text(player.currentSong?.title ?? "—")
+                Text(meta.title)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(PMColor.text)
                     .lineLimit(1)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
-                Text(
-                    player.currentSong.flatMap { library.artistDisplayName(for: $0) }
-                        ?? ""
-                )
+                Text(meta.subtitle)
                     .font(.system(size: 11.5))
                     .foregroundStyle(PMColor.textMuted)
                     .lineLimit(1)
                     .pmAnimation(.trackChange, value: player.currentSong?.id)
-                if let album = player.currentSong?.albumDisplayTitle, !album.isEmpty {
-                    Text(album)
+                if let detail = meta.detail, !detail.isEmpty {
+                    Text(detail)
                         .font(.system(size: 10.5))
                         .foregroundStyle(PMColor.textFaint)
                         .lineLimit(1)

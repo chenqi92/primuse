@@ -27,7 +27,6 @@ struct MacBottomBar: View {
 
     @State private var airPlayShown = false
     @State private var castShown = false
-    @State private var coverMenuShown = false
     @State private var sleepTimerShown = false
     @State private var libraryActions = NowPlayingLibraryActions()
 
@@ -729,13 +728,18 @@ extension View {
     /// 歌词岛、菜单栏弹窗里「喜欢」没做成时的说明。岛的面板当不了 key 窗口,菜单栏弹窗
     /// 一点别处就收起,SwiftUI 的 alert 挂在它们上面要么出不来、要么跟着弹窗一起没了,
     /// 这里改弹一个独立的系统提示框。
-    func macStandaloneLibraryActionAlert(_ actions: NowPlayingLibraryActions) -> some View {
+    func macStandaloneLibraryActionAlert(
+        _ actions: NowPlayingLibraryActions,
+        onModalVisibilityChange: ((Bool) -> Void)? = nil
+    ) -> some View {
         onChange(of: actions.failureMessage) { _, message in
             guard let message else { return }
             let title = actions.failureTitle
             actions.failureMessage = nil
             // 等这一轮视图更新走完再进模态循环。
             Task { @MainActor in
+                onModalVisibilityChange?(true)
+                defer { onModalVisibilityChange?(false) }
                 let alert = NSAlert()
                 alert.alertStyle = .warning
                 alert.messageText = title
@@ -869,7 +873,25 @@ struct MacBottomBarSlot: View {
     @Binding var showsFullscreenEffectPicker: Bool
     let onMiniPlayer: () -> Void
     let onFullScreen: () -> Void
+    @Environment(AudioPlayerService.self) private var player
     @State private var preview: MacPlaybackBarDrop.Preview?
+
+    @MainActor
+    @discardableResult
+    static func toggleNowPlaying(
+        hasCurrentSong: Bool,
+        nowPlayingPresented: inout Bool,
+        showsRecommendationsPanel: inout Bool,
+        showsFullscreenEffectPicker: inout Bool
+    ) -> Bool {
+        guard hasCurrentSong || nowPlayingPresented else { return false }
+        nowPlayingPresented.toggle()
+        showsFullscreenEffectPicker = false
+        if nowPlayingPresented {
+            showsRecommendationsPanel = false
+        }
+        return true
+    }
 
     var body: some View {
         let mode = MacPlaybackBarPlacement.shared.mode
@@ -879,13 +901,20 @@ struct MacBottomBarSlot: View {
             isExpanded: nowPlayingPresented,
             isQueueShown: queuePresented,
             onToggleNowPlaying: {
+                guard player.currentSong != nil || nowPlayingPresented else { return }
                 pmWithAnimation(.panel) {
-                    nowPlayingPresented.toggle()
+                    _ = Self.toggleNowPlaying(
+                        hasCurrentSong: player.currentSong != nil,
+                        nowPlayingPresented: &nowPlayingPresented,
+                        showsRecommendationsPanel: &showsRecommendationsPanel,
+                        showsFullscreenEffectPicker: &showsFullscreenEffectPicker
+                    )
                 }
             },
             onToggleQueue: {
                 pmWithAnimation(.panel) {
                     queuePresented.toggle()
+                    showsFullscreenEffectPicker = false
                     if queuePresented { showsRecommendationsPanel = false }
                 }
             },

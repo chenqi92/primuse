@@ -2,6 +2,27 @@
 import AppKit
 import Foundation
 import PrimuseKit
+import SwiftUI
+
+/// Zero-size song observer so track changes refresh macOS desktop widget snapshots
+/// without invalidating `PrimuseApp`'s root `WindowGroup` scene body.
+struct MacWidgetSnapshotSongObserver: View {
+    @Environment(AudioPlayerService.self) private var player
+    @Environment(SourcesStore.self) private var sources
+    @Environment(SourceManager.self) private var sourceManager
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .task(id: player.currentSong?.id) {
+                MacWidgetDataPublisher.publishAll(
+                    player: player,
+                    sources: sources,
+                    sourceManager: sourceManager
+                )
+            }
+    }
+}
 
 /// Queues main-window commands while the main window is closed or not yet attached
 /// to `MacContentView`, then drains them deterministically on attach instead of
@@ -192,6 +213,11 @@ extension PrimuseAppDelegate {
                 isEligibleWindow: isEligibleWindow,
                 allowsAppLevelWindowShortcuts: acceptsAppLevelWindowShortcut(in: window),
                 isRecordingShortcut: isRecording
+            ) || MacKeyboardShortcutStore.allowsDuringTextEditing(
+                action: action,
+                shortcut: shortcut,
+                isEligibleWindow: isEligibleWindow,
+                isRecordingShortcut: isRecording
             )
         }
         return MacKeyboardShortcutPolicy.shouldHandleEvent(
@@ -249,6 +275,14 @@ extension PrimuseAppDelegate {
         case .hidden:
             placement.set(.hidden)
         }
+    }
+
+    @MainActor
+    func reloadFloatingSurfacesAfterOfflineImport() {
+        MacPlaybackBarPlacement.shared.reloadFromDefaults()
+        desktopLyrics?.syncVisibilityFromDefaults()
+        miniPlayer?.syncVisibilityFromDefaults()
+        menuBar?.reloadFromDefaults()
     }
 }
 #endif

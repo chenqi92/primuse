@@ -20,13 +20,29 @@ struct PMTitleBar: View {
     @AppStorage(AppleMusicFeatureSettings.catalogSearchEnabledKey)
     private var appleMusicCatalogSearchEnabled = true
     @FocusState private var searchFocused: Bool
-    /// 指针停在搜索框上(`PMWindowMoveSuppression`)。
-    @State private var hoversSearchBox = false
     @State private var keyboardShortcuts = MacKeyboardShortcutStore.shared
     @State private var favoritesShown = false
     @State private var hostWindow: NSWindow?
+    @State private var containerWidth: CGFloat = 0
+    @State private var leadingWidth: CGFloat = 86
+    @State private var trailingWidth: CGFloat = 128
+
+    static func clampedSearchBoxWidth(
+        containerWidth: CGFloat,
+        leadingWidth: CGFloat,
+        trailingWidth: CGFloat
+    ) -> CGFloat {
+        guard containerWidth > 0 else { return 380 }
+        let maxSide = max(leadingWidth, trailingWidth)
+        return min(380, max(200, containerWidth - 2 * maxSide - 24))
+    }
 
     var body: some View {
+        let clampedSearchWidth = Self.clampedSearchBoxWidth(
+            containerWidth: containerWidth,
+            leadingWidth: leadingWidth,
+            trailingWidth: trailingWidth
+        )
         ZStack {
             // The traffic lights and the three trailing tools have different
             // widths. Putting the search field between two flexible gaps
@@ -34,19 +50,39 @@ struct PMTitleBar: View {
             // Keep the chrome in the base layer and pin search to the title
             // bar's geometric center.
             HStack(spacing: 8) {
-                PMStandardWindowButtonArea()
-                sidebarToggle
+                HStack(spacing: 8) {
+                    PMStandardWindowButtonArea()
+                    sidebarToggle
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { width in
+                    if abs(leadingWidth - width) > 0.5 { leadingWidth = width }
+                }
                 windowDragSpacer
                 trailingControls
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.width
+                    } action: { width in
+                        if abs(trailingWidth - width) > 0.5 { trailingWidth = width }
+                    }
             }
 
             // 设计稿对比: 搜索框比当前版本更窄 + 更高 (高/宽比约 30/25 = 1.2x)。
-            // idealWidth 收到 320, maxWidth 380, 高度提到 36 让上下 padding 更松,
-            // 视觉比例接近设计图。
+            // 按容器宽度动态避让两侧按钮, 14 寸半屏 (756pt) 下不与右侧按钮重叠。
             searchBox
-                .frame(minWidth: 240, idealWidth: 320, maxWidth: 380)
+                .frame(
+                    minWidth: 200,
+                    idealWidth: min(320, clampedSearchWidth),
+                    maxWidth: clampedSearchWidth
+                )
                 .frame(height: 36)
                 .zIndex(1)
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            if abs(containerWidth - width) > 0.5 { containerWidth = width }
         }
         .padding(.horizontal, 14)
         .frame(height: PMSize.titlebar)
@@ -205,9 +241,8 @@ struct PMTitleBar: View {
                     lineWidth: 0.5
                 )
         }
-        // 搜索框在标题栏的高度里:指针在框上时不让拖窗口,拖选文字才不会把整个窗口拖走。
-        .onHover { hoversSearchBox = $0 }
-        .background(PMWindowMoveSuppression(isActive: hoversSearchBox))
+        // 搜索框在标题栏高度内:用 mouseDownCanMoveWindow == false 区域隔离,不改写整窗 isMovable。
+        .background(PMWindowMoveSuppression())
         .onReceive(NotificationCenter.default.publisher(for: .primuseFocusSearch)) { _ in
             searchFocused = true
             if isOnSearch {

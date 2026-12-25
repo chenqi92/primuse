@@ -62,7 +62,9 @@ struct DesktopLyricsIslandView: View {
                 }
                 lyricsLoadRevision &+= 1
             }
-            .macStandaloneLibraryActionAlert(libraryActions)
+            .macStandaloneLibraryActionAlert(libraryActions) { isShowingAlert in
+                state.holdsExpansion = isShowingAlert
+            }
     }
 
     // MARK: - Silhouette

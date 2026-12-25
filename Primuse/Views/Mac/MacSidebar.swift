@@ -77,6 +77,7 @@ struct MacSidebar: View {
     @State private var catalogShelfCounts: SpokenWordShelfCounts?
 
     var body: some View {
+        let resolvedCounts = counts
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 brandHeader
@@ -84,7 +85,7 @@ struct MacSidebar: View {
                     .padding(.bottom, 16)
 
                 homeItem
-                librarySection
+                librarySection(counts: resolvedCounts)
                 if showsPlaylistsSection {
                     playlistsSection
                         .pmFadeTransition()
@@ -92,7 +93,7 @@ struct MacSidebar: View {
                 // 一个源都没有时不出这一组: 侧栏只列能去的地方, 加源的入口在标题栏右上角
                 // (`MacTitleBarAddSourceButton`), 首页、资料库的空状态也指向它。
                 if hasSources {
-                    sourcesSection
+                    sourcesSection(sourceCounts: resolvedCounts.bySource)
                         .pmFadeTransition()
                 }
 
@@ -106,7 +107,9 @@ struct MacSidebar: View {
             .pmAnimation(.list, value: sidebarLibrarySections)
             .pmAnimation(.list, value: hasSources)
         }
-        .onChange(of: counts, initial: true) { _, counts in shownCounts = counts }
+        .onChange(of: resolvedCounts, initial: true) { _, next in
+            if shownCounts != next { shownCounts = next }
+        }
         .spokenWordCatalogShelfCounts($catalogShelfCounts)
         .frame(maxHeight: .infinity)
         // 底色接到窗口顶: 播放页开着时标题栏褪透明, 侧栏的封面色从红绿灯那一角就开始。
@@ -153,9 +156,8 @@ struct MacSidebar: View {
 
     // MARK: - Library section
 
-    private var librarySection: some View {
-        let counts = self.counts
-        return VStack(alignment: .leading, spacing: 1) {
+    private func librarySection(counts: MacSidebarCounts) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
             sectionHeader("library_title")
 
             ForEach(sidebarLibrarySections) { section in
@@ -318,33 +320,32 @@ struct MacSidebar: View {
 
     /// 歌单分区的末行: 文字弱一档, 右侧给出总数, 点进歌单总览页。
     private var showAllPlaylistsItem: some View {
-        Button {
-            select(.section(.playlists))
-        } label: {
+        let route = MacRoute.section(.playlists)
+        let totalCount = sidebarPlaylists.count + sidebarSmartPlaylists.count
+        return MacSidebarRow(
+            route: route,
+            highlight: routeSwitch.rowHighlight(for: route),
+            selectionNamespace: selectionNamespace,
+            onSelectRoute: onSelectRoute
+        ) { selected in
             HStack(spacing: 9) {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(PMColor.textFaint)
+                    .foregroundStyle(selected ? PMColor.brand : PMColor.textFaint)
                     .frame(width: 18, height: 18)
 
                 Text("see_all")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(PMColor.textMuted)
+                    .font(.system(size: 12.5, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? PMColor.text : PMColor.textMuted)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
 
-                if let trailing = countLabel(sidebarPlaylists.count + sidebarSmartPlaylists.count) {
+                if let trailing = countLabel(totalCount) {
                     trailing
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .pmRowBackground(selected: false)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .overlay { MacSidebarInstantPressOverlay { select(.section(.playlists)) } }
     }
 
     private var newPlaylistMenu: some View {
@@ -392,9 +393,8 @@ struct MacSidebar: View {
 
     /// 音乐源分区: 标题行右侧一颗「音乐源管理」小键(和歌单分区标题的「+」同一种), 下面列前 6 个源。
     /// 添加、编辑、超出 6 个的音乐源都在那一页; 以前末尾单独一行「音乐源管理」, 看着像第 7 个源。
-    private var sourcesSection: some View {
-        let sourceCounts = counts.bySource
-        return VStack(alignment: .leading, spacing: 1) {
+    private func sourcesSection(sourceCounts: [String: Int?]) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
                 sectionHeader("sources_title")
                 Spacer()
@@ -410,7 +410,7 @@ struct MacSidebar: View {
                     ? PMColor.textFaint.opacity(0.45)
                     : (isUnauthorizedAppleMusic ? Color.orange : sourceDotColor(for: source))
                 // 设计稿: 音乐源行右侧显示该源的歌曲数 (mono 字体 + textFaint); 答不出时「—」。
-                let count = sourceCounts[source.id]
+                let count = sourceCounts[source.id] ?? nil
                 let route = MacRoute.source(source.id)
                 MacSidebarRow(route: route, highlight: routeSwitch.rowHighlight(for: route), selectionNamespace: selectionNamespace, onSelectRoute: onSelectRoute) { selected in
                     HStack(spacing: 8) {
@@ -938,6 +938,7 @@ private struct MacSidebarRow<Label: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .overlay { MacSidebarInstantPressOverlay { onSelectRoute(route) } }
     }
 

@@ -127,6 +127,15 @@ extension MacPlaybackBarPlacement {
         defaults.set(restored.rawValue, forKey: Self.modeKey)
         pmWithAnimation(.panel) { mode = restored }
     }
+
+    func reloadFromDefaults() {
+        guard mode != .desktopLyrics else { return }
+        let restored = Self.persistedMode(in: defaults)
+        if restored.isInWindow { lastInWindowMode = restored }
+        if mode != restored {
+            mode = restored
+        }
+    }
 }
 
 final class MacPlaybackBarDragHandleView: NSView {

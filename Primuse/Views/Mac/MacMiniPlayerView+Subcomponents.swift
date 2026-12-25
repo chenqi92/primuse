@@ -183,4 +183,49 @@ private struct MacMiniScrubberLine: View {
         )
     }
 }
+
+extension MacMiniPlayerView {
+    static func isLyricsPipelineActive(bottomMode: BottomMode, isLiveRadio: Bool) -> Bool {
+        bottomMode == .lyrics && !isLiveRadio
+    }
+}
+
+struct MacMiniAmbientBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let accentColor: Color
+    let darkAccent: Color
+    let ambientStrength: Double
+
+    var body: some View {
+        PMColor.bgDeep
+            .overlay(
+                LinearGradient(
+                    colors: [
+                        accentColor.opacity((colorScheme == .dark ? 0.28 : 0.18) * ambientStrength),
+                        .clear,
+                        darkAccent.opacity((colorScheme == .dark ? 0.22 : 0.12) * ambientStrength),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+    }
+}
+
+struct MacMiniQueueEmptyState: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "music.note.list")
+                .font(.title3)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text("queue_empty")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 30)
+        .accessibilityElement(children: .combine)
+    }
+}
 #endif

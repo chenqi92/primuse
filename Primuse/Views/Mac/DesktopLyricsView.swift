@@ -30,6 +30,7 @@ struct DesktopLyricsView: View {
     var onContentRectChange: ((CGRect) -> Void)? = nil
     /// 设置里点「歌词上岛」：controller 把桌面歌词收进屏幕顶部的歌词岛。
     var onEnterIsland: (() -> Void)? = nil
+    var onSetIslandVisible: ((Bool) -> Void)? = nil
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(SourceManager.self) private var sourceManager
@@ -53,10 +54,12 @@ struct DesktopLyricsView: View {
     @State private var clickThroughNoticeTask: Task<Void, Never>?
     @State private var preferences = MacUIPreferences.shared
     @State private var interaction = DesktopLyricsInteraction.shared
+    @State private var shortcutStore = MacKeyboardShortcutStore.shared
     /// 歌词正文在面板局部坐标里的矩形 (不含外扩的留白)。`.null` = 还没量到。
     @State private var measuredContentRect: CGRect = .null
 
     @AppStorage("desktopLyricsFontScale") private var fontScale: Double = 1.0
+    @AppStorage(DesktopLyricsWindowController.islandVisibleKey) private var islandVisible = false
     /// 排版模式:single / dual / vertical。旧版本只有 showNext bool,
     /// 新版本枚举存 raw value,迁移逻辑在 init 里。
     @AppStorage("desktopLyricsLayout") private var layoutRaw: String = DesktopLyricsLayout.dual.rawValue
@@ -269,37 +272,40 @@ struct DesktopLyricsView: View {
             settledLyricsIdentity = identity
         }
         .background {
-            DesktopLyricsTimeObserver { updateIndex(time: $0) }
+            if !player.isLiveRadio {
+                DesktopLyricsTimeObserver { updateIndex(time: $0) }
+            }
         }
         .onCachedLyricsChanged(songID: player.isLiveRadio ? nil : player.currentSong?.id) { songID, lines in
             pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: LyricsTrackSelectionStore.shared.presentingDisplayLines(SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong), forSongID: songID))
             lyricsLoadRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
-            guard let songID = note.object as? String,
+            guard !player.isLiveRadio,
+                  let songID = note.object as? String,
                   songID == player.currentSong?.id else { return }
             pendingLyricsOverride = (note.userInfo?["lyrics"] as? [LyricLine]).map {
                 PendingLyricsOverride(songID: songID, lyrics: $0)
             }
             lyricsLoadRevision &+= 1
         }
-        // 切到/出 vertical 时把 panel 整块改成竖窄/横宽。
         .onChange(of: layoutRaw) { _, _ in
             onLayoutChange?(layout)
         }
     }
 
-    /// 锁定状态下 hover 浮现的解锁按钮 — 显示 lock icon + "已锁定 · ⌘⇧L 解锁" 提示,
-    /// 按设计稿的单按钮 wide pill 风格 (rgba(0,0,0,.42) + 20pt blur + 12pt radius)。
     private var lockedHoverOverlay: some View {
-        VStack {
+        let hintText = Self.lockedHintText(
+            shortcutDisplay: shortcutStore.shortcut(for: .toggleDesktopLyricsLock)?.displayString
+        )
+        return VStack {
             HStack {
                 Spacer()
                 Button { locked = false } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("desktop_lyrics_locked_hint")
+                        Text(verbatim: hintText)
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(.white.opacity(0.92))
@@ -316,6 +322,7 @@ struct DesktopLyricsView: View {
                 .buttonStyle(.plain)
                 .pmPointingHand()
                 .help(Text("desktop_lyrics_unlocked"))
+                .accessibilityLabel(Text(verbatim: hintText))
             }
             Spacer()
         }
@@ -366,7 +373,7 @@ struct DesktopLyricsView: View {
                         .shadow(color: .black.opacity(0.6), radius: 6, y: 2)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
-                    if player.currentSong != nil && lyrics.isEmpty && !isLoadingLyrics {
+                    if player.currentSong != nil && !player.isLiveRadio && lyrics.isEmpty && !isLoadingLyrics {
                         Text("no_lyrics")
                             .font(.system(size: max(12, nextFontSize(in: size) * 0.65), weight: .medium))
                             .foregroundStyle(.white.opacity(0.62))
@@ -386,7 +393,7 @@ struct DesktopLyricsView: View {
                         .shadow(color: .black.opacity(0.6), radius: 6, y: 2)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
-                    if player.currentSong != nil && lyrics.isEmpty && !isLoadingLyrics {
+                    if player.currentSong != nil && !player.isLiveRadio && lyrics.isEmpty && !isLoadingLyrics {
                         Text("no_lyrics")
                             .font(.system(size: max(12, nextFontSize(in: size) * 0.65), weight: .medium))
                             .foregroundStyle(.white.opacity(0.62))
@@ -672,6 +679,8 @@ struct DesktopLyricsView: View {
             .buttonStyle(.plain)
             .pmPointingHand()
             .help(Text("settings_title"))
+            .accessibilityLabel(Text("settings_title"))
+            .accessibilityAddTraits(settingsShown ? .isSelected : [])
             .popover(isPresented: $settingsShown, arrowEdge: .bottom) {
                 settingsPopover
                     .focusEffectDisabled()
@@ -693,10 +702,26 @@ struct DesktopLyricsView: View {
 
     private var settingsPopover: some View {
         VStack(alignment: .leading, spacing: 4) {
-            settingsRow(icon: "rectangle.tophalf.inset.filled", title: "desktop_lyrics_island") {
-                settingsShown = false
-                onEnterIsland?()
+            Toggle(
+                isOn: Binding(
+                    snapshot: islandVisible,
+                    set: { enabled in
+                        if let onSetIslandVisible {
+                            onSetIslandVisible(enabled)
+                        } else if enabled {
+                            onEnterIsland?()
+                        } else {
+                            islandVisible = false
+                        }
+                    }
+                )
+            ) {
+                Label("desktop_lyrics_island", systemImage: "rectangle.tophalf.inset.filled")
+                    .font(.system(size: 12.5))
             }
+            .toggleStyle(.checkbox)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .help(Text("desktop_lyrics_island_description"))
 
             Divider().padding(.vertical, 3)
@@ -716,7 +741,8 @@ struct DesktopLyricsView: View {
 
             settingsRow(
                 icon: usesArtworkColor ? "checkmark.circle.fill" : "circle",
-                title: "cover"
+                title: "cover",
+                selected: usesArtworkColor
             ) {
                 usesArtworkColor.toggle()
             }
@@ -759,6 +785,7 @@ struct DesktopLyricsView: View {
     private func settingsRow(icon: String,
                              title: LocalizedStringKey,
                              role: ButtonRole? = nil,
+                             selected: Bool = false,
                              action: @escaping () -> Void) -> some View {
         Button(role: role) {
             action()
@@ -767,6 +794,7 @@ struct DesktopLyricsView: View {
         }
         .buttonStyle(.plain)
         .pmPointingHand()
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func settingsRowLabel(icon: String,
@@ -816,57 +844,16 @@ struct DesktopLyricsView: View {
         .buttonStyle(.plain)
         .pmPointingHand()
         .help(Text(help))
+        .accessibilityLabel(Text(help))
     }
 
-    // MARK: - Color palette
-
-    /// 9 个预设色,够用而且不让用户陷入色板调色盘。点击立刻应用,
-    /// hex 写入 AppStorage 同步到 panel 渲染。
-    private static let presetColors: [String] = [
-        "#FFFFFF", // white
-        "#FFD60A", // yellow
-        "#FF453A", // red
-        "#FF9F0A", // orange
-        "#30D158", // green
-        "#64D2FF", // cyan
-        "#0A84FF", // blue
-        "#BF5AF2", // purple
-        "#FF375F"  // pink
-    ]
-
     private var colorPalette: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("lyrics_color").font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 8), count: 5),
-                      spacing: 8) {
-                ForEach(Self.presetColors, id: \.self) { hex in
-                    Button {
-                        colorHex = hex
-                        usesArtworkColor = false
-                        colorPaletteShown = false
-                    } label: {
-                        Circle()
-                            .fill(Color.fromHexString(hex) ?? .white)
-                            .frame(width: 24, height: 24)
-                            .overlay {
-                                Circle()
-                                    .stroke(.primary.opacity(0.2), lineWidth: 1)
-                            }
-                            .overlay {
-                                if !usesArtworkColor && colorHex == hex {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(.black)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .pmPointingHand()
-                }
-            }
-        }
-        .padding(12)
-        .frame(width: 180)
+        DesktopLyricsColorPalettePopover(
+            presetColors: Self.presetColors,
+            usesArtworkColor: $usesArtworkColor,
+            colorHex: $colorHex,
+            isPresented: $colorPaletteShown
+        )
     }
 
     // MARK: - Lyrics state
@@ -874,20 +861,6 @@ struct DesktopLyricsView: View {
     private var activeLyricLine: LyricLine? {
         guard lyrics.indices.contains(currentIndex) else { return nil }
         return lyrics[currentIndex]
-    }
-
-    static func resolveActiveStructuredBackgroundLines(
-        in lyrics: [LyricLine],
-        currentIndex: Int,
-        at time: TimeInterval
-    ) -> [LyricLine] {
-        // 对唱两人时间重叠时,另一声部还没唱完的那一句也一起显示在当前句下面。
-        let partners = LyricConcurrentVoicePolicy.activeRows(in: lyrics, at: time)?.rows
-            .filter { $0 != currentIndex && lyrics.indices.contains($0) }
-            .map { lyrics[$0] } ?? []
-        return partners + lyrics.flatMap { $0.background ?? [] }.filter {
-            LyricVoiceTimelinePolicy.isActive($0, at: time)
-        }
     }
 
     private var nextLyricLine: LyricLine? {
@@ -898,6 +871,7 @@ struct DesktopLyricsView: View {
 
     private struct LyricsLoadTaskIdentity: Hashable {
         let songID: String?
+        let isLiveRadio: Bool
         let revision: UInt
     }
 
@@ -908,17 +882,24 @@ struct DesktopLyricsView: View {
 
     private var lyricsLoadTaskIdentity: LyricsLoadTaskIdentity {
         LyricsLoadTaskIdentity(
-            songID: player.currentSong?.id,
+            songID: player.isLiveRadio ? nil : player.currentSong?.id,
+            isLiveRadio: player.isLiveRadio,
             revision: lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()
         )
     }
 
-    /// 歌词还在加载。换歌时 `reloadLyrics` 先清空歌词, 这段空窗期不写「暂无歌词」。
     private var isLoadingLyrics: Bool {
-        settledLyricsIdentity != lyricsLoadTaskIdentity
+        !player.isLiveRadio && settledLyricsIdentity != lyricsLoadTaskIdentity
     }
 
     private func refreshLyrics() async {
+        guard !player.isLiveRadio else {
+            pendingLyricsOverride = nil
+            lyricsDocument = PlayerLyricsDocument([])
+            currentIndex = -1
+            if !activeStructuredBackgroundLines.isEmpty { activeStructuredBackgroundLines = [] }
+            return
+        }
         if let pendingLyricsOverride,
            pendingLyricsOverride.songID == player.currentSong?.id {
             self.pendingLyricsOverride = nil
@@ -931,7 +912,7 @@ struct DesktopLyricsView: View {
     }
 
     private func reloadLyrics() async {
-        guard let song = player.currentSong else {
+        guard let song = player.currentSong, !player.isLiveRadio else {
             lyricsDocument = PlayerLyricsDocument([])
             currentIndex = -1
             if !activeStructuredBackgroundLines.isEmpty { activeStructuredBackgroundLines = [] }

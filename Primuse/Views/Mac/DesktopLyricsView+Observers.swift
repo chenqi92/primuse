@@ -77,4 +77,105 @@ extension Color {
         return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
     }
 }
+
+extension DesktopLyricsView {
+    static let presetColors: [String] = [
+        "#FFFFFF",
+        "#FFD60A",
+        "#FF453A",
+        "#FF9F0A",
+        "#30D158",
+        "#64D2FF",
+        "#0A84FF",
+        "#BF5AF2",
+        "#FF375F",
+    ]
+
+    static func resolveActiveStructuredBackgroundLines(
+        in lyrics: [LyricLine],
+        currentIndex: Int,
+        at time: TimeInterval
+    ) -> [LyricLine] {
+        let partners = LyricConcurrentVoicePolicy.activeRows(in: lyrics, at: time)?.rows
+            .filter { $0 != currentIndex && lyrics.indices.contains($0) }
+            .map { lyrics[$0] } ?? []
+        return partners + lyrics.flatMap { $0.background ?? [] }.filter {
+            LyricVoiceTimelinePolicy.isActive($0, at: time)
+        }
+    }
+
+    static func lockedHintText(
+        shortcutDisplay: String?,
+        localizedTemplate: String = String(localized: "desktop_lyrics_locked_hint"),
+        localizedLockedTitle: String = String(localized: "desktop_lyrics_locked")
+    ) -> String {
+        guard let trimmed = shortcutDisplay?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return localizedLockedTitle
+        }
+        if localizedTemplate.contains("⌘⇧L") {
+            return localizedTemplate.replacingOccurrences(of: "⌘⇧L", with: trimmed)
+        }
+        if localizedTemplate.contains("⇧⌘L") {
+            return localizedTemplate.replacingOccurrences(of: "⇧⌘L", with: trimmed)
+        }
+        return "\(localizedLockedTitle) · \(trimmed)"
+    }
+
+    static func presetColorNameKey(for hex: String) -> LocalizedStringKey {
+        switch hex.uppercased() {
+        case "#FFFFFF": return "theme_color_white"
+        case "#FFD60A": return "theme_color_amber"
+        case "#FF453A": return "theme_color_red"
+        case "#FF9F0A": return "theme_color_orange"
+        case "#30D158": return "theme_color_forest"
+        case "#64D2FF": return "theme_color_teal"
+        case "#0A84FF": return "theme_color_blue"
+        case "#BF5AF2": return "theme_color_purple"
+        case "#FF375F": return "theme_color_rose"
+        default: return "lyrics_color"
+        }
+    }
+}
+
+struct DesktopLyricsColorPalettePopover: View {
+    let presetColors: [String]
+    @Binding var usesArtworkColor: Bool
+    @Binding var colorHex: String
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("lyrics_color").font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 8), count: 5), spacing: 8) {
+                ForEach(presetColors, id: \.self) { hex in
+                    let isSelected = !usesArtworkColor && colorHex == hex
+                    Button {
+                        colorHex = hex
+                        usesArtworkColor = false
+                        isPresented = false
+                    } label: {
+                        Circle()
+                            .fill(Color.fromHexString(hex) ?? .white)
+                            .frame(width: 24, height: 24)
+                            .overlay { Circle().stroke(.primary.opacity(0.2), lineWidth: 1) }
+                            .overlay {
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(.black)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .pmPointingHand()
+                    .accessibilityLabel(Text(DesktopLyricsView.presetColorNameKey(for: hex)))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 180)
+    }
+}
 #endif

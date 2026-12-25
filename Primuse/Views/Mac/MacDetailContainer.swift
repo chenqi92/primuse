@@ -130,6 +130,13 @@ struct MacDetailContainer: View {
             }
         }
         .onChange(of: spokenWordBookRequest) { _, _ in consumeSpokenWordBookRequest() }
+        .onChange(of: sourcesStore.sources.map(\.id), initial: true) { _, ids in
+            let validIDs = Set(ids)
+            backRouter?.pruneSourceRowHighlights(validSourceIDs: validIDs)
+            if case .source(let viewedID) = route, !validIDs.contains(viewedID) {
+                onOpenSources?()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .primuseRevealSearchResults)) { _ in
             // 标题栏里接着搜: 从结果点进去的专辑 / 艺人 / 歌单还压着时退回结果页。
             guard case .search = route else { return }
@@ -311,7 +318,9 @@ private struct MacSourceDetailView: View {
 
     var body: some View {
         Group {
-            if let source, !source.isEnabled {
+            if source == nil {
+                MacSourcesView()
+            } else if let source, !source.isEnabled {
                 VStack(spacing: 12) {
                     EmptyStateView(
                         // 源名是用户起的: 用插值传进去(键是 "%@"), 不拿它当本地化键去查。

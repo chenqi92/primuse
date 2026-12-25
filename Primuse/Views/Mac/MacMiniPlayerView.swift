@@ -2,14 +2,9 @@
 import SwiftUI
 import PrimuseKit
 
-/// 迷你播放器内容。竖排:工具条 / 进度 / 传输键 / 滚动歌词。整体材质用
-/// regularMaterial + 封面虚化做 ambient 背景,跟 NowPlaying 风格统一。
-/// iOS 端同名 MiniPlayerView 是底栏 mini 卡片,跟这个全窗口 mini 播放
-/// 器作用不同,所以这里命名为 `MacMiniPlayerView`。
+/// 迷你播放器内容:工具条 / 进度 / 传输键 / 滚动歌词或队列。
 struct MacMiniPlayerView: View {
     var onClose: () -> Void = {}
-    /// 由 controller 注入,bottomMode 切换时回调,用来 resize NSWindow
-    /// 高度——展开歌词/队列就拉长窗口,折叠回去就缩成一小块。
     var onBottomModeChange: ((BottomMode) -> Void)? = nil
 
     @Environment(AudioPlayerService.self) private var player
@@ -53,12 +48,12 @@ struct MacMiniPlayerView: View {
         }
     }
 
-    /// 下半部分内容模式 —— 跟 Apple Music 一样,Lyrics / Queue 是互斥的
-    /// 内容面板,工具条上的按钮高亮的就是当前激活模式。默认折叠 (.none)
-    /// 时窗口只剩工具条 + 进度条 + 传输键这一小块;点击歌词/队列再让
-    /// controller 把窗口拉高。
     enum BottomMode { case lyrics, queue, none }
     @State private var bottomMode: BottomMode = .none
+
+    private var isLyricsActive: Bool {
+        Self.isLyricsPipelineActive(bottomMode: bottomMode, isLiveRadio: player.isLiveRadio)
+    }
 
     var body: some View {
         ZStack {
@@ -101,28 +96,30 @@ struct MacMiniPlayerView: View {
         .macPlaybackErrorFeedback(topInset: 44)
         .task(id: lyricsLoadTaskIdentity) {
             let identity = lyricsLoadTaskIdentity
-            if player.isLiveRadio {
-                lyricsDocument = PlayerLyricsDocument([])
+            if !identity.isActive {
+                pendingLyricsOverride = nil
             } else {
                 await refreshLyrics()
             }
-            // 被换歌顶掉的旧任务恢复执行时不能写回旧世代。
             guard lyricsLoadTaskIdentity == identity else { return }
             settledLyricsIdentity = identity
         }
         .background {
-            MacMiniPlayerTimeObserver { updateIndex(time: $0) }
+            if isLyricsActive {
+                MacMiniPlayerTimeObserver { updateIndex(time: $0) }
+            }
         }
         .onChange(of: bottomMode) { _, new in onBottomModeChange?(new) }
         .onChange(of: player.isLiveRadio, initial: true) { _, isLive in
             if isLive, bottomMode != .none { bottomMode = .none }
         }
-        .onCachedLyricsChanged(songID: player.isLiveRadio ? nil : player.currentSong?.id) { songID, lines in
+        .onCachedLyricsChanged(songID: isLyricsActive ? player.currentSong?.id : nil) { songID, lines in
             pendingLyricsOverride = PendingLyricsOverride(songID: songID, lyrics: LyricsTrackSelectionStore.shared.presentingDisplayLines(SpokenWordTranscriptOffsetStore.shared.presenting(lines, for: player.currentSong), forSongID: songID))
             lyricsLoadRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .primuseLyricsDidChange)) { note in
-            guard let songID = note.object as? String,
+            guard isLyricsActive,
+                  let songID = note.object as? String,
                   songID == player.currentSong?.id else { return }
             pendingLyricsOverride = (note.userInfo?["lyrics"] as? [LyricLine]).map {
                 PendingLyricsOverride(songID: songID, lyrics: $0)
@@ -131,10 +128,6 @@ struct MacMiniPlayerView: View {
         }
     }
 
-    /// 固定的 36pt 顶部 bar — 流量灯 (close/min/zoom) 左, 中间空白可拖拽,
-    /// 右侧两个按钮: 折叠/展开箭头 + 直接关窗 X (双保险, 防 NSPanel 上传统流量
-    /// 灯失效用户没法关窗)。底部 0.5pt divider 让 bar 跟下方内容分开, 视觉
-    /// 一定能找到。
     private var miniTopBar: some View {
         HStack(spacing: 8) {
             Spacer()
@@ -179,24 +172,11 @@ struct MacMiniPlayerView: View {
     // MARK: - Backdrop
 
     private var ambientBackdrop: some View {
-        // 不用共享的 `AmbientBackdrop`：它的 drawingGroup 会干扰 mini hosting。
-        // 这里用跟随外观的实色底 + 封面色微光，浅色与深色均保持完整对比度。
-        PMColor.bgDeep
-            .overlay(
-                LinearGradient(
-                    colors: [
-                        theme.accentColor.opacity(
-                            (colorScheme == .dark ? 0.28 : 0.18) * preferences.ambientStrength
-                        ),
-                        .clear,
-                        theme.darkAccent.opacity(
-                            (colorScheme == .dark ? 0.22 : 0.12) * preferences.ambientStrength
-                        ),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
+        MacMiniAmbientBackdrop(
+            accentColor: theme.accentColor,
+            darkAccent: theme.darkAccent,
+            ambientStrength: preferences.ambientStrength
+        )
     }
 
     /// 折叠态居中显示的 96pt 封面 — 跟设计稿 NP-Mini 一致。
@@ -225,14 +205,22 @@ struct MacMiniPlayerView: View {
         .frame(maxWidth: .infinity)
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.18), radius: 12, y: 5)
         .contentShape(Rectangle())
-        // 点封面切换折叠/展开 —— 跟 Apple Music 一致,也作为顶栏折叠箭头的兜底
-        // 入口(保证折叠态一定能展开到歌词/队列)。
         .onTapGesture {
             if !player.isLiveRadio {
                 bottomMode = bottomMode == .none ? .lyrics : .none
             }
         }
         .pointerStyle(player.isLiveRadio ? nil : .link)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(player.isLiveRadio
+            ? "live_badge"
+            : (bottomMode == .none ? "mini_player_expand" : "mini_player_collapse")))
+        .accessibilityAddTraits(player.isLiveRadio ? .isImage : .isButton)
+        .accessibilityAction {
+            if !player.isLiveRadio {
+                bottomMode = bottomMode == .none ? .lyrics : .none
+            }
+        }
     }
 
     /// 标题/艺术家 — 居中显示, 紧贴 cover 下方。
@@ -717,6 +705,7 @@ struct MacMiniPlayerView: View {
     }
 
     private struct LyricsLoadTaskIdentity: Hashable {
+        let isActive: Bool
         let songID: String?
         let revision: UInt
     }
@@ -727,15 +716,16 @@ struct MacMiniPlayerView: View {
     }
 
     private var lyricsLoadTaskIdentity: LyricsLoadTaskIdentity {
-        LyricsLoadTaskIdentity(
-            songID: player.currentSong?.id,
-            revision: lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()
+        let active = isLyricsActive
+        return LyricsLoadTaskIdentity(
+            isActive: active,
+            songID: active ? player.currentSong?.id : nil,
+            revision: active ? (lyricsLoadRevision &+ LyricsTrackSelectionStore.shared.displayRevision()) : 0
         )
     }
 
-    /// 歌词还在加载。换歌时 `reloadLyrics` 先清空歌词, 这段空窗期不露空态。
     private var isLoadingLyrics: Bool {
-        settledLyricsIdentity != lyricsLoadTaskIdentity
+        isLyricsActive && settledLyricsIdentity != lyricsLoadTaskIdentity
     }
 
     private func scheduleLyricsAutoFollow(proxy: ScrollViewProxy) {
@@ -946,18 +936,7 @@ private struct MacMiniQueueList: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "music.note.list")
-                .font(.title3)
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            Text("queue_empty")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 30)
-        .accessibilityElement(children: .combine)
+        MacMiniQueueEmptyState()
     }
 
     private func sectionTitle(_ title: LocalizedStringKey) -> some View {
