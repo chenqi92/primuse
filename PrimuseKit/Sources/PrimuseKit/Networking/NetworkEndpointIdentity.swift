@@ -175,6 +175,75 @@ public enum HTTPMediaRedirectRequestPolicy {
     }
 }
 
+/// Sanitizes HTTP 301/302/303/307/308 redirect requests for URLSession delegates:
+/// - Rejects `https -> http` scheme downgrades, non-HTTP(S) schemes, and embedded credentials.
+/// - Strips `Authorization`, `Proxy-Authorization`, `Cookie`, and `Referer` on cross-origin hops
+///   (and normalizes source-scoped custom headers via `SourceCustomHeaderStore`).
+/// - Bounds redirect hop count to `maximumRedirects`.
+public enum HTTPAuthenticatedRedirectPolicy {
+    public static let maximumRedirects = HTTPRedirectRequestPolicy.maximumRedirects
+    private static let redirectStatusCodes: Set<Int> = [301, 302, 303, 307, 308]
+    private static let crossOriginSensitiveHeaders: Set<String> = [
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "referer",
+    ]
+
+    public static func sanitizedRedirectRequest(
+        from previousRequest: URLRequest?,
+        response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) -> URLRequest? {
+        guard redirectStatusCodes.contains(response.statusCode),
+              let sourceURL = response.url ?? previousRequest?.url,
+              let destinationURL = request.url,
+              let sourceEndpoint = NetworkEndpointIdentity(url: sourceURL),
+              let destinationEndpoint = NetworkEndpointIdentity(url: destinationURL),
+              destinationURL.user == nil,
+              destinationURL.password == nil else {
+            return nil
+        }
+
+        if sourceEndpoint.scheme == "https" && destinationEndpoint.scheme != "https" {
+            return nil
+        }
+
+        var sanitized = request
+        if !HTTPRedirectSecurityPolicy.allows(from: sourceURL, to: destinationURL) {
+            if let existing = sanitized.allHTTPHeaderFields {
+                for key in existing.keys where crossOriginSensitiveHeaders.contains(key.lowercased()) {
+                    sanitized.setValue(nil, forHTTPHeaderField: key)
+                }
+            }
+            sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+            sanitized.setValue(nil, forHTTPHeaderField: "Proxy-Authorization")
+            sanitized.setValue(nil, forHTTPHeaderField: "Cookie")
+            sanitized.setValue(nil, forHTTPHeaderField: "Referer")
+        }
+        return SourceCustomHeaderStore.shared.normalizing(sanitized, redirectedFrom: sourceURL)
+    }
+
+    public static func handleRedirect(
+        task: URLSessionTask,
+        response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) -> URLRequest? {
+        let redirectCount = Int(task.taskDescription ?? "0") ?? 0
+        guard redirectCount < maximumRedirects else { return nil }
+        let previous = task.currentRequest ?? task.originalRequest
+        guard let sanitized = sanitizedRedirectRequest(
+            from: previous,
+            response: response,
+            newRequest: request
+        ) else {
+            return nil
+        }
+        task.taskDescription = String(redirectCount + 1)
+        return sanitized
+    }
+}
+
 /// Bounds a stalled object-storage/CDN hop and permits one fresh redirect.
 /// Reacquiring the redirect is important for short-lived signed URLs and for
 /// providers that may return a different CDN node on the next request.

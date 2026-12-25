@@ -349,8 +349,8 @@ public final class SourceCustomHeaderRedirectDelegate: NSObject, URLSessionTaskD
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        completionHandler(SourceCustomHeaderStore.shared.normalizing(
-            request, redirectedFrom: response.url ?? task.currentRequest?.url
+        completionHandler(HTTPAuthenticatedRedirectPolicy.handleRedirect(
+            task: task, response: response, newRequest: request
         ))
     }
 }

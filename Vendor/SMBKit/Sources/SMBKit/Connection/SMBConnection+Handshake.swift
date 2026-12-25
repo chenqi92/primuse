@@ -322,7 +322,7 @@ extension SMBConnection {
             }
 
             let fullSessionKey = try gss.exportSessionKey()
-            finalizeSessionKeys(
+            try finalizeSessionKeys(
                 negotiated: negotiated,
                 authenticationMechanism: "Kerberos",
                 sessionFlags: sessionFlags,
@@ -330,7 +330,10 @@ extension SMBConnection {
                 forceGuest: false
             )
 
-            if !isGuestSession, resp.header.flags.contains(.signed), let key = signingKey {
+            if !isGuestSession && (signingRequired || resp.header.flags.contains(.signed)) {
+                guard resp.header.flags.contains(.signed), let key = signingKey else {
+                    throw SMBError.signatureVerificationFailed
+                }
                 let ok = try SMBCrypto.verifyPDUSignature(resp.rawPDU, algorithm: signingAlgorithm, signingKey: key)
                 guard ok else {
                     throw SMBError.signatureVerificationFailed
@@ -369,7 +372,7 @@ extension SMBConnection {
         let (flags1, secBuf1) = try parseSessionSetupResponse(resp1.rawPDU)
 
         if resp1.header.status.isSuccess {
-            finalizeSessionKeys(
+            try finalizeSessionKeys(
                 negotiated: negotiated,
                 authenticationMechanism: "Guest",
                 sessionFlags: flags1,
@@ -402,7 +405,7 @@ extension SMBConnection {
 
         let (flags2, _) = try parseSessionSetupResponse(resp2.rawPDU)
         let mechName = configuration.credential.isGuest ? "Guest" : "NTLMv2"
-        finalizeSessionKeys(
+        try finalizeSessionKeys(
             negotiated: negotiated,
             authenticationMechanism: mechName,
             sessionFlags: flags2,
@@ -410,7 +413,10 @@ extension SMBConnection {
             forceGuest: configuration.credential.isGuest
         )
 
-        if !isGuestSession, resp2.header.flags.contains(.signed), let key = signingKey {
+        if !isGuestSession && (signingRequired || resp2.header.flags.contains(.signed)) {
+            guard resp2.header.flags.contains(.signed), let key = signingKey else {
+                throw SMBError.signatureVerificationFailed
+            }
             let ok = try SMBCrypto.verifyPDUSignature(resp2.rawPDU, algorithm: signingAlgorithm, signingKey: key)
             guard ok else {
                 throw SMBError.signatureVerificationFailed
@@ -458,14 +464,27 @@ extension SMBConnection {
         sessionFlags: UInt16,
         exportedSessionKey: Data,
         forceGuest: Bool
-    ) {
-        let isGuest = forceGuest || ((sessionFlags & 0x0003) != 0)
+    ) throws {
+        let serverMarkedGuestOrNull = (sessionFlags & 0x0003) != 0
+        let isGuest = forceGuest || serverMarkedGuestOrNull
+        let serverRequiresSigning = (negotiated.serverSecurityMode & 0x0002) != 0
+        let serverRequiresEncryption = (sessionFlags & 0x0004) != 0
+
+        if isGuest {
+            if configuration.requireEncryption {
+                throw SMBError.encryptionFailed("SMB encryption is required but session was established as guest/anonymous")
+            }
+            if configuration.requireSigning || (!configuration.credential.isGuest && serverRequiresSigning) {
+                throw SMBError.protocolViolation("SMB signing is required but session was downgraded to guest/anonymous")
+            }
+        }
+
         self.isGuestSession = isGuest
         self.signingAlgorithm = negotiated.signingAlgorithm
         self.cipher = isGuest ? nil : negotiated.cipher
 
-        self.signingRequired = !isGuest && (configuration.requireSigning || ((negotiated.serverSecurityMode & 0x0002) != 0))
-        self.sessionEncrypted = !isGuest && (configuration.requireEncryption || ((sessionFlags & 0x0004) != 0))
+        self.signingRequired = !isGuest && (configuration.requireSigning || serverRequiresSigning)
+        self.sessionEncrypted = !isGuest && (configuration.requireEncryption || serverRequiresEncryption)
 
         if !isGuest {
             var sessionKey16 = Data(exportedSessionKey.prefix(16))
@@ -531,6 +550,19 @@ extension SMBConnection {
                         context: preauthHash,
                         bitLength: bits
                     )
+                }
+            }
+
+            if self.sessionEncrypted {
+                guard self.cipher != nil, self.encryptionKey != nil, self.decryptionKey != nil else {
+                    throw SMBError.encryptionFailed(
+                        "SMB encryption is required (dialect \(negotiated.dialect)) but no cipher/keys were negotiated"
+                    )
+                }
+            }
+            if self.signingRequired {
+                guard self.signingKey != nil else {
+                    throw SMBError.protocolViolation("SMB signing is required but no signing key was derived")
                 }
             }
         }

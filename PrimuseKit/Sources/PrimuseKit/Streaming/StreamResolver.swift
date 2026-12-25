@@ -1151,7 +1151,7 @@ private final class PrivateNetworkTLSDelegate: NSObject, URLSessionTaskDelegate,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         guard fnMusicRedirects else {
-            completionHandler(SourceCustomHeaderStore.shared.normalizing(request, redirectedFrom: response.url))
+            completionHandler(HTTPAuthenticatedRedirectPolicy.handleRedirect(task: task, response: response, newRequest: request))
             return
         }
         let redirectCount = Int(task.taskDescription ?? "0") ?? 0

@@ -307,7 +307,7 @@ extension NFSClient {
         baseOffset: UInt64,
         chunkSize: Int,
         shouldContinue: @escaping @Sendable () -> Bool,
-        fetchChunk: @escaping @Sendable (UInt64, Int) async throws -> Data
+        fetchChunk: @escaping @Sendable (UInt64, Int) async throws -> (data: Data, eof: Bool)
     ) async throws -> Data {
         guard totalBytes > 0 else { return Data() }
         var specs: [(index: Int, offset: UInt64, length: Int)] = []
@@ -322,33 +322,48 @@ extension NFSClient {
 
         if specs.count == 1 {
             try Task.checkCancellation()
-            return try await fetchChunk(specs[0].offset, specs[0].length)
+            return try await Self.readExactChunk(
+                offset: specs[0].offset,
+                length: specs[0].length,
+                shouldContinue: shouldContinue,
+                fetchChunk: fetchChunk
+            ).data
         }
 
         let concurrency = min(configuration.maxConcurrentReadChunks, specs.count)
-        var results = [Data?](repeating: nil, count: specs.count)
+        var results = [(data: Data, reachedEOF: Bool)?](repeating: nil, count: specs.count)
         var nextSpecIndex = 0
 
-        try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+        try await withThrowingTaskGroup(of: (Int, Data, Bool).self) { group in
             while nextSpecIndex < concurrency {
                 let spec = specs[nextSpecIndex]
                 nextSpecIndex += 1
                 group.addTask {
                     try Task.checkCancellation()
-                    let chunk = try await fetchChunk(spec.offset, spec.length)
-                    return (spec.index, chunk)
+                    let chunk = try await Self.readExactChunk(
+                        offset: spec.offset,
+                        length: spec.length,
+                        shouldContinue: shouldContinue,
+                        fetchChunk: fetchChunk
+                    )
+                    return (spec.index, chunk.data, chunk.reachedEOF)
                 }
             }
 
-            while let (idx, chunk) = try await group.next() {
-                results[idx] = chunk
+            while let (idx, chunk, reachedEOF) = try await group.next() {
+                results[idx] = (chunk, reachedEOF)
                 if nextSpecIndex < specs.count, shouldContinue(), !Task.isCancelled {
                     let spec = specs[nextSpecIndex]
                     nextSpecIndex += 1
                     group.addTask {
                         try Task.checkCancellation()
-                        let nextChunk = try await fetchChunk(spec.offset, spec.length)
-                        return (spec.index, nextChunk)
+                        let nextChunk = try await Self.readExactChunk(
+                            offset: spec.offset,
+                            length: spec.length,
+                            shouldContinue: shouldContinue,
+                            fetchChunk: fetchChunk
+                        )
+                        return (spec.index, nextChunk.data, nextChunk.reachedEOF)
                     }
                 }
             }
@@ -358,12 +373,59 @@ extension NFSClient {
         assembled.reserveCapacity(totalBytes)
         for (i, part) in results.enumerated() {
             guard let part else { break }
-            assembled.append(part)
-            if part.count < specs[i].length {
+            assembled.append(part.data)
+            if part.reachedEOF || part.data.count < specs[i].length {
                 break
             }
         }
         return assembled
+    }
+
+    private static func readExactChunk(
+        offset: UInt64,
+        length: Int,
+        shouldContinue: @escaping @Sendable () -> Bool,
+        fetchChunk: @escaping @Sendable (UInt64, Int) async throws -> (data: Data, eof: Bool)
+    ) async throws -> (data: Data, reachedEOF: Bool) {
+        guard length > 0 else { return (Data(), false) }
+        let first = try await fetchChunk(offset, length)
+        if first.data.count >= length {
+            let exact = first.data.count == length ? first.data : Data(first.data.prefix(length))
+            return (exact, first.eof)
+        }
+        if first.eof {
+            return (first.data, true)
+        }
+        guard !first.data.isEmpty else {
+            throw NFSError.transportError(
+                "Unexpected zero-byte non-EOF NFS read at offset \(offset)",
+                posixCode: EIO
+            )
+        }
+        var buffer = Data(capacity: length)
+        buffer.append(first.data)
+        while buffer.count < length {
+            try Task.checkCancellation()
+            guard shouldContinue() else {
+                return (buffer, false)
+            }
+            let remaining = length - buffer.count
+            let next = try await fetchChunk(offset + UInt64(buffer.count), remaining)
+            if !next.data.isEmpty {
+                let take = min(next.data.count, remaining)
+                buffer.append(next.data.prefix(take))
+            }
+            if next.eof {
+                return (buffer, true)
+            }
+            if next.data.isEmpty {
+                throw NFSError.transportError(
+                    "Unexpected zero-byte non-EOF NFS read at offset \(offset + UInt64(buffer.count))",
+                    posixCode: EIO
+                )
+            }
+        }
+        return (buffer, false)
     }
 
     // MARK: - Bounded LRU FileHandle Cache

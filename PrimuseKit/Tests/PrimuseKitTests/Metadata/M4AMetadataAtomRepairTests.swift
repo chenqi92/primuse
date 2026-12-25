@@ -127,4 +127,47 @@ struct M4AMetadataAtomRepairTests {
         #expect(M4AMetadataAtomRepair.repaired(Data("not an mp4 file at all".utf8)) == nil)
         #expect(M4AMetadataAtomRepair.repaired(Data()) == nil)
     }
+
+    @Test func streamingRepairFileMatchesInMemoryResultAcrossMultiChunkPayload() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("m4a-repair-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let largeMdat = Data((0..<(300 * 1024)).map { UInt8(($0 * 13 + 5) & 0xFF) })
+        let items = [
+            item("covr", nil),
+            item("©alb", "Old"),
+            item("©ALB", "New"),
+            atom("free", Data(repeating: 0, count: 16)),
+            item("©nam", "Streaming Track"),
+        ]
+        let ilst = atom("ilst", items.reduce(Data(), +))
+        let hdlr = atom("hdlr", Data(repeating: 0, count: 8) + Data("mdir".utf8) + Data(repeating: 0, count: 13))
+        let meta = atom("meta", Data([0, 0, 0, 0]) + hdlr + ilst + atom("free", Data(repeating: 0, count: 24)))
+        let input = atom("ftyp", Data("M4A ".utf8) + Data(repeating: 0, count: 4))
+            + atom("mdat", largeMdat)
+            + atom("moov", atom("mvhd", Data(repeating: 0, count: 12)) + atom("udta", meta))
+
+        let expected = try #require(M4AMetadataAtomRepair.repaired(input))
+        let fileURL = dir.appendingPathComponent("track.m4a")
+        try input.write(to: fileURL)
+
+        let fileRewrites = try M4AMetadataAtomRepair.rewrites(inFileAt: fileURL)
+        #expect(fileRewrites == expected.rewrites)
+        #expect(M4AMetadataAtomRepair.rewrites(in: input) == expected.rewrites)
+
+        // Force multiple streaming chunks with a 64 KiB chunk size.
+        let changed = try M4AMetadataAtomRepair.repairFile(at: fileURL, chunkSize: 64 * 1024)
+        #expect(changed)
+        let repairedOnDisk = try Data(contentsOf: fileURL)
+        #expect(repairedOnDisk == expected.data)
+        #expect(repairedOnDisk.count == input.count)
+        #expect(repairedOnDisk.range(of: largeMdat) != nil)
+
+        // Second pass is a no-op and leaves no temporary repair files behind.
+        #expect(try M4AMetadataAtomRepair.repairFile(at: fileURL, chunkSize: 64 * 1024) == false)
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(remaining == ["track.m4a"])
+    }
 }

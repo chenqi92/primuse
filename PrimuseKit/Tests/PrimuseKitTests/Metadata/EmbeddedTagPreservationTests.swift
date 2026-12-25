@@ -238,4 +238,52 @@ struct EmbeddedTagPreservationTests {
         #expect(cleared.range(of: ascii("Old Pier")) == nil)
         #expect(cleared.range(of: ascii("089,210")) != nil)
     }
+
+    @Test func flacAudioBytesStartingWithTAGAtTailAreRestoredVerbatimWhileValidID3v1PreservesFields() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("trailing-flac-\(UUID().uuidString).flac")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // 1. Raw compressed FLAC audio bytes starting with "TAG": must NOT be treated as ID3v1,
+        // and if TagLib overwrites those 128 audio bytes with an ID3v1 tag, restore puts the raw audio bytes back verbatim.
+        var flacTail = Data(count: 128)
+        flacTail.replaceSubrange(0..<3, with: ascii("TAG"))
+        for i in 3..<128 { flacTail[i] = UInt8((i * 19) & 0xFF) }
+        #expect(!TrailingTagPreservation.isPlausibleID3v1(flacTail))
+        let original = flac([(4, comments("Fictional", [ascii("TITLE=Old Pier")]))]) + audio + flacTail
+        try original.write(to: url)
+
+        let trailing = try TrailingTagPreservation(readingFrom: url, format: .flac)
+        let prefix = flac([(4, comments("Fictional", [ascii("TITLE=Harbour Light")]))]) + audio
+        // When untouched, restore is a no-op.
+        try (prefix + flacTail).write(to: url)
+        #expect(try trailing.restore(at: url, format: .flac, changing: .title, values: .init(text: [.title: "Harbour Light"])) == false)
+
+        // When TagLib overwrote those 128 audio bytes with an ID3v1 tag, restore puts back exact audio bytes.
+        var corruptedTagLibV1 = Data(count: 128)
+        corruptedTagLibV1.replaceSubrange(0..<16, with: ascii("TAGHarbour Light"))
+        corruptedTagLibV1[127] = 255
+        try (prefix + corruptedTagLibV1).write(to: url)
+        #expect(try trailing.restore(at: url, format: .flac, changing: .title, values: .init(text: [.title: "Harbour Light"])) == true)
+        #expect(try Data(contentsOf: url) == prefix + flacTail)
+
+        // 2. A genuine ID3v1 tag appended to a FLAC preserves unedited fields while updating changed fields.
+        var validV1 = Data(count: 128)
+        validV1.replaceSubrange(0..<3, with: ascii("TAG"))
+        validV1.replaceSubrange(3..<7, with: Data([0xBE, 0xC9, 0xC2, 0xEB])) // GBK title
+        validV1.replaceSubrange(33..<37, with: Data([0xC0, 0xEF, 0xB5, 0xC2])) // GBK artist
+        validV1.replaceSubrange(63..<72, with: ascii("Low Water"))
+        validV1.replaceSubrange(93..<97, with: ascii("2019"))
+        validV1.replaceSubrange(97..<107, with: ascii("Short note"))
+        validV1[125] = 0
+        validV1[126] = 3
+        validV1[127] = 80
+        #expect(TrailingTagPreservation.isPlausibleID3v1(validV1))
+        try (flac([(4, comments("Fictional", [ascii("ARTIST=Ada Reed")]))]) + audio + validV1).write(to: url)
+        let trailingV1 = try TrailingTagPreservation(readingFrom: url, format: .flac)
+        try (prefix + corruptedTagLibV1).write(to: url)
+        #expect(try trailingV1.restore(at: url, format: .flac, changing: .title, values: .init(text: [.title: "Harbour Light"])) == true)
+        let saved = try Data(contentsOf: url)
+        #expect(saved.suffix(125).prefix(30) == corruptedTagLibV1[3..<33])
+        #expect(saved.suffix(95) == validV1.suffix(95))
+    }
 }

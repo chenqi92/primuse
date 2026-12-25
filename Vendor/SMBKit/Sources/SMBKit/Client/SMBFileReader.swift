@@ -62,14 +62,33 @@ public actor SMBFileReader {
                 offset: UInt64(offset),
                 length: UInt32(readSize)
             )
-            if chunk.count > clampedLength {
-                cachedBlock = (offset, chunk)
-                let slice = Data(chunk.prefix(clampedLength))
-                progress?(Int64(slice.count))
-                return slice
+            if chunk.count >= clampedLength {
+                if chunk.count > clampedLength {
+                    cachedBlock = (offset, chunk)
+                    let slice = Data(chunk.prefix(clampedLength))
+                    progress?(Int64(slice.count))
+                    return slice
+                }
+                progress?(Int64(chunk.count))
+                return chunk
             }
-            progress?(Int64(chunk.count))
-            return chunk
+            if chunk.isEmpty {
+                progress?(0)
+                return Data()
+            }
+            // Server returned a legal short SMB2 read before EOF; loop to complete clampedLength.
+            var assembled = Data(capacity: clampedLength)
+            assembled.append(chunk)
+            let remainder = try await Self.readExactSlice(
+                connection: connection,
+                treeID: treeID,
+                fileID: fid,
+                offset: UInt64(offset) + UInt64(assembled.count),
+                length: UInt32(clampedLength - assembled.count)
+            )
+            assembled.append(remainder.data)
+            progress?(Int64(assembled.count))
+            return assembled
         }
 
         // Multi-credit pipelined parallel read across single multiplexed TCP connection
@@ -87,27 +106,27 @@ public actor SMBFileReader {
         let tid = treeID
         let maxInFlight = min(pipelineConcurrency, slices.count)
 
-        let parts = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+        let parts = try await withThrowingTaskGroup(of: (Int, Data, Bool).self) { group in
             var nextIndex = 0
             for _ in 0..<maxInFlight {
                 let s = slices[nextIndex]
                 nextIndex += 1
                 group.addTask {
-                    let d = try await Self.readSingleChunk(
+                    let result = try await Self.readExactSlice(
                         connection: conn,
                         treeID: tid,
                         fileID: fid,
                         offset: s.offset,
                         length: s.length
                     )
-                    return (s.index, d)
+                    return (s.index, result.data, result.reachedEOF)
                 }
             }
 
-            var collected = [Data](repeating: Data(), count: slices.count)
+            var collected = [(data: Data, reachedEOF: Bool)](repeating: (Data(), false), count: slices.count)
             var bytesDone: Int64 = 0
-            while let (doneIdx, data) = try await group.next() {
-                collected[doneIdx] = data
+            while let (doneIdx, data, reachedEOF) = try await group.next() {
+                collected[doneIdx] = (data, reachedEOF)
                 bytesDone += Int64(data.count)
                 progress?(bytesDone)
 
@@ -115,14 +134,14 @@ public actor SMBFileReader {
                     let s = slices[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        let d = try await Self.readSingleChunk(
+                        let result = try await Self.readExactSlice(
                             connection: conn,
                             treeID: tid,
                             fileID: fid,
                             offset: s.offset,
                             length: s.length
                         )
-                        return (s.index, d)
+                        return (s.index, result.data, result.reachedEOF)
                     }
                 }
             }
@@ -130,8 +149,11 @@ public actor SMBFileReader {
         }
 
         var assembled = Data(capacity: clampedLength)
-        for part in parts {
-            assembled.append(part)
+        for (i, part) in parts.enumerated() {
+            assembled.append(part.data)
+            if part.reachedEOF || part.data.count < Int(slices[i].length) {
+                break
+            }
         }
         return assembled
     }
@@ -144,6 +166,50 @@ public actor SMBFileReader {
         _ = try? await connection.sendSingle(
             SMBPendingRequestSpec(command: .close, treeID: treeID, body: body, expectedMaxResponsePayload: 128)
         )
+    }
+
+    /// Reads an exact byte slice `[offset ..< offset + length]`, looping across legal SMB2 short reads
+    /// until either all requested bytes arrive or the server reports true EOF (`STATUS_END_OF_FILE` / 0 bytes).
+    static func readExactSlice(
+        connection: SMBConnection,
+        treeID: UInt32,
+        fileID: SMBFileID,
+        offset: UInt64,
+        length: UInt32
+    ) async throws -> (data: Data, reachedEOF: Bool) {
+        guard length > 0 else { return (Data(), false) }
+        let first = try await readSingleChunk(
+            connection: connection,
+            treeID: treeID,
+            fileID: fileID,
+            offset: offset,
+            length: length
+        )
+        if first.isEmpty {
+            return (Data(), true)
+        }
+        if first.count >= Int(length) {
+            return (first.count == Int(length) ? first : Data(first.prefix(Int(length))), false)
+        }
+        var buffer = Data(capacity: Int(length))
+        buffer.append(first)
+        while buffer.count < Int(length) {
+            try Task.checkCancellation()
+            let remaining = UInt32(Int(length) - buffer.count)
+            let next = try await readSingleChunk(
+                connection: connection,
+                treeID: treeID,
+                fileID: fileID,
+                offset: offset + UInt64(buffer.count),
+                length: remaining
+            )
+            if next.isEmpty {
+                return (buffer, true)
+            }
+            let take = min(next.count, Int(remaining))
+            buffer.append(next.prefix(take))
+        }
+        return (buffer, false)
     }
 
     static func readSingleChunk(

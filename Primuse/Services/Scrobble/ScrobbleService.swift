@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PrimuseKit
 
 /// Scrobble 总入口 — AudioPlayerService 在播放进度过阈值时调用,
@@ -8,6 +9,7 @@ import PrimuseKit
 final class ScrobbleService {
 
     private let defaults: UserDefaults
+    private let queueFileURL: URL
     private let providersOverride: (() -> [any ScrobbleProvider])?
     private let legacyQueueIsOfficial: () -> Bool?
     private let savedListenBrainzURL: () -> URL?
@@ -26,7 +28,7 @@ final class ScrobbleService {
     /// 源自动 no-op。独立于全局 Last.fm/ListenBrainz 开关 —— Navidrome 自己也
     /// 要记播放次数。
     var serverScrobbleHandler: ((_ song: Song, _ submission: Bool) -> Void)?
-    /// 失败队列, 持久化到 UserDefaults。
+    /// 失败队列, 持久化到专用队列文件。
     private var queue: [QueuedEntry] = []
     private var importedLegacyTargets: Set<LegacyTarget> = []
     private(set) var recentReports: [RecentReport] = []
@@ -41,6 +43,7 @@ final class ScrobbleService {
 
     init(
         defaults: UserDefaults = .standard,
+        queueFileURL: URL? = nil,
         providers: (() -> [any ScrobbleProvider])? = nil,
         legacyQueueIsOfficial: @escaping () -> Bool? = { ListenBrainzCredentialsStore.legacyQueueIsOfficial },
         savedListenBrainzURL: @escaping () -> URL? = { ListenBrainzCredentialsStore.savedBaseURL() },
@@ -53,6 +56,7 @@ final class ScrobbleService {
         }
     ) {
         self.defaults = defaults
+        self.queueFileURL = queueFileURL ?? Self.defaultQueueFileURL()
         self.providersOverride = providers
         self.legacyQueueIsOfficial = legacyQueueIsOfficial
         self.savedListenBrainzURL = savedListenBrainzURL
@@ -90,6 +94,11 @@ extension ScrobbleService {
     private static let queueKey = "primuse.scrobble.queue.v2"
     private static let legacyQueueKey = "primuse.scrobble.queue.v1"
     private static let queueLimit = 5_000
+    private nonisolated static let persistenceQueue = DispatchQueue(
+        label: "com.primuse.ScrobbleService.queuePersistence",
+        qos: .utility
+    )
+    private static let latestWriteToken = OSAllocatedUnfairLock(initialState: [String: UInt64]())
     /// 判定能不能上报时一次查多少首。
     private static let reportabilityBatchSize = 500
     private static let queueRetention: TimeInterval = 90 * 24 * 60 * 60
@@ -731,26 +740,84 @@ extension ScrobbleService {
 
     // MARK: - Persistence
 
+    static func defaultQueueFileURL() -> URL {
+        #if os(tvOS)
+        let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
+        #else
+        let root = FileManager.default.primuseDirectoryURL(for: .applicationSupportDirectory)
+        #endif
+        return root.appendingPathComponent("Primuse/scrobble-queue.json")
+    }
+
+    nonisolated static func flushPendingQueueWrites() { persistenceQueue.sync {} }
+
     @discardableResult
-    private func saveQueue() -> Bool {
+    private func saveQueue(synchronously: Bool = false) -> Bool {
         pruneQueue()
-        let state = PersistedQueue(entries: queue, importedLegacyTargets: importedLegacyTargets.isEmpty ? nil : importedLegacyTargets)
-        guard let data = try? JSONEncoder().encode(state) else { return false }
-        defaults.set(data, forKey: Self.queueKey)
+        let state = PersistedQueue(
+            entries: queue,
+            importedLegacyTargets: importedLegacyTargets.isEmpty ? nil : importedLegacyTargets
+        )
+        let fileURL = queueFileURL
+        let pathKey = fileURL.standardizedFileURL.path
+        let token = Self.latestWriteToken.withLock { map -> UInt64 in
+            let next = (map[pathKey] ?? 0) &+ 1
+            map[pathKey] = next
+            return next
+        }
+        if synchronously {
+            return Self.persistenceQueue.sync { Self.writePersistedQueue(state, to: fileURL) }
+        }
+        Self.persistenceQueue.async {
+            guard Self.latestWriteToken.withLock({ $0[pathKey] }) == token else { return }
+            _ = Self.writePersistedQueue(state, to: fileURL)
+        }
         return true
     }
 
+    private nonisolated static func writePersistedQueue(_ state: PersistedQueue, to url: URL) -> Bool {
+        guard let data = try? JSONEncoder().encode(state) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            plog("⚠️ ScrobbleService queue write failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     private func loadQueue() {
+        Self.flushPendingQueueWrites()
         let decoder = JSONDecoder()
-        if let data = defaults.data(forKey: Self.queueKey) {
-            guard let state = try? decoder.decode(PersistedQueue.self, from: data) else { return }
+        if let fileData = try? Data(contentsOf: queueFileURL),
+           let state = try? decoder.decode(PersistedQueue.self, from: fileData) {
             queue = state.entries
             importedLegacyTargets = state.importedLegacyTargets ?? []
         }
 
+        // One-time migration from UserDefaults v2 into the dedicated queue file.
+        var migratedV2 = false
+        if let data = defaults.data(forKey: Self.queueKey),
+           let state = try? decoder.decode(PersistedQueue.self, from: data) {
+            for row in state.entries {
+                if let idx = queue.firstIndex(where: {
+                    $0.entry.songID == row.entry.songID && $0.entry.startedAt == row.entry.startedAt
+                        && $0.listenBrainzDestination == row.listenBrainzDestination
+                }) {
+                    queue[idx].pendingProviders.formUnion(row.pendingProviders)
+                } else {
+                    queue.append(row)
+                }
+            }
+            if let imported = state.importedLegacyTargets { importedLegacyTargets.formUnion(imported) }
+            migratedV2 = true
+        }
+
         // An older installation can produce a fresh v1 queue after a downgrade.
-        if let legacy = defaults.data(forKey: Self.legacyQueueKey) {
-            guard let rows = try? decoder.decode([QueuedEntry].self, from: legacy) else { return }
+        var migratedV1 = false
+        if let legacy = defaults.data(forKey: Self.legacyQueueKey),
+           let rows = try? decoder.decode([QueuedEntry].self, from: legacy) {
             var observed: Set<LegacyTarget> = []
             for var row in rows {
                 row.pendingProviders = row.pendingProviders.filter { provider in
@@ -760,10 +827,14 @@ extension ScrobbleService {
                 if !row.pendingProviders.isEmpty { queue.append(row) }
             }
             importedLegacyTargets = observed
+            migratedV1 = true
+        }
+
+        if migratedV2 || migratedV1 {
             resolveLegacyQueueDestinations()
-            // Persist the entries and import receipt together before retiring the copy readable by build 137.
-            if saveQueue(), defaults.synchronize() {
-                defaults.removeObject(forKey: Self.legacyQueueKey)
+            if saveQueue(synchronously: true) {
+                if migratedV2 { defaults.removeObject(forKey: Self.queueKey) }
+                if migratedV1 { defaults.removeObject(forKey: Self.legacyQueueKey) }
             }
         } else if !queue.isEmpty || !importedLegacyTargets.isEmpty {
             importedLegacyTargets.removeAll()

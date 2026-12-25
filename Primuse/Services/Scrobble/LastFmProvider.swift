@@ -157,11 +157,13 @@ struct LastFmProvider: ScrobbleProvider {
         p["format"] = "json"
         let (data, response) = try await call(method: method, params: p, signed: true)
         guard 200..<300 ~= response.statusCode else {
-            switch response.statusCode {
-            case 401, 403: throw ScrobbleError.invalidCredentials
-            case 429: throw ScrobbleError.rateLimited
-            default: throw ScrobbleError.http(response.statusCode, String(data: data, encoding: .utf8))
+            if response.statusCode == 429 { throw ScrobbleError.rateLimited }
+            if [401, 403].contains(response.statusCode),
+               let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let code = envelope["error"] as? Int, [4, 9, 10, 26].contains(code) {
+                throw ScrobbleError.invalidCredentials
             }
+            throw ScrobbleError.http(response.statusCode, String(data: data, encoding: .utf8))
         }
     }
 
@@ -198,13 +200,21 @@ struct LastFmProvider: ScrobbleProvider {
                     throw HTTPResponseFailure(statusCode: http.statusCode,
                         retryAfter: retryAfter ?? RequestQuota.Service.lastFM.policy.defaultCooldown, isRateLimited: true)
                 }
-                if retryAfter == nil, [401, 403].contains(http.statusCode) { throw ScrobbleError.invalidCredentials }
-                guard (200...299).contains(http.statusCode), let code else { return }
-                if [4, 9, 10, 26].contains(code) { throw ScrobbleError.invalidCredentials }
+                // Match validateCredentials(): only explicit Last.fm auth error codes (4/9/10/26)
+                // prove invalid credentials. A proxy/WAF bare 403 or 401 without Last.fm error JSON
+                // must remain retryable with shared cooldown instead of locking out the session.
+                if let code, [4, 9, 10, 26].contains(code), retryAfter == nil,
+                   (200...499).contains(http.statusCode), http.statusCode != 429 {
+                    throw ScrobbleError.invalidCredentials
+                }
                 // 8 = operation failed (try again), 11 = service offline, 16 = temporarily unavailable.
-                if [8, 11, 16].contains(code) {
+                if let code, [8, 11, 16].contains(code) {
                     throw HTTPResponseFailure(statusCode: http.statusCode, retryAfter: retryAfter, isRetryable: true)
                 }
+                if [401, 403].contains(http.statusCode) {
+                    throw HTTPResponseFailure(statusCode: http.statusCode, retryAfter: retryAfter ?? 60, isRetryable: true)
+                }
+                guard (200...299).contains(http.statusCode), code != nil else { return }
                 throw ScrobbleError.invalidResponse
             }
         }
