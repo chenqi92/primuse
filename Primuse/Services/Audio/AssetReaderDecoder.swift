@@ -8,11 +8,24 @@ final class AssetReaderDecoder: Sendable {
     private let bufferFrameCount: AVAudioFrameCount = 8192
 
     func canDecode(url: URL) -> Bool {
-        // Remote URLs: let AVFoundation handle format detection
-        if url.scheme == "http" || url.scheme == "https" {
-            // AVFoundation 自己发请求,没有公开的办法让它带上这个源站要求的自定义请求头:
-            // 这种地址不接,交给会带头的下载式解码。
-            return SourceCustomHeaderStore.shared.headers(for: url).isEmpty
+        let scheme = url.scheme?.lowercased()
+        // Remote URLs: let AVFoundation handle format detection unless custom
+        // headers, approved cleartext plain-socket transport, or a user-pinned
+        // self-signed TLS certificate in SSLTrustStore requires our media stack.
+        if scheme == "http" || scheme == "https" {
+            guard SourceCustomHeaderStore.shared.headers(for: url).isEmpty else {
+                return false
+            }
+            if TrustedHTTPTransport.requiresPlainSocket(for: url) {
+                return false
+            }
+            if scheme == "https", let endpoint = NetworkEndpointIdentity(url: url) {
+                if SSLTrustStore.isTrustedSync(domain: endpoint.key)
+                    || SSLTrustStore.pinnedCertificateSync(domain: endpoint.key) != nil {
+                    return false
+                }
+            }
+            return true
         }
         let ext = url.pathExtension.lowercased()
         // AVAssetReader supports all formats that AVFoundation/CoreMedia can handle
@@ -90,10 +103,18 @@ final class AssetReaderDecoder: Sendable {
                         }
                     }
 
+                    guard let readerFormat = AVAudioFormat.standardFloatPCM(
+                        sampleRate: outputFormat.sampleRate,
+                        channels: outputFormat.channelCount
+                    ) else {
+                        continuation.finish(throwing: AudioDecoderError.converterCreationFailed)
+                        return
+                    }
+
                     let outputSettings: [String: Any] = [
                         AVFormatIDKey: kAudioFormatLinearPCM,
-                        AVSampleRateKey: outputFormat.sampleRate,
-                        AVNumberOfChannelsKey: outputFormat.channelCount,
+                        AVSampleRateKey: readerFormat.sampleRate,
+                        AVNumberOfChannelsKey: readerFormat.channelCount,
                         AVLinearPCMBitDepthKey: 32,
                         AVLinearPCMIsFloatKey: true,
                         AVLinearPCMIsBigEndianKey: false,
@@ -120,6 +141,17 @@ final class AssetReaderDecoder: Sendable {
                         }
                     }
 
+                    var converter: AVAudioConverter?
+                    if readerFormat != outputFormat {
+                        guard let created = AVAudioConverter(from: readerFormat, to: outputFormat) else {
+                            reader.cancelReading()
+                            continuation.finish(throwing: AudioDecoderError.converterCreationFailed)
+                            return
+                        }
+                        created.usePlaybackResampling()
+                        converter = created
+                    }
+
                     var bufferCount = 0
                     var totalFrames: Int64 = 0
                     // An AAC packet is 1024 frames, so a per-sample-buffer
@@ -135,14 +167,26 @@ final class AssetReaderDecoder: Sendable {
                             break
                         }
 
-                        if let pcmBuffer = self.createPCMBuffer(from: sampleBuffer, format: outputFormat) {
-                            bufferCount += 1
-                            totalFrames += Int64(pcmBuffer.frameLength)
-                            for coalesced in try accumulator.absorb(pcmBuffer) {
-                                try await AudioBufferStreamFactory.yieldWithBackpressure(
-                                    coalesced,
-                                    to: continuation
+                        if let rawBuffer = Self.copyPCMBuffer(from: sampleBuffer, readerFormat: readerFormat) {
+                            let pcmBuffer: AVAudioPCMBuffer
+                            if let converter {
+                                pcmBuffer = try Self.convertReaderBuffer(
+                                    rawBuffer,
+                                    to: outputFormat,
+                                    using: converter
                                 )
+                            } else {
+                                pcmBuffer = rawBuffer
+                            }
+                            if pcmBuffer.frameLength > 0 {
+                                bufferCount += 1
+                                totalFrames += Int64(pcmBuffer.frameLength)
+                                for coalesced in try accumulator.absorb(pcmBuffer) {
+                                    try await AudioBufferStreamFactory.yieldWithBackpressure(
+                                        coalesced,
+                                        to: continuation
+                                    )
+                                }
                             }
                         }
                     }
@@ -169,34 +213,78 @@ final class AssetReaderDecoder: Sendable {
         }
     }
 
-    private func createPCMBuffer(from sampleBuffer: CMSampleBuffer, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
-        guard frameCount > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
+    static func copyPCMBuffer(
+        from sampleBuffer: CMSampleBuffer,
+        readerFormat: AVAudioFormat
+    ) -> AVAudioPCMBuffer? {
+        let numSamples = CMSampleBufferGetNumSamples(sampleBuffer)
+        guard numSamples > 0,
+              numSamples <= Int(UInt32.max),
+              readerFormat.commonFormat == .pcmFormatFloat32,
+              !readerFormat.isInterleaved else {
             return nil
         }
-        buffer.frameLength = frameCount
+        let frameCount = AVAudioFrameCount(numSamples)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: readerFormat, frameCapacity: frameCount),
+              let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer),
+              let floatChannels = buffer.floatChannelData else {
+            return nil
+        }
 
-        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return nil }
-
-        var lengthAtOffset: Int = 0
-        var totalLength: Int = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-
-        let status = CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
-                                                  totalLengthOut: &totalLength, dataPointerOut: &dataPointer)
-        guard status == noErr, let data = dataPointer else { return nil }
-
-        let channelCount = Int(format.channelCount)
-        let bytesPerFrame = Int(frameCount) * MemoryLayout<Float>.size
+        let totalLength = CMBlockBufferGetDataLength(blockBuffer)
+        let channelCount = Int(readerFormat.channelCount)
+        let bytesPerChannel = numSamples * MemoryLayout<Float>.size
+        guard channelCount > 0,
+              bytesPerChannel > 0,
+              channelCount * bytesPerChannel <= totalLength else {
+            return nil
+        }
 
         for ch in 0..<channelCount {
-            guard let channelData = buffer.floatChannelData?[ch] else { continue }
-            let sourceOffset = ch * bytesPerFrame
-            if sourceOffset + bytesPerFrame <= totalLength {
-                memcpy(channelData, data.advanced(by: sourceOffset), bytesPerFrame)
+            let sourceOffset = ch * bytesPerChannel
+            guard sourceOffset + bytesPerChannel <= totalLength else {
+                return nil
+            }
+            let status = CMBlockBufferCopyDataBytes(
+                blockBuffer,
+                atOffset: sourceOffset,
+                dataLength: bytesPerChannel,
+                destination: floatChannels[ch]
+            )
+            guard status == kCMBlockBufferNoErr else {
+                return nil
             }
         }
 
+        buffer.frameLength = frameCount
         return buffer
+    }
+
+    private static func convertReaderBuffer(
+        _ source: AVAudioPCMBuffer,
+        to outputFormat: AVAudioFormat,
+        using converter: AVAudioConverter
+    ) throws -> AVAudioPCMBuffer {
+        guard let output = AVAudioPCMBuffer(
+            pcmFormat: outputFormat,
+            frameCapacity: max(1, source.frameLength)
+        ) else {
+            throw AudioDecoderError.bufferAllocationFailed
+        }
+        let inputBox = FFmpegInputBufferBox(source)
+        var conversionError: NSError?
+        let status = converter.convert(to: output, error: &conversionError) { _, outStatus in
+            if let next = inputBox.take() {
+                outStatus.pointee = .haveData
+                return next
+            }
+            outStatus.pointee = .noDataNow
+            return nil
+        }
+        if let conversionError { throw conversionError }
+        if status == .error {
+            throw AudioDecoderError.decodingFailed("AssetReader PCM conversion failed")
+        }
+        return output
     }
 }

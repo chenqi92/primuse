@@ -264,7 +264,7 @@ extension AudioPlayerService {
               !isAppleMusicMode,
               !isMedleyActive,
               !(song.isCueTrack && song.cueStartTime == nil),
-              song.id != currentSong?.id,
+              !song.sharesAudioCacheArtifact(with: currentSong),
               song.sourceID != AppleMusicLibraryService.systemSourceID,
               isSourceEnabledForPlayback(song.sourceID),
               manager.cachedPlaybackURL(for: song) == nil,
@@ -424,7 +424,7 @@ extension AudioPlayerService {
         deadline: Date
     ) async throws -> CrossfadeStreamPreparation {
         let sliceStart = decoderStartTime(for: nextSong) + openingSkip
-        let canAdoptStandby = nextSong.id != currentSong?.id
+        let canAdoptStandby = !nextSong.sharesAudioCacheArtifact(with: currentSong)
             && nextSong.appliedPlaybackRange == nil
             && nextSong.cueStartTime == nil
 
@@ -495,7 +495,7 @@ extension AudioPlayerService {
                 : nil
             let prefersSystem = await preferredSystemAudioProfile(for: nextSong, url: nextURL) != nil
             guard StreamCrossfadeAdmissionPolicy.allowsRangeStream(
-                isSameSongAsCurrent: nextSong.id == currentSong?.id,
+                isSameSongAsCurrent: nextSong.sharesAudioCacheArtifact(with: currentSong),
                 format: nextSong.fileFormat,
                 fileSize: nextSong.fileSize,
                 requiresCompleteLocalFile: FileFormatRouter.requiresCompleteLocalFile(nextSong.audioDecodingFormat),
@@ -578,12 +578,19 @@ extension AudioPlayerService {
 
     func finalizeOutgoingCrossfadeSession(
         attemptID: UUID? = nil,
-        excludingSongID: String?
+        excludingSongID: String?,
+        excludingSong: Song? = nil,
+        excludingDecoderKind: DecoderKind? = nil
     ) {
         guard let outgoing = transitionBoundary.outgoingCrossfadeSong else { return }
         if let attemptID, outgoing.attemptID != attemptID { return }
         transitionBoundary.outgoingCrossfadeSong = nil
-        guard outgoing.song.id != excludingSongID else { return }
+        guard outgoing.song.id != excludingSongID,
+              shouldFinalizeOutgoingSharedSession(
+                  outgoing: outgoing.song,
+                  incoming: excludingSong,
+                  incomingDecoderKind: excludingDecoderKind
+              ) else { return }
         sourceManager?.finalizeStreamingSession(for: outgoing.song)
     }
 

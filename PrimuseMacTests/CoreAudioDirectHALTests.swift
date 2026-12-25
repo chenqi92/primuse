@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import os
@@ -843,6 +844,116 @@ final class CoreAudioDirectHALTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertTrue(engine.isActuallyPlaying)
         XCTAssertGreaterThan(try XCTUnwrap(engine.currentTime), 0)
+    }
+
+    private func makePlayingDirectHALSetup(deviceID: AudioDeviceID, withOverrides: Bool) throws -> (AudioEngine, CoreAudioDirectOutputBackend) {
+        let format96 = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 96_000, channels: 2))
+        let hw = CoreAudioHardwareSampleFormat(
+            encoding: .signedInt24Packed, channelCount: 2,
+            isInterleaved: true, isBigEndian: false, isNonMixable: true, bytesPerFrame: 6
+        )
+        let engine = makeEngine()
+        engine.coreAudioDirectHALRequested = true
+        let backend = try CoreAudioDirectOutputBackend(offlineFormat: hw, sampleRate: 96_000, isDSDCarrier: false) { [weak engine] reason in
+            MainActor.assumeIsolated { engine?.handleCoreAudioDirectRecovery(reason: reason) }
+        }
+        engine.coreAudioDirectBackend = backend
+        engine.usesCoreAudioDirectBackend = true
+        engine.nodeRegistry.attachDirectBackend(backend)
+        engine.outputFormat = format96
+        engine.isSetUp = true
+        XCTAssertTrue(engine.play() && engine.isPlaying && backend.isPlaying && backend.isIOProcStarted && backend.hasActiveHardwarePropertyListeners)
+        if withOverrides {
+            engine.exclusiveOutputController.registerOverridesForTesting(
+                deviceID: deviceID, nonMixable: true, originalSampleRate: 48_000, appliedSampleRate: 96_000
+            )
+        }
+        return (engine, backend)
+    }
+
+    func testDisablingDirectHALOrReleasingExclusiveWhilePlayingStopsIOProcBeforeFormatRestore() throws {
+        // 1) ⌘Q / releaseExclusiveOutput(restoringFormats: true), 2) exclusive toggle off, 3) Direct HAL toggle off
+        let actions: [(AudioDeviceID, (AudioEngine) -> Void)] = [
+            (310, { $0.releaseExclusiveOutput(restoringFormats: true) }),
+            (311, { $0.exclusiveOutputRequested = true; $0.exclusiveOutputRequested = false }),
+            (312, { $0.coreAudioDirectHALRequested = false }),
+        ]
+        for (deviceID, trigger) in actions {
+            let (engine, backend) = try makePlayingDirectHALSetup(deviceID: deviceID, withOverrides: true)
+            defer { engine.stop() }
+            var activeAtRestore: [Bool]?
+            engine.exclusiveOutputController.onRestorePhysicalFormatsForTesting = { _ in
+                activeAtRestore = [
+                    backend.isPlaying, backend.isIOProcStarted, backend.hasActiveHardwarePropertyListeners,
+                    engine.usesCoreAudioDirectBackend, engine.isPlaying
+                ]
+            }
+            trigger(engine)
+            XCTAssertEqual(activeAtRestore, [false, false, false, false, false], "deviceID=\(deviceID)")
+            XCTAssertTrue(engine.hardwareConfigurationRequiresGraphRebuild)
+        }
+        // 4) ⌘Q releaseExclusiveOutput(restoringFormats: true) while playing without overrides still stops IOProc
+        let (engine, backend) = try makePlayingDirectHALSetup(deviceID: 313, withOverrides: false)
+        defer { engine.stop() }
+        engine.releaseExclusiveOutput(restoringFormats: true)
+        XCTAssertFalse(backend.isPlaying || backend.isIOProcStarted || engine.usesCoreAudioDirectBackend || engine.isPlaying)
+    }
+
+    func testRestorePhysicalFormatsRetainsOverrideOnHardwareWriteFailureAndClearsOnSuccess() {
+        let controller = ExclusiveOutputDeviceController()
+        let (deviceID, streamID): (AudioDeviceID, AudioStreamID) = (401, 501)
+        controller.registerOverridesForTesting(
+            deviceID: deviceID, streamID: streamID,
+            nonMixable: true, originalSampleRate: 48_000, appliedSampleRate: 96_000
+        )
+        var mixable = AudioStreamBasicDescription(
+            mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 6, mFramesPerPacket: 1, mBytesPerFrame: 6,
+            mChannelsPerFrame: 2, mBitsPerChannel: 24, mReserved: 0
+        )
+        var liveFormat = mixable
+        liveFormat.mSampleRate = 96_000
+        liveFormat.mFormatFlags |= kAudioFormatFlagIsNonMixable
+        var (liveRate, shouldSucceed) = (96_000.0, false)
+        controller.hardwareBridge = .init(
+            deviceIsAlive: { $0 == deviceID },
+            physicalFormat: { $0 == streamID ? liveFormat : nil },
+            availablePhysicalFormats: { _ in [AudioStreamRangedDescription(mFormat: mixable, mSampleRateRange: AudioValueRange(mMinimum: 44_100, mMaximum: 192_000))] },
+            setPhysicalFormat: { fmt, _ in guard shouldSucceed else { return OSStatus(kAudioDeviceUnsupportedFormatError) }; liveFormat = fmt; return noErr },
+            nominalSampleRate: { _ in liveRate },
+            setNominalSampleRate: { rate, _ in guard shouldSucceed else { return OSStatus(kAudioDeviceUnsupportedFormatError) }; liveRate = rate; return noErr }
+        )
+        XCTAssertFalse(controller.restorePhysicalFormats(restoringSampleRate: true))
+        XCTAssertTrue(controller.hasNonMixableOverride && controller.hasFormatOverride && controller.hasSampleRateOverride)
+        shouldSucceed = true
+        XCTAssertTrue(controller.restorePhysicalFormats(restoringSampleRate: true))
+        XCTAssertFalse(controller.hasNonMixableOverride || controller.hasFormatOverride || controller.hasSampleRateOverride)
+    }
+
+    func testSystemWillSleepTearsDownAndDetachesListenersWithoutSelfTriggeringAndRecoversOnWake() throws {
+        let (engine, backend) = try makePlayingDirectHALSetup(deviceID: 402, withOverrides: true)
+        defer { engine.stop() }
+        var (notifications, restoreCalls) = (0, 0)
+        let token = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { _ in notifications += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+        engine.exclusiveOutputController.onRestorePhysicalFormatsForTesting = { _ in
+            restoreCalls += 1
+            XCTAssertFalse(backend.isPlaying || backend.isIOProcStarted || backend.hasActiveHardwarePropertyListeners || engine.isPlaying)
+            backend.simulateHardwarePropertyEventForTesting(reason: "virtualFormatChanged")
+            backend.simulateHardwarePropertyEventForTesting(reason: "nominalSampleRateChanged")
+        }
+        engine.handleCoreAudioDirectRecovery(reason: "systemWillSleep")
+        XCTAssertEqual(restoreCalls, 1)
+        XCTAssertEqual(notifications, 0)
+        XCTAssertFalse(engine.isPlaying || engine.usesCoreAudioDirectBackend || engine.ownsConfigurationChange(from: nil))
+        engine.handleCoreAudioDirectRecovery(reason: "virtualFormatChanged")
+        XCTAssertEqual(notifications, 0)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertEqual(notifications, 1)
+        XCTAssertTrue(engine.ownsConfigurationChange(from: nil) && engine.hardwareConfigurationRequiresGraphRebuild)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertEqual(notifications, 1)
     }
 
     private static func startSilence(_ engine: AudioEngine) throws {

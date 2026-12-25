@@ -74,7 +74,7 @@ private final class FFmpegOperationRace<Value: Sendable>: @unchecked Sendable {
 /// metadata probing use separate lanes so an optional whole-file duration scan
 /// can never starve realtime packet reads. Each lane can retain at most one
 /// uninterruptible vnode call while its circuit rejects all later work.
-private final class FFmpegBlockingLane: @unchecked Sendable {
+final class FFmpegBlockingLane: @unchecked Sendable {
     let name: String
     let queue: DispatchQueue
     private let lock = NSLock()
@@ -162,15 +162,8 @@ private final class FFmpegBridgeWorker: @unchecked Sendable {
         label: "com.welape.yuanyin.ffmpeg-watchdog",
         qos: .userInitiated
     )
-    /// Current/gapless decoders share one process-wide lane. If a dead vnode
-    /// traps read(2), later playback sessions fail immediately instead of
-    /// leaking another blocked thread per skipped track.
-    private static let playbackLane = FFmpegBlockingLane(
-        label: "com.welape.yuanyin.ffmpeg-worker",
-        qos: .userInitiated
-    )
-    /// Metadata/content probing is isolated from realtime packet reads, but is
-    /// independently serial and circuit-bounded for the same dead-mount case.
+    /// Metadata/content probing is isolated from realtime packet reads, and is
+    /// independently serial and circuit-bounded for the dead-mount case.
     private static let probeLane = FFmpegBlockingLane(
         label: "com.welape.yuanyin.ffmpeg-probe-worker",
         qos: .utility
@@ -186,7 +179,7 @@ private final class FFmpegBridgeWorker: @unchecked Sendable {
     private var activeTimeoutHandler: (@Sendable () -> Void)?
 
     init(laneKind: LaneKind = .playback) {
-        lane = laneKind == .playback ? Self.playbackLane : Self.probeLane
+        lane = laneKind == .playback ? FFmpegBlockingLane.makePlaybackLane() : Self.probeLane
         let timer = DispatchSource.makeTimerSource(queue: Self.watchdogQueue)
         watchdog = timer
         timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
@@ -402,22 +395,6 @@ private final class FFmpegBridgeWorker: @unchecked Sendable {
         activeTimeoutHandler = nil
         lock.unlock()
         handler?()
-    }
-}
-
-private final class FFmpegInputBufferBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var buffer: AVAudioPCMBuffer?
-
-    init(_ buffer: AVAudioPCMBuffer) {
-        self.buffer = buffer
-    }
-
-    func take() -> AVAudioPCMBuffer? {
-        lock.lock()
-        defer { lock.unlock() }
-        defer { buffer = nil }
-        return buffer
     }
 }
 
@@ -667,8 +644,13 @@ final class FFmpegAudioDecoder: PrimuseAudioDecoder {
         let ext = url.pathExtension.lowercased()
         if Self.preferredExtensions.contains(ext) { return true }
         let worker = FFmpegBridgeWorker(laneKind: .probe)
-        if ext == "wav" {
-            return try await worker.containsDTSSync(url)
+        if ["wav", "wave", "bwf", "bin", ""].contains(ext) {
+            if try await worker.containsDTSSync(url) {
+                return true
+            }
+            if ["wav", "wave", "bwf"].contains(ext) {
+                return false
+            }
         }
         return try await worker.canDecode(url)
     }
@@ -823,14 +805,10 @@ final class FFmpegAudioDecoder: PrimuseAudioDecoder {
                             outputBuffer = sourceBuffer
                         } else {
                             if converter == nil || converterSourceFormat != sourceBuffer.format {
-                                guard let newConverter = AVAudioConverter(
+                                converter = try Self.makePlaybackConverter(
                                     from: sourceBuffer.format,
                                     to: outputFormat
-                                ) else {
-                                    throw AudioDecoderError.converterCreationFailed
-                                }
-                                newConverter.usePlaybackResampling()
-                                converter = newConverter
+                                )
                                 converterSourceFormat = sourceBuffer.format
                             }
                             guard let converter else {
@@ -884,65 +862,6 @@ final class FFmpegAudioDecoder: PrimuseAudioDecoder {
                 worker.cancel()
                 task.cancel()
             }
-        }
-    }
-
-    private static func convert(
-        _ source: AVAudioPCMBuffer,
-        to outputFormat: AVAudioFormat,
-        using converter: AVAudioConverter
-    ) throws -> AVAudioPCMBuffer {
-        let ratio = outputFormat.sampleRate / source.format.sampleRate
-        let capacity = AVAudioFrameCount(ceil(Double(source.frameLength) * ratio)) + 64
-        guard let output = AVAudioPCMBuffer(
-            pcmFormat: outputFormat,
-            frameCapacity: max(1, capacity)
-        ) else {
-            throw AudioDecoderError.bufferAllocationFailed
-        }
-        let input = FFmpegInputBufferBox(source)
-        var conversionError: NSError?
-        let status = converter.convert(to: output, error: &conversionError) { _, outStatus in
-            if let buffer = input.take() {
-                outStatus.pointee = .haveData
-                return buffer
-            }
-            outStatus.pointee = .noDataNow
-            return nil
-        }
-        if let conversionError { throw conversionError }
-        if status == .error {
-            throw AudioDecoderError.decodingFailed("FFmpeg PCM conversion failed")
-        }
-        return output
-    }
-
-    private static func drain(
-        converter: AVAudioConverter,
-        outputFormat: AVAudioFormat
-    ) throws -> [AVAudioPCMBuffer] {
-        var drained: [AVAudioPCMBuffer] = []
-        while true {
-            guard let output = AVAudioPCMBuffer(
-                pcmFormat: outputFormat,
-                frameCapacity: 8192
-            ) else {
-                throw AudioDecoderError.bufferAllocationFailed
-            }
-            var conversionError: NSError?
-            let status = converter.convert(
-                to: output,
-                error: &conversionError
-            ) { _, outStatus in
-                outStatus.pointee = .endOfStream
-                return nil
-            }
-            if let conversionError { throw conversionError }
-            if status == .error {
-                throw AudioDecoderError.decodingFailed("FFmpeg PCM converter drain failed")
-            }
-            if output.frameLength > 0 { drained.append(output) }
-            if status == .endOfStream || output.frameLength == 0 { return drained }
         }
     }
 

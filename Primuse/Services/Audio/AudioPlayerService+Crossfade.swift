@@ -176,7 +176,11 @@ extension AudioPlayerService {
             decodingTask?.cancel()
             decodingTask = nil
         }
-        finalizeOutgoingCrossfadeSession(excludingSongID: currentSong?.id)
+        finalizeOutgoingCrossfadeSession(
+            excludingSongID: currentSong?.id,
+            excludingSong: currentSong,
+            excludingDecoderKind: activeDecoderKind
+        )
         if hadActiveAttempt {
             audioEngine.stopCrossfadeNode()
         }
@@ -571,7 +575,8 @@ extension AudioPlayerService {
             return
         }
         let nextSong = songApplyingPlaybackRange(nextEntry.song)
-        guard shouldBypassContinuousAudioTransition(for: nextSong) == false else {
+        guard shouldBypassContinuousAudioTransition(for: nextSong) == false,
+              !shouldDeferSharedArtifactPreparation(for: nextSong) else {
             failCrossfadeAttempt(attemptID)
             return
         }
@@ -743,6 +748,7 @@ extension AudioPlayerService {
                 applyQueueTraversalTarget(target)
             }
             currentSong = activatedSong
+            activePlaybackURL = nextURL
             activeTranscodePlan = AdaptiveStreamQualityPolicy.plan(fromResolvedURL: nextURL)
             pdiag("OutputRate crossfade \(outputRateDiagnostic)")
             schedulePlaybackFLACArtworkIfNeeded()
@@ -876,7 +882,12 @@ extension AudioPlayerService {
         // Stop old decoding
         decodingTask?.cancel()
         decodingTask = nil
-        finalizeOutgoingCrossfadeSession(attemptID: attemptID, excludingSongID: nextSong.id)
+        finalizeOutgoingCrossfadeSession(
+            attemptID: attemptID,
+            excludingSongID: nextSong.id,
+            excludingSong: nextSong,
+            excludingDecoderKind: nextDecoderKind
+        )
 
         // Swap nodes. The ramp already faded the incoming song in to its
         // program volume; the swap hands that volume over unchanged.
@@ -890,6 +901,7 @@ extension AudioPlayerService {
         // startCrossfade 早期设置好了, 不在这里重复 (重复会让 ScrobbleService
         // 误以为又开了一首新歌, 重新计时)。
         activeDecoderKind = nextDecoderKind
+        activePlaybackURL = nextURL
         let pendingBoundary = committedCrossfade?.pendingGaplessBoundary
         crossfadeAttemptID = nil
         committedCrossfade = nil

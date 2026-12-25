@@ -201,6 +201,50 @@ public enum CoreAudioDirectOutputPolicy {
         return isExclusiveOutputHeld
             || targetSampleRate > DirectPCMOutputSampleRatePolicy.maximumSampleRate
     }
+
+    /// Automatic negotiation of non-mixable Integer Mode (`kAudioFormatFlagIsNonMixable`,
+    /// required for bit-exact Integer Mode and Direct HAL DoP) is only permitted when
+    /// Exclusive Output (Hog Mode) is actively held on the target device.
+    public static func canNegotiateNonMixableFormat(
+        directHALEnabled: Bool,
+        isExclusiveOutputHeld: Bool
+    ) -> Bool {
+        directHALEnabled && isExclusiveOutputHeld
+    }
+
+    /// A DoP carrier rejection or start failure falls back to PCM for the current
+    /// DSD track only; it must not suppress Direct HAL for subsequent PCM tracks
+    /// (or for the current track's DSD-to-PCM fallback).
+    public static func shouldSuppressSessionOnFailure(isDSDCarrier: Bool) -> Bool {
+        !isDSDCarrier
+    }
+
+    /// Whether Core Audio Direct HAL takes precedence over 64-bit EQ / ReplayGain
+    /// on the active High-Fidelity route.
+    ///
+    /// Direct HAL bypasses `AVAudioEngine`, so EQ and ReplayGain are bypassed
+    /// whenever Direct HAL is eligible for the wired route and target sample rate
+    /// (Exclusive Mode or >384 kHz PCM / DoP), matching the documented UI contract.
+    public static func bypassesDirectDSP(
+        directHALEnabled: Bool,
+        outputModeIsHighFidelity: Bool,
+        isExclusiveOutputHeld: Bool,
+        usesAirPlaySampleBuffer: Bool,
+        isSystemManagedWireless: Bool,
+        targetSampleRate: Double,
+        isDSDCarrier: Bool
+    ) -> Bool {
+        shouldUseDirectHALBackend(
+            directHALEnabled: directHALEnabled,
+            outputModeIsHighFidelity: outputModeIsHighFidelity,
+            isExclusiveOutputHeld: isExclusiveOutputHeld,
+            usesAirPlaySampleBuffer: usesAirPlaySampleBuffer,
+            isSystemManagedWireless: isSystemManagedWireless,
+            targetSampleRate: targetSampleRate,
+            isDSDCarrier: isDSDCarrier,
+            hasDirectDSPProcessing: false
+        )
+    }
 }
 
 /// Pure description of a Core Audio HAL output stream's virtual sample format.
@@ -282,6 +326,43 @@ public enum CoreAudioSamplePacker {
         ditherState: inout UInt64,
         dopMarkerOdd: UnsafeMutablePointer<Bool>? = nil
     ) {
+        withOptionalDestinationBuffers(destinationBuffers, count: destinationBufferCount) { optionalPtrs in
+            pack(
+                sourceChannels: sourceChannels,
+                sourceChannelCount: sourceChannelCount,
+                frameOffset: frameOffset,
+                frameCount: frameCount,
+                destinationBuffers: optionalPtrs,
+                destinationBufferCount: destinationBufferCount,
+                destinationFrameOffset: destinationFrameOffset,
+                format: format,
+                gain: gain,
+                endGain: endGain,
+                isDSDCarrier: isDSDCarrier,
+                ditherState: &ditherState,
+                dopMarkerOdd: dopMarkerOdd
+            )
+        }
+    }
+
+    /// Real-time-safe overload supporting optional destination buffer slots so
+    /// non-interleaved Core Audio outputs with disabled/empty `mData == nil`
+    /// channels are skipped safely instead of aliasing channel 0.
+    public static func pack(
+        sourceChannels: UnsafePointer<UnsafePointer<Float>>,
+        sourceChannelCount: Int,
+        frameOffset: Int = 0,
+        frameCount: Int,
+        destinationBuffers: UnsafePointer<UnsafeMutableRawPointer?>,
+        destinationBufferCount: Int,
+        destinationFrameOffset: Int = 0,
+        format: CoreAudioHardwareSampleFormat,
+        gain: Double,
+        endGain: Double? = nil,
+        isDSDCarrier: Bool,
+        ditherState: inout UInt64,
+        dopMarkerOdd: UnsafeMutablePointer<Bool>? = nil
+    ) {
         guard frameCount > 0, format.channelCount > 0, sourceChannelCount > 0, destinationBufferCount > 0 else { return }
         let startGain: Double = isDSDCarrier ? 1.0 : (gain.isFinite ? max(0, gain) : 1.0)
         let resolvedEndGain: Double = isDSDCarrier ? 1.0 : ((endGain?.isFinite == true ? max(0, endGain!) : startGain))
@@ -323,10 +404,11 @@ public enum CoreAudioSamplePacker {
             for ch in 0..<channels {
                 let dstPtr: UnsafeMutableRawPointer
                 if format.isInterleaved {
-                    dstPtr = destinationBuffers[0].advanced(by: dstFrame * format.bytesPerFrame + ch * bytesPerSample)
+                    guard let base = destinationBuffers[0] else { continue }
+                    dstPtr = base.advanced(by: dstFrame * format.bytesPerFrame + ch * bytesPerSample)
                 } else {
-                    guard ch < destinationBufferCount else { continue }
-                    dstPtr = destinationBuffers[ch].advanced(by: dstFrame * bytesPerSample)
+                    guard ch < destinationBufferCount, let base = destinationBuffers[ch] else { continue }
+                    dstPtr = base.advanced(by: dstFrame * bytesPerSample)
                 }
 
                 if isDSDCarrier {
@@ -462,6 +544,26 @@ public enum CoreAudioSamplePacker {
         format: CoreAudioHardwareSampleFormat,
         dopMarkerOdd: inout Bool
     ) {
+        withOptionalDestinationBuffers(destinationBuffers, count: destinationBufferCount) { optionalPtrs in
+            fillDoPIdle(
+                destinationBuffers: optionalPtrs,
+                destinationBufferCount: destinationBufferCount,
+                destinationFrameOffset: destinationFrameOffset,
+                frameCount: frameCount,
+                format: format,
+                dopMarkerOdd: &dopMarkerOdd
+            )
+        }
+    }
+
+    public static func fillDoPIdle(
+        destinationBuffers: UnsafePointer<UnsafeMutableRawPointer?>,
+        destinationBufferCount: Int,
+        destinationFrameOffset: Int = 0,
+        frameCount: Int,
+        format: CoreAudioHardwareSampleFormat,
+        dopMarkerOdd: inout Bool
+    ) {
         guard frameCount > 0, format.channelCount > 0, destinationBufferCount > 0 else { return }
         let channels = format.channelCount
         let bytesPerSample = format.bytesPerSample
@@ -472,13 +574,44 @@ public enum CoreAudioSamplePacker {
             for ch in 0..<channels {
                 let dstPtr: UnsafeMutableRawPointer
                 if format.isInterleaved {
-                    dstPtr = destinationBuffers[0].advanced(by: dstFrame * format.bytesPerFrame + ch * bytesPerSample)
+                    guard let base = destinationBuffers[0] else { continue }
+                    dstPtr = base.advanced(by: dstFrame * format.bytesPerFrame + ch * bytesPerSample)
                 } else {
-                    guard ch < destinationBufferCount else { continue }
-                    dstPtr = destinationBuffers[ch].advanced(by: dstFrame * bytesPerSample)
+                    guard ch < destinationBufferCount, let base = destinationBuffers[ch] else { continue }
+                    dstPtr = base.advanced(by: dstFrame * bytesPerSample)
                 }
                 write24BitWord(word, to: dstPtr, encoding: format.encoding, isBigEndian: format.isBigEndian)
             }
+        }
+    }
+
+    @inline(__always)
+    static func withOptionalDestinationBuffers<R>(
+        _ buffers: UnsafePointer<UnsafeMutableRawPointer>,
+        count: Int,
+        _ body: (UnsafePointer<UnsafeMutableRawPointer?>) -> R
+    ) -> R {
+        if count <= 8 {
+            var tuple: (
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
+            ) = (nil, nil, nil, nil, nil, nil, nil, nil)
+            return withUnsafeMutablePointer(to: &tuple) { tuplePtr in
+                let ptrs = UnsafeMutableRawPointer(tuplePtr)
+                    .assumingMemoryBound(to: UnsafeMutableRawPointer?.self)
+                for i in 0..<max(0, count) {
+                    ptrs[i] = buffers[i]
+                }
+                return body(UnsafePointer(ptrs))
+            }
+        }
+        return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: count) { storage in
+            for i in 0..<count {
+                storage[i] = buffers[i]
+            }
+            return body(UnsafePointer(storage.baseAddress!))
         }
     }
 
@@ -710,6 +843,33 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
         ditherState: inout UInt64,
         dopMarkerOdd: inout Bool
     ) -> Int {
+        CoreAudioSamplePacker.withOptionalDestinationBuffers(destinationBuffers, count: destinationBufferCount) { optionalPtrs in
+            readAndPack(
+                frameCount: frameCount,
+                destinationBuffers: optionalPtrs,
+                destinationBufferCount: destinationBufferCount,
+                format: format,
+                gain: gain,
+                endGain: endGain,
+                isDSDCarrier: isDSDCarrier,
+                ditherState: &ditherState,
+                dopMarkerOdd: &dopMarkerOdd
+            )
+        }
+    }
+
+    @discardableResult
+    public func readAndPack(
+        frameCount: Int,
+        destinationBuffers: UnsafePointer<UnsafeMutableRawPointer?>,
+        destinationBufferCount: Int,
+        format: CoreAudioHardwareSampleFormat,
+        gain: Double,
+        endGain: Double? = nil,
+        isDSDCarrier: Bool,
+        ditherState: inout UInt64,
+        dopMarkerOdd: inout Bool
+    ) -> Int {
         guard frameCount > 0, destinationBufferCount > 0 else { return 0 }
         let r = readCursor.load(ordering: .relaxed)
         let w = writeCursor.load(ordering: .acquiring)
@@ -776,15 +936,19 @@ public final class CoreAudioPCMRingBuffer: @unchecked Sendable {
                     dopMarkerOdd: &dopMarkerOdd
                 )
             } else if format.isInterleaved {
-                let offsetBytes = toRead * format.bytesPerFrame
-                let byteCount = remainingFrames * format.bytesPerFrame
-                memset(destinationBuffers[0].advanced(by: offsetBytes), 0, byteCount)
+                if let base = destinationBuffers[0] {
+                    let offsetBytes = toRead * format.bytesPerFrame
+                    let byteCount = remainingFrames * format.bytesPerFrame
+                    memset(base.advanced(by: offsetBytes), 0, byteCount)
+                }
             } else {
                 let bytesPerSample = format.bytesPerSample
                 let offsetBytes = toRead * bytesPerSample
                 let byteCount = remainingFrames * bytesPerSample
                 for ch in 0..<min(format.channelCount, destinationBufferCount) {
-                    memset(destinationBuffers[ch].advanced(by: offsetBytes), 0, byteCount)
+                    if let base = destinationBuffers[ch] {
+                        memset(base.advanced(by: offsetBytes), 0, byteCount)
+                    }
                 }
             }
         }

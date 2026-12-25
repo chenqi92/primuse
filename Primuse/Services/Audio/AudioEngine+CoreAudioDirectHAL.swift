@@ -1,6 +1,8 @@
 import AVFoundation
 #if os(macOS)
+import AppKit
 import CoreAudio
+import Synchronization
 #endif
 import Foundation
 import PrimuseKit
@@ -101,8 +103,8 @@ extension AudioEngine {
         let routeChannels = engine?.outputNode.inputFormat(forBus: 0).channelCount
             ?? outputFormat?.channelCount
             ?? 2
-        return AVAudioFormat(
-            standardFormatWithSampleRate: sampleRate,
+        return AVAudioFormat.standardFloatPCM(
+            sampleRate: sampleRate,
             channels: max(1, routeChannels)
         )
     }
@@ -123,7 +125,12 @@ extension AudioEngine {
                   channels: format.channelCount,
                   deviceID: deviceID,
                   requireNonMixable: usesDirectHALForDoP
-              ) else { return false }
+              ) else {
+            if usesDirectHALForDoP {
+                coreAudioDirectFallbackReason = String(localized: "coreaudio_direct_hal_fallback_dop")
+            }
+            return false
+        }
         #endif
         return DirectPCMOutputSampleRatePolicy.hardwareMatches(
             requestedSampleRate: format.sampleRate,
@@ -134,12 +141,91 @@ extension AudioEngine {
 }
 
 #if os(macOS)
+typealias CoreAudioDirectBackendFactory = @MainActor (AVAudioFormat?, Bool) throws -> (
+    backend: CoreAudioDirectOutputBackend, format: AVAudioFormat
+)
+
+private nonisolated final class DirectHALFallbackOnceCompletion: @unchecked Sendable {
+    private let fired = Atomic<Bool>(false)
+    private let callbackType: AVAudioPlayerNodeCompletionCallbackType
+    private let handler: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void
+
+    init(
+        callbackType: AVAudioPlayerNodeCompletionCallbackType,
+        handler: @escaping @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void
+    ) {
+        self.callbackType = callbackType
+        self.handler = handler
+    }
+
+    func fire(_ deliveredType: AVAudioPlayerNodeCompletionCallbackType? = nil) {
+        guard !fired.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        handler(deliveredType ?? callbackType)
+    }
+}
+
+final class CoreAudioDirectWakeObserver {
+    private let token: NSObjectProtocol
+
+    init(handler: @escaping @Sendable () -> Void) {
+        token = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            handler()
+        }
+    }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(token)
+    }
+}
+
+struct CoreAudioDirectSleepState {
+    enum Phase: Equatable {
+        case awake
+        case sleeping
+        case wakeRecoveryPosted
+    }
+
+    var phase: Phase = .awake
+    var wakeObserver: CoreAudioDirectWakeObserver?
+
+    mutating func reset() {
+        phase = .awake
+        wakeObserver = nil
+    }
+}
+
 extension AudioEngine {
     // MARK: - Core Audio Direct HAL Backend Integration
 
     var isExclusiveOutputHeld: Bool {
         if case .exclusive = exclusiveOutputStatus { return true }
         return false
+    }
+
+    var hasActiveExclusiveOutputState: Bool {
+        exclusiveOutputController.heldDeviceID != nil
+            || exclusiveOutputStatus != .inactive
+            || exclusiveSessionDeviceID != nil
+            || exclusiveOutputController.hasFormatOverride
+    }
+
+    func ownsCoreAudioDirectConfigurationChange(from graph: AudioEngineGraphToken?) -> Bool {
+        guard graph == nil else { return false }
+        if coreAudioDirectSleepState.phase == .sleeping { return false }
+        return usesCoreAudioDirectBackend || coreAudioDirectSleepState.phase == .wakeRecoveryPosted
+    }
+
+    func clearCoreAudioDirectSleepState() {
+        coreAudioDirectSleepState.reset()
+    }
+
+    func stopCoreAudioDirectOnEngineStop() {
+        clearCoreAudioDirectSleepState()
+        coreAudioDirectBackend?.stopAndFlush()
     }
 
     func coreAudioDirectHALHint(outputMode mode: AudioOutputMode, enabled: Bool) -> String {
@@ -170,9 +256,29 @@ extension AudioEngine {
     }
 
     func tearDownCoreAudioDirectBackend() {
+        clearCoreAudioDirectSleepState()
         coreAudioDirectBackend?.tearDown()
         coreAudioDirectBackend = nil
         usesCoreAudioDirectBackend = false
+    }
+
+    /// Stops DMA, destroys the IOProc, detaches HAL property listeners, and
+    /// transitions `AudioEngine` out of active Direct HAL playback BEFORE any
+    /// physical format restoration or Hog Mode release touches the device.
+    func tearDownCoreAudioDirectBackendForHardwareTransition() {
+        guard usesCoreAudioDirectBackend || coreAudioDirectBackend != nil else { return }
+        cancelTransportFade(restoreVolume: false)
+        playbackClockReadsSuspended = true
+        nodeRegistry.resetTimeline(for: .primary)
+        nodeRegistry.attachDirectBackend(nil)
+        let backend = coreAudioDirectBackend
+        coreAudioDirectBackend = nil
+        usesCoreAudioDirectBackend = false
+        configuredHardwareOutput = nil
+        outputFormat = nil
+        isSetUp = false
+        isPlaying = false
+        backend?.tearDown()
     }
 
     func clearCoreAudioDirectFallback() {
@@ -183,9 +289,18 @@ extension AudioEngine {
 
     func handleCoreAudioDirectHALRequestedChanged() {
         clearCoreAudioDirectFallback()
-        if !coreAudioDirectHALRequested,
-           (exclusiveOutputController.hasNonMixableOverride || exclusiveOutputController.hasSampleRateOverride) {
+        guard !coreAudioDirectHALRequested else { return }
+        let hadActiveDirectHAL = usesCoreAudioDirectBackend || coreAudioDirectBackend != nil
+        if hadActiveDirectHAL {
+            tearDownCoreAudioDirectBackendForHardwareTransition()
+        }
+        let mustRestore = exclusiveOutputController.hasNonMixableOverride
+            || exclusiveOutputController.hasSampleRateOverride
+        if mustRestore {
             exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: true)
+        }
+        if hadActiveDirectHAL || mustRestore {
+            markHardwareConfigurationChanged()
         }
     }
 
@@ -209,17 +324,28 @@ extension AudioEngine {
         )
     }
 
-    /// Stops any idle DoP IOProc and restores non-mixable physical formats and
-    /// high sample rates BEFORE Hog Mode is released, so other apps can use the
-    /// device immediately. Returns `true` if any format/rate override was restored.
+    /// Tears down any active Direct HAL IOProc/DMA (or stops an idle DoP IOProc)
+    /// and restores non-mixable physical formats and high sample rates BEFORE
+    /// Hog Mode is released, so hardware writes never race a live DMA stream and
+    /// other apps can use the device immediately.
     @discardableResult
     func restoreCoreAudioDirectStateBeforeExclusiveRelease(restoringFormats: Bool) -> Bool {
-        coreAudioDirectBackend?.stopDeviceIfIdle()
         let mustRestore = exclusiveOutputController.hasNonMixableOverride
             || exclusiveOutputController.hasSampleRateOverride
-        guard restoringFormats || mustRestore else { return false }
+        let hasDirectHAL = usesCoreAudioDirectBackend || coreAudioDirectBackend != nil
+        let shouldTearDownDirectHAL = hasDirectHAL
+            && (restoringFormats || mustRestore || coreAudioDirectBackend?.isPlaying == true)
+        if shouldTearDownDirectHAL {
+            tearDownCoreAudioDirectBackendForHardwareTransition()
+        } else {
+            coreAudioDirectBackend?.stopDeviceIfIdle()
+        }
+        guard restoringFormats || mustRestore else {
+            if shouldTearDownDirectHAL { markHardwareConfigurationChanged() }
+            return false
+        }
         let didRestore = exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: mustRestore)
-        if !restoringFormats && (didRestore || mustRestore) {
+        if shouldTearDownDirectHAL || (!restoringFormats && (didRestore || mustRestore)) {
             markHardwareConfigurationChanged()
         }
         return didRestore || mustRestore
@@ -232,6 +358,7 @@ extension AudioEngine {
     }
 
     func setUpCoreAudioDirectBackendIfNeeded() throws -> Bool {
+        clearCoreAudioDirectSleepState()
         let hasDirectDSPProcessing = (directProcessorRequested && !usesDSDCarrier)
             || canInsertDirectToneNode(
                 outputMode: outputMode,
@@ -271,6 +398,30 @@ extension AudioEngine {
         return coreAudioDirectBackend?.renderedClockSample()
     }
 
+    func directHALBypassesDirectDSP(
+        outputMode mode: AudioOutputMode,
+        directHALEnabled: Bool,
+        targetSampleRate: Double? = nil,
+        wantsAirPlaySampleBuffer: Bool = false,
+        isDSDCarrier: Bool = false
+    ) -> Bool {
+        guard directHALEnabled, !coreAudioDirectSessionSuppressed else { return false }
+        guard let deviceID = resolvedCoreAudioDirectDeviceID else { return false }
+        let rate = targetSampleRate
+            ?? directSourceFormat?.sampleRate
+            ?? outputFormat?.sampleRate
+            ?? nominalSampleRate(forDeviceID: deviceID)
+        return CoreAudioDirectOutputPolicy.bypassesDirectDSP(
+            directHALEnabled: true,
+            outputModeIsHighFidelity: mode == .highFidelity,
+            isExclusiveOutputHeld: isExclusiveOutputHeld,
+            usesAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
+            isSystemManagedWireless: isSystemManagedWirelessOutput(forDeviceID: deviceID),
+            targetSampleRate: rate,
+            isDSDCarrier: isDSDCarrier
+        )
+    }
+
     func shouldUseCoreAudioDirectBackend(
         outputMode mode: AudioOutputMode,
         isDSDCarrier dsd: Bool,
@@ -280,13 +431,13 @@ extension AudioEngine {
     ) -> Bool {
         guard coreAudioDirectHALRequested, !coreAudioDirectSessionSuppressed else { return false }
         guard let deviceID = resolvedCoreAudioDirectDeviceID else { return false }
-        let targetRate = directSourceFormat?.sampleRate ?? Self.nominalSampleRate(deviceID: deviceID)
+        let targetRate = directSourceFormat?.sampleRate ?? nominalSampleRate(forDeviceID: deviceID)
         return CoreAudioDirectOutputPolicy.shouldUseDirectHALBackend(
             directHALEnabled: true,
             outputModeIsHighFidelity: mode == .highFidelity,
             isExclusiveOutputHeld: isExclusiveOutputHeld,
             usesAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-            isSystemManagedWireless: Self.isSystemManagedWirelessOutput(deviceID: deviceID),
+            isSystemManagedWireless: isSystemManagedWirelessOutput(forDeviceID: deviceID),
             targetSampleRate: targetRate,
             isDSDCarrier: dsd,
             hasDirectDSPProcessing: hasDirectDSPProcessing
@@ -406,7 +557,7 @@ extension AudioEngine {
             }
         }
         guard let deviceID = resolvedCoreAudioDirectDeviceID else { return nil }
-        let targetRate = directSourceFormat?.sampleRate ?? Self.nominalSampleRate(deviceID: deviceID)
+        let targetRate = directSourceFormat?.sampleRate ?? nominalSampleRate(forDeviceID: deviceID)
         let channels = directSourceFormat?.channelCount ?? 2
         do {
             let backend = try CoreAudioDirectOutputBackend(
@@ -415,17 +566,30 @@ extension AudioEngine {
                 channelCount: channels,
                 isDSDCarrier: usesDSDCarrier,
                 onNeedsRecovery: { [weak self] reason in
-                    Task { @MainActor [weak self] in
-                        self?.handleCoreAudioDirectRecovery(reason: reason)
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated {
+                            self?.handleCoreAudioDirectRecovery(reason: reason)
+                        }
+                    } else {
+                        Task { @MainActor [weak self] in
+                            self?.handleCoreAudioDirectRecovery(reason: reason)
+                        }
                     }
                 }
             )
-            guard let format = AVAudioFormat(
-                standardFormatWithSampleRate: backend.sampleRate,
+            guard let format = AVAudioFormat.standardFloatPCM(
+                sampleRate: backend.sampleRate,
                 channels: backend.channelCount
             ) else {
                 backend.tearDown()
-                return nil
+                throw NSError(
+                    domain: "PrimuseCoreAudioDirectHAL",
+                    code: -1,
+                    userInfo: [
+                        NSLocalizedDescriptionKey:
+                            "Unsupported Direct HAL channel count \(backend.channelCount) at \(Int(backend.sampleRate)) Hz"
+                    ]
+                )
             }
             coreAudioDirectFallbackReason = nil
             return (backend, format)
@@ -438,30 +602,37 @@ extension AudioEngine {
         _ error: Error,
         targetRate: Double
     ) throws -> (backend: CoreAudioDirectOutputBackend, format: AVAudioFormat)? {
+        if !CoreAudioDirectOutputPolicy.shouldSuppressSessionOnFailure(isDSDCarrier: usesDSDCarrier) {
+            plog("⚠️ Core Audio Direct HAL DoP setup rejected sr=\(Int(targetRate)): \(error.localizedDescription); falling back to PCM for current track without suppressing Direct HAL for PCM")
+            // DoP requires a non-mixable integer path >= 24-bit; refuse DoP for this track only
+            // while keeping Direct HAL active for subsequent PCM (or DSD-to-PCM) playback.
+            if exclusiveOutputController.hasNonMixableOverride {
+                exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: false)
+            }
+            coreAudioDirectFallbackReason = String(localized: "coreaudio_direct_hal_fallback_dop")
+            throw error
+        }
         plog("⚠️ Core Audio Direct HAL setup rejected sr=\(Int(targetRate)): \(error.localizedDescription); suppressing HAL for active route and falling back to standard output")
         coreAudioDirectSessionSuppressed = true
         // Restore mixable physical format and original sample rate so AVAudioEngine can open cleanly.
         exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: true)
-        if usesDSDCarrier {
-            // DoP requires a non-mixable integer path >= 24-bit; refuse DoP so playback falls back to PCM.
-            coreAudioDirectFallbackReason = String(localized: "coreaudio_direct_hal_fallback_dop")
-            throw error
-        }
         coreAudioDirectFallbackReason = String(localized: "coreaudio_direct_hal_fallback_setup")
         return nil
     }
 
     /// Tears down a Direct HAL backend that failed to start, restores mixable hardware
-    /// formats and sample rate, suppresses Direct HAL for the active route, and either
-    /// synchronously rebuilds and starts `AVAudioEngine` with the queued buffers (single
-    /// `true` outcome) or flags `pendingCoreAudioDirectReconfigure` when re-decoding at
-    /// `<= 384 kHz` / PCM is required (single `false` outcome).
+    /// formats and sample rate, suppresses Direct HAL for the active route (for non-DoP
+    /// failures), and either synchronously rebuilds and starts `AVAudioEngine` with the
+    /// queued buffers (single `true` outcome) or flags `pendingCoreAudioDirectReconfigure`
+    /// when re-decoding at `<= 384 kHz` / PCM is required (single `false` outcome).
     private func fallbackFromCoreAudioDirectOnStartFailure() -> Bool {
-        let reason = String(localized: "coreaudio_direct_hal_fallback_runtime")
-        plog("⚠️ Core Audio Direct HAL failed to start; falling back to AVAudioEngine")
         let previousMode = outputMode
         let previousFormat = directSourceFormat ?? outputFormat
         let previousDSD = usesDSDCarrier
+        let reason = String(localized: previousDSD
+            ? "coreaudio_direct_hal_fallback_dop"
+            : "coreaudio_direct_hal_fallback_runtime")
+        plog("⚠️ Core Audio Direct HAL failed to start; falling back to AVAudioEngine")
         let previousDirectProcessor = directProcessorRequested
         let previousDirectRate = previousFormat?.sampleRate ?? coreAudioDirectBackend?.sampleRate ?? 0
         let renderedBeforeFailure = coreAudioDirectBackend?.renderedFrameCount ?? 0
@@ -470,18 +641,30 @@ extension AudioEngine {
         let savedProgramVolume = primaryProgramVolume
         let pendingBuffers = coreAudioDirectBackend?.drainUnplayedBuffersForFallback() ?? []
 
-        coreAudioDirectSessionSuppressed = true
+        if CoreAudioDirectOutputPolicy.shouldSuppressSessionOnFailure(isDSDCarrier: previousDSD) {
+            coreAudioDirectSessionSuppressed = true
+        }
         coreAudioDirectFallbackReason = reason
         pendingCoreAudioDirectReconfigure = false
         tearDownGraph()
-        exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: true)
+        exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: !previousDSD)
 
         guard !previousDSD,
               previousDirectRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate else {
             // DoP or >384 kHz PCM cannot run on AVAudioEngine without re-decoding at <= 384 kHz PCM.
+            for entry in pendingBuffers {
+                entry.completion?(entry.callbackType)
+            }
             pendingCoreAudioDirectReconfigure = true
             return false
         }
+
+        let guardedBuffers: [(buffer: AVAudioPCMBuffer, callbackType: AVAudioPlayerNodeCompletionCallbackType, once: DirectHALFallbackOnceCompletion?)] =
+            pendingBuffers.map { entry in
+                let once = entry.completion.map { DirectHALFallbackOnceCompletion(callbackType: entry.callbackType, handler: $0) }
+                return (entry.buffer, entry.callbackType, once)
+            }
+
         do {
             try configure(
                 outputMode: previousMode,
@@ -491,18 +674,18 @@ extension AudioEngine {
             )
             applyProgramVolume(savedProgramVolume)
             if renderedBeforeFailure > 0, previousDirectRate > 0 {
-                timelineOrigin = savedTimelineOrigin + Double(renderedBeforeFailure) / previousDirectRate
+                timelineOrigin = savedTimelineOrigin + Double(renderedBeforeFailure - savedSampleTimeOffset) / previousDirectRate
                 sampleTimeOffset = 0
             } else {
                 timelineOrigin = savedTimelineOrigin
                 sampleTimeOffset = savedSampleTimeOffset
             }
-            for entry in pendingBuffers {
-                if let handler = entry.completion {
+            for entry in guardedBuffers {
+                if let once = entry.once {
                     scheduleBuffer(
                         entry.buffer,
                         completionCallbackType: entry.callbackType,
-                        completionHandler: handler
+                        completionHandler: { type in once.fire(type) }
                     )
                 } else {
                     scheduleBuffer(entry.buffer)
@@ -512,6 +695,10 @@ extension AudioEngine {
             return play()
         } catch {
             plog("⚠️ AVAudioEngine fallback start after Direct HAL failure failed: \(error.localizedDescription)")
+            tearDownGraph()
+            for entry in guardedBuffers {
+                entry.once?.fire()
+            }
             return false
         }
     }
@@ -530,6 +717,32 @@ extension AudioEngine {
     }
 
     func handleCoreAudioDirectRecovery(reason: String) {
+        if reason == "systemDidWake" {
+            guard coreAudioDirectSleepState.phase == .sleeping || usesCoreAudioDirectBackend else { return }
+            plog("🔧 Core Audio Direct HAL hardware change (\(reason))")
+            coreAudioDirectSleepState.wakeObserver = nil
+            coreAudioDirectSleepState.phase = .wakeRecoveryPosted
+            markHardwareConfigurationChanged()
+            NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: nil)
+            return
+        }
+        if coreAudioDirectSleepState.phase == .sleeping {
+            return
+        }
+        if reason == "deviceDisconnected" {
+            guard usesCoreAudioDirectBackend || hasActiveExclusiveOutputState else { return }
+            plog("🔧 Core Audio Direct HAL hardware change (\(reason))")
+            if usesCoreAudioDirectBackend {
+                coreAudioDirectFallbackReason = String(localized: "coreaudio_direct_hal_fallback_runtime")
+                coreAudioDirectSleepState.phase = .wakeRecoveryPosted
+            }
+            tearDownCoreAudioDirectBackendForHardwareTransition()
+            releaseExclusiveOutput(restoringFormats: true)
+            exclusiveSessionDeviceID = nil
+            markHardwareConfigurationChanged()
+            NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: nil)
+            return
+        }
         guard usesCoreAudioDirectBackend else { return }
         let isFormatOnlyEvent = reason == "nominalSampleRateChanged" || reason == "virtualFormatChanged"
         if isFormatOnlyEvent, !coreAudioDirectHardwareFormatChanged {
@@ -538,16 +751,25 @@ extension AudioEngine {
         }
         plog("🔧 Core Audio Direct HAL hardware change (\(reason))")
         if reason == "systemWillSleep" {
-            // Stop DMA cleanly and restore mixable hardware state before macOS sleeps;
-            // `systemDidWake` (or the next Play) rebuilds cleanly.
-            coreAudioDirectBackend?.pause()
+            // Tear down DMA and detach HAL listeners BEFORE restoring mixable
+            // hardware formats and releasing Hog Mode, so sleep cleanup cannot
+            // self-trigger `.AVAudioEngineConfigurationChange` or re-claim Hog Mode.
+            tearDownCoreAudioDirectBackendForHardwareTransition()
+            coreAudioDirectSleepState.phase = .sleeping
+            coreAudioDirectSleepState.wakeObserver = CoreAudioDirectWakeObserver { [weak self] in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        self?.handleCoreAudioDirectRecovery(reason: "systemDidWake")
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        self?.handleCoreAudioDirectRecovery(reason: "systemDidWake")
+                    }
+                }
+            }
             releaseExclusiveOutput(restoringFormats: false)
             markHardwareConfigurationChanged()
             return
-        }
-        if reason == "deviceDisconnected" {
-            coreAudioDirectFallbackReason = String(localized: "coreaudio_direct_hal_fallback_runtime")
-            exclusiveOutputController.restorePhysicalFormats(restoringSampleRate: true)
         }
         markHardwareConfigurationChanged()
         NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: nil)

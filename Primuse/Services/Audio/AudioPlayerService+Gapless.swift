@@ -373,7 +373,12 @@ extension AudioPlayerService {
         sampleRateHandoffWatchTask = nil
         activeGaplessFeed = ActiveGaplessFeed(playID: id, transition: completedTransition)
 
-        if let previous = currentSong {
+        if let previous = currentSong,
+           shouldFinalizeOutgoingSharedSession(
+               outgoing: previous,
+               incoming: completedTransition.prepared?.song,
+               incomingDecoderKind: completedTransition.prepared?.decoderKind
+           ) {
             sourceManager?.finalizeStreamingSession(for: previous)
         }
     }
@@ -382,6 +387,7 @@ extension AudioPlayerService {
         let activatedSong = songRefreshingLatestDuration(prepared.song)
         advanceToNextIndex()
         currentSong = activatedSong
+        activePlaybackURL = prepared.url
         duration = activatedSong.duration.sanitizedDuration
         // A range's end is not the song's length; the queue keeps the whole song.
         if activatedSong.appliedPlaybackRange == nil {
@@ -548,10 +554,8 @@ extension AudioPlayerService {
               shouldAttemptGapless(settings: playbackSettings.snapshot()),
               let nextEntry = nextQueueEntryInQueue() else { return }
         let nextSong = songApplyingPlaybackRange(nextEntry.song)
-        // 同一文件可以用独立解码器接续；正在写入的流式缓存仍须串行重播，
-        // 并在解析地址前拦下，避免解析过程结束当前缓存会话。
-        if nextSong.id == currentSong?.id,
-           activeDecoderKind == .cloudStream || activeDecoderKind == .httpStream {
+        // 同一底层缓存文件（单曲循环或远程 CUE 虚拟分轨）在 `.partial` 尚未完整落盘前保持串行起播。
+        if shouldDeferSharedArtifactPreparation(for: nextSong) {
             return
         }
         // 播客单集换集时要先探音频文件的真实大小,走正常起播,不提前接续。
@@ -584,14 +588,12 @@ extension AudioPlayerService {
               nextDecoderKind == .native || nextDecoderKind == .ffmpeg,
               nextDecoderKind != .native || nativeDecoder.canDecode(url: nextURL),
               let outputFormat = audioEngine.outputFormat else { return }
-        if nextSong.id == currentSong?.id,
+        if nextSong.sharesAudioCacheArtifact(with: currentSong),
            activeDecoderKind == .cloudStream
                 || activeDecoderKind == .httpStream
                 || nextDecoderKind == .cloudStream
-                || nextDecoderKind == .httpStream {
-            // Two same-song range decoders share one sparse path. Keep repeat
-            // playback serial so the prepared successor cannot retire or
-            // finalize the still-audible writer.
+                || nextDecoderKind == .httpStream,
+           sourceManager?.cachedPlaybackURL(for: nextSong) == nil {
             return
         }
 

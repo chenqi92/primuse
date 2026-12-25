@@ -732,22 +732,22 @@ final class AudioPlayerService {
     @ObservationIgnored var adaptiveTranscodeFallbackPlayID: UUID?
 
     // MARK: - Sleep Timer
-    var sleepTimerEndDate: Date?
+    var sleepTimerEndDate: Date? {
+        didSet { handleSleepTimerEndDateCleared(previous: oldValue) }
+    }
     /// 这一次定时从什么时候开始算(延长不改它),倒计时环按它画剩下的比例。
     var sleepTimerStartDate: Date?
     var sleepTimerTask: Task<Void, Never>?
     /// "曲终停止" 模式: 持有当前歌曲的 id, 一旦切到下一首 (或 currentSong
     /// 变 nil) 立即 pause。比固定分钟数更智能 ── 不会在曲子中间硬切。
     var sleepStopAfterSongID: String? {
-        didSet {
-            if let oldValue, sleepStopAfterSongID == nil,
-               selectedChapterSleep?.chapter.songID == oldValue { selectedChapterSleep = nil }
-            if sleepStopAfterSongID != oldValue { synchronizeAppleMusicQueue() }
-        }
+        didSet { handleSleepStopAfterSongIDChanged(previous: oldValue) }
     }
     var selectedChapterSleep: SpokenWordSleepSelection?
     /// "本章结束后停止": 锁在当前条目的当前章节上, 播放头越过它就暂停。
-    var sleepStopAfterChapter: SpokenWordChapterSleepLock?
+    var sleepStopAfterChapter: SpokenWordChapterSleepLock? {
+        didSet { handleSleepStopAfterChapterCleared(previous: oldValue) }
+    }
     /// "本书结束后停止": 锁住这本书在队列里的条目, 播到最后一条时转成曲终停止。
     var sleepStopAfterBook: SpokenWordBookSleepLock?
 
@@ -922,9 +922,23 @@ final class AudioPlayerService {
     var isCrossfading = false {
         didSet { syncPumpLease() }
     }
+    @ObservationIgnored var activePlayStartup: (playID: UUID, task: Task<Void, Never>)?
+    @ObservationIgnored var activePlaybackURL: URL?
+    @ObservationIgnored var activeLocalDecoderCloseHandler: (@Sendable () -> Void)?
+    @ObservationIgnored var renderedHealthyProgressSeconds: TimeInterval = 0
+    #if os(macOS)
+    @ObservationIgnored var macVolumeUnmountObserver: AnyObject?
+    #endif
     var playID: UUID? {
         didSet {
             if playID != oldValue {
+                renderedHealthyProgressSeconds = 0
+                if let startup = activePlayStartup, startup.playID != playID {
+                    startup.task.cancel()
+                    activePlayStartup = nil
+                }
+                activeLocalDecoderCloseHandler?()
+                activeLocalDecoderCloseHandler = nil
                 adaptiveTranscodeFallbackPlayID = nil
                 replayGainAnalysisTask?.cancel()
                 replayGainAnalysisTask = nil
@@ -937,17 +951,8 @@ final class AudioPlayerService {
     @ObservationIgnored var replayGainAnalysisIdentity: String?
     var replayGainSnapshots: [String: ReplayGainPlaybackSnapshot] = [:]
     @ObservationIgnored var replayGainSnapshotGeneration = UUID()
-    /// 起播计时的起点（`play(song:)` 入口）。`⏱️ play` 行按它报到各阶段的累计
-    /// 耗时，用来分清「点了歌好一会儿才出声」的时间花在哪一段（#170）。
     @ObservationIgnored private var playStartTimeline: (playID: UUID, startedAt: TimeInterval)?
-    /// 解码泵不再跑在 MainActor 上, 所以它们无法直接读 playID / crossfade 状态。
-    /// 这三个值每次变化都推到 lease 里, 泵按缓冲逐块同步查询归属, 既不用回主
-    /// actor, 判定规则也仍然只有 `CrossfadePumpContinuationPolicy` 一处。
-    ///
-    /// 交叉淡入在 commit 时就把 playID 轮换给下一首, 但换出的那一首还要继续
-    /// 播放完整段 ramp。喂 primary 节点的解码泵因此在转场结束(或被取消)之前
-    /// 保留调度资格, 否则 overlap 超过 `decodedAudioLookahead` 时淡出轨会在
-    /// ramp 中途断流, 直接变成静音。
+    /// Publishes playID / crossfade ownership to off-MainActor decode pumps.
     @ObservationIgnored let pumpLease = PlaybackOwnershipLease<UUID>()
     @ObservationIgnored var activeDecodedBufferGate: DecodedBufferGate?
     var activeDecodedBufferGatePlayID: UUID?
@@ -1072,6 +1077,7 @@ final class AudioPlayerService {
             graphMode: playbackSettings.outputMode
         )
         audioEngine.coreAudioDirectHALRequested = playbackSettings.coreAudioDirectHALEnabled
+        configureMacVolumeUnmountObserver()
         #endif
         observeOutputPipelineSettings()
         observeReplayGainSettings()
@@ -2318,9 +2324,7 @@ extension AudioPlayerService {
     }
     private struct StreamingDownloadRetirement {
         let id: UUID
-        /// 退役任务收尾时要 finalize 的曲目。finalizeStreamingSession 是按
-        /// .partial 路径定位会话的, 所以重新播放同一首之前必须先等它跑完。
-        let songID: String
+        let song: Song
         let task: Task<Void, Never>
     }
     struct ActiveGaplessFeed {
@@ -2332,7 +2336,7 @@ extension AudioPlayerService {
         let task: Task<Void, Never>
     }
 
-    private func logPlayStage(_ stage: String, playID id: UUID) {
+    func logPlayStage(_ stage: String, playID id: UUID) {
         guard let timeline = playStartTimeline, timeline.playID == id else { return }
         let elapsed = Int(((ProcessInfo.processInfo.systemUptime - timeline.startedAt) * 1000).rounded())
         plog("⏱️ play \(id.uuidString.prefix(8)) \(stage) +\(elapsed)ms")
@@ -2826,29 +2830,18 @@ extension AudioPlayerService {
         }
 
         let wantsAirPlaySampleBuffer = shouldUseAirPlaySampleBufferBackend(for: song)
-        var directPCMFormat: AVAudioFormat?
         var dsdPCMFormat: AVAudioFormat?
         if probe != .none {
             dsdPCMFormat = try? await nativeDecoder.dsdOutputFormatOffMain(for: url, mode: .pcm)
             guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
         }
-        let includeDirectProcessor = shouldIncludeDirectProcessor(graphMode: graphMode, settings: settings)
-        let preservesHeadroom = graphMode == .effects || includeDirectProcessor
+        let pcmPrep: (directPCMFormat: AVAudioFormat?, includeDirectProcessor: Bool)
         if let pcmFormat = dsdPCMFormat {
             let hasToneDSP = audioEngine.canInsertDirectToneNode(outputMode: graphMode, isDSDCarrier: false, format: pcmFormat)
-            let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(hasDirectDSPProcessing: includeDirectProcessor || hasToneDSP)
-            try await prepareHardwareSampleRate(pcmFormat.sampleRate, maximumSampleRate: pcmMaxRate, expectedPlayID: expectedPlayID)
-            directPCMFormat = safeDirectPCMFormat(
-                requestedSourceSampleRate: pcmFormat.sampleRate, outputMode: graphMode, maximumSampleRate: pcmMaxRate
-            )
-            let hasDirectDSP = includeDirectProcessor || audioEngine.canInsertDirectToneNode(
-                outputMode: graphMode, isDSDCarrier: false, format: directPCMFormat
-            )
-            try await matchExclusiveOutputBitDepth(
-                sourceBitDepth: nil, carriesDSD: true, isDSDCarrier: false,
-                preservesProcessingHeadroom: preservesHeadroom, graphMode: graphMode,
-                directSourceFormat: directPCMFormat, wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-                hasDirectDSPProcessing: hasDirectDSP, expectedPlayID: expectedPlayID
+            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
+                sourceSampleRate: pcmFormat.sampleRate, shouldNegotiateRate: true, hasToneHint: hasToneDSP,
+                sourceBitDepth: nil, carriesDSD: true, graphMode: graphMode, settings: settings,
+                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
             )
         } else {
             // 离线精简副本按 44.1 / 48 kHz 编码, 资料库里记的是原文件的采样率。
@@ -2863,35 +2856,24 @@ extension AudioPlayerService {
                 guard !Task.isCancelled, playID == expectedPlayID else { throw CancellationError() }
             }
             let hasToneHint = graphMode == .highFidelity && audioEngine.directTrebleRollOff != .off
-            let pcmMaxRate = audioEngine.activeMaximumPCMSampleRate(hasDirectDSPProcessing: includeDirectProcessor || hasToneHint)
-            if (settings.matchOutputSampleRate || graphMode == .highFidelity),
-               let sourceSampleRate,
-               sourceSampleRate > 0 {
-                try await prepareHardwareSampleRate(sourceSampleRate, maximumSampleRate: pcmMaxRate, expectedPlayID: expectedPlayID)
-            }
-            directPCMFormat = safeDirectPCMFormat(
-                requestedSourceSampleRate: sourceSampleRate, outputMode: graphMode, maximumSampleRate: pcmMaxRate
-            )
-            let hasDirectDSP = includeDirectProcessor || audioEngine.canInsertDirectToneNode(
-                outputMode: graphMode, isDSDCarrier: false, format: directPCMFormat
-            )
             // 离线精简副本是 AAC，资料库里记的位深属于原文件。
-            try await matchExclusiveOutputBitDepth(
+            pcmPrep = try await preparePCMOutputFormatAndBitDepth(
+                sourceSampleRate: sourceSampleRate,
+                shouldNegotiateRate: settings.matchOutputSampleRate || graphMode == .highFidelity,
+                hasToneHint: hasToneHint,
                 sourceBitDepth: isCompact ? nil : song.bitDepth,
                 carriesDSD: isCompact ? false : song.audioQuality == .dsd,
-                isDSDCarrier: false, preservesProcessingHeadroom: preservesHeadroom,
-                graphMode: graphMode, directSourceFormat: directPCMFormat,
-                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-                hasDirectDSPProcessing: hasDirectDSP, expectedPlayID: expectedPlayID
+                graphMode: graphMode, settings: settings,
+                wantsAirPlaySampleBuffer: wantsAirPlaySampleBuffer, expectedPlayID: expectedPlayID
             )
         }
 
         try audioEngine.configure(
             outputMode: graphMode,
-            directSourceFormat: directPCMFormat,
+            directSourceFormat: pcmPrep.directPCMFormat,
             isDSDCarrier: false,
             preferAirPlaySampleBuffer: wantsAirPlaySampleBuffer,
-            includeDirectProcessor: includeDirectProcessor
+            includeDirectProcessor: pcmPrep.includeDirectProcessor
         )
         return .pcm
     }
@@ -3895,9 +3877,9 @@ extension AudioPlayerService {
     }
 
     func registerPlayIntent() {
-        // Resume also lands here while the current item is still loading, so
-        // an in-flight rate negotiation must survive it. A new track retires
-        // the old negotiation through its own request and the playID guard.
+        if !isFailureAdvanceChainActive {
+            consecutiveFailureAdvanceCount = 0
+        }
         pendingRadioResolutionID = nil
         playbackSessionRestoreLifecycle.supersedeForPlaybackIntent()
         cancelAppActivationInterruptionRecovery()
@@ -3913,6 +3895,10 @@ extension AudioPlayerService {
     }
 
     func registerPauseOrStopIntent() {
+        activePlayStartup?.task.cancel()
+        activePlayStartup = nil
+        activeLocalDecoderCloseHandler?()
+        activeLocalDecoderCloseHandler = nil
         audioEngine.cancelHardwareSampleRatePreparation()
         #if os(macOS)
         if let configuration = outputPipelineConfiguration,
@@ -4063,13 +4049,21 @@ extension AudioPlayerService {
         if isSystemMediaPlaybackActive {
             let seconds = activeSystemMediaPlayer?.currentTime().seconds ?? currentTime
             guard seconds.isFinite else { return }
+            let previous = currentTime
             currentTime = max(0, seconds)
+            noteRenderedHealthyPlaybackProgress(currentTime - previous)
             return
         }
         guard !isAppleMusicMode, !isLiveRadio, !isCastingMode else { return }
         let decision = localPlaybackClockDecision(isTransitioning: isCrossfading)
         guard let engineTime = decision.visibleTime else { return }
+        let previous = currentTime
         currentTime = max(0, engineTime)
+        noteRenderedHealthyPlaybackProgress(currentTime - previous)
+        let activeOrigin = isCrossfading ? audioEngine.crossfadeTimelineOrigin : audioEngine.timelineOrigin
+        if isPlaying, !isLoading, audioEngine.isActuallyPlaying, currentTime - activeOrigin >= 2.0 {
+            consecutiveFailureAdvanceCount = 0
+        }
     }
 
     func localPlaybackClockDecision(
@@ -4088,12 +4082,16 @@ extension AudioPlayerService {
             primaryNodeTime = nil
             incomingNodeTime = audioEngine.crossfadeCurrentTime
         }
-        return CrossfadePlaybackClockPolicy.decision(
+        let decision = CrossfadePlaybackClockPolicy.decision(
             currentTime: currentTime,
             primaryNodeTime: primaryNodeTime,
             incomingNodeTime: incomingNodeTime,
             isTransitioning: isTransitioning
         )
+        if let visible = decision.visibleTime {
+            noteRenderedHealthyPlaybackProgress(visible - currentTime)
+        }
+        return decision
     }
 
     func toggleMusicVideoMode() {
@@ -4474,8 +4472,7 @@ extension AudioPlayerService {
             loader?.invalidate()
             return false
         }
-        _ = AudioSessionManager.shared.activatePlaybackSession()
-        stopMusicVideoPlayback(clearPlayer: true)
+        prepareExternalAVPlayerHandoff()
         let item = AVPlayerItem(asset: asset)
         item.allowedAudioSpatializationFormats = .multichannel
         let player = AVPlayer(playerItem: item)
@@ -4486,6 +4483,7 @@ extension AudioPlayerService {
         if nativePodcastAudio { item.audioTimePitchAlgorithm = .timeDomain }
         if let openingPosition { Self.seekBeforeStart(player, to: openingPosition) }
         systemAudioPlayer = player
+        activePlaybackURL = url
         systemAudioStreamingLoader = loader
         systemAudioUsesNativePodcastStream = nativePodcastAudio
         systemAudioFallbackContext = (song, url, sourceStreamEpoch)
@@ -4641,14 +4639,14 @@ extension AudioPlayerService {
         )
     }
 
-    private enum MusicVideoStartResult {
+    enum MusicVideoStartResult {
         case started
         case skipped
         case needsAudioFallback
         case cancelled
     }
 
-    private func startMusicVideoPlaybackIfAvailable(for song: Song, playID id: UUID, resumeTime: TimeInterval? = nil) async -> MusicVideoStartResult {
+    func startMusicVideoPlaybackIfAvailable(for song: Song, playID id: UUID, resumeTime: TimeInterval? = nil) async -> MusicVideoStartResult {
         // 独立 MV(媒体本体是视频)不受全局 MV 模式 / 车机强制音频约束 ——
         // 它没有独立音频可回落; AVPlayer 播它的音轨在车机路由下同样出声,
         // 强行走音频管线反而要 SFB 硬解视频容器(不可靠)。
@@ -4705,8 +4703,7 @@ extension AudioPlayerService {
                 return .cancelled
             }
 
-            _ = AudioSessionManager.shared.activatePlaybackSession()
-            stopMusicVideoPlayback(clearPlayer: true)
+            prepareExternalAVPlayerHandoff()
 
             let player: AVPlayer
             switch resolved {
@@ -4721,9 +4718,11 @@ extension AudioPlayerService {
                     guard pendingMusicVideoPlayID == id, playID == id else { return .cancelled }
                 }
                 plog("🎞️ MV playback via URL for '\(song.title)' → \(redactedURL(url))")
+                activePlaybackURL = url
                 player = AVPlayer(url: url)
             case .streaming(let asset, let loader):
                 plog("🎞️ MV playback via streaming loader for '\(song.title)'")
+                activePlaybackURL = nil
                 musicVideoStreamingLoader = loader
                 player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
             }
@@ -4770,7 +4769,7 @@ extension AudioPlayerService {
         }
     }
 
-    private func markMusicVideoAudioFallbackIfNeeded(playID id: UUID) {
+    func markMusicVideoAudioFallbackIfNeeded(playID id: UUID) {
         guard playID == id,
               isPlaying,
               !isLoading,
@@ -4803,12 +4802,11 @@ extension AudioPlayerService {
                 if time.seconds.isFinite {
                     let previousTime = self.currentTime
                     self.currentTime = time.seconds.sanitizedDuration
+                    let playedDelta = max(0, self.currentTime - previousTime)
+                    self.noteRenderedHealthyPlaybackProgress(min(Self.timeUpdateInterval, playedDelta))
                     ScrobbleService.shared.handleProgressTick(playedDelta: Self.timeUpdateInterval)
                     PlayHistoryStore.shared.tick(
-                        playedDelta: min(
-                            Self.timeUpdateInterval,
-                            max(0, self.currentTime - previousTime)
-                        )
+                        playedDelta: min(Self.timeUpdateInterval, playedDelta)
                     )
                 }
                 if let item = player.currentItem {
@@ -5333,14 +5331,8 @@ extension AudioPlayerService {
             itemID: song.id,
             reason: "play-request"
         )
-        // 退役是同步的 (只取消 control 并派生退役任务), 切到另一首时不必等上
-        // 一首的整文件下载彻底收尾才发布 —— 那个等待留在唯一需要它的地方:
-        // playWithStreamingDownload 安装新 session control 之前。
-        // 唯一的例外是重新播放同一首: 退役任务的 finalizeStreamingSession 按
-        // .partial 路径定位会话, 若不等它跑完, 它会把这一首刚建立的新流式
-        // 会话当成自己的那个结束掉 (取消前台 Range 取数并释放缓存租约)。
         let deferredStreamingDownloadSongID = retireStreamingDownloadPreparation()
-        if streamingDownloadRetirement?.songID == song.id {
+        if streamingDownloadRetirement?.song.sharesAudioCacheArtifact(with: song) == true {
             await awaitStreamingDownloadRetirement()
             guard playID == id else { return }
         }
@@ -5431,13 +5423,11 @@ extension AudioPlayerService {
         }
         isPrimuseManagingAppleMusicQueue = false
 
-        // 切到新歌前主动触发上一首的 streaming session finalize, 让它有机会
-        // 把 .partial 转成 final (如果缺口在 50MB 自动补齐阈值内)。已被退役的
-        // 那首由退役任务在下载与解码泵收尾后 finalize, 这里不能抢在前面。
         if StreamingDownloadRetirementPolicy.shouldFinalizePreviousSession(
             previousSongID: currentSong?.id,
             newSongID: song.id,
-            retiredSongID: deferredStreamingDownloadSongID
+            retiredSongID: deferredStreamingDownloadSongID,
+            sharesCacheArtifactWithNewSong: currentSong?.sharesAudioCacheArtifact(with: song) == true
         ), let prev = currentSong {
             sourceManager?.finalizeStreamingSession(for: prev)
         }
@@ -5451,6 +5441,7 @@ extension AudioPlayerService {
         stopTimeUpdater()
         stopMusicVideoPlayback(clearPlayer: true)
 
+        activePlaybackURL = nil
         stageTrackPlaybackStart(song)
 
         if isKaraokeSessionActive, embeddedKaraokeFile?.songID == song.id, !isCastingMode {
@@ -5459,157 +5450,14 @@ extension AudioPlayerService {
             return
         }
 
-        do {
-            // 起播前现探播客单集真实大小/地址，并按需补齐尚未定位的服务端 CUE 分轨时间线。
-            let song = await prepareSongBeforePlayback(song)
-            // Traversal excludes known outages; directly selecting one of
-            // those entries retries its source without rebuilding the queue.
-            // A prepared start checked its source while the previous song
-            // played.
-            if unusedPreparedStart == nil,
-               await sourceManager?.playbackSourceIsUnavailable(
-                   for: song, retryKnownUnavailable: true
-               ) == true {
-                if let sourceManager, sourceManager.isSourceManuallyOffline(song.sourceID) {
-                    let message = await sourceManager.playbackSourceUnreachableMessage(
-                        sourceID: song.sourceID,
-                        skippedSongs: false
-                    )
-                    throw SourceError.connectionFailed(message)
-                }
-                throw SourceError.connectionFailed(String(localized: "status_network_unavailable"))
-            }
-            guard isLocalTransportStartAuthorized(
-                playID: id,
-                itemID: song.id,
-                trigger: "play-after-source-probe",
-                expectedTicket: transportTicket
-            ) else { return }
-            logPlayStage("source-checked", playID: id)
-            let musicVideoStartResult = await startMusicVideoPlaybackIfAvailable(for: song, playID: id)
-            if case .started = musicVideoStartResult {
-                sourceManager?.cancelBackgroundAudioCaching(keeping: [])
-                return
-            }
-            if case .cancelled = musicVideoStartResult { return }
-            if case .needsAudioFallback = musicVideoStartResult,
-               song.isStandaloneMusicVideo || PodcastPlaybackSong.isVideoEpisode(song),
-               SpokenWordStore.shared.isSpokenWord(song) {
-                // 有声内容的视频这次放不了:先只放声音,继续播放时别每次都再去试画面。
-                spokenWordVideoFailedSongID = song.id
-            }
-            logPlayStage("mv-checked", playID: id)
-
-            let sourceStreamEpoch = CloudPlaybackSource.streamEpochTicket(
-                sourceID: song.sourceID
-            )
-            await sourceManager?.settleBackgroundAudioCacheForPlayback(of: song)
-            guard isLocalTransportStartAuthorized(
-                playID: id,
-                itemID: song.id,
-                trigger: "play-after-cache-wait",
-                expectedTicket: transportTicket
-            ) else { return }
-            logPlayStage("cache-settled", playID: id)
-            let url: URL
-            if let prepared = unusedPreparedStart {
-                url = prepared.url
-            } else {
-                url = try await resolvedURL(for: song)
-            }
-            // Check if another play was initiated while downloading
-            guard isLocalTransportStartAuthorized(
-                playID: id,
-                itemID: song.id,
-                trigger: "play-after-url-resolution",
-                expectedTicket: transportTicket
-            ) else { return }
-            logPlayStage("url-resolved", playID: id)
-            if url.isFileURL, playbackMetadataSourceType?(song.sourceID) == .local {
-                await sourceManager?.noteCloudBackedLocalSourceIfNeeded(song.sourceID, url: url)
-            }
-            if url.isFileURL, await UbiquitousPlaybackFile.needsDownload(url) {
-                try await downloadFromICloudBeforePlayback(url: url, song: song, playID: id)
-                guard isLocalTransportStartAuthorized(
-                    playID: id,
-                    itemID: song.id,
-                    trigger: "play-after-icloud-download",
-                    expectedTicket: transportTicket
-                ) else { return }
-                logPlayStage("icloud-downloaded", playID: id)
-            }
-            let preparedHandoff = unusedPreparedStart
-            unusedPreparedStart = nil
-            await playFromURL(
-                song: song,
-                url: url,
-                playID: id,
-                sourceStreamEpoch: sourceStreamEpoch,
-                // The preparation already read this song's container profile.
-                bypassSystemMediaPlayback: preparedHandoff != nil,
-                preparedStart: preparedHandoff
-            )
-            if case .needsAudioFallback = musicVideoStartResult {
-                markMusicVideoAudioFallbackIfNeeded(playID: id)
-            }
-        } catch {
-            let action = PlaybackPipelineFailurePolicy.action(
-                requestIsCurrent: playID == id,
-                error: error
-            )
-            switch action {
-            case .discardStaleResult:
-                return
-            case .preserveCurrentItem:
-                if let assetError = error as? AppleMusicLocalAssetError {
-                    plog("Apple Music local playback rejected reason=\(assetError.rawValue)")
-                    suspendPlaybackAfterFailure(
-                        reason: "apple-music-local-asset-unavailable",
-                        message: assetError.localizedDescription
-                    )
-                    return
-                }
-                plog("🛡️ Playback URL resolution cancelled; preserving current item '\(song.title)'")
-                invalidateAutomaticAdvance(reason: "playback-resolution-cancelled")
-                isLoading = false
-                isPlaying = false
-                hasPreparedLocalPlayback = false
-                pendingRecoveryTime = currentTime
-                needsPlaybackRecovery = currentTime > 0
-                updateNowPlayingInfo()
-                updatePlaybackState()
-                return
-            case .advanceAfterFailure:
-                break
-            }
-            plog("Playback URL resolution error: \(error)")
-            if case CloudDriveError.downloadQuotaExceeded = error {
-                await handleUnavailableSourceFailure(song: song, reason: error.localizedDescription)
-                return
-            }
-            if playbackMetadataSourceType?(song.sourceID) == .appleMusicLibrary {
-                suspendPlaybackAfterFailure(
-                    reason: "apple-music-local-resolution-failure",
-                    message: error.localizedDescription
-                )
-                return
-            }
-            showPlaybackError(
-                (error as? UbiquitousPlaybackFile.DownloadError)?.errorDescription
-                    ?? String(localized: "playback_error_connection")
-            )
-            isLoading = false
-            let sourceUnavailable = await isSourceWideResolutionFailure(error, sourceID: song.sourceID)
-            guard playID == id else { return }
-            if sourceUnavailable {
-                plog("⏭️ Source-wide playback failure; skipping unavailable entries from source \(song.sourceID.prefix(8))")
-                let outageIsKnown = sourceManager?.isSourceKnownUnavailableForPlayback(song.sourceID) == true
-                await autoAdvanceAfterFailure(skippingSourceID: song.sourceID)
-                if outageIsKnown { await announceSkippedUnreachableSource(song.sourceID) }
-                return
-            }
-            await autoAdvanceAfterFailure()
-        }
+        let preparedHandoff = unusedPreparedStart
+        unusedPreparedStart = nil
+        await runTrackedPlayStartup(
+            song: song,
+            playID: id,
+            transportTicket: transportTicket,
+            preparedHandoff: preparedHandoff
+        )
     }
 
     /// 系统音乐库里这首歌交给 MusicKit 播放。用户自己导入的文件由 Primuse 播放,
@@ -5654,7 +5502,7 @@ extension AudioPlayerService {
         decodingTask?.cancel(); decodingTask = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
-        audioEngine.stopPlayback()
+        audioEngine.releaseHardwareForExternalPlayback()
         hasPreparedLocalPlayback = false
         stopTimeUpdater()
         appleMusicImportedFilePlaybackSongID = song.id
@@ -5718,7 +5566,7 @@ extension AudioPlayerService {
         decodingTask?.cancel(); decodingTask = nil
         cancelGaplessTasks()
         cancelCrossfadeAttempt()
-        audioEngine.stopPlayback()
+        audioEngine.releaseHardwareForExternalPlayback()
         hasPreparedLocalPlayback = false
         stopTimeUpdater()
         stopMusicVideoPlayback(clearPlayer: true)
@@ -6395,7 +6243,7 @@ extension AudioPlayerService {
         updatePlaybackState()
     }
 
-    private func playFromURL(
+    func playFromURL(
         song: Song,
         url: URL,
         playID id: UUID,
@@ -6774,12 +6622,22 @@ extension AudioPlayerService {
                     )
                 } else {
                     plog("▶️ Decoder: NativeDecoder (reason: \(reason)) outputFormat: sr=\(outputFormat.sampleRate) ch=\(outputFormat.channelCount)")
+                    activePlaybackURL = url
                     stream = nativeDecoder.decode(
                         from: url,
                         outputFormat: outputFormat,
                         dsdMode: activeDSDMode,
                         startingAt: decoderSourceStartTime > 0 ? decoderSourceStartTime : nil,
-                        onResolveSourceLength: makeResolveLengthCallback(for: song)
+                        onResolveSourceLength: makeResolveLengthCallback(for: song),
+                        onLocalDecoderOpened: { [weak self] closeHandler in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.playID == id else {
+                                    closeHandler()
+                                    return
+                                }
+                                self.activeLocalDecoderCloseHandler = closeHandler
+                            }
+                        }
                     )
                 }
             }
@@ -7407,7 +7265,7 @@ extension AudioPlayerService {
         }
         streamingDownloadRetirement = StreamingDownloadRetirement(
             id: retirementID,
-            songID: active.song.id,
+            song: active.song,
             task: task
         )
         return active.song.id
@@ -7460,34 +7318,24 @@ extension AudioPlayerService {
                 duration: song.duration
             )
         }
-        guard let prepared = await sourceManager?.prepareHTTPStreamingCache(
-            for: song,
-            prefersPersistentCache: cacheURL != nil,
-            expectedTransferBytes: expectedTransferBytes
-        ) else {
+        let prepared = await sourceManager?.prepareHTTPStreamingCache(
+            for: song, prefersPersistentCache: cacheURL != nil, expectedTransferBytes: expectedTransferBytes
+        )
+        if sourceManager != nil, prepared == nil {
             guard playID == id else { return }
             showPlaybackError(String(localized: "offline_download_failed"))
-            isLoading = false
-            return
+            isLoading = false; return
         }
         guard CloudPlaybackSource.isStreamEpochTicketCurrent(
-            sourceID: song.sourceID,
-            ticket: sourceStreamEpoch
+            sourceID: song.sourceID, ticket: sourceStreamEpoch
         ) else {
-            sourceManager?.finalizeStreamingSession(for: song)
-            return
+            sourceManager?.finalizeStreamingSession(for: song); return
         }
         guard await sourceManager?.cancelStreamingSessionForMaterialization(
-            for: song,
-            expectedStreamEpoch: sourceStreamEpoch
-        ) != false,
-              self.playID == id,
-              CloudPlaybackSource.isStreamEpochTicketCurrent(
-                  sourceID: song.sourceID,
-                  ticket: sourceStreamEpoch
-              ) else {
-            sourceManager?.finalizeStreamingSession(for: song)
-            return
+            for: song, expectedStreamEpoch: sourceStreamEpoch
+        ) != false, self.playID == id,
+              CloudPlaybackSource.isStreamEpochTicketCurrent(sourceID: song.sourceID, ticket: sourceStreamEpoch) else {
+            sourceManager?.finalizeStreamingSession(for: song); return
         }
         let streamURL = url
         // 用本次转码的容器选择解码器，不能沿用原文件的扩展名。
@@ -7537,9 +7385,9 @@ extension AudioPlayerService {
             }
         } else {
             completedFileProvider = nil
-            admittedCacheURL = prepared.persistOnComplete ? prepared.url : nil
+            admittedCacheURL = (prepared?.persistOnComplete == true) ? prepared?.url : nil
         }
-        let admittedMaximumBytes = Int(clamping: prepared.maximumTransferBytes)
+        let admittedMaximumBytes = prepared.map { Int(clamping: $0.maximumTransferBytes) }
         let preparationID = UUID()
         let sessionControl = StreamingDownloadSessionControl()
         activeStreamingDownloadPreparation = ActiveStreamingDownloadPreparation(
@@ -8251,7 +8099,8 @@ extension AudioPlayerService {
             streamEpoch: sourceStreamEpoch,
             persistOnComplete: persistentCacheAllowed,
             cacheRelativePath: cacheRelativePath,
-            readAheadSuspended: readAheadSuspended
+            readAheadSuspended: readAheadSuspended,
+            refreshURL: makeHTTPStreamingRefreshClosure(for: song, sourceStreamEpoch: sourceStreamEpoch)
         )
         if inputSource == nil {
             cleanUpFailedSession()
