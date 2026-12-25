@@ -510,6 +510,28 @@ enum TrustedHTTPTransport {
         maximumRangedBodyBytes: Int?,
         wholeResponsePrefixLimit: Int?
     ) async throws -> (URL, URLResponse) {
+        let first = try await singleHTTPSDownload(
+            for: request, session: session,
+            maximumRangedBodyBytes: maximumRangedBodyBytes,
+            wholeResponsePrefixLimit: wholeResponsePrefixLimit
+        )
+        guard let retryRequest = digestRetryRequest(for: request, response: first.1) else {
+            return first
+        }
+        try? FileManager.default.removeItem(at: first.0)
+        return try await singleHTTPSDownload(
+            for: retryRequest, session: session,
+            maximumRangedBodyBytes: maximumRangedBodyBytes,
+            wholeResponsePrefixLimit: wholeResponsePrefixLimit
+        )
+    }
+
+    private static func singleHTTPSDownload(
+        for request: URLRequest,
+        session: URLSession,
+        maximumRangedBodyBytes: Int?,
+        wholeResponsePrefixLimit: Int?
+    ) async throws -> (URL, URLResponse) {
         if maximumRangedBodyBytes != nil || wholeResponsePrefixLimit != nil {
             return try await boundedSessionDownload(
                 for: request,
@@ -557,7 +579,7 @@ enum TrustedHTTPTransport {
         }
     }
 
-    private static func trustedPublicHTTPHost(
+    static func trustedPublicHTTPHost(
         for url: URL,
         request: URLRequest? = nil
     ) async throws -> String {
@@ -844,7 +866,7 @@ extension TrustedHTTPTransport {
                                 if let err { finish(.failure(err)) } else { receiveLoop() }
                             })
                         } catch { finish(.failure(error)) }
-                    case .failed(let error): finish(.failure(error))
+                    case .failed(let error), .waiting(let error): finish(.failure(error))
                     case .cancelled: finish(.failure(CancellationError()))
                     default: break
                     }

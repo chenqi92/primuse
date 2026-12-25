@@ -136,10 +136,10 @@ final class SSLTrustStore {
     private(set) var insecureHTTPDomains: [String] = []
 
     /// 当前正在向用户征询的请求 (UI 的 `.sslTrustAlert` 绑定它)。
-    private var pendingTrustRequest: TrustRequest?
+    var pendingTrustRequest: TrustRequest?
 
     /// 等待中的请求队列,逐个弹出向用户征询。每个不同 domain 一条。
-    private var waitingTrustRequests: [TrustRequest] = []
+    var waitingTrustRequests: [TrustRequest] = []
 
     /// Dynamic routes such as FN Connect can reveal their public HTTP endpoint
     /// only after discovery. They use this global queue so the same explicit
@@ -147,6 +147,7 @@ final class SSLTrustStore {
     var pendingInsecureHTTPTrustRequest: InsecureHTTPTrustRequest?
     var waitingInsecureHTTPTrustRequests: [InsecureHTTPTrustRequest] = []
     @ObservationIgnored var insecureHTTPGraceTask: Task<Void, Never>?
+    @ObservationIgnored var certificateGraceTask: Task<Void, Never>?
 
     private init() {
         loadFromDefaults()
@@ -182,7 +183,7 @@ extension SSLTrustStore {
         let continuation: CheckedContinuation<Bool, Never>
     }
 
-    private struct TrustRequest: Identifiable {
+    struct TrustRequest: Identifiable {
         let id = UUID()
         let domain: String
         let certificateInfo: TrustedCertificateInfo?
@@ -618,8 +619,7 @@ extension SSLTrustStore {
                     waiters: [waiter]
                 )
                 if pendingTrustRequest == nil {
-                    pendingTrustRequest = request
-                    AppAlertCoordinator.shared.enqueue(.transport(request.id))
+                    activateInitialTrustRequest(request)
                 } else {
                     waitingTrustRequests.append(request)
                 }
@@ -638,12 +638,7 @@ extension SSLTrustStore {
         if approved {
             trust(domain: request.domain, certificateInfo: request.certificateInfo)
         }
-        let nextRequest = waitingTrustRequests.isEmpty ? nil : waitingTrustRequests.removeFirst()
-        pendingTrustRequest = nextRequest
-        AppAlertCoordinator.shared.finish(.transport(request.id))
-        if let nextRequest {
-            AppAlertCoordinator.shared.enqueue(.transport(nextRequest.id))
-        }
+        advanceTrustRequestQueue(finishing: request.id)
         for waiter in request.waiters {
             waiter.continuation.resume(returning: approved)
         }
@@ -655,12 +650,7 @@ extension SSLTrustStore {
             let waiter = request.waiters.remove(at: waiterIndex)
             if request.waiters.isEmpty {
                 plog("🔐 Certificate trust prompt dropped domain=\(request.domain) (all requesters cancelled)")
-                let nextRequest = waitingTrustRequests.isEmpty ? nil : waitingTrustRequests.removeFirst()
-                pendingTrustRequest = nextRequest
-                AppAlertCoordinator.shared.cancel(.transport(request.id))
-                if let nextRequest {
-                    AppAlertCoordinator.shared.enqueue(.transport(nextRequest.id))
-                }
+                advanceTrustRequestQueue(cancelling: request.id)
             } else {
                 pendingTrustRequest = request
             }
@@ -1041,11 +1031,9 @@ final class SmartSSLDelegate: NSObject, URLSessionTaskDelegate, Sendable {
            challenge.previousFailureCount == 0,
            let httpUsername,
            let httpPassword,
-           httpCredentialEndpoint == nil || httpCredentialEndpoint == NetworkEndpointIdentity(
-               scheme: challenge.protectionSpace.protocol ?? "http",
-               host: challenge.protectionSpace.host,
-               port: challenge.protectionSpace.port > 0 ? challenge.protectionSpace.port : nil
-           ) {
+           NetworkCredentialPolicy.allowsCredentialChallenge(from: httpCredentialEndpoint,
+               scheme: challenge.protectionSpace.protocol ?? "http", host: challenge.protectionSpace.host,
+               port: challenge.protectionSpace.port > 0 ? challenge.protectionSpace.port : nil) {
             return (
                 .useCredential,
                 URLCredential(

@@ -1034,7 +1034,7 @@ enum PlainHTTPClient {
         return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorNetworkConnectionLost
     }
 
-    static func data(for request: URLRequest, maxBytes: Int = defaultMaxBytes) async throws -> (Data, URLResponse) {
+    static func singleDataExchange(for request: URLRequest, maxBytes: Int = defaultMaxBytes) async throws -> (Data, URLResponse) {
         try Task.checkCancellation()
         guard let url = request.url,
               url.scheme == "http",
@@ -1265,106 +1265,6 @@ enum PlainHTTPClient {
 
     private static func secondsText(_ duration: Duration) -> String {
         String(format: "%.1fs", seconds(duration))
-    }
-
-    /// Disk-backed download for large cleartext responses. The returned file
-    /// has the same temporary lifetime contract as URLSession.download(for:).
-    static func download(
-        for request: URLRequest,
-        maximumRangedBodyBytes: Int? = nil,
-        wholeResponsePrefixLimit: Int? = nil
-    ) async throws -> (URL, URLResponse) {
-        try Task.checkCancellation()
-        guard let url = request.url,
-              url.scheme?.lowercased() == "http",
-              let host = url.host,
-              let rawPort = UInt16(exactly: url.port ?? 80),
-              let port = NWEndpoint.Port(rawValue: rawPort) else {
-            throw ScraperError.networkError("Invalid HTTP URL: \(request.url?.absoluteString ?? "nil")")
-        }
-
-        let connection = NWConnection(host: socketHost(host), port: port, using: .tcp)
-        let queue = DispatchQueue(label: "Primuse.PlainHTTPDownload.\(UUID().uuidString)")
-        let timeout = request.timeoutInterval > 0 ? request.timeoutInterval : 300
-        let stateBox = try DownloadStateBox(
-            maximumRangedBodyBytes: maximumRangedBodyBytes,
-            wholeResponsePrefixLimit: wholeResponsePrefixLimit
-        )
-        // Read here: the receive callbacks run on the socket queue, outside the task.
-        let progress = TrustedHTTPTransport.DownloadProgress.observer
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                @Sendable func finish(_ result: Result<(URL, URLResponse), Error>) {
-                    guard stateBox.markResumed() else { return }
-                    connection.cancel()
-                    if case .failure = result { stateBox.cleanup() }
-                    continuation.resume(with: result)
-                }
-
-                queue.asyncAfter(deadline: .now() + timeout) {
-                    finish(.failure(URLError(.timedOut)))
-                }
-
-                @Sendable func completeDownload() {
-                    do {
-                        finish(.success(try stateBox.finalize()))
-                    } catch {
-                        finish(.failure(error))
-                    }
-                }
-
-                @Sendable func receiveLoop() {
-                    connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { data, _, isComplete, error in
-                        if let error {
-                            finish(.failure(error))
-                            return
-                        }
-                        if let data, !data.isEmpty { progress?(data.count) }
-                        do {
-                            if let data, !data.isEmpty,
-                               try stateBox.consume(data, responseURL: url) {
-                                completeDownload()
-                                return
-                            }
-                        } catch {
-                            finish(.failure(error))
-                            return
-                        }
-
-                        if isComplete || data?.isEmpty == true {
-                            completeDownload()
-                        } else {
-                            receiveLoop()
-                        }
-                    }
-                }
-
-                connection.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready:
-                        do {
-                            let payload = try buildRequestData(for: request)
-                            connection.send(content: payload, completion: .contentProcessed { error in
-                                if let error { finish(.failure(error)) } else { receiveLoop() }
-                            })
-                        } catch {
-                            finish(.failure(error))
-                        }
-                    case .failed(let error):
-                        finish(.failure(error))
-                    case .cancelled:
-                        finish(.failure(CancellationError()))
-                    default:
-                        break
-                    }
-                }
-
-                connection.start(queue: queue)
-            }
-        } onCancel: {
-            connection.cancel()
-        }
     }
 
     /// `URL.host` 在不同 Foundation 版本上对 IPv6 字面量带不带方括号并不一致,
