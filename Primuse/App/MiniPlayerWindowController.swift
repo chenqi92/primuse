@@ -35,14 +35,21 @@ final class MiniPlayerWindowController: NSWindowController, NSWindowDelegate {
     private var hosting: NSViewController?
     private var expansionAnchor: NowPlayingInteractionPolicy.MiniPlayerExpansionAnchor = .top
     private var isExpanded = false
+    nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
 
     convenience init() {
         self.init(window: nil)
+        observeScreenChanges()
         if visible { show() }
     }
 
-    private func ensurePanel() -> NSPanel {
-        if let existing = window as? NSPanel { return existing }
+    deinit {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
+    }
+
+    static func makeMiniPlayerPanel() -> NSPanel {
         let panel = MiniPlayerPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.fixedWidth, height: Self.collapsedHeight),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -63,6 +70,13 @@ final class MiniPlayerWindowController: NSWindowController, NSWindowDelegate {
         panel.animationBehavior = .utilityWindow
         panel.minSize = NSSize(width: Self.fixedWidth, height: Self.collapsedHeight)
         panel.maxSize = NSSize(width: Self.fixedWidth, height: Self.expandedHeight)
+        return panel
+    }
+
+    private func ensurePanel() -> NSPanel {
+        if let existing = window as? NSPanel { return existing }
+        observeScreenChanges()
+        let panel = Self.makeMiniPlayerPanel()
 
         if let screen = NSScreen.main {
             let vr = screen.visibleFrame
@@ -79,6 +93,27 @@ final class MiniPlayerWindowController: NSWindowController, NSWindowDelegate {
         )
         self.window = panel
         return panel
+    }
+
+    private func observeScreenChanges() {
+        guard screenObserver == nil else { return }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clampPanelToVisibleScreen()
+            }
+        }
+    }
+
+    func clampPanelToVisibleScreen() {
+        guard let panel = window as? NSPanel else { return }
+        moveOnScreenIfNeeded(panel)
+        if panel.isVisible {
+            panel.invalidateShadow()
+        }
     }
 
     private func mountContentViewIfNeeded(in panel: NSPanel) {
@@ -123,11 +158,14 @@ final class MiniPlayerWindowController: NSWindowController, NSWindowDelegate {
             )
         }
         isExpanded = expands
-        let newFrame = NowPlayingInteractionPolicy.miniPlayerFrame(
-            currentFrame: current,
-            targetHeight: expands ? Self.expandedHeight : Self.collapsedHeight,
-            visibleFrame: visibleFrame,
-            anchor: expansionAnchor
+        let newFrame = Self.clampedFrame(
+            NowPlayingInteractionPolicy.miniPlayerFrame(
+                currentFrame: current,
+                targetHeight: expands ? Self.expandedHeight : Self.collapsedHeight,
+                visibleFrame: visibleFrame,
+                anchor: expansionAnchor
+            ),
+            within: visibleFrame
         )
         guard current != newFrame else { return }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -151,6 +189,15 @@ final class MiniPlayerWindowController: NSWindowController, NSWindowDelegate {
         if window?.isVisible == true { hide() } else { show() }
     }
 
+    func syncVisibilityFromDefaults(defaults: UserDefaults = .standard) {
+        let shouldShow = defaults.bool(forKey: Self.visibleKey)
+        if shouldShow && window?.isVisible != true {
+            show()
+        } else if !shouldShow && window?.isVisible == true {
+            hide()
+        }
+    }
+
     func show() {
         let panel = ensurePanel()
         let needsMount = hosting == nil || panel.contentView == nil
@@ -171,17 +218,25 @@ final class MiniPlayerWindowController: NSWindowController, NSWindowDelegate {
         visible = true
     }
 
+    static func clampedFrame(_ frame: NSRect, within visibleFrame: NSRect) -> NSRect {
+        let maxX = max(visibleFrame.minX, visibleFrame.maxX - frame.width)
+        let maxY = max(visibleFrame.minY, visibleFrame.maxY - frame.height)
+        return NSRect(
+            x: min(max(frame.origin.x, visibleFrame.minX), maxX),
+            y: min(max(frame.origin.y, visibleFrame.minY), maxY),
+            width: frame.width,
+            height: frame.height
+        )
+    }
+
     private func moveOnScreenIfNeeded(_ panel: NSPanel) {
-        let frame = panel.frame
-        let intersectsVisibleScreen = NSScreen.screens.contains { screen in
-            screen.visibleFrame.intersects(frame)
+        guard let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else {
+            return
         }
-        guard !intersectsVisibleScreen, let visibleFrame = NSScreen.main?.visibleFrame else { return }
-        let clampedX = min(max(frame.origin.x, visibleFrame.minX + 12),
-                           max(visibleFrame.minX + 12, visibleFrame.maxX - frame.width - 12))
-        let clampedY = min(max(frame.origin.y, visibleFrame.minY + 12),
-                           max(visibleFrame.minY + 12, visibleFrame.maxY - frame.height - 12))
-        panel.setFrameOrigin(NSPoint(x: clampedX, y: clampedY))
+        let clamped = Self.clampedFrame(panel.frame, within: visibleFrame)
+        if clamped != panel.frame {
+            panel.setFrame(clamped, display: panel.isVisible)
+        }
     }
 
     func hide() {

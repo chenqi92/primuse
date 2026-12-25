@@ -27,7 +27,6 @@ struct MacBottomBar: View {
 
     @State private var airPlayShown = false
     @State private var castShown = false
-    @State private var coverMenuShown = false
     @State private var sleepTimerShown = false
     @State private var libraryActions = NowPlayingLibraryActions()
 
@@ -522,39 +521,53 @@ private struct MacBottomBarProgress: View {
     }
 
     var body: some View {
-        if player.isLiveRadio {
-            radioStatusLine
-        } else {
-        let current = dragValue ?? player.currentTime
-        let duration = max(player.duration, 0.001)
+        Group {
+            if player.isLiveRadio {
+                radioStatusLine
+            } else {
+                let current = dragValue ?? player.currentTime
+                let duration = max(player.duration, 0.001)
 
-        HStack(spacing: 8) {
-            Text(player.currentSong == nil ? "--:--" : current.formattedDuration)
-                .font(.system(size: 10.5, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(PMColor.textFaint)
-                .frame(minWidth: 36, alignment: .trailing)
+                HStack(spacing: 8) {
+                    Text(player.currentSong == nil ? "--:--" : current.formattedDuration)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(PMColor.textFaint)
+                        .frame(minWidth: 36, alignment: .trailing)
 
-            Scrubber(
-                value: current,
-                total: duration,
-                isInteractive: player.currentSong != nil && player.duration > 0,
-                onDrag: { dragValue = $0 },
-                onCommit: { value in
-                    player.seek(to: value)
-                    dragValue = nil
+                    Scrubber(
+                        value: current,
+                        total: duration,
+                        isInteractive: player.currentSong != nil && player.duration > 0,
+                        onDrag: { dragValue = $0 },
+                        onCommit: { value in
+                            player.seek(to: value)
+                            dragValue = nil
+                        },
+                        onCancel: {
+                            dragValue = nil
+                        }
+                    )
+                    .frame(height: 14)
+                    .opacity(player.currentSong == nil ? 0.4 : 1)
+
+                    Text(player.currentSong == nil ? "--:--" : "-\(max(0, duration - current).formattedDuration)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(PMColor.textFaint)
+                        .frame(minWidth: 36, alignment: .leading)
                 }
-            )
-            .frame(height: 14)
-            .opacity(player.currentSong == nil ? 0.4 : 1)
-
-            Text(player.currentSong == nil ? "--:--" : "-\(max(0, duration - current).formattedDuration)")
-                .font(.system(size: 10.5, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(PMColor.textFaint)
-                .frame(minWidth: 36, alignment: .leading)
+                .frame(maxWidth: 560)
+            }
         }
-        .frame(maxWidth: 560)
+        .onChange(of: player.currentSong?.id) { _, _ in
+            dragValue = nil
+        }
+        .onChange(of: player.isLiveRadio) { _, _ in
+            dragValue = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            dragValue = nil
         }
     }
 }
@@ -569,9 +582,17 @@ private struct Scrubber: View {
     var isInteractive = true
     var onDrag: (Double) -> Void
     var onCommit: (Double) -> Void
+    var onCancel: () -> Void = {}
 
     @State private var hover = false
     @State private var dragging = false
+    @GestureState private var isGestureActive = false
+
+    private func cancelDragIfNeeded() {
+        guard dragging else { return }
+        dragging = false
+        onCancel()
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -605,21 +626,39 @@ private struct Scrubber: View {
             .onHover { h in pmWithAnimation(.hover) { hover = h } }
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isGestureActive) { _, state, _ in
+                        state = true
+                    }
                     .onChanged { g in
-                        guard isInteractive, width > 0, total > 0 else { return }
+                        guard isInteractive, width > 0, total > 0 else {
+                            cancelDragIfNeeded()
+                            return
+                        }
                         dragging = true
                         let frac = max(0, min(1, g.location.x / width))
                         onDrag(Double(frac) * total)
                     }
                     .onEnded { g in
-                        guard isInteractive, width > 0, total > 0 else { dragging = false; return }
+                        guard isInteractive, width > 0, total > 0 else {
+                            cancelDragIfNeeded()
+                            return
+                        }
                         let frac = max(0, min(1, g.location.x / width))
-                        onCommit(Double(frac) * total)
                         dragging = false
+                        onCommit(Double(frac) * total)
                     }
             )
         }
         .allowsHitTesting(isInteractive)
+        .onChange(of: isGestureActive) { _, active in
+            if !active { cancelDragIfNeeded() }
+        }
+        .onChange(of: isInteractive) { _, interactive in
+            if !interactive { cancelDragIfNeeded() }
+        }
+        .onDisappear {
+            cancelDragIfNeeded()
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("desktop_lyrics_island_progress"))
         .accessibilityValue(Text(verbatim: isInteractive ? "\(value.formattedDuration) / \(total.formattedDuration)" : "--:--"))
@@ -689,13 +728,18 @@ extension View {
     /// 歌词岛、菜单栏弹窗里「喜欢」没做成时的说明。岛的面板当不了 key 窗口,菜单栏弹窗
     /// 一点别处就收起,SwiftUI 的 alert 挂在它们上面要么出不来、要么跟着弹窗一起没了,
     /// 这里改弹一个独立的系统提示框。
-    func macStandaloneLibraryActionAlert(_ actions: NowPlayingLibraryActions) -> some View {
+    func macStandaloneLibraryActionAlert(
+        _ actions: NowPlayingLibraryActions,
+        onModalVisibilityChange: ((Bool) -> Void)? = nil
+    ) -> some View {
         onChange(of: actions.failureMessage) { _, message in
             guard let message else { return }
             let title = actions.failureTitle
             actions.failureMessage = nil
             // 等这一轮视图更新走完再进模态循环。
             Task { @MainActor in
+                onModalVisibilityChange?(true)
+                defer { onModalVisibilityChange?(false) }
                 let alert = NSAlert()
                 alert.alertStyle = .warning
                 alert.messageText = title
@@ -829,7 +873,25 @@ struct MacBottomBarSlot: View {
     @Binding var showsFullscreenEffectPicker: Bool
     let onMiniPlayer: () -> Void
     let onFullScreen: () -> Void
+    @Environment(AudioPlayerService.self) private var player
     @State private var preview: MacPlaybackBarDrop.Preview?
+
+    @MainActor
+    @discardableResult
+    static func toggleNowPlaying(
+        hasCurrentSong: Bool,
+        nowPlayingPresented: inout Bool,
+        showsRecommendationsPanel: inout Bool,
+        showsFullscreenEffectPicker: inout Bool
+    ) -> Bool {
+        guard hasCurrentSong || nowPlayingPresented else { return false }
+        nowPlayingPresented.toggle()
+        showsFullscreenEffectPicker = false
+        if nowPlayingPresented {
+            showsRecommendationsPanel = false
+        }
+        return true
+    }
 
     var body: some View {
         let mode = MacPlaybackBarPlacement.shared.mode
@@ -839,13 +901,20 @@ struct MacBottomBarSlot: View {
             isExpanded: nowPlayingPresented,
             isQueueShown: queuePresented,
             onToggleNowPlaying: {
+                guard player.currentSong != nil || nowPlayingPresented else { return }
                 pmWithAnimation(.panel) {
-                    nowPlayingPresented.toggle()
+                    _ = Self.toggleNowPlaying(
+                        hasCurrentSong: player.currentSong != nil,
+                        nowPlayingPresented: &nowPlayingPresented,
+                        showsRecommendationsPanel: &showsRecommendationsPanel,
+                        showsFullscreenEffectPicker: &showsFullscreenEffectPicker
+                    )
                 }
             },
             onToggleQueue: {
                 pmWithAnimation(.panel) {
                     queuePresented.toggle()
+                    showsFullscreenEffectPicker = false
                     if queuePresented { showsRecommendationsPanel = false }
                 }
             },
@@ -877,120 +946,6 @@ private struct MacPlaybackBarDragHandle: NSViewRepresentable {
 
     func updateNSView(_ view: MacPlaybackBarDragHandleView, context: Context) {
         view.onPreview = onPreview
-    }
-}
-
-struct MacDesktopLyricsCommands: Commands {
-    @AppStorage(MacLyricsVisibilityPreferences.desktopKey)
-    private var keepsDesktopLyricsVisible = false
-    @AppStorage("desktopLyricsLocked")
-    private var desktopLyricsLocked = false
-    @AppStorage(MacLyricsVisibilityPreferences.islandKey)
-    private var desktopLyricsIslandVisible = false
-    @AppStorage(MacMenuBarController.lyricsEnabledKey)
-    private var menuBarLyricsEnabled = false
-    @State private var shortcutStore = MacKeyboardShortcutStore.shared
-
-    var body: some Commands {
-        let placement = MacPlaybackBarPlacement.shared
-        let desktopLyricsVisible = keepsDesktopLyricsVisible || placement.mode == .desktopLyrics
-        CommandGroup(after: .toolbar) {
-            Button(desktopLyricsVisible ? "hide_desktop_lyrics" : "show_desktop_lyrics") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.showDesktopLyrics)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .showDesktopLyrics))
-
-            Button("playback_bar_show") {
-                placement.set(.docked)
-                PrimuseAppDelegate.shared?.openMainWindow()
-            }
-            .disabled(placement.mode.isInWindow)
-
-            Toggle("lock_desktop_lyrics", isOn: shortcutStore.menuToggleBinding(
-                get: { desktopLyricsLocked },
-                set: { desktopLyricsLocked = $0 }
-            ))
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleDesktopLyricsLock))
-
-            Toggle("desktop_lyrics_island", isOn: shortcutStore.menuToggleBinding(
-                get: { desktopLyricsIslandVisible },
-                set: { visible in
-                    if visible != desktopLyricsIslandVisible {
-                        PrimuseAppDelegate.shared?.toggleDesktopLyricsIsland()
-                    }
-                }
-            ))
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleLyricsIsland))
-
-            Toggle("menu_bar_lyrics", isOn: shortcutStore.menuToggleBinding(
-                get: { menuBarLyricsEnabled },
-                set: { menuBarLyricsEnabled = $0 }
-            ))
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleMenuBarLyrics))
-
-            Divider()
-
-            Button("mini_player") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.showMiniPlayer)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .showMiniPlayer))
-
-            Button("keyboard_shortcut_toggle_queue") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.toggleQueuePanel)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleQueuePanel))
-
-            Button("keyboard_shortcut_toggle_now_playing") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.toggleNowPlaying)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleNowPlaying))
-
-            Button("full_screen_player") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.toggleFullScreenPlayer)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .toggleFullScreenPlayer))
-
-            Button("open_main_window") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.openMainWindow)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .openMainWindow))
-
-            Divider()
-
-            Button("search_title") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.focusSearch)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .focusSearch))
-
-            Button("keyboard_shortcut_navigate_back") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.navigateBack)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .navigateBack))
-
-            Button("keyboard_shortcut_navigate_forward") {
-                PrimuseAppDelegate.shared?.performMenuKeyboardShortcut(.navigateForward)
-            }
-            .keyboardShortcut(shortcutStore.menuKeyboardShortcut(for: .navigateForward))
-
-            Divider()
-
-            Button("server_refresh_menu_item") {
-                Task {
-                    await AppServices.shared.serverCatalogAutoRefresh
-                        .refreshNow(reportsNothingToCheck: true)
-                }
-            }
-            .keyboardShortcut("r", modifiers: .command)
-
-            Divider()
-
-            Button("library_recommendations_title") {
-                NotificationCenter.default.post(name: .primuseToggleRecommendationsPanel, object: nil)
-            }
-            Button("stats_title") {
-                NotificationCenter.default.post(name: .primuseOpenListeningStats, object: nil)
-            }
-        }
     }
 }
 #endif

@@ -161,7 +161,7 @@ public enum MacGlobalHotKeyPolicy {
     public static func validate(_ shortcut: MacKeyboardShortcut) -> MacGlobalHotKeyValidation {
         if modifierOnlyKeyCodes.contains(shortcut.keyCode)
             || reservedKeyCodes.contains(shortcut.keyCode)
-            || reservedShortcuts.contains(where: { MacKeyboardShortcutPolicy.shortcutsMatch($0, shortcut) }) {
+            || reservedShortcuts.contains(where: { matchesReservedShortcut($0, shortcut) }) {
             return .reserved
         }
         let modifiers = shortcut.modifiers & MacKeyboardShortcut.shortcutModifierMask
@@ -172,6 +172,27 @@ public enum MacGlobalHotKeyPolicy {
             return .optionOnlyNotAllowed
         }
         return .accepted
+    }
+
+    private static func matchesReservedShortcut(
+        _ reserved: MacKeyboardShortcut,
+        _ candidate: MacKeyboardShortcut
+    ) -> Bool {
+        if MacKeyboardShortcutPolicy.shortcutsMatch(reserved, candidate) {
+            return true
+        }
+        // Fallback by physical keyCode for shifted reserved shortcuts (e.g. ⇧⌘3/4/5)
+        // so non-US shifted symbols like "§" or "£" on number-row keys cannot bypass validation.
+        guard reserved.modifiers == candidate.modifiers,
+              reserved.keyCode == candidate.keyCode,
+              reserved.modifiers & MacKeyboardShortcut.shiftModifier != 0 else {
+            return false
+        }
+        if let key = candidate.keyEquivalent, !key.isEmpty,
+           key.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) }) {
+            return false
+        }
+        return true
     }
 
     public static func carbonModifiers(from modifiers: Int) -> UInt32 {

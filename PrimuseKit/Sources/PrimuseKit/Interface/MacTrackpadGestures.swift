@@ -192,3 +192,43 @@ public enum MacTitleBarDoubleClickAction: Equatable, Sendable {
         }
     }
 }
+
+/// Ref-counted LIFO ledger for swipe navigation surfaces attached to a single macOS window.
+/// Ensures at most one event monitor and one gesture session exist per window even across
+/// multi-level pushed sheet hierarchies.
+public struct MacWindowSwipeSurfaceLedger: Equatable, Sendable {
+    private struct Entry: Equatable, Sendable {
+        let token: UUID
+        let sequence: UInt64
+    }
+
+    private var entries: [Entry] = []
+    private var nextSequence: UInt64 = 0
+
+    public init() {}
+
+    public var count: Int { entries.count }
+    public var isEmpty: Bool { entries.isEmpty }
+    public var activeToken: UUID? { entries.max(by: { $0.sequence < $1.sequence })?.token }
+
+    /// Registers or refreshes `token`. Returns `true` only when transitioning from 0 to 1
+    /// active surfaces (the window should install its single local event monitor).
+    @discardableResult
+    public mutating func register(token: UUID) -> Bool {
+        let wasEmpty = entries.isEmpty
+        if !entries.contains(where: { $0.token == token }) {
+            nextSequence &+= 1
+            entries.append(Entry(token: token, sequence: nextSequence))
+        }
+        return wasEmpty && !entries.isEmpty
+    }
+
+    /// Unregisters `token`. Returns `true` only when transitioning to 0 active surfaces
+    /// (the window should remove its event monitor and reset its gesture session).
+    @discardableResult
+    public mutating func unregister(token: UUID) -> Bool {
+        let hadEntries = !entries.isEmpty
+        entries.removeAll { $0.token == token }
+        return hadEntries && entries.isEmpty
+    }
+}

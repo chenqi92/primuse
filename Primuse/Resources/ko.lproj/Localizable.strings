@@ -2024,6 +2024,7 @@
 "playback_bar_show" = "재생 막대 보기";
 "lock_desktop_lyrics" = "데스크탑 가사 잠금";
 "desktop_lyrics_click_through" = "데스크탑 가사 뒤의 항목 클릭 허용";
+"desktop_lyrics_click_through_hint" = "뒤의 항목 클릭 허용됨 · 보기 메뉴 또는 메뉴 막대에서 끌 수 있습니다";
 "toggle_desktop_lyrics_lock" = "데스크탑 가사 잠금 / 잠금 해제";
 "desktop_lyrics_locked" = "데스크탑 가사가 잠겼습니다";
 "desktop_lyrics_unlocked" = "데스크탑 가사 잠금이 해제되었습니다";

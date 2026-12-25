@@ -677,6 +677,7 @@
 "baidu_snapshot_deep_scan_required" = "Инкрементальное сканирование обнаружило слишком много изменений. Медиатека не обновлена. Откройте приложение и выберите «Полное сканирование».";
 "lock_desktop_lyrics" = "Заблокировать тексты песен на рабочем столе";
 "desktop_lyrics_click_through" = "Пропускать щелчки сквозь текст песни на рабочем столе";
+"desktop_lyrics_click_through_hint" = "Пропуск щелчков включён · Отключите в меню «Вид» или в строке меню";
 "notify_scrape_missing_done_title" = "Поиск недостающих метаданных завершён";
 "yearly_personality_efnm_name" = "Ночной Скиталец";
 "scraper_review_requests" = "Запросы";

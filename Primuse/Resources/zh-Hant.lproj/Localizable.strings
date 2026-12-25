@@ -1977,6 +1977,7 @@
 "playback_bar_show" = "顯示播放列";
 "lock_desktop_lyrics" = "鎖定桌面歌詞";
 "desktop_lyrics_click_through" = "桌面歌詞點擊穿透";
+"desktop_lyrics_click_through_hint" = "已開啟點擊穿透 · 可從「顯示方式」選單或選單列關閉";
 "toggle_desktop_lyrics_lock" = "鎖定 / 解鎖桌面歌詞";
 "desktop_lyrics_locked" = "桌面歌詞已鎖定";
 "desktop_lyrics_unlocked" = "桌面歌詞已解鎖";

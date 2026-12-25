@@ -43,18 +43,40 @@ final class DesktopLyricsIslandState {
     /// 指针压在刘海下面那行歌词上：整块淡下去，好看清、点到后面的东西。
     var peeking = false
     var alwaysOnTop = false
+    /// 面板被系统遮挡、切走 Space 或息屏时置 true，暂停 60Hz 动画。
+    var isOccluded = false
+    /// 模态提示框打开期间保持展开，防止移出卡片点按钮时 380ms 自动收起。
+    var holdsExpansion = false
     var activity: DesktopLyricsIslandActivity?
     /// view 按当前内容算出的岛本体目标尺寸（不含两肩），controller 拿它判定指针。
     var islandSize: CGSize = .zero
     /// 当前这首的歌词和正在唱的行。由 view 加载、跟播放时间更新；放在这里而不是
     /// view 的 @State，面板重建时不必等重新加载就有东西可画。
     var lyrics: [LyricLine] = []
+    /// 缓存当前歌词是否含对唱声部，避免每次渲染重扫全表。
+    var isDuet = false
     /// `lyrics` 属于哪首歌。
     var lyricsSongID: String?
     var currentIndex: Int = -1
 
     init(metrics: DesktopLyricsIslandMetrics) {
         self.metrics = metrics
+    }
+}
+
+extension DesktopLyricsIslandState {
+    var isCompactRenderingActive: Bool {
+        presented && !expanded && !isOccluded
+    }
+
+    var isExpandedRenderingActive: Bool {
+        presented && expanded && !isOccluded
+    }
+
+    func updateLyrics(_ lines: [LyricLine], songID: String?) {
+        lyrics = lines
+        lyricsSongID = songID
+        isDuet = KaraokeDuetGatePolicy.hasDuetParts(lines)
     }
 }
 
@@ -77,6 +99,8 @@ final class DesktopLyricsIslandPanel: NSPanel {
 final class DesktopLyricsIslandController {
     /// 上岛时记下的那块屏幕，下次启动还回到它上面。
     static let displayKey = "desktopLyricsIslandDisplay"
+    /// 设置页显式指定的目标显示器（0 或缺省 = 自动回退）。
+    static let preferredDisplayIDKey = "desktopLyricsIslandDisplayID"
     /// 设置里的「在岛上显示耳机、音量和充电状态」，默认开。
     static let systemStatusKey = "desktopLyricsIslandSystemStatus"
     static let alwaysOnTopKey = "desktopLyricsIslandAlwaysOnTop"
@@ -85,14 +109,20 @@ final class DesktopLyricsIslandController {
     var onToggleDesktop: () -> Void = {}
     var onClose: () -> Void = {}
 
+    private let defaults: UserDefaults
+    private let workspaceNotificationCenter: NotificationCenter
     private var panel: DesktopLyricsIslandPanel?
     private var screenFrame: CGRect = .zero
+    private var activeDisplayID: CGDirectDisplayID?
+    private(set) var isDisplayOrSystemSleeping = false
     private let systemMonitor = DesktopLyricsIslandSystemMonitor()
 
     nonisolated(unsafe) private var pointerMonitors: [Any] = []
     nonisolated(unsafe) private var pointerTimer: Timer?
     nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
     nonisolated(unsafe) private var preferenceObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var occlusionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var workspaceSleepObservers: [NSObjectProtocol] = []
 
     nonisolated(unsafe) private var expandTask: Task<Void, Never>?
     nonisolated(unsafe) private var collapseTask: Task<Void, Never>?
@@ -114,16 +144,25 @@ final class DesktopLyricsIslandController {
             : .spring(response: 0.42, dampingFraction: 0.8)
     }
 
-    init() {
-        let screen = Self.resolveScreen()
+    init(
+        defaults: UserDefaults = .standard,
+        workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
+        self.defaults = defaults
+        self.workspaceNotificationCenter = workspaceNotificationCenter
+        let alwaysOnTop = defaults.bool(forKey: Self.alwaysOnTopKey)
+        let screen = Self.resolveScreen(in: defaults)
         state = DesktopLyricsIslandState(
-            metrics: screen.map(Self.metrics(for:))
-                ?? DesktopLyricsIslandMetrics.resolve(for: DesktopLyricsIslandScreen(
-                    frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-                    visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 876)
-                ))
+            metrics: screen.map { Self.metrics(for: $0, alwaysOnTop: alwaysOnTop) }
+                ?? DesktopLyricsIslandMetrics.resolve(
+                    for: DesktopLyricsIslandScreen(
+                        frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                        visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 876)
+                    ),
+                    alwaysOnTop: alwaysOnTop
+                )
         )
-        state.alwaysOnTop = UserDefaults.standard.bool(forKey: Self.alwaysOnTopKey)
+        state.alwaysOnTop = alwaysOnTop
     }
 
     deinit {
@@ -135,6 +174,8 @@ final class DesktopLyricsIslandController {
         dismissTask?.cancel()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let preferenceObserver { NotificationCenter.default.removeObserver(preferenceObserver) }
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        for observer in workspaceSleepObservers { workspaceNotificationCenter.removeObserver(observer) }
     }
 
     /// 岛在屏上、并且没在往回收。
@@ -142,15 +183,41 @@ final class DesktopLyricsIslandController {
         panel?.isVisible == true && dismissTask == nil
     }
 
+    var isSystemMonitorRunning: Bool {
+        systemMonitor.isRunning
+    }
+
+    var hasActivePointerMonitors: Bool {
+        !pointerMonitors.isEmpty
+    }
+
+    var isPointerPollTimerRunning: Bool {
+        pointerTimer != nil
+    }
+
+    var shouldHoldAutoCollapse: Bool {
+        state.holdsExpansion || NSApp?.modalWindow != nil || panel?.attachedSheet != nil
+    }
+
+    static func windowLevel(alwaysOnTop: Bool) -> NSWindow.Level {
+        alwaysOnTop
+            ? NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+            : .floating
+    }
+
+    static func isSystemStatusEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: systemStatusKey) as? Bool ?? true
+    }
+
     /// - Parameter screen: 优先显示在桌面歌词所在的屏幕顶部。
     func show(preferring screen: NSScreen? = nil) {
         dismissTask?.cancel()
         dismissTask = nil
         if let id = screen?.primuseDisplayID {
-            UserDefaults.standard.set(Int(id), forKey: Self.displayKey)
+            defaults.set(Int(id), forKey: Self.displayKey)
         }
-        guard let target = Self.resolveScreen() else { return }
-        state.alwaysOnTop = UserDefaults.standard.bool(forKey: Self.alwaysOnTopKey)
+        guard let target = Self.resolveScreen(in: defaults) else { return }
+        state.alwaysOnTop = defaults.bool(forKey: Self.alwaysOnTopKey)
 
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -158,13 +225,14 @@ final class DesktopLyricsIslandController {
         panel.alphaValue = 1
         panel.ignoresMouseEvents = true
         panel.orderFrontRegardless()
+        observeOcclusionChanges(for: panel)
+        updateOcclusionState(for: panel)
 
         startPointerTracking()
         observeScreenChanges()
         observePreferenceChanges()
-        systemMonitor.start { [weak self] activity in
-            self?.present(activity)
-        }
+        observeSleepChanges()
+        syncSystemMonitor()
 
         // 先按缩在刘海里的样子画出第一帧，再放出来 —— SwiftUI 得有个起点才有动画。
         // 同一轮 runloop 里改状态会赶在第一帧提交之前，起点就丢了，所以隔一小段。
@@ -211,17 +279,61 @@ final class DesktopLyricsIslandController {
 
     // MARK: - Screen
 
-    /// 优先上次上岛的那块屏幕，其次带刘海的内建屏，再退到主屏。
-    private static func resolveScreen() -> NSScreen? {
-        let screens = NSScreen.screens
-        if let stored = UserDefaults.standard.object(forKey: displayKey) as? Int,
-           let match = screens.first(where: { $0.primuseDisplayID.map(Int.init) == stored }) {
-            return match
+    static func preferredDisplayID(in defaults: UserDefaults = .standard) -> CGDirectDisplayID? {
+        if let number = defaults.object(forKey: preferredDisplayIDKey) as? NSNumber {
+            let value = number.int64Value
+            return value > 0 ? CGDirectDisplayID(value) : nil
         }
-        return screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? screens.first
+        if let raw = defaults.string(forKey: preferredDisplayIDKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let parsed = UInt32(raw),
+           parsed > 0 {
+            return parsed
+        }
+        return nil
     }
 
-    private static func metrics(for screen: NSScreen) -> DesktopLyricsIslandMetrics {
+    static func resolveTargetScreenIndex(
+        displayIDs: [CGDirectDisplayID?],
+        hasTopSafeArea: [Bool],
+        preferredDisplayID: CGDirectDisplayID?,
+        lastDisplayID: CGDirectDisplayID?
+    ) -> Int? {
+        guard !displayIDs.isEmpty else { return nil }
+        if let preferredDisplayID,
+           let index = displayIDs.firstIndex(where: { $0 == preferredDisplayID }) {
+            return index
+        }
+        if let lastDisplayID,
+           let index = displayIDs.firstIndex(where: { $0 == lastDisplayID }) {
+            return index
+        }
+        if let notchedIndex = hasTopSafeArea.firstIndex(of: true),
+           displayIDs.indices.contains(notchedIndex) {
+            return notchedIndex
+        }
+        return 0
+    }
+
+    /// 优先用户在设置中指定的显示器，其次上次上岛的那块屏幕，再其次带刘海的内建屏或主屏。
+    private static func resolveScreen(in defaults: UserDefaults = .standard) -> NSScreen? {
+        let screens = NSScreen.screens
+        let preferred = preferredDisplayID(in: defaults)
+        let storedLast = (defaults.object(forKey: displayKey) as? Int)
+            .flatMap { $0 > 0 ? CGDirectDisplayID($0) : nil }
+        guard let index = resolveTargetScreenIndex(
+            displayIDs: screens.map(\.primuseDisplayID),
+            hasTopSafeArea: screens.map { $0.safeAreaInsets.top > 0 },
+            preferredDisplayID: preferred,
+            lastDisplayID: storedLast
+        ) else {
+            return nil
+        }
+        return screens[index]
+    }
+
+    private static func metrics(for screen: NSScreen, alwaysOnTop: Bool) -> DesktopLyricsIslandMetrics {
         var description = DesktopLyricsIslandScreen(
             frame: screen.frame,
             visibleFrame: screen.visibleFrame,
@@ -242,45 +354,134 @@ final class DesktopLyricsIslandController {
             }
         }
         #endif
-        return DesktopLyricsIslandMetrics.resolve(for: description)
+        return DesktopLyricsIslandMetrics.resolve(for: description, alwaysOnTop: alwaysOnTop)
     }
 
     private func apply(screen: NSScreen) {
         screenFrame = screen.frame
-        let metrics = Self.metrics(for: screen)
+        activeDisplayID = screen.primuseDisplayID
+        let metrics = Self.metrics(for: screen, alwaysOnTop: state.alwaysOnTop)
         if state.metrics != metrics { state.metrics = metrics }
         guard let panel else { return }
         // isFloatingPanel 会重设窗口层级，最终层级在面板配置完成后应用。
-        let level = NSWindow.Level(rawValue: state.alwaysOnTop
-            ? NSWindow.Level.statusBar.rawValue + 1
-            : NSWindow.Level.mainMenu.rawValue - 1)
+        let level = Self.windowLevel(alwaysOnTop: state.alwaysOnTop)
         if panel.level != level { panel.level = level }
         let frame = metrics.panelFrame(on: screen.frame)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
     func setAlwaysOnTop(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: Self.alwaysOnTopKey)
+        defaults.set(enabled, forKey: Self.alwaysOnTopKey)
         state.alwaysOnTop = enabled
-        if let screen = Self.resolveScreen() { apply(screen: screen) }
+        if let screen = Self.resolveScreen(in: defaults) { apply(screen: screen) }
         updatePointer()
+    }
+
+    func syncSystemMonitor() {
+        let enabled = Self.isSystemStatusEnabled(in: defaults)
+        guard isShowing, enabled else {
+            if systemMonitor.isRunning { systemMonitor.stop() }
+            if !enabled {
+                activityTask?.cancel()
+                activityTask = nil
+                if state.activity != nil {
+                    withAnimation(Self.morph) { state.activity = nil }
+                }
+            }
+            return
+        }
+        if !systemMonitor.isRunning {
+            systemMonitor.start { [weak self] activity in
+                self?.present(activity)
+            }
+        }
+    }
+
+    func reloadFromDefaults() {
+        let enabled = defaults.bool(forKey: Self.alwaysOnTopKey)
+        let targetScreen = Self.resolveScreen(in: defaults)
+        let displayChanged = targetScreen?.primuseDisplayID != activeDisplayID
+            || (targetScreen.map { $0.frame != screenFrame } ?? false)
+        let alwaysOnTopChanged = enabled != state.alwaysOnTop
+        if alwaysOnTopChanged {
+            state.alwaysOnTop = enabled
+        }
+        if isShowing, (alwaysOnTopChanged || displayChanged), let targetScreen {
+            apply(screen: targetScreen)
+            updatePointer()
+        }
+        syncSystemMonitor()
     }
 
     private func observePreferenceChanges() {
         guard preferenceObserver == nil else { return }
         // 不挂主队列: 写 UserDefaults 的线程会同步等主队列上的回调跑完 (#200)。
         preferenceObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
-                let enabled = UserDefaults.standard.bool(forKey: Self.alwaysOnTopKey)
-                guard enabled != self.state.alwaysOnTop else { return }
-                self.state.alwaysOnTop = enabled
-                if let screen = Self.resolveScreen() { self.apply(screen: screen) }
-                self.updatePointer()
+                self?.reloadFromDefaults()
             }
         }
+    }
+
+    private func observeSleepChanges() {
+        guard workspaceSleepObservers.isEmpty else { return }
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+            workspaceSleepObservers.append(
+                workspaceNotificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handleSystemSleepChanged(sleeping: true)
+                    }
+                }
+            )
+        }
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
+            workspaceSleepObservers.append(
+                workspaceNotificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handleSystemSleepChanged(sleeping: false)
+                    }
+                }
+            )
+        }
+    }
+
+    func handleSystemSleepChanged(sleeping: Bool) {
+        guard isDisplayOrSystemSleeping != sleeping else { return }
+        isDisplayOrSystemSleeping = sleeping
+        if sleeping {
+            stopPointerTracking()
+            if !state.isOccluded { state.isOccluded = true }
+        } else {
+            if let panel { updateOcclusionState(for: panel) }
+            if isShowing {
+                startPointerTracking()
+                updatePointer()
+            }
+        }
+    }
+
+    private func observeOcclusionChanges(for panel: NSPanel) {
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self, weak panel] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel else { return }
+                self.updateOcclusionState(for: panel)
+            }
+        }
+    }
+
+    private func updateOcclusionState(for panel: NSPanel) {
+        let occluded = isDisplayOrSystemSleeping || !panel.occlusionState.contains(.visible)
+        if state.isOccluded != occluded { state.isOccluded = occluded }
     }
 
     /// 插拔显示器、改分辨率、合盖都会改屏幕排布，岛要跟着回到正确的顶边。
@@ -292,7 +493,7 @@ final class DesktopLyricsIslandController {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isShowing, let screen = Self.resolveScreen() else { return }
+                guard let self, self.isShowing, let screen = Self.resolveScreen(in: self.defaults) else { return }
                 self.apply(screen: screen)
                 self.updatePointer()
             }
@@ -301,8 +502,7 @@ final class DesktopLyricsIslandController {
 
     // MARK: - Panel
 
-    private func makePanel() -> DesktopLyricsIslandPanel {
-        let size = state.metrics.panelSize
+    static func makeIslandPanel(size: CGSize) -> DesktopLyricsIslandPanel {
         let panel = DesktopLyricsIslandPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -312,13 +512,19 @@ final class DesktopLyricsIslandController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
         panel.isMovable = false
         panel.animationBehavior = .none
         panel.acceptsMouseMovedEvents = true
         panel.ignoresMouseEvents = true
+        return panel
+    }
+
+    private func makePanel() -> DesktopLyricsIslandPanel {
+        let size = state.metrics.panelSize
+        let panel = Self.makeIslandPanel(size: size)
 
         let host = NSHostingView(rootView: DesktopLyricsIslandView(
             state: state,
@@ -347,11 +553,23 @@ final class DesktopLyricsIslandController {
             NotificationCenter.default.removeObserver(preferenceObserver)
             self.preferenceObserver = nil
         }
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+            self.occlusionObserver = nil
+        }
+        for observer in workspaceSleepObservers {
+            workspaceNotificationCenter.removeObserver(observer)
+        }
+        workspaceSleepObservers.removeAll()
+        isDisplayOrSystemSleeping = false
+        activeDisplayID = nil
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
         state.expanded = false
         state.peeking = false
+        state.isOccluded = false
+        state.holdsExpansion = false
         state.activity = nil
         state.presented = false
         #if DEBUG
@@ -362,7 +580,10 @@ final class DesktopLyricsIslandController {
     // MARK: - Pointer
 
     private func startPointerTracking() {
-        guard pointerMonitors.isEmpty else { return }
+        guard pointerMonitors.isEmpty, !isDisplayOrSystemSleeping else {
+            syncPointerPollTimer()
+            return
+        }
         let mask: NSEvent.EventTypeMask = [
             .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
             .leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel
@@ -379,12 +600,26 @@ final class DesktopLyricsIslandController {
         }) {
             pointerMonitors.append(local)
         }
-        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updatePointer() }
+        syncPointerPollTimer()
+    }
+
+    private func syncPointerPollTimer() {
+        let shouldPoll = !pointerMonitors.isEmpty
+            && !isDisplayOrSystemSleeping
+            && isShowing
+            && (state.expanded || state.peeking || expandTask != nil || collapseTask != nil || pressBeganInside)
+        if shouldPoll {
+            guard pointerTimer == nil else { return }
+            let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePointer() }
+            }
+            timer.tolerance = 0.25
+            RunLoop.main.add(timer, forMode: .common)
+            pointerTimer = timer
+        } else {
+            pointerTimer?.invalidate()
+            pointerTimer = nil
         }
-        timer.tolerance = 0.25
-        RunLoop.main.add(timer, forMode: .common)
-        pointerTimer = timer
     }
 
     private func stopPointerTracking() {
@@ -421,13 +656,14 @@ final class DesktopLyricsIslandController {
                 if buttonHeld { pressBeganInside = true }
                 cancelCollapse()
                 setPassthrough(false, panel)
-            } else if pressBeganInside {
+            } else if pressBeganInside || shouldHoldAutoCollapse {
                 cancelCollapse()
             } else {
                 // 卡片以外的透明区域一律放行；给一小段宽限再收，指针擦出边缘又回来不会闪。
                 setPassthrough(true, panel)
                 scheduleCollapse()
             }
+            syncPointerPollTimer()
             return
         }
 
@@ -443,6 +679,7 @@ final class DesktopLyricsIslandController {
             cancelExpand()
             setPeeking(false)
         }
+        syncPointerPollTimer()
     }
 
     private func setPassthrough(_ passthrough: Bool, _ panel: NSPanel) {
@@ -478,12 +715,15 @@ final class DesktopLyricsIslandController {
     }
 
     private func scheduleCollapse() {
-        guard collapseTask == nil else { return }
+        guard collapseTask == nil, !shouldHoldAutoCollapse else { return }
         collapseTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(380))
             guard let self, !Task.isCancelled else { return }
             self.collapseTask = nil
-            guard self.state.expanded, self.currentZone() != .inside else { return }
+            guard self.state.expanded, !self.shouldHoldAutoCollapse, self.currentZone() != .inside else {
+                self.syncPointerPollTimer()
+                return
+            }
             self.collapse()
         }
     }
@@ -499,12 +739,13 @@ final class DesktopLyricsIslandController {
         pressBeganInside = false
         withAnimation(Self.morph) { state.expanded = false }
         if let panel { setPassthrough(true, panel) }
+        syncPointerPollTimer()
     }
 
     // MARK: - System activities
 
     private func present(_ activity: DesktopLyricsIslandActivity) {
-        guard UserDefaults.standard.object(forKey: Self.systemStatusKey) as? Bool ?? true,
+        guard Self.isSystemStatusEnabled(in: defaults),
               state.presented, dismissTask == nil else { return }
         #if DEBUG
         if debugPinned { return }
@@ -623,8 +864,7 @@ final class DesktopLyricsIslandController {
                 snapshot.presented = true
                 snapshot.expanded = expanded
                 snapshot.activity = activityName.flatMap(Self.debugActivity(named:))
-                snapshot.lyrics = state.lyrics
-                snapshot.lyricsSongID = state.lyricsSongID
+                snapshot.updateLyrics(state.lyrics, songID: state.lyricsSongID)
                 snapshot.currentIndex = state.currentIndex
                 let size = metrics.panelSize
                 let content = ZStack(alignment: .top) {

@@ -19,7 +19,8 @@ enum OfflineSettingsCatalog {
         PlayerBackdropSettings.storageKey, PlayerBackdropSettings.customImagesStorageKey,
         FullscreenPlayerEffect.storageKey, LyricsRomanizationSettingsStore.storageKey,
         CloudKVSKey.lyricsFontScale, CloudKVSKey.lyricsTranslationFontScale,
-        EQPresetLibrary.storageKey, CarPlayLayoutConfiguration.storageKey, MacKeyboardShortcutPolicy.storageKey,
+        EQPresetLibrary.storageKey, CarPlayLayoutConfiguration.storageKey,
+        MacKeyboardShortcutPolicy.storageKey, MacGlobalHotKeyPolicy.storageKey,
         NowPlayingCarouselConfiguration.storageKey, NowPlayingCarouselConfiguration.enabledStorageKey,
         PlayerAppearancePreferences.swipeArtworkChangesTrackKey,
         NowPlayingCarouselCardSettings.storageKey, NowPlayingCarouselConfiguration.showsNowPlayingStripStorageKey,
@@ -79,6 +80,7 @@ enum OfflineSettingsCatalog {
         PlayerBackdropSettings.storageKey, LyricsRomanizationSettingsStore.storageKey,
         "primuse.lyrics.translation.settings.v1", "primuse.scrobble.settings.v1",
         EQPresetLibrary.storageKey, CarPlayLayoutConfiguration.storageKey, "primuse.carplay.savedLayouts.v1",
+        MacGlobalHotKeyPolicy.storageKey,
         PlayerAppearancePreferences.motionArtworkEndpointsKey, AmbientSoundMixLibrary.storageKey,
     ]
 

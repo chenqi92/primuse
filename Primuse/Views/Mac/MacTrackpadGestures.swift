@@ -25,8 +25,56 @@ final class MacSwipeNavigationRegistry {
         let action: (@MainActor () -> Void)?
     }
 
+    @MainActor
+    private struct WeakSurfaceBox {
+        weak var view: MacSwipeNavigationSurfaceNSView?
+    }
+
+    @MainActor
+    private final class WindowSurfaceHost {
+        let windowID: ObjectIdentifier
+        weak var window: NSWindow?
+        var ledger = MacWindowSwipeSurfaceLedger()
+        var viewsByToken: [UUID: WeakSurfaceBox] = [:]
+        var scrollSession = MacSwipeScrollGestureSession()
+        nonisolated(unsafe) var monitor: Any?
+
+        init(window: NSWindow) {
+            self.windowID = ObjectIdentifier(window)
+            self.window = window
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+    }
+
     private var backHandlers: [ObjectIdentifier: [Entry]] = [:]
+    private var surfaceHosts: [ObjectIdentifier: WindowSurfaceHost] = [:]
     private var nextSequence: UInt64 = 0
+    nonisolated(unsafe) private var windowCloseObserver: NSObjectProtocol?
+
+    init() {
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let closingWindow = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, let closingWindow else { return }
+                self.tearDownSurfaceHost(for: ObjectIdentifier(closingWindow))
+            }
+        }
+    }
+
+    deinit {
+        if let windowCloseObserver {
+            NotificationCenter.default.removeObserver(windowCloseObserver)
+        }
+    }
 
     func registerBack(
         token: UUID,
@@ -87,6 +135,277 @@ final class MacSwipeNavigationRegistry {
                 return lhs.priority < rhs.priority
             }
             return lhs.sequence < rhs.sequence
+        }
+    }
+
+    // MARK: - Window-scoped swipe navigation surfaces (1 monitor + 1 session per NSWindow)
+
+    func registerSurface(
+        token: UUID,
+        view: MacSwipeNavigationSurfaceNSView,
+        for window: NSWindow
+    ) {
+        pruneDeadSurfaceHosts()
+        let key = ObjectIdentifier(window)
+        let host = surfaceHosts[key] ?? {
+            let created = WindowSurfaceHost(window: window)
+            surfaceHosts[key] = created
+            return created
+        }()
+        host.window = window
+        host.viewsByToken[token] = WeakSurfaceBox(view: view)
+        let shouldInstall = host.ledger.register(token: token)
+        if shouldInstall || host.monitor == nil {
+            installMonitor(for: host)
+        }
+    }
+
+    func unregisterSurface(token: UUID, from window: NSWindow?) {
+        if let window {
+            let key = ObjectIdentifier(window)
+            unregisterSurface(token: token, fromHostKey: key)
+            return
+        }
+        for key in Array(surfaceHosts.keys) {
+            unregisterSurface(token: token, fromHostKey: key)
+        }
+    }
+
+    func registeredSurfaceCount(for window: NSWindow) -> Int {
+        pruneDeadSurfaceHosts()
+        guard let host = surfaceHosts[ObjectIdentifier(window)] else { return 0 }
+        pruneDeadViews(in: host)
+        return host.ledger.count
+    }
+
+    func hasActiveMonitor(for window: NSWindow) -> Bool {
+        pruneDeadSurfaceHosts()
+        return surfaceHosts[ObjectIdentifier(window)]?.monitor != nil
+    }
+
+    func handle(
+        _ event: NSEvent,
+        in hostWindow: NSWindow,
+        fallbackSurface: MacSwipeNavigationSurfaceNSView
+    ) -> Bool {
+        let host = surfaceHost(for: hostWindow)
+        let surface = activeSurface(in: host, for: hostWindow) ?? fallbackSurface
+        return handleEvent(event, in: hostWindow, host: host, surface: surface)
+    }
+
+    func handleOtherMouseUp(
+        buttonNumber: Int,
+        in hostWindow: NSWindow,
+        fallbackSurface: MacSwipeNavigationSurfaceNSView
+    ) -> Bool {
+        let host = surfaceHost(for: hostWindow)
+        guard hostWindow.attachedSheet == nil else {
+            host.scrollSession.reset()
+            return false
+        }
+        guard let direction = MacNavigationPointerPolicy.direction(
+            forOtherMouseButtonNumber: buttonNumber
+        ) else {
+            return false
+        }
+        let surface = activeSurface(in: host, for: hostWindow) ?? fallbackSurface
+        return surface.performNavigation(direction, in: hostWindow)
+    }
+
+    func handleThreeFingerSwipe(
+        deltaX: Double,
+        isRTL: Bool,
+        in hostWindow: NSWindow,
+        fallbackSurface: MacSwipeNavigationSurfaceNSView
+    ) -> Bool {
+        let host = surfaceHost(for: hostWindow)
+        guard hostWindow.attachedSheet == nil else {
+            host.scrollSession.reset()
+            return false
+        }
+        guard let direction = MacNavigationPointerPolicy.direction(
+            forThreeFingerSwipeDeltaX: deltaX,
+            isRightToLeft: isRTL
+        ) else {
+            return false
+        }
+        let surface = activeSurface(in: host, for: hostWindow) ?? fallbackSurface
+        return surface.performNavigation(direction, in: hostWindow)
+    }
+
+    func handleScrollWheel(
+        phase: MacHorizontalSwipePhase,
+        deltaX: Double,
+        deltaY: Double,
+        isDirectionInverted: Bool,
+        isRTL: Bool,
+        locationInWindow: NSPoint,
+        in hostWindow: NSWindow,
+        fallbackSurface: MacSwipeNavigationSurfaceNSView
+    ) -> Bool {
+        let host = surfaceHost(for: hostWindow)
+        guard hostWindow.attachedSheet == nil else {
+            host.scrollSession.reset()
+            return false
+        }
+        let surface = activeSurface(in: host, for: hostWindow) ?? fallbackSurface
+        let direction = host.scrollSession.process(
+            phase: phase,
+            deltaX: deltaX,
+            deltaY: deltaY,
+            hasMomentum: false,
+            isDirectionInverted: isDirectionInverted,
+            isRTL: isRTL,
+            canGoBack: {
+                surface.isSwipeTrackingFromScrollEventsEnabled() && surface.canNavigate(.back, in: hostWindow)
+            },
+            canGoForward: {
+                surface.isSwipeTrackingFromScrollEventsEnabled() && surface.canNavigate(.forward, in: hostWindow)
+            },
+            targetEligibility: {
+                surface.scrollTargetEligibility(at: locationInWindow, in: hostWindow, isRTL: isRTL)
+            }
+        )
+        guard let direction else { return false }
+        return surface.performNavigation(direction, in: hostWindow)
+    }
+
+    private func surfaceHost(for window: NSWindow) -> WindowSurfaceHost {
+        let key = ObjectIdentifier(window)
+        if let existing = surfaceHosts[key] {
+            existing.window = window
+            return existing
+        }
+        let created = WindowSurfaceHost(window: window)
+        surfaceHosts[key] = created
+        return created
+    }
+
+    private func installMonitor(for host: WindowSurfaceHost) {
+        guard host.monitor == nil else { return }
+        let windowID = host.windowID
+        host.monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.scrollWheel, .swipe, .otherMouseUp]
+        ) { [weak self] event in
+            let box = MacGestureEventBox(event)
+            let consumed = MainActor.assumeIsolated {
+                guard let self, let host = self.surfaceHosts[windowID] else { return false }
+                return self.handleMonitorEvent(box.event, host: host)
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func handleMonitorEvent(_ event: NSEvent, host: WindowSurfaceHost) -> Bool {
+        guard let hostWindow = host.window else {
+            tearDownSurfaceHost(for: host.windowID)
+            return false
+        }
+        guard let surface = activeSurface(in: host, for: hostWindow) else {
+            tearDownSurfaceHost(for: host.windowID)
+            return false
+        }
+        return handleEvent(event, in: hostWindow, host: host, surface: surface)
+    }
+
+    private func handleEvent(
+        _ event: NSEvent,
+        in hostWindow: NSWindow,
+        host: WindowSurfaceHost,
+        surface: MacSwipeNavigationSurfaceNSView
+    ) -> Bool {
+        if hostWindow.attachedSheet != nil {
+            host.scrollSession.reset()
+            return false
+        }
+        guard event.window === hostWindow else {
+            return false
+        }
+        let isRTL = surface.userInterfaceLayoutDirection == .rightToLeft
+
+        switch event.type {
+        case .otherMouseUp:
+            return handleOtherMouseUp(
+                buttonNumber: event.buttonNumber,
+                in: hostWindow,
+                fallbackSurface: surface
+            )
+
+        case .swipe:
+            return handleThreeFingerSwipe(
+                deltaX: Double(event.deltaX),
+                isRTL: isRTL,
+                in: hostWindow,
+                fallbackSurface: surface
+            )
+
+        case .scrollWheel:
+            guard event.momentumPhase.isEmpty,
+                  event.hasPreciseScrollingDeltas,
+                  let phase = surface.mapPhase(event.phase) else {
+                return false
+            }
+            return handleScrollWheel(
+                phase: phase,
+                deltaX: Double(event.scrollingDeltaX),
+                deltaY: Double(event.scrollingDeltaY),
+                isDirectionInverted: event.isDirectionInvertedFromDevice,
+                isRTL: isRTL,
+                locationInWindow: event.locationInWindow,
+                in: hostWindow,
+                fallbackSurface: surface
+            )
+
+        default:
+            return false
+        }
+    }
+
+    private func activeSurface(
+        in host: WindowSurfaceHost,
+        for hostWindow: NSWindow
+    ) -> MacSwipeNavigationSurfaceNSView? {
+        pruneDeadViews(in: host)
+        guard let topToken = host.ledger.activeToken,
+              let view = host.viewsByToken[topToken]?.view,
+              view.window === hostWindow else {
+            return nil
+        }
+        return view
+    }
+
+    private func unregisterSurface(token: UUID, fromHostKey key: ObjectIdentifier) {
+        guard let host = surfaceHosts[key] else { return }
+        host.viewsByToken.removeValue(forKey: token)
+        let shouldTearDown = host.ledger.unregister(token: token)
+        pruneDeadViews(in: host)
+        if shouldTearDown || host.ledger.isEmpty {
+            tearDownSurfaceHost(for: key)
+        }
+    }
+
+    private func pruneDeadViews(in host: WindowSurfaceHost) {
+        for (token, box) in host.viewsByToken where box.view == nil {
+            host.viewsByToken.removeValue(forKey: token)
+            host.ledger.unregister(token: token)
+        }
+    }
+
+    private func pruneDeadSurfaceHosts() {
+        for (key, host) in surfaceHosts {
+            pruneDeadViews(in: host)
+            if host.window == nil || host.ledger.isEmpty {
+                tearDownSurfaceHost(for: key)
+            }
+        }
+    }
+
+    private func tearDownSurfaceHost(for key: ObjectIdentifier) {
+        guard let host = surfaceHosts.removeValue(forKey: key) else { return }
+        host.scrollSession.reset()
+        if let monitor = host.monitor {
+            NSEvent.removeMonitor(monitor)
+            host.monitor = nil
         }
     }
 }
@@ -420,19 +739,26 @@ final class MacSwipeNavigationSurfaceNSView: NSView {
     var isSwipeTrackingFromScrollEventsEnabled: () -> Bool = {
         NSEvent.isSwipeTrackingFromScrollEventsEnabled
     }
-    private var scrollSession = MacSwipeScrollGestureSession()
-    nonisolated(unsafe) private var monitor: Any?
-
-    deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-    }
+    private let surfaceToken = UUID()
+    private weak var registeredWindow: NSWindow?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
-            installMonitorIfNeeded()
+        if let window {
+            if let registeredWindow, registeredWindow !== window {
+                MacSwipeNavigationRegistry.shared.unregisterSurface(
+                    token: surfaceToken,
+                    from: registeredWindow
+                )
+            }
+            registeredWindow = window
+            MacSwipeNavigationRegistry.shared.registerSurface(
+                token: surfaceToken,
+                view: self,
+                for: window
+            )
         } else {
             removeMonitor()
         }
@@ -446,83 +772,28 @@ final class MacSwipeNavigationSurfaceNSView: NSView {
     }
 
     func removeMonitor() {
-        scrollSession.reset()
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-
-    private func installMonitorIfNeeded() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.scrollWheel, .swipe, .otherMouseUp]
-        ) { [weak self] event in
-            let box = MacGestureEventBox(event)
-            let consumed = MainActor.assumeIsolated {
-                self?.handle(box.event) ?? false
-            }
-            return consumed ? nil : event
-        }
+        MacSwipeNavigationRegistry.shared.unregisterSurface(
+            token: surfaceToken,
+            from: registeredWindow
+        )
+        registeredWindow = nil
     }
 
     func handle(_ event: NSEvent) -> Bool {
-        guard let hostWindow = window else {
-            scrollSession.reset()
-            return false
-        }
-        if hostWindow.attachedSheet != nil {
-            scrollSession.reset()
-            return false
-        }
-        guard event.window === hostWindow else {
-            return false
-        }
-        let isRTL = userInterfaceLayoutDirection == .rightToLeft
-
-        switch event.type {
-        case .otherMouseUp:
-            return handleOtherMouseUp(buttonNumber: event.buttonNumber, in: hostWindow)
-
-        case .swipe:
-            return handleThreeFingerSwipe(
-                deltaX: Double(event.deltaX),
-                isRTL: isRTL,
-                in: hostWindow
-            )
-
-        case .scrollWheel:
-            guard event.momentumPhase.isEmpty,
-                  event.hasPreciseScrollingDeltas,
-                  let phase = mapPhase(event.phase) else {
-                return false
-            }
-            return handleScrollWheel(
-                phase: phase,
-                deltaX: Double(event.scrollingDeltaX),
-                deltaY: Double(event.scrollingDeltaY),
-                isDirectionInverted: event.isDirectionInvertedFromDevice,
-                isRTL: isRTL,
-                locationInWindow: event.locationInWindow,
-                in: hostWindow
-            )
-
-        default:
-            return false
-        }
+        guard let hostWindow = window else { return false }
+        return MacSwipeNavigationRegistry.shared.handle(
+            event,
+            in: hostWindow,
+            fallbackSurface: self
+        )
     }
 
     func handleOtherMouseUp(buttonNumber: Int, in hostWindow: NSWindow) -> Bool {
-        guard hostWindow.attachedSheet == nil else {
-            scrollSession.reset()
-            return false
-        }
-        guard let direction = MacNavigationPointerPolicy.direction(
-            forOtherMouseButtonNumber: buttonNumber
-        ) else {
-            return false
-        }
-        return performNavigation(direction, in: hostWindow)
+        MacSwipeNavigationRegistry.shared.handleOtherMouseUp(
+            buttonNumber: buttonNumber,
+            in: hostWindow,
+            fallbackSurface: self
+        )
     }
 
     func handleThreeFingerSwipe(
@@ -530,17 +801,12 @@ final class MacSwipeNavigationSurfaceNSView: NSView {
         isRTL: Bool,
         in hostWindow: NSWindow
     ) -> Bool {
-        guard hostWindow.attachedSheet == nil else {
-            scrollSession.reset()
-            return false
-        }
-        guard let direction = MacNavigationPointerPolicy.direction(
-            forThreeFingerSwipeDeltaX: deltaX,
-            isRightToLeft: isRTL
-        ) else {
-            return false
-        }
-        return performNavigation(direction, in: hostWindow)
+        MacSwipeNavigationRegistry.shared.handleThreeFingerSwipe(
+            deltaX: deltaX,
+            isRTL: isRTL,
+            in: hostWindow,
+            fallbackSurface: self
+        )
     }
 
     func handleScrollWheel(
@@ -552,32 +818,19 @@ final class MacSwipeNavigationSurfaceNSView: NSView {
         locationInWindow: NSPoint,
         in hostWindow: NSWindow
     ) -> Bool {
-        guard hostWindow.attachedSheet == nil else {
-            scrollSession.reset()
-            return false
-        }
-        let direction = scrollSession.process(
+        MacSwipeNavigationRegistry.shared.handleScrollWheel(
             phase: phase,
             deltaX: deltaX,
             deltaY: deltaY,
-            hasMomentum: false,
             isDirectionInverted: isDirectionInverted,
             isRTL: isRTL,
-            canGoBack: { [self] in
-                isSwipeTrackingFromScrollEventsEnabled() && canNavigate(.back, in: hostWindow)
-            },
-            canGoForward: { [self] in
-                isSwipeTrackingFromScrollEventsEnabled() && canNavigate(.forward, in: hostWindow)
-            },
-            targetEligibility: { [self] in
-                scrollTargetEligibility(at: locationInWindow, in: hostWindow, isRTL: isRTL)
-            }
+            locationInWindow: locationInWindow,
+            in: hostWindow,
+            fallbackSurface: self
         )
-        guard let direction else { return false }
-        return performNavigation(direction, in: hostWindow)
     }
 
-    private func canNavigate(
+    func canNavigate(
         _ direction: MacHorizontalSwipeDirection,
         in hostWindow: NSWindow
     ) -> Bool {
@@ -593,7 +846,7 @@ final class MacSwipeNavigationSurfaceNSView: NSView {
         }
     }
 
-    private func performNavigation(
+    func performNavigation(
         _ direction: MacHorizontalSwipeDirection,
         in hostWindow: NSWindow
     ) -> Bool {
@@ -615,7 +868,7 @@ final class MacSwipeNavigationSurfaceNSView: NSView {
         return bounds.contains(localPoint)
     }
 
-    private func scrollTargetEligibility(
+    func scrollTargetEligibility(
         at locationInWindow: NSPoint,
         in hostWindow: NSWindow,
         isRTL: Bool
@@ -627,7 +880,7 @@ final class MacSwipeNavigationSurfaceNSView: NSView {
         return MacSwipeScrollTargetClassifier.eligibility(from: hitView, isRTL: isRTL)
     }
 
-    private func mapPhase(_ phase: NSEvent.Phase) -> MacHorizontalSwipePhase? {
+    func mapPhase(_ phase: NSEvent.Phase) -> MacHorizontalSwipePhase? {
         if phase.contains(.cancelled) { return .cancelled }
         if phase.contains(.ended) { return .ended }
         if phase.contains(.began) { return .began }

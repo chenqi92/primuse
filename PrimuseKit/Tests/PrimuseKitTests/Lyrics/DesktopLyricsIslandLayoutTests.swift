@@ -112,22 +112,68 @@ struct DesktopLyricsIslandLayoutTests {
         #expect(flat.restingSize.height == flat.compactHeight)
     }
 
-    @Test func notchedZonesSplitTopBandFromLyricStrip() {
+    @Test func notchedZonesSplitTopBandFromLyricStripAndDoNotHijackMenuBar() {
         let screen = Self.notchedScreen.frame
         let metrics = DesktopLyricsIslandMetrics.resolve(for: Self.notchedScreen)
-        let island = metrics.islandFrame(size: metrics.compactSize(textWidth: 300), on: screen)
+        let island = metrics.islandFrame(size: metrics.compactSize(textWidth: 500), on: screen)
+        #expect(island.width > metrics.compactMinWidth)
 
-        let wing = CGPoint(x: island.minX + 10, y: screen.maxY - 10)
+        // Inside the left wing (within compactMinWidth): triggers expansion.
+        let wing = CGPoint(x: screen.midX - metrics.compactMinWidth / 2 + 10, y: screen.maxY - 10)
         #expect(metrics.zone(of: wing, islandFrame: island, screenFrame: screen, expanded: false) == .trigger)
+
+        // In the top band outside compactMinWidth (over menu bar items beside wide lyrics): must be outside.
+        let menuBarLeft = CGPoint(x: island.minX + 10, y: screen.maxY - 10)
+        let menuBarRight = CGPoint(x: island.maxX - 10, y: screen.maxY - 10)
+        #expect(metrics.zone(of: menuBarLeft, islandFrame: island, screenFrame: screen, expanded: false) == .outside)
+        #expect(metrics.zone(of: menuBarRight, islandFrame: island, screenFrame: screen, expanded: false) == .outside)
 
         let topEdge = CGPoint(x: screen.midX, y: screen.maxY)
         #expect(metrics.zone(of: topEdge, islandFrame: island, screenFrame: screen, expanded: false) == .trigger)
 
-        let strip = CGPoint(x: screen.midX, y: screen.maxY - 45)
-        #expect(metrics.zone(of: strip, islandFrame: island, screenFrame: screen, expanded: false) == .peek)
+        // Wide lyric strip below topBand stays peek across its full width.
+        let stripCenter = CGPoint(x: screen.midX, y: screen.maxY - 45)
+        let stripLeftEdge = CGPoint(x: island.minX + 10, y: screen.maxY - 45)
+        #expect(metrics.zone(of: stripCenter, islandFrame: island, screenFrame: screen, expanded: false) == .peek)
+        #expect(metrics.zone(of: stripLeftEdge, islandFrame: island, screenFrame: screen, expanded: false) == .peek)
 
         let below = CGPoint(x: screen.midX, y: screen.maxY - 90)
         #expect(metrics.zone(of: below, islandFrame: island, screenFrame: screen, expanded: false) == .outside)
+    }
+
+    @Test func nonAlwaysOnTopAnchorsBelowMenuBarOnFlatAndNotchedScreens() {
+        let flatMetrics = DesktopLyricsIslandMetrics.resolve(for: Self.flatScreen, alwaysOnTop: false)
+        #expect(!flatMetrics.hasNotch)
+        #expect(flatMetrics.topAnchorOffset == 25)
+        let flatPanel = flatMetrics.panelFrame(on: Self.flatScreen.frame)
+        #expect(flatPanel.maxY == Self.flatScreen.visibleFrame.maxY)
+        let flatIsland = flatMetrics.islandFrame(size: flatMetrics.compactSize(textWidth: 200), on: Self.flatScreen.frame)
+        #expect(flatIsland.maxY == Self.flatScreen.visibleFrame.maxY)
+        // Pointer inside the menu bar above the anchored pill is outside; pointer on the pill triggers.
+        let inMenuBar = CGPoint(x: Self.flatScreen.frame.midX, y: Self.flatScreen.frame.maxY - 10)
+        let onPill = CGPoint(x: Self.flatScreen.frame.midX, y: Self.flatScreen.visibleFrame.maxY - 12)
+        #expect(flatMetrics.zone(of: inMenuBar, islandFrame: flatIsland, screenFrame: Self.flatScreen.frame, expanded: false) == .outside)
+        #expect(flatMetrics.zone(of: onPill, islandFrame: flatIsland, screenFrame: Self.flatScreen.frame, expanded: false) == .trigger)
+
+        let notchedMetrics = DesktopLyricsIslandMetrics.resolve(for: Self.notchedScreen, alwaysOnTop: false)
+        #expect(!notchedMetrics.hasNotch)
+        #expect(notchedMetrics.topAnchorOffset == 32)
+        let notchedPanel = notchedMetrics.panelFrame(on: Self.notchedScreen.frame)
+        #expect(notchedPanel.maxY == Self.notchedScreen.visibleFrame.maxY)
+        let notchedIsland = notchedMetrics.islandFrame(size: notchedMetrics.compactSize(textWidth: 200), on: Self.notchedScreen.frame)
+        #expect(notchedIsland.maxY == Self.notchedScreen.visibleFrame.maxY)
+        #expect(notchedMetrics.zone(
+            of: CGPoint(x: Self.notchedScreen.frame.midX, y: Self.notchedScreen.frame.maxY - 10),
+            islandFrame: notchedIsland,
+            screenFrame: Self.notchedScreen.frame,
+            expanded: false
+        ) == .outside)
+        #expect(notchedMetrics.zone(
+            of: CGPoint(x: Self.notchedScreen.frame.midX, y: Self.notchedScreen.visibleFrame.maxY - 12),
+            islandFrame: notchedIsland,
+            screenFrame: Self.notchedScreen.frame,
+            expanded: false
+        ) == .trigger)
     }
 
     @Test func notchStaysReachableWhileTheIslandIsTucked() {

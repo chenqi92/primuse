@@ -2060,6 +2060,7 @@
 "local_reference_source_name_format" = "Referências Locais (%d)";
 "lock_desktop_lyrics" = "Bloquear letras na mesa";
 "desktop_lyrics_click_through" = "Permitir cliques através das letras na mesa";
+"desktop_lyrics_click_through_hint" = "Cliques através ativados · Desative no menu Visualizar ou na barra de menus";
 "lock_screen_lyrics" = "Letras na tela bloqueada";
 "lock_screen_lyrics_desc" = "Use a linha sincronizada atual como título no painel de reprodução do sistema. A Central de Controle, o Bluetooth e as telas do carro também podem exibi-la. Só aparece a letra sincronizada que você vê no player do Primuse. O Apple Music não compartilha letras com outros apps, então adicione a letra dessas músicas primeiro.";
 "lock_screen_controls_section" = "Tela Bloqueada e Central de Controle";

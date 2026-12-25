@@ -677,6 +677,7 @@
 "baidu_snapshot_deep_scan_required" = "Інкрементальне сканування виявило забагато змін, тому медіатеку не оновлено. Відкрийте застосунок і виберіть «Повне сканування».";
 "lock_desktop_lyrics" = "Заблокувати тексти пісень на робочому столі";
 "desktop_lyrics_click_through" = "Пропускати клацання крізь текст пісні на робочому столі";
+"desktop_lyrics_click_through_hint" = "Пропуск клацань увімкнено · Вимкніть у меню «Вигляд» або в рядку меню";
 "notify_scrape_missing_done_title" = "Пошук відсутніх метаданих завершено";
 "yearly_personality_efnm_name" = "Нічний бродяга";
 "scraper_review_requests" = "Запити";

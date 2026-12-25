@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import Observation
 import PrimuseKit
@@ -18,11 +19,13 @@ final class MacKeyboardShortcutStore {
     }
     var isEditingText: Bool
     var isEligibleWindow: Bool
+    var allowsAppLevelWindowShortcuts: Bool
     @ObservationIgnored var onRecordingStateChanged: (@MainActor (Bool) -> Void)?
     /// 全局快捷键(`MacGlobalHotKeyController`)那边是不是正在录制;见 `isRecordingShortcut`。
     @ObservationIgnored private let isRecordingGlobalHotKey: @MainActor () -> Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let acceptsWindow: @MainActor (NSWindow?) -> Bool
+    @ObservationIgnored private let acceptsAppLevelWindow: @MainActor (NSWindow?) -> Bool
     @ObservationIgnored private var lastNonZeroVolume: Float
     @ObservationIgnored private weak var observedKeyWindow: NSWindow?
     @ObservationIgnored nonisolated(unsafe) private var keyWindowObservation: NSKeyValueObservation?
@@ -33,11 +36,13 @@ final class MacKeyboardShortcutStore {
         defaults: UserDefaults = .standard,
         observesWindowContext: Bool = true,
         acceptsWindow: @escaping @MainActor (NSWindow?) -> Bool = PrimuseAppDelegate.acceptsKeyboardShortcut(in:),
+        acceptsAppLevelWindow: @escaping @MainActor (NSWindow?) -> Bool = PrimuseAppDelegate.acceptsAppLevelWindowShortcut(in:),
         onRecordingStateChanged: (@MainActor (Bool) -> Void)? = nil,
         isRecordingGlobalHotKey: @escaping @MainActor () -> Bool = { false }
     ) {
         self.defaults = defaults
         self.acceptsWindow = acceptsWindow
+        self.acceptsAppLevelWindow = acceptsAppLevelWindow
         self.onRecordingStateChanged = onRecordingStateChanged
         self.isRecordingGlobalHotKey = isRecordingGlobalHotKey
         self.shortcuts = MacKeyboardShortcutPolicy.decode(
@@ -46,6 +51,7 @@ final class MacKeyboardShortcutStore {
         self.recordingAction = nil
         self.isEditingText = false
         self.isEligibleWindow = true
+        self.allowsAppLevelWindowShortcuts = false
         self.lastNonZeroVolume = 0.5
         self.observedKeyWindow = nil
         self.keyWindowObservation = nil
@@ -85,26 +91,56 @@ extension MacKeyboardShortcutStore {
     }
 
     var suspendsMenuKeyEquivalents: Bool {
-        recordingAction != nil || isEditingText || !isEligibleWindow
+        isRecordingShortcut || isEditingText || !isEligibleWindow
     }
 
     func shortcut(for action: MacKeyboardShortcutAction) -> MacKeyboardShortcut? {
         shortcuts[action]
     }
 
+    static func allowsDuringTextEditing(
+        action: MacKeyboardShortcutAction,
+        shortcut: MacKeyboardShortcut,
+        isEligibleWindow: Bool,
+        isRecordingShortcut: Bool
+    ) -> Bool {
+        guard action == .toggleFullScreenPlayer,
+              isEligibleWindow,
+              !isRecordingShortcut else {
+            return false
+        }
+        return (shortcut.modifiers & MacKeyboardShortcut.commandModifier) != 0
+    }
+
     func menuKeyboardShortcut(for action: MacKeyboardShortcutAction) -> KeyboardShortcut? {
-        guard !suspendsMenuKeyEquivalents else { return nil }
-        return shortcuts[action]?.swiftUIMenuShortcut
+        guard let shortcut = shortcuts[action] else { return nil }
+        guard MacKeyboardShortcutPolicy.shouldHandleAction(
+            action,
+            shortcut: shortcut,
+            isEditingText: isEditingText,
+            isEligibleWindow: isEligibleWindow,
+            allowsAppLevelWindowShortcuts: allowsAppLevelWindowShortcuts,
+            isRecordingShortcut: isRecordingShortcut
+        ) || Self.allowsDuringTextEditing(
+            action: action,
+            shortcut: shortcut,
+            isEligibleWindow: isEligibleWindow,
+            isRecordingShortcut: isRecordingShortcut
+        ) else {
+            return nil
+        }
+        return shortcut.swiftUIMenuShortcut
     }
 
     func menuToggleBinding(
+        action: MacKeyboardShortcutAction? = nil,
         get: @escaping @MainActor () -> Bool,
         set: @escaping @MainActor (Bool) -> Void
     ) -> Binding<Bool> {
         Binding(
             get: get,
             set: { value in
-                guard PrimuseAppDelegate.canHandleMenuKeyEquivalent() else { return }
+                guard PrimuseAppDelegate.canHandleMenuKeyEquivalent(for: action) else { return }
                 set(value)
             }
         )
@@ -138,6 +174,7 @@ extension MacKeyboardShortcutStore {
     }
 
     func reloadFromDefaults() {
+        recordingAction = nil
         let decoded = MacKeyboardShortcutPolicy.decode(
             defaults.data(forKey: MacKeyboardShortcutPolicy.storageKey)
         )
@@ -189,6 +226,10 @@ extension MacKeyboardShortcutStore {
         let eligible = acceptsWindow(window)
         if isEligibleWindow != eligible {
             isEligibleWindow = eligible
+        }
+        let allowsAppLevel = acceptsAppLevelWindow(window)
+        if allowsAppLevelWindowShortcuts != allowsAppLevel {
+            allowsAppLevelWindowShortcuts = allowsAppLevel
         }
     }
 
@@ -248,6 +289,7 @@ extension MacKeyboardShortcutStore {
                         if let sheetHost = notifiedWindow,
                            sheetHost === (self.observedKeyWindow ?? NSApp?.keyWindow) {
                             self.isEligibleWindow = false
+                            self.allowsAppLevelWindowShortcuts = false
                         }
                     case NSWindow.didEndSheetNotification:
                         self.observeKeyWindow(NSApp?.keyWindow)
@@ -306,11 +348,94 @@ extension MacKeyboardShortcut {
         if flags.contains(.option) { modifiers |= optionModifier }
         if flags.contains(.control) { modifiers |= controlModifier }
         if flags.contains(.shift) { modifiers |= shiftModifier }
+        let keyEquivalent = normalizedKeyEquivalent(
+            raw: event.charactersIgnoringModifiers,
+            keyCode: event.keyCode,
+            hasShift: flags.contains(.shift)
+        )
         return MacKeyboardShortcut(
             keyCode: event.keyCode,
             modifiers: modifiers,
-            keyEquivalent: event.charactersIgnoringModifiers
+            keyEquivalent: keyEquivalent
         )
+    }
+
+    /// `NSEvent.charactersIgnoringModifiers` still applies Shift on non-letter keys
+    /// (e.g. Shift+3 reports "#" on US QWERTY). Restore the base unshifted character
+    /// via `UCKeyTranslate` (or physical keyCode fallback) so reserved checks and
+    /// stored key equivalents stay canonical.
+    static func normalizedKeyEquivalent(
+        raw: String?,
+        keyCode: UInt16,
+        hasShift: Bool,
+        translateUnshifted: (UInt16) -> String? = {
+            unshiftedCharacterFromCurrentLayout(for: $0) ?? fallbackUnshiftedKeyEquivalent(for: $0)
+        }
+    ) -> String? {
+        guard hasShift, needsUnshiftedKeyEquivalent(raw) else { return raw }
+        if let base = translateUnshifted(keyCode), !base.isEmpty {
+            return base
+        }
+        return raw
+    }
+
+    private static func needsUnshiftedKeyEquivalent(_ raw: String?) -> Bool {
+        guard let raw, !raw.isEmpty else { return true }
+        if raw == "\u{19}" { return true }
+        if raw == " " || raw == "\t" || raw == "\r" || raw == "\u{7F}" { return false }
+        if raw.unicodeScalars.allSatisfy({ (0xF700...0xF8FF).contains($0.value) }) { return false }
+        if raw.count == 1, let first = raw.first,
+           first.isLetter || (first.isASCII && first.isNumber) {
+            return false
+        }
+        return true
+    }
+
+    private static func unshiftedCharacterFromCurrentLayout(for keyCode: UInt16) -> String? {
+        func layoutData(from source: TISInputSource?) -> CFData? {
+            guard let source,
+                  let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
+                return nil
+            }
+            return Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+        }
+
+        let currentSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+        let asciiSource = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()
+        guard let cfData = layoutData(from: currentSource) ?? layoutData(from: asciiSource),
+              let bytePtr = CFDataGetBytePtr(cfData) else {
+            return nil
+        }
+        let layoutPtr = UnsafeRawPointer(bytePtr).assumingMemoryBound(to: UCKeyboardLayout.self)
+        var deadKeyState: UInt32 = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        var actualLength = 0
+        let status = UCKeyTranslate(
+            layoutPtr,
+            keyCode,
+            UInt16(kUCKeyActionDown),
+            0,
+            UInt32(LMGetKbdType()),
+            OptionBits(kUCKeyTranslateNoDeadKeysBit),
+            &deadKeyState,
+            chars.count,
+            &actualLength,
+            &chars
+        )
+        guard status == noErr, actualLength > 0 else { return nil }
+        let string = String(utf16CodeUnits: chars, count: actualLength)
+        guard string.count == 1 else { return nil }
+        return string
+    }
+
+    private static func fallbackUnshiftedKeyEquivalent(for keyCode: UInt16) -> String? {
+        let map: [UInt16: String] = [
+            18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5",
+            24: "=", 25: "9", 26: "7", 27: "-", 28: "8", 29: "0",
+            30: "]", 33: "[", 39: "'", 41: ";", 42: "\\", 43: ",",
+            44: "/", 47: ".", 48: "\t", 50: "`",
+        ]
+        return map[keyCode]
     }
 
     var displayString: String {

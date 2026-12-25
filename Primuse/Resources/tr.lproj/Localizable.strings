@@ -677,6 +677,7 @@
 "baidu_snapshot_deep_scan_required" = "Artımlı taramada çok fazla değişiklik bulunduğu için arşiv güncellenmedi. Uygulama ön plandayken “Tam tarama” seçeneğini çalıştırın.";
 "lock_desktop_lyrics" = "Masaüstü şarkı sözlerini kilitle";
 "desktop_lyrics_click_through" = "Tıklamaları masaüstü şarkı sözlerinin altına ilet";
+"desktop_lyrics_click_through_hint" = "Altına tıklama etkin · Görünüm menüsünden veya menü çubuğundan kapatın";
 "notify_scrape_missing_done_title" = "Eksik üst verilerin alınması tamamlandı";
 "yearly_personality_efnm_name" = "Gece Drifteri";
 "scraper_review_requests" = "İstekler";

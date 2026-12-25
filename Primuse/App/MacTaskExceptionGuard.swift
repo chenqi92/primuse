@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Darwin
+import os
 import OSLog
 import PrimuseKit
 
@@ -171,7 +172,7 @@ enum MacLaunchDiagnostics {
     private static let healthyAfter: TimeInterval = 8
     private static let tick: TimeInterval = 2
 
-    private struct Sentinel: Codable {
+    struct Sentinel: Codable, Equatable {
         var version: String
         var build: String
         var system: String
@@ -182,6 +183,7 @@ enum MacLaunchDiagnostics {
     }
 
     @MainActor private static var heartbeat: Task<Void, Never>?
+    private static let launchStartedAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
 
     /// 测试进程（XCTest 拉起来的宿主 app）不参与：不弹上次的中止，也不读写哨兵 ——
     /// 盘上那份是正式启动留下的，留给下一次正式启动来报。
@@ -200,15 +202,8 @@ enum MacLaunchDiagnostics {
         }
 
         let now = Date()
-        writeSentinel(Sentinel(
-            version: bundleValue("CFBundleShortVersionString"),
-            build: bundleValue("CFBundleVersion"),
-            system: ProcessInfo.processInfo.operatingSystemVersionString,
-            architecture: currentArchitecture,
-            startedAt: now,
-            lastSeenAt: now,
-            exceptionReport: nil
-        ))
+        launchStartedAt.withLock { $0 = now }
+        writeSentinel(makeCurrentSentinel(now: now))
 
         // 正常退出也要销哨兵，否则启动后立刻手动退出会被记成一次中止。
         _ = NotificationCenter.default.addObserver(
@@ -232,11 +227,18 @@ enum MacLaunchDiagnostics {
     }
 
     /// 异常防护要终止进程前调：把说明并进哨兵，下次启动才有东西可报。
+    /// 启动 8 秒后心跳已销掉哨兵，此时按当前版本与系统环境新建一份哨兵落盘。
     nonisolated static func recordFatalReport(_ report: String) {
-        guard !isTestProcess, var sentinel = loadSentinel() else { return }
+        guard !isTestProcess else { return }
+        recordFatalReport(report, at: sentinelURL)
+    }
+
+    nonisolated static func recordFatalReport(_ report: String, at url: URL?, now: Date = Date()) {
+        guard let url else { return }
+        var sentinel = loadSentinel(from: url) ?? makeCurrentSentinel(now: now)
         sentinel.exceptionReport = report
-        sentinel.lastSeenAt = Date()
-        writeSentinel(sentinel)
+        sentinel.lastSeenAt = now
+        writeSentinel(sentinel, to: url)
     }
 
     // MARK: 展示
@@ -305,8 +307,26 @@ enum MacLaunchDiagnostics {
         return directory.appendingPathComponent("mac-launch.json", isDirectory: false)
     }
 
+    nonisolated static func makeCurrentSentinel(now: Date = Date()) -> Sentinel {
+        let startedAt = launchStartedAt.withLock { $0 } ?? now
+        return Sentinel(
+            version: bundleValue("CFBundleShortVersionString"),
+            build: bundleValue("CFBundleVersion"),
+            system: ProcessInfo.processInfo.operatingSystemVersionString,
+            architecture: currentArchitecture,
+            startedAt: startedAt,
+            lastSeenAt: now,
+            exceptionReport: nil
+        )
+    }
+
     private static func loadSentinel() -> Sentinel? {
-        guard let url = sentinelURL, let data = try? Data(contentsOf: url) else { return nil }
+        guard let url = sentinelURL else { return nil }
+        return loadSentinel(from: url)
+    }
+
+    nonisolated static func loadSentinel(from url: URL) -> Sentinel? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(Sentinel.self, from: data)
@@ -314,6 +334,10 @@ enum MacLaunchDiagnostics {
 
     private static func writeSentinel(_ sentinel: Sentinel) {
         guard let url = sentinelURL else { return }
+        writeSentinel(sentinel, to: url)
+    }
+
+    nonisolated static func writeSentinel(_ sentinel: Sentinel, to url: URL) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(sentinel) else { return }

@@ -55,9 +55,6 @@ final class MacRouteSwitch {
     var navigationID = UUID()
     /// 旧页已藏起来、新页还没建。
     var isSwitching = false
-    /// 排着等第二步的那一页。
-    @ObservationIgnored var pending: MacRoute?
-    @ObservationIgnored var pendingRecordsHistory = true
     @ObservationIgnored var backStack: [MacRoute] = []
     @ObservationIgnored var forwardStack: [MacRoute] = []
     @ObservationIgnored private var detailBackHandlers: [DetailBackHandler] = []
@@ -83,6 +80,29 @@ extension MacRouteSwitch {
         let highlight = MacRouteRowHighlight(isSelected: key == requestedKey)
         rowHighlights[key] = highlight
         return highlight
+    }
+
+    func hasRowHighlight(for route: MacRoute) -> Bool {
+        rowHighlights[route.stableID] != nil
+    }
+
+    func removeRowHighlight(for route: MacRoute) {
+        rowHighlights.removeValue(forKey: route.stableID)
+    }
+
+    func pruneSourceRowHighlights(validSourceIDs: Set<String>) {
+        let validKeys = Set(validSourceIDs.map { MacRoute.source($0).stableID })
+        for key in rowHighlights.keys where key.hasPrefix("source-") && !validKeys.contains(key) {
+            rowHighlights.removeValue(forKey: key)
+        }
+        backStack.removeAll {
+            if case .source(let id) = $0 { return !validSourceIDs.contains(id) }
+            return false
+        }
+        forwardStack.removeAll {
+            if case .source(let id) = $0 { return !validSourceIDs.contains(id) }
+            return false
+        }
     }
 
     private func updateRowHighlights() {
@@ -258,17 +278,27 @@ struct MacSidebarInstantPressOverlay: NSViewRepresentable {
         private var lastHandledEventNumber: Int?
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            guard bounds.contains(point),
-                  let event = NSApp.currentEvent,
+            _ = handleHitTest(pointInSuperview: point, event: NSApp?.currentEvent)
+            return nil
+        }
+
+        @discardableResult
+        func handleHitTest(pointInSuperview point: NSPoint, event: NSEvent?) -> Bool {
+            let localPoint = superview.map { convert(point, from: $0) } ?? point
+            guard bounds.contains(localPoint),
+                  let event,
                   event.type == .leftMouseDown,
                   !event.modifierFlags.contains(.control) else {
-                return nil
+                return false
             }
-            if lastHandledEventNumber != event.eventNumber {
-                lastHandledEventNumber = event.eventNumber
+            guard lastHandledEventNumber != event.eventNumber else {
+                return false
+            }
+            lastHandledEventNumber = event.eventNumber
+            MainActor.assumeIsolated {
                 onPress?()
             }
-            return nil
+            return true
         }
     }
 }
@@ -310,7 +340,7 @@ final class MacHomePerformanceDiagnostics {
     private let now: () -> TimeInterval
     private let emit: (String) -> Void
     private let applicationIsActive: () -> Bool
-    private var observer: CFRunLoopObserver?
+    nonisolated(unsafe) private var observer: CFRunLoopObserver?
     private var context: (() -> String)?
     private var visible = false
     private var active = false
@@ -340,6 +370,12 @@ final class MacHomePerformanceDiagnostics {
         self.now = now
         self.applicationIsActive = applicationIsActive
         self.emit = emit
+    }
+
+    deinit {
+        if let observer {
+            CFRunLoopObserverInvalidate(observer)
+        }
     }
 
     var isMonitoring: Bool { observer != nil }
@@ -718,5 +754,7 @@ extension Notification.Name {
     static let primuseToggleRecommendationsPanel = Notification.Name("primuse.mac.toggleRecommendations")
     /// 菜单栏打开听歌统计。
     static let primuseOpenListeningStats = Notification.Name("primuse.mac.openListeningStats")
+    /// 菜单栏「显示 → 切换侧栏」。
+    static let primuseToggleSidebar = Notification.Name("primuse.mac.toggleSidebar")
 }
 #endif

@@ -213,4 +213,54 @@ struct MacTrackpadGesturePolicyTests {
         #expect(MacTitleBarDoubleClickAction.resolved(preferenceValue: "Fill") == .zoom)
         #expect(MacTitleBarDoubleClickAction.resolved(preferenceValue: nil) == .zoom)
     }
+
+    @Test("Window swipe surface ledger ref-counts single monitor lifecycle and tracks stack top")
+    func windowSwipeSurfaceLedgerRefCounting() {
+        var ledger = MacWindowSwipeSurfaceLedger()
+        let page1 = UUID()
+        let page2 = UUID()
+        let page3 = UUID()
+
+        #expect(ledger.isEmpty)
+        #expect(ledger.activeToken == nil)
+
+        // 0 -> 1 installs monitor once.
+        let installedFirst = ledger.register(token: page1)
+        #expect(installedFirst)
+        #expect(ledger.count == 1)
+        #expect(ledger.activeToken == page1)
+
+        // Duplicate register does not re-install or change count.
+        let installedDuplicate = ledger.register(token: page1)
+        #expect(!installedDuplicate)
+        #expect(ledger.count == 1)
+
+        // Stacked sheet pages increment ref count without installing additional monitors.
+        let installedSecond = ledger.register(token: page2)
+        let installedThird = ledger.register(token: page3)
+        #expect(!installedSecond)
+        #expect(!installedThird)
+        #expect(ledger.count == 3)
+        #expect(ledger.activeToken == page3)
+
+        // Popping top page keeps monitor alive and reveals page2 as stack top.
+        let tornDownAfterPage3 = ledger.unregister(token: page3)
+        #expect(!tornDownAfterPage3)
+        #expect(ledger.count == 2)
+        #expect(ledger.activeToken == page2)
+
+        // Out-of-order unregister still leaves page2 on top until it pops.
+        let tornDownAfterPage1 = ledger.unregister(token: page1)
+        #expect(!tornDownAfterPage1)
+        #expect(ledger.count == 1)
+        #expect(ledger.activeToken == page2)
+
+        // 1 -> 0 tears down the single monitor.
+        let tornDownAfterPage2 = ledger.unregister(token: page2)
+        #expect(tornDownAfterPage2)
+        #expect(ledger.isEmpty)
+        #expect(ledger.activeToken == nil)
+        let tornDownAgain = ledger.unregister(token: page2)
+        #expect(!tornDownAgain)
+    }
 }

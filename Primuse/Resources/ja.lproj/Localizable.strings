@@ -2025,6 +2025,7 @@
 "playback_bar_show" = "再生バーを表示";
 "lock_desktop_lyrics" = "デスクトップ歌詞をロック";
 "desktop_lyrics_click_through" = "デスクトップ歌詞の背後をクリック可能にする";
+"desktop_lyrics_click_through_hint" = "クリック透過をオンにしました · 「表示」メニューまたはメニューバーからオフにできます";
 "toggle_desktop_lyrics_lock" = "デスクトップ歌詞をロック／ロック解除";
 "desktop_lyrics_locked" = "デスクトップ歌詞をロックしました";
 "desktop_lyrics_unlocked" = "デスクトップ歌詞のロックを解除しました";

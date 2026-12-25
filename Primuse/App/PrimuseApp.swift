@@ -416,15 +416,7 @@ private enum MacScreenshotWindowPreset {
 
     @MainActor
     private static func isMainAppWindow(_ window: NSWindow) -> Bool {
-        !(window is NSPanel) &&
-        window.canBecomeMain &&
-        !window.styleMask.contains(.utilityWindow) &&
-        window.frameAutosaveName != "PrimuseMiniPlayer" &&
-        window.frameAutosaveName != "PrimuseDesktopLyrics_v2" &&
-        window.frameAutosaveName != "PrimuseSettings" &&
-        window.frameAutosaveName != "PrimuseScrapeOptions" &&
-        window.frameAutosaveName != "PrimuseUpdateCheck" &&
-        window.frameAutosaveName != "PrimuseDiagnostics"
+        MainWindowIdentity.isMainAppWindow(window)
     }
 
     @MainActor
@@ -473,9 +465,9 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     /// 不是具体类),导致从 SwiftUI view 里调 AppDelegate 上的方法静默失效。
     /// 用一个 weak shared 引用绕开这个坑,SwiftUI 视图直接拿。
     @MainActor static weak var shared: PrimuseAppDelegate?
-    @MainActor private var menuBar: MacMenuBarController?
+    @MainActor var menuBar: MacMenuBarController?
     @MainActor private(set) var desktopLyrics: DesktopLyricsWindowController?
-    @MainActor private var miniPlayer: MiniPlayerWindowController?
+    @MainActor private(set) var miniPlayer: MiniPlayerWindowController?
     @MainActor private var keyboardShortcutMonitor: Any?
 
     func application(_ application: NSApplication,
@@ -484,6 +476,7 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        Self.shared = self
         NotificationResponseRouter.install()
         MacTaskExceptionGuard.install()
         MacLazyStackAccessibilityGuard.install()
@@ -595,22 +588,13 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     func toggleFullScreenPlayer() {
         menuBar?.closePopover()
         guard let window = mainAppWindow() else {
+            MacMainWindowCommandQueue.shared.enqueueToggleFullScreenPlayer()
+            NSApp.activate(ignoringOtherApps: true)
             MainWindowOpener.openMainWindow()
-            Task { @MainActor [weak self] in
-                for _ in 0..<20 {
-                    try? await Task.sleep(for: .milliseconds(50))
-                    guard let self else { return }
-                    if self.mainAppWindow() != nil {
-                        // 窗口刚建好,等里面的界面接上(拿到宿主窗口)再投,不然请求没人接。
-                        try? await Task.sleep(for: .milliseconds(150))
-                        self.toggleFullScreenPlayer()
-                        return
-                    }
-                }
-            }
             return
         }
         NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         // SwiftUI 的 WindowGroup 默认 collectionBehavior 不带
         // .fullScreenPrimary,导致 toggleFullScreen 静默无效。先补上。
@@ -645,16 +629,31 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                     return input
                 }
                 let shortcutStore = MacKeyboardShortcutStore.shared
-                guard MacKeyboardShortcutPolicy.shouldHandleEvent(
-                    isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
-                    isEligibleWindow: Self.acceptsKeyboardShortcut(in: window),
-                    isRecordingShortcut: shortcutStore.isRecordingShortcut
-                ) else { return input }
+                let isEditingText = MacKeyboardShortcutStore.isEditingText(in: window)
+                let isRecording = shortcutStore.isRecordingShortcut
+                let isEligibleWindow = Self.acceptsKeyboardShortcut(in: window)
+                let allowsAppLevel = Self.acceptsAppLevelWindowShortcut(in: window)
+                guard !isRecording, isEligibleWindow || allowsAppLevel else {
+                    return input
+                }
                 let shortcut = MacKeyboardShortcut.appKitShortcut(from: event)
                 if let action = MacKeyboardShortcutPolicy.action(
                     matching: shortcut,
                     in: shortcutStore.shortcuts
                 ) {
+                    guard MacKeyboardShortcutPolicy.shouldHandleAction(
+                        action,
+                        shortcut: shortcut,
+                        isEditingText: isEditingText,
+                        isEligibleWindow: isEligibleWindow,
+                        allowsAppLevelWindowShortcuts: allowsAppLevel,
+                        isRecordingShortcut: isRecording
+                    ) || MacKeyboardShortcutStore.allowsDuringTextEditing(
+                        action: action,
+                        shortcut: shortcut,
+                        isEligibleWindow: isEligibleWindow,
+                        isRecordingShortcut: isRecording
+                    ) else { return input }
                     if MacKeyboardShortcutPolicy.shouldPerform(
                         action: action,
                         isRepeat: event.isARepeat
@@ -663,7 +662,9 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
                     }
                     return nil
                 }
-                if let sidebarIndex = MacSidebarShortcutPolicy.destinationIndex(
+                guard !isEditingText else { return input }
+                if isEligibleWindow,
+                   let sidebarIndex = MacSidebarShortcutPolicy.destinationIndex(
                     for: shortcut,
                     customShortcuts: shortcutStore.shortcuts
                 ) {
@@ -753,41 +754,18 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func seekCurrentTrack(by delta: TimeInterval) {
-        let player = AppServices.shared.playerService
-        guard player.duration > 0 else { return }
-        let target = min(player.duration, max(0, player.interpolatedTime() + delta))
-        player.seek(to: target)
-    }
-
-    @MainActor
-    private func toggleLikeForCurrentSong() {
-        let services = AppServices.shared
-        let player = services.playerService
-        guard let song = player.currentSong, !player.isLiveRadio else { return }
-        if PodcastPlaybackSong.isEpisode(song) {
-            player.toggleLikeForCurrentPodcastEpisode()
-            return
-        }
-        let liked = NowPlayingLibraryActions.isLiked(song, library: services.musicLibrary)
-        Task {
-            _ = await NowPlayingLibraryActions().perform(.like(!liked), song: song, library: services.musicLibrary)
-        }
-    }
-
-    @MainActor
-    private func postToMainWindow(_ name: Notification.Name) {
+    func postToMainWindow(_ name: Notification.Name, object: Any? = nil) {
+        menuBar?.closePopover()
         if let window = mainAppWindow() {
             NSApp.activate(ignoringOtherApps: true)
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
-            NotificationCenter.default.post(name: name, object: nil)
+            MacMainWindowCommandQueue.shared.dispatchOrEnqueue(name: name, object: object, for: window)
             return
         }
+        MacMainWindowCommandQueue.shared.enqueue(name: name, object: object)
+        NSApp.activate(ignoringOtherApps: true)
         MainWindowOpener.openMainWindow()
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(100))
-            NotificationCenter.default.post(name: name, object: nil)
-        }
     }
 
     @MainActor
@@ -795,43 +773,11 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         postToMainWindow(.primuseFocusSearch)
     }
 
-    @MainActor
-    func performMenuKeyboardShortcut(_ action: MacKeyboardShortcutAction) {
-        let window = NSApp?.currentEvent?.window ?? NSApp?.keyWindow
-        guard Self.canHandleMenuKeyEquivalent(in: window) else { return }
-        performKeyboardShortcut(action)
-    }
-
-    @MainActor
-    static func canHandleMenuKeyEquivalent(in window: NSWindow? = NSApp?.keyWindow) -> Bool {
-        guard NSApp?.currentEvent?.type == .keyDown else { return true }
-        let shortcutStore = MacKeyboardShortcutStore.shared
-        return MacKeyboardShortcutPolicy.shouldHandleEvent(
-            isEditingText: MacKeyboardShortcutStore.isEditingText(in: window),
-            isEligibleWindow: acceptsKeyboardShortcut(in: window),
-            isRecordingShortcut: shortcutStore.isRecordingShortcut
-        )
-    }
-
-    @MainActor
-    static func acceptsKeyboardShortcut(in window: NSWindow?) -> Bool {
-        guard let window,
-              NSApp?.modalWindow == nil,
-              window.sheetParent == nil,
-              window.attachedSheet == nil else {
-            return false
-        }
-        if isMainAppWindow(window) { return true }
-        if PrimuseAppDelegate.shared?.menuBar?.ownsKeyboardShortcutWindow(window) == true { return true }
-        return window.frameAutosaveName == "PrimuseMiniPlayer"
-            || window.frameAutosaveName == "PrimuseDesktopLyrics_v2"
-    }
-
     /// 在所有 NSApp.windows 里挑出 SwiftUI 主窗口(不是 mini player /
     /// desktop lyrics / popover / panel 等附属窗口)。靠两个特征:
     /// 是 NSWindow 而非 NSPanel,并且 canBecomeMain。
     @MainActor
-    private func mainAppWindow() -> NSWindow? {
+    func mainAppWindow() -> NSWindow? {
         // 优先 mainWindow / keyWindow,但同样要排除 mini player / 桌面歌词 /
         // Settings / 刮削等副窗口——它们也是 canBecomeMain 的 NSWindow,用户
         // 红灯关掉主窗口而副窗口仍聚焦时,快路径会误命中。与
@@ -846,20 +792,10 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         return NSApp.windows.first(where: Self.isMainAppWindow)
     }
 
-    /// 判断某个 NSWindow 是不是 SwiftUI 主窗口(排除 mini player / 桌面歌词 /
-    /// Settings / 刮削 / 各种 NSPanel 副窗口)。这些副窗口同样 canBecomeMain,
-    /// 必须联合 autosaveName 过滤,不能只看 canBecomeMain。
+    /// 判断某个 NSWindow 是不是 SwiftUI 主窗口，统一复用 `MainWindowIdentity`。
     @MainActor
-    private static func isMainAppWindow(_ window: NSWindow) -> Bool {
-        !(window is NSPanel) &&
-        window.canBecomeMain &&
-        !window.styleMask.contains(.utilityWindow) &&
-        window.frameAutosaveName != "PrimuseMiniPlayer" &&
-        window.frameAutosaveName != "PrimuseDesktopLyrics_v2" &&
-        window.frameAutosaveName != "PrimuseSettings" &&
-        window.frameAutosaveName != "PrimuseScrapeOptions" &&
-        window.frameAutosaveName != "PrimuseUpdateCheck" &&
-        window.frameAutosaveName != "PrimuseDiagnostics"
+    static func isMainAppWindow(_ window: NSWindow) -> Bool {
+        MainWindowIdentity.isMainAppWindow(window)
     }
 
     /// macOS 的推送权限键是 `com.apple.developer.aps-environment`,写成 iOS 的
@@ -885,7 +821,11 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
         restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
     ) -> Bool {
         MainActor.assumeIsolated {
-            MacSystemActivityRouter.shared.handle(userActivity, route: "appkit")
+            let handled = MacSystemActivityRouter.shared.handle(userActivity, route: "appkit")
+            if handled {
+                openMainWindow()
+            }
+            return handled
         }
     }
 
@@ -1957,15 +1897,7 @@ struct PrimuseApp: App {
                     await updateChecker.checkForUpdate()
                 }
                 #if os(macOS)
-                // 把 macOS 桌面小组件需要的快照(歌词/统计/音乐源/年度报告)写进
-                // App Group。keyed 在当前歌曲上: 启动跑一次, 之后每次换歌刷新。
-                .task(id: playerService.currentSong?.id) {
-                    MacWidgetDataPublisher.publishAll(
-                        player: playerService,
-                        sources: sourcesStore,
-                        sourceManager: sourceManager
-                    )
-                }
+                .background { MacWidgetSnapshotSongObserver() }
                 #endif
                 .task {
                     // Stage 2b: 只是把已经构造好的服务挂到 AppDelegate 上。
@@ -2667,8 +2599,6 @@ struct PrimuseApp: App {
         .defaultSize(width: 1280, height: 820)
         .windowResizability(.contentMinSize)
         .commands {
-            SidebarCommands()
-            ToolbarCommands()
             CommandGroup(replacing: .newItem) {}
             // 自定义设置窗口 (独立 NSWindow, 见 SettingsWindowController) 取代
             // SwiftUI `Settings {}` scene —— 后者强制原生标题栏盖住自绘标题栏。
@@ -2684,7 +2614,7 @@ struct PrimuseApp: App {
             CommandMenu("mac_sidebar_tools") {
                 ForEach(MacTool.allCases) { tool in
                     Button(tool.title) {
-                        NotificationCenter.default.post(name: .primuseOpenMacTool, object: tool.rawValue)
+                        PrimuseAppDelegate.shared?.postToMainWindow(.primuseOpenMacTool, object: tool.rawValue)
                     }
                 }
             }

@@ -131,6 +131,7 @@ final class MacGlobalHotKeyController {
     @ObservationIgnored private let cancelInAppRecording: @MainActor () -> Void
     @ObservationIgnored private var isStarted: Bool
     @ObservationIgnored private var isSuspendedForInAppRecording: Bool
+    @ObservationIgnored private weak var recordingHostWindow: NSWindow?
     @ObservationIgnored nonisolated(unsafe) private var focusObservers: [NSObjectProtocol]
     @ObservationIgnored nonisolated(unsafe) private var terminationObserver: NSObjectProtocol?
 
@@ -159,6 +160,7 @@ final class MacGlobalHotKeyController {
         self.failedActions = []
         self.isStarted = false
         self.isSuspendedForInAppRecording = false
+        self.recordingHostWindow = nil
         self.focusObservers = []
         self.terminationObserver = nil
 
@@ -253,11 +255,12 @@ extension MacGlobalHotKeyController {
         return MacGlobalHotKeyPolicy.matchingInAppAction(for: shortcut, in: inAppShortcuts)
     }
 
-    func beginRecording(_ action: MacGlobalHotKeyAction) {
+    func beginRecording(_ action: MacGlobalHotKeyAction, hostWindow: NSWindow? = NSApp?.keyWindow) {
         let hadInAppRecording = isSuspendedForInAppRecording
         if hadInAppRecording {
             isSuspendedForInAppRecording = false
         }
+        recordingHostWindow = hostWindow
         recordingAction = action
         if hadInAppRecording {
             cancelInAppRecording()
@@ -269,6 +272,9 @@ extension MacGlobalHotKeyController {
             let hadGlobalRecording = recordingAction != nil
             guard !isSuspendedForInAppRecording || hadGlobalRecording else { return }
             isSuspendedForInAppRecording = true
+            if recordingHostWindow == nil {
+                recordingHostWindow = NSApp?.keyWindow
+            }
             if hadGlobalRecording {
                 recordingAction = nil
             } else {
@@ -277,6 +283,9 @@ extension MacGlobalHotKeyController {
         } else {
             guard isSuspendedForInAppRecording else { return }
             isSuspendedForInAppRecording = false
+            if recordingAction == nil {
+                recordingHostWindow = nil
+            }
             handleRecordingSuspensionChanged()
         }
     }
@@ -286,6 +295,7 @@ extension MacGlobalHotKeyController {
         let hadGlobalRecording = recordingAction != nil
         guard hadInAppRecording || hadGlobalRecording else { return }
         isSuspendedForInAppRecording = false
+        recordingHostWindow = nil
         if hadGlobalRecording {
             recordingAction = nil
         } else {
@@ -310,9 +320,29 @@ extension MacGlobalHotKeyController {
 
     func restoreDefaults() {
         bindings = MacGlobalHotKeyPolicy.defaultBindings
+        recordingHostWindow = nil
         recordingAction = nil
         persist()
         synchronizeRegistrations()
+    }
+
+    func reloadFromDefaults() {
+        let decoded = MacGlobalHotKeyPolicy.decode(
+            defaults.data(forKey: MacGlobalHotKeyPolicy.storageKey)
+        )
+        cancelRecording()
+        var changed = false
+        if isEnabled != decoded.isEnabled {
+            isEnabled = decoded.isEnabled
+            changed = true
+        }
+        if bindings != decoded.bindings {
+            bindings = decoded.bindings
+            changed = true
+        }
+        if changed || isStarted {
+            synchronizeRegistrations()
+        }
     }
 
     func synchronizeRegistrations() {
@@ -344,6 +374,18 @@ extension MacGlobalHotKeyController {
         synchronizeRegistrations()
     }
 
+    private func handleFocusLossNotification(
+        name: Notification.Name,
+        resignedWindowID: ObjectIdentifier?
+    ) {
+        if name == NSWindow.didResignKeyNotification,
+           let host = recordingHostWindow,
+           ObjectIdentifier(host) != resignedWindowID {
+            return
+        }
+        cancelRecording()
+    }
+
     private func updateFocusObservers() {
         if isRecordingSuspended {
             guard focusObservers.isEmpty else { return }
@@ -352,11 +394,16 @@ extension MacGlobalHotKeyController {
                 NSWindow.didResignKeyNotification,
             ]
             focusObservers = names.map { name in
-                notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                    let resignedWindowID = note.object.map { ObjectIdentifier($0 as AnyObject) }
                     if Thread.isMainThread {
-                        MainActor.assumeIsolated { self?.cancelRecording() }
+                        MainActor.assumeIsolated {
+                            self?.handleFocusLossNotification(name: name, resignedWindowID: resignedWindowID)
+                        }
                     } else {
-                        Task { @MainActor [weak self] in self?.cancelRecording() }
+                        Task { @MainActor [weak self] in
+                            self?.handleFocusLossNotification(name: name, resignedWindowID: resignedWindowID)
+                        }
                     }
                 }
             }

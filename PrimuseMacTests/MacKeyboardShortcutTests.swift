@@ -246,6 +246,138 @@ final class MacKeyboardShortcutTests: XCTestCase {
         XCTAssertNil(store.menuKeyboardShortcut(for: .editCurrentSongTags))
     }
 
+    func testShiftedNonLetterKeyEventsRestoreUnshiftedBaseCharactersAndRejectReservedScreenshotKeys() throws {
+        // US QWERTY Shift+Cmd+3/4/5 report "#"/"$"/"%" in charactersIgnoringModifiers;
+        // normalization restores "3"/"4"/"5" so reserved screenshot validation blocks them.
+        let usTable: [UInt16: String] = [18: "1", 20: "3", 21: "4", 23: "5", 33: "[", 48: "\t"]
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "#", keyCode: 20, hasShift: true, translateUnshifted: { usTable[$0] }),
+            "3"
+        )
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "$", keyCode: 21, hasShift: true, translateUnshifted: { usTable[$0] }),
+            "4"
+        )
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "%", keyCode: 23, hasShift: true, translateUnshifted: { usTable[$0] }),
+            "5"
+        )
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "!", keyCode: 18, hasShift: true, translateUnshifted: { usTable[$0] }),
+            "1"
+        )
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "{", keyCode: 33, hasShift: true, translateUnshifted: { usTable[$0] }),
+            "["
+        )
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "\u{19}", keyCode: 48, hasShift: true, translateUnshifted: { usTable[$0] }),
+            "\t"
+        )
+        // Letters, AZERTY digits, space, and arrows stay untouched.
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "S", keyCode: 1, hasShift: true, translateUnshifted: { _ in "x" }),
+            "S"
+        )
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "3", keyCode: 20, hasShift: true, translateUnshifted: { _ in "\"" }),
+            "3"
+        )
+        XCTAssertEqual(
+            MacKeyboardShortcut.normalizedKeyEquivalent(raw: "\u{F703}", keyCode: 124, hasShift: true, translateUnshifted: { _ in "x" }),
+            "\u{F703}"
+        )
+
+        let shiftCmd3 = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .shift],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "#",
+            charactersIgnoringModifiers: "#",
+            isARepeat: false,
+            keyCode: 20
+        ))
+        let captured3 = MacKeyboardShortcut.appKitShortcut(from: shiftCmd3)
+        XCTAssertEqual(MacGlobalHotKeyPolicy.validate(captured3), .reserved)
+
+        let shiftCmd1 = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .shift],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "!",
+            charactersIgnoringModifiers: "!",
+            isARepeat: false,
+            keyCode: 18
+        ))
+        let captured1 = MacKeyboardShortcut.appKitShortcut(from: shiftCmd1)
+        XCTAssertEqual(captured1.keyCode, 18)
+        XCTAssertNotEqual(captured1.keyEquivalent, "!")
+    }
+
+    func testSettingsAndClosedMainWindowKeepModifiedAppLevelMenuShortcutsUnlessEditingOrRecording() {
+        let suiteName = "primuse.tests.macShortcutsAppLevel.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = MacKeyboardShortcutStore(
+            defaults: defaults,
+            observesWindowContext: false,
+            acceptsWindow: PrimuseAppDelegate.acceptsKeyboardShortcut(in:),
+            acceptsAppLevelWindow: PrimuseAppDelegate.acceptsAppLevelWindowShortcut(in:)
+        )
+
+        // Main window closed (keyWindow == nil): app-level shortcuts stay enabled, main-window ones stay nil.
+        store.observeKeyWindow(nil)
+        XCTAssertFalse(store.isEligibleWindow)
+        XCTAssertTrue(store.allowsAppLevelWindowShortcuts)
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .openMainWindow))
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .showMiniPlayer))
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .showDesktopLyrics))
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .toggleFullScreenPlayer))
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .openEqualizer))
+        XCTAssertNil(store.menuKeyboardShortcut(for: .previousTrack))
+        XCTAssertNil(store.menuKeyboardShortcut(for: .focusSearch))
+
+        // Settings window focused (not editing text, not recording): same app-level allowance.
+        let settingsWindow = StubMainWindow()
+        settingsWindow.setFrameAutosaveName("PrimuseSettings")
+        let searchField = NSTextField(frame: NSRect(x: 12, y: 12, width: 200, height: 24))
+        searchField.isEditable = true
+        settingsWindow.contentView?.addSubview(searchField)
+
+        store.observeKeyWindow(settingsWindow)
+        XCTAssertFalse(store.isEligibleWindow)
+        XCTAssertTrue(store.allowsAppLevelWindowShortcuts)
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .openMainWindow))
+        XCTAssertNil(store.menuKeyboardShortcut(for: .previousTrack))
+
+        // Focusing a text field in Settings suspends even app-level shortcuts.
+        XCTAssertTrue(settingsWindow.makeFirstResponder(searchField))
+        XCTAssertTrue(store.isEditingText)
+        XCTAssertNil(store.menuKeyboardShortcut(for: .openMainWindow))
+        XCTAssertTrue(settingsWindow.makeFirstResponder(nil))
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .openMainWindow))
+
+        // Recording a shortcut in Settings suspends even app-level shortcuts.
+        store.recordingAction = .openMainWindow
+        XCTAssertNil(store.menuKeyboardShortcut(for: .openMainWindow))
+        store.recordingAction = nil
+        XCTAssertNotNil(store.menuKeyboardShortcut(for: .openMainWindow))
+
+        // Scrape window, panels, and sheets remain blocked for all shortcuts.
+        let scrapeWindow = StubMainWindow()
+        scrapeWindow.setFrameAutosaveName(ScrapeWindowController.frameAutosaveName)
+        store.observeKeyWindow(scrapeWindow)
+        XCTAssertFalse(store.allowsAppLevelWindowShortcuts)
+        XCTAssertNil(store.menuKeyboardShortcut(for: .openMainWindow))
+    }
+
     func testLyricsEditorShortcutGatesBlockTranscriptionAndSyllableFocus() {
         XCTAssertFalse(LyricsEditorView.hasModalSubpanelForShortcuts())
         XCTAssertTrue(LyricsEditorView.hasModalSubpanelForShortcuts(isTranscribingAudio: true))

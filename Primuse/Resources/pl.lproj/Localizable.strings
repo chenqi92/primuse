@@ -2060,6 +2060,7 @@
 "local_reference_source_name_format" = "Odniesienia lokalne (%d)";
 "lock_desktop_lyrics" = "Zablokuj tekst na biurku";
 "desktop_lyrics_click_through" = "Przepuszczaj kliknięcia przez tekst na biurku";
+"desktop_lyrics_click_through_hint" = "Przepuszczanie kliknięć włączone · Wyłącz w menu Widok lub na pasku menu";
 "lock_screen_lyrics" = "Tekst na ekranie blokady";
 "lock_screen_lyrics_desc" = "Używaj bieżącego zsynchronizowanego wersu jako tytułu w systemowym panelu Teraz odtwarzane. Może on być też widoczny w Centrum sterowania, przez Bluetooth i na ekranach samochodowych. Wyświetlany jest tylko zsynchronizowany tekst widoczny w odtwarzaczu Primuse. Apple Music nie udostępnia tekstów innym aplikacjom, więc najpierw dodaj tekst do tych utworów.";
 "lock_screen_controls_section" = "Ekran blokady i Centrum sterowania";

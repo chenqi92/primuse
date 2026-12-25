@@ -387,4 +387,92 @@ struct MacKeyboardShortcutPolicyTests {
         #expect(MacTitleBarSearchPolicy.queryAfterReleasingFocus("  \n") == "")
         #expect(MacTitleBarSearchPolicy.queryAfterReleasingFocus(" song ") == " song ")
     }
+
+    @Test("Shifted non-letter shortcuts match base unshifted digits and punctuation")
+    func shiftedNonLetterMatching() {
+        let cmdShift = MacKeyboardShortcut.commandModifier | MacKeyboardShortcut.shiftModifier
+        #expect(MacKeyboardShortcutPolicy.shortcutsMatch(
+            MacKeyboardShortcut(keyCode: 18, modifiers: cmdShift, keyEquivalent: "1"),
+            MacKeyboardShortcut(keyCode: 18, modifiers: cmdShift, keyEquivalent: "!")
+        ))
+        #expect(MacKeyboardShortcutPolicy.shortcutsMatch(
+            MacKeyboardShortcut(keyCode: 20, modifiers: cmdShift, keyEquivalent: "3"),
+            MacKeyboardShortcut(keyCode: 20, modifiers: cmdShift, keyEquivalent: "#")
+        ))
+        #expect(MacKeyboardShortcutPolicy.shortcutsMatch(
+            MacKeyboardShortcut(keyCode: 33, modifiers: cmdShift, keyEquivalent: "["),
+            MacKeyboardShortcut(keyCode: 33, modifiers: cmdShift, keyEquivalent: "{")
+        ))
+        // Different digits still do not match.
+        #expect(!MacKeyboardShortcutPolicy.shortcutsMatch(
+            MacKeyboardShortcut(keyCode: 18, modifiers: cmdShift, keyEquivalent: "1"),
+            MacKeyboardShortcut(keyCode: 19, modifiers: cmdShift, keyEquivalent: "@")
+        ))
+    }
+
+    @Test("Modified app-level window actions remain available when main window is closed or settings is focused")
+    func appLevelWindowActionPolicy() {
+        let appLevelActions: [MacKeyboardShortcutAction] = [
+            .openMainWindow, .showMiniPlayer, .showDesktopLyrics, .toggleDesktopLyricsLock,
+            .toggleLyricsIsland, .toggleMenuBarLyrics, .toggleFullScreenPlayer, .openEqualizer,
+        ]
+        for action in appLevelActions {
+            #expect(action.isAppLevelWindowAction)
+            #expect(MacKeyboardShortcutPolicy.shouldHandleAction(
+                action,
+                shortcut: action.defaultShortcut,
+                isEditingText: false,
+                isEligibleWindow: false,
+                allowsAppLevelWindowShortcuts: true,
+                isRecordingShortcut: false
+            ))
+            // Blocked when editing text, recording a shortcut, or when app-level shortcuts are disallowed.
+            #expect(!MacKeyboardShortcutPolicy.shouldHandleAction(
+                action,
+                shortcut: action.defaultShortcut,
+                isEditingText: true,
+                isEligibleWindow: false,
+                allowsAppLevelWindowShortcuts: true,
+                isRecordingShortcut: false
+            ))
+            #expect(!MacKeyboardShortcutPolicy.shouldHandleAction(
+                action,
+                shortcut: action.defaultShortcut,
+                isEditingText: false,
+                isEligibleWindow: false,
+                allowsAppLevelWindowShortcuts: true,
+                isRecordingShortcut: true
+            ))
+            #expect(!MacKeyboardShortcutPolicy.shouldHandleAction(
+                action,
+                shortcut: action.defaultShortcut,
+                isEditingText: false,
+                isEligibleWindow: false,
+                allowsAppLevelWindowShortcuts: false,
+                isRecordingShortcut: false
+            ))
+            // Bare keys (no modifier) are never allowed outside eligible windows.
+            #expect(!MacKeyboardShortcutPolicy.shouldHandleAction(
+                action,
+                shortcut: MacKeyboardShortcut(keyCode: 96, modifiers: 0, keyEquivalent: "\u{F708}"),
+                isEditingText: false,
+                isEligibleWindow: false,
+                allowsAppLevelWindowShortcuts: true,
+                isRecordingShortcut: false
+            ))
+        }
+
+        // Main-window-scoped actions stay suspended outside eligible windows.
+        for action in [MacKeyboardShortcutAction.previousTrack, .focusSearch, .navigateBack, .editCurrentSongTags] {
+            #expect(!action.isAppLevelWindowAction)
+            #expect(!MacKeyboardShortcutPolicy.shouldHandleAction(
+                action,
+                shortcut: action.defaultShortcut,
+                isEditingText: false,
+                isEligibleWindow: false,
+                allowsAppLevelWindowShortcuts: true,
+                isRecordingShortcut: false
+            ))
+        }
+    }
 }

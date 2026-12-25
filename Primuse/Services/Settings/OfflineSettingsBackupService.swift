@@ -168,6 +168,9 @@ enum OfflineSettingsBackupService {
         AmbientSoundMixStore.shared.reloadAfterOfflineImport()
         #else
         MacUIPreferences.shared.reloadAfterOfflineImport()
+        MacKeyboardShortcutStore.shared.reloadFromDefaults()
+        MacGlobalHotKeyController.shared.reloadFromDefaults()
+        PrimuseAppDelegate.shared?.reloadFloatingSurfacesAfterOfflineImport()
         #endif
         CloudKVSSync.shared.finishOfflineSnapshot(keys: Set(backup.standard.keys))
         if backup.assets.contains(where: { $0.kind == .font }) { PlayerTextFontLibrary.shared.loadImportedFonts() }
