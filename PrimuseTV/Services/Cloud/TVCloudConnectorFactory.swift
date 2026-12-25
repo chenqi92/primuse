@@ -31,7 +31,26 @@ enum TVCloudConnectorFactory {
                 )
             )
         }
-        guard await manager.getAppCredentials() == nil else { return }
+        let clientID = credential?.clientID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawSecret = credential?.clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clientSecret = (rawSecret?.isEmpty == false) ? rawSecret : nil
+        let existingAppCredentials = await manager.getAppCredentials()
+        // Google Drive supports personal OAuth clients (#585): always prefer a
+        // non-empty synced personal `clientID` over the built-in client, even if
+        // an older built-in client was seeded previously.
+        if type == .googleDrive, !clientID.isEmpty {
+            if existingAppCredentials?.clientId != clientID
+                || existingAppCredentials?.clientSecret != clientSecret {
+                await manager.saveAppCredentials(
+                    CloudTokenManager.AppCredentials(
+                        clientId: clientID,
+                        clientSecret: clientSecret
+                    )
+                )
+            }
+            return
+        }
+        guard existingAppCredentials == nil else { return }
         // 取值顺序与 iPhone 端一致:应用级内置密钥优先,其次才是随凭据包同步
         // 过来的。手机上用内置密钥授权时不一定往每个源写过 client 记录,少了这层
         // 兜底,token 过期后电视端就刷新不回来了。
@@ -44,12 +63,11 @@ enum TVCloudConnectorFactory {
             )
             return
         }
-        let clientID = credential?.clientID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !clientID.isEmpty else { return }
         await manager.saveAppCredentials(
             CloudTokenManager.AppCredentials(
                 clientId: clientID,
-                clientSecret: credential?.clientSecret
+                clientSecret: clientSecret
             )
         )
     }

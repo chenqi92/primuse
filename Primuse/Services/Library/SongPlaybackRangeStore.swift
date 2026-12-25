@@ -44,7 +44,7 @@ final class SongPlaybackRangeStore {
         }
         load()
         if syncsThroughICloud {
-            CloudKVSSync.shared.register(key: Self.cloudStorageKey) { [weak self] in
+            CloudKVSSync.shared.registerMerging(key: Self.cloudStorageKey) { [weak self] in
                 guard let self else { return }
                 if self.isRegisteredWithCloud {
                     self.mergeCloudCopy()

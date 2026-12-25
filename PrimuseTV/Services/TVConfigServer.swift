@@ -64,13 +64,25 @@ final class TVConfigServer: @unchecked Sendable {
     private var key = LANSyncCrypto.randomKey()
     private var pairCode = LANPairLink.randomPairCode()
     private var boundPort: UInt16?
+    /// Tracks whether `start()` was requested and `stop()` has not been called, so
+    /// foreground activation automatically restarts an `NWListener` reclaimed in background.
+    private var shouldBeRunning = false
     /// 分段会话的闲置计时,只在没有分段请求进行中时走;到期即作废本次密钥。
     private var sessionTimer: DispatchSourceTimer?
     private var sessionActive = false
     private var stagedConnections: Set<ObjectIdentifier> = []
+    /// Active accepted connections tracked so `stop()` cancels them and `activeConnections`
+    /// decrements strictly once per generation.
+    private var connections: [ObjectIdentifier: NWConnection] = [:]
+    /// Per-session AES-GCM 12-byte nonces already accepted; cleared on key rotation.
+    private var seenNonces: Set<Data> = []
+    /// FIFO tail serializing `onStage`/`onReceive`/`onCloudAuthorization` so concurrent
+    /// connections or client retries never race in `TVStore`.
+    private var handlerTail: Task<Void, Never>?
     private var requestSerial = 0
     /// 每次 `stop()` 加一。停止前收下的请求晚些完成时,不能去轮换新二维码的密钥或重新计时。
     private var generation = 0
+    private var foregroundObserver: NSObjectProtocol?
 
     /// body 上限与 iPhone 端共用;带封面的大曲库由发送端缩减封面装进来,超出直接拒。
     private static let maxBodyBytes = LANTransferSizePolicy.maximumSealedBytes
@@ -82,22 +94,56 @@ final class TVConfigServer: @unchecked Sendable {
     private static let maxConnections = 8
     private var activeConnections = 0
 
+    init() {
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("UIApplicationDidBecomeActiveNotification"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.recoverListenerIfNeeded()
+        }
+    }
+
+    deinit {
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
+    }
+
     func start() {
-        queue.async { [weak self] in self?.startListener() }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.shouldBeRunning = true
+            self.startListener()
+        }
+    }
+
+    /// Restarts the listener if `start()` is still active after background/sleep
+    /// caused `NWListener` to transition to `.failed` or `.cancelled`.
+    func recoverListenerIfNeeded() {
+        queue.async { [weak self] in
+            guard let self, self.shouldBeRunning, self.listener == nil else { return }
+            self.startListener()
+        }
     }
 
     func stop() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.shouldBeRunning = false
             self.listener?.cancel()
             self.listener = nil
             self.boundPort = nil
+            let openConnections = Array(self.connections.values)
+            self.connections.removeAll()
             self.activeConnections = 0
             self.generation += 1
             self.sessionActive = false
             self.stagedConnections.removeAll()
+            self.handlerTail = nil
             self.cancelSessionTimer()
             self.rotatePairingSecret()
+            for conn in openConnections { conn.cancel() }
             self.onEndpointReady?(nil)
         }
     }
@@ -122,9 +168,23 @@ final class TVConfigServer: @unchecked Sendable {
         do {
             let l = try NWListener(using: .tcp)
             l.stateUpdateHandler = { [weak self, weak l] state in
-                if case .ready = state {
-                    self?.boundPort = l?.port?.rawValue
-                    self?.emitEndpoint()
+                guard let self, let l, self.listener === l else { return }
+                switch state {
+                case .ready:
+                    self.boundPort = l.port?.rawValue
+                    self.emitEndpoint()
+                case .failed(let error):
+                    plog("TVConfigServer: listener failed — \(error)")
+                    l.cancel()
+                    self.listener = nil
+                    self.boundPort = nil
+                    self.emitEndpoint()
+                case .cancelled:
+                    self.listener = nil
+                    self.boundPort = nil
+                    self.emitEndpoint()
+                default:
+                    break
                 }
             }
             l.newConnectionHandler = { [weak self] conn in
@@ -146,6 +206,7 @@ final class TVConfigServer: @unchecked Sendable {
         guard activeConnections < Self.maxConnections else { conn.cancel(); return }
         activeConnections += 1
         let connectionID = ObjectIdentifier(conn)
+        connections[connectionID] = conn
         let connectionGeneration = generation
         let requestTimer = DispatchSource.makeTimerSource(queue: queue)
         requestTimer.schedule(deadline: .now() + Self.headerTimeout)
@@ -156,7 +217,11 @@ final class TVConfigServer: @unchecked Sendable {
             case .cancelled, .failed:
                 requestTimer.cancel()
                 guard let self else { return }
-                if self.activeConnections > 0 { self.activeConnections -= 1 }
+                guard connectionGeneration == self.generation else { return }
+                if self.connections.removeValue(forKey: connectionID) != nil,
+                   self.activeConnections > 0 {
+                    self.activeConnections -= 1
+                }
                 self.stagedRequestEnded(connectionID, generation: connectionGeneration)
             default:
                 break
@@ -188,8 +253,8 @@ final class TVConfigServer: @unchecked Sendable {
                 let serial = self.requestSerial
                 if case .staged = route { self.stagedRequestBegan(ObjectIdentifier(conn)) }
                 self.reportProgress(route, serial: serial, received: 0, total: len)
-                self.readBody(conn, body: already, need: len, route: route, serial: serial,
-                              requestTimer: requestTimer, lastReported: 0)
+                self.readBody(conn, body: already, need: len, path: req.path, headers: req.headers,
+                              route: route, serial: serial, requestTimer: requestTimer, lastReported: 0)
             } else if error == nil, !complete, buf.count < 64 * 1024 {
                 self.readRequest(conn, buffer: buf, requestTimer: requestTimer)
             } else {
@@ -198,11 +263,12 @@ final class TVConfigServer: @unchecked Sendable {
         }
     }
 
-    private func readBody(_ conn: NWConnection, body: Data, need: Int, route: Route, serial: Int,
+    private func readBody(_ conn: NWConnection, body: Data, need: Int, path: String,
+                          headers: [String: String], route: Route, serial: Int,
                           requestTimer: DispatchSourceTimer, lastReported: Int) {
         if body.count >= need {
             requestTimer.cancel()
-            process(conn, body: Data(body.prefix(need)), route: route, serial: serial)
+            process(conn, body: Data(body.prefix(need)), path: path, headers: headers, route: route, serial: serial)
             return
         }
         conn.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, complete, error in
@@ -211,7 +277,7 @@ final class TVConfigServer: @unchecked Sendable {
             if let data { b.append(data) }
             if b.count >= need {
                 requestTimer.cancel()
-                self.process(conn, body: Data(b.prefix(need)), route: route, serial: serial)
+                self.process(conn, body: Data(b.prefix(need)), path: path, headers: headers, route: route, serial: serial)
             } else if error == nil, !complete {
                 requestTimer.schedule(deadline: .now() + Self.bodyIdleTimeout)
                 // 每 2% 报一次;最后一块不报,收完就进入落盘状态。
@@ -220,8 +286,8 @@ final class TVConfigServer: @unchecked Sendable {
                     reported = b.count
                     self.reportProgress(route, serial: serial, received: b.count, total: need)
                 }
-                self.readBody(conn, body: b, need: need, route: route, serial: serial,
-                              requestTimer: requestTimer, lastReported: reported)
+                self.readBody(conn, body: b, need: need, path: path, headers: headers, route: route,
+                              serial: serial, requestTimer: requestTimer, lastReported: reported)
             } else {
                 conn.cancel()
             }
@@ -237,10 +303,12 @@ final class TVConfigServer: @unchecked Sendable {
                                            requestSerial: serial))
     }
 
-    /// 用一次性密钥 AES-GCM 解密后按路径分派,等待回调完成持久化再回应。
-    private func process(_ conn: NWConnection, body: Data, route: Route, serial: Int) {
-        guard let plain = LANSyncCrypto.open(body, key: key) else {
-            plog("TVConfigServer: decrypt failed (\(body.count)B)")
+    /// 用一次性密钥 AES-GCM 解密(校验路径/批次/序号 AAD 并过滤重放 nonce)后按路径分派,
+    /// 串行执行回调并在持久化完成后回应。
+    private func process(_ conn: NWConnection, body: Data, path: String,
+                         headers: [String: String], route: Route, serial: Int) {
+        guard let plain = openAuthenticatedBody(body, path: path, headers: headers) else {
+            plog("TVConfigServer: decrypt/replay check failed path=\(path) (\(body.count)B)")
             Self.respond(conn, status: 403)
             return
         }
@@ -251,6 +319,39 @@ final class TVConfigServer: @unchecked Sendable {
             processStage(conn, stage: stage, batch: batch, plain: plain, serial: serial)
         case .cloudAuthorization:
             processCloudAuthorization(conn, plain: plain)
+        }
+    }
+
+    /// Decrypts a request body binding path/batch/sequence via AES-GCM AAD when
+    /// `X-Primuse-Seq` is present (with legacy v<=5 fallback when absent), and
+    /// rejects any replayed AES-GCM nonce within the active pairing session.
+    func openAuthenticatedBody(_ body: Data, path: String, headers: [String: String]) -> Data? {
+        let sequence = headers[LANSyncRequestAuthentication.sequenceHeaderName.lowercased()]
+        let aad = LANSyncRequestAuthentication.associatedData(
+            path: path,
+            batchHeader: headers[LANArtworkBatchPosition.headerName.lowercased()],
+            sequence: sequence
+        )
+        let plain: Data?
+        if sequence != nil {
+            plain = LANSyncCrypto.open(body, key: key, authenticating: aad)
+        } else {
+            plain = LANSyncCrypto.open(body, key: key, authenticating: aad)
+                ?? LANSyncCrypto.open(body, key: key)
+        }
+        guard let plain,
+              let nonce = LANSyncRequestAuthentication.nonce(fromCombinedBox: body),
+              seenNonces.insert(nonce).inserted else {
+            return nil
+        }
+        return plain
+    }
+
+    private func enqueueSerializedHandler(_ work: @escaping @Sendable () async -> Void) {
+        let previous = handlerTail
+        handlerTail = Task {
+            _ = await previous?.value
+            await work()
         }
     }
 
@@ -266,7 +367,7 @@ final class TVConfigServer: @unchecked Sendable {
             return
         }
         let requestGeneration = generation
-        Task { [weak self] in
+        enqueueSerializedHandler { [weak self] in
             let saved = await onCloudAuthorization(payload)
             guard let self else {
                 conn.cancel()
@@ -300,7 +401,7 @@ final class TVConfigServer: @unchecked Sendable {
             return
         }
         let requestGeneration = generation
-        Task { [weak self] in
+        enqueueSerializedHandler { [weak self] in
             let persisted = await onReceive(payload, serial)
             guard let self else {
                 conn.cancel()
@@ -340,7 +441,11 @@ final class TVConfigServer: @unchecked Sendable {
             }
             request = .artwork(artwork, index: batch.index, count: batch.count)
         case .finish:
-            request = .finish(LANFinishRequest.decode(plain))
+            guard let finish = LANFinishRequest.decodeForTransfer(plain) else {
+                plog("TVConfigServer: rejected finish stage (\(plain.count)B)")
+                Self.respond(conn, status: 400); return
+            }
+            request = .finish(finish)
         }
         plog("TVConfigServer: received \(stage.rawValue) stage (\(plain.count)B)")
         guard let onStage else {
@@ -348,7 +453,7 @@ final class TVConfigServer: @unchecked Sendable {
             return
         }
         let requestGeneration = generation
-        Task { [weak self] in
+        enqueueSerializedHandler { [weak self] in
             let persisted = await onStage(request, serial)
             guard let self else {
                 conn.cancel()
@@ -411,7 +516,17 @@ final class TVConfigServer: @unchecked Sendable {
     private func rotatePairingSecret() {
         key = LANSyncCrypto.randomKey()
         pairCode = LANPairLink.randomPairCode()
+        seenNonces.removeAll()
     }
+
+    #if DEBUG
+    func setPairingKeyForTesting(_ testKey: Data) {
+        queue.sync {
+            key = testKey
+            seenNonces.removeAll()
+        }
+    }
+    #endif
 
     private static func route(path: String, headers: [String: String]) -> Route? {
         if path == "/config" { return .legacy }
@@ -461,14 +576,20 @@ final class TVConfigServer: @unchecked Sendable {
             let ifa = p.pointee
             let flags = Int32(ifa.ifa_flags)
             let name = String(cString: ifa.ifa_name)
-            if (flags & IFF_UP) == IFF_UP, (flags & IFF_LOOPBACK) == 0, name.hasPrefix("en"),
+            let activeFlags = IFF_UP | IFF_RUNNING
+            if (flags & activeFlags) == activeFlags, (flags & IFF_LOOPBACK) == 0, name.hasPrefix("en"),
                let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) {
                 var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                 if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count),
                                nil, 0, NI_NUMERICHOST) == 0 {
                     let terminator = host.firstIndex(of: 0) ?? host.endIndex
                     let bytes = host[..<terminator].map { UInt8(bitPattern: $0) }
-                    candidates.append((name, String(decoding: bytes, as: UTF8.self)))
+                    let ip = String(decoding: bytes, as: UTF8.self)
+                    // Exclude APIPA link-local addresses (169.254.0.0/16) so an unconfigured
+                    // Ethernet `en0` never shadows an active Wi-Fi `en1` LAN IP.
+                    if !ip.hasPrefix("169.254.") {
+                        candidates.append((name, ip))
+                    }
                 }
             }
             ptr = ifa.ifa_next

@@ -8,8 +8,45 @@ import PrimuseKit
 ///   它继续藏着、不再扫描。
 /// 两类都不往云端写任何删除、不改 iCloud 凭据包、不上传音乐源快照;那一行还在快照和删除账本里,
 /// 装快照时会回来,所以用一条本机记录(`ClearedSourceMark`)让它不再出现在列表里。
+/// Coordinates in-flight recently-deleted clearances per `TVStore` instance
+/// without modifying `TVStore.swift`.
+@MainActor
+private enum TVRecentlyDeletedClearCoordinator {
+    static var activeIDsByStore: [ObjectIdentifier: Set<String>] = [:]
+}
+
+#if DEBUG
+/// Test hooks to deterministically exercise post-await races and Keychain/bundle
+/// persistence failures in `clearRecentlyDeletedSources`.
+struct TVRecentlyDeletedClearHooks: Sendable {
+    var loadPairedBundle: @Sendable () -> CredentialBundle? = { TVCredentialStore.loadPairedBundle() }
+    var savePairedBundle: @Sendable (CredentialBundle) -> Bool = { TVCredentialStore.savePairedBundle($0) }
+    var deleteKeychain: @Sendable (_ sourceID: String, _ deletedElsewhere: Bool) -> Bool = { id, deletedElsewhere in
+        let tokensCleared = deletedElsewhere
+            ? CloudTokenManager.deleteStoredCredentials(for: id)
+            : CloudTokenManager.deleteDeviceLocalCredentials(for: id)
+        let localCleared = TVCredentialStore.clearLocalCredential(sourceID: id)
+        let plexCleared = TVCredentialStore.clearPlexAccountToken(sourceID: id)
+        return tokensCleared && localCleared && plexCleared
+    }
+    var afterPairedBundleSaved: (@MainActor @Sendable () async -> Void)?
+    var overridePersistLibrary: (@MainActor @Sendable () async -> Bool)?
+}
+
+@MainActor
+private enum TVRecentlyDeletedClearTestHooksSlot {
+    static var hooks: TVRecentlyDeletedClearHooks?
+}
+#endif
+
 extension TVStore {
     private static let clearedMarksKey = "tv.recentlyDeletedClearedSources"
+
+    #if DEBUG
+    static func setRecentlyDeletedClearHooksForTesting(_ hooks: TVRecentlyDeletedClearHooks?) {
+        TVRecentlyDeletedClearTestHooksSlot.hooks = hooks
+    }
+    #endif
 
     var recentlyDeletedClearMarks: [String: ClearedSourceMark] {
         guard let data = defaults.data(forKey: Self.clearedMarksKey),
@@ -44,67 +81,223 @@ extension TVStore {
         await clearRecentlyDeletedSources(ids: expired, automatic: true)
     }
 
-    @discardableResult
-    private func clearRecentlyDeletedSources(ids: [String], automatic: Bool) async -> (cleared: Int, failed: Int) {
-        guard canMutateLibrary, !ids.isEmpty else { return (0, ids.count) }
-        let targets: [(source: MusicSource, deletedElsewhere: Bool)] = ids.compactMap { id in
+    private func eligibleRecentlyDeletedTargets(for ids: [String]) -> [(source: MusicSource, deletedElsewhere: Bool)] {
+        ids.compactMap { id in
             guard let source = sourcesStore.source(id: id) else { return nil }
             if source.isDeleted { return (source, true) }
             return isRemovedOnThisTVOnly(id) ? (source, false) : nil
         }
-        // 钥匙串是同步的系统调用,一个个删不放在主线程上。
+    }
+
+    @discardableResult
+    private func clearRecentlyDeletedSources(ids: [String], automatic: Bool) async -> (cleared: Int, failed: Int) {
+        guard canMutateLibrary, !ids.isEmpty else { return (0, ids.count) }
+        let storeKey = ObjectIdentifier(self)
+        let active = TVRecentlyDeletedClearCoordinator.activeIDsByStore[storeKey] ?? []
+        let candidateIDs = ids.filter { !active.contains($0) }
+        guard !candidateIDs.isEmpty else { return (0, ids.count) }
+        let initialTargets = eligibleRecentlyDeletedTargets(for: candidateIDs)
+        guard !initialTargets.isEmpty else { return (0, ids.count) }
+
+        let claimedIDs = Set(initialTargets.map(\.source.id))
+        TVRecentlyDeletedClearCoordinator.activeIDsByStore[storeKey, default: []].formUnion(claimedIDs)
+        defer {
+            TVRecentlyDeletedClearCoordinator.activeIDsByStore[storeKey]?.subtract(claimedIDs)
+            if TVRecentlyDeletedClearCoordinator.activeIDsByStore[storeKey]?.isEmpty == true {
+                TVRecentlyDeletedClearCoordinator.activeIDsByStore.removeValue(forKey: storeKey)
+            }
+        }
+
+        #if DEBUG
+        let hooks = TVRecentlyDeletedClearTestHooksSlot.hooks ?? TVRecentlyDeletedClearHooks()
+        #endif
+
+        // 1. Update paired bundle first (if present) and abort BEFORE mutating catalog
+        //    or touching Keychain items if `savePairedBundle` fails.
+        let loadPaired: @Sendable () -> CredentialBundle? = {
+            #if DEBUG
+            return hooks.loadPairedBundle()
+            #else
+            return TVCredentialStore.loadPairedBundle()
+            #endif
+        }
+        let savePaired: @Sendable (CredentialBundle) -> Bool = { bundle in
+            #if DEBUG
+            return hooks.savePairedBundle(bundle)
+            #else
+            return TVCredentialStore.savePairedBundle(bundle)
+            #endif
+        }
+        let deleteKeychainForSource: @Sendable (String, Bool) -> Bool = { id, deletedElsewhere in
+            #if DEBUG
+            return hooks.deleteKeychain(id, deletedElsewhere)
+            #else
+            let tokensCleared = deletedElsewhere
+                ? CloudTokenManager.deleteStoredCredentials(for: id)
+                : CloudTokenManager.deleteDeviceLocalCredentials(for: id)
+            let localCleared = TVCredentialStore.clearLocalCredential(sourceID: id)
+            let plexCleared = TVCredentialStore.clearPlexAccountToken(sourceID: id)
+            return tokensCleared && localCleared && plexCleared
+            #endif
+        }
+
+        let pairedBefore = await Task.detached(priority: .utility) { loadPaired() }.value
+        var pairedModified = false
+        var pairedSavedBundle = pairedBefore
+        if var paired = pairedBefore, paired.entries.keys.contains(where: { claimedIDs.contains($0) }) {
+            paired.entries = paired.entries.filter { !claimedIDs.contains($0.key) }
+            let saved = await Task.detached(priority: .utility) { savePaired(paired) }.value
+            guard saved else {
+                plog("⚠️ TV recently deleted aborted: paired bundle persistence failed (Keychain preserved)")
+                return (0, ids.count)
+            }
+            pairedModified = true
+            pairedSavedBundle = paired
+        }
+
+        #if DEBUG
+        if let afterPaired = hooks.afterPairedBundleSaved {
+            await afterPaired()
+        }
+        #endif
+
+        func rollbackPairedBundle(restoring restoredIDs: Set<String>? = nil) async {
+            guard pairedModified, let original = pairedBefore else { return }
+            let toRestore: CredentialBundle
+            if let restoredIDs, var current = pairedSavedBundle {
+                for id in restoredIDs {
+                    if let entry = original.entries[id] { current.entries[id] = entry }
+                }
+                toRestore = current
+            } else {
+                toRestore = original
+            }
+            _ = await Task.detached(priority: .utility) { savePaired(toRestore) }.value
+            pairedSavedBundle = toRestore
+        }
+
+        // 2. Re-verify `canMutateLibrary` AND each source's `isDeleted` / `isRemovedOnThisTVOnly`
+        //    state AFTER awaiting paired bundle persistence — BEFORE mutating catalog or deleting Keychain!
+        guard canMutateLibrary else {
+            await rollbackPairedBundle()
+            return (0, ids.count)
+        }
+        let confirmedTargets = eligibleRecentlyDeletedTargets(for: initialTargets.map(\.source.id))
+        let confirmedIDs = Set(confirmedTargets.map(\.source.id))
+        let restoredDuringAwait = claimedIDs.subtracting(confirmedIDs)
+        if !restoredDuringAwait.isEmpty {
+            await rollbackPairedBundle(restoring: restoredDuringAwait)
+        }
+        guard !confirmedIDs.isEmpty else {
+            return (0, ids.count)
+        }
+
+        // 3. Validate `ClearedSourceMark` encoding BEFORE mutating catalog/marks.
+        var marks = recentlyDeletedClearMarks
+        let now = Date()
+        for target in confirmedTargets {
+            let id = target.source.id
+            marks[id] = ClearedSourceMark(
+                sourceID: id,
+                deletedAt: target.deletedElsewhere ? target.source.deletedAt : nil,
+                clearedAt: now
+            )
+        }
+        guard let encodedMarks = try? JSONEncoder().encode(Array(marks.values)) else {
+            await rollbackPairedBundle()
+            plog("⚠️ TV recently deleted aborted: failed to encode clear marks")
+            return (0, ids.count)
+        }
+
+        // 4. Remove catalog songs and persist durably BEFORE deleting Keychain items.
+        //    If library persistence fails, roll back paired bundle and preserve Keychain.
+        library.addSongs([], affectedSourceIDs: confirmedIDs)
+        let persistedLibrary: Bool
+        #if DEBUG
+        if let overridePersist = hooks.overridePersistLibrary {
+            persistedLibrary = await overridePersist()
+        } else if case .success = await library.persistNowAndWait() {
+            persistedLibrary = true
+        } else {
+            persistedLibrary = false
+        }
+        #else
+        if case .success = await library.persistNowAndWait() {
+            persistedLibrary = true
+        } else {
+            persistedLibrary = false
+        }
+        #endif
+        guard persistedLibrary else {
+            await rollbackPairedBundle()
+            plog("⚠️ TV recently deleted aborted: library persistence failed (Keychain preserved)")
+            return (0, ids.count)
+        }
+
+        // 5. Final post-await verification before committing marks and deleting Keychain items.
+        guard canMutateLibrary else {
+            await rollbackPairedBundle()
+            return (0, ids.count)
+        }
+        let finalTargets = eligibleRecentlyDeletedTargets(for: confirmedTargets.map(\.source.id))
+        let finalIDs = Set(finalTargets.map(\.source.id))
+        let restoredAfterPersist = confirmedIDs.subtracting(finalIDs)
+        if !restoredAfterPersist.isEmpty {
+            await rollbackPairedBundle(restoring: restoredAfterPersist)
+            for id in restoredAfterPersist { marks.removeValue(forKey: id) }
+        }
+        guard !finalIDs.isEmpty else {
+            return (0, ids.count)
+        }
+
+        // 6. Commit local state & marks, then delete Keychain items for confirmed targets.
+        if var bundle = credentialBundle {
+            bundle.entries = bundle.entries.filter { !finalIDs.contains($0.key) }
+            credentialBundle = bundle
+        }
+        locallyScannedSourceIDs.subtract(finalIDs)
+        defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
+        for target in finalTargets {
+            let id = target.source.id
+            setCatalogDeletionHold(nil, for: id)
+            sourceAuthenticationFailures.remove(id)
+            CloudCredentialOwnership.setOwnsChain(false, sourceID: id)
+            scanner.invalidateFnMusicClient(sourceID: id)
+            let source = target.source
+            Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
+        }
+        let finalEncodedMarks = restoredAfterPersist.isEmpty
+            ? encodedMarks
+            : (try? JSONEncoder().encode(Array(marks.values)))
+        if let finalEncodedMarks {
+            defaults.set(finalEncodedMarks, forKey: Self.clearedMarksKey)
+        }
+        sourcesRevision &+= 1
+
+        // 7. Delete Keychain credentials AFTER catalog & marks are durably committed.
+        //    Any source whose Keychain delete fails loses its clear mark so it stays retryable.
         let keychainOutcomes: [String: Bool] = await Task.detached(priority: .utility) {
             var outcomes: [String: Bool] = [:]
-            for target in targets {
-                let id = target.source.id
-                let tokensCleared = target.deletedElsewhere
-                    ? CloudTokenManager.deleteStoredCredentials(for: id)
-                    : CloudTokenManager.deleteDeviceLocalCredentials(for: id)
-                let localCleared = TVCredentialStore.clearLocalCredential(sourceID: id)
-                let plexCleared = TVCredentialStore.clearPlexAccountToken(sourceID: id)
-                outcomes[id] = tokensCleared && localCleared && plexCleared
+            for target in finalTargets {
+                outcomes[target.source.id] = deleteKeychainForSource(target.source.id, target.deletedElsewhere)
             }
             return outcomes
         }.value
-        // 等待期间曲库可能进入装快照等不能改的状态:到时再确认一次。
-        guard canMutateLibrary else { return (0, ids.count) }
-        let clearedTargets = targets.filter { keychainOutcomes[$0.source.id] == true }
-        let clearedIDs = Set(clearedTargets.map(\.source.id))
-        if !clearedIDs.isEmpty {
-            library.addSongs([], affectedSourceIDs: clearedIDs)
-            library.persistNow()
-            if var bundle = credentialBundle {
-                bundle.entries = bundle.entries.filter { !clearedIDs.contains($0.key) }
-                credentialBundle = bundle
+
+        let keychainFailedIDs = finalIDs.filter { keychainOutcomes[$0] != true }
+        if !keychainFailedIDs.isEmpty {
+            var updatedMarks = recentlyDeletedClearMarks
+            for id in keychainFailedIDs { updatedMarks.removeValue(forKey: id) }
+            if let reencoded = try? JSONEncoder().encode(Array(updatedMarks.values)) {
+                defaults.set(reencoded, forKey: Self.clearedMarksKey)
             }
-            if var paired = TVCredentialStore.loadPairedBundle() {
-                paired.entries = paired.entries.filter { !clearedIDs.contains($0.key) }
-                _ = TVCredentialStore.savePairedBundle(paired)
-            }
-            locallyScannedSourceIDs.subtract(clearedIDs)
-            defaults.set(Array(locallyScannedSourceIDs), forKey: "tv.scannedSourceIDs")
-            var marks = recentlyDeletedClearMarks
-            let now = Date()
-            for target in clearedTargets {
-                let id = target.source.id
-                setCatalogDeletionHold(nil, for: id)
-                sourceAuthenticationFailures.remove(id)
-                CloudCredentialOwnership.setOwnsChain(false, sourceID: id)
-                scanner.invalidateFnMusicClient(sourceID: id)
-                marks[id] = ClearedSourceMark(
-                    sourceID: id,
-                    deletedAt: target.deletedElsewhere ? target.source.deletedAt : nil,
-                    clearedAt: now
-                )
-                let source = target.source
-                Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
-            }
-            defaults.set(try? JSONEncoder().encode(Array(marks.values)), forKey: Self.clearedMarksKey)
             sourcesRevision &+= 1
         }
-        let failed = ids.count - clearedIDs.count
-        plog("🗑️ TV recently deleted cleared=\(clearedIDs.count) failed=\(failed) automatic=\(automatic)")
-        return (clearedIDs.count, failed)
+
+        let clearedCount = finalIDs.count - keychainFailedIDs.count
+        let failedCount = ids.count - clearedCount
+        plog("🗑️ TV recently deleted cleared=\(clearedCount) failed=\(failedCount) automatic=\(automatic)")
+        return (clearedCount, failedCount)
     }
 }
 #endif
