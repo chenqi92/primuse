@@ -9,19 +9,13 @@ struct EqualizerView: View {
     @State private var renamingPreset: EQPreset?
 
     var body: some View {
-        Group {
-            #if os(macOS)
-            macBody
-            #else
-            iosBody
-            #endif
-        }
-        .eqPresetNamingAlerts(
-            eq: eq,
-            draft: $presetNameDraft,
-            isNamingNewPreset: $isNamingNewPreset,
-            renamingPreset: $renamingPreset
-        )
+        iosBody
+            .eqPresetNamingAlerts(
+                eq: eq,
+                draft: $presetNameDraft,
+                isNamingNewPreset: $isNamingNewPreset,
+                renamingPreset: $renamingPreset
+            )
     }
 
     private func beginNewPreset() {
@@ -100,75 +94,6 @@ struct EqualizerView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text("eq_save_as_preset"))
     }
-
-    #if os(macOS)
-    /// macOS 版用 grouped Form 视觉,跟其他设置 tab 对齐:启用开关一段、
-    /// 频段滑块一段、底部预设卡片一段。
-    private var macBody: some View {
-        Form {
-            Section {
-                Toggle("eq_enabled", isOn: Binding(
-                    snapshot: eq.isEnabled,
-                    set: { eq.setEnabled($0) }
-                ))
-            } footer: {
-                if eq.isEnabled, let notice = player?.directProcessingBypassNotice {
-                    Text(verbatim: notice)
-                }
-            }
-
-            Section {
-                AudioCalibrationControls()
-                if eq.currentPreset.parametric == nil {
-                  HStack(spacing: 4) {
-                    ForEach(0..<PrimuseConstants.eqBandCount, id: \.self) { index in
-                        bandSlider(index: index, height: 160)
-                    }
-                }
-                .opacity(eq.isEnabled ? 1 : 0.4)
-                .disabled(!eq.isEnabled)
-                // 只跟总开关走；拖动频段时 isEnabled 不变,滑块仍是逐帧跟手的。
-                .pmAnimation(.control, value: eq.isEnabled)
-                .padding(.vertical, 6)
-                }
-
-                HStack {
-                    if let lowered = eq.headroomLoweredDB {
-                        EQHeadroomNote(loweredDB: lowered)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("eq_reset") { eq.reset() }
-                    .settingsAnchor("equalizer.reset")
-                        .controlSize(.small)
-                }
-            }
-
-            Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 8) {
-                    presetCards
-                }
-                .padding(.vertical, 4)
-            } header: {
-                Text("eq_preset")
-            }
-            .settingsAnchor("equalizer.preset")
-
-            Section { HeadphonePresetRow(userPresetMenu: userPresetMenu) }
-
-            Section {
-                EQDeviceBindingList(eq: eq)
-            } header: {
-                SettingsInfoHeader("eq_device_section_title") {
-                    Text("eq_device_section_hint")
-                }
-            }
-            .settingsAnchor("equalizer.devices")
-        }
-        .formStyle(.grouped)
-    }
-    #endif
 
     private var iosBody: some View {
         ScrollView {

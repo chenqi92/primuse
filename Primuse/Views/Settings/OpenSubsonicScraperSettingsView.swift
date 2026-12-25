@@ -9,12 +9,17 @@ struct OpenSubsonicScraperSettingsView: View {
     @State private var editingDraft: ServerDraft?
     @State private var isAdding = false
 
-    struct ServerDraft: Identifiable {
+    struct ServerDraft: Identifiable, Equatable {
         let id: String?
         var name: String = ""
         var address: String = ""
         var username: String = ""
         var password: String = ""
+    }
+
+    static func activeEditorDraft(isAdding: Bool, editingDraft: ServerDraft?) -> ServerDraft? {
+        if let editingDraft { return editingDraft }
+        return isAdding ? ServerDraft(id: nil) : nil
     }
 
     var body: some View {
@@ -88,74 +93,90 @@ struct OpenSubsonicScraperSettingsView: View {
     #endif
 
     #if os(macOS)
+    private func closeMacEditor() {
+        isAdding = false
+        editingDraft = nil
+    }
+
     private var macBody: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(verbatim: "OpenSubsonic / Navidrome")
-                    .font(.headline)
-                Spacer()
-                if let onClose {
-                    Button("done", action: onClose)
-                        .keyboardShortcut(.defaultAction)
-                }
+        Group {
+            if let draft = Self.activeEditorDraft(isAdding: isAdding, editingDraft: editingDraft) {
+                OpenSubsonicServerEditorView(
+                    draft: draft,
+                    store: store,
+                    onDismiss: closeMacEditor,
+                    onCloseSheet: onClose
+                )
+                .id(draft.id ?? "__add__")
+            } else {
+                macServerList
             }
+        }
+        .frame(minWidth: 500, idealWidth: 520, minHeight: 340, idealHeight: 380)
+        .background(PMColor.bg)
+    }
 
-            Toggle("scraper_opensubsonic_reuse_sources", isOn: $store.reusesMusicSources)
+    private var macServerList: some View {
+        VStack(spacing: 0) {
+            MacSheetHeader(
+                Text(verbatim: "OpenSubsonic / Navidrome"),
+                systemImage: "server.rack",
+                onClose: onClose
+            )
 
-            Divider()
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 14) {
+                    MacSTGroup {
+                        MacSTRow(String(localized: "scraper_opensubsonic_reuse_sources"), divider: false) {
+                            MacSTToggle(isOn: $store.reusesMusicSources)
+                        }
+                    }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(store.servers) { server in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: server.name.isEmpty ? server.address : server.name)
-                                    .font(.system(size: 13, weight: .medium))
-                                Text(verbatim: "\(server.username) · \(server.address)")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Button("edit") {
-                                editingDraft = ServerDraft(
-                                    id: server.id,
-                                    name: server.name,
-                                    address: server.address,
-                                    username: server.username,
-                                    password: server.password ?? ""
-                                )
-                            }
-                            Button("delete", role: .destructive) {
-                                store.remove(id: server.id)
+                    if !store.servers.isEmpty {
+                        MacSTGroup {
+                            ForEach(Array(store.servers.enumerated()), id: \.element.id) { index, server in
+                                MacSTRow(
+                                    server.name.isEmpty ? server.address : server.name,
+                                    hint: "\(server.username) · \(server.address)",
+                                    divider: index != 0
+                                ) {
+                                    MacSTButton(title: String(localized: "edit")) {
+                                        isAdding = false
+                                        editingDraft = ServerDraft(
+                                            id: server.id,
+                                            name: server.name,
+                                            address: server.address,
+                                            username: server.username,
+                                            password: server.password ?? ""
+                                        )
+                                    }
+                                    MacSTButton(title: String(localized: "delete"), destructive: true) {
+                                        store.remove(id: server.id)
+                                    }
+                                }
                             }
                         }
-                        .padding(8)
-                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
+                .padding(.horizontal, MacSheetMetrics.horizontalPadding)
+                .padding(.vertical, 14)
             }
-            .frame(minHeight: 140, maxHeight: 240)
+            .frame(maxHeight: .infinity)
 
-            HStack {
+            MacSheetFooter {
                 Button {
+                    editingDraft = nil
                     isAdding = true
                 } label: {
                     Label("scraper_opensubsonic_add_server", systemImage: "plus")
                 }
-                Spacer()
-            }
-        }
-        .padding(20)
-        .frame(width: 460)
-        .sheet(isPresented: $isAdding) {
-            OpenSubsonicServerEditorView(draft: ServerDraft(id: nil), store: store) {
-                isAdding = false
-            }
-        }
-        .sheet(item: $editingDraft) { draft in
-            OpenSubsonicServerEditorView(draft: draft, store: store) {
-                editingDraft = nil
+                .buttonStyle(.macSheet)
+            } trailing: {
+                if let onClose {
+                    Button("done", action: onClose)
+                        .buttonStyle(.macSheetPrimary)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
     }
@@ -166,6 +187,7 @@ private struct OpenSubsonicServerEditorView: View {
     @State var draft: OpenSubsonicScraperSettingsView.ServerDraft
     let store: OpenSubsonicScraperStore
     let onDismiss: () -> Void
+    var onCloseSheet: (() -> Void)? = nil
 
     @State private var isTesting = false
     @State private var probeStatus: String?
@@ -207,21 +229,86 @@ private struct OpenSubsonicServerEditorView: View {
 
     #if os(macOS)
     private var macForm: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Form {
-                fields
-                probeSection
+        VStack(spacing: 0) {
+            MacSheetHeader(
+                Text(verbatim: "OpenSubsonic / Navidrome"),
+                systemImage: "server.rack",
+                onBack: onDismiss,
+                onClose: onCloseSheet
+            )
+
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 12) {
+                    MacSTGroup {
+                        MacSTRow(String(localized: "source_name"), divider: false) {
+                            macTextField("source_name", text: $draft.name, monospaced: false)
+                        }
+                        MacSTRow(String(localized: "lyrics_server_address")) {
+                            macTextField("lyrics_server_address", text: $draft.address, monospaced: true)
+                        }
+                        MacSTRow(String(localized: "username")) {
+                            macTextField("username", text: $draft.username, monospaced: true)
+                        }
+                        MacSTRow(String(localized: "password")) {
+                            SecureField("password", text: $draft.password)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12, design: .monospaced))
+                                .padding(.horizontal, 9)
+                                .frame(width: 240, height: 24)
+                                .background(PMColor.bg, in: .rect(cornerRadius: 5))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .strokeBorder(PMColor.dividerStrong, lineWidth: 0.5)
+                                }
+                        }
+                    }
+
+                    if let probeStatus {
+                        Text(verbatim: probeStatus)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(probeSucceeded ? PMColor.ok : PMColor.bad)
+                            .padding(.horizontal, 4)
+                    }
+                }
+                .padding(.horizontal, MacSheetMetrics.horizontalPadding)
+                .padding(.vertical, 14)
             }
-            HStack {
+            .frame(maxHeight: .infinity)
+
+            MacSheetFooter {
+                Button {
+                    runProbe()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isTesting { ProgressView().controlSize(.small) }
+                        Text("test_connection")
+                    }
+                }
+                .buttonStyle(.macSheet)
+                .disabled(isTesting || !canSave)
+            } trailing: {
                 Button("cancel", action: onDismiss)
-                Spacer()
+                    .buttonStyle(.macSheet)
                 Button("save", action: save)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.macSheetPrimary)
+                    .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }
         }
-        .padding(20)
-        .frame(width: 400)
+    }
+
+    private func macTextField(_ prompt: LocalizedStringKey, text: Binding<String>, monospaced: Bool) -> some View {
+        TextField(prompt, text: text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12, design: monospaced ? .monospaced : .default))
+            .autocorrectionDisabled()
+            .padding(.horizontal, 9)
+            .frame(width: 240, height: 24)
+            .background(PMColor.bg, in: .rect(cornerRadius: 5))
+            .overlay {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(PMColor.dividerStrong, lineWidth: 0.5)
+            }
     }
     #endif
 

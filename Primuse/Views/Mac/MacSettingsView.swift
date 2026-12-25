@@ -474,13 +474,7 @@ struct MacSettingsView: View {
         case .about:
             MacSTAboutView(settingID: navigation.settingID)
         case .siri:
-            VStack(alignment: .leading, spacing: 24) {
-                SiriSpokenNamesView()
-                SiriCustomPhraseGuideView()
-                SettingsShortcutsHelpView()
-                SpotlightIndexStatusRow()
-                SpotlightArtworkToggle()
-            }
+            MacSTSiriView()
         }
     }
 }
@@ -515,6 +509,7 @@ private struct MacSTStorageView: View {
     @Environment(MusicLibrary.self) private var library
     @State private var offlineDownloadsSummary = "…"
     @State private var showsOfflineDownloads = false
+    @State private var audioCacheBytes: Int64?
     @State private var sourceFileCacheBytes: Int64?
     @State private var musicVideoCacheBytes: Int64?
     /// 隔离区平时是空的, 有内容才出现那一行。
@@ -534,12 +529,14 @@ private struct MacSTStorageView: View {
                 MacSTGroup {
                     MacSTRow(
                         String(localized: "audio_cache_enabled"),
+                        help: String(localized: "audio_cache_desc"),
                         divider: false
                     ) {
                         MacSTToggle(isOn: $settings.audioCacheEnabled)
                     }
                     .settingsAnchor("storage.audioCacheEnabled")
                     MacSTRow(String(localized: "audio_cache_limit")) {
+                        cacheSizeLabel(audioCacheBytes)
                         MacSTPicker(
                             selection: $settings.audioCacheLimitBytes,
                             options: AudioCacheLimitPolicy.options(
@@ -606,7 +603,7 @@ private struct MacSTStorageView: View {
                     MacSTRow(String(localized: "offline_mode_title"), help: String(localized: "offline_mode_desc"), divider: false) {
                         MacSTToggle(
                             isOn: Binding(
-                                get: { sourceManager.isGlobalOfflineMode },
+                                snapshot: sourceManager.isGlobalOfflineMode,
                                 set: { sourceManager.setGlobalOfflineMode($0) }
                             )
                         )
@@ -663,7 +660,7 @@ private struct MacSTStorageView: View {
                     MacSTRow(String(localized: "artwork_store_limit"), help: String(localized: "artwork_store_limit_footer"), divider: false) {
                         MacSTPicker(
                             selection: Binding(
-                                get: { Int64(artworkStoreLimit) },
+                                snapshot: Int64(artworkStoreLimit),
                                 set: { artworkStoreLimit = Int($0) }
                             ),
                             options: ArtworkStoreLimitPolicy.options(including: Int64(artworkStoreLimit))
@@ -725,8 +722,20 @@ private struct MacSTStorageView: View {
         }
         .task { await refreshOfflineDownloadsSummary() }
         .task { await refreshCacheSizes() }
+        .onChange(of: settings.audioCacheEnabled) { _, _ in
+            Task { await refreshCacheSizes() }
+        }
+        .onChange(of: settings.audioCacheLimitBytes) { _, _ in
+            Task {
+                _ = await AudioCacheManager.shared.evictIfNeeded(reserveBytes: 0)
+                await refreshCacheSizes()
+            }
+        }
         .sheet(isPresented: $showsOfflineDownloads, onDismiss: {
-            Task { await refreshOfflineDownloadsSummary() }
+            Task {
+                await refreshOfflineDownloadsSummary()
+                await refreshCacheSizes()
+            }
         }) {
             // 页面自己画弹框的标题行(关闭、在访达中显示)和底栏, 不用系统标题栏和底部系统按钮。
             OfflineDownloadsView(showsDoneButton: true)
@@ -743,6 +752,9 @@ private struct MacSTStorageView: View {
     }
 
     private func refreshCacheSizes() async {
+        let totalAudioBytes = await sourceManager.audioCacheSizeAsync()
+        let breakdown = await sourceManager.audioCacheBreakdown()
+        audioCacheBytes = max(0, totalAudioBytes - breakdown.pinnedBytes)
         sourceFileCacheBytes = await sourceManager.sourceFileCacheUsage().totalBytes
         musicVideoCacheBytes = await sourceManager.musicVideoCacheSize()
         quarantinedCacheBytes = await sourceManager.quarantinedAudioCacheSize()
@@ -2909,10 +2921,8 @@ private struct MacSTPlaybackView: View {
     private var musicVideoStartsFullScreen = PlayerAppearancePreferences.musicVideoStartsFullScreenByDefault
     // 接真 Store, 拖滑块/切 toggle 会立即写回 PlaybackSettingsStore 并 persist。
     @Environment(PlaybackSettingsStore.self) private var store
-    @Environment(SourceManager.self) private var sourceManager
     @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
-    @State private var showsClearAudioCacheConfirm = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
 
@@ -2969,7 +2979,9 @@ private struct MacSTPlaybackView: View {
                 .settingsAnchor("playback.outputMode")
                 if player?.needsHighFidelityDirectDSPOptIn == true {
                     MacSTRow(String(localized: "output_mode_high_fidelity_dsp_optin_action")) {
-                        Button(String(localized: "enable")) { store.confirmHighFidelityDirectDSP() }.buttonStyle(.borderedProminent).controlSize(.small)
+                        MacSTButton(title: String(localized: "enable"), prominent: true) {
+                            store.confirmHighFidelityDirectDSP()
+                        }
                     }
                 }
                 MacSTRow(Lz("DSD Playback"), help: Lz("DoP requires a compatible USB DAC")) {
@@ -3038,12 +3050,11 @@ private struct MacSTPlaybackView: View {
                         ?? Int(VarispeedPolicy.semitones(forRate: rate).rounded())
                     MacSTRow(String(localized: "varispeed_percent"), hint: VarispeedText.semitoneDisplay(forRate: rate)) {
                         if VarispeedPolicy.isActiveRate(rate) {
-                            Button("varispeed_reset") { s.resetVarispeed() }
-                                .buttonStyle(.borderless).controlSize(.small)
+                            MacSTButton(title: String(localized: "varispeed_reset")) { s.resetVarispeed() }
                         }
                         MacSTSlider(
                             value: Binding(
-                                get: { VarispeedPolicy.percentChange(forRate: rate) },
+                                snapshot: VarispeedPolicy.percentChange(forRate: rate),
                                 set: { s.setVarispeed(percentChange: $0) }
                             ),
                             in: VarispeedPolicy.percentChangeRange,
@@ -3083,9 +3094,14 @@ private struct MacSTPlaybackView: View {
                     }
                     .pmSlideTransition(edge: .top)
                     MacSTRow(String(localized: "rg_preamp")) {
-                        Slider(value: $s.replayGainPreampDB, in: ReplayGainPolicy.preampRange, step: 0.5)
-                            .frame(width: 160).accessibilityLabel(Text("rg_preamp"))
-                        Text(String(format: "%+.1f dB", s.replayGainPreampDB)).monospacedDigit().frame(width: 72, alignment: .trailing)
+                        MacSTSlider(
+                            value: Binding(
+                                snapshot: s.replayGainPreampDB,
+                                set: { s.replayGainPreampDB = ($0 * 2).rounded() / 2 }
+                            ),
+                            in: ReplayGainPolicy.preampRange,
+                            formatter: { String(format: "%+.1f dB", $0) }
+                        )
                     }
                     .settingsAnchor("playback.replayGainPreamp")
                 }
@@ -3257,60 +3273,25 @@ private struct MacSTPlaybackView: View {
 
         MacSTSection(Lz("Cache")) {
             MacSTGroup {
-                MacSTRow(Lz("Enable Audio Cache"), divider: false) {
-                    MacSTToggle(isOn: $s.audioCacheEnabled.pmAnimated())
+                MacSTRow(
+                    Lz("Prewarm queue head"),
+                    hint: s.audioCacheEnabled ? nil : String(localized: "settings_precondition_enable_audio_cache"),
+                    divider: false
+                ) {
+                    MacSTSlider(
+                        value: Binding(
+                            snapshot: Double(s.prewarmQueueCount),
+                            set: { s.prewarmQueueCount = $0.rounded().finiteInt() }
+                        ),
+                        in: 0...8,
+                        formatter: { "\($0.rounded().finiteInt())" }
+                    )
                 }
-                if s.audioCacheEnabled {
-                    MacSTRow(String(localized: "audio_cache_limit")) {
-                        MacSTPicker(
-                            selection: $s.audioCacheLimitBytes,
-                            options: AudioCacheLimitPolicy.options(
-                                including: s.audioCacheLimitBytes
-                            ).map {
-                                ($0, Self.audioCacheLimitLabel($0))
-                            },
-                            width: 120
-                        )
-                        MacSTButton(title: Lz("Clean Up Now")) {
-                            showsClearAudioCacheConfirm = true
-                        }
-                        .confirmationDialog(
-                            String(localized: "clear_cache_confirm"),
-                            isPresented: $showsClearAudioCacheConfirm,
-                            titleVisibility: .visible
-                        ) {
-                            Button(String(localized: "clear_cache"), role: .destructive) {
-                                Task { await sourceManager.clearAudioCache() }
-                            }
-                            Button(String(localized: "cancel"), role: .cancel) {}
-                        }
-                    }
-                    .pmSlideTransition(edge: .top)
-                    MacSTRow(Lz("Prewarm queue head")) {
-                        MacSTSlider(
-                            value: Binding(
-                                get: { Double(s.prewarmQueueCount) },
-                                set: { s.prewarmQueueCount = $0.rounded().finiteInt() }
-                            ),
-                            in: 0...8,
-                            formatter: { "\($0.rounded().finiteInt())" }
-                        )
-                    }
-                    .settingsAnchor("playback.prewarmQueue")
-                    .pmSlideTransition(edge: .top)
-                }
+                .settingsAnchor("playback.prewarmQueue")
+                .disabled(!s.audioCacheEnabled)
                 MacAudioPrioritySettingsRows()
             }
         }
-    }
-
-    private static func audioCacheLimitLabel(_ bytes: Int64) -> String {
-        guard bytes != AudioCacheLimitPolicy.unlimitedBytes else {
-            return String(localized: "smart_limit_placeholder")
-        }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        return formatter.string(fromByteCount: bytes)
     }
 }
 
@@ -5952,6 +5933,7 @@ private struct MacSTLyricsView: View {
                         }
                         .settingsAnchor("lyrics.interludeAlways")
                     }
+                    MacMenuBarShowTitleRow()
                     MacSTRow(
                         String(localized: "menu_bar_lyrics"),
                         help: String(localized: "menu_bar_lyrics_description")
@@ -5976,6 +5958,7 @@ private struct MacSTLyricsView: View {
                         .accessibilityHint(Text("desktop_lyrics_island_description"))
                     }
                     .settingsAnchor("lyrics.island")
+                    MacLyricsIslandDisplayRow()
                     MacSTRow(String(localized: "lyrics_island_always_on_top")) {
                         MacSTToggle(isOn: $islandAlwaysOnTop)
                             .accessibilityLabel(Text("lyrics_island_always_on_top"))
