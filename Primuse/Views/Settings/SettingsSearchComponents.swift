@@ -19,8 +19,8 @@ enum SettingsDestination: Hashable {
 
 enum SettingsRootTitleDisplayPolicy {
     /// iOS 18 的 `.inlineLarge` 把大标题固定在导航栏首行左上角：iPad 收起侧栏时与左上角侧栏键争位，
-    /// 推入子页与侧滑返回时和首行「‹ 设置」同位交叠，带左上角关闭键的弹层还会把关闭键吞掉。
-    /// iOS 26 以下统一用标准大标题；iOS 26 起仅在左上角无返回或关闭键时用 `.inlineLarge`。
+    /// 推入子页与侧滑返回时和首行「‹ 设置」同位交叠。iOS 26 以下统一用标准大标题；iOS 26 起照旧，
+    /// 只有极简模式左上角带返回键时才用标准大标题（`.inlineLarge` 会把返回键挤到标题右边）。
     static func usesInlineLargeTitle(
         isModernNavigationBar: Bool,
         hasLeadingAction: Bool
@@ -32,7 +32,6 @@ enum SettingsRootTitleDisplayPolicy {
 #if os(iOS)
 struct SettingsRootTitleChrome: ViewModifier {
     let hasMinimalReturn: Bool
-    @Environment(\.supplementaryTabDismissAction) private var dismissSupplementaryTab
 
     private var usesInlineLargeTitle: Bool {
         let isModernNavigationBar: Bool
@@ -43,7 +42,7 @@ struct SettingsRootTitleChrome: ViewModifier {
         }
         return SettingsRootTitleDisplayPolicy.usesInlineLargeTitle(
             isModernNavigationBar: isModernNavigationBar,
-            hasLeadingAction: hasMinimalReturn || dismissSupplementaryTab != nil
+            hasLeadingAction: hasMinimalReturn
         )
     }
 
@@ -140,9 +139,10 @@ struct SettingsSearchNavigationDismissal: ViewModifier {
         _ destination: SettingsDestination,
         isSearchPresented: Bool,
         path: inout [SettingsDestination],
-        pendingDestination: inout SettingsDestination?
+        pendingDestination: inout SettingsDestination?,
+        defersWhileSearching: Bool = defersNavigationWhileSearchingOnCurrentOS
     ) {
-        if isSearchPresented, defersNavigationWhileSearchingOnCurrentOS {
+        if isSearchPresented, defersWhileSearching {
             pendingDestination = destination
         } else if let updated = SettingsDestination.updatedPath(from: path, opening: destination) {
             path = updated
@@ -151,8 +151,12 @@ struct SettingsSearchNavigationDismissal: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // 等搜索框收完的那一小会儿不接受点按：第二下会落到换出来的列表上，推入另一页再被换掉。
+            .allowsHitTesting(pendingDestination == nil)
             .onChange(of: !path.isEmpty) { _, isNavigating in
-                guard isNavigating, search.isPresented else { return }
+                guard isNavigating else { return }
+                pendingDestination = nil
+                guard search.isPresented else { return }
                 // 在 searchable 的环境内结束系统搜索交互，避免返回时恢复搜索焦点并再次调整导航栏。
                 endSearchImmediately()
             }
@@ -207,10 +211,8 @@ struct SettingsSearchNavigationDismissal: ViewModifier {
         var visited = Set<ObjectIdentifier>()
         while let controller = stack.popLast() {
             guard visited.insert(ObjectIdentifier(controller)).inserted else { continue }
-            if let presented = controller.presentedViewController {
-                if presented is UISearchController { return true }
-                stack.append(presented)
-            }
+            // 别的标签里开着的搜索框也会出现在这里，不能算：只看下面在屏幕上的导航栈。
+            if let presented = controller.presentedViewController { stack.append(presented) }
             if let navigation = controller as? UINavigationController,
                navigation.viewIfLoaded?.window != nil {
                 if navigation.transitionCoordinator != nil { return true }

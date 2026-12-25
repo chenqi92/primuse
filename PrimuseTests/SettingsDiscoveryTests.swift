@@ -768,6 +768,28 @@ final class SettingsDiscoveryTests: XCTestCase {
         XCTAssertEqual(SettingsDestination.updatedPath(from: [target], opening: other), [other])
     }
 
+    /// iOS 18 搜索框开着时先记下要去哪，等它收完再打开；连点两条留后一条。没在搜索、或系统不需要等时直接打开。
+    @MainActor
+    func testOpeningASearchResultWaitsOnlyWhereTheSearchFieldGetsInTheWay() {
+        let first = SettingsDestination.page(.lyrics, nil), second = SettingsDestination.page(.storage, nil)
+        var path: [SettingsDestination] = [], pending: SettingsDestination?
+        func open(_ destination: SettingsDestination, searching: Bool, defers: Bool) {
+            SettingsSearchNavigationDismissal.route(
+                destination, isSearchPresented: searching, path: &path, pendingDestination: &pending, defersWhileSearching: defers
+            )
+        }
+        open(first, searching: true, defers: true)
+        open(second, searching: true, defers: true)
+        XCTAssertEqual(path, [])
+        XCTAssertEqual(pending, second)
+        pending = nil
+        open(first, searching: false, defers: true)
+        XCTAssertEqual(path, [first])
+        open(second, searching: true, defers: false)
+        XCTAssertEqual(path, [second])
+        XCTAssertNil(pending)
+    }
+
     @MainActor
     func testPlaybackArtworkAutoFillAndLyricsCheckDiscoveryAndBackupKeys() {
         let artworkID = "scraping.playbackArtworkAutoFill"
