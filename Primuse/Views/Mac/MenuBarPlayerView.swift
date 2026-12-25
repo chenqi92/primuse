@@ -12,6 +12,7 @@ struct MenuBarPlayerView: View {
     @Environment(MusicLibrary.self) private var library
 
     @AppStorage("desktopLyricsLocked") private var desktopLyricsLocked: Bool = false
+    @AppStorage(DesktopLyricsInteraction.clickThroughKey) private var desktopLyricsClickThrough: Bool = false
     @AppStorage(MacLyricsVisibilityPreferences.desktopKey) private var keepsDesktopLyricsVisible = false
     @AppStorage(DesktopLyricsWindowController.islandVisibleKey) private var desktopLyricsIsland = false
     @State private var shortcutStore = MacKeyboardShortcutStore.shared
@@ -50,6 +51,13 @@ struct MenuBarPlayerView: View {
                     pmWithAnimation(.control) { desktopLyricsLocked.toggle() }
                 }
 
+                menuRow(icon: "cursorarrow",
+                        title: "desktop_lyrics_click_through",
+                        active: desktopLyricsClickThrough) {
+                    pmWithAnimation(.control) { desktopLyricsClickThrough.toggle() }
+                }
+                .accessibilityIdentifier("menuBar.desktopLyricsClickThrough")
+
                 menuRow(icon: "rectangle.tophalf.inset.filled",
                         title: "desktop_lyrics_island",
                         shortcut: shortcut(.toggleLyricsIsland),
@@ -65,6 +73,13 @@ struct MenuBarPlayerView: View {
                     pmWithAnimation(.control) { menuBarLyricsEnabled.toggle() }
                 }
                 .help(Text("menu_bar_lyrics_description"))
+            } else if desktopLyricsClickThrough {
+                menuRow(icon: "cursorarrow",
+                        title: "desktop_lyrics_click_through",
+                        active: desktopLyricsClickThrough) {
+                    pmWithAnimation(.control) { desktopLyricsClickThrough.toggle() }
+                }
+                .accessibilityIdentifier("menuBar.desktopLyricsClickThrough")
             }
 
             menuRow(icon: "rectangle.inset.filled.on.rectangle",

@@ -2066,6 +2066,7 @@
 "playback_bar_show" = "显示播放栏";
 "lock_desktop_lyrics" = "锁定桌面歌词";
 "desktop_lyrics_click_through" = "桌面歌词点击穿透";
+"desktop_lyrics_click_through_hint" = "已开启点击穿透 · 可从「显示」菜单或菜单栏关闭";
 "toggle_desktop_lyrics_lock" = "锁定 / 解锁桌面歌词";
 "desktop_lyrics_locked" = "桌面歌词已锁定";
 "desktop_lyrics_unlocked" = "桌面歌词已解锁";

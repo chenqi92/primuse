@@ -2050,6 +2050,7 @@
 "playback_bar_show" = "Show Playback Bar";
 "lock_desktop_lyrics" = "Lock desktop lyrics";
 "desktop_lyrics_click_through" = "Click through desktop lyrics";
+"desktop_lyrics_click_through_hint" = "Click-through enabled · Turn off from the View menu or menu bar";
 "toggle_desktop_lyrics_lock" = "Lock / unlock desktop lyrics";
 "desktop_lyrics_locked" = "Desktop lyrics locked";
 "desktop_lyrics_unlocked" = "Desktop lyrics unlocked";

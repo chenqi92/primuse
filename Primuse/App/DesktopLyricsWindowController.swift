@@ -48,15 +48,18 @@ final class DesktopLyricsInteraction {
 @MainActor
 final class DesktopLyricsWindowController {
     nonisolated static let islandVisibleKey = MacLyricsVisibilityPreferences.islandKey
+    nonisolated static let lockedKey = "desktopLyricsLocked"
+    nonisolated static let clickThroughToastKey = "desktopLyrics.clickThrough"
 
+    private let defaults: UserDefaults
     private var panel: NSPanel?
     private var hostingController: NSViewController?
-    private var clickThrough = UserDefaults.standard.bool(forKey: DesktopLyricsInteraction.clickThroughKey)
+    private var clickThrough: Bool
     private weak var playbackBarWindow: NSWindow?
     private var playbackBarReturn: (frame: NSRect, wasShowing: Bool)?
 
     private lazy var island: DesktopLyricsIslandController = {
-        let island = DesktopLyricsIslandController()
+        let island = DesktopLyricsIslandController(defaults: defaults)
         island.onToggleDesktop = { [weak self] in self?.toggle() }
         island.onClose = { [weak self] in self?.setIslandVisible(false) }
         return island
@@ -65,7 +68,8 @@ final class DesktopLyricsWindowController {
     /// block-based observer 永远不会移除 (内存泄漏)。nonisolated(unsafe): 仅 init
     /// (MainActor) 写、deinit 读, 无并发竞争, 让 Swift 6 的 nonisolated deinit 可访问。
     nonisolated(unsafe) private var preferencesObserver: NSObjectProtocol?
-    private var lastKnownLocked = UserDefaults.standard.bool(forKey: "desktopLyricsLocked")
+    nonisolated(unsafe) private var screenObserver: NSObjectProtocol?
+    private var lastKnownLocked: Bool
 
     /// autosave name 带 v2 后缀:之前默认 600x140 太窄会截断长歌词,
     /// 改默认值时换 key 让老用户也跳到新的宽默认值,而不是停在旧
@@ -95,7 +99,7 @@ final class DesktopLyricsWindowController {
     /// SwiftUI View,@AppStorage 的"自动跟随"在非 View 上下文里
     /// 不一定每次都拿到最新值。
     private var isLockedNow: Bool {
-        UserDefaults.standard.bool(forKey: "desktopLyricsLocked")
+        defaults.bool(forKey: Self.lockedKey)
     }
 
     /// 主屏可见区域 —— 拿不到就按 1440×900 这块最常见的笔记本屏算。
@@ -110,8 +114,7 @@ final class DesktopLyricsWindowController {
     /// 大半个屏,在 6K 显示器上又小得像贴纸。高度尤其不能固定 —— 歌词字号本身
     /// 是按长边算的 (长边 6%,上限 64pt),所以面板高度按"字号能排下双行 + 顶部
     /// 工具栏"推出来,超宽屏上就不会剩一大片空白。
-    private static var horizontalSize: NSSize {
-        let visible = referenceScreen
+    static func horizontalSize(for visible: NSRect) -> NSSize {
         // 宽度下限 720pt:顶部工具栏五颗按钮加内边距约 160pt,720 给长歌词留够余量。
         let width = min(max(visible.width * 0.62, 720), 1600)
         let fontSize = min(64, max(20, width * 0.06))
@@ -121,30 +124,48 @@ final class DesktopLyricsWindowController {
         return NSSize(width: width, height: height)
     }
 
+    private static var horizontalSize: NSSize {
+        horizontalSize(for: referenceScreen)
+    }
+
     /// 纵向布局默认尺寸 —— 跟横向尺寸"长宽对调",但 height 还要再
     /// clamp 到屏可见区域的 85% 以内,免得长条延伸到屏幕外把底部按钮
     /// 顶到 dock 下面点不到。屏幕短的笔记本 (13/14 寸 1080p) 上长边可
     /// 能缩到 ~700pt,这是预期的。
-    private static var verticalSize: NSSize {
-        let h = horizontalSize
-        let maxAllowed = referenceScreen.height * 0.85
+    static func verticalSize(for visible: NSRect) -> NSSize {
+        let h = horizontalSize(for: visible)
+        let maxAllowed = visible.height * 0.85
         return NSSize(width: max(h.height, 240), height: min(h.width, maxAllowed))
     }
 
     /// 顶部悬浮工具栏占掉的高度,跟 DesktopLyricsView.topToolbarHeight 对齐。
     private static let toolbarAllowance: CGFloat = 38
 
-    init() {
-        let visibility = MacLyricsVisibilityPreferences.restore()
-        if visibility.desktop { show(notifyUser: false) }
-        if visibility.island { island.show() }
+    init(defaults: UserDefaults = .standard, restoreOnLaunch: Bool = true) {
+        self.defaults = defaults
+        self.clickThrough = defaults.bool(forKey: DesktopLyricsInteraction.clickThroughKey)
+        self.lastKnownLocked = defaults.bool(forKey: Self.lockedKey)
+        if restoreOnLaunch {
+            let visibility = MacLyricsVisibilityPreferences.restore(in: defaults)
+            if visibility.desktop { show(notifyUser: false) }
+            if visibility.island { island.show() }
+        }
         // 不挂主队列: 写 UserDefaults 的线程会同步等主队列上的回调跑完 (#200)。
         preferencesObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard, queue: nil
+            object: defaults, queue: nil
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshInteractionPreferences()
+            }
+        }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clampPanelToVisibleScreen()
             }
         }
     }
@@ -152,6 +173,9 @@ final class DesktopLyricsWindowController {
     deinit {
         if let preferencesObserver {
             NotificationCenter.default.removeObserver(preferencesObserver)
+        }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
         }
         for monitor in pointerMonitors { NSEvent.removeMonitor(monitor) }
         pointerTimer?.invalidate()
@@ -166,7 +190,7 @@ final class DesktopLyricsWindowController {
     }
 
     func show(notifyUser: Bool = true) {
-        MacLyricsVisibilityPreferences.setDesktopVisible(true)
+        MacLyricsVisibilityPreferences.setDesktopVisible(true, in: defaults)
         showFloatingPanel()
         if notifyUser {
             presentVisibilityFeedback(shown: true)
@@ -175,11 +199,14 @@ final class DesktopLyricsWindowController {
 
     func hide(notifyUser: Bool = true) {
         let wasShowing = isShowing
-        MacLyricsVisibilityPreferences.setDesktopVisible(false)
+        MacLyricsVisibilityPreferences.setDesktopVisible(false, in: defaults)
         if let saved = playbackBarReturn {
             playbackBarReturn = nil
             playbackBarWindow = nil
-            panel?.setFrame(saved.frame, display: false)
+            if let panel {
+                panel.setFrame(saved.frame, display: false)
+                panel.setFrameAutosaveName(Self.frameAutosaveName)
+            }
             MacPlaybackBarPlacement.shared.desktopLyricsDidClose()
         }
         dismissFloatingPanel()
@@ -200,8 +227,18 @@ final class DesktopLyricsWindowController {
     func detachPlaybackBar(from window: NSWindow, at point: NSPoint?) {
         let wasShowing = isShowing
         playbackBarWindow = window
+        // 拆离播放栏时退出锁定与点击穿透，避免底栏收起后无法拖回或交互。
+        let wasLocked = isLockedNow
+        let wasClickThrough = clickThrough
+        if wasLocked { defaults.set(false, forKey: Self.lockedKey) }
+        if wasClickThrough { defaults.set(false, forKey: DesktopLyricsInteraction.clickThroughKey) }
+        if wasLocked || wasClickThrough { refreshInteractionPreferences() }
         showFloatingPanel { panel in
-            playbackBarReturn = (panel.frame, wasShowing)
+            if playbackBarReturn == nil {
+                playbackBarReturn = (panel.frame, wasShowing)
+            }
+            // 临时拆离期间停用 autosave，避免覆写用户保存的桌面歌词位置。
+            panel.setFrameAutosaveName("")
             if let point, let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(point) }) {
                 let frame = MacPlaybackBarDrop.screenFrame(size: panel.frame.size, at: point, in: screen.visibleFrame)
                 panel.setFrame(frame, display: false)
@@ -214,8 +251,11 @@ final class DesktopLyricsWindowController {
         playbackBarReturn = nil
         playbackBarWindow = nil
         if !saved.wasShowing { dismissFloatingPanel() }
-        panel?.setFrame(saved.frame, display: saved.wasShowing)
-        if let panel { moveOnScreenIfNeeded(panel) }
+        if let panel {
+            panel.setFrame(saved.frame, display: saved.wasShowing)
+            moveOnScreenIfNeeded(panel)
+            panel.setFrameAutosaveName(Self.frameAutosaveName)
+        }
     }
 
     private func presentVisibilityFeedback(shown: Bool) {
@@ -264,7 +304,7 @@ final class DesktopLyricsWindowController {
     }
 
     func setIslandVisible(_ enabled: Bool) {
-        MacLyricsVisibilityPreferences.setIslandVisible(enabled)
+        MacLyricsVisibilityPreferences.setIslandVisible(enabled, in: defaults)
         if enabled {
             if !island.isShowing {
                 island.show(preferring: panel?.isVisible == true ? panel?.screen : nil)
@@ -285,37 +325,63 @@ final class DesktopLyricsWindowController {
         if panel.contentView == nil {
             panel.contentView = makeContentView(for: panel)
         }
+        Self.applyLockedResizability(isLockedNow, to: panel)
         prepare(panel)
+        moveOnScreenIfNeeded(panel)
         panel.alphaValue = 1
         panel.ignoresMouseEvents = clickThrough
         panel.orderFrontRegardless()
         configurePointerTracking()
     }
 
-    /// 用户切换排版时把 panel 拉成对应朝向。围绕中心点缩放,避免
-    /// 从某个角"长"出来视觉跳变。如果用户已经手动拖到接近目标尺寸
-    /// (可能他自己定的),不强行覆盖。
-    private func applyLayoutSize(_ layout: DesktopLyricsLayout) {
-        guard let panel else { return }
+    static func clampedFrame(_ frame: NSRect, within visibleFrame: NSRect) -> NSRect {
+        let width = min(frame.width, visibleFrame.width)
+        let height = min(frame.height, visibleFrame.height)
+        let maxX = max(visibleFrame.minX, visibleFrame.maxX - width)
+        let maxY = max(visibleFrame.minY, visibleFrame.maxY - height)
+        return NSRect(
+            x: min(max(frame.origin.x, visibleFrame.minX), maxX),
+            y: min(max(frame.origin.y, visibleFrame.minY), maxY),
+            width: width,
+            height: height
+        )
+    }
+
+    static func layoutFrame(
+        current: NSRect,
+        layout: DesktopLyricsLayout,
+        visibleFrame: NSRect
+    ) -> NSRect? {
         let target: NSSize
         switch layout {
-        case .single, .dual: target = Self.horizontalSize
-        case .vertical: target = Self.verticalSize
+        case .single, .dual: target = horizontalSize(for: visibleFrame)
+        case .vertical: target = verticalSize(for: visibleFrame)
         }
-        let current = panel.frame
         // 已经接近就不动 —— 用户可能拖过自定义尺寸,不要每次切排版
         // 都把人家辛苦调好的尺寸抹掉。
         if abs(current.width - target.width) < 60,
            abs(current.height - target.height) < 60 {
-            return
+            return nil
         }
         let center = NSPoint(x: current.midX, y: current.midY)
-        let newFrame = NSRect(
+        let raw = NSRect(
             x: center.x - target.width / 2,
             y: center.y - target.height / 2,
             width: target.width,
             height: target.height
         )
+        return clampedFrame(raw, within: visibleFrame)
+    }
+
+    /// 用户切换排版时把 panel 拉成对应朝向。围绕中心点缩放并钳制在所在屏幕可见区内,
+    /// 避免从某个角"长"出来或切竖排时底部滑出屏幕。
+    private func applyLayoutSize(_ layout: DesktopLyricsLayout) {
+        guard let panel else { return }
+        let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? Self.referenceScreen
+        guard let newFrame = Self.layoutFrame(current: panel.frame, layout: layout, visibleFrame: visibleFrame) else {
+            return
+        }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.setFrame(newFrame, display: true)
             return
@@ -327,15 +393,58 @@ final class DesktopLyricsWindowController {
         }
     }
 
-    private func refreshInteractionPreferences() {
+    static func applyLockedResizability(_ locked: Bool, to panel: NSPanel) {
+        if locked {
+            if panel.styleMask.contains(.resizable) {
+                panel.styleMask.remove(.resizable)
+            }
+        } else {
+            if !panel.styleMask.contains(.resizable) {
+                panel.styleMask.insert(.resizable)
+            }
+        }
+    }
+
+    func refreshInteractionPreferences() {
         let locked = isLockedNow
-        let enabled = UserDefaults.standard.bool(forKey: DesktopLyricsInteraction.clickThroughKey)
+        let enabled = defaults.bool(forKey: DesktopLyricsInteraction.clickThroughKey)
         guard lastKnownLocked != locked || clickThrough != enabled else { return }
+        let previousClickThrough = clickThrough
         lastKnownLocked = locked
         clickThrough = enabled
         if locked { dragAnchor = nil }
+        if let panel {
+            Self.applyLockedResizability(locked, to: panel)
+        }
+        if enabled && !previousClickThrough {
+            presentClickThroughFeedback()
+        } else if !enabled && previousClickThrough {
+            PMToastPresenter.shared.dismiss(key: Self.clickThroughToastKey)
+        }
         configurePointerTracking()
     }
+
+    func presentClickThroughFeedback() {
+        let defaults = self.defaults
+        PMToastPresenter.shared.show(
+            PMToastItem(
+                key: Self.clickThroughToastKey,
+                message: String(localized: "desktop_lyrics_click_through_hint"),
+                systemImage: "cursorarrow",
+                duration: 5,
+                action: PMToastItem.Action(title: String(localized: "undo")) {
+                    defaults.set(false, forKey: DesktopLyricsInteraction.clickThroughKey)
+                }
+            )
+        )
+    }
+
+    func clampPanelToVisibleScreen() {
+        guard let panel else { return }
+        moveOnScreenIfNeeded(panel)
+    }
+
+    var currentPanel: NSPanel? { panel }
 
     // MARK: - 鼠标穿透
 
@@ -500,18 +609,24 @@ final class DesktopLyricsWindowController {
     private func isOverPlaybackBarDock(below panel: NSPanel) -> Bool {
         let pointer = NSEvent.mouseLocation
         let target = NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: panel.windowNumber)
-        return [playbackBarWindow, NSApp.mainWindow].compactMap { $0 }.contains { window in
+        let candidates = [playbackBarWindow, NSApp.mainWindow].compactMap { $0 }
+            + NSApp.windows.filter { MainWindowIdentity.isMainAppWindow($0) }
+        return candidates.contains { window in
             window.windowNumber == target && window.isVisible && window.isOnActiveSpace && !window.isMiniaturized
                 && MacPlaybackBarDrop.canReattach(at: pointer, in: MacPlaybackBarDrop.contentFrame(of: window))
         }
     }
 
-    /// 存下来的 frame 可能整块落在屏幕外 (拔掉外接屏、换分辨率、显示器重新排列),
-    /// 那样窗口就"打开了但看不见"。只要和任何一块屏的可见区域都不相交就挪回主屏。
+    /// 存下来的 frame 可能部分或整块落在屏幕外 (拔掉外接屏、换分辨率、显示器重新排列),
+    /// 钳制回所在屏幕（找不到时回退主屏）的可见区域内。
     private func moveOnScreenIfNeeded(_ panel: NSPanel) {
-        let frame = panel.frame
-        guard !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) else { return }
-        applyDefaultOrigin(panel)
+        guard let visibleFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else {
+            return
+        }
+        let clamped = Self.clampedFrame(panel.frame, within: visibleFrame)
+        if clamped != panel.frame {
+            panel.setFrame(clamped, display: panel.isVisible)
+        }
     }
 
     /// 默认位置:横向居中、贴 Dock 上方。
@@ -532,12 +647,14 @@ final class DesktopLyricsWindowController {
         ))
     }
 
-    static func makeFloatingPanel(initialSize: NSSize) -> NSPanel {
+    static func makeFloatingPanel(initialSize: NSSize, locked: Bool = false) -> NSPanel {
         // .resizable + .borderless 让 panel 没有标题条但仍可从四边
-        // 拖拽改尺寸。SwiftUI 内部 GeometryReader 会按新尺寸刷新字号。
+        // 拖拽改尺寸。锁定态移除 .resizable，避免悬停后仍能从四边拖拉缩放并挪动原点。
+        var styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
+        if !locked { styleMask.insert(.resizable) }
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 80, width: initialSize.width, height: initialSize.height),
-            styleMask: [.borderless, .nonactivatingPanel, .resizable],
+            styleMask: styleMask,
             backing: .buffered,
             defer: false
         )
@@ -561,7 +678,7 @@ final class DesktopLyricsWindowController {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = Self.makeFloatingPanel(initialSize: Self.horizontalSize)
+        let panel = Self.makeFloatingPanel(initialSize: Self.horizontalSize, locked: isLockedNow)
         panel.setFrameAutosaveName(Self.frameAutosaveName)
         // setFrameAutosaveName 只登记"以后自动存",不会把上次存的 frame 读回来
         // (读是 setFrameUsingName 的事)。少了这一步,每次开桌面歌词都回到
@@ -601,251 +718,6 @@ final class DesktopLyricsWindowController {
         host.view.autoresizingMask = [.width, .height]
         hostingController = host
         return host.view
-    }
-}
-
-enum MacPlaybackBarMode: Int {
-    case docked, floating, desktopLyrics, hidden
-
-    var isInWindow: Bool { self == .docked || self == .floating }
-    var windowInset: CGFloat { self == .floating ? 10 : 0 }
-
-    var menuTitle: String {
-        switch self {
-        case .docked: String(localized: "playback_bar_dock")
-        case .floating: String(localized: "playback_bar_float")
-        case .desktopLyrics: String(localized: "desktop_lyrics_title")
-        case .hidden: String(localized: "playback_bar_hide")
-        }
-    }
-}
-
-enum MacPlaybackBarDrop {
-    struct Preview: Equatable {
-        let mode: MacPlaybackBarMode
-        let bottomInset: CGFloat
-    }
-
-    static func preview(
-        at point: CGPoint,
-        from start: CGPoint,
-        mode: MacPlaybackBarMode,
-        window: CGRect,
-        screens: [CGRect]
-    ) -> Preview {
-        let depth = mode.windowInset + point.y - start.y
-        let dragInset = min(max(depth, 0), max(window.height - PMSize.bottomBar - 12, 0))
-        if !window.insetBy(dx: -18, dy: -18).contains(point),
-           screens.contains(where: { $0.contains(point) }) {
-            return Preview(mode: .desktopLyrics, bottomInset: dragInset)
-        }
-        let snapDepth: CGFloat = mode == .floating ? 6 : 18
-        if depth <= snapDepth { return Preview(mode: .docked, bottomInset: 0) }
-        return Preview(mode: .floating, bottomInset: dragInset)
-    }
-
-    static func canReattach(at point: CGPoint, in window: CGRect) -> Bool {
-        window.contains(point) && point.y <= window.minY + PMSize.bottomBar
-    }
-
-    static func screenFrame(size: CGSize, at point: CGPoint, in screen: CGRect) -> CGRect {
-        let width = min(size.width, screen.width)
-        let height = min(size.height, screen.height)
-        return CGRect(
-            x: min(max(point.x - width / 2, screen.minX), screen.maxX - width),
-            y: min(max(point.y - height / 2, screen.minY), screen.maxY - height),
-            width: width,
-            height: height
-        )
-    }
-
-    @MainActor static func contentFrame(of window: NSWindow) -> CGRect {
-        guard let content = window.contentView else { return window.frame }
-        return window.convertToScreen(content.convert(content.bounds, to: nil))
-    }
-}
-
-@MainActor
-@Observable
-final class MacPlaybackBarPlacement {
-    private(set) var mode = MacPlaybackBarMode.docked
-    @ObservationIgnored private weak var desktopLyrics: DesktopLyricsWindowController?
-}
-
-extension MacPlaybackBarPlacement {
-    static let shared = MacPlaybackBarPlacement()
-
-    func set(_ newMode: MacPlaybackBarMode, from window: NSWindow? = nil, at point: NSPoint? = nil) {
-        guard newMode != mode else { return }
-        if newMode == .desktopLyrics {
-            guard let window, let controller = PrimuseAppDelegate.shared?.desktopLyrics else { return }
-            desktopLyrics = controller
-            controller.detachPlaybackBar(from: window, at: point)
-        } else if mode == .desktopLyrics {
-            desktopLyrics?.reattachPlaybackBar()
-            desktopLyrics = nil
-        }
-        pmWithAnimation(.panel) { mode = newMode }
-    }
-
-    func desktopLyricsDidClose() {
-        guard mode == .desktopLyrics else { return }
-        desktopLyrics = nil
-        pmWithAnimation(.panel) { mode = .docked }
-    }
-}
-
-final class MacPlaybackBarDragHandleView: NSView {
-    var onPreview: (MacPlaybackBarDrop.Preview?) -> Void = { _ in }
-    private var start: (point: CGPoint, mode: MacPlaybackBarMode)?
-    private var didDrag = false
-    private var previewPanel: NSPanel?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        let title = String(localized: "playback_bar_position")
-        toolTip = title
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(title)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(appDidResignActive(_:)),
-            name: NSApplication.didResignActiveNotification, object: nil
-        )
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var acceptsFirstResponder: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
-        window.makeFirstResponder(self)
-        start = (window.convertPoint(toScreen: event.locationInWindow), MacPlaybackBarPlacement.shared.mode)
-        didDrag = false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let window, let start else { return }
-        let point = window.convertPoint(toScreen: event.locationInWindow)
-        guard didDrag || hypot(point.x - start.point.x, point.y - start.point.y) >= 5 else { return }
-        didDrag = true
-        let preview = drop(at: point, from: start, in: window)
-        onPreview(preview)
-        updatePreviewPanel(at: preview.mode == .desktopLyrics ? point : nil)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let window, let start else { return }
-        let dragged = didDrag
-        let point = window.convertPoint(toScreen: event.locationInWindow)
-        cancelDrag()
-        if dragged {
-            MacPlaybackBarPlacement.shared.set(drop(at: point, from: start, in: window).mode, from: window, at: point)
-        } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
-            showMenu()
-        }
-    }
-
-    func handlesDragCancellation(_ event: NSEvent) -> Bool {
-        start != nil && event.keyCode == 53
-            && event.modifierFlags.intersection([.command, .control, .option]).isEmpty
-    }
-
-    override func keyDown(with event: NSEvent) {
-        guard handlesDragCancellation(event) else {
-            super.keyDown(with: event)
-            return
-        }
-        cancelDrag()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil {
-            start = nil
-            previewPanel?.orderOut(nil)
-            previewPanel = nil
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        showMenu()
-        return true
-    }
-
-    @objc private func appDidResignActive(_ notification: Notification) {
-        cancelDrag()
-    }
-
-    private func cancelDrag() {
-        guard start != nil else { return }
-        start = nil
-        didDrag = false
-        previewPanel?.orderOut(nil)
-        previewPanel = nil
-        onPreview(nil)
-    }
-
-    private func drop(at point: CGPoint, from start: (point: CGPoint, mode: MacPlaybackBarMode), in window: NSWindow)
-        -> MacPlaybackBarDrop.Preview {
-        MacPlaybackBarDrop.preview(
-            at: point, from: start.point, mode: start.mode,
-            window: MacPlaybackBarDrop.contentFrame(of: window), screens: NSScreen.screens.map(\.visibleFrame)
-        )
-    }
-
-    private func showMenu() {
-        let menu = NSMenu()
-        let current = MacPlaybackBarPlacement.shared.mode
-        for mode in [MacPlaybackBarMode.docked, .floating, .desktopLyrics, .hidden] {
-            let item = NSMenuItem(title: mode.menuTitle, action: #selector(selectMode(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = mode.rawValue
-            item.state = current == mode ? .on : .off
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY), in: self)
-    }
-
-    @objc private func selectMode(_ item: NSMenuItem) {
-        guard let mode = MacPlaybackBarMode(rawValue: item.tag) else { return }
-        MacPlaybackBarPlacement.shared.set(mode, from: window)
-    }
-
-    private func updatePreviewPanel(at point: CGPoint?) {
-        guard let point, let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(point) }) else {
-            previewPanel?.orderOut(nil)
-            return
-        }
-        let frame = MacPlaybackBarDrop.screenFrame(size: CGSize(width: 190, height: 44), at: point, in: screen.visibleFrame)
-        if let previewPanel {
-            previewPanel.setFrame(frame, display: true)
-            if !previewPanel.isVisible { previewPanel.orderFrontRegardless() }
-            return
-        }
-        let panel = NSPanel(
-            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.ignoresMouseEvents = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView:
-            Label("desktop_lyrics_title", systemImage: "captions.bubble.fill")
-                .font(.callout.weight(.semibold))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.regularMaterial, in: Capsule())
-        )
-        previewPanel = panel
-        panel.orderFrontRegardless()
     }
 }
 #endif

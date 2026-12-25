@@ -2024,6 +2024,7 @@
 "playback_bar_show" = "Afficher la barre de lecture";
 "lock_desktop_lyrics" = "Verrouiller les paroles sur le bureau";
 "desktop_lyrics_click_through" = "Cliquer à travers les paroles sur le bureau";
+"desktop_lyrics_click_through_hint" = "Clic à travers activé · Désactivez-le depuis le menu Présentation ou la barre des menus";
 "toggle_desktop_lyrics_lock" = "Verrouiller / déverrouiller les paroles sur le bureau";
 "desktop_lyrics_locked" = "Paroles du bureau verrouillées";
 "desktop_lyrics_unlocked" = "Paroles du bureau déverrouillées";

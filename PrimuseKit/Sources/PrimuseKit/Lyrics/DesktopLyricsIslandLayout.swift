@@ -78,21 +78,30 @@ public struct DesktopLyricsIslandMetrics: Equatable, Sendable {
     public var glowMargin: CGFloat
     /// 顶部两肩向外翻出的最大半径。
     public var maxShoulder: CGFloat
+    /// 面板顶边相对屏幕物理顶边的下移量：非置顶时等于菜单栏高度（从菜单栏下沿挂出），
+    /// 置顶时为 0（贴屏幕物理顶边/包住刘海）。
+    public var topAnchorOffset: CGFloat
 
     public static let expandedBodyHeight: CGFloat = 150
 
-    public static func resolve(for screen: DesktopLyricsIslandScreen) -> DesktopLyricsIslandMetrics {
+    public static func resolve(
+        for screen: DesktopLyricsIslandScreen,
+        alwaysOnTop: Bool = true
+    ) -> DesktopLyricsIslandMetrics {
         let frame = screen.frame
+        let menuBar = max(0, frame.maxY - screen.visibleFrame.maxY)
+        let topAnchorOffset: CGFloat = alwaysOnTop ? 0 : menuBar
         var notchWidth: CGFloat = 0
-        if screen.safeAreaTop > 0,
+        if alwaysOnTop,
+           screen.safeAreaTop > 0,
            let left = screen.auxiliaryLeftWidth,
            let right = screen.auxiliaryRightWidth {
             notchWidth = max(0, frame.width - left - right)
         }
         // 窄于 40pt 的「刘海」多半是 auxiliary 区域量歪了，按普通屏处理更稳。
+        // 非置顶时面板挂在菜单栏下沿，不与硬件刘海重叠，同样走胶囊排法。
         let hasNotch = notchWidth >= 40
 
-        let menuBar = frame.maxY - screen.visibleFrame.maxY
         let rawBand = hasNotch
             ? screen.safeAreaTop
             : (menuBar > 0 ? menuBar : screen.statusBarThickness)
@@ -129,8 +138,14 @@ public struct DesktopLyricsIslandMetrics: Equatable, Sendable {
             expandedHeight: expandedContentTop + expandedBodyHeight,
             expandedContentTop: expandedContentTop,
             glowMargin: 30,
-            maxShoulder: 12
+            maxShoulder: 12,
+            topAnchorOffset: topAnchorOffset
         )
+    }
+
+    /// 岛顶边在屏幕坐标系里的 y 值：置顶时贴屏幕顶边，非置顶时贴菜单栏底边。
+    public func anchorMaxY(on screenFrame: CGRect) -> CGFloat {
+        screenFrame.maxY - topAnchorOffset
     }
 
     /// 面板要多大才装得下展开的卡片、最宽的歌词行和底下的光晕。面板本身永远
@@ -143,12 +158,12 @@ public struct DesktopLyricsIslandMetrics: Equatable, Sendable {
         )
     }
 
-    /// 面板贴着屏幕顶边、水平居中。刘海总在内建屏正中，所以按屏幕中线摆就对得上。
+    /// 面板水平居中并贴着顶边锚点（置顶贴物理顶边、非置顶贴菜单栏下沿）。
     public func panelFrame(on screenFrame: CGRect) -> CGRect {
         let size = panelSize
         return CGRect(
             x: (screenFrame.midX - size.width / 2).rounded(),
-            y: screenFrame.maxY - size.height,
+            y: anchorMaxY(on: screenFrame) - size.height,
             width: size.width,
             height: size.height
         )
@@ -158,7 +173,7 @@ public struct DesktopLyricsIslandMetrics: Equatable, Sendable {
     public func islandFrame(size: CGSize, on screenFrame: CGRect) -> CGRect {
         CGRect(
             x: screenFrame.midX - size.width / 2,
-            y: screenFrame.maxY - size.height,
+            y: anchorMaxY(on: screenFrame) - size.height,
             width: size.width,
             height: size.height
         )
@@ -203,7 +218,7 @@ public struct DesktopLyricsIslandMetrics: Equatable, Sendable {
         guard hasNotch else { return .null }
         return CGRect(
             x: screenFrame.midX - notchWidth / 2,
-            y: screenFrame.maxY - topBand,
+            y: anchorMaxY(on: screenFrame) - topBand,
             width: notchWidth,
             height: topBand
         )
@@ -211,9 +226,9 @@ public struct DesktopLyricsIslandMetrics: Equatable, Sendable {
 
     /// 指针落在哪一块。所有矩形都是屏幕坐标（y 向上）。
     ///
-    /// 收起时只有顶部那条算「要展开」，刘海下面垂着的那行歌词只让它变淡；
-    /// 刘海本身永远算在触发区里 —— 没在播时岛整块缩在刘海背后，刘海是唯一能
-    /// 摸到它的地方。
+    /// 收起时只有顶部刘海与两翼（宽度不超出 `compactMinWidth`）算「要展开」，
+    /// 不向两侧系统菜单栏外扩；刘海下面垂着的那行歌词只让它变淡；刘海本身
+    /// 永远算在触发区里 —— 没在播时岛整块缩在刘海背后，刘海是唯一能摸到它的地方。
     public func zone(
         of point: CGPoint,
         islandFrame: CGRect,
@@ -223,13 +238,31 @@ public struct DesktopLyricsIslandMetrics: Equatable, Sendable {
         if expanded {
             return islandFrame.insetBy(dx: -8, dy: -8).contains(point) ? .inside : .outside
         }
-        // 往上多放 3pt：指针顶到屏幕最上沿时读数可能正好落在边上。
-        var reach = islandFrame.insetBy(dx: 0, dy: -3)
-        let notch = notchFrame(on: screenFrame)
-        if !notch.isNull { reach = reach.union(notch.insetBy(dx: 0, dy: -3)) }
-        guard reach.contains(point) else { return .outside }
-        guard hasNotch else { return .trigger }
-        return point.y >= screenFrame.maxY - topBand ? .trigger : .peek
+        let topY = anchorMaxY(on: screenFrame)
+        if hasNotch {
+            let bandBottom = topY - topBand
+            let triggerWidth = max(notchWidth, min(islandFrame.width, compactMinWidth))
+            // 往上多放 3pt：指针顶到屏幕最上沿时读数可能正好落在边上。
+            let triggerRect = CGRect(
+                x: screenFrame.midX - triggerWidth / 2,
+                y: bandBottom,
+                width: triggerWidth,
+                height: topBand + 3
+            )
+            if triggerRect.contains(point) { return .trigger }
+            if islandFrame.minY < bandBottom {
+                let stripRect = CGRect(
+                    x: islandFrame.minX,
+                    y: islandFrame.minY - 3,
+                    width: islandFrame.width,
+                    height: bandBottom - (islandFrame.minY - 3)
+                )
+                if stripRect.contains(point) { return .peek }
+            }
+            return .outside
+        }
+        // 往上多放 3pt：指针顶到锚点边沿时读数可能正好落在边上。
+        return islandFrame.insetBy(dx: 0, dy: -3).contains(point) ? .trigger : .outside
     }
 }
 

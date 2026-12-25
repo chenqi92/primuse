@@ -2024,6 +2024,7 @@
 "playback_bar_show" = "Wiedergabeleiste einblenden";
 "lock_desktop_lyrics" = "Desktop-Liedtext sperren";
 "desktop_lyrics_click_through" = "Klicks durch den Desktop-Liedtext zulassen";
+"desktop_lyrics_click_through_hint" = "Durchklicken aktiviert · Im Menü „Darstellung“ oder in der Menüleiste deaktivieren";
 "toggle_desktop_lyrics_lock" = "Desktop-Liedtext sperren / entsperren";
 "desktop_lyrics_locked" = "Desktop-Liedtext gesperrt";
 "desktop_lyrics_unlocked" = "Desktop-Liedtext entsperrt";

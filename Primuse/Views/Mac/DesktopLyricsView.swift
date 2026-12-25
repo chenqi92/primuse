@@ -42,12 +42,15 @@ struct DesktopLyricsView: View {
     @State private var lyricsDocument = PlayerLyricsDocument([])
     private var lyrics: [LyricLine] { lyricsDocument.lines }
     @State private var currentIndex: Int = -1
+    @State private var activeStructuredBackgroundLines: [LyricLine] = []
     @State private var lyricsLoadRevision: UInt = 0
     /// 最近一次真正跑完的歌词加载对应的世代。跟当前世代不一致就说明还在加载(和迷你播放器同一个做法)。
     @State private var settledLyricsIdentity: LyricsLoadTaskIdentity?
     @State private var pendingLyricsOverride: PendingLyricsOverride?
     @State private var colorPaletteShown = false
     @State private var settingsShown = false
+    @State private var showsClickThroughNotice = false
+    @State private var clickThroughNoticeTask: Task<Void, Never>?
     @State private var preferences = MacUIPreferences.shared
     @State private var interaction = DesktopLyricsInteraction.shared
     /// 歌词正文在面板局部坐标里的矩形 (不含外扩的留白)。`.null` = 还没量到。
@@ -211,13 +214,10 @@ struct DesktopLyricsView: View {
         // 时,长歌词会把按钮挤出可视区。overlay 锚定 panel 自身 frame
         // 顶边,跟内容完全独立,不会被挤压也不会被裁。
         .overlay(alignment: .top) {
-            // chrome 只在以下任一情况下显示: 指针进了 panel / 有 popover 撑着
-            // (settingsShown / colorPaletteShown / colorSelectorOpen ...).
-            // 之前少了 settingsShown, 用户从 chrome 上的 gear 按钮点开 settings
-            // popover 后, 鼠标移到 popover 上 → 判成离开 → chrome
-            // 隐藏 → 锚在 chrome 上的 popover 跟着一起消失, 永远点不到 popover
-            // 里的二级菜单。
-            if chromeVisible {
+            if showsClickThroughNotice && clickThrough {
+                DesktopLyricsClickThroughNotice()
+                    .transition(.opacity)
+            } else if chromeVisible {
                 if locked {
                     lockedHoverOverlay
                 } else {
@@ -228,6 +228,7 @@ struct DesktopLyricsView: View {
         // 内容铺出 panel 时直接裁掉,别越过 panel 边界。
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
         .pmAnimation(.hover, value: chromeVisible)
+        .pmAnimation(.hover, value: showsClickThroughNotice)
         // 热区跟着背板走。歌词以外的地方交给 controller 放行,鼠标直接穿到
         // 后面的窗口上 —— 所以 .onHover 在这里已经不可靠了 (穿透时 SwiftUI
         // 根本收不到事件),chrome 的显隐改由 controller 的指针判定驱动。
@@ -238,13 +239,27 @@ struct DesktopLyricsView: View {
             interaction.keepsEngaged = holding
         }
         .onChange(of: clickThrough) { _, enabled in
+            clickThroughNoticeTask?.cancel()
+            clickThroughNoticeTask = nil
             if enabled {
                 settingsShown = false
                 colorPaletteShown = false
+                showsClickThroughNotice = true
+                clickThroughNoticeTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(4500))
+                    guard !Task.isCancelled else { return }
+                    showsClickThroughNotice = false
+                    clickThroughNoticeTask = nil
+                }
+            } else {
+                showsClickThroughNotice = false
             }
         }
         .onDisappear {
             interaction.keepsEngaged = false
+            clickThroughNoticeTask?.cancel()
+            clickThroughNoticeTask = nil
+            showsClickThroughNotice = false
         }
         .task(id: lyricsLoadTaskIdentity) {
             let identity = lyricsLoadTaskIdentity
@@ -477,6 +492,7 @@ struct DesktopLyricsView: View {
                 timeAt: { date in player.interpolatedTime(at: date) },
                 fixedTime: player.isPlaying ? nil : player.currentTime,
                 isPlaybackActive: player.isPlaying,
+                isolatesAnimatedProgressFromLayout: true,
                 deactivationTime: line.voice == .secondary ? line.endTime : nil
             )
             .shadow(color: .black.opacity(0.6), radius: 6, y: 2)
@@ -860,8 +876,11 @@ struct DesktopLyricsView: View {
         return lyrics[currentIndex]
     }
 
-    private var activeStructuredBackgroundLines: [LyricLine] {
-        let time = player.currentTime
+    static func resolveActiveStructuredBackgroundLines(
+        in lyrics: [LyricLine],
+        currentIndex: Int,
+        at time: TimeInterval
+    ) -> [LyricLine] {
         // 对唱两人时间重叠时,另一声部还没唱完的那一句也一起显示在当前句下面。
         let partners = LyricConcurrentVoicePolicy.activeRows(in: lyrics, at: time)?.rows
             .filter { $0 != currentIndex && lyrics.indices.contains($0) }
@@ -912,8 +931,15 @@ struct DesktopLyricsView: View {
     }
 
     private func reloadLyrics() async {
-        guard let song = player.currentSong else { lyricsDocument = PlayerLyricsDocument([]); currentIndex = -1; return }
-        lyricsDocument = PlayerLyricsDocument([]); currentIndex = -1
+        guard let song = player.currentSong else {
+            lyricsDocument = PlayerLyricsDocument([])
+            currentIndex = -1
+            if !activeStructuredBackgroundLines.isEmpty { activeStructuredBackgroundLines = [] }
+            return
+        }
+        lyricsDocument = PlayerLyricsDocument([])
+        currentIndex = -1
+        if !activeStructuredBackgroundLines.isEmpty { activeStructuredBackgroundLines = [] }
         let loaded = await LyricsLoader.loadForDisplay(
             for: song,
             sourceManager: sourceManager,
@@ -926,67 +952,21 @@ struct DesktopLyricsView: View {
 
     @discardableResult
     private func updateIndex(time: TimeInterval) -> Int? {
-        guard let index = LyricPlaybackPositionPolicy.activeLineIndex(
+        let resolvedIndex = LyricPlaybackPositionPolicy.activeLineIndex(
             in: lyrics,
             at: time
-        ) else {
-            if currentIndex != -1 { currentIndex = -1 }
-            return nil
+        )
+        let nextIndex = resolvedIndex ?? -1
+        if currentIndex != nextIndex { currentIndex = nextIndex }
+        let nextBackground = Self.resolveActiveStructuredBackgroundLines(
+            in: lyrics,
+            currentIndex: nextIndex,
+            at: time
+        )
+        if activeStructuredBackgroundLines != nextBackground {
+            activeStructuredBackgroundLines = nextBackground
         }
-        if currentIndex != index { currentIndex = index }
-        return index
-    }
-}
-
-/// 播放时间一变就回调。单独成一个视图，读 currentTime 的依赖只落在它身上，
-/// 歌词视图本身不会跟着每次时间跳动整页重算。歌词岛也用它。
-struct DesktopLyricsTimeObserver: View {
-    @Environment(AudioPlayerService.self) private var player
-    let onTimeChange: (TimeInterval) -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onChange(of: player.currentTime) { _, time in onTimeChange(time) }
-    }
-}
-
-// MARK: - Layout enum
-
-enum DesktopLyricsLayout: String, CaseIterable {
-    case single, dual, vertical
-
-    var next: DesktopLyricsLayout {
-        switch self {
-        case .single: return .dual
-        case .dual: return .vertical
-        case .vertical: return .single
-        }
-    }
-}
-
-// MARK: - Color hex helper
-
-extension Color {
-    /// 接收 #RRGGBB / #RRGGBBAA / RRGGBB 格式,失败返回 nil。
-    /// 命名为 fromHexString 避开 SwiftUI 6 自带的 Color(hex:)。
-    static func fromHexString(_ hex: String) -> Color? {
-        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard s.count == 6 || s.count == 8, let v = UInt64(s, radix: 16) else { return nil }
-        let r, g, b, a: Double
-        if s.count == 6 {
-            r = Double((v & 0xFF0000) >> 16) / 255
-            g = Double((v & 0x00FF00) >> 8) / 255
-            b = Double(v & 0x0000FF) / 255
-            a = 1
-        } else {
-            r = Double((v & 0xFF000000) >> 24) / 255
-            g = Double((v & 0x00FF0000) >> 16) / 255
-            b = Double((v & 0x0000FF00) >> 8) / 255
-            a = Double(v & 0x000000FF) / 255
-        }
-        return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+        return resolvedIndex
     }
 }
 #endif
