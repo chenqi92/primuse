@@ -197,7 +197,8 @@ struct MacDislikedSongsSettings: View {
             MacSTGroup {
                 MacSTRow(
                     String(localized: "playlist_disliked_name"),
-                    help: String(localized: "disliked_songs_footer")
+                    help: String(localized: "disliked_songs_footer"),
+                    divider: false
                 ) {
                     Text(verbatim: "\(library.dislikedSongs.count)")
                         .foregroundStyle(.secondary)
@@ -206,13 +207,14 @@ struct MacDislikedSongsSettings: View {
                         showsList = true
                     }
                 }
+                .settingsAnchor("playback.dislikedSongs")
                 MacSTRow(
                     String(localized: "disliked_playlist_show_in_list"),
-                    help: String(localized: "disliked_playlist_show_in_list_footer"),
-                    divider: false
+                    help: String(localized: "disliked_playlist_show_in_list_footer")
                 ) {
                     MacSTToggle(isOn: $showsInPlaylistList)
                 }
+                .settingsAnchor("playback.dislikedPlaylistShowInList")
             }
         }
         .sheet(isPresented: $showsList) {

@@ -9258,3 +9258,7 @@
 "playlist_page_album_count_format" = "Z %lld albumów";
 "playlist_page_in_progress" = "Rozpoczęte playlisty";
 "playlist_page_progress_format" = "Utwór %1$lld z %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Włącz pamięć podręczną odtwarzania, aby zmienić to ustawienie.";
+"settings_precondition_default_home_layout" = "Przełącz układ ekranu głównego na Domyślny ekran główny, aby zmienić to ustawienie.";
+"recently_deleted_delete_item_confirm_format" = "Usunąć trwale „%@”? Tej operacji nie można cofnąć.";

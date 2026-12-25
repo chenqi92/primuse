@@ -35,7 +35,8 @@ struct SettingsActionService {
         "lyrics.bundledTranslation", "lyrics.romanizationAutoGenerate", "lyrics.simulatedWordTiming",
         "lyrics.tapToSeek", "lyrics.browseTimeline", "lyrics.blurInactive", "lyrics.interludeDots",
         "lyrics.sourceBadge", "lyrics.menuBar", "lyrics.desktopClickThrough", "lyrics.island",
-        "lyrics.islandSystemStatus",
+        "lyrics.islandAlwaysOnTop", "lyrics.islandCompactMenuBar", "lyrics.islandSystemStatus",
+        "appearance.lyricsMotion",
         "appearance.volumeBar", "appearance.playerAlbumInSubtitle", "player.hidesGrabber",
         "appearance.artworkLyrics", "appearance.playerProgressGlow", "appearance.playerProgressArtworkColors",
         "appearance.replayGainBadge", "player.tapArtworkOpensLyrics", "player.swipeArtworkChangesTrack", "library.showRowNumbers",
@@ -55,6 +56,11 @@ struct SettingsActionService {
         "playback.skipTrailingSilence", "playback.keepAlbums", "playback.savedTransitions",
         "playback.spatialAudio", "playback.headTracking", "playback.speed", "playback.resetSpeed",
         "playback.pitch", "playback.varispeedMode", "playback.musicHaptics"
+    ]
+    private static let classicHomeSectionIDs: Set<String> = [
+        "home.albumPick", "home.order", "home.continueSpaces", "home.macOverview", "home.macPipeline",
+        "home.startListening", "home.forYou", "home.recentlyAdded", "home.continueListening",
+        "home.radio", "home.audiobooks", "home.podcasts", "home.topArtists"
     ]
 
     func status(for id: String) -> SettingStatus {
@@ -129,8 +135,15 @@ struct SettingsActionService {
         if id == "playback.coreAudioDirectHAL", playback.outputMode != .highFidelity {
             return String(format: SettingsStrings.text("Available only in High Fidelity mode. Change the output mode in %@."), SettingsPage.playback.title)
         }
-        if id == "playback.replayGainMode", !playback.replayGainEnabled {
+        if ["playback.replayGainMode", "playback.replayGainPreamp"].contains(id), !playback.replayGainEnabled {
             return SettingsStrings.text("Enable ReplayGain to adjust this setting.")
+        }
+        if id == "playback.prewarmQueue", !playback.audioCacheEnabled {
+            return String(localized: "settings_precondition_enable_audio_cache")
+        }
+        if Self.classicHomeSectionIDs.contains(id),
+           HomeFreeformWorkspace.decode(defaults.string(forKey: HomeFreeformWorkspace.storageKey) ?? "").isFreeformActive {
+            return String(localized: "settings_precondition_default_home_layout")
         }
         if id == "playback.headTracking", !playback.spatialAudioEnabled {
             return SettingsStrings.text("Enable spatial audio to adjust head tracking.")
@@ -205,8 +218,11 @@ struct SettingsActionService {
         case "lyrics.menuBar": preference(MacMenuBarController.lyricsEnabledKey, fallback: false)
         case "lyrics.desktopClickThrough": preference(DesktopLyricsInteraction.clickThroughKey, fallback: false)
         case "lyrics.island": preference(DesktopLyricsWindowController.islandVisibleKey, fallback: false)
+        case "lyrics.islandAlwaysOnTop": preference(DesktopLyricsIslandController.alwaysOnTopKey, fallback: false)
+        case "lyrics.islandCompactMenuBar": preference(MacMenuBarController.compactWithIslandKey, fallback: false)
         case "lyrics.islandSystemStatus": preference(DesktopLyricsIslandController.systemStatusKey, fallback: true)
         #endif
+        case "appearance.lyricsMotion": preference(ImmersiveLyricsMotionSettings.storageKey, fallback: ImmersiveLyricsMotionSettings.defaultValue)
         case "appearance.volumeBar": preference(PlayerAppearancePreferences.showsVolumeBarKey, fallback: PlayerAppearancePreferences.showsVolumeBarByDefault)
         case "appearance.replayGainBadge": preference(PlayerAppearancePreferences.showsReplayGainBadgeKey, fallback: PlayerAppearancePreferences.showsReplayGainBadgeByDefault)
         case "appearance.playerAlbumInSubtitle": preference(PlayerAppearancePreferences.showsAlbumInSubtitleKey, fallback: PlayerAppearancePreferences.showsAlbumInSubtitleByDefault)
@@ -291,8 +307,11 @@ struct SettingsActionService {
             } else {
                 defaults.set(enabled, forKey: DesktopLyricsWindowController.islandVisibleKey)
             }
+        case "lyrics.islandAlwaysOnTop": defaults.set(enabled, forKey: DesktopLyricsIslandController.alwaysOnTopKey)
+        case "lyrics.islandCompactMenuBar": defaults.set(enabled, forKey: MacMenuBarController.compactWithIslandKey)
         case "lyrics.islandSystemStatus": defaults.set(enabled, forKey: DesktopLyricsIslandController.systemStatusKey)
         #endif
+        case "appearance.lyricsMotion": defaults.set(enabled, forKey: ImmersiveLyricsMotionSettings.storageKey)
         case "appearance.volumeBar": defaults.set(enabled, forKey: PlayerAppearancePreferences.showsVolumeBarKey)
         case "appearance.replayGainBadge": defaults.set(enabled, forKey: PlayerAppearancePreferences.showsReplayGainBadgeKey)
         case "appearance.playerAlbumInSubtitle": defaults.set(enabled, forKey: PlayerAppearancePreferences.showsAlbumInSubtitleKey)

@@ -9445,3 +9445,7 @@
 "playlist_page_album_count_format" = "来自 %lld 张专辑";
 "playlist_page_in_progress" = "听到一半的歌单";
 "playlist_page_progress_format" = "第 %1$lld / %2$lld 首";
+
+"settings_precondition_enable_audio_cache" = "开启播放缓存后可调整此设置。";
+"settings_precondition_default_home_layout" = "将首页布局方案切换为默认首页后可调整此设置。";
+"recently_deleted_delete_item_confirm_format" = "要永久删除“%@”吗？此操作无法撤销。";

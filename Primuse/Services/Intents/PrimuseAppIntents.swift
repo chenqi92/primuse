@@ -72,6 +72,7 @@ struct PrimuseSetPlayingIntent: AudioPlaybackIntent, SetValueIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         let bridge = PrimuseIntentBridge.shared
         let wasIdle = !bridge.hasLoadedPlayback()
         _ = await bridge.restorePlaybackSession()
@@ -189,6 +190,7 @@ struct PrimuseNextIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         await performRestoringPlaybackSession { await PrimuseIntentBridge.shared.next("PrimuseNextIntent") }
         return .result()
     }
@@ -200,6 +202,7 @@ struct PrimusePreviousIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         await performRestoringPlaybackSession { await PrimuseIntentBridge.shared.previous("PrimusePreviousIntent") }
         return .result()
     }
@@ -213,6 +216,7 @@ struct PrimuseSkipBackwardIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         await performRestoringPlaybackSession { PrimuseIntentBridge.shared.skipBackward() }
         return .result()
     }
@@ -224,6 +228,7 @@ struct PrimuseSkipForwardIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         await performRestoringPlaybackSession { PrimuseIntentBridge.shared.skipForward() }
         return .result()
     }
@@ -245,6 +250,7 @@ struct PrimuseResumeSpokenWordBookIntent: AudioPlaybackIntent {
     /// 小组件上点的正是在听的这本书时当播放键用: 在播就暂停, 停着就接着播。
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         let bridge = PrimuseIntentBridge.shared
         if !bridge.togglePlaybackIfCurrentBook(bookID) {
             _ = await bridge.resumeSpokenWordBook(bookID)
@@ -388,6 +394,7 @@ struct PrimuseSetLikedIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         await PrimuseIntentBridge.shared.setLiked(value)
         return .result()
     }

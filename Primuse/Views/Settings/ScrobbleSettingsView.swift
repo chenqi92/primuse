@@ -365,8 +365,13 @@ struct ScrobbleSettingsView: View {
                         macTinyButton(String(localized: "scrobble_lastfm_reopen_authorization"), icon: "safari") {
                             reopenLastFmAuthorization(token: token)
                         }
+                        .disabled(isLoggingInLastFm)
                         macTinyButton(isLoggingInLastFm ? String(localized: "scrobble_mac_confirming") : String(localized: "scrobble_mac_i_authorized"), icon: "checkmark.shield") {
                             Task { await confirmLastFmAuthorization(showError: true) }
+                        }
+                        .disabled(isLoggingInLastFm)
+                        macTinyButton(String(localized: "scrobble_lastfm_cancel_pending"), icon: "xmark", tint: PMColor.bad) {
+                            cancelPendingLastFmAuthorization()
                         }
                         .disabled(isLoggingInLastFm)
                     }
@@ -810,8 +815,7 @@ struct ScrobbleSettingsView: View {
                     .disabled(isLoggingInLastFm)
                     .pmAppearFade(.control)
                     Button("scrobble_lastfm_cancel_pending", role: .destructive) {
-                        lastFmPendingToken = nil
-                        LastFmCredentialsStore.savePendingAuthToken(nil)
+                        cancelPendingLastFmAuthorization()
                     }
                     .disabled(isLoggingInLastFm)
                     .pmAppearFade(.control)
@@ -1086,18 +1090,22 @@ struct ScrobbleSettingsView: View {
         return true
     }
 
+    private func cancelPendingLastFmAuthorization() {
+        lastFmPendingToken = nil
+        lastFmError = nil
+        Self.clearPendingLastFmAuthToken()
+    }
+
+    static func clearPendingLastFmAuthToken() {
+        LastFmCredentialsStore.savePendingAuthToken(nil)
+    }
+
     private func saveLastFmAPIKey(_ value: String) {
-        guard LastFmCredentialsStore.saveAPIKey(value) else {
-            credentialSaveError = String(localized: "credential_save_failed_message")
-            return
-        }
+        if !LastFmCredentialsStore.saveAPIKey(value) { credentialSaveError = String(localized: "credential_save_failed_message") }
     }
 
     private func saveLastFmAPISecret(_ value: String) {
-        guard LastFmCredentialsStore.saveAPISecret(value) else {
-            credentialSaveError = String(localized: "credential_save_failed_message")
-            return
-        }
+        if !LastFmCredentialsStore.saveAPISecret(value) { credentialSaveError = String(localized: "credential_save_failed_message") }
     }
 
     private func validateListenBrainz() async {
@@ -1120,42 +1128,30 @@ struct ScrobbleSettingsView: View {
 private struct LastFmAuthSession: Identifiable {
     let token: String
     let url: URL
-
     var id: String { token }
 }
-
 #if os(iOS)
 private struct LastFmAuthSafariView: UIViewControllerRepresentable {
     let url: URL
-
     func makeUIViewController(context: Context) -> SFSafariViewController {
         let controller = SFSafariViewController(url: url)
         controller.dismissButtonStyle = .done
         return controller
     }
-
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
 #else
-/// macOS 不支持 SFSafariViewController, 改用 NSWorkspace 打开默认浏览器, 然后
-/// 立即 dismiss sheet。用户在浏览器里完成 OAuth 后回到 app, onDismiss 走
-/// confirmLastFmAuthorization 兑换 sessionKey。
+/// macOS 不支持 SFSafariViewController, 改用 NSWorkspace 打开默认浏览器, 然后立即 dismiss sheet。
 private struct LastFmAuthOpenInBrowser: View {
     let url: URL
     @Environment(\.dismiss) private var dismiss
-
     var body: some View {
         VStack(spacing: 16) {
             ProgressView()
-            Text("scrobble_lastfm_signin_browser_prompt")
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+            Text("scrobble_lastfm_signin_browser_prompt").multilineTextAlignment(.center).padding(.horizontal, 24)
         }
         .frame(width: 320, height: 160)
-        .onAppear {
-            NSWorkspace.shared.open(url)
-            dismiss()
-        }
+        .onAppear { NSWorkspace.shared.open(url); dismiss() }
     }
 }
 #endif

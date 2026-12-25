@@ -9258,3 +9258,7 @@
 "playlist_page_album_count_format" = "З %lld альбомів";
 "playlist_page_in_progress" = "Недослухані плейлисти";
 "playlist_page_progress_format" = "Трек %1$lld з %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Увімкніть кеш відтворення, щоб змінити це налаштування.";
+"settings_precondition_default_home_layout" = "Перемкніть схему головної сторінки на стандартну, щоб змінити це налаштування.";
+"recently_deleted_delete_item_confirm_format" = "Видалити «%@» назавжди? Цю дію неможливо скасувати.";

@@ -9258,3 +9258,7 @@
 "playlist_page_album_count_format" = "%lld albümden";
 "playlist_page_in_progress" = "Yarım kalan çalma listeleri";
 "playlist_page_progress_format" = "%2$lld parçadan %1$lld.";
+
+"settings_precondition_enable_audio_cache" = "Bu ayarı değiştirmek için Oynatma Önbelleğini etkinleştirin.";
+"settings_precondition_default_home_layout" = "Bu ayarı değiştirmek için Ana Ekran Düzenini Varsayılan Ana Ekran olarak değiştirin.";
+"recently_deleted_delete_item_confirm_format" = "“%@” kalıcı olarak silinsin mi? Bu işlem geri alınamaz.";

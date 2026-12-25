@@ -93,10 +93,19 @@ final class MacSettingsNavigationModel {
     var tab: MacSettingsTab = .playback
     var settingID: String?
     var showsCacheSync = false
+    var cacheSyncSettingID: String?
+    var showsTranscriptionSheet = false
+    var transcriptionSettingID: String?
     var revision = UUID()
+    @ObservationIgnored var onOpenDiagnostics: (@MainActor () -> Void)? = nil
+}
 
+extension MacSettingsNavigationModel {
     func select(tab: MacSettingsTab) {
         showsCacheSync = false
+        cacheSyncSettingID = nil
+        showsTranscriptionSheet = false
+        transcriptionSettingID = nil
         self.tab = tab
         settingID = nil
         revision = UUID()
@@ -105,16 +114,35 @@ final class MacSettingsNavigationModel {
     func select(item: SettingDefinition) {
         if item.page == .cacheSync {
             settingID = nil
+            showsTranscriptionSheet = false
+            transcriptionSettingID = nil
+            cacheSyncSettingID = item.isPage ? nil : item.id
             showsCacheSync = true
+            revision = UUID()
+            return
+        }
+        if item.page == .transcription {
+            showsCacheSync = false
+            cacheSyncSettingID = nil
+            self.tab = .lyrics
+            self.settingID = "lyrics.transcription"
+            self.transcriptionSettingID = item.isPage ? nil : item.id
+            self.showsTranscriptionSheet = true
             revision = UUID()
             return
         }
         guard let tab = item.page?.macTab else { return }
         showsCacheSync = false
+        cacheSyncSettingID = nil
+        showsTranscriptionSheet = false
+        transcriptionSettingID = nil
         self.tab = tab
         settingID = item.isPage ? nil : item.id
-        if item.page == .transcription || item.page == .about { settingID = item.id }
+        if item.page == .about { settingID = item.id }
         revision = UUID()
+        if item.id.hasPrefix("diagnostics.") {
+            (onOpenDiagnostics ?? { MacDiagnosticsWindowController.shared.show() })()
+        }
     }
 }
 
@@ -223,8 +251,22 @@ struct MacSettingsView: View {
         .loadDeveloperTips()
         .sheet(isPresented: Binding(
             get: { navigation.showsCacheSync },
-            set: { navigation.showsCacheSync = $0 }
-        )) { AudioCacheSyncView() }
+            set: {
+                navigation.showsCacheSync = $0
+                if !$0 { navigation.cacheSyncSettingID = nil }
+            }
+        )) { AudioCacheSyncView(focusedSettingID: navigation.cacheSyncSettingID) }
+        .sheet(isPresented: Binding(
+            get: { navigation.showsTranscriptionSheet },
+            set: {
+                navigation.showsTranscriptionSheet = $0
+                if !$0 { navigation.transcriptionSettingID = nil }
+            }
+        )) {
+            SettingsFocusedPage(itemID: navigation.transcriptionSettingID, page: .transcription) {
+                GoogleLyricsTranscriptionSettingsView(presentedAsSheet: true)
+            }
+        }
     }
 
     private var settingsTitleBar: some View {
@@ -380,11 +422,7 @@ struct MacSettingsView: View {
                     .padding(.vertical, 12)
                 }
                 SettingsFocusedPage(itemID: navigation.settingID, page: tab.page) {
-                    if navigation.settingID.flatMap({ SettingsCatalog.byID[$0] })?.page == .transcription {
-                        GoogleLyricsTranscriptionSettingsView()
-                    } else {
-                        MacSettingsScroll(title: tab.title) { settingsContent }
-                    }
+                    MacSettingsScroll(title: tab.title) { settingsContent }
                 }
                 // pmAppearFade 要写在 .id 之前, 让它的 @State 跟着 revision 一起重置,
                 // 否则整块重建后不会再淡入。
@@ -468,6 +506,10 @@ private struct MacMotionCoverICloudSyncRow: View {
 }
 
 private struct MacSTStorageView: View {
+    private enum CacheClearTarget {
+        case audio, sourceFiles, musicVideos, quarantine
+    }
+
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
     @Environment(SourceManager.self) private var sourceManager
     @Environment(MusicLibrary.self) private var library
@@ -479,6 +521,7 @@ private struct MacSTStorageView: View {
     @State private var quarantinedCacheBytes: Int64 = 0
     @State private var motionCoverBytes: Int64?
     @State private var showsMotionCoverClearConfirm = false
+    @State private var pendingCacheClear: CacheClearTarget?
     @AppStorage(ArtworkStoreLimitSetting.key)
     private var artworkStoreLimit = Int(ArtworkStoreLimitPolicy.defaultBytes)
     private var companionAssetFlow: CompanionAssetDownloadFlow { sourceManager.companionAssetFlow }
@@ -505,27 +548,21 @@ private struct MacSTStorageView: View {
                             width: 120
                         )
                         MacSTButton(title: String(localized: "clear_cache")) {
-                            Task { await sourceManager.clearAudioCache() }
+                            pendingCacheClear = .audio
                         }
                     }
                     .settingsAnchor("storage.audioCacheLimit")
                     MacSTRow(String(localized: "source_file_cache"), help: String(localized: "source_file_cache_footer")) {
                         cacheSizeLabel(sourceFileCacheBytes)
                         MacSTButton(title: String(localized: "clear_cache")) {
-                            Task {
-                                await sourceManager.clearSourceFileCaches()
-                                await refreshCacheSizes()
-                            }
+                            pendingCacheClear = .sourceFiles
                         }
                     }
                     .settingsAnchor("storage.clearSourceFiles")
                     MacSTRow(String(localized: "music_video_cache"), help: String(localized: "music_video_cache_footer")) {
                         cacheSizeLabel(musicVideoCacheBytes)
                         MacSTButton(title: String(localized: "clear_cache")) {
-                            Task {
-                                await sourceManager.clearMusicVideoCache()
-                                await refreshCacheSizes()
-                            }
+                            pendingCacheClear = .musicVideos
                         }
                     }
                     .settingsAnchor("storage.clearMusicVideoCache")
@@ -535,14 +572,33 @@ private struct MacSTStorageView: View {
                         MacSTRow(String(localized: "audio_cache_quarantine"), help: String(localized: "audio_cache_quarantine_footer")) {
                             cacheSizeLabel(quarantinedCacheBytes)
                             MacSTButton(title: String(localized: "clear_cache")) {
-                                Task {
-                                    await sourceManager.clearQuarantinedAudioCache()
-                                    await refreshCacheSizes()
-                                }
+                                pendingCacheClear = .quarantine
                             }
                         }
                     }
                 }
+            }
+            .confirmationDialog(
+                String(localized: "clear_cache_confirm"),
+                isPresented: Binding(
+                    get: { pendingCacheClear != nil },
+                    set: { if !$0 { pendingCacheClear = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingCacheClear
+            ) { target in
+                Button(String(localized: "clear_cache"), role: .destructive) {
+                    Task {
+                        switch target {
+                        case .audio: await sourceManager.clearAudioCache()
+                        case .sourceFiles: await sourceManager.clearSourceFileCaches()
+                        case .musicVideos: await sourceManager.clearMusicVideoCache()
+                        case .quarantine: await sourceManager.clearQuarantinedAudioCache()
+                        }
+                        await refreshCacheSizes()
+                    }
+                }
+                Button(String(localized: "cancel"), role: .cancel) {}
             }
 
             MacSTSection(String(localized: "offline_downloads")) {
@@ -597,6 +653,7 @@ private struct MacSTStorageView: View {
                                 }
                             }
                         }
+                        .settingsAnchor("storage.offlineCompactExisting")
                     }
                 }
             }
@@ -1710,6 +1767,7 @@ private struct MacSTIntelligenceView: View {
     @State private var tab: Tab = .features
     @State private var serviceSelection: ServiceSelection?
     @State private var showsRemoveProviderConfirmation = false
+    @State private var showsDeleteAPIKeyConfirmation = false
     @State private var modelDraft = ""
     /// 歌词翻译开关与「歌词」设置页同源。
     @State private var lyricsTranslation = LyricsTranslationSettingsStore.shared
@@ -1827,7 +1885,12 @@ private struct MacSTIntelligenceView: View {
               focusedSettingsAnchor.hasPrefix("intelligence.") else { return }
         if Self.serviceAnchors.contains(focusedSettingsAnchor) {
             if ["intelligence.relayTest", "intelligence.privacy", "intelligence.quota"].contains(focusedSettingsAnchor) {
-                serviceSelection = .builtIn
+                if editor.servicePreferences.primuseAI != .removed {
+                    serviceSelection = .builtIn
+                } else if focusedSettingsAnchor == "intelligence.privacy",
+                          let service = editor.draftProviderSet.providers.first(where: { $0.backend != .appleOnDevice || $0.allowsPrivateCloudComputeFallback }) {
+                    showService(.provider(service.id))
+                }
             } else if focusedSettingsAnchor == "intelligence.apple", let apple = editor.appleProvider {
                 showService(.provider(apple.id))
             } else if focusedSettingsAnchor == "intelligence.externalPrivacy",
@@ -1955,6 +2018,7 @@ private struct MacSTIntelligenceView: View {
                 MacSTRow(String(localized: "listening_intent_ai_toggle")) {
                     MacSTToggle(isOn: listeningIntentCurationBinding.pmAnimated(.list))
                 }
+                .settingsAnchor("intelligence.listeningIntentAI")
                 if listeningIntents.isAICurationEnabled {
                     routeRow(.listeningIntents)
                 }
@@ -2497,6 +2561,7 @@ private struct MacSTIntelligenceView: View {
                         MacSTRow(String(localized: "ai_listening_context_consent")) {
                             MacSTToggle(isOn: editor.listeningContextConsentBinding)
                         }
+                        .settingsAnchor("intelligence.privacy")
                     }
                     if editor.draftConfiguration.backend == .remote {
                         MacSTRow(String(localized: "ai_allow_insecure_local_http")) {
@@ -2518,11 +2583,21 @@ private struct MacSTIntelligenceView: View {
                                     title: String(localized: "ai_delete_current_api_key"),
                                     destructive: true
                                 ) {
-                                    Task {
-                                        await editor.deleteCurrentAPIKey(using: intelligence)
-                                    }
+                                    showsDeleteAPIKeyConfirmation = true
                                 }
                                 .disabled(editor.isWorking || editor.isFetchingModels)
+                                .confirmationDialog(
+                                    String(localized: "ai_delete_current_api_key"),
+                                    isPresented: $showsDeleteAPIKeyConfirmation,
+                                    titleVisibility: .visible
+                                ) {
+                                    Button(String(localized: "ai_delete_current_api_key"), role: .destructive) {
+                                        Task {
+                                            await editor.deleteCurrentAPIKey(using: intelligence)
+                                        }
+                                    }
+                                    Button(String(localized: "cancel"), role: .cancel) {}
+                                }
                             }
                             MacSTButton(
                                 title: String(localized: "ai_test_connection"),
@@ -2535,8 +2610,7 @@ private struct MacSTIntelligenceView: View {
                     }
                     MacSTRow(
                         String(localized: "ai_save_status"),
-                        help: String(localized: "ai_key_sync_footer"),
-                        divider: false
+                        help: String(localized: "ai_key_sync_footer")
                     ) {
                         Label(actionStatusText, systemImage: actionStatusIcon)
                             .font(.system(size: 11.5, weight: .medium))
@@ -2838,6 +2912,7 @@ private struct MacSTPlaybackView: View {
     @Environment(SourceManager.self) private var sourceManager
     @Environment(AudioPlayerService.self) private var player: AudioPlayerService?
     @State private var highFidelityConfirmShown = false
+    @State private var showsClearAudioCacheConfirm = false
     /// 串烧开始前的流量提醒里选「不再提醒」写的就是这个键。
     @AppStorage(MedleyDataUsagePolicy.promptDisabledKey) private var medleyDataPromptDisabled = false
 
@@ -2993,10 +3068,11 @@ private struct MacSTPlaybackView: View {
                     .disabled(isHighFidelity)
                 }
                 MacSTRow(Lz("Spatial Audio")) {
-                    MacSTToggle(isOn: $s.spatialAudioEnabled).accessibilityHint(Text(verbatim: Lz("Apple AirPods · Head Tracking")))
+                    MacSTToggle(isOn: $s.spatialAudioEnabled.pmAnimated()).accessibilityHint(Text(verbatim: Lz("Apple AirPods · Head Tracking")))
                 }
                 .settingsAnchor("playback.spatialAudio")
                 .disabled(isHighFidelity)
+                MacSpatialHeadTrackingRow(store: s, isHighFidelity: isHighFidelity)
                 MacSTRow(String(localized: "replay_gain"), hint: s.replayGainEnabled ? (player?.directProcessingBypassNotice ?? (AppServices.shared.playerService.audioEngine.usesCoreAudioDirectBackend ? String(localized: "coreaudio_direct_hal_dsp_inactive") : nil)) : nil, hintLineLimit: 3) {
                     MacSTToggle(isOn: $s.replayGainEnabled.pmAnimated()).accessibilityHint(Text(verbatim: Lz("Automatic Volume Balancing")))
                 }
@@ -3011,6 +3087,7 @@ private struct MacSTPlaybackView: View {
                             .frame(width: 160).accessibilityLabel(Text("rg_preamp"))
                         Text(String(format: "%+.1f dB", s.replayGainPreampDB)).monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
+                    .settingsAnchor("playback.replayGainPreamp")
                 }
                 MacSTRow(String(localized: "streaming_quality_wifi"), help: String(localized: "streaming_quality_desc")) {
                     MacSTPicker(selection: $s.wifiStreamQuality, options: StreamQualityPreference.allCases.map { ($0, $0.displayName) }, width: 160)
@@ -3088,9 +3165,11 @@ private struct MacSTPlaybackView: View {
                 MacSTRow(String(localized: "medley_prefers_playback_range"), help: String(localized: "medley_prefers_playback_range_hint")) {
                     MacSTToggle(isOn: $s.medleyPrefersPlaybackRange)
                 }
+                .settingsAnchor("playback.medleyPrefersPlaybackRange")
                 MacSTRow(String(localized: "medley_data_prompt_toggle"), help: String(localized: "medley_data_prompt_hint")) {
                     MacSTToggle(isOn: Binding(snapshot: !medleyDataPromptDisabled, set: { medleyDataPromptDisabled = !$0 }))
                 }
+                .settingsAnchor("playback.medleyDataPrompt")
             }
         }
 
@@ -3193,9 +3272,17 @@ private struct MacSTPlaybackView: View {
                             width: 120
                         )
                         MacSTButton(title: Lz("Clean Up Now")) {
-                            Task {
-                                await sourceManager.clearAudioCache()
+                            showsClearAudioCacheConfirm = true
+                        }
+                        .confirmationDialog(
+                            String(localized: "clear_cache_confirm"),
+                            isPresented: $showsClearAudioCacheConfirm,
+                            titleVisibility: .visible
+                        ) {
+                            Button(String(localized: "clear_cache"), role: .destructive) {
+                                Task { await sourceManager.clearAudioCache() }
                             }
+                            Button(String(localized: "cancel"), role: .cancel) {}
                         }
                     }
                     .pmSlideTransition(edge: .top)
@@ -3520,6 +3607,16 @@ private struct MacEQFader: View {
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(PMColor.textMuted)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: band))
+        .accessibilityValue(Text(verbatim: gain > 0 ? "+\(gain) dB" : "\(gain) dB"))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: gain = min(12, gain + 1)
+            case .decrement: gain = max(-12, gain - 1)
+            @unknown default: break
+            }
+        }
     }
 }
 
@@ -3573,18 +3670,6 @@ private struct MacSTEffectsView: View {
                         )
                     }
                     .settingsAnchor("effects.reverbMix")
-                    .pmSlideTransition(edge: .top)
-                    MacSTRow(Lz("Room Size"), hint: Lz("Small room → large hall")) {
-                        MacSTSlider(
-                            value: Binding(
-                                get: { Double(fx.reverbRoomSize) },
-                                set: { fx.reverbRoomSize = Float($0) }
-                            ),
-                            in: 0...100,
-                            formatter: { String(format: "%.0f%%", $0) }
-                        )
-                    }
-                    .settingsAnchor("effects.reverbRoomSize")
                     .pmSlideTransition(edge: .top)
                 }
             }
@@ -3942,6 +4027,8 @@ private struct MacSTScrapingView: View {
     @State private var showsPendingWritebacks = false
     @State private var showsScrapeRules = false
     @State private var showsArtworkEditor = false
+    @State private var showsResetDefaultsConfirm = false
+    @State private var showsRescrapeLibraryConfirm = false
     /// 上一轮批量刮削的结果，点「查看」弹出。
     @State private var scrapeResultReport: BatchScrapeResultReport?
     @Environment(AudioPlayerService.self) private var player
@@ -3968,12 +4055,12 @@ private struct MacSTScrapingView: View {
 
             MacStandaloneArtworkSources()
             MacSTGroup {
-                MacSTRow(String(localized: "scrape_field_rules")) {
+                MacSTRow(String(localized: "scrape_field_rules"), divider: false) {
                     MacSTButton(title: Lz("Configure"), systemImage: "slider.horizontal.3") { showsScrapeRules = true }
                 }
                 .settingsAnchor("scraping.fieldRules")
                 // 导入自定义源之前先看到：第三方源合不合规由导入的人负责（和 iPhone、电视同一句）。
-                MacSTRow(Lz("Custom Source"), hint: String(localized: "import_scraper_footer"), hintLineLimit: 4, divider: false) {
+                MacSTRow(Lz("Custom Source"), hint: String(localized: "import_scraper_footer"), hintLineLimit: 4) {
                     Menu(String(localized: "import_scraper_source")) {
                         Button("import_scraper_source") { beginImport() }
                         Button("motion_artwork_source_add") { showsArtworkEditor = true }
@@ -3989,7 +4076,7 @@ private struct MacSTScrapingView: View {
 
         MacSTSection(String(localized: "scraper_options")) {
             MacSTGroup {
-                MacSTRow(Lz("Auto-Fetch Online Lyrics"), help: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once")) {
+                MacSTRow(Lz("Auto-Fetch Online Lyrics"), help: Lz("When a song has no lyrics locally or in its source, ask the enabled lyrics sources once"), divider: false) {
                     MacSTToggle(isOn: Binding(snapshot: scraperSettings.autoFetchOnlineLyrics, set: { scraperSettings.autoFetchOnlineLyrics = $0 }))
                 }
                 .settingsAnchor("scraping.autoOnlineLyrics")
@@ -3998,7 +4085,17 @@ private struct MacSTScrapingView: View {
                 MacSTRow(Lz("Enabled Sources")) {
                     MacSTInfoText(text: "\(scraperSettings.enabledSources.count) / \(scraperSettings.sources.count)")
                     MacSTButton(title: Lz("Restore Defaults"), destructive: true) {
-                        scraperSettings.resetToDefaults()
+                        showsResetDefaultsConfirm = true
+                    }
+                    .confirmationDialog(
+                        String(localized: "reset_scraper_defaults"),
+                        isPresented: $showsResetDefaultsConfirm,
+                        titleVisibility: .visible
+                    ) {
+                        Button(String(localized: "reset_scraper_defaults"), role: .destructive) {
+                            scraperSettings.resetToDefaults()
+                        }
+                        Button(String(localized: "cancel"), role: .cancel) {}
                     }
                 }
                 .settingsAnchor("scraping.reset")
@@ -4111,7 +4208,17 @@ private struct MacSTScrapingView: View {
                             scraperService.scrapeMissingMetadata(in: library)
                         }
                         MacSTButton(title: Lz("Re-Scrape"), systemImage: "arrow.clockwise") {
-                            scraperService.rescrapeLibrary(in: library)
+                            showsRescrapeLibraryConfirm = true
+                        }
+                        .confirmationDialog(
+                            String(localized: "rescrape_library"),
+                            isPresented: $showsRescrapeLibraryConfirm,
+                            titleVisibility: .visible
+                        ) {
+                            Button(String(localized: "rescrape_library"), role: .destructive) {
+                                scraperService.rescrapeLibrary(in: library)
+                            }
+                            Button(String(localized: "cancel"), role: .cancel) {}
                         }
                     }
                 }
@@ -5741,7 +5848,6 @@ private struct MacSTLyricsView: View {
                     MacSTRow(
                         String(localized: "transcript_font"),
                         hintLineLimit: 3,
-                        divider: false,
                         block: true
                     ) {
                         LyricsLanguageFontPicker()
@@ -5793,6 +5899,7 @@ private struct MacSTLyricsView: View {
                             )
                         }
                     }
+                    MacLyricsParityRows()
                     MacSTRow(String(localized: "player_tap_lyrics_to_seek")) {
                         MacSTToggle(isOn: $tapLyricsToSeek)
                             .accessibilityLabel(Text("player_tap_lyrics_to_seek"))
@@ -5817,6 +5924,7 @@ private struct MacSTLyricsView: View {
                         MacSTRow(String(localized: "word_alignment_model_title"), hint: WordLyricsAlignmentService.shared.modelState == .failed ? WordLyricsAlignmentService.shared.modelFailureReason : nil) {
                             wordAlignmentModelControl
                         }
+                        .settingsAnchor("lyrics.wordAlignmentModel")
                         .task { await WordLyricsAlignmentService.shared.refreshAvailability() }
                     }
                     MacSTRow(String(localized: "player_lyrics_source_badge"), help: String(localized: "player_lyrics_source_badge_description")) {
@@ -5842,6 +5950,7 @@ private struct MacSTLyricsView: View {
                                 .accessibilityLabel(Text("player_lyrics_interlude_always"))
                                 .accessibilityHint(Text("player_lyrics_interlude_always_description"))
                         }
+                        .settingsAnchor("lyrics.interludeAlways")
                     }
                     MacSTRow(
                         String(localized: "menu_bar_lyrics"),
@@ -6331,13 +6440,13 @@ private struct MacSTWidgetView: View {
                 .settingsAnchor("widgets.stats")
                 MacSTWidgetChecklistRow(
                     title: String(localized: "carplay_tab_recent"),
-                    detail: Lz("Medium / Large"),
+                    detail: Lz("Small / Medium / Large"),
                     isOn: $recentWidgetEnabled
                 )
                 .settingsAnchor("widgets.recent")
                 MacSTWidgetChecklistRow(
                     title: String(localized: "sources_title"),
-                    detail: Lz("Small"),
+                    detail: MacShippedWidgetCatalog.smallMediumText,
                     isOn: $sourcesWidgetEnabled
                 )
                 .settingsAnchor("widgets.sources")
@@ -6347,6 +6456,7 @@ private struct MacSTWidgetView: View {
                     isOn: $wrappedWidgetEnabled
                 )
                 .settingsAnchor("widgets.wrapped")
+                MacAdditionalShippedWidgetRows()
             }
         }
 
@@ -6436,112 +6546,6 @@ private struct MacSTWidgetChecklistRow: View {
                 .accessibilityHint(Text(verbatim: detail))
         }
     }
-}
-
-/// Gathers macOS-side data into the App Group snapshots the widget extension
-/// reads. Playback / recent albums are already published by AudioPlayerService;
-/// this adds recent and all-time statistics and music sources. All
-/// secondary publishing is gated by the "Push to Widget" toggle.
-@MainActor
-enum MacWidgetDataPublisher {
-    private static var reportTask: Task<Void, Never>?
-
-    static func publishAll(player: AudioPlayerService, sources: SourcesStore, sourceManager: SourceManager) {
-        if WidgetSettings.syncEnabled(), WidgetSettings.widgetEnabled(PrimuseConstants.widgetSourcesEnabledKey) {
-            publishSources(sources)
-        } else {
-            SourcesSnapshot.clear()
-        }
-        publishFromSettings(player: player, sourceManager: sourceManager)
-    }
-
-    static func publishFromSettings(player: AudioPlayerService, sourceManager: SourceManager) {
-        player.publishWidgetStateForMacWidgetSync()
-        reportTask?.cancel()
-        guard WidgetSettings.syncEnabled() else {
-            LyricsSnapshot.clear()
-            SourcesSnapshot.clear()
-            RecentAlbumsStore.clear()
-            clearListeningStatistics()
-            return
-        }
-        let monthly = WidgetSettings.widgetEnabled(PrimuseConstants.widgetListeningStatsEnabledKey)
-        let allTime = WidgetSettings.widgetEnabled(PrimuseConstants.widgetWrappedEnabledKey)
-        if !monthly { ListeningStatsSnapshot.clear() }
-        if !allTime { WrappedSnapshot.clear() }
-        if monthly || allTime {
-            reportTask = Task { await publishStatistics(monthly: monthly, allTime: allTime) }
-        }
-        if !WidgetSettings.widgetEnabled(PrimuseConstants.widgetSourcesEnabledKey) {
-            SourcesSnapshot.clear()
-        }
-        if !WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey) {
-            RecentAlbumsStore.clear()
-        }
-        WidgetCenter.shared.reloadAllTimelines()
-    }
-
-    static func clearListeningStatistics() {
-        reportTask?.cancel()
-        ListeningStatsSnapshot.clear()
-        WrappedSnapshot.clear()
-        WidgetCenter.shared.reloadAllTimelines()
-    }
-
-    private static func publishStatistics(monthly: Bool, allTime: Bool) async {
-        let services = AppServices.shared
-        let servers = services.sourcesStore.sources.filter {
-            $0.isEnabled && !$0.isDeleted && $0.type.serverListeningStatsCapability != .unavailable
-        }
-        let now = Date()
-        let calendar = ListeningCalendar.current
-        for range in [PlayHistoryStore.Range.month, .all] where range == .month ? monthly : allTime {
-            guard !Task.isCancelled else { return }
-            guard let input = try? await PlayHistoryStore.shared.reportInput(
-                range: range, selectedYear: nil, calendar: calendar, now: now,
-                library: services.musicLibrary, sources: servers, stats: services.serverListeningStats,
-                artistNameConfiguration: .load(from: .standard), surface: .homeCard
-            ) else { continue }
-            guard !Task.isCancelled, WidgetSettings.syncEnabled() else { return }
-            let stats = input.snapshot
-            let total = stats.summary
-            let song = stats.topSongs.first
-            if range == .month, WidgetSettings.widgetEnabled(PrimuseConstants.widgetListeningStatsEnabledKey) {
-                ListeningStatsSnapshot(
-                    totalPlays: total.totalPlays, totalSeconds: total.totalSec, dailyCounts: stats.dailyStats.map(\.count),
-                    topSongTitle: song?.title, topSongArtist: song?.subtitle, updatedAt: now
-                ).save()
-                WidgetCenter.shared.reloadTimelines(ofKind: "ListeningStatsWidget")
-            } else if range == .all, WidgetSettings.widgetEnabled(PrimuseConstants.widgetWrappedEnabledKey) {
-                if total.totalPlays > 0 {
-                    WrappedSnapshot(
-                        totalPlays: total.totalPlays, totalSeconds: total.totalSec,
-                        topArtist: stats.topArtists.first?.title, topSong: song?.title, updatedAt: now
-                    ).save()
-                } else {
-                    WrappedSnapshot.clear()
-                }
-                WidgetCenter.shared.reloadTimelines(ofKind: "YearInReviewWidget")
-            }
-        }
-    }
-
-    static func publishSources(_ sources: SourcesStore) {
-        let entries = sources.sources.map { source in
-            WidgetSourceEntry(
-                id: source.id,
-                name: source.name,
-                iconName: source.type.iconName,
-                songCount: source.songCount,
-                status: source.isEnabled ? .online : .disabled
-            )
-        }
-        SourcesSnapshot(
-            totalIndexed: entries.reduce(0) { $0 + $1.songCount },
-            sources: entries
-        ).save()
-    }
-
 }
 
 private struct MacWidgetGalleryPreview: View {
@@ -6935,10 +6939,10 @@ private struct MacWidgetSourcesPreview: View {
                     .font(.system(size: 9.5))
                     .foregroundStyle(.black.opacity(0.56))
                     .padding(.bottom, 8)
-                ForEach([Lz("Baidu Netdisk"), "Apple Music", "cqNas", "Synology"], id: \.self) { source in
+                ForEach([Lz("Baidu Netdisk"), "Apple Music", "Navidrome", "Synology"], id: \.self) { source in
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(source == "Apple Music" ? Color.purple : source == "cqNas" ? Color.blue : PMColor.brand)
+                            .fill(source == "Apple Music" ? Color.purple : source == "Navidrome" ? Color.blue : PMColor.brand)
                             .frame(width: 6, height: 6)
                         Text(verbatim: source)
                             .font(.system(size: 10))
@@ -7055,6 +7059,7 @@ private struct MacSTCloudView: View {
     @State private var familyBusy = false
     @State private var familyError: String?
     @State private var pendingShareURL: URL?
+    @State private var showsDisableFamilyConfirm = false
 
     @State private var showsOfflineBackup = false
 
@@ -7160,21 +7165,34 @@ private struct MacSTCloudView: View {
 
                     Spacer()
 
-                    if familyEnabled {
-                        MacSTButton(title: familyBusy ? Lz("Processing…") : Lz("Invite…"), systemImage: "square.and.arrow.up") {
-                            Task { await inviteFamily() }
+                    HStack(spacing: 8) {
+                        if familyEnabled {
+                            MacSTButton(title: familyBusy ? Lz("Processing…") : Lz("Invite…"), systemImage: "square.and.arrow.up") {
+                                Task { await inviteFamily() }
+                            }
+                            .disabled(familyBusy || !sync.isAvailableInCurrentBuild)
+                            MacSTButton(title: Lz("Off"), destructive: true) {
+                                showsDisableFamilyConfirm = true
+                            }
+                            .disabled(familyBusy || !sync.isAvailableInCurrentBuild)
+                            .confirmationDialog(
+                                String(localized: "family_sharing_leave"),
+                                isPresented: $showsDisableFamilyConfirm,
+                                titleVisibility: .visible
+                            ) {
+                                Button(String(localized: "family_sharing_leave"), role: .destructive) {
+                                    Task { await disableFamily() }
+                                }
+                                Button(String(localized: "cancel"), role: .cancel) {}
+                            }
+                        } else {
+                            MacSTButton(title: familyBusy ? Lz("Creating…") : Lz("Create"), systemImage: "person.2.badge.plus", prominent: true) {
+                                Task { await inviteFamily() }
+                            }
+                            .disabled(familyBusy || !sync.isAvailableInCurrentBuild)
                         }
-                        .disabled(familyBusy || !sync.isAvailableInCurrentBuild)
-                        MacSTButton(title: Lz("Off"), destructive: true) {
-                            Task { await disableFamily() }
-                        }
-                        .disabled(familyBusy || !sync.isAvailableInCurrentBuild)
-                    } else {
-                        MacSTButton(title: familyBusy ? Lz("Creating…") : Lz("Create"), systemImage: "person.2.badge.plus", prominent: true) {
-                            Task { await inviteFamily() }
-                        }
-                        .disabled(familyBusy || !sync.isAvailableInCurrentBuild)
                     }
+                    .background(MacSTSharePickerAnchor(url: $pendingShareURL))
                 }
 
                 if let familyError {
@@ -7190,7 +7208,6 @@ private struct MacSTCloudView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
             }
-            .background(MacSTSharePickerAnchor(url: $pendingShareURL))
         }
         .settingsAnchor("family.create")
     }
@@ -7284,8 +7301,7 @@ private struct MacSTSharePickerAnchor: NSViewRepresentable {
         guard let url else { return }
         DispatchQueue.main.async {
             let picker = NSSharingServicePicker(items: [url])
-            let anchor = NSApp.keyWindow?.contentView ?? nsView
-            picker.show(relativeTo: .zero, of: anchor, preferredEdge: .minY)
+            picker.show(relativeTo: nsView.bounds, of: nsView, preferredEdge: .minY)
             self.url = nil
         }
     }
@@ -7521,7 +7537,7 @@ private struct MacSTThemeView: View {
     var body: some View {
         MacSTSection(Lz("Appearance")) {
             MacSTGroup {
-                MacSTRow(Lz("Theme"), block: true) {
+                MacSTRow(Lz("Theme"), divider: false, block: true) {
                     HStack(spacing: 8) {
                         MacThemeChoiceCard(title: PMString("ext.tv.settings.appearance.light"), icon: "sun.max", selected: preferences.colorScheme == .light) {
                             preferences.colorScheme = .light
@@ -7537,7 +7553,6 @@ private struct MacSTThemeView: View {
                 .settingsAnchor("appearance.scheme")
                 MacSTRow(String(localized: "fullscreen_effect_settings_title"),
                          help: Lz("Shown when the player window goes full screen"),
-                         divider: false,
                          block: true) {
                     MacFullscreenEffectGallery(
                         selection: $fullscreenEffectRawValue,
@@ -7684,6 +7699,7 @@ private struct MacSTThemeView: View {
                         .accessibilityHint(Text("player_volume_bar_description"))
                 }
                 .settingsAnchor("appearance.volumeBar")
+                MacPlaybackBarPlacementRow()
                 MacSTRow(String(localized: "player_activity_status")) {
                     MacSTToggle(isOn: $showsActivity)
                 }
@@ -7797,7 +7813,7 @@ private struct MacSTThemeView: View {
 
         MacSTSection(Lz("Brand Color")) {
             MacSTGroup {
-                MacSTRow(String(localized: "theme_color_mode"), block: true) {
+                MacSTRow(String(localized: "theme_color_mode"), divider: false, block: true) {
                     HStack(spacing: 8) {
                         MacThemeChoiceCard(
                             title: String(localized: "theme_color_mode_auto"),
@@ -8752,11 +8768,27 @@ private struct MacMaterialCard: View {
 // MARK: - ST-09 Deleted
 
 private struct MacSTDeletedView: View {
+    private enum PendingSinglePurge {
+        case playlist(id: String, name: String)
+        case smartPlaylist(id: String, name: String)
+        case source(id: String, name: String)
+        case scraperConfig(id: String, name: String)
+
+        var displayName: String {
+            switch self {
+            case .playlist(_, let name), .smartPlaylist(_, let name),
+                 .source(_, let name), .scraperConfig(_, let name):
+                return name
+            }
+        }
+    }
+
     @Environment(MusicLibrary.self) private var library
     @Environment(SourcesStore.self) private var sourcesStore
     @State private var configsTick: Int = 0
     @State private var showClearAllConfirmation = false
     @State private var pendingPurgePlan: RecentlyDeletedPurgePlan?
+    @State private var pendingSinglePurge: PendingSinglePurge?
     @State private var clearAllFailureCount = 0
     @State private var isClearingAll = false
 
@@ -8834,9 +8866,7 @@ private struct MacSTDeletedView: View {
                                 divider: index != 0,
                                 restore: { pmWithAnimation(.list) { library.restorePlaylist(id: p.id) } },
                                 purge: {
-                                    pmWithAnimation(.list) {
-                                        library.permanentlyDeletePlaylist(id: p.id)
-                                    }
+                                    pendingSinglePurge = .playlist(id: p.id, name: p.name)
                                 }
                             )
                         }
@@ -8861,9 +8891,7 @@ private struct MacSTDeletedView: View {
                                     }
                                 },
                                 purge: {
-                                    pmWithAnimation(.list) {
-                                        library.permanentlyDeleteSmartPlaylist(id: p.id)
-                                    }
+                                    pendingSinglePurge = .smartPlaylist(id: p.id, name: p.name)
                                 }
                             )
                         }
@@ -8945,7 +8973,7 @@ private struct MacSTDeletedView: View {
                                 isBusy: isDeleting,
                                 restore: { pmWithAnimation(.list) { AppServices.shared.restoreSource(id: s.id) } },
                                 purge: {
-                                    Task { await sourcesStore.permanentlyDelete(id: s.id) }
+                                    pendingSinglePurge = .source(id: s.id, name: s.name)
                                 }
                             )
                         }
@@ -8972,10 +9000,7 @@ private struct MacSTDeletedView: View {
                                     }
                                 },
                                 purge: {
-                                    pmWithAnimation(.list) {
-                                        ScraperConfigStore.shared.permanentlyDelete(id: c.id)
-                                        configsTick &+= 1
-                                    }
+                                    pendingSinglePurge = .scraperConfig(id: c.id, name: c.name)
                                 }
                             )
                         }
@@ -8983,6 +9008,38 @@ private struct MacSTDeletedView: View {
                 }
                 .settingsAnchor("deleted.scraperConfigs")
             }
+        }
+        .confirmationDialog(
+            "delete_forever",
+            isPresented: Binding(
+                get: { pendingSinglePurge != nil },
+                set: { if !$0 { pendingSinglePurge = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingSinglePurge
+        ) { target in
+            Button("delete_forever", role: .destructive) {
+                switch target {
+                case .playlist(let id, _):
+                    pmWithAnimation(.list) { library.permanentlyDeletePlaylist(id: id) }
+                case .smartPlaylist(let id, _):
+                    pmWithAnimation(.list) { library.permanentlyDeleteSmartPlaylist(id: id) }
+                case .source(let id, _):
+                    Task { await sourcesStore.permanentlyDelete(id: id) }
+                case .scraperConfig(let id, _):
+                    pmWithAnimation(.list) {
+                        ScraperConfigStore.shared.permanentlyDelete(id: id)
+                        configsTick &+= 1
+                    }
+                }
+                pendingSinglePurge = nil
+            }
+            Button("cancel", role: .cancel) { pendingSinglePurge = nil }
+        } message: { target in
+            Text(verbatim: String(
+                format: String(localized: "recently_deleted_delete_item_confirm_format"),
+                target.displayName
+            ))
         }
         .confirmationDialog(
             "recently_deleted_clear_all_confirm_title",
@@ -9292,614 +9349,6 @@ private struct MacSSLRow: View {
 }
 
 // MARK: - ST-11 About
-
-@MainActor
-private final class MacDiagnosticsWindowController: NSObject, NSWindowDelegate {
-    static let shared = MacDiagnosticsWindowController()
-    private var window: NSWindow?
-    private let activity = MacDiagnosticsActivity()
-
-    func show() {
-        activity.isVisible = true
-        if let window {
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 640),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = Lz("Diagnostic Logs")
-        win.minSize = NSSize(width: 640, height: 480)
-        win.center()
-        win.isReleasedWhenClosed = false
-        win.contentViewController = NSHostingController(
-            rootView: MacDiagnosticsWindowView(activity: activity)
-                .applyPrimuseEnvironments()
-        )
-        // 装好内容再恢复上次的窗口位置: 先恢复的话, 装内容时窗口又会被调回内容的大小。
-        win.setFrameAutosaveName("PrimuseDiagnostics")
-        win.delegate = self
-        window = win
-        NSApp.activate(ignoringOtherApps: true)
-        win.makeKeyAndOrderFront(nil)
-    }
-
-    nonisolated func windowShouldClose(_ sender: NSWindow) -> Bool {
-        Task { @MainActor in
-            self.activity.isVisible = false
-            self.window?.orderOut(nil)
-        }
-        return false
-    }
-
-    nonisolated func windowDidChangeOcclusionState(_ notification: Notification) {
-        Task { @MainActor in
-            self.activity.isVisible = self.window?.occlusionState.contains(.visible) == true
-        }
-    }
-}
-
-@Observable @MainActor
-private final class MacDiagnosticsActivity {
-    var isVisible = false
-}
-
-enum MacDiagnosticsMetrics {
-    struct CPUSample {
-        let uptime: TimeInterval
-        let cpuSeconds: TimeInterval
-    }
-
-    static func memoryFootprintBytes() -> Int64? {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        guard result == KERN_SUCCESS else { return nil }
-        return Int64(info.phys_footprint)
-    }
-
-    static func cpuSample() -> CPUSample? {
-        var usage = rusage()
-        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
-        return CPUSample(
-            uptime: ProcessInfo.processInfo.systemUptime,
-            cpuSeconds: Double(usage.ru_utime.tv_sec) + Double(usage.ru_stime.tv_sec)
-                + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
-        )
-    }
-
-    /// 100% is one fully occupied core; include work by threads that exited between samples.
-    static func cpuUsage(from previous: CPUSample, to current: CPUSample) -> Double? {
-        let elapsed = current.uptime - previous.uptime
-        let consumed = current.cpuSeconds - previous.cpuSeconds
-        guard elapsed > 0, consumed >= 0, elapsed.isFinite, consumed.isFinite else { return nil }
-        return consumed / elapsed * 100
-    }
-}
-
-private struct MacDiagnosticsWindowView: View {
-    let activity: MacDiagnosticsActivity
-    @State private var recentLogContent = ""
-    @State private var parsedLogRows: [MacLogRow] = []
-    @State private var selectedFilter: MacLogFilter = .all
-    @State private var copiedRowID: String?
-    @State private var memoryText = "—"
-    @State private var cpuText = "—"
-    @State private var cacheUsedText = "—"
-    @State private var cacheLimitText = "—"
-    @State private var uploader = DiagnosticReportUploader()
-    @State private var uploadMessage = ""
-    @State private var uploadIncludesReports = true
-    /// 测试渠道默认带日志;正式版要用户自己勾(说明在勾选框的悬停提示里),
-    /// 开着诊断模式时默认勾上。
-    @State private var uploadIncludesLog = DiagnosticLogExportPolicy.exposesExportEntry(
-        channel: Bundle.main.distributionChannel
-    ) || FileLogger.isDiagnosticModeActive
-    @State private var diagnosticReportURLs: [URL] = []
-    @State private var diagnosticReportCount = 0
-    @State private var metricReportCount = 0
-    @State private var showReportManager = false
-    @State private var uploadTask: Task<Void, Never>?
-    @State private var uploadedCode: String?
-    @State private var uploadCodeCopied = false
-    @State private var uploadError: String?
-    /// 诊断模式开到什么时候;nil 表示没开。
-    @State private var diagnosticModeExpiry: Date? = FileLogger.shared.diagnosticLoggingExpiresAt
-        .flatMap { $0 > Date() ? $0 : nil }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(verbatim: Lz("Diagnostics"))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                Spacer()
-                MacSTButton(title: String(localized: "diagnostics_title"), systemImage: "doc.text") {
-                    showReportManager = true
-                }
-                .disabled(uploader.isRunning)
-                MacSTButton(title: Lz("Export Logs"), systemImage: "square.and.arrow.up") {
-                    NSWorkspace.shared.activateFileViewerSelecting([FileLogger.shared.logFileURL])
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
-                healthMetric(Lz("Memory"), value: memoryText, color: PMColor.ok)
-                healthMetric("CPU", value: cpuText, color: PMColor.ok)
-                healthMetric(Lz("Cache"), value: cacheUsedText, color: PMColor.text, valueFontSize: 14, detail: cacheLimitText)
-                healthMetric(Lz("Crashes (30 days)"), value: "\(AppServices.shared.crashDiagnostics.reports().count)", color: PMColor.ok)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-
-            diagnosticModeSection
-                .padding(.horizontal, 20)
-                .padding(.bottom, 14)
-
-            // 中转收诊断上传时才出现;传完后留着编号,直到点「完成」。
-            if uploader.availability == true || uploadedCode != nil {
-                uploadSection
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 14)
-            }
-
-            HStack(spacing: 8) {
-                Text(verbatim: Lz("Live Logs"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(0.6)
-                    .textCase(.uppercase)
-                    .foregroundStyle(PMColor.textFaint)
-                logFilterButton(.all)
-                logFilterButton(.warn)
-                logFilterButton(.error)
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
-
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if logRows.isEmpty {
-                        Text(verbatim: Lz("No logs yet"))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.45))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 6)
-                    }
-                    ForEach(Array(logRows.enumerated()), id: \.offset) { _, row in
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(verbatim: row.time)
-                                .foregroundStyle(Color.white.opacity(0.45))
-                                .frame(width: 58, alignment: .leading)
-                            Text(verbatim: row.level)
-                                .fontWeight(.bold)
-                                .foregroundStyle(row.color)
-                                .frame(width: 44, alignment: .leading)
-                            Text(verbatim: row.module)
-                                .foregroundStyle(Color(red: 0.90, green: 0.63, blue: 0.42))
-                                .frame(width: 96, alignment: .leading)
-                            Text(verbatim: row.message)
-                                .foregroundStyle(Color(red: 0.85, green: 0.83, blue: 0.78))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            if copiedRowID == row.id {
-                                Text(verbatim: Lz("Copied"))
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(PMColor.brand)
-                            }
-                        }
-                        .font(.system(size: 11, design: .monospaced))
-                        .lineSpacing(5)
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 6)
-                        .background(copiedRowID == row.id ? PMColor.brand.opacity(0.12) : Color.clear,
-                                    in: .rect(cornerRadius: 5))
-                        .contentShape(Rectangle())
-                        .onTapGesture { copy(row) }
-                        .help(Lz("Click to copy this log line"))
-                    }
-                }
-                .padding(12)
-            }
-            .background(Color(red: 0.12, green: 0.105, blue: 0.09), in: .rect(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(PMColor.dividerStrong, lineWidth: 0.5)
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 16)
-        }
-        .background(PMColor.bg)
-        .sheet(isPresented: $showReportManager, onDismiss: refreshDiagnosticReportURLs) {
-            DiagnosticReportsView(service: AppServices.shared.crashDiagnostics, showsDoneButton: true)
-        }
-        .alert(
-            uploadedCode != nil ? String(localized: "diagnostics_cleanup_failed")
-                : String(localized: "diagnostics_send_failed_title"),
-            isPresented: Binding(
-                get: { uploadError != nil },
-                set: { if !$0 { uploadError = nil } }
-            )
-        ) {
-            Button(String(localized: "ok"), role: .cancel) { uploadError = nil }
-        } message: {
-            Text(uploadError ?? "")
-        }
-        .task {
-            refreshDiagnosticReportURLs()
-            await uploader.refreshAvailability()
-        }
-        .task(id: activity.isVisible) {
-            guard activity.isVisible else { return }
-            var previousCPU = MacDiagnosticsMetrics.cpuSample()
-            cpuText = "—"
-            await refreshMetrics()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                guard !Task.isCancelled else { return }
-                let currentCPU = MacDiagnosticsMetrics.cpuSample()
-                if let previousCPU, let currentCPU,
-                   let usage = MacDiagnosticsMetrics.cpuUsage(from: previousCPU, to: currentCPU) {
-                    cpuText = String(format: "%.1f%%", usage)
-                }
-                previousCPU = currentCPU
-                await refreshMetrics()
-            }
-        }
-    }
-
-    @MainActor
-    private func refreshMetrics() async {
-        if let bytes = MacDiagnosticsMetrics.memoryFootprintBytes() {
-            memoryText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .memory)
-        } else {
-            memoryText = "—"
-        }
-        let recent = await Task.detached(priority: .utility) {
-            FileLogger.shared.recentContent(maxBytes: 12_000)
-        }.value
-        guard !Task.isCancelled else { return }
-        if recent != recentLogContent {
-            recentLogContent = recent
-            parsedLogRows = recent.split(separator: "\n").suffix(80).compactMap { MacLogRow.parse(String($0)) }
-        }
-        let used = await AudioCacheManager.shared.totalCacheSize()
-        let limit = await AudioCacheManager.shared.cacheLimitBytes()
-        cacheUsedText = ByteCountFormatter.string(fromByteCount: used, countStyle: .file)
-        cacheLimitText = limit == AudioCacheLimitPolicy.unlimitedBytes
-            ? String(localized: "smart_limit_placeholder")
-            : ByteCountFormatter.string(fromByteCount: limit, countStyle: .binary)
-    }
-
-    private func healthMetric(
-        _ label: String,
-        value: String,
-        color: Color,
-        valueFontSize: CGFloat = 18,
-        detail: String? = nil
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Group {
-                if let detail {
-                    ViewThatFits(in: .horizontal) {
-                        Text(verbatim: "\(value) / \(detail)")
-                            .fixedSize()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: value)
-                            Text(verbatim: "/ \(detail)")
-                        }
-                    }
-                } else {
-                    Text(verbatim: value)
-                }
-            }
-            .font(.system(size: valueFontSize, weight: .bold, design: .monospaced))
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(PMColor.textFaint)
-                .lineLimit(1)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .pmCard(cornerRadius: 10)
-    }
-
-    private func logFilterButton(_ filter: MacLogFilter) -> some View {
-        Button {
-            selectedFilter = filter
-        } label: {
-            Text(verbatim: filter.title)
-                .font(.system(size: 10, weight: selectedFilter == filter ? .semibold : .medium))
-                .foregroundStyle(selectedFilter == filter ? Color.white : PMColor.textMuted)
-                .padding(.horizontal, 8)
-                .frame(height: 18)
-                .background(selectedFilter == filter ? PMColor.brand : PMColor.rowHover, in: .capsule)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var logRows: [MacLogRow] {
-        parsedLogRows.filter { selectedFilter.matches($0) }
-    }
-
-    private func copy(_ row: MacLogRow) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(row.pasteboardText, forType: .string)
-        copiedRowID = row.id
-    }
-
-    // MARK: 诊断模式
-
-    private var diagnosticModeSection: some View {
-        MacSTGroup {
-            MacSTRow(
-                String(localized: "diagnostics_mode_toggle"),
-                hint: diagnosticModeExpiry.map {
-                    String(
-                        format: String(localized: "diagnostics_mode_until_format"),
-                        $0.formatted(date: .abbreviated, time: .shortened)
-                    )
-                },
-                help: String(localized: "diagnostics_mode_footer"),
-                divider: false
-            ) {
-                MacSTToggle(isOn: Binding(
-                    snapshot: diagnosticModeExpiry != nil,
-                    set: { enabled in
-                        FileLogger.shared.setDiagnosticMode(enabled: enabled)
-                        refreshDiagnosticMode()
-                    }
-                ))
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .primuseDiagnosticLoggingDidChange)) { _ in
-            refreshDiagnosticMode()
-        }
-    }
-
-    private func refreshDiagnosticMode() {
-        diagnosticModeExpiry = FileLogger.shared.diagnosticLoggingExpiresAt.flatMap { $0 > Date() ? $0 : nil }
-    }
-
-    // MARK: 上传给作者
-
-    private var uploadSection: some View {
-        MacSTGroup {
-            MacSTRow(
-                String(localized: "diagnostics_upload_button"),
-                hint: String(localized: "diagnostics_upload_consent"),
-                divider: false,
-                block: true
-            ) {
-                if let uploadedCode {
-                    uploadedRow(code: uploadedCode)
-                } else {
-                    uploadForm
-                }
-            }
-        }
-    }
-
-    private var uploadForm: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TextField(
-                "",
-                text: $uploadMessage,
-                prompt: Text("diagnostics_upload_message_placeholder"),
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundStyle(PMColor.text)
-            .lineLimit(2...4)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(PMColor.bg, in: .rect(cornerRadius: 5))
-            .overlay {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(PMColor.dividerStrong, lineWidth: 0.5)
-            }
-            .disabled(uploader.isRunning)
-
-            HStack(spacing: 14) {
-                if !diagnosticReportURLs.isEmpty {
-                    Toggle(isOn: $uploadIncludesReports) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: "\(String(localized: "diagnostics_crash_reports")) · \(diagnosticReportCount.formatted())")
-                            Text(verbatim: "\(String(localized: "diagnostics_metric_reports")) · \(metricReportCount.formatted())")
-                        }
-                    }
-                    .disabled(uploader.isRunning)
-                }
-                Toggle(isOn: $uploadIncludesLog) {
-                    Text("diagnostics_logs_title")
-                }
-                .help(String(localized: "diagnostics_log_contents_info"))
-                .disabled(uploader.isRunning)
-                Spacer(minLength: 8)
-                if let phase = uploader.phase {
-                    if case .uploading(let fraction) = phase {
-                        ProgressView(value: fraction)
-                            .progressViewStyle(.linear)
-                            .frame(width: 120)
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    Text(verbatim: DiagnosticReportUploader.describe(phase))
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(PMColor.textMuted)
-                    MacSTButton(title: String(localized: "cancel")) {
-                        uploadTask?.cancel()
-                    }
-                } else {
-                    MacSTButton(
-                        title: String(localized: "diagnostics_upload_button"),
-                        systemImage: "arrow.up.circle",
-                        prominent: true,
-                        action: startUpload
-                    )
-                    .disabled(!hasUploadContent)
-                    .opacity(hasUploadContent ? 1 : 0.5)
-                }
-            }
-            .toggleStyle(.checkbox)
-            .font(.system(size: 12))
-        }
-    }
-
-    private func uploadedRow(code: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(PMColor.ok)
-                    .accessibilityHidden(true)
-                Text(verbatim: code)
-                    .font(.system(size: 18, weight: .bold, design: .monospaced))
-                    .foregroundStyle(PMColor.text)
-                    .textSelection(.enabled)
-                MacSTButton(
-                    title: uploadCodeCopied
-                        ? String(localized: "diagnostics_upload_code_copied")
-                        : String(localized: "diagnostics_upload_copy_code"),
-                    systemImage: uploadCodeCopied ? "checkmark" : "doc.on.doc"
-                ) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(code, forType: .string)
-                    uploadCodeCopied = true
-                }
-                Spacer(minLength: 8)
-                MacSTButton(title: String(localized: "done")) {
-                    uploadedCode = nil
-                    uploadMessage = ""
-                }
-            }
-            Text("diagnostics_upload_done_hint")
-                .font(.system(size: 11))
-                .foregroundStyle(PMColor.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var hasUploadContent: Bool {
-        uploadIncludesLog
-            || (uploadIncludesReports && !diagnosticReportURLs.isEmpty)
-            || !uploadMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func refreshDiagnosticReportURLs() {
-        let service = AppServices.shared.crashDiagnostics
-        let reports = service.reports()
-        let metrics = service.metricReports()
-        diagnosticReportCount = reports.count
-        metricReportCount = metrics.count
-        diagnosticReportURLs = reports.map(\.url) + metrics.map(\.url)
-    }
-
-    private func startUpload() {
-        refreshDiagnosticReportURLs()
-        let selection = DiagnosticReportUploader.Selection(
-            reportURLs: uploadIncludesReports ? diagnosticReportURLs : [],
-            includesLog: uploadIncludesLog,
-            message: uploadMessage,
-            screenshots: []
-        )
-        uploadTask = Task {
-            defer { uploadTask = nil }
-            do {
-                let code = try await uploader.upload(selection)
-                uploadCodeCopied = false
-                uploadedCode = code
-                uploadError = uploader.cleanupError
-                refreshDiagnosticReportURLs()
-            } catch is CancellationError {
-                // 用户自己停的,不提示。
-            } catch let failure as DiagnosticUpload.Failure {
-                if failure == .unavailable {
-                    uploader.markUnavailable()
-                }
-                uploadError = DiagnosticReportUploader.message(for: failure)
-            } catch {
-                uploadError = error.localizedDescription
-            }
-        }
-    }
-}
-
-private enum MacLogFilter: CaseIterable, Equatable {
-    case all, warn, error
-
-    var title: String {
-        switch self {
-        case .all: return Lz("All")
-        case .warn: return String(localized: "log_filter_warning")
-        case .error: return String(localized: "log_filter_error")
-        }
-    }
-
-    func matches(_ row: MacLogRow) -> Bool {
-        switch self {
-        case .all: return true
-        case .warn: return row.level == "WARN"
-        case .error: return row.level == "ERROR"
-        }
-    }
-}
-
-private struct MacLogRow {
-    let time: String
-    let level: String
-    let module: String
-    let message: String
-
-    var id: String {
-        "\(time)|\(level)|\(module)|\(message)"
-    }
-
-    var pasteboardText: String {
-        "[\(time)] [\(level)] \(module) \(message)"
-    }
-
-    var color: Color {
-        switch level {
-        case "ERROR": return PMColor.bad
-        case "WARN": return PMColor.warn
-        default: return Color(red: 0.85, green: 0.83, blue: 0.78).opacity(0.78)
-        }
-    }
-
-    static func parse(_ line: String) -> MacLogRow? {
-        guard line.hasPrefix("[") else { return nil }
-        let parts = line.split(separator: "]", maxSplits: 2).map(String.init)
-        guard parts.count >= 2 else { return nil }
-        let time = parts[0].replacingOccurrences(of: "[", with: "")
-        let rest = parts.dropFirst().joined(separator: "]").trimmingCharacters(in: .whitespaces)
-        let level: String
-        if rest.localizedCaseInsensitiveContains("error") || rest.contains("❌") {
-            level = "ERROR"
-        } else if rest.localizedCaseInsensitiveContains("warn") || rest.contains("⚠️") {
-            level = "WARN"
-        } else {
-            level = "INFO"
-        }
-        let module = rest.split(separator: " ").first.map(String.init) ?? "App"
-        return MacLogRow(time: String(time.prefix(8)), level: level, module: String(module.prefix(12)), message: rest)
-    }
-}
 
 private struct MacSTAboutView: View {
     let settingID: String?

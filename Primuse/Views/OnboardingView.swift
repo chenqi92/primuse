@@ -661,6 +661,22 @@ private extension View {
 }
 
 
+enum OnboardingSourceCreationPolicy {
+    static func requiresDurablePersistence(for source: MusicSource) -> Bool {
+        if MediaServerSourceCreationPolicy.requiresPreflight(for: source.type, isEditing: false) {
+            return true
+        }
+        return source.type == .local
+    }
+
+    /// 网盘源由 `SourceCreationDefaultConnectionContent.scanAfterCreation` 在选完目录后触发扫描，
+    /// Apple Music 由 `SourceTypeSelectionView.addAppleMusicSource` 触发同步；
+    /// 其余所有类型在引导页保存完成后立即触发首次扫描，避免新用户落入空曲库。
+    static func shouldScanImmediatelyAfterAdd(for source: MusicSource) -> Bool {
+        !CloudDriveSourceFlowPolicy.usesConnectionPage(for: source.type) && source.type != .appleMusic
+    }
+}
+
 /// macOS 没有 fullScreenCover, 用 sheet 替代显示 AddSourceView; iOS 上保持
 /// 原 fullScreenCover 行为, 让 onboarding 后的资料库添加流程占满全屏。
 private struct OnboardingAddSourceCoverModifier: ViewModifier {
@@ -715,15 +731,12 @@ private struct OnboardingAddSourceCoverModifier: ViewModifier {
 
     private var addSourceContent: some View {
         SourceTypeSelectionView { source in
-            if source.type == .jellyfin {
-                try AppServices.shared.sourcesStore.addDurably(source)
-            } else if source.type == .local,
-                      source.id == LocalImportService.existingSourceID {
+            if OnboardingSourceCreationPolicy.requiresDurablePersistence(for: source) {
                 try AppServices.shared.sourcesStore.addDurably(source)
             } else {
                 AppServices.shared.sourcesStore.add(source)
             }
-            if source.type == .jellyfin {
+            if OnboardingSourceCreationPolicy.shouldScanImmediatelyAfterAdd(for: source) {
                 AppServices.shared.scanService.scanSource(
                     source,
                     sourceManager: AppServices.shared.sourceManager,

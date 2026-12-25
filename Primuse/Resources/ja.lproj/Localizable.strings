@@ -9353,3 +9353,7 @@
 "playlist_page_album_count_format" = "%lld 枚のアルバムから";
 "playlist_page_in_progress" = "途中のプレイリスト";
 "playlist_page_progress_format" = "%2$lld 曲中 %1$lld 曲目";
+
+"settings_precondition_enable_audio_cache" = "この設定を変更するには再生キャッシュを有効にしてください。";
+"settings_precondition_default_home_layout" = "この設定を変更するにはホームのレイアウトをデフォルトホームに切り替えてください。";
+"recently_deleted_delete_item_confirm_format" = "「%@」を完全に削除しますか？この操作は取り消せません。";
