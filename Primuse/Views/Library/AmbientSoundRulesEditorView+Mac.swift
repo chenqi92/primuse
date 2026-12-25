@@ -7,16 +7,13 @@ import SwiftUI
 extension AmbientSoundRulesEditorView {
     var macBody: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("ambient_rules_title")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                Spacer()
+            MacSheetHeader(
+                Text("ambient_rules_title"),
+                systemImage: ListeningSpace.ambient.systemImage
+            ) {
+                MacSheetCloseButton(handlesEscape: false) { dismiss() }
+                    .accessibilityIdentifier("ambientRules.close")
             }
-            .frame(height: 44)
-            .padding(.horizontal, 16)
-            .background(PMColor.bg)
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     if !SpokenWordStore.shared.separatesAmbient { macOffNotice }
@@ -37,11 +34,11 @@ extension AmbientSoundRulesEditorView {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
             }
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
             macFooter
         }
         .frame(width: 820, height: 620)
         .background(PMColor.bg)
+        .tint(PMColor.brand)
         .alert("ambient_rules_clear", isPresented: $showsClearConfirm) {
             Button("cancel", role: .cancel) {}
             Button("delete", role: .destructive) { clearRules() }
@@ -124,30 +121,23 @@ extension AmbientSoundRulesEditorView {
     }
 
     private var macFooter: some View {
-        HStack(spacing: 10) {
+        MacSheetFooter {
             if hasSavedRules {
-                MacSTButton(title: String(localized: "ambient_rules_clear"), destructive: true) { showsClearConfirm = true }
+                Button("ambient_rules_clear") { showsClearConfirm = true }
+                    .buttonStyle(.macSheetDestructive)
+                    .accessibilityIdentifier("ambientRules.clear")
             }
-            Spacer()
+        } trailing: {
             Button("cancel") { dismiss() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(PMColor.text)
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .background(PMColor.glassBtn, in: .rect(cornerRadius: 7))
+                .buttonStyle(.macSheet)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("ambientRules.cancel")
             Button("save") { save() }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(height: 32)
-                .background(canSave ? PMColor.brand : PMColor.textFaint, in: .rect(cornerRadius: 7))
+                .buttonStyle(.macSheetPrimary)
+                .keyboardShortcut("s", modifiers: .command)
                 .disabled(!canSave)
+                .accessibilityIdentifier("ambientRules.save")
         }
-        .frame(height: 64)
-        .padding(.horizontal, 20)
-        .background(PMColor.bg)
     }
 }
 #endif

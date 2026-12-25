@@ -25,20 +25,21 @@ struct LyricsEditorView: View {
     let allowsStructuredOnlyTranslationEditing: Bool
     let onStageVersions: (([String: LyricsVersionDraft]) -> Void)?
     let onVersionsChanged: ((Set<String>) async -> Void)?
+    let initialVersionDraftFingerprints: [String: LyricsDocumentFingerprint]
 
     @Environment(AudioPlayerService.self) var player
-    @Environment(MusicLibrary.self) private var library
-    @Environment(MusicIntelligenceService.self) private var intelligence
+    @Environment(MusicLibrary.self) var library
+    @Environment(MusicIntelligenceService.self) var intelligence
     @Environment(SourceManager.self) private var sourceManager
     @Environment(SourcesStore.self) private var sourcesStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss) var dismiss
     @Environment(\.layoutDirection) private var inheritedLayoutDirection
     @Environment(\.locale) private var locale
 
-    @State private var document: LyricsEditorDocument
-    @State private var originalDocument: LyricsEditorDocument
+    @State var document: LyricsEditorDocument
+    @State var originalDocument: LyricsEditorDocument
     @State var mode: Mode = .text
-    @State private var sourceText: String
+    @State var sourceText: String
     @State private var sourceBaselineText = ""
     @State private var sourceEditorFormat: SourceEditorFormat = .lrc
     @State private var sourceEditorErrorMessage: String?
@@ -46,7 +47,7 @@ struct LyricsEditorView: View {
     /// 点了「LRC 文本」但这份歌词装不进 LRC：提供编辑 TTML 原文、转为 LRC 文本或去歌词来源的路径。
     @State private var showSourceTextUnavailable = false
     @State private var playbackTime: TimeInterval = 0
-    @State private var timingSession: LyricsTimingSession
+    @State var timingSession: LyricsTimingSession
     /// 文本模式中展开微调的逐字单元。用行 UUID 而不是下标，拖动排序后仍指向
     /// 同一行。
     @State private var selectedTextSyllable: SyllableSelection?
@@ -71,9 +72,12 @@ struct LyricsEditorView: View {
     /// 粘贴后的拆句预览。非 nil 时占满整屏,让用户先确认拆得对不对再落库。
     @State var pasteDraft: LyricsTextTools.SplitResult?
     /// 边听边写。歌在放,打字 + 回车即记时间戳。
-    @State private var isLiveWriting = false
-    @State private var liveDraft = ""
+    @State var isLiveWriting = false
+    @State var liveDraft = ""
     @State var showClearConfirm = false
+    #if os(macOS)
+    @State var showDiscardConfirm = false
+    #endif
     @State var alignmentDraft: LyricAlignmentDraft?
     @State var isTranscribingAudio = false
     @State private var audioTranscriptionTask: Task<Void, Never>?
@@ -81,8 +85,8 @@ struct LyricsEditorView: View {
     @State var showsTranscriptionOptions = false
     @State private var transcriptionMessage: String?
     @State private var versionEntries: [LyricsDocumentCatalog.Entry] = []
-    @State private var versionDrafts: [String: LyricsVersionDraft]
-    @State private var openedVersion: LyricsVersionDraft?
+    @State var versionDrafts: [String: LyricsVersionDraft]
+    @State var openedVersion: LyricsVersionDraft?
     @State private var keepsPreviousVersions = false
     @State private var canChangePlaybackVersion = false
     @State var versionBusy = false
@@ -138,6 +142,9 @@ struct LyricsEditorView: View {
         self.autoStartsAudioTranscription = autoStartsAudioTranscription
         self.allowsStructuredOnlyTranslationEditing = allowsStructuredOnlyTranslationEditing
         self._versionDrafts = State(initialValue: stagedVersions)
+        self.initialVersionDraftFingerprints = stagedVersions.mapValues {
+            LyricsDocumentFingerprint(lines: $0.document.lyricLines())
+        }
         self.onStageVersions = onStageVersions
         self.onVersionsChanged = onVersionsChanged
         self.onCommit = onCommit
@@ -308,223 +315,7 @@ struct LyricsEditorView: View {
     }
     #endif
 
-    #if os(macOS)
-    private var macContainer: some View {
-        VStack(spacing: 0) {
-            macTitleBar
-                .fixedSize(horizontal: false, vertical: true)
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-            HStack(spacing: 0) {
-                macModeRail
-                Rectangle().fill(PMColor.divider).frame(width: 0.5)
-                editorStack
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxHeight: .infinity)
-            .clipped()
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-            macFooter
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(width: 820, height: 680)
-        .background(PMColor.bg)
-        .foregroundStyle(PMColor.text)
-        .confirmationDialog(
-            String(localized: "lyrics_editor_unstamped_warning_title"),
-            isPresented: $showUnstampedWarning,
-            titleVisibility: .visible
-        ) { unstampedWarningActions } message: { unstampedWarningMessage }
-        .sheet(isPresented: $showShiftPanel) { shiftPanel }
-        .sheet(isPresented: $showSourceEditor) { sourceEditorSheet }
-    }
-
-    private var macTitleBar: some View {
-        HStack(spacing: PMSpace.m) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "lyrics_editor_title"))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(PMColor.text)
-                Text(
-                    "\(song.title) · \(library.artistDisplayName(for: song) ?? String(localized: "unknown_artist"))"
-                )
-                    .font(PMFont.caption)
-                    .foregroundStyle(PMColor.textMuted)
-                    .lineLimit(1)
-            }
-            Spacer()
-            if intelligence.canAlignLyrics(of: song), !document.lines.isEmpty {
-                Button { alignmentDraft = LyricAlignmentDraft(document: document) } label: {
-                    Label(String(localized: "lyric_alignment_title"), systemImage: "text.word.spacing")
-                }
-                .disabled(isTranscribingAudio)
-            }
-            if canTranscribeSongAudio {
-                Button {
-                    requestAudioTranscription()
-                } label: {
-                    HStack(spacing: 6) {
-                        if isTranscribingAudio {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "waveform.badge.mic")
-                        }
-                        Text(String(localized: isTranscribingAudio
-                                    ? "ai_audio_transcription_working"
-                                    : "ai_audio_transcription_action"))
-                    }
-                    .font(PMFont.bodyM)
-                    .foregroundStyle(PMColor.brand)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(PMColor.brand.opacity(0.12), in: .rect(cornerRadius: PMRadius.s))
-                }
-                .buttonStyle(.plain)
-                .disabled(isTranscribingAudio)
-            }
-            Group {
-                Button {
-                    showLyricsSources()
-                } label: {
-                    Label(
-                        String(localized: "lyrics_sources_title"),
-                        systemImage: "doc.on.doc"
-                    )
-                    .font(PMFont.bodyM)
-                    .foregroundStyle(PMColor.textMuted)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
-                }
-                .buttonStyle(.plain)
-                .disabled(isTranscribingAudio)
-            }
-            Button {
-                openSourceEditor()
-            } label: {
-                Label(
-                    String(localized: "lyrics_editor_mode_lrc_text"),
-                    systemImage: "chevron.left.forwardslash.chevron.right"
-                )
-                .font(PMFont.bodyM)
-                .foregroundStyle(document.canOpenDirectlyAsELRCSource ? PMColor.textMuted : PMColor.textFaint)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
-            }
-            .buttonStyle(.plain)
-            .disabled(isTranscribingAudio)
-        }
-        .padding(.horizontal, PMSpace.m16)
-        .padding(.vertical, PMSpace.s10)
-    }
-
-    private var macModeRail: some View {
-        VStack(alignment: .leading, spacing: PMSpace.s) {
-            macModeButton(.text, systemImage: "text.alignleft")
-            macModeButton(.timing, systemImage: "stopwatch")
-
-            Rectangle().fill(PMColor.divider).frame(height: 0.5)
-                .padding(.vertical, PMSpace.s)
-
-            Text(String(
-                format: String(localized: "lyrics_editor_line_summary %lld %lld"),
-                document.lines.count,
-                document.stampedCount
-            ))
-            .font(PMFont.caption)
-            .foregroundStyle(PMColor.textMuted)
-
-            if skippedTimingLineCount > 0 {
-                Text(String(
-                    format: String(localized: "lyrics_editor_timing_skipped_info %lld"),
-                    skippedTimingLineCount
-                ))
-                .font(PMFont.captionS)
-                .foregroundStyle(PMColor.textFaint)
-            }
-
-            Spacer()
-        }
-        .padding(PMSpace.m14)
-        .frame(width: 156)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(PMColor.bgElev.opacity(0.56))
-    }
-
-    private func macModeButton(_ target: Mode, systemImage: String) -> some View {
-        Button {
-            modeBinding.wrappedValue = target
-        } label: {
-            Label(
-                String(localized: target == .text ? "lyrics_editor_mode_text" : "lyrics_editor_mode_timing"),
-                systemImage: systemImage
-            )
-            .font(PMFont.bodyM)
-            .foregroundStyle(mode == target ? PMColor.text : PMColor.textMuted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(
-                mode == target ? PMColor.brand.opacity(0.18) : Color.clear,
-                in: .rect(cornerRadius: PMRadius.m)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: PMRadius.m, style: .continuous)
-                    .strokeBorder(mode == target ? PMColor.brand.opacity(0.45) : Color.clear, lineWidth: 0.5)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var macFooter: some View {
-        HStack(spacing: PMSpace.s10) {
-            stampProgressLabel
-            Spacer()
-            Button(String(localized: "cancel")) { dismiss() }
-                .font(PMFont.bodyM)
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .padding(.horizontal, 14)
-                .frame(height: 26)
-
-            if offersNewVersion {
-                Button {
-                    requestNewVersionCommit()
-                } label: {
-                    Text(String(localized: "lyrics_version_save_as_new"))
-                        .font(PMFont.bodyM)
-                        .foregroundStyle(PMColor.text)
-                        .padding(.horizontal, 12)
-                        .frame(height: 26)
-                        .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
-                }
-                .buttonStyle(.plain)
-                .disabled(isTranscribingAudio || versionBusy)
-                .help(String(localized: "lyrics_version_save_as_new_hint"))
-            }
-
-            Button {
-                requestReplacingCommit()
-            } label: {
-                Text(String(localized: "done"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(height: 26)
-                    .padding(.horizontal, 16)
-                    .background(PMColor.brand, in: .rect(cornerRadius: PMRadius.s))
-            }
-            .buttonStyle(.plain)
-            .disabled(isTranscribingAudio || versionBusy)
-            .opacity(isTranscribingAudio || versionBusy ? 0.5 : 1)
-            .keyboardShortcut(.defaultAction)
-            .accessibilityIdentifier("lyrics.editor.done")
-        }
-        .padding(.horizontal, PMSpace.l24)
-        .padding(.vertical, PMSpace.m)
-    }
-    #endif
-
-    private var editorStack: some View {
+    var editorStack: some View {
         VStack(spacing: 0) {
             versionBar
             if let draft = pasteDraft {
@@ -873,7 +664,7 @@ struct LyricsEditorView: View {
         }
     }
 
-    private var canTranscribeSongAudio: Bool {
+    var canTranscribeSongAudio: Bool {
         intelligence.canTranscribeAudio(of: song)
     }
 
@@ -1037,7 +828,7 @@ struct LyricsEditorView: View {
         return useBuiltIn ? .builtIn : .ownKey
     }
 
-    private func requestAudioTranscription() {
+    func requestAudioTranscription() {
         guard canTranscribeSongAudio, !isTranscribingAudio else { return }
         showsTranscriptionOptions = true
     }
@@ -1767,7 +1558,7 @@ struct LyricsEditorView: View {
         .buttonStyle(.plain)
     }
 
-    private var editorActionsMenu: some View {
+    var editorActionsMenu: some View {
         Menu {
             if intelligence.canAlignLyrics(of: song), !document.lines.isEmpty {
                 Button { alignmentDraft = LyricAlignmentDraft(document: document) } label: {
@@ -1846,27 +1637,53 @@ struct LyricsEditorView: View {
             } label: {
                 Label(String(localized: "lyrics_editor_clear_all"), systemImage: "trash")
             }
+            .disabled(document.lines.isEmpty)
         } label: {
+            #if os(macOS)
+            Image(systemName: "ellipsis")
+                .font(PMFont.bodyM)
+                .foregroundStyle(PMColor.textMuted)
+                .frame(width: 28, height: 26)
+                .background(PMColor.glassBtn, in: .rect(cornerRadius: PMRadius.s))
+                .overlay {
+                    RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
+                        .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
+                }
+                .contentShape(.rect)
+            #else
             Image(systemName: "ellipsis")
                 .frame(width: 28, height: 30)
                 .contentShape(.rect)
+            #endif
         }
+        #if os(macOS)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        #endif
         .disabled(isTranscribingAudio || versionBusy)
         .accessibilityLabel(String(localized: "lyrics_editor_more_actions"))
+        .accessibilityIdentifier("lyrics.editor.moreActions")
+        #if !os(macOS)
         .confirmationDialog(
             String(localized: "lyrics_editor_clear_confirm_title"),
             isPresented: $showClearConfirm,
             titleVisibility: .visible
         ) {
             Button(String(localized: "lyrics_editor_clear_all"), role: .destructive) {
-                document = LyricsEditorDocument()
-                sourceText = ""
+                clearAllLyricsDocument()
             }
             Button(String(localized: "cancel"), role: .cancel) {}
         }
+        #endif
     }
 
-    private var modeBinding: Binding<Mode> {
+    func clearAllLyricsDocument() {
+        document = LyricsEditorDocument()
+        sourceText = ""
+        timingSession.reset(document: document)
+    }
+
+    var modeBinding: Binding<Mode> {
         Binding(
             get: { mode },
             set: { newMode in
@@ -1999,7 +1816,7 @@ struct LyricsEditorView: View {
         timingEligibleIndices.count - timedEligibleCount
     }
 
-    private var skippedTimingLineCount: Int {
+    var skippedTimingLineCount: Int {
         document.lines.count - timingEligibleIndices.count
     }
 
@@ -2982,7 +2799,7 @@ struct LyricsEditorView: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
-    private var stampProgressLabel: some View {
+    var stampProgressLabel: some View {
         Group {
             if unstampedEligibleCount > 0, timedEligibleCount > 0 {
                 Label(
@@ -3007,7 +2824,7 @@ struct LyricsEditorView: View {
 
     // MARK: - LRC / ELRC 源码
 
-    private func showLyricsSources() {
+    func showLyricsSources() {
         rememberVersionDraft(document)
         showsOtherLyricsSources = true
     }
@@ -3026,7 +2843,7 @@ struct LyricsEditorView: View {
         sourceEditorFormat == .ttml ? "TTML" : String(localized: "lyrics_editor_mode_lrc_text")
     }
 
-    private func openSourceEditor() {
+    func openSourceEditor() {
         guard document.canOpenDirectlyAsELRCSource else {
             showSourceTextUnavailable = true
             return
@@ -3071,7 +2888,7 @@ struct LyricsEditorView: View {
             }
     }
     #else
-    private var sourceEditorSheet: some View {
+    var sourceEditorSheet: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Text(sourceEditorTitle)
@@ -3143,7 +2960,7 @@ struct LyricsEditorView: View {
         showShiftPanel = true
     }
 
-    private var shiftPanel: some View {
+    var shiftPanel: some View {
         let baseline = shiftBaseline ?? document
         let maxBackward = baseline.maximumBackwardShift
 
@@ -3458,7 +3275,7 @@ struct LyricsEditorView: View {
     }
 
     /// 只有独立的歌词编辑入口才落盘；原来一行歌词都没有时也谈不上留下旧版本。
-    private var offersNewVersion: Bool {
+    var offersNewVersion: Bool {
         onCommit != nil && !originalDocument.lines.isEmpty
     }
 
@@ -3469,7 +3286,7 @@ struct LyricsEditorView: View {
     }
 
     /// 「另存为新版本」：新的成为正在用的，旧的留在歌词来源里，随时可以换回。
-    private func requestNewVersionCommit() {
+    func requestNewVersionCommit() {
         keepsPreviousVersions = true
         requestCommit()
     }
@@ -3645,12 +3462,12 @@ struct LyricsEditorView: View {
     }
 
     @ViewBuilder
-    private var unstampedWarningActions: some View {
+    var unstampedWarningActions: some View {
         Button(String(localized: "lyrics_editor_keep_editing"), role: .cancel) {}
         Button(String(localized: "lyrics_editor_save_anyway"), role: .destructive) { commit() }
     }
 
-    private var unstampedWarningMessage: some View {
+    var unstampedWarningMessage: some View {
         return Text(
             String(
                 format: String(localized: "lyrics_editor_unstamped_warning_message"),
