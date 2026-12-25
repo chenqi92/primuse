@@ -34,7 +34,9 @@ struct ScrobbleSettingsView: View {
     /// 第二步在网页关闭/返回应用后拿这个去换 sessionKey。
     /// nil = 还没开始 / 已经完成 / 取消; non-nil = 等待用户授权确认中。
     @State private var lastFmPendingToken: String?
+    #if os(iOS)
     @State private var lastFmAuthSession: LastFmAuthSession?
+    #endif
     @State private var credentialSaveError: String?
 
     @State private var showClearQueueConfirm = false
@@ -57,6 +59,15 @@ struct ScrobbleSettingsView: View {
                   !isLoggingInLastFm else { return }
             Task { await confirmLastFmAuthorization(showError: false) }
         }
+        .sheet(item: $lastFmAuthSession, onDismiss: {
+            guard lastFmPendingToken != nil,
+                  !lastFmConnected,
+                  !isLoggingInLastFm else { return }
+            Task { await confirmLastFmAuthorization(showError: true) }
+        }) { session in
+            LastFmAuthSafariView(url: session.url)
+                .ignoresSafeArea()
+        }
         #else
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard lastFmPendingToken != nil,
@@ -65,28 +76,6 @@ struct ScrobbleSettingsView: View {
             Task { await confirmLastFmAuthorization(showError: false) }
         }
         #endif
-        .sheet(item: $lastFmAuthSession, onDismiss: {
-            guard lastFmPendingToken != nil,
-                  !lastFmConnected,
-                  !isLoggingInLastFm else { return }
-            // iOS 的 SFSafariViewController 是用户授权完成后才手动关闭, 此时
-            // 兑换失败弹错是合理的; macOS 走系统浏览器, sheet 在打开浏览器后
-            // 立即 dismiss (此时用户还没点 Allow), 兑换必然失败, 不能弹错 ——
-            // 改由 didBecomeActiveNotification 静默探测 + 「我已授权」按钮完成。
-            #if os(iOS)
-            Task { await confirmLastFmAuthorization(showError: true) }
-            #else
-            Task { await confirmLastFmAuthorization(showError: false) }
-            #endif
-        }) { session in
-            #if os(iOS)
-            LastFmAuthSafariView(url: session.url)
-                .ignoresSafeArea()
-            #else
-            // macOS 直接走系统默认浏览器, sheet 弹一个简短提示后立即 dismiss。
-            LastFmAuthOpenInBrowser(url: session.url)
-            #endif
-        }
         .alert("scrobble_lastfm_signout_confirm", isPresented: $showLastFmSignOutConfirm) {
             Button("scrobble_lastfm_signout", role: .destructive) {
                 guard LastFmCredentialsStore.signOut() else {
@@ -165,32 +154,19 @@ struct ScrobbleSettingsView: View {
 
 
     #if os(macOS)
-    /// 设置窗口里「听歌记录」那一页的内容(#358,原先是标题栏工具菜单里的弹框)。
-    /// 页名和滚动由设置窗口给,这里只排卡片:卡片用实色 `bgElev` 抬一层,
-    /// 底下一行说明 Token 存在哪、最近上报了几条。
+    /// 设置窗口里「听歌记录」那一页的内容：统一走 `MacSTSection` / `MacSTGroup` / `MacSTRow`，
+    /// Last.fm 授权直接在系统浏览器打开并页内两步切换，不再弹出闪退式二级 Sheet。
     private var macBody: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // 计入规则也管服务器回传，不随「启用听歌记录」藏起来。
-            macRulesCard
+        VStack(alignment: .leading, spacing: 0) {
+            macRulesSection
+            macMasterSection
 
-            macRow(icon: "server.rack", title: String(localized: "scrobble_report_to_server")) {
-                macSwitch(isOn: $settings.reportPlaybackToServer)
-            }
-            .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
-            .settingsAnchor("scrobble.server")
-
-            macMasterCard
-
-            // 成对分支：旧的一侧直接消失、新的一侧淡入。交叉淡入会让两侧
-            // 同时留在这个 VStack 里上下叠排, 把下面的内容顶开再弹回。
             if settings.isEnabled {
-                macLastFmCard
+                macLastFmSection
                     .pmAppearFade(.contentAppear)
-                macListenBrainzCard
+                macListenBrainzSection
                     .pmAppearFade(.contentAppear)
-                macQueueCard
-                    .pmAppearFade(.contentAppear)
-                macRecentReportsCard
+                macQueueSection
                     .pmAppearFade(.contentAppear)
             } else {
                 macDisabledState
@@ -211,6 +187,7 @@ struct ScrobbleSettingsView: View {
                 .foregroundStyle(PMColor.textMuted)
                 .lineLimit(1)
         }
+        .padding(.horizontal, 14)
         .padding(.top, 4)
     }
 
@@ -220,305 +197,300 @@ struct ScrobbleSettingsView: View {
         return String(format: String(localized: "scrobble_mac_footer_success_format"), n)
     }
 
-    private var macMasterCard: some View {
-        VStack(spacing: 0) {
-            macRow(icon: "dot.radiowaves.left.and.right", title: String(localized: "scrobble_enabled"), subtitle: String(localized: "scrobble_mac_enabled_subtitle")) {
-                macSwitch(isOn: $settings.isEnabled)
-            }
-            .settingsAnchor("scrobble.enabled")
-            // 单独的 if：开关带出来的子行, 过渡自带曲线（开关这边不包事务,
-            // 免得把下面那组成对的卡片也拖进交叉淡入）。
-            if settings.isEnabled {
-                Divider().overlay(PMColor.divider).padding(.leading, 44)
-                    .pmFadeTransition(motion: .list)
-                macRow(icon: "waveform.badge.magnifyingglass", title: String(localized: "scrobble_send_now_playing"), subtitle: String(localized: "scrobble_mac_now_playing_subtitle")) {
-                    macSwitch(isOn: $settings.sendNowPlaying)
+    private var macRulesSection: some View {
+        MacSTSection(String(localized: "listen_rule_section")) {
+            MacSTGroup {
+                MacSTRow(
+                    String(localized: "listen_rule_percent"),
+                    help: String(localized: "listen_rule_percent_info"),
+                    divider: false
+                ) {
+                    MacSTPicker(
+                        selection: listenPercentBinding,
+                        options: ListenCountRule.percentChoices.map { ($0, Self.percentText($0)) },
+                        width: 110
+                    )
                 }
-                .settingsAnchor("scrobble.nowPlaying")
-                .pmFadeTransition(motion: .list)
+                .settingsAnchor("scrobble.listenPercent")
+
+                MacSTRow(
+                    String(localized: "listen_rule_long_track"),
+                    help: String(localized: "listen_rule_long_track_info")
+                ) {
+                    MacSTToggle(isOn: $settings.listenCountRule.countsAfterFourMinutes)
+                }
+                .settingsAnchor("scrobble.listenLongTrack")
+
+                MacSTRow(
+                    String(localized: "listen_rule_local_history"),
+                    help: String(localized: "listen_rule_local_history_info")
+                ) {
+                    MacSTToggle(isOn: $settings.countsListeningHistoryByRule)
+                }
+                .settingsAnchor("scrobble.listenLocalHistory")
+
+                MacSTRow(
+                    String(localized: "scrobble_report_to_server"),
+                    help: String(localized: "scrobble_report_to_server_footer")
+                ) {
+                    MacSTToggle(isOn: $settings.reportPlaybackToServer)
+                }
+                .settingsAnchor("scrobble.server")
             }
-        }
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
         }
     }
 
-    private var macListenBrainzCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            macProviderHeader(
-                icon: "music.note.list",
-                title: "ListenBrainz",
-                subtitle: listenBrainzDraft.matchesSavedCredentials && listenBrainzValid == true ? String(localized: "scrobble_mac_token_saved") : String(localized: "scrobble_mac_user_token_login"),
-                tint: PMColor.brand,
-                help: String(localized: "scrobble_lb_server_footer"),
-                isOn: providerToggleBinding(.listenBrainz)
-            )
+    private var macMasterSection: some View {
+        MacSTSection(String(localized: "scrobble_title")) {
+            MacSTGroup {
+                MacSTRow(
+                    String(localized: "scrobble_enabled"),
+                    hint: String(localized: "scrobble_mac_enabled_subtitle"),
+                    help: String(localized: "scrobble_overall_footer"),
+                    divider: false
+                ) {
+                    MacSTToggle(isOn: $settings.isEnabled)
+                }
+                .settingsAnchor("scrobble.enabled")
 
-            if settings.enabledProviders.contains(.listenBrainz) {
-                VStack(alignment: .leading, spacing: 10) {
-                    TextField("scrobble_lb_server_placeholder", text: $listenBrainzDraft.serverText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .background(PMColor.bg, in: .rect(cornerRadius: 7))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(listenBrainzDraft.baseURL == nil ? PMColor.bad : PMColor.cardBorder, lineWidth: 0.5)
-                        }
-
-                    if listenBrainzDraft.baseURL == nil {
-                        Text("scrobble_lb_server_invalid")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(PMColor.bad)
+                if settings.isEnabled {
+                    MacSTRow(
+                        String(localized: "scrobble_send_now_playing"),
+                        hint: String(localized: "scrobble_mac_now_playing_subtitle")
+                    ) {
+                        MacSTToggle(isOn: $settings.sendNowPlaying)
                     }
+                    .settingsAnchor("scrobble.nowPlaying")
+                    .pmFadeTransition(motion: .list)
+                }
+            }
+        }
+    }
 
-                    SecureField("scrobble_user_token", text: $listenBrainzDraft.token)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .background(PMColor.bg, in: .rect(cornerRadius: 7))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-                        }
-                        .disabled(listenBrainzDraft.baseURL == nil)
+    private var macListenBrainzSection: some View {
+        MacSTSection(ScrobbleProviderID.listenBrainz.displayName) {
+            MacSTGroup {
+                MacSTRow(
+                    ScrobbleProviderID.listenBrainz.displayName,
+                    hint: listenBrainzDraft.matchesSavedCredentials && listenBrainzValid == true
+                        ? String(localized: "scrobble_mac_token_saved")
+                        : String(localized: "scrobble_mac_user_token_login"),
+                    help: String(localized: "scrobble_lb_server_footer"),
+                    divider: false
+                ) {
+                    MacSTToggle(isOn: providerToggleBinding(.listenBrainz))
+                }
 
-                    HStack(spacing: 8) {
-                        macTinyButton(String(localized: "save"), icon: "key.fill") {
-                            saveListenBrainzCredentials()
-                        }
-                        .disabled(!listenBrainzDraft.canSave)
-                        macTinyButton(isValidatingLB ? String(localized: "scrobble_mac_validating") : String(localized: "scrobble_validate"), icon: "checkmark.shield") {
-                            Task { await validateListenBrainz() }
-                        }
-                        .disabled(listenBrainzDraft.trimmedToken.isEmpty || isValidatingLB)
+                if settings.enabledProviders.contains(.listenBrainz) {
+                    MacSTRow("", block: true) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("scrobble_lb_server_placeholder", text: $listenBrainzDraft.serverText)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .autocorrectionDisabled()
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(PMColor.bg, in: .rect(cornerRadius: 6))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(listenBrainzDraft.baseURL == nil ? PMColor.bad : PMColor.cardBorder, lineWidth: 0.5)
+                                }
 
-                        if let valid = listenBrainzValid {
-                            Label(valid ? String(localized: "scrobble_token_valid") : String(localized: "scrobble_token_invalid"), systemImage: valid ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(valid ? PMColor.ok : PMColor.bad)
-                        } else if listenBrainzUnconfirmed {
-                            Label(String(localized: "scrobble_token_unconfirmed"), systemImage: "exclamationmark.circle.fill")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(PMColor.textMuted)
-                        }
+                            if listenBrainzDraft.baseURL == nil {
+                                Text("scrobble_lb_server_invalid")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(PMColor.bad)
+                            }
 
-                        Spacer()
+                            macSecretField("scrobble_user_token", text: $listenBrainzDraft.token)
+                                .disabled(listenBrainzDraft.baseURL == nil)
 
-                        if listenBrainzDraft.baseURL == ListenBrainzServerAddress.officialURL {
-                            Link(destination: URL(string: "https://listenbrainz.org/profile/")!) {
-                                Image(systemName: "arrow.up.right.square")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(PMColor.textMuted)
+                            HStack(spacing: 8) {
+                                MacSTButton(title: String(localized: "save"), systemImage: "key.fill", prominent: true) {
+                                    saveListenBrainzCredentials()
+                                }
+                                .disabled(!listenBrainzDraft.canSave)
+
+                                MacSTButton(
+                                    title: isValidatingLB ? String(localized: "scrobble_mac_validating") : String(localized: "scrobble_validate"),
+                                    systemImage: "checkmark.shield"
+                                ) {
+                                    Task { await validateListenBrainz() }
+                                }
+                                .disabled(listenBrainzDraft.trimmedToken.isEmpty || isValidatingLB)
+
+                                if let valid = listenBrainzValid {
+                                    Label(valid ? String(localized: "scrobble_token_valid") : String(localized: "scrobble_token_invalid"), systemImage: valid ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(valid ? PMColor.ok : PMColor.bad)
+                                } else if listenBrainzUnconfirmed {
+                                    Label(String(localized: "scrobble_token_unconfirmed"), systemImage: "exclamationmark.circle.fill")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(PMColor.textMuted)
+                                }
+
+                                Spacer()
+
+                                if listenBrainzDraft.baseURL == ListenBrainzServerAddress.officialURL {
+                                    Link(destination: URL(string: "https://listenbrainz.org/profile/")!) {
+                                        Image(systemName: "arrow.up.right.square")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(PMColor.textMuted)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        .padding(14)
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
         }
         .settingsAnchor("scrobble.listenBrainz")
     }
 
-    private var macLastFmCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            macProviderHeader(
-                icon: "waveform",
-                title: "Last.fm",
-                subtitle: lastFmSubtitle,
-                tint: PMColor.bad,
-                help: String(localized: "scrobble_lastfm_advanced_hint"),
-                isOn: providerToggleBinding(.lastFm)
-            )
+    private var macLastFmSection: some View {
+        MacSTSection(ScrobbleProviderID.lastFm.displayName) {
+            MacSTGroup {
+                MacSTRow(
+                    ScrobbleProviderID.lastFm.displayName,
+                    hint: lastFmSubtitle,
+                    help: String(localized: "scrobble_lastfm_advanced_hint"),
+                    divider: false
+                ) {
+                    MacSTToggle(isOn: providerToggleBinding(.lastFm))
+                }
 
-            if settings.enabledProviders.contains(.lastFm) {
-                // 三态：旧的一态直接消失、新的一态淡入。交叉淡入会让两态同时
-                // 留在容器布局里, 把后面的内容顶开再弹回。
-                if lastFmConnected {
-                    HStack(spacing: 8) {
-                        Label(lastFmConnectionStatus,
-                              systemImage: lastFmRejected ? "xmark.circle.fill" : "checkmark.circle.fill")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(lastFmRejected ? PMColor.bad : PMColor.ok)
-                        Spacer()
-                        macTinyButton(String(localized: "scrobble_lastfm_signout"), icon: "rectangle.portrait.and.arrow.right", tint: PMColor.bad) {
-                            showLastFmSignOutConfirm = true
-                        }
-                    }
-                    .pmAppearFade(.control)
-                } else if let token = lastFmPendingToken {
-                    HStack(spacing: 8) {
-                        Text("scrobble_mac_waiting_browser_auth")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(PMColor.text)
-                        Spacer()
-                        macTinyButton(String(localized: "scrobble_lastfm_reopen_authorization"), icon: "safari") {
-                            reopenLastFmAuthorization(token: token)
-                        }
-                        macTinyButton(isLoggingInLastFm ? String(localized: "scrobble_mac_confirming") : String(localized: "scrobble_mac_i_authorized"), icon: "checkmark.shield") {
-                            Task { await confirmLastFmAuthorization(showError: true) }
-                        }
-                        .disabled(isLoggingInLastFm)
-                    }
-                    .pmAppearFade(.control)
-                } else {
-                    HStack(spacing: 8) {
-                        macTinyButton(isLoggingInLastFm ? String(localized: "scrobble_mac_connecting") : String(localized: "scrobble_lastfm_connect"), icon: "person.badge.shield.checkmark", tint: PMColor.bad) {
-                            // 没有可用的 API Key/Secret 时, 不要把按钮静默禁用
-                            // (plain 按钮禁用后外观不变, 用户只会觉得"点不动")。
-                            // 改成点了就展开「高级密钥」引导填写, 并给一句说明。
-                            if LastFmCredentialsStore.effectiveAPIKey().isEmpty
-                                || LastFmCredentialsStore.effectiveAPISecret().isEmpty {
-                                pmWithAnimation(.panel) { showLastFmAdvanced = true }
-                                lastFmError = String(localized: "scrobble_lastfm_err_missing_creds")
-                            } else {
-                                Task { await beginLastFmAuthorization() }
+                if settings.enabledProviders.contains(.lastFm) {
+                    if lastFmConnected {
+                        MacSTRow(lastFmConnectionStatus) {
+                            MacSTButton(
+                                title: String(localized: "scrobble_lastfm_signout"),
+                                systemImage: "rectangle.portrait.and.arrow.right",
+                                destructive: true
+                            ) {
+                                showLastFmSignOutConfirm = true
                             }
                         }
-                        .disabled(isLoggingInLastFm)
-
-                        Spacer()
-
-                        Link(destination: URL(string: "https://www.last.fm/api/account/create")!) {
-                            Text("scrobble_mac_create_api_app")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(PMColor.textMuted)
+                        .pmAppearFade(.control)
+                    } else if let token = lastFmPendingToken {
+                        MacSTRow(String(localized: "scrobble_mac_waiting_browser_auth")) {
+                            MacSTButton(
+                                title: String(localized: "scrobble_lastfm_cancel_pending"),
+                                systemImage: "chevron.backward"
+                            ) {
+                                cancelPendingLastFmAuthorization()
+                            }
+                            .disabled(isLoggingInLastFm)
+                            MacSTButton(
+                                title: String(localized: "scrobble_lastfm_reopen_authorization"),
+                                systemImage: "safari"
+                            ) {
+                                reopenLastFmAuthorization(token: token)
+                            }
+                            .disabled(isLoggingInLastFm)
+                            MacSTButton(
+                                title: isLoggingInLastFm ? String(localized: "scrobble_mac_confirming") : String(localized: "scrobble_mac_i_authorized"),
+                                systemImage: "checkmark.shield",
+                                prominent: true
+                            ) {
+                                Task { await confirmLastFmAuthorization(showError: true) }
+                            }
+                            .disabled(isLoggingInLastFm)
                         }
-                    }
-                    .pmAppearFade(.control)
+                        .pmAppearFade(.control)
+                    } else {
+                        MacSTRow("", block: true) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 8) {
+                                    MacSTButton(
+                                        title: isLoggingInLastFm ? String(localized: "scrobble_mac_connecting") : String(localized: "scrobble_lastfm_connect"),
+                                        systemImage: "person.badge.shield.checkmark",
+                                        prominent: true
+                                    ) {
+                                        if LastFmCredentialsStore.effectiveAPIKey().isEmpty
+                                            || LastFmCredentialsStore.effectiveAPISecret().isEmpty {
+                                            pmWithAnimation(.panel) { showLastFmAdvanced = true }
+                                            lastFmError = String(localized: "scrobble_lastfm_err_missing_creds")
+                                        } else {
+                                            Task { await beginLastFmAuthorization() }
+                                        }
+                                    }
+                                    .disabled(isLoggingInLastFm)
 
-                    DisclosureGroup(isExpanded: $showLastFmAdvanced) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            macSecretField("api_key", text: $lastFmAPIKey)
-                                .onChange(of: lastFmAPIKey) { _, newVal in
-                                    saveLastFmAPIKey(newVal)
+                                    Spacer()
+
+                                    Link(destination: URL(string: "https://www.last.fm/api/account/create")!) {
+                                        Text("scrobble_mac_create_api_app")
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(PMColor.textMuted)
+                                    }
                                 }
-                            macSecretField("scrobble_api_secret", text: $lastFmAPISecret)
-                                .onChange(of: lastFmAPISecret) { _, newVal in
-                                    saveLastFmAPISecret(newVal)
+
+                                DisclosureGroup(isExpanded: $showLastFmAdvanced) {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        macSecretField("api_key", text: $lastFmAPIKey)
+                                            .onChange(of: lastFmAPIKey) { _, newVal in
+                                                saveLastFmAPIKey(newVal)
+                                            }
+                                        macSecretField("scrobble_api_secret", text: $lastFmAPISecret)
+                                            .onChange(of: lastFmAPISecret) { _, newVal in
+                                                saveLastFmAPISecret(newVal)
+                                            }
+                                    }
+                                    .padding(.top, 8)
+                                } label: {
+                                    Label("scrobble_lastfm_advanced_title", systemImage: "key")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(PMColor.textMuted)
                                 }
+                                .settingsAnchor("scrobble.lastFMAdvanced")
+                            }
                         }
-                        .padding(.top, 8)
-                    } label: {
-                        Label("scrobble_lastfm_advanced_title", systemImage: "key")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(PMColor.textMuted)
+                        .pmAppearFade(.control)
                     }
-                    .settingsAnchor("scrobble.lastFMAdvanced")
-                    .pmAppearFade(.control)
                 }
             }
-        }
-        .padding(14)
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
         }
         .settingsAnchor("scrobble.lastFM")
     }
 
-    private var macRulesCard: some View {
-        VStack(spacing: 0) {
-            macRow(icon: "timer", title: String(localized: "listen_rule_percent"),
-                   subtitle: String(localized: "listen_rule_percent_info"), wrapsSubtitle: true) {
-                Picker("", selection: listenPercentBinding) {
-                    ForEach(ListenCountRule.percentChoices, id: \.self) { percent in
-                        Text(verbatim: Self.percentText(percent)).tag(percent)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-            }
-            .settingsAnchor("scrobble.listenPercent")
-            Divider().overlay(PMColor.divider).padding(.leading, 44)
-            macRow(icon: "clock", title: String(localized: "listen_rule_long_track"),
-                   subtitle: String(localized: "listen_rule_long_track_info"), wrapsSubtitle: true) {
-                macSwitch(isOn: $settings.listenCountRule.countsAfterFourMinutes)
-            }
-            .settingsAnchor("scrobble.listenLongTrack")
-            Divider().overlay(PMColor.divider).padding(.leading, 44)
-            macRow(icon: "chart.bar", title: String(localized: "listen_rule_local_history"),
-                   subtitle: String(localized: "listen_rule_local_history_info"), wrapsSubtitle: true) {
-                macSwitch(isOn: $settings.countsListeningHistoryByRule)
-            }
-            .settingsAnchor("scrobble.listenLocalHistory")
-        }
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-        }
-    }
-
-    private var macQueueCard: some View {
-        VStack(spacing: 0) {
-            macRow(icon: "tray.full", title: String(localized: "scrobble_queue_section"), subtitle: String(localized: "scrobble_mac_queue_subtitle")) {
-                HStack(spacing: 8) {
+    private var macQueueSection: some View {
+        MacSTSection(String(localized: "scrobble_queue_section")) {
+            MacSTGroup {
+                MacSTRow(
+                    String(localized: "scrobble_queue_section"),
+                    hint: String(localized: "scrobble_mac_queue_subtitle"),
+                    divider: false
+                ) {
                     Text("\(service.pendingCount)")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         .foregroundStyle(PMColor.textMuted)
                     if service.pendingCount > 0 {
-                        macTinyButton(String(localized: "scrobble_retry_now"), icon: "arrow.clockwise") {
+                        MacSTButton(title: String(localized: "scrobble_retry_now"), systemImage: "arrow.clockwise") {
                             service.retryPendingNow()
                         }
-                        macTinyButton(String(localized: "scrobble_clear_queue"), icon: "trash", tint: PMColor.bad) {
+                        MacSTButton(title: String(localized: "scrobble_clear_queue"), systemImage: "trash", destructive: true) {
                             showClearQueueConfirm = true
                         }
                     }
                 }
-            }
-            .settingsAnchor("scrobble.retryQueue")
-        }
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-        }
-    }
+                .settingsAnchor("scrobble.retryQueue")
 
-    private var macRecentReportsCard: some View {
-        VStack(spacing: 0) {
-            macRow(icon: "clock.arrow.circlepath", title: String(localized: "scrobble_mac_recent_reports_title"), subtitle: String(localized: "scrobble_mac_recent_reports_subtitle")) {
-                Text("\(service.recentReports.count)")
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(PMColor.textMuted)
-            }
+                MacSTRow(
+                    String(localized: "scrobble_mac_recent_reports_title"),
+                    hint: service.recentReports.isEmpty
+                        ? String(localized: "scrobble_mac_no_recent_reports")
+                        : String(localized: "scrobble_mac_recent_reports_subtitle")
+                ) {
+                    Text("\(service.recentReports.count)")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(PMColor.textMuted)
+                }
 
-            if service.recentReports.isEmpty {
-                Divider().overlay(PMColor.divider).padding(.leading, 44)
-                Text("scrobble_mac_no_recent_reports")
-                    .font(.system(size: 12))
-                    .foregroundStyle(PMColor.textFaint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
-            } else {
                 ForEach(Array(service.recentReports.prefix(5))) { report in
-                    Divider().overlay(PMColor.divider).padding(.leading, 44)
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: report.entry.title)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(PMColor.text)
-                                .lineLimit(1)
-                            Text(verbatim: "\(report.entry.artist) · \(relativeReportTime(report.submittedAt))")
-                                .font(.system(size: 11))
-                                .foregroundStyle(PMColor.textMuted)
-                                .lineLimit(1)
-                        }
-                        Spacer()
+                    MacSTRow(
+                        report.entry.title,
+                        hint: "\(report.entry.artist) · \(relativeReportTime(report.submittedAt))"
+                    ) {
                         Text(verbatim: report.provider.displayName)
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(PMColor.brand)
@@ -526,33 +498,29 @@ struct ScrobbleSettingsView: View {
                             .frame(height: 21)
                             .background(PMColor.brand.opacity(0.12), in: .capsule)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
                 }
             }
-        }
-        .background(PMColor.bgElev, in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
         }
     }
 
     private var macDisabledState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "pause.circle")
-                .font(.system(size: 32, weight: .regular))
-                .foregroundStyle(PMColor.textFaint)
-            Text("scrobble_mac_disabled_title")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-            Text("scrobble_mac_disabled_desc")
-                .font(.system(size: 12))
-                .foregroundStyle(PMColor.textMuted)
+        MacSTSection {
+            MacSTGroup {
+                VStack(spacing: 8) {
+                    Image(systemName: "pause.circle")
+                        .font(.system(size: 28))
+                        .foregroundStyle(PMColor.textFaint)
+                    Text("scrobble_mac_disabled_title")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(PMColor.text)
+                    Text("scrobble_mac_disabled_desc")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(PMColor.textMuted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 34)
-        .background(PMColor.bgElev.opacity(0.6), in: .rect(cornerRadius: 12))
     }
 
     private var lastFmSubtitle: String {
@@ -563,98 +531,15 @@ struct ScrobbleSettingsView: View {
         return String(localized: "scrobble_mac_browser_oauth")
     }
 
-    private func macProviderHeader(icon: String,
-                                   title: String,
-                                   subtitle: String,
-                                   tint: Color,
-                                   help: String? = nil,
-                                   isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 28, height: 28)
-                .background(tint.opacity(0.14), in: .rect(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(PMColor.text)
-                    if let help {
-                        SettingsInfoButton { Text(verbatim: help) }
-                    }
-                }
-                Text(subtitle)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(PMColor.textFaint)
-            }
-            Spacer()
-            macSwitch(isOn: isOn)
-        }
-    }
-
-    private func macRow<Trailing: View>(icon: String,
-                                        title: String,
-                                        subtitle: String? = nil,
-                                        wrapsSubtitle: Bool = false,
-                                        @ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(PMColor.textMuted)
-                .frame(width: 32, height: 32)
-                .background(PMColor.glassBtn, in: .rect(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(PMColor.text)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(PMColor.textFaint)
-                        .lineLimit(wrapsSubtitle ? nil : 1)
-                        .fixedSize(horizontal: false, vertical: wrapsSubtitle)
-                }
-            }
-            Spacer(minLength: 10)
-            trailing()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-    }
-
-    private func macSwitch(isOn: Binding<Bool>) -> some View {
-        Toggle("", isOn: isOn)
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .tint(PMColor.brand)
-    }
-
-    private func macTinyButton(_ title: String,
-                               icon: String,
-                               tint: Color = PMColor.brand,
-                               action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(tint)
-                .padding(.horizontal, 9)
-                .frame(height: 25)
-                .background(tint.opacity(0.12), in: .rect(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-    }
-
     private func macSecretField(_ title: LocalizedStringKey, text: Binding<String>) -> some View {
         SecureField(title, text: text)
             .textFieldStyle(.plain)
             .font(.system(size: 12.5, design: .monospaced))
             .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(PMColor.bg.opacity(0.72), in: .rect(cornerRadius: 7))
+            .frame(height: 28)
+            .background(PMColor.bg.opacity(0.72), in: .rect(cornerRadius: 6))
             .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
             }
     }
@@ -810,8 +695,7 @@ struct ScrobbleSettingsView: View {
                     .disabled(isLoggingInLastFm)
                     .pmAppearFade(.control)
                     Button("scrobble_lastfm_cancel_pending", role: .destructive) {
-                        lastFmPendingToken = nil
-                        LastFmCredentialsStore.savePendingAuthToken(nil)
+                        cancelPendingLastFmAuthorization()
                     }
                     .disabled(isLoggingInLastFm)
                     .pmAppearFade(.control)
@@ -877,7 +761,11 @@ struct ScrobbleSettingsView: View {
             let request = try await LastFmAuthService.startLogin()
             LastFmCredentialsStore.savePendingAuthToken(request.token)
             lastFmPendingToken = request.token
+            #if os(macOS)
+            NSWorkspace.shared.open(request.url)
+            #elseif os(iOS)
             lastFmAuthSession = LastFmAuthSession(token: request.token, url: request.url)
+            #endif
         } catch {
             lastFmError = error.localizedDescription
         }
@@ -886,7 +774,11 @@ struct ScrobbleSettingsView: View {
     private func reopenLastFmAuthorization(token: String) {
         do {
             let url = try LastFmAuthService.authorizationURL(token: token)
+            #if os(macOS)
+            NSWorkspace.shared.open(url)
+            #elseif os(iOS)
             lastFmAuthSession = LastFmAuthSession(token: token, url: url)
+            #endif
         } catch {
             lastFmError = error.localizedDescription
         }
@@ -1086,18 +978,22 @@ struct ScrobbleSettingsView: View {
         return true
     }
 
+    private func cancelPendingLastFmAuthorization() {
+        lastFmPendingToken = nil
+        lastFmError = nil
+        Self.clearPendingLastFmAuthToken()
+    }
+
+    static func clearPendingLastFmAuthToken() {
+        LastFmCredentialsStore.savePendingAuthToken(nil)
+    }
+
     private func saveLastFmAPIKey(_ value: String) {
-        guard LastFmCredentialsStore.saveAPIKey(value) else {
-            credentialSaveError = String(localized: "credential_save_failed_message")
-            return
-        }
+        if !LastFmCredentialsStore.saveAPIKey(value) { credentialSaveError = String(localized: "credential_save_failed_message") }
     }
 
     private func saveLastFmAPISecret(_ value: String) {
-        guard LastFmCredentialsStore.saveAPISecret(value) else {
-            credentialSaveError = String(localized: "credential_save_failed_message")
-            return
-        }
+        if !LastFmCredentialsStore.saveAPISecret(value) { credentialSaveError = String(localized: "credential_save_failed_message") }
     }
 
     private func validateListenBrainz() async {
@@ -1117,45 +1013,20 @@ struct ScrobbleSettingsView: View {
     }
 }
 
+#if os(iOS)
 private struct LastFmAuthSession: Identifiable {
     let token: String
     let url: URL
-
     var id: String { token }
 }
 
-#if os(iOS)
 private struct LastFmAuthSafariView: UIViewControllerRepresentable {
     let url: URL
-
     func makeUIViewController(context: Context) -> SFSafariViewController {
         let controller = SFSafariViewController(url: url)
         controller.dismissButtonStyle = .done
         return controller
     }
-
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
-}
-#else
-/// macOS 不支持 SFSafariViewController, 改用 NSWorkspace 打开默认浏览器, 然后
-/// 立即 dismiss sheet。用户在浏览器里完成 OAuth 后回到 app, onDismiss 走
-/// confirmLastFmAuthorization 兑换 sessionKey。
-private struct LastFmAuthOpenInBrowser: View {
-    let url: URL
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 16) {
-            ProgressView()
-            Text("scrobble_lastfm_signin_browser_prompt")
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-        }
-        .frame(width: 320, height: 160)
-        .onAppear {
-            NSWorkspace.shared.open(url)
-            dismiss()
-        }
-    }
 }
 #endif

@@ -9341,3 +9341,7 @@
 "playlist_card_style_disc" = "قرص";
 "playlist_card_style_mosaic" = "كولاج أغلفة";
 "playlist_page_progress_format" = "المقطع %1$lld من %2$lld";
+
+"settings_precondition_enable_audio_cache" = "قم بتفعيل ذاكرة التخزين المؤقت للتشغيل لتعديل هذا الإعداد.";
+"settings_precondition_default_home_layout" = "قم بتبديل مخطط الصفحة الرئيسية إلى الصفحة الرئيسية الافتراضية لتعديل هذا الإعداد.";
+"recently_deleted_delete_item_confirm_format" = "هل تريد حذف «%@» نهائيًا؟ لا يمكن التراجع عن هذا الإجراء.";

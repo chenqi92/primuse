@@ -25,12 +25,22 @@ import PrimuseKit
 /// App 来跑 `perform()`, 这时上次的队列还没恢复。先恢复再执行; 是这次点击把 App 拉起来
 /// 的, 执行完还没在放就接着放 —— 这时按切歌键就是想听。
 @MainActor
-private func performRestoringPlaybackSession(_ command: @MainActor () async -> Void) async {
+func performRestoringPlaybackSession(_ command: @MainActor () async -> Void) async {
     let bridge = PrimuseIntentBridge.shared
     let wasIdle = !bridge.hasLoadedPlayback()
     _ = await bridge.restorePlaybackSession()
     await command()
     if wasIdle { bridge.playIfStopped() }
+}
+
+@MainActor
+func performSetPlayingFromIntent(_ value: Bool) async {
+    let bridge = PrimuseIntentBridge.shared
+    let wasIdle = !bridge.hasLoadedPlayback()
+    _ = await bridge.restorePlaybackSession()
+    // 这次点击才把 App 拉起来: 控制中心或小组件上的「暂停」是上次留下的状态,
+    // 点下去的时候什么都没在放, 按「播放」处理。
+    bridge.setPlaying(value || wasIdle)
 }
 
 @MainActor
@@ -72,12 +82,7 @@ struct PrimuseSetPlayingIntent: AudioPlaybackIntent, SetValueIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let bridge = PrimuseIntentBridge.shared
-        let wasIdle = !bridge.hasLoadedPlayback()
-        _ = await bridge.restorePlaybackSession()
-        // 这次点击才把 App 拉起来: 小组件上的「暂停」是 App 上次被系统结束前留下的,
-        // 点下去的时候什么都没在放, 按「播放」处理。
-        bridge.setPlaying(value || wasIdle)
+        await performSetPlayingFromIntent(value)
         return .result()
     }
 }
@@ -205,11 +210,10 @@ struct PrimusePreviousIntent: AudioPlaybackIntent {
     }
 }
 
-/// 有声内容播放时小组件上替换「上一首 / 下一首」的两个键: 按用户设置的秒数后退 / 前进。
+/// 按用户设置的秒数后退 / 前进（快捷指令入口；小组件使用带交互门控的 `PrimuseWidgetSkip*Intent`）。
 struct PrimuseSkipBackwardIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Skip Back"
     static let description = IntentDescription("Go back a few seconds in the book playing in Primuse.")
-    /// 只给小组件按键用, 不出现在快捷指令里。
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -245,6 +249,7 @@ struct PrimuseResumeSpokenWordBookIntent: AudioPlaybackIntent {
     /// 小组件上点的正是在听的这本书时当播放键用: 在播就暂停, 停着就接着播。
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard WidgetSettings.clickableInteractionEnabled() else { return .result() }
         let bridge = PrimuseIntentBridge.shared
         if !bridge.togglePlaybackIfCurrentBook(bookID) {
             _ = await bridge.resumeSpokenWordBook(bookID)

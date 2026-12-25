@@ -9341,3 +9341,7 @@
 "playlist_card_style_disc" = "डिस्क";
 "playlist_card_style_mosaic" = "कवर कोलाज";
 "playlist_page_progress_format" = "%2$lld में से ट्रैक %1$lld";
+
+"settings_precondition_enable_audio_cache" = "इस सेटिंग को बदलने के लिए प्लेबैक कैश चालू करें।";
+"settings_precondition_default_home_layout" = "इस सेटिंग को बदलने के लिए होम लेआउट को डिफ़ॉल्ट होम पर स्विच करें।";
+"recently_deleted_delete_item_confirm_format" = "क्या “%@” को हमेशा के लिए हटाना चाहते हैं? इसे पूर्ववत नहीं किया जा सकता।";

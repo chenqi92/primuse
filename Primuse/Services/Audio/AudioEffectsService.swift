@@ -175,11 +175,6 @@ final class AudioEffectsService {
             settingsStore.reverbWetDryMix = reverbWetDryMix
         }
     }
-    var reverbRoomSize: Float {
-        didSet {
-            settingsStore.reverbRoomSize = max(0, min(100, reverbRoomSize))
-        }
-    }
 
     // MARK: - Init
 
@@ -199,7 +194,6 @@ final class AudioEffectsService {
         self.reverbEnabled = s.reverbEnabled
         self.reverbPreset = ReverbPreset(rawValue: s.reverbPresetIndex) ?? .mediumHall
         self.reverbWetDryMix = s.reverbWetDryMix
-        self.reverbRoomSize = s.reverbRoomSize
 
         self.compressorPresetId = s.compressorPresetId
     }
@@ -254,7 +248,6 @@ extension AudioEffectsService {
     func resetReverb() {
         reverbPreset = .mediumHall
         reverbWetDryMix = 20
-        reverbRoomSize = 55
     }
 
     // MARK: - Interface notes

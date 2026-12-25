@@ -9435,3 +9435,7 @@
 "playlist_card_style_disc" = "CD";
 "playlist_card_style_mosaic" = "Cover-Collage";
 "playlist_page_progress_format" = "Titel %1$lld von %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Aktiviere den Wiedergabe-Cache, um diese Einstellung anzupassen.";
+"settings_precondition_default_home_layout" = "Wechsle das Startseiten-Layout zu „Standard-Startseite“, um diese Einstellung anzupassen.";
+"recently_deleted_delete_item_confirm_format" = "„%@“ dauerhaft löschen? Dies kann nicht rückgängig gemacht werden.";

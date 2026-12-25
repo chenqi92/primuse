@@ -9341,3 +9341,7 @@
 "playlist_card_style_disc" = "แผ่นดิสก์";
 "playlist_card_style_mosaic" = "คอลลาจภาพปก";
 "playlist_page_progress_format" = "เพลงที่ %1$lld จาก %2$lld";
+
+"settings_precondition_enable_audio_cache" = "เปิดใช้งานแคชการเล่นเพื่อปรับการตั้งค่านี้";
+"settings_precondition_default_home_layout" = "เปลี่ยนรูปแบบหน้าแรกเป็นหน้าแรกเริ่มต้นเพื่อปรับการตั้งค่านี้";
+"recently_deleted_delete_item_confirm_format" = "ต้องการลบ “%@” อย่างถาวรหรือไม่ การดำเนินการนี้ไม่สามารถเลิกทำได้";

@@ -323,15 +323,20 @@ struct WidgetPlaybackButton: View {
     var size: CGFloat = 34
 
     var body: some View {
-        Button(intent: PrimuseSetPlayingIntent(value: !state.isPlaying)) {
-            WidgetGlassKeyLabel(
-                symbol: state.isPlaying ? (state.isLiveStream ? "stop.fill" : "pause.fill") : "play.fill",
-                diameter: size
-            )
+        let key = WidgetGlassKeyLabel(
+            symbol: state.isPlaying ? (state.isLiveStream ? "stop.fill" : "pause.fill") : "play.fill",
+            diameter: size
+        )
+        if WidgetSettings.clickableInteractionEnabled() {
+            Button(intent: PrimuseWidgetSetPlayingIntent(value: !state.isPlaying)) {
+                key
+            }
+            .buttonStyle(.plain)
+            .invalidatableContent()
+            .accessibilityLabel(PlaybackGlyph.Action(isPlaying: state.isPlaying, isLive: state.isLiveStream).widgetLabel)
+        } else {
+            key.accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .invalidatableContent()
-        .accessibilityLabel(PlaybackGlyph.Action(isPlaying: state.isPlaying, isLive: state.isLiveStream).widgetLabel)
     }
 }
 

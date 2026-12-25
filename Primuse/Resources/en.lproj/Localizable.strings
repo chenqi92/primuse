@@ -9204,3 +9204,7 @@
 "playlist_card_style_disc" = "Disc";
 "playlist_card_style_mosaic" = "Cover Collage";
 "playlist_page_progress_format" = "Track %1$lld of %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Enable Playback Cache to adjust this setting.";
+"settings_precondition_default_home_layout" = "Switch Home Layout Scheme to Default Home to adjust this setting.";
+"recently_deleted_delete_item_confirm_format" = "Permanently delete “%@”? This cannot be undone.";

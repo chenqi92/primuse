@@ -15,12 +15,18 @@ WIDGET_TARGET = "PrimuseWidgetExtension"
 WIDGET_BUNDLE_ID = "com.welape.yuanyin.widget"
 APP_GROUP = "group.com.welape.yuanyin"
 INTERACTIVE_WIDGET_INTENTS = %w[
+  PrimuseWidgetSetPlayingIntent
+  PrimuseWidgetPreviousIntent
+  PrimuseWidgetNextIntent
+  PrimuseWidgetShuffleAllIntent
+  PrimuseWidgetSetRepeatModeIntent
+  PrimuseWidgetSetLikedIntent
+].freeze
+CONTROL_CENTER_INTENTS = %w[
   PrimuseSetPlayingIntent
-  PrimusePreviousIntent
-  PrimuseNextIntent
   PrimuseShuffleAllIntent
-  PrimuseSetRepeatModeIntent
-  PrimuseSetLikedIntent
+  PrimuseNextIntent
+  PrimusePreviousIntent
 ].freeze
 
 def fail_check(message)
@@ -271,19 +277,56 @@ def check_spec!
 end
 
 def check_interactive_controls!
-  source = File.read(File.join(ROOT, "PrimuseWidgetExtension/NowPlayingWidget.swift"))
+  now_playing = File.read(File.join(ROOT, "PrimuseWidgetExtension/NowPlayingWidget.swift"))
   INTERACTIVE_WIDGET_INTENTS.each do |intent|
-    expect(source.include?(intent), "Now Playing Widget is missing interactive #{intent}")
+    expect(now_playing.include?(intent), "Now Playing Widget is missing interactive #{intent}")
   end
-  expect(source.scan("Button(intent:").length >= 5, "Now Playing controls must use AppIntent buttons")
-  expect(source.include?("Toggle(isOn:"), "Now Playing like control must use an AppIntent toggle")
+  expect(now_playing.scan("Button(intent:").length >= 5, "Now Playing controls must use AppIntent buttons")
+  expect(now_playing.include?("Toggle(isOn:"), "Now Playing like control must use an AppIntent toggle")
+
+  control_widgets = File.read(File.join(ROOT, "PrimuseWidgetExtension/PrimuseControlWidgets.swift"))
+  CONTROL_CENTER_INTENTS.each do |intent|
+    expect(control_widgets.include?(intent), "Control Widgets must remain bound to ungated #{intent}")
+  end
+
+  shared_only_intents = CONTROL_CENTER_INTENTS + %w[
+    PrimuseSetRepeatModeIntent
+    PrimuseSetLikedIntent
+    PrimuseSkipBackwardIntent
+    PrimuseSkipForwardIntent
+  ]
+  %w[
+    PrimuseWidgetExtension/NowPlayingWidget.swift
+    PrimuseWidgetExtension/WidgetDesignSystem.swift
+    PrimuseWidgetExtension/ListeningDeskWidget.swift
+  ].each do |relative_path|
+    content = File.read(File.join(ROOT, relative_path))
+    shared_only_intents.each do |intent|
+      expect(
+        !content.match?(/\b#{Regexp.escape(intent)}\b/),
+        "#{relative_path} must use dedicated widget intent instead of shared #{intent}"
+      )
+    end
+  end
+
+  %w[
+    PrimuseWidgetExtension/WidgetDesignSystem.swift
+    PrimuseWidgetExtension/ListeningDeskWidget.swift
+    PrimuseWidgetExtension/SpokenWordShelfWidget.swift
+  ].each do |relative_path|
+    content = File.read(File.join(ROOT, relative_path))
+    expect(
+      content.include?("WidgetSettings.clickableInteractionEnabled()"),
+      "#{relative_path} must gate interactive widget buttons on WidgetSettings.clickableInteractionEnabled()"
+    )
+  end
 end
 
 def check_interactive_intent_metadata!(extension_path)
   metadata_paths = Dir.glob(File.join(extension_path, "**/Metadata.appintents/extract.actionsdata"))
   expect(metadata_paths.length == 1, "Widget must contain exactly one AppIntent metadata payload")
   actions = JSON.parse(File.read(metadata_paths.first)).fetch("actions")
-  INTERACTIVE_WIDGET_INTENTS.each do |intent|
+  (INTERACTIVE_WIDGET_INTENTS + CONTROL_CENTER_INTENTS).each do |intent|
     action = actions[intent]
     expect(action, "Widget AppIntent metadata is missing #{intent}")
     expect(action["openAppWhenRun"] == false, "#{intent} must run without opening the app")

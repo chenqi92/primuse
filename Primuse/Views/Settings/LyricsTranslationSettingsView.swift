@@ -555,6 +555,7 @@ struct GoogleLyricsTranscriptionSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editor = LyricsTranscriptionSettingsEditorModel()
     @State private var builtInConsent: BuiltInAIConsentRequest?
+    @State private var showsDeleteAPIKeyConfirmation = false
 
     /// 识别交给内置 AI、内置 AI 也开着,但同意页还没点过同意。
     private var builtInAwaitsConsent: Bool {
@@ -577,13 +578,17 @@ struct GoogleLyricsTranscriptionSettingsView: View {
                 }
                 .frame(minWidth: 560, idealWidth: 600, minHeight: 600, idealHeight: 680)
         } else {
-            form
-                .frame(minWidth: 560, minHeight: 600)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("close") { dismiss() }
-                    }
-                }
+            VStack(spacing: 0) {
+                MacSheetHeader(
+                    Text("lyrics_transcription_settings_title"),
+                    systemImage: "waveform.and.mic",
+                    onClose: { dismiss() }
+                )
+                form
+                    .formStyle(.grouped)
+            }
+            .background(PMColor.bg)
+            .frame(minWidth: 560, minHeight: 600)
         }
         #else
         form
@@ -744,9 +749,19 @@ struct GoogleLyricsTranscriptionSettingsView: View {
 
                     if editor.hasStoredAPIKey && !editor.usesBuiltIn {
                         Button("ai_delete_current_api_key", role: .destructive) {
-                            Task { await editor.deleteAPIKey(using: intelligence) }
+                            showsDeleteAPIKeyConfirmation = true
                         }
                         .disabled(editor.isWorking || editor.isFetchingModels)
+                        .confirmationDialog(
+                            "ai_delete_current_api_key",
+                            isPresented: $showsDeleteAPIKeyConfirmation,
+                            titleVisibility: .visible
+                        ) {
+                            Button("ai_delete_current_api_key", role: .destructive) {
+                                Task { await editor.deleteAPIKey(using: intelligence) }
+                            }
+                            Button("cancel", role: .cancel) {}
+                        }
                     }
 
                     statusView
@@ -804,6 +819,7 @@ struct AliyunSpeechTranscriptionSettingsSection: View {
     @State private var isWorking = false
     @State private var outcome: AliyunSpeechTranscriptionAccount.TestOutcome?
     @State private var didLoad = false
+    @State private var showsRemoveKeyConfirmation = false
 
     var body: some View {
         Section {
@@ -849,11 +865,21 @@ struct AliyunSpeechTranscriptionSettingsSection: View {
                 .disabled(isWorking)
 
                 Button("aliyun_speech_remove", role: .destructive) {
-                    account.remove()
-                    apiKeyDraft = ""
-                    outcome = nil
+                    showsRemoveKeyConfirmation = true
                 }
                 .disabled(isWorking)
+                .confirmationDialog(
+                    "aliyun_speech_remove",
+                    isPresented: $showsRemoveKeyConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button("aliyun_speech_remove", role: .destructive) {
+                        account.remove()
+                        apiKeyDraft = ""
+                        outcome = nil
+                    }
+                    Button("cancel", role: .cancel) {}
+                }
             }
 
             statusView

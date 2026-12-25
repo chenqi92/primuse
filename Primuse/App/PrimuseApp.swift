@@ -1697,8 +1697,9 @@ struct PrimuseApp: App {
     #endif
 
     @AppStorage("primuse.iCloudSyncEnabled") private var iCloudSyncEnabled: Bool = true
-    /// DLNA 接收器持久开关。打开后启动时自动 start, 不需要进 Settings 触发。
+    #if os(iOS)
     @AppStorage("dlna.rendererEnabled") private var dlnaRendererEnabled: Bool = false
+    #endif
     @Environment(\.scenePhase) private var scenePhase
 
     /// 后台认证失败后，由来源类型选择对应的凭据恢复界面。
@@ -1963,18 +1964,13 @@ struct PrimuseApp: App {
                     try? await Task.sleep(for: .milliseconds(350))
                     guard !Task.isCancelled else { return }
                     musicLibrary.startPendingCatalogueRead()
-                    // Stage 2b: DLNA 渲染器只起 HTTP/SSDP 与播放器观察, 不读
-                    // 资料库, 没有理由排在库发布之后。
+                    // Stage 2b: DLNA 渲染器只在 iOS 提供设置入口，macOS 不自动启动监听。
+                    #if os(iOS)
                     if dlnaRendererEnabled {
-                        // keepAlive 开关由 @AppStorage("dlna.keepAlive") 持久;重启后
-                        // renderer.keepAliveInBackground 默认是 false,必须在这里回读
-                        // 应用,否则后台保活设置重启后静默失效。start() 内部的
-                        // syncKeepAliveState 会兜底调度,set 顺序不敏感。
-                        dlnaRenderer.setKeepAliveInBackground(
-                            UserDefaults.standard.bool(forKey: "dlna.keepAlive")
-                        )
+                        dlnaRenderer.setKeepAliveInBackground(UserDefaults.standard.bool(forKey: "dlna.keepAlive"))
                         dlnaRenderer.start()
                     }
+                    #endif
                     await AppServices.shared.completeDeferredStartup()
                     playerService.autoplayRestoredSessionIfEnabled()
                     // This task keeps the `scenePhase` copy captured when the

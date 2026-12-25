@@ -16,6 +16,7 @@ enum AudioCacheSyncDirection: String, CaseIterable {
 struct AudioCacheSyncView: View {
     /// iOS: 作为弹出页时左上角给「完成」。Mac 一律是弹出页, 关闭键在标题栏。
     var isPresentedAsSheet = true
+    var focusedSettingID: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(AudioCacheSyncService.self) private var cacheSync
@@ -26,8 +27,13 @@ struct AudioCacheSyncView: View {
     @State private var showsCodeEntry = false
     @State private var showsFullSyncConfirmation = false
 
-    init(isPresentedAsSheet: Bool = true, initialDirection: AudioCacheSyncDirection = .send) {
+    init(
+        isPresentedAsSheet: Bool = true,
+        initialDirection: AudioCacheSyncDirection = .send,
+        focusedSettingID: String? = nil
+    ) {
         self.isPresentedAsSheet = isPresentedAsSheet
+        self.focusedSettingID = focusedSettingID
         _direction = State(initialValue: initialDirection)
     }
 
@@ -42,23 +48,27 @@ struct AudioCacheSyncView: View {
             #else
             modeSelector
             #endif
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if direction == .send {
-                        sendContent
-                    } else {
-                        receiveContent
+            SettingsFocusedPage(itemID: focusedSettingID, page: .cacheSync) {
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            if direction == .send {
+                                sendContent
+                            } else {
+                                receiveContent
+                            }
+                        }
+                        .padding(.horizontal, Self.horizontalPadding)
+                        .padding(.top, 8)
+                        .padding(.bottom, 22)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .scrollDismissesKeyboard(.interactively)
+                    #if os(macOS)
+                    footer
+                    #endif
                 }
-                .padding(.horizontal, Self.horizontalPadding)
-                .padding(.top, 8)
-                .padding(.bottom, 22)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollDismissesKeyboard(.interactively)
-            #if os(macOS)
-            footer
-            #endif
         }
         .background(TransferAppearance.background)
         .foregroundStyle(TransferAppearance.text)
@@ -137,10 +147,11 @@ struct AudioCacheSyncView: View {
                 Button(text("cache_sync_stop")) { cacheSync.cancelTransfer() }
                     .buttonStyle(TransferButtonStyle())
                     .accessibilityIdentifier("cacheSync.stop")
+                    .settingsAnchor("cacheSync.stop")
                     .pmAppearFade(.contentAppear)
             } else if direction == .send {
                 Button {
-                    startSync(maximumFileCount: nil)
+                    showsFullSyncConfirmation = true
                 } label: {
                     Label(primaryActionTitle, systemImage: "arrow.left.arrow.right")
                 }
@@ -148,6 +159,17 @@ struct AudioCacheSyncView: View {
                 .disabled(!canStartTransfer)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("cacheSync.syncAll")
+                .settingsAnchor("cacheSync.syncAll")
+                .confirmationDialog(
+                    text("cache_sync_confirm_all_title"),
+                    isPresented: $showsFullSyncConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button(text("cache_sync_sync_all")) { startSync(maximumFileCount: nil) }
+                    Button(role: .cancel) {} label: { Text("cancel") }
+                } message: {
+                    Text(verbatim: fullSyncConfirmationMessage)
+                }
                 .pmAppearFade(.contentAppear)
             }
         }
@@ -259,6 +281,7 @@ struct AudioCacheSyncView: View {
                 }
                 .buttonStyle(TransferButtonStyle(compact: true))
                 .accessibilityIdentifier("cacheSync.retry")
+                .settingsAnchor("cacheSync.retry")
             }
             .pmAppearFade(.contentAppear)
         }
@@ -303,6 +326,7 @@ struct AudioCacheSyncView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityIdentifier("cacheSync.inventory")
+        .settingsAnchor("cacheSync.inventory")
     }
 
     private var receiverStatusBadge: some View {
@@ -355,6 +379,7 @@ struct AudioCacheSyncView: View {
             .background(TransferAppearance.surface, in: .rect(cornerRadius: 12))
             .clipShape(.rect(cornerRadius: 12))
             .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(TransferAppearance.line, lineWidth: 0.5) }
+            .settingsAnchor("cacheSync.compare")
             Text(verbatim: text("cache_sync_open_app_hint") + " " + text("cache_sync_send_steps"))
                 .font(.system(size: TransferAppearance.captionSize))
                 .foregroundStyle(TransferAppearance.muted)
@@ -380,6 +405,7 @@ struct AudioCacheSyncView: View {
         .help(text("cache_sync_refresh"))
         .accessibilityLabel(text("cache_sync_refresh"))
         .accessibilityIdentifier("cacheSync.refreshPeers")
+        .settingsAnchor("cacheSync.refreshPeers")
     }
 
     private func peerRow(_ peer: AudioCacheSyncPeer) -> some View {
@@ -445,6 +471,7 @@ struct AudioCacheSyncView: View {
             .buttonStyle(TransferButtonStyle(compact: true))
             .disabled(cacheSync.operation != .idle)
             .accessibilityIdentifier("cacheSync.testThree")
+            .settingsAnchor("cacheSync.testThree")
         }
         .modifier(TransferSurface(padding: 14))
     }

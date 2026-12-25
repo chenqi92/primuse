@@ -9341,3 +9341,7 @@
 "playlist_card_style_disc" = "Диск";
 "playlist_card_style_mosaic" = "Коллаж обложек";
 "playlist_page_progress_format" = "Трек %1$lld из %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Включите кэш воспроизведения, чтобы изменить эту настройку.";
+"settings_precondition_default_home_layout" = "Переключите схему главной страницы на стандартную, чтобы изменить эту настройку.";
+"recently_deleted_delete_item_confirm_format" = "Удалить «%@» навсегда? Это действие нельзя отменить.";

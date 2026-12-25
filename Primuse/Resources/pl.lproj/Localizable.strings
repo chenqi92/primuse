@@ -9341,3 +9341,7 @@
 "playlist_card_style_disc" = "Płyta CD";
 "playlist_card_style_mosaic" = "Kolaż okładek";
 "playlist_page_progress_format" = "Utwór %1$lld z %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Włącz pamięć podręczną odtwarzania, aby zmienić to ustawienie.";
+"settings_precondition_default_home_layout" = "Przełącz układ ekranu głównego na Domyślny ekran główny, aby zmienić to ustawienie.";
+"recently_deleted_delete_item_confirm_format" = "Usunąć trwale „%@”? Tej operacji nie można cofnąć.";

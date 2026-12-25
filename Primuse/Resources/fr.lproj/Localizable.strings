@@ -9435,3 +9435,7 @@
 "playlist_card_style_disc" = "Disque";
 "playlist_card_style_mosaic" = "Mosaïque de pochettes";
 "playlist_page_progress_format" = "Titre %1$lld sur %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Activez le cache de lecture pour modifier ce réglage.";
+"settings_precondition_default_home_layout" = "Basculez la disposition de l’accueil sur Accueil par défaut pour modifier ce réglage.";
+"recently_deleted_delete_item_confirm_format" = "Supprimer définitivement « %@ » ? Cette action est irréversible.";

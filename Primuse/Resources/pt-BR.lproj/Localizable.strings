@@ -9341,3 +9341,7 @@
 "playlist_card_style_disc" = "Disco";
 "playlist_card_style_mosaic" = "Mosaico de capas";
 "playlist_page_progress_format" = "Faixa %1$lld de %2$lld";
+
+"settings_precondition_enable_audio_cache" = "Ative o cache de reprodução para ajustar esta configuração.";
+"settings_precondition_default_home_layout" = "Mude o esquema da tela inicial para Início padrão para ajustar esta configuração.";
+"recently_deleted_delete_item_confirm_format" = "Excluir “%@” permanentemente? Esta ação não pode ser desfeita.";

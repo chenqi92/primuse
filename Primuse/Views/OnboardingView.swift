@@ -2,7 +2,7 @@ import SwiftUI
 import PrimuseKit
 
 #if os(macOS)
-private struct MacOnboardingProtocolGroup: Identifiable {
+struct MacOnboardingProtocolGroup: Identifiable, Equatable {
     var title: String
     var items: [String]
     var id: String { title }
@@ -236,6 +236,10 @@ struct OnboardingView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(
+                pageIndex > 0 ? KeyEquivalent("[") : .escape,
+                modifiers: pageIndex > 0 ? .command : []
+            )
 
             Spacer()
 
@@ -269,6 +273,7 @@ struct OnboardingView: View {
                     .background(PMColor.brand, in: .rect(cornerRadius: 6))
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 56)
         .padding(.top, 20)
@@ -351,27 +356,11 @@ struct OnboardingView: View {
                     .padding(.bottom, 24)
 
                 macGlassCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(String(localized: "onboarding_mac_connect_smb"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.62))
-
-                        macSourceField(label: String(localized: "onboarding_mac_field_server"), value: "smb://10.0.0.4", monospaced: true)
-                        macSourceField(label: String(localized: "onboarding_mac_field_share"), value: "Music", monospaced: true)
-                        macSourceField(label: String(localized: "onboarding_mac_field_username"), value: "pan", monospaced: true)
-                        macSourceField(label: String(localized: "onboarding_mac_field_password"), value: "••••••••", monospaced: false)
-
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 14, height: 14)
-                                .background(PMColor.brand, in: .rect(cornerRadius: 3))
-                            Text(String(localized: "onboarding_mac_keychain_note"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.white.opacity(0.70))
-                        }
-                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 14) {
+                        macAddSourceSummaryRow(icon: "server.rack", text: String(localized: "onboarding_sources_nas"))
+                        macAddSourceSummaryRow(icon: "icloud.fill", text: String(localized: "onboarding_sources_cloud"))
+                        macAddSourceSummaryRow(icon: "network", text: String(localized: "onboarding_sources_network"))
+                        macAddSourceSummaryRow(icon: "lock.shield.fill", text: String(localized: "onboarding_mac_keychain_note"))
                     }
                     .frame(maxWidth: 520, alignment: .leading)
                 }
@@ -383,13 +372,29 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var macProtocolGroups: [MacOnboardingProtocolGroup] {
+    static func macProtocolGroupDefinitions() -> [MacOnboardingProtocolGroup] {
         [
-            MacOnboardingProtocolGroup(title: String(localized: "onboarding_mac_group_local"), items: ["SMB / CIFS", "WebDAV", "SFTP", "FTP", "NFS", "S3", "UPnP / DLNA"]),
-            MacOnboardingProtocolGroup(title: String(localized: "onboarding_mac_group_media_server"), items: ["Navidrome", "Jellyfin", "Emby", "Plex", "Synology Audio Station", "QNAP", MusicSourceType.fnMusic.displayName]),
-            MacOnboardingProtocolGroup(title: String(localized: "onboarding_mac_group_cloud"), items: ["123 Pan", "Baidu Pan", "Aliyun Drive", "Google Drive", "OneDrive", "Dropbox"]),
-            MacOnboardingProtocolGroup(title: String(localized: "onboarding_mac_group_other"), items: ["Apple Music", String(localized: "onboarding_mac_source_local_file")]),
+            MacOnboardingProtocolGroup(
+                title: String(localized: "onboarding_mac_group_local"),
+                items: [MusicSourceType.smb, .webdav, .sftp, .ftp, .nfs, .s3, .upnp].map(\.displayName)
+            ),
+            MacOnboardingProtocolGroup(
+                title: String(localized: "onboarding_mac_group_media_server"),
+                items: [MusicSourceType.navidrome, .jellyfin, .emby, .plex, .synologyAudioStation, .qnap, .fnMusic].map(\.displayName)
+            ),
+            MacOnboardingProtocolGroup(
+                title: String(localized: "onboarding_mac_group_cloud"),
+                items: [MusicSourceType.pan123, .baiduPan, .aliyunDrive, .googleDrive, .oneDrive, .dropbox].map(\.displayName)
+            ),
+            MacOnboardingProtocolGroup(
+                title: String(localized: "onboarding_mac_group_other"),
+                items: [MusicSourceType.appleMusic.displayName, String(localized: "onboarding_mac_source_local_file")]
+            ),
         ]
+    }
+
+    private var macProtocolGroups: [MacOnboardingProtocolGroup] {
+        Self.macProtocolGroupDefinitions()
     }
 
     private func macProtocolCard(_ group: MacOnboardingProtocolGroup) -> some View {
@@ -419,23 +424,16 @@ struct OnboardingView: View {
         }
     }
 
-    private func macSourceField(label: String, value: String, monospaced: Bool) -> some View {
-        HStack(spacing: 10) {
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.70))
-                .frame(width: 80, alignment: .leading)
-            Text(value)
-                .font(monospaced ? .system(size: 12, design: .monospaced) : .system(size: 12))
-                .foregroundStyle(.white.opacity(0.88))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 5))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5)
-                }
+    private func macAddSourceSummaryRow(icon: String, text: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.90))
+                .frame(width: 24)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.86))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -661,6 +659,22 @@ private extension View {
 }
 
 
+enum OnboardingSourceCreationPolicy {
+    static func requiresDurablePersistence(for source: MusicSource) -> Bool {
+        if MediaServerSourceCreationPolicy.requiresPreflight(for: source.type, isEditing: false) {
+            return true
+        }
+        return source.type == .local
+    }
+
+    /// 网盘源由 `SourceCreationDefaultConnectionContent.scanAfterCreation` 在选完目录后触发扫描，
+    /// Apple Music 由 `SourceTypeSelectionView.addAppleMusicSource` 触发同步；
+    /// 其余所有类型在引导页保存完成后立即触发首次扫描，避免新用户落入空曲库。
+    static func shouldScanImmediatelyAfterAdd(for source: MusicSource) -> Bool {
+        !CloudDriveSourceFlowPolicy.usesConnectionPage(for: source.type) && source.type != .appleMusic
+    }
+}
+
 /// macOS 没有 fullScreenCover, 用 sheet 替代显示 AddSourceView; iOS 上保持
 /// 原 fullScreenCover 行为, 让 onboarding 后的资料库添加流程占满全屏。
 private struct OnboardingAddSourceCoverModifier: ViewModifier {
@@ -715,15 +729,12 @@ private struct OnboardingAddSourceCoverModifier: ViewModifier {
 
     private var addSourceContent: some View {
         SourceTypeSelectionView { source in
-            if source.type == .jellyfin {
-                try AppServices.shared.sourcesStore.addDurably(source)
-            } else if source.type == .local,
-                      source.id == LocalImportService.existingSourceID {
+            if OnboardingSourceCreationPolicy.requiresDurablePersistence(for: source) {
                 try AppServices.shared.sourcesStore.addDurably(source)
             } else {
                 AppServices.shared.sourcesStore.add(source)
             }
-            if source.type == .jellyfin {
+            if OnboardingSourceCreationPolicy.shouldScanImmediatelyAfterAdd(for: source) {
                 AppServices.shared.scanService.scanSource(
                     source,
                     sourceManager: AppServices.shared.sourceManager,

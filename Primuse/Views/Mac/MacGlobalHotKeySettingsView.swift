@@ -8,6 +8,7 @@ struct MacSTGlobalHotKeysSection: View {
     @State private var inAppShortcutStore = MacKeyboardShortcutStore.shared
     @State private var pendingAssignment: PendingGlobalHotKeyAssignment?
     @State private var recorderMessage: String?
+    @State private var showsClearAllConfirm = false
 
     var body: some View {
         MacSTSection(
@@ -21,7 +22,7 @@ struct MacSTGlobalHotKeysSection: View {
                     divider: false
                 ) {
                     MacSTToggle(isOn: Binding(
-                        get: { controller.isEnabled },
+                        snapshot: controller.isEnabled,
                         set: { enabled in
                             controller.setEnabled(enabled)
                             if !enabled { recorderMessage = nil }
@@ -66,12 +67,23 @@ struct MacSTGlobalHotKeysSection: View {
                     Spacer()
                     MacSTButton(
                         title: String(localized: "global_hotkeys_clear_all"),
-                        systemImage: "arrow.counterclockwise"
+                        systemImage: "arrow.counterclockwise",
+                        destructive: true
                     ) {
-                        controller.restoreDefaults()
-                        recorderMessage = nil
+                        showsClearAllConfirm = true
                     }
                     .disabled(controller.bindings.isEmpty)
+                    .confirmationDialog(
+                        String(localized: "global_hotkeys_clear_all"),
+                        isPresented: $showsClearAllConfirm,
+                        titleVisibility: .visible
+                    ) {
+                        Button(String(localized: "global_hotkeys_clear_all"), role: .destructive) {
+                            controller.restoreDefaults()
+                            recorderMessage = nil
+                        }
+                        Button(String(localized: "cancel"), role: .cancel) {}
+                    }
                 }
                 .padding(.top, 8)
             }
@@ -100,6 +112,7 @@ struct MacSTGlobalHotKeysSection: View {
             controller.recordingAction = nil
             pendingAssignment = nil
             recorderMessage = nil
+            showsClearAllConfirm = false
         }
     }
 

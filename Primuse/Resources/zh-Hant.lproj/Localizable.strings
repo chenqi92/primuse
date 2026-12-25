@@ -9412,3 +9412,7 @@
 "playlist_card_style_disc" = "碟片";
 "playlist_card_style_mosaic" = "拼貼";
 "playlist_page_progress_format" = "第 %1$lld / %2$lld 首";
+
+"settings_precondition_enable_audio_cache" = "開啟播放快取後即可調整此設定。";
+"settings_precondition_default_home_layout" = "將首頁版面配置切換為預設首頁後即可調整此設定。";
+"recently_deleted_delete_item_confirm_format" = "要永久刪除「%@」嗎？此操作無法復原。";

@@ -614,7 +614,7 @@ struct SourcesProvider: TimelineProvider {
         sources: [
             WidgetSourceEntry(id: "1", name: PMString("src.displayName.baiduPan"), iconName: "externaldrive.connected.to.line.below", songCount: 4200, status: .online),
             WidgetSourceEntry(id: "2", name: "Apple Music", iconName: "music.note", songCount: 1800, status: .online),
-            WidgetSourceEntry(id: "3", name: "cqNas", iconName: "server.rack", songCount: 3100, status: .scanning),
+            WidgetSourceEntry(id: "3", name: "Navidrome", iconName: "server.rack", songCount: 3100, status: .scanning),
             WidgetSourceEntry(id: "4", name: "Synology", iconName: "externaldrive", songCount: 1637, status: .online),
         ]
     )
