@@ -23,25 +23,27 @@ extension MacSongNativeTableView.Coordinator {
 
         let ordered = config.orderedSongIDs()
         if !ordered.isEmpty {
+            let seed = anchorSeedID
+                ?? (ordered.indices.contains(anchor) ? ordered[anchor] : nil)
+                ?? targetSong.id
             if wasInactive {
-                let seed = anchorSeedID
-                    ?? (ordered.indices.contains(anchor) ? ordered[anchor] : nil)
-                    ?? targetSong.id
                 config.selection.activate(seed: seed)
+            } else if !config.selection.hasAnchor {
+                config.selection.selectOnly(seed)
             }
+            selectionAnchorRow = anchor
+            selectionAnchorSongID = seed
             config.selection.selectRange(to: targetSong.id, in: ordered)
             config.selection.promoteToBatchIfNeeded()
-            selectionAnchorRow = targetRow
-            selectionAnchorSongID = targetSong.id
             refreshVisibleRowSelectionStates()
             return
         }
 
         if wasInactive {
-            config.selection.activate(seed: anchorSeedID ?? targetSong.id)
+            config.selection.activate(seed: anchorSeedID)
         }
-        selectionAnchorRow = targetRow
-        selectionAnchorSongID = targetSong.id
+        selectionAnchorRow = anchor
+        selectionAnchorSongID = anchorSeedID
         refreshVisibleRowSelectionStates()
 
         config.resolveRangeSongIDs(lower...upper) { [weak self] rangeIDs in
@@ -49,9 +51,12 @@ extension MacSongNativeTableView.Coordinator {
                   self.rangeSelectionGeneration == generation,
                   self.config.selection.isActive || self.config.selection.hasSelection,
                   !rangeIDs.isEmpty else { return }
-            if wasInactive {
-                let resolvedAnchor = anchor <= targetRow ? rangeIDs.first : rangeIDs.last
-                if let resolvedAnchor {
+            let resolvedAnchor = anchor <= targetRow ? rangeIDs.first : rangeIDs.last
+            if let resolvedAnchor {
+                if self.selectionAnchorRow == anchor, self.selectionAnchorSongID == nil {
+                    self.selectionAnchorSongID = resolvedAnchor
+                }
+                if wasInactive || !self.config.selection.hasAnchor {
                     self.config.selection.selectOnly(resolvedAnchor)
                 }
             }
@@ -129,6 +134,7 @@ extension MacSongNativeTableView.Coordinator {
 
     /// 右键点在没选中的行上:「单击歌曲」设为选中、又没在多选时,先选中这一行(同 Finder),菜单作用于谁一眼看得出。
     func selectRowForContextMenu(_ row: Int, song: Song) {
+        tableView?.focusedRow = row
         let selection = config.selection
         guard !selection.isActive, !selection.contains(song.id),
               SongRowClickBehavior.current().clickSelects else { return }
@@ -152,7 +158,8 @@ extension MacSongNativeTableView.Coordinator {
         if modifiers.contains(.shift) {
             if !selection.isActive, !clickSelects || !selection.hasSelection {
                 if let prev = previousRow, prev != nextRow, !clickSelects {
-                    applyRangeSelection(from: prev, to: nextRow, targetSong: song, activatingIfNeeded: true)
+                    let anchor = selectionAnchorRow ?? prev
+                    applyRangeSelection(from: anchor, to: nextRow, targetSong: song, activatingIfNeeded: true)
                 } else {
                     selectSingleRow(nextRow, song: song, as: clickSelects ? .selectQuietly : .beginSelection)
                 }

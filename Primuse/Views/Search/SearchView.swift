@@ -310,10 +310,16 @@ final class SearchWorkCoordinator {
     /// 有声的命中在后台算(见 `SearchView.refreshBookHits`);分好的书按输入留着,边打字边搜时不再重分。
     var bookSearchTask: Task<Void, Never>?
     var groupedBooks: SearchGroupedBooks?
+    var matchingArtistsTask: Task<Void, Never>?
 
     func cancelBookSearch() {
         bookSearchTask?.cancel()
         bookSearchTask = nil
+    }
+
+    func cancelMatchingArtists() {
+        matchingArtistsTask?.cancel()
+        matchingArtistsTask = nil
     }
 
     func cancelLocalSearch() {
@@ -442,7 +448,7 @@ private enum SemanticSearchFeedback: Equatable {
     var isVisible: Bool { self != .idle }
 }
 
-/// 搜索用的有声书分组。曲库里的有声内容、本机播客和有声内容那份账(进度、听完)都没变就沿用。
+/// 搜索用的有声书架缓存（直接来自目录 `book` + `songBook`，每本书至多留一张封面歌，不物化全库章节）。
 struct SearchGroupedBooks: Sendable {
     struct Inputs: Equatable, Sendable {
         let bookRevision: UInt64
@@ -453,7 +459,8 @@ struct SearchGroupedBooks: Sendable {
     let inputs: Inputs
     let books: [SpokenWordBook]
     let bookByID: [String: SpokenWordBook]
-    let songsByID: [String: PrimuseKit.Song] // crash-pattern: allow library-array-property bounded spoken-word and local podcast chapters grouped into books
+    // crash-pattern: allow library-array-property one cover song per book capped by LibraryScale.maxMaterializedRows
+    let coverSongsByBookID: [String: PrimuseKit.Song]
 }
 
 /// 电台里一个命中的台。
@@ -467,8 +474,7 @@ private struct RadioSearchHit: Identifiable {
 /// 只有章节标题或文件名命中时, 每个命中的章节各占一行, 和音乐里搜到的歌一样。
 private struct BookSearchHit: Identifiable, Sendable {
     let book: SpokenWordBook
-    /// 书里的条目, 按章节顺序。
-    let songs: [PrimuseKit.Song] // crash-pattern: allow library-array-property bounded chapters of a single matched audiobook
+    let coverSong: PrimuseKit.Song?
     /// 命中的是某一章的标题或文件名时, 那一章。行里以它为标题, 点下去从它开始播。
     let matchedItem: SpokenWordBookItem?
     var matchedItemID: String? { matchedItem?.id }
@@ -481,18 +487,6 @@ private enum SearchSpaceTint {
     static func radio(_ scheme: ColorScheme) -> Color { ListeningSpace.radio.tint }
     static func spokenWord(_ scheme: ColorScheme) -> Color { ListeningSpace.spokenWord.tint }
 }
-
-#if os(macOS)
-enum MacSearchResultFilter: Hashable {
-    case all
-    case songs
-    case albums
-    case artists
-    case lyrics
-    case appleMusic
-    case serverSearch
-}
-#endif
 
 struct SearchResultFilePathLabel: View {
     let path: String
@@ -611,6 +605,8 @@ struct SearchView: View {
     @State private var keywordAlbums: [PrimuseKit.Album] = []
     /// 名字里含搜索词的艺术家,搜索时在后台筛好、排好(见 `LibraryCatalogSearchIndex.search`)。
     @State private var keywordArtists: [PrimuseKit.Artist] = []
+    /// 后台异步解析缓存的匹配艺术家，供 `body` O(1) 读取，避免每帧多次主线程同步查 SQLite。
+    @State private var cachedMatchingArtists: [PrimuseKit.Artist] = []
     @State private var semanticAlbums: [PrimuseKit.Album] = []
     /// AI 补充的专辑各是因为哪个扩展词搜到的(专辑 id → 词)。
     @State private var semanticAlbumConcepts: [String: String] = [:]
@@ -973,8 +969,7 @@ struct SearchView: View {
         }
     }
 
-    /// 有声的命中。书要整库分组、再逐章对标题和文件名, 几千章的有声库在主线程上要几百毫秒:
-    /// 放到后台算, 算完再换上, 新一轮搜索开始时取消上一轮。
+    /// 有声的命中：直接读曲库目录预分好的 `book` + `songBook` 书架快照并在后台匹配标题与章节，不物化全库章节 `[Song]`。
     private func refreshBookHits(query: String) {
         workCoordinator.cancelBookSearch()
         guard showsSpace(.spokenWord), SearchCatalogSupport.answersFromCatalog(library) else {
@@ -988,53 +983,27 @@ struct SearchView: View {
             storeRevision: store.revision
         )
         let cached = workCoordinator.groupedBooks.flatMap { $0.inputs == inputs ? $0 : nil }
-        let positions = store.positions
-        let finishedAt = store.finishedAt
         let coordinator = workCoordinator
         coordinator.bookSearchTask = Task {
-            var spokenSongs: [PrimuseKit.Song] = []
-            if cached == nil {
-                guard let answered = await SearchCatalogSupport.catalogSpokenSongs(library) else { return }
-                spokenSongs = answered
+            let grouped: SearchGroupedBooks
+            if let cached {
+                grouped = cached
+            } else {
+                guard let shelf = await SearchCatalogSupport.catalogSpokenBooks(library, store: store),
+                      !Task.isCancelled else { return }
+                grouped = SearchGroupedBooks(
+                    inputs: inputs,
+                    books: shelf.books,
+                    bookByID: Dictionary(shelf.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                    coverSongsByBookID: shelf.coverSongsByBookID
+                )
             }
-            let worker = Task.detached(priority: .userInitiated) { () throws -> (SearchGroupedBooks, [BookSearchHit]) in
-                let grouped: SearchGroupedBooks
-                if let cached {
-                    grouped = cached
-                } else {
-                    let items = try spokenSongs.map { song in
-                        try Task.checkCancellation()
-                        let stored = positions[song.id]
-                        return SpokenWordBookItem(
-                            song: song,
-                            knownDuration: stored?.duration,
-                            position: stored?.position,
-                            positionUpdatedAt: stored?.updatedAt,
-                            finishedAt: finishedAt[song.id]
-                        )
-                    }
-                    let books = SpokenWordBookGrouping.books(from: items)
-                    grouped = SearchGroupedBooks(
-                        inputs: inputs,
-                        books: books,
-                        bookByID: Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
-                        songsByID: Dictionary(spokenSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                    )
-                }
+            let worker = Task.detached(priority: .userInitiated) { () throws -> [BookSearchHit] in
                 try Task.checkCancellation()
-                // 一本书命中好几章时各行共用同一份条目, 不按章重建整本书。
-                var songsByBook: [String: [PrimuseKit.Song]] = [:]
                 var itemsByBook: [String: [String: SpokenWordBookItem]] = [:]
                 var hits: [BookSearchHit] = []
                 for match in ListeningSpaceSearchPolicy.matchBooks(query: query, in: grouped.books) {
                     guard let book = grouped.bookByID[match.bookID] else { continue }
-                    let songs: [PrimuseKit.Song]
-                    if let shared = songsByBook[book.id] {
-                        songs = shared
-                    } else {
-                        songs = book.items.compactMap { grouped.songsByID[$0.id] }
-                        songsByBook[book.id] = songs
-                    }
                     var matchedItem: SpokenWordBookItem?
                     if let itemID = match.matchedItemID {
                         if itemsByBook[book.id] == nil {
@@ -1045,18 +1014,22 @@ struct SearchView: View {
                         }
                         matchedItem = itemsByBook[book.id]?[itemID]
                     }
-                    hits.append(BookSearchHit(book: book, songs: songs, matchedItem: matchedItem))
+                    hits.append(BookSearchHit(
+                        book: book,
+                        coverSong: grouped.coverSongsByBookID[book.id],
+                        matchedItem: matchedItem
+                    ))
                 }
-                return (grouped, hits)
+                return hits
             }
-            let result = await withTaskCancellationHandler {
+            let hits = await withTaskCancellationHandler {
                 try? await worker.value
             } onCancel: {
                 worker.cancel()
             }
-            guard !Task.isCancelled, let result else { return }
-            coordinator.groupedBooks = result.0
-            bookHits = result.1
+            guard !Task.isCancelled, let hits else { return }
+            coordinator.groupedBooks = grouped
+            bookHits = hits
         }
     }
 
@@ -1124,20 +1097,17 @@ struct SearchView: View {
         Task { await player.play(station: station, within: radioStore.stations) }
     }
 
-    /// 命中的是某一章就从那一章开始, 和书页里点章节一样; 命中书名或作者时从上次停下的地方接着听。
-    /// 进度按点下去这一刻重新取, 搜出来之后又听过也不会跳回去。重新分组后那一章不在这本书里了,
-    /// `startItemID` 会退回续播。
+    /// 命中的是某一章就从那一章开始；点播时按单本书 id 从目录按需读取该书章节，不常驻全库章节 `[Song]`。
     private func playBook(_ hit: BookSearchHit) {
-        guard !hit.songs.isEmpty else { return }
         addRecentSearch(searchText)
-        let store = SpokenWordStore.shared
-        let regrouped = SpokenWordBookGrouping.books(
-            from: hit.songs.map { SpokenWordBookSupport.item(for: $0, store: store) }
-        )
-        let book = regrouped.first { $0.id == hit.book.id } ?? regrouped.first ?? hit.book
-        let songsByID = Dictionary(hit.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let orderedSongs = book.items.compactMap { songsByID[$0.id] }
-        SpokenWordBookSupport.play(book, songs: orderedSongs, from: hit.matchedItemID, player: player)
+        let bookID = hit.book.id
+        let matchedItemID = hit.matchedItemID
+        Task { @MainActor in
+            guard let resolved = await SpokenWordCatalogShelf.resolveBookSongs(
+                id: bookID, in: library, store: .shared
+            ), !resolved.songs.isEmpty else { return }
+            SpokenWordBookSupport.play(resolved.book, songs: resolved.songs, from: matchedItemID, player: player)
+        }
     }
 
     private var insecureStationAlertPresented: Binding<Bool> {
@@ -1195,7 +1165,7 @@ struct SearchView: View {
         let book = hit.book
         let chapter = hit.matchedItem
         let isCurrent = chapter.map { $0.id == player.currentSong?.id }
-            ?? hit.songs.contains { $0.id == player.currentSong?.id }
+            ?? book.items.contains { $0.id == player.currentSong?.id }
         let tint = SearchSpaceTint.spokenWord(colorScheme)
         let title = chapter?.title ?? book.title
         var subtitleParts: [String] = []
@@ -1222,7 +1192,7 @@ struct SearchView: View {
         let isInProgress = chapter?.isInProgress ?? book.isInProgress
         let fractionComplete = chapter?.fractionComplete ?? book.fractionComplete
         let isFinished = chapter?.isFinished ?? book.isFinished
-        let artworkSong = chapter.flatMap { item in hit.songs.first { $0.id == item.id } } ?? hit.songs.first
+        let artworkSong = hit.coverSong
         let artworkSize: CGFloat = compact ? 32 : 44
         return HStack(spacing: 12) {
             Group {
@@ -1399,9 +1369,11 @@ struct SearchView: View {
         }
         .onChange(of: scope) { _, _ in
             selection.deactivate()
+            workCoordinator.cancelMatchingArtists()
             searchResults = []
             keywordAlbums = []
             keywordArtists = []
+            cachedMatchingArtists = []
             collectionResults = []
             clearSemanticResults()
             renderedQuery = ""
@@ -1790,12 +1762,21 @@ struct SearchView: View {
         // NavigationStack 统一注册, 这里不再重复声明 (否则会重复 destination)。
     }
 
-    /// 资料库歌曲的右键菜单在「在资料库中显示」后面接上和 iPhone 长按「编辑」同样的几项。
-    private func macSongMetadataSection(_ song: PrimuseKit.Song) -> some View {
-        Section {
-            MacSongMetadataMenuItems(song: song) { action in
-                macSongAction = SongRowActionRequest(song: library.song(id: song.id) ?? song, action: action)
-            }
+    private func macSearchSongContextMenu(for song: PrimuseKit.Song, onPlay: @escaping () -> Void) -> some View {
+        SongSelectionAwareContextMenu(selection: selection, songID: song.id) {
+            MacSearchSongSingleContextMenu(
+                song: song,
+                selection: selection,
+                onPlay: onPlay,
+                onShowInLibrary: { onShowInLibrary(song) },
+                onAddToPlaylist: { latest in
+                    songsToAddToPlaylist = [latest]
+                    showsAddToPlaylist = true
+                },
+                onMetadataAction: { latest, action in
+                    macSongAction = SongRowActionRequest(song: latest, action: action)
+                }
+            )
         }
     }
 
@@ -2327,8 +2308,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    showInLibraryButton(for: result.song)
-                    macSongMetadataSection(result.song)
+                    macSearchSongContextMenu(for: result.song) { playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind) }
                 }
             }
             macTopMatchActions(match)
@@ -2473,8 +2453,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                    showInLibraryButton(for: result.song)
-                    macSongMetadataSection(result.song)
+                    macSearchSongContextMenu(for: result.song) { playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind) }
                 }
             }
             macTopMatchActions(match)
@@ -3305,8 +3284,9 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-                showInLibraryButton(for: result.song)
-                macSongMetadataSection(result.song)
+                macSearchSongContextMenu(for: result.song) {
+                    playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind)
+                }
             }
             if !selection.isActive { songMoreMenu(result.song) }
         }
@@ -3405,13 +3385,8 @@ struct SearchView: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-                showInLibraryButton(for: result.song)
-                macSongMetadataSection(result.song)
-                Divider()
-                Button {
-                    selection.activate(seed: result.song.id)
-                } label: {
-                    Label("batch_select", systemImage: "checkmark.circle")
+                macSearchSongContextMenu(for: result.song) {
+                    playSong(result.song, lyricsHint: result.lyricSnippet, matchKind: result.matchKind)
                 }
             }
             if !selection.isActive { songMoreMenu(result.song) }
@@ -3478,53 +3453,12 @@ struct SearchView: View {
             .buttonStyle(.plain)
             .help(Text("search_jump_to_lyrics_context"))
             .contextMenu {
-                showInLibraryButton(for: result.song)
-                macSongMetadataSection(result.song)
-                Divider()
-                Button {
-                    selection.activate(seed: result.song.id)
-                } label: {
-                    Label("batch_select", systemImage: "checkmark.circle")
+                macSearchSongContextMenu(for: result.song) {
+                    playSong(result.song, lyricsHint: snippet, matchKind: .lyrics)
                 }
             }
             if !selection.isActive { songMoreMenu(result.song) }
         }
-    }
-
-    private func macSummaryTile(value: String, label: LocalizedStringKey, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(PMColor.brand)
-                // 三个图标高矮不一, 固定一格高, 三张卡上下对齐。
-                .frame(height: 18, alignment: .leading)
-            Text(verbatim: value)
-                .font(.system(size: 28, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(PMColor.text)
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(PMColor.textMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .pmCard(cornerRadius: 12)
-    }
-
-    func macSectionLabel(_ key: LocalizedStringKey) -> some View {
-        Text(key)
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(0.8)
-            .textCase(.uppercase)
-            .foregroundStyle(PMColor.textFaint)
-    }
-
-    private func macSectionLabelText(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(0.8)
-            .textCase(.uppercase)
-            .foregroundStyle(PMColor.textFaint)
     }
 
     /// 筛选按钮对应的那几块还开着没有。关掉的块不再单独给一个筛选按钮。
@@ -3561,23 +3495,6 @@ struct SearchView: View {
         .popover(isPresented: $showsResultLayoutEditor, arrowEdge: .bottom) {
             resultLayoutEditor
         }
-    }
-
-    private func chipText(_ title: String, active: Bool) -> some View {
-        Text(verbatim: title)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(active ? .white : PMColor.textMuted)
-            .padding(.horizontal, 12)
-            .frame(height: MacControlTier.toolbar.height)
-            .background(
-                active ? AnyShapeStyle(PMColor.brand) : AnyShapeStyle(PMColor.glassBtn),
-                in: Capsule()
-            )
-            .overlay {
-                Capsule().strokeBorder(active ? .clear : PMColor.cardBorder, lineWidth: 0.5)
-            }
-            // 只盯选中态: 芯片文案里嵌着实时计数, 结果流入时不能跟着动。
-            .pmAnimation(.hover, value: active)
     }
 
     private func macFilterChip(
@@ -3620,8 +3537,19 @@ struct SearchView: View {
 
     /// 「全部」页实际列出来的条数:和 `macAllResultsModel` 同一套逐块计数,歌单、文件夹这些块也算,只搜到歌单时不再是 0。
     private var macTotalResultCount: Int {
-        let artists = matchingArtists
-        return orderedResultSections.reduce(0) { $0 + macItemCount($1, artists: artists, excluding: nil) }
+        MacSearchTotalCountInputs(
+            songCount: macSongResultCount,
+            shelfAlbumCount: shelfAlbums.count,
+            semanticAlbumCount: visibleSemanticAlbums.count,
+            artistCount: matchingArtists.count,
+            appleMusicCount: visibleAppleMusicResultCount,
+            serverSearchCount: visibleServerSearchTotalCount,
+            playlistCount: resultLayout.shows(.playlists) ? matchingCollections(.playlists).count : 0,
+            folderCount: resultLayout.shows(.folders) ? matchingCollections(.folders).count : 0,
+            radioCount: showsSpace(.radio) ? radioHits.count : 0,
+            spokenWordCount: showsSpace(.spokenWord) ? bookHits.count : 0,
+            ambientCount: showsSpace(.ambient) ? ambientHits.count : 0
+        ).total
     }
 
     private var appleMusicStatusText: String {
@@ -3652,20 +3580,25 @@ struct SearchView: View {
     private var matchingArtists: [PrimuseKit.Artist] {
         let query = renderedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard scope == nil, !query.isEmpty, resultLayout.shows(.artists) else { return [] }
-        // 搜索时已在后台按曲目和专辑两种署名回查可见性，目录变动会重新搜索。
-        var artists = keywordArtists
-        var seen = Set(artists.map(\.id))
-        for result in searchResults {
-            for id in library.artistIDs(for: result.song) {
-                guard seen.insert(id).inserted,
-                      let artist = library.visibleArtist(id: id) else { continue }
-                artists.append(artist)
-            }
-        }
-        if intelligenceRenderedQuery == searchText {
-            artists += semanticArtists.filter { seen.insert($0.id).inserted }
-        }
-        return artists
+        return cachedMatchingArtists
+    }
+
+    private func resolveMatchingArtistsOffMain(
+        keywordArtists: [PrimuseKit.Artist],
+        results: [LibrarySearchResult],
+        semantic: [PrimuseKit.Artist]? = nil,
+        includeSemantic: Bool? = nil
+    ) async -> [PrimuseKit.Artist] {
+        guard scope == nil, resultLayout.shows(.artists) else { return [] }
+        let songArtistIDs = results.flatMap { library.artistIDs(for: $0.song) }
+        let usesSemantic = includeSemantic ?? (intelligenceRenderedQuery == searchText)
+        let resolvedSemantic = usesSemantic ? (semantic ?? semanticArtists) : []
+        return await SearchCatalogSupport.resolveMatchingArtists(
+            keywordArtists: keywordArtists,
+            songArtistIDs: songArtistIDs,
+            semanticArtists: resolvedSemantic,
+            library: library
+        )
     }
 
     @ViewBuilder
@@ -4522,9 +4455,11 @@ struct SearchView: View {
         workCoordinator.generation += 1
         guard !query.isEmpty else {
             workCoordinator.requiresLocalSearchResume = false
+            workCoordinator.cancelMatchingArtists()
             searchResults = []
             keywordAlbums = []
             keywordArtists = []
+            cachedMatchingArtists = []
             collectionResults = []
             clearSemanticResults()
             workCoordinator.cancelIntelligence()
@@ -4670,19 +4605,28 @@ struct SearchView: View {
             searchResults = output.songResults
             keywordAlbums = output.albumResults
             keywordArtists = []
+            cachedMatchingArtists = []
             if renderedQuery != query { collectionResults = [] }
             renderedQuery = query
             localSearchFailedQuery = nil
-            if startupSourceIDs != nil { return }
+            if startupSourceIDs != nil {
+                cachedMatchingArtists = await resolveMatchingArtistsOffMain(keywordArtists: [], results: output.songResults)
+                return
+            }
             let songsFinishedAt = ProcessInfo.processInfo.systemUptime
             let catalog = await SearchCatalogSupport.collections(
                 index: workCoordinator.catalogIndex, query: query, albums: albumsSnapshot, artists: artistsSnapshot,
                 relatedAlbums: output.albumResults, includePinyin: false, catalog: collectionCatalog
             )
             guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
+            let resolvedArtists = await resolveMatchingArtistsOffMain(
+                keywordArtists: catalog.artists, results: output.songResults
+            )
+            guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
             searchResults = output.songResults
             keywordAlbums = catalog.albums
             keywordArtists = catalog.artists
+            cachedMatchingArtists = resolvedArtists
             #if DEBUG
             plog(String(format: "🔎 local search songs=%.0fms catalog=%.0fms library=%d albums=%d results=%d/%d/%d",
                 (songsFinishedAt - searchStartedAt) * 1_000,
@@ -4702,8 +4646,13 @@ struct SearchView: View {
                 relatedAlbums: output.albumResults, catalog: collectionCatalog
             )
             guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
+            let resolvedExpandedArtists = await resolveMatchingArtistsOffMain(
+                keywordArtists: expandedCatalog.artists, results: searchResults
+            )
+            guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
             keywordAlbums = expandedCatalog.albums
             keywordArtists = expandedCatalog.artists
+            cachedMatchingArtists = resolvedExpandedArtists
             let named = await searchCollections(queries: [query])
             // 名字对得上的歌单之外，再列出收着搜到的歌的那几张，点开定位到那一首。
             let containing = await SearchPlaylistMembershipLookup.results(enabled: scope == nil && resultLayout.shows(.playlists), matches: searchResults, library: library, excluding: named)
@@ -4717,7 +4666,13 @@ struct SearchView: View {
                 }
                 guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
                 guard let fallback else { localSearchFailedQuery = searchResults.isEmpty ? query : nil; return }
-                searchResults = mergeIndexedSearch(output, literalFallback: fallback).songResults
+                let mergedSongs = mergeIndexedSearch(output, literalFallback: fallback).songResults
+                let resolvedFallbackArtists = await resolveMatchingArtistsOffMain(
+                    keywordArtists: keywordArtists, results: mergedSongs
+                )
+                guard !Task.isCancelled, myGen == workCoordinator.generation else { return }
+                searchResults = mergedSongs
+                cachedMatchingArtists = resolvedFallbackArtists
                 workCoordinator.lyricsCache = fallback.cache
             }
             workCoordinator.requiresLocalSearchResume = false
@@ -4725,11 +4680,24 @@ struct SearchView: View {
     }
 
     private func clearSemanticResults() {
+        let hadSemanticArtists = !semanticArtists.isEmpty
         semanticResults = []
         semanticAlbums = []
         semanticAlbumConcepts = [:]
         semanticArtists = []
         semanticCollections = []
+        if hadSemanticArtists, !renderedQuery.isEmpty {
+            workCoordinator.cancelMatchingArtists()
+            let keywords = keywordArtists
+            let results = searchResults
+            workCoordinator.matchingArtistsTask = Task {
+                let resolved = await resolveMatchingArtistsOffMain(
+                    keywordArtists: keywords, results: results, semantic: [], includeSemantic: false
+                )
+                guard !Task.isCancelled else { return }
+                cachedMatchingArtists = resolved
+            }
+        }
     }
 
     private func performSemanticSearch(query: String) {
@@ -4956,6 +4924,7 @@ struct SearchView: View {
                 albumConcepts[album.id] = concept
             }
             artists += catalog.artists.filter { seenArtists.insert($0.id).inserted }
+            var semanticSongArtistIDs: [String] = []
             for match in output.songResults {
                 if match.score >= (matchesByID[match.song.id]?.score ?? .min) {
                     matchesByID[match.song.id] = match
@@ -4965,12 +4934,15 @@ struct SearchView: View {
                     relatedConcept: concept, conceptOrder: conceptOrder
                 ))
                 if resultLayout.shows(.artists) {
-                    for id in library.artistIDs(for: match.song) {
-                        if let artist = library.visibleArtist(id: id), seenArtists.insert(id).inserted {
-                            artists.append(artist)
-                        }
-                    }
+                    semanticSongArtistIDs.append(contentsOf: library.artistIDs(for: match.song))
                 }
+            }
+            if !semanticSongArtistIDs.isEmpty {
+                let extraArtists = await SearchCatalogSupport.resolveMatchingArtists(
+                    keywordArtists: [], songArtistIDs: semanticSongArtistIDs, semanticArtists: [], library: library
+                )
+                guard !Task.isCancelled else { return }
+                artists += extraArtists.filter { seenArtists.insert($0.id).inserted }
             }
         }
         let songs = AISemanticLibraryAggregationPolicy.rankedMatches(candidates).compactMap { candidate -> SemanticLibrarySearchResult? in
@@ -4981,6 +4953,13 @@ struct SearchView: View {
             )
         }
         let collections = await searchCollections(queries: concepts)
+        let mergedSemanticArtists = preservesExisting ? mergeResults(semanticArtists, artists) : artists
+        let resolvedAllArtists = await resolveMatchingArtistsOffMain(
+            keywordArtists: keywordArtists,
+            results: searchResults,
+            semantic: mergedSemanticArtists,
+            includeSemantic: true
+        )
         guard !Task.isCancelled, generation == workCoordinator.intelligenceGeneration,
               matchGeneration == workCoordinator.semanticMatchGeneration,
               workCoordinator.intelligenceQuery == query else { return }
@@ -4988,7 +4967,7 @@ struct SearchView: View {
             semanticResults = mergeResults(semanticResults, songs)
             semanticAlbums = mergeResults(semanticAlbums, albums)
             semanticAlbumConcepts.merge(albumConcepts) { existing, _ in existing }
-            semanticArtists = mergeResults(semanticArtists, artists)
+            semanticArtists = mergedSemanticArtists
             semanticCollections = mergeResults(semanticCollections, collections)
         } else {
             semanticResults = songs
@@ -4997,6 +4976,7 @@ struct SearchView: View {
             semanticArtists = artists
             semanticCollections = collections
         }
+        cachedMatchingArtists = resolvedAllArtists
         intelligenceRenderedQuery = query
         if workCoordinator.intelligenceCompleted {
             switch semanticSearchFeedback {

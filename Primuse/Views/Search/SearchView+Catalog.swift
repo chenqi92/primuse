@@ -69,12 +69,107 @@ enum SearchCatalogSupport {
 
     // MARK: Spoken word and ambient spaces
 
-    /// 有声那一组要分组的条目:同 `spokenWordSongs + localPodcastSongs`(有声书章节在前、本机播客单集在后,
-    /// 各自库内顺序),从目录读。读不了时 nil。
+    /// 有声书与本机播客的目录书架快照（读预分好的 `book` + `songBook`，不物化整库章节 `[Song]`）。
+    struct CatalogSpokenShelfSnapshot: Sendable {
+        let books: [SpokenWordBook]
+        // crash-pattern: allow library-array-property one cover song per book capped by LibraryScale.maxMaterializedRows
+        let coverSongsByBookID: [String: Song]
+    }
+
+    static func catalogSpokenBooks(
+        _ library: MusicLibrary,
+        store: SpokenWordStore = .shared
+    ) async -> CatalogSpokenShelfSnapshot? {
+        guard let booksShelf = await SpokenWordCatalogShelf.shelf(.books, in: library, store: store),
+              let podcastsShelf = await SpokenWordCatalogShelf.shelf(.localPodcasts, in: library, store: store) else {
+            return nil
+        }
+        var covers = booksShelf.coverSongsByBookID
+        for (bookID, song) in podcastsShelf.coverSongsByBookID {
+            guard covers.count < LibraryScale.maxMaterializedRows else { break }
+            if covers[bookID] == nil {
+                covers[bookID] = song
+            }
+        }
+        return CatalogSpokenShelfSnapshot(
+            books: booksShelf.index.books + podcastsShelf.index.books,
+            coverSongsByBookID: covers
+        )
+    }
+
+    /// 兼容旧测试入口：按目录顺序读取有声书与本机播客条目，但严格受 `LibraryScale.maxMaterializedRows` 上限约束。
     static func catalogSpokenSongs(_ library: MusicLibrary) async -> [Song]? {
-        guard let books = await SpokenWordCatalogShelf.songs(.books, in: library),
-              let podcasts = await SpokenWordCatalogShelf.songs(.localPodcasts, in: library) else { return nil }
-        return books + podcasts
+        guard let reader = library.readableCatalogReader else { return nil }
+        do {
+            return try await reader.read { catalog in
+                let bookRows = try catalog.rowList(LibrarySongScope(kinds: [.spokenWord])).rowids
+                let books = try catalog.songs(rowids: bookRows.prefix(LibraryScale.maxMaterializedRows))
+                let remaining = max(0, LibraryScale.maxMaterializedRows - books.count)
+                guard remaining > 0 else { return books }
+                let podcastRows = try catalog.rowList(LibrarySongScope(kinds: [.podcast])).rowids
+                let podcasts = try catalog.songs(rowids: podcastRows.prefix(remaining))
+                return books + podcasts
+            }
+        } catch {
+            plog("🔎 spoken-word search from the catalog failed: \(error)")
+            return nil
+        }
+    }
+
+    /// 在后台线程按 id 从曲库目录解析搜索命中的艺人（关键词艺人 + 歌曲关联艺人 + 语义艺人），
+    /// 避免 `SearchView.body` 单帧多次主线程同步查 SQLite。
+    static func resolveMatchingArtists(
+        keywordArtists: [Artist],
+        songArtistIDs: [String],
+        semanticArtists: [Artist],
+        library: MusicLibrary
+    ) async -> [Artist] {
+        let keywordIDs = keywordArtists.map(\.id)
+        guard !keywordIDs.isEmpty || !songArtistIDs.isEmpty || !semanticArtists.isEmpty else {
+            return []
+        }
+        var orderedIDs: [String] = []
+        var seen = Set<String>()
+        orderedIDs.reserveCapacity(keywordIDs.count + songArtistIDs.count)
+        for id in keywordIDs where seen.insert(id).inserted {
+            orderedIDs.append(id)
+        }
+        for id in songArtistIDs where seen.insert(id).inserted {
+            orderedIDs.append(id)
+        }
+        let boundedIDs = orderedIDs.count > LibraryScale.maxMaterializedRows
+            ? Array(orderedIDs.prefix(LibraryScale.maxMaterializedRows))
+            : orderedIDs
+
+        var resolved: [Artist]
+        if let reader = library.readableCatalogReader {
+            do {
+                resolved = try await reader.read { catalog -> [Artist] in
+                    var found: [Artist] = []
+                    found.reserveCapacity(boundedIDs.count)
+                    for id in boundedIDs {
+                        if Task.isCancelled { return [] }
+                        if let artist = try catalog.visibleArtist(id: id) {
+                            found.append(artist)
+                        }
+                    }
+                    return found
+                }
+            } catch {
+                plog("🔎 Search matchingArtists catalog resolve failed: \(error.localizedDescription)")
+                resolved = keywordArtists
+            }
+        } else if library.catalogHost == nil, library.isReady {
+            resolved = boundedIDs.compactMap { library.visibleArtist(id: $0) }
+        } else {
+            resolved = keywordArtists
+        }
+        guard !Task.isCancelled else { return [] }
+        var finalSeen = Set(resolved.map(\.id))
+        for artist in semanticArtists where finalSeen.insert(artist.id).inserted {
+            resolved.append(artist)
+        }
+        return resolved
     }
 
     /// 分好的书按它缓存:不在内存里时跟着目录的归书修订号。

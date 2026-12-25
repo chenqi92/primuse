@@ -233,6 +233,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
         private var lastColumns: [MacSongsColumn] = []
         private var lastShowsHeader: Bool?
         private var lastSortOrder: LibrarySongSortOrder?
+        private var lastRatingSortOrder: MacSongRatingSortOrder?
         private var lastShowsRowNumbers: Bool?
         private var lastOrdinalWidth: CGFloat = 0
         private var lastCurrentSongID: String?
@@ -459,6 +460,8 @@ struct MacSongNativeTableView: NSViewRepresentable {
             }
 
             if structureChanged {
+                tableView.clearHoverForScroll()
+                tableView.focusedRow = nil
                 lastHoveredRow = nil
                 lastPreparedRange = 0..<0
                 tableView.reloadData()
@@ -507,6 +510,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
             let columnsChanged = lastColumns != activeColumns || lastIsCompact != config.isCompact
             let widthsOrOrderChanged = abs(lastOrdinalWidth - config.ordinalWidth) > 0.5
                 || lastSortOrder != config.sortOrder
+                || lastRatingSortOrder != config.ratingSortOrder
                 || lastShowsRowNumbers != config.showsRowNumbers
 
             guard columnsChanged || widthsOrOrderChanged else {
@@ -599,9 +603,11 @@ struct MacSongNativeTableView: NSViewRepresentable {
                     header.stringValue = column.title
                     header.columnAlignment = textAlignment(for: column)
                     header.showsDivider = !config.isCompact
-                    header.sortAscending = config.sortOrder.flatMap { order in
-                        column.sortCriterion == order.criterion ? order.isAscending : nil
-                    }
+                    header.sortAscending = column == .rating
+                        ? config.ratingSortOrder?.isAscending
+                        : (config.ratingSortOrder == nil
+                            ? config.sortOrder.flatMap { column.sortCriterion == $0.criterion ? $0.isAscending : nil }
+                            : nil)
                 }
             }
 
@@ -614,6 +620,7 @@ struct MacSongNativeTableView: NSViewRepresentable {
             tableView.headerView?.needsDisplay = true
             lastOrdinalWidth = config.ordinalWidth
             lastSortOrder = config.sortOrder
+            lastRatingSortOrder = config.ratingSortOrder
             return columnsChanged
         }
 
@@ -835,8 +842,10 @@ struct MacSongNativeTableView: NSViewRepresentable {
                 return cell
 
             case .rating:
+                let rating = MacSongRatingLookup.rating(for: song, in: config.library, cached: config.ratingsBySongID)
                 let cell = dequeueTextCell(in: tableView)
-                cell.configure(text: "—", font: Self.mono115Font, color: NSColor(PMColor.textFaint), alignment: .right)
+                cell.configure(text: MacSongRatingLookup.starText(for: rating), font: rating != nil ? Self.date11Font : Self.mono115Font,
+                               color: rating != nil ? .systemOrange : NSColor(PMColor.textFaint), alignment: .right)
                 return cell
 
             case .dateAdded:
@@ -888,10 +897,9 @@ struct MacSongNativeTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
-            guard !config.isCompact,
-                  let column = MacSongsColumn(rawValue: tableColumn.identifier.rawValue),
-                  let criterion = column.sortCriterion else { return }
-            config.onSort(criterion)
+            guard !config.isCompact, let column = MacSongsColumn(rawValue: tableColumn.identifier.rawValue) else { return }
+            if column == .rating { config.onSortByRating?(); return }
+            if let criterion = column.sortCriterion { config.onSort(criterion) }
         }
 
         // MARK: - Helpers

@@ -1173,6 +1173,7 @@ struct SongListView: View {
     @State private var folderIndexScopeToken = UUID()
     #if os(macOS)
     @State private var macViewMode: MacSongsViewMode = .list
+    @State private var macRatingSortOrder: MacSongRatingSortOrder? = nil
     @Environment(\.locale) private var locale
     @State private var tableLayout = MacSongTableLayout.makeLibrary()
     @State private var macScrollChrome = MacSongScrollChromeModel()
@@ -1502,7 +1503,7 @@ struct SongListView: View {
                 }
             }
             .background {
-                SongListCatalogSelectionObserver(selection: selection, catalogList: catalogList)
+                SongListCatalogSelectionObserver(selection: selection, catalogList: catalogList, isCatalogActive: showsCatalogList)
             }
             .onDisappear(perform: handleViewDisappear)
             #if os(iOS)
@@ -1577,15 +1578,7 @@ struct SongListView: View {
                     syncFolderSortFromCache(order: newOrder, follows: follows)
                 }
                 if sortOrder != folderCache.sortOrder { sortOrder = folderCache.sortOrder }
-                // 目录列表的多选 id 取好后,已选里不在列表上的去掉(同 `pruneSelection`)。
-                let selectionModel = selection
-                catalogList.selectionIDsDidLoad = { ids in
-                    guard selectionModel.isActive, !selectionModel.isEmpty else { return }
-                    selectionModel.prune(to: Set(ids))
-                }
-                // NavigationStack keeps this destination alive while another
-                // tab is selected. Reuse its existing order instead of
-                // sorting 10K songs again on every return.
+                catalogList.bindSelectionPruning(to: selection)
                 ensureSortedSnapshotIfNeeded()
                 if !publishReusableFolderIndex() {
                     scheduleFolderIndexRecompute()
@@ -1595,6 +1588,9 @@ struct SongListView: View {
                 }
                 handleLocationRequest(locationRequest)
             }
+            #if os(macOS)
+            .onChange(of: sortOrder) { _, _ in macRatingSortOrder = nil }
+            #endif
             .onChange(of: locationRequest) { _, request in
                 handleLocationRequest(request)
             }
@@ -1776,9 +1772,15 @@ struct SongListView: View {
         // 「已下载」只筛列表;整页的计数(空状态、来源筛选条)仍按整页。
         listScope.downloadedOnly = effectiveSongFilter == .downloaded
         var key = SongListCatalogList.Key(order: sortOrder.libraryOrder, scope: listScope, baseScope: base)
-        if sortOrder.criterion == .playCount {
+        #if os(macOS)
+        if let macRatingSortOrder {
+            key.ratingSort = MacSongRatingLookup.catalogRatingSort(in: library, order: macRatingSortOrder)
+        } else if sortOrder.criterion == .playCount {
             key.playCounts = LibrarySongPlayCounts(history: .shared)
         }
+        #else
+        if sortOrder.criterion == .playCount { key.playCounts = LibrarySongPlayCounts(history: .shared) }
+        #endif
         key.find = LibraryFindPolicy.query(projectionQuery)
         return key
     }
@@ -1894,13 +1896,16 @@ struct SongListView: View {
         }
     }
 
-    /// 目录列表上的动作要整份 id:按显示顺序取好再做(播放、加入队列、导出)。
     private func withCatalogSongIDs(_ body: @escaping @MainActor ([String]) -> Void) {
         Task { @MainActor in let ids = await catalogList.orderedSongIDs(); LibraryReadFailureNotice.deliver(ids, body) }
     }
 
     private func withCatalogSongIDs(in range: ClosedRange<Int>, _ body: @escaping @MainActor ([String]) -> Void) {
         Task { @MainActor in let ids = await catalogList.orderedSongIDs(in: range); LibraryReadFailureNotice.deliver(ids, body) }
+    }
+
+    private func withBoundedCatalogSelectionIDs(_ body: @escaping @MainActor ([String]) -> Void) {
+        Task { @MainActor in let ids = await catalogList.boundedSelectionSongIDs(); LibraryReadFailureNotice.deliver(ids, body) }
     }
 
     private var requiresDownloadedSongSnapshot: Bool {
@@ -2457,6 +2462,7 @@ struct SongListView: View {
         let columns = activeTableColumns
         let columnWidths = Dictionary(uniqueKeysWithValues: columns.map { ($0, columnWidth($0)) })
         let sourceLookup = columns.contains(.source) ? macSourceDisplayLookup() : [:]
+        let ratingsBySongID = (columns.contains(.rating) || macRatingSortOrder != nil) ? MacSongRatingLookup.ratingsByID(in: library) : [:]
         let locateRequest: MacSongNativeLocateRequest? = {
             guard let songID = request.songID, case .windowedRow(let offset, _) = request.target else { return nil }
             return MacSongNativeLocateRequest(requestID: request.requestID, songID: songID, rowIndex: offset)
@@ -2464,11 +2470,9 @@ struct SongListView: View {
         var visualHasher = Hasher()
         visualHasher.combine(library.playlistMembershipRevision); visualHasher.combine(LikeSymbolStyle.current)
         visualHasher.combine(PMColor.brand); visualHasher.combine(library.songReplacementToken)
-        visualHasher.combine(library.visibleSongCollectionRevision)
-        visualHasher.combine(PlayHistoryStore.shared.revision)
-        visualHasher.combine(sourceManager.offlineAudioSnapshotRevision)
-        visualHasher.combine(songPlays.revision)
-        visualHasher.combine(downloadedRevision)
+        visualHasher.combine(library.visibleSongCollectionRevision); visualHasher.combine(library.libraryReviewRevision)
+        visualHasher.combine(PlayHistoryStore.shared.revision); visualHasher.combine(sourceManager.offlineAudioSnapshotRevision)
+        visualHasher.combine(songPlays.revision); visualHasher.combine(downloadedRevision)
 
         return MacSongNativeTableConfig(
             rowCount: rowCount, rowRevision: rowRevision, loadedGeneration: loadedGeneration,
@@ -2478,7 +2482,9 @@ struct SongListView: View {
             sortOrder: sortOrder.libraryOrder, currentSongID: player.currentSong?.id,
             locatedSongID: songLocation.highlightedSongID, selectionIsActive: selection.isActive,
             selectionRevision: selection.isActive ? selection.selectionRevision : 0, locale: locale,
-            playCountsBySongID: songPlays.counts, isSongDownloaded: { downloadedIDs.contains($0) },
+            playCountsBySongID: songPlays.counts, ratingsBySongID: ratingsBySongID, ratingSortOrder: macRatingSortOrder,
+            onSortByRating: { macRatingSortOrder = macRatingSortOrder?.toggled ?? .descending },
+            isSongDownloaded: { downloadedIDs.contains($0) },
             sourceLookup: sourceLookup, resetKey: request.resetKey, locateRequest: locateRequest,
             chromeModel: macScrollChrome, tableLayout: tableLayout, library: library,
             sourceManager: sourceManager, selection: selection, songAt: songAt,
@@ -2486,6 +2492,7 @@ struct SongListView: View {
             resolveAllSongIDs: resolveAllSongIDs, resolveRangeSongIDs: resolveRangeSongIDs, onPrefetchRange: onPrefetchRange,
             onPlay: { playSong($0) },
             onSort: { criterion in
+                macRatingSortOrder = nil
                 if showsFolderBrowser { folderFollowsListSort = true }
                 sortOrder = sortOrder.selecting(criterion)
             },
@@ -2500,22 +2507,21 @@ struct SongListView: View {
 
     @ViewBuilder
     private func macFlatSongList(rows: [SongListRowIdentity], request: MacSongLocationScrollRequest) -> some View {
+        let displayRows = MacSongRatingLookup.sortedRowIdentities(rows, in: library, order: macRatingSortOrder)
+        let displayIDs = macRatingSortOrder != nil ? displayRows.map(\.id) : filteredSongIDs
+        let rowRev = macRatingSortOrder == nil ? listCache.rowOrderRevision : (listCache.rowOrderRevision &* 31 &+ library.libraryReviewRevision &+ (macRatingSortOrder == .ascending ? 1 : 2))
         if macViewMode == .list || macViewMode == .compact {
             let config = macNativeTableConfig(
-                rowCount: rows.count, rowRevision: listCache.rowOrderRevision, loadedGeneration: 0,
+                rowCount: displayRows.count, rowRevision: rowRev, loadedGeneration: 0,
                 request: request, downloadedIDs: downloadedSongIDs, downloadedRevision: UInt64(downloadedFilterRevision),
-                songAt: { rows.indices.contains($0) ? library.unobservedVisibleSong(id: rows[$0].id) : nil },
-                cachedSongAt: { rows.indices.contains($0) ? library.unobservedVisibleSong(id: rows[$0].id) : nil },
-                orderedSongIDs: { filteredSongIDs },
-                resolveAllSongIDs: { $0(filteredSongIDs) },
+                songAt: { displayRows.indices.contains($0) ? library.unobservedVisibleSong(id: displayRows[$0].id) : nil },
+                cachedSongAt: { displayRows.indices.contains($0) ? library.unobservedVisibleSong(id: displayRows[$0].id) : nil },
+                orderedSongIDs: { displayIDs }, resolveAllSongIDs: { $0(displayIDs) },
                 resolveRangeSongIDs: { range, done in
-                    let ids = filteredSongIDs
-                    guard !ids.isEmpty else { return }
-                    let lo = max(0, min(range.lowerBound, ids.count - 1))
-                    let hi = max(lo, min(range.upperBound, ids.count - 1))
-                    done(Array(ids[lo...hi]))
-                },
-                onPrefetchRange: { _ in }
+                    guard !displayIDs.isEmpty else { return }
+                    let lo = max(0, min(range.lowerBound, displayIDs.count - 1))
+                    done(Array(displayIDs[lo...max(lo, min(range.upperBound, displayIDs.count - 1))]))
+                }, onPrefetchRange: { _ in }
             )
             MacSongNativeTableSurface(config: config, chromeModel: macScrollChrome) {
                 macHeroChrome
@@ -2567,7 +2573,7 @@ struct SongListView: View {
                 downloadedIDs: catalogDownloadedSongIDs, downloadedRevision: catalogDownloadedSongIDsRevision,
                 songAt: { catalogList.song(at: $0) }, cachedSongAt: { catalogList.cachedSong(at: $0) },
                 orderedSongIDs: { selectableOrderedSongIDs },
-                resolveAllSongIDs: { withCatalogSongIDs($0) },
+                resolveAllSongIDs: { withBoundedCatalogSelectionIDs($0) },
                 resolveRangeSongIDs: { withCatalogSongIDs(in: $0, $1) },
                 onPrefetchRange: { catalogList.prefetch(visibleRange: $0) }
             )
@@ -3487,14 +3493,12 @@ struct SongListView: View {
     }
     #endif
 
-    /// 过滤条件变了或歌被删了之后，丢掉已经不在列表里的选中项 —— 否则批量
-    /// 操作会作用到用户此刻根本看不见的歌上。
     private func pruneSelection() {
         guard selection.isActive, !selection.isEmpty else { return }
         if showsCatalogList {
-            // 目录列表的 id 还没取好时不修剪(取好后 `selectionIDsDidLoad` 再修剪)。
-            guard let ids = catalogList.selectionIDs else { return }
-            selection.prune(to: Set(ids))
+            if let ids = catalogList.selectionIDs { selection.prune(to: Set(ids)); return }
+            let snapshot = selection.selectedIDs; let sel = selection; let catalog = catalogList
+            Task { @MainActor in if let kept = await catalog.existingSongIDs(among: snapshot) { sel.prune(to: kept) } }
             return
         }
         selection.prune(to: Set(batchOrderedSongIDs))
@@ -6084,32 +6088,6 @@ private struct SongSelectionActivationObserver: View {
 }
 
 // MARK: - Catalog-backed rows (P2a)
-
-/// 目录列表里定位查行号的身份:哪首、对哪一版行号。
-private struct SongListCatalogLocateKey: Equatable {
-    let songID: String?
-    let rowRevision: Int
-}
-
-private struct SongListCatalogLocatedRow: Equatable {
-    let key: SongListCatalogLocateKey
-    let position: Int
-}
-
-/// 多选开始 / 结束时让目录列表取 / 放这份列表的 id。零尺寸子视图,父视图不观察多选状态。
-private struct SongListCatalogSelectionObserver: View {
-    let selection: SongSelectionModel
-    let catalogList: SongListCatalogList
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-            .onChange(of: selection.isActive, initial: true) { _, isActive in
-                catalogList.setWantsSelectionIDs(isActive)
-            }
-    }
-}
 
 #if os(iOS)
 /// `IOSSongListContainer` 的目录版:行数、分节来自目录,行按位置从当前那一份按页取,

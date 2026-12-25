@@ -226,6 +226,16 @@ final class MacSongNativeTableNSView: NSTableView {
         }
     }
 
+    static func nextRowForDownArrow(previous: Int?, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return min(count - 1, max(0, (previous ?? -1) + 1))
+    }
+
+    static func nextRowForUpArrow(previous: Int?, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return min(count - 1, max(0, (previous ?? 1) - 1))
+    }
+
     override func keyDown(with event: NSEvent) {
         let count = numberOfRows
         guard count > 0 else { super.keyDown(with: event); return }
@@ -237,13 +247,13 @@ final class MacSongNativeTableNSView: NSTableView {
         switch event.keyCode {
         case 125: // Down arrow
             let previous = focusedRow
-            let next = min(count - 1, (previous ?? -1) + 1)
+            let next = Self.nextRowForDownArrow(previous: previous, count: count)
             focusedRow = next
             revealRowEnsuringUnobscured(next)
             onKeyNavigateRow?(previous, next, event.modifierFlags)
         case 126: // Up arrow
             let previous = focusedRow
-            let next = max(0, (previous ?? 1) - 1)
+            let next = Self.nextRowForUpArrow(previous: previous, count: count)
             focusedRow = next
             revealRowEnsuringUnobscured(next)
             onKeyNavigateRow?(previous, next, event.modifierFlags)

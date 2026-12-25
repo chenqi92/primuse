@@ -8,16 +8,18 @@ private final class MacHomeRefreshCoordinator {
     var debounceTask: Task<Void, Never>?
     /// 正在算的那一轮。算完才清空; 期间来的刷新请求不打断它, 等它放出结果后再补算。
     var computeTask: Task<Void, Never>?
+    /// 目录读取失败后的退避重读任务。
+    var retryTask: Task<Void, Never>?
     /// 上一次真正做完整库重算的时刻, 给资料库版本驱动的刷新做节流。
     var lastRefreshAt: Date?
-    let retry = CatalogRetryTimer()
 
     func cancelAll() {
-        retry.cancel()
         debounceTask?.cancel()
         computeTask?.cancel()
+        retryTask?.cancel()
         debounceTask = nil
         computeTask = nil
+        retryTask = nil
     }
 }
 
@@ -109,6 +111,8 @@ struct MacHomeView: View {
     final class Model {
         var snapshot = MacHomeDashboardSnapshot()
         var isPrepared = false
+        var catalogFailureCount = 0
+        var hasCatalogReadFailed = false
         @ObservationIgnored let spokenWordBooks = SpokenWordBooksModel()
         @ObservationIgnored let diagnostics = MacHomePerformanceDiagnostics()
         @ObservationIgnored var signature: DerivedSignature?
@@ -246,8 +250,14 @@ struct MacHomeView: View {
         }) {
             switch homePresentationState {
             case .loading:
-                homeLoadingSkeleton
-                    .pmAppearFade(.contentAppear)
+                if model.hasCatalogReadFailed {
+                    LibraryReadFailedView { retryCatalogSnapshot() }
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                        .pmAppearFade(.contentAppear)
+                } else {
+                    homeLoadingSkeleton
+                        .pmAppearFade(.contentAppear)
+                }
             case .content:
                 resolvedDashboardContent(hasContent: true)
             case .empty:
@@ -277,7 +287,13 @@ struct MacHomeView: View {
     private func resolvedDashboardContent(hasContent: Bool) -> some View {
         if let freeformScheme = HomeFreeformWorkspace.decode(homeFreeformRawValue).activeFreeformScheme {
             if freeformScheme.showsClassicHero {
-                heroOrAlbumPick
+                MacHomeHeroOrAlbumPick(
+                    showAlbumPick: showAlbumPick,
+                    hasContent: hasContent,
+                    onShuffleLibrary: { playLibrary(shuffled: true) }
+                ) {
+                    heroSection
+                }
             }
             HomeFreeformCanvasView(
                 scheme: freeformScheme,
@@ -299,13 +315,14 @@ struct MacHomeView: View {
         } else {
             // 每个区块自己淡入: 骨架换内容、推荐/电台这些异步算完才出现的区块都只动透明度。
             // 成对分支不做交叉淡入 —— 过渡期间新旧两块会同时占着这个 VStack 的位置。
-            heroOrAlbumPick
-            if showRadio,
-               player.isLiveRadio,
-               let currentStation = player.currentRadioStation {
-                radioNowPlayingStrip(currentStation)
-                    .pmAppearFade(.contentAppear)
+            MacHomeHeroOrAlbumPick(
+                showAlbumPick: showAlbumPick,
+                hasContent: hasContent,
+                onShuffleLibrary: { playLibrary(shuffled: true) }
+            ) {
+                heroSection
             }
+            MacHomeRadioNowPlayingStrip(showRadio: showRadio, onToggleRadio: toggleRadio)
             if !hasContent {
                 emptyState
                     .pmAppearFade(.contentAppear)
@@ -354,7 +371,7 @@ struct MacHomeView: View {
                     .pmAppearFade(.contentAppear)
             }
         case .recentlyAdded:
-            if hasContent, showRecentlyAdded, PlaybackSurfaceCountsModel.visibleAlbumCount(in: library) != 0 {
+            if hasContent, showRecentlyAdded, model.snapshot.albumCount > 0 {
                 recentlyAddedSection
                     .pmAppearFade(.contentAppear)
             }
@@ -766,10 +783,10 @@ struct MacHomeView: View {
         refreshDerivedFromCatalog(signature: signature, refresh: refresh, startedAt: startedAt)
     }
 
-    /// 从曲库目录读首页这几块(`MacHomeDashboardSnapshot.fromCatalog`);推荐先摆上一份(按 id 换成目录里的歌),再在目录建的特征表上
-    /// 算今天的(R2)。目录这会儿不可读时留着上一份,变回可读时重算;读失败时隔一会儿再读,不停在骨架上。
+    /// 从曲库目录读首页快照(`MacHomeDashboardSnapshot.fromCatalog`)，不物化整库数组；
+    /// 读失败时按 `MacHomeCatalogRetryPolicy.retryDelays` 退避重读，用尽后展示重试视图。
     private func refreshDerivedFromCatalog(signature: DerivedSignature, refresh: Int, startedAt: TimeInterval) {
-        let (diagnostics, startedCPU) = (model.diagnostics, CatalogRetry.cpuTime())
+        let diagnostics = model.diagnostics
         guard let reader = library.readableCatalogReader else {
             diagnostics.mark("refresh_skip", "refresh=\(refresh) reason=catalog_unreadable")
             diagnostics.refreshStage = "idle"
@@ -778,6 +795,8 @@ struct MacHomeView: View {
         let nonMusicSongIDs = library.nonMusicSongIDs
         let recentIDs = signature.recentSongIDs.filter { !nonMusicSongIDs.contains($0) }
         diagnostics.refreshStage = "catalog"
+        refreshCoordinator.retryTask?.cancel()
+        refreshCoordinator.retryTask = nil
         refreshCoordinator.computeTask = Task { @MainActor in
             var result: MacHomeDashboardSnapshot?
             do {
@@ -789,7 +808,17 @@ struct MacHomeView: View {
             if diagnostics.refreshSequence == refresh { diagnostics.refreshStage = "idle" }
             guard var snapshot = result else {
                 refreshCoordinator.computeTask = nil
-                refreshCoordinator.retry.failed(cost: CatalogRetry.cpuTime() - startedCPU) { refreshDerivedIfNeeded() }
+                model.catalogFailureCount += 1
+                if let delay = MacHomeCatalogRetryPolicy.nextRetryDelay(failureCount: model.catalogFailureCount) {
+                    model.hasCatalogReadFailed = false
+                    refreshCoordinator.retryTask = Task { @MainActor in
+                        try? await Task.sleep(for: delay)
+                        guard !Task.isCancelled else { return }
+                        refreshDerivedIfNeeded()
+                    }
+                } else {
+                    model.hasCatalogReadFailed = true
+                }
                 return
             }
             // 推荐先摆这次进程里上一份;一份都没有(这次启动没装模型)时取存着的上一次那组(UB)。
@@ -799,7 +828,8 @@ struct MacHomeView: View {
             }
             model.snapshot = snapshot
             model.isPrepared = true
-            refreshCoordinator.retry.succeeded()
+            model.catalogFailureCount = 0
+            model.hasCatalogReadFailed = false
             model.signature = signature
             model.recommendationSignature = signature
             diagnostics.mark("snapshot_ready", "refresh=\(refresh) source=catalog total_ms=\(MacHomePerformanceDiagnostics.ms(ProcessInfo.processInfo.systemUptime - startedAt))")
@@ -813,42 +843,15 @@ struct MacHomeView: View {
         }
     }
 
+    private func retryCatalogSnapshot() {
+        refreshCoordinator.retryTask?.cancel()
+        refreshCoordinator.retryTask = nil
+        model.catalogFailureCount = 0
+        model.hasCatalogReadFailed = false
+        refreshDerivedIfNeeded()
+    }
+
     // MARK: - Hero
-
-    /// 主卡:有情景推荐专辑时换成推荐(与 iPhone、电视首页同源),否则仍是曲库叙事。
-    @ViewBuilder
-    private var heroOrAlbumPick: some View {
-        let picks = AlbumRecommendationService.shared
-        if showAlbumPick, hasContent,
-           let pick = picks.currentPick,
-           let album = library.visibleAlbum(id: pick.albumID),
-           let moment = picks.moment {
-            MacHomeAlbumPickHero(
-                pick: pick,
-                album: album,
-                moment: moment,
-                canShowAnother: picks.canShowAnother,
-                onPlay: { playAlbumPick(pick.albumID) },
-                onPlayNext: { player.insertNextInQueue(picks.songsInTrackOrder(albumID: pick.albumID, library: library)) },
-                onAddToQueue: { player.appendToQueue(picks.songsInTrackOrder(albumID: pick.albumID, library: library)) },
-                onAnother: { pmWithAnimation(.contentAppear) { picks.showAnother() } },
-                onDismiss: { pmWithAnimation(.contentAppear) { picks.dismiss(albumID: pick.albumID) } },
-                onShuffleLibrary: { playLibrary(shuffled: true) }
-            )
-            .pmAppearFade(.contentAppear)
-        } else {
-            heroSection
-                .pmAppearFade(.contentAppear)
-        }
-    }
-
-    /// 整张播放:按碟号、轨号的原曲序排队,随机先关掉。
-    private func playAlbumPick(_ albumID: String) {
-        let songs = AlbumRecommendationService.shared.songsInTrackOrder(albumID: albumID, library: library).skippingDisliked(library.dislikedSongIDs)
-        guard !songs.isEmpty else { return }
-        player.shuffleEnabled = false
-        Task { await player.play(queue: songs, startingAt: 0, recentItem: .init(kind: .album, entityID: albumID)) }
-    }
 
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: Date())
@@ -961,80 +964,6 @@ struct MacHomeView: View {
                 }
                 Spacer(minLength: 0)
             }
-        }
-    }
-
-    /// Playing radio is contextual, so promote only the active station beneath
-    /// the hero instead of letting the complete station library dominate the
-    /// top of Home. The full shelf remains lower with the other recent content.
-    private func radioNowPlayingStrip(_ station: RadioStation) -> some View {
-        let isActive = player.isPlaying || player.isLoading
-
-        return HStack(spacing: PMSpace.m14) {
-            PMScrollingButton {
-                NotificationCenter.default.post(name: .primuseSelectRadio, object: nil)
-            } label: {
-                HStack(spacing: PMSpace.m14) {
-                    RadioStationArtworkContent(station: station, decodeSize: 54)
-                        .frame(width: 54, height: 54)
-                        .clipShape(RoundedRectangle(cornerRadius: PMRadius.m10, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(isActive ? Color.red : PMColor.textFaint)
-                                .frame(width: 6, height: 6)
-                            Text("radio_live")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(isActive ? PMColor.brand : PMColor.textMuted)
-                        }
-
-                        Text(station.name)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(PMColor.text)
-                            .lineLimit(1)
-
-                        Text(player.radioMetadataTitle ?? station.playbackSubtitle)
-                            .font(PMFont.caption)
-                            .foregroundStyle(PMColor.textMuted)
-                            .lineLimit(1)
-                    }
-                }
-                .contentShape(.rect)
-            }
-
-            Spacer(minLength: PMSpace.m)
-
-            PMScrollingButton {
-                NotificationCenter.default.post(name: .primuseSelectRadio, object: nil)
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(PMColor.textMuted)
-                    .frame(width: 30, height: 30)
-                    .background(PMColor.glassBtn, in: Circle())
-            }
-            .pmScrollingHelp(Text("home_section_view_all"))
-            .accessibilityLabel(Text("home_section_view_all"))
-
-            PMScrollingButton {
-                toggleRadio(station)
-            } label: {
-                Image(systemName: isActive ? "pause.fill" : "play.fill")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(PMColor.brand, in: Circle())
-            }
-            .pmScrollingHelp(Text(isActive ? "pause" : "play"))
-            .accessibilityLabel(Text(isActive ? "pause" : "play"))
-        }
-        .padding(PMSpace.m14)
-        .pmCard(cornerRadius: PMRadius.l14, overOpaqueBackground: true)
-        .overlay {
-            RoundedRectangle(cornerRadius: PMRadius.l14, style: .continuous)
-                .strokeBorder(PMColor.brand.opacity(0.35), lineWidth: 1)
         }
     }
 
