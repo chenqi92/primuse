@@ -202,6 +202,23 @@ public enum CoreAudioDirectOutputPolicy {
             || targetSampleRate > DirectPCMOutputSampleRatePolicy.maximumSampleRate
     }
 
+    /// Automatic negotiation of non-mixable Integer Mode (`kAudioFormatFlagIsNonMixable`,
+    /// required for bit-exact Integer Mode and Direct HAL DoP) is only permitted when
+    /// Exclusive Output (Hog Mode) is actively held on the target device.
+    public static func canNegotiateNonMixableFormat(
+        directHALEnabled: Bool,
+        isExclusiveOutputHeld: Bool
+    ) -> Bool {
+        directHALEnabled && isExclusiveOutputHeld
+    }
+
+    /// A DoP carrier rejection or start failure falls back to PCM for the current
+    /// DSD track only; it must not suppress Direct HAL for subsequent PCM tracks
+    /// (or for the current track's DSD-to-PCM fallback).
+    public static func shouldSuppressSessionOnFailure(isDSDCarrier: Bool) -> Bool {
+        !isDSDCarrier
+    }
+
     /// Whether Core Audio Direct HAL takes precedence over 64-bit EQ / ReplayGain
     /// on the active High-Fidelity route.
     ///

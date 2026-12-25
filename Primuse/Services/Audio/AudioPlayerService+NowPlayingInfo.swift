@@ -320,7 +320,7 @@ extension AudioPlayerService {
         let desired: MPNowPlayingPlaybackState = mixesWithOthers ? .stopped : state
         if mediaRemote.playbackState != desired { mediaRemote.playbackState = desired }
         #elseif os(macOS)
-        mediaRemote.playbackState = state
+        if mediaRemote.playbackState != state { mediaRemote.playbackState = state }
         #endif
     }
 
@@ -375,7 +375,11 @@ extension AudioPlayerService {
         NowPlayingTimelineRegistry.states[ObjectIdentifier(self)] = nil
         invalidateCachedNowPlayingInfo()
         lockScreenMotionArtworkPublisher.reset()
+        #if os(macOS)
+        if mediaRemote.nowPlayingInfo != nil { mediaRemote.nowPlayingInfo = nil }
+        #else
         mediaRemote.nowPlayingInfo = nil
+        #endif
         logCarPlayNowPlayingSnapshot(nil, event: "publish.clear")
         synchronizeSystemPlaybackState(.stopped)
     }

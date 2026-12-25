@@ -45,10 +45,10 @@ final class MacWidgetLyricsPublisher {
         let lyricsFileName: String?
     }
 
-    private let state: () -> State?
+    let state: () -> State?
     private let load: (Song) async -> [LyricLine]
-    private let enabled: () -> Bool
-    private let publish: (LyricsSnapshot?) -> Void
+    let enabled: () -> Bool
+    let publish: (LyricsSnapshot?) -> Void
     private let notificationCenter: NotificationCenter
     private var observers: [NSObjectProtocol] = []
     private var task: Task<Void, Never>?
@@ -56,6 +56,7 @@ final class MacWidgetLyricsPublisher {
     private var generation: UInt64 = 0
     private var hasCleared = false
     private var lastEnabled: Bool?
+    var lastPublishedSnapshot: LyricsSnapshot?
 
     init(
         state: @escaping () -> State?,
@@ -104,9 +105,7 @@ final class MacWidgetLyricsPublisher {
     }
 
     func stop() {
-        task?.cancel()
-        task = nil
-        generation &+= 1
+        task?.cancel(); task = nil; generation &+= 1; lastPublishedSnapshot = nil
         for observer in observers { notificationCenter.removeObserver(observer) }
         observers.removeAll()
     }
@@ -115,18 +114,14 @@ final class MacWidgetLyricsPublisher {
         let isEnabled = enabled()
         lastEnabled = isEnabled
         guard isEnabled, let song = state()?.song else {
-            generation &+= 1
-            task?.cancel()
-            task = nil
-            identity = nil
+            generation &+= 1; task?.cancel(); task = nil; identity = nil; lastPublishedSnapshot = nil
             if !hasCleared { publish(nil); hasCleared = true }
             return
         }
         let requested = Identity(songID: song.id, lyricsFileName: song.lyricsFileName)
         guard force || requested != identity else { return }
         if identity?.songID != requested.songID, !hasCleared {
-            publish(nil)
-            hasCleared = true
+            lastPublishedSnapshot = nil; publish(nil); hasCleared = true
         }
         identity = requested
         generation &+= 1
@@ -141,20 +136,22 @@ final class MacWidgetLyricsPublisher {
                   latest.song?.id == requested.songID,
                   latest.song?.lyricsFileName == requested.lyricsFileName else { return }
             guard !lines.isEmpty else {
-                self.identity = nil
+                self.identity = nil; self.lastPublishedSnapshot = nil
                 if !self.hasCleared { self.publish(nil); self.hasCleared = true }
                 return
             }
             let widgetLines = lines.map { WidgetLyricLine(time: $0.timestamp, text: $0.text) }
             let playback = PlaybackState.load()
-            self.publish(LyricsSnapshot(
+            let snapshot = LyricsSnapshot(
                 songID: song.id, title: song.title, artist: latest.artist,
                 coverImageName: playback?.currentSongID == song.id ? playback?.coverImageName : nil,
                 lines: widgetLines,
                 anchorIndex: WidgetLyricsPresentationPolicy.anchorIndex(for: latest.position, in: widgetLines),
                 playbackPosition: latest.position, isPlaying: latest.isPlaying,
                 writingDirection: LyricWritingDirectionPolicy.resolve(in: lines)
-            ))
+            )
+            self.lastPublishedSnapshot = snapshot
+            self.publish(snapshot)
             self.hasCleared = false
         }
     }
@@ -649,9 +646,8 @@ extension AudioPlayerService {
             listeningSpace: currentSong.map { listeningSpace(of: $0) },
             sequence: MacWidgetPlaybackPublisher.nextSequence()
         )
-        Task {
-            await MacWidgetPlaybackPublisher.shared.enqueue(request)
-        }
+        let lyricsPublisher = widgetLyricsPublisher
+        Task { await MacWidgetPlaybackPublisher.shared.enqueue(request, lyricsPublisher: lyricsPublisher) }
         return
         #else
         persistPlaybackSession(clearWhenEmpty: currentSong == nil)

@@ -328,7 +328,7 @@ final class AudioEngine {
     /// 跟随系统输出时，这一轮独占认定的设备。设备被独占后系统会把默认输出挪到
     /// 别的设备上，「系统默认」不能再当目标；图也要钉在这台设备上，不然会跟着跑。
     var exclusiveSessionDeviceID: AudioDeviceID?
-    private var systemDefaultOutputListener: AudioObjectPropertyListenerBlock?
+    @ObservationIgnored nonisolated(unsafe) var systemDefaultOutputListener: AudioObjectPropertyListenerBlock?
     /// 暂停、停下或换歌后多久放掉独占：换歌通常在这之内就重新出声，不必来回拿放。
     private static let exclusiveOutputIdleReleaseDelay: Duration = .seconds(2)
     #endif
@@ -506,6 +506,8 @@ final class AudioEngine {
         if let outputRouteObserver {
             NotificationCenter.default.removeObserver(outputRouteObserver)
         }
+        #elseif os(macOS)
+        if let listener = systemDefaultOutputListener { Self.removeSystemDefaultOutputListener(listener) }
         #endif
     }
 
@@ -778,10 +780,14 @@ extension AudioEngine {
               case .exclusive(let deviceName, _) = exclusiveOutputStatus,
               let deviceID = exclusiveOutputController.heldDeviceID,
               deviceID == hardwareOutputDeviceID else { return }
+        let allowNonMixable = preferNonMixable && CoreAudioDirectOutputPolicy.canNegotiateNonMixableFormat(
+            directHALEnabled: coreAudioDirectHALRequested && !coreAudioDirectSessionSuppressed,
+            isExclusiveOutputHeld: true
+        )
         let bitDepth = await exclusiveOutputController.matchPhysicalBitDepth(
             targetBitDepth,
             deviceID: deviceID,
-            preferNonMixable: preferNonMixable
+            preferNonMixable: allowNonMixable
         )
         guard case .exclusive = exclusiveOutputStatus,
               exclusiveOutputController.heldDeviceID == deviceID else { return }
@@ -794,14 +800,11 @@ extension AudioEngine {
         cancelExclusiveOutputIdleRelease()
         restoreCoreAudioDirectStateBeforeExclusiveRelease(restoringFormats: restoringFormats)
         exclusiveOutputController.release()
-        if restoringFormats, exclusiveSessionDeviceID != nil {
-            exclusiveSessionDeviceID = nil
+        if restoringFormats {
             stopObservingSystemDefaultOutput()
-            hardwareConfigurationRecoveryState.configurationChanged()
+            if exclusiveSessionDeviceID != nil { exclusiveSessionDeviceID = nil; hardwareConfigurationRecoveryState.configurationChanged() }
         }
-        if exclusiveOutputStatus != .inactive {
-            exclusiveOutputStatus = .inactive
-        }
+        if exclusiveOutputStatus != .inactive { exclusiveOutputStatus = .inactive }
     }
 
     /// 暂停、停下或换歌后不马上放：换歌一般在延时之内就重新出声。到点还没出声
@@ -844,14 +847,7 @@ extension AudioEngine {
 
     private func stopObservingSystemDefaultOutput() {
         guard let listener = systemDefaultOutputListener else { return }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectRemovePropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject), &address, .main, listener
-        )
+        Self.removeSystemDefaultOutputListener(listener)
         systemDefaultOutputListener = nil
     }
 

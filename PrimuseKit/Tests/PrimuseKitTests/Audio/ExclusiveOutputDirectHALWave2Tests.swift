@@ -248,4 +248,22 @@ struct ExclusiveOutputDirectHALWave2Tests {
         #expect(outDoPRight[1] == 0xFA69_6900)
     }
     #endif
+
+    @Test("Non-mixable negotiation requires Exclusive Output and DoP failures do not suppress session PCM")
+    func nonMixableExclusiveDependencyAndPerTrackDoPFailurePolicy() {
+        #expect(CoreAudioDirectOutputPolicy.canNegotiateNonMixableFormat(
+            directHALEnabled: true,
+            isExclusiveOutputHeld: true
+        ))
+        #expect(!CoreAudioDirectOutputPolicy.canNegotiateNonMixableFormat(
+            directHALEnabled: true,
+            isExclusiveOutputHeld: false
+        ))
+        #expect(!CoreAudioDirectOutputPolicy.canNegotiateNonMixableFormat(
+            directHALEnabled: false,
+            isExclusiveOutputHeld: true
+        ))
+        #expect(!CoreAudioDirectOutputPolicy.shouldSuppressSessionOnFailure(isDSDCarrier: true))
+        #expect(CoreAudioDirectOutputPolicy.shouldSuppressSessionOnFailure(isDSDCarrier: false))
+    }
 }

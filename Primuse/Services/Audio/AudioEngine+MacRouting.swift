@@ -1,5 +1,6 @@
 import AVFoundation
 #if os(macOS)
+import AppKit
 import CoreAudio
 #endif
 import Foundation
@@ -63,15 +64,50 @@ extension AudioEngine {
 
     /// 正独占的设备；跟随系统输出时还包括这一轮独占认定的设备(暂停后放掉了也算)。
     var exclusiveOutputDeviceID: AudioDeviceID? {
-        if let held = exclusiveOutputController.heldDeviceID, Self.deviceIsAlive(held) {
+        if let held = exclusiveOutputController.heldDeviceID, isOutputDeviceAlive(held) {
             return held
         }
         if followsSystemOutput,
            let session = exclusiveSessionDeviceID,
-           Self.deviceIsAlive(session) {
+           isOutputDeviceAlive(session) {
             return session
         }
         return nil
+    }
+
+    func isOutputDeviceAlive(_ deviceID: AudioDeviceID) -> Bool {
+        macOutputRoutingOverride?.deviceIsAlive(deviceID) ?? Self.deviceIsAlive(deviceID)
+    }
+
+    nonisolated static func removeSystemDefaultOutputListener(
+        _ listener: @escaping AudioObjectPropertyListenerBlock
+    ) {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectRemovePropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject), &address, .main, listener
+        )
+    }
+
+    var macRemoteCommandRouteFields: [String] {
+        let outputLabel: String
+        if usesAirPlaySampleBufferBackend {
+            outputLabel = selectedOutputDeviceUID ?? "airplay"
+        } else if let deviceID = effectiveOutputDeviceID {
+            let uid = macOutputRoutingOverride?.deviceUID(deviceID)
+                ?? AudioOutputDeviceManager.deviceUID(for: deviceID)
+            outputLabel = uid.map { "\($0)#\(deviceID)" } ?? "device#\(deviceID)"
+        } else {
+            outputLabel = followsSystemOutput ? "system" : (selectedOutputDeviceUID ?? "none")
+        }
+        return [
+            "app=\(NSApp?.isActive == true ? "active" : "inactive")",
+            "output=\(outputLabel)",
+            "directHAL=\(isDirectHALActive)",
+        ]
     }
 
     var isTargetOutputRouteAirPlay: Bool {
@@ -274,6 +310,12 @@ extension AudioEngine {
 
     /// HAL 可能在拔插时临时回退，偏好与正在运行的图必须重新对齐。
     func refreshOutputRouting() {
+        let heldDisconnected = exclusiveOutputController.heldDeviceID.map { !isOutputDeviceAlive($0) } == true
+        let sessionDisconnected = exclusiveSessionDeviceID.map { !isOutputDeviceAlive($0) } == true
+        if heldDisconnected || sessionDisconnected {
+            releaseExclusiveOutput(restoringFormats: true)
+            exclusiveSessionDeviceID = nil
+        }
         refreshObservedOutputSampleRate(event: "routingRefresh")
         guard (engine != nil || usesCoreAudioDirectBackend), let deviceID = hardwareOutputDeviceID,
               currentOutputDeviceID != deviceID else { return }

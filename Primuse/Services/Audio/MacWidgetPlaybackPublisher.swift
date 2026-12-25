@@ -1,8 +1,28 @@
 #if os(macOS)
+import AppKit
 import CryptoKit
 import Foundation
 import PrimuseKit
 import WidgetKit
+
+extension MacWidgetLyricsPublisher {
+    /// Reconciles `LyricsSnapshot.coverImageName` when `MacWidgetPlaybackPublisher`
+    /// finishes writing `PlaybackState` + cover art after lyrics already published
+    /// with a stale or `nil` cover name (`AUD-P2-6`).
+    func synchronizeCoverImageName(_ coverImageName: String?, forSongID songID: String?) {
+        guard enabled(), let songID, state()?.song?.id == songID else { return }
+        if var snapshot = lastPublishedSnapshot, snapshot.songID == songID {
+            guard snapshot.coverImageName != coverImageName else { return }
+            snapshot.coverImageName = coverImageName
+            lastPublishedSnapshot = snapshot
+            publish(snapshot)
+        } else if let disk = LyricsSnapshot.load(),
+                  disk.songID == songID,
+                  disk.coverImageName != coverImageName {
+            refresh(force: true)
+        }
+    }
+}
 
 /// Immutable snapshot handed off by `AudioPlayerService` off-main to App Group widget storage.
 struct MacWidgetPlaybackPublishRequest: Sendable {
@@ -32,7 +52,9 @@ struct MacWidgetPlaybackPublishRequest: Sendable {
 /// remains responsive and the pending memory footprint stays bounded to one
 /// snapshot.
 actor MacWidgetPlaybackPublisher {
-    static let shared = MacWidgetPlaybackPublisher()
+    static let shared = MacWidgetPlaybackPublisher(
+        hasInstalledWidgets: { await MacWidgetPlaybackPublisher.queryHasInstalledWidgets() }
+    )
 
     enum DisabledClearState: Equatable, Sendable {
         case nowPlayingOnly(clearedRecentAlbums: Bool)
@@ -55,6 +77,8 @@ actor MacWidgetPlaybackPublisher {
         var clearSharedCovers: @Sendable () -> Bool
         var reloadAllTimelines: @Sendable () -> Void
         var logReceipts: @Sendable () -> Void
+        var prefersFullBleedArtwork: @Sendable () -> Bool = { false }
+        var publishFullBleedArtworkStyle: @Sendable (Bool) -> Bool = { _ in false }
 
         static let live = PublicationDependencies(
             syncEnabled: { WidgetSettings.syncEnabled() },
@@ -82,7 +106,15 @@ actor MacWidgetPlaybackPublisher {
             clearSharedAlbumCovers: { MacWidgetPlaybackPublisher.clearSharedAlbumCovers() },
             clearSharedCovers: { MacWidgetPlaybackPublisher.clearSharedCovers() },
             reloadAllTimelines: { WidgetCenter.shared.reloadAllTimelines() },
-            logReceipts: { WidgetRenderDiagnostics.logReceipts() }
+            logReceipts: { WidgetRenderDiagnostics.logReceipts() },
+            prefersFullBleedArtwork: {
+                PlayerAppearancePreferences.artworkStyle(
+                    rawValue: UserDefaults.standard.string(forKey: PlayerAppearancePreferences.artworkStyleKey) ?? ""
+                ).bleeds
+            },
+            publishFullBleedArtworkStyle: { fullBleed in
+                WidgetPlayerArtworkStyleStore.publish(fullBleed: fullBleed)
+            }
         )
     }
 
@@ -92,6 +124,7 @@ actor MacWidgetPlaybackPublisher {
         let albumCoverContents: [String: String]
         var appleMusicArtwork: Data? = nil
         var disabledClearState: DisabledClearState? = nil
+        var hasInstalledWidgets: Bool = true
     }
 
     struct PublicationResult: Sendable {
@@ -100,6 +133,7 @@ actor MacWidgetPlaybackPublisher {
         let albumCoverContents: [String: String]
         var needsAppleMusicArtwork = false
         var disabledClearState: DisabledClearState? = nil
+        var publishedCoverImageName: String? = nil
     }
 
     private var pending: MacWidgetPlaybackPublishRequest?
@@ -119,8 +153,11 @@ actor MacWidgetPlaybackPublisher {
     /// 同 iOS 的 `widgetAlbumCoverContents`。
     private var albumCoverContents: [String: String] = [:]
     private var disabledClearState: DisabledClearState?
+    private var cachedInstalledWidgets: (value: Bool, checkedAt: Date)?
+    private weak var lyricsPublisher: MacWidgetLyricsPublisher?
     private let publication: @Sendable (MacWidgetPlaybackPublishRequest, PublicationContext) -> PublicationResult
     private let loadArtwork: @Sendable (Song) async -> Data?
+    private let hasInstalledWidgetsProvider: (@Sendable () async -> Bool)?
 
     init(
         publication: @escaping @Sendable (MacWidgetPlaybackPublishRequest, PublicationContext) -> PublicationResult = {
@@ -128,15 +165,34 @@ actor MacWidgetPlaybackPublisher {
         },
         loadArtwork: @escaping @Sendable (Song) async -> Data? = { song in
             await MacWidgetPlaybackPublisher.appleMusicArtworkData(for: song)
-        }
+        },
+        hasInstalledWidgets: (@Sendable () async -> Bool)? = nil
     ) {
         self.publication = publication
         self.loadArtwork = loadArtwork
+        self.hasInstalledWidgetsProvider = hasInstalledWidgets
+    }
+
+    nonisolated static func queryHasInstalledWidgets() async -> Bool {
+        guard let configurations = try? await WidgetCenter.shared.currentConfigurations() else {
+            return true
+        }
+        return !configurations.isEmpty
     }
 
     @MainActor
-    private static func appleMusicArtworkData(for song: Song) async -> Data? {
-        await AppleMusicSongArtwork.image(for: song, pixelSize: 600, mirrorsIntoSongCache: false)?.tiffRepresentation
+    static func appleMusicArtworkData(for song: Song) async -> Data? {
+        guard let image = await AppleMusicSongArtwork.image(for: song, pixelSize: 600, mirrorsIntoSongCache: false) else {
+            return nil
+        }
+        return compressedJPEGData(from: image)
+    }
+
+    nonisolated static func compressedJPEGData(from image: NSImage, quality: Double = 0.85) -> Data? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        return PlayerBackdropImaging.jpegData(cgImage, quality: quality)
     }
 
     @MainActor private static var sequenceCounter: UInt64 = 0
@@ -149,7 +205,13 @@ actor MacWidgetPlaybackPublisher {
         return sequenceCounter
     }
 
-    func enqueue(_ request: MacWidgetPlaybackPublishRequest) {
+    func enqueue(
+        _ request: MacWidgetPlaybackPublishRequest,
+        lyricsPublisher: MacWidgetLyricsPublisher? = nil
+    ) {
+        if let lyricsPublisher {
+            self.lyricsPublisher = lyricsPublisher
+        }
         guard WidgetCoverPublishPolicy.accepts(sequence: request.sequence, after: latestRequest?.sequence) else {
             pdiag("[WidgetCover] drop stale request seq=\(request.sequence) latest=\(latestRequest?.sequence ?? 0)")
             return
@@ -165,6 +227,7 @@ actor MacWidgetPlaybackPublisher {
             appleMusicArtwork = nil
             nextArtworkAttempt = .distantPast
             artworkFailures = 0
+            cachedInstalledWidgets = nil
         }
         latestRequest = request
         pending = request
@@ -174,15 +237,28 @@ actor MacWidgetPlaybackPublisher {
         }
     }
 
+    private func resolveHasInstalledWidgets() async -> Bool {
+        guard let provider = hasInstalledWidgetsProvider else { return true }
+        let now = Date()
+        if let cached = cachedInstalledWidgets, now.timeIntervalSince(cached.checkedAt) < 15 {
+            return cached.value
+        }
+        let installed = await provider()
+        cachedInstalledWidgets = (installed, now)
+        return installed
+    }
+
     private func drain() async {
         while let request = pending {
             pending = nil
+            let hasWidgets = await resolveHasInstalledWidgets()
             let context = PublicationContext(
                 lastCoverKey: lastCoverKey,
                 lastTimelineSignature: lastTimelineSignature,
                 albumCoverContents: albumCoverContents,
                 appleMusicArtwork: appleMusicArtwork,
-                disabledClearState: disabledClearState
+                disabledClearState: disabledClearState,
+                hasInstalledWidgets: hasWidgets
             )
             let publication = self.publication
             let result = await Task.detached(priority: .utility) {
@@ -192,7 +268,13 @@ actor MacWidgetPlaybackPublisher {
             lastTimelineSignature = result.lastTimelineSignature
             albumCoverContents = result.albumCoverContents
             disabledClearState = result.disabledClearState
-            if result.needsAppleMusicArtwork, pending == nil,
+            if let songID = request.currentSong?.id, let lyricsPublisher {
+                let resolvedCover = result.publishedCoverImageName
+                await MainActor.run {
+                    lyricsPublisher.synchronizeCoverImageName(resolvedCover, forSongID: songID)
+                }
+            }
+            if hasWidgets, result.needsAppleMusicArtwork, pending == nil,
                artworkTask == nil, appleMusicArtwork == nil,
                WidgetCoverPublishPolicy.retryDelay(afterFailures: artworkFailures) != nil,
                Date().timeIntervalSinceReferenceDate >= nextArtworkAttempt.timeIntervalSinceReferenceDate,
@@ -309,6 +391,9 @@ actor MacWidgetPlaybackPublisher {
         }
 
         let scope = dependencies.sharedDataScope()
+        let fullBleedArtwork = dependencies.prefersFullBleedArtwork()
+        let artworkStyleChanged = dependencies.publishFullBleedArtworkStyle(fullBleedArtwork)
+        let coverPixelSize = fullBleedArtwork ? 600 : 300
         let recentAlbumsEnabled = scope.includesCover
             && dependencies.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
         var coverName: String?
@@ -326,6 +411,10 @@ actor MacWidgetPlaybackPublisher {
             if dependencies.clearRecentAlbums() {
                 recentAlbumsChanged = true
             }
+        } else if !context.hasInstalledWidgets {
+            // Skip ImageIO cover encoding and network artwork lookups while zero widgets are installed.
+            nextCoverKey = nil
+            coverName = nil
         } else if let song = request.currentSong {
             let sharedCoverName = "widget_cover.png"
             // 有声内容在小组件里画成书封（整张封面垫模糊底），和 iOS 同一个判断。
@@ -336,12 +425,12 @@ actor MacWidgetPlaybackPublisher {
                 songID: song.id,
                 keepsWholeCover: keepsWholeCover,
                 coverContent: coverContent
-            )
+            ) + "\u{1F}\(coverPixelSize)"
             let needsRefresh = coverKey != context.lastCoverKey
                 || !dependencies.sharedCoverExists(sharedCoverName)
 
             if needsRefresh {
-                if dependencies.writeCover(song, sharedCoverName, 300, keepsWholeCover, context.appleMusicArtwork) {
+                if dependencies.writeCover(song, sharedCoverName, coverPixelSize, keepsWholeCover, context.appleMusicArtwork) {
                     coverName = sharedCoverName
                     nextCoverKey = coverKey
                 } else {
@@ -349,7 +438,7 @@ actor MacWidgetPlaybackPublisher {
                     nextCoverKey = nil
                     needsAppleMusicArtwork = song.sourceID == AppleMusicLibraryService.systemSourceID
                 }
-                pdiag("[WidgetCover] write song=\(song.id) content=\(coverContent ?? "-") ok=\(nextCoverKey != nil) appleMusic=\(context.appleMusicArtwork != nil)")
+                pdiag("[WidgetCover] write song=\(song.id) size=\(coverPixelSize) content=\(coverContent ?? "-") ok=\(nextCoverKey != nil) appleMusic=\(context.appleMusicArtwork != nil)")
 
                 if recentAlbumsEnabled,
                    let albumEntry = makeRecentAlbumEntry(
@@ -411,17 +500,19 @@ actor MacWidgetPlaybackPublisher {
         _ = dependencies.savePlaybackState(state)
 
         let signature = AudioPlayerService.widgetTimelineSignature(for: state) + "|" + (nextCoverKey ?? "")
-        if recentAlbumsChanged || signature != context.lastTimelineSignature {
+        if context.hasInstalledWidgets,
+           (recentAlbumsChanged || artworkStyleChanged || signature != context.lastTimelineSignature) {
             dependencies.reloadAllTimelines()
             pdiag("[WidgetCover] reload seq=\(request.sequence) song=\(request.currentSong?.id ?? "-") cover=\(coverName ?? "-") playing=\(request.isPlaying)")
         }
         dependencies.logReceipts()
         return PublicationResult(
             lastCoverKey: nextCoverKey,
-            lastTimelineSignature: signature,
+            lastTimelineSignature: context.hasInstalledWidgets ? signature : context.lastTimelineSignature,
             albumCoverContents: albumCoverContents,
             needsAppleMusicArtwork: needsAppleMusicArtwork,
-            disabledClearState: nil
+            disabledClearState: nil,
+            publishedCoverImageName: coverName
         )
     }
 
@@ -454,12 +545,11 @@ actor MacWidgetPlaybackPublisher {
         }
     }
 
-    /// ImageIO/CoreGraphics are safe for background thumbnail work; using
-    /// NSImage drawing here would bring AppKit's main-thread assumptions back
-    /// into the detached publisher.
-    private nonisolated static func squareJPEG(from data: Data, size: Int, keepsWholeCover: Bool) -> Data? {
+    /// ImageIO/CoreGraphics are safe for background thumbnail work; route through
+    /// `WidgetPlaybackCoverCache` so repeated publishes reuse prewarmed JPEGs.
+    nonisolated static func squareJPEG(from data: Data, size: Int, keepsWholeCover: Bool) -> Data? {
         guard !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else { return nil }
-        return WidgetBookCoverRenderer.squareJPEG(
+        return WidgetPlaybackCoverCache.shared.jpeg(
             from: data,
             pixelSize: size,
             keepsWholeCover: keepsWholeCover
