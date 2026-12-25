@@ -34,11 +34,64 @@ struct MacWidgetPlaybackPublishRequest: Sendable {
 actor MacWidgetPlaybackPublisher {
     static let shared = MacWidgetPlaybackPublisher()
 
+    enum DisabledClearState: Equatable, Sendable {
+        case nowPlayingOnly(clearedRecentAlbums: Bool)
+        case syncDisabled
+    }
+
+    struct PublicationDependencies: Sendable {
+        var syncEnabled: @Sendable () -> Bool
+        var widgetEnabled: @Sendable (String) -> Bool
+        var sharedDataScope: @Sendable () -> WidgetSharedDataScope
+        var hasStoredPlaybackState: @Sendable () -> Bool
+        var clearPlaybackState: @Sendable () -> Void
+        var savePlaybackState: @Sendable (PlaybackState) -> Bool
+        var recordRecentAlbum: @Sendable (RecentAlbumEntry) -> Bool
+        var clearRecentAlbums: @Sendable () -> Bool
+        var sharedCoverExists: @Sendable (String) -> Bool
+        var writeCover: @Sendable (Song, String, Int, Bool, Data?) -> Bool
+        var removeSharedCover: @Sendable (String) -> Bool
+        var clearSharedAlbumCovers: @Sendable () -> Bool
+        var clearSharedCovers: @Sendable () -> Bool
+        var reloadAllTimelines: @Sendable () -> Void
+        var logReceipts: @Sendable () -> Void
+
+        static let live = PublicationDependencies(
+            syncEnabled: { WidgetSettings.syncEnabled() },
+            widgetEnabled: { WidgetSettings.widgetEnabled($0) },
+            sharedDataScope: { WidgetSettings.sharedDataScope() },
+            hasStoredPlaybackState: {
+                UserDefaults(suiteName: PrimuseConstants.appGroupIdentifier)?
+                    .object(forKey: PrimuseConstants.playbackStateKey) != nil
+            },
+            clearPlaybackState: { PlaybackState.clear() },
+            savePlaybackState: { $0.save() },
+            recordRecentAlbum: { RecentAlbumsStore.record($0) },
+            clearRecentAlbums: { RecentAlbumsStore.clear() },
+            sharedCoverExists: { MacWidgetPlaybackPublisher.sharedCoverExists(named: $0) },
+            writeCover: { song, fileName, size, keepsWholeCover, fallbackData in
+                MacWidgetPlaybackPublisher.writeCover(
+                    song: song,
+                    fileName: fileName,
+                    size: size,
+                    keepsWholeCover: keepsWholeCover,
+                    fallbackData: fallbackData
+                )
+            },
+            removeSharedCover: { MacWidgetPlaybackPublisher.removeSharedCover(named: $0) },
+            clearSharedAlbumCovers: { MacWidgetPlaybackPublisher.clearSharedAlbumCovers() },
+            clearSharedCovers: { MacWidgetPlaybackPublisher.clearSharedCovers() },
+            reloadAllTimelines: { WidgetCenter.shared.reloadAllTimelines() },
+            logReceipts: { WidgetRenderDiagnostics.logReceipts() }
+        )
+    }
+
     struct PublicationContext: Sendable {
         let lastCoverKey: String?
         let lastTimelineSignature: String?
         let albumCoverContents: [String: String]
         var appleMusicArtwork: Data? = nil
+        var disabledClearState: DisabledClearState? = nil
     }
 
     struct PublicationResult: Sendable {
@@ -46,6 +99,7 @@ actor MacWidgetPlaybackPublisher {
         let lastTimelineSignature: String?
         let albumCoverContents: [String: String]
         var needsAppleMusicArtwork = false
+        var disabledClearState: DisabledClearState? = nil
     }
 
     private var pending: MacWidgetPlaybackPublishRequest?
@@ -64,6 +118,7 @@ actor MacWidgetPlaybackPublisher {
     private var lastTimelineSignature: String?
     /// 同 iOS 的 `widgetAlbumCoverContents`。
     private var albumCoverContents: [String: String] = [:]
+    private var disabledClearState: DisabledClearState?
     private let publication: @Sendable (MacWidgetPlaybackPublishRequest, PublicationContext) -> PublicationResult
     private let loadArtwork: @Sendable (Song) async -> Data?
 
@@ -126,7 +181,8 @@ actor MacWidgetPlaybackPublisher {
                 lastCoverKey: lastCoverKey,
                 lastTimelineSignature: lastTimelineSignature,
                 albumCoverContents: albumCoverContents,
-                appleMusicArtwork: appleMusicArtwork
+                appleMusicArtwork: appleMusicArtwork,
+                disabledClearState: disabledClearState
             )
             let publication = self.publication
             let result = await Task.detached(priority: .utility) {
@@ -135,6 +191,7 @@ actor MacWidgetPlaybackPublisher {
             lastCoverKey = result.lastCoverKey
             lastTimelineSignature = result.lastTimelineSignature
             albumCoverContents = result.albumCoverContents
+            disabledClearState = result.disabledClearState
             if result.needsAppleMusicArtwork, pending == nil,
                artworkTask == nil, appleMusicArtwork == nil,
                WidgetCoverPublishPolicy.retryDelay(afterFailures: artworkFailures) != nil,
@@ -199,22 +256,61 @@ actor MacWidgetPlaybackPublisher {
 
     nonisolated static func publish(
         _ request: MacWidgetPlaybackPublishRequest,
-        context: PublicationContext
+        context: PublicationContext,
+        dependencies: PublicationDependencies = .live
     ) -> PublicationResult {
-        guard WidgetSettings.syncEnabled(),
-              WidgetSettings.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey) else {
-            PlaybackState.clear()
-            WidgetCenter.shared.reloadAllTimelines()
+        let syncEnabled = dependencies.syncEnabled()
+        let nowPlayingEnabled = dependencies.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey)
+        guard syncEnabled, nowPlayingEnabled else {
+            let recentAlbumsEnabled = syncEnabled
+                && dependencies.sharedDataScope().includesCover
+                && dependencies.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
+            let targetState: DisabledClearState = syncEnabled
+                ? .nowPlayingOnly(clearedRecentAlbums: !recentAlbumsEnabled)
+                : .syncDisabled
+            let remainingAlbumCovers = (!syncEnabled || !recentAlbumsEnabled) ? [:] : context.albumCoverContents
+            if context.disabledClearState == targetState {
+                return PublicationResult(
+                    lastCoverKey: nil,
+                    lastTimelineSignature: nil,
+                    albumCoverContents: remainingAlbumCovers,
+                    disabledClearState: targetState
+                )
+            }
+            let hadPlaybackState = dependencies.hasStoredPlaybackState()
+            if hadPlaybackState {
+                dependencies.clearPlaybackState()
+            }
+            var didChange = hadPlaybackState
+                || context.lastTimelineSignature != nil
+                || context.lastCoverKey != nil
+            if !syncEnabled {
+                let coversRemoved = dependencies.clearSharedCovers()
+                let recentCleared = dependencies.clearRecentAlbums()
+                didChange = didChange || coversRemoved || recentCleared
+            } else {
+                let mainCoverRemoved = dependencies.removeSharedCover("widget_cover.png")
+                didChange = didChange || mainCoverRemoved
+                if !recentAlbumsEnabled {
+                    let albumCoversRemoved = dependencies.clearSharedAlbumCovers()
+                    let recentCleared = dependencies.clearRecentAlbums()
+                    didChange = didChange || albumCoversRemoved || recentCleared
+                }
+            }
+            if didChange {
+                dependencies.reloadAllTimelines()
+            }
             return PublicationResult(
                 lastCoverKey: nil,
                 lastTimelineSignature: nil,
-                albumCoverContents: context.albumCoverContents
+                albumCoverContents: remainingAlbumCovers,
+                disabledClearState: targetState
             )
         }
 
-        let scope = WidgetSettings.sharedDataScope()
+        let scope = dependencies.sharedDataScope()
         let recentAlbumsEnabled = scope.includesCover
-            && WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
+            && dependencies.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
         var coverName: String?
         var recentAlbumsChanged = false
         var nextCoverKey = context.lastCoverKey
@@ -222,11 +318,12 @@ actor MacWidgetPlaybackPublisher {
         var needsAppleMusicArtwork = false
 
         if !scope.includesCover {
-            clearSharedCovers()
+            if context.lastCoverKey != nil || !albumCoverContents.isEmpty || context.lastTimelineSignature == nil {
+                _ = dependencies.clearSharedCovers()
+            }
             nextCoverKey = nil
-            if WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey),
-               !RecentAlbumsStore.load().isEmpty {
-                RecentAlbumsStore.clear()
+            albumCoverContents = [:]
+            if dependencies.clearRecentAlbums() {
                 recentAlbumsChanged = true
             }
         } else if let song = request.currentSong {
@@ -241,15 +338,14 @@ actor MacWidgetPlaybackPublisher {
                 coverContent: coverContent
             )
             let needsRefresh = coverKey != context.lastCoverKey
-                || !sharedCoverExists(named: sharedCoverName)
+                || !dependencies.sharedCoverExists(sharedCoverName)
 
             if needsRefresh {
-                if writeCover(song: song, fileName: sharedCoverName, keepsWholeCover: keepsWholeCover,
-                              fallbackData: context.appleMusicArtwork) {
+                if dependencies.writeCover(song, sharedCoverName, 300, keepsWholeCover, context.appleMusicArtwork) {
                     coverName = sharedCoverName
                     nextCoverKey = coverKey
                 } else {
-                    removeSharedCover(named: sharedCoverName)
+                    _ = dependencies.removeSharedCover(sharedCoverName)
                     nextCoverKey = nil
                     needsAppleMusicArtwork = song.sourceID == AppleMusicLibraryService.systemSourceID
                 }
@@ -262,25 +358,27 @@ actor MacWidgetPlaybackPublisher {
                     listeningSpace: request.listeningSpace
                    ) {
                     if let albumCoverName = albumEntry.coverImageName,
-                       !sharedCoverExists(named: albumCoverName)
+                       !dependencies.sharedCoverExists(albumCoverName)
                         || albumCoverContents[albumEntry.id] != coverContent,
-                       writeCover(song: song, fileName: albumCoverName, size: 200,
-                                  fallbackData: context.appleMusicArtwork) {
+                       dependencies.writeCover(song, albumCoverName, 200, false, context.appleMusicArtwork) {
                         albumCoverContents[albumEntry.id] = coverContent
                     }
-                    RecentAlbumsStore.record(albumEntry)
-                    recentAlbumsChanged = true
+                    if dependencies.recordRecentAlbum(albumEntry) {
+                        recentAlbumsChanged = true
+                    }
                 }
             } else {
                 coverName = sharedCoverName
             }
 
-            if !recentAlbumsEnabled {
-                RecentAlbumsStore.clear()
+            if !recentAlbumsEnabled, dependencies.clearRecentAlbums() {
                 recentAlbumsChanged = true
             }
         } else {
             nextCoverKey = nil
+            if !recentAlbumsEnabled, dependencies.clearRecentAlbums() {
+                recentAlbumsChanged = true
+            }
         }
 
         let state = PlaybackState(
@@ -310,19 +408,20 @@ actor MacWidgetPlaybackPublisher {
                 return info
             }
         )
-        state.save()
+        _ = dependencies.savePlaybackState(state)
 
         let signature = AudioPlayerService.widgetTimelineSignature(for: state) + "|" + (nextCoverKey ?? "")
         if recentAlbumsChanged || signature != context.lastTimelineSignature {
-            WidgetCenter.shared.reloadAllTimelines()
+            dependencies.reloadAllTimelines()
             pdiag("[WidgetCover] reload seq=\(request.sequence) song=\(request.currentSong?.id ?? "-") cover=\(coverName ?? "-") playing=\(request.isPlaying)")
         }
-        WidgetRenderDiagnostics.logReceipts()
+        dependencies.logReceipts()
         return PublicationResult(
             lastCoverKey: nextCoverKey,
             lastTimelineSignature: signature,
             albumCoverContents: albumCoverContents,
-            needsAppleMusicArtwork: needsAppleMusicArtwork
+            needsAppleMusicArtwork: needsAppleMusicArtwork,
+            disabledClearState: nil
         )
     }
 
@@ -376,26 +475,40 @@ actor MacWidgetPlaybackPublisher {
         )
     }
 
-    private nonisolated static func removeSharedCover(named fileName: String) {
+    @discardableResult
+    private nonisolated static func removeSharedCover(named fileName: String) -> Bool {
         guard let containerURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return }
-        try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(fileName))
+        ) else { return false }
+        let url = containerURL.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        return (try? FileManager.default.removeItem(at: url)) != nil
     }
 
-    private nonisolated static func clearSharedCovers() {
+    @discardableResult
+    private nonisolated static func clearSharedAlbumCovers() -> Bool {
         guard let containerURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return }
+        ) else { return false }
         let fileManager = FileManager.default
-        try? fileManager.removeItem(at: containerURL.appendingPathComponent("widget_cover.png"))
         guard let entries = try? fileManager.contentsOfDirectory(
             at: containerURL,
             includingPropertiesForKeys: nil
-        ) else { return }
+        ) else { return false }
+        var removed = false
         for url in entries where url.lastPathComponent.hasPrefix("widget_album_") {
-            try? fileManager.removeItem(at: url)
+            if (try? fileManager.removeItem(at: url)) != nil {
+                removed = true
+            }
         }
+        return removed
+    }
+
+    @discardableResult
+    private nonisolated static func clearSharedCovers() -> Bool {
+        let removedMain = removeSharedCover(named: "widget_cover.png")
+        let removedAlbums = clearSharedAlbumCovers()
+        return removedMain || removedAlbums
     }
 
     private nonisolated static func makeRecentAlbumEntry(
