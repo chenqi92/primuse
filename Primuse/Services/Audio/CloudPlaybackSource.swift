@@ -169,10 +169,7 @@ enum CloudPlaybackSource {
         )
     }
 
-    /// Build an `InputSource` for a direct HTTP(S) playback URL. This is
-    /// used for media servers, UPnP, and NAS plain streaming URLs so
-    /// playback can start from byte ranges instead of waiting for
-    /// `URLSession.download` to finish the whole file.
+    /// Build an `InputSource` for a direct HTTP(S) Range playback URL.
     static func makeHTTPInputSource(
         song: Song,
         url: URL,
@@ -183,7 +180,8 @@ enum CloudPlaybackSource {
         cacheRelativePath: String? = nil,
         prefetchAhead: Int = Self.prefetchAhead,
         readAheadSuspended: Bool = false,
-        startupChunkBytes: Int64? = CloudStartupChunkPolicy.startupChunkBytes
+        startupChunkBytes: Int64? = CloudStartupChunkPolicy.startupChunkBytes,
+        refreshURL: (@Sendable () async throws -> URL?)? = nil
     ) -> InputSource? {
         guard totalLength > 0,
               url.scheme == "http" || url.scheme == "https" else { return nil }
@@ -191,7 +189,8 @@ enum CloudPlaybackSource {
         let fetcher = HTTPRangeFetcher(
             url: url,
             totalLength: totalLength,
-            allowsCredentialFreeDLNAMediaCleartext: song.sourceID == AudioPlayerService.dlnaSourceID
+            allowsCredentialFreeDLNAMediaCleartext: song.sourceID == AudioPlayerService.dlnaSourceID,
+            refreshURL: refreshURL
         )
         let fetch: @Sendable (Int64, Int64, RangeFetchPriority) async throws -> Data = { off, len, _ in
             try await fetcher.fetch(offset: off, length: len)
@@ -506,9 +505,9 @@ enum CloudPlaybackSource {
         )
         registryLock.unlock()
 
-        // A quick replay of the same path must not leave the previous fill in
-        // activeSessionPaths or let it race the new owner's sparse file.
-        staleFills.values.forEach { $0.task.cancel() }
+        // A quick replay or CUE track switch on the same path must immediately
+        // disable persistence and cancel any retiring fill before taking ownership.
+        staleFills.values.forEach { $0.disablePersistence(); $0.task.cancel() }
         let state = makeState(token, priorState)
 
         registryLock.lock()

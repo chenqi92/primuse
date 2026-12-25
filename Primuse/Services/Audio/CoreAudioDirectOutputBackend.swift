@@ -247,9 +247,9 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     }
 
     /// POD-only handle & lifecycle flags guarded by `OSAllocatedUnfairLock` (never stores closures).
-    private struct HandleState: @unchecked Sendable {
+    private struct HandleState: Sendable {
         var ioProcID: AudioDeviceIOProcID?
-        var retainedClientData: UnsafeMutableRawPointer?
+        var retainedClientDataAddress: UInt = 0
         var hardwarePropertyListenersAttached = false
         var isStarted = false
         var isTornDown = false
@@ -267,7 +267,7 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     private let renderState: RenderState
     private let feederQueue = DispatchQueue(label: "com.primuse.coreaudio-direct-feeder", qos: .userInitiated)
     private let handleLock = OSAllocatedUnfairLock(initialState: HandleState())
-    private let listenerLock = OSAllocatedUnfairLock()
+    private let listenerLock = NSLock()
     private let startIOProc: (AudioDeviceID, AudioDeviceIOProcID) -> OSStatus
     private let isOfflineTestBackend: Bool
     private let simulatesStartFailure: Bool
@@ -377,9 +377,10 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         }
         self.ioProcID = nil
         feederQueue.setSpecific(key: Self.feederQueueKey, value: ())
+        let clientDataAddress = UInt(bitPattern: clientData)
         handleLock.withLock {
             $0.ioProcID = procID
-            $0.retainedClientData = clientData
+            $0.retainedClientDataAddress = clientDataAddress
         }
         installPropertyListeners()
     }
@@ -599,7 +600,7 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             var result: [FallbackBuffer] = []
             let ringFrames = renderState.ringBuffer.availableToRead
             if ringFrames > 0,
-               let pcmFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channelCount),
+               let pcmFormat = AVAudioFormat.standardFloatPCM(sampleRate: sampleRate, channels: channelCount),
                let ringBuffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: AVAudioFrameCount(ringFrames)),
                let channelData = ringBuffer.floatChannelData {
                 let chCount = Int(channelCount)
@@ -672,16 +673,16 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     }
 
     func tearDown(invokePendingCompletions: Bool = true) {
-        let teardownState = handleLock.withLock { state -> (procID: AudioDeviceIOProcID?, wasStarted: Bool, clientData: UnsafeMutableRawPointer?)? in
+        let teardownState = handleLock.withLock { state -> (procID: AudioDeviceIOProcID?, wasStarted: Bool, clientDataAddress: UInt)? in
             guard !state.isTornDown else { return nil }
             state.isTornDown = true
             let wasStarted = state.isStarted
             state.isStarted = false
             let procID = state.ioProcID
             state.ioProcID = nil
-            let clientData = state.retainedClientData
-            state.retainedClientData = nil
-            return (procID, wasStarted, clientData)
+            let clientDataAddress = state.retainedClientDataAddress
+            state.retainedClientDataAddress = 0
+            return (procID, wasStarted, clientDataAddress)
         }
         guard let teardownState else { return }
         renderState.playing.store(false, ordering: .releasing)
@@ -690,7 +691,7 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             if teardownState.wasStarted { _ = AudioDeviceStop(deviceID, procID) }
             _ = AudioDeviceDestroyIOProcID(deviceID, procID)
         }
-        if let clientData = teardownState.clientData {
+        if let clientData = UnsafeMutableRawPointer(bitPattern: teardownState.clientDataAddress) {
             Unmanaged<RenderState>.fromOpaque(clientData).release()
         }
         let completions = withFeederQueueSync { () -> [PendingCompletion] in

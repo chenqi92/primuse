@@ -103,8 +103,8 @@ extension AudioEngine {
         let routeChannels = engine?.outputNode.inputFormat(forBus: 0).channelCount
             ?? outputFormat?.channelCount
             ?? 2
-        return AVAudioFormat(
-            standardFormatWithSampleRate: sampleRate,
+        return AVAudioFormat.standardFloatPCM(
+            sampleRate: sampleRate,
             channels: max(1, routeChannels)
         )
     }
@@ -577,12 +577,19 @@ extension AudioEngine {
                     }
                 }
             )
-            guard let format = AVAudioFormat(
-                standardFormatWithSampleRate: backend.sampleRate,
+            guard let format = AVAudioFormat.standardFloatPCM(
+                sampleRate: backend.sampleRate,
                 channels: backend.channelCount
             ) else {
                 backend.tearDown()
-                return nil
+                throw NSError(
+                    domain: "PrimuseCoreAudioDirectHAL",
+                    code: -1,
+                    userInfo: [
+                        NSLocalizedDescriptionKey:
+                            "Unsupported Direct HAL channel count \(backend.channelCount) at \(Int(backend.sampleRate)) Hz"
+                    ]
+                )
             }
             coreAudioDirectFallbackReason = nil
             return (backend, format)

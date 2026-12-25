@@ -751,7 +751,12 @@ static BOOL FFmpegFormatRequiresPacketScanSeek(const AVInputFormat *iformat,
     const AVInputFormat *forcedInputFormat = NULL;
     NSError *headerError = nil;
     BOOL containsDTSSync = NO;
-    if ([[url.pathExtension lowercaseString] isEqualToString:@"wav"]) {
+    NSString *lowerExt = [url.pathExtension lowercaseString] ?: @"";
+    if ([lowerExt isEqualToString:@"wav"] ||
+        [lowerExt isEqualToString:@"wave"] ||
+        [lowerExt isEqualToString:@"bwf"] ||
+        [lowerExt isEqualToString:@"bin"] ||
+        lowerExt.length == 0) {
         containsDTSSync = [[self class] URLContainsDTSSync:url
                                            interruptState:&_interruptState
                                               timeoutNanos:_ioTimeoutNanos

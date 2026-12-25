@@ -1291,7 +1291,7 @@ extension AudioEngine {
            abs(deviceRate - format.sampleRate) >= 1,
            let deviceRateFormat = format.channelLayout.map({
                AVAudioFormat(standardFormatWithSampleRate: deviceRate, channelLayout: $0)
-           }) ?? AVAudioFormat(standardFormatWithSampleRate: deviceRate, channels: format.channelCount) {
+           }) ?? AVAudioFormat.standardFloatPCM(sampleRate: deviceRate, channels: format.channelCount) {
             format = deviceRateFormat
             try Self.connect(mainMixer, to: eng.outputNode, format: format, in: eng)
         }
@@ -1606,7 +1606,7 @@ extension AudioEngine {
                   hardwareSampleRate <= DirectPCMOutputSampleRatePolicy.maximumSampleRate,
                   let channels = outputFormat?.channelCount,
                   channels > 0 else { return nil }
-            return AVAudioFormat(standardFormatWithSampleRate: hardwareSampleRate, channels: channels)
+            return AVAudioFormat.standardFloatPCM(sampleRate: hardwareSampleRate, channels: channels)
         }
     }
 

@@ -153,9 +153,6 @@ final class StreamingDownloadDecoder: Sendable {
                 let tempURL = URL(fileURLWithPath: tempPath)
 
                 do {
-                    // 预取路径已经把这份完整文件准备好(或正在准备)时, 跳过
-                    // Step 1 的整份下载。等待留在这个 Task 内, 所以取消与
-                    // 调用方的首块超时照常覆盖它。
                     if let completedFileProvider {
                         let ready = try await completedFileProvider()
                         try Task.checkCancellation()
@@ -163,7 +160,7 @@ final class StreamingDownloadDecoder: Sendable {
                             sourceID: sourceID,
                             streamEpoch: streamEpoch
                         )
-                        try await Self.decodeCompleteFile(
+                        _ = try await Self.decodeCompleteFile(
                             at: ready,
                             outputFormat: outputFormat,
                             fileExtension: fileExtension,
@@ -235,11 +232,6 @@ final class StreamingDownloadDecoder: Sendable {
                     let fileSize = (try? FileManager.default.attributesOfItem(atPath: tempPath)[.size] as? Int64) ?? 0
                     plog("🌊 StreamingDecoder: downloaded \(fileSize / 1024)KB in \(String(format: "%.1f", elapsed))s")
 
-                    // 调试用: 如果 SFBDecoder 抱怨格式不对,多半是 DSM 返回了
-                    // JSON/HTML 错误体而不是音频(SID 过期 / 路径错 / 权限不足
-                    // 等)。打头 80 字节,看到 "{" / "<!DOCTYPE" 一眼就知道。
-                    // 仅在文件可疑过小(多半是错误 JSON/HTML 而非音频)时打印 head。
-                    // 原条件 `fileSize < 4096 || fileSize > 0` 对任意非负值恒真。
                     if fileSize < 4096, let handle = try? FileHandle(forReadingFrom: tempURL) {
                         let head = try? handle.read(upToCount: 80)
                         try? handle.close()
@@ -252,23 +244,20 @@ final class StreamingDownloadDecoder: Sendable {
                     }
 
                     try Task.checkCancellation()
-                    try Self.ensureCurrentStreamEpoch(
-                        sourceID: sourceID,
-                        streamEpoch: streamEpoch
-                    )
-                    if removesDestinationOnDecodeFailure {
-                        let verdict = Self.verifyDownloadedPayload(
-                            at: tempURL,
-                            contentType: http.value(forHTTPHeaderField: "Content-Type"),
-                            byteCount: fileSize,
-                            expectedFormat: StreamTranscodeFormat(rawValue: resolvedExtension)
-                        )
-                        guard verdict == .accepted else {
-                            throw TranscodedPayloadRejectedError(verdict: verdict)
-                        }
+                    try Self.ensureCurrentStreamEpoch(sourceID: sourceID, streamEpoch: streamEpoch)
+                    if http.expectedContentLength > 0, fileSize < http.expectedContentLength {
+                        throw URLError(.networkConnectionLost)
                     }
+                    let validation = try Self.validateDownloadedMediaPayload(
+                        at: tempURL,
+                        response: http,
+                        contentType: http.value(forHTTPHeaderField: "Content-Type"),
+                        byteCount: fileSize,
+                        declaredExtension: resolvedExtension,
+                        isTranscode: removesDestinationOnDecodeFailure
+                    )
 
-                    let ext = resolvedExtension
+                    let ext = validation.effectiveExtension
                     let typedTempURL: URL
                     if !ext.isEmpty {
                         let typedPath = tempPath + ".\(ext)"
@@ -283,16 +272,13 @@ final class StreamingDownloadDecoder: Sendable {
                         throw AudioDecoderError.unsupportedFormat(ext)
                     }
 
+                    let defersCloseDelimitedVerify = http.expectedContentLength <= 0 && (expectedDuration ?? 0) > 0
+                    let cacheExistedBefore = cacheFileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
                     let decodingURL: URL
-                    if let cacheURL = cacheFileURL {
+                    if let cacheURL = cacheFileURL, !defersCloseDelimitedVerify {
                         do {
                             try Task.checkCancellation()
-                            try Self.installCacheFile(
-                                from: typedTempURL,
-                                to: cacheURL,
-                                sourceID: sourceID,
-                                streamEpoch: streamEpoch
-                            )
+                            try Self.installCacheFile(from: typedTempURL, to: cacheURL, sourceID: sourceID, streamEpoch: streamEpoch)
                             decodingURL = cacheURL
                             plog("🌊 DownloadDecoder: materialized cache before decode → \(cacheURL.lastPathComponent)")
                         } catch {
@@ -303,43 +289,51 @@ final class StreamingDownloadDecoder: Sendable {
                         decodingURL = typedTempURL
                     }
 
-                    try await Self.decodeCompleteFile(
+                    let newlyInstalledCache = cacheFileURL != nil
+                        && !cacheExistedBefore
+                        && decodingURL.standardizedFileURL == cacheFileURL?.standardizedFileURL
+                    let decodedStats = try await Self.decodeCompleteFile(
                         at: decodingURL,
                         outputFormat: outputFormat,
                         fileExtension: ext,
-                        removesFileOnZeroOutputFailure: removesDestinationOnDecodeFailure
+                        removesFileOnZeroOutputFailure: (removesDestinationOnDecodeFailure || newlyInstalledCache)
                             && decodingURL.standardizedFileURL == cacheFileURL?.standardizedFileURL,
-                        onResolveSourceLength: onResolveSourceLength,
+                        onResolveSourceLength: defersCloseDelimitedVerify ? nil : onResolveSourceLength,
                         continuation: continuation
                     )
 
-                    // Step 3: Clean up or retry a cache move that failed before
-                    // decoding. A file already materialized at `cacheFileURL` is
-                    // intentionally retained even if playback was interrupted.
-                    if let cacheURL = cacheFileURL {
-                        if decodingURL.standardizedFileURL != cacheURL.standardizedFileURL {
-                            try Task.checkCancellation()
-                            try Self.installCacheFile(
-                                from: decodingURL,
-                                to: cacheURL,
-                                sourceID: sourceID,
-                                streamEpoch: streamEpoch
-                            )
-                            if FileManager.default.fileExists(atPath: cacheURL.path) {
-                                plog("🌊 DownloadDecoder: cached after decode → \(cacheURL.lastPathComponent)")
-                            }
+                    let observedDuration = decodedStats.decodedDuration > 0
+                        ? decodedStats.decodedDuration
+                        : decodedStats.probedDuration
+                    if Self.isCloseDelimitedTruncatedTransfer(
+                        expectedContentLength: http.expectedContentLength,
+                        expectedDuration: expectedDuration,
+                        decodedDuration: observedDuration
+                    ) {
+                        plog("⚠️ DownloadDecoder: close-delimited stream truncated; skipping cache & duration writeback")
+                        if decodingURL.standardizedFileURL != cacheFileURL?.standardizedFileURL {
+                            try? FileManager.default.removeItem(at: decodingURL)
                         }
                     } else {
-                        try? FileManager.default.removeItem(at: decodingURL)
+                        if defersCloseDelimitedVerify, let resolved = observedDuration, resolved > 0 {
+                            onResolveSourceLength?(resolved)
+                        }
+                        if let cacheURL = cacheFileURL {
+                            if decodingURL.standardizedFileURL != cacheURL.standardizedFileURL {
+                                try Task.checkCancellation()
+                                try Self.installCacheFile(from: decodingURL, to: cacheURL, sourceID: sourceID, streamEpoch: streamEpoch)
+                            }
+                        } else {
+                            try? FileManager.default.removeItem(at: decodingURL)
+                        }
                     }
 
                     continuation.finish()
                 } catch {
-                    // Clean up temp files
                     try? FileManager.default.removeItem(at: tempURL)
-                    let cleanupExt = (fileExtension ?? url.pathExtension).lowercased()
-                    if !cleanupExt.isEmpty {
-                        try? FileManager.default.removeItem(at: URL(fileURLWithPath: tempPath + ".\(cleanupExt)"))
+                    for suffix in Set([(fileExtension ?? url.pathExtension).lowercased(), "mp3", "flac", "wav", "m4a", "aac", "ogg"])
+                        where !suffix.isEmpty {
+                        try? FileManager.default.removeItem(at: URL(fileURLWithPath: tempPath + ".\(suffix)"))
                     }
                     if Task.isCancelled || error is CancellationError {
                         continuation.finish(throwing: CancellationError())
@@ -368,10 +362,7 @@ final class StreamingDownloadDecoder: Sendable {
         return http
     }
 
-    /// 解码一份已经完整落盘的文件, 直接把 PCM 推给调用方。
-    ///
-    /// 与 `decode` 内既有的解码段同构(同样的路由、同样的「零输出才回退
-    /// FFmpeg」规则), 但不搬文件也不装缓存 —— 它已经在目标路径上。
+    @discardableResult
     private static func decodeCompleteFile(
         at fileURL: URL,
         outputFormat: AVAudioFormat,
@@ -379,15 +370,18 @@ final class StreamingDownloadDecoder: Sendable {
         removesFileOnZeroOutputFailure: Bool,
         onResolveSourceLength: (@Sendable (TimeInterval) -> Void)?,
         continuation: AudioBufferStream.Continuation
-    ) async throws {
+    ) async throws -> (decodedDuration: TimeInterval, probedDuration: TimeInterval?) {
         let ext = (fileExtension ?? fileURL.pathExtension).lowercased()
         var yieldedBuffers = 0
+        var yieldedFrames: Int64 = 0
+        var probedDuration: TimeInterval?
         do {
             let decoder = await FileFormatRouter.decoder(for: fileURL)
             guard decoder is FFmpegAudioDecoder || decoder.canDecode(url: fileURL) else {
                 throw AudioDecoderError.unsupportedFormat(ext)
             }
             if let info = try? await decoder.fileInfo(for: fileURL), info.duration > 0 {
+                probedDuration = info.duration
                 onResolveSourceLength?(info.duration)
             }
             plog("🎚 Transcode: decoding prepared .\(ext) via \(String(describing: type(of: decoder)))")
@@ -395,29 +389,29 @@ final class StreamingDownloadDecoder: Sendable {
                 for try await buffer in decoder.decode(from: fileURL, outputFormat: outputFormat) {
                     try Task.checkCancellation()
                     yieldedBuffers += 1
+                    yieldedFrames += Int64(buffer.frameLength)
                     try await AudioBufferStreamFactory.yieldWithBackpressure(buffer, to: continuation)
                 }
             } catch {
                 let fallback = FFmpegAudioDecoder()
-                let fallbackCanDecode: Bool
-                do {
-                    fallbackCanDecode = try await fallback.canDecodeAsync(url: fileURL)
-                } catch {
-                    fallbackCanDecode = true
-                }
+                let fallbackCanDecode = (try? await fallback.canDecodeAsync(url: fileURL)) ?? true
                 guard yieldedBuffers == 0,
                       !(decoder is FFmpegAudioDecoder),
                       fallbackCanDecode else { throw error }
                 plog("↳ Transcode: native open failed; retrying with FFmpeg")
                 if let info = try? await fallback.fileInfo(for: fileURL), info.duration > 0 {
+                    probedDuration = info.duration
                     onResolveSourceLength?(info.duration)
                 }
                 for try await buffer in fallback.decode(from: fileURL, outputFormat: outputFormat) {
                     try Task.checkCancellation()
                     yieldedBuffers += 1
+                    yieldedFrames += Int64(buffer.frameLength)
                     try await AudioBufferStreamFactory.yieldWithBackpressure(buffer, to: continuation)
                 }
             }
+            let decodedSeconds = outputFormat.sampleRate > 0 ? Double(yieldedFrames) / outputFormat.sampleRate : 0
+            return (decodedSeconds, probedDuration)
         } catch {
             // 一个字节都没解出来就失败 —— 这份文件是坏的(或格式对不上)。
             // 转码产物是「存在即完整」, 留着会被后续每次播放反复命中,
@@ -600,7 +594,7 @@ final class StreamingDownloadDecoder: Sendable {
                                     try verifyTranscodeStreamPrefixOrThrow(
                                         contentType: contentType, leadingBytes: [], expectedFormat: expectedTranscodeFormat
                                     )
-                                    transfer.responseArrived(contentType: contentType)
+                                    transfer.responseArrived(contentType: contentType, expectedContentLength: http.expectedContentLength)
                                     if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
                                 },
                                 onChunk: { chunk in
@@ -640,7 +634,7 @@ final class StreamingDownloadDecoder: Sendable {
                         try verifyTranscodeStreamPrefixOrThrow(
                             contentType: contentType, leadingBytes: [], expectedFormat: expectedTranscodeFormat
                         )
-                        transfer.responseArrived(contentType: contentType)
+                        transfer.responseArrived(contentType: contentType, expectedContentLength: http.expectedContentLength)
                         if let sourceID { CloudPlaybackSource.noteTransferSucceeded(sourceID: sourceID) }
                         var pending: [UInt8] = []
                         pending.reserveCapacity(progressiveFlushBytes)
@@ -723,6 +717,7 @@ final class StreamingDownloadDecoder: Sendable {
         var arrivals = signals.makeAsyncIterator()
         var readOffset: Int64 = 0
         var held: [AVAudioPCMBuffer] = []
+        var emittedFrames: Int64 = 0
         var started = false
         var parserGaveUp = false
         var completionHandled = false
@@ -730,6 +725,7 @@ final class StreamingDownloadDecoder: Sendable {
 
         func emit(_ buffers: [AVAudioPCMBuffer]) async throws {
             for buffer in buffers {
+                emittedFrames += Int64(buffer.frameLength)
                 try await AudioBufferStreamFactory.yieldWithBackpressure(buffer, to: continuation)
             }
         }
@@ -737,7 +733,6 @@ final class StreamingDownloadDecoder: Sendable {
         while true {
             try Task.checkCancellation()
             let state = transfer.snapshot()
-            // 断在半路: 已经开放的先把到了的部分放完再报错; 虚报 Content-Length 但已解满整首时算正常收尾。
             if let failure = state.failure, parserGaveUp || readOffset >= state.bytes {
                 if !parserGaveUp, ExternalProgressiveStreamPolicy.isCompleteDespiteOverestimatedContentLength(
                     isTruncatedTransferError: Self.isTruncatedStreamError(failure),
@@ -750,34 +745,18 @@ final class StreamingDownloadDecoder: Sendable {
                         completionHandled = true
                         let completedState = ProgressiveDownloadState.Snapshot(
                             bytes: state.bytes, finished: true, failure: nil,
-                            responseUptime: state.responseUptime, contentType: state.contentType
+                            responseUptime: state.responseUptime, contentType: state.contentType,
+                            expectedContentLength: state.expectedContentLength
                         )
                         _ = installCompletedDownload(
                             fileURL, state: completedState, cacheFileURL: cacheFileURL,
-                            expectedFormat: removesDestinationOnDecodeFailure ? StreamTranscodeFormat(rawValue: fileExtension) : nil,
+                            declaredExtension: fileExtension, isTranscode: removesDestinationOnDecodeFailure,
                             sourceID: sourceID, streamEpoch: streamEpoch
                         )
                     }
                     break
                 }
                 throw failure
-            }
-            if !completionHandled, state.finished, frames.hasProducedAudio {
-                completionHandled = true
-                let completeURL = installCompletedDownload(
-                    fileURL,
-                    state: state,
-                    cacheFileURL: cacheFileURL,
-                    expectedFormat: removesDestinationOnDecodeFailure ? StreamTranscodeFormat(rawValue: fileExtension) : nil,
-                    sourceID: sourceID,
-                    streamEpoch: streamEpoch
-                )
-                if let onResolveSourceLength {
-                    let decoder = await FileFormatRouter.decoder(for: completeURL)
-                    if let info = try? await decoder.fileInfo(for: completeURL), info.duration > 0 {
-                        onResolveSourceLength(info.duration)
-                    }
-                }
             }
             if !started, state.failure == nil, !held.isEmpty {
                 let elapsed = state.responseUptime.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
@@ -837,35 +816,69 @@ final class StreamingDownloadDecoder: Sendable {
 
         guard !parserGaveUp, frames.hasProducedAudio else {
             let state = transfer.snapshot()
-            let expectedFormat = removesDestinationOnDecodeFailure ? StreamTranscodeFormat(rawValue: fileExtension) : nil
-            if removesDestinationOnDecodeFailure {
-                let verdict = verifyDownloadedPayload(
-                    at: fileURL, contentType: state.contentType, byteCount: state.bytes, expectedFormat: expectedFormat
-                )
-                guard verdict == .accepted else {
-                    throw TranscodedPayloadRejectedError(verdict: verdict)
-                }
-            }
-            let completeURL = installCompletedDownload(
-                fileURL,
-                state: state,
-                cacheFileURL: cacheFileURL,
-                expectedFormat: expectedFormat,
-                sourceID: sourceID,
-                streamEpoch: streamEpoch
+            let validation = try validateDownloadedMediaPayload(
+                at: fileURL, response: nil, contentType: state.contentType,
+                byteCount: state.bytes, declaredExtension: fileExtension, isTranscode: removesDestinationOnDecodeFailure
             )
-            try await decodeCompleteFile(
-                at: completeURL,
-                outputFormat: outputFormat,
-                fileExtension: fileExtension,
-                removesFileOnZeroOutputFailure: removesDestinationOnDecodeFailure
+            let defersCloseDelimited = state.expectedContentLength <= 0 && (expectedDuration ?? 0) > 0
+            let cacheExistedBefore = cacheFileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            let completeURL = defersCloseDelimited ? fileURL : installCompletedDownload(
+                fileURL, state: state, cacheFileURL: cacheFileURL,
+                declaredExtension: validation.effectiveExtension, isTranscode: removesDestinationOnDecodeFailure,
+                sourceID: sourceID, streamEpoch: streamEpoch
+            )
+            let newlyInstalled = !cacheExistedBefore && completeURL.standardizedFileURL == cacheFileURL?.standardizedFileURL
+            let stats = try await decodeCompleteFile(
+                at: completeURL, outputFormat: outputFormat, fileExtension: validation.effectiveExtension,
+                removesFileOnZeroOutputFailure: (removesDestinationOnDecodeFailure || newlyInstalled)
                     && completeURL.standardizedFileURL == cacheFileURL?.standardizedFileURL,
-                onResolveSourceLength: onResolveSourceLength,
+                onResolveSourceLength: defersCloseDelimited ? nil : onResolveSourceLength,
                 continuation: continuation
             )
+            let observed = stats.decodedDuration > 0 ? stats.decodedDuration : stats.probedDuration
+            if defersCloseDelimited, !isCloseDelimitedTruncatedTransfer(
+                expectedContentLength: state.expectedContentLength, expectedDuration: expectedDuration, decodedDuration: observed
+            ) {
+                if let observed, observed > 0 { onResolveSourceLength?(observed) }
+                _ = installCompletedDownload(
+                    fileURL, state: state, cacheFileURL: cacheFileURL,
+                    declaredExtension: validation.effectiveExtension, isTranscode: removesDestinationOnDecodeFailure,
+                    sourceID: sourceID, streamEpoch: streamEpoch
+                )
+            }
             return
         }
         held.append(contentsOf: try frames.finish())
+        let finalState = transfer.snapshot()
+        if !completionHandled, finalState.finished {
+            completionHandled = true
+            let totalFrames = emittedFrames + held.reduce(Int64(0)) { $0 + Int64($1.frameLength) }
+            let actualDuration = outputFormat.sampleRate > 0 ? Double(totalFrames) / outputFormat.sampleRate : 0
+            if !isCloseDelimitedTruncatedTransfer(
+                expectedContentLength: finalState.expectedContentLength,
+                expectedDuration: expectedDuration,
+                decodedDuration: actualDuration
+            ) {
+                let completeURL = installCompletedDownload(
+                    fileURL, state: finalState, cacheFileURL: cacheFileURL,
+                    declaredExtension: fileExtension, isTranscode: removesDestinationOnDecodeFailure,
+                    sourceID: sourceID, streamEpoch: streamEpoch
+                )
+                if let onResolveSourceLength {
+                    let decoder = await FileFormatRouter.decoder(for: completeURL)
+                    let resolved = (try? await decoder.fileInfo(for: completeURL))?.duration ?? actualDuration
+                    if resolved > 0, !isCloseDelimitedTruncatedTransfer(
+                        expectedContentLength: finalState.expectedContentLength,
+                        expectedDuration: expectedDuration,
+                        decodedDuration: resolved
+                    ) {
+                        onResolveSourceLength(resolved)
+                    }
+                }
+            } else {
+                plog("⚠️ StreamingDecoder: close-delimited progressive stream truncated; skipping cache & duration writeback")
+            }
+        }
         if !started {
             plog(String(
                 format: "🌊 StreamingDecoder: progressive start after %.1fs (download complete)",
@@ -881,85 +894,27 @@ final class StreamingDownloadDecoder: Sendable {
         return text.contains("Truncated HTTP response") || text.contains("Truncated chunked HTTP response")
     }
 
-    /// 整份到齐的下载装进缓存, 返回它现在的位置。没有缓存位置、看起来不是音频
-    /// (服务端回 200 加 JSON/HTML 错误体)或装不进去时留在临时文件里。
     private static func installCompletedDownload(
         _ fileURL: URL,
         state: ProgressiveDownloadState.Snapshot,
         cacheFileURL: URL?,
-        expectedFormat: StreamTranscodeFormat?,
+        declaredExtension: String,
+        isTranscode: Bool,
         sourceID: String?,
         streamEpoch: UInt64?
     ) -> URL {
         guard let cacheFileURL else { return fileURL }
-        let verdict = verifyDownloadedPayload(
-            at: fileURL, contentType: state.contentType, byteCount: state.bytes, expectedFormat: expectedFormat
-        )
-        guard verdict == .accepted else {
-            plog("⚠️ StreamingDecoder: progressive download not cached — \(verdict)")
-            return fileURL
-        }
         do {
+            _ = try validateDownloadedMediaPayload(
+                at: fileURL, response: nil, contentType: state.contentType,
+                byteCount: state.bytes, declaredExtension: declaredExtension, isTranscode: isTranscode
+            )
             try installCacheFile(from: fileURL, to: cacheFileURL, sourceID: sourceID, streamEpoch: streamEpoch)
             plog("🌊 StreamingDecoder: progressive download cached → \(cacheFileURL.lastPathComponent)")
             return cacheFileURL
         } catch {
-            plog("⚠️ StreamingDecoder: progressive cache install failed; decoding from temp file: \(error.localizedDescription)")
+            plog("⚠️ StreamingDecoder: progressive download not cached: \(error.localizedDescription)")
             return fileURL
-        }
-    }
-}
-
-/// 边下边解时不能接着走、要改成整份下载的情况(目前只有服务端回跳转)。
-private enum ProgressiveDownloadFallback: Error {
-    case completeDownloadRequired
-}
-
-/// 边下边解时下载端与解码端共享的进度。
-private final class ProgressiveDownloadState: @unchecked Sendable {
-    struct Snapshot {
-        let bytes: Int64
-        let finished: Bool
-        let failure: (any Error)?
-        let responseUptime: TimeInterval?
-        let contentType: String?
-    }
-
-    private let lock = NSLock()
-    private var bytes: Int64 = 0
-    private var finished = false
-    private var failure: (any Error)?
-    private var responseUptime: TimeInterval?
-    private var contentType: String?
-
-    func responseArrived(contentType: String?) {
-        let now = ProcessInfo.processInfo.systemUptime
-        lock.withLock {
-            responseUptime = now
-            self.contentType = contentType
-        }
-    }
-
-    func appended(_ count: Int) {
-        lock.withLock { bytes += Int64(count) }
-    }
-
-    func finish(failure: (any Error)?) {
-        lock.withLock {
-            finished = failure == nil
-            self.failure = failure
-        }
-    }
-
-    func snapshot() -> Snapshot {
-        lock.withLock {
-            Snapshot(
-                bytes: bytes,
-                finished: finished,
-                failure: failure,
-                responseUptime: responseUptime,
-                contentType: contentType
-            )
         }
     }
 }
