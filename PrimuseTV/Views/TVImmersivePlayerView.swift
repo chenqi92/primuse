@@ -79,34 +79,6 @@ struct TVImmersiveDirectionalCommandState: Equatable, Sendable {
     }
 }
 
-struct TVImmersivePresentationActivity: Equatable, Sendable {
-    enum Event: Equatable, Sendable {
-        case appeared
-        case queuePresented
-        case queueDismissed
-        case dismissalRequested
-        case disappeared
-    }
-
-    private(set) var isMounted = false
-    private(set) var isRenderingActive = false
-
-    mutating func handle(_ event: Event) {
-        switch event {
-        case .appeared:
-            isMounted = true
-            isRenderingActive = true
-        case .queuePresented:
-            isRenderingActive = false
-        case .queueDismissed:
-            isRenderingActive = isMounted
-        case .dismissalRequested, .disappeared:
-            isMounted = false
-            isRenderingActive = false
-        }
-    }
-}
-
 enum TVImmersiveChromeMotionPolicy {
     static func duration(_ standardDuration: TimeInterval, reduceMotion: Bool) -> TimeInterval {
         reduceMotion ? 0.01 : standardDuration
@@ -127,7 +99,7 @@ private struct TVImmersiveScreenWakeLeaseModifier: ViewModifier {
     let isMounted: Bool
     var systemIdleAllowed = false
 
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.scenePhase) var scenePhase
     @State private var ownerID = UUID().uuidString
 
     private var shouldHoldLease: Bool {
@@ -163,7 +135,7 @@ struct TVImmersivePlayerView: View {
     private var simulatesWordLyrics = PlayerAppearancePreferences.simulatesWordLyricsByDefault
     @State private var simulatedWordWindows: [String: KaraokeLineWindow] = [:]
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.scenePhase) var scenePhase
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
@@ -192,7 +164,7 @@ struct TVImmersivePlayerView: View {
     @State private var chromeTask: Task<Void, Never>?
     @State private var lyricObservationTask: Task<Void, Never>?
     @State private var directionalCommandState = TVImmersiveDirectionalCommandState()
-    @State private var presentationActivity = TVImmersivePresentationActivity()
+    @State var presentationActivity = TVImmersivePresentationActivity()
     @State private var showsModePicker = false
     /// 控件排 / 风格选择器正在收起:先不接焦点,焦点落到别处以后才开始淡出(见 `yieldChromeFocus`)。
     @State private var chromeYieldsFocus = false
@@ -553,6 +525,7 @@ struct TVImmersivePlayerView: View {
         .onChange(of: WordLyricsAlignmentService.shared.modelRevision) { _, _ in refreshSimulatedWordWindows() }
         .onAppear {
             FullscreenPlayerEffectSync.shared.install()
+            presentationActivity.handle(scenePhase == .active ? .sceneBecameActive : .sceneBecameInactive)
             presentationActivity.handle(.appeared)
             // 被盖住又回来时卡拉OK 层还在,接着唱(`stop` 在消失时已经做过)。
             if let karaokeSession, !karaokeYieldsFocus { karaokeSession.start() }
@@ -565,7 +538,7 @@ struct TVImmersivePlayerView: View {
                 dismissImmersivePlayer(reason: "appear-native")
                 return
             }
-            if initialPresentation.startsPresentationWork {
+            if initialPresentation.startsPresentationWork, presentationActivity.isRenderingActive {
                 resumePresentationWork()
                 if showsChrome, !initialPresentation.showsEffectPicker, !isKaraokeActive { revealChrome() }
             }
@@ -577,6 +550,9 @@ struct TVImmersivePlayerView: View {
                     refreshGallerySongs()
                 }
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            handleScenePhaseChange(phase)
         }
         .onDisappear {
             pdiag("tv immersive disappear effect=\(effectRawValue)")
@@ -653,7 +629,7 @@ struct TVImmersivePlayerView: View {
                 idleTask = nil
                 lyricObservationTask?.cancel()
                 lyricObservationTask = nil
-            } else {
+            } else if presentationActivity.isRenderingActive {
                 restartLyricObservation()
                 scheduleChromeHide()
                 scheduleLowPower()
@@ -823,7 +799,7 @@ struct TVImmersivePlayerView: View {
                         presentationRole: .animatedHero,
                         animationRequiresPlayback: true,
                         isPlaying: store.isPlaying,
-                        isAnimationVisible: !showsModePicker && !showsQueue && !isLowPower && !isKaraokeActive,
+                        isAnimationVisible: presentationActivity.isRenderingActive && !showsModePicker && !showsQueue && !isLowPower && !isKaraokeActive,
                         onResolutionChange: { hasResolvedArtwork = $0 }
                     )
                     .opacity(hasResolvedArtwork ? 1 : 0)
@@ -1227,6 +1203,7 @@ struct TVImmersivePlayerView: View {
     }
 
     private func refreshFlowNeighbors() {
+        guard presentationActivity.isRenderingActive else { return }
         let updated = presentationEffect == .albumFlow
             ? store.albumFlowNeighbors(perSide: AlbumFlowLayoutPolicy.maximumNeighborsPerSide)
             : AlbumFlowNeighbors()
@@ -1244,6 +1221,7 @@ struct TVImmersivePlayerView: View {
     }
 
     private func refreshGallerySongs() {
+        guard presentationActivity.isRenderingActive else { return }
         refreshFlowNeighbors()
         scheduleGallerySongsLoad()
     }
@@ -1503,7 +1481,7 @@ struct TVImmersivePlayerView: View {
 
     // MARK: - 生命周期、遥控与控件淡出
 
-    private func resumePresentation(after event: TVImmersivePresentationActivity.Event) {
+    func resumePresentation(after event: TVImmersivePresentationActivity.Event) {
         presentationActivity.handle(event)
         guard presentationActivity.isRenderingActive else { return }
         resumePresentationWork()
@@ -1521,7 +1499,7 @@ struct TVImmersivePlayerView: View {
         scheduleLowPower()
     }
 
-    private func suspendPresentation(for event: TVImmersivePresentationActivity.Event) {
+    func suspendPresentation(for event: TVImmersivePresentationActivity.Event) {
         presentationActivity.handle(event)
         // 退出全屏页时卡拉OK 跟着停(层留着,页面随即拿掉);封面流回到正在播的这张。
         if event == .dismissalRequested || event == .disappeared {

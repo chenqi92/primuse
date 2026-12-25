@@ -51,6 +51,20 @@ public enum ImmersiveEffectDrawerPolicy {
     /// 居中项稳定多久才算"选定"。滚动中途路过的效果不应用。
     public static let settleDelay: TimeInterval = 0.25
 
+    /// 效果抽屉里只挂载居中格附近 ±`previewWindowRadius` 格的真实预览舞台，
+    /// 避免 3× 循环同时实例化 45 套 `960×540` Metal/模拟舞台。
+    public static let previewWindowRadius = 2
+
+    public static func shouldMountPreview(
+        slot: Int,
+        centeredSlot: Int?,
+        isSceneActive: Bool,
+        radius: Int = previewWindowRadius
+    ) -> Bool {
+        guard isSceneActive, let centeredSlot else { return false }
+        return abs(slot - centeredSlot) <= max(0, radius)
+    }
+
     // MARK: - 贴边与尺寸
 
     public static func placement(

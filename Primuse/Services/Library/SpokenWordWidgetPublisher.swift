@@ -298,7 +298,7 @@ final class SpokenWordWidgetPublisher {
                 missing.append(job)
                 continue
             }
-            if (try? jpeg.write(to: destination, options: .atomic)) != nil {
+            if (try? RecentAlbumsStore.writeAtomically(jpeg, to: destination)) != nil {
                 written.insert(job.fileName)
             }
         }
@@ -333,7 +333,7 @@ final class SpokenWordWidgetPublisher {
                       keepsWholeCover: true
                   ),
                   let jpeg = PlayerBackdropImaging.jpegData(square, quality: 0.82) else { continue }
-            if (try? jpeg.write(to: containerURL.appendingPathComponent(job.fileName), options: .atomic)) != nil {
+            if (try? RecentAlbumsStore.writeAtomically(jpeg, to: containerURL.appendingPathComponent(job.fileName))) != nil {
                 written.insert(job.fileName)
             }
         }
@@ -499,22 +499,32 @@ enum WidgetBookCoverRenderer {
         return CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height)
     }
 
+    /// Widget book covers are rendered off-main and frequently during background audio playback.
+    /// Always use the CPU software renderer so background saves never submit Metal GPU commands.
+    nonisolated static let usesSoftwareRenderer = true
+
     /// 铺满方框后整体模糊。先 clamp 边缘再模糊，四周不会被透明像素冲淡发灰（App 里是 `opaque: true`）。
     private nonisolated static func blurredFill(_ image: CGImage, side: CGFloat) -> CGImage? {
-        let scale = max(side / CGFloat(image.width), side / CGFloat(image.height))
+        let workingSide = min(side, 128)
+        let scale = max(workingSide / CGFloat(image.width), workingSide / CGFloat(image.height))
         let input = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let extent = input.extent
-        let crop = CGRect(x: extent.midX - side / 2, y: extent.midY - side / 2, width: side, height: side)
+        let crop = CGRect(
+            x: extent.midX - workingSide / 2,
+            y: extent.midY - workingSide / 2,
+            width: workingSide,
+            height: workingSide
+        ).integral
         let blurred = input
             .clampedToExtent()
-            .applyingGaussianBlur(sigma: Double(side * 0.08))
+            .applyingGaussianBlur(sigma: Double(workingSide * 0.08))
             .cropped(to: crop)
         return ciContext.createCGImage(blurred, from: crop)
     }
 
-    // CIContext 本身线程安全，写书封的几处共用一份。
+    // CIContext 本身线程安全，采用 CPU 软件渲染器，避免后台播放期间提交 GPU 命令。
     private nonisolated static let ciContext = CIContext(options: [
         .cacheIntermediates: false,
-        .useSoftwareRenderer: false,
+        .useSoftwareRenderer: true,
     ])
 }

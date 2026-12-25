@@ -316,13 +316,102 @@ final class ImmersiveKineticRenderer: NSObject {
     var motionAmplitude: Float = 1
     /// 管线好了要重画一帧的那个画面（停着不动时也要换掉专辑色的底）。
     weak var view: MTKView?
+    private var wantsAnimating = false
+    private(set) var isBackgrounded = false
+    private(set) var isTornDown = false
+    private(set) var needsRedrawOnActive = false
+    var isApplicationActive: @MainActor () -> Bool = ImmersiveKineticRenderer.defaultIsApplicationActive
+    private var lifecycleObserverBag: ImmersiveKineticLifecycleObserverBag?
 
     override init() {
         queue = Self.device?.makeCommandQueue()
         super.init()
+        #if !os(macOS)
+        isBackgrounded = UIApplication.shared.applicationState == .background
+        installLifecycleObservers()
+        #endif
     }
 
+    private static func defaultIsApplicationActive() -> Bool {
+        #if os(macOS)
+        return true
+        #else
+        return UIApplication.shared.applicationState != .background
+        #endif
+    }
+
+    func canSubmitMetalWork() -> Bool {
+        !isTornDown && !isBackgrounded && isApplicationActive()
+    }
+
+    func updateAnimationState(isAnimating: Bool, on view: MTKView) {
+        wantsAnimating = isAnimating
+        let animate = isAnimating && canSubmitMetalWork()
+        view.enableSetNeedsDisplay = !animate
+        view.isPaused = !animate
+    }
+
+    func requestStaticFrameIfActive() {
+        guard canSubmitMetalWork() else {
+            if !isTornDown { needsRedrawOnActive = true }
+            return
+        }
+        redraw()
+    }
+
+    func handleApplicationBecameInactive() {
+        isBackgrounded = true
+        view?.enableSetNeedsDisplay = true
+        view?.isPaused = true
+        if !wantsAnimating, !isTornDown {
+            needsRedrawOnActive = true
+        }
+    }
+
+    func handleApplicationBecameActive() {
+        isBackgrounded = false
+        guard !isTornDown, let view else { return }
+        let animate = wantsAnimating && canSubmitMetalWork()
+        view.enableSetNeedsDisplay = !animate
+        view.isPaused = !animate
+        if !animate, needsRedrawOnActive {
+            redraw()
+        }
+    }
+
+    func tearDown() {
+        isTornDown = true
+        wantsAnimating = false
+        needsRedrawOnActive = false
+        lifecycleObserverBag = nil
+        view?.isPaused = true
+        view?.enableSetNeedsDisplay = true
+        view = nil
+        director = nil
+    }
+
+    #if !os(macOS)
+    private func installLifecycleObservers() {
+        let center = NotificationCenter.default
+        var tokens: [NSObjectProtocol] = []
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+            tokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleApplicationBecameInactive() }
+            })
+        }
+        tokens.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleApplicationBecameActive() }
+        })
+        lifecycleObserverBag = ImmersiveKineticLifecycleObserverBag(tokens: tokens)
+    }
+    #endif
+
     func render(in view: MTKView) {
+        guard canSubmitMetalWork() else {
+            if !isTornDown { needsRedrawOnActive = true }
+            return
+        }
+        needsRedrawOnActive = false
         guard let queue,
               let pass = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
@@ -384,8 +473,12 @@ final class ImmersiveKineticRenderer: NSObject {
         return nil
     }
 
-    private func redraw() {
-        guard let view else { return }
+    func redraw() {
+        guard canSubmitMetalWork(), let view else {
+            if !isTornDown { needsRedrawOnActive = true }
+            return
+        }
+        needsRedrawOnActive = false
         #if os(macOS)
         view.needsDisplay = true
         #else
@@ -461,6 +554,20 @@ private final class ImmersiveKineticUncheckedBox<Value>: @unchecked Sendable {
 
     init(_ value: Value) {
         self.value = value
+    }
+}
+
+private final class ImmersiveKineticLifecycleObserverBag {
+    private let tokens: [NSObjectProtocol]
+
+    init(tokens: [NSObjectProtocol]) {
+        self.tokens = tokens
+    }
+
+    deinit {
+        for token in tokens {
+            NotificationCenter.default.removeObserver(token)
+        }
     }
 }
 
@@ -611,16 +718,23 @@ private struct ImmersiveKineticMetalView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ImmersiveKineticMTKView {
         let view = ImmersiveKineticMTKView(frame: .zero, device: ImmersiveKineticRenderer.device)
+        context.coordinator.renderer.view = view
         configure(view, context: context)
         view.delegate = context.coordinator
-        context.coordinator.renderer.view = view
         view.layer?.isOpaque = true
         return view
     }
 
     func updateNSView(_ view: ImmersiveKineticMTKView, context: Context) {
         configure(view, context: context)
-        if !isAnimating { view.needsDisplay = true }
+        if !isAnimating { context.coordinator.renderer.requestStaticFrameIfActive() }
+    }
+
+    static func dismantleNSView(_ view: ImmersiveKineticMTKView, coordinator: ImmersiveKineticViewDelegate) {
+        view.isPaused = true
+        view.enableSetNeedsDisplay = true
+        view.delegate = nil
+        coordinator.renderer.tearDown()
     }
 
     private func configure(_ view: ImmersiveKineticMTKView, context: Context) {
@@ -656,9 +770,9 @@ private struct ImmersiveKineticMetalView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ImmersiveKineticMTKView {
         let view = ImmersiveKineticMTKView(frame: .zero, device: ImmersiveKineticRenderer.device)
+        context.coordinator.renderer.view = view
         configure(view, context: context)
         view.delegate = context.coordinator
-        context.coordinator.renderer.view = view
         view.isOpaque = true
         view.isUserInteractionEnabled = false
         return view
@@ -666,7 +780,14 @@ private struct ImmersiveKineticMetalView: UIViewRepresentable {
 
     func updateUIView(_ view: ImmersiveKineticMTKView, context: Context) {
         configure(view, context: context)
-        if !isAnimating { view.setNeedsDisplay() }
+        if !isAnimating { context.coordinator.renderer.requestStaticFrameIfActive() }
+    }
+
+    static func dismantleUIView(_ view: ImmersiveKineticMTKView, coordinator: ImmersiveKineticViewDelegate) {
+        view.isPaused = true
+        view.enableSetNeedsDisplay = true
+        view.delegate = nil
+        coordinator.renderer.tearDown()
     }
 
     private func configure(_ view: ImmersiveKineticMTKView, context: Context) {
@@ -719,9 +840,8 @@ private enum ImmersiveKineticMetalViewSetup {
         if view.preferredFramesPerSecond != framesPerSecond {
             view.preferredFramesPerSecond = framesPerSecond
         }
-        // 停着时（减弱动态效果、省电、暂停）只在需要时画一帧，停在当下。
-        view.enableSetNeedsDisplay = !isAnimating
-        view.isPaused = !isAnimating
+        // 停着时（减弱动态效果、省电、暂停）或退到后台时只在需要且活跃时画一帧。
+        renderer.updateAnimationState(isAnimating: isAnimating, on: view)
         view.updateDrawableSize()
     }
 

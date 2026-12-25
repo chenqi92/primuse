@@ -254,7 +254,10 @@ final class PlayerBackdropResolver {
                 PlayerBackdropMemoryCache.shared.insert(image, luminance: luminance, forKey: key)
                 self.setFrame(Frame(id: key, source: source, image: image, luminance: luminance))
             } else {
-                self.failedKeys[key] = Date()
+                // Background transitions must not poison failedKeys for 60s.
+                if BackgroundGPURenderGate.shared.allowsGPURendering {
+                    self.failedKeys[key] = Date()
+                }
                 self.setFrame(nil)
             }
         }
@@ -352,5 +355,19 @@ extension PlayerBackdropResolver {
         guard !keepingCurrent, frame != nil else { return }
         cancelLoading()
         frame = nil
+    }
+
+    func resolveForTesting(
+        key: String,
+        source: PlayerBackdropSource,
+        allowsLoading: Bool,
+        load: @escaping @Sendable () async -> CGImage?
+    ) async {
+        show(key: key, source: source, allowsLoading: allowsLoading, load: load)
+        await loadTask?.value
+    }
+
+    func hasFailedKey(_ key: String) -> Bool {
+        failedKeys[key] != nil
     }
 }

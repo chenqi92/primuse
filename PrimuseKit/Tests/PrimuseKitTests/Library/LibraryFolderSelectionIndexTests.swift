@@ -157,6 +157,27 @@ struct LibraryFolderSelectionIndexTests {
         #expect(elapsed < .seconds(2))
     }
 
+    @Test("Removing one group or clearing all groups stops tracking their descendant IDs")
+    func removeAndRemoveAllReleaseTrackedGroups() {
+        let version = LibraryFolderSelectionVersion(folderRevision: 1, rowOrderRevision: 1)
+        var index = LibraryFolderSelectionIndex()
+        let first = node("a")
+        let second = node("b")
+
+        _ = index.register(nodeID: first, version: version, songIDs: ["s1", "s2"], selectedSongIDs: [])
+        _ = index.register(nodeID: second, version: version, songIDs: ["s2", "s3"], selectedSongIDs: [])
+        #expect(index.registeredGroupCount == 2)
+
+        index.remove(nodeID: first)
+        #expect(index.registeredGroupCount == 1)
+        let afterFirstRemove = index.selectionDidChange(changedSongIDs: ["s1", "s2"], selectedSongIDs: ["s1", "s2"])
+        #expect(afterFirstRemove.map(\.nodeID) == [second])
+
+        index.removeAll()
+        #expect(index.registeredGroupCount == 0)
+        #expect(index.selectionDidChange(changedSongIDs: ["s2", "s3"], selectedSongIDs: []).isEmpty)
+    }
+
     private func node(_ path: String) -> LibraryFolderNodeID {
         LibraryFolderNodeID(
             sourceID: "source",

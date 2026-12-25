@@ -724,7 +724,7 @@ private enum MotionArtworkPosterLoader {
     }
 }
 
-nonisolated(unsafe) private let animatedArtworkFrameCache: NSCache<NSString, CGImage> = {
+nonisolated(unsafe) let animatedArtworkFrameCache: NSCache<NSString, CGImage> = {
     let cache = NSCache<NSString, CGImage>()
     cache.countLimit = 32
     cache.totalCostLimit = DecodedImageCacheBudget.foregroundLimit(for: .animatedArtwork)
@@ -844,9 +844,9 @@ struct AnimatedArtworkDataView<Fallback: View>: View {
             return
         case .pausedOnCurrentFrame:
             if frame != nil { return }
-            let decoded = await AnimatedArtworkFrameDecoder.decodedFrame(
-                data: data,
-                index: 0,
+            guard let decoder = AnimatedArtworkSourceDecoder(data: data) else { return }
+            let decoded = await decoder.decodedFrame(
+                at: 0,
                 cacheKey: cacheKey,
                 maximumPixelSize: maximumPixelSize
             )
@@ -856,9 +856,9 @@ struct AnimatedArtworkDataView<Fallback: View>: View {
             return
         case .stillFrame:
             if frame != nil, currentFrameIndex == 0 { return }
-            let decoded = await AnimatedArtworkFrameDecoder.decodedFrame(
-                data: data,
-                index: 0,
+            guard let decoder = AnimatedArtworkSourceDecoder(data: data) else { return }
+            let decoded = await decoder.decodedFrame(
+                at: 0,
                 cacheKey: cacheKey,
                 maximumPixelSize: maximumPixelSize
             )
@@ -870,9 +870,8 @@ struct AnimatedArtworkDataView<Fallback: View>: View {
             break
         }
 
-        guard let source = CGImageSourceCreateWithData(data as CFData, [
-            kCGImageSourceShouldCache: false,
-        ] as CFDictionary), CGImageSourceGetCount(source) == descriptor.frameCount else {
+        guard let decoder = AnimatedArtworkSourceDecoder(data: data),
+              decoder.frameCount == descriptor.frameCount else {
             frame = nil
             return
         }
@@ -903,9 +902,8 @@ struct AnimatedArtworkDataView<Fallback: View>: View {
                 // stale frames. Skip overdue work and keep the timeline tied
                 // to the monotonic clock.
                 guard clock.now < deadline else { continue }
-                let decoded = await AnimatedArtworkFrameDecoder.decodedFrame(
-                    data: data,
-                    index: index,
+                let decoded = await decoder.decodedFrame(
+                    at: index,
                     cacheKey: cacheKey,
                     maximumPixelSize: maximumPixelSize
                 )
@@ -934,48 +932,8 @@ struct AnimatedArtworkDataView<Fallback: View>: View {
     }
 }
 
-/// 解帧与热状态换算放在非泛型的类型里。
-///
-/// 之前它们是 `AnimatedArtworkDataView<Fallback>` 的 static 方法，`await Self.decodedFrame(...)`
-/// 会把泛型元数据（含 `Fallback` 对 `View` 的遵循）带进并发上下文；SwiftUI 的 `View` 遵循可能
-/// 是 MainActor 隔离的，于是编译器报 #IsolatedConformances 警告。搬到这里就没有泛型可带了。
+/// 热状态换算放在非泛型的类型里。
 private enum AnimatedArtworkFrameDecoder {
-    nonisolated static func decodedFrame(
-        data: Data,
-        index: Int,
-        cacheKey: String,
-        maximumPixelSize: Int
-    ) async -> CGImage? {
-        let key = "\(cacheKey)|\(maximumPixelSize)|\(index)" as NSString
-        if let cached = animatedArtworkFrameCache.object(forKey: key) { return cached }
-        let decoding = Task.detached(priority: .utility) { () -> CGImage? in
-            guard !Task.isCancelled else { return nil }
-            guard let source = CGImageSourceCreateWithData(data as CFData, [
-                kCGImageSourceShouldCache: false,
-            ] as CFDictionary) else { return nil }
-            let image = CGImageSourceCreateThumbnailAtIndex(source, index, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: max(1, maximumPixelSize),
-            ] as CFDictionary)
-            return Task.isCancelled ? nil : image
-        }
-        let decoded: CGImage? = await withTaskCancellationHandler {
-            await decoding.value
-        } onCancel: {
-            decoding.cancel()
-        }
-        if let decoded {
-            animatedArtworkFrameCache.setObject(
-                decoded,
-                forKey: key,
-                cost: decoded.bytesPerRow * decoded.height
-            )
-        }
-        return decoded
-    }
-
     nonisolated static func thermalCondition(
         _ state: ProcessInfo.ThermalState
     ) -> ArtworkThermalCondition {

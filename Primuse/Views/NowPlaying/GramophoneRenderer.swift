@@ -12,6 +12,7 @@ struct GramophoneCanvas: UIViewRepresentable {
     let viewpoint: SIMD2<Float>
     let disc: Int
     let spinning: Bool
+    var isVisible: Bool = true
     let cover: CGImage?
     let failed: () -> Void
     var engravingText: String? = nil
@@ -51,15 +52,64 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
     private var setup: Task<Void, Never>?
     private var upload: Task<Void, Never>?
     private var image: CGImage?
+    private var uploadedImage: CGImage?
     private var texture: MTLTexture?
     private var engravingText: String?
     private var engraving: MTLTexture?
     private var runningSince: Double?
     private var elapsed: Double = 0
     private var scene: GramophoneCanvas?
+    private weak var mtkView: MTKView?
+    private(set) var isBackgrounded = false
+    private(set) var isStopped = false
+    private var lifecycleObserverBag: GramophoneLifecycleObserverBag?
+    var isApplicationActive: @MainActor () -> Bool = { UIApplication.shared.applicationState != .background }
     private static var shared: Task<Assets?, Never>?
 
+    override init() {
+        super.init()
+        isBackgrounded = UIApplication.shared.applicationState == .background
+        installLifecycleObservers()
+    }
+
+    func canSubmitMetalWork(isVisible: Bool? = nil) -> Bool {
+        !isStopped && !isBackgrounded && isApplicationActive() && (isVisible ?? scene?.isVisible ?? true)
+    }
+
+    private func installLifecycleObservers() {
+        let center = NotificationCenter.default
+        var tokens: [NSObjectProtocol] = []
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+            tokens.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleApplicationBecameInactive() }
+            })
+        }
+        tokens.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleApplicationBecameActive() }
+        })
+        lifecycleObserverBag = GramophoneLifecycleObserverBag(tokens: tokens)
+    }
+
+    func handleApplicationBecameInactive() {
+        isBackgrounded = true
+        upload?.cancel()
+        upload = nil
+        if let start = runningSince {
+            elapsed += CACurrentMediaTime() - start
+            runningSince = nil
+        }
+        mtkView?.enableSetNeedsDisplay = true
+        mtkView?.isPaused = true
+    }
+
+    func handleApplicationBecameActive() {
+        isBackgrounded = false
+        guard !isStopped, let scene, let mtkView else { return }
+        update(scene, view: mtkView)
+    }
+
     func prepare(_ view: MTKView, failed: @escaping () -> Void) {
+        mtkView = view
         guard let device = view.device else {
             Task { failed() }
             return
@@ -83,43 +133,74 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
     }
 
     func stop() {
+        isStopped = true
         setup?.cancel()
+        setup = nil
         upload?.cancel()
+        upload = nil
+        lifecycleObserverBag = nil
         scene = nil
+        mtkView = nil
     }
 
     func update(_ next: GramophoneCanvas, view: MTKView) {
+        mtkView = view
         scene = next
-        guard let assets else { return }
+        let canRender = canSubmitMetalWork(isVisible: next.isVisible)
+        guard let assets else {
+            if !canRender {
+                view.enableSetNeedsDisplay = true
+                view.isPaused = true
+            }
+            return
+        }
         if next.engravingText != engravingText {
             engravingText = next.engravingText
             engraving = engravingText.flatMap(assets.makeEngraving)
         }
         if next.cover !== image {
             image = next.cover
+            uploadedImage = nil
             texture = nil
             upload?.cancel()
-            if let cover = next.cover {
-                upload = Task { [weak self, weak view] in
-                    let result = await assets.load(cover)
-                    guard !Task.isCancelled else { return }
-                    self?.texture = result
+            upload = nil
+        }
+        if canRender, let cover = image, uploadedImage !== cover, upload == nil {
+            upload = Task { [weak self, weak view] in
+                let prepared = await Assets.prepareCoverPixels(cover)
+                guard !Task.isCancelled, let self, self.image === cover else { return }
+                self.upload = nil
+                guard self.canSubmitMetalWork(), let prepared, let currentAssets = self.assets else { return }
+                let result = currentAssets.uploadMipmappedTexture(prepared)
+                self.uploadedImage = cover
+                self.texture = result
+                if self.canSubmitMetalWork() {
                     view?.setNeedsDisplay()
                 }
             }
+        } else if !canRender {
+            upload?.cancel()
+            upload = nil
         }
-        if next.spinning != (runningSince != nil) {
+        let shouldSpin = next.spinning && canRender
+        if shouldSpin != (runningSince != nil) {
             let now = CACurrentMediaTime()
             if let start = runningSince { elapsed += now - start }
-            runningSince = next.spinning ? now : nil
-            view.enableSetNeedsDisplay = !next.spinning
-            view.isPaused = !next.spinning
+            runningSince = shouldSpin ? now : nil
+            view.enableSetNeedsDisplay = !shouldSpin
+            view.isPaused = !shouldSpin
+        } else if !canRender {
+            view.enableSetNeedsDisplay = true
+            view.isPaused = true
         }
-        if !next.spinning { view.setNeedsDisplay() }
+        if !shouldSpin, canRender { view.setNeedsDisplay() }
     }
 
     nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        MainActor.assumeIsolated { view.setNeedsDisplay() }
+        MainActor.assumeIsolated {
+            guard canSubmitMetalWork() else { return }
+            view.setNeedsDisplay()
+        }
     }
 
     nonisolated func draw(in view: MTKView) {
@@ -127,7 +208,8 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
     }
 
     private func render(_ view: MTKView) {
-        guard let assets, let scene, view.bounds.width > 1, view.bounds.height > 1,
+        guard canSubmitMetalWork(),
+              let assets, let scene, view.bounds.width > 1, view.bounds.height > 1,
               let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let buffer = assets.queue.makeCommandBuffer(),
               let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -281,32 +363,66 @@ final class GramophoneRenderer: NSObject, MTKViewDelegate {
             return texture
         }
 
-        @concurrent func load(_ image: CGImage) async -> MTLTexture? {
-            // 封面缓存可能是宽色域、浮点或不同通道顺序。统一到与着色器一致的 sRGB RGBA8。
+        struct PreparedCoverPixels: Sendable {
+            let side: Int
+            let bytes: Data
+        }
+
+        /// Pure CPU sRGB RGBA8 rasterization off-main so no Metal command buffer is ever
+        /// created or committed from a background thread during background audio transitions.
+        @concurrent static func prepareCoverPixels(_ image: CGImage) async -> PreparedCoverPixels? {
             let side = min(512, max(image.width, image.height))
-            guard side > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let bitmap = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
-                                         bytesPerRow: side * 4, space: space,
-                                         bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
-                                            | CGImageAlphaInfo.premultipliedLast.rawValue),
-                  let pixels = bitmap.data else { return nil }
-            let factor = CGFloat(side) / CGFloat(min(image.width, image.height))
-            let w = CGFloat(image.width) * factor
-            let h = CGFloat(image.height) * factor
-            bitmap.interpolationQuality = .high
-            bitmap.draw(image, in: CGRect(x: (CGFloat(side) - w) / 2, y: (CGFloat(side) - h) / 2, width: w, height: h))
+            guard !Task.isCancelled, side > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            var data = Data(count: side * side * 4)
+            let ok: Bool = data.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress,
+                      let bitmap = CGContext(data: base, width: side, height: side, bitsPerComponent: 8,
+                                             bytesPerRow: side * 4, space: space,
+                                             bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                                                | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                let factor = CGFloat(side) / CGFloat(min(image.width, image.height))
+                let w = CGFloat(image.width) * factor
+                let h = CGFloat(image.height) * factor
+                bitmap.interpolationQuality = .high
+                bitmap.draw(image, in: CGRect(x: (CGFloat(side) - w) / 2, y: (CGFloat(side) - h) / 2, width: w, height: h))
+                return true
+            }
+            guard ok, !Task.isCancelled else { return nil }
+            return PreparedCoverPixels(side: side, bytes: data)
+        }
+
+        /// Runs on `@MainActor` only after `GramophoneRenderer.canSubmitMetalWork()` passes.
+        func uploadMipmappedTexture(_ prepared: PreparedCoverPixels) -> MTLTexture? {
+            let side = prepared.side
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
                                                                       width: side, height: side, mipmapped: true)
             descriptor.storageMode = .shared
             descriptor.usage = .shaderRead
-            guard !Task.isCancelled, let result = queue.device.makeTexture(descriptor: descriptor),
+            guard let result = queue.device.makeTexture(descriptor: descriptor),
                   let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
-            result.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0,
-                           withBytes: pixels, bytesPerRow: side * 4)
+            prepared.bytes.withUnsafeBytes { raw in
+                guard let pixels = raw.baseAddress else { return }
+                result.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0,
+                               withBytes: pixels, bytesPerRow: side * 4)
+            }
             blit.generateMipmaps(for: result)
             blit.endEncoding()
             buffer.commit()
             return result
+        }
+    }
+}
+
+private final class GramophoneLifecycleObserverBag {
+    private let tokens: [NSObjectProtocol]
+
+    init(tokens: [NSObjectProtocol]) {
+        self.tokens = tokens
+    }
+
+    deinit {
+        for token in tokens {
+            NotificationCenter.default.removeObserver(token)
         }
     }
 }

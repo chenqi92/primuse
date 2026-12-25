@@ -1235,10 +1235,12 @@ targets:
       # 播放时屏幕常亮:租约登记与到点放手,与 iOS / macOS 同一份实现
       - path: Primuse/Services/ScreenIdleHoldController.swift
       # 播放页背景:设置与图片处理与 iOS / macOS 同一份实现
+      - path: Primuse/Services/BackgroundGPURenderGate.swift
       - path: Primuse/Services/PlayerBackdropSettingsStore.swift
       - path: Primuse/Services/PlayerBackdropImaging.swift
       - path: Primuse/Views/NowPlaying/LiquidArtworkBackdrop.swift
       - path: Primuse/Views/Components/AnimatedArtworkDataView.swift
+      - path: Primuse/Views/Components/AnimatedArtworkSourceDecoder.swift
       - path: Primuse/Views/NowPlaying/EmbeddedKaraokeTrackMenu.swift
       - path: Primuse/Views/NowPlaying/LyricsCompanionTrackButtons.swift
       - path: Primuse/Views/NowPlaying/LyricsInfoBadges.swift
@@ -1260,6 +1262,7 @@ targets:
       - path: Primuse/Views/NowPlaying/ImmersiveKineticShaderSource.swift
       - path: Primuse/Views/NowPlaying/ImmersiveSyllableCrestText.swift
       - path: Primuse/Views/NowPlaying/ImmersiveWatercolorStoryScene.swift
+      - path: Primuse/Views/NowPlaying/ImmersiveWatercolorCaches.swift
       - path: Primuse/Views/NowPlaying/ImmersiveWatercolorTheaterBackdrop.swift
       - path: Primuse/Views/NowPlaying/ImmersiveWatercolorTheaterCamera.swift
       - path: Primuse/Views/NowPlaying/ImmersiveWatercolorTheaterModel.swift

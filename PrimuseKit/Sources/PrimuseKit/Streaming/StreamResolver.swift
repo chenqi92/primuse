@@ -60,19 +60,16 @@ public final class TVServerCertificateTrustStore {
         let approved = await withTaskCancellationHandler {
             guard !Task.isCancelled else { return false }
             return await withCheckedContinuation { continuation in
-                if pendingRequest?.endpoint == endpoint,
-                   pendingRequest?.fingerprint == fingerprint {
+                guard !Task.isCancelled else { continuation.resume(returning: false); return }
+                if pendingRequest?.endpoint == endpoint, pendingRequest?.fingerprint == fingerprint {
                     pendingRequest?.continuations[id] = continuation
                     return
                 }
-                if let index = waitingRequests.firstIndex(where: {
-                    $0.endpoint == endpoint && $0.fingerprint == fingerprint
-                }) {
+                if let index = waitingRequests.firstIndex(where: { $0.endpoint == endpoint && $0.fingerprint == fingerprint }) {
                     waitingRequests[index].continuations[id] = continuation
                     return
                 }
-                let request = Request(endpoint: endpoint, fingerprint: fingerprint,
-                                      continuations: [id: continuation])
+                let request = Request(endpoint: endpoint, fingerprint: fingerprint, continuations: [id: continuation])
                 if pendingRequest == nil { pendingRequest = request }
                 else { waitingRequests.append(request) }
             }
@@ -123,6 +120,7 @@ public final class TVServerCertificateTrustStore {
         let approved = await withTaskCancellationHandler {
             guard !Task.isCancelled else { return false }
             return await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning: false); return }
                 let waiter = InsecureHTTPWaiter(id: id, purpose: purpose, continuation: continuation)
                 if pendingInsecureHTTPRequest?.endpoint == endpoint {
                     pendingInsecureHTTPRequest?.waiters.append(waiter)
@@ -133,11 +131,8 @@ public final class TVServerCertificateTrustStore {
                     return
                 }
                 let request = InsecureHTTPRequest(endpoint: endpoint, waiters: [waiter])
-                if pendingInsecureHTTPRequest == nil {
-                    pendingInsecureHTTPRequest = request
-                } else {
-                    waitingInsecureHTTPRequests.append(request)
-                }
+                if pendingInsecureHTTPRequest == nil { pendingInsecureHTTPRequest = request }
+                else { waitingInsecureHTTPRequests.append(request) }
             }
         } onCancel: {
             Task { @MainActor in self.cancelInsecureHTTPWaiter(id) }

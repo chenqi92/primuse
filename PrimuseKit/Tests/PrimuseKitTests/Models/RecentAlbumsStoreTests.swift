@@ -115,6 +115,46 @@ struct RecentAlbumsStoreTests {
         }
     }
 
+    @Test("Atomic cover write replaces destination cleanly without leaving temporary files")
+    func atomicWriteReplacesWithoutTempLeftovers() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RecentAlbumsAtomic-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("widget_cover.png")
+
+        let first = Data("first-cover-bytes".utf8)
+        let second = Data("second-cover-bytes-longer".utf8)
+        try RecentAlbumsStore.writeAtomically(first, to: target)
+        #expect(try Data(contentsOf: target) == first)
+
+        try RecentAlbumsStore.writeAtomically(second, to: target)
+        #expect(try Data(contentsOf: target) == second)
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(files == ["widget_cover.png"])
+    }
+
+    @Test("Pruning stale album covers removes evicted files while preserving kept and unrelated covers")
+    func pruneStaleAlbumCovers() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RecentAlbumsPrune-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let kept = ["widget_album_keep1.jpg", "widget_album_keep2.jpg"]
+        let stale = ["widget_album_old1.jpg", "widget_album_old2.jpg", "widget_album_old3.jpg"]
+        let unrelated = ["widget_cover.png", "widget_book_abc.jpg"]
+        for name in kept + stale + unrelated {
+            try Data("x".utf8).write(to: dir.appendingPathComponent(name))
+        }
+
+        let removed = RecentAlbumsStore.pruneStaleCoverFiles(keeping: Set(kept), in: dir)
+        #expect(removed == stale.count)
+
+        let remaining = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path))
+        #expect(remaining == Set(kept + unrelated))
+    }
+
     private func entry(_ id: String) -> RecentAlbumEntry {
         RecentAlbumEntry(id: id, title: "Album \(id)", artistName: "Artist", coverImageName: nil)
     }

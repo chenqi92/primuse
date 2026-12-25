@@ -215,7 +215,9 @@ extension TVPlayerBackdropResolver {
                 self.frame = Frame(id: key, source: source, image: resolved.image,
                                    softened: resolved.soft, luminance: resolved.luminance)
             } else {
-                self.failedKeys[key] = Date()
+                if BackgroundGPURenderGate.shared.allowsGPURendering {
+                    self.failedKeys[key] = Date()
+                }
                 self.frame = nil
             }
         }

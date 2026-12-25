@@ -552,31 +552,46 @@ final class ImmersiveTheaterBackdrop: @unchecked Sendable {
     }
 }
 
-/// 最近几张背景：换镜头时先看有没有画好的，没有就在后台画；同一张同时只画一次。
+/// 最近几张背景：换镜头时先看有没有画好的，没有就在后台画；同一张同时只画一次；退后台或内存告警时释放。
 @MainActor
 enum ImmersiveTheaterBackdropCache {
     private static var entries: [ImmersiveTheaterBackdrop] = []
     private static var inFlight: [String: Task<ImmersiveTheaterBackdrop?, Never>] = [:]
+    private static var generation: UInt64 = 0
     static let capacity = 4
+
+    static var cachedCount: Int { entries.count }
 
     static func cached(_ spec: ImmersiveTheaterBackdropSpec) -> ImmersiveTheaterBackdrop? {
         let key = spec.key
         return entries.first { $0.key == key }
     }
 
+    static func purge() {
+        generation &+= 1
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        entries.removeAll()
+    }
+
     static func paint(_ spec: ImmersiveTheaterBackdropSpec) async -> ImmersiveTheaterBackdrop? {
+        ImmersiveWatercolorCaches.installObserversIfNeeded()
         if let hit = cached(spec) { return hit }
         let key = spec.key
+        let gen = generation
         let task: Task<ImmersiveTheaterBackdrop?, Never>
         if let running = inFlight[key] {
             task = running
         } else {
             task = Task.detached(priority: .utility) {
-                ImmersiveTheaterBackdropPainter.paint(spec)
+                autoreleasepool {
+                    ImmersiveTheaterBackdropPainter.paint(spec)
+                }
             }
             inFlight[key] = task
         }
         let value = await task.value
+        guard gen == generation else { return nil }
         inFlight[key] = nil
         if let hit = cached(spec) { return hit }
         if let value {

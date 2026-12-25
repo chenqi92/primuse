@@ -1,8 +1,123 @@
-import SwiftUI
+import CryptoKit
+import ImageIO
 import PrimuseKit
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Bounded, off-main ImageIO thumbnail cache shared by `CoverArtView` and `ArtworkView`
+/// so view `body` never performs synchronous full-resolution `PlatformImage(data:)` decoding
+/// on the main thread.
+enum CoverArtDecodedCache {
+    nonisolated(unsafe) private static let cache: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 8 * 1_024 * 1_024
+        return cache
+    }()
+
+    @MainActor private static var purgeObservers: [NSObjectProtocol] = []
+
+    nonisolated static func cacheKey(for data: Data, maximumPixels: Int) -> NSString {
+        let digest = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
+        return "\(digest)@\(max(1, maximumPixels))" as NSString
+    }
+
+    nonisolated static func cachedImage(for data: Data?, maximumPixels: Int) -> PlatformImage? {
+        guard let data, !data.isEmpty else { return nil }
+        return cache.object(forKey: cacheKey(for: data, maximumPixels: maximumPixels))
+    }
+
+    nonisolated static func removeAll() {
+        cache.removeAllObjects()
+    }
+
+    @MainActor
+    static func decode(data: Data?, maximumPixels: Int) async -> PlatformImage? {
+        guard let data, !data.isEmpty, maximumPixels > 0 else { return nil }
+        installPurgeObserversIfNeeded()
+        return await Task.detached(priority: .utility) { () -> PlatformImage? in
+            guard !Task.isCancelled else { return nil }
+            let key = cacheKey(for: data, maximumPixels: maximumPixels)
+            if let hit = cache.object(forKey: key) {
+                return hit
+            }
+            guard let decoded = decodeSync(data: data, maximumPixels: maximumPixels) else {
+                return nil
+            }
+            guard !Task.isCancelled else { return nil }
+            let cost = decoded.platformCGImage.map { $0.bytesPerRow * $0.height } ?? 0
+            cache.setObject(decoded, forKey: key, cost: cost)
+            return decoded
+        }.value
+    }
+
+    nonisolated static func decodeSync(data: Data, maximumPixels: Int) -> PlatformImage? {
+        guard !data.isEmpty, maximumPixels > 0 else { return nil }
+        return autoreleasepool {
+            guard let source = CGImageSourceCreateWithData(data as CFData, [
+                kCGImageSourceShouldCache: false,
+            ] as CFDictionary),
+            let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, maximumPixels),
+            ] as CFDictionary) else {
+                return nil
+            }
+            #if os(macOS)
+            return PlatformImage(cgImage: cgImage, size: .zero)
+            #else
+            return PlatformImage(cgImage: cgImage)
+            #endif
+        }
+    }
+
+    @MainActor
+    private static func installPurgeObserversIfNeeded() {
+        guard purgeObservers.isEmpty else { return }
+        var names: [Notification.Name] = [.primuseMemoryPressure]
+        #if os(iOS) || os(tvOS)
+        names.append(UIApplication.didEnterBackgroundNotification)
+        #endif
+        purgeObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                removeAll()
+            }
+        }
+    }
+}
+
+struct CoverArtDecodeKey: Equatable, Sendable {
+    let data: Data?
+    let maximumPixels: Int
+}
+
+struct CoverArtDecodedState {
+    private(set) var key: CoverArtDecodeKey?
+    private(set) var image: PlatformImage?
+
+    func image(for currentKey: CoverArtDecodeKey) -> PlatformImage? {
+        guard key == currentKey else { return nil }
+        return image
+    }
+
+    mutating func update(key: CoverArtDecodeKey, image: PlatformImage?) {
+        if let image {
+            self.key = key
+            self.image = image
+        } else {
+            self.key = nil
+            self.image = nil
+        }
+    }
+}
 
 struct CoverArtView: View {
     let data: Data?
+    var predecodedImage: PlatformImage? = nil
     var size: CGFloat = 48
     var cornerRadius: CGFloat = 8
     /// Mac 上没有数据时是否画音符。默认不画：没数据多半是「还没有当前歌曲」
@@ -10,9 +125,44 @@ struct CoverArtView: View {
     /// 只有确认这首歌没有封面时才传 true。
     var showsMissingArtworkIcon = false
 
+    @Environment(\.displayScale) private var displayScale
+    @State private var decodedState = CoverArtDecodedState()
+
+    init(
+        data: Data?,
+        size: CGFloat = 48,
+        cornerRadius: CGFloat = 8,
+        showsMissingArtworkIcon: Bool = false
+    ) {
+        self.data = data
+        self.predecodedImage = nil
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.showsMissingArtworkIcon = showsMissingArtworkIcon
+    }
+
+    init(
+        image: PlatformImage?,
+        size: CGFloat = 48,
+        cornerRadius: CGFloat = 8,
+        showsMissingArtworkIcon: Bool = false
+    ) {
+        self.data = nil
+        self.predecodedImage = image
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.showsMissingArtworkIcon = showsMissingArtworkIcon
+    }
+
+    private var maximumPixels: Int {
+        UploadedArtworkLoader.maximumPixels(forSide: size, displayScale: displayScale)
+    }
+
     var body: some View {
+        let currentKey = CoverArtDecodeKey(data: data, maximumPixels: maximumPixels)
+        let image = predecodedImage ?? decodedState.image(for: currentKey)
         Group {
-            if let data, let image = PlatformImage(data: data) {
+            if let image {
                 if ArtworkContentLayout.isRectangular(image.size) {
                     UncroppedArtwork(image: image) {
                         Image(platformImage: image).renderingMode(.original).resizable().scaledToFill()
@@ -43,6 +193,15 @@ struct CoverArtView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        .task(id: currentKey) {
+            guard predecodedImage == nil, let data, !data.isEmpty else {
+                decodedState.update(key: currentKey, image: nil)
+                return
+            }
+            let decoded = await CoverArtDecodedCache.decode(data: data, maximumPixels: currentKey.maximumPixels)
+            guard !Task.isCancelled else { return }
+            decodedState.update(key: currentKey, image: decoded)
+        }
     }
 }
 

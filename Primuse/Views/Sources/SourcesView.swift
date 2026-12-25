@@ -6,34 +6,6 @@ import UIKit
 import AppKit
 #endif
 
-private enum SourceAlert: Identifiable {
-    case download(SourceOfflineDownloadPrompt)
-    case appleMusicRemoval(MusicSource)
-    #if os(iOS)
-    case localImport(SourceLocalImportAlert)
-    case managedCopyRemoval(MusicSource)
-    #endif
-
-    var id: String {
-        switch self {
-        case .download(let prompt): prompt.id
-        case .appleMusicRemoval(let source): "apple-music-removal-\(source.id)"
-        #if os(iOS)
-        case .localImport(let alert): "local-import-\(alert.id.uuidString)"
-        case .managedCopyRemoval(let source): "managed-copy-removal-\(source.id)"
-        #endif
-        }
-    }
-}
-
-#if os(iOS)
-private struct SourceLocalImportAlert: Identifiable {
-    let id = UUID()
-    let title: String
-    let message: String
-}
-#endif
-
 /// Shown on a source card while none of its addresses answers on the current
 /// network. A source that only has a local address also gets the one piece of
 /// advice that would have prevented the outage.
@@ -491,9 +463,15 @@ struct SourcesContentView: View {
     #if os(iOS)
     @State private var existingImportMode: LocalImportPickerMode?
     @State private var localImportTargetSource: MusicSource?
-    /// 这一页在屏幕上, 或只是被点进去的源详情页盖住。导入的结果提示只在这时给,
-    /// 不在时留在 `ExistingLocalImportCoordinator` 里, 回到这一页再给。
-    @State private var canPresentLocalImportOutcome = false
+    @State private var isPageVisible = false
+    /// 导入的结果提示只在这一页露在最上面时给, 其余时候留在 `ExistingLocalImportCoordinator` 里, 回来再给。
+    private var canPresentLocalImportOutcome: Bool {
+        SourcesAlertVisibilityPolicy.canPresentAlert(
+            isPageVisible: isPageVisible, hasNavigationDestination: openedSource != nil,
+            hasPresentedSheet: showAddSource || showTransfer || existingImportMode != nil
+                || editingSource != nil || connectingRequest != nil || diagnosingSource != nil || browsingFoldersSource != nil
+        )
+    }
     #endif
 
     var body: some View {
@@ -503,18 +481,18 @@ struct SourcesContentView: View {
             .pmVerticalBarTitleEdge()
             .pmToastHost(undoToasts)
             #if os(iOS)
-            .onAppear {
-                canPresentLocalImportOutcome = true
-                presentLocalImportOutcomeIfNeeded()
-            }
+            .onAppear { isPageVisible = true }
             .onChange(of: localImport.hasUnannouncedOutcome) { _, hasOutcome in
                 if hasOutcome { presentLocalImportOutcomeIfNeeded() }
+            }
+            .onChange(of: canPresentLocalImportOutcome) { _, canPresent in
+                if canPresent { presentLocalImportOutcomeIfNeeded() }
             }
             #endif
             .onDisappear {
                 #if os(iOS)
                 // 导入归 `ExistingLocalImportCoordinator`, 离开这一页照常拷完并扫描。
-                canPresentLocalImportOutcome = openedSource != nil
+                isPageVisible = false
                 #endif
                 // 点进某个源的详情页时这一页只是被盖住:撤销倒计时与下载前准备照常继续。
                 guard openedSource == nil else { return }
@@ -526,7 +504,7 @@ struct SourcesContentView: View {
                 sourceAlert = nil
                 downloads.ownerDidLeave()
             }
-            .sourceAlertQueue(shownAlert?.id, waitsUntilUncovered: sourceAlert == nil)
+            .sourceAlertQueue(shownAlert?.id, waitsUntilUncovered: sourceAlert?.isRemovalConfirmation != true)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     #if !os(macOS)

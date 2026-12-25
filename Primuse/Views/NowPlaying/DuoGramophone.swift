@@ -94,6 +94,12 @@ private struct GramophoneStage: View {
     @State private var viewpoint = SIMD2<Float>.zero
     @GestureState private var drag = CGSize.zero
     @State private var cover: CGImage?
+    @State private var loadedCoverSubject: ArtworkCardGlowSubject?
+
+    private struct CoverLoadKey: Equatable {
+        let subject: ArtworkCardGlowSubject?
+        let isVisible: Bool
+    }
 
     private var visible: Bool { active && awake && phase == .active }
 
@@ -113,6 +119,7 @@ private struct GramophoneStage: View {
                                  degrees: Float(motion.displayAngle), viewpoint: viewpoint + offset,
                                  disc: finish, spinning: visible && player.isPlaying && !reduceMotion
                                     && !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                 isVisible: visible,
                                  cover: cover, failed: failed)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 8)
@@ -154,15 +161,21 @@ private struct GramophoneStage: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .preferredColorScheme(.dark)
-        .task(id: subject) {
-            cover = nil
-            guard let subject, let sources else { return }
+        .task(id: CoverLoadKey(subject: subject, isVisible: visible)) {
+            if subject != loadedCoverSubject {
+                cover = nil
+                loadedCoverSubject = nil
+            }
+            guard visible, let subject, let sources else { return }
+            guard loadedCoverSubject != subject || cover == nil else { return }
             let image = await CachedArtworkView.resolveImage(
                 coverRef: subject.coverRef, songID: subject.songID, size: 512,
                 sourceID: subject.sourceID, filePath: subject.filePath, fileFormat: subject.fileFormat,
                 sourceManager: sources, cacheDiscriminator: String(subject.coverRevision)
             )
-            if !Task.isCancelled { cover = image?.platformCGImage }
+            guard !Task.isCancelled, visible else { return }
+            cover = image?.platformCGImage
+            loadedCoverSubject = subject
         }
         .task(id: requesting) {
             guard requesting else { return }

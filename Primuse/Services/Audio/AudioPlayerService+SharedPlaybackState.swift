@@ -542,8 +542,14 @@ extension AudioPlayerService {
         guard WidgetSettings.syncEnabled(),
               WidgetSettings.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey) else {
             PlaybackState.clear()
+            lastWidgetCoverKey = nil
             lastWidgetTimelineSignature = nil
             #if os(iOS)
+            if !WidgetSettings.syncEnabled() {
+                _ = RecentAlbumsStore.clear()
+                let seq = IOSWidgetCoverPublisher.nextSequence()
+                Task { await IOSWidgetCoverPublisher.shared.enqueueClear(sequence: seq) }
+            }
             reloadPlayPauseControlIfNeeded(isPlaying: false, isLive: false)
             publishWidgetLyricsIfNeeded()
             #endif
@@ -565,9 +571,12 @@ extension AudioPlayerService {
             && WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
 
         if !scope.includesCover {
-            // 收窄共享范围时移除之前允许展示的封面。
-            clearSharedWidgetCovers()
+            // 收窄共享范围时在后台线程移除之前允许展示的封面。
             lastWidgetCoverKey = nil
+            #if os(iOS)
+            let seq = IOSWidgetCoverPublisher.nextSequence()
+            Task { await IOSWidgetCoverPublisher.shared.enqueueClear(sequence: seq) }
+            #endif
             if WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey),
                RecentAlbumsStore.clear() {
                 recentAlbumsChanged = true
@@ -576,55 +585,33 @@ extension AudioPlayerService {
             let sharedCoverName = "widget_cover.png"
             // 有声内容在小组件里画成书封（整张封面垫模糊底）；同一首歌改了归类也要重画。
             let keepsWholeCover = currentItemIsSpokenWord && !isLiveRadio
-            let coverPixelSize: CGFloat = fullBleedArtwork ? 600 : 300
-            let coverContent = WidgetBookCoverRenderer.coverContent(for: song)
-            let coverKey = WidgetBookCoverRenderer.coverKey(
-                songID: song.id,
-                keepsWholeCover: keepsWholeCover,
-                coverContent: coverContent
-            ) + "\u{1F}\(Int(coverPixelSize))"
-            let needsSharedCoverRefresh = coverKey != lastWidgetCoverKey || !sharedWidgetCoverExists(named: sharedCoverName)
-
-            if needsSharedCoverRefresh {
-                if let writtenCoverName = writeWidgetCover(
-                    song: song,
-                    fileName: sharedCoverName,
-                    size: coverPixelSize,
-                    keepsWholeCover: keepsWholeCover
-                ) {
-                    coverName = writtenCoverName
-                    lastWidgetCoverKey = coverKey
-                    pdiag("[WidgetCover] write song=\(song.id) content=\(coverContent ?? "-") ok=true")
-                } else {
-                    pdiag("[WidgetCover] write song=\(song.id) content=\(coverContent ?? "-") ok=false")
-                    // Current song has no usable cover. Any existing
-                    // widget_cover.png belongs to the *previous* song, so
-                    // reusing it would show the wrong album art for this whole
-                    // track. Delete it and leave coverName nil so the widget
-                    // falls back to its placeholder gradient; keep
-                    // lastWidgetCoverKey nil so the next event retries.
-                    removeSharedWidgetCover(named: sharedCoverName)
-                    lastWidgetCoverKey = nil
-                    #if os(iOS)
-                    requestAppleMusicWidgetArtwork(for: song, pixelSize: Int(coverPixelSize))
-                    #endif
-                }
-
-                if recentAlbumsEnabled, let albumEntry = makeRecentAlbumEntry(for: song) {
-                    // 「收听台」最近播放的专辑封面:以前只在文件不在时写,专辑换了封面一直是旧图。
-                    if let albumCoverName = albumEntry.coverImageName,
-                       !sharedWidgetCoverExists(named: albumCoverName)
-                        || widgetAlbumCoverContents[albumEntry.id] != coverContent,
-                       writeWidgetCover(song: song, fileName: albumCoverName, size: 200) != nil {
-                        widgetAlbumCoverContents[albumEntry.id] = coverContent
-                    }
-                    if RecentAlbumsStore.record(albumEntry) {
-                        recentAlbumsChanged = true
-                    }
-                }
-            } else {
+            let coverPixelSize = fullBleedArtwork ? 600 : 300
+            #if os(iOS)
+            let appleMusicData = widgetAppleMusicArtwork?.songID == song.id ? widgetAppleMusicArtwork?.data : nil
+            let coverKey = "\(song.id)\u{1F}\(keepsWholeCover)\u{1F}\(coverPixelSize)\u{1F}\(coverRevision)\u{1F}\(song.coverArtFileName ?? "")\u{1F}\(appleMusicData == nil ? "" : "am")"
+            if coverKey == lastWidgetCoverKey {
                 coverName = sharedCoverName
+            } else {
+                let albumEntry = recentAlbumsEnabled ? makeRecentAlbumEntry(for: song) : nil
+                let previousAlbumContent = albumEntry.flatMap { widgetAlbumCoverContents[$0.id] }
+                let job = IOSWidgetCoverJob(
+                    sequence: IOSWidgetCoverPublisher.nextSequence(),
+                    song: song,
+                    coverKey: coverKey,
+                    fileName: sharedCoverName,
+                    pixelSize: coverPixelSize,
+                    keepsWholeCover: keepsWholeCover,
+                    appleMusicArtworkData: appleMusicData,
+                    recentAlbumEntry: albumEntry,
+                    previousAlbumCoverContent: previousAlbumContent
+                )
+                Task { [weak self] in
+                    await IOSWidgetCoverPublisher.shared.enqueueSync(job) { result in
+                        self?.handleIOSWidgetCoverResult(result, song: song, pixelSize: coverPixelSize)
+                    }
+                }
             }
+            #endif
             if !recentAlbumsEnabled, RecentAlbumsStore.clear() {
                 recentAlbumsChanged = true
             }
@@ -737,97 +724,42 @@ extension AudioPlayerService {
     }
     #endif
 
-    /// Writes a cover image to the App Group shared container for Widget rendering.
-    /// Returns the filename if successful.
-    ///
-    /// iOS 与 macOS 共用同一 App Group 路径与文件名约定; widget 扩展的
-    /// WidgetCoverImageView / RecentAlbumCoverView 只按 coverImageName 从
-    /// App Group 容器读 JPEG, 两端别无他路, 故 macOS 也必须落盘真实封面,
-    /// 否则桌面 widget 永远只显示占位渐变。
-    @discardableResult
-    private func writeWidgetCover(
+    #if os(iOS)
+    private func handleIOSWidgetCoverResult(
+        _ result: IOSWidgetCoverResult,
         song: Song,
-        fileName: String,
-        size: CGFloat = 300,
-        keepsWholeCover: Bool = false
-    ) -> String? {
-        let coverSignpost = PrimuseSignposts.hitch.beginInterval("player.widgetCover")
-        defer { PrimuseSignposts.hitch.endInterval("player.widgetCover", coverSignpost) }
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return nil }
-
-        let store = MetadataAssetStore.shared
-
-        var coverData = store.displayCoverData(songID: song.id, reference: song.coverArtFileName)
-
-        #if os(iOS)
-        if coverData == nil, let held = widgetAppleMusicArtwork, held.songID == song.id {
-            coverData = held.data
+        pixelSize: Int
+    ) {
+        if let albumID = result.albumEntryID, let content = result.albumCoverContent {
+            widgetAlbumCoverContents[albumID] = content
         }
-        #endif
+        guard currentSong?.id == result.songID,
+              WidgetSettings.syncEnabled(),
+              WidgetSettings.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey),
+              WidgetSettings.sharedDataScope().includesCover else { return }
 
-        guard let data = coverData,
-              !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else { return nil }
-
-        let destinationURL = containerURL.appendingPathComponent(fileName)
-
-        #if os(iOS) || os(macOS)
-        guard let jpegData = WidgetPlaybackCoverCache.shared.jpeg(
-            from: data,
-            pixelSize: Int(size),
-            keepsWholeCover: keepsWholeCover
-        ) else { return nil }
-
-        do {
-            try jpegData.write(to: destinationURL, options: .atomic)
-            return fileName
-        } catch {
-            return nil
-        }
-        #else
-        return nil
-        #endif
-    }
-
-    private func sharedWidgetCoverExists(named fileName: String) -> Bool {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else {
-            return false
-        }
-        return FileManager.default.fileExists(atPath: containerURL.appendingPathComponent(fileName).path)
-    }
-
-    /// Removes a stale shared widget cover so it isn't mistaken for the current
-    /// song's art when the current song has no usable cover.
-    private func removeSharedWidgetCover(named fileName: String) {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return }
-        try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(fileName))
-    }
-
-    /// Purges every widget cover file in the App Group container
-    /// (`widget_cover.png` + `widget_album_*`). Used when the user narrows the
-    /// shared-data scope below `cover`, so the WidgetKit extension stops
-    /// rendering album art that's no longer disclosed. Mirrors
-    /// `WidgetSharedStore.clearSharedCoverFiles()`, which is internal to
-    /// PrimuseKit and not reachable from this target.
-    private func clearSharedWidgetCovers() {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
-        ) else { return }
-        let fm = FileManager.default
-        try? fm.removeItem(at: containerURL.appendingPathComponent("widget_cover.png"))
-        guard let entries = try? fm.contentsOfDirectory(
-            at: containerURL,
-            includingPropertiesForKeys: nil
-        ) else { return }
-        for url in entries where url.lastPathComponent.hasPrefix("widget_album_") {
-            try? fm.removeItem(at: url)
+        if let coverName = result.coverName {
+            lastWidgetCoverKey = result.coverKey
+            if var state = PlaybackState.load(), state.currentSongID == result.songID {
+                state.coverImageName = coverName
+                if state.save() {
+                    publishWidgetLyricsIfNeeded(coverImageName: coverName)
+                    lastWidgetTimelineSignature = Self.widgetTimelineSignature(for: state)
+                    WidgetCenter.shared.reloadAllTimelines()
+                    pdiag("[WidgetCover] reload song=\(result.songID) cover=\(coverName) playing=\(state.isPlaying)")
+                }
+            } else {
+                updatePlaybackState()
+            }
+        } else {
+            lastWidgetCoverKey = nil
+            requestAppleMusicWidgetArtwork(for: song, pixelSize: pixelSize)
+            if result.recentAlbumsChanged {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
     }
+    #endif
 
     private func makeRecentAlbumEntry(for song: Song) -> RecentAlbumEntry? {
         guard let rawAlbumTitle = song.albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines),

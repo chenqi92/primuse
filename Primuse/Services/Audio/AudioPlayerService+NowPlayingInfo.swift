@@ -802,6 +802,7 @@ extension AudioPlayerService {
                   && cacheKey == AppleMusicLibraryService.importedArtworkCacheKey(songID: currentSong.id))
         else { return }
         nowPlayingArtworkCache.removeObject(forKey: Self.systemArtworkCacheKey(for: currentSong) as NSString)
+        lastWidgetCoverKey = nil
         updateNowPlayingArtworkIfNeeded(
             forceReload: true,
             preservingCurrentArtworkWhileLoading: true

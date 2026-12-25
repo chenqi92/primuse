@@ -12,59 +12,32 @@ struct TVPlaybackPrompts: ViewModifier {
     /// 这一层自己有全屏弹层开着:验证码先不弹(同一层只能盖一层)。证书和 HTTP 的确认照旧不看它。
     let isSuppressed: Bool
     @Environment(TVStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
     @State private var center = TVPlayerPresentationCenter.shared
     @State private var certificateTrustStore = TVServerCertificateTrustStore.shared
     @State private var verifiedPlaybackAuthentication: TVStore.PlaybackAuthentication?
+    @State private var presenterOwnerID = UUID()
 
     private var isActive: Bool { !(yieldsToPlayer && center.isPresented) }
 
+    private var activeTrustPrompt: TVTrustPrompt? {
+        guard isActive else { return nil }
+        if let request = certificateTrustStore.pendingRequest {
+            return .certificate(id: request.id, endpoint: request.endpoint)
+        }
+        if let request = certificateTrustStore.pendingInsecureHTTPRequest {
+            return .insecureHTTP(id: request.id, endpoint: request.endpoint, purpose: request.purpose)
+        }
+        return nil
+    }
+
     func body(content: Content) -> some View {
         content
-            .alert(
-                PMString("ext.tv.certificate.title"),
-                isPresented: Binding(
-                    get: { isActive && certificateTrustStore.pendingRequest != nil },
-                    set: { _ in }
-                )
-            ) {
-                Button(PMString("ext.tv.certificate.trust"), role: .destructive) {
-                    certificateTrustStore.resolvePendingRequest(approved: true)
-                }
-                Button(PMString("ext.tv.sources.cancel"), role: .cancel) {
-                    certificateTrustStore.resolvePendingRequest(approved: false)
-                }
-            } message: {
-                if let request = certificateTrustStore.pendingRequest {
-                    Text(verbatim: PMString(
-                        "ext.tv.certificate.message",
-                        request.endpoint
-                    ))
-                }
-            }
-            .alert(
-                PMString("ext.tv.http.title"),
-                isPresented: Binding(
-                    get: { isActive && certificateTrustStore.pendingInsecureHTTPRequest != nil },
-                    set: { _ in }
-                )
-            ) {
-                Button(PMString("ext.tv.http.allow"), role: .destructive) {
-                    certificateTrustStore.resolvePendingInsecureHTTPRequest(approved: true)
-                }
-                Button(PMString("ext.tv.sources.cancel"), role: .cancel) {
-                    certificateTrustStore.resolvePendingInsecureHTTPRequest(approved: false)
-                }
-            } message: {
-                if let request = certificateTrustStore.pendingInsecureHTTPRequest {
-                    switch request.purpose {
-                    case .server:
-                        Text(verbatim: PMString("ext.tv.http.message", request.endpoint))
-                    case .radioPlaylist:
-                        Text(verbatim: PMString("ext.tv.http.radioMessage", request.endpoint))
-                    case .podcast:
-                        Text(verbatim: String(format: String(localized: "podcast_tv_http_message %@"), request.endpoint))
-                    }
-                }
+            .onAppear { synchronizeTrustPrompt() }
+            .onChange(of: activeTrustPrompt) { _, _ in synchronizeTrustPrompt() }
+            .onChange(of: scenePhase) { _, _ in synchronizeTrustPrompt() }
+            .onDisappear {
+                TVTrustAlertPresenter.shared.detach(ownerID: presenterOwnerID)
             }
             .tvFullScreenCover(item: Binding(
                 get: {
@@ -86,6 +59,23 @@ struct TVPlaybackPrompts: ViewModifier {
                     store.playbackAuthentication = nil
                 }).environment(store)
             }
+    }
+
+    private func synchronizeTrustPrompt() {
+        guard isActive else { return }
+        let trustStore = certificateTrustStore
+        TVTrustAlertPresenter.shared.synchronize(
+            ownerID: presenterOwnerID,
+            prompt: activeTrustPrompt,
+            isSceneActive: scenePhase == .active
+        ) { prompt, approved in
+            switch prompt {
+            case .certificate(let id, _):
+                trustStore.resolveRequest(id: id, approved: approved)
+            case .insecureHTTP(let id, _, _):
+                trustStore.resolveInsecureHTTPRequest(id: id, approved: approved)
+            }
+        }
     }
 }
 #endif

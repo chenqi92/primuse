@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Stores recent album info in App Group UserDefaults for Widget access.
@@ -100,5 +101,62 @@ public enum RecentAlbumsStore {
             defaults.removeObject(forKey: key)
             return true
         }
+    }
+
+    /// Writes `data` to a sibling temp file in the destination directory and atomically
+    /// replaces `destinationURL` via POSIX `rename(2)` so cross-process WidgetKit readers
+    /// never observe partially written or torn cover files.
+    public static func writeAtomically(_ data: Data, to destinationURL: URL) throws {
+        let directory = destinationURL.deletingLastPathComponent()
+        let fileManager = FileManager.default
+        if !fileManager.fileExists(atPath: directory.path) {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let tempURL = directory.appendingPathComponent(
+            ".\(destinationURL.lastPathComponent).tmp.\(UUID().uuidString)"
+        )
+        do {
+            try data.write(to: tempURL, options: [])
+            let result = tempURL.withUnsafeFileSystemRepresentation { tempPath -> Int32 in
+                guard let tempPath else { return -1 }
+                return destinationURL.withUnsafeFileSystemRepresentation { destPath -> Int32 in
+                    guard let destPath else { return -1 }
+                    return Darwin.rename(tempPath, destPath)
+                }
+            }
+            guard result == 0 else {
+                let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+                try? fileManager.removeItem(at: tempURL)
+                throw POSIXError(code)
+            }
+        } catch {
+            try? fileManager.removeItem(at: tempURL)
+            throw error
+        }
+    }
+
+    /// Removes orphaned `widget_album_*` cover files in the App Group container that are
+    /// no longer referenced by the retained recent-albums list.
+    @discardableResult
+    public static func pruneStaleCoverFiles(
+        keeping keptCoverNames: Set<String>,
+        in directoryURL: URL? = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
+        )
+    ) -> Int {
+        guard let directoryURL else { return 0 }
+        let fileManager = FileManager.default
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: nil
+        ) else { return 0 }
+        var removed = 0
+        for url in entries where url.lastPathComponent.hasPrefix("widget_album_")
+            && !keptCoverNames.contains(url.lastPathComponent) {
+            if (try? fileManager.removeItem(at: url)) != nil {
+                removed += 1
+            }
+        }
+        return removed
     }
 }
