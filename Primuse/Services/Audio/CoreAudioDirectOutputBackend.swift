@@ -243,6 +243,7 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     private var feederTimer: DispatchSourceTimer?
     private var propertyListeners: [(objectID: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)] = []
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var hardwarePropertyListenersAttached = false
 
     private var stagedBuffers: [StagedBuffer] = []
     private var preStartReplayEntries: [ReplayEntry] = []
@@ -258,6 +259,10 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
 
     var isIOProcStarted: Bool {
         stateLock.withLock { isStarted && !isTornDown }
+    }
+
+    var hasActiveHardwarePropertyListeners: Bool {
+        stateLock.withLock { hardwarePropertyListenersAttached && !isTornDown }
     }
 
     var renderedFrameCount: Int64 {
@@ -353,7 +358,8 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         offlineFormat: CoreAudioHardwareSampleFormat,
         sampleRate: Double,
         isDSDCarrier: Bool,
-        simulatesStartFailure: Bool = false
+        simulatesStartFailure: Bool = false,
+        onNeedsRecovery: (@Sendable (String) -> Void)? = nil
     ) throws {
         try Self.validateHardwareFormat(
             offlineFormat,
@@ -371,7 +377,8 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         self.startIOProc = AudioDeviceStart
         self.isOfflineTestBackend = true
         self.simulatesStartFailure = simulatesStartFailure
-        self.onNeedsRecovery = { _ in }
+        self.onNeedsRecovery = onNeedsRecovery ?? { _ in }
+        self.hardwarePropertyListenersAttached = onNeedsRecovery != nil
         let ring = CoreAudioPCMRingBuffer(channelCount: offlineFormat.channelCount, minimumFrameCapacity: 16_384)
         self.renderState = RenderState(
             ringBuffer: ring,
@@ -379,6 +386,12 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             sampleRate: sampleRate,
             isDSDCarrier: isDSDCarrier
         )
+    }
+
+    func simulateHardwarePropertyEventForTesting(reason: String) {
+        let active = stateLock.withLock { hardwarePropertyListenersAttached && !isTornDown }
+        guard active else { return }
+        onNeedsRecovery(reason)
     }
 
     deinit {
@@ -456,7 +469,7 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             stateLock.withLock { isStarted = true }
             return true
         }
-        guard let procID = ioProcID else { return false }
+        guard let procID = stateLock.withLock({ ioProcID }) else { return false }
         // Drain any already-enqueued buffers into the ring before starting DMA.
         feederQueue.sync { [weak self] in self?.pumpFeederLockedOnQueue() }
         renderState.playing.store(true, ordering: .releasing)
@@ -490,12 +503,12 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
     }
 
     private func stopDeviceIOProcIfStarted() {
-        let shouldStop = stateLock.withLock { () -> Bool in
-            guard isStarted else { return false }
+        let procID = stateLock.withLock { () -> AudioDeviceIOProcID? in
+            guard isStarted else { return nil }
             isStarted = false
-            return true
+            return ioProcID
         }
-        if shouldStop, let procID = ioProcID {
+        if let procID {
             _ = AudioDeviceStop(deviceID, procID)
         }
     }
@@ -620,31 +633,28 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         }
     }
 
-    func tearDown() {
-        let shouldTearDown = stateLock.withLock { () -> Bool in
-            guard !isTornDown else { return false }
+    func tearDown(invokePendingCompletions: Bool = true) {
+        let teardownState = stateLock.withLock { () -> (procID: AudioDeviceIOProcID?, wasStarted: Bool, clientData: UnsafeMutableRawPointer?)? in
+            guard !isTornDown else { return nil }
             isTornDown = true
-            return true
+            let wasStarted = isStarted
+            isStarted = false
+            let procID = ioProcID
+            ioProcID = nil
+            let clientData = retainedClientData
+            retainedClientData = nil
+            return (procID, wasStarted, clientData)
         }
-        guard shouldTearDown else { return }
+        guard let teardownState else { return }
         renderState.playing.store(false, ordering: .releasing)
         stopFeederTimer()
         removePropertyListeners()
-        if let procID = ioProcID {
-            let wasStarted = stateLock.withLock { () -> Bool in
-                let s = isStarted
-                isStarted = false
-                return s
-            }
-            if wasStarted { _ = AudioDeviceStop(deviceID, procID) }
+        if let procID = teardownState.procID {
+            if teardownState.wasStarted { _ = AudioDeviceStop(deviceID, procID) }
             _ = AudioDeviceDestroyIOProcID(deviceID, procID)
-            ioProcID = nil
-        } else {
-            stateLock.withLock { isStarted = false }
         }
-        if let clientData = retainedClientData {
+        if let clientData = teardownState.clientData {
             Unmanaged<RenderState>.fromOpaque(clientData).release()
-            retainedClientData = nil
         }
         feederQueue.async { [weak self] in
             guard let self else { return }
@@ -652,8 +662,9 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             self.stagedBuffers.removeAll(keepingCapacity: false)
             let completions = self.pendingCompletions
             self.pendingCompletions.removeAll(keepingCapacity: false)
+            guard invokePendingCompletions else { return }
             for item in completions {
-                item.handler(.dataPlayedBack)
+                item.handler(item.callbackType)
             }
         }
     }
@@ -802,12 +813,15 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             var mutableAddr = addr
             let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
                 guard let self else { return }
-                let tornDown = self.stateLock.withLock { self.isTornDown }
-                guard !tornDown else { return }
+                let active = self.stateLock.withLock { self.hardwarePropertyListenersAttached && !self.isTornDown }
+                guard active else { return }
                 self.onNeedsRecovery(reason)
             }
             if AudioObjectAddPropertyListenerBlock(objectID, &mutableAddr, DispatchQueue.main, block) == noErr {
-                propertyListeners.append((objectID, addr, block))
+                stateLock.withLock {
+                    propertyListeners.append((objectID, addr, block))
+                    hardwarePropertyListenersAttached = true
+                }
             }
         }
 
@@ -820,15 +834,18 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         var mutableRunningAddr = isRunningAddr
         let runningBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self else { return }
-            let tornDown = self.stateLock.withLock { self.isTornDown }
-            guard !tornDown, self.isPlaying, !Self.deviceIsRunning(self.deviceID) else { return }
+            let active = self.stateLock.withLock { self.hardwarePropertyListenersAttached && !self.isTornDown }
+            guard active, self.isPlaying, !Self.deviceIsRunning(self.deviceID) else { return }
             self.renderState.playing.store(false, ordering: .releasing)
             self.stateLock.withLock { self.isStarted = false }
             self.stopFeederTimer()
             self.onNeedsRecovery("deviceStoppedUnexpectedly")
         }
         if AudioObjectAddPropertyListenerBlock(deviceID, &mutableRunningAddr, DispatchQueue.main, runningBlock) == noErr {
-            propertyListeners.append((deviceID, isRunningAddr, runningBlock))
+            stateLock.withLock {
+                propertyListeners.append((deviceID, isRunningAddr, runningBlock))
+                hardwarePropertyListenersAttached = true
+            }
         }
 
         // Observe HAL processor overloads while actively playing.
@@ -840,12 +857,15 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
         var mutableOverloadAddr = overloadAddr
         let overloadBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             guard let self else { return }
-            let tornDown = self.stateLock.withLock { self.isTornDown }
-            guard !tornDown, self.isPlaying else { return }
+            let active = self.stateLock.withLock { self.hardwarePropertyListenersAttached && !self.isTornDown }
+            guard active, self.isPlaying else { return }
             self.onNeedsRecovery("processorOverload")
         }
         if AudioObjectAddPropertyListenerBlock(deviceID, &mutableOverloadAddr, DispatchQueue.main, overloadBlock) == noErr {
-            propertyListeners.append((deviceID, overloadAddr, overloadBlock))
+            stateLock.withLock {
+                propertyListeners.append((deviceID, overloadAddr, overloadBlock))
+                hardwarePropertyListenersAttached = true
+            }
         }
 
         // Observe system sleep / wake so DMA & non-mixable formats are restored cleanly before sleep
@@ -871,18 +891,31 @@ final class CoreAudioDirectOutputBackend: DirectAudioOutputBackend, @unchecked S
             guard !tornDown else { return }
             self.onNeedsRecovery("systemDidWake")
         }
-        workspaceObservers.append(contentsOf: [sleepToken, wakeToken])
+        stateLock.withLock {
+            workspaceObservers.append(contentsOf: [sleepToken, wakeToken])
+        }
     }
 
-    private func removePropertyListeners() {
-        let listeners = propertyListeners
-        propertyListeners.removeAll()
+    func detachHardwarePropertyListeners() {
+        let listeners = stateLock.withLock { () -> [(objectID: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)] in
+            hardwarePropertyListenersAttached = false
+            let current = propertyListeners
+            propertyListeners.removeAll()
+            return current
+        }
         for item in listeners {
             var addr = item.address
             _ = AudioObjectRemovePropertyListenerBlock(item.objectID, &addr, DispatchQueue.main, item.block)
         }
-        let observers = workspaceObservers
-        workspaceObservers.removeAll()
+    }
+
+    private func removePropertyListeners() {
+        detachHardwarePropertyListeners()
+        let observers = stateLock.withLock { () -> [NSObjectProtocol] in
+            let current = workspaceObservers
+            workspaceObservers.removeAll()
+            return current
+        }
         let center = NSWorkspace.shared.notificationCenter
         for observer in observers {
             center.removeObserver(observer)

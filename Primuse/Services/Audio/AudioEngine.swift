@@ -318,16 +318,16 @@ final class AudioEngine {
     var coreAudioDirectFallbackReason: String?
     @ObservationIgnored var coreAudioDirectSessionSuppressed = false
     @ObservationIgnored var pendingCoreAudioDirectReconfigure = false
-    @ObservationIgnored var makeCoreAudioDirectBackendOverride: (
-        @MainActor (AVAudioFormat?, Bool) throws -> (backend: CoreAudioDirectOutputBackend, format: AVAudioFormat)
-    )?
+    @ObservationIgnored var makeCoreAudioDirectBackendOverride: CoreAudioDirectBackendFactory?
+    /// Direct HAL 休眠/唤醒状态，用于休眠时抑制自触发重建并在唤醒后恢复播放。
+    @ObservationIgnored var coreAudioDirectSleepState = CoreAudioDirectSleepState()
     let exclusiveOutputController = ExclusiveOutputDeviceController()
     @ObservationIgnored var coreAudioDirectBackend: CoreAudioDirectOutputBackend?
     var usesCoreAudioDirectBackend = false
     private var exclusiveOutputIdleReleaseTask: Task<Void, Never>?
     /// 跟随系统输出时，这一轮独占认定的设备。设备被独占后系统会把默认输出挪到
     /// 别的设备上，「系统默认」不能再当目标；图也要钉在这台设备上，不然会跟着跑。
-    private var exclusiveSessionDeviceID: AudioDeviceID?
+    var exclusiveSessionDeviceID: AudioDeviceID?
     private var systemDefaultOutputListener: AudioObjectPropertyListenerBlock?
     /// 暂停、停下或换歌后多久放掉独占：换歌通常在这之内就重新出声，不必来回拿放。
     private static let exclusiveOutputIdleReleaseDelay: Duration = .seconds(2)
@@ -378,7 +378,7 @@ final class AudioEngine {
     /// 节点上写的是两者之和(`PlaybackPitchPolicy.combinedCents`), 谁也不覆盖谁。
     var userPitchCents: Float = 0
 
-    private(set) var isPlaying = false {
+    var isPlaying = false {
         didSet {
             if isPlaying != oldValue, spatialHeadTrackingEnabled { updateSpatialHeadTracking() }
             if isPlaying != oldValue { notifyMusicHapticsLifecycle(isPlaying ? .started : .paused) }
@@ -776,7 +776,7 @@ extension AudioEngine {
     func claimExclusiveOutputIfRequested() {
         cancelExclusiveOutputIdleRelease()
         guard exclusiveOutputRequested else {
-            releaseExclusiveOutput(restoringFormats: true)
+            if hasActiveExclusiveOutputState { releaseExclusiveOutput(restoringFormats: true) }
             return
         }
         // 跟随系统输出时，第一次拿设备要等配图那一步把图钉在设备上之后再拿。
@@ -1460,7 +1460,7 @@ extension AudioEngine {
         primarySmartSpeedSkippedDuration = 0
         sampleBufferBackend?.stopAndFlush()
         #if os(macOS)
-        coreAudioDirectBackend?.stopAndFlush()
+        stopCoreAudioDirectOnEngineStop()
         #endif
         playerNode?.stop()
         crossfadePlayerNode?.stop()
@@ -1705,7 +1705,7 @@ extension AudioEngine {
     /// Notifications queued by a graph that has already been replaced must
     /// not stop its successor or seek the newly selected song.
     func ownsConfigurationChange(from graph: AudioEngineGraphToken?) -> Bool {
-        if usesCoreAudioDirectBackend, graph == nil { return true }
+        if ownsCoreAudioDirectConfigurationChange(from: graph) { return true }
         guard engine != nil, let graph else { return false }
         return graph == engineGraphToken
     }
