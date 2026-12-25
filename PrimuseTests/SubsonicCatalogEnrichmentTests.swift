@@ -94,6 +94,23 @@ final class SubsonicCatalogEnrichmentTests: XCTestCase {
         await source.endCatalogEnrichment(scanID: scanID)
     }
 
+    /// 逐页往外交的整库走查(Apple TV、旧服务器走这条)里有一页超时一次:隔一会儿再要那一页,不从头走。
+    func testAStreamedPageThatTimesOutIsAskedForAgain() async throws {
+        let host = UUID().uuidString.lowercased() + ".invalid"
+        CatalogEnrichmentURLProtocol.configure(host: host)
+        CatalogEnrichmentURLProtocol.timeOutSongPage(host, offset: 1)
+        let (source, session) = makeSource(host: host, store: nil)
+        defer { session.invalidateAndCancel(); CatalogEnrichmentURLProtocol.remove(host) }
+        var ids: [String] = []
+        for try await scanned in try await source.scanSongs(from: "/") {
+            ids.append(SubsonicStreamResolver.songID(from: scanned.song.filePath) ?? "")
+        }
+        XCTAssertEqual(ids, ["song-0", "song-1"])
+        let offsets = CatalogEnrichmentURLProtocol.offsets(host, albums: false)
+        XCTAssertEqual(offsets.filter { $0 == 1 }.count, 2)
+        XCTAssertEqual(offsets.filter { $0 == 0 }.count, 1)
+    }
+
     func testRecreatedConnectorUsesCompleteSharedAlbumCache() async throws {
         let host = UUID().uuidString.lowercased() + ".invalid"
         CatalogEnrichmentURLProtocol.configure(host: host)
@@ -319,6 +336,7 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol {
         var scopes: [String] = []
         var albumOffsets: [Int] = []
         var songOffsets: [Int] = []
+        var timesOutAtSongOffset: Int?
         var pending: [CatalogEnrichmentURLProtocol] = []
     }
     private static let lock = NSLock()
@@ -347,6 +365,8 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol {
             )
         }
     }
+    /// 这一页的歌下一次不回来(超时),只一次。
+    static func timeOutSongPage(_ host: String, offset: Int) { lock.withLock { states[host]?.timesOutAtSongOffset = offset } }
     static func nativeLoginCount(_ host: String) -> Int { lock.withLock { states[host]?.nativeLogins ?? 0 } }
     static func nativeSongListRequests(_ host: String) -> Int { lock.withLock { states[host]?.nativeSongListRequests ?? 0 } }
     static func scopes(_ host: String) -> [String] { lock.withLock { states[host]?.scopes ?? [] } }
@@ -436,6 +456,16 @@ private final class CatalogEnrichmentURLProtocol: URLProtocol {
             }
             let albums = value("songCount") == "0"
             let offset = Int(value(albums ? "albumOffset" : "songOffset") ?? "0") ?? 0
+            let timesOut = Self.lock.withLock { () -> Bool in
+                guard !albums, Self.states[host]?.timesOutAtSongOffset == offset else { return false }
+                Self.states[host]?.timesOutAtSongOffset = nil
+                Self.states[host]?.songOffsets.append(offset)
+                return true
+            }
+            if timesOut {
+                client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+                return
+            }
             let multiAlbumArtists = Self.lock.withLock { Self.states[host]?.multiAlbumArtists == true }
             let body: [String: Any]
             if multiAlbumArtists {

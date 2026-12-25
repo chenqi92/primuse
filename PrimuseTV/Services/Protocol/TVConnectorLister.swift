@@ -128,7 +128,7 @@ actor TVConnectorLister: TVDirectoryLister {
     }
 
     private func liveEntries(_ target: String) async throws -> [TVDirEntry] {
-        let items = try await connector.listFiles(at: target)
+        let items = try await CloudDriveHelper.receivingLongAnswers { try await connector.listFiles(at: target) }
         return items.map {
             TVDirEntry(
                 name: $0.name,

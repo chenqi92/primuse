@@ -988,6 +988,7 @@
 "error.audiobookshelf.authenticationFailed" = "Audiobookshelf में साइन इन नहीं हो सका। खाता, पासवर्ड या API कुंजी जाँचें।";
 "error.audiobookshelf.http" = "Audiobookshelf सर्वर ने HTTP %@ लौटाया।";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf ने अमान्य डेटा लौटाया: %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf जवाब दे रहा है, लेकिन लगातार कई किताबें पढ़ी नहीं जा सकीं, इसलिए स्कैन रुक गया।";
 "src.subtitle.tingReader" = "सेल्फ़-होस्टेड ऑडियोबुक सर्वर · नेटिव API";
 "ext.tv.sources.hint.tingReader" = "Ting Reader नेटिव API";
 "error.tingReader.missingCredential" = "Ting Reader के लिए खाता और पासवर्ड चाहिए।";
@@ -1020,6 +1021,12 @@
 "request.rateLimited" = "बहुत ज़्यादा अनुरोध हैं। कृपया बाद में फिर से कोशिश करें।";
 "request.rateLimited.wait" = "बहुत ज़्यादा अनुरोध हैं। %.0f सेकंड बाद फिर से कोशिश करें।";
 "request.rateLimited.after" = "बहुत ज़्यादा अनुरोध हैं। %@ बाद फिर से कोशिश करें।";
+"scan.paused.format" = "%@। स्कैन रोका गया है और थोड़ी देर में अपने-आप जारी रहेगा।";
+"scan.stopped.format" = "%@। कई कोशिशें असफल रहीं, इसलिए स्कैन यहीं रुक गया। प्रगति सहेजी गई है।";
+"scan.stopped.nothingRead.format" = "%@। कई कोशिशें असफल रहीं।";
+"scan.waiting.lowData" = "लो डेटा मोड चालू है। स्कैन रुका हुआ है और इसे बंद करने पर अपने-आप जारी रहेगा।";
+"scan.waiting.thermal" = "डिवाइस गर्म है। स्कैन रुका हुआ है और ठंडा होने पर अपने-आप जारी रहेगा।";
+"scan.reason.libraryBusy" = "लाइब्रेरी व्यस्त है";
 
 "infinicloud_app_password_hint" = "InfiniCLOUD के My Page में बाहरी ऐप कनेक्शन सक्षम करें और जनरेट किया गया ऐप पासवर्ड दर्ज करें।";
 "infinicloud_missing_api_key" = "इस संस्करण में InfiniCLOUD कॉन्फ़िगर नहीं किया गया है।";

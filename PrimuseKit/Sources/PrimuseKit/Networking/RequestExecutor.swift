@@ -206,10 +206,15 @@ public actor RequestExecutor {
     /// HTTPResponseFailure when appropriate. It must clean up unreturned resources
     /// and cooperate with cancellation. Recovery (e.g. one token refresh) consumes
     /// the same attempt/time budget as every other retry, even for a rejected write.
+    /// - Parameters:
+    ///   - timeout: 从排队算起到收完整个回答，最多这么久。
+    ///   - replayWindow: 没成的只在头这么久之内重发，不给就一直到 `timeout`。整份要收上几分钟的大回答才给：数据还在陆续到
+    ///     就让它收完，断在半路的不必把那几分钟再走好几遍。
     public func execute<Value: Sendable>(
         minimumInterval: TimeInterval? = nil,
         replay: Replay = .never,
         timeout: TimeInterval? = nil,
+        replayWindow: TimeInterval? = nil,
         recover: (@Sendable (Error) async throws -> Bool)? = nil,
         operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
@@ -218,10 +223,19 @@ public actor RequestExecutor {
         precondition(interval >= 0 && interval.isFinite)
         let timeout = timeout ?? policy.timeout
         precondition(timeout > 0 && timeout.isFinite)
-        let deadline = timing.now() + min(timeout, policy.timeout)
+        let window = replayWindow ?? timeout
+        precondition(window >= 0 && window.isFinite)
+        let started = timing.now()
+        let deadline = started + min(timeout, policy.timeout)
+        let replayDeadline = min(deadline, started + window)
         let timing = self.timing
         return try await withThrowingTaskGroup(of: Value.self) { group in
-            group.addTask { try await self.run(replay: replay, deadline: deadline, minimumInterval: interval, recover: recover, operation) }
+            group.addTask {
+                try await self.run(
+                    replay: replay, deadline: deadline, replayDeadline: replayDeadline,
+                    minimumInterval: interval, recover: recover, operation
+                )
+            }
             group.addTask {
                 let remaining = deadline - timing.now()
                 if remaining > 0 { try await timing.sleep(remaining) }
@@ -234,7 +248,7 @@ public actor RequestExecutor {
     }
 
     private func run<Value: Sendable>(
-        replay: Replay, deadline: TimeInterval, minimumInterval: TimeInterval,
+        replay: Replay, deadline: TimeInterval, replayDeadline: TimeInterval, minimumInterval: TimeInterval,
         recover: (@Sendable (Error) async throws -> Bool)?,
         _ send: @Sendable () async throws -> Value
     ) async throws -> Value {
@@ -250,7 +264,7 @@ public actor RequestExecutor {
                 let delay = max(backoff + max(0, jitter(backoff * 0.25)),
                                 serverDelay, cooldownUntil - timing.now())
                 guard delay <= policy.maximumRetryWait,
-                      timing.now() + delay < deadline else { throw error }
+                      timing.now() + delay < replayDeadline else { throw error }
                 try await timing.sleep(delay)
             }
         }

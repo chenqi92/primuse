@@ -773,7 +773,7 @@ private struct TVScanningView: View {
             Text(title)
                 .tvFont(size: 40, weight: .bold, relativeTo: .title2).foregroundStyle(TVColor.text).padding(.bottom, 10)
             Text(currentLine).tvFont(.caption, design: .monospaced).foregroundStyle(TVColor.textFaint)
-                .lineLimit(done ? 3 : 1).truncationMode(.middle).multilineTextAlignment(.center)
+                .lineLimit(done || store.scanner.isWaitingForSource ? 3 : 1).truncationMode(.middle).multilineTextAlignment(.center)
                 .frame(maxWidth: 900).padding(.bottom, 36)
 
             HStack(spacing: 56) {

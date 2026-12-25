@@ -1049,12 +1049,16 @@ final class TVSourceScanner {
     var phase: Phase = .idle
     var indexed: Int = 0
     var currentFile: String = ""
+    /// 音乐源一时没应答,正歇着等下一趟:这时 `currentFile` 是一句话,不是文件名。
+    var isWaitingForSource = false
     var metadataIssueCount = 0
     var needsTwoFactor = false
     /// Set by a server-catalogue walk that saw the catalogue move under it.
     @ObservationIgnored var catalogDriftObserved = false
     @ObservationIgnored var audiobookEventHints: [String: Set<String>] = [:]
     @ObservationIgnored var songloftBaselines: [String: TVSongloftBaseline] = [:]
+    /// 文件夹没列出来隔多久再列;列成过一些、后来音乐源不应答了的再照长的接着等(电视上没有别处会来续扫)。
+    @ObservationIgnored var listingPauses = (short: ScanRequestRetryPolicy.pauses, long: [60, 120, 300] as [TimeInterval])
     let metadataInspections: TVMetadataInspectionStore
     @ObservationIgnored var readingEnvironment: (Bool) -> MetadataReadingEnvironment
     @ObservationIgnored let readingMode: () -> MetadataReadingMode
@@ -1655,7 +1659,8 @@ extension TVSourceScanner {
         var skippedMissingDirectory = isResuming && state.index.values.contains {
             $0.isDirectory && $0.seenEpoch == 0 && !scheduledDirectories.contains($0.path)
         }
-        var listingRetries = ScanDirectoryRetryLedger()
+        var listingRetries = ScanDirectoryRetryLedger(pauses: listingPauses.short, longerPauses: listingPauses.long)
+        var lastListingError: any Error = TVScanError.connectFailed
         let selectedRoots = Set(TVScanPipelinePolicy.normalizedScanRoots(dirs))
         var songsSinceCheckpoint = 0
         var lastCheckpointAt = Date()
@@ -1677,20 +1682,28 @@ extension TVSourceScanner {
                 songsByID[song.id] = song
                 songOrder.append(song.id)
                 if !defersMetadata {
-                    items.append(ScanItem(
-                    song: song,
-                    candidate: song,
-                    existing: song,
-                    sidecars: SidecarDirectoryIndex<TVDirEntry>([])
-                    ))
+                    items.append(ScanItem(song: song, candidate: song, existing: song, sidecars: SidecarDirectoryIndex<TVDirEntry>([])))
                 }
             }
         }
 
         do {
             if localImportDate != nil { try await emitCheckpoint(state, to: onCheckpoint) }
-            while let work = queue.first {
+            while !queue.isEmpty {
                 try Task.checkCancellation()
+                guard let next = queue.firstIndex(where: { listingRetries.admits($0.path) }) else {
+                    // 能列的都列过了,剩下的刚没列出来,或者音乐源不应答了:歇一会儿再列,歇够次数就停下,留着断点。
+                    guard let pause = listingRetries.nextRound() else { throw lastListingError }
+                    try await emitCheckpoint(state, to: onCheckpoint)
+                    // 歇几秒的不说;要等一分钟以上的说一声,免得看着像卡住了。
+                    if pause >= 60 { (currentFile, isWaitingForSource) = (PMString("scan.paused.format", ScanPauseReason(lastListingError).text), true) }
+                    defer { isWaitingForSource = false }
+                    plog("↻ TV scan waits \(pause)s before listing the \(queue.count) folder(s) left")
+                    try await Task.sleep(for: .seconds(pause))
+                    continue
+                }
+                if next > 0 { queue.insert(queue.remove(at: next), at: 0) }
+                let work = queue[0]
                 guard work.depth <= Self.maximumScanDepth else { throw TVScanError.maximumDepthExceeded }
                 state.pendingDirectories = TVScanPipelinePolicy.normalizedScanRoots(queue.map(\.path))
                 currentFile = work.path
@@ -1699,8 +1712,9 @@ extension TVSourceScanner {
                     entries = try await lister.list(work.path)
                     listingRetries.noteListed()
                 } catch {
-                    if listingRetries.postpones(work.path, isNetworkFailure: ScanDirectoryFailureKind.isNetworkFailure(error)) {
-                        plog("↻ TV scan folder listing hit a network failure; listing it once more at the end depth=\(work.depth): \(error.localizedDescription)")
+                    if listingRetries.postpones(work.path, isTemporary: ScanDirectoryFailureKind.isWorthAnotherTry(error)) {
+                        plog("↻ TV scan folder listing hit a temporary failure; listing it again later depth=\(work.depth): \(error.localizedDescription)")
+                        lastListingError = error
                         queue.append(queue.removeFirst())
                         continue
                     }
@@ -1771,9 +1785,7 @@ extension TVSourceScanner {
                     )
                     if !completedDirectories.contains(entry.path),
                        scheduledDirectories.insert(entry.path).inserted {
-                        queue.append(
-                            DirectoryWork(path: entry.path, depth: work.depth + 1)
-                        )
+                        queue.append(DirectoryWork(path: entry.path, depth: work.depth + 1))
                     }
                 }
 
@@ -1886,12 +1898,7 @@ extension TVSourceScanner {
                         var song = TVScanPipelinePolicy.reconciledSkeleton(existing: existing, candidate: candidate)
                         if existing == nil, let localImportDate { song.dateAdded = localImportDate }
                         if !defersMetadata {
-                            items.append(ScanItem(
-                            song: song,
-                            candidate: candidate,
-                            existing: existing,
-                            sidecars: sidecars
-                            ))
+                            items.append(ScanItem(song: song, candidate: candidate, existing: existing, sidecars: sidecars))
                         }
                         songsByID[song.id] = song
                         songOrder.append(song.id)
@@ -1951,11 +1958,7 @@ extension TVSourceScanner {
                 }
 
                 let directoryTailCount = pendingSkeletonBatch.count
-                try await flush(
-                    &pendingSkeletonBatch,
-                    to: onSkeletonBatch,
-                    ignoringCancellation: false
-                )
+                try await flush(&pendingSkeletonBatch, to: onSkeletonBatch, ignoringCancellation: false)
                 songsSinceCheckpoint += directoryTailCount
                 // 有 .cue 没读出来也算走完了：列到的歌都记下了，表等下次扫描再读。记成没走完又不放回待列的队列，续扫会把
                 // 这个文件夹里的歌整个作废、又不再列它，收尾时全当成服务器上没有的删掉。
@@ -1969,11 +1972,7 @@ extension TVSourceScanner {
                 songsSinceCheckpoint = 0
                 lastCheckpointAt = Date()
             }
-            try await flush(
-                &pendingSkeletonBatch,
-                to: onSkeletonBatch,
-                ignoringCancellation: false
-            )
+            try await flush(&pendingSkeletonBatch, to: onSkeletonBatch, ignoringCancellation: false)
             try await emitCheckpoint(state, to: onCheckpoint)
         } catch is CancellationError {
             try? await flush(
@@ -2506,7 +2505,7 @@ extension TVSourceScanner {
 
         while true {
             try Task.checkCancellation()
-            let result = try await client.trackPage(page: page, size: pageSize)
+            let result = try await ScanRequestRetryPolicy.asking(pauses: ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: page > 1)) { try await client.trackPage(page: page, size: pageSize) }
             try Task.checkCancellation()
 
             guard let pageTotal = result.total else {
@@ -2688,7 +2687,7 @@ extension TVSourceScanner {
 
         while true {
             try Task.checkCancellation()
-            let page = try await client.trackPage(skip: skip, take: Self.daoLiYuPageSize)
+            let page = try await ScanRequestRetryPolicy.asking(pauses: ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: skip > 0)) { try await client.trackPage(skip: skip, take: Self.daoLiYuPageSize) }
             try Task.checkCancellation()
             walk.observeTotal(page.total)
             guard page.skip == skip,

@@ -8,7 +8,7 @@ public enum NoticeCategory: String, Codable, Sendable, CaseIterable {
     case scanFolderMissing
     /// 扫描没有完成(别的错误)。
     case scanFailed
-    /// 系统收回了后台时间,扫描暂停,要点「继续扫描」。
+    /// 系统收回了后台时间,或者停在网络上试了几次都没接上:扫描暂停,要点「继续扫描」。
     case scanPaused
     case scanCompleted
     case tagReadingFinished

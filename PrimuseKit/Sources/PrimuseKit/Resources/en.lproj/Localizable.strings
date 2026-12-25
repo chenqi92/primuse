@@ -1039,6 +1039,7 @@
 "error.audiobookshelf.authenticationFailed" = "Audiobookshelf sign-in failed. Check the account, password or API key.";
 "error.audiobookshelf.http" = "The Audiobookshelf server returned HTTP %@.";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf returned invalid data: %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf responds, but many books in a row could not be read, so the scan stopped.";
 "src.subtitle.tingReader" = "Self-hosted audiobook server · Native API";
 "ext.tv.sources.hint.tingReader" = "Ting Reader native API";
 "error.tingReader.missingCredential" = "Ting Reader needs an account and password.";
@@ -1071,6 +1072,12 @@
 "request.rateLimited" = "Too many requests. Please try again later.";
 "request.rateLimited.wait" = "Too many requests. Try again in %.0f seconds.";
 "request.rateLimited.after" = "Too many requests. Try again in %@.";
+"scan.paused.format" = "%@. The scan is paused and will continue on its own.";
+"scan.stopped.format" = "%@. Several tries failed, so the scan stopped here. Progress is saved.";
+"scan.stopped.nothingRead.format" = "%@. Several tries failed.";
+"scan.waiting.lowData" = "Low Data Mode is on. The scan is waiting and will continue on its own once you turn it off.";
+"scan.waiting.thermal" = "Your device is hot. The scan is waiting and will continue on its own once it cools down.";
+"scan.reason.libraryBusy" = "Library is busy";
 
 "infinicloud_app_password_hint" = "In InfiniCLOUD My Page, enable external app connections and enter the generated app password.";
 "infinicloud_missing_api_key" = "InfiniCLOUD is not configured in this build.";

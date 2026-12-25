@@ -3,7 +3,7 @@ import PrimuseKit
 
 // MARK: - 状态横幅
 
-/// 详情页顶上那几条:连不上、扫描出错、要确认的移除、扫描进度、读取标签。
+/// 详情页顶上那几条:连不上、扫描出错、要确认的移除、扫描进度、扫描停在半路、读取标签。
 /// 只订阅这个源自己的扫描状态,不让整页跟着进度重画。
 struct SourceStatusBanners: View {
     let source: MusicSource
@@ -88,6 +88,51 @@ private struct SourceRereadBanner: View {
     }
 }
 
+/// 来源卡片上的一两句状态：图标加文字。
+struct SourceCardNote: View {
+    let text: String
+    let symbol: String
+    let tint: Color
+    var maximumLines = 2
+
+    var body: some View {
+        Label {
+            Text(text).lineLimit(maximumLines)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .font(.caption)
+        .foregroundStyle(tint)
+    }
+}
+
+/// 来源卡片上扫描停着的说明。多半要人去看一眼的，下面接着写该查什么，再给「体检」；卡片底部那颗按钮这时是「继续扫描」，
+/// 和下载、自动刷新挤在一行里放不下第四颗。
+struct SourceCardPauseNote: View {
+    let message: String
+    let advice: String?
+    let onDiagnose: () -> Void
+
+    var body: some View {
+        if let advice {
+            VStack(alignment: .leading, spacing: 6) {
+                SourceCardNote(text: message, symbol: "pause.circle", tint: .secondary, maximumLines: 4)
+                Text(advice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+                Button(action: onDiagnose) {
+                    Label("source_diagnostics_short", systemImage: "stethoscope")
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
+            }
+        } else {
+            SourceCardNote(text: message, symbol: "pause.circle", tint: .secondary, maximumLines: 3)
+        }
+    }
+}
+
 private struct SourceScanBanner: View {
     let scanning: ScanService.ScanState?
     let sourceID: String
@@ -166,6 +211,28 @@ private struct SourceScanBanner: View {
                 .foregroundStyle(.secondary)
             }
         } else {
+            if let pause = scanning?.pauseMessage {
+                SourceBannerBox(tint: .secondary) {
+                    Label(pause, systemImage: "pause.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let advice = scanning?.pauseAdvice {
+                        Text(advice)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 16) {
+                        Button("resume_scan", action: onScan)
+                        if scanning?.pauseAdvice != nil {
+                            Button("source_diagnostics_short", action: onDiagnose)
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+                }
+            }
             SourceMetadataStatusCard(sourceID: sourceID, showsReread: false, openDetails: onOpenMetadata) {
                 EmptyView()
             }

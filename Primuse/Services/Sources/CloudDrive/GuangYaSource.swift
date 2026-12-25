@@ -37,6 +37,8 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
     private static let maximumDownloadURLTTL: TimeInterval = 20 * 60
     /// 直链到期前这么久就当它已经过期,避免正在播的一段 Range 打到刚失效的链接。
     private static let downloadURLSafetyMargin: TimeInterval = 60
+    /// 用户自带的 client_id 存在钥匙串里，每次请求都要用：十秒内共用一次读取，列几百个文件夹不必读几百次。
+    private var recentAppConfig: (config: GuangYaAPIProtocol.AppConfig, readAt: ContinuousClock.Instant)?
 
     init(sourceID: String, session: URLSession = .shared,
          tokenProvider: (@Sendable () async throws -> String)? = nil,
@@ -275,14 +277,15 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
                 String(localized: "guangya_err_missing_app_config")
             )
         }
-        guard let stored = await helper.tokenManager.getAppCredentials() else { return bundled }
-        let clientID = stored.clientId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clientID.isEmpty, clientID != bundled.clientID else { return bundled }
-        return GuangYaAPIProtocol.AppConfig(
-            clientID: clientID,
+        if let recentAppConfig, ContinuousClock.now - recentAppConfig.readAt < .seconds(10) { return recentAppConfig.config }
+        let stored = await helper.tokenManager.getAppCredentials()?.clientId.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let config = stored.isEmpty || stored == bundled.clientID ? bundled : GuangYaAPIProtocol.AppConfig(
+            clientID: stored,
             projectID: bundled.projectID,
             signSecret: bundled.signSecret
         )
+        recentAppConfig = (config, ContinuousClock.now)
+        return config
     }
 
     private func getToken() async throws -> String {

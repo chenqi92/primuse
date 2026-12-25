@@ -1070,13 +1070,14 @@ struct SourcesContentView: View {
     private func sourceStatusOutranksSummary(_ source: MusicSource, scanning: ScanService.ScanState?) -> Bool {
         if let failure = scanning?.failureMessage, !failure.isEmpty { return true }
         if let message = scanning?.reconciliationMessage, !message.isEmpty { return true }
+        if scanning?.pauseMessage != nil { return true }
         return sourceManager.isSourceManuallyOffline(source)
             || sourceManager.unreachablePlaybackSourceIDs.contains(source.id)
             || sourceStatusNeedsFullWidth(source, scanning: scanning)
     }
 
     private func sourceStatusNeedsFullWidth(_ source: MusicSource, scanning: ScanService.ScanState?) -> Bool {
-        if dynamicTypeSize.isAccessibilitySize || scanning?.isScanning == true {
+        if dynamicTypeSize.isAccessibilitySize || scanning?.isScanning == true || scanning?.pauseAdvice != nil {
             return true
         }
         if scanning?.pickedFilesRemovalCount != nil,
@@ -1123,13 +1124,7 @@ struct SourcesContentView: View {
         scanning: ScanService.ScanState?
     ) -> some View {
         if let failure = scanning?.failureMessage, !failure.isEmpty {
-            Label {
-                Text(failure).lineLimit(2)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-            }
-            .font(.caption)
-            .foregroundStyle(.red)
+            SourceCardNote(text: failure, symbol: "exclamationmark.triangle.fill", tint: .red)
         } else if let scan = scanning, scan.isScanning {
             VStack(alignment: .leading, spacing: 4) {
                 if scan.totalCount > 0 {
@@ -1175,6 +1170,8 @@ struct SourcesContentView: View {
                     PickedFilesRemovalActions(sourceID: source.id)
                 }
             }
+        } else if let pause = scanning?.pauseMessage {
+            SourceCardPauseNote(message: pause, advice: scanning?.pauseAdvice) { diagnosingSource = source }
         } else {
             sourceCardIdleStatus(source, dirs: dirs)
         }

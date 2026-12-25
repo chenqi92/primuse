@@ -36,9 +36,10 @@ extension TVSourceScanner {
 
     func scanSongloft(
         source: MusicSource, credential: SourceCredential?, existing: [Song], reread: Bool,
+        transport: SongloftRequestTransport? = nil,
         keep: (Song) -> Void, onSong: (Song) async throws -> Void
     ) async throws {
-        let client = SongloftServiceClient(source: source, credential: credential)
+        let client = SongloftServiceClient(source: source, credential: credential, transport: transport)
         let books = try await client.audiobookIndex()
         let start = try await client.catalogSnapshot(books: books.revision)
         if !reread, let baseline = songloftBaselines[source.id],
@@ -54,7 +55,7 @@ extension TVSourceScanner {
         var local = TVSongloftBaseline.LocalSignature()
         while true {
             try Task.checkCancellation()
-            let page = try await client.trackPage(offset: walk.offset, limit: limit)
+            let page = try await askingAgain { try await client.trackPage(offset: walk.offset, limit: limit) }
             let rows = try walk.accept(page, requestedLimit: limit)
             let songs = try await Self.songloftSongs(rows.tracks, books: books, sourceID: source.id)
             for song in songs {
@@ -63,8 +64,8 @@ extension TVSourceScanner {
             }
             if rows.finished { break }
         }
-        let hint = try await client.audiobookRevisionHint()
-        let end = try await client.catalogSnapshot(books: hint)
+        let hint = try await askingAgain { try await client.audiobookRevisionHint() }
+        let end = try await askingAgain { try await client.catalogSnapshot(books: hint) }
         if walk.driftObserved || start != end || walk.offset != end.total {
             catalogDriftObserved = true
             songloftBaselines[source.id] = nil

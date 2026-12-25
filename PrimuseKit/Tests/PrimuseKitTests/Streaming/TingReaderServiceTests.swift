@@ -199,6 +199,19 @@ struct TingReaderServiceTests {
         #expect(requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer token-2")
     }
 
+    @Test("A chapter list lost to one timeout is asked for again, the walk does not start over")
+    func chapterListIsAskedForAgain() async throws {
+        let fixture = TingReaderFixture(mode: .chaptersTimeOutOnce)
+        let client = fixture.client()
+        let books = try await client.books()
+        var walked: [String] = []
+        try await TingReaderCatalogWalk.forEachBook(books, client: client) { walked.append($0.book.id) }
+        #expect(walked == ["book-1"])
+        let paths = await fixture.requests.compactMap { $0.url?.path }
+        #expect(paths.filter { $0 == "/ting/api/books/book-1/chapters" }.count == 2)
+        #expect(paths.filter { $0 == "/ting/api/books" }.count == 1)
+    }
+
     @Test("Ranges, covers, progress and stats hit the right endpoints")
     func clientMedia() async throws {
         let fixture = TingReaderFixture()
@@ -309,7 +322,7 @@ struct TingReaderServiceTests {
 }
 
 private actor TingReaderFixture {
-    enum Mode { case normal, expireFirstToken, wrongPassword }
+    enum Mode { case normal, expireFirstToken, wrongPassword, chaptersTimeOutOnce }
     let mode: Mode
     var requests: [URLRequest] = []
     private var logins = 0
@@ -361,6 +374,7 @@ private actor TingReaderFixture {
         case "/api/books":
             return response(url, json: "[\(TingReaderServiceTests.bookJSON),{\"id\":\"gone\",\"library_id\":\"lib-1\",\"title\":\"Gone\"}]")
         case "/api/books/book-1/chapters":
+            if mode == .chaptersTimeOutOnce, requests.filter({ $0.url == url }).count == 1 { throw URLError(.timedOut) }
             return response(url, json: TingReaderServiceTests.chaptersJSON)
         case "/api/books/gone/chapters":
             return response(url, status: 404, json: #"{"error":"NotFound"}"#)

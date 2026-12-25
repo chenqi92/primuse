@@ -97,22 +97,18 @@ final class DirectoryScanCooldownTests: XCTestCase {
         ]
         for failure in failures {
             let interrupted = IncrementalReconciliationTestConnector(listings: listings) { _, _, _ in throw failure }
-            var state: SourceScanResumeState?
+            // 断线要停下、留着这个文件夹续扫;服务器只是不给这一张盘,别的照常扫完,它已有的分轨留着。
+            let stops = failure is URLError
+            var last: ConnectorScanner.ScanUpdate?
             do {
-                for try await update in await ConnectorScanner(connector: interrupted, sourceID: "source")
-                    .scan(directories: [folder], existingSongs: [saved]) {
-                    state = update.resumeState
-                }
-                XCTFail("A failed file read must leave the directory available for retry")
-            } catch {
-                if let httpError = failure as? RemoteMetadataHTTPStatusError {
-                    XCTAssertEqual((error as? RemoteMetadataHTTPStatusError)?.statusCode, httpError.statusCode)
-                } else {
-                    XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
-                }
-            }
-            let checkpoint = try XCTUnwrap(state)
-            XCTAssertEqual(checkpoint.pendingDirectories, [folder])
+                for try await update in await ConnectorScanner(connector: interrupted, sourceID: "source", requestPauses: [0.01])
+                    .scan(directories: [folder], existingSongs: [saved]) { last = update }
+                XCTAssertFalse(stops, "A dropped connection must leave the directory available for retry")
+            } catch { XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost) }
+            let checkpoint = try XCTUnwrap(last?.resumeState)
+            XCTAssertEqual(checkpoint.pendingDirectories, stops ? [folder] : [])
+            if !stops { XCTAssertEqual(last?.songs.map(\.filePath).sorted(), [saved.filePath, folder + "/Single.flac"]) }
+            guard stops else { continue }
             let recovered = IncrementalReconciliationTestConnector(listings: listings) { _, offset, length in
                 var data = Data(repeating: 0, count: Int(length))
                 if offset == 510 * 2048 { data.replaceSubrange(0..<8, with: "SACDMTOC".utf8) }
@@ -705,14 +701,16 @@ final class DirectoryScanCooldownTests: XCTestCase {
     func testOrdinaryHTTPFailureDoesNotPauseUnrelatedDirectories() async throws {
         for status in [400, 403, 404, 500, 503] {
             let connector = DirectoryCooldownConnector(failure: HTTPResponseFailure(statusCode: status))
-            let scanner = ConnectorScanner(connector: connector, sourceID: connector.sourceID)
+            let scanner = ConnectorScanner(connector: connector, sourceID: connector.sourceID, requestPauses: [0.01, 0.02, 0.03])
             var last: ConnectorScanner.ScanUpdate?
             do {
                 for try await update in await scanner.scan(directories: ["/Music"]) { last = update }
                 XCTFail("The failed directory must still be reported")
             } catch is HTTPResponseFailure { }
             let listed = await connector.listed
-            XCTAssertEqual(listed, ["/Music", "/Music/A", "/Music/B", "/Music/C", "/Music/D"])
+            // 503 多半是前面的代理连不上服务器:别的文件夹走完再补列三次。
+            let again = Array(repeating: "/Music/B", count: status == 503 ? 3 : 0)
+            XCTAssertEqual(listed, ["/Music", "/Music/A", "/Music/B", "/Music/C", "/Music/D"] + again)
             XCTAssertEqual(last?.resumeState?.pendingDirectories, ["/Music/B"])
         }
     }

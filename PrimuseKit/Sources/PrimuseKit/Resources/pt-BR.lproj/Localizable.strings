@@ -988,6 +988,7 @@
 "error.audiobookshelf.authenticationFailed" = "Falha ao entrar no Audiobookshelf. Verifique a conta, a senha ou a chave de API.";
 "error.audiobookshelf.http" = "O servidor Audiobookshelf retornou HTTP %@.";
 "error.audiobookshelf.invalidResponse" = "O Audiobookshelf retornou dados inválidos: %@";
+"error.audiobookshelf.noBookReadable" = "O Audiobookshelf responde, mas não foi possível ler muitos livros seguidos, então a verificação parou.";
 "src.subtitle.tingReader" = "Servidor de audiolivros auto-hospedado · API nativa";
 "ext.tv.sources.hint.tingReader" = "API nativa do Ting Reader";
 "error.tingReader.missingCredential" = "O Ting Reader precisa de conta e senha.";
@@ -1020,6 +1021,12 @@
 "request.rateLimited" = "Muitas solicitações. Tente novamente mais tarde.";
 "request.rateLimited.wait" = "Muitas solicitações. Tente novamente em %.0f segundos.";
 "request.rateLimited.after" = "Muitas solicitações. Tente novamente em %@.";
+"scan.paused.format" = "%@. A verificação está pausada e continuará automaticamente.";
+"scan.stopped.format" = "%@. Várias tentativas falharam e a verificação parou aqui. O progresso foi salvo.";
+"scan.stopped.nothingRead.format" = "%@. Várias tentativas falharam.";
+"scan.waiting.lowData" = "O Modo Pouco Dados está ativado. A verificação está aguardando e continuará automaticamente quando você o desativar.";
+"scan.waiting.thermal" = "O aparelho está quente. A verificação está aguardando e continuará automaticamente quando ele esfriar.";
+"scan.reason.libraryBusy" = "A biblioteca está ocupada";
 
 "infinicloud_app_password_hint" = "Na My Page do InfiniCLOUD, ative as conexões de aplicativos externos e digite a senha de aplicativo gerada.";
 "infinicloud_missing_api_key" = "O InfiniCLOUD não está configurado nesta versão.";

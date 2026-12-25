@@ -218,6 +218,25 @@ struct AudiobookshelfUnreadBooksTests {
         #expect(throws: AudiobookshelfServiceError.badServerResponse(500)) { try run.note(nothing) }
     }
 
+    @Test("每一本都超时也一样停下:不当成网络断了隔一会儿再要,再要同一页还是停在这里", arguments: [
+        URLError(.timedOut) as any Error, AudiobookshelfServiceError.badServerResponse(504), AudiobookshelfServiceError.badServerResponse(524),
+    ])
+    func aServerWhereEveryBookTimesOutIsReported(last error: any Error) throws {
+        let nothing = AudiobookshelfExpansion(items: [:], unreadIDs: ["x"], unreadError: error)
+        var run = AudiobookshelfUnreadRun()
+        for _ in 1..<AudiobookshelfUnreadRun.limit { try run.note(nothing) }
+        for _ in 0..<3 {
+            do {
+                try run.note(nothing)
+                Issue.record("the walk has to stop here")
+            } catch {
+                #expect((error as? AudiobookshelfNoBookReadableError)?.reason == nothing.unreadReason)
+                #expect(!ScanTemporaryFailurePolicy.isTemporary(error))
+            }
+        }
+        #expect(PMString("error.audiobookshelf.noBookReadable") != "error.audiobookshelf.noBookReadable")
+    }
+
     @Test("再问一次时只列出读得出来的")
     func readableAgain() async throws {
         let server = Server()

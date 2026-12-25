@@ -594,13 +594,17 @@ struct SynologyAudioStationTests {
 
         // The library grew mid-walk: the scan still finishes, but reports the
         // drift so nothing is removed on the strength of it.
-        let growing = AudioStationFixture(mode: .catalogGrows)
-        let growingClient = growing.client()
+        let growingClient = AudioStationFixture(mode: .catalogGrows).client()
         var grownIDs: [String] = []
         for try await song in await growingClient.songs(pageSize: 2) { grownIDs.append(song.id) }
         #expect(grownIDs == ["music_6906", "music_6908", "music_5961"])
         #expect(await growingClient.takeCatalogDriftObservation() == true)
         #expect(await growingClient.takeCatalogDriftObservation() == false)
+
+        // A page lost to one timeout is asked for again; the walk does not start over.
+        var idsAfterTimeout: [String] = []
+        for try await song in await AudioStationFixture(mode: .secondPageTimesOut).client().songs(pageSize: 2) { idsAfterTimeout.append(song.id) }
+        #expect(idsAfterTimeout == ids)
     }
 
     @Test func stringifiedResponsesAreUnwrapped() async throws {
@@ -974,7 +978,7 @@ private actor ResolutionCounter {
 
 private actor AudioStationFixture {
     enum Mode: Sendable {
-        case normal, twoFactor, expiredFirstSession, alwaysExpired, noPermission, catalogGrows, stringified
+        case normal, twoFactor, expiredFirstSession, alwaysExpired, noPermission, catalogGrows, stringified, secondPageTimesOut
         case rangeIgnored, wrongRange, htmlAudio, coverMissing, coverNotImage, coverHTTP404, ratingIgnored
         case radioTotalChanges, noRadioAPI, radioGenreFails
     }
@@ -995,8 +999,7 @@ private actor AudioStationFixture {
     }
 
     nonisolated func client(deviceName: String? = nil) -> SynologyAudioStationClient {
-        SynologyAudioStationClient(source: source, credential: SourceCredential(username: "alice", password: Self.password),
-                                   deviceName: deviceName, transport: transport())
+        SynologyAudioStationClient(source: source, credential: SourceCredential(username: "alice", password: Self.password), deviceName: deviceName, transport: transport())
     }
 
     nonisolated func transport() -> SynologyAudioStationRequestTransport {
@@ -1047,7 +1050,7 @@ private actor AudioStationFixture {
         case "AudioStation/info.cgi":
             return json(url, Fixtures.info)
         case "AudioStation/song.cgi":
-            return songReply(url, params)
+            return try songReply(url, params)
         case "AudioStation/playlist.cgi":
             return playlistReply(url, params)
         case "AudioStation/radio.cgi":
@@ -1074,24 +1077,21 @@ private actor AudioStationFixture {
         }
     }
 
-    private func songReply(_ url: URL, _ params: [String: String]) -> (Data, URLResponse) {
+    private func songReply(_ url: URL, _ params: [String: String]) throws -> (Data, URLResponse) {
         switch params["method"] {
         case "list":
             songListCalls += 1
             let total = mode == .catalogGrows && songListCalls > 1 ? 4 : 3
             let offset = Int(params["offset"] ?? "") ?? 0
+            if mode == .secondPageTimesOut, offset > 0, songListCalls == 2 { throw URLError(.timedOut) }
             let limit = Int(params["limit"] ?? "") ?? 0
             let slice = Fixtures.pagedSongs.dropFirst(offset).prefix(limit)
             let body = #"{"data":{"offset":\#(offset),"songs":[\#(slice.joined(separator: ","))],"total":\#(total)},"success":true}"#
-            if mode == .stringified {
-                return ((try? JSONSerialization.data(withJSONObject: body, options: [.fragmentsAllowed])) ?? Data(), response(url, 200, [:]))
-            }
+            if mode == .stringified { return (try JSONSerialization.data(withJSONObject: body, options: [.fragmentsAllowed]), response(url, 200, [:])) }
             return json(url, body)
         case "getinfo":
             let id = params["id"] ?? ""
-            let path = id == "music_6906"
-                ? #","path":"/music/王样例/1990-《You're the sample one》/王样例 - 美丽的纸船.flac""#
-                : ""
+            let path = id == "music_6906" ? #","path":"/music/王样例/1990-《You're the sample one》/王样例 - 美丽的纸船.flac""# : ""
             return json(url, #"{"data":{"songs":[{"id":"\#(id)"\#(path),"additional":{"song_rating":{"rating":\#(ratings[id] ?? 0)}}}]},"success":true}"#)
         case "setrating":
             if mode != .ratingIgnored, let id = params["id"], let rating = Int(params["rating"] ?? "") { ratings[id] = rating }

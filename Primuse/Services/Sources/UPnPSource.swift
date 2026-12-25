@@ -378,12 +378,12 @@ actor UPnPSource: SongScanningConnector {
             try Task.checkCancellation()
             let page: BrowsePage
             do {
-                page = try await browseChildren(
-                    serverID: serverID,
-                    objectID: objectID,
-                    startIndex: startIndex,
-                    requestedCount: pageSize
-                )
+                // 这类源停下就得从头走：网络断一下，隔一会儿再问这一页，次数有限。
+                page = try await ScanRequestRetryPolicy.asking(
+                    pauses: ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: startIndex > 0 || state.visitedContainers.count > 1)
+                ) {
+                    try await browseChildren(serverID: serverID, objectID: objectID, startIndex: startIndex, requestedCount: pageSize)
+                }
             } catch let unreadable as UPnPUnreadableBrowseResponse where !folderComponents.isEmpty {
                 // 服务器答了、换新会话再取还是解析不了：跳过这个子目录接着往下扫，这一轮按目录漂移处理（只增不删，
                 // 见 CatalogDriftReportingConnector），里面已入库的歌照旧留着。选中的根读不了照旧算这次扫描失败。

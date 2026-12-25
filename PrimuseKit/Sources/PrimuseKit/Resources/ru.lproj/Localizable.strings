@@ -988,6 +988,7 @@
 "error.audiobookshelf.authenticationFailed" = "Не удалось войти в Audiobookshelf. Проверьте учётную запись, пароль или ключ API.";
 "error.audiobookshelf.http" = "Сервер Audiobookshelf вернул HTTP %@.";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf вернул недопустимые данные: %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf отвечает, но много книг подряд прочитать не удалось, поэтому сканирование остановлено.";
 "src.subtitle.tingReader" = "Собственный сервер аудиокниг · Нативный API";
 "ext.tv.sources.hint.tingReader" = "Нативный API Ting Reader";
 "error.tingReader.missingCredential" = "Для Ting Reader нужны учётная запись и пароль.";
@@ -1020,6 +1021,12 @@
 "request.rateLimited" = "Слишком много запросов. Повторите попытку позже.";
 "request.rateLimited.wait" = "Слишком много запросов. Повторите попытку через %.0f сек.";
 "request.rateLimited.after" = "Слишком много запросов. Повторите попытку через %@.";
+"scan.paused.format" = "%@. Сканирование приостановлено и позже продолжится автоматически.";
+"scan.stopped.format" = "%@. Несколько попыток не удались, сканирование остановилось здесь. Прогресс сохранён.";
+"scan.stopped.nothingRead.format" = "%@. Несколько попыток не удались.";
+"scan.waiting.lowData" = "Включён режим экономии данных. Сканирование ждёт и продолжится автоматически, когда вы его выключите.";
+"scan.waiting.thermal" = "Устройство перегрето. Сканирование ждёт и продолжится автоматически, когда оно остынет.";
+"scan.reason.libraryBusy" = "Медиатека занята";
 
 "infinicloud_app_password_hint" = "В разделе My Page в InfiniCLOUD включите подключение внешних приложений и введите созданный пароль приложения.";
 "infinicloud_missing_api_key" = "В этой версии InfiniCLOUD не настроен.";

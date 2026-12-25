@@ -43,14 +43,17 @@ enum NoticeDrafts {
         }
     }
 
-    /// 后台时间结束（或在系统任务卡片上点了停止）：扫描暂停，可在卡片上直接点「继续扫描」。
-    static func scanPaused(sourceID: String, sourceName: String, scannedCount: Int) -> NoticeDraft {
+    /// 后台时间结束（或在系统任务卡片上点了停止）、停在网络上试了几次都没接上：扫描暂停，可在卡片上直接点「继续扫描」。
+    /// - Parameter explanation: 为什么停；不给就按后台时间结束写。
+    static func scanPaused(
+        sourceID: String, sourceName: String, scannedCount: Int, reason: String = "systemExpiration", explanation: String? = nil
+    ) -> NoticeDraft {
         let count = Int64(max(0, scannedCount))
-        let body = count > 0
+        let body = explanation ?? (count > 0
             ? String(format: String(localized: "notice_scan_paused_what"), sourceName, count)
-            : String(localized: "notice_scan_paused_body")
+            : String(localized: "notice_scan_paused_body"))
         return NoticeDraft(
-            category: .scanPaused, reason: "systemExpiration", sourceID: sourceID,
+            category: .scanPaused, reason: reason, sourceID: sourceID,
             title: String(localized: "notice_scan_paused_title"), subtitle: sourceName,
             body: body,
             actions: [.resumeScan(sourceID: sourceID)],

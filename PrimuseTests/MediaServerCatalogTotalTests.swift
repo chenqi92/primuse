@@ -32,6 +32,25 @@ final class MediaServerCatalogTotalTests: XCTestCase {
         XCTAssertFalse(drift)
     }
 
+    /// 走到一半某一页超时一次:隔一会儿再要那一页,不从头走。第一页就没成的照旧马上报错,让外面换条线路去试。
+    func testAPageThatTimesOutMidWalkIsAskedForAgain() async throws {
+        let server = FakeCatalogServer(libraries: [.init(id: "music", type: "music", count: 1_200)])
+        server.timeOut(startIndex: 500, times: 1)
+        let ids = try await scanAll(server.makeSource())
+        XCTAssertEqual(ids.count, 1_200)
+        XCTAssertEqual(Set(ids).count, 1_200)
+        XCTAssertEqual(server.pageRequests(startIndex: 500), 2)
+        XCTAssertEqual(server.pageRequests(startIndex: 0), 1)
+
+        server.timeOut(startIndex: 0, times: 1)
+        do {
+            _ = try await scanAll(server.makeSource())
+            XCTFail("the first page is not waited for")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .timedOut)
+        }
+    }
+
     func testServerThatClampsTheOffsetIsNotReadAsMoreRows() async throws {
         let server = FakeCatalogServer(libraries: [.init(id: "music", type: "music", count: 1_000)])
         server.clampsOutOfRangeOffsets = true
@@ -180,6 +199,7 @@ private final class FakeCatalogServer: @unchecked Sendable {
     private let lock = NSLock()
     private var libraries: [Library]
     private var pageStartIndices: [Int] = []
+    private var timeouts: [Int: Int] = [:]
     private var _reportedTotalCap: Int?
     private var _clampsOutOfRangeOffsets = false
     private let host = "catalog-\(UUID().uuidString.lowercased()).invalid"
@@ -203,6 +223,11 @@ private final class FakeCatalogServer: @unchecked Sendable {
             guard let index = libraries.firstIndex(where: { $0.id == libraryID }) else { return }
             libraries[index].count += rows
         }
+    }
+
+    /// The page at `startIndex` does not come back the next `times` times.
+    func timeOut(startIndex: Int, times: Int) {
+        lock.withLock { timeouts[startIndex] = times }
     }
 
     /// Catalogue pages (not the one-row probes) asked for at `startIndex`.
@@ -260,6 +285,13 @@ private final class FakeCatalogServer: @unchecked Sendable {
         }
         let start = Int(query["StartIndex"] ?? "0") ?? 0
         let limit = Int(query["Limit"] ?? "100") ?? 100
+        let timesOut = lock.withLock { () -> Bool in
+            guard limit > 1, let left = timeouts[start], left > 0 else { return false }
+            timeouts[start] = left - 1
+            pageStartIndices.append(start)
+            return true
+        }
+        if timesOut { throw URLError(.timedOut) }
         return lock.withLock {
             if limit > 1 { pageStartIndices.append(start) }
             let count = libraries.first { $0.id == parentID }?.count ?? 0

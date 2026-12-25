@@ -988,6 +988,7 @@
 "error.audiobookshelf.authenticationFailed" = "Audiobookshelf oturumu açılamadı. Hesabı, parolayı veya API anahtarını kontrol edin.";
 "error.audiobookshelf.http" = "Audiobookshelf sunucusu HTTP %@ döndürdü.";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf geçersiz veri döndürdü: %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf yanıt veriyor, ancak art arda birçok kitap okunamadı; tarama durduruldu.";
 "src.subtitle.tingReader" = "Kendi barındırdığınız sesli kitap sunucusu · Yerel API";
 "ext.tv.sources.hint.tingReader" = "Ting Reader yerel API’si";
 "error.tingReader.missingCredential" = "Ting Reader için hesap ve parola gerekir.";
@@ -1020,6 +1021,12 @@
 "request.rateLimited" = "Çok fazla istek gönderildi. Lütfen daha sonra tekrar deneyin.";
 "request.rateLimited.wait" = "Çok fazla istek gönderildi. %.0f saniye sonra tekrar deneyin.";
 "request.rateLimited.after" = "Çok fazla istek gönderildi. %@ sonra tekrar deneyin.";
+"scan.paused.format" = "%@. Tarama duraklatıldı, birazdan kendiliğinden devam edecek.";
+"scan.stopped.format" = "%@. Birkaç deneme başarısız oldu, tarama burada durdu. İlerleme kaydedildi.";
+"scan.stopped.nothingRead.format" = "%@. Birkaç deneme başarısız oldu.";
+"scan.waiting.lowData" = "Düşük Veri Modu açık. Tarama bekliyor ve bu modu kapatınca kendiliğinden devam edecek.";
+"scan.waiting.thermal" = "Cihaz ısındı. Tarama bekliyor ve cihaz soğuyunca kendiliğinden devam edecek.";
+"scan.reason.libraryBusy" = "Arşiv meşgul";
 
 "infinicloud_app_password_hint" = "InfiniCLOUD My Page bölümünde harici uygulama bağlantılarını etkinleştirin ve oluşturulan uygulama parolasını girin.";
 "infinicloud_missing_api_key" = "Bu sürümde InfiniCLOUD yapılandırılmamış.";

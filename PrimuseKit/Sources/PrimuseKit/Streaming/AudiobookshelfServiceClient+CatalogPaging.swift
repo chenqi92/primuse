@@ -337,12 +337,27 @@ public struct AudiobookshelfUnreadRun: Sendable {
         }
         length += 1
         guard length >= Self.limit else { return }
-        length = 0
-        throw expansion.unreadError ?? AudiobookshelfServiceError.invalidResponse(PMString("error.catalog.invalidPageCount"))
+        // 不清零:再要同一页照样停在这里。最后那一本的超时、504 也不能原样抛出去,那会被当成隔一会儿再要就好,
+        // 这一页就当没读到收下,整个库还是一页页等到底。
+        guard let error = expansion.unreadError, AudiobookshelfServiceClient.isAnswerAboutItem(error),
+              !ScanTemporaryFailurePolicy.isTemporary(error) else {
+            throw AudiobookshelfNoBookReadableError(reason: expansion.unreadReason)
+        }
+        throw error
     }
 }
 
 extension AudiobookshelfRequestTransport {
     /// 服务端退出后由 Docker 或系统拉起来,一般几秒;库很大时启动慢一些。总共等不到一分钟。
     public static let usualRestart: [Duration] = [2, 3, 5, 5, 10, 10, 10, 10].map { .seconds($0) }
+}
+
+/// 服务端连得上,却连着 `AudiobookshelfUnreadRun.limit` 批一本书都给不出来。要人去看服务端,过一会儿自己再试没有用。
+public struct AudiobookshelfNoBookReadableError: Error, LocalizedError, Sendable, Equatable {
+    /// 最后那一批为什么没读出来(见 `AudiobookshelfExpansion.unreadReason`),只进日志。
+    public let reason: String
+
+    public init(reason: String) { self.reason = reason }
+
+    public var errorDescription: String? { PMString("error.audiobookshelf.noBookReadable") }
 }

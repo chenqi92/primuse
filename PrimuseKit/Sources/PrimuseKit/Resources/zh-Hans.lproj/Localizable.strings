@@ -1038,6 +1038,7 @@
 "error.audiobookshelf.authenticationFailed" = "Audiobookshelf 登录失败，请检查账号、密码或 API 密钥。";
 "error.audiobookshelf.http" = "Audiobookshelf 服务器返回了 HTTP %@。";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf 返回了无效数据：%@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf 连得上，但连着很多本书都没读出来，扫描先停下了。";
 "src.subtitle.tingReader" = "自托管有声书服务器 · 原生接口";
 "ext.tv.sources.hint.tingReader" = "Ting Reader 原生接口";
 "error.tingReader.missingCredential" = "Ting Reader 需要账号和密码。";
@@ -1070,6 +1071,12 @@
 "request.rateLimited" = "请求过于频繁，请稍后重试。";
 "request.rateLimited.wait" = "请求过于频繁，请在 %.0f 秒后重试。";
 "request.rateLimited.after" = "请求过于频繁，请在 %@后重试。";
+"scan.paused.format" = "%@，扫描已暂停，稍后会自动继续。";
+"scan.stopped.format" = "%@，试了几次都没成。扫描停在这里，进度已保存。";
+"scan.stopped.nothingRead.format" = "%@，试了几次都没成。";
+"scan.waiting.lowData" = "低数据模式已打开，扫描先停着，关闭后会自动继续。";
+"scan.waiting.thermal" = "设备过热，扫描先停着，降温后会自动继续。";
+"scan.reason.libraryBusy" = "资料库正忙";
 
 "infinicloud_app_password_hint" = "请在 InfiniCLOUD「我的页面」启用外部应用连接，并填写生成的应用密码。";
 "infinicloud_missing_api_key" = "此版本尚未配置 InfiniCLOUD 接入密钥。";

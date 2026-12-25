@@ -73,6 +73,8 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             connectorProvider: { byID[$0.id]! },
             diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }
         )
+        // 列不出来的目录很快再试一次就算;什么时候续扫由用例决定。
+        scan.sceneHistory.continuation = ScanContinuationPolicy(pauses: [600], restartPauses: [600], requestPauses: [0.01])
         return Scanner(scan: scan, store: store, manager: SourceManager(sourcesProvider: { sources }), connectors: connectors)
     }
 
@@ -327,7 +329,9 @@ final class ScanWithoutTheModelTests: IncomingRowsTwinTestCase {
             let additions = landing.changeSets.flatMap(\.upserts).map(\.filePath).filter(expectedPaths.contains)
             XCTAssertEqual(additions, expectedPaths, "new rows committed before resume")
         }
-        XCTAssertNotNil(scanners[0].scan.scanStates[nas.id]?.failureMessage, "the walk did not finish")
+        // 停在超时上、断点还在:卡片上说的是暂停、过会儿接着扫,不再报扫描失败。
+        XCTAssertNil(scanners[0].scan.scanStates[nas.id]?.failureMessage)
+        XCTAssertNotNil(scanners[0].scan.scanStates[nas.id]?.pauseMessage, "the walk did not finish")
         XCTAssertFalse(merged(landings[0]).deletes.isEmpty, "the other source pruned")
         assertOutsideTheModel(trio, "interrupted + second source")
         // 续扫:D7 好了,从断点接着走完,这才删掉 D9。

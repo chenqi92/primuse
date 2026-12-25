@@ -55,6 +55,7 @@ extension ScanService {
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
         plog("🧠 S4: scan source=\(LogRedactionPolicy.digest(sourceID)) starts from catalog songs=\(start.count) "
              + "library=\(start.libraryRowCount) inFlight=\(pending.count) ms=\(elapsed)")
+        sceneHistory.notePreparation(of: sourceID, milliseconds: elapsed)
         return ScanExistingSongsFromCatalog(
             start: start, overrides: resumeSongs + hiddenTracks,
             catalog: currentLookup.catalog, pendingWrites: currentLookup.pendingWrites
@@ -412,6 +413,7 @@ extension ScanService {
         let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
         plog("🧠 S7g: paged scan source=\(LogRedactionPolicy.digest(source.id)) starts from catalog "
              + "songs=\(start.count) inFlight=\(pending.count) ms=\(elapsed)")
+        sceneHistory.notePreparation(of: sourceID, milliseconds: elapsed)
         return PagedCatalogSeed(
             backing: .catalog(start: start, excluded: collectionOnlyIDs, admits: admits),
             songIDsByServerSongID: carried

@@ -301,6 +301,20 @@ final class UPnPBrowseRecoveryTests: XCTestCase {
         XCTAssertEqual(UPnPBrowseStubProtocol.requestCount(host), 1)
     }
 
+    /// 走到一半有一页超时(换新会话立刻再取也没成):隔一会儿再要那一页,整轮照常走完,不从头来。
+    func testAContainerThatTimesOutMidWalkIsAskedForAgain() async throws {
+        let host = makeHost()
+        let (source, paths) = try await makeSource(hosts: [host])
+        UPnPBrowseStubProtocol.script(host, [
+            .body(UPnPBrowseFixture.containers(["a", "b"])), .body(UPnPBrowseFixture.song("a1")),
+            .timedOut, .timedOut, .body(UPnPBrowseFixture.song("b1")),
+        ])
+        var filePaths: Set<String> = []
+        for try await scanned in try await source.scanSongs(from: paths[0]) { filePaths.insert(scanned.song.filePath) }
+        XCTAssertEqual(filePaths, ["https://media.invalid/a1.flac", "https://media.invalid/b1.flac"])
+        XCTAssertEqual(UPnPBrowseStubProtocol.requestCount(host), 5)
+    }
+
     func testUnreadableChildContainerIsSkippedWithoutRemovalsAndAnUnreadableRootFails() async throws {
         let host = makeHost()
         let (source, paths) = try await makeSource(hosts: [host])
@@ -358,7 +372,7 @@ private enum UPnPBrowseFixture {
 
 /// 按主机分派的假 ContentDirectory：每台主机的请求按到达顺序取脚本里的下一条回复，最后一条一直重复。
 private final class UPnPBrowseStubProtocol: URLProtocol, @unchecked Sendable {
-    enum Reply: Sendable { case body(String), status(Int), cancelled, hold }
+    enum Reply: Sendable { case body(String), status(Int), cancelled, timedOut, hold }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var scripts: [String: [Reply]] = [:]
@@ -422,6 +436,9 @@ private final class UPnPBrowseStubProtocol: URLProtocol, @unchecked Sendable {
             return
         case .cancelled:
             client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+            return
+        case .timedOut:
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
             return
         case .status(let code):
             status = code

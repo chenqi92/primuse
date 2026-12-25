@@ -21,11 +21,19 @@ extension TVSourceScanner {
         }
     }
 
+    /// 服务器目录翻到一半,这一页没要到、隔一会儿多半就好的(见 `ScanTemporaryFailurePolicy`):原地再要几次,不从第一页重来。
+    func askingAgain<Value>(_ operation: () async throws -> Value) async throws -> Value {
+        try await ScanRequestRetryPolicy.asking(pauses: listingPauses.short, willAskAgain: { failures, wait, error in
+            plog("↻ TV scan catalog page failed \(failures)x; asking again in \(wait)s: \(error.localizedDescription)")
+        }, operation)
+    }
+
     func scanAudiobookshelf(
         source: MusicSource, credential: SourceCredential?, existing: [Song], reread: Bool,
+        transport: AudiobookshelfRequestTransport? = nil,
         keep: (Song) -> Void, onSong: (Song) async throws -> Void
     ) async throws {
-        let client = AudiobookshelfServiceClient(source: source, credential: credential)
+        let client = AudiobookshelfServiceClient(source: source, credential: credential, transport: transport)
         let excluded = Set(source.excludedServerLibraryIDs)
         let libraries = try await client.libraries().filter { $0.mediaType != .other && !excluded.contains($0.id) }
         let hints = audiobookEventHints[source.id] ?? []
@@ -84,7 +92,9 @@ extension TVSourceScanner {
             let size = AudiobookshelfServiceClient.pageSize
             while true {
                 try Task.checkCancellation()
-                let block = try await client.libraryItemBlock(libraryID: library.id, blockIndex: page, blockSize: size)
+                let block = try await askingAgain {
+                    try await client.libraryItemBlock(libraryID: library.id, blockIndex: page, blockSize: size)
+                }
                 walk.observeTotal(block.total)
                 let previousCount = walk.admittedCount
                 var start = 0
@@ -96,7 +106,7 @@ extension TVSourceScanner {
                         maximumItems: await client.catalogExpansionPageLimit
                     )
                     let rows = Array(block.rows[start..<(start + n)])
-                    let details = try await client.expandedCatalogItems(for: rows)
+                    let details = try await askingAgain { try await client.expandedCatalogItems(for: rows) }
                     try unreadRun.note(details)
                     if details.missingCount != 0 {
                         catalogDriftObserved = true

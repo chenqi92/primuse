@@ -18,6 +18,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         private var denied: Set<String> = []
         private var signedOut: Set<String> = []
         private var timeouts: [String: Int] = [:]
+        private var readTimeouts = 0
         private var contents: [String: Data] = [:]
         private var readErrors: [String: any Error] = [:]
         private var readLimits: [String: [Int]] = [:]
@@ -43,6 +44,10 @@ final class ConnectorScannerPruneTests: XCTestCase {
 
         func read(_ path: String, length: Int64) throws -> Data {
             readAttempts += 1
+            if readTimeouts > 0 {
+                readTimeouts -= 1
+                throw URLError(.timedOut)
+            }
             if quotaExhausted {
                 throw CloudDriveError.downloadQuotaExceeded(service: "123 云盘", detail: "自用下载流量不足，请购买自用下载流量或套餐")
             }
@@ -68,6 +73,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
         func remove(_ path: String) { missing.insert(path) }
         func deny(_ path: String) { denied.insert(path) }
         func timeOut(_ paths: [String], times: Int) { for path in paths { timeouts[path] = times } }
+        func timeOutReads(times: Int) { readTimeouts = times }
         func signOut(_ paths: [String]) { signedOut.formUnion(paths); listed.removeAll() }
         func write(_ path: String, _ data: Data) { contents[path] = data }
         func setQuotaExhausted(_ value: Bool) { quotaExhausted = value; readAttempts = 0 }
@@ -116,6 +122,8 @@ final class ConnectorScannerPruneTests: XCTestCase {
         var outcome: ConnectorScanner.FileWalkOutcome?
         var encountered: Set<String> = []
         var terminalScannedCount = 0
+        /// 走查停下时还没列到的文件夹。
+        var pending: [String] = []
         var index = SourceSyncIndex()
         var failed = false
         /// 服务器不肯给内容的 .cue、光盘镜像数,源卡片据此说一句。
@@ -127,7 +135,8 @@ final class ConnectorScannerPruneTests: XCTestCase {
         mutationRoot: String?, carriesSnapshot: Bool
     ) async -> Walk {
         let scanner = ConnectorScanner(
-            connector: TreeConnector(tree: tree, sourceID: sourceID, mutationRoot: mutationRoot), sourceID: sourceID, sourceType: sourceType
+            connector: TreeConnector(tree: tree, sourceID: sourceID, mutationRoot: mutationRoot), sourceID: sourceID, sourceType: sourceType,
+            requestPauses: [0.01, 0.02, 0.03]
         )
         var result = Walk()
         do {
@@ -146,6 +155,7 @@ final class ConnectorScannerPruneTests: XCTestCase {
                     result.outcome = outcome
                     result.encountered = update.resumeState?.walkLog.songIDSet() ?? []
                     result.terminalScannedCount = update.scannedCount
+                    result.pending = update.resumeState?.pendingDirectories ?? []
                 }
             }
         } catch {
@@ -262,12 +272,85 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertEqual(listed, ["/", "/s1", "/s2", "/s3", "/s1", "/s1/deep", "/s2"])
     }
 
-    /// 一直超时的文件夹只多列一次,还是列不出来就按没扫完收尾,已有的歌都留着。
-    func testFolderThatKeepsTimingOutIsListedTwiceAndLeftForTheNextScan() async throws {
+    /// 同一个文件夹连着超时三次,第四次列出来:整轮照常扫完。
+    func testFolderThatTimesOutThreeTimesIsStillListedInTheSameWalk() async throws {
+        let tree = makeTree()
+        await tree.timeOut(["/sub"], times: 3)
+        let result = await walk(
+            tree, sourceID: "retry-\(UUID().uuidString)", existing: [], identityIndex: SourceSyncIndex(),
+            mutationRoot: nil, carriesSnapshot: true
+        )
+        XCTAssertFalse(result.failed)
+        XCTAssertEqual(result.outcome, .complete)
+        XCTAssertEqual(Set(result.snapshot.map(\.filePath)), ["/a.flac", "/b.flac", "/sub/c.flac", "/sub/d.flac"])
+        let listed = await tree.listed
+        XCTAssertEqual(listed, ["/", "/sub", "/sub", "/sub", "/sub"])
+    }
+
+    /// 列完根目录以后整个源不应答了:不把剩下的文件夹一个个撞一遍,歇过几次还是不行就停下,没列的都留给续扫。
+    func testSourceThatStopsAnsweringIsNotAskedForEveryFolderLeft() async throws {
+        let folders = (0..<60).map { "/f\($0)" }
+        let tree = Tree(["/": folders.map(Self.directory)])
+        await tree.timeOut(folders, times: .max)
+        let result = await walk(
+            tree, sourceID: "silent-\(UUID().uuidString)", existing: [], identityIndex: SourceSyncIndex(),
+            mutationRoot: nil, carriesSnapshot: true
+        )
+        XCTAssertTrue(result.failed)
+        XCTAssertEqual(result.outcome, .incomplete)
+        XCTAssertEqual(Set(result.pending), Set(folders))
+        let asked = await tree.listed.count
+        XCTAssertEqual(asked, 1 + 2 + 3, "the root, two folders, then one in each of three more rounds")
+    }
+
+    /// 读 CUE 时断一下:隔一会儿再读,照常分轨。存文件的那台一直不通时,第一个 CUE 试过几遍,后面的各试一次就算。
+    func testCueReadsThatTimeOutAreTriedAgainWithoutWaitingForEverySheet() async throws {
+        let names = ["d1", "d2", "d3"]
+        var listings: [String: [RemoteFileItem]] = ["/": names.map { Self.directory("/\($0)") }]
+        for name in names {
+            listings["/\(name)"] = [Self.file("/\(name)/\(name).flac", size: 60_000), Self.file("/\(name)/\(name).cue", size: 120)]
+        }
+        let tree = Tree(listings)
+        for name in names {
+            await tree.write("/\(name)/\(name).cue", Data("""
+            FILE "\(name).flac" WAVE
+              TRACK 01 AUDIO
+                TITLE "Harbor Dawn"
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "Cedar Wind"
+                INDEX 01 02:30:00
+            """.utf8))
+        }
+        let sourceID = "cue-retry-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID)) }
+        func read(_ timeouts: Int) async -> (walk: Walk, attempts: Int) {
+            try? FileManager.default.removeItem(at: CueSheetScanCache.directory(sourceID: sourceID))
+            let before = await tree.readAttempts
+            await tree.timeOutReads(times: timeouts)
+            let result = await walk(
+                tree, sourceID: sourceID, existing: [], identityIndex: SourceSyncIndex(), mutationRoot: nil, carriesSnapshot: true
+            )
+            return (result, await tree.readAttempts - before)
+        }
+
+        let once = await read(1)
+        XCTAssertFalse(once.walk.failed)
+        XCTAssertEqual(once.walk.snapshot.filter(\.isCueTrack).count, 6)
+        XCTAssertEqual(once.attempts, 4)
+
+        let always = await read(.max)
+        XCTAssertTrue(always.walk.failed)
+        XCTAssertEqual(always.attempts, 4 + 1 + 1)
+        XCTAssertEqual(Set(always.walk.pending), ["/d1", "/d2", "/d3"], "all three are left for the next run")
+    }
+
+    /// 一直超时的文件夹补列三次,一次比一次歇得久;还是列不出来就按没扫完收尾,已有的歌都留着。
+    func testFolderThatKeepsTimingOutIsListedAFewTimesAndLeftForTheNextScan() async throws {
         let tree = makeTree()
         let sourceID = "retry-\(UUID().uuidString)"
         let initial = await scan(tree, sourceID: sourceID)
-        await tree.timeOut(["/sub"], times: 10)
+        await tree.timeOut(["/sub"], times: .max)
         let before = await tree.listed.count
         let result = await walk(
             tree, sourceID: sourceID, existing: initial.songs, identityIndex: initial.index,
@@ -277,7 +360,8 @@ final class ConnectorScannerPruneTests: XCTestCase {
         XCTAssertEqual(result.outcome, .incomplete)
         XCTAssertEqual(Set(result.snapshot.map(\.id)), Set(initial.songs.map(\.id)))
         let listed = await tree.listed.dropFirst(before)
-        XCTAssertEqual(Array(listed), ["/", "/sub", "/sub"])
+        XCTAssertEqual(Array(listed), ["/", "/sub", "/sub", "/sub", "/sub"])
+        XCTAssertEqual(result.pending, ["/sub"])
     }
 
     /// 账号没有某个子文件夹的读权限:跳过它、扫描扫完,别处的新歌照常进库,它下面以前扫进来的歌留着(身份索引在不在都一样)。

@@ -130,6 +130,12 @@ actor CloudTokenManager {
         try requireTokens(lookupTokens())
     }
 
+    /// 令牌不会过期的来源（Drime 用自己建的 API 令牌）每发一次请求取一次令牌：和 `refreshDeduped(.ifExpired)` 共用十秒内的
+    /// 那次读取，列几百个文件夹不必读几百次钥匙串。换令牌、删除之后照样立刻读到新的。
+    func sharedTokens() throws -> Tokens {
+        try requireTokens(tokenRead(reusing: true).result)
+    }
+
     private func requireTokens(_ result: LookupResult<Tokens>) throws -> Tokens {
         switch result {
         case .found(let tokens): return tokens

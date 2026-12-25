@@ -87,32 +87,240 @@ struct ScanDirectorySkipPolicyTests {
         #expect(grouped["/Music/#recycle"]?.map(\.id) == ["kept"])
     }
 
-    @Test("A folder lost to one network failure is listed once more in the same walk")
-    func postponesOncePerWalk() {
-        var ledger = ScanDirectoryRetryLedger()
-        ledger.noteListed()
-        let first = ledger.postpones("/Music/B", isNetworkFailure: true)
-        #expect(first)
-        let again = ledger.postpones("/Music/B", isNetworkFailure: true)
-        #expect(!again)
-        let otherReason = ledger.postpones("/Music/C", isNetworkFailure: false)
-        #expect(!otherReason)
-        let otherFolder = ledger.postpones("/Music/C", isNetworkFailure: true)
-        #expect(otherFolder)
+    // MARK: Folders that could not be listed for the moment
+
+    private struct SimulatedWalk {
+        var asked: [String] = []
+        var listed: [String] = []
+        /// 补列几次还是不行、不再等的文件夹。
+        var failed: [String] = []
+        var pauses: [TimeInterval] = []
+        /// 源一直不应答，剩下的留给续扫。
+        var stoppedWith: [String]?
     }
 
-    @Test("A source that never answered, or stopped answering, is not asked again for every folder")
-    func doesNotHammerAnUnreachableSource() {
-        var unreachable = ScanDirectoryRetryLedger()
-        let neverListed = unreachable.postpones("/Music", isNetworkFailure: true)
-        #expect(!neverListed)
+    /// 照走查用这份账的办法走一遍，不真的等：没列出来的排到最后，同时列几个由账说了算。`timeouts` 是每个文件夹头几次列不出来。
+    private func walk(
+        _ folders: [String], timeouts: [String: Int], ledger: ScanDirectoryRetryLedger
+    ) -> SimulatedWalk {
+        var result = SimulatedWalk()
+        var ledger = ledger
+        var pending = folders
+        var left = timeouts
+        while !pending.isEmpty {
+            let batch = pending.filter { ledger.admits($0) }.prefix(ledger.listingsAtOnce)
+            if batch.isEmpty {
+                guard let pause = ledger.nextRound() else {
+                    result.stoppedWith = pending
+                    return result
+                }
+                result.pauses.append(pause)
+                continue
+            }
+            for folder in batch {
+                result.asked.append(folder)
+                pending.removeAll { $0 == folder }
+                if let remaining = left[folder], remaining > 0 {
+                    left[folder] = remaining - 1
+                    if ledger.postpones(folder, isTemporary: true) {
+                        pending.append(folder)
+                    } else {
+                        result.failed.append(folder)
+                    }
+                } else {
+                    ledger.noteListed()
+                    result.listed.append(folder)
+                }
+            }
+        }
+        return result
+    }
 
-        var dropped = ScanDirectoryRetryLedger()
-        dropped.noteListed()
-        let postponed = (0..<100).filter { dropped.postpones("/Music/\($0)", isNetworkFailure: true) }
-        #expect(postponed.count == ScanDirectoryRetryLedger.maximumConsecutivePostponements)
-        dropped.noteListed()
-        let afterRecovery = dropped.postpones("/Music/late", isNetworkFailure: true)
-        #expect(afterRecovery)
+    @Test("A folder that times out once, or three times, is listed again later in the same walk")
+    func listsAFolderAgainAfterTheOthers() {
+        let folders = ["/A", "/B", "/C"]
+        let once = walk(folders, timeouts: ["/A": 1], ledger: .init())
+        #expect(once.asked == ["/A", "/B", "/C", "/A"], "the others are listed first")
+        #expect(once.listed == ["/B", "/C", "/A"])
+        #expect(once.pauses == [2])
+        #expect(once.failed.isEmpty && once.stoppedWith == nil)
+
+        let threeTimes = walk(folders, timeouts: ["/A": 3], ledger: .init())
+        #expect(threeTimes.listed == ["/B", "/C", "/A"])
+        #expect(threeTimes.pauses == [2, 6, 15], "each round waits longer")
+        #expect(threeTimes.stoppedWith == nil)
+    }
+
+    @Test("A folder that always times out is given up after a few tries, the rest of the walk is done")
+    func givesUpOnOneFolder() {
+        let result = walk(["/A", "/B", "/C"], timeouts: ["/A": .max], ledger: .init())
+        #expect(result.listed == ["/B", "/C"])
+        #expect(result.failed == ["/A"])
+        #expect(result.asked.filter { $0 == "/A" }.count == 4)
+        #expect(result.stoppedWith == nil)
+    }
+
+    @Test("Errors that will not go away by themselves are not tried again")
+    func otherErrorsFailAtOnce() {
+        var ledger = ScanDirectoryRetryLedger()
+        let postponed = ledger.postpones("/A", isTemporary: false)
+        #expect(!postponed)
+        #expect(ledger.admits("/A") && !ledger.isHolding)
+    }
+
+    @Test("A source that stops answering is not asked for every folder that is left")
+    func doesNotHammerASilentSource() {
+        let folders = (0..<500).map { "/Music/\($0)" }
+        let silent = Dictionary(uniqueKeysWithValues: folders.map { ($0, Int.max) })
+        let fromTheStart = walk(folders, timeouts: silent, ledger: .init())
+        #expect(fromTheStart.asked.count == 2 + 3, "two folders, then one in each of three more rounds")
+        #expect(fromTheStart.pauses == [2, 6, 15])
+        #expect(fromTheStart.stoppedWith?.count == 500, "every folder is left for the next run")
+
+        var halfway = silent
+        for folder in folders.prefix(100) { halfway[folder] = nil }
+        let dropped = walk(folders, timeouts: halfway, ledger: .init(listingsAtOnce: 4))
+        #expect(dropped.listed.count == 100)
+        #expect(dropped.asked.count == 100 + 4 + 3, "the four in flight, then one in each of three more rounds")
+        #expect(dropped.stoppedWith?.count == 400)
+        #expect(dropped.failed.isEmpty)
+    }
+
+    @Test("The walk goes on as soon as the source answers again")
+    func recovers() {
+        let folders = (0..<50).map { "/Music/\($0)" }
+        let flaky = Dictionary(uniqueKeysWithValues: folders.prefix(4).map { ($0, 1) })
+        let result = walk(folders, timeouts: flaky, ledger: .init(listingsAtOnce: 4))
+        #expect(Set(result.listed) == Set(folders))
+        #expect(result.pauses == [2])
+    }
+
+    @Test("After one folder gets no answer the walk lists one at a time, and widens again as answers keep coming")
+    func listsFewerAtOnceWhileTheSourceIsSlow() {
+        var ledger = ScanDirectoryRetryLedger(listingsAtOnce: 4)
+        #expect(ledger.listingsAtOnce == 4)
+        let postponed = ledger.postpones("/Big", isTemporary: true)
+        #expect(postponed)
+        #expect(ledger.listingsAtOnce == 1, "several large folders on one slow line can keep all of them from finishing")
+        var widths: [Int] = []
+        for _ in 0..<16 {
+            ledger.noteListed()
+            widths.append(ledger.listingsAtOnce)
+        }
+        #expect(widths == [1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4])
+        let refused = ledger.postpones("/Locked", isTemporary: false)
+        #expect(!refused)
+        #expect(ledger.listingsAtOnce == 4, "a folder the server refuses says nothing about the line")
+    }
+
+    @Test("Where nothing resumes the scan later, a walk that had begun waits longer before it stops")
+    func longerPausesOnlyAfterProgress() {
+        let folders = (0..<20).map { "/Music/\($0)" }
+        let silent = Dictionary(uniqueKeysWithValues: folders.map { ($0, Int.max) })
+        let ledger = ScanDirectoryRetryLedger(longerPauses: [60, 120])
+        #expect(walk(folders, timeouts: silent, ledger: ledger).pauses == [2, 6, 15])
+        var halfway = silent
+        halfway["/Music/0"] = nil
+        #expect(walk(folders, timeouts: halfway, ledger: ledger).pauses == [2, 6, 15, 60, 120])
+    }
+
+    // MARK: Which errors pass by themselves
+
+    private func serverAnswers(_ status: Int) -> [any Error] {
+        [
+            HTTPResponseFailure(statusCode: status), AudiobookshelfServiceError.badServerResponse(status),
+            SongloftServiceError.badServerResponse(status), TingReaderServiceError.badServerResponse(status),
+            DaoLiYuServiceError.badServerResponse(status), FnMusicServiceError.badServerResponse(status),
+            SynologyAudioStationError.badServerResponse(status), OpenListServiceError.badHTTPStatus(status),
+        ]
+    }
+
+    @Test("A proxy that got no answer from the server is the same as no answer", arguments: [408, 502, 503, 504, 522, 524])
+    func gatewayAnswersPass(status: Int) {
+        for error in serverAnswers(status) {
+            #expect(ScanTemporaryFailurePolicy.isTemporary(error), "\(error)")
+            #expect(ScanTemporaryFailurePolicy.unansweredStatus(of: error) == status)
+        }
+        #expect(ScanTemporaryFailurePolicy.isTimeout(statusCode: status) == [408, 504, 524].contains(status))
+    }
+
+    @Test("What the server itself answered stays an answer", arguments: [400, 401, 403, 404, 429, 500, 501])
+    func realAnswersDoNotPass(status: Int) {
+        for error in serverAnswers(status) {
+            #expect(!ScanTemporaryFailurePolicy.isTemporary(error), "\(error)")
+        }
+    }
+
+    @Test("A server that names how long to wait is waited for, not asked again after a few seconds")
+    func retryAfterIsARateLimit() {
+        #expect(!ScanTemporaryFailurePolicy.isTemporary(HTTPResponseFailure(statusCode: 503, retryAfter: 120)))
+        #expect(!ScanTemporaryFailurePolicy.isTemporary(HTTPResponseFailure(statusCode: 504, isRateLimited: true)))
+        #expect(ScanTemporaryFailurePolicy.isTemporary(URLError(.timedOut)))
+        #expect(!ScanTemporaryFailurePolicy.isTemporary(CancellationError()))
+    }
+
+    // MARK: Single requests
+
+    @Test("A page the proxy answered with 504 is asked for again")
+    func asksAgainAfterAGatewayTimeout() async throws {
+        var asked = 0
+        let page = try await ScanRequestRetryPolicy.asking(pauses: [0.001]) {
+            asked += 1
+            if asked == 1 { throw AudiobookshelfServiceError.badServerResponse(504) }
+            return "page"
+        }
+        #expect(page == "page")
+        #expect(asked == 2)
+    }
+
+    @Test("A request that times out is sent again a few times, waiting longer each time", arguments: [0, 1, 3, 4, Int.max])
+    func asksAgainAFewTimes(timeouts: Int) async throws {
+        let pauses: [TimeInterval] = [0.001, 0.002, 0.003]
+        var asked = 0
+        var waits: [TimeInterval] = []
+        var answer: String?
+        do {
+            answer = try await ScanRequestRetryPolicy.asking(
+                pauses: pauses, willAskAgain: { _, wait, _ in waits.append(wait) }
+            ) {
+                asked += 1
+                if asked <= timeouts { throw URLError(.timedOut) }
+                return "page"
+            }
+        } catch {
+            #expect((error as? URLError)?.code == .timedOut, "the last error is handed on")
+        }
+        #expect((answer == "page") == (timeouts <= 3))
+        #expect(asked == min(timeouts, 3) + 1)
+        #expect(waits == Array(pauses.prefix(timeouts)))
+    }
+
+    @Test("Only errors that may pass are tried again, and a cancelled scan does not wait")
+    func stopsAskingAtOnce() async throws {
+        var asked = 0
+        await #expect(throws: URLError.self) {
+            try await ScanRequestRetryPolicy.asking(pauses: [0.001]) {
+                asked += 1
+                throw URLError(.userAuthenticationRequired)
+            }
+        }
+        #expect(asked == 1)
+
+        let waiting = Task {
+            try await ScanRequestRetryPolicy.asking(pauses: [600]) { () async throws -> Void in throw URLError(.timedOut) }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        waiting.cancel()
+        let outcome = await waiting.result
+        #expect(throws: (any Error).self) { try outcome.get() }
+    }
+
+    @Test("A walk that restarts from the first page only waits once it has read something")
+    func firstPageIsNotAskedAgain() {
+        #expect(ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: false).isEmpty)
+        #expect(ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: true) == ScanRequestRetryPolicy.pauses)
+        #expect(ScanRequestRetryPolicy.pauses == ScanRequestRetryPolicy.pauses.sorted())
+        #expect(ScanRequestRetryPolicy.pause(afterFailures: 0) == nil)
+        #expect(ScanRequestRetryPolicy.pause(afterFailures: 4) == nil)
     }
 }

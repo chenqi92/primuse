@@ -1041,6 +1041,7 @@
 "error.audiobookshelf.authenticationFailed" = "Audiobookshelf 로그인에 실패했습니다. 계정, 암호 또는 API 키를 확인하세요.";
 "error.audiobookshelf.http" = "Audiobookshelf 서버가 HTTP %@을(를) 반환했습니다.";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf가 잘못된 데이터를 반환했습니다: %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf는 응답하지만 여러 책을 연달아 읽지 못해 스캔을 멈췄습니다.";
 "src.subtitle.tingReader" = "자체 호스팅 오디오북 서버 · 네이티브 API";
 "ext.tv.sources.hint.tingReader" = "Ting Reader 네이티브 API";
 "error.tingReader.missingCredential" = "Ting Reader에는 계정과 암호가 필요합니다.";
@@ -1073,6 +1074,12 @@
 "request.rateLimited" = "요청이 너무 많습니다. 나중에 다시 시도해 주세요.";
 "request.rateLimited.wait" = "요청이 너무 많습니다. %.0f초 후에 다시 시도해 주세요.";
 "request.rateLimited.after" = "요청이 너무 많습니다. %@ 후에 다시 시도해 주세요.";
+"scan.paused.format" = "%@. 스캔을 일시 중지했습니다. 잠시 후 자동으로 계속합니다.";
+"scan.stopped.format" = "%@. 여러 번 시도했지만 성공하지 못해 스캔이 여기서 멈췄습니다. 진행 상태는 저장되었습니다.";
+"scan.stopped.nothingRead.format" = "%@. 여러 번 시도했지만 성공하지 못했습니다.";
+"scan.waiting.lowData" = "저데이터 모드가 켜져 있습니다. 스캔은 대기 중이며 끄면 자동으로 계속합니다.";
+"scan.waiting.thermal" = "기기가 뜨겁습니다. 스캔은 대기 중이며 식으면 자동으로 계속합니다.";
+"scan.reason.libraryBusy" = "라이브러리 사용 중";
 
 "infinicloud_app_password_hint" = "InfiniCLOUD 마이 페이지에서 외부 앱 연결을 활성화한 다음 생성된 앱 비밀번호를 입력하세요.";
 "infinicloud_missing_api_key" = "이 버전에는 InfiniCLOUD 연결 키가 설정되어 있지 않습니다.";

@@ -3,6 +3,44 @@ import PrimuseKit
 
 // MARK: - 分页服务器走查的节奏:预览攒着交、等服务器时给系统任务记进度
 
+/// 分页走查问服务器的那几样。网络一时不通隔一会儿再问、次数有限,一页没回来不会让整轮停下;
+/// 等的时候照常给系统任务记「还在干活」。
+@MainActor
+struct PagedCatalogRequests {
+    let service: ScanService
+    let sourceID: String
+    let connector: any ResumablePagedSongCatalogConnector
+
+    private func ask<Value: Sendable>(
+        _ request: ScanRequestKind, _ operation: () async throws -> Value
+    ) async throws -> Value {
+        try await service.askingSource(request, of: sourceID) {
+            try await service.withContinuedProcessingHeartbeat(sourceID: sourceID, operation)
+        }
+    }
+
+    func revision() async throws -> String? {
+        try await ask(.catalogRevision) { try await connector.stableSongCatalogRevision() }
+    }
+
+    func preferredPageSize() async throws -> Int {
+        try await ask(.catalogRevision) { try await connector.preferredSongCatalogPageSize() }
+    }
+
+    func expectedCount() async throws -> Int? {
+        try await ask(.catalogCount) { try await connector.expectedSongCatalogCount() }
+    }
+
+    func page(from path: String, offset: Int, pageSize: Int) async throws -> PagedSongCatalogPage {
+        try await ask(.catalogPage) { try await connector.songCatalogPage(from: path, offset: offset, pageSize: pageSize) }
+    }
+
+    /// 走完之后按服务器的顺序再读一遍第一页的条目，核对途中有没有变过。
+    func firstPageIDs(from path: String, pageSize: Int) async throws -> [String] {
+        try await ask(.catalogCheck) { try await connector.verificationItemIDs(from: path, pageSize: pageSize) }
+    }
+}
+
 /// 一轮分页走查攒着没交给曲库的预览行(只在主线程上动)。走查换代、源的范围变了就整个丢掉:行都已经暂存,
 /// 收尾提交会带上它们。
 @MainActor

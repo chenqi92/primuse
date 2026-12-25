@@ -966,9 +966,9 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                 continuesAfterShortPage: true
             ) else { return catalog }
             offset = nextOffset
-            page = try await (usesScanPrefetch
-                ? catalogSongPage(offset: offset, path: path)
-                : search3SongPage(offset: offset, path: path))
+            page = try await ScanRequestRetryPolicy.asking { // 断一下隔一会儿再要这一页，不从头走。
+                try await (usesScanPrefetch ? catalogSongPage(offset: offset, path: path) : search3SongPage(offset: offset, path: path))
+            }
         }
     }
 

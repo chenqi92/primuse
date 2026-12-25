@@ -1041,6 +1041,7 @@
 "error.audiobookshelf.authenticationFailed" = "La connexion à Audiobookshelf a échoué. Vérifiez le compte, le mot de passe ou la clé API.";
 "error.audiobookshelf.http" = "Le serveur Audiobookshelf a renvoyé HTTP %@.";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf a renvoyé des données invalides : %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf répond, mais de nombreux livres à la suite n’ont pas pu être lus. L’analyse s’est arrêtée.";
 "src.subtitle.tingReader" = "Serveur de livres audio auto-hébergé · API native";
 "ext.tv.sources.hint.tingReader" = "API native Ting Reader";
 "error.tingReader.missingCredential" = "Ting Reader requiert un compte et un mot de passe.";
@@ -1073,6 +1074,12 @@
 "request.rateLimited" = "Trop de requêtes. Veuillez réessayer plus tard.";
 "request.rateLimited.wait" = "Trop de requêtes. Réessayez dans %.0f secondes.";
 "request.rateLimited.after" = "Trop de requêtes. Réessayez dans %@.";
+"scan.paused.format" = "%@. L’analyse est en pause et reprendra automatiquement.";
+"scan.stopped.format" = "%@. Plusieurs tentatives ont échoué, l’analyse s’est arrêtée ici. La progression est enregistrée.";
+"scan.stopped.nothingRead.format" = "%@. Plusieurs tentatives ont échoué.";
+"scan.waiting.lowData" = "Le mode Données réduites est activé. L’analyse attend et reprendra automatiquement dès que vous le désactiverez.";
+"scan.waiting.thermal" = "L’appareil est trop chaud. L’analyse attend et reprendra automatiquement dès qu’il aura refroidi.";
+"scan.reason.libraryBusy" = "Bibliothèque occupée";
 
 "infinicloud_app_password_hint" = "Dans « My Page » d’InfiniCLOUD, activez les connexions aux applications externes et saisissez le mot de passe d’application généré.";
 "infinicloud_missing_api_key" = "InfiniCLOUD n’est pas configuré dans cette version.";

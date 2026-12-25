@@ -1041,6 +1041,7 @@
 "error.audiobookshelf.authenticationFailed" = "Anmeldung bei Audiobookshelf fehlgeschlagen. Prüfe Konto, Passwort oder API-Schlüssel.";
 "error.audiobookshelf.http" = "Der Audiobookshelf-Server hat HTTP %@ zurückgegeben.";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf hat ungültige Daten zurückgegeben: %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf antwortet, aber viele Bücher hintereinander ließen sich nicht lesen. Der Scan wurde angehalten.";
 "src.subtitle.tingReader" = "Selbst gehosteter Hörbuch-Server · Native API";
 "ext.tv.sources.hint.tingReader" = "Native Ting-Reader-API";
 "error.tingReader.missingCredential" = "Ting Reader braucht Konto und Passwort.";
@@ -1073,6 +1074,12 @@
 "request.rateLimited" = "Zu viele Anfragen. Bitte versuche es später erneut.";
 "request.rateLimited.wait" = "Zu viele Anfragen. Versuche es in %.0f Sekunden erneut.";
 "request.rateLimited.after" = "Zu viele Anfragen. Versuche es in %@ erneut.";
+"scan.paused.format" = "%@. Der Scan ist pausiert und geht später automatisch weiter.";
+"scan.stopped.format" = "%@. Mehrere Versuche sind fehlgeschlagen, der Scan ist hier stehen geblieben. Der Fortschritt ist gespeichert.";
+"scan.stopped.nothingRead.format" = "%@. Mehrere Versuche sind fehlgeschlagen.";
+"scan.waiting.lowData" = "Der Datensparmodus ist aktiv. Der Scan wartet und geht automatisch weiter, sobald du ihn ausschaltest.";
+"scan.waiting.thermal" = "Das Gerät ist zu warm. Der Scan wartet und geht automatisch weiter, sobald es abgekühlt ist.";
+"scan.reason.libraryBusy" = "Mediathek ist beschäftigt";
 
 "infinicloud_app_password_hint" = "Aktiviere auf „My Page“ in InfiniCLOUD die Verbindungen für externe Apps und gib das erzeugte App-Passwort ein.";
 "infinicloud_missing_api_key" = "InfiniCLOUD ist in dieser Version nicht konfiguriert.";

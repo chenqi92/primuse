@@ -893,7 +893,9 @@ public enum TingReaderCatalogWalk {
         guard !books.isEmpty else { return }
         let fetch: @Sendable (TingReaderBook) async throws -> TingReaderCatalogBook? = { book in
             do {
-                return TingReaderCatalogBook(book: book, chapters: try await client.chapters(bookID: book.id))
+                // 一本书一次请求，几百本里断一次就得整轮重来：先隔一会儿再问，次数有限。
+                let chapters = try await ScanRequestRetryPolicy.asking { try await client.chapters(bookID: book.id) }
+                return TingReaderCatalogBook(book: book, chapters: chapters)
             } catch TingReaderServiceError.badServerResponse(404) {
                 return nil
             }

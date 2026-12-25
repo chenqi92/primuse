@@ -1041,6 +1041,7 @@
 "error.audiobookshelf.authenticationFailed" = "Audiobookshelf へのサインインに失敗しました。アカウント、パスワード、API キーを確認してください。";
 "error.audiobookshelf.http" = "Audiobookshelf サーバーが HTTP %@ を返しました。";
 "error.audiobookshelf.invalidResponse" = "Audiobookshelf が無効なデータを返しました: %@";
+"error.audiobookshelf.noBookReadable" = "Audiobookshelf は応答していますが、多くの本を続けて読み取れなかったため、スキャンを停止しました。";
 "src.subtitle.tingReader" = "セルフホストのオーディオブックサーバー · ネイティブ API";
 "ext.tv.sources.hint.tingReader" = "Ting Reader ネイティブ API";
 "error.tingReader.missingCredential" = "Ting Reader にはアカウントとパスワードが必要です。";
@@ -1073,6 +1074,12 @@
 "request.rateLimited" = "リクエストが多すぎます。しばらくしてから再試行してください。";
 "request.rateLimited.wait" = "リクエストが多すぎます。%.0f 秒後に再試行してください。";
 "request.rateLimited.after" = "リクエストが多すぎます。%@後に再試行してください。";
+"scan.paused.format" = "%@。スキャンを一時停止しました。あとで自動的に再開します。";
+"scan.stopped.format" = "%@。何度か試しましたがうまくいかず、スキャンはここで止まっています。進捗は保存済みです。";
+"scan.stopped.nothingRead.format" = "%@。何度か試しましたがうまくいきませんでした。";
+"scan.waiting.lowData" = "低データモードがオンです。スキャンは待機中で、オフにすると自動的に再開します。";
+"scan.waiting.thermal" = "デバイスが高温です。スキャンは待機中で、温度が下がると自動的に再開します。";
+"scan.reason.libraryBusy" = "ライブラリが処理中です";
 
 "infinicloud_app_password_hint" = "InfiniCLOUD のマイページで外部アプリ連携を有効にし、発行されたアプリパスワードを入力してください。";
 "infinicloud_missing_api_key" = "このバージョンには InfiniCLOUD の接続キーが設定されていません。";

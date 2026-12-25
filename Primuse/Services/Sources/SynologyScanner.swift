@@ -16,10 +16,12 @@ actor SynologyScanner {
     private var pendingChangedSongs: [Song] = []
     private var folderCoversByDirectory: [String: String?] = [:]
     private let cueSheetCache: CueSheetScanCache
+    private let requestPauses: [TimeInterval]
 
-    init(api: SynologyAPI, sourceID: String) {
+    init(api: SynologyAPI, sourceID: String, requestPauses: [TimeInterval] = ScanRequestRetryPolicy.pauses) {
         self.api = api
         self.sourceID = sourceID
+        self.requestPauses = requestPauses
         self.cueSheetCache = CueSheetScanCache(directory: CueSheetScanCache.directory(sourceID: sourceID))
     }
 
@@ -103,8 +105,9 @@ actor SynologyScanner {
                     var pendingDirectories = initialPending.filter { pendingSet.insert($0).inserted }
                     var visitedDirectories: Set<String> = []
                     var failedDirectories: [String] = []
-                    var listingRetries = ScanDirectoryRetryLedger()
+                    var listingRetries = ScanDirectoryRetryLedger(pauses: requestPauses)
                     var firstDirectoryError: Error?
+                    var lastListingError: Error?
 
                     continuation.yield(
                         ScanUpdate(
@@ -114,7 +117,18 @@ actor SynologyScanner {
                         )
                     )
 
-                    while let directory = pendingDirectories.popLast() {
+                    while !pendingDirectories.isEmpty {
+                        guard let next = pendingDirectories.lastIndex(where: { listingRetries.admits($0) }) else {
+                            // 剩下的是刚才没列出来的，或者 NAS 不应答了：歇一会儿再列一趟，歇够次数就停下，没列的留给续扫。
+                            guard let pause = listingRetries.nextRound() else {
+                                firstDirectoryError = lastListingError ?? firstDirectoryError
+                                failedDirectories += pendingDirectories.reversed()
+                                break
+                            }
+                            try await Task.sleep(for: .seconds(pause))
+                            continue
+                        }
+                        let directory = pendingDirectories.remove(at: next)
                         pendingSet.remove(directory)
                         guard visitedDirectories.insert(directory).inserted else { continue }
                         try Task.checkCancellation()
@@ -154,6 +168,7 @@ actor SynologyScanner {
                             if ConnectorScanner.listsAgainLater(directory, after: error, &listingRetries, &pendingDirectories) {
                                 pendingSet.insert(directory)
                                 visitedDirectories.remove(directory)
+                                lastListingError = error
                                 continue
                             }
                             if firstDirectoryError == nil { firstDirectoryError = error }
@@ -227,10 +242,7 @@ actor SynologyScanner {
         }
 
         // Build filename lookup tables for sidecar detection.
-        let nameByLowercase = Dictionary(
-            items.map { ($0.name.lowercased(), $0.name) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let nameByLowercase = Dictionary(items.map { ($0.name.lowercased(), $0.name) }, uniquingKeysWith: { first, _ in first })
         // 歌词还多一档 `<曲名>.<语言>.vtt` 的命名, 判定要连整个目录一起看。
         // 和上面的字典一样每个目录只建一次, 每首歌只查表。
         let languageTaggedLyrics = LanguageTaggedLyricsIndex(fileNames: items.filter { !$0.isDirectory }.map(\.name))
@@ -242,9 +254,7 @@ actor SynologyScanner {
             cueTrackLyricCandidates = []
         } else {
             let files = items.filter { !$0.isDirectory }
-            cueTrackLyricCandidates = CueTrackLyricsSidecarPolicy
-                .candidateIndices(in: files.map(\.name))
-                .map { files[$0] }
+            cueTrackLyricCandidates = CueTrackLyricsSidecarPolicy.candidateIndices(in: files.map(\.name)).map { files[$0] }
         }
         let coverNames = PrimuseConstants.folderCoverNames  // cover.jpg, folder.jpg, etc.
 
@@ -266,8 +276,7 @@ actor SynologyScanner {
             // 没有 cover.jpg 这类时,再认和文件夹同名的图片(书名/书名.jpg)。
             if folderCoverPath == nil,
                let named = FolderCoverNamePolicy.namedCover(
-                   among: items.filter { !$0.isDirectory }.map(\.name),
-                   folderName: (path as NSString).lastPathComponent
+                   among: items.filter { !$0.isDirectory }.map(\.name), folderName: (path as NSString).lastPathComponent
                ) {
                 folderCoverPath = (path as NSString).appendingPathComponent(named)
             }
@@ -295,22 +304,16 @@ actor SynologyScanner {
                 let isStem = EmbeddedMediaTrackInventory.isStemFileName(item.name)
                 if PrimuseConstants.supportedMusicVideoExtensions.contains(ext), !isStem {
                     let baseName = (item.name as NSString).deletingPathExtension
-                    guard !Self.hasSameNameAudio(
-                        baseName: baseName,
-                        nameByLowercase: nameByLowercase
-                    ) else { continue }
+                    guard !Self.hasSameNameAudio(baseName: baseName, nameByLowercase: nameByLowercase) else { continue }
                     let songID = physicalSongID(for: item.path)
                     encounteredSongIDs.insert(songID)
                     recordSyncItem(item, parentPath: path, songIDs: [songID], in: &syncIndex)
                     try scanStandaloneVideo(
-                        item: item, ext: ext, songID: songID,
-                        nameByLowercase: nameByLowercase,
-                        languageTaggedLyrics: languageTaggedLyrics,
-                        folderCoverPath: folderCoverPath,
+                        item: item, ext: ext, songID: songID, nameByLowercase: nameByLowercase,
+                        languageTaggedLyrics: languageTaggedLyrics, folderCoverPath: folderCoverPath,
                         allSongs: &allSongs, count: &count, mutationCount: &mutationCount, totalCount: totalCount,
                         existing: existing, pendingRootRepairs: &pendingRootRepairs, carriesSnapshot: carriesSnapshot,
-                        resumeState: resumeState,
-                        continuation: continuation
+                        resumeState: resumeState, continuation: continuation
                     )
                     continue
                 }
@@ -369,10 +372,7 @@ actor SynologyScanner {
 
                 // Lyrics sidecar: prefer song.lrc, then song.ttml.
                 let lyricsRef = Self.sameNameLyricsPath(
-                    baseName: baseName,
-                    in: parentDir,
-                    nameByLowercase: nameByLowercase,
-                    languageTagged: languageTaggedLyrics
+                    baseName: baseName, in: parentDir, nameByLowercase: nameByLowercase, languageTagged: languageTaggedLyrics
                 )
 
                 // Cover sidecar: song.jpg → song-cover.jpg → folder-level cover.jpg
@@ -394,10 +394,8 @@ actor SynologyScanner {
                 if coverRef == nil { coverRef = folderCoverPath }
 
                 let mvRef = Self.sameNameSidecarPath(
-                    baseName: baseName,
-                    extensions: PrimuseConstants.supportedMusicVideoExtensions,
-                    in: parentDir,
-                    nameByLowercase: nameByLowercase
+                    baseName: baseName, extensions: PrimuseConstants.supportedMusicVideoExtensions,
+                    in: parentDir, nameByLowercase: nameByLowercase
                 )
 
                 let priorForPath = existing.songID(forOriginalPath: item.path).flatMap { existing[$0] }

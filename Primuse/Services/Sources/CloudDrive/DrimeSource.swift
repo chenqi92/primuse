@@ -11,7 +11,7 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
     nonisolated let supportsSidecarWriting = true
     nonisolated var preferredDeleteBatchSize: Int { 100 }
 
-    private let helper: CloudDriveHelper
+    let helper: CloudDriveHelper
     private let session: URLSession
     private let tokenProvider: (@Sendable () async throws -> String)?
     let parentLookup: ParentLookup?
@@ -857,7 +857,7 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
 
     private func accessToken() async throws -> String {
         if let tokenProvider { return try await tokenProvider() }
-        let tokens = try await helper.tokenManager.requireTokens()
+        let tokens = try await helper.tokenManager.sharedTokens()
         let token = tokens.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw CloudDriveError.notAuthenticated }
         return token

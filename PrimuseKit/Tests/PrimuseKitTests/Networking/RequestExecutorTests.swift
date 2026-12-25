@@ -380,6 +380,52 @@ struct RequestExecutorTests {
         #expect(await server.cancelled)
     }
 
+    @Test("An answer that keeps arriving past the usual limit is received")
+    func longAnswersAreReceived() async throws {
+        let clock = ControlledClock()
+        let executor = RequestExecutor(policy: .init(timeout: 3_600), timing: clock.timing)
+        let gate = HeldResponse()
+        let listing = Task {
+            try await executor.execute(replay: .idempotent, timeout: 300, replayWindow: 60, operation: {
+                clock.recordStart()
+                return try await gate.read()
+            })
+        }
+        defer { listing.cancel() }
+        try await gate.waitUntilStarted()
+        try await clock.waitForSleep(at: 300)
+        clock.advance(to: 240)
+        await gate.finish(reply(200))
+        _ = try await listing.value
+        #expect(clock.starts == [0])
+    }
+
+    @Test("A long answer that breaks off is only asked for again while the replay window is open", arguments: [59.0, 240.0])
+    func longAnswersAreNotStartedOver(brokenAt: TimeInterval) async throws {
+        let clock = ControlledClock()
+        let executor = RequestExecutor(policy: .init(timeout: 3_600), timing: clock.timing, jitter: { _ in 0 })
+        let listing = Task {
+            try await executor.execute(replay: .idempotent, timeout: 300, replayWindow: 60, operation: {
+                clock.recordStart()
+                if clock.starts.count == 1 {
+                    clock.advance(to: brokenAt)
+                    throw URLError(.networkConnectionLost)
+                }
+                return reply(200)
+            })
+        }
+        defer { listing.cancel() }
+        if brokenAt < 60 {
+            try await clock.waitForSleep(at: brokenAt + 0.5)
+            clock.advance(to: brokenAt + 0.5)
+            _ = try await listing.value
+            #expect(clock.starts == [0, brokenAt + 0.5])
+        } else {
+            await #expect(throws: URLError.self) { _ = try await listing.value }
+            #expect(clock.starts == [0], "minutes of waiting are not spent all over again")
+        }
+    }
+
     @Test("A service-specific quota status starts a shared cooldown")
     func sharesConfiguredQuotaStatus() async throws {
         let clock = ControlledClock()

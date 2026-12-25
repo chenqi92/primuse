@@ -283,6 +283,9 @@ extension ScanService {
                             comparedCount: cursor + 1, changedCount: landedRows, catalogCursor: $0, albumDigest: albumDigest
                         )
                     }
+                    // 收尾又往前走了一批：连着停下的次数从头算。
+                    checkpoints[sourceID] = checkpoints[sourceID]?.clearingAutomaticResumeFailure()
+                    sceneHistory.noteProgress(of: sourceID)
                     persistCheckpoints()
                 }
                 publishPagedComparisonProgress(commit.stageSnapshot, comparedCount: cursor + 1)

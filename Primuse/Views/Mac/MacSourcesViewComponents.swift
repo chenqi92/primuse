@@ -76,6 +76,23 @@ struct MacPillButton: View {
     }
 }
 
+/// 来源卡片正文里的一两句说明:图标加文字。`detail` 另起一行,比如该查什么。
+struct MacSourceNote: View {
+    let text: String
+    var detail: String?
+    let symbol: String
+
+    var body: some View {
+        Label {
+            Text(verbatim: detail.map { "\(text)\n\($0)" } ?? text)
+                .font(.system(size: 10.5))
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol)
+        }
+    }
+}
+
 /// 卡片标题旁:这台设备关了这个源的 iCloud 同步。
 struct MacSourceICloudSyncMark: View {
     let source: MusicSource

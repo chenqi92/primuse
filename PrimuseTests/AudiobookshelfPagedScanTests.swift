@@ -70,6 +70,8 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
             diagnosticProvider: { src, _ in SourceDiagnosticReport(source: src, startedAt: Date(), checks: []) }
         )
         scan.serverCatalogRemovalModeHandler = { _ in .confirmFirst }
+        // 断网的用例由用例自己决定什么时候接着扫;一页没成也不必真的等上几秒。
+        scan.sceneHistory.continuation = ScanContinuationPolicy(pauses: [600], restartPauses: [600], requestPauses: [0.01])
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in provider })
         return Rig(source: source, connector: connector, scan: scan, store: store, manager: manager, library: library)
     }
@@ -573,6 +575,26 @@ final class AudiobookshelfPagedScanTests: IncomingRowsTwinTestCase {
         XCTAssertEqual(songCount(rig), count * 4, "nothing is removed")
     }
 
+    /// 每一本都一直等不到:到了限数一样停下来写明白,不因为「超时隔一会儿再要就好」把数清零、一页页等到底。
+    func testAServerWhereEveryBookTimesOutIsReportedInsteadOfWalkedThrough() async throws {
+        let count = AudiobookshelfUnreadRun.limit + 5
+        await server.addLibrary(id: "books", name: "Books", mediaType: "book",
+                                items: (0..<count).map { .init(id: String(format: "B%03d", $0), tracks: 4) })
+        let rig = try makeRig("abs-all-slow")
+        try await runScan(rig)
+        XCTAssertEqual(songCount(rig), count * 4)
+
+        await server.stallEverything()
+        await server.resetLog()
+        try await runScan(rig, mode: .deep)
+        let state = try XCTUnwrap(rig.scan.scanStates[rig.source.id])
+        XCTAssertEqual(state.failureMessage?.contains(PMString("error.audiobookshelf.noBookReadable")), true, state.failureMessage ?? "")
+        XCTAssertNil(state.pauseMessage, "it does not go on by itself")
+        let books = await Set(server.expandedBatches.joined())
+        XCTAssertEqual(books.count, AudiobookshelfUnreadRun.limit, "one book a page; the rest of the library is not asked for")
+        XCTAssertEqual(songCount(rig), count * 4, "nothing is removed")
+    }
+
     func testAnUnreadBookIsAskedForAgainADayLaterEvenIfTheListingStandsStill() async throws {
         await seedServer()
         await server.makeUnreadable("P1")
@@ -658,6 +680,7 @@ actor FakeAudiobookshelfServer {
     func makeEverythingUnreadable() { unreadable = Set(libraries.flatMap { $0.items.map(\.id) }) }
     func stopServer(whenAskedFor itemID: String?) { stopper = itemID }
     func stallExpansion(of itemID: String?) { stalling = itemID.map { [$0] } ?? [] }
+    func stallEverything() { stalling = Set(libraries.flatMap { $0.items.map(\.id) }) }
     func resetLog() { expandedBatches = [] }
     func rename(_ id: String, to title: String) {
         for i in libraries.indices {

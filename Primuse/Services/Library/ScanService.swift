@@ -495,7 +495,7 @@ final class ScanService {
     private(set) var scanningSourceIDs: Set<String> = []
     var synologyAPIs: [String: SynologyAPI] = [:]
     var activeTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var activeFolderScans: Set<String> = []
+    @ObservationIgnored private(set) var activeFolderScans: Set<String> = []
     let postScanMaintenance = SourceMaintenanceQueue(defaults: .standard, persistenceKey: "scan.postMaintenance.pending")
     @ObservationIgnored private var queuedAutomaticScans: [String: QueuedAutomaticScan] = [:]
     @ObservationIgnored private var automaticScanOrder: [String] = []
@@ -739,6 +739,10 @@ extension ScanService {
         var addedCount: Int = 0
         var totalCount: Int = 0
         var failureMessage: String?
+        /// 停在网络上、过一会儿自己接着扫（只对用户自己点的扫描说），或者试够了次数停下来等人：写给用户的话（见 `noteTemporaryStop`）。
+        var pauseMessage: String?
+        /// 停下来多半要人去看一眼的，接着写该查什么；有这句时卡片上同时给「体检」。
+        var pauseAdvice: String?
         /// A safe first-pass snapshot retained unmatched rows. The next
         /// foreground scan is the explicit confirmation required before prune.
         var reconciliationMessage: String?
@@ -1566,6 +1570,10 @@ extension ScanService {
                 priorAutomaticResumeFailureCount: carriedAutomaticFailureCount
             )
             checkpoints[source.id]?.isPausedByUser = false
+            // 用户自己点的：之前连着停下几次不算，再停下又从头一次次接着试。
+            if snapshotExecutionContext == .userInitiatedForeground {
+                checkpoints[source.id] = checkpoints[source.id]?.clearingAutomaticResumeFailure()
+            }
             initialCheckpointWrite = persistCheckpoints(force: true)
         }
 
@@ -1697,12 +1705,10 @@ extension ScanService {
                     )
                     return
                 }
-                if preflight.blockingFailure != nil {
+                if let failure = preflight.blockingFailure, !failure.leavesListingToTheScan {
                     recordScanFailure(
-                        sourceID: source.id,
-                        message: sourceManager.scanFailureMessage(for: preflight),
-                        scannedCount: resumeCount,
-                        totalCount: resumeTotal
+                        sourceID: source.id, message: sourceManager.scanFailureMessage(for: preflight), error: failure.error,
+                        advice: failure.suggestion, scannedCount: resumeCount, totalCount: resumeTotal
                     )
                     return
                 }
@@ -1724,7 +1730,7 @@ extension ScanService {
                     checkpoint: checkpoints[source.id] ?? checkpoint
                 )
             } else if source.type != .appleMusic {
-                await LibraryPasses.readingServerPages { await self.scanConnectorSource(
+                await CloudDriveHelper.receivingLongAnswers { await LibraryPasses.readingServerPages { await self.scanConnectorSource(
                     source: source,
                     generation: generation,
                     directories: normalizedDirs,
@@ -1734,11 +1740,11 @@ extension ScanService {
                     sourceStore: sourceStore,
                     scraperService: scraperService,
                     mode: mode,
-                    snapshotExecutionContext: snapshotExecutionContext,
+                    snapshotExecutionContext: snapshotContext(snapshotExecutionContext, for: source),
                     checkpoint: folderRoots == nil ? checkpoints[source.id] ?? checkpoint : nil,
                     folderRoots: folderRoots,
                     folderAncestors: folderAncestors
-                ) }
+                ) } }
             } else {
                 // Apple Music 不走文件 scan, 走 AppleMusicLibraryService.sync()
                 // 拉 user library (用户在 Settings 里手动点同步)。这里 noop。
@@ -2104,7 +2110,9 @@ extension ScanService {
     /// Re-launch any source whose scan was interrupted (has a checkpoint with
     /// unfinished progress) and is not already running. Idempotent — safe to
     /// call on every app foreground or background-task wake.
+    /// - Parameter sourceIDs: 只续这几个源；nil 是所有停在半路的。
     func resumePendingScans(
+        of sourceIDs: Set<String>? = nil,
         context: BaiduSnapshotExecutionContext = .foregroundResume,
         sourceManager: SourceManager,
         library: MusicLibrary,
@@ -2119,7 +2127,7 @@ extension ScanService {
                 await self.whenStartupStateReady()
                 guard self.deferredStartupWorkGeneration == generation else { return }
                 self.resumePendingScans(
-                    context: context, sourceManager: sourceManager, library: library,
+                    of: sourceIDs, context: context, sourceManager: sourceManager, library: library,
                     sourceStore: sourceStore, scraperService: scraperService
                 )
             }
@@ -2128,7 +2136,7 @@ extension ScanService {
         deferredForegroundResumeTask?.cancel()
         deferredForegroundResumeTask = nil
         let now = Date()
-        for (sourceID, state) in Array(scanStates) where state.canResume {
+        for (sourceID, state) in Array(scanStates) where state.canResume && sourceIDs?.contains(sourceID) != false {
             guard activeTasks[sourceID] == nil else { continue }
             guard checkpoints[sourceID]?.canAutomaticallyResume(at: now) ?? true else {
                 continue
@@ -2153,16 +2161,8 @@ extension ScanService {
             // 的全量枚举,没有"接着上次扫到一半的位置"这种增量语义,checkpoint
             // 没意义。所以启动时不主动恢复,等用户在源列表里手动点扫描再触发。
             if source.type == .appleMusicLibrary { continue }
-            if source.type == .baiduPan,
-               case .deferred = BaiduSnapshotRefreshPolicy.eligibility(
-                   context: context,
-                   hasDeterminedNetwork: NetworkMonitor.shared.hasDeterminedPath,
-                   isReachable: NetworkMonitor.shared.isReachable,
-                   isExpensive: NetworkMonitor.shared.isExpensive,
-                   isConstrained: NetworkMonitor.shared.isConstrained,
-                   isLowPowerModeEnabled: Self.isLowPowerModeEnabled,
-                   hasSeriousThermalPressure: Self.hasSeriousThermalPressure
-               ) {
+            if source.type == .baiduPan, let reason = snapshotDeferral(snapshotContext(context, for: source)) {
+                noteSnapshotScanWaits(sourceID, for: reason)
                 continue
             }
             scanSource(
@@ -2256,44 +2256,14 @@ extension ScanService {
         SourcePeriodicSyncPolicy.supportsAutomaticRefresh(type)
     }
 
-    private nonisolated static var isLowPowerModeEnabled: Bool {
-        #if os(iOS)
-        ProcessInfo.processInfo.isLowPowerModeEnabled
-        #else
-        false
-        #endif
-    }
-
-    private nonisolated static var hasSeriousThermalPressure: Bool {
-        switch ProcessInfo.processInfo.thermalState {
-        case .serious, .critical:
-            true
-        case .nominal, .fair:
-            false
-        @unknown default:
-            true
-        }
-    }
-
     private func canContinueBaiduSnapshot(
         context: BaiduSnapshotExecutionContext,
         sourceID: String,
         generation: Int,
         sourceStore: SourcesStore
     ) -> Bool {
-        guard isCurrentScan(sourceID, generation: generation),
-              sourceCanContinue(sourceID, sourceStore: sourceStore) else {
-            return false
-        }
-        return BaiduSnapshotRefreshPolicy.eligibility(
-            context: context,
-            hasDeterminedNetwork: NetworkMonitor.shared.hasDeterminedPath,
-            isReachable: NetworkMonitor.shared.isReachable,
-            isExpensive: NetworkMonitor.shared.isExpensive,
-            isConstrained: NetworkMonitor.shared.isConstrained,
-            isLowPowerModeEnabled: Self.isLowPowerModeEnabled,
-            hasSeriousThermalPressure: Self.hasSeriousThermalPressure
-        ) == .allowed
+        isCurrentScan(sourceID, generation: generation) && sourceCanContinue(sourceID, sourceStore: sourceStore)
+            && snapshotDeferral(context) == nil
     }
 
     private func periodicDirectories(for source: MusicSource) -> [String]? {
@@ -2824,9 +2794,9 @@ extension ScanService {
                 recordScanFailure(
                     sourceID: source.id,
                     message: sourceManager.scanFailureMessage(
-                        for: SourceError.connectionFailed(loginResult.errorMessage ?? "Login failed"),
-                        source: source
-                    )
+                        for: SourceError.connectionFailed(loginResult.errorMessage ?? "Login failed"), source: source
+                    ),
+                    error: loginResult.underlyingError
                 )
                 return
             }
@@ -2836,7 +2806,8 @@ extension ScanService {
             }
         }
 
-        let scanner = SynologyScanner(api: api, sourceID: source.id)
+        let scanner = SynologyScanner(api: api, sourceID: source.id, requestPauses: sceneHistory.continuation.requestPauses)
+        sceneHistory.noteRequest(.folderListing, of: source.id)
         let hiddenTracks = library.locallyRemovedEntries(forSourceID: source.id)
             .map(\.song).filter(SourceFileDeletionPolicy.isFileSegment)
         guard let catalogStart = await buildScanCatalogStart(
@@ -2866,6 +2837,9 @@ extension ScanService {
             guard let state = checkpoint?.directoryState, state.isUsable else { return nil }
             return state
         }()
+        let walkStart = ScanWalkMark(
+            resuming: resumableDirectoryState, roots: SynologyScanner.deduplicateDirectories(directories).count
+        )
         let stream = await scanner.scan(
             directories: directories,
             existingSongs: [],
@@ -2939,7 +2913,8 @@ extension ScanService {
                     persistCheckpoint(
                         sourceID: source.id, directories: directories, songs: unpublishedRows,
                         scannedSongCount: update.scannedCount, totalCount: update.totalCount,
-                        currentFile: update.currentFile, directoryState: directoryState
+                        currentFile: update.currentFile, directoryState: directoryState,
+                        progressed: walkStart.isPassed(by: directoryState)
                     )
                 }
 
@@ -3104,7 +3079,9 @@ extension ScanService {
             refreshCueSheets: mode == .deep,
             carriesServerSongIdentities: source.type.isSubsonicFamily,
             peerSeeds: peerSeeds,
-            peerCoverLinker: Self.linkPeerSeedCover
+            peerCoverLinker: Self.linkPeerSeedCover,
+            requestPauses: sceneHistory.continuation.requestPauses,
+            foldersAwaitingFiles: sceneHistory.takeFoldersAwaitingFiles(of: source.id)
         )
         let requiresAtomicCatalogCommit = source.type.isServerLibrary || source.type == .upnp
         // 用曲库里这个源已有的行和续扫进度一起认文件，避免把已完成的扫描全部算作新增。
@@ -3299,17 +3276,8 @@ extension ScanService {
             return
         }
 
-        if connector is any ResumableSnapshotMusicSourceConnector,
-           case .deferred = BaiduSnapshotRefreshPolicy.eligibility(
-               context: snapshotExecutionContext,
-               hasDeterminedNetwork: NetworkMonitor.shared.hasDeterminedPath,
-               isReachable: NetworkMonitor.shared.isReachable,
-               isExpensive: NetworkMonitor.shared.isExpensive,
-               isConstrained: NetworkMonitor.shared.isConstrained,
-               isLowPowerModeEnabled: Self.isLowPowerModeEnabled,
-               hasSeriousThermalPressure: Self.hasSeriousThermalPressure
-           ) {
-            recordScanInterruption(sourceID: source.id)
+        if connector is any ResumableSnapshotMusicSourceConnector, snapshotDeferral(snapshotExecutionContext) != nil {
+            pauseSnapshotScan(source.id, context: snapshotExecutionContext)
             return
         }
 
@@ -3317,10 +3285,9 @@ extension ScanService {
         var rootIdentities = workingState?.rootIdentities ?? []
         if let rootConnector = connector as? any PersistentRootIdentityConnector {
             do {
-                let resolution = try await rootConnector.resolveRootIdentities(
-                    configuredRoots: directories,
-                    previous: rootIdentities
-                )
+                let resolution = try await askingSource(.changeCursor, of: source.id) {
+                    try await rootConnector.resolveRootIdentities(configuredRoots: directories, previous: rootIdentities)
+                }
                 guard scanFenceIsValid() else { return }
                 effectiveDirectories = resolution.effectiveRoots
                 rootIdentities = resolution.identities
@@ -3434,7 +3401,7 @@ extension ScanService {
                               generation: generation,
                               sourceStore: sourceStore
                           ) else {
-                        recordScanInterruption(sourceID: source.id)
+                        pauseSnapshotScan(source.id, context: snapshotExecutionContext)
                         return
                     }
                     await Task.yield()
@@ -3504,7 +3471,7 @@ extension ScanService {
                         generation: generation,
                         sourceStore: sourceStore
                     ) else {
-                        recordScanInterruption(sourceID: source.id)
+                        pauseSnapshotScan(source.id, context: snapshotExecutionContext)
                         return
                     }
                     // Explicit refreshes continue from the durable queue. An
@@ -3512,6 +3479,9 @@ extension ScanService {
                     await Task.yield()
                     continue quickSyncLoop
                 } catch {
+                    if sceneHistory.run(of: source.id).request == .folderListing {
+                        sceneHistory.noteRequest(await scanner.requestAtStop, of: source.id)
+                    }
                     guard scanFenceIsValid() else { return }
                     plog("⚠️ Quick sync failed for \(source.name); keeping committed cursor: \(error.localizedDescription)")
                     recordScanFailure(
@@ -3565,13 +3535,13 @@ extension ScanService {
         if baselineCursors.isEmpty, supportsStatefulRefresh {
             do {
                 if let snapshot = connector as? any ResumableSnapshotMusicSourceConnector {
-                    baselineCursors = try await snapshot.initialSnapshotMarker(
-                        for: effectiveDirectories
-                    )
+                    baselineCursors = try await askingSource(.changeCursor, of: source.id) {
+                        try await snapshot.initialSnapshotMarker(for: effectiveDirectories)
+                    }
                 } else if let incremental = connector as? any IncrementalMusicSourceConnector {
-                    baselineCursors = try await incremental.initialChangeCursors(
-                        for: effectiveDirectories
-                    )
+                    baselineCursors = try await askingSource(.changeCursor, of: source.id) {
+                        try await incremental.initialChangeCursors(for: effectiveDirectories)
+                    }
                 }
             } catch let error where OperationCancellationPolicy.isCancellation(error) {
                 return
@@ -3620,6 +3590,7 @@ extension ScanService {
         lastFileWalkCommitShadowReports[source.id] = nil
         let commitsFileWalkChanges = true
         await scanner.configureCloudListings(source.type, baseline: workingState, deep: mode == .deep)
+        sceneHistory.noteRequest(connector is any SongScanningConnector ? .catalogPage : .folderListing, of: source.id, atOnce: connector.directoryListingConcurrency)
         let stream = await scanner.scan(
             directories: effectiveDirectories,
             existingSongs: [],
@@ -3638,6 +3609,10 @@ extension ScanService {
             scanStartedAt: checkpoints[source.id]?.localImportDate ?? ConnectorScanner.dateAddedForNewRow()
         )
 
+        // 每次都从头来的源列到一半不算往前走：停下后再试还是从头，间隔要照样越拉越长。
+        let walkStart = requiresAtomicCatalogCommit ? nil : ScanWalkMark(
+            resuming: resumableDirectoryState, roots: SynologyScanner.deduplicateDirectories(effectiveDirectories).count
+        )
         var lastObservedSyncIndex = SourceScanWalkLog()
         var lastObservedPendingDirectories: [String] = []
         var unpublishedRows: [Song] = genericResumeSongs
@@ -3746,7 +3721,8 @@ extension ScanService {
                         currentFile: update.currentFile,
                         directoryState: directoryState,
                         baselineCursors: baselineCursors,
-                        resolvedDirectories: effectiveDirectories
+                        resolvedDirectories: effectiveDirectories,
+                        progressed: walkStart?.isPassed(by: directoryState) ?? false
                     )
                 }
 
@@ -4041,7 +4017,10 @@ extension ScanService {
                 recordScanInterruption(sourceID: source.id)
             }
         } catch {
+            let (stoppedRequest, foldersAwaitingFiles) = await (scanner.stoppedRequest, scanner.foldersAwaitingFiles)
             guard scanFenceIsValid() else { return }
+            if stoppedRequest == .fileRead { sceneHistory.noteRequest(.fileRead, of: source.id) }
+            sceneHistory.keepFoldersAwaitingFiles(foldersAwaitingFiles, of: source.id)
             commitReadRowsBeforeExit()
             if ConnectorScanner.isMissingPathError(error) {
                 // ConnectorScanner only lets a missing-path error escape for
@@ -4386,7 +4365,8 @@ extension ScanService {
             // be the reason a scan fails.
             guard fenceIsValid() else { return true }
             // 断线、超时、换线路时连接被断开: 停在这一轮, 稍后照样走增量, 不在连不上的线路上从第一页重走。
-            if SourceManager.isTransientScanFailure(error) {
+            // 服务端连着很多批一本书都给不出来时, 从头走一遍也一样, 不必再等上几十批。
+            if SourceManager.isTransientScanFailure(error) || error is AudiobookshelfNoBookReadableError {
                 recordScanFailure(sourceID: source.id, message: sourceManager.scanFailureMessage(for: error, source: source), error: error)
                 return true
             }
@@ -4439,6 +4419,7 @@ extension ScanService {
         // 不论怎样离开(走完、出错、被取消),攒着的预览都在这里了结:栅栏还在就交付,否则丢掉。
         defer { flushPagedPreview(sourceID: source.id, keepsBuffer: false) }
         let catalogPath = directories.first ?? "/"
+        let catalog = PagedCatalogRequests(service: self, sourceID: source.id, connector: connector)
         var pageSize = SubsonicCatalogPagingPolicy.pageSize
         var pagedSeed = PagedCatalogSeed(backing: .empty, songIDsByServerSongID: [:])
         let pagedFenceIsValid: () -> Bool = {
@@ -4469,7 +4450,8 @@ extension ScanService {
         func persistPagedCatalogState(
             _ snapshot: PagedSongCatalogStageSnapshot,
             totalCount: Int,
-            currentFile: String
+            currentFile: String,
+            progressed: Bool = false
         ) {
             persistCheckpoint(
                 sourceID: source.id,
@@ -4492,7 +4474,8 @@ extension ScanService {
                     stagedItemCount: snapshot.stagedItemCount,
                     firstPageItemIDs: snapshot.firstPageItemIDs,
                     observedCatalogDrift: catalogDriftObserved ? true : nil
-                )
+                ),
+                progressed: progressed
             )
         }
 
@@ -4509,8 +4492,8 @@ extension ScanService {
                     return true
                 }
 
-                let initialRevision = try await connector.stableSongCatalogRevision()
-                let preferredPageSize = try await connector.preferredSongCatalogPageSize()
+                let initialRevision = try await catalog.revision()
+                let preferredPageSize = try await catalog.preferredPageSize()
                 pageSize = SubsonicCatalogPagingPolicy.resumedPageSize(
                     saved: resumeCheckpoint?.subsonicCatalogState?.pageSize,
                     preferred: preferredPageSize
@@ -4535,8 +4518,12 @@ extension ScanService {
                 let sessionID = retained?.stageSessionID ?? UUID().uuidString
                 let albumRevision = source.type.isSubsonicFamily && initialRevision?.isEmpty != false
                     ? "stage:\(sessionID)" : initialRevision
-                try await enrichmentProvider?.beginCatalogEnrichment(scanID: enrichmentScanID, revision: albumRevision)
-                let expectedCatalogCount = try await connector.expectedSongCatalogCount() ?? 0
+                if let enrichmentProvider {
+                    try await askingSource(.catalogRevision, of: source.id) {
+                        try await enrichmentProvider.beginCatalogEnrichment(scanID: enrichmentScanID, revision: albumRevision)
+                    }
+                }
+                let expectedCatalogCount = try await catalog.expectedCount() ?? 0
                 guard pagedFenceIsValid() else { return true }
 
                 var stageSnapshot: PagedSongCatalogStageSnapshot
@@ -4579,12 +4566,8 @@ extension ScanService {
                         )
                     }
                 } else if let storedSnapshot = retained {
-                    let verificationPage = try await connector.songCatalogPage(
-                        from: catalogPath,
-                        offset: 0,
-                        pageSize: pageSize
-                    )
-                    let confirmedRevision = try await connector.stableSongCatalogRevision()
+                    let verificationPage = try await catalog.page(from: catalogPath, offset: 0, pageSize: pageSize)
+                    let confirmedRevision = try await catalog.revision()
                     try checkScanCommitFence(
                         sourceID: source.id,
                         generation: generation,
@@ -4658,9 +4641,7 @@ extension ScanService {
                         return true
                     }
 
-                    var page = try await withContinuedProcessingHeartbeat(sourceID: source.id) {
-                        try await connector.songCatalogPage(from: catalogPath, offset: offset, pageSize: pageSize)
-                    }
+                    var page = try await catalog.page(from: catalogPath, offset: offset, pageSize: pageSize)
                     try checkScanCommitFence(
                         sourceID: source.id,
                         generation: generation,
@@ -4801,7 +4782,7 @@ extension ScanService {
                         ) ?? terminalProbeOffset
                     let displayFile = page.songs.last?.displayName ?? (scanStates[source.id]?.currentFile ?? "")
                     persistPagedCatalogState(
-                        stageSnapshot, totalCount: expectedCatalogCount, currentFile: displayFile
+                        stageSnapshot, totalCount: expectedCatalogCount, currentFile: displayFile, progressed: true
                     )
                     try await deliverPagedPreviewPage(
                         pageSongs: pageSongs, pageExistingByID: pageExistingByID,
@@ -4825,14 +4806,12 @@ extension ScanService {
                 publishPagedComparisonProgress(
                     stageSnapshot, comparedCount: checkpoints[source.id]?.subsonicCatalogState?.commitProgress?.comparedCount ?? 0
                 )
-                let finalRevisionBeforePage = try await connector.stableSongCatalogRevision()
+                let finalRevisionBeforePage = try await catalog.revision()
                 if SubsonicCatalogPagingPolicy.needsTerminalProbe(
                     terminalOffset: terminalProbeOffset,
                     observedEmptyTerminalOffset: observedEmptyTerminalOffset
                 ), let terminalProbeOffset {
-                    let terminalProbe = try await withContinuedProcessingHeartbeat(sourceID: source.id) {
-                        try await connector.songCatalogPage(from: catalogPath, offset: terminalProbeOffset, pageSize: pageSize)
-                    }
+                    let terminalProbe = try await catalog.page(from: catalogPath, offset: terminalProbeOffset, pageSize: pageSize)
                     guard terminalProbe.itemIDs.isEmpty,
                           terminalProbe.songs.isEmpty else {
                         // A short page is only authoritative when the next
@@ -4863,11 +4842,8 @@ extension ScanService {
                     }
                 }
                 // 核对的是条目顺序。支持精简清单的服务端无需再传首页的音频文件和章节。
-                let finalFirstPageIDs = try await connector.verificationItemIDs(
-                    from: catalogPath,
-                    pageSize: pageSize
-                )
-                let finalRevisionAfterPage = try await connector.stableSongCatalogRevision()
+                let finalFirstPageIDs = try await catalog.firstPageIDs(from: catalogPath, pageSize: pageSize)
+                let finalRevisionAfterPage = try await catalog.revision()
                 if finalRevisionBeforePage != initialRevision
                     || finalRevisionAfterPage != initialRevision
                     || finalFirstPageIDs != stageSnapshot.firstPageItemIDs {
@@ -5238,7 +5214,9 @@ extension ScanService {
             existing: nil,
             directories: normalizedDirectories(directories),
             mode: mode,
-            scopeFingerprint: scopeFingerprint
+            scopeFingerprint: scopeFingerprint,
+            // 第一页都没读到就又重开一份：连着停下的次数接着算，否则一直按第一次的间隔来回试。
+            priorAutomaticResumeFailureCount: checkpoints[sourceID]?.automaticResumeFailureCount ?? 0
         )
         try await waitForCheckpointPersistence()
         try checkScanCommitFence(
@@ -5460,25 +5438,28 @@ extension ScanService {
         )
         let changes: IncrementalSourceChanges
         if let snapshotConnector = connector as? any ResumableSnapshotMusicSourceConnector {
+            var resumesFrom = checkpoint?.baiduSnapshotState
             do {
-                changes = try await snapshotConnector.snapshotChanges(
-                    from: state, roots: directories, rootIdentities: rootIdentities,
-                    resumeState: checkpoint?.baiduSnapshotState, budget: snapshotBudget
-                ) { [weak self] resumeState, telemetry in
-                    await self?.persistBaiduSnapshotProgress(
-                        sourceID: source.id, generation: generation, effectiveDirectories: directories,
-                        resumeState: resumeState, telemetry: telemetry
-                    )
+                changes = try await askingSource(.changeFeed, of: source.id) {
+                    // 再问一次时从刚存下的地方接着，不从头列。
+                    resumesFrom = checkpoints[source.id]?.baiduSnapshotState ?? resumesFrom
+                    return try await snapshotConnector.snapshotChanges(
+                        from: state, roots: directories, rootIdentities: rootIdentities,
+                        resumeState: resumesFrom, budget: snapshotBudget
+                    ) { [weak self] resumeState, telemetry in
+                        await self?.persistBaiduSnapshotProgress(
+                            sourceID: source.id, generation: generation, effectiveDirectories: directories,
+                            resumeState: resumeState, telemetry: telemetry
+                        )
+                    }
                 }
-            } catch BaiduSnapshotDiffError.duplicateStableKey where checkpoint?.baiduSnapshotState != nil {
+            } catch BaiduSnapshotDiffError.duplicateStableKey where resumesFrom != nil {
                 throw BaiduSnapshotExecutionError.snapshotRestartRequired(checkpoint?.baiduTelemetry ?? SourceSyncTelemetry(resumed: true))
             }
         } else if let incremental = connector as? any IncrementalMusicSourceConnector {
-            changes = try await incremental.changes(
-                since: state.cursors,
-                roots: directories,
-                index: state.index
-            )
+            changes = try await askingSource(.changeFeed, of: source.id) {
+                try await incremental.changes(since: state.cursors, roots: directories, index: state.index)
+            }
         } else {
             return false
         }
@@ -5542,6 +5523,7 @@ extension ScanService {
 
         let requiresCompleteListings = connector is any ResumableSnapshotMusicSourceConnector
         let retainedMissingKeys = Set(changes.reconciliation?.unresolvedStableKeys ?? [])
+        sceneHistory.noteRequest(.folderListing, of: source.id)
         let result: ConnectorScanner.IncrementalResult
         var combinedTelemetry = changes.telemetry
         let snapshotWorkCount = checkpoints[source.id]?.baiduSnapshotState.map {
@@ -6069,40 +6051,6 @@ extension ScanService {
         publishContinuedScanProgress(sourceID: sourceID, state: state)
     }
 
-    func recordScanFailure(
-        sourceID: String,
-        message: String,
-        error: Error? = nil,
-        scannedCount: Int? = nil,
-        totalCount: Int? = nil
-    ) {
-        if !activeFolderScans.contains(sourceID), let checkpoint = checkpoints[sourceID] {
-            checkpoints[sourceID] = checkpoint.recordingAutomaticResumeFailure()
-            persistCheckpoints(force: true)
-        }
-        var state = scanStates[sourceID] ?? ScanState()
-        state.isScanning = false
-        // 自动扫描(启动续扫、目录维护、后台唤醒)碰上连不上、限流这类过一会儿自己会好的
-        // 问题，不在源卡片上挂红框：下一次自动扫描照常重来，用户此刻也做不了什么。
-        // 用户自己点的扫描、登录失效这类要人处理的失败照旧显示。
-        if !userInitiatedScanSourceIDs.contains(sourceID),
-           let error, SourceManager.isTransientScanFailure(error) {
-            plog("⏸ Automatic scan of \(sourceID) stopped on a transient failure; not surfacing it: \(error.localizedDescription)")
-            state.failureMessage = nil
-        } else {
-            state.failureMessage = message
-        }
-        state.reconciliationMessage = nil
-        state.hasPendingWork = checkpoints[sourceID] != nil
-        if let scannedCount {
-            state.scannedCount = scannedCount
-        }
-        if let totalCount {
-            state.totalCount = totalCount
-        }
-        scanStates[sourceID] = state
-    }
-
     func recordScanInterruption(
         sourceID: String,
         scannedCount: Int? = nil,
@@ -6111,6 +6059,8 @@ extension ScanService {
         var state = scanStates[sourceID] ?? ScanState()
         state.isScanning = false
         state.failureMessage = nil
+        state.pauseMessage = nil
+        state.pauseAdvice = nil
         state.hasPendingWork = checkpoints[sourceID] != nil
         if let scannedCount {
             state.scannedCount = scannedCount
@@ -6376,9 +6326,13 @@ extension ScanService {
         checkpoint.currentFile = resumeState.pendingDirectories.last ?? ""
         checkpoint.updatedAt = Date()
         checkpoint.resolvedDirectories = effectiveDirectories
+        // 停下时也会存一次：多列完了文件夹才算往前走，否则连着停下的次数接着算。
+        if resumeState.visitedDirectories.count > checkpoint.baiduSnapshotState?.visitedDirectories.count ?? 0 {
+            checkpoint = checkpoint.clearingAutomaticResumeFailure()
+            sceneHistory.noteProgress(of: sourceID)
+        }
         checkpoint.baiduSnapshotState = resumeState
         checkpoint.baiduTelemetry = telemetry
-        checkpoint = checkpoint.clearingAutomaticResumeFailure()
         let progress = BaiduSnapshotProgressPolicy.progress(for: resumeState)
         checkpoint.totalCount = progress.totalCount
         checkpoints[sourceID] = checkpoint
@@ -6404,9 +6358,11 @@ extension ScanService {
         directoryState: SourceScanResumeState? = nil,
         baselineCursors: [String: String]? = nil,
         resolvedDirectories: [String]? = nil,
-        subsonicCatalogState: SubsonicCatalogResumeState? = nil
+        subsonicCatalogState: SubsonicCatalogResumeState? = nil,
+        progressed: Bool = true
     ) {
         let existing = checkpoints[sourceID]
+        if progressed { sceneHistory.noteProgress(of: sourceID) }
         checkpoints[sourceID] = ScanCheckpoint(
             phase: .scanning,
             intent: existing?.intent ?? .fullScan,
@@ -6424,7 +6380,7 @@ extension ScanService {
             baiduSnapshotState: existing?.baiduSnapshotState,
             baiduTelemetry: existing?.baiduTelemetry,
             subsonicCatalogState: subsonicCatalogState ?? existing?.subsonicCatalogState,
-            automaticResumeFailureCount: 0, automaticResumeAfter: nil
+            automaticResumeFailureCount: progressed ? 0 : existing?.automaticResumeFailureCount ?? 0, automaticResumeAfter: nil
         )
         persistCheckpoints(force: subsonicCatalogState != nil)
     }

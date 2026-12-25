@@ -596,13 +596,7 @@ struct MacSourcesView: View {
         } else if let reconciliationMessage = scanning?.reconciliationMessage,
                   !reconciliationMessage.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Label {
-                    Text(reconciliationMessage)
-                        .font(.system(size: 10.5))
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "checkmark.shield.fill")
-                }
+                MacSourceNote(text: reconciliationMessage, symbol: "checkmark.shield.fill")
                 if scanning?.pickedFilesRemovalCount != nil {
                     PickedFilesRemovalActions(sourceID: source.id)
                         .controlSize(.small)
@@ -622,6 +616,9 @@ struct MacSourcesView: View {
             appleMusicSyncStatus(songCount: source.songCount)
                 .pmAppearFade(.contentAppear)
         } else {
+            if let pause = scanning?.pauseMessage {
+                MacSourceNote(text: pause, detail: scanning?.pauseAdvice, symbol: "pause.circle").foregroundStyle(PMColor.textMuted)
+            }
             SourceMetadataStatusCard(sourceID: source.id, openDetails: {
                 inspectingMetadataSource = source
             }) {
@@ -813,6 +810,7 @@ struct MacSourcesView: View {
                 runScan(source)
             }
             .disabled(!source.isEnabled || sourceManager.isSourceManuallyOffline(source))
+            if scanning?.pauseAdvice != nil { pill("source_diagnostics_short", systemImage: "stethoscope") { diagnosingSource = source } }
         }
     }
 

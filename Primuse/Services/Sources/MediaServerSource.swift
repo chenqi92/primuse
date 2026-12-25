@@ -982,11 +982,10 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                         case .plex:
                             while true {
                                 try Task.checkCancellation()
-                                let result = try await fetchPlexTracks(
-                                    sectionID: libraryID,
-                                    startIndex: startIndex,
-                                    limit: pageSize
-                                )
+                                // 这条流断了就得从头走：网络断一下，隔一会儿再要这一页，次数有限。
+                                let result = try await ScanRequestRetryPolicy.asking(pauses: ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: !seenTrackIDs.isEmpty)) {
+                                    try await fetchPlexTracks(sectionID: libraryID, startIndex: startIndex, limit: pageSize)
+                                }
                                 logCatalogPage(
                                     libraryID: libraryID,
                                     startIndex: startIndex,
@@ -1061,11 +1060,9 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                         case .jellyfin, .emby:
                             while true {
                                 try Task.checkCancellation()
-                                let result = try await fetchAudioItems(
-                                    parentID: libraryID,
-                                    startIndex: startIndex,
-                                    limit: pageSize
-                                )
+                                let result = try await ScanRequestRetryPolicy.asking(pauses: ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: !seenTrackIDs.isEmpty)) {
+                                    try await fetchAudioItems(parentID: libraryID, startIndex: startIndex, limit: pageSize)
+                                }
                                 logCatalogPage(
                                     libraryID: libraryID,
                                     startIndex: startIndex,

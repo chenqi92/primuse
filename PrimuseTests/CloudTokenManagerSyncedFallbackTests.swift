@@ -86,6 +86,31 @@ final class CloudTokenManagerSyncedFallbackTests: XCTestCase {
         XCTAssertTrue(calls.isEmpty)
     }
 
+    /// Drime 用不会过期的 API 令牌:列一串文件夹只读一次钥匙串(以前每列一个读一次),换了令牌立刻用新的。
+    func testListingManyDrimeFoldersReadsTheStoredTokenOnce() async throws {
+        let fixture = CloudHTTPFixture(responses: [], responder: { _, _ in
+            .init(status: 200, body: Data(#"{"data":[]}"#.utf8))
+        })
+        let session = fixture.session()
+        defer {
+            session.invalidateAndCancel()
+            fixture.remove()
+            _ = CloudTokenManager.deleteStoredCredentials(for: fixture.id)
+        }
+        let settings = CloudTokenManager(sourceID: fixture.id)
+        _ = await settings.saveTokens(.init(accessToken: "first"))
+        let source = DrimeSource(sourceID: fixture.id, session: session)
+        for folder in 1...8 { _ = try await source.listFiles(at: String(folder)) }
+        let reads = await source.helper.tokenManager.storedTokenReadsForTesting
+        XCTAssertEqual(reads, 1)
+        _ = await settings.saveTokens(.init(accessToken: "second"))
+        _ = try await source.listFiles(at: "9")
+        XCTAssertEqual(
+            fixture.requests.map { $0.value(forHTTPHeaderField: "Authorization") },
+            Array(repeating: "Bearer first", count: 8) + ["Bearer second"]
+        )
+    }
+
     func testARefreshFinishingAfterReplacementOrDeletionCannotRestoreThePreviousAccount() async throws {
         for replace in [true, false] {
             let id = UUID().uuidString

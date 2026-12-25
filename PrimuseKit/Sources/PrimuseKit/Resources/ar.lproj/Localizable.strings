@@ -988,6 +988,7 @@
 "error.audiobookshelf.authenticationFailed" = "فشل تسجيل الدخول إلى Audiobookshelf. تحقق من الحساب أو كلمة المرور أو مفتاح API.";
 "error.audiobookshelf.http" = "أعاد خادم Audiobookshelf الرمز HTTP %@.";
 "error.audiobookshelf.invalidResponse" = "أعاد Audiobookshelf بيانات غير صالحة: %@";
+"error.audiobookshelf.noBookReadable" = "يستجيب Audiobookshelf، لكن تعذّرت قراءة كتب كثيرة متتالية، لذا توقف المسح.";
 "src.subtitle.tingReader" = "خادم كتب صوتية مستضاف ذاتيًا · واجهة أصلية";
 "ext.tv.sources.hint.tingReader" = "واجهة Ting Reader الأصلية";
 "error.tingReader.missingCredential" = "يحتاج Ting Reader إلى حساب وكلمة مرور.";
@@ -1020,6 +1021,12 @@
 "request.rateLimited" = "طلبات كثيرة جدًا. يُرجى المحاولة لاحقًا.";
 "request.rateLimited.wait" = "طلبات كثيرة جدًا. حاول مجددًا بعد %.0f ثانية.";
 "request.rateLimited.after" = "طلبات كثيرة جدًا. حاول مجددًا بعد %@.";
+"scan.paused.format" = "%@. المسح متوقف مؤقتًا وسيُستأنف تلقائيًا لاحقًا.";
+"scan.stopped.format" = "%@. فشلت عدة محاولات فتوقف المسح هنا. تم حفظ التقدم.";
+"scan.stopped.nothingRead.format" = "%@. فشلت عدة محاولات.";
+"scan.waiting.lowData" = "وضع البيانات المنخفضة قيد التشغيل. المسح في الانتظار وسيُستأنف تلقائيًا بعد إيقافه.";
+"scan.waiting.thermal" = "الجهاز ساخن. المسح في الانتظار وسيُستأنف تلقائيًا بعد أن يبرد.";
+"scan.reason.libraryBusy" = "المكتبة مشغولة";
 
 "infinicloud_app_password_hint" = "فعّل اتصالات التطبيقات الخارجية في صفحة My Page في InfiniCLOUD، ثم أدخل كلمة مرور التطبيق التي تم إنشاؤها.";
 "infinicloud_missing_api_key" = "لم يتم إعداد InfiniCLOUD في هذا الإصدار.";

@@ -264,6 +264,19 @@ private actor CloudRequestAuthorization {
 /// Shared HTTP + caching utilities for all cloud drive sources.
 /// Each cloud source uses this as a helper instead of inheritance.
 struct CloudDriveHelper: Sendable {
+    /// 扫描途中一个回答从排队到收完最多多久（`receivingLongAnswers`）；别的时候按每次请求自己的时限。
+    @TaskLocal static var answerLimit: TimeInterval?
+    /// pCloud 一次就把整个文件夹返回来，别家一页也有上千个文件：慢的移动网络上又几条一起列，一分钟收不完是常事。
+    static let scanAnswerLimit: TimeInterval = 300
+
+    /// 扫描的请求都在这里面跑：数据还在陆续到的就接着收，不按一分钟整掐断。断没断照旧看多久没有新数据（请求自己的
+    /// `timeoutInterval`，一分钟），没成的也只在头一分钟里原地重发，之后由扫描隔一会儿再问。
+    static func receivingLongAnswers<Value>(
+        isolation: isolated (any Actor)? = #isolation, _ operation: () async throws -> Value
+    ) async rethrows -> Value {
+        try await $answerLimit.withValue(scanAnswerLimit, operation: operation, isolation: isolation)
+    }
+
     let sourceID: String
     let tokenManager: CloudTokenManager
     private let cacheNamespace: String
@@ -575,8 +588,9 @@ struct CloudDriveHelper: Sendable {
         let executor = requests.executor(sourceID: sourceID, url: url)
         let current = CloudRequestAuthorization.current
         let authorization = current?.sourceID == sourceID ? current : nil
+        let limit = max(timeout, Self.answerLimit ?? 0)
         do {
-            return try await executor.execute(replay: replay, timeout: timeout, recover: { error in
+            return try await executor.execute(replay: replay, timeout: limit, replayWindow: timeout, recover: { error in
                 try await authorization?.recover(error) ?? false
             }, operation: {
                 let req = try await request(authorization?.token)

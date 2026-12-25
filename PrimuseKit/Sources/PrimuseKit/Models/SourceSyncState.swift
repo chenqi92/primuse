@@ -458,9 +458,7 @@ public struct SourceScanResumeState: Codable, Sendable, Equatable {
         self.progress = .walk(walkLog)
     }
 
-    public var isUsable: Bool {
-        schemaVersion == Self.currentSchemaVersion
-    }
+    public var isUsable: Bool { schemaVersion == Self.currentSchemaVersion }
 
     /// 走查进度里已封存的段(按字典存着的没有段)。
     var segmentIDs: [UUID] {
@@ -468,14 +466,20 @@ public struct SourceScanResumeState: Codable, Sendable, Equatable {
         return []
     }
 
+    /// 走查记下了多少个条目(不同的键)。两种存法都是现成的数,不用展开。
+    public var indexedItemCount: Int {
+        switch progress {
+        case .plain(let index, _): return index.count
+        case .walk(let log): return log.indexCount
+        }
+    }
+
     /// 走查进度,通用目录走查直接接着记。按字典存着的(群晖、电视、旧测试)现转一份。
     public var walkLog: SourceScanWalkLog {
         get {
             switch progress {
-            case .walk(let log):
-                return log
-            case .plain(let index, let songIDs):
-                return SourceScanWalkLog(index: index, songIDs: songIDs)
+            case .walk(let log): return log
+            case .plain(let index, let songIDs): return SourceScanWalkLog(index: index, songIDs: songIDs)
             }
         }
         set { progress = .walk(newValue) }
@@ -526,10 +530,8 @@ public struct SourceScanResumeState: Codable, Sendable, Equatable {
 
     private func takePlainProgress() -> (index: [String: SourceSyncIndexedItem], songIDs: Set<String>) {
         switch progress {
-        case .plain(let index, let songIDs):
-            return (index, songIDs)
-        case .walk(let log):
-            return (log.indexDictionary, log.songIDSet())
+        case .plain(let index, let songIDs): return (index, songIDs)
+        case .walk(let log): return (log.indexDictionary, log.songIDSet())
         }
     }
 
@@ -615,10 +617,7 @@ public struct SourceScanResumeState: Codable, Sendable, Equatable {
         // 索引直接解成紧凑形式,歌曲 ID 按数组读,都不经过字典/集合。
         let tail = try container.decode(SourceSyncIndex.self, forKey: .index)
         let tailSongIDs = try container.decode([String].self, forKey: .encounteredSongIDs)
-        guard let manifests = try container.decodeIfPresent(
-            [ScanResumeSegmentManifest].self,
-            forKey: .segments
-        ) else {
+        guard let manifests = try container.decodeIfPresent([ScanResumeSegmentManifest].self, forKey: .segments) else {
             schemaVersion = decodedVersion
             progress = .walk(SourceScanWalkLog(index: tail, songIDs: tailSongIDs))
             return

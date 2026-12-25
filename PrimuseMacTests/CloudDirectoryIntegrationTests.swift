@@ -169,3 +169,92 @@ private final class PCloudListingProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+
+/// Mac 没有「回到前台」来续扫:这次打开以后停在网络上的扫描自己接着扫(REQ-500);上次退出时留下的断点照旧等人点「继续扫描」。
+@MainActor
+final class MacScanContinuationTests: XCTestCase {
+    func testOnlyAScanThatStoppedInThisSessionGoesOnByItself() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacScanContinuation-\(UUID().uuidString)")
+        let state = root.appendingPathComponent("Primuse")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        func drive(_ id: String) -> MusicSource {
+            MusicSource(id: id, name: id, type: .webdav, host: "\(id).invalid", extraConfig: "[\"/Music\"]")
+        }
+        // 以前扫过的:这次一时连不上,写「稍后会自动继续」,接着写该查什么(从来没扫过、又什么都没列出来的照旧按失败写)。
+        var fresh = drive("fresh")
+        fresh.lastScannedAt = Date(timeIntervalSince1970: 1_000)
+        let earlier = drive("earlier")
+        // 头四次都列不出来:第一轮在原地重发三次还是不行,停下;第二轮就好了。
+        let connectors = [fresh.id: SilentAtFirstConnector(sourceID: fresh.id, timeouts: 4),
+                          earlier.id: SilentAtFirstConnector(sourceID: earlier.id, timeouts: 0)]
+        let library = MusicLibrary(storageDirectory: root.appendingPathComponent("library"))
+        let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("sources"))
+        store.add(fresh)
+        store.add(earlier)
+        let manager = SourceManager(sourcesProvider: { [] })
+        let leftover = ScanCheckpointPreparationPolicy.preparingCheckpoint(
+            existing: nil, directories: ["/Music"], mode: .automatic,
+            scopeFingerprint: ScanService.scopeFingerprint(for: earlier, directories: ["/Music"])
+        )
+        try ScanCheckpointFileStore.writeSnapshot([earlier.id: leftover], to: state.appendingPathComponent("scan-checkpoints.json"))
+        let scan = ScanService(
+            fileManager: ScanFolderFileManager(root: root), connectorProvider: { connectors[$0.id]! },
+            diagnosticProvider: { source, _ in SourceDiagnosticReport(source: source, startedAt: Date(), checks: []) }
+        )
+        defer { scan.cancelAllActiveScans() }
+        scan.sceneHistory.continuation = ScanContinuationPolicy(pauses: [0.1], restartPauses: [0.1], requestPauses: [0.01, 0.01, 0.01])
+        scan.sceneHistory.networkMayWork = { true }
+        XCTAssertEqual(scan.scanStates[earlier.id]?.canResume, true)
+
+        XCTAssertTrue(scan.scanSource(fresh, sourceManager: manager, library: library, sourceStore: store))
+        await scan.waitForActiveScansToComplete()
+        XCTAssertEqual(
+            scan.scanStates[fresh.id]?.pauseMessage,
+            PMString("scan.paused.format", String(localized: "source_diag_advice_timeout_title"))
+        )
+        XCTAssertEqual(scan.scanStates[fresh.id]?.pauseAdvice, String(localized: "source_diag_advice_timeout_suggestion"))
+        let deadline = ContinuousClock.now + .seconds(20)
+        func hasFinished() -> Bool { (store.source(id: fresh.id)?.lastScannedAt?.timeIntervalSince1970 ?? 0) > 1_000 }
+        while !hasFinished(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(hasFinished(), "it went on without anyone tapping")
+        let untouched = await connectors[earlier.id]!.requests
+        XCTAssertEqual(untouched, 0)
+        XCTAssertEqual(scan.scanStates[earlier.id]?.canResume, true)
+        // 续扫时只弱引用着这两个,要活到最后。
+        withExtendedLifetime((manager, library)) {}
+    }
+}
+
+private actor SilentAtFirstConnector: MusicSourceConnector {
+    let sourceID: String
+    private var timeouts: Int
+    private(set) var requests = 0
+
+    init(sourceID: String, timeouts: Int) {
+        self.sourceID = sourceID
+        self.timeouts = timeouts
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func listFiles(at path: String) async throws -> [RemoteFileItem] {
+        requests += 1
+        if timeouts > 0 {
+            timeouts -= 1
+            throw URLError(.timedOut)
+        }
+        return [RemoteFileItem(name: "song.mp3", path: "/Music/song.mp3", isDirectory: false, size: 1_000, modifiedDate: nil)]
+    }
+    func localURL(for path: String) async throws -> URL { throw SourceError.fileNotFound(path) }
+    func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> { .init { $0.finish() } }
+    func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> { .init { $0.finish() } }
+}
+
+private final class ScanFolderFileManager: FileManager, @unchecked Sendable {
+    let root: URL
+    init(root: URL) { self.root = root; super.init() }
+    override func urls(for directory: FileManager.SearchPathDirectory, in domainMask: FileManager.SearchPathDomainMask) -> [URL] {
+        [root]
+    }
+}

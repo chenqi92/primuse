@@ -5091,7 +5091,7 @@ extension SourceManager {
                 checks.append(diagnosticCheck(
                     for: error,
                     source: source,
-                    title: source.type.displayName
+                    title: source.type.displayName, isFolderListing: true
                 ))
                 if OperationCancellationPolicy.isCancellation(error) {
                     return SourceDiagnosticReport(
@@ -5133,7 +5133,7 @@ extension SourceManager {
                 ))
             } catch {
                 retireDiagnosticConnector(connector, sourceID: source.id, disconnect: false)
-                checks.append(diagnosticCheck(for: error, source: source, title: String(localized: "source_diag_directory_title")))
+                checks.append(diagnosticCheck(for: error, source: source, title: String(localized: "source_diag_directory_title"), isFolderListing: true))
                 return SourceDiagnosticReport(
                     source: source,
                     startedAt: startedAt,
@@ -5422,11 +5422,11 @@ extension SourceManager {
     }
 
     private func diagnosticCheck(
-        for error: Error, source: MusicSource, title: String, routeKind: SourceConnectionCandidateKind? = nil
+        for error: Error, source: MusicSource, title: String, routeKind: SourceConnectionCandidateKind? = nil, isFolderListing: Bool = false
     ) -> SourceDiagnosticCheck {
         let advice = Self.palveniConnectDiagnosticAdvice(for: error, source: source, routeKind: routeKind)
             ?? Self.advice(for: error, source: source)
-        return SourceDiagnosticCheck(status: .failed, title: title, message: advice.message, suggestion: advice.suggestion)
+        return SourceDiagnosticCheck(status: .failed, title: title, message: advice.message, suggestion: advice.suggestion, error: error, isFolderListing: isFolderListing)
     }
 
     static func advice(for error: Error, source: MusicSource) -> SourceDiagnosticAdvice {

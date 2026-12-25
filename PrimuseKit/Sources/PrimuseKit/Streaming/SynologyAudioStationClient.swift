@@ -423,7 +423,7 @@ public actor SynologyAudioStationClient {
 
     /// 整库逐页拉取。格式不对的页以 `invalidResponse` 结束;走查期间曲库在变
     /// (总数变化、重复 id、中途短页、走完后总数又变了)则照常走完,只把这件事
-    /// 记下来,调用方用 `takeCatalogDriftObservation()` 取走,据此不删歌。
+    /// 记下来,调用方用 `takeCatalogDriftObservation()` 取走,据此不删歌。网络断一下,隔一会儿再翻那一页,次数有限。
     public func songs(pageSize: Int = SynologyAudioStationAPI.pageSize) -> AsyncThrowingStream<SynologyAudioStationSong, Error> {
         AsyncThrowingStream { continuation in
             let producer = Task {
@@ -431,7 +431,7 @@ public actor SynologyAudioStationClient {
                     var pagination = SynologyAudioStationCatalogPagination()
                     while true {
                         try Task.checkCancellation()
-                        let page = try await self.songPage(offset: pagination.offset, limit: pageSize)
+                        let page = try await ScanRequestRetryPolicy.asking(pauses: ScanRequestRetryPolicy.pausesWithinWalk(hasReadSome: pagination.offset > 0)) { try await self.songPage(offset: pagination.offset, limit: pageSize) }
                         let outcome = try pagination.accept(page, requestedLimit: pageSize)
                         for song in outcome.songs {
                             try Task.checkCancellation()
