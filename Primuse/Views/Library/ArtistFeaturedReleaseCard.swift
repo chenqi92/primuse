@@ -67,7 +67,7 @@ struct ArtistAlbumActions: View {
     var editDate: ((PrimuseKit.Album) -> Void)?
 
     var body: some View {
-        AlbumReleaseCategoryMenu(album: album, library: library)
+        AlbumUpkeepMenuItems(album: album, library: library)
         if let editDate, ArtistReleaseDate(tag: album.year) != nil {
             Button("library_release_date_title", systemImage: "calendar") { editDate(album) }
                 .accessibilityIdentifier("artist.album.releaseDate")

@@ -4129,6 +4129,14 @@
 "metadata_reread_resume" = "계속";
 "metadata_reread_paused_format" = "일시 정지됨: %1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "취소했습니다. 이미 읽은 %lld곡은 그대로 유지됩니다.";
+"tag_reread_counting" = "노래 수를 세는 중…";
+"tag_reread_confirm_message" = "파일 안의 제목, 아티스트, 앨범 등의 태그와 내장 커버를 다시 읽습니다. 직접 수정한 내용과 직접 고른 커버는 그대로 유지됩니다.";
+"tag_reread_left_out_format" = "제외(%@): CUE로 나뉜 트랙, 스트림 링크, 음악 서버의 노래에는 읽을 파일 태그가 없습니다.";
+"tag_reread_large_note" = "시간이 걸릴 수 있습니다. 음악 소스 페이지에서 일시 정지하거나 취소할 수 있습니다. 도중에 Primuse를 닫으면 다음에 열 때 이어서 읽습니다.";
+"tag_reread_server_tags_format" = "“%@”에서 제목, 아티스트, 커버를 직접 제공하므로 Primuse는 파일에서 읽지 않습니다. 그쪽에서 수정한 뒤 이 소스를 다시 스캔하세요.";
+"tag_reread_nothing_to_read" = "여기에는 읽을 파일 태그가 없습니다. CUE로 나뉜 트랙과 스트림 링크에는 자체 태그가 없습니다.";
+"tag_reread_already_listed" = "이미 이 노래들의 태그를 다시 읽는 중입니다";
+"tag_reread_stopped_note" = "여기를 읽는 도중 Primuse가 두 번 연속 예기치 않게 종료되어 멈췄습니다. ‘계속’을 선택하면 이어서 읽습니다.";
 "metadata_status_filter" = "상태 필터";
 "metadata_status_filter_all" = "전체";
 "metadata_status_filter_pending" = "대기";

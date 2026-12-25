@@ -2452,6 +2452,14 @@
 "metadata_reread_resume" = "Continuar";
 "metadata_reread_paused_format" = "Pausado: %1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "Cancelado. As %lld músicas já lidas foram mantidas.";
+"tag_reread_counting" = "Contando músicas…";
+"tag_reread_confirm_message" = "Os títulos, artistas, álbuns e a capa dentro dos arquivos são lidos de novo. Suas edições e as capas que você escolheu continuam como estão.";
+"tag_reread_left_out_format" = "Ficam de fora (%@): faixas divididas por uma folha CUE, links de streaming e músicas de servidores de música não têm tags de arquivo para ler.";
+"tag_reread_large_note" = "Isso pode demorar um pouco. Você pode pausar ou cancelar na página da fonte de música. Se fechar o Primuse, continua na próxima vez que abrir.";
+"tag_reread_server_tags_format" = "“%@” já fornece títulos, artistas e capas, então o Primuse não os lê dos arquivos. Altere-os lá e faça a varredura da fonte de novo.";
+"tag_reread_nothing_to_read" = "Não há tags de arquivo para ler aqui. Faixas divididas por uma folha CUE e links de streaming não têm tags próprias.";
+"tag_reread_already_listed" = "Essas tags já estão sendo relidas";
+"tag_reread_stopped_note" = "O Primuse fechou inesperadamente duas vezes seguidas ao ler neste ponto e, por isso, parou aqui. Escolha “Continuar” para prosseguir.";
 "metadata_status_result_title" = "Resultado da leitura de metadados";
 "metadata_status_retry" = "É necessária nova tentativa";
 "metadata_status_retry_failed" = "Tentar novamente músicas com problemas";

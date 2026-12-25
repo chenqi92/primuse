@@ -264,8 +264,9 @@ struct SourceMetadataStatusView: View {
 
     @ViewBuilder
     private var resultRows: some View {
-        if let batch = userBatch {
-            batchProgressCard(batch)
+        if userBatch != nil {
+            TagRereadProgressRow(sourceID: source.id)
+                .tagStatusCard(padding: 11, corner: TagStatusStyle.rowCorner)
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -949,66 +950,6 @@ struct SourceMetadataStatusView: View {
         .accessibilityIdentifier("metadata-status-filter-all")
     }
 
-    private func batchProgressCard(_ batch: MetadataTagRereadQueue) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Text(batchProgressText(batch))
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 6)
-                batchControls(batch)
-            }
-
-            if batch.isActive, batch.total > 0 {
-                ProgressView(
-                    value: Double(batch.processed),
-                    total: Double(max(1, batch.total))
-                )
-                .progressViewStyle(.linear)
-            }
-        }
-        .tagStatusCard(padding: 11, corner: TagStatusStyle.rowCorner)
-    }
-
-    /// 在读: 暂停 / 取消; 暂停了: 继续 / 取消; 结束或取消了: 收起这张卡片。
-    /// 被系统打断(退到后台)的仍按在读显示, 回到前台会自己接着读。
-    @ViewBuilder
-    private func batchControls(_ batch: MetadataTagRereadQueue) -> some View {
-        if batch.isActive {
-            if batch.phase == .paused {
-                Button("metadata_reread_resume") {
-                    backfill.resumeUserTagReread(sourceID: source.id)
-                }
-                .buttonStyle(.borderless)
-                .font(.caption.weight(.semibold))
-            } else {
-                Button("pause") {
-                    backfill.pauseUserTagReread(sourceID: source.id)
-                }
-                .buttonStyle(.borderless)
-                .font(.caption.weight(.semibold))
-            }
-            Button("cancel") {
-                backfill.cancelUserTagReread(sourceID: source.id)
-            }
-            .buttonStyle(.borderless)
-            .font(.caption.weight(.semibold))
-        } else {
-            Button {
-                backfill.dismissUserTagReread(sourceID: source.id)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel(Text("close"))
-        }
-    }
-
     // MARK: - Result rows
 
     private func statusRow(
@@ -1392,7 +1333,8 @@ struct SourceMetadataStatusView: View {
         Task {
             let result = await backfill.rereadTags(
                 songID: item.songID,
-                expectedSourceID: source.id
+                expectedSourceID: source.id,
+                takesEmbeddedCover: true
             )
             // 读完时页面已经离开: 行状态由服务自己刷新, 不再对一个看不见的页面弹提示、
             // 也不再重算它的列表。
@@ -1428,35 +1370,7 @@ struct SourceMetadataStatusView: View {
     private func announceBatchResultIfNeeded() {
         guard isPageVisible, let batch = userBatch, batch.shouldAnnounceResult else { return }
         backfill.markUserTagRereadResultAnnounced(sourceID: source.id)
-        resultMessage = String(
-            format: String(localized: "metadata_status_reread_result_format"),
-            Int64(batch.completed), Int64(batch.failed), Int64(batch.skipped)
-        )
-    }
-
-    private func batchProgressText(_ batch: MetadataTagRereadQueue) -> String {
-        switch batch.phase {
-        case .cancelled:
-            return String(
-                format: String(localized: "metadata_reread_cancelled_format"),
-                Int64(batch.completed)
-            )
-        case .finished:
-            return String(
-                format: String(localized: "metadata_status_reread_result_format"),
-                Int64(batch.completed), Int64(batch.failed), Int64(batch.skipped)
-            )
-        case .paused:
-            return String(
-                format: String(localized: "metadata_reread_paused_format"),
-                Int64(batch.processed), Int64(batch.total)
-            )
-        case .running, .suspended:
-            return String(
-                format: String(localized: "metadata_status_reread_progress_format"),
-                Int64(batch.processed), Int64(batch.total)
-            )
-        }
+        resultMessage = TagRereadText.status(batch, hold: nil)
     }
 
     private func stateTitle(_ state: MetadataBackfillItemState) -> LocalizedStringKey {

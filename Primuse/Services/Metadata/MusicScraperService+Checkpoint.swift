@@ -459,7 +459,12 @@ enum ScrapeIDsFile {
 
     /// 删掉旁边所有的 id 文件,只留 `name` 和还没有断点认领的。
     static func enqueueRemoval(beside checkpointURL: URL, keeping name: String?) {
-        queue.async { removeAll(beside: checkpointURL, keeping: name) }
+        enqueueRemoval(beside: checkpointURL, keepingAll: Set([name].compactMap { $0 }))
+    }
+
+    /// 同上,旁边同时有几份在用的(几个音乐源各一批重读标签)。
+    static func enqueueRemoval(beside checkpointURL: URL, keepingAll names: Set<String>) {
+        queue.async { removeAll(beside: checkpointURL, keeping: names) }
     }
 
     /// 已经排上的写、删都做完。
@@ -498,10 +503,10 @@ enum ScrapeIDsFile {
         }
     }
 
-    private static func removeAll(beside checkpointURL: URL, keeping name: String?) {
+    private static func removeAll(beside checkpointURL: URL, keeping names: Set<String>) {
         let directory = checkpointURL.deletingLastPathComponent()
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for file in names where file.hasPrefix(prefix) && file != name {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for file in files where file.hasPrefix(prefix) && !names.contains(file) {
             guard !lock.withLock({ claimedNames.contains(file) }) else { continue }
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))
         }

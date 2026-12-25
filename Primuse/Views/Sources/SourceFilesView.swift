@@ -525,9 +525,8 @@ struct SourceFolderPage: View {
         Button { actions.scan(current, .automatic) } label: {
             Label("source_incremental_scan", systemImage: "waveform.badge.magnifyingglass")
         }
-        Button { actions.scan(current, .deep) } label: {
-            Label("source_full_scan", systemImage: "arrow.triangle.2.circlepath.circle")
-        }
+        Button { actions.scan(current, .deep) } label: { Label("source_full_scan", systemImage: "arrow.triangle.2.circlepath.circle") }
+        TagRereadMenuButton(target: .source(current))
     }
 
     // MARK: 已添加的目录

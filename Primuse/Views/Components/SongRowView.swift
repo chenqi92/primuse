@@ -1036,7 +1036,7 @@ struct SongRowView: View {
 
     private func rereadTags() {
         Task {
-            let result = await backfill.rereadTags(songID: song.id)
+            let result = await backfill.rereadTags(songID: song.id, takesEmbeddedCover: true)
             switch result {
             case .completed(let kind):
                 CachedArtworkView.invalidateCache(for: song.id)

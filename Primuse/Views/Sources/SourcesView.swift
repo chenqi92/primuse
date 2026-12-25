@@ -442,102 +442,6 @@ extension MetadataReadingMode {
 }
 #endif
 
-struct MetadataReadingStatusView: View {
-    @Environment(MetadataBackfillService.self) private var backfill
-    let sourceID: String
-
-    var body: some View {
-        if backfill.activeSourceIDs.contains(sourceID)
-            || backfill.batchRereadingSourceIDs.contains(sourceID) {
-            TimelineView(.periodic(from: .now, by: 5)) { _ in
-                let constraint = backfill.readingConstraint(forSource: sourceID)
-                let status = MetadataReadingText.string(
-                    constraint == .none ? backfill.readingMode.rawValue : constraint.rawValue
-                )
-                HStack(spacing: 5) {
-                    Text(status)
-                    if constraint != .cooling,
-                       let rate = backfill.readingProgress[sourceID]?.songsPerMinute(at: .now) {
-                        Text("·")
-                        Text(String(
-                            format: MetadataReadingText.string("rate"),
-                            rate
-                        ))
-                        .monospacedDigit()
-                    }
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-struct SourceMetadataStatusCard<IdleContent: View>: View {
-    @Environment(MetadataBackfillService.self) private var backfill
-    let sourceID: String
-    let openDetails: () -> Void
-    @ViewBuilder var idleContent: () -> IdleContent
-
-    var body: some View {
-        let summary = backfill.sourceStatusSummary(forSource: sourceID)
-        let remaining = max(summary.activeQueueCount, backfill.remainingCount(forSource: sourceID))
-        let isReading = backfill.activeSourceIDs.contains(sourceID)
-            || backfill.batchRereadingSourceIDs.contains(sourceID)
-        if summary.showsSourceCard(isReading: isReading, remainingCount: remaining) {
-            Button(action: openDetails) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 7) {
-                        if isReading && backfill.readingMode != .paused {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: summary.cardProblemCount > 0
-                                  ? "exclamationmark.circle" : "clock")
-                        }
-                        Text(title(isReading: isReading, remaining: remaining))
-                            .font(.caption.weight(.semibold))
-                        Spacer(minLength: 8)
-                        Text("metadata_status_open")
-                            .font(.caption2.weight(.semibold))
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    Text(String(format: String(localized: "metadata_status_health_summary_format"),
-                                remaining, summary.problemCount))
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .fixedSize(horizontal: false, vertical: true)
-                    MetadataReadingStatusView(sourceID: sourceID)
-                }
-                .foregroundStyle(.secondary)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("sources.metadataStatus.\(sourceID)")
-        } else {
-            idleContent()
-        }
-    }
-
-    private func title(isReading: Bool, remaining: Int) -> String {
-        if backfill.readingMode == .paused, isReading || remaining > 0 {
-            return MetadataReadingText.string("paused")
-        }
-        switch backfill.activityState(forSource: sourceID) {
-        case .running, .retrying: return String(localized: "backfill_in_progress")
-        case .waitingForWiFi: return String(localized: "backfill_waiting_for_wifi")
-        case .retryPending: return String(localized: "metadata_status_state_retry")
-        case .idle, .pending:
-            return isReading ? String(localized: "backfill_in_progress")
-                : String(localized: "metadata_status_title")
-        }
-    }
-}
-
 /// Sources page content. Push this from an existing NavigationStack to avoid
 /// nested stacks resetting the back button or immediately dismissing the page.
 struct SourcesContentView: View {
@@ -1499,6 +1403,7 @@ struct SourcesContentView: View {
                 .disabled(scanService.scanningSourceIDs.contains(source.id))
             }
             if !isSystemSource {
+                TagRereadMenuButton(target: .source(source))
                 let download = downloads.entry(
                     for: source, placement: .contextMenu, library: library, sourceManager: sourceManager
                 )

@@ -446,6 +446,7 @@ struct SourceOverviewPage: View {
                     Button { actions.scan(source, .deep) } label: {
                         Label("source_full_scan", systemImage: "arrow.triangle.2.circlepath.circle")
                     }
+                    TagRereadMenuButton(target: .source(source))
                 } label: {
                     Label("more", systemImage: "ellipsis")
                 }

@@ -4960,7 +4960,6 @@ private struct MacLibraryFolderInlineContent: View {
     @Environment(ScanService.self) private var scanService
     @Environment(SourceManager.self) private var sourceManager
     @Environment(MusicScraperService.self) private var scraperService
-    @Environment(MetadataBackfillService.self) private var backfill
 
     let folderPath: [LibraryFolderNodeID]
     let folderCache: LibraryFolderBrowserCache
@@ -4968,7 +4967,6 @@ private struct MacLibraryFolderInlineContent: View {
     let selection: SongSelectionModel
     let onOpenFolder: (LibraryFolderNodeID) -> Void
     let onNavigate: (LibraryFolderNodeID?) -> Void
-    @State private var maintenance = LibraryFolderMaintenanceModel()
 
     @ViewBuilder
     var body: some View {
@@ -4977,7 +4975,7 @@ private struct MacLibraryFolderInlineContent: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 navigationBar(node)
 
-                LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
+                LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID)
 
                 let children = folderCache.childIDs(of: nodeID)
                 if !children.isEmpty {
@@ -5115,14 +5113,11 @@ private struct MacLibraryFolderInlineContent: View {
             if let actions = LibraryFolderMaintenanceActions.make(
                 nodeID: node.id,
                 index: folderCache.index,
-                songIDs: memberSongIDs,
-                model: maintenance,
                 scanService: scanService,
                 sourceManager: sourceManager,
                 sourcesStore: sourcesStore,
                 library: library,
-                scraperService: scraperService,
-                backfill: backfill
+                scraperService: scraperService
             ) {
                 Menu {
                     LibraryFolderMaintenanceMenuItems(actions: actions)
@@ -5538,7 +5533,6 @@ private struct LibraryFolderNodeView: View {
     @Environment(ScanService.self) private var scanService
     @Environment(SourceManager.self) private var sourceManager
     @Environment(MusicScraperService.self) private var scraperService
-    @Environment(MetadataBackfillService.self) private var backfill
     #if os(iOS)
     @Environment(\.appNavigationMode) private var appNavigationMode
     #endif
@@ -5555,21 +5549,16 @@ private struct LibraryFolderNodeView: View {
     @AppStorage(SongListAppearance.storageKey)
     private var storedSongListAppearance = SongListAppearance.list.rawValue
     #endif
-    @State private var maintenance = LibraryFolderMaintenanceModel()
 
     private var maintenanceActions: LibraryFolderMaintenanceActions? {
-        // 只看成员(重新读取标签与先后无关):不为每一层开着的页面各排一份整棵子树。
         LibraryFolderMaintenanceActions.make(
             nodeID: nodeID,
             index: folderCache.index,
-            songIDs: folderCache.memberSongIDs(in: nodeID, listCache: listCache),
-            model: maintenance,
             scanService: scanService,
             sourceManager: sourceManager,
             sourcesStore: sourcesStore,
             library: library,
-            scraperService: scraperService,
-            backfill: backfill
+            scraperService: scraperService
         )
     }
 
@@ -5641,7 +5630,7 @@ private struct LibraryFolderNodeView: View {
                     macFolderHeader(node)
                     #endif
 
-                    LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID, model: maintenance)
+                    LibraryFolderMaintenanceStatus(sourceID: nodeID.sourceID)
 
                     let children = folderCache.childIDs(of: nodeID)
                     if !children.isEmpty {
@@ -6998,80 +6987,6 @@ private struct IOSSelectionSongRow: View {
                 return value
             }
             .joined(separator: " · ")
-    }
-}
-
-// MARK: - Folder maintenance
-
-private struct LibraryFolderMaintenanceMenuItems: View {
-    let actions: LibraryFolderMaintenanceActions
-
-    var body: some View {
-        if let rescan = actions.rescan {
-            Button(action: rescan) {
-                Label("folder_scan_incremental", systemImage: "arrow.clockwise")
-            }
-            .accessibilityIdentifier("libraryFolder.rescan")
-        }
-        if let rereadTags = actions.rereadTags {
-            Button(action: rereadTags) {
-                Label("reread_song_tags", systemImage: "tag")
-            }
-            .disabled(actions.isRereading)
-            .accessibilityIdentifier("libraryFolder.rereadTags")
-        }
-    }
-}
-
-/// 扫描进度只在这一行里读：扫描时 `scanStates` 一秒变好几次，放在页面主体上会让整页
-/// 跟着重绘（见扫描时音乐源页卡顿那次的教训）。
-private struct LibraryFolderMaintenanceStatus: View {
-    @Environment(ScanService.self) private var scanService
-
-    let sourceID: String
-    let model: LibraryFolderMaintenanceModel
-
-    var body: some View {
-        if let message {
-            HStack(spacing: 8) {
-                if isBusy {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Text(verbatim: message)
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondary)
-                    .monospacedDigit()
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private var isScanning: Bool {
-        scanService.scanStates[sourceID]?.isScanning == true
-    }
-
-    private var isBusy: Bool { isScanning || model.isRereading }
-
-    private var message: String? {
-        if isScanning {
-            return String(localized: "scan_in_progress")
-        }
-        guard let progress = model.rereadProgress else { return nil }
-        if model.isRereading {
-            return String(
-                format: String(localized: "metadata_status_reread_progress_format"),
-                Int64(progress.processed), Int64(progress.total)
-            )
-        }
-        return String(
-            format: String(localized: "metadata_status_reread_result_format"),
-            Int64(progress.completed), Int64(progress.failed), Int64(progress.skipped)
-        )
     }
 }
 

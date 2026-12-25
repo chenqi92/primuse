@@ -4129,6 +4129,14 @@
 "metadata_reread_resume" = "Fortsetzen";
 "metadata_reread_paused_format" = "Pausiert: %1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "Abgebrochen. %lld bereits gelesene Titel wurden behalten.";
+"tag_reread_counting" = "Titel werden gezählt…";
+"tag_reread_confirm_message" = "Titel, Künstler, Alben und das Cover in den Dateien werden neu gelesen. Deine eigenen Änderungen und die Cover, die du ausgewählt hast, bleiben, wie sie sind.";
+"tag_reread_left_out_format" = "Nicht dabei (%@): Durch ein CUE-Sheet geteilte Titel, Stream-Links und Titel von Musikservern haben keine lesbaren Datei-Tags.";
+"tag_reread_large_note" = "Das kann eine Weile dauern. Auf der Seite der Musikquelle kannst du es anhalten oder abbrechen. Wenn du Primuse schließt, geht es beim nächsten Öffnen weiter.";
+"tag_reread_server_tags_format" = "„%@“ liefert Titel, Künstler und Cover selbst, daher liest Primuse sie nicht aus den Dateien. Ändere sie dort und scanne die Quelle danach erneut.";
+"tag_reread_nothing_to_read" = "Hier gibt es keine lesbaren Datei-Tags. Durch ein CUE-Sheet geteilte Titel und Stream-Links haben keine eigenen.";
+"tag_reread_already_listed" = "Diese Tags werden bereits neu gelesen";
+"tag_reread_stopped_note" = "Primuse wurde beim Lesen an dieser Stelle zweimal hintereinander unerwartet beendet und hat deshalb angehalten. Mit „Fortsetzen“ geht es weiter.";
 "metadata_status_filter" = "Statusfilter";
 "metadata_status_filter_all" = "Alle";
 "metadata_status_filter_pending" = "Ausstehend";

@@ -504,8 +504,8 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             RadioTitleHistoryStore.sharedIfLoaded?.flush()
             AppServices.shared.radioStationsStore.flushPendingPersist()
             AppServices.shared.playerService.persistPlaybackSession(flushImmediately: true)
-            // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
-            AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit()
+            AppServices.shared.metadataBackfill.saveTagRereadsBeforeExit()
+            AppServices.shared.musicLibrary.commitQueuedCatalogWritesBeforeExit() // 排在后台队列里还没落盘的目录写入, 退出前同步做完。
             // 独占的设备和改过的位深在退出时还回去。
             AppServices.shared.playerService.audioEngine.releaseExclusiveOutput(restoringFormats: true)
         }

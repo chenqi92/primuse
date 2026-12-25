@@ -2163,6 +2163,14 @@
 "metadata_reread_resume" = "Devam et";
 "metadata_reread_paused_format" = "Duraklatıldı: %1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "İptal edildi. Okunmuş %lld şarkı korundu.";
+"tag_reread_counting" = "Şarkılar sayılıyor…";
+"tag_reread_confirm_message" = "Dosyalardaki şarkı adı, sanatçı ve albüm etiketleri ile gömülü kapaklar yeniden okunur. Kendi düzenlemelerin ve seçtiğin kapaklar olduğu gibi kalır.";
+"tag_reread_left_out_format" = "Dahil edilmeyenler (%@): CUE sayfasıyla bölünmüş parçaların, yayın bağlantılarının ve müzik sunucularındaki şarkıların okunacak dosya etiketi yoktur.";
+"tag_reread_large_note" = "Bu biraz sürebilir. Müzik kaynağının sayfasında duraklatabilir veya iptal edebilirsin. Primuse’u kapatırsan bir sonraki açışında kaldığı yerden sürer.";
+"tag_reread_server_tags_format" = "“%@” şarkı adlarını, sanatçıları ve kapakları kendisi sağlar; Primuse bunları dosyalardan okumaz. Orada değiştir, sonra kaynağı yeniden tara.";
+"tag_reread_nothing_to_read" = "Burada okunacak dosya etiketi yok. CUE sayfasıyla bölünmüş parçaların ve yayın bağlantılarının kendi etiketleri yoktur.";
+"tag_reread_already_listed" = "Bu etiketler zaten yeniden okunuyor";
+"tag_reread_stopped_note" = "Primuse bu noktada okurken arka arkaya iki kez beklenmedik şekilde kapandı, bu yüzden burada durdu. Sürdürmek için “Devam et”i seç.";
 "lyrics_editor_mode_structured" = "Satırlar";
 "Search…" = "Ara…";
 "playlist_import_match_path" = "Yol";

@@ -364,7 +364,7 @@ private struct SongBatchActionsModifier: ViewModifier {
                     songs.count
                 ))
             }
-            .scrapeStartAlert($scrapeNotice) { if case .started = scraperService.replaceCovers(songs: $0, in: library) { selection.deactivate() } }
+            .scrapeStartAlert($scrapeNotice) { if ScrapeStartFeedback.began(scraperService.replaceCovers(songs: $0, in: library)) { selection.deactivate() } }
             .onAppear(perform: registerBatchCommands)
             .onChange(of: selection.isActive) { _, _ in registerBatchCommands() }
             .onDisappear {
@@ -513,10 +513,8 @@ private struct SongBatchActionsModifier: ViewModifier {
                 if large || SongBatchSelectionResolver.canReplaceCovers(songs, in: sourcesStore) {
                     Button("scrape_replace_covers", systemImage: "arrow.triangle.2.circlepath") { startScrape(parts: .cover, replacing: true) }
                 }
-            } label: {
-                Label("scrape_missing_metadata", systemImage: "wand.and.stars")
-            }
-            .disabled(scraperService.isScraping)
+            } label: { Label("scrape_missing_metadata", systemImage: "wand.and.stars") }
+            Button("reread_song_tags", systemImage: "tag", action: rereadSelection).disabled(songs.isEmpty && !large)
 
             if !large, let target = selectedServerMediaShareTarget {
                 Button {
@@ -759,10 +757,11 @@ private struct SongBatchActionsModifier: ViewModifier {
         guard scraperSettings.hasEnabledSource(for: parts) else { return scrapeNotice = .noSource }
         withSelectedSongs { songs in
             if replacing { return scrapeNotice = .replaceCovers(CoverReplacementRequest(selected: songs, in: sourcesStore)) }
-            scraperService.scrapeMissingMetadata(songs: songs, in: library, parts: parts)
-            selection.deactivate()
+            if ScrapeStartFeedback.began(scraperService.scrapeMissingMetadata(songs: songs, in: library, parts: parts)) { selection.deactivate() }
         }
     }
+
+    private func rereadSelection() { TagRereadFlow.run(.songs(selection.orderedSelectedIDs(in: orderedIDs()))) { selection.deactivate() } }
 
     private func prepareDeletion(mode: SongBatchRemovalService.Mode) {
         guard !removal.isBusy else { return }

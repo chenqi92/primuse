@@ -28,6 +28,7 @@ struct SourceStatusBanners: View {
            ) {
             GoogleDriveAccessChangeNotice()
         }
+        SourceRereadBanner(sourceID: source.id)
         SourceScanStateReader(sourceID: source.id) { scanning in
             SourceScanBanner(
                 scanning: scanning,
@@ -71,6 +72,19 @@ struct PickedFilesRemovalActions: View {
         }
         .font(.subheadline.weight(.semibold))
         .buttonStyle(.borderless)
+    }
+}
+
+/// 用户点的「重新读取文件标签」读到哪里,暂停、继续、取消都在这一条上。
+private struct SourceRereadBanner: View {
+    let sourceID: String
+
+    @Environment(MetadataBackfillService.self) private var backfill
+
+    var body: some View {
+        if backfill.userTagReread(forSource: sourceID)?.isActive == true {
+            SourceBannerBox(tint: .accentColor) { TagRereadProgressRow(sourceID: sourceID) }
+        }
     }
 }
 
@@ -152,7 +166,7 @@ private struct SourceScanBanner: View {
                 .foregroundStyle(.secondary)
             }
         } else {
-            SourceMetadataStatusCard(sourceID: sourceID, openDetails: onOpenMetadata) {
+            SourceMetadataStatusCard(sourceID: sourceID, showsReread: false, openDetails: onOpenMetadata) {
                 EmptyView()
             }
         }

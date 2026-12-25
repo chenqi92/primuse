@@ -244,7 +244,8 @@ extension LibraryCatalog {
         }
     }
 
-    private func forEachRowInPages(
+    /// `columns` 从 `row[1]` 起,`row[0]` 是行号。
+    func forEachRowInPages(
         _ columns: String, _ scope: LibrarySongScope, _ body: (_ rowid: Int32, _ row: Row) throws -> Bool
     ) throws {
         let pageSize = LibraryScale.importBatchSize

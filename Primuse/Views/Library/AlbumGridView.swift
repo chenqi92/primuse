@@ -46,7 +46,7 @@ struct AlbumGridView: View {
 
     @ViewBuilder
     private func albumMenu(_ album: Album) -> some View {
-        AlbumReleaseCategoryMenu(album: album, library: library)
+        AlbumUpkeepMenuItems(album: album, library: library)
         LibraryCollectionMenuItems(
             isLiked: favorites.isLiked(album),
             toggleLike: { favorites.toggle(album) },

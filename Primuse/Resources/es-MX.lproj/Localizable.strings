@@ -2452,6 +2452,14 @@
 "metadata_reread_resume" = "Continuar";
 "metadata_reread_paused_format" = "En pausa: %1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "Cancelado. Se conservaron las %lld canciones ya leídas.";
+"tag_reread_counting" = "Contando canciones…";
+"tag_reread_confirm_message" = "Se vuelven a leer los títulos, artistas, álbumes y la portada que contienen los archivos. Tus cambios y las portadas que elegiste se conservan.";
+"tag_reread_left_out_format" = "No se incluyen (%@): las pistas divididas por una hoja CUE, los enlaces de streaming y las canciones de servidores de música no tienen etiquetas de archivo que leer.";
+"tag_reread_large_note" = "Puede tardar un rato. Puedes pausarlo o cancelarlo en la página de la fuente de música. Si cierras Primuse, continúa la próxima vez que lo abras.";
+"tag_reread_server_tags_format" = "“%@” proporciona los títulos, los artistas y las portadas, así que Primuse no los lee de los archivos. Cámbialos ahí y vuelve a escanear la fuente.";
+"tag_reread_nothing_to_read" = "Aquí no hay etiquetas de archivo que leer. Las pistas divididas por una hoja CUE y los enlaces de streaming no tienen etiquetas propias.";
+"tag_reread_already_listed" = "Estas etiquetas ya se están volviendo a leer";
+"tag_reread_stopped_note" = "Primuse se cerró de forma inesperada dos veces seguidas al leer en este punto, así que se detuvo aquí. Elige “Continuar” para seguir.";
 "metadata_status_result_title" = "Resultado de lectura de metadatos";
 "metadata_status_retry" = "Es necesario reintentar";
 "metadata_status_retry_failed" = "Reintentar canciones problemáticas";

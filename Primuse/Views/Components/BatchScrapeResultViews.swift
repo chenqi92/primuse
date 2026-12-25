@@ -1,10 +1,5 @@
 import PrimuseKit
 import SwiftUI
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
 extension View {
     /// 批量刮削（整库、专辑、艺人、多选）做完时的提示条。歌单发起的由歌单页自己说，这里不重复；
@@ -191,68 +186,13 @@ enum BatchLyricsEmbeddingConfirmationPresenter {
         let message = String(format: String(localized: "scrape_tally_embed_confirm_message_format"), confirmation.songCount)
         let embedTitle = String(localized: "scrape_tally_embed_confirm_embed")
         let skipTitle = String(localized: "scrape_tally_embed_confirm_skip")
-        let cancelTitle = String(localized: "cancel")
-        #if os(iOS)
-        guard let presenter = topMostViewController() else {
-            plog("BatchLyricsEmbeddingConfirmation: no presenter, continuing without embedding lyrics")
-            resolve(.skipEmbedding)
-            return
-        }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: embedTitle, style: .default) { _ in
-            Task { @MainActor in resolve(.embed) }
-        })
-        alert.addAction(UIAlertAction(title: skipTitle, style: .default) { _ in
-            Task { @MainActor in resolve(.skipEmbedding) }
-        })
-        alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in
-            Task { @MainActor in resolve(.cancel) }
-        })
-        presenter.present(alert, animated: true)
-        #elseif os(macOS)
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: embedTitle)
-        alert.addButton(withTitle: skipTitle)
-        alert.addButton(withTitle: cancelTitle)
-        alert.buttons.last?.keyEquivalent = "\u{1b}"
-        let handle: (NSApplication.ModalResponse) -> Void = { response in
-            switch response {
-            case .alertFirstButtonReturn: resolve(.embed)
-            case .alertSecondButtonReturn: resolve(.skipEmbedding)
-            default: resolve(.cancel)
-            }
-        }
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            alert.beginSheetModal(for: window) { response in
-                MainActor.assumeIsolated { handle(response) }
-            }
-        } else {
-            handle(alert.runModal())
-        }
-        #endif
+        let presented = SystemPrompt.present(title: title, message: message, actions: [
+            SystemPrompt.Action(title: embedTitle) { resolve(.embed) },
+            SystemPrompt.Action(title: skipTitle) { resolve(.skipEmbedding) },
+            SystemPrompt.Action(title: String(localized: "cancel"), role: .cancel) { resolve(.cancel) },
+        ])
+        guard !presented else { return }
+        plog("BatchLyricsEmbeddingConfirmation: no presenter, continuing without embedding lyrics")
+        resolve(.skipEmbedding)
     }
-
-    #if os(iOS)
-    private static func topMostViewController() -> UIViewController? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let ordered = scenes.sorted { lhs, rhs in
-            (lhs.activationState == .foregroundActive ? 0 : 1) < (rhs.activationState == .foregroundActive ? 0 : 1)
-        }
-        var window: UIWindow?
-        for scene in ordered {
-            if let candidate = scene.keyWindow ?? scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first {
-                window = candidate
-                break
-            }
-        }
-        guard var top = window?.rootViewController else { return nil }
-        while let presented = top.presentedViewController, !presented.isBeingDismissed {
-            top = presented
-        }
-        return top.viewIfLoaded?.window == nil ? nil : top
-    }
-    #endif
 }

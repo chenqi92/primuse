@@ -4129,6 +4129,14 @@
 "metadata_reread_resume" = "Reprendre";
 "metadata_reread_paused_format" = "En pause : %1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "Annulé. Les %lld morceaux déjà lus ont été conservés.";
+"tag_reread_counting" = "Comptage des morceaux…";
+"tag_reread_confirm_message" = "Les titres, artistes, albums et la pochette contenus dans les fichiers sont relus. Vos modifications et les pochettes que vous avez choisies ne changent pas.";
+"tag_reread_left_out_format" = "Non inclus (%@) : les pistes découpées par une feuille CUE, les liens de flux et les morceaux des serveurs musicaux n’ont pas de tags de fichier à lire.";
+"tag_reread_large_note" = "Cela peut prendre un moment. Vous pouvez mettre en pause ou annuler sur la page de la source musicale. Si vous fermez Primuse, cela reprend à la prochaine ouverture.";
+"tag_reread_server_tags_format" = "« %@ » fournit lui-même les titres, les artistes et les pochettes : Primuse ne les lit pas dans les fichiers. Modifiez-les là-bas, puis analysez de nouveau la source.";
+"tag_reread_nothing_to_read" = "Aucun tag de fichier à lire ici. Les pistes découpées par une feuille CUE et les liens de flux n’en ont pas.";
+"tag_reread_already_listed" = "Ces tags sont déjà en cours de relecture";
+"tag_reread_stopped_note" = "Primuse s’est fermé deux fois de suite de façon inattendue pendant la lecture à cet endroit et s’est donc arrêté ici. Choisissez « Reprendre » pour continuer.";
 "metadata_status_filter" = "Filtre d’état";
 "metadata_status_filter_all" = "Tous";
 "metadata_status_filter_pending" = "En attente";

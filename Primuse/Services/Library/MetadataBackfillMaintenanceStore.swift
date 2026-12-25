@@ -137,6 +137,7 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         var revision: UInt64 = 0
         var flushScheduled = false
         var flushFailures = 0
+        var groupsWrites = false
         /// 本次启动置过的「本次有效」位(启动时库里的已清掉,没置过就一定没有)。
         var sessionFlagsSet: Flags = []
         /// 同步接上只读连接后、落库队列清完上次遗留的 `session` 位之前为 true。
@@ -147,6 +148,8 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
     /// 一个写事务至多落这么多首。
     static let flushChunkSize = 4_000
     static let flushDelay: TimeInterval = 1
+    /// 大批重读时隔这么久落一次。
+    static let groupedFlushDelay: TimeInterval = 10
 
     private let lock = NSLock()
     private var state: State
@@ -500,8 +503,14 @@ final class MetadataBackfillMaintenanceStore: @unchecked Sendable {
         return true
     }
 
-    private func scheduleFlush(after delay: TimeInterval = MetadataBackfillMaintenanceStore.flushDelay) {
+    private func scheduleFlush(after delay: TimeInterval? = nil) {
+        let delay = delay ?? (lock.withLock { state.groupsWrites } ? Self.groupedFlushDelay : Self.flushDelay)
         flushQueue.asyncAfter(deadline: .now() + delay) { [self] in flushOnQueue() }
+    }
+
+    /// 大批重读「先清掉几位、读完又原样置上」:攒久一点两头合成一笔,没变的行就不写盘了,不用每秒都写一次。
+    func setGroupsWrites(_ groups: Bool) {
+        lock.withLock { state.groupsWrites = groups }
     }
 
     /// 马上落库并等它落完(退后台、测试)。返回调用前的改动是不是都已经在目录里。

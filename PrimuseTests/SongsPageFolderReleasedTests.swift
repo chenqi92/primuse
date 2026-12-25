@@ -170,8 +170,8 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
         XCTAssertNotEqual(leafVisible(nil), leafVisible(.title), "the orders differ on the fixture")
         XCTAssertNotEqual(leafVisible(.artist), leafVisible(.artistDescending))
         let loadedSongs = Dictionary(library.visibleSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        // 「能不能重新读取」的规则(源、文件类型)交进去;这里比的是歌从哪里来:模型在内存里逐首按 id 问资料库,
-        // 放掉之后按段从目录取。规则同 `canRereadTags(songID:expectedSourceID:)`:先看源,再看这首能不能读。
+        // 比的是歌从哪里来:模型在内存里逐首按 id 问资料库,放掉之后按段从目录取。规则同
+        // `canRereadTags(songID:expectedSourceID:)`:先看源,再看这首能不能读。
         let isReadable: @MainActor (Song) -> Bool = { $0.cueSheetPath == nil }
         let asksLoaded: (String) -> Bool = { id in
             library.song(id: id).map { $0.sourceID == Self.sourceA && isReadable($0) } ?? false
@@ -216,17 +216,15 @@ final class SongsPageFolderReleasedTests: LibraryReadyCatalogFixture {
             XCTAssertFalse(cache.servesFromCatalog, "the page takes the memory path back")
         }
 
-        // 重新读取文件标签:挑出的歌与模型在内存里时逐首问的相同;菜单上那一项的判断也相同。
-        let readable = await LibraryFolderMaintenanceModel.rereadable(
-            leafAll, sourceID: Self.sourceA, library: library, readable: isReadable
-        )
-        XCTAssertEqual(readable, loadedReadable)
-        let maintenance = LibraryFolderMaintenanceModel()
-        let probe = { maintenance.canReread(leafAll.prefix(24), sourceID: Self.sourceA, library: library,
-                                            asksLoaded: asksLoaded, readable: isReadable) }
-        XCTAssertFalse(probe(), "not offered until it is known")
-        try await waitUntil("re-read probe") { maintenance.rereadProbe != nil }
-        XCTAssertTrue(probe())
+        // 重新读取文件标签:挑出的歌与模型在内存里时逐首问的相同;点文件夹自己(连同子文件夹)挑到的是同一批,
+        // 读不了的 CUE 分轨另外数着。
+        let journal = TagRereadJournal(directory: directory.appendingPathComponent("tag-rereads", isDirectory: true))
+        let named = await library.tagRereadSelection(in: .songs(leafAll), sourceID: Self.sourceA, journal: journal)
+        XCTAssertEqual(named?.ids.inMemory, loadedReadable)
+        let folder = await library.tagRereadSelection(in: .folder(nodes[0], index), sourceID: Self.sourceA, journal: journal)
+        XCTAssertEqual(Set(folder?.ids.inMemory ?? []), Set(loadedReadable))
+        XCTAssertEqual(folder?.tally.readable, loadedReadable.count)
+        XCTAssertEqual(folder?.tally.withoutOwnTags, leafAll.count - loadedReadable.count)
         assertNoLoadAndNoArrayRead(library, since: before, "songs page folders while released")
 
         // 要整首歌才能排(按艺人)而文件夹比上限大:由目录排行号,先后不变;以前停在「要模型」上,页面一直转圈。

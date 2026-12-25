@@ -211,7 +211,9 @@ struct ReleaseDateLibraryView: View {
         #endif
     }
 
+    @ViewBuilder
     private func albumMenu(_ album: Album) -> some View {
+        AlbumUpkeepMenuItems(album: album, library: library)
         LibraryCollectionMenuItems(
             isLiked: favorites.isLiked(album),
             toggleLike: { favorites.toggle(album) },

@@ -13,6 +13,9 @@ public final class MetadataReadScheduler<Item: Sendable, Outcome: Sendable> {
     }
 
     public private(set) var inFlightCount = 0
+    /// 空出一个读取位、却没有读完哪一首时叫一声(排上了的那一首轮到时已经不该读, 或者预算收走了、放回待读):
+    /// 和别的调度器分着用读取位时, 另一边靠它醒过来。读完一首由 `completed` 说。
+    public var slotReleased: (@MainActor () -> Void)?
     private var signal: (@Sendable () -> Void)?
 
     public init() {}
@@ -53,8 +56,10 @@ public final class MetadataReadScheduler<Item: Sendable, Outcome: Sendable> {
                 } else if case .deferred(let index) = event {
                     inFlightCount -= 1
                     deferredIndices.append(index)
+                    slotReleased?()
                 } else if case .skipped = event {
                     inFlightCount -= 1
+                    slotReleased?()
                 }
                 while unreapedTasks - inFlightCount >= 8 {
                     _ = await group.next()

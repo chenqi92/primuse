@@ -553,10 +553,9 @@ struct MacSourcesView: View {
                     library: library, sourceManager: sourceManager, sourcesStore: sourceStore
                 ))
             }
+            if source.type != .appleMusic { TagRereadMenuButton(target: .source(source)) }
             Divider()
-            Button(role: .destructive) { sourceToDelete = source } label: {
-                Label("delete", systemImage: "trash")
-            }
+            Button(role: .destructive) { sourceToDelete = source } label: { Label("delete", systemImage: "trash") }
         }
     }
 

@@ -4130,6 +4130,14 @@
 "metadata_reread_resume" = "再開";
 "metadata_reread_paused_format" = "一時停止中：%1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "キャンセルしました。読み込み済みの%lld曲はそのまま残っています。";
+"tag_reread_counting" = "曲数を数えています…";
+"tag_reread_confirm_message" = "ファイル内の曲名・アーティスト・アルバムなどのタグと埋め込みアートワークを読み直します。自分で編集した内容と選んだアートワークはそのまま残ります。";
+"tag_reread_left_out_format" = "対象外（%@）：CUEで分割された曲、ストリームのリンク、ミュージックサーバーの曲には、読み込めるファイルタグがありません。";
+"tag_reread_large_note" = "時間がかかることがあります。音楽ソースのページで一時停止やキャンセルができます。途中でPrimuseを閉じても、次に開いたときに続きから読み込みます。";
+"tag_reread_server_tags_format" = "「%@」が曲名・アーティスト・アートワークを提供しているため、Primuseはファイルから読み込みません。そちらで変更してから、もう一度このソースをスキャンしてください。";
+"tag_reread_nothing_to_read" = "ここには読み込めるファイルタグがありません。CUEで分割された曲とストリームのリンクには自身のタグがありません。";
+"tag_reread_already_listed" = "これらの曲のタグはすでに再読み込み中です";
+"tag_reread_stopped_note" = "ここを読み込んでいる途中でPrimuseが2回続けて予期せず終了したため、停止しています。「再開」を選ぶと続きを読み込みます。";
 "metadata_status_filter" = "状態フィルタ";
 "metadata_status_filter_all" = "すべて";
 "metadata_status_filter_pending" = "保留";

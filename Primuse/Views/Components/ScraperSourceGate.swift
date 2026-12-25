@@ -101,6 +101,28 @@ enum ScrapeStartNotice {
     case replaceCovers(CoverReplacementRequest)
 }
 
+/// 点了批量刮削却没开始时说一声:正在刮别的、正好在切到后台都会被挡下来,以前什么都不说,看着像点了没反应。
+@MainActor
+enum ScrapeStartFeedback {
+    /// 这一轮开始了没有(在等用户确认歌词写不写进文件的也算)。
+    @discardableResult
+    static func began(_ result: MusicScraperService.BatchScrapeStartResult) -> Bool {
+        switch result {
+        case .started, .awaitingConfirmation:
+            return true
+        case .busy, .deferred:
+            PMToastPresenter.shared.show(PMToastItem(
+                key: "scrape.notStarted", message: String(localized: "batch_scrape_start_failed"),
+                systemImage: "exclamationmark.triangle"
+            ))
+            return false
+        case .empty, .readFailed, .noScraperSource:
+            // 没有歌;读不出来的已经提示过;没有启用刮削源的动手之前就问过。
+            return false
+        }
+    }
+}
+
 /// 没有启用刮削源的提示和换封面前的确认共用一个弹窗,不给页面多套一层。
 private struct ScrapeStartAlert: ViewModifier {
     @Binding var notice: ScrapeStartNotice?

@@ -372,7 +372,7 @@ private struct HomeFolderRow: View {
                     .labelStyle(.titleAndIcon)
             }
             .disabled(!HomeDiscoveryPlayback.canEnqueueFolder(songCount: node.descendantSongCount))
-            HomeFolderCacheMenuButton(
+            HomeFolderFileMenuItems(
                 node: node, index: model.index, library: library,
                 source: sourcesStore.source(id: node.sourceID),
                 sourceManager: sourceManager, action: cacheAction
@@ -579,6 +579,7 @@ struct HomeFolderBrowser: View {
         #if os(macOS)
         VStack(spacing: 0) {
             macHeader
+            if let node { TagRereadStrip(sourceID: node.sourceID) }
             if let context = macSearchContext {
                 SearchView(
                     searchText: $macSearchText,
@@ -662,13 +663,14 @@ struct HomeFolderBrowser: View {
                 songList: songList,
                 songLocation: songLocation,
                 childContextMenu: { child in
-                    cacheMenuButton(child)
+                    fileMenuItems(child)
                     albumMetadataButton(child)
                 },
                 pinButton: { id in
                     pinButton(id)
                 }
             )
+            .safeAreaInset(edge: .top, spacing: 0) { TagRereadStrip(sourceID: nodeID.sourceID) }
         } else {
             rootOverviewList
         }
@@ -815,7 +817,7 @@ struct HomeFolderBrowser: View {
                 .disabled(node.descendantSongCount == 0)
         }
         albumMetadataButton(node)
-        cacheMenuButton(node)
+        fileMenuItems(node)
         if FolderPlaylistMenuButton.supports(node) {
             FolderPlaylistMenuButton(node: node, index: model.index, library: library, source: sourcesStore.source(id: node.sourceID))
         }
@@ -892,7 +894,7 @@ struct HomeFolderBrowser: View {
                 .labelStyle(.titleAndIcon)
         }
         .disabled(!HomeDiscoveryPlayback.canEnqueueFolder(songCount: folder.descendantSongCount))
-        cacheMenuButton(folder)
+        fileMenuItems(folder)
         FolderPlaylistMenuButton(
             node: folder,
             index: model.index,
@@ -1117,7 +1119,7 @@ struct HomeFolderBrowser: View {
                     if FolderPlaylistMenuButton.supports(node) {
                         Menu {
                             albumMetadataButton(node)
-                            cacheMenuButton(node)
+                            fileMenuItems(node)
                             FolderPlaylistMenuButton(
                                 node: node,
                                 index: model.index,
@@ -1233,7 +1235,7 @@ struct HomeFolderBrowser: View {
         }
         .disabled(!HomeDiscoveryPlayback.canEnqueueFolder(songCount: child.descendantSongCount))
         albumMetadataButton(child)
-        cacheMenuButton(child)
+        fileMenuItems(child)
         FolderPlaylistMenuButton(
             node: child,
             index: model.index,
@@ -1387,7 +1389,7 @@ struct HomeFolderBrowser: View {
                 HomeFolderChildLabel(node: child)
             }
             .contextMenu {
-                cacheMenuButton(child)
+                fileMenuItems(child)
                 albumMetadataButton(child)
             }
             pinButton(child.id)
@@ -1449,8 +1451,8 @@ struct HomeFolderBrowser: View {
         HomeDiscoveryPlayback.enqueueFolder(id, position: position, model: model, library: library, player: player)
     }
 
-    private func cacheMenuButton(_ node: LibraryFolderNode) -> some View {
-        HomeFolderCacheMenuButton(
+    private func fileMenuItems(_ node: LibraryFolderNode) -> some View {
+        HomeFolderFileMenuItems(
             node: node, index: model.index, library: library,
             source: sourcesStore.source(id: node.sourceID),
             sourceManager: sourceManager, action: cacheAction
@@ -1464,103 +1466,6 @@ struct HomeFolderBrowser: View {
         }
         .disabled(node.descendantSongCount == 0)
         .accessibilityIdentifier("folder.albumMetadata")
-    }
-}
-
-@MainActor
-@Observable
-private final class HomeFolderCacheAction {
-    var request: HomeFolderDownloadRequest?
-    var folderTitle = ""
-    var preparingNodeID: LibraryFolderNodeID?
-    @ObservationIgnored private var preparation: Task<Void, Never>?
-
-    func prepare(
-        node: LibraryFolderNode,
-        index: LibraryFolderIndex,
-        library: MusicLibrary,
-        source: MusicSource?,
-        cloudBackedLocalSourceIDs: Set<String>
-    ) {
-        cancelPreparation()
-        preparingNodeID = node.id
-        preparation = Task {
-            // 模型不在内存里时歌从曲库目录取;答不了(外层 nil)就不弹确认、什么都不下载,不当成文件夹里没有歌。
-            let prepared = await HomeFolderSongs.offlineRequest(
-                node: node, index: index, library: library, source: source,
-                cloudBackedLocalSourceIDs: cloudBackedLocalSourceIDs
-            )
-            guard !Task.isCancelled else { return }
-            folderTitle = HomeDiscoveryText.folderTitle(node)
-            if let prepared { request = prepared }
-            preparingNodeID = nil
-            preparation = nil
-        }
-    }
-
-    func cancelPreparation() {
-        preparation?.cancel()
-        preparation = nil
-        preparingNodeID = nil
-    }
-}
-
-private struct HomeFolderCacheMenuButton: View {
-    let node: LibraryFolderNode
-    let index: LibraryFolderIndex?
-    let library: MusicLibrary
-    let source: MusicSource?
-    let sourceManager: SourceManager
-    let action: HomeFolderCacheAction
-
-    var body: some View {
-        let ownerID = FolderOfflineDownloadRequest.ownerID(for: node.id)
-        if sourceManager.activeOfflineBatchOwnerIDs.contains(ownerID) {
-            Button(HomeDiscoveryText.string("folder_cache_cancel"), systemImage: "stop.circle") {
-                sourceManager.cancelOfflineBatch(ownerID: ownerID)
-            }
-            .accessibilityIdentifier("folder.cancelCache")
-        } else if let source,
-                  OfflineDownloadActionPolicy.allowsFolderDownload(
-                    for: source,
-                    cloudBackedLocalSourceIDs: sourceManager.cloudBackedLocalSourceIDs
-                  ) {
-            Button("source_cache_all_confirm", systemImage: "arrow.down.circle") {
-                guard let index else { return }
-                action.prepare(
-                    node: node,
-                    index: index,
-                    library: library,
-                    source: source,
-                    cloudBackedLocalSourceIDs: sourceManager.cloudBackedLocalSourceIDs
-                )
-            }
-            .disabled(index == nil || node.descendantSongCount == 0 || action.preparingNodeID != nil)
-            .accessibilityIdentifier("folder.cacheAll")
-        }
-    }
-}
-
-private struct HomeFolderCacheConfirmation: ViewModifier {
-    @Bindable var action: HomeFolderCacheAction
-    let sourceManager: SourceManager
-
-    func body(content: Content) -> some View {
-        content
-            .alert(item: $action.request) { request in
-                Alert(
-                    title: Text("source_cache_all_confirm"),
-                    message: Text(String(
-                        format: HomeDiscoveryText.string("folder_cache_confirm_format"),
-                        action.folderTitle, request.count
-                    )),
-                    primaryButton: .default(Text("source_cache_all_confirm")) {
-                        request.start(on: sourceManager)
-                    },
-                    secondaryButton: .cancel()
-                )
-            }
-            .onDisappear { action.cancelPreparation() }
     }
 }
 

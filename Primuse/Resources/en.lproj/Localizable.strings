@@ -3910,6 +3910,14 @@
 "metadata_reread_resume" = "Resume";
 "metadata_reread_paused_format" = "Paused: %1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "Cancelled. %lld songs already read were kept.";
+"tag_reread_counting" = "Counting songs…";
+"tag_reread_confirm_message" = "Titles, artists, albums and the artwork inside the files are read again. Your own edits and the artwork you picked stay as they are.";
+"tag_reread_left_out_format" = "Left out (%@): tracks split by a CUE sheet, stream links and songs from music servers have no file tags to read.";
+"tag_reread_large_note" = "This can take a while. You can pause or cancel it on the music source’s page. If you close Primuse, it goes on the next time you open it.";
+"tag_reread_server_tags_format" = "“%@” supplies titles, artists and artwork itself, so Primuse doesn’t read them from the files. Change them there, then scan the source again.";
+"tag_reread_nothing_to_read" = "There are no file tags to read here. Tracks split by a CUE sheet and stream links have none of their own.";
+"tag_reread_already_listed" = "These tags are already being read again.";
+"tag_reread_stopped_note" = "Primuse quit unexpectedly twice in a row while reading at this point, so it has stopped here. Choose Resume to go on.";
 "metadata_status_filter" = "Status Filter";
 "metadata_status_filter_all" = "All";
 "metadata_status_filter_pending" = "Pending";

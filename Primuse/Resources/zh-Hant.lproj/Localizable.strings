@@ -4119,6 +4119,14 @@
 "metadata_reread_resume" = "繼續";
 "metadata_reread_paused_format" = "已暫停：%1$lld / %2$lld";
 "metadata_reread_cancelled_format" = "已取消，讀完的 %lld 首已保留。";
+"tag_reread_counting" = "正在統計歌曲數量…";
+"tag_reread_confirm_message" = "會重新讀取檔案裡的歌名、藝人、專輯等標籤和內嵌封面。你自己改過的內容、自己選的封面都保持不變。";
+"tag_reread_left_out_format" = "不讀的（%@）：CUE 切出來的分軌、串流網址和音樂伺服器上的歌沒有可讀的檔案標籤。";
+"tag_reread_large_note" = "歌多時要讀一陣，可以在這個音樂來源的頁面上暫停或取消。中途關掉 Primuse，下次打開會接著讀。";
+"tag_reread_server_tags_format" = "「%@」自己提供歌名、藝人和封面，Primuse 不從檔案裡讀。請在那邊改好，再掃描一次這個音樂來源。";
+"tag_reread_nothing_to_read" = "這裡沒有能讀的檔案標籤。CUE 切出來的分軌和串流網址沒有自己的標籤。";
+"tag_reread_already_listed" = "這些歌的標籤已經在重新讀取了";
+"tag_reread_stopped_note" = "前兩次讀到這裡時，Primuse 都意外結束了，所以先停了下來。點「繼續」接著讀。";
 "metadata_status_filter" = "狀態篩選";
 "metadata_status_filter_all" = "全部";
 "metadata_status_filter_pending" = "待檢查";

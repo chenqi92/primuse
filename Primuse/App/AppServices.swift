@@ -1502,9 +1502,8 @@ final class AppServices {
             alwaysDownload?.downloadedFilesWereRemoved(songIDs: ids)
         }
         scanService.folderTagRereadHandler = metadataBackfill.rereadTags(songIDs:expectedSourceID:progress:)
-        scanService.metadataInspectionHandler = { [weak metadataBackfill] songIDs in
-            metadataBackfill?.acknowledgeScannerMetadataInspection(songIDs: songIDs)
-        }
+        scanService.metadataInspectionHandler = { [weak metadataBackfill] in metadataBackfill?.acknowledgeScannerMetadataInspection(songIDs: $0) }
+        TagRereadFlow.attach(to: metadataBackfill) // 上次退出时没读完的「重新读取文件标签」接着读,读完说一声
         let peerScanSeeds = PeerScanSeedCoordinator(
             sourcesStore: store,
             library: library,
