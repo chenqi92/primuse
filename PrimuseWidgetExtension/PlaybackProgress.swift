@@ -46,12 +46,16 @@ struct PlaybackProgress {
 }
 
 /// 已播时长标签 ── 播放中用 `Text(timerInterval:)` 让系统逐秒推进, 暂停 / 无时长时
-/// 落回静态 `formatTime`。
+/// 落回静态 `formatTime`。系统的计时文字只会一秒走一秒, 倍速播放中跟不上真实的播放位置,
+/// 这时改写倍速; 还要多久放完看右边按倍速走的倒计时。
 struct ElapsedTimeText: View {
     let progress: PlaybackProgress
 
     var body: some View {
-        if let range = progress.timerRange {
+        if progress.timerRange != nil, progress.isRateAdjusted {
+            Text(verbatim: WidgetPlaybackTimingPolicy.rateLabel(progress.playbackRate))
+                .monospacedDigit()
+        } else if let range = progress.timerRange {
             // showsHours=false → m:ss; 从区间起点正向计时。
             Text(timerInterval: range, countsDown: false, showsHours: false)
                 .monospacedDigit()

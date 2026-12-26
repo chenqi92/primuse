@@ -54,6 +54,16 @@ struct WidgetPlaybackTimingPolicyTests {
         #expect(paused.effectiveElapsed(at: later) == 120)
     }
 
+    @Test("The speed label keeps at most two decimals and drops trailing zeros")
+    func rateLabelIsShort() {
+        let locale = Locale(identifier: "en_US")
+        #expect(WidgetPlaybackTimingPolicy.rateLabel(1.5, locale: locale) == "1.5×")
+        #expect(WidgetPlaybackTimingPolicy.rateLabel(1.25, locale: locale) == "1.25×")
+        #expect(WidgetPlaybackTimingPolicy.rateLabel(2, locale: locale) == "2×")
+        #expect(WidgetPlaybackTimingPolicy.rateLabel(nil, locale: locale) == "1×")
+        #expect(WidgetPlaybackTimingPolicy.rateLabel(1.5, locale: Locale(identifier: "de_DE")) == "1,5×")
+    }
+
     @Test("Invalid or non-positive playbackRate falls back safely to 1.0×")
     func invalidRateFallsBackToUnity() {
         for invalid: Double? in [nil, 0, -1.5, .nan, .infinity] {

@@ -13,6 +13,12 @@ public enum WidgetPlaybackTimingPolicy {
         abs(normalizedRate(rate) - 1) >= rateAdjustmentEpsilon
     }
 
+    /// The speed as a short label, such as `1.5×`. System timer text advances one second per
+    /// second at any speed, so a widget shows this instead of a position it cannot keep right.
+    public static func rateLabel(_ rate: Double?, locale: Locale = .current) -> String {
+        normalizedRate(rate).formatted(.number.precision(.fractionLength(0...2)).locale(locale)) + "×"
+    }
+
     /// Resolves the effective clock rate for widget snapshots and lyrics timelines.
     /// Live radio, Apple Music, casting, and non-podcast system audio players run at 1.0×;
     /// local PCM and native podcast `AVPlayer` streams honor `requestedPlaybackRate`.
