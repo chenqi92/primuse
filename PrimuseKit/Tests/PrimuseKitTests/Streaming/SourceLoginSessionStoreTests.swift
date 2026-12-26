@@ -369,6 +369,64 @@ struct MediaServerSharedLoginTests {
         #endif
     }
 
+    @Test func serviceClientPreservesPersistedTokenAcrossDisconnectAndPurgesOnExplicitInvalidation() async throws {
+        let box = InMemoryPersistenceBox()
+        let persistence = box.persistence
+        let logins = LoginCounter()
+        let transport = AudiobookshelfRequestTransport(
+            data: { request in
+                let path = request.url?.path ?? ""
+                if path.hasSuffix("/login") {
+                    let seq = await logins.increment()
+                    let body = #"{"user":{"id":"u1","username":"qa","accessToken":"abs-tok-\#(seq)"}}"#
+                    let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "application/json"])!
+                    return (Data(body.utf8), resp)
+                }
+                let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
+                let status = auth.hasPrefix("Bearer abs-tok-") ? 200 : 401
+                let body = status == 200
+                    ? #"{"libraries":[{"id":"lib-1","name":"Books","mediaType":"book","displayOrder":1}]}"#
+                    : #"{"error":"unauthorized"}"#
+                let resp = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+                return (Data(body.utf8), resp)
+            },
+            download: { _ in throw URLError(.unsupportedURL) }
+        )
+
+        let sourceID = "abs-persist-\(UUID().uuidString)"
+        let client1 = AudiobookshelfServiceClient(
+            sourceID: sourceID, host: "192.168.1.2", port: 13378, useSSL: false, basePath: nil,
+            username: "qa", secret: "pw", authType: .password,
+            transport: transport, sessionPersistence: persistence
+        )
+        let libs1 = try await client1.libraries()
+        #expect(libs1.count == 1)
+        #expect(await logins.count == 1)
+
+        // 模拟扫描结束 disconnect() 或切网丢弃旧实例：仅清内存会话，不删钥匙串持久化令牌。
+        await client1.invalidateSession()
+        let client2 = AudiobookshelfServiceClient(
+            sourceID: sourceID, host: "192.168.1.2", port: 13378, useSSL: false, basePath: nil,
+            username: "qa", secret: "pw", authType: .password,
+            transport: transport, sessionPersistence: persistence
+        )
+        let libs2 = try await client2.libraries()
+        #expect(libs2 == libs1)
+        #expect(await logins.count == 1)
+
+        // 模拟播放鉴权失败或显式作废：连同持久化令牌一并清除，下次重新登录。
+        await client2.invalidateSession(purgePersisted: true)
+        let client3 = AudiobookshelfServiceClient(
+            sourceID: sourceID, host: "192.168.1.2", port: 13378, useSSL: false, basePath: nil,
+            username: "qa", secret: "pw", authType: .password,
+            transport: transport, sessionPersistence: persistence
+        )
+        _ = try await client3.libraries()
+        #expect(await logins.count == 2)
+    }
+
     private static func defaults() throws -> (suite: UserDefaults, name: String) {
         let name = "MediaServerDeviceIdentityTests.\(UUID().uuidString)"
         return (try #require(UserDefaults(suiteName: name)), name)

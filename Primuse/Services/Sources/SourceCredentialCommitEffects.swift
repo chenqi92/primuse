@@ -8,6 +8,8 @@ import PrimuseKit
 enum SourceCredentialCommitEffects {
     static func didCommit(sourceID: String) {
         FnConnectGatewayCredentialStore.invalidateSession(forSourceID: sourceID)
+        SourceLoginSessionStore.removePersistedSessions(forSourceID: sourceID)
+        Task { await SourceLoginSessionStore.shared.forgetSource(sourceID) }
         SourceCredentialBundlePusher.shared.schedule(sourceID: sourceID)
         NotificationCenter.default.post(name: .primuseSourceCredentialsDidCommit, object: nil, userInfo: ["sourceID": sourceID])
     }

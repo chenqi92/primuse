@@ -194,7 +194,8 @@ actor AudiobookshelfSource: RefreshingMetadataSongConnector, ServerLibraryListin
                 data: { try await TrustedHTTPTransport.data(for: $0, session: session) },
                 download: { try await TrustedHTTPTransport.download(for: $0, session: session) },
                 restartPatience: AudiobookshelfRequestTransport.usualRestart
-            )
+            ),
+            sessionPersistence: transport == nil ? .localKeychain : .none
         )
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         self.audioCacheDirectory = root

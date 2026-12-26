@@ -88,7 +88,8 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
                     }
                     return try await TrustedHTTPTransport.download(for: request, session: apiSession)
                 }
-            )
+            ),
+            sessionPersistence: transport == nil ? .localKeychain : .none
         )
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         self.audioCacheDirectory = root

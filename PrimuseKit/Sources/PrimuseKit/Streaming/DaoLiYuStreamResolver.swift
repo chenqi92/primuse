@@ -49,7 +49,7 @@ public actor DaoLiYuStreamResolver: StreamResolver {
 
     public func invalidateSession(sourceID: String) async {
         guard let entry = clients.removeValue(forKey: sourceID) else { return }
-        await entry.client.invalidateSession()
+        await entry.client.invalidateSession(purgePersisted: true)
     }
 
     private func client(

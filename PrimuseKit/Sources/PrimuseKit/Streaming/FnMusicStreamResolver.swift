@@ -52,9 +52,9 @@ public actor FnMusicStreamResolver: StreamResolver {
     public func invalidateSession(sourceID: String) async {
         sessionGenerations[sourceID, default: 0] &+= 1
         endpointProviders[sourceID] = nil
-        // 只放下这里拿着的，共用的会话别的实例还在用。
-        if let cached = sessions.removeValue(forKey: sourceID),
-           let holder = sessionHolders.removeValue(forKey: sourceID) {
+        guard let cached = sessions.removeValue(forKey: sourceID) else { return }
+        await sessionStore.invalidate(cached.account, ifCurrent: cached.token)
+        if let holder = sessionHolders.removeValue(forKey: sourceID) {
             await sessionStore.release(cached.account, holder: holder, token: nil)
         }
     }

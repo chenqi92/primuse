@@ -37,7 +37,8 @@ actor SongloftSource: RefreshingMetadataSongConnector, ServerLyricsConnector,
             transport: transport ?? SongloftRequestTransport(
                 data: { try await TrustedHTTPTransport.data(for: $0, session: session) },
                 download: { try await TrustedHTTPTransport.download(for: $0, session: session) }
-            )
+            ),
+            sessionPersistence: transport == nil ? .localKeychain : .none
         )
         audioCacheDirectory = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
             .appendingPathComponent("primuse_audio_cache", isDirectory: true)

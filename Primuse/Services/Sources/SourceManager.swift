@@ -7197,11 +7197,9 @@ extension SourceManager {
             scheduleValidation: scheduleConnectorValidation
         )
         for sourceID in sourceIDs {
-            NotificationCenter.default.post(
-                name: .primuseSourceSecurityScopeWillChange,
-                object: nil,
-                userInfo: ["sourceID": sourceID]
-            )
+            SourceLoginSessionStore.removePersistedSessions(forSourceID: sourceID)
+            Task { await SourceLoginSessionStore.shared.forgetSource(sourceID) }
+            NotificationCenter.default.post(name: .primuseSourceSecurityScopeWillChange, object: nil, userInfo: ["sourceID": sourceID])
             let nextGeneration = (audioCacheScopeGenerationBySourceID[sourceID] ?? 0) &+ 1
             audioCacheScopeGenerationBySourceID[sourceID] = nextGeneration
             validatedAudioCacheSourceIDs.remove(sourceID)

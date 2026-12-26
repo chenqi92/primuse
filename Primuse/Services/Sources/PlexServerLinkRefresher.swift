@@ -1,5 +1,8 @@
 import Foundation
 import PrimuseKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 用 Plex 账号绑定的源，服务器换了公网 IP、换了内网地址，或者好友重新分享后换了专属 token，
 /// 都靠重新问一遍 plex.tv 跟上。启动后、回到前台时各查一次，每个源至少隔半小时。
@@ -28,6 +31,9 @@ final class PlexServerLinkRefresher {
         didScheduleLaunch = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.launchDelay)
+            #if os(iOS) || os(tvOS)
+            guard UIApplication.shared.applicationState != .background else { return }
+            #endif
             await self?.refreshLinkedSources()
         }
     }

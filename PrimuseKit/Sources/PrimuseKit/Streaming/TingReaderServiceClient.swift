@@ -422,36 +422,39 @@ public actor TingReaderServiceClient {
         )
     }
 
-    public init(source: MusicSource, credential: SourceCredential?, transport: TingReaderRequestTransport? = nil) {
+    public init(source: MusicSource, credential: SourceCredential?, transport: TingReaderRequestTransport? = nil,
+                sessionPersistence: SourceLoginSessionStore.Persistence? = nil) {
         let credential = credential ?? SourceCredential()
         self.init(sourceID: source.id, host: source.host ?? "", port: source.port, useSSL: source.useSsl,
                   basePath: source.basePath, username: credential.username ?? source.username ?? "",
-                  password: credential.password ?? credential.token ?? "", transport: transport)
+                  password: credential.password ?? credential.token ?? "",
+                  transport: transport, sessionPersistence: sessionPersistence)
     }
 
     public init(sourceID: String, host: String, port: Int?, useSSL: Bool, basePath: String?,
-                username: String, password: String, transport: TingReaderRequestTransport? = nil) {
+                username: String, password: String, transport: TingReaderRequestTransport? = nil,
+                sessionPersistence: SourceLoginSessionStore.Persistence? = nil) {
         self.sourceID = sourceID
         self.baseURL = TingReaderAPIProtocol.serverBaseURL(host: host, port: port, useSSL: useSSL, basePath: basePath)
         self.username = username
         self.password = password
+        self.sessionPersistence = sessionPersistence ?? (transport == nil ? .localKeychain : .none)
         if let transport {
             self.transport = transport
             self.ownedSession = nil
-            self.sessionPersistence = .none
         } else {
             let session = Self.makeSession()
             self.transport = .urlSession(session)
             self.ownedSession = session
-            self.sessionPersistence = .localKeychain
         }
     }
 
     deinit { ownedSession?.invalidateAndCancel() }
 
-    public func invalidateSession() {
+    public func invalidateSession(purgePersisted: Bool = false) {
         token = nil
-        if let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
+        didAttemptPersistenceLoad = false
+        if purgePersisted, let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
         authTask?.cancel()
         authTask = nil
     }

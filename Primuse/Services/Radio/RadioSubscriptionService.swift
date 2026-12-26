@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import PrimuseKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 首次订阅的结果。
 struct RadioSubscriptionSubscribeResult: Sendable {
@@ -232,6 +235,9 @@ extension RadioSubscriptionService {
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled else { return }
             self.automaticRefreshAllowed = true
+            #if os(iOS) || os(tvOS)
+            guard UIApplication.shared.applicationState != .background else { return }
+            #endif
             self.refreshDueSubscriptions()
         }
     }

@@ -72,7 +72,8 @@ actor DaoLiYuSource: RefreshingMetadataSongConnector, ServerLyricsConnector, Ser
                 data: { try await TrustedHTTPTransport.data(for: $0, session: apiSession) },
                 mediaData: { try await TrustedHTTPTransport.mediaData(for: $0, session: mediaSession) },
                 download: { try await TrustedHTTPTransport.mediaDownload(for: $0, session: mediaSession) }
-            )
+            ),
+            sessionPersistence: transport == nil ? .localKeychain : .none
         )
         let root = FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
         self.audioCacheDirectory = root

@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if os(macOS) && canImport(LocalAuthentication)
+import LocalAuthentication
+#endif
 import Security
 
 /// 同一台设备上，每个音乐源的每套凭据只维持一个登录会话，各功能共用。
@@ -30,6 +33,29 @@ public actor SourceLoginSessionStore {
         public static let defaultKeychainService = "com.welape.yuanyin.login-session.v1"
         public static let localKeychain = localKeychain(service: defaultKeychainService)
 
+        private static func makeKeychainQuery(
+            service: String,
+            account: String,
+            useDataProtection: Bool
+        ) -> [String: Any] {
+            var query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account,
+            ]
+            #if os(macOS)
+            if useDataProtection {
+                query[kSecUseDataProtectionKeychain as String] = true
+            }
+            #if canImport(LocalAuthentication)
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+            #endif
+            #endif
+            return query
+        }
+
         public static func localKeychain(service: String) -> Persistence {
             Persistence(
                 load: { sourceID in
@@ -37,17 +63,36 @@ public actor SourceLoginSessionStore {
                     query[kSecReturnData as String] = true
                     query[kSecMatchLimit as String] = kSecMatchLimitOne
                     var result: AnyObject?
-                    let status = SecItemCopyMatching(query as CFDictionary, &result)
+                    var status = SecItemCopyMatching(query as CFDictionary, &result)
+                    #if os(macOS)
+                    if status == errSecMissingEntitlement {
+                        var fallback = makeKeychainQuery(service: service, account: sourceID, useDataProtection: false)
+                        fallback[kSecReturnData as String] = true
+                        fallback[kSecMatchLimit as String] = kSecMatchLimitOne
+                        status = SecItemCopyMatching(fallback as CFDictionary, &result)
+                    }
+                    #endif
                     return status == errSecSuccess ? (result as? Data) : nil
                 },
                 save: { data, sourceID in
-                    let baseQuery = keychainItem(service: service, sourceID: sourceID)
+                    let protectedQuery = keychainItem(service: service, sourceID: sourceID)
                     guard let data else {
-                        SecItemDelete(baseQuery as CFDictionary)
+                        SecItemDelete(protectedQuery as CFDictionary)
+                        #if os(macOS)
+                        let legacyQuery = makeKeychainQuery(service: service, account: sourceID, useDataProtection: false)
+                        SecItemDelete(legacyQuery as CFDictionary)
+                        #endif
                         return
                     }
                     let update = [kSecValueData as String: data]
-                    let status = SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary)
+                    var baseQuery = protectedQuery
+                    var status = SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary)
+                    #if os(macOS)
+                    if status == errSecMissingEntitlement {
+                        baseQuery = makeKeychainQuery(service: service, account: sourceID, useDataProtection: false)
+                        status = SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary)
+                    }
+                    #endif
                     guard status == errSecItemNotFound else { return }
                     var addQuery = baseQuery
                     addQuery[kSecValueData as String] = data
@@ -59,15 +104,7 @@ public actor SourceLoginSessionStore {
 
         /// Mac 上放进数据保护钥匙串，和 App 其他凭据一样：默认的登录钥匙串会弹系统授权框。
         static func keychainItem(service: String, sourceID: String) -> [String: Any] {
-            var item: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: service,
-                kSecAttrAccount as String: sourceID,
-            ]
-            #if os(macOS)
-            item[kSecUseDataProtectionKeychain as String] = true
-            #endif
-            return item
+            makeKeychainQuery(service: service, account: sourceID, useDataProtection: true)
         }
 
         public func readRecord(for account: Account) -> Session? {

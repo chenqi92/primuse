@@ -49,7 +49,7 @@ public actor TingReaderStreamResolver: StreamResolver {
 
     public func invalidateSession(sourceID: String) async {
         guard let entry = clients.removeValue(forKey: sourceID) else { return }
-        await entry.client.invalidateSession()
+        await entry.client.invalidateSession(purgePersisted: true)
     }
 
     /// 电视端的封面与进度上报共用同一份登录会话。

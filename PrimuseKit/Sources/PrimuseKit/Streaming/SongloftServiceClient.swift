@@ -119,17 +119,18 @@ public actor SongloftServiceClient {
         return catalogDriftObserved
     }
 
-    public init(source: MusicSource, credential: SourceCredential?, transport: SongloftRequestTransport? = nil) {
+    public init(source: MusicSource, credential: SourceCredential?, transport: SongloftRequestTransport? = nil,
+                sessionPersistence: SourceLoginSessionStore.Persistence? = nil) {
         baseURL = SongloftAPIProtocol.serverBaseURL(
             host: source.host ?? "", port: source.port, useSSL: source.useSsl, basePath: source.basePath
         )
         sourceID = source.id
         username = credential?.username ?? source.username ?? ""
         password = credential?.password
+        self.sessionPersistence = sessionPersistence ?? (transport == nil ? .localKeychain : .none)
         if let transport {
             self.transport = transport
             ownedSession = nil
-            sessionPersistence = .none
         } else {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 60
@@ -143,18 +144,18 @@ public actor SongloftServiceClient {
                 download: { try await StreamResolverHTTPTransport.download(for: $0, session: session) }
             )
             ownedSession = session
-            sessionPersistence = .localKeychain
         }
     }
 
     deinit { ownedSession?.invalidateAndCancel() }
 
-    public func invalidateSession() {
+    public func invalidateSession(purgePersisted: Bool = false) {
         sessionGeneration = UUID()
         authTask?.task.cancel()
         authTask = nil
         session = nil
-        if let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
+        didAttemptPersistenceLoad = false
+        if purgePersisted, let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
     }
 
     public func validateConnection() async throws -> Int {

@@ -306,9 +306,10 @@ public actor DaoLiYuServiceClient {
     private let ownedSessions: [URLSession]
     private let sessionPersistence: SourceLoginSessionStore.Persistence
     private var didAttemptPersistenceLoad = false
+    private var suppressPersistenceSync = false
     private var token: String? {
         didSet {
-            guard let account = persistenceAccount else { return }
+            guard !suppressPersistenceSync, let account = persistenceAccount else { return }
             if let token, !token.isEmpty {
                 sessionPersistence.writeRecord(.init(token: token), for: account)
             } else if oldValue != nil {
@@ -328,14 +329,16 @@ public actor DaoLiYuServiceClient {
     public init(
         source: MusicSource,
         credential: SourceCredential?,
-        transport: DaoLiYuRequestTransport? = nil
+        transport: DaoLiYuRequestTransport? = nil,
+        sessionPersistence: SourceLoginSessionStore.Persistence? = nil
     ) {
         let credential = credential ?? SourceCredential()
         self.init(
             sourceID: source.id, host: source.host ?? "", port: source.port,
             useSSL: source.useSsl, basePath: source.basePath,
             username: credential.username ?? source.username ?? "",
-            password: credential.password ?? "", transport: transport
+            password: credential.password ?? "", transport: transport,
+            sessionPersistence: sessionPersistence
         )
     }
 
@@ -347,7 +350,8 @@ public actor DaoLiYuServiceClient {
         basePath: String?,
         username: String,
         password: String,
-        transport: DaoLiYuRequestTransport? = nil
+        transport: DaoLiYuRequestTransport? = nil,
+        sessionPersistence: SourceLoginSessionStore.Persistence? = nil
     ) {
         self.sourceID = sourceID
         self.baseURL = DaoLiYuAPIProtocol.serverBaseURL(
@@ -358,23 +362,30 @@ public actor DaoLiYuServiceClient {
         )
         self.username = username
         self.password = password
+        self.sessionPersistence = sessionPersistence ?? (transport == nil ? .localKeychain : .none)
         if let transport {
             self.transport = transport
             self.ownedSessions = []
-            self.sessionPersistence = .none
         } else {
             let session = Self.makeSession()
             let mediaSession = Self.makeMediaSession(configuration: session.configuration)
             self.transport = .urlSession(session, mediaSession: mediaSession)
             self.ownedSessions = [session, mediaSession]
-            self.sessionPersistence = .localKeychain
         }
     }
 
     deinit { ownedSessions.forEach { $0.invalidateAndCancel() } }
 
-    public func invalidateSession() {
-        token = nil
+    public func invalidateSession(purgePersisted: Bool = false) {
+        didAttemptPersistenceLoad = false
+        if purgePersisted {
+            token = nil
+            if let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
+        } else {
+            suppressPersistenceSync = true
+            token = nil
+            suppressPersistenceSync = false
+        }
     }
 
     public func validateConnection() async throws -> Int {
@@ -730,7 +741,9 @@ public actor DaoLiYuServiceClient {
         if !didAttemptPersistenceLoad {
             didAttemptPersistenceLoad = true
             if let account = persistenceAccount, let saved = sessionPersistence.readRecord(for: account)?.token {
+                suppressPersistenceSync = true
                 token = saved
+                suppressPersistenceSync = false
                 return
             }
         }
