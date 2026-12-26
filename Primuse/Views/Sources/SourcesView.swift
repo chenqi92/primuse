@@ -1014,11 +1014,8 @@ struct SourcesContentView: View {
 
     /// 两行放不下三颗胶囊(窄屏、长间隔、德语俄语):「下载」跟状态一行。状态要占满整行时它自己一行。
     private func stackedSourceCardFooter(
-        _ source: MusicSource,
-        dirs: [String],
-        scanning: ScanService.ScanState?,
-        download: SourceOfflineDownloadEntry,
-        sharesStatusRow: Bool
+        _ source: MusicSource, dirs: [String], scanning: ScanService.ScanState?,
+        download: SourceOfflineDownloadEntry, sharesStatusRow: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
@@ -1039,10 +1036,7 @@ struct SourcesContentView: View {
 
     /// 下载中:进度一直在,停止挨着它。扫描、离线、连不上这些状态排在下面,不盖住进度,也不会让停止看着像在停扫描。
     private func downloadingSourceCardFooter(
-        _ source: MusicSource,
-        dirs: [String],
-        scanning: ScanService.ScanState?,
-        download: SourceOfflineDownloadEntry
+        _ source: MusicSource, dirs: [String], scanning: ScanService.ScanState?, download: SourceOfflineDownloadEntry
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
@@ -1077,22 +1071,16 @@ struct SourcesContentView: View {
     }
 
     private func sourceStatusNeedsFullWidth(_ source: MusicSource, scanning: ScanService.ScanState?) -> Bool {
-        if dynamicTypeSize.isAccessibilitySize || scanning?.isScanning == true || scanning?.pauseAdvice != nil {
-            return true
-        }
-        if scanning?.pickedFilesRemovalCount != nil,
-           let message = scanning?.reconciliationMessage,
-           !message.isEmpty {
-            return true
-        }
+        var isImporting = false
         #if os(iOS)
-        if isManagedLocalImportSource(source),
-           localImport.targetSourceID == source.id,
-           localImportProgress != nil {
-            return true
-        }
+        isImporting = isManagedLocalImportSource(source) && localImport.targetSourceID == source.id && localImportProgress != nil
         #endif
-        return false
+        return SourceCardPresentationPolicy.footerUsesStackedLayout(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize, isScanning: scanning?.isScanning == true,
+            isAppleMusicSyncing: source.type == .appleMusic && isAppleMusicSyncing, isLocalImporting: isImporting,
+            hasFailureMessage: scanning?.failureMessage?.isEmpty == false || scanning?.pauseAdvice != nil,
+            hasReconciliationMessage: scanning?.reconciliationMessage?.isEmpty == false
+        )
     }
 
     @ViewBuilder
@@ -1131,6 +1119,7 @@ struct SourcesContentView: View {
                     ProgressView(value: min(scan.progress, 1.0)).tint(.accentColor)
                 }
                 HStack(spacing: 6) {
+                    if scan.totalCount == 0 { ProgressView().controlSize(.mini) }
                     Text(scan.currentFile.isEmpty ? String(localized: "scan_in_progress") : scan.currentFile)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
@@ -1181,11 +1170,18 @@ struct SourcesContentView: View {
     private func sourceCardIdleStatus(_ source: MusicSource, dirs: [String]) -> some View {
         if source.type == .appleMusic {
             // 设置搜索里搜 "Apple Music" 落到这儿 —— 授权与同步都在这张卡片和它点进去的那一页。
-            Text(sourceCardSummary(source, dirs: dirs))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .settingsAnchor("sources.appleMusic")
+            Group {
+                if isAppleMusicSyncing {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("apple_music_library_syncing").lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                } else {
+                    Text(sourceCardSummary(source, dirs: dirs)).lineLimit(2)
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary).settingsAnchor("sources.appleMusic")
         } else {
             sourceCardImportOrSummary(source, dirs: dirs)
         }
@@ -1297,18 +1293,18 @@ struct SourcesContentView: View {
             ) {
                 openForDirectorySelection(source)
             }
+        } else if scanning?.isScanning == true {
+            sourceFooterButton("pause", systemImage: "pause.fill", prominence: .neutral) {
+                scanService.cancelScan(for: source.id, automaticallyResumes: false)
+            }
         } else {
-            let isScanning = scanning?.isScanning == true
             let isManuallyOffline = sourceManager.isSourceManuallyOffline(source)
             sourceFooterButton(
-                isScanning ? "scanning" : (scanning?.canResume == true ? "resume_scan" : "source_incremental_scan"),
+                scanning?.canResume == true ? "resume_scan" : "source_incremental_scan",
                 systemImage: scanning?.canResume == true ? "arrow.clockwise.circle" : "waveform.badge.magnifyingglass",
                 prominence: .success,
-                isLoading: isScanning,
-                isDisabled: isScanning || !source.isEnabled || isManuallyOffline
-            ) {
-                startSourceScan(source)
-            }
+                isDisabled: !source.isEnabled || isManuallyOffline
+            ) { startSourceScan(source) }
         }
     }
 

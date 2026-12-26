@@ -697,31 +697,26 @@ struct MacSourcesView: View {
 
     private func scanBox(_ scan: ScanService.ScanState) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !scan.currentFile.isEmpty {
-                Text(scan.currentFile)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(PMColor.textFaint)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            Group {
+                if scan.totalCount > 0 { ProgressView(value: min(scan.progress, 1.0)) } else { ProgressView() }
             }
-            if scan.totalCount > 0 {
-                ProgressView(value: min(scan.progress, 1.0)).tint(theme.uiAccentColor)
-            }
+            .progressViewStyle(.linear).controlSize(.small).tint(theme.uiAccentColor)
             HStack(spacing: 6) {
-                if scan.totalCount == 0 {
-                    ProgressView().controlSize(.mini)
+                Text(scan.currentFile.isEmpty ? String(localized: "scanning") : scan.currentFile)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 6)
+                Group {
+                    if scan.totalCount > 0 {
+                        Text(verbatim: "\(scan.scannedCount)/\(scan.totalCount)")
+                    } else if scan.addedCount > 0 || scan.scannedCount == 0 {
+                        Text(String(format: String(localized: "new_songs_added"), scan.addedCount))
+                    } else {
+                        Text(verbatim: scan.scannedCount.formatted())
+                    }
                 }
-                Text("scanning")
-                Spacer()
-                if scan.totalCount > 0 {
-                    Text(verbatim: "\(scan.scannedCount)/\(scan.totalCount)").monospacedDigit()
-                } else {
-                    Text(String(format: String(localized: "new_songs_added"), scan.addedCount))
-                        .monospacedDigit()
-                }
+                .monospacedDigit()
             }
-            .font(.system(size: 10.5))
-            .foregroundStyle(PMColor.textMuted)
+            .font(.system(size: 10.5)).foregroundStyle(PMColor.textMuted)
         }
         .padding(10)
         .background(PMColor.bgDeep.opacity(0.5), in: .rect(cornerRadius: 9))

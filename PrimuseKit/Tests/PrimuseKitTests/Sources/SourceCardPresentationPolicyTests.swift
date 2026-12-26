@@ -125,4 +125,16 @@ struct SourceCardPresentationPolicyTests {
         #expect(SourceCardPresentationPolicy.compactAddress(for: nav, displayedRoute: nil) == "music.example.com")
         #expect(SourceCardPresentationPolicy.compactAddress(for: source("local", .local, host: "/Music"), displayedRoute: nil) == nil)
     }
+
+    @Test("Active progress and multi-line notices pin the card footer to full-width stacked layout")
+    func footerStackedLayoutPolicy() {
+        #expect(!SourceCardPresentationPolicy.footerUsesStackedLayout())
+        #expect(SourceCardPresentationPolicy.footerUsesStackedLayout(isAccessibilitySize: true))
+        #expect(SourceCardPresentationPolicy.footerUsesStackedLayout(isScanning: true))
+        #expect(SourceCardPresentationPolicy.footerUsesStackedLayout(isAppleMusicSyncing: true))
+        #expect(SourceCardPresentationPolicy.footerUsesStackedLayout(isSourceCaching: true))
+        #expect(SourceCardPresentationPolicy.footerUsesStackedLayout(isLocalImporting: true))
+        #expect(SourceCardPresentationPolicy.footerUsesStackedLayout(hasFailureMessage: true))
+        #expect(SourceCardPresentationPolicy.footerUsesStackedLayout(hasReconciliationMessage: true))
+    }
 }

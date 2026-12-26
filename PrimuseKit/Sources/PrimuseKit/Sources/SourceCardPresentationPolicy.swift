@@ -136,4 +136,25 @@ public enum SourceCardPresentationPolicy {
         }
         return cleaned.isEmpty ? nil : cleaned
     }
+
+    /// 源卡片底部何时固定采用「上方全宽状态/进度 + 下方右对齐按钮」的双行堆叠布局。
+    /// 任何进行中的扫描、资料库同步、整源缓存、本地导入，以及多行报错/对账提示或无障碍大字号，
+    /// 均固定走全宽双行布局，避免随文件名或提示语长短在「按钮左侧半宽」与「按钮上方全宽」之间跳变。
+    public static func footerUsesStackedLayout(
+        isAccessibilitySize: Bool = false,
+        isScanning: Bool = false,
+        isAppleMusicSyncing: Bool = false,
+        isSourceCaching: Bool = false,
+        isLocalImporting: Bool = false,
+        hasFailureMessage: Bool = false,
+        hasReconciliationMessage: Bool = false
+    ) -> Bool {
+        isAccessibilitySize
+            || isScanning
+            || isAppleMusicSyncing
+            || isSourceCaching
+            || isLocalImporting
+            || hasFailureMessage
+            || hasReconciliationMessage
+    }
 }
