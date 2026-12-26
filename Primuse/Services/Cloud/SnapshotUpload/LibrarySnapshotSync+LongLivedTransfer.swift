@@ -285,8 +285,13 @@ final class AutomaticTransferWatch: Sendable {
         }
     }
 
-    /// 占着位等结果,最多等 `timeout`(nil:一直等)。到点没结果就让出位置(之后的结果由 `automaticTransferDidFinish` 处理),返回 nil。
+    /// 占着位等结果,最多等 `timeout`(nil:一直等直到任务取消)。到点或取消就让出位置
+    /// (之后的结果由 `automaticTransferDidFinish` 处理),返回 nil。
     func wait(_ operationID: String, timeout: Duration?) async -> LongLivedUploadSaveOutcome? {
+        if Task.isCancelled {
+            release(operationID)
+            return nil
+        }
         let early = state.withLock { state -> LongLivedUploadSaveOutcome?? in
             guard let slot = state.slots[operationID] else { return .some(nil) }
             if let outcome = slot {
@@ -303,17 +308,27 @@ final class AutomaticTransferWatch: Sendable {
             }
         }
         defer { timer?.cancel() }
-        return await withCheckedContinuation { continuation in
-            let resumeNow = state.withLock { state -> LongLivedUploadSaveOutcome?? in
-                guard let slot = state.slots[operationID] else { return .some(nil) }
-                if let outcome = slot {
-                    state.slots[operationID] = nil
-                    return .some(outcome)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let resumeNow = state.withLock { state -> LongLivedUploadSaveOutcome?? in
+                    if Task.isCancelled {
+                        if case .some(.none) = state.slots[operationID] {
+                            state.slots[operationID] = nil
+                        }
+                        return .some(nil)
+                    }
+                    guard let slot = state.slots[operationID] else { return .some(nil) }
+                    if let outcome = slot {
+                        state.slots[operationID] = nil
+                        return .some(outcome)
+                    }
+                    state.waiters[operationID] = continuation
+                    return nil
                 }
-                state.waiters[operationID] = continuation
-                return nil
+                if let resumeNow { continuation.resume(returning: resumeNow) }
             }
-            if let resumeNow { continuation.resume(returning: resumeNow) }
+        } onCancel: { [weak self] in
+            self?.release(operationID)
         }
     }
 
@@ -464,10 +479,29 @@ extension LibrarySnapshotSync {
         return await finishTransfer(record, outcome: outcome, info: libInfo)
     }
 
-    /// 剩下的后台时间里等结果最多等多久:不限时一直等;估得完(或者没量过,试一次)等到截止前一秒;估不完不等。
+    /// Cap wait time even when `budget == .unlimited` so a stalled long-lived
+    /// CloudKit operation hands over cleanly to `automaticTransferDidFinish`
+    /// instead of pinning `fullUploadSingleFlight` indefinitely.
+    static let defaultUnlimitedTransferWaitCap: Duration = .seconds(90)
+
+    #if DEBUG
+    nonisolated(unsafe) static var unlimitedTransferWaitCapForTesting: Duration?
+    #endif
+
+    private static var effectiveUnlimitedTransferWaitCap: Duration {
+        #if DEBUG
+        if let override = unlimitedTransferWaitCapForTesting { return override }
+        #endif
+        return defaultUnlimitedTransferWaitCap
+    }
+
+    /// 剩下的后台时间里等结果最多等多久:不限时也设有限上限(超时交给 `automaticTransferDidFinish`);
+    /// 估得完(或者没量过,试一次)等到截止前一秒;估不完不等。
     private func transferWaitTimeout(bytes: Int) -> Duration? {
         let attempt = automaticAttempt.withLock { $0 }
-        guard !attempt.joinedByExplicit, let left = attempt.budget.leftMilliseconds() else { return nil }
+        guard !attempt.joinedByExplicit, let left = attempt.budget.leftMilliseconds() else {
+            return Self.effectiveUnlimitedTransferWaitCap
+        }
         let estimate = automaticUploadTimings.transferEstimate(bytes: bytes).map { $0 + 2_000 }
         switch AutomaticUploadTimeBudget.verdict(estimate: estimate, left: left) {
         case .go:

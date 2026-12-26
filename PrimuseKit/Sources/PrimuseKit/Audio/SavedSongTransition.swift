@@ -181,7 +181,7 @@ public enum SavedSongTransitionPolicy {
     /// 删除记录留这么久,好让删除传到别的设备。
     public static let tombstoneLifetime: TimeInterval = 120 * 24 * 60 * 60
     /// 键值存储所有键加起来只有 1 MB;这一份上传时超过预算就先裁最旧的,本机那份不裁。
-    public static let uploadByteBudget = 128 * 1024
+    public static let uploadByteBudget = 112 * 1024
     /// 别的设备上同一个文件的长度差这么多以内算同一首。
     public static var durationMatchTolerance: TimeInterval { SongPlaybackRangeSyncPolicy.durationMatchTolerance }
 

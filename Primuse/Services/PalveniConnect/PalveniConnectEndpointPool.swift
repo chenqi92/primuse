@@ -44,6 +44,7 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
     private var client: ConnectClient?
     private var controlURL: String?
     private var generation: UInt64 = 0
+    private var warmUpEpoch: UInt64 = 0
     private var endpoints: [Key: ServiceEndpoint] = [:]
     private var warmedUp: Set<Key> = []
     private var opening: [Key: Task<ServiceEndpoint, any Error>] = [:]
@@ -70,6 +71,7 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
     /// 换上(或拿掉)登录好的客户端。旧的端点都停掉,正在开的作废。
     func attach(client: ConnectClient?, controlURL: String?, onUnauthorized: (@Sendable () -> Void)?) {
         generation &+= 1
+        warmUpEpoch &+= 1
         for task in opening.values { task.cancel() }
         for task in warming.values { task.cancel() }
         let retired = Array(endpoints.values)
@@ -107,8 +109,14 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         pathMonitor = monitor
     }
 
-    /// 网络换了(回到前台时也调一次):开着的隧道重新找直连、换中转。
+    /// 网络换了(回到前台时也调一次):作废旧网络的预热与 warmUp 状态,开着的隧道重新找直连、换中转。
     func networkChanged() async {
+        warmUpEpoch &+= 1
+        for task in warming.values { task.cancel() }
+        warming.removeAll()
+        warmedUp.removeAll()
+        prewarmTask?.cancel()
+        prewarmTask = nil
         guard let client else { return }
         await client.networkChanged()
     }
@@ -196,6 +204,10 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
     /// 关掉所有隧道并停掉空闲的本机回环监听:iOS / tvOS 随后挂起进程时内核会 `sodefunct` 监听 socket,
     /// 提前停掉让下一次唤醒绑定全新的回环端口,不会撞上僵尸监听。
     func closeTunnels() async {
+        generation &+= 1
+        warmUpEpoch &+= 1
+        prewarmTask?.cancel()
+        prewarmTask = nil
         for task in opening.values { task.cancel() }
         for task in warming.values { task.cancel() }
         let retired = Array(endpoints.values)
@@ -221,20 +233,24 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         do {
             endpoint = try await task.value
         } catch {
-            if self.generation == generation { opening[key] = nil }
+            if self.generation == generation, opening[key] == task { opening[key] = nil }
             throw translated(error)
         }
         guard self.generation == generation else {
             endpoint.stop()
             throw PalveniConnectRouteError.notSignedIn
         }
-        opening[key] = nil
-        if let existing = endpoints[key] { return existing }
+        if opening[key] == task { opening[key] = nil }
+        if let existing = endpoints[key] {
+            if existing !== endpoint { endpoint.stop() }
+            return existing
+        }
         endpoints[key] = endpoint
         return endpoint
     }
 
     private func warmUp(_ endpoint: ServiceEndpoint, key: Key, generation: UInt64) async throws {
+        let epoch = self.warmUpEpoch
         let task: Task<Void, any Error>
         if let pending = warming[key] {
             task = pending
@@ -245,8 +261,8 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         do {
             try await task.value
         } catch {
-            if self.generation == generation {
-                warming[key] = nil
+            if self.generation == generation, self.warmUpEpoch == epoch {
+                if warming[key] == task { warming[key] = nil }
                 warmedUp.remove(key)
                 if Self.isDirectPathRefusal(error) {
                     directPaths.recordFailure(nodeID: key.nodeID, network: lastPathSignature, now: Date())
@@ -255,8 +271,10 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
             throw translated(error)
         }
         guard self.generation == generation else { throw PalveniConnectRouteError.notSignedIn }
-        warming[key] = nil
-        warmedUp.insert(key)
+        if self.warmUpEpoch == epoch {
+            if warming[key] == task { warming[key] = nil }
+            warmedUp.insert(key)
+        }
     }
 
     func observeNetworkPath(_ fingerprint: SourceNetworkPathFingerprint) async {
@@ -301,9 +319,6 @@ actor PalveniConnectEndpointPool: PalveniConnectPortProvider, PalveniConnectDiag
         lastPathSignature = signature
         directPaths.networkChanged(to: signature)
         if let previous, previous != signature {
-            for task in warming.values { task.cancel() }
-            warming.removeAll()
-            warmedUp.removeAll()
             await networkChanged()
             prewarmIfUseful()
             return

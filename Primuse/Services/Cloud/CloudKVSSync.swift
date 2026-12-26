@@ -14,124 +14,6 @@ protocol CloudKeyValueStore: AnyObject {
 
 extension NSUbiquitousKeyValueStore: CloudKeyValueStore {}
 
-private final class CloudKeyValueMemoryStore: CloudKeyValueStore {
-    var dictionaryRepresentation: [String: Any] = [:]
-    func object(forKey key: String) -> Any? { dictionaryRepresentation[key] }
-    func set(_ value: Any?, forKey key: String) { dictionaryRepresentation[key] = value }
-    func removeObject(forKey key: String) { dictionaryRepresentation.removeValue(forKey: key) }
-    func double(forKey key: String) -> Double { (dictionaryRepresentation[key] as? NSNumber)?.doubleValue ?? 0 }
-    func string(forKey key: String) -> String? { dictionaryRepresentation[key] as? String }
-    @discardableResult func synchronize() -> Bool { true }
-}
-
-/// 通知可能早于 actor 处理到达，先使旧账号／初次下载前排队的写入失效。
-private final class CloudKVSAccountEpoch: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    func current() -> Int { lock.withLock { value } }
-    func advance() -> Int { lock.withLock { value += 1; return value } }
-}
-
-/// 启动时复制初始镜像后，系统 KVS 的后续访问集中在这个 actor。
-/// 不跨隔离域传递 non-Sendable 系统对象，只传属性列表 Data。
-private actor CloudKeyValueStoreIO {
-    typealias Policy = CloudKVSReconciliationPolicy
-    struct Snapshot: Sendable {
-        let data: Data
-        let epoch: Int
-    }
-
-    private let makeStore: @Sendable () -> any CloudKeyValueStore
-    private let notify: @Sendable (Snapshot, [String], Policy.ExternalChangeReason) async -> Void
-    private var store: (any CloudKeyValueStore)?
-    private let epoch = CloudKVSAccountEpoch()
-    private nonisolated(unsafe) var observerToken: NSObjectProtocol?
-
-    init(
-        makeStore: @escaping @Sendable () -> any CloudKeyValueStore,
-        notify: @escaping @Sendable (Snapshot, [String], Policy.ExternalChangeReason) async -> Void
-    ) {
-        self.makeStore = makeStore
-        self.notify = notify
-    }
-
-    deinit {
-        if let observerToken { NotificationCenter.default.removeObserver(observerToken) }
-    }
-
-    private func storage() -> any CloudKeyValueStore {
-        if let store { return store }
-        let store = makeStore()
-        self.store = store
-        return store
-    }
-
-    func start() throws -> Snapshot {
-        let store = storage()
-        observerToken = NotificationCenter.default.addObserver(
-            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
-            object: store, queue: nil
-        ) { [weak self, epoch] note in
-            let keys = note.userInfo?[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String] ?? []
-            let reason = Policy.ExternalChangeReason(
-                rawChangeReason: note.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
-            )
-            if Policy.appliesRemoteUnconditionally(reason) { _ = epoch.advance() }
-            Task { await self?.didChange(keys: keys, reason: reason) }
-        }
-        store.synchronize()
-        return try snapshot()
-    }
-
-    func snapshot() throws -> Snapshot {
-        let snapshotEpoch = epoch.current()
-        return Snapshot(
-            data: try PropertyListSerialization.data(
-                fromPropertyList: storage().dictionaryRepresentation, format: .binary, options: 0
-            ),
-            epoch: snapshotEpoch
-        )
-    }
-
-    private func didChange(keys: [String], reason: Policy.ExternalChangeReason) async {
-        guard let snapshot = try? snapshot() else { return }
-        await notify(snapshot, keys, reason)
-    }
-
-    func write(key: String, data: Data?, version: Policy.Version, expectedEpoch: Int) throws -> Snapshot {
-        guard expectedEpoch == epoch.current() else { return try snapshot() }
-        let store = storage()
-        let remote = Policy.Version(
-            revision: store.double(forKey: key + "__updatedAt"),
-            writer: store.string(forKey: key + "__writerID") ?? ""
-        )
-        // 排队期间另一个设备可能已经写了更新值，不能用旧快照把它覆盖。
-        guard !Policy.isNewer(remote, than: version) else { return try snapshot() }
-        let value: Any?
-        if let data {
-            let values = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [Any]
-            value = values?.first
-        } else {
-            value = nil
-        }
-        if remote == version {
-            let existing = store.object(forKey: key)
-            if existing == nil && value == nil { return try snapshot() }
-            if let existing = existing as? NSObject, let value, existing.isEqual(value) { return try snapshot() }
-        }
-        if let value {
-            store.set(value, forKey: key)
-        } else {
-            store.removeObject(forKey: key)
-        }
-        guard expectedEpoch == epoch.current() else { return try snapshot() }
-        store.set(version.revision, forKey: key + "__updatedAt")
-        guard expectedEpoch == epoch.current() else { return try snapshot() }
-        store.set(version.writer, forKey: key + "__writerID")
-        return try snapshot()
-    }
-}
-
 /// Mirrors a curated set of UserDefaults entries into NSUbiquitousKeyValueStore so they
 /// roam across the user's iCloud-signed-in devices.
 ///
@@ -177,15 +59,20 @@ final class CloudKVSSync {
     /// names the key that changed.
     static let externalChangeNotification = Notification.Name("primuse.cloudkvs.externalChange")
 
-    private let kvs: (any CloudKeyValueStore)?
+    let kvs: (any CloudKeyValueStore)?
     private let defaults: UserDefaults
-    private var registrations: [String: () -> Void] = [:]
+    var registrations: [String: () -> Void] = [:]
+    var quotaTrimmers: [String: @MainActor () -> Void] = [:]
+    var lastQuotaViolationAt: Date?
+    var quotaViolationCount = 0
     private(set) var isApplyingOfflineSnapshot = false
     /// 由登记方自己合并的键（见 `registerMerging`）。
     private var mergingKeys: Set<String> = []
     private var systemIO: CloudKeyValueStoreIO?
     private var initialReadTask: Task<Void, Never>?
     private var pendingWriteTasks: [UUID: Task<Void, Never>] = [:]
+    /// Per-key FIFO tail so rapid edits to the same key commit to `systemIO` in order.
+    private var lastWriteTaskByKey: [String: (id: UUID, task: Task<Void, Never>)] = [:]
     private var systemEpoch = 0
     // Set on the main thread via the observer block; read only in deinit, where
     // strict concurrency rules don't allow touching MainActor state, so mark
@@ -506,23 +393,32 @@ final class CloudKVSSync {
         // Order matters: a Bool stored in UserDefaults round-trips as an NSNumber
         // whose Swift bridging satisfies both `is Bool` and `is Double` — Bool
         // detection via CFBoolean has to come first.
+        let outgoingValue: Any?
         if let data = defaults.data(forKey: key) {
-            kvs.set(data, forKey: key)
+            outgoingValue = data
         } else if let array = defaults.stringArray(forKey: key) {
-            kvs.set(array, forKey: key)
+            outgoingValue = array
         } else if let raw = defaults.object(forKey: key) {
             // 类型判定必须在 string(forKey:) 之前: 后者会把 NSNumber(Double/Int)
             // 也字符串化(如 "1.2")提前吞掉, 数值就被当成 String 推到 KVS。
             // Bool 经 CFBoolean 先于 NSNumber 判定。
             if CFGetTypeID(raw as CFTypeRef) == CFBooleanGetTypeID() {
-                kvs.set(defaults.bool(forKey: key), forKey: key)
+                outgoingValue = defaults.bool(forKey: key)
             } else if raw is NSNumber {
-                kvs.set(defaults.double(forKey: key), forKey: key)
+                outgoingValue = defaults.double(forKey: key)
             } else if let s = raw as? String {
-                kvs.set(s, forKey: key)
+                outgoingValue = s
             } else {
-                kvs.set(raw, forKey: key)
+                outgoingValue = raw
             }
+        } else {
+            outgoingValue = nil
+        }
+        guard ensureBudgetForWrite(key: key, incomingValue: outgoingValue, in: kvs) else {
+            return
+        }
+        if let outgoingValue {
+            kvs.set(outgoingValue, forKey: key)
         } else {
             // 本机删掉了这个键(比如清空最近搜索), 云端也删。
             kvs.removeObject(forKey: key)
@@ -539,21 +435,47 @@ final class CloudKVSSync {
         }
         let expectedEpoch = systemEpoch
         let taskID = UUID()
+        let previousForKey = lastWriteTaskByKey[key]?.task
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.pendingWriteTasks.removeValue(forKey: taskID)
+                if self.lastWriteTaskByKey[key]?.id == taskID {
+                    self.lastWriteTaskByKey.removeValue(forKey: key)
+                }
+            }
+            await previousForKey?.value
+            await self.initialReadTask?.value
+            // If superseded by a newer local edit, disabled, or epoch shifted,
+            // exit cleanly without pulling a stale snapshot into `mirror`.
+            guard self.isEnabled,
+                  expectedEpoch == self.systemEpoch,
+                  self.localVersion(for: key) == version else { return }
+            do {
+                switch try await io.write(key: key, data: valueData, version: version, expectedEpoch: expectedEpoch) {
+                case .written, .staleEpoch:
+                    break
+                case .rejectedByNewerRemote(let snapshot):
+                    self.receiveSystemSnapshot(snapshot, changedKeys: [key], reason: .serverChange)
+                }
+            } catch {
+                plog("⚠️ CloudKVS queued write failed: \(error.localizedDescription)")
+            }
+        }
+        pendingWriteTasks[taskID] = task
+        lastWriteTaskByKey[key] = (id: taskID, task: task)
+    }
+
+    func enqueueSystemKeyRemovals(_ keys: [String]) {
+        guard let io = systemIO, !keys.isEmpty else { return }
+        let expectedEpoch = systemEpoch
+        let taskID = UUID()
         pendingWriteTasks[taskID] = Task { [weak self] in
             guard let self else { return }
             defer { self.pendingWriteTasks.removeValue(forKey: taskID) }
             await self.initialReadTask?.value
-            do {
-                let snapshot: CloudKeyValueStoreIO.Snapshot
-                if self.isEnabled, expectedEpoch == self.systemEpoch, self.localVersion(for: key) == version {
-                    snapshot = try await io.write(key: key, data: valueData, version: version, expectedEpoch: expectedEpoch)
-                } else {
-                    snapshot = try await io.snapshot()
-                }
-                self.receiveSystemSnapshot(snapshot, changedKeys: [key], reason: .serverChange)
-            } catch {
-                plog("⚠️ CloudKVS queued write failed: \(error.localizedDescription)")
-            }
+            guard expectedEpoch == self.systemEpoch else { return }
+            await io.removeKeys(keys, expectedEpoch: expectedEpoch)
         }
     }
 
@@ -603,7 +525,7 @@ final class CloudKVSSync {
             for key in registrations.keys { clearLocalVersion(for: key) }
         }
         guard Policy.carriesRemoteValues(reason) else {
-            plog("⚠️ CloudKVS quota violation: local write rejected for \(changedKeys.count) key(s)")
+            handleQuotaViolation(rejectedKeys: changedKeys)
             return
         }
         guard isEnabled else { return }

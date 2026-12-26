@@ -59,6 +59,9 @@ struct TVCloudAuthorizationSheet: View {
                         Text(verbatim: link.endpoint.displayPairCode)
                             .font(.system(size: 34, weight: .bold, design: .monospaced))
                             .accessibilityLabel(Text(verbatim: link.endpoint.pairCode.map(String.init).joined(separator: " ")))
+                        Text(verbatim: "\(link.endpoint.host):\(link.endpoint.port)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 14)
                     .frame(maxWidth: .infinity)
@@ -269,9 +272,23 @@ struct TVCloudAuthorizationSheet: View {
 
     private func send(_ payload: LANCloudAuthorizationPayload) async {
         phase = .sending
+        let sequence: String?
+        let aad: Data?
+        if link.endpoint.supportsAuthenticatedTransfer {
+            let seq = UUID().uuidString.lowercased()
+            sequence = seq
+            aad = LANSyncRequestAuthentication.associatedData(
+                path: LANCloudAuthorizationLink.requestPath,
+                sequence: seq
+            )
+        } else {
+            sequence = nil
+            aad = nil
+        }
         guard let url = link.requestURL,
               let body = try? payload.jsonData(),
-              let sealed = LANSyncCrypto.seal(body, key: link.endpoint.key) else {
+              let sealed = (aad.map { LANSyncCrypto.seal(body, key: link.endpoint.key, authenticating: $0) }
+                            ?? LANSyncCrypto.seal(body, key: link.endpoint.key)) else {
             phase = .failed(String(localized: "tv_cloud_auth_failed_tv"))
             return
         }
@@ -279,6 +296,9 @@ struct TVCloudAuthorizationSheet: View {
         request.httpMethod = "POST"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue(link.endpoint.pairCode, forHTTPHeaderField: "X-Primuse-Pair-Code")
+        if let sequence {
+            request.setValue(sequence, forHTTPHeaderField: LANSyncRequestAuthentication.sequenceHeaderName)
+        }
         request.timeoutInterval = 30
         do {
             let (_, response) = try await URLSession.shared.upload(for: request, from: sealed)

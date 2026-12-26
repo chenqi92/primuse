@@ -44,9 +44,38 @@ extension TVStore {
 
     static let installedCredentialSnapshotTagKey = "tv.installedCredentialSnapshotTag"
     static let lastLANCredentialInstallKey = "tv.lastLANCredentialInstallAt"
+    static let credentialRelayProvenanceKey = "tv.credentialRelay.source"
 
+    /// Only blocks older cloud credentials while this TV actually holds a local
+    /// credential bundle (preventing a stale UserDefaults timestamp from locking
+    /// out cloud recovery after a tvOS Caches/Keychain wipe).
     var lastLANCredentialInstallAt: Date? {
-        defaults.object(forKey: Self.lastLANCredentialInstallKey) as? Date
+        guard credentialBundle != nil || TVCredentialStore.loadPairedBundle() != nil else { return nil }
+        return defaults.object(forKey: Self.lastLANCredentialInstallKey) as? Date
+    }
+
+    private func resolvedRelay(
+        current: RelayEndpoint?,
+        incoming: RelayEndpoint?,
+        fromCloud: Bool
+    ) -> RelayEndpoint? {
+        if let incoming { return incoming }
+        let incomingSource = fromCloud ? "cloud" : "paired"
+        let currentSource = defaults.string(forKey: Self.credentialRelayProvenanceKey)
+        if currentSource == nil || currentSource == incomingSource {
+            return nil
+        }
+        // Preserve a LAN-paired iPhone relay when a cloud snapshot from Mac arrives with relay == nil.
+        return current
+    }
+
+    private func recordRelayProvenance(incomingRelay: RelayEndpoint?, fromCloud: Bool) {
+        let source = fromCloud ? "cloud" : "paired"
+        if incomingRelay != nil {
+            defaults.set(source, forKey: Self.credentialRelayProvenanceKey)
+        } else if defaults.string(forKey: Self.credentialRelayProvenanceKey) == source {
+            defaults.removeObject(forKey: Self.credentialRelayProvenanceKey)
+        }
     }
 
     struct StagedCredentials {
@@ -60,7 +89,7 @@ extension TVStore {
         let oldScope = Set(defaults.stringArray(forKey: key) ?? [])
         var baseline = credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
         for id in oldScope where incoming.entries[id] == nil { baseline.entries.removeValue(forKey: id) }
-        baseline.relay = incoming.relay
+        baseline.relay = resolvedRelay(current: baseline.relay, incoming: incoming.relay, fromCloud: fromCloud)
         for (id, entry) in incoming.entries { baseline.entries[id] = entry }
         guard let reference = TVCredentialStore.stagePairedBundle(baseline) else { return nil }
         return StagedCredentials(reference: reference, bundle: baseline)
@@ -73,10 +102,12 @@ extension TVStore {
         fromCloud: Bool
     ) {
         let previous = credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
+        TVCredentialStore.persistActivePairedBundleReference(staged.reference)
         if let previousReference {
             TVCredentialStore.discardInactiveStagedBundle(reference: previousReference)
         }
         credentialBundle = staged.bundle
+        recordRelayProvenance(incomingRelay: incoming.relay, fromCloud: fromCloud)
         defaults.set(
             Array(incoming.entries.keys),
             forKey: fromCloud ? "tv.credentialSources.cloud" : "tv.credentialSources.paired"
@@ -95,7 +126,8 @@ extension TVStore {
     }
 
     /// 凭据包落地(扫码直传或云端同步)后对齐本机钥匙串与播放会话:
-    /// - 扫码直传是用户显式把手机上的源登录推给电视,释放该源的旧自有链归属并更新 OAuth 钥匙串项;
+    /// - 扫码直传是用户显式把手机上的源登录推给电视,释放该源的旧自有链归属并更新本机非同步 OAuth 钥匙串项
+    ///   (绝不写成 synchronizable 泄露进另一 Apple ID);
     /// - 云端凭据包在不属于电视自有链时同样跟上钥匙串,避免 `CloudTokenManager` 继续读出过期旧令牌;
     /// - 清掉已变更源的失败标记并作废解析器缓存会话。
     func reconcileInstalledCredentials(
@@ -110,21 +142,25 @@ extension TVStore {
             if !fromCloud, CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
                 CloudCredentialOwnership.setOwnsChain(false, sourceID: sourceID)
             }
-            if changed, !CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+            let source = sourcesStore.source(id: sourceID)
+            let isOAuthSource = source?.type.requiresOAuth
+                ?? (entry.refreshToken?.isEmpty == false || entry.clientID?.isEmpty == false)
+            if changed, isOAuthSource, !CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
                 let useSynchronizable = fromCloud
-                    ? (CloudSyncChannel.usesSynchronizableKeychain(defaults: defaults)
-                        || TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID))
-                    : TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID)
+                    && CloudSyncChannel.usesSynchronizableKeychain(defaults: defaults)
+                    && !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID)
                 TVCredentialStore.syncIncomingOAuthCredential(
                     sourceID: sourceID,
+                    sourceType: source?.type,
                     entry: entry,
-                    synchronizable: useSynchronizable
+                    synchronizable: useSynchronizable,
+                    transferred: !fromCloud
                 )
             }
             guard changed else { continue }
             _ = sourceAuthenticationFailures.remove(sourceID)
             MetadataAssetStore.shared.revalidateArtwork(sourceID: sourceID)
-            if let source = sourcesStore.source(id: sourceID) {
+            if let source {
                 Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
             }
         }
@@ -200,20 +236,21 @@ extension TVStore {
         let hasSnapshot = sourcesStore.hasCompleteSnapshot
         let activeSourceIDs = hasSnapshot ? activeCredentialSourceIDs : Set(incoming.entries.keys)
         let previous = credentialBundle ?? TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
+        let fromCloud = !persistAsPaired
         let provenanceKey = persistAsPaired ? "tv.credentialSources.paired" : "tv.credentialSources.cloud"
         let oldScope = Set(defaults.stringArray(forKey: provenanceKey) ?? [])
         var baseline = previous
         for sourceID in oldScope where incoming.entries[sourceID] == nil {
             baseline.entries.removeValue(forKey: sourceID)
         }
-        baseline.relay = incoming.relay
+        baseline.relay = resolvedRelay(current: baseline.relay, incoming: incoming.relay, fromCloud: fromCloud)
         var persisted = true
         if persistAsPaired || persistCloudCopy {
             var stored = TVCredentialStore.loadPairedBundle() ?? CredentialBundle()
             for sourceID in oldScope where incoming.entries[sourceID] == nil {
                 stored.entries.removeValue(forKey: sourceID)
             }
-            stored.relay = incoming.relay
+            stored.relay = resolvedRelay(current: stored.relay, incoming: incoming.relay, fromCloud: fromCloud)
             let updatedStored = hasSnapshot
                 ? CredentialBundlePolicy.merging(current: stored, incoming: incoming, activeSourceIDs: activeSourceIDs)
                 : CredentialBundlePolicy.merging(
@@ -233,24 +270,31 @@ extension TVStore {
             )
         let didChange = merged != previous
         credentialBundle = merged
+        recordRelayProvenance(incomingRelay: incoming.relay, fromCloud: fromCloud)
         defaults.set(Array(incoming.entries.keys), forKey: provenanceKey)
         scanner.invalidateFnMusicClients()
         var clearedFailure = false
         for (sourceID, entry) in merged.entries where previous.entries[sourceID] != entry {
-            if !CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
-                let useSynchronizable = CloudSyncChannel.usesSynchronizableKeychain(defaults: defaults)
-                    || TVCredentialStore.hasSynchronizableOAuthCredential(sourceID: sourceID)
+            let source = sourcesStore.source(id: sourceID)
+            let isOAuthSource = source?.type.requiresOAuth
+                ?? (entry.refreshToken?.isEmpty == false || entry.clientID?.isEmpty == false)
+            if isOAuthSource, !CloudCredentialOwnership.ownsChain(sourceID: sourceID) {
+                let useSynchronizable = fromCloud
+                    && CloudSyncChannel.usesSynchronizableKeychain(defaults: defaults)
+                    && !SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID)
                 TVCredentialStore.syncIncomingOAuthCredential(
                     sourceID: sourceID,
+                    sourceType: source?.type,
                     entry: entry,
-                    synchronizable: useSynchronizable
+                    synchronizable: useSynchronizable,
+                    transferred: !fromCloud
                 )
             }
             if sourceAuthenticationFailures.remove(sourceID) != nil {
                 clearedFailure = true
             }
             MetadataAssetStore.shared.revalidateArtwork(sourceID: sourceID)
-            guard let source = sourcesStore.source(id: sourceID) else { continue }
+            guard let source else { continue }
             Task { await StreamResolverRegistry.shared.invalidateSession(for: source) }
         }
         if didChange || clearedFailure {

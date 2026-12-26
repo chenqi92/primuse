@@ -904,6 +904,24 @@ final class CloudKVSSyncTests: XCTestCase {
         XCTAssertEqual(sync.catchUp().pushed, 1)
         XCTAssertEqual(store.object(forKey: "plain_setting") as? String, "offline-edit")
     }
+
+    func testQuotaRecoveryPrunesOnlyExplicitRetiredKeysAndPreservesUnregisteredKeys() {
+        sync.register(key: key) {}
+        store.set(Data(repeating: 0x11, count: 920_000), forKey: key)
+        store.set("https://old.example", forKey: PlayerAppearancePreferences.motionArtworkServiceEndpointKey)
+        store.set(10.0, forKey: "\(PlayerAppearancePreferences.motionArtworkServiceEndpointKey)__updatedAt")
+        store.set(Data("favorites".utf8), forKey: CloudKVSKey.favoriteCollection)
+        store.set("radio-subs", forKey: CloudKVSKey.radioSubscriptions)
+        store.set("future-val", forKey: "primuse_future_version_key_v9")
+
+        sync.handleExternalChange(changedKeys: [key], reason: .quotaViolation)
+
+        XCTAssertNil(store.object(forKey: PlayerAppearancePreferences.motionArtworkServiceEndpointKey))
+        XCTAssertNil(store.object(forKey: "\(PlayerAppearancePreferences.motionArtworkServiceEndpointKey)__updatedAt"))
+        XCTAssertEqual(store.object(forKey: CloudKVSKey.favoriteCollection) as? Data, Data("favorites".utf8))
+        XCTAssertEqual(store.string(forKey: CloudKVSKey.radioSubscriptions), "radio-subs")
+        XCTAssertEqual(store.string(forKey: "primuse_future_version_key_v9"), "future-val")
+    }
 }
 
 private final class InMemoryCloudKeyValueStore: CloudKeyValueStore, @unchecked Sendable {

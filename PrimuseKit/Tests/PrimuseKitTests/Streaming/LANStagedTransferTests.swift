@@ -27,18 +27,19 @@ struct LANStagedTransferTests {
         #expect(parsed.configURL?.absoluteString == "http://192.168.1.5:5000/config")
     }
 
-    @Test("Current Apple TV QR codes declare standalone settings on top of sources-only, staged, and settings")
+    @Test("Current Apple TV QR codes declare authenticated transfer on top of standalone settings, sources-only, staged, and settings")
     func currentLinkSupportsSourcesOnlyTransfer() throws {
         let link = LANPairLink(host: "192.168.1.5", port: 5000, key: key, pairCode: "123456",
                                protocolVersion: LANPairLink.currentProtocolVersion)
         let url = try #require(URL(string: link.qrContent))
         let parsed = try #require(LANPairLink(url: url))
-        #expect(parsed.protocolVersion == 5)
-        #expect(link.qrContent.contains("v=5"))
+        #expect(parsed.protocolVersion == 6)
+        #expect(link.qrContent.contains("v=6"))
         #expect(parsed.supportsStagedTransfer)
         #expect(parsed.supportsSettingsTransfer)
         #expect(parsed.supportsSourcesOnlyTransfer)
         #expect(parsed.supportsStandaloneSettingsTransfer)
+        #expect(parsed.supportsAuthenticatedTransfer)
     }
 
     @Test("Finish bodies from older iPhones, and unreadable ones, finish without scanning")
@@ -208,5 +209,79 @@ struct LANStagedTransferTests {
         let legacyLibraryJSON = Data(#"{"version":2,"libraryGz":"AQ==","sourcesGz":"AQ=="}"#.utf8)
         let decodedPayload = try #require(LANSyncPayload.decode(legacyLibraryJSON))
         #expect(decodedPayload.keepsExistingSources == nil)
+    }
+
+    @Test("LANPairLink rejects public hosts, URL injection, and out-of-range ports while accepting private LAN, loopback, IPv6 ULA/link-local, and single-label .local")
+    func pairLinkHostAndPortValidation() throws {
+        let k = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+        let rejected = [
+            "primuse://pair?host=attacker.example&port=80&k=\(k)&code=123456",
+            "primuse://pair?host=8.8.8.8&port=54321&k=\(k)&code=123456",
+            "primuse://pair?host=172.32.0.1&port=54321&k=\(k)&code=123456",
+            "primuse://pair?host=192.168.1.1.attacker.com&port=54321&k=\(k)&code=123456",
+            "primuse://pair?host=attacker.example%2Fsteal%3Fx%3D&port=80&k=\(k)&code=123456",
+            "primuse://pair?host=evil.sub.local&port=54321&k=\(k)&code=123456",
+            "primuse://pair?host=2001:4860:4860::8888&port=54321&k=\(k)&code=123456",
+            "primuse://pair?host=::ffff:8.8.8.8&port=54321&k=\(k)&code=123456",
+            "primuse://pair?host=192.168.1.5&port=65536&k=\(k)&code=123456",
+            "primuse://pair?host=192.168.1.5&port=0&k=\(k)&code=123456",
+        ]
+        for raw in rejected {
+            let url = try #require(URL(string: raw))
+            #expect(LANPairLink(url: url) == nil, "Must reject \(raw)")
+        }
+
+        // Direct struct construction with a public or injected host also fails closed when building URLs.
+        let directPublic = LANPairLink(host: "attacker.example/exfil?q=", port: 80, key: key)
+        #expect(directPublic.configURL == nil)
+        #expect(directPublic.url(for: .sources) == nil)
+        let directBadPort = LANPairLink(host: "192.168.1.5", port: 70_000, key: key)
+        #expect(directBadPort.configURL == nil)
+
+        let allowed: [(host: String, expectedHostInURL: String)] = [
+            ("10.0.0.2", "10.0.0.2"),
+            ("172.16.4.8", "172.16.4.8"),
+            ("192.168.1.50", "192.168.1.50"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("169.254.1.2", "169.254.1.2"),
+            ("localhost", "localhost"),
+            ("Apple-TV.local", "Apple-TV.local"),
+            ("fe80::1", "[fe80::1]"),
+            ("fd12:3456::1", "[fd12:3456::1]"),
+            ("::1", "[::1]"),
+        ]
+        for entry in allowed {
+            var c = URLComponents()
+            c.scheme = "primuse"
+            c.host = "pair"
+            c.queryItems = [
+                URLQueryItem(name: "host", value: entry.host),
+                URLQueryItem(name: "port", value: "54321"),
+                URLQueryItem(name: "k", value: k),
+                URLQueryItem(name: "code", value: "123456"),
+            ]
+            let builtURL = try #require(c.url)
+            let parsed = try #require(LANPairLink(url: builtURL), "Must accept \(entry.host)")
+            let url = try #require(parsed.url(for: .sources))
+            #expect(url.absoluteString == "http://\(entry.expectedHostInURL):54321/v2/sources")
+        }
+    }
+
+    @Test("AAD binds encrypted payloads to path, batch header, and sequence; finish validation rejects other stage payloads")
+    func authenticatedCiphertextAndFinishValidation() throws {
+        let aadSources = LANSyncRequestAuthentication.associatedData(path: "/v2/sources", batchHeader: nil, sequence: "1")
+        let aadFinish = LANSyncRequestAuthentication.associatedData(path: "/v2/finish", batchHeader: nil, sequence: "1")
+        let plaintext = Data(#"{"sourcesGz":"AQ=="}"#.utf8)
+        let box = try #require(LANSyncCrypto.seal(plaintext, key: key, authenticating: aadSources))
+
+        #expect(LANSyncCrypto.open(box, key: key, authenticating: aadSources) == plaintext)
+        #expect(LANSyncCrypto.open(box, key: key, authenticating: aadFinish) == nil)
+        #expect(LANSyncCrypto.open(box, key: key) == nil)
+        #expect(LANSyncRequestAuthentication.nonce(fromCombinedBox: box)?.count == 12)
+
+        #expect(LANFinishRequest.decodeForTransfer(Data()) == LANFinishRequest())
+        #expect(LANFinishRequest.decodeForTransfer(Data("{}".utf8)) == LANFinishRequest())
+        #expect(LANFinishRequest.decodeForTransfer(plaintext) == nil)
+        #expect(LANFinishRequest.decodeForTransfer(Data(#"{"customAssets":{}}"#.utf8)) == nil)
     }
 }

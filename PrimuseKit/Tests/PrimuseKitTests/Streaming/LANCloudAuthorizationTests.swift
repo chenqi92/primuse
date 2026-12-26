@@ -79,4 +79,23 @@ struct LANCloudAuthorizationTests {
         #expect(decoded.scope == GoogleDrivePickerPolicy.fileScope)
         #expect(decoded.pickedFileIDs == ["file-1", "file-2"])
     }
+
+    @Test func rejectsPublicHostsAndHostInjectionInCloudAuthLinks() throws {
+        let encodedKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        for raw in [
+            "primuse://tv-cloud-auth?host=attacker.example&port=80&k=\(encodedKey)&code=123456&provider=googleDrive",
+            "primuse://tv-cloud-auth?host=1.1.1.1&port=54321&k=\(encodedKey)&code=123456&provider=googleDrive",
+            "primuse://tv-cloud-auth?host=attacker.example%2Fexfil%3Fq%3D&port=80&k=\(encodedKey)&code=123456&provider=googleDrive",
+            "primuse://tv-cloud-auth?host=192.168.1.50&port=70000&k=\(encodedKey)&code=123456&provider=googleDrive",
+        ] {
+            let url = try #require(URL(string: raw))
+            #expect(LANCloudAuthorizationLink(url: url) == nil, "Must reject \(raw)")
+        }
+
+        let directBad = LANCloudAuthorizationLink(
+            endpoint: LANPairLink(host: "attacker.example", port: 80, key: key, pairCode: "123456"),
+            provider: .googleDrive
+        )
+        #expect(directBad.requestURL == nil)
+    }
 }

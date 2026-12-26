@@ -589,6 +589,31 @@ struct CloudResolverRequestTests {
         #expect(fixture.requests.count == 1)
     }
 
+    @Test func googleDriveTokenRefreshIncludesClientSecretForPersonalDesktopClient() async throws {
+        let fixture = CloudResolverFixture { req in
+            if req.url?.host == "oauth2.googleapis.com" {
+                return (200, [:], Data(#"{"access_token":"fresh-google-access","expires_in":3600,"token_type":"Bearer"}"#.utf8))
+            }
+            return (200, [:], Data())
+        }
+        let source = MusicSource(id: UUID().uuidString, name: "GDrive", type: .googleDrive, authType: .oauth)
+        let song = Song(id: "gd-song", title: "Track", fileFormat: .flac, filePath: "file-id-123", sourceID: source.id)
+        let resolver = CloudDriveStreamResolver(session: fixture.session, quotaRegistry: fixture.registry)
+        let credential = SourceCredential(
+            token: nil,
+            refreshToken: "personal-refresh-token",
+            clientID: "personal-desktop-client.apps.googleusercontent.com",
+            clientSecret: "GOCSPX-personal-secret"
+        )
+        let stream = try await resolver.resolve(for: song, source: source, credential: credential)
+        #expect(stream.headers["Authorization"] == "Bearer fresh-google-access")
+        let tokenReq = try #require(fixture.requests.first { $0.url?.host == "oauth2.googleapis.com" })
+        let bodyText = String(decoding: Self.requestBody(of: tokenReq), as: UTF8.self)
+        #expect(bodyText.contains("client_id=personal-desktop-client.apps.googleusercontent.com"))
+        #expect(bodyText.contains("client_secret=GOCSPX-personal-secret"))
+        #expect(bodyText.contains("refresh_token=personal-refresh-token"))
+    }
+
     private static func requestBody(of request: URLRequest) -> Data {
         if let body = request.httpBody { return body }
         guard let stream = request.httpBodyStream else { return Data() }

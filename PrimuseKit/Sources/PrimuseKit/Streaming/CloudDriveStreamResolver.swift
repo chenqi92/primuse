@@ -661,8 +661,9 @@ public actor CloudDriveStreamResolver: StreamResolver {
                                    fields: ["grant_type": "refresh_token", "refresh_token": rt,
                                             "client_id": cid, "client_secret": cred.clientSecret ?? ""])
         case .googleDrive:
-            req = Self.formRequest(url: URL(string: "https://oauth2.googleapis.com/token")!,
-                                   fields: ["grant_type": "refresh_token", "refresh_token": rt, "client_id": cid])
+            var fields = ["grant_type": "refresh_token", "refresh_token": rt, "client_id": cid]
+            if let secret = cred.clientSecret, !secret.isEmpty { fields["client_secret"] = secret }
+            req = Self.formRequest(url: URL(string: "https://oauth2.googleapis.com/token")!, fields: fields)
         case .guangya:
             var guangyaReq = URLRequest(url: GuangYaAPIProtocol.tokenURL)
             guangyaReq.httpMethod = "POST"

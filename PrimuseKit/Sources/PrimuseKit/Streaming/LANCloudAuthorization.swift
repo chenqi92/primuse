@@ -62,7 +62,7 @@ public struct LANCloudAuthorizationLink: Sendable, Equatable {
 
     /// 手机 POST 授权的目标(局域网明文 HTTP,载荷已 AES-GCM 加密)。
     public var requestURL: URL? {
-        URL(string: "http://\(endpoint.host):\(endpoint.port)\(Self.requestPath)")
+        endpoint.endpointURL(path: Self.requestPath)
     }
 }
 

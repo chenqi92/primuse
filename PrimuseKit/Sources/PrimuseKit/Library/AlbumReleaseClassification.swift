@@ -508,22 +508,42 @@ public final class AlbumReleaseCategoryStore {
         }
 
         /// Room left for everything else in the iCloud key-value store (1 MB in all).
-        public static let byteBudget = 768 * 1024
+        public static let byteBudget = 256 * 1024
 
         public static func decode(_ data: Data?) -> SyncDocument? {
             data.flatMap { try? JSONDecoder().decode(SyncDocument.self, from: $0) }
         }
 
-        /// JSON for the cloud copy. Past the budget, song keys go first: the
-        /// album keys still carry every choice.
+        /// JSON for the cloud copy. Past the budget, song keys go first (album keys
+        /// still carry every choice), then oldest album entries by `updatedAt`.
         public func encoded(byteBudget: Int = SyncDocument.byteBudget) -> Data? {
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
             guard let data = try? encoder.encode(self) else { return nil }
             if data.count <= byteBudget { return data }
             let albumsOnly = SyncDocument(items: items.filter { $0.key.hasPrefix("album:") })
-            guard let trimmed = try? encoder.encode(albumsOnly), trimmed.count <= byteBudget else { return nil }
-            return trimmed
+            if let trimmed = try? encoder.encode(albumsOnly), trimmed.count <= byteBudget {
+                return trimmed
+            }
+            let ordered = albumsOnly.items.sorted {
+                $0.value.updatedAt != $1.value.updatedAt
+                    ? $0.value.updatedAt > $1.value.updatedAt
+                    : $0.key < $1.key
+            }
+            var low = 0
+            var high = ordered.count
+            var best: Data?
+            while low <= high {
+                let mid = (low + high) / 2
+                let slice = SyncDocument(items: Dictionary(uniqueKeysWithValues: ordered.prefix(mid).map { ($0.key, $0.value) }))
+                if let candidate = try? encoder.encode(slice), candidate.count <= byteBudget {
+                    best = candidate
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
+            }
+            return best
         }
     }
 

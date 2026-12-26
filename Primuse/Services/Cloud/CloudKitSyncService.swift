@@ -200,7 +200,7 @@ final class CloudKitSyncService {
     /// owner 端不需要 (owner 写自己的 privateDB + family zone, 走 privateEngine)。
     var sharedEngine: CKSyncEngine?
     /// 这一次拼记录时有歌的身份答不出来(歌曲模型不在内存里、目录也答不了)。见 `buildRecordForSending`。
-    @ObservationIgnored private var identityLookupWasUnanswered = false
+    @ObservationIgnored var identityLookupWasUnanswered = false
 
     // The cross-device 3-tier resolver lives on `MusicLibrary` — it
     // owns the songs collection, can use `sourceIdentityResolver` to map
@@ -248,7 +248,7 @@ extension CloudKitSyncService {
     private static var didApplySyncTestScenario = false
     #endif
 
-    private static let seededRecordTypesKey = "primuse.cloudSync.seededRecordTypes"
+    static let seededRecordTypesKey = "primuse.cloudSync.seededRecordTypes"
     nonisolated static let recordTypesAddedAfterInitialUpload: Set<String> = [
         RecordType.libraryReview, RecordType.songTagEdit, RecordType.songTagEditCover,
     ]
@@ -320,7 +320,7 @@ extension CloudKitSyncService {
         Task { await catchUpMotionCovers() }
     }
 
-    private static let motionCoverCatchUpPendingKey = "primuse.motionCover.iCloudCatchUpPending"
+    static let motionCoverCatchUpPendingKey = "primuse.motionCover.iCloudCatchUpPending"
 
     /// 打开开关时没能补同步的，引擎起来后补一次。
     func resumePendingMotionCoverCatchUp() async {
@@ -1031,18 +1031,9 @@ extension CloudKitSyncService {
     }
 
     private func refetchEverythingBeforeCatchUp() async {
-        guard let engine else { return }
-        // 先把在途的待传送完: 状态文件里还有别的通道的待传, 直接删会把它们一起丢掉。
-        let drained = (try? await sendChangesResolvingRecoverableFailures(using: engine)) ?? false
-        guard self.engine === engine else { return }
-        guard drained, engine.state.pendingRecordZoneChanges.isEmpty else {
-            plog("CloudKitSync: catch-up keeps the cursor — pending changes could not be drained first")
-            return
-        }
+        guard await drainEnginesBeforeCatchUp() else { return }
         stop(updateStatus: false)
-        for url in [stateURL, sharedStateURL] {
-            stateWriter.removeItem(at: url)
-        }
+        for url in [stateURL, sharedStateURL] { stateWriter.removeItem(at: url) }
         plog("CloudKitSync: catch-up dropped the fetch cursor, refetching everything")
         await start()
     }
@@ -1134,7 +1125,7 @@ extension CloudKitSyncService {
     /// per-record error is recoverable. Repair those entries immediately, then
     /// give the engine one clean retry so startup doesn't leave sync looking
     /// failed after a harmless "record already exists" conflict.
-    private func sendChangesResolvingRecoverableFailures(using engine: CKSyncEngine) async throws -> Bool {
+    func sendChangesResolvingRecoverableFailures(using engine: CKSyncEngine) async throws -> Bool {
         unresolvedRecordSaveError = nil
         do {
             try await engine.sendChanges()
@@ -1797,6 +1788,8 @@ extension CloudKitSyncService {
             guard let meta = recordMetadata(for: CKRecord.ID(recordName: name)) else { continue }
             if meta.recordType == RecordType.playlist, MotionCoverCloudRecordID.isMotionCover(meta.localID) {
                 guard Self.isMotionCoverSyncEnabled else { continue }
+            } else if meta.recordType == RecordType.libraryReview, meta.localID.hasPrefix(UserLyricsSyncRecord.prefix) {
+                guard CloudSyncChannel.isMasterEnabled() else { continue }
             } else {
                 guard let channel = Self.channel(for: meta.recordType, id: meta.localID),
                       CloudSyncChannel.isEnabled(channel) else { continue }
@@ -2735,6 +2728,7 @@ extension CloudKitSyncService {
     func clearSystemFieldsCache() {
         resetListeningHistorySync()
         pendingLyricCommentMerges.removeAll()
+        pendingUserLyricsMerges.removeAll()
         // 服务器那边的状态不再可信(退出登录/换账号/zone 被删), 墓碑确认记录一并作废,
         // 下次启动全部补传。
         acknowledgedSourceTombstones = [:]
@@ -3155,7 +3149,8 @@ extension CloudKitSyncService {
         case RecordType.libraryReview:
             // 评分清掉也是存一条墓碑，正常不会删记录；云端那条没了而本机还有，就传回去。
             if (library.libraryReviewStorageKey(forCloudRecordKey: id) != nil
-                || (try? lyricLineCommentsStore.syncRecord(for: id)) != nil),
+                || (try? lyricLineCommentsStore.syncRecord(for: id)) != nil
+                || (try? userLyricsSyncStore.syncRecord(for: id)) != nil),
                let target = engine(for: recordID.zoneID) {
                 addCoalescedRecordZoneChanges([.saveRecord(recordID)], to: target)
             }
@@ -3258,13 +3253,17 @@ extension CloudKitSyncService {
             makeIdentities(forSongIDs: songIDs),
             pending: library.pendingSongIdentities(forPlaylist: playlistID)
         )
-        return populatePlaylistMembershipFields(
+        if !populatePlaylistMembershipFields(
             record: record,
             playlist: playlist,
             songIDs: songIDs,
             identities: identities,
             memberSnapshots: memberSnapshotsForSync(playlistID, songIDs)
-        )
+        ) {
+            identityLookupWasUnanswered = true
+            return false
+        }
+        return true
     }
 
     @discardableResult
@@ -3341,8 +3340,8 @@ extension CloudKitSyncService {
             guard let contentID = value.uploadedContentID,
                   LibraryArtworkContentIDPolicy.isValid(contentID),
                   let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID) else {
-                // Never replace a valid remote upload with a metadata-only
-                // value after local storage loss.
+                // Never replace a valid remote upload with a metadata-only value after local storage loss.
+                identityLookupWasUnanswered = true
                 return false
             }
             uploadedData = data
@@ -3711,12 +3710,11 @@ extension CloudKitSyncService {
 
     private func populateLibraryReviewRecord(_ record: CKRecord, cloudKey: String) -> Bool {
         if cloudKey.hasPrefix(UserLyricsSyncRecord.prefix) {
-            guard pendingUserLyricsMerges[cloudKey] == nil else { return false }
+            guard pendingUserLyricsMerges[cloudKey] == nil else { identityLookupWasUnanswered = true; return false }
             return Self.populateUserLyricsRecord(record, cloudKey: cloudKey, store: userLyricsSyncStore)
         }
         if cloudKey.hasPrefix(LyricLineCommentSyncRecord.prefix) {
-            // 云端版本尚未落盘时，不能用本地旧副本覆盖它。
-            guard pendingLyricCommentMerges[cloudKey] == nil else { return false }
+            guard pendingLyricCommentMerges[cloudKey] == nil else { identityLookupWasUnanswered = true; return false }
             return Self.populateLyricLineCommentRecord(record, cloudKey: cloudKey, store: lyricLineCommentsStore)
         }
         guard let storageKey = library.libraryReviewStorageKey(forCloudRecordKey: cloudKey),
@@ -4261,7 +4259,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
         }
     }
 
-    private static let rememberedFailedSavesKey = "primuse.cloudSync.rememberedFailedSaves"
+    static let rememberedFailedSavesKey = "primuse.cloudSync.rememberedFailedSaves"
     private static let rememberedFailedSavesLimit = 500
 
     /// 引擎对不可重试的失败会把那条待传丢掉。记下 record 名, 下次 start() 单独
@@ -4574,6 +4572,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
             stateWriter.removeItem(at: stateURL)
             stateWriter.removeItem(at: sharedStateURL)
             clearSystemFieldsCache()
+            resetStateForAccountChange()
             didCompleteInitialUpload = false
             isParticipantOfShare = false
             Self.familySharingEnabled = false

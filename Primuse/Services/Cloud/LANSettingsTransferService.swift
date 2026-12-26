@@ -212,22 +212,38 @@ enum LANSettingsInstaller {
         }
 
         // 3. 播放页背景的「我的图片」:跟着播放背景设置整份换掉电视上的那一份,放在设置值之前,
-        //    设置切到「我的图片」时图已经在了。
-        if bundle.values[LANSettingsTransferPolicy.playerBackdropKey] != nil {
-            var imageIDs: [String] = []
-            for entry in bundle.backdropImages {
-                if let id = PlayerBackdropImageStore.storeProcessed(entry.data, expectedID: entry.id) {
-                    imageIDs.append(id)
-                } else {
-                    failures += 1
+        //    设置切到「我的图片」时图已经在了。先确认背景设置值本身可解码,且新图全部落盘成功,
+        //    避免磁盘紧张或写入失败时把电视原有的自定义背景图一并清空。
+        var skipBackdropSettingKey = false
+        if let rawBackdrop = bundle.values[LANSettingsTransferPolicy.playerBackdropKey] {
+            if LANSettingsBundle.decodeValue(rawBackdrop) != nil {
+                var imageIDs: [String] = []
+                var backdropStoreFailed = false
+                for entry in bundle.backdropImages {
+                    if let id = PlayerBackdropImageStore.storeProcessed(entry.data, expectedID: entry.id) {
+                        imageIDs.append(id)
+                    } else {
+                        failures += 1
+                        backdropStoreFailed = true
+                    }
                 }
+                if backdropStoreFailed {
+                    skipBackdropSettingKey = true
+                } else {
+                    PlayerBackdropSettingsStore.shared.replaceCustomImages(with: imageIDs)
+                }
+            } else {
+                failures += 1
+                skipBackdropSettingKey = true
             }
-            PlayerBackdropSettingsStore.shared.replaceCustomImages(with: imageIDs)
         }
 
         // 4. 设置值,刮削设置最先。经 CloudKVSSync 写入:这台电视自己的 iCloud 旧值盖不回来,
         //    也不会被推进电视登录的账号;已经载入的 store 按外部变更重新载入。
         for key in LANSettingsTransferPolicy.applicationOrder(of: bundle.values.keys) {
+            if skipBackdropSettingKey, key == LANSettingsTransferPolicy.playerBackdropKey {
+                continue
+            }
             guard let category = LANSettingsTransferPolicy.category(forValueKey: key),
                   let data = bundle.values[key],
                   let value = LANSettingsBundle.decodeValue(data) else {
@@ -476,7 +492,21 @@ extension LibrarySnapshotSync {
         } catch {
             return .failure(.payloadEncodingFailed(detail: Self.diagnosticDetail(error)))
         }
-        guard let box = LANSyncCrypto.seal(json, key: link.key) else {
+        var requestHeaders = headers
+        let box: Data?
+        if link.supportsAuthenticatedTransfer {
+            let sequence = UUID().uuidString.lowercased()
+            requestHeaders[LANSyncRequestAuthentication.sequenceHeaderName] = sequence
+            let aad = LANSyncRequestAuthentication.associatedData(
+                path: stage.path,
+                batchHeader: requestHeaders[LANArtworkBatchPosition.headerName],
+                sequence: sequence
+            )
+            box = LANSyncCrypto.seal(json, key: link.key, authenticating: aad)
+        } else {
+            box = LANSyncCrypto.seal(json, key: link.key)
+        }
+        guard let box else {
             return .failure(.payloadEncryptionFailed)
         }
         guard box.count <= LANTransferSizePolicy.maximumSealedBytes else {
@@ -484,7 +514,7 @@ extension LibrarySnapshotSync {
             return .failure(.snapshotPreparationFailed)
         }
         return await postSealedLANBody(box, to: url, link: link, timeout: timeout,
-                                       headers: headers, onSent: onSent)
+                                       headers: requestHeaders, onSent: onSent)
     }
 
     /// `timeout` 是空闲超时:请求体发完之后等 TV 回应的时间也算在内。

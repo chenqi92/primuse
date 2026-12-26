@@ -169,10 +169,13 @@ enum TVCredentialStore {
     }
 
     /// 是否已有 CloudTokenManager 格式的 OAuth 凭据。成功刷新后优先更新同一条
-    /// synchronizable 记录；若当前设备暂时无法写 iCloud Keychain，则安全回退本地项。
+    /// synchronizable 记录；若当前设备持有局域网直传的本机 OAuth 项（可能来自另一 Apple ID），
+    /// 返回 false 避免把刷新后的令牌提升进当前 Apple ID 的 iCloud 钥匙串。
     static func hasSynchronizableOAuthCredential(sourceID: String) -> Bool {
+        let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
+        if isTransferredLocalCloudItem(account: account) { return false }
         guard case .found(let data) = lookupCloudKeychain(
-            account: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID),
+            account: account,
             synchronizable: true
         ),
         let tokens = try? JSONDecoder().decode(OAuthTokens.self, from: data) else {
@@ -185,20 +188,27 @@ enum TVCredentialStore {
     static func saveOAuthRefresh(
         sourceID: String,
         refresh: CloudCredentialRefresh,
-        synchronizable: Bool
+        synchronizable: Bool,
+        transferred: Bool = false,
+        allowReplacingTransferredLocal: Bool = false
     ) -> Bool {
         let accessToken = refresh.credential.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let incomingRefresh = refresh.credential.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasIncomingRefresh = incomingRefresh?.isEmpty == false
         guard !accessToken.isEmpty || hasIncomingRefresh else { return false }
         let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
-        // 写本机项(包括这台电视自己的那条链)时只拿本机项补字段,不把可同步项里另一条链的值带进来。
-        let existing: OAuthTokens? = synchronizable
-            ? oauthTokensFromKeychain(sourceID: sourceID)
-            : {
-                guard case .found(let data) = lookupCloudKeychain(account: account, synchronizable: false) else { return nil }
-                return try? JSONDecoder().decode(OAuthTokens.self, from: data)
-            }()
+        let keepTransferredLocal = transferred
+            || (isTransferredLocalCloudItem(account: account) && !allowReplacingTransferredLocal)
+        let effectiveSynchronizable = synchronizable && !keepTransferredLocal
+        // 写同步项时只从同步项补字段，写本机项时只从本机项补字段，绝不把另一 Apple ID
+        // 的局域网直传本机项合并进可同步 iCloud 钥匙串。
+        let existing: OAuthTokens? = {
+            guard case .found(let data) = lookupCloudKeychain(
+                account: account,
+                synchronizable: effectiveSynchronizable
+            ) else { return nil }
+            return try? JSONDecoder().decode(OAuthTokens.self, from: data)
+        }()
         var extra = existing?.extra ?? [:]
         for (key, value) in refresh.credential.extra where !value.isEmpty {
             extra[key] = value
@@ -213,36 +223,98 @@ enum TVCredentialStore {
             extra: extra.isEmpty ? nil : extra
         )
         guard let data = try? JSONEncoder().encode(tokens) else { return false }
-        if synchronizable,
+        if effectiveSynchronizable,
            upsertCloudKeychain(data: data, account: account, synchronizable: true) {
-            // 查询时同步项本来就优先；删除过期本地副本可避免后续 entitlement
-            // 异常时回退到已经失效的轮换 token。
+            // 同步项写入成功后移除过期本地副本，避免下次读到旧值。
             deleteCloudKeychain(account: account, synchronizable: false)
             return true
         }
-        return upsertCloudKeychain(data: data, account: account, synchronizable: false)
+        return upsertCloudKeychain(
+            data: data,
+            account: account,
+            synchronizable: false,
+            marker: keepTransferredLocal ? KeychainService.transferredSecretMarker : nil
+        )
     }
 
-    /// 扫码直传或云端凭据包带回某个源的新 OAuth 令牌后,同步写进 `CloudTokenManager` 共用的钥匙串项,
-    /// 使 115 等经 `CloudTokenManager` 读令牌的连接器与播放解析器立刻拿到最新一对,不会读出旧钥匙串值。
+    /// 扫码直传或云端凭据包带回某个源的新 OAuth 令牌与自定义 OAuth client 后,同步写进 `CloudTokenManager`
+    /// 共用的钥匙串项,使 115 / 个人客户端 Google Drive 等连接器与播放解析器立刻拿到最新凭据。
     @discardableResult
     static func syncIncomingOAuthCredential(
         sourceID: String,
+        sourceType: MusicSourceType? = nil,
         entry: CredentialEntry,
-        synchronizable: Bool
+        synchronizable: Bool,
+        transferred: Bool = false
     ) -> Bool {
         let token = entry.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let refreshToken = entry.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !token.isEmpty || !refreshToken.isEmpty else { return false }
-        let credential = SourceCredential(
-            token: token.isEmpty ? nil : token,
-            refreshToken: refreshToken.isEmpty ? nil : refreshToken,
-            extra: entry.extra
-        )
-        return saveOAuthRefresh(
+        var savedAny = false
+        if !token.isEmpty || !refreshToken.isEmpty {
+            let credential = SourceCredential(
+                token: token.isEmpty ? nil : token,
+                refreshToken: refreshToken.isEmpty ? nil : refreshToken,
+                extra: entry.extra
+            )
+            savedAny = saveOAuthRefresh(
+                sourceID: sourceID,
+                refresh: CloudCredentialRefresh(credential: credential, expiresAt: nil, tokenType: nil),
+                synchronizable: synchronizable,
+                transferred: transferred,
+                allowReplacingTransferredLocal: !transferred
+            )
+        }
+        if syncIncomingOAuthAppCredentials(
             sourceID: sourceID,
-            refresh: CloudCredentialRefresh(credential: credential, expiresAt: nil, tokenType: nil),
-            synchronizable: synchronizable
+            sourceType: sourceType,
+            entry: entry,
+            synchronizable: synchronizable,
+            transferred: transferred
+        ) {
+            savedAny = true
+        }
+        return savedAny
+    }
+
+    @discardableResult
+    private static func syncIncomingOAuthAppCredentials(
+        sourceID: String,
+        sourceType: MusicSourceType?,
+        entry: CredentialEntry,
+        synchronizable: Bool,
+        transferred: Bool = false
+    ) -> Bool {
+        let incomingClientID = entry.clientID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let incomingSecret = entry.clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let credentials: OAuthAppCredentials?
+        if !incomingClientID.isEmpty {
+            credentials = OAuthAppCredentials(
+                clientId: incomingClientID,
+                clientSecret: incomingSecret?.isEmpty == false ? incomingSecret : nil
+            )
+        } else if sourceType == .googleDrive,
+                  let builtIn = BuiltInCloudCredentials.credentials(for: .googleDrive) {
+            credentials = OAuthAppCredentials(
+                clientId: builtIn.clientId,
+                clientSecret: builtIn.clientSecret
+            )
+        } else {
+            credentials = nil
+        }
+        guard let credentials,
+              let data = try? JSONEncoder().encode(credentials) else { return false }
+        let account = CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID)
+        let effectiveSynchronizable = synchronizable && !transferred
+        if effectiveSynchronizable,
+           upsertCloudKeychain(data: data, account: account, synchronizable: true) {
+            deleteCloudKeychain(account: account, synchronizable: false)
+            return true
+        }
+        return upsertCloudKeychain(
+            data: data,
+            account: account,
+            synchronizable: false,
+            marker: transferred ? KeychainService.transferredSecretMarker : nil
         )
     }
 
@@ -283,15 +355,11 @@ enum TVCredentialStore {
         )
     }
 
-    private static func oauthTokensFromKeychain(sourceID: String) -> OAuthTokens? {
-        cloudKeychainData(
-            account: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
-        ).flatMap { try? JSONDecoder().decode(OAuthTokens.self, from: $0) }
-    }
-
-    /// 同步项为权威值；只有确实不存在或本机不支持 synchronizable 属性时才读本地回退。
+    /// 本机项优先于同步项(与 `KeychainService.passwordLookupResult` 对齐):
+    /// 局域网扫码直传或关闭 `.credentials` 时只写本机项、不动另一 Apple ID 的同步项,
+    /// 先查本机项才能让新令牌立刻生效;云端同步写入同步项成功后会删掉过期的本机副本。
     private static func cloudKeychainData(account: String) -> Data? {
-        switch lookupCloudKeychain(account: account, synchronizable: true) {
+        switch lookupCloudKeychain(account: account, synchronizable: false) {
         case .found(let data):
             return data
         case .temporarilyUnavailable:
@@ -303,9 +371,27 @@ enum TVCredentialStore {
         }
         guard case .found(let data) = lookupCloudKeychain(
             account: account,
-            synchronizable: false
+            synchronizable: true
         ) else { return nil }
         return data
+    }
+
+    private static func isTransferredLocalCloudItem(account: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: cloudCredentialService,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        guard CredentialKeychain.copy(query, &result) == errSecSuccess,
+              let attrs = result as? [String: Any],
+              let marker = attrs[kSecAttrGeneric as String] as? Data else {
+            return false
+        }
+        return marker == KeychainService.transferredSecretMarker
     }
 
     private static func lookupCloudKeychain(
@@ -321,7 +407,7 @@ enum TVCredentialStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = CredentialKeychain.copy(query, &result)
         switch status {
         case errSecSuccess:
             guard let data = result as? Data else { return .failed(errSecDecode) }
@@ -338,7 +424,8 @@ enum TVCredentialStore {
     private static func upsertCloudKeychain(
         data: Data,
         account: String,
-        synchronizable: Bool
+        synchronizable: Bool,
+        marker: Data? = nil
     ) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -346,22 +433,26 @@ enum TVCredentialStore {
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: (synchronizable ? kCFBooleanTrue : kCFBooleanFalse) as Any,
         ]
-        let update = SecItemUpdate(
-            query as CFDictionary,
-            [kSecValueData as String: data] as CFDictionary
-        )
+        var updates: [String: Any] = [kSecValueData as String: data]
+        if let marker {
+            updates[kSecAttrGeneric as String] = marker
+            updates[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        }
+        let update = CredentialKeychain.update(query, updates)
         if update == errSecSuccess { return true }
         guard update == errSecItemNotFound else { return false }
         var add = query
         add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        let inserted = SecItemAdd(add as CFDictionary, nil)
+        add[kSecAttrAccessible as String] = marker != nil
+            ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            : kSecAttrAccessibleAfterFirstUnlock
+        if let marker {
+            add[kSecAttrGeneric as String] = marker
+        }
+        let inserted = CredentialKeychain.add(add)
         if inserted == errSecSuccess { return true }
         if inserted == errSecDuplicateItem {
-            return SecItemUpdate(
-                query as CFDictionary,
-                [kSecValueData as String: data] as CFDictionary
-            ) == errSecSuccess
+            return CredentialKeychain.update(query, updates) == errSecSuccess
         }
         return false
     }
@@ -374,7 +465,7 @@ enum TVCredentialStore {
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: (synchronizable ? kCFBooleanTrue : kCFBooleanFalse) as Any,
         ]
-        let status = SecItemDelete(query as CFDictionary)
+        let status = CredentialKeychain.delete(query)
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
@@ -504,17 +595,32 @@ enum TVCredentialStore {
     // 一条非同步钥匙串项,与同步读取彻底隔离。
 
     private static let pairedBundleAccount = "tv-paired-bundle"
+    static let pairedBundleReferenceDefaultsKey = "tv.pairedCredentialReferenceID"
     static var pairedBundleReferenceURL: URL {
         FileManager.default.primuseDirectoryURL(for: .cachesDirectory)
             .appendingPathComponent("Primuse/paired-credential-reference.json")
     }
 
+    /// Mirrors the committed paired-bundle UUID into `UserDefaults` (Library/Preferences)
+    /// so tvOS evicting `Library/Caches` never orphans the intact Keychain entry.
+    static func persistActivePairedBundleReference(_ reference: Data, defaults: UserDefaults = .standard) {
+        guard let id = try? JSONDecoder().decode(UUID.self, from: reference) else { return }
+        defaults.set(id.uuidString, forKey: pairedBundleReferenceDefaultsKey)
+    }
+
     private static var activePairedBundleAccount: String {
-        guard let data = try? Data(contentsOf: pairedBundleReferenceURL),
-              let id = try? JSONDecoder().decode(UUID.self, from: data) else {
-            return pairedBundleAccount
+        if let data = try? Data(contentsOf: pairedBundleReferenceURL),
+           let id = try? JSONDecoder().decode(UUID.self, from: data) {
+            if UserDefaults.standard.string(forKey: pairedBundleReferenceDefaultsKey) != id.uuidString {
+                UserDefaults.standard.set(id.uuidString, forKey: pairedBundleReferenceDefaultsKey)
+            }
+            return "\(pairedBundleAccount).\(id.uuidString)"
         }
-        return "\(pairedBundleAccount).\(id.uuidString)"
+        if let raw = UserDefaults.standard.string(forKey: pairedBundleReferenceDefaultsKey),
+           let id = UUID(uuidString: raw) {
+            return "\(pairedBundleAccount).\(id.uuidString)"
+        }
+        return pairedBundleAccount
     }
 
     /// Only this non-secret reference enters the file transaction. The bundle
@@ -589,7 +695,11 @@ enum TVCredentialStore {
             kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
         ]
         let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        let cleared = status == errSecSuccess || status == errSecItemNotFound
+        if cleared {
+            UserDefaults.standard.removeObject(forKey: pairedBundleReferenceDefaultsKey)
+        }
+        return cleared
     }
 
     static func loadPairedBundle() -> CredentialBundle? {

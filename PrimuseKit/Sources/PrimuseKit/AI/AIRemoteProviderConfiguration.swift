@@ -1401,18 +1401,14 @@ public enum AICredentialStoragePolicy {
     }
 
     /// 启动迁移把旧的本地钥匙串项改写成 iCloud 钥匙串项时的准入判定。
-    ///
-    /// `storedDeviceOnly` 表示这一项是以「仅本机」方式落盘的（`…ThisDeviceOnly`
-    /// 可访问性或本机标记）。这类项默认不迁：中继安装凭据、自建分享令牌这些
-    /// 秘密本来就不该离开设备。唯一例外是 AI 服务商密钥：e1424418 之前它们走
-    /// 本机路径写入，之后改为随服务商配置一起漫游，旧密钥仍要补迁进 iCloud
-    /// 钥匙串，否则其他设备只能看到配置却没有密钥。判定按账号形态（命名空间
-    /// 前缀 + `.apiKey` 后缀）而不是整个命名空间，免得日后放进同一命名空间的
-    /// 本机专用秘密也被顺带迁走。
+    /// `storedDeviceOnly` 项默认不迁；局域网直传项(`isTransferredSecret`)一律不迁；
+    /// 仅 e1424418 前本机存下的 AI API 密钥补迁进 iCloud。
     public static func isEligibleForICloudMigration(
         account: String,
-        storedDeviceOnly: Bool
+        storedDeviceOnly: Bool,
+        isTransferredSecret: Bool = false
     ) -> Bool {
+        if isTransferredSecret { return false }
         guard storedDeviceOnly else { return true }
         return isAPIKeyAccount(account)
     }

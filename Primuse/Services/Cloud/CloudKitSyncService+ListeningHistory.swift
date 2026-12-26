@@ -186,9 +186,13 @@ extension CloudKitSyncService {
         let count: Int
         if id == Self.listeningStatsRecordName {
             // 引擎重启时可能还排着上一个版本的单例保存，不能在迁移、合并完成前缩短它。
-            guard listeningTransfer.tailReady else { return false }
+            guard listeningTransfer.tailReady else {
+                identityLookupWasUnanswered = true
+                return false
+            }
             guard listeningTransfer.pendingWrite == nil else {
                 listeningTransfer.needsPreparation = true
+                identityLookupWasUnanswered = true
                 return false
             }
             let revision = store.revision

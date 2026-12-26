@@ -959,11 +959,11 @@ extension PodcastStore {
 
     private func pushLikes() {
         guard defaults === UserDefaults.standard else { return }
-        defaults.set(likeDocument.encoded(), forKey: CloudKVSKey.podcastLikedEpisodes)
+        defaults.set(PodcastLikeSync.uploadDocument(likeDocument).encoded(), forKey: CloudKVSKey.podcastLikedEpisodes)
         CloudKVSSync.shared.markChanged(key: CloudKVSKey.podcastLikedEpisodes)
     }
 
-    private func mergeCloudLikes() {
+    func mergeCloudLikes() {
         guard isLoaded,
               let remote = PodcastLikeDocument.decode(defaults.string(forKey: CloudKVSKey.podcastLikedEpisodes)) else { return }
         let outcome = PodcastLikeSync.merge(local: likeDocument, remote: remote, now: Date())

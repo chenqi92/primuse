@@ -139,8 +139,12 @@ public struct PodcastSubscriptionDocument: Codable, Hashable, Sendable {
         return try? Self.decoder.decode(PodcastSubscriptionDocument.self, from: data)
     }
 
+    internal func encodedData() -> Data? {
+        try? Self.encoder.encode(self)
+    }
+
     public func encoded() -> String {
-        guard let data = try? Self.encoder.encode(self) else { return "" }
+        guard let data = encodedData() else { return "" }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -310,8 +314,12 @@ public struct PodcastLikeDocument: Codable, Hashable, Sendable {
         return try? Self.decoder.decode(PodcastLikeDocument.self, from: data)
     }
 
+    internal func encodedData() -> Data? {
+        try? Self.encoder.encode(self)
+    }
+
     public func encoded() -> String {
-        guard let data = try? Self.encoder.encode(self) else { return "" }
+        guard let data = encodedData() else { return "" }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -332,17 +340,24 @@ public struct PodcastLikeDocument: Codable, Hashable, Sendable {
 public enum PodcastLikeSync {
     /// 取消喜欢的记录留多久。过了这么久还没同步到的设备,只当那一集没被取消过。
     public static let tombstoneLifetime: TimeInterval = 180 * 24 * 3600
-    /// 喜欢的单集最多记这么多;键值存储整份上限 1 MB,一条约 70 字节。
-    public static let maximumLiked = 5000
+    /// 本机最多留这么多喜欢的单集; 键值存储上传时另按 `uploadByteBudget` 裁剪副本, 不动本机。
+    public static let maximumLiked = 5_000
+    /// 键值存储所有键加起来上限 1 MB; 这一份上传时超过预算只裁上传副本的最旧记录, 本机全留。
+    public static let uploadByteBudget = 104 * 1024
 
     public struct Outcome: Equatable, Sendable {
         public var document: PodcastLikeDocument
-        /// 合出来的和云端那份不一样:本机有云端没有的改动,要推回去。
+        /// 合出来的上传副本和云端那份不一样:本机有云端没有的改动,要推回去。
         public var needsPush: Bool
     }
 
     /// 逐集按时间合:同一集两边都有记录时,时间新的那一边说了算;取消的记录过期就丢。
-    public static func merge(local: PodcastLikeDocument, remote: PodcastLikeDocument, now: Date) -> Outcome {
+    public static func merge(
+        local: PodcastLikeDocument,
+        remote: PodcastLikeDocument,
+        now: Date,
+        uploadByteBudget: Int = uploadByteBudget
+    ) -> Outcome {
         var merged = PodcastLikeDocument()
         let ids = Set(local.liked.keys).union(local.unliked.keys).union(remote.liked.keys).union(remote.unliked.keys)
         for id in ids {
@@ -359,6 +374,52 @@ public enum PodcastLikeSync {
                 .prefix(maximumLiked)
             merged.liked = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
         }
-        return Outcome(document: merged, needsPush: merged != remote)
+        let upload = uploadDocument(merged, byteBudget: uploadByteBudget)
+        return Outcome(document: merged, needsPush: upload != remote)
+    }
+
+    /// 上传到键值存储的那一份副本:放得下就全传,放不下先裁最旧的取消记录,再裁最旧的喜欢记录,
+    /// 始终保留最新的条目且绝不改动本机的 `document`。结果确定、幂等。
+    public static func uploadDocument(
+        _ document: PodcastLikeDocument,
+        byteBudget: Int = uploadByteBudget
+    ) -> PodcastLikeDocument {
+        guard byteBudget > 0 else { return PodcastLikeDocument() }
+        if (document.encodedData()?.count ?? 0) <= byteBudget { return document }
+        let unlikedSorted: [(String, Date)] = document.unliked
+            .sorted { $0.value != $1.value ? $0.value < $1.value : $0.key < $1.key }
+            .map { ($0.key, $0.value) }
+        let likedSorted: [(String, Date)] = document.liked
+            .sorted { $0.value != $1.value ? $0.value < $1.value : $0.key < $1.key }
+            .map { ($0.key, $0.value) }
+        let unlikedCount = unlikedSorted.count
+        let totalCount = unlikedCount + likedSorted.count
+        func trimmed(dropping count: Int) -> PodcastLikeDocument {
+            if count <= unlikedCount {
+                return PodcastLikeDocument(
+                    liked: document.liked,
+                    unliked: Dictionary(uniqueKeysWithValues: unlikedSorted.dropFirst(count))
+                )
+            }
+            let likedDrop = count - unlikedCount
+            return PodcastLikeDocument(
+                liked: Dictionary(uniqueKeysWithValues: likedSorted.dropFirst(likedDrop)),
+                unliked: [:]
+            )
+        }
+        var low = 1
+        var high = totalCount
+        var best = PodcastLikeDocument()
+        while low <= high {
+            let mid = low + (high - low) / 2
+            let candidate = trimmed(dropping: mid)
+            if (candidate.encodedData()?.count ?? 0) <= byteBudget {
+                best = candidate
+                high = mid - 1
+            } else {
+                low = mid + 1
+            }
+        }
+        return best
     }
 }

@@ -31,13 +31,11 @@ extension TVStore {
         injectDebugCredential()   // 先注入,避免与自动播放钩子竞态(CloudKit await 期间)
         #endif
         await prepareLocalLibrary()
-        // 别的设备删掉满 30 天的音乐源,和 iPhone、Mac 的最近删除一样自动清掉(只动这台电视)。
-        // 不挡引导;装快照期间它自己会跳过,下次引导再清。
-        Task { await clearExpiredRecentlyDeletedSources() }
         // 总开关关掉后就不该再向 iCloud 要东西 —— 整库快照不属于任何一个
         // channel,`downloadTVPayload()` 自己不看这个开关,只能在这里挡。
         // 局域网扫码直传走 `applyLANPayload`,不经过这里,不受影响。
         guard CloudSyncChannel.isMasterEnabled(defaults: defaults) else {
+            await clearExpiredRecentlyDeletedSources()
             refreshVisibility()
             finishPendingRadioDeepLink()
             return .syncDisabled
@@ -50,6 +48,9 @@ extension TVStore {
         let engineWasRunning = cloudSync.isStarted
         await cloudSync.start()
         if engineWasRunning { await cloudSync.syncNow() }
+        // 别的设备删掉满 30 天的音乐源自动清掉(只动这台电视):放在快照与同步收尾之后串行执行,
+        // 避免与 `installSnapshot()` 并发竞态(TV-32)。
+        await clearExpiredRecentlyDeletedSources()
         refreshVisibility()
         // `start()` 等 fetch 跑完才返回(账号不可用时直接返回、不会再有电台拉下来),
         // 此刻电台列表已经到齐。
@@ -60,8 +61,9 @@ extension TVStore {
     /// 拉一次云端快照,有变化就装上,并把结果记进重试账本。
     private func downloadAndInstallCloudSnapshot() async -> CloudSnapshotFetchResult {
         cloudSnapshotRetry.recordAttempt(at: Date())
-        let baselineTag = hasRealLibrary ? defaults.string(forKey: Self.installedCloudSnapshotTagKey) : nil
-        let lastLANInstallAt = hasRealLibrary ? (defaults.object(forKey: Self.lastLANInstallKey) as? Date) : nil
+        let hasLocalCatalog = hasLocalCatalogForSnapshotGate
+        let baselineTag = hasLocalCatalog ? defaults.string(forKey: Self.installedCloudSnapshotTagKey) : nil
+        let lastLANInstallAt = hasLocalCatalog ? (defaults.object(forKey: Self.lastLANInstallKey) as? Date) : nil
         let downloadOutcome = await LibrarySnapshotSync.shared.downloadTVPayloadIfNeeded(
             installedChangeTag: baselineTag,
             lastLANInstallAt: lastLANInstallAt
@@ -70,11 +72,9 @@ extension TVStore {
         switch downloadOutcome {
         case .payload(let payload):
             result.hadPayload = true
-            switch TVCloudSnapshotInstallPolicy.disposition(
+            switch cloudSnapshotInstallDisposition(
                 cloudChangeTag: payload.cloudChangeTag,
-                installedChangeTag: defaults.string(forKey: Self.installedCloudSnapshotTagKey),
-                cloudModifiedAt: payload.cloudModifiedAt,
-                lastLANInstallAt: defaults.object(forKey: Self.lastLANInstallKey) as? Date
+                cloudModifiedAt: payload.cloudModifiedAt
             ) {
             case .install:
                 result.installed = await installSnapshot(payload, fromCloud: true)
@@ -96,13 +96,45 @@ extension TVStore {
         }
         // 下载到了却装不上是本机这一侧的问题,由待完成导入的恢复去管,不在这里反复下载。
         if let failure = result.failure {
-            cloudSnapshotRetry.recordFailure(failure, libraryIsEmpty: !hasRealLibrary)
+            cloudSnapshotRetry.recordFailure(failure, libraryIsEmpty: !hasLocalCatalogForSnapshotGate)
         } else {
             cloudSnapshotRetry.recordSuccess()
         }
         cloudSnapshotNeedsUpload = cloudSnapshotRetry.needsUploadFromAnotherDevice
         scheduleCloudSnapshotRetry()
         return result
+    }
+
+    /// Authoritative check for whether this TV currently holds visible catalog
+    /// tracks on disk. Unlike UI-throttled `hasRealLibrary` (which can lag up to
+    /// 1s behind `LibraryCountsModel`), this queries the caught-up catalog
+    /// directly via O(1) `EXISTS` so neither a `Library/Caches` purge nor a
+    /// freshly completed LAN transfer sees a stale answer (TV-15).
+    var hasLocalCatalogForSnapshotGate: Bool {
+        if let catalog = library.catalogHost?.mirror.caughtUpCatalog,
+           let present = try? catalog.containsSongs(.visible) {
+            return present
+        }
+        return hasRealLibrary
+    }
+
+    /// Re-evaluates local catalog presence before applying
+    /// `TVCloudSnapshotInstallPolicy.disposition`: when tvOS evicted
+    /// `Library/Caches`, stale `UserDefaults` snapshot tags or LAN install dates
+    /// must not discard the freshly downloaded recovery snapshot (TV-15).
+    func cloudSnapshotInstallDisposition(
+        cloudChangeTag: String?,
+        cloudModifiedAt: Date?
+    ) -> TVCloudSnapshotInstallPolicy.Disposition {
+        let hasLocalCatalog = hasLocalCatalogForSnapshotGate
+        let effectiveInstalledTag = hasLocalCatalog ? defaults.string(forKey: Self.installedCloudSnapshotTagKey) : nil
+        let effectiveLastLAN = hasLocalCatalog ? (defaults.object(forKey: Self.lastLANInstallKey) as? Date) : nil
+        return TVCloudSnapshotInstallPolicy.disposition(
+            cloudChangeTag: cloudChangeTag,
+            installedChangeTag: effectiveInstalledTag,
+            cloudModifiedAt: cloudModifiedAt,
+            lastLANInstallAt: effectiveLastLAN
+        )
     }
 
     private func syncOutcome(for result: CloudSnapshotFetchResult) -> TVSyncOutcome {
