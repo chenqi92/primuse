@@ -73,14 +73,15 @@ final class CarPlaySceneDelegate: UIResponder {
     /// taps Back, making the system button appear unresponsive.
     var nowPlayingPresentationTask: Task<Void, Never>?
     var nowPlayingPresentationRequestID: UUID?
-    private var isNowPlayingTransitionInFlight = false
-    private var navigationTransitionInFlight = false
+    var isNowPlayingTransitionInFlight = false
+    var navigationTransitionInFlight = false
     private let folderLibraryOwner = UUID()
-    private var connectionGeneration = 0
-    private var likeChangesObserver: NSObjectProtocol?
-    private var spokenWordChangesObserver: NSObjectProtocol?
-    private var podcastChangesObserver: NSObjectProtocol?
-    private var smartPlaylistChangesObserver: NSObjectProtocol?
+    var connectionGeneration = 0
+    var likeChangesObserver: NSObjectProtocol?
+    var likeChangesNotificationCenter: NotificationCenter = .default
+    var spokenWordChangesObserver: NSObjectProtocol?
+    var podcastChangesObserver: NSObjectProtocol?
+    var smartPlaylistChangesObserver: NSObjectProtocol?
     var radioControlLayoutObserver: NSObjectProtocol?
 
     var layout: CarPlayLayoutConfiguration { CarPlaySettingsStore.shared.configuration }
@@ -106,6 +107,7 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.interfaceController = interfaceController
             self.navigationTransitionInFlight = false
             self.isNowPlayingTransitionInFlight = false
+            self.removeNotificationObservers()
             self.connectionGeneration &+= 1
             let generation = self.connectionGeneration
             interfaceController.delegate = self
@@ -170,7 +172,7 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
     private func installConnectionObservers(generation: Int) {
         observeLibraryChanges(generation: generation)
         observePlayerState(generation: generation)
-        observeLikeChanges()
+        observeLikeChanges(generation: generation)
         observeSpokenWordChanges(generation: generation)
         observePodcastChanges(generation: generation)
         observeLayoutChanges(generation: generation)
@@ -233,16 +235,7 @@ extension CarPlaySceneDelegate: CPTemplateApplicationSceneDelegate {
             self.lastPlayerState = nil
             self.lastObservedLiveRadio = false
             self.lastNowPlayingSignature = nil
-            if let observer = self.likeChangesObserver { NotificationCenter.default.removeObserver(observer) }
-            self.likeChangesObserver = nil
-            if let observer = self.spokenWordChangesObserver { NotificationCenter.default.removeObserver(observer) }
-            self.spokenWordChangesObserver = nil
-            if let observer = self.podcastChangesObserver { NotificationCenter.default.removeObserver(observer) }
-            self.podcastChangesObserver = nil
-            if let observer = self.smartPlaylistChangesObserver { NotificationCenter.default.removeObserver(observer) }
-            self.smartPlaylistChangesObserver = nil
-            if let observer = self.radioControlLayoutObserver { NotificationCenter.default.removeObserver(observer) }
-            self.radioControlLayoutObserver = nil
+            self.removeNotificationObservers()
         }
     }
 }
@@ -508,7 +501,7 @@ extension CarPlaySceneDelegate {
         }
     }
 
-    private func finishNavigationTransition(label: String, error: Error?) {
+    func finishNavigationTransition(label: String, error: Error?) {
         navigationTransitionInFlight = false
         if let error {
             carplayLog.error("📱 navigation(\(label, privacy: .public)) failed: \(error.localizedDescription, privacy: .public)")
@@ -1297,17 +1290,15 @@ extension CarPlaySceneDelegate {
             CollectionEntry(title: NSLocalizedString(style.titleKey, comment: ""),
                             symbol: layout.visualStyle == style ? "checkmark.circle.fill" : "rectangle.3.group") { [weak self] in
                 CarPlaySettingsStore.shared.configuration.applyVisualStyle(style)
-                self?.interfaceController?.popTemplate(animated: true, completion: nil)
+                self?.safePop(label: "LayoutVisualStyle")
             }
         }
         entries += CarPlayLayoutPreset.allCases.map { preset in
             CollectionEntry(title: NSLocalizedString(preset.titleKey, comment: ""),
                             symbol: layout.matchingPreset == preset ? "checkmark.circle.fill" : "rectangle.3.group") { [weak self] in
                 CarPlaySettingsStore.shared.configuration.apply(preset)
-                self?.interfaceController?.popTemplate(animated: true) { [weak self] success, _ in
-                    Task { @MainActor in
-                        if success, preset == .focus { self?.showExistingNowPlaying() }
-                    }
+                self?.safePop(label: "LayoutPreset") { [weak self] success in
+                    if success, preset == .focus { self?.showExistingNowPlaying() }
                 }
             }
         }
@@ -1315,10 +1306,8 @@ extension CarPlaySceneDelegate {
             CollectionEntry(title: saved.name,
                             symbol: layout == saved.configuration ? "checkmark.circle.fill" : "rectangle.3.group") { [weak self] in
                 CarPlaySettingsStore.shared.configuration = saved.configuration
-                self?.interfaceController?.popTemplate(animated: true) { [weak self] success, _ in
-                    Task { @MainActor in
-                        if success, saved.configuration.opensNowPlayingOnConnect { self?.showExistingNowPlaying() }
-                    }
+                self?.safePop(label: "SavedLayout") { [weak self] success in
+                    if success, saved.configuration.opensNowPlayingOnConnect { self?.showExistingNowPlaying() }
                 }
             }
         }
@@ -1674,7 +1663,7 @@ extension CarPlaySceneDelegate {
         if let cover { loadArtwork(for: cover, into: item, skipInitialLoad: cached != nil) }
         item.handler = { [weak self] _, completion in
             Task { @MainActor in
-                await self?.playShelfEntry(book.id, podcast: isLocalPodcast, title: isLocalPodcast ? book.title : SpokenWordBookSupport.title(of: book))
+                self?.playShelfEntry(book.id, podcast: isLocalPodcast, title: isLocalPodcast ? book.title : SpokenWordBookSupport.title(of: book))
                 completion()
             }
         }
@@ -1831,8 +1820,7 @@ extension CarPlaySceneDelegate {
         if let podcastSong { loadArtwork(for: podcastSong, into: item, skipInitialLoad: cached != nil) }
         item.handler = { [weak self] _, completion in
             Task { @MainActor in
-                await AppServices.shared.playerService.playPodcast(episode, continuing: continuing)
-                self?.pushNowPlayingIfNeeded()
+                self?.playPodcastEpisode(episode, continuing: continuing)
                 completion()
             }
         }
@@ -2540,6 +2528,7 @@ extension CarPlaySceneDelegate {
     /// chapter can be finished or an item reclassified. Only a spoken-word
     /// list on screen is rebuilt; elsewhere it is marked stale.
     private func observeSpokenWordChanges(generation: Int) {
+        if let observer = spokenWordChangesObserver { NotificationCenter.default.removeObserver(observer) }
         spokenWordChangesObserver = NotificationCenter.default.addObserver(
             forName: .primuseSpokenWordDidChange,
             object: nil,
@@ -2557,6 +2546,8 @@ extension CarPlaySceneDelegate {
 
     /// 订阅变了、刷出了新单集:屏上的播客列表就地重建,不在屏上的标签页等切过去时再建。
     private func observePodcastChanges(generation: Int) {
+        if let observer = podcastChangesObserver { NotificationCenter.default.removeObserver(observer) }
+        if let observer = smartPlaylistChangesObserver { NotificationCenter.default.removeObserver(observer) }
         podcastChangesObserver = NotificationCenter.default.addObserver(
             forName: .primusePodcastsDidChange,
             object: nil,
@@ -2597,20 +2588,6 @@ extension CarPlaySceneDelegate {
                 rebuildRootTemplate(root)
             } else {
                 staleRootTemplates.insert(ObjectIdentifier(root))
-            }
-        }
-    }
-
-    private func observeLikeChanges() {
-        likeChangesObserver = NotificationCenter.default.addObserver(
-            forName: .primusePlaylistsDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let ids = note.userInfo?["ids"] as? [String]
-            guard ids?.contains(MusicLibrary.likedSongsPlaylistID) ?? true else { return }
-            Task { @MainActor [weak self] in
-                self?.refreshNowPlayingButtons()
             }
         }
     }

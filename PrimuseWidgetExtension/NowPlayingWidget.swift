@@ -92,14 +92,14 @@ struct NowPlayingProvider: TimelineProvider {
         // 唯一需要主动安排的 reload 是"歌曲自然播完"那一刻: 届时写入侧若(因 App 在
         // 后台等原因)没及时回写, 也要让 widget 翻到下一状态而不是停在满条。
         var reloadDates: [Date] = []
-        if let state, state.isPlaying, state.duration > 0 {
-            let positionNow = sample.elapsed
-                + max(0, now.timeIntervalSince(sample.referenceDate))
-            if positionNow < state.duration {
-                let remaining = state.duration - max(0, positionNow)
-                // 留 1s 余量, 避免边界抖动。
-                reloadDates.append(now.addingTimeInterval(remaining + 1))
-            }
+        if let state,
+           let endReloadDate = WidgetPlaybackTimingPolicy.naturalEndReloadDate(
+            state: state,
+            elapsed: sample.elapsed,
+            referenceDate: sample.referenceDate,
+            now: now
+           ) {
+            reloadDates.append(endReloadDate)
         }
         if let nextLyricsBatch = lyricsBatch?.nextReloadDate {
             reloadDates.append(nextLyricsBatch)
@@ -252,46 +252,6 @@ struct NowPlayingWidgetView: View {
     }
 }
 
-// MARK: - 进度推进模型
-//
-// 写入侧只在离散事件(play/pause/seek/切歌)时把 currentTime 写进 App Group,
-// 连续播放时不会逐秒回写。所以单纯读 state.currentTime 会让进度整首歌冻结在开播
-// 时刻。这里把"采样时刻(referenceDate=entry.date)+ 当时的 currentTime + duration"
-// 还原成一段绝对时间区间, 交给 SwiftUI 的 timerInterval 视图自动推进, 系统会在
-// 锁屏/桌面上平滑走条而无需我们频繁 reload timeline。
-struct PlaybackProgress {
-    /// 播放中且 duration 有效时, 用于驱动 timerInterval 视图的绝对时间区间。
-    let timerRange: ClosedRange<Date>?
-    /// 静态(暂停 / 无时长)渲染用的已播秒数。
-    let elapsed: TimeInterval
-    /// 总时长(<=0 表示未知)。
-    let duration: TimeInterval
-
-    init(state: PlaybackState, elapsed: TimeInterval, referenceDate: Date) {
-        let elapsed = max(0, elapsed)
-        let duration = state.duration
-        self.elapsed = elapsed
-        self.duration = duration
-
-        if state.isPlaying, duration > 0, elapsed < duration {
-            // currentTime 是 referenceDate 时刻的播放位置, 反推开播锚点。
-            let start = referenceDate.addingTimeInterval(-elapsed)
-            let end = start.addingTimeInterval(duration)
-            // 避免调用 27.2 SDK 新增、部分 27.2 beta 尚未提供的 Date.<= 符号。
-            self.timerRange = start.timeIntervalSinceReferenceDate <= end.timeIntervalSinceReferenceDate
-                ? start...end : nil
-        } else {
-            self.timerRange = nil
-        }
-    }
-
-    /// 静态进度比例(0...1), 暂停 / 无时长时用。
-    var staticFraction: CGFloat {
-        guard duration > 0 else { return 0 }
-        return CGFloat(max(0, min(1, elapsed / duration)))
-    }
-}
-
 // MARK: - Home Screen widgets
 
 private struct SmallNowPlayingView: View {
@@ -412,7 +372,7 @@ private struct LargeNowPlayingView: View {
 
                     if let spokenWord = state.spokenWord, state.isSpokenWord {
                         // 有声内容几乎没有歌词, 这块换成整本书的进度。
-                        SpokenWordBookProgressPanel(info: spokenWord)
+                        SpokenWordBookProgressPanel(info: spokenWord, playbackRate: state.effectivePlaybackRate)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .layoutPriority(1)
                     } else if !state.isLiveStream {
@@ -429,7 +389,7 @@ private struct LargeNowPlayingView: View {
                             HStack {
                                 ElapsedTimeText(progress: progress)
                                 Spacer()
-                                Text(formatTime(state.duration))
+                                DurationTimeText(progress: progress)
                             }
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(WidgetDesign.tertiaryText)
@@ -708,6 +668,7 @@ private struct NowPlayingControls: View {
 /// 大号小组件里给有声内容的那一块: 整本书读到哪里、还剩多久。
 private struct SpokenWordBookProgressPanel: View {
     let info: SpokenWordPlaybackInfo
+    var playbackRate: Double = 1
 
     var body: some View {
         // 封面以下留给这块的高度从 iPad mini 的约 48 到大 iPhone 的 100 多不等: 排得下才带上标题和第几章
@@ -739,7 +700,9 @@ private struct SpokenWordBookProgressPanel: View {
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .foregroundStyle(WidgetDesign.strongText)
                         .monospacedDigit()
-                    if let remaining = spokenWordRemainingText(info.bookRemaining) {
+                    if let remaining = spokenWordRemainingText(
+                        WidgetPlaybackTimingPolicy.scaledRemaining(info.bookRemaining, playbackRate: playbackRate)
+                    ) {
                         Text(verbatim: remaining)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(WidgetDesign.secondaryText)
@@ -1022,11 +985,14 @@ struct CoverPlayerProvider: TimelineProvider {
             coverImageName: entry.state?.coverImageName
         )
         var policy = TimelineReloadPolicy.never
-        if let state = entry.state, state.isPlaying, state.duration > 0 {
-            let position = entry.playbackElapsed + max(0, now.timeIntervalSince(entry.playbackReferenceDate))
-            if position < state.duration {
-                policy = .after(now.addingTimeInterval(state.duration - max(0, position) + 1))
-            }
+        if let state = entry.state,
+           let endReloadDate = WidgetPlaybackTimingPolicy.naturalEndReloadDate(
+            state: state,
+            elapsed: entry.playbackElapsed,
+            referenceDate: entry.playbackReferenceDate,
+            now: now
+           ) {
+            policy = .after(endReloadDate)
         }
         completion(Timeline(entries: [entry], policy: policy))
     }
@@ -1088,48 +1054,6 @@ private func coverPlayerBleeds(
         && state.listeningSpace == .music
 }
 
-/// 清晰的封面怎么铺在底上。卡片样式只有模糊封面; 铺满时封面贴着小组件的边画, 靠里的一侧渐隐进
-/// 模糊封面, 和播放页「封面样式 › 铺满」一样连成一整块。
-private enum CoverPlayerBleed {
-    case none
-    /// 整块就是封面, 下半截压暗(小号, 以及经典款的小号)。
-    case whole
-    /// 中号: 左边一块, 往右渐隐。
-    case leading
-    /// 大号: 上面一截铺满整宽, 往下渐隐。
-    case top
-}
-
-private enum CoverPlayerBleedMetrics {
-    /// 铺满样式 App 写的是 600 像素封面(见 `AudioPlayerService.updatePlaybackState`), 按原尺寸读, 贴边铺满才不糊。
-    static let coverPixelSize = 600
-
-    /// 中号比整高略宽, 右栏的字照卡片样式的位置排, 正好压在渐隐的尾巴上。
-    static func leadingWidth(in size: CGSize) -> CGFloat {
-        min(size.height * 1.15, size.width * 0.6)
-    }
-    static let leadingFadeStart: CGFloat = 0.55
-
-    /// 大号往下留出歌名、进度和按钮那一截(连下边距约 128pt), 渐隐差不多在歌名顶上收完:
-    /// 封面下沿常有字, 半透明地叠在歌名后面会显得脏。
-    static func topHeight(in size: CGSize) -> CGFloat {
-        max(size.height * 0.55, size.height - 110)
-    }
-    static let topFadeStart: CGFloat = 0.5
-
-    /// 渐隐按 smoothstep 取几个点, 不留硬边。
-    static func fadeStops(from start: CGFloat) -> [Gradient.Stop] {
-        let span = 1 - start
-        return [
-            .init(color: .black, location: start),
-            .init(color: .black.opacity(0.84), location: start + span * 0.25),
-            .init(color: .black.opacity(0.5), location: start + span * 0.5),
-            .init(color: .black.opacity(0.16), location: start + span * 0.75),
-            .init(color: .black.opacity(0), location: 1),
-        ]
-    }
-}
-
 /// 封面铺底一律是深色: 全彩外观下字和按钮按深色画, 浅色模式下也是白字。色调、透明外观下
 /// 系统会换掉整块底, 那时照系统的来。
 private struct CoverPlayerCanvas<Content: View>: View {
@@ -1156,114 +1080,6 @@ private struct CoverPlayerCanvas<Content: View>: View {
             .containerBackground(for: .widget) {
                 CoverPlayerBackdrop(coverImageName: state.coverImageName, bleed: bleed)
             }
-    }
-}
-
-private struct CoverPlayerBackdrop: View {
-    let coverImageName: String?
-    var bleed: CoverPlayerBleed = .none
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
-    var body: some View {
-        if renderingMode == .fullColor {
-            GeometryReader { geometry in
-                let size = geometry.size
-                ZStack(alignment: .topLeading) {
-                    WidgetDesign.canvasBase
-                    if let coverImageName, !coverImageName.isEmpty {
-                        if bleed == .whole {
-                            WidgetCoverImageView(coverImageName: coverImageName, cornerRadius: 0, outlined: false,
-                                                 maxPixelSize: CoverPlayerBleedMetrics.coverPixelSize)
-                                .frame(width: size.width, height: size.height)
-                            // 整块就是封面: 下半截压暗, 字和按钮压在上面。
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black.opacity(0), location: 0.30),
-                                    .init(color: .black.opacity(0.72), location: 1),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        } else {
-                            WidgetCoverImageView(coverImageName: coverImageName, cornerRadius: 0)
-                                .frame(width: size.width, height: size.height)
-                                .scaleEffect(1.35)
-                                .blur(radius: 30)
-                                .saturation(1.25)
-                            // 浅色封面上白字也要读得清。
-                            LinearGradient(
-                                colors: [.black.opacity(0.22), .black.opacity(0.48)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            sharpBleed(coverImageName, in: size)
-                        }
-                    } else {
-                        // 单色时中性色在这块深底上是白的, 压到 0.16 才不把白字衬没。
-                        LinearGradient(
-                            colors: [
-                                WidgetDesign.prefersMonochrome
-                                    ? Color.white.opacity(0.16)
-                                    : WidgetDesign.brandTint.opacity(0.55),
-                                WidgetDesign.canvasBase,
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    }
-                }
-                .frame(width: size.width, height: size.height)
-                .clipped()
-            }
-            .accessibilityHidden(true)
-        } else {
-            Color.clear
-        }
-    }
-
-    /// 铺满时压在模糊底上的那张清晰封面。先按自己那一块定框、裁掉, 再套渐隐蒙版。
-    @ViewBuilder
-    private func sharpBleed(_ coverImageName: String, in size: CGSize) -> some View {
-        switch bleed {
-        case .leading:
-            WidgetCoverImageView(coverImageName: coverImageName, cornerRadius: 0, outlined: false,
-                                 maxPixelSize: CoverPlayerBleedMetrics.coverPixelSize)
-                .frame(width: CoverPlayerBleedMetrics.leadingWidth(in: size), height: size.height)
-                .clipped()
-                .mask {
-                    LinearGradient(
-                        stops: CoverPlayerBleedMetrics.fadeStops(from: CoverPlayerBleedMetrics.leadingFadeStart),
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                }
-        case .top:
-            let height = CoverPlayerBleedMetrics.topHeight(in: size)
-            // 方封面按整宽画、贴着顶边, 多出来的下半截落在渐隐段里裁掉。
-            WidgetCoverImageView(coverImageName: coverImageName, cornerRadius: 0, outlined: false,
-                                 maxPixelSize: CoverPlayerBleedMetrics.coverPixelSize)
-                .frame(width: size.width, height: max(size.width, height))
-                .frame(width: size.width, height: height, alignment: .top)
-                .clipped()
-                .mask {
-                    LinearGradient(
-                        stops: CoverPlayerBleedMetrics.fadeStops(from: CoverPlayerBleedMetrics.topFadeStart),
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-            // 歌名和进度压在渐隐的尾巴上, 底下再压暗一层。
-            LinearGradient(
-                stops: [
-                    .init(color: .black.opacity(0), location: 0.5),
-                    .init(color: .black.opacity(0.4), location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        case .none, .whole:
-            EmptyView()
-        }
     }
 }
 
@@ -1651,7 +1467,7 @@ private struct ClassicProgressBlock: View {
             HStack {
                 ElapsedTimeText(progress: progress)
                 Spacer()
-                Text(formatTime(state.duration))
+                DurationTimeText(progress: progress)
             }
             .font(.system(size: fontSize, weight: .medium, design: .monospaced))
             .foregroundStyle(WidgetDesign.tertiaryText)
@@ -1843,7 +1659,7 @@ private struct ClassicLargeNowPlayingView: View {
                     }
 
                     if let spokenWord = state.spokenWord, state.isSpokenWord {
-                        SpokenWordBookProgressPanel(info: spokenWord)
+                        SpokenWordBookProgressPanel(info: spokenWord, playbackRate: state.effectivePlaybackRate)
                             .modifier(ClassicPanelChrome())
                             .layoutPriority(1)
                     } else if !state.isLiveStream {
@@ -1935,52 +1751,5 @@ private struct ClassicEmptyStateView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
-    }
-}
-
-// MARK: - 共享原件
-
-/// 已播时长标签 ── 播放中用 `Text(timerInterval:)` 让系统逐秒推进, 暂停 / 无时长时
-/// 落回静态 `formatTime`。字体 / 配色由外层 `.font` / `.foregroundStyle` 决定, 与
-/// 旁边的总时长标签保持一致。
-private struct ElapsedTimeText: View {
-    let progress: PlaybackProgress
-
-    var body: some View {
-        if let range = progress.timerRange {
-            // showsHours=false → m:ss; 从区间起点正向计时, 即已播秒数。
-            Text(timerInterval: range, countsDown: false, showsHours: false)
-                .monospacedDigit()
-        } else {
-            Text(formatTime(progress.elapsed))
-        }
-    }
-}
-
-/// Date-relative progress must retain the system style so WidgetKit can
-/// advance it without running the extension. Custom styles receive no fraction.
-struct ProgressLine: View {
-    let progress: PlaybackProgress
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let fill = colorScheme == .dark ? Color.white : WidgetDesign.brandTint
-        Group {
-            if let range = progress.timerRange {
-                // 默认会在进度条下面带一行走动的时间,两个标签都显式给空。
-                ProgressView(timerInterval: range, countsDown: false) {
-                    EmptyView()
-                } currentValueLabel: {
-                    EmptyView()
-                }
-                .labelsHidden()
-            } else {
-                ProgressView(value: progress.staticFraction)
-            }
-        }
-        .progressViewStyle(.linear)
-        .tint(fill)
-        .frame(height: 2.5)
-        .invalidatableContent()
     }
 }

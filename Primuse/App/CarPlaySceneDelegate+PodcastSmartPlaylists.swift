@@ -65,8 +65,7 @@ extension CarPlaySceneDelegate {
                 Task { @MainActor in
                     if let first = episodes.first {
                         let rest = Array(episodes.dropFirst().prefix(50))
-                        await AppServices.shared.playerService.playPodcast(first, continuing: rest)
-                        self?.pushNowPlayingIfNeeded()
+                        self?.playPodcastEpisode(first, continuing: rest)
                     }
                     completion()
                 }

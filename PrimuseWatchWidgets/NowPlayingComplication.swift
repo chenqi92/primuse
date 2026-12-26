@@ -222,7 +222,7 @@ struct NowPlayingComplicationView: View {
                 kCGImageSourceShouldCacheImmediately: true,
                 kCGImageSourceThumbnailMaxPixelSize: 96,
             ] as CFDictionary) else {
-                return UIImage(data: data)
+                return nil
             }
             return UIImage(cgImage: cgImage)
         }

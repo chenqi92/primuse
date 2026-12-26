@@ -104,6 +104,11 @@ public enum WidgetLyricsPresentationPolicy {
         // （Mac 上播放状态在后台写，晚一步；Apple Music 等后到的封面更晚），之后不会再抄一次，
         // 歌词小组件就一直没有封面或停在上一首的封面。
         snapshot.coverImageName = playback.coverImageName
+        if snapshot.playbackRate == nil,
+           let playbackRate = playback.playbackRate,
+           playbackRate.isFinite, playbackRate > 0 {
+            snapshot.playbackRate = playbackRate
+        }
         guard let playbackUpdatedAt = playback.updatedAt,
               playbackUpdatedAt > snapshot.updatedAt,
               playback.currentTime.isFinite else {
@@ -113,6 +118,10 @@ public enum WidgetLyricsPresentationPolicy {
         let position = max(0, playback.currentTime)
         snapshot.playbackPosition = position
         snapshot.anchorIndex = anchorIndex(for: position, in: snapshot.lines)
+        if let playbackRate = playback.playbackRate,
+           playbackRate.isFinite, playbackRate > 0 {
+            snapshot.playbackRate = playbackRate
+        }
         snapshot.isPlaying = playback.isPlaying
         snapshot.updatedAt = playbackUpdatedAt
         return snapshot
@@ -135,6 +144,10 @@ public enum WidgetLyricsPresentationPolicy {
             return playback
         }
         playback.currentTime = max(0, position)
+        if let lyricRate = lyrics.playbackRate,
+           lyricRate.isFinite, lyricRate > 0 {
+            playback.playbackRate = lyricRate
+        }
         playback.isPlaying = lyrics.isPlaying
         playback.updatedAt = lyrics.updatedAt
         return playback

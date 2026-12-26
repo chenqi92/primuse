@@ -24,6 +24,7 @@ struct MacWidgetPlaybackPublishRequest: Sendable {
     var sequence: UInt64 = 0
     /// 有声书、播客的书名与章节名，和锁屏上写的是同一份；音乐为 nil。
     var names: SpokenWordPlayingNames?
+    var playbackRate: Double = 1
 }
 
 /// Serial, latest-wins widget publisher for macOS.
@@ -311,7 +312,8 @@ actor MacWidgetPlaybackPublisher {
                     info.bookRemaining = nil
                 }
                 return info
-            }
+            },
+            playbackRate: request.playbackRate
         )
         state.save()
 

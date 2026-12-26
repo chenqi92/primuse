@@ -246,6 +246,9 @@ public struct PlaybackState: Codable, Sendable {
     /// track buttons and the book instead of the album. Optional, so older
     /// snapshots decode as music.
     public var spokenWord: SpokenWordPlaybackInfo?
+    /// Media seconds per wall-clock second. Optional so snapshots written by
+    /// older app versions continue to decode and default to 1.0× speed.
+    public var playbackRate: Double?
 
     public init(
         currentSongID: String? = nil,
@@ -264,7 +267,8 @@ public struct PlaybackState: Codable, Sendable {
         repeatMode: RepeatMode? = nil,
         isLiked: Bool? = nil,
         updatedAt: Date? = nil,
-        spokenWord: SpokenWordPlaybackInfo? = nil
+        spokenWord: SpokenWordPlaybackInfo? = nil,
+        playbackRate: Double? = nil
     ) {
         self.currentSongID = currentSongID
         self.songTitle = songTitle
@@ -283,6 +287,23 @@ public struct PlaybackState: Codable, Sendable {
         self.isLiked = isLiked
         self.updatedAt = updatedAt
         self.spokenWord = spokenWord
+        self.playbackRate = playbackRate
+    }
+
+    /// Valid positive playback rate for timeline projection, defaulting to 1.0×.
+    public var effectivePlaybackRate: Double {
+        WidgetPlaybackTimingPolicy.normalizedRate(playbackRate)
+    }
+
+    /// Projected content playback position at `date`, advancing at `effectivePlaybackRate` while playing.
+    public func effectiveElapsed(at date: Date, referenceDate: Date? = nil) -> TimeInterval {
+        let base = currentTime.isFinite ? max(0, currentTime) : 0
+        guard isPlaying, !isLiveStream, duration.isFinite, duration > 0 else {
+            return duration.isFinite && duration > 0 ? min(duration, base) : base
+        }
+        let anchor = referenceDate ?? updatedAt ?? date
+        let wallDelta = max(0, date.timeIntervalSince(anchor))
+        return min(duration, base + wallDelta * effectivePlaybackRate)
     }
 
     public var isLiveStream: Bool { playbackKind == .liveRadio }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 @preconcurrency import WatchConnectivity
 import WatchKit
 
@@ -15,6 +16,7 @@ struct DelayedWatchPlayback {
     @MainActor
     mutating func replaceIfStale(
         _ snapshot: ContextSnapshot, session: WCSession, now: Date = Date(),
+        beginDeliveryHold: () -> (@Sendable () -> Void) = { {} },
         receive: @escaping @Sendable ([String: Any]) -> Void
     ) -> Bool {
         let anchor = snapshot.currentTimeAnchor
@@ -27,9 +29,22 @@ struct DelayedWatchPlayback {
         }
         guard session.isReachable, now.timeIntervalSince(lastQuery) >= 30 else { return false }
         lastQuery = now
+        let finishHold = beginDeliveryHold()
+        let settled = OSAllocatedUnfairLock(initialState: false)
+        let completeOnce: @Sendable () -> Void = {
+            let shouldFinish = settled.withLock { done in
+                guard !done else { return false }
+                done = true
+                return true
+            }
+            if shouldFinish { finishHold() }
+        }
         session.sendMessage(["command": "latestWidgetState"], replyHandler: { @Sendable reply in
             if Self.isNewer(reply, than: anchor) { receive(reply) }
-        }, errorHandler: nil)
+            completeOnce()
+        }, errorHandler: { @Sendable _ in
+            completeOnce()
+        })
         return false
     }
 }

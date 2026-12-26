@@ -71,12 +71,15 @@ extension CarPlaySceneDelegate {
     /// 点智能歌单直接播:按命中的 id 排队(同 Siri 点智能歌单),一首能放的都没有、或目录此刻答不了时提示放不了。
     func playSmartPlaylist(_ smartID: String, title: String) {
         let library = AppServices.shared.musicLibrary
-        Task { @MainActor [weak self] in
-            let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: smartID)
-            guard let self else { return }
-            guard let ids else { return self.presentPlayFailureAlert(songTitle: title) }
-            self.playSmartPlaylistIDs(ids, smartID: smartID, title: title, shuffled: false)
-        }
+        performGuardedPlaybackLookup(
+            lookup: {
+                await library.playbackMemberIDs(ofPlaylistOrSmart: smartID)
+            },
+            onResult: { delegate, ids in
+                guard let ids else { return delegate.presentPlayFailureAlert(songTitle: title) }
+                delegate.playSmartPlaylistIDs(ids, smartID: smartID, title: title, shuffled: false)
+            }
+        )
     }
 
     /// 智能歌单命中的歌比列表读出来的多(读满了一批)时,「全部播放」「随机播放」按命中的全部 id 排队,
@@ -84,12 +87,15 @@ extension CarPlaySceneDelegate {
     func playsLargeSmartPlaylistByIDs(_ smartID: String, title: String, shuffled: Bool) -> Bool {
         let library = AppServices.shared.musicLibrary
         guard library.smartPlaylists.contains(where: { $0.id == smartID }) else { return false }
-        Task { @MainActor [weak self] in
-            let ids = await library.playbackMemberIDs(ofPlaylistOrSmart: smartID)
-            guard let self else { return }
-            guard let ids else { return self.presentPlayFailureAlert(songTitle: title) }
-            self.playSmartPlaylistIDs(ids, smartID: smartID, title: title, shuffled: shuffled)
-        }
+        performGuardedPlaybackLookup(
+            lookup: {
+                await library.playbackMemberIDs(ofPlaylistOrSmart: smartID)
+            },
+            onResult: { delegate, ids in
+                guard let ids else { return delegate.presentPlayFailureAlert(songTitle: title) }
+                delegate.playSmartPlaylistIDs(ids, smartID: smartID, title: title, shuffled: shuffled)
+            }
+        )
         return true
     }
 

@@ -251,7 +251,6 @@ targets:
           - INAlternativeAppName: "普瑞缪斯"
           # Siri 常把 Primuse 听成「pro muse」并转给 Apple 音乐。
           - INAlternativeAppName: "Pro Muse"
-        NSSupportsLiveActivities: true
         CFBundleDocumentTypes:
           - CFBundleTypeName: Primuse Share
             CFBundleTypeRole: Viewer
@@ -399,6 +398,10 @@ targets:
         # Bridging header re-declares SFBInputSource's hidden -initWithURL:
         # so we can subclass it from Swift for streaming cloud playback.
         SWIFT_OBJC_BRIDGING_HEADER: Primuse/Primuse-Bridging-Header.h
+      configs:
+        Debug:
+          GENERATE_INFOPLIST_FILE: YES
+          INFOPLIST_KEY_NSSupportsLiveActivities: YES
 
   PrimuseKit:
     type: framework
@@ -423,6 +426,8 @@ targets:
     platform: iOS
     sources:
       - path: PrimuseTests
+      - path: PrimuseWatchShared/WatchComplicationRefreshPolicy.swift
+      - path: PrimuseWatchShared/WatchConnectionPresentation.swift
     dependencies:
       - target: Primuse
       - package: SMBKit
