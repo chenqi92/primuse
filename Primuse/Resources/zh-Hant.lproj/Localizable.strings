@@ -8650,6 +8650,7 @@
 "player_progress_opacity" = "進度條不透明度";
 "player_volume_opacity" = "音量條不透明度";
 "player_airplay_bluetooth_glyph_title" = "藍牙裝置圖示";
+"player_airplay_output_glyph_title" = "AirPlay 裝置圖示";
 "player_airplay_bluetooth_glyph_footer" = "自動模式會依裝置名稱區分常見入耳式耳機、頭戴式耳機與喇叭；也可手動指定一般藍牙裝置的預設圖示。";
 "player_airplay_bluetooth_glyph_auto" = "自動";
 "player_airplay_bluetooth_glyph_earbuds" = "入耳式";

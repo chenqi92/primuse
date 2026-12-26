@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "شفافية شريط التقدم";
 "player_volume_opacity" = "شفافية شريط الصوت";
 "player_airplay_bluetooth_glyph_title" = "أيقونة جهاز Bluetooth";
+"player_airplay_output_glyph_title" = "أيقونة جهاز AirPlay";
 "player_airplay_bluetooth_glyph_footer" = "يميز الوضع التلقائي بين السماعات داخل الأذن وسماعات الرأس ومكبرات الصوت حسب الاسم، أو اختر أيقونة افتراضية لأجهزة Bluetooth العامة.";
 "player_airplay_bluetooth_glyph_auto" = "تلقائي";
 "player_airplay_bluetooth_glyph_earbuds" = "داخل الأذن";

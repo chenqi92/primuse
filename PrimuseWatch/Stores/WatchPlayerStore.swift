@@ -879,13 +879,12 @@ extension WatchPlayerStore {
     }
 
     /// 相对亮度超过 0.6 就算浅色 (sRGB 近似, 够用来挑图标颜色)。
-    static func isLight(r: Double, g: Double, b: Double) -> Bool {
-        0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6
-    }
+    static func isLight(r: Double, g: Double, b: Double) -> Bool { 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6 }
 
     /// 声音输出到哪的图标。AirPods 一类按系统给的设备名再细分。
     var outputSymbol: String {
         let name = outputName.lowercased()
+        let isSpeaker = ["speaker", "soundbar", "soundlink", "音箱", "音响", "音響", "喇叭", "回音壁"].contains(where: name.contains)
         switch outputKind {
         case "iphone": return "iphone"
         case "watch": return "applewatch"
@@ -895,8 +894,10 @@ extension WatchPlayerStore {
             if name.contains("airpods pro") { return "airpodspro" }
             if name.contains("airpods") { return "airpods" }
             if name.contains("beats") { return "beats.headphones" }
-            return "headphones"
-        case "airplay": return name.contains("homepod") ? "homepod.fill" : "airplayaudio"
+            return isSpeaker ? "hifispeaker.fill" : "headphones"
+        case "airplay":
+            if name.contains("homepod") { return "homepod.fill" }
+            return (name.contains("apple tv") || name.contains("appletv")) ? "appletv.fill" : (isSpeaker ? "hifispeaker.fill" : "airplayaudio")
         case "car": return "car.fill"
         case "display": return "tv"
         case "cast": return "tv.and.hifispeaker.fill"
@@ -905,10 +906,7 @@ extension WatchPlayerStore {
     }
 
     /// iPhone 自己的扬声器显示成「iPhone」, 其余用系统给的设备名。
-    var outputDisplayName: String {
-        if outputKind == "iphone" || outputName.isEmpty { return "iPhone" }
-        return outputName
-    }
+    var outputDisplayName: String { (outputKind == "iphone" || outputName.isEmpty) ? "iPhone" : outputName }
 }
 
 #if DEBUG

@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "Opacidad de la barra de progreso";
 "player_volume_opacity" = "Opacidad de la barra de volumen";
 "player_airplay_bluetooth_glyph_title" = "Ícono del dispositivo Bluetooth";
+"player_airplay_output_glyph_title" = "Ícono del dispositivo AirPlay";
 "player_airplay_bluetooth_glyph_footer" = "Automático distingue audífonos intraurales, de diadema y bocinas por nombre, o elige un ícono predeterminado para dispositivos Bluetooth genéricos.";
 "player_airplay_bluetooth_glyph_auto" = "Automático";
 "player_airplay_bluetooth_glyph_earbuds" = "Intraurales";

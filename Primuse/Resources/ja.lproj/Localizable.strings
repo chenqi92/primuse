@@ -8674,6 +8674,7 @@
 "player_progress_opacity" = "プログレスバーの不透明度";
 "player_volume_opacity" = "音量バーの不透明度";
 "player_airplay_bluetooth_glyph_title" = "Bluetooth デバイスアイコン";
+"player_airplay_output_glyph_title" = "AirPlay デバイスアイコン";
 "player_airplay_bluetooth_glyph_footer" = "自動では機器名からイヤホン、ヘッドホン、スピーカーを判別します。汎用 Bluetooth デバイスの既定アイコンも選べます。";
 "player_airplay_bluetooth_glyph_auto" = "自動";
 "player_airplay_bluetooth_glyph_earbuds" = "イヤホン";

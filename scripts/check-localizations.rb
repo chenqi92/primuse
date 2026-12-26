@@ -331,8 +331,12 @@ HAN_LITERAL_ALLOWLIST = {
     /\A\s*return \["music", "音乐", "songs", "audio", "media", "downloads"\]\.contains\(dirName\)\s*\z/
   ],
   "PrimuseKit/Sources/PrimuseKit/Audio/EQPresetLibrary.swift" => [
-    /\A\s*let speakerWords = \["speaker", "soundbar", "soundlink", "音箱", "音響", "喇叭"\]\s*\z/,
+    /\A\s*"speaker", "soundbar", "soundlink", "音箱", "音响", "音響", "喇叭", "回音壁"\s*\z/,
+    /\A\s*let tvWords = \["tv", "电视", "電視", "投屏"\]\s*\z/,
     /\A\s*"入耳", "耳塞", "豆"\s*\z/
+  ],
+  "PrimuseWatch/Stores/WatchPlayerStore.swift" => [
+    /\A\s*let isSpeaker = \["speaker", "soundbar", "soundlink", "音箱", "音响", "音響", "喇叭", "回音壁"\]\.contains\(where: name\.contains\)\s*\z/
   ],
   # Genre names that contain a slash themselves ("嘻哈/说唱"), matched against tag
   # values so the ID3 slash convention keeps them whole; matching vocabulary, never shown.

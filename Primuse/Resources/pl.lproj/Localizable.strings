@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "Krycie paska postępu";
 "player_volume_opacity" = "Krycie paska głośności";
 "player_airplay_bluetooth_glyph_title" = "Ikona urządzenia Bluetooth";
+"player_airplay_output_glyph_title" = "Ikona urządzenia AirPlay";
 "player_airplay_bluetooth_glyph_footer" = "Tryb automatyczny rozróżnia słuchawki douszne, nauszne i głośniki po nazwie; możesz też wybrać domyślną ikonę dla zwykłych urządzeń Bluetooth.";
 "player_airplay_bluetooth_glyph_auto" = "Automatycznie";
 "player_airplay_bluetooth_glyph_earbuds" = "Douszne";

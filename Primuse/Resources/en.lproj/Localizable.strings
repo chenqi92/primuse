@@ -8442,6 +8442,7 @@
 "player_progress_opacity" = "Progress Bar Opacity";
 "player_volume_opacity" = "Volume Bar Opacity";
 "player_airplay_bluetooth_glyph_title" = "Bluetooth Device Icon";
+"player_airplay_output_glyph_title" = "AirPlay Device Icon";
 "player_airplay_bluetooth_glyph_footer" = "Automatic distinguishes common earbuds, over-ear headphones and speakers by name, or choose a default icon for generic Bluetooth devices.";
 "player_airplay_bluetooth_glyph_auto" = "Automatic";
 "player_airplay_bluetooth_glyph_earbuds" = "Earbuds";

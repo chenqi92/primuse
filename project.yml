@@ -376,6 +376,8 @@ targets:
           - "_primuse-xfer._tcp"
           - "_primuse-share._tcp"
           - "_primuse-cache._tcp"
+          - "_airplay._tcp."
+          - "_raop._tcp."
           - "_smb._tcp."
           - "_webdav._tcp."
           - "_webdavs._tcp."

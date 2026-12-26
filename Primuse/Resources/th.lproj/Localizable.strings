@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "ความทึบของแถบความคืบหน้า";
 "player_volume_opacity" = "ความทึบของแถบระดับเสียง";
 "player_airplay_bluetooth_glyph_title" = "ไอคอนอุปกรณ์ Bluetooth";
+"player_airplay_output_glyph_title" = "ไอคอนอุปกรณ์ AirPlay";
 "player_airplay_bluetooth_glyph_footer" = "โหมดอัตโนมัติจะแยกหูฟังเอียร์บัด หูฟังแบบครอบหู และลำโพงจากชื่ออุปกรณ์ หรือเลือกไอคอนเริ่มต้นสำหรับอุปกรณ์ Bluetooth ทั่วไป";
 "player_airplay_bluetooth_glyph_auto" = "อัตโนมัติ";
 "player_airplay_bluetooth_glyph_earbuds" = "เอียร์บัด";

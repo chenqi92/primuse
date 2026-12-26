@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "Непрозрачность полосы прогресса";
 "player_volume_opacity" = "Непрозрачность полосы громкости";
 "player_airplay_bluetooth_glyph_title" = "Значок Bluetooth-устройства";
+"player_airplay_output_glyph_title" = "Значок AirPlay-устройства";
 "player_airplay_bluetooth_glyph_footer" = "В авторежиме различает вкладыши, полноразмерные наушники и колонки по названию; также можно выбрать значок по умолчанию для обычных Bluetooth-устройств.";
 "player_airplay_bluetooth_glyph_auto" = "Автоматически";
 "player_airplay_bluetooth_glyph_earbuds" = "Вкладыши";

@@ -119,12 +119,15 @@ final class EQOutputDeviceMonitor {
         #if DEBUG
         if let name = ProcessInfo.processInfo.environment["PRIMUSE_EQ_TEST_USB_OUTPUT"] {
             BluetoothOutputGlyphs.shared.updateOutput(nil, portUID: nil)
+            AirPlayBonjourModelResolver.shared.stop()
             return EQOutputDevice(id: "test.usb." + name, name: name, kind: .usb)
         }
         #endif
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         let device = outputs.first.map { outputDevice($0) }
-        BluetoothOutputGlyphs.shared.updateOutput(device, portUID: singlePortUID(outputs))
+        let portUID = singlePortUID(outputs)
+        BluetoothOutputGlyphs.shared.updateOutput(device, portUID: portUID)
+        AirPlayBonjourModelResolver.shared.updateOutput(device, portUID: portUID)
         return device
     }
 
@@ -140,6 +143,12 @@ final class EQOutputDeviceMonitor {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         guard singlePortUID(outputs) == device.id, let port = outputs.first, outputDevice(port) == device else { return }
         BluetoothOutputGlyphs.shared.select(choice, for: device)
+    }
+
+    static func selectAirPlayGlyph(_ choice: EQOutputDevice.AirPlayGlyphPreference, for device: EQOutputDevice) {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        guard singlePortUID(outputs) == device.id, let port = outputs.first, outputDevice(port) == device else { return }
+        BluetoothOutputGlyphs.shared.selectAirPlay(choice, for: device)
     }
 
     private static func outputDevice(_ port: AVAudioSessionPortDescription) -> EQOutputDevice {

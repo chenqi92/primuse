@@ -20,10 +20,14 @@ struct EQPresetLibraryTests {
         #expect(symbol("WH-1000XM5", .bluetooth) == "headphones")
         #expect(symbol("JBL Flip 6 Speaker", .bluetooth) == "hifispeaker")
         #expect(symbol("客厅音箱", .bluetooth) == "hifispeaker")
+        #expect(symbol("书房音响", .bluetooth) == "hifispeaker")
         #expect(symbol("Headphones", .headphones) == "headphones")
         #expect(symbol("客厅 HomePod mini", .airPlay) == "homepodmini")
         #expect(symbol("HomePod", .airPlay) == "homepod")
         #expect(symbol("Living Room Apple TV", .airPlay) == "appletv")
+        #expect(symbol("音响", .airPlay) == "hifispeaker")
+        #expect(symbol("客厅回音壁", .airPlay) == "hifispeaker")
+        #expect(symbol("Sonos Soundbar", .airPlay) == "hifispeaker")
         #expect(symbol("客厅", .airPlay) == "airplayaudio")
         #expect(symbol("CarPlay", .carAudio) == "car")
         #expect(symbol("TV", .hdmi) == "tv")
@@ -149,6 +153,124 @@ struct EQPresetLibraryTests {
         }
         glyphs.updateOutput(device, portUID: device.id)
         #expect(glyphs.selection(for: device) == .earbuds)
+    }
+
+    @Test func airPlayBonjourTXTRecordsResolveFirstPartyStereoPairsSpeakersAndTVs() throws {
+        // 真实局域网样例：按房间命名的双 HomePod 第 2 代立体声对
+        let livingRoomHomePods = try #require(EQOutputDevice.airPlayEndpoint(
+            serviceType: "_airplay._tcp.",
+            serviceName: "客厅",
+            txt: [
+                "deviceid": "7A:D0:89:0B:2F:DC",
+                "gid": "8A87EC95-960C-46D3-AABC-2966A25816B1+7E31FC98-35BD-4B02-990B-58ACA8DEBEC4",
+                "model": "AudioAccessory6,1",
+                "psi": "78D0890B-2FDC-4DDF-910E-A2C4FCD7FF0B",
+                "features": "0x4A7FCA00,0x3C354BD0"
+            ]
+        ))
+        #expect(livingRoomHomePods.symbol == "homepod.2")
+
+        // 单台 HomePod 与 HomePod mini（单台 / 立体声对）
+        #expect(EQOutputDevice.airPlayBonjourSymbol(model: "AudioAccessory1,1", features: "0x4A7FCA00,0x3C354BD0") == "homepod")
+        #expect(EQOutputDevice.airPlayBonjourSymbol(model: "AudioAccessory5,1", features: "0x4A7FCA00,0x3C354BD0") == "homepodmini")
+        #expect(EQOutputDevice.airPlayBonjourSymbol(model: "AudioAccessory5,1", features: "0x4A7FCA00", groupID: "A+B") == "homepodmini.2")
+
+        // 第三方纯音频回音壁（SONY HT-A5000：Bit 0 视频与 Bit 7 屏幕镜像均为 0）
+        let sonySoundbar = try #require(EQOutputDevice.airPlayEndpoint(
+            serviceType: "_airplay._tcp",
+            serviceName: "餐厅",
+            txt: [
+                "deviceid": "38:7C:76:5E:11:26",
+                "features": "0x445F8A00,0x1C340",
+                "model": "HT-A5000",
+                "manufacturer": "SONY"
+            ]
+        ))
+        #expect(sonySoundbar.symbol == "hifispeaker")
+
+        // 纯 `_raop._tcp` 老款隔空播放音箱
+        let raopSpeaker = try #require(EQOutputDevice.airPlayEndpoint(
+            serviceType: "_raop._tcp.",
+            serviceName: "387C765E1126@书房",
+            txt: [
+                "am": "HT-A5000",
+                "ft": "0x445F8A00,0x1C340"
+            ]
+        ))
+        #expect(raopSpeaker.serviceName == "书房")
+        #expect(raopSpeaker.symbol == "hifispeaker")
+
+        // Apple TV、Mac 与支持视频/投屏的第三方电视
+        #expect(EQOutputDevice.airPlayBonjourSymbol(model: "AppleTV14,1", features: "0x4A7FDFD5,0x3C177FDE") == "appletv")
+        #expect(EQOutputDevice.airPlayBonjourSymbol(model: "Mac14,3", features: "0x4A7FCFD5,0x38174FDE", serviceName: "Mac mini") == "desktopcomputer")
+        #expect(EQOutputDevice.airPlayBonjourSymbol(model: "Mac14,9", features: "0x4A7FCFD5,0x38174FDE", serviceName: "我的MacBook Pro") == "laptopcomputer")
+        #expect(EQOutputDevice.airPlayBonjourSymbol(model: "XR-75X91L", features: "0x4A7FDFD5,0x3C177FDE", serviceName: "主卧") == "tv")
+
+        // UID 中的硬件标识优先于同名服务，避免多房间同名设备混淆
+        let duplicateTV = EQOutputDevice.AirPlayBonjourEndpoint(
+            serviceName: "客厅",
+            identifiers: ["9edcc01036c7"],
+            symbol: "tv",
+            isAirPlay2Service: true
+        )
+        let routeByMAC = EQOutputDevice(id: "7A:D0:89:0B:2F:DC-airplay", name: "客厅", kind: .airPlay)
+        #expect(routeByMAC.matchingAirPlayBonjourSymbol(
+            in: [duplicateTV, livingRoomHomePods],
+            portUID: routeByMAC.id
+        ) == "homepod.2")
+
+        // UID 无硬件号时回退按实例名匹配；_airplay._tcp 优先于同设备的 _raop._tcp
+        let livingRoomRAOP = try #require(EQOutputDevice.airPlayEndpoint(
+            serviceType: "_raop._tcp",
+            serviceName: "7AD0890B2FDC@客厅",
+            txt: ["am": "AudioAccessory6,1", "ft": "0x4A7FCA00,0x3C354BD0"]
+        ))
+        #expect(livingRoomRAOP.symbol == "homepod")
+        let routeByName = EQOutputDevice(id: "opaque-route-id", name: "客厅", kind: .airPlay)
+        #expect(routeByName.matchingAirPlayBonjourSymbol(
+            in: [livingRoomRAOP, livingRoomHomePods],
+            portUID: routeByName.id
+        ) == "homepod.2")
+    }
+
+    @MainActor
+    @Test func airPlayGlyphsPersistBonjourModelsAndAllowManualGenericOverrideForUnidentifiedTargets() throws {
+        let suite = "AirPlayGlyphs.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let glyphs = BluetoothOutputGlyphs(defaults: defaults)
+        let unknownSpeaker = EQOutputDevice(id: "38:7C:76:5E:11:26-airplay", name: "书房", kind: .airPlay)
+
+        // 未获本地网络授权或尚未扫到 Bonjour 时，允许用户手动指定为音箱或电视并按 UID 持久化
+        glyphs.updateOutput(unknownSpeaker, portUID: unknownSpeaker.id)
+        #expect(glyphs.airPlaySelection(for: unknownSpeaker) == .automatic)
+        #expect(unknownSpeaker.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == "airplayaudio")
+        glyphs.selectAirPlay(.speaker, for: unknownSpeaker)
+        #expect(unknownSpeaker.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: glyphs) == "hifispeaker")
+
+        // 重启后恢复手动选择；切换回自动则跟随 Bonjour 识别并缓存的硬件图标
+        let reopened = BluetoothOutputGlyphs(defaults: defaults)
+        reopened.updateOutput(unknownSpeaker, portUID: unknownSpeaker.id)
+        #expect(reopened.airPlaySelection(for: unknownSpeaker) == .speaker)
+        reopened.recordAirPlayBonjourSymbol("hifispeaker", for: unknownSpeaker, portUID: unknownSpeaker.id)
+        reopened.selectAirPlay(.tv, for: unknownSpeaker)
+        #expect(unknownSpeaker.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: reopened) == "tv")
+        reopened.selectAirPlay(.automatic, for: unknownSpeaker)
+        #expect(unknownSpeaker.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: reopened) == "hifispeaker")
+
+        // 一旦 Bonjour 确认为 Apple 第一方 HomePod，自动锁定专属品牌图标并收起手动通用选择器，且跨重启直接命中缓存
+        let homePodRoom = EQOutputDevice(id: "7A:D0:89:0B:2F:DC-airplay", name: "客厅", kind: .airPlay)
+        reopened.updateOutput(homePodRoom, portUID: homePodRoom.id)
+        #expect(reopened.airPlaySelection(for: homePodRoom) == .automatic)
+        reopened.recordAirPlayBonjourSymbol("homepod.2", for: homePodRoom, portUID: homePodRoom.id)
+        #expect(reopened.airPlaySelection(for: homePodRoom) == nil)
+        #expect(homePodRoom.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: reopened) == "homepod.2")
+
+        let coldStart = BluetoothOutputGlyphs(defaults: defaults)
+        coldStart.updateOutput(homePodRoom, portUID: homePodRoom.id)
+        #expect(coldStart.airPlaySelection(for: homePodRoom) == nil)
+        #expect(homePodRoom.playerSymbolName(bluetoothPreference: .automatic, deviceGlyphs: coldStart) == "homepod.2")
     }
 
     @Test func namesAreTrimmedCollapsedAndCapped() {

@@ -8673,6 +8673,7 @@
 "player_progress_opacity" = "진행 막대 불투명도";
 "player_volume_opacity" = "음량 막대 불투명도";
 "player_airplay_bluetooth_glyph_title" = "Bluetooth 기기 아이콘";
+"player_airplay_output_glyph_title" = "AirPlay 기기 아이콘";
 "player_airplay_bluetooth_glyph_footer" = "자동은 기기 이름으로 이어버드, 헤드폰, 스피커를 구분하며, 일반 Bluetooth 기기의 기본 아이콘을 직접 지정할 수도 있습니다.";
 "player_airplay_bluetooth_glyph_auto" = "자동";
 "player_airplay_bluetooth_glyph_earbuds" = "이어버드";

@@ -138,6 +138,8 @@
 		<string>_primuse-xfer._tcp</string>
 		<string>_primuse-share._tcp</string>
 		<string>_primuse-cache._tcp</string>
+		<string>_airplay._tcp.</string>
+		<string>_raop._tcp.</string>
 		<string>_smb._tcp.</string>
 		<string>_webdav._tcp.</string>
 		<string>_webdavs._tcp.</string>

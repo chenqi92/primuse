@@ -55,33 +55,68 @@ struct CurrentBluetoothGlyphPicker: View {
 
     var body: some View {
         if let player, player.castingRenderer == nil,
-           let device = player.equalizerService.currentOutputDevice,
-           let selection = glyphs.selection(for: device) {
-            Picker(selection: Binding(
-                get: { glyphs.selection(for: device) ?? selection },
-                set: { choice in
-                    guard player.castingRenderer == nil else { return }
-                    EQOutputDeviceMonitor.selectBluetoothGlyph(choice, for: device)
-                }
-            )) {
-                ForEach(EQOutputDevice.BluetoothGlyphPreference.allCases, id: \.self) { option in
-                    if option == .automatic {
-                        Text("ai_route_follow_default").tag(option)
-                    } else {
-                        Label(LocalizedStringKey(option.titleKey), systemImage: option.previewSymbolName).tag(option)
+           let device = player.equalizerService.currentOutputDevice {
+            if let selection = glyphs.selection(for: device) {
+                Picker(selection: Binding(
+                    get: { glyphs.selection(for: device) ?? selection },
+                    set: { choice in
+                        guard player.castingRenderer == nil else { return }
+                        EQOutputDeviceMonitor.selectBluetoothGlyph(choice, for: device)
                     }
+                )) {
+                    ForEach(EQOutputDevice.BluetoothGlyphPreference.allCases, id: \.self) { option in
+                        if option == .automatic {
+                            Text("ai_route_follow_default").tag(option)
+                        } else {
+                            Label(LocalizedStringKey(option.titleKey), systemImage: option.previewSymbolName).tag(option)
+                        }
+                    }
+                } label: {
+                    deviceLabel(titleKey: "player_airplay_bluetooth_glyph_title", deviceName: device.eqDisplayName)
                 }
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("player_airplay_bluetooth_glyph_title")
-                    Text(verbatim: device.eqDisplayName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                .id(device.id)
+                .accessibilityIdentifier("playback.currentBluetoothGlyph")
+            } else if let selection = glyphs.airPlaySelection(for: device) {
+                Picker(selection: Binding(
+                    get: { glyphs.airPlaySelection(for: device) ?? selection },
+                    set: { choice in
+                        guard player.castingRenderer == nil else { return }
+                        EQOutputDeviceMonitor.selectAirPlayGlyph(choice, for: device)
+                    }
+                )) {
+                    ForEach(EQOutputDevice.AirPlayGlyphPreference.allCases, id: \.self) { option in
+                        if option == .automatic {
+                            Text("ai_route_follow_default").tag(option)
+                        } else {
+                            Label(LocalizedStringKey(option.titleKey), systemImage: option.previewSymbolName).tag(option)
+                        }
+                    }
+                } label: {
+                    deviceLabel(titleKey: "player_airplay_output_glyph_title", deviceName: device.eqDisplayName)
                 }
+                .id(device.id)
+                .accessibilityIdentifier("playback.currentAirPlayGlyph")
             }
-            .id(device.id)
-            .accessibilityIdentifier("playback.currentBluetoothGlyph")
+        }
+    }
+
+    private func deviceLabel(titleKey: LocalizedStringKey, deviceName: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(titleKey)
+            Text(verbatim: deviceName)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
+private extension EQOutputDevice.AirPlayGlyphPreference {
+    var titleKey: String {
+        switch self {
+        case .automatic: "ai_route_follow_default"
+        case .speaker: "player_airplay_bluetooth_glyph_speaker"
+        case .tv: "tv_remote_tv"
         }
     }
 }

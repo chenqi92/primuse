@@ -8766,6 +8766,7 @@
 "player_progress_opacity" = "进度条不透明度";
 "player_volume_opacity" = "音量条不透明度";
 "player_airplay_bluetooth_glyph_title" = "蓝牙设备图标";
+"player_airplay_output_glyph_title" = "AirPlay 设备图标";
 "player_airplay_bluetooth_glyph_footer" = "自动模式会按设备名区分常见入耳式耳机、头戴式耳机与音箱；也可手动指定普通蓝牙设备的默认图标。";
 "player_airplay_bluetooth_glyph_auto" = "自动";
 "player_airplay_bluetooth_glyph_earbuds" = "入耳式";

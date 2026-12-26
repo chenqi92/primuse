@@ -53,6 +53,58 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// 未识别为 Apple 第一方硬件的隔空播放设备在本机可手动指定的通用图标（不提供受限品牌符号）。
+    public enum AirPlayGlyphPreference: String, CaseIterable, Codable, Sendable {
+        case automatic
+        case speaker
+        case tv
+
+        public static func resolved(rawValue: String?) -> Self {
+            rawValue.flatMap(Self.init(rawValue:)) ?? .automatic
+        }
+
+        public var previewSymbolName: String {
+            switch self {
+            case .automatic: "airplayaudio"
+            case .speaker: "hifispeaker"
+            case .tv: "tv"
+            }
+        }
+    }
+
+    /// 局域网 `_airplay._tcp` 或 `_raop._tcp` 广播解析出的单条隔空播放端点摘要。
+    public struct AirPlayBonjourEndpoint: Hashable, Sendable {
+        public let serviceName: String
+        public let identifiers: Set<String>
+        public let symbol: String
+        public let isAirPlay2Service: Bool
+
+        public init(
+            serviceName: String,
+            identifiers: Set<String>,
+            symbol: String,
+            isAirPlay2Service: Bool
+        ) {
+            self.serviceName = serviceName
+            self.identifiers = identifiers
+            self.symbol = symbol
+            self.isAirPlay2Service = isAirPlay2Service
+        }
+    }
+
+    private static let speakerWords = [
+        "speaker", "soundbar", "soundlink", "音箱", "音响", "音響", "喇叭", "回音壁"
+    ]
+
+    private static let firstPartyAirPlaySymbols: Set<String> = [
+        "homepod", "homepod.2", "homepodmini", "homepodmini.2", "appletv"
+    ]
+
+    fileprivate static let allowedAirPlayBonjourSymbols: Set<String> = [
+        "homepod", "homepod.2", "homepodmini", "homepodmini.2", "appletv",
+        "hifispeaker", "tv", "laptopcomputer", "desktopcomputer"
+    ]
+
     /// 自动识别也供音频路由判断使用，不受任何显示偏好影响。
     public var playerSymbolName: String? {
         resolvedSymbol(bluetoothPreference: .automatic)
@@ -64,13 +116,30 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         bluetoothPreference: BluetoothGlyphPreference,
         deviceGlyphs: BluetoothOutputGlyphs = .shared
     ) -> String? {
+        if kind == .airPlay {
+            let bonjour = deviceGlyphs.airPlayBonjourSymbol(for: self)
+            if let bonjour, Self.firstPartyAirPlaySymbols.contains(bonjour) {
+                return bonjour
+            }
+            let fallback = resolvedSymbol(bluetoothPreference: .automatic)
+            if let fallback, Self.firstPartyAirPlaySymbols.contains(fallback) {
+                return fallback
+            }
+            if let manual = deviceGlyphs.airPlaySelection(for: self), manual != .automatic {
+                return manual.previewSymbolName
+            }
+            if let bonjour {
+                return bonjour
+            }
+            return fallback
+        }
         let choice = deviceGlyphs.selection(for: self) ?? .automatic
         return resolvedSymbol(bluetoothPreference: choice == .automatic ? bluetoothPreference : choice)
     }
 
     /// 系统不告诉 App 设备型号,只能按名字认几种常见的(AirPods、Beats、HomePod、Apple TV、音箱、入耳耳机),
     /// 认不出按种类给。手机自己的扬声器是 nil;隔空播放认不出型号时是 `airplayaudio`
-    /// (HomePod、Apple TV 默认按房间起名,多半认不出)。
+    /// (按房间起名的隔空播放设备另由局域网 Bonjour TXT 或本机设备记忆补全)。
     private func resolvedSymbol(bluetoothPreference: BluetoothGlyphPreference) -> String? {
         let lowered = name.lowercased()
         switch kind {
@@ -80,14 +149,14 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
             if lowered.contains("homepod mini") { return "homepodmini" }
             if lowered.contains("homepod") { return "homepod" }
             if lowered.contains("apple tv") || lowered.contains("appletv") { return "appletv" }
+            if Self.speakerWords.contains(where: lowered.contains) { return "hifispeaker" }
             return "airplayaudio"
         case .headphones, .bluetooth:
             if lowered.contains("airpods max") { return "airpodsmax" }
             if lowered.contains("airpods pro") { return "airpodspro" }
             if lowered.contains("airpods") { return "airpods" }
             if lowered.contains("beats") { return "beats.headphones" }
-            let speakerWords = ["speaker", "soundbar", "soundlink", "音箱", "音響", "喇叭"]
-            if kind == .bluetooth, speakerWords.contains(where: lowered.contains) { return "hifispeaker" }
+            if kind == .bluetooth, Self.speakerWords.contains(where: lowered.contains) { return "hifispeaker" }
             if kind == .bluetooth {
                 switch bluetoothPreference {
                 case .earbuds:
@@ -114,6 +183,174 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    fileprivate var hasFirstPartyAirPlayName: Bool {
+        guard kind == .airPlay, let symbol = playerSymbolName else { return false }
+        return Self.firstPartyAirPlaySymbols.contains(symbol)
+    }
+
+    /// 根据 `_airplay._tcp` / `_raop._tcp` 的 TXT 记录判断真实设备图标。
+    /// 仅在硬件标识确认为 Apple 第一方设备时返回对应品牌符号；第三方设备按音视频能力区分通用音箱与电视。
+    public static func airPlayBonjourSymbol(
+        model: String?,
+        features: String?,
+        groupID: String? = nil,
+        serviceName: String = ""
+    ) -> String? {
+        let lowerModel = model?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let trimmedFeatures = features?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !lowerModel.isEmpty || !trimmedFeatures.isEmpty else { return nil }
+
+        let isStereoPair = groupID?.trimmingCharacters(in: .whitespacesAndNewlines).contains("+") == true
+        if lowerModel.hasPrefix("audioaccessory5,") {
+            return isStereoPair ? "homepodmini.2" : "homepodmini"
+        }
+        if lowerModel.hasPrefix("audioaccessory") {
+            return isStereoPair ? "homepod.2" : "homepod"
+        }
+        if lowerModel.hasPrefix("appletv") {
+            return "appletv"
+        }
+        let lowerName = serviceName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if isMacAirPlayModel(lowerModel) {
+            if lowerModel.hasPrefix("macbook") || lowerName.contains("macbook") {
+                return "laptopcomputer"
+            }
+            return "desktopcomputer"
+        }
+        if lowerModel.hasPrefix("airport") {
+            return "hifispeaker"
+        }
+        if let hasVideoOrScreen = airPlayFeaturesSupportsVideoOrScreen(trimmedFeatures) {
+            if hasVideoOrScreen {
+                return speakerWords.contains(where: lowerName.contains) ? "hifispeaker" : "tv"
+            }
+            return "hifispeaker"
+        }
+        guard !lowerModel.isEmpty else { return nil }
+        let tvWords = ["tv", "电视", "電視", "投屏"]
+        if !speakerWords.contains(where: lowerName.contains), tvWords.contains(where: lowerName.contains) {
+            return "tv"
+        }
+        return "hifispeaker"
+    }
+
+    /// 从单条 `_airplay._tcp` 或 `_raop._tcp` 服务构造端点摘要。
+    public static func airPlayEndpoint(
+        serviceType: String,
+        serviceName: String,
+        txt: [String: String]
+    ) -> AirPlayBonjourEndpoint? {
+        func txtValue(_ key: String) -> String? {
+            if let direct = txt[key] { return direct }
+            return txt.first { $0.key.caseInsensitiveCompare(key) == .orderedSame }?.value
+        }
+
+        let cleanType = serviceType.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        let isAirPlay2 = cleanType == "_airplay._tcp"
+        let displayName: String
+        var rawIDs: [String] = []
+
+        if cleanType == "_raop._tcp", let atIndex = serviceName.firstIndex(of: "@") {
+            let prefix = String(serviceName[..<atIndex])
+            displayName = String(serviceName[serviceName.index(after: atIndex)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            rawIDs.append(prefix)
+        } else {
+            displayName = serviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !displayName.isEmpty else { return nil }
+
+        for key in ["deviceid", "psi", "pi", "gid"] {
+            if let value = txtValue(key) {
+                for part in value.split(separator: "+") {
+                    rawIDs.append(String(part))
+                }
+            }
+        }
+        let model = isAirPlay2 ? (txtValue("model") ?? txtValue("am")) : (txtValue("am") ?? txtValue("model"))
+        let features = isAirPlay2 ? (txtValue("features") ?? txtValue("ft")) : (txtValue("ft") ?? txtValue("features"))
+        let groupID = txtValue("gid")
+        guard let symbol = airPlayBonjourSymbol(
+            model: model,
+            features: features,
+            groupID: groupID,
+            serviceName: displayName
+        ) else { return nil }
+
+        let normalizedIDs = Set(rawIDs.compactMap { normalizedHardwareToken($0) })
+        return AirPlayBonjourEndpoint(
+            serviceName: displayName,
+            identifiers: normalizedIDs,
+            symbol: symbol,
+            isAirPlay2Service: isAirPlay2
+        )
+    }
+
+    /// 优先按音频端口 UID 中的硬件标识精确匹配，回退到服务显示名称匹配。
+    public func matchingAirPlayBonjourSymbol(
+        in endpoints: [AirPlayBonjourEndpoint],
+        portUID: String?
+    ) -> String? {
+        guard kind == .airPlay, !endpoints.isEmpty else { return nil }
+        let uidCandidate = portUID ?? id
+        if let normalizedUID = Self.normalizedHardwareToken(uidCandidate) {
+            let idMatches = endpoints.filter { endpoint in
+                endpoint.identifiers.contains { normalizedUID.contains($0) }
+            }
+            if let resolved = Self.preferredSymbol(from: idMatches) {
+                return resolved
+            }
+        }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return nil }
+        let exactMatches = endpoints.filter { $0.serviceName == trimmedName }
+        if let resolved = Self.preferredSymbol(from: exactMatches) {
+            return resolved
+        }
+        let caseInsensitiveMatches = endpoints.filter {
+            $0.serviceName.caseInsensitiveCompare(trimmedName) == .orderedSame
+        }
+        return Self.preferredSymbol(from: caseInsensitiveMatches)
+    }
+
+    private static func preferredSymbol(from matches: [AirPlayBonjourEndpoint]) -> String? {
+        guard !matches.isEmpty else { return nil }
+        let airPlay2 = matches.filter(\.isAirPlay2Service)
+        let pool = airPlay2.isEmpty ? matches : airPlay2
+        let symbols = Set(pool.map(\.symbol))
+        return symbols.count == 1 ? symbols.first : nil
+    }
+
+    private static func normalizedHardwareToken(_ raw: String) -> String? {
+        let token = String(raw.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
+        // MAC 地址去分隔符后至少 12 位十六进制，UUID 去连字符后 32 位，过短字符串不参与子串匹配防误中。
+        guard token.count >= 12 else { return nil }
+        return token
+    }
+
+    private static func isMacAirPlayModel(_ lowerModel: String) -> Bool {
+        let prefixes = ["macbook", "imac", "macmini", "macstudio", "macpro"]
+        if prefixes.contains(where: lowerModel.hasPrefix) { return true }
+        guard lowerModel.hasPrefix("mac") else { return false }
+        let suffix = lowerModel.dropFirst(3)
+        return suffix.first?.isNumber == true
+    }
+
+    /// 解析 `_airplay._tcp` 的 `features` 64 位掩码（`0x<low32>,0x<high32>`）。
+    /// Bit 0 (`0x01`) 为 Video V1，Bit 7 (`0x80`) 为 Screen，Bit 49 (`high & 0x20000`) 为 Video V2。
+    private static func airPlayFeaturesSupportsVideoOrScreen(_ raw: String) -> Bool? {
+        guard !raw.isEmpty else { return nil }
+        let parts = raw.split(separator: ",").map { part -> UInt64? in
+            var text = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if text.hasPrefix("0x") { text.removeFirst(2) }
+            return UInt64(text, radix: 16)
+        }
+        guard let first = parts.first, let low = first else { return nil }
+        let high: UInt64 = parts.count > 1 ? (parts[1] ?? 0) : 0
+        if parts.count > 1, parts[1] == nil { return nil }
+        return (low & 0x81) != 0 || (high & 0x20000) != 0
+    }
+
     /// 常见第三方真无线 / 入耳式耳机关键词；命中时只返回无限制通用符号 `earbuds`，不冒用 AirPods 符号。
     private static func matchesGenericEarbudsName(_ lowered: String) -> Bool {
         let keywords = [
@@ -130,6 +367,7 @@ public struct EQOutputDevice: Codable, Hashable, Sendable, Identifiable {
 public final class BluetoothOutputGlyphs {
     private let defaults: UserDefaults
     private var current: Output?
+    private var currentAirPlay: AirPlayOutput?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -145,18 +383,64 @@ extension BluetoothOutputGlyphs {
         var selection: EQOutputDevice.BluetoothGlyphPreference
     }
 
+    private struct AirPlayOutput {
+        let device: EQOutputDevice
+        let manualKey: String?
+        let bonjourKey: String?
+        var selection: EQOutputDevice.AirPlayGlyphPreference
+        var bonjourSymbol: String?
+    }
+
+    private static func hashedKey(prefix: String, uid: String) -> String {
+        let digest = SHA256.hash(data: Data(uid.utf8))
+        return prefix + Data(digest).base64EncodedString()
+    }
+
+    private static func reliableUID(_ portUID: String?, matching device: EQOutputDevice) -> String? {
+        guard let uid = portUID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !uid.isEmpty, uid == device.id, uid != device.name else { return nil }
+        return uid
+    }
+
     public func updateOutput(_ device: EQOutputDevice?, portUID: String?) {
-        guard let device, device.kind == .bluetooth,
-              let uid = portUID?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !uid.isEmpty, uid == device.id, uid != device.name,
+        guard let device else {
+            if current != nil { current = nil }
+            if currentAirPlay != nil { currentAirPlay = nil }
+            return
+        }
+        if device.kind == .airPlay {
+            if current != nil { current = nil }
+            let uid = Self.reliableUID(portUID, matching: device)
+            let manualKey = uid.map { Self.hashedKey(prefix: "localAirPlayGlyph_", uid: $0) }
+            let bonjourKey = uid.map { Self.hashedKey(prefix: "localAirPlayBonjourGlyph_", uid: $0) }
+            if let existing = currentAirPlay, existing.device == device, existing.manualKey == manualKey {
+                return
+            }
+            let savedSelection: EQOutputDevice.AirPlayGlyphPreference = manualKey
+                .flatMap { defaults.string(forKey: $0) }
+                .map(EQOutputDevice.AirPlayGlyphPreference.resolved) ?? .automatic
+            let cachedBonjour = bonjourKey
+                .flatMap { defaults.string(forKey: $0) }
+                .flatMap { EQOutputDevice.allowedAirPlayBonjourSymbols.contains($0) ? $0 : nil }
+            currentAirPlay = AirPlayOutput(
+                device: device,
+                manualKey: manualKey,
+                bonjourKey: bonjourKey,
+                selection: savedSelection,
+                bonjourSymbol: cachedBonjour
+            )
+            return
+        }
+        if currentAirPlay != nil { currentAirPlay = nil }
+        guard device.kind == .bluetooth,
+              let uid = Self.reliableUID(portUID, matching: device),
               device.playerSymbolName == EQOutputDevice.BluetoothGlyphPreference.headphones.previewSymbolName else {
             if current != nil { current = nil }
             return
         }
         guard current?.device != device else { return }
         // 独立本机键，不写入可同步的全局图标和可导出的均衡器预设。
-        let digest = SHA256.hash(data: Data(uid.utf8))
-        let key = "localBluetoothGlyph_" + Data(digest).base64EncodedString()
+        let key = Self.hashedKey(prefix: "localBluetoothGlyph_", uid: uid)
         current = Output(device: device, key: key, selection: .resolved(rawValue: defaults.string(forKey: key)))
     }
 
@@ -174,6 +458,53 @@ extension BluetoothOutputGlyphs {
             defaults.set(choice.rawValue, forKey: output.key)
         }
         current?.selection = choice
+    }
+
+    /// 局域网 Bonjour TXT 或本机缓存识别到的隔空播放设备图标。
+    public func airPlayBonjourSymbol(for device: EQOutputDevice) -> String? {
+        guard let output = currentAirPlay, output.device == device else { return nil }
+        return output.bonjourSymbol
+    }
+
+    /// 记录局域网 Bonjour 识别到的隔空播放设备硬件图标；有可靠端口 UID 时缓存在本机以便下次即刻呈现。
+    public func recordAirPlayBonjourSymbol(_ symbol: String, for device: EQOutputDevice, portUID: String?) {
+        guard device.kind == .airPlay,
+              EQOutputDevice.allowedAirPlayBonjourSymbols.contains(symbol) else { return }
+        if currentAirPlay?.device != device {
+            updateOutput(device, portUID: portUID)
+        }
+        guard let output = currentAirPlay, output.device == device else { return }
+        if let bonjourKey = output.bonjourKey {
+            defaults.set(symbol, forKey: bonjourKey)
+        }
+        if output.bonjourSymbol != symbol {
+            currentAirPlay?.bonjourSymbol = symbol
+        }
+    }
+
+    /// 未确认为 Apple 第一方硬件且具备可靠端口 UID 的隔空播放设备可手动指定通用图标；nil 表示不可手动覆盖。
+    public func airPlaySelection(for device: EQOutputDevice) -> EQOutputDevice.AirPlayGlyphPreference? {
+        guard let output = currentAirPlay, output.device == device,
+              output.manualKey != nil,
+              !device.hasFirstPartyAirPlayName else { return nil }
+        if let bonjour = output.bonjourSymbol,
+           ["homepod", "homepod.2", "homepodmini", "homepodmini.2", "appletv"].contains(bonjour) {
+            return nil
+        }
+        return output.selection
+    }
+
+    public func selectAirPlay(_ choice: EQOutputDevice.AirPlayGlyphPreference, for device: EQOutputDevice) {
+        guard let output = currentAirPlay, output.device == device,
+              let manualKey = output.manualKey,
+              airPlaySelection(for: device) != nil,
+              output.selection != choice else { return }
+        if choice == .automatic {
+            defaults.removeObject(forKey: manualKey)
+        } else {
+            defaults.set(choice.rawValue, forKey: manualKey)
+        }
+        currentAirPlay?.selection = choice
     }
 }
 

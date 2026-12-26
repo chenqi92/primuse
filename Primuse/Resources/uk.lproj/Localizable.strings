@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "Непрозорість смуги прогресу";
 "player_volume_opacity" = "Непрозорість смуги гучності";
 "player_airplay_bluetooth_glyph_title" = "Значок Bluetooth-пристрою";
+"player_airplay_output_glyph_title" = "Значок AirPlay-пристрою";
 "player_airplay_bluetooth_glyph_footer" = "Автоматично розрізняє вкладки, накладні навушники й колонки за назвою, або оберіть типовий значок для звичайних Bluetooth-пристроїв.";
 "player_airplay_bluetooth_glyph_auto" = "Автоматично";
 "player_airplay_bluetooth_glyph_earbuds" = "Вкладки";

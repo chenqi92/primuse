@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "İlerleme Çubuğu Opaklığı";
 "player_volume_opacity" = "Ses Çubuğu Opaklığı";
 "player_airplay_bluetooth_glyph_title" = "Bluetooth Cihaz Simgesi";
+"player_airplay_output_glyph_title" = "AirPlay Cihaz Simgesi";
 "player_airplay_bluetooth_glyph_footer" = "Otomatik mod, kulak içi ve kafa üstü kulaklıkları ve hoparlörleri adına göre ayırt eder; genel Bluetooth cihazlar için varsayılan simge de seçebilirsiniz.";
 "player_airplay_bluetooth_glyph_auto" = "Otomatik";
 "player_airplay_bluetooth_glyph_earbuds" = "Kulak İçi";

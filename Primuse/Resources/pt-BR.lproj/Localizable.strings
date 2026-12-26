@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "Opacidade da barra de progresso";
 "player_volume_opacity" = "Opacidade da barra de volume";
 "player_airplay_bluetooth_glyph_title" = "Ícone do dispositivo Bluetooth";
+"player_airplay_output_glyph_title" = "Ícone do dispositivo AirPlay";
 "player_airplay_bluetooth_glyph_footer" = "Automático diferencia fones intra-auriculares, headsets e caixas de som pelo nome, ou escolha um ícone padrão para dispositivos Bluetooth genéricos.";
 "player_airplay_bluetooth_glyph_auto" = "Automático";
 "player_airplay_bluetooth_glyph_earbuds" = "Intra-auriculares";

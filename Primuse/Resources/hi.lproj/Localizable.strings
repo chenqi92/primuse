@@ -8579,6 +8579,7 @@
 "player_progress_opacity" = "प्रोग्रेस बार अपारदर्शिता";
 "player_volume_opacity" = "वॉल्यूम बार अपारदर्शिता";
 "player_airplay_bluetooth_glyph_title" = "Bluetooth डिवाइस आइकन";
+"player_airplay_output_glyph_title" = "AirPlay डिवाइस आइकन";
 "player_airplay_bluetooth_glyph_footer" = "ऑटोमैटिक नाम के आधार पर ईयरबड्स, हेडफ़ोन और स्पीकर पहचानता है, या सामान्य Bluetooth डिवाइस के लिए डिफ़ॉल्ट आइकन चुनें।";
 "player_airplay_bluetooth_glyph_auto" = "ऑटोमैटिक";
 "player_airplay_bluetooth_glyph_earbuds" = "ईयरबड्स";

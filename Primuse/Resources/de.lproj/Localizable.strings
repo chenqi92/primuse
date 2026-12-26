@@ -8673,6 +8673,7 @@
 "player_progress_opacity" = "Deckkraft der Fortschrittsleiste";
 "player_volume_opacity" = "Deckkraft des Lautstärkereglers";
 "player_airplay_bluetooth_glyph_title" = "Bluetooth-Gerätesymbol";
+"player_airplay_output_glyph_title" = "AirPlay-Gerätesymbol";
 "player_airplay_bluetooth_glyph_footer" = "Automatisch unterscheidet gängige In-Ears, Kopfhörer und Lautsprecher anhand des Namens, oder wähle ein Standardsymbol für generische Bluetooth-Geräte.";
 "player_airplay_bluetooth_glyph_auto" = "Automatisch";
 "player_airplay_bluetooth_glyph_earbuds" = "Ohrhörer";
