@@ -268,10 +268,13 @@ extension ScrapeWritebackCenter {
                 coverData: supportsSidecarCover ? coverData : nil, selectedTags: localTags, tagTarget: tagTarget,
                 for: appliedFinal, sourceManager: sm, library: lib
             )
-            if let failure = outcome {
-                setState(.failed(failure), for: .source, in: jobID)
-            } else {
+            switch outcome {
+            case .written:
                 setState(.done, for: .source, in: jobID)
+            case .localOnlyFallback(let notice):
+                setState(.done, for: .source, in: jobID, detail: notice)
+            case .failed(let failure):
+                setState(.failed(failure), for: .source, in: jobID)
             }
         } else {
             // 封面没准备好、标签也没变：没有要写回的东西。
@@ -338,116 +341,6 @@ extension ScrapeWritebackCenter {
             plog("⚠️ ScrapeWriteback embedded lyrics copy failed: \(embeddedCopyError)")
         }
         return .success((song: outcome.updatedSong, embedFailure: outcome.embeddedCopyError))
-    }
-
-    /// 封面写回音乐源旁的封面文件（选了嵌入时先嵌进音频文件）。返回 nil 表示写成了，否则是出错说明。
-    ///
-    /// 网络写入全在 detached 任务里跑，回到主线程的只有改资料库和刷新封面那几步：NAS 写到一半挂住时
-    /// 主线程不被占着。旁路文件写入套 30 秒超时；嵌入要整首下载、改写、替换，不套超时，开始了就做完。
-    private static func writeFileMetadata(
-        coverData: Data?, selectedTags: Set<ScrapeField>, tagTarget: LyricsWriteback.EditTarget,
-        for song: Song,
-        sourceManager sm: SourceManager,
-        library lib: MusicLibrary
-    ) async -> String? {
-        let songID = song.id
-        let coverEmbeddingMode = await sm.coverEmbeddingMode(for: song)
-        return await Task.detached(priority: .utility) { () -> String? in
-            // 有的网盘替换后文件换了 ID，封面文件要跟着新文件走。
-            var embeddedSnapshot: Song?
-            var embedFailure: String?
-            let embeddedCover = coverEmbeddingMode != .off ? coverData : nil
-            if embeddedCover != nil || !selectedTags.isEmpty {
-                var policy = EmbeddedAssetWritePolicy.replace
-                policy.tagFields = selectedTags
-                policy.overwritesTags = selectedTags
-                policy.tagTarget = selectedTags.isEmpty ? nil : tagTarget
-                let outcome = await MusicScraperService.embedScrapedAssets(
-                    coverData: embeddedCover, lyricsText: nil, policy: policy,
-                    for: song, sourceManager: sm, library: lib
-                )
-                embeddedSnapshot = outcome.updatedSong
-                if let failure = outcome.failure {
-                    embedFailure = outcome.failureDetail ?? BatchScrapeSummaryText.reason(failure)
-                }
-            }
-            guard let coverData else { return embedFailure }
-            let sidecarSnapshot = embeddedSnapshot ?? song
-            let createsCoverFile = coverEmbeddingMode != .embedOnly
-            plog("📝 Sidecar: writing back to source for '\(song.title)'")
-            do {
-                let writeResult = try await writeSidecarWithTimeout(
-                    seconds: 30,
-                    sourceManager: sm,
-                    song: sidecarSnapshot,
-                    coverData: coverData,
-                    lyricsLines: nil,
-                    createsCoverFile: createsCoverFile
-                )
-                plog("📝 Sidecar: result cover=\(writeResult.coverWritten) lyrics=\(writeResult.lyricsWritten)")
-                if writeResult.coverWritten {
-                    // 旁路文件已落盘，直接覆写本地缓存当可信副本；先清再写会留出空窗，期间界面回源
-                    // 可能拿到 HTTP 缓存里的旧封面。封面引用照旧指着用户挑的那张（本机存的同一张图）：
-                    // 换成音乐源上的文件路径会丢掉「用户选的」，路径上的旧缓存还会把封面显示回去。
-                    await MetadataAssetStore.shared.cacheCover(coverData, forSongID: songID)
-                    await MainActor.run { CachedArtworkView.invalidateCache(for: songID) }
-                }
-                if !writeResult.errors.isEmpty {
-                    plog("⚠️ Sidecar write errors: \(writeResult.errors)")
-                }
-                if let embedFailure { return embedFailure }
-                if createsCoverFile, !writeResult.coverWritten {
-                    return writeResult.coverError ?? writeResult.errors.first ?? String(localized: "scrape_song_failed")
-                }
-                return nil
-            } catch is CancellationError {
-                plog("⚠️ Sidecar write timed out (30s) for '\(song.title)' ── 本地缓存已是新的，只有音乐源上的封面文件没写成。")
-                return String(localized: "scrape_progress_source_timeout")
-            } catch {
-                plog("⚠️ Sidecar write failed for '\(song.title)': \(error.localizedDescription)")
-                return error.localizedDescription
-            }
-        }.value
-    }
-
-    private nonisolated static func writeSidecarWithTimeout(
-        seconds: TimeInterval,
-        sourceManager: SourceManager,
-        song: Song,
-        coverData: Data?,
-        lyricsLines: [LyricLine]?,
-        createsCoverFile: Bool
-    ) async throws -> SidecarWriteService.WriteResult {
-        try await withThrowingTaskGroup(of: SidecarWriteService.WriteResult.self) { group in
-            defer { group.cancelAll() }
-            group.addTask {
-                // 旁路写回用独立 connector，不复用正在播放或离线缓存的云盘 connector。
-                let connector = try await sourceManager.sidecarWriteConnector(for: song)
-                let writeResult = await SidecarWriteService.shared.writeSidecars(
-                    for: song,
-                    using: connector,
-                    coverData: coverData,
-                    lyricsLines: lyricsLines,
-                    createsCoverFile: createsCoverFile
-                )
-                await sourceManager.invalidateReadCachesAfterSidecarWrite(
-                    for: song,
-                    paths: writeResult.touchedRemotePaths
-                )
-                if writeResult.coverWritten || writeResult.lyricsWritten {
-                    await sourceManager.invalidateDownloadCacheAfterSidecarWrite(for: song)
-                }
-                return writeResult
-            }
-            group.addTask {
-                let nanoseconds = (seconds * 1_000_000_000).finiteUInt64(or: 30_000_000_000)
-                try await Task.sleep(nanoseconds: nanoseconds)
-                throw CancellationError()
-            }
-            // 先完成的那个说了算：写完了就取消计时；30 秒先到就取消写入并抛给外层。
-            guard let first = try await group.next() else { throw CancellationError() }
-            return first
-        }
     }
 
     // MARK: - 自动刮削

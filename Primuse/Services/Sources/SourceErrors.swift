@@ -211,29 +211,33 @@ enum SourceWriteRefusalMemory {
     /// Older refusals say little about the source today.
     static let relevance: TimeInterval = 30 * 24 * 60 * 60
 
-    static func recordRefusal(sourceID: String, at date: Date = Date()) {
-        var stored = load()
+    static func recordRefusal(sourceID: String, at date: Date = Date(), defaults: UserDefaults = .standard) {
+        var stored = load(defaults: defaults)
         stored[sourceID] = date.timeIntervalSince1970
-        UserDefaults.standard.set(stored, forKey: defaultsKey)
+        defaults.set(stored, forKey: defaultsKey)
     }
 
-    static func recordWrite(sourceID: String) {
-        var stored = load()
+    static func recordWrite(sourceID: String, defaults: UserDefaults = .standard) {
+        var stored = load(defaults: defaults)
         guard stored.removeValue(forKey: sourceID) != nil else { return }
-        UserDefaults.standard.set(stored, forKey: defaultsKey)
+        defaults.set(stored, forKey: defaultsKey)
     }
 
     /// The sources among these that refused a write recently.
-    static func recentlyRefused(among sourceIDs: Set<String>, now: Date = Date()) -> Set<String> {
-        let stored = load()
+    static func recentlyRefused(
+        among sourceIDs: Set<String>,
+        now: Date = Date(),
+        defaults: UserDefaults = .standard
+    ) -> Set<String> {
+        let stored = load(defaults: defaults)
         return sourceIDs.filter { id in
             guard let seconds = stored[id] else { return false }
             return now.timeIntervalSince1970 - seconds < relevance
         }
     }
 
-    private static func load() -> [String: Double] {
-        UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: Double] ?? [:]
+    private static func load(defaults: UserDefaults) -> [String: Double] {
+        defaults.dictionary(forKey: defaultsKey) as? [String: Double] ?? [:]
     }
 }
 

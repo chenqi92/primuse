@@ -1118,7 +1118,7 @@ struct SongRowView: View {
 
     private func deleteSong(_ song: Song) {
         guard SourceFileDeletionPolicy.shouldShowDeleteAction(
-            for: song, sourceType: sourcesStore.source(id: song.sourceID)?.type
+            for: song, source: sourcesStore.source(id: song.sourceID)
         ) else { return }
         // 统一交由根级 SongBatchRemovalService 执行并反馈，避免懒加载行滚出视口后丢失远程删歌失败提示与本机移除出口。
         batchRemoval.remove([song], mode: .sourceFiles)
@@ -2320,8 +2320,7 @@ extension SongRowView {
                 isLocalSource: source?.type == .local
             ),
             canDeleteSourceFile: SourceFileDeletionPolicy.shouldShowDeleteAction(
-                for: song,
-                sourceType: source?.type
+                for: song, source: source
             )
         )
     }

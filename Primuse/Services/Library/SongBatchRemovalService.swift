@@ -136,6 +136,7 @@ extension SongBatchRemovalService {
     nonisolated static func partitionForSourceDeletion(
         _ songs: [Song],
         sourceTypesByID: [String: MusicSourceType],
+        readOnlySourceIDs: Set<String> = [],
         collectionOnlySongIDs: Set<String> = []
     ) -> (deletable: [Song], skipped: [Song]) {
         var deletable: [Song] = []
@@ -144,6 +145,7 @@ extension SongBatchRemovalService {
             if SourceFileDeletionPolicy.canDeleteSourceFile(
                 of: song,
                 sourceType: sourceTypesByID[song.sourceID],
+                isReadOnly: readOnlySourceIDs.contains(song.sourceID),
                 isCollectionOnly: collectionOnlySongIDs.contains(song.id)
             ) {
                 deletable.append(song)
@@ -156,8 +158,10 @@ extension SongBatchRemovalService {
 
     private func deleteSourceFiles(_ requested: [Song], skipped: Int, reader: LibraryCatalogReader) async {
         let types = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first })
+        let readOnly = Set(sourcesStore.allSources.lazy.filter(\.isReadOnly).map(\.id))
         let eligible = Self.partitionForSourceDeletion(
-            requested, sourceTypesByID: types, collectionOnlySongIDs: CollectionOnlySongStore.shared.songIDs
+            requested, sourceTypesByID: types, readOnlySourceIDs: readOnly,
+            collectionOnlySongIDs: CollectionOnlySongStore.shared.songIDs
         )
         let skipped = skipped + eligible.skipped.count
         typealias FileKey = SourceFileDeletionPolicy.FileKey
@@ -332,14 +336,16 @@ extension SongBatchRemovalService {
     /// 一批里可能混着「源端本来就不支持删除」和「用户主动保留远端文件」两种
     /// 语义，账本要如实记录，所以按原因分组提交。
     private func removeFromThisDeviceOnly(_ songs: [Song]) -> Int {
-        let typesByID = Dictionary(
-            sourcesStore.allSources.map { ($0.id, $0.type) },
+        let sourcesByID = Dictionary(
+            sourcesStore.allSources.map { ($0.id, $0) },
             uniquingKeysWith: { current, _ in current }
         )
         let explicitReason = pendingLocalRemovalReason
         let grouped = Dictionary(grouping: songs) { song in
-            explicitReason ?? SongLocalRemovalPolicy.reasonWithoutRemoteDeletion(
-                for: typesByID[song.sourceID]
+            let source = sourcesByID[song.sourceID]
+            return explicitReason ?? SongLocalRemovalPolicy.reasonWithoutRemoteDeletion(
+                for: source?.type,
+                isReadOnly: source?.isReadOnly == true
             )
         }
         var removed = 0
@@ -369,8 +375,10 @@ extension SongBatchRemovalService {
     /// 曲库答不了(歌曲模型装不回来):一个文件都不删,选中的歌按删除失败交回(结果提示里是「N 首删除失败」)。
     private func refuseSourceDeletion(_ requested: [Song], skipped: Int) {
         let types = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { first, _ in first })
+        let readOnly = Set(sourcesStore.allSources.lazy.filter(\.isReadOnly).map(\.id))
         let eligible = Self.partitionForSourceDeletion(
-            requested, sourceTypesByID: types, collectionOnlySongIDs: CollectionOnlySongStore.shared.songIDs
+            requested, sourceTypesByID: types, readOnlySourceIDs: readOnly,
+            collectionOnlySongIDs: CollectionOnlySongStore.shared.songIDs
         )
         plog("⚠️ Batch removal deleted nothing: the song model did not come back (\(eligible.deletable.count) songs kept)")
         commit(removable: [], failed: eligible.deletable, mode: .sourceFiles, skipped: skipped + eligible.skipped.count)

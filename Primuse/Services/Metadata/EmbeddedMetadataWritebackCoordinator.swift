@@ -316,6 +316,8 @@ protocol EmbeddedMetadataWritebackAdapter: MusicSourceConnector {
     /// 改写之前要做的准备(本机文件:还没下到这台设备的 iCloud 文件先下载)。改名这类只读属性的
     /// 操作不经过这里。
     func prepareForMetadataWriteback(at path: String) async throws
+    /// 写回之前先检查是否已知不可写(例如只读 OAuth 范围)，避免先整首下载再被拒。
+    func preflightMetadataWriteback(at path: String) async throws
 }
 
 /// 一个音频文件此刻的身份和标签。标签保存撞上「编辑期间被别处改过」时单独重读这一首用,
@@ -386,6 +388,8 @@ extension EmbeddedMetadataWritebackAdapter {
     func invalidateMetadataWritebackCache(for path: String) async {}
 
     func prepareForMetadataWriteback(at path: String) async throws {}
+
+    func preflightMetadataWriteback(at path: String) async throws {}
 
     func replaceMetadataFileReturningPath(
         at path: String,
@@ -495,6 +499,9 @@ enum EmbeddedMetadataWritebackCoordinator {
         }
 
         let sourceName = displayName(for: Adapter.self)
+        try await run(source: sourceName, stage: .replace) {
+            try await adapter.preflightMetadataWriteback(at: original.filePath)
+        }
         try await run(source: sourceName, stage: .download) {
             try await adapter.prepareForMetadataWriteback(at: original.filePath)
         }

@@ -10,12 +10,19 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
     let sourceID: String
     nonisolated let supportsSidecarWriting = true   // 刮削歌词/封面写回 Dropbox 同目录
     private let helper: CloudDriveHelper
+    private let tokenProvider: (@Sendable () async throws -> String)?
     private static let apiBase = "https://api.dropboxapi.com/2"
     private static let contentBase = "https://content.dropboxapi.com/2"
 
-    init(sourceID: String) {
+    init(
+        sourceID: String,
+        session: URLSession = .shared,
+        tokenProvider: (@Sendable () async throws -> String)? = nil,
+        requests: CloudRequestScheduler = .shared
+    ) {
         self.sourceID = sourceID
-        self.helper = CloudDriveHelper(sourceID: sourceID)
+        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
+        self.tokenProvider = tokenProvider
     }
 
     func connect() async throws { _ = try await getToken() }
@@ -43,8 +50,8 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
                 throw CloudDriveError.invalidResponse
             }
             if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
-            if Self.uploadWriteDenied(status: http.statusCode, data: responseData) {
-                throw SourceFileMutationError.permissionDenied
+            if let denied = Self.writeAccessDenial(status: http.statusCode, data: responseData) {
+                throw denied
             }
             guard (200...299).contains(http.statusCode) else {
                 throw CloudDriveError.apiError(http.statusCode, "Dropbox sidecar upload failed")
@@ -81,16 +88,42 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
         return out
     }
 
-    private static func uploadWriteDenied(status: Int, data: Data) -> Bool {
-        guard status == 409,
-              let json = try? JSONSerialization.jsonObject(with: data.prefix(16 * 1024)) as? [String: Any],
-              let error = json["error"] as? [String: Any], error[".tag"] as? String == "path" else {
-            return false
+    nonisolated static func writeAccessDenial(status: Int, data: Data) -> (any Error)? {
+        guard let json = try? JSONSerialization.jsonObject(with: data.prefix(16 * 1024)) as? [String: Any] else {
+            return nil
+        }
+        let error = json["error"] as? [String: Any]
+        if status == 403 {
+            if error?[".tag"] as? String == "missing_scope" {
+                return CloudDriveError.permissionDenied(.fileWrite)
+            }
+            if let summary = json["error_summary"] as? String,
+               summary.hasPrefix("missing_scope") {
+                return CloudDriveError.permissionDenied(.fileWrite)
+            }
+            return nil
+        }
+        guard status == 409, let error, let tag = error[".tag"] as? String else {
+            return nil
         }
         // /upload wraps WriteError in UploadWriteFailed.reason; a session
-        // finish carries WriteError directly in path. Other 409s stay failures.
-        let reason = (error["reason"] ?? error["path"]) as? [String: Any]
-        return reason?[".tag"] as? String == "no_write_permission"
+        // finish carries WriteError directly in path; /delete_v2 carries
+        // WriteError in path_write. Other 409s stay failures.
+        if tag == "path" {
+            let reason = (error["reason"] ?? error["path"]) as? [String: Any]
+            return reason?[".tag"] as? String == "no_write_permission"
+                ? SourceFileMutationError.permissionDenied : nil
+        }
+        if tag == "path_write" {
+            let reason = error["path_write"] as? [String: Any]
+            return reason?[".tag"] as? String == "no_write_permission"
+                ? SourceFileMutationError.permissionDenied : nil
+        }
+        return nil
+    }
+
+    nonisolated static func uploadWriteDenied(status: Int, data: Data) -> Bool {
+        writeAccessDenial(status: status, data: data) != nil
     }
 
     private static func uploadMetadataFile(
@@ -191,7 +224,7 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
             throw CloudDriveError.invalidResponse
         }
         if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
-        if uploadWriteDenied(status: http.statusCode, data: data) { throw SourceFileMutationError.permissionDenied }
+        if let denied = writeAccessDenial(status: http.statusCode, data: data) { throw denied }
         if http.statusCode == 409 { throw EmbeddedMetadataWritebackSourceError.conflict }
         if http.statusCode == 429 { throw CloudDriveError.rateLimited }
         guard (200...299).contains(http.statusCode) else {
@@ -215,7 +248,7 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
             throw CloudDriveError.invalidResponse
         }
         if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
-        if uploadWriteDenied(status: http.statusCode, data: data) { throw SourceFileMutationError.permissionDenied }
+        if let denied = writeAccessDenial(status: http.statusCode, data: data) { throw denied }
         if http.statusCode == 409 { throw EmbeddedMetadataWritebackSourceError.conflict }
         if http.statusCode == 429 { throw CloudDriveError.rateLimited }
         guard (200...299).contains(http.statusCode),
@@ -325,7 +358,8 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
     private func postJSON(
         url: String,
         body: [String: Any],
-        isIdempotent: Bool = false
+        isIdempotent: Bool = false,
+        isWriteMutation: Bool = false
     ) async throws -> [String: Any] {
         let token = try await getToken()
         let bodyData = try SafeJSONSerialization.data(withJSONObject: body)
@@ -346,6 +380,9 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
             if Self.isInvalidCursorError(data) {
                 throw DropboxAPIError.invalidCursor
             }
+        }
+        if isWriteMutation, let denied = Self.writeAccessDenial(status: http.statusCode, data: data) {
+            throw denied
         }
         guard http.statusCode == 200 else { throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -607,7 +644,8 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
         guard !path.isEmpty else { throw CloudDriveError.invalidResponse }
         let json = try await postJSON(
             url: "\(Self.apiBase)/files/delete_v2",
-            body: ["path": path]
+            body: ["path": path],
+            isWriteMutation: true
         )
         guard let metadata = json["metadata"] as? [String: Any],
               let tag = metadata[".tag"] as? String,
@@ -671,9 +709,10 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
     }
 
     private func getToken() async throws -> String {
+        if let tokenProvider { return try await tokenProvider() }
         // proactive 路径: 本地标记过期才刷新, 与 reactive(401)路径共享 CloudTokenManager
         // 里的同一个 in-flight 去重任务, 避免轮换型 refresh_token 被并发刷新作废。
-        try await helper.tokenManager.refreshDeduped(.ifExpired, refresh: refreshToken).accessToken
+        return try await helper.tokenManager.refreshDeduped(.ifExpired, refresh: refreshToken).accessToken
     }
 
     // nonisolated: 只用 helper(Sendable)/静态常量/URLSession, 不碰可变 actor 状态,

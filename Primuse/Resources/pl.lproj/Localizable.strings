@@ -9402,3 +9402,5 @@
 "content_type_reset_overrides_pending_format" = "Po zapisaniu zresetuje indywidualne przypisania (%lld)";
 "content_type_apply_to_overrides_format" = "Zresetuj też indywidualne przypisania (%lld)";
 "content_type_keep_overrides" = "Zachowaj indywidualne przypisania";
+"source_read_only_mode" = "Tryb tylko do odczytu";
+"source_read_only_mode_info" = "Po włączeniu Primuse nigdy nie modyfikuje ani nie usuwa plików ani metadanych w tym źródle. Zmiany tagów, okładek i tekstów pozostają w Primuse, a zdalne usuwanie, zmiana nazw i przenoszenie plików są wyłączone.";

@@ -308,8 +308,8 @@ struct SourceFolderPage: View {
                 tint: .green
             ))
         }
-        .task(id: current.id) {
-            canMutateFolders = await sourceManager.connector(for: current).canMutateDirectories()
+        .task(id: "\(current.id):\(current.isReadOnly)") {
+            canMutateFolders = SourceWriteProtectionPolicy.isBlocked(current) ? false : await sourceManager.connector(for: current).canMutateDirectories()
         }
         .pmToastHost(toasts)
     }

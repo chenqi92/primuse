@@ -343,9 +343,12 @@ actor QnapAPI {
         guard let http = response as? HTTPURLResponse else {
             throw SourceError.connectionFailed("Invalid QNAP upload response")
         }
-        if http.statusCode == 401 || http.statusCode == 403 {
+        if http.statusCode == 401 {
             invalidateSession()
             throw SourceError.authenticationFailed
+        }
+        if http.statusCode == 403 {
+            throw SourceFileMutationError.permissionDenied
         }
         guard (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: responseData) as? [String: Any],
@@ -422,10 +425,14 @@ actor QnapAPI {
             from: url,
             session: session()
         )
-        if let http = response as? HTTPURLResponse,
-           http.statusCode == 401 || http.statusCode == 403 {
-            invalidateSession()
-            throw SourceError.authenticationFailed
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 {
+                invalidateSession()
+                throw SourceError.authenticationFailed
+            }
+            if http.statusCode == 403 {
+                throw SourceFileMutationError.permissionDenied
+            }
         }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw SourceError.connectionFailed("QNAP delete HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
@@ -498,9 +505,12 @@ actor QnapAPI {
         guard let http = response as? HTTPURLResponse else {
             throw SourceError.connectionFailed("Invalid QNAP \(operation) response")
         }
-        if http.statusCode == 401 || http.statusCode == 403 {
+        if http.statusCode == 401 {
             invalidateSession()
             throw SourceError.authenticationFailed
+        }
+        if http.statusCode == 403 {
+            throw SourceFileMutationError.permissionDenied
         }
         guard (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

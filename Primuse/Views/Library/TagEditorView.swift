@@ -1931,47 +1931,44 @@ struct TagEditorView: View {
             ? (resolvedConflict?.coverData == nil ? nil : pickedCoverData)
             : pickedCoverData
         let localDisplayPicture = displayPictureID.flatMap { stagedPictures[$0] ?? savedDisplayPicture }
+        var refusedPictureCoverFallback: Data?; var pictureRefusalNotice: String?
         if !stagedPictures.isEmpty {
+            let primaryID = TagEditorEmbeddedPictureFallback.primaryPictureID(in: coverSlots.map(\.picture))
             do {
                 let current = try await sourceManager.writeEmbeddedPictures(stagedPictures, for: original)
                 guard isSaveActive else { return false }
                 var refreshed = current
-                if let main = (coverSlots.first(where: { $0.picture.role == 3 }) ?? coverSlots.first)?.picture,
-                   let replacement = stagedPictures[main.id],
+                if let primaryID, let replacement = stagedPictures[primaryID],
                    current.coverArtFileName == nil || StoredArtworkOrigin.resolve(current.coverArtFileName) == .embedded {
                     refreshed.coverArtFileName = await MetadataAssetStore.shared.storeAttributedCover(replacement, songID: current.id, origin: .embedded)
                     CachedArtworkView.invalidateCache(for: current.id)
                 }
-                library.replaceSong(refreshed)
-                original = refreshed
-                updated.filePath = refreshed.filePath
-                updated.fileSize = refreshed.fileSize
-                updated.lastModified = refreshed.lastModified
-                updated.revision = refreshed.revision
-                updated.coverArtFileName = refreshed.coverArtFileName
-                stagedPictures = [:]
-                savedDisplayPicture = localDisplayPicture
-                await loadEmbeddedPictures(for: refreshed)
-                guard isSaveActive else { return false }
+                library.replaceSong(refreshed); original = refreshed
+                updated.filePath = refreshed.filePath; updated.fileSize = refreshed.fileSize
+                updated.lastModified = refreshed.lastModified; updated.revision = refreshed.revision; updated.coverArtFileName = refreshed.coverArtFileName
+                stagedPictures = [:]; savedDisplayPicture = localDisplayPicture
+                await loadEmbeddedPictures(for: refreshed); guard isSaveActive else { return false }
             } catch {
                 guard isSaveActive, !OperationCancellationPolicy.isCancellation(error) else { return false }
-                writebackErrorMessage = error.localizedDescription
-                return false
+                if let fallback = TagEditorEmbeddedPictureFallback.resolve(
+                    error: error, stagedPictures: stagedPictures, primaryPictureID: primaryID, explicitDisplayPicture: localDisplayPicture
+                ) {
+                    if MetadataWriteFailurePolicy.denial(error) != nil, sourcesStore.source(id: original.sourceID)?.isReadOnly != true { SourceWriteRefusalMemory.recordRefusal(sourceID: original.sourceID) }
+                    refusedPictureCoverFallback = fallback.localCoverData; pictureRefusalNotice = fallback.notice
+                    stagedPictures = [:]; savedDisplayPicture = fallback.localCoverData
+                } else { writebackErrorMessage = error.localizedDescription; return false }
             }
         }
 
         let extEdits = extendedTagEdits
         Self.applyingExtended(extEdits, to: &updated)
         let standardTagOrCoverChanged = coverData != nil || SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
-        // Do not update that reference before remote verification: otherwise a
-        // failed WebDAV replacement would still make the app show the new cover.
-        let tagOrCoverChanged = standardTagOrCoverChanged || extEdits.hasChanges
-        // 只有真的写了用户的值才打「用户编辑」标记;冲突里全选文件里的值,资料库只是跟上文件。
+        let tagOrCoverChanged = standardTagOrCoverChanged || extEdits.hasChanges || refusedPictureCoverFallback != nil
         if tagOrCoverChanged { updated.userMetadataEditedAt = Date() }
 
         var sourceMutationOccurred = false
-        var metadataSavedLocally = false
-        var metadataWritebackNotice: String?
+        var metadataSavedLocally = pictureRefusalNotice != nil
+        var metadataWritebackNotice: String? = pictureRefusalNotice
         if standardTagOrCoverChanged {
             // 写不进源的修改(只读源、拒绝写入、连不上、写到一半失败)照样存在 Primuse,
             // 和批量编辑同一套判断;没写成的说明原因,记进补写清单,音乐源能连上时自动再写。
@@ -2007,8 +2004,10 @@ struct TagEditorView: View {
             }
             updated = written.song
             Self.applyingExtended(extEdits, to: &updated)
-            metadataSavedLocally = written.isLocalOnly
-            metadataWritebackNotice = written.notice
+            metadataSavedLocally = metadataSavedLocally || written.isLocalOnly
+            if let notice = written.notice {
+                metadataWritebackNotice = notice
+            }
             // 补写只写文字标签,只换了封面的不进补写清单。
             let rewritesLater = written.missedWrite && SongUserMetadataPolicy.editableFieldsChanged(from: original, to: updated)
             if explainsKeptLocal {
@@ -2064,7 +2063,7 @@ struct TagEditorView: View {
             updated.coverArtFileName = fileName
             CachedArtworkView.invalidateCache(for: song.id)
         }
-        if let coverData = localDisplayPicture ?? coverData {
+        if let coverData = localDisplayPicture ?? refusedPictureCoverFallback ?? coverData {
             guard let newFileName = await MetadataAssetStore.shared.storeAttributedCover(coverData, songID: song.id, origin: .selected) else {
                 // Embedded writeback may already have succeeded. Keep the
                 // durable library fields aligned with the verified media file,

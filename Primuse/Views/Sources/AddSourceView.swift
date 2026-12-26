@@ -100,6 +100,7 @@ struct AddSourceView: View {
     /// 这个源在这台设备上是否经 iCloud 同步。编辑已有的、能跨设备同步的源时才显示;
     /// 保存时生效(关掉在写凭据之前,打开在保存之后)。
     @State private var syncsViaICloud = true
+    @State private var isReadOnly = false
     @State private var addressRows: [SourceAddressRow] = [SourceAddressRow()]
     private static let palveniConnectSelectionID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     @State private var selectedAddressRowID: UUID?
@@ -158,13 +159,16 @@ struct AddSourceView: View {
         guard let editingSource else { return false }
         return MusicSourceCloudSyncPolicy.isEligible(editingSource)
     }
+    private var showsReadOnlyToggle: Bool {
+        SourceWriteProtectionPolicy.supportsReadOnlyMode(for: sourceType)
+    }
 
     private var showsContentTypeSection: Bool {
         isEditing && (SpokenWordFolderTag.supportsWholeSourceContentChoice(for: sourceType)
             || sourceType.organizesCatalogByServerLibrary)
     }
     private var showsServerBasePathField: Bool { SourceFormAdvancedSectionPolicy.showsServerBasePath(for: sourceType, usesVendorRemoteAccess: usesVendorRemoteAccess) }
-    private var showsAdvancedSection: Bool { SourceFormAdvancedSectionPolicy.isVisible(for: sourceType, usesVendorRemoteAccess: usesVendorRemoteAccess, showsICloudSync: showsICloudSyncToggle) }
+    private var showsAdvancedSection: Bool { SourceFormAdvancedSectionPolicy.isVisible(for: sourceType, usesVendorRemoteAccess: usesVendorRemoteAccess, showsICloudSync: showsICloudSyncToggle, showsReadOnly: showsReadOnlyToggle) }
     private var supportsAdaptiveConnections: Bool { sourceType.supportsAdaptiveConnections }
     private var supportsSSLToggle: Bool {
         ![MusicSourceType.smb, .ftp, .sftp, .nfs].contains(sourceType)
@@ -529,8 +533,10 @@ struct AddSourceView: View {
     private var cloudManagePage: some View {
         CloudDriveManagePage(
             source: editingSource ?? MusicSource(name: name, type: sourceType),
-            name: $name, clientID: $username, clientSecret: $password, syncsViaICloud: $syncsViaICloud,
-            contentType: contentType, showsContentType: showsContentTypeSection, showsICloudSync: showsICloudSyncToggle,
+            name: $name, clientID: $username, clientSecret: $password,
+            syncsViaICloud: $syncsViaICloud, isReadOnly: $isReadOnly,
+            contentType: contentType, showsContentType: showsContentTypeSection,
+            showsICloudSync: showsICloudSyncToggle, showsReadOnly: showsReadOnlyToggle,
             isReauthorizing: showCloudReauthorization,
             onSignInAgain: { showCloudReauthorization = true },
             onCancel: { cancelAndDismiss() },
@@ -804,6 +810,9 @@ struct AddSourceView: View {
                 }
                 if sourceType.supports2FA {
                     macToggleRow("remember_device", isOn: $rememberDevice)
+                }
+                if showsReadOnlyToggle {
+                    MacSourceReadOnlyRow(isOn: $isReadOnly)
                 }
                 if showsICloudSyncToggle {
                     MacSourceICloudSyncRow(isOn: $syncsViaICloud)
@@ -1299,6 +1308,9 @@ struct AddSourceView: View {
                 if sourceType.supports2FA {
                     Toggle("remember_device", isOn: $rememberDevice)
                 }
+                if showsReadOnlyToggle {
+                    SourceReadOnlyToggle(isOn: $isReadOnly)
+                }
                 if showsICloudSyncToggle {
                     SourceICloudSyncToggle(isOn: $syncsViaICloud)
                 }
@@ -1536,6 +1548,7 @@ struct AddSourceView: View {
             plexServerIdentifier = s.plexServerIdentifier
             contentType.prepare(sourceType: sourceType, editingSource: s)
             syncsViaICloud = AppServices.shared.sourcesStore.syncsViaICloud(s.id)
+            isReadOnly = s.isReadOnly
             if supportsAdaptiveConnections {
                 loadAdaptiveConnectionFields(from: s)
             } else {
@@ -1688,6 +1701,7 @@ struct AddSourceView: View {
             nfsVersion: nfsVersion.rawValue,
             autoConnect: true,
             rememberDevice: rememberDevice,
+            isReadOnly: isReadOnly,
             addressRows: addressRows.map {
                 AddSourceDraft.AddressRow(
                     address: $0.address,
@@ -1755,6 +1769,7 @@ struct AddSourceView: View {
             .flatMap(FTPDataConnectionMode.init(rawValue:)) ?? ftpDataConnectionMode
         nfsVersion = NFSVersion(rawValue: draft.nfsVersion) ?? nfsVersion
         rememberDevice = draft.rememberDevice
+        if let savedReadOnly = draft.isReadOnly { isReadOnly = savedReadOnly }
         if !draft.addressRows.isEmpty {
             addressRows = draft.addressRows.map { saved in
                 var row = SourceAddressRow(address: saved.address, id: saved.id ?? UUID())
@@ -2458,7 +2473,8 @@ struct AddSourceView: View {
             cloudAccountID: latestEditingSource?.cloudAccountID,
             plexServerIdentifier: sourceType == .plex ? plexServerIdentifier : nil,
             excludedServerLibraryIDs: contentType.excludedLibraryIDs(fallback: latestEditingSource?.excludedServerLibraryIDs ?? []),
-            googleDriveAccessMode: latestEditingSource?.googleDriveAccessMode
+            googleDriveAccessMode: latestEditingSource?.googleDriveAccessMode,
+            isReadOnly: showsReadOnlyToggle ? isReadOnly : (latestEditingSource?.isReadOnly ?? false)
         )
         if supportsAdaptiveConnections {
             source = source.projectingPreferredConnectionForLegacy()
@@ -2789,66 +2805,6 @@ final class AddSourceDraftRestoration {
 enum ServerLibrariesLoadState: Equatable {
     case idle, loading, loaded, failed
 }
-
-/// 编辑页「高级」里的「通过 iCloud 同步」。说明收在圈问号里;iCloud 设置里「音乐源」同步
-/// 整体关着时照样能改,下面一行说明它要等那边打开才起作用。
-struct SourceICloudSyncToggle: View {
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            SettingsInfoLabel("source_syncs_via_icloud") {
-                Text("source_syncs_via_icloud_info")
-            }
-        }
-        if !CloudSyncChannel.isEnabled(.sources) {
-            Text("source_syncs_via_icloud_channel_off")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
-#if os(macOS)
-/// Mac 编辑页的同一行,照 `macToggleRow` 的样子,标题旁挂圈问号。
-struct MacSourceICloudSyncRow: View {
-    @Binding var isOn: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                HStack(spacing: 6) {
-                    Text("source_syncs_via_icloud")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(PMColor.text)
-                    SettingsInfoButton { Text("source_syncs_via_icloud_info") }
-                }
-                Spacer(minLength: 20)
-                Toggle("", isOn: $isOn)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-            .overlay(alignment: .top) {
-                Rectangle().fill(PMColor.divider).frame(height: 0.5)
-            }
-            if !CloudSyncChannel.isEnabled(.sources) {
-                Text("source_syncs_via_icloud_channel_off")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(PMColor.textFaint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .overlay(alignment: .top) {
-                        Rectangle().fill(PMColor.divider).frame(height: 0.5)
-                    }
-            }
-        }
-    }
-}
-#endif
 
 // MARK: - FN Connect Gateway 2FA Sheet
 

@@ -744,13 +744,8 @@ private struct SongBatchActionsModifier: ViewModifier {
     }
 
     private func hasDeletableSourceSelection(_ songs: [Song]) -> Bool {
-        let typesByID = Dictionary(
-            sourcesStore.allSources.map { ($0.id, $0.type) },
-            uniquingKeysWith: { current, _ in current }
-        )
-        return songs.contains {
-            SourceFileDeletionPolicy.shouldShowDeleteAction(for: $0, sourceType: typesByID[$0.sourceID])
-        }
+        let sourcesByID = Dictionary(sourcesStore.allSources.map { ($0.id, $0) }, uniquingKeysWith: { current, _ in current })
+        return songs.contains { SourceFileDeletionPolicy.shouldShowDeleteAction(for: $0, source: sourcesByID[$0.sourceID]) }
     }
 
     private func startScrape(parts: ScrapeParts, replacing: Bool = false) {
@@ -777,13 +772,10 @@ private struct SongBatchActionsModifier: ViewModifier {
         case .libraryOnly, .deviceLocal:
             pendingDeletion = PendingDeletion(mode: mode, songs: songs, skipped: selected.count - songs.count)
         case .sourceFiles:
-            let typesByID = Dictionary(
-                sourcesStore.allSources.map { ($0.id, $0.type) },
-                uniquingKeysWith: { current, _ in current }
-            )
+            let typesByID = Dictionary(sourcesStore.allSources.map { ($0.id, $0.type) }, uniquingKeysWith: { current, _ in current })
+            let readOnly = Set(sourcesStore.allSources.lazy.filter(\.isReadOnly).map(\.id))
             let partition = SongBatchRemovalService.partitionForSourceDeletion(
-                songs,
-                sourceTypesByID: typesByID,
+                songs, sourceTypesByID: typesByID, readOnlySourceIDs: readOnly,
                 collectionOnlySongIDs: CollectionOnlySongStore.shared.songIDs
             )
             guard !partition.deletable.isEmpty else {

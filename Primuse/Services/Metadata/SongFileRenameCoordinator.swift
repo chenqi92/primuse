@@ -190,11 +190,13 @@ enum SongFileRenameCoordinator {
 #if !os(tvOS)
 extension SourceManager {
     func canRenameSongFile(_ song: Song) async -> Bool {
+        guard !(await isReadOnlySource(id: song.sourceID)) else { return false }
         guard let connector = try? await connectorForSong(song) else { return false }
         return await connector.canRenameSongFile(song)
     }
 
     func validateSongFileRename(_ song: Song, stem: String) async throws {
+        guard !(await isReadOnlySource(id: song.sourceID)) else { throw SourceFileMutationError.readOnly }
         let connector = try await connectorForSong(song)
         guard await connector.canRenameSongFile(song) else { throw SongFileRenameError.unsupported }
         let entries = try await connector.listFiles(at: (song.filePath as NSString).deletingLastPathComponent)
@@ -206,6 +208,7 @@ extension SourceManager {
     }
 
     func renameSongFile(_ song: Song, stem: String) async throws -> SongFileRenameResult {
+        guard !(await isReadOnlySource(id: song.sourceID)) else { throw SourceFileMutationError.readOnly }
         let connector = try await connectorForSong(song)
         guard let persist = metadataFileReplacementHandler else { throw SongFileRenameError.unsupported }
         try await prepareFileRenameHandler?(song.sourceID)

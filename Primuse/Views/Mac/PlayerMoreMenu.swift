@@ -1533,8 +1533,7 @@ struct PlayerMoreMenu<MenuLabel: View>: View {
 
     private func canDeleteSourceFile(_ song: Song) -> Bool {
         SourceFileDeletionPolicy.shouldShowDeleteAction(
-            for: song,
-            sourceType: sourcesStore.source(id: song.sourceID)?.type
+            for: song, source: sourcesStore.source(id: song.sourceID)
         )
     }
 

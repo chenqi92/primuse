@@ -83,6 +83,8 @@ public struct AddSourceDraft: Codable, Equatable, Sendable {
     public var nfsVersion: String
     public var autoConnect: Bool
     public var rememberDevice: Bool
+    /// 旧草稿里没有这一项, 读出来是 nil。
+    public var isReadOnly: Bool?
     public var addressRows: [AddressRow]
     public var selectedAddressRowID: UUID?
     public var fnConnectGatewayScope: String?
@@ -115,6 +117,7 @@ public struct AddSourceDraft: Codable, Equatable, Sendable {
         nfsVersion: String,
         autoConnect: Bool,
         rememberDevice: Bool,
+        isReadOnly: Bool? = nil,
         addressRows: [AddressRow],
         selectedAddressRowID: UUID? = nil,
         fnConnectGatewayScope: String? = nil,
@@ -145,6 +148,7 @@ public struct AddSourceDraft: Codable, Equatable, Sendable {
         self.nfsVersion = nfsVersion
         self.autoConnect = autoConnect
         self.rememberDevice = rememberDevice
+        self.isReadOnly = isReadOnly
         self.addressRows = addressRows
         self.selectedAddressRowID = selectedAddressRowID
         self.fnConnectGatewayScope = fnConnectGatewayScope

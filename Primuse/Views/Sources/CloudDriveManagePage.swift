@@ -10,9 +10,11 @@ struct CloudDriveManagePage: View {
     @Binding var clientID: String
     @Binding var clientSecret: String
     @Binding var syncsViaICloud: Bool
+    @Binding var isReadOnly: Bool
     let contentType: SourceContentTypeModel
     let showsContentType: Bool
     let showsICloudSync: Bool
+    let showsReadOnly: Bool
     /// 「重新登录」弹框开着没有；关上以后重读一次登录状态。
     let isReauthorizing: Bool
     let onSignInAgain: () -> Void
@@ -129,6 +131,9 @@ extension CloudDriveManagePage {
                         SourceWholeContentPicker(model: contentType)
                         SourceOverrideResetRow(model: contentType)
                     }
+                    if showsReadOnly {
+                        SourceReadOnlyToggle(isOn: $isReadOnly)
+                    }
                     if showsICloudSync {
                         SourceICloudSyncToggle(isOn: $syncsViaICloud)
                     }
@@ -192,6 +197,9 @@ extension CloudDriveManagePage {
                         }
                         if showsContentType {
                             MacSourceContentTypeRows(model: contentType)
+                        }
+                        if showsReadOnly {
+                            MacSourceReadOnlyRow(isOn: $isReadOnly)
                         }
                         if showsICloudSync {
                             MacSourceICloudSyncRow(isOn: $syncsViaICloud)

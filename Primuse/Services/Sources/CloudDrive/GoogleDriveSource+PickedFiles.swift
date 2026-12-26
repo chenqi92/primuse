@@ -5,7 +5,7 @@ import PrimuseKit
 /// 报错要求重新选择;账号标识;已授权文件的列表、这一轮的快照和同目录查找;权限范围不够的识别。
 extension GoogleDriveSource {
     /// 令牌附加字段。钥匙串此刻读不出来时抛读取错误:答不了,不当成「没有」。
-    private func tokenExtra() async throws -> [String: String]? {
+    func tokenExtra() async throws -> [String: String]? {
         if let tokenExtraProvider { return try await tokenExtraProvider() }
         if tokenProvider != nil { return nil }
         switch await helper.tokenManager.lookupTokens() {
@@ -40,6 +40,23 @@ extension GoogleDriveSource {
 
     func connect() async throws { _ = try await getToken() }
     func disconnect() async {}
+
+    /// Proactively rejects write/replace/delete calls when the OAuth token is
+    /// known to carry only `drive.readonly` (or a read-only personal client),
+    /// avoiding wasted full-file downloads and uploads.
+    func requireWriteScope() async throws {
+        let extra = try await tokenExtra()
+        if GoogleDrivePersonalClientPolicy.isReadOnlyScope(
+            storedAccessMode: storedAccessMode,
+            tokenExtra: extra
+        ) {
+            throw SourceFileMutationError.readOnly
+        }
+    }
+
+    func preflightMetadataWriteback(at path: String) async throws {
+        try await requireWriteScope()
+    }
 
     struct AccountIdentity: Sendable, Equatable {
         let uid: String

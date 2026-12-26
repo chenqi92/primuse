@@ -9402,3 +9402,5 @@
 "content_type_reset_overrides_pending_format" = "Se restablecerán %lld clasificaciones individuales al guardar";
 "content_type_apply_to_overrides_format" = "Restablecer también %lld clasificaciones individuales";
 "content_type_keep_overrides" = "Conservar clasificaciones individuales";
+"source_read_only_mode" = "Modo de solo lectura";
+"source_read_only_mode_info" = "Al activarlo, Primuse nunca modifica ni elimina archivos o metadatos en esta fuente. Los cambios de etiquetas, portadas y letras se guardan solo en Primuse, y se desactivan la eliminación, el cambio de nombre y el movimiento de archivos remotos.";

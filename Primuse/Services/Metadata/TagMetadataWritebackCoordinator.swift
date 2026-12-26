@@ -10,6 +10,7 @@ struct TagMetadataWritebackReport: Sendable {
     /// back the file's own values.
     var previousFileTags: EmbeddedMetadataVerification? = nil
     var localSaveNotice: String?
+    var refusalReason: SourceFileMutationError? = nil
     /// 文件在编辑期间被别处改过,重读之后同一项两边都改了:没写,等用户选。
     var conflict: TagWriteConflict? = nil
     /// 文件在编辑期间被别处改过,单独重读这一首也没读成(文件没了、没权限、连不上)。
@@ -51,7 +52,8 @@ struct TagMetadataWritebackReport: Sendable {
         TagWritebackKeepPolicy.outcome(
             fields: fields.map { TagWritebackKeepPolicy.Field(isCover: $0.field == .cover, result: $0.disposition.keepResult) },
             sourceTakesWrites: mode != .localOnly,
-            refusedThisTime: localSaveNotice != nil
+            refusedThisTime: localSaveNotice != nil,
+            refusalIsReadOnly: refusalReason == .readOnly
         )
     }
 
@@ -212,6 +214,7 @@ enum TagMetadataWritebackCoordinator {
                 } else if MetadataWriteFailurePolicy.allowsLocalSave(error) {
                     report.setDisposition(.localOnly, for: changed)
                     report.localSaveNotice = MetadataWriteFailurePolicy.localSaveNotice
+                    report.refusalReason = MetadataWriteFailurePolicy.denial(error)
                 } else if let layout = EmbeddedTagLayoutUnsupportedError(error) {
                     // 文件的标签结构暂不支持写回:再写也一样,按「源不收这些字段」留在 Primuse,不进补写清单。
                     // 日志只记格式和没过的那项检查,不记路径和歌名。
@@ -321,6 +324,7 @@ enum TagMetadataWritebackCoordinator {
             } else if result.coverWriteDenied {
                 report.setDisposition(.localOnly, for: [.cover])
                 report.localSaveNotice = MetadataWriteFailurePolicy.localSaveNotice
+                report.refusalReason = result.coverWriteDenialReason
             } else {
                 let detail = result.coverError
                     ?? result.errors.first
@@ -331,6 +335,7 @@ enum TagMetadataWritebackCoordinator {
         case .localOnly:
             if !changed.isEmpty {
                 report.localSaveNotice = String(localized: "save_location_tags_read_only_source")
+                report.refusalReason = .readOnly
             }
         }
 

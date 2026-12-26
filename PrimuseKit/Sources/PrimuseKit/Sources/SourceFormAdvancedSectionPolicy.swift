@@ -19,14 +19,16 @@ public enum SourceFormAdvancedSectionPolicy {
         sourceType.supports2FA
     }
 
-    /// 基础路径、记住设备、通过 iCloud 同步（编辑能跨设备同步的源时）任一项在，区块就显示。
+    /// 基础路径、记住设备、只读模式、通过 iCloud 同步任一项在，区块就显示。
     public static func isVisible(
         for sourceType: MusicSourceType,
         usesVendorRemoteAccess: Bool,
-        showsICloudSync: Bool
+        showsICloudSync: Bool,
+        showsReadOnly: Bool = false
     ) -> Bool {
         showsServerBasePath(for: sourceType, usesVendorRemoteAccess: usesVendorRemoteAccess)
             || showsRememberDevice(for: sourceType)
             || showsICloudSync
+            || showsReadOnly
     }
 }

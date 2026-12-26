@@ -59,6 +59,7 @@ struct SourceFolderOperations {
         in source: MusicSource,
         perform: (any MusicSourceConnector) async throws -> Void
     ) async throws -> String {
+        guard !SourceWriteProtectionPolicy.isBlocked(source) else { throw SourceFileMutationError.readOnly }
         let connector = sourceManager.connector(for: source)
         guard await connector.canMutateDirectories() else { throw SourceFolderMutationError.unsupported }
         // 曲库此刻改不了行就先不动音乐源:那边改好了、这边的歌还记着旧路径,就都放不出来了。
@@ -109,6 +110,7 @@ struct SourceFolderOperations {
     func move(
         file path: String, songs: [Song], in source: MusicSource, into destination: String
     ) async throws -> String {
+        guard !SourceWriteProtectionPolicy.isBlocked(source) else { throw SourceFileMutationError.readOnly }
         let destination = try await moveDestination(destination, in: source)
         let connector = sourceManager.connector(for: source)
         guard await connector.canMutateDirectories() else { throw SourceFolderMutationError.unsupported }
@@ -255,6 +257,7 @@ struct SourceFolderOperations {
 
     /// 删除整个目录,返回从曲库移除了几首。
     func delete(folder path: String, in source: MusicSource) async throws -> Int {
+        guard !SourceWriteProtectionPolicy.isBlocked(source) else { throw SourceFileMutationError.readOnly }
         let connector = sourceManager.connector(for: source)
         guard await connector.canMutateDirectories() else { throw SourceFolderMutationError.unsupported }
         // 读不出里面有哪些歌就不删:文件没了,这些歌却还留在曲库里。
@@ -307,6 +310,7 @@ struct SourceFolderOperations {
     /// 删掉一个页面上看着没入库的文件。曲库里确实没有才直接删;其实有歌(页面打开时没读到)就不动文件、把歌交回,
     /// 由调用方按入库的歌删,曲库条目跟着走;曲库此刻读不了时抛 `libraryNotReady`,文件不动。
     func deleteUnlisted(file path: String, in source: MusicSource) async throws -> [Song] {
+        guard !SourceWriteProtectionPolicy.isBlocked(source) else { throw SourceFileMutationError.readOnly }
         let songs = try await catalogSongs(atFile: path, in: source)
         if songs.isEmpty { try await sourceManager.connector(for: source).deleteFile(at: path) }
         return songs

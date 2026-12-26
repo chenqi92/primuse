@@ -56,15 +56,23 @@ public enum SongLocalRemovalPolicy {
 
     /// Whether the delete action should be presented as "delete the file" or
     /// as "remove from this device".
-    public static func canDeleteRemoteFile(for sourceType: MusicSourceType?) -> Bool {
-        sourceType?.supportsFileDeletion == true
+    public static func canDeleteRemoteFile(
+        for sourceType: MusicSourceType?,
+        isReadOnly: Bool = false
+    ) -> Bool {
+        guard let sourceType else { return false }
+        return SourceWriteProtectionPolicy.allowsFileDeletion(
+            sourceType: sourceType,
+            isReadOnly: isReadOnly
+        )
     }
 
     /// Reason to record when no remote deletion was attempted.
     public static func reasonWithoutRemoteDeletion(
-        for sourceType: MusicSourceType?
+        for sourceType: MusicSourceType?,
+        isReadOnly: Bool = false
     ) -> SongLocalRemovalReason {
-        canDeleteRemoteFile(for: sourceType)
+        canDeleteRemoteFile(for: sourceType, isReadOnly: isReadOnly)
             ? .userKeptRemoteFile
             : .sourceDoesNotSupportDeletion
     }

@@ -9402,3 +9402,5 @@
 "content_type_reset_overrides_pending_format" = "Kaydedildiğinde %lld Tekil Sınıflandırma Sıfırlanacak";
 "content_type_apply_to_overrides_format" = "%lld Tekil Sınıflandırmayı da Sıfırla";
 "content_type_keep_overrides" = "Tekil Sınıflandırmaları Koru";
+"source_read_only_mode" = "Salt Okunur Mod";
+"source_read_only_mode_info" = "Açık olduğunda Primuse bu kaynaktaki dosyaları veya üst verileri değiştirmez ya da silmez. Etiket, kapak ve şarkı sözü düzenlemeleri yalnızca Primuse'de saklanır; uzak dosya silme, yeniden adlandırma ve taşıma devre dışı bırakılır.";

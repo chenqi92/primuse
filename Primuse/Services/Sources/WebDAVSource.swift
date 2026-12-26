@@ -439,7 +439,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         case 401: throw SourceError.authenticationFailed
         case 403: throw SourceFileMutationError.permissionDenied
         case 404, 410: throw SourceError.fileNotFound(path)
-        case 405: throw SourceFileMutationError.readOnly
+        case 405, 501: throw SourceFileMutationError.readOnly
         default:
             throw RemoteMediaHTTPError(service: "WebDAV", statusCode: http.statusCode)
         }
@@ -508,7 +508,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         case 401: throw SourceError.authenticationFailed
         case 403: throw SourceFileMutationError.permissionDenied
         case 404, 410: throw SourceError.fileNotFound(path)
-        case 405: throw SourceFileMutationError.readOnly
+        case 405, 501: throw SourceFileMutationError.readOnly
         case 423: throw EmbeddedMetadataWritebackSourceError.conflict
         default: throw RemoteMediaHTTPError(service: "WebDAV", statusCode: http.statusCode)
         }
@@ -1584,9 +1584,8 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
         }
         if http.statusCode == 404 { return nil }
-        if http.statusCode == 401 || http.statusCode == 403 {
-            throw SourceError.authenticationFailed
-        }
+        if http.statusCode == 401 { throw SourceError.authenticationFailed }
+        if http.statusCode == 403 { throw SourceFileMutationError.permissionDenied }
         guard http.statusCode == 207 || (200...299).contains(http.statusCode) else {
             throw metadataStatusError(
                 http,
@@ -1729,7 +1728,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         }
         if http.statusCode == 401 { throw SourceError.authenticationFailed }
         if http.statusCode == 403 { throw SourceFileMutationError.permissionDenied }
-        if http.statusCode == 405 { throw SourceFileMutationError.readOnly }
+        if http.statusCode == 405 || http.statusCode == 501 { throw SourceFileMutationError.readOnly }
         guard (200...299).contains(http.statusCode) else {
             throw SourceError.connectionFailed("WebDAV \(operation) failed: HTTP \(http.statusCode)")
         }

@@ -44,11 +44,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
             .init(name: "rtype", value: "3"), .init(name: "block_list", value: blockList),
         ])
         let (preData, preResponse) = try await sendWrite(preReq)
-        guard let preHTTP = preResponse as? HTTPURLResponse,
-              (200...299).contains(preHTTP.statusCode) else {
-            throw CloudDriveError.apiError((preResponse as? HTTPURLResponse)?.statusCode ?? 0, "Baidu precreate HTTP failure")
-        }
-        let preJSON = (try? JSONSerialization.jsonObject(with: preData)) as? [String: Any] ?? [:]
+        let preJSON = try Self.validateSidecarWriteHTTP(data: preData, response: preResponse, stage: "precreate")
         guard (preJSON["errno"] as? Int ?? -1) == 0, let uploadid = preJSON["uploadid"] as? String else {
             throw CloudDriveError.apiError(preJSON["errno"] as? Int ?? 0, "Baidu precreate failed")
         }
@@ -72,11 +68,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
         upReq.httpMethod = "POST"
         upReq.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         let (uploadData, uploadResponse) = try await sendWrite(upReq, body: body)
-        guard let uploadHTTP = uploadResponse as? HTTPURLResponse,
-              (200...299).contains(uploadHTTP.statusCode) else {
-            throw CloudDriveError.apiError((uploadResponse as? HTTPURLResponse)?.statusCode ?? 0, "Baidu part upload HTTP failure")
-        }
-        let uploadJSON = (try? JSONSerialization.jsonObject(with: uploadData)) as? [String: Any] ?? [:]
+        let uploadJSON = try Self.validateSidecarWriteHTTP(data: uploadData, response: uploadResponse, stage: "part upload")
         if let errno = uploadJSON["errno"] as? Int, errno != 0 {
             throw CloudDriveError.apiError(errno, "Baidu part upload failed")
         }
@@ -100,11 +92,7 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
             .init(name: "rtype", value: "3"), .init(name: "block_list", value: blockList),
         ])
         let (crData, crResponse) = try await sendWrite(crReq)
-        guard let crHTTP = crResponse as? HTTPURLResponse,
-              (200...299).contains(crHTTP.statusCode) else {
-            throw CloudDriveError.apiError((crResponse as? HTTPURLResponse)?.statusCode ?? 0, "Baidu create HTTP failure")
-        }
-        let crJSON = (try? JSONSerialization.jsonObject(with: crData)) as? [String: Any] ?? [:]
+        let crJSON = try Self.validateSidecarWriteHTTP(data: crData, response: crResponse, stage: "create")
         guard (crJSON["errno"] as? Int ?? -1) == 0 else {
             throw CloudDriveError.apiError(crJSON["errno"] as? Int ?? 0, "Baidu create failed")
         }
@@ -741,9 +729,8 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
                     guard let http = response as? HTTPURLResponse else {
                         throw CloudDriveError.invalidResponse
                     }
-                    if http.statusCode == 401 || http.statusCode == 403 {
-                        throw CloudDriveError.tokenExpired
-                    }
+                    if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
+                    if http.statusCode == 403 { throw Self.writeForbiddenError(data: data) }
                     guard http.statusCode == 200,
                           let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                         throw CloudDriveError.apiError(
@@ -1271,9 +1258,10 @@ actor BaiduPanSource: MusicSourceConnector, OAuthCloudSource,
             // endpoint has no idempotency key/conditional-write contract, so an
             // uncertain POST must return to its caller without being replayed.
             let (data, response) = try await sendWrite(request)
-            if let http = response as? HTTPURLResponse,
-               (http.statusCode == 401 || http.statusCode == 403),
-               !didRefreshRejectedToken {
+            if let http = response as? HTTPURLResponse, http.statusCode == 403 {
+                throw Self.writeForbiddenError(data: data)
+            }
+            if let http = response as? HTTPURLResponse, http.statusCode == 401, !didRefreshRejectedToken {
                 _ = try await helper.tokenManager.refreshDeduped(.ifMatches(token), refresh: refreshToken)
                 didRefreshRejectedToken = true
                 continue

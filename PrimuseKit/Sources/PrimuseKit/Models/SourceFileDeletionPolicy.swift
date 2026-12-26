@@ -56,34 +56,68 @@ public enum SourceFileDeletionPolicy {
         sourceType?.supportsFileDeletion == true
     }
 
+    public static func shouldShowDeleteAction(forSource source: MusicSource?) -> Bool {
+        guard let source else { return false }
+        return SourceWriteProtectionPolicy.allowsFileDeletion(
+            sourceType: source.type,
+            isReadOnly: source.isReadOnly
+        )
+    }
+
     public static func duplicateCleanupRemovesSourceFile(for sourceType: MusicSourceType) -> Bool {
         sourceType.supportsFileDeletion
     }
 
-    /// 这一首能不能删源文件：源类型能删，而且这一首背后确有一个能单独删的文件。
+    /// 这一首能不能删源文件：源类型能删，源未开启只读模式，而且这一首背后确有一个能单独删的文件。
     /// 只在服务端歌单里出现的歌（`CollectionOnlySongStore`，比如飞牛音乐扩展塞进歌单的在线歌曲）
     /// 背后没有文件；音乐服务器里的 CUE 分轨，服务端删的是整轨原文件还是这一轨没有证据。
     /// 这两种都只能「仅从本设备移除」。
     public static func canDeleteSourceFile(
         of song: Song,
         sourceType: MusicSourceType?,
+        isReadOnly: Bool = false,
         isCollectionOnly: Bool
     ) -> Bool {
-        guard let sourceType, sourceType.supportsFileDeletion, !isCollectionOnly else { return false }
+        guard let sourceType,
+              SourceWriteProtectionPolicy.allowsFileDeletion(sourceType: sourceType, isReadOnly: isReadOnly),
+              !isCollectionOnly else { return false }
         if sourceType.deletesThroughMusicServer, isFileSegment(song) {
             return false
         }
         return true
     }
 
+    public static func canDeleteSourceFile(
+        of song: Song,
+        source: MusicSource?,
+        isCollectionOnly: Bool
+    ) -> Bool {
+        canDeleteSourceFile(
+            of: song,
+            sourceType: source?.type,
+            isReadOnly: source?.isReadOnly == true,
+            isCollectionOnly: isCollectionOnly
+        )
+    }
+
     /// 界面用：仅歌单的歌从共享登记表里查。
     @MainActor
-    public static func shouldShowDeleteAction(for song: Song, sourceType: MusicSourceType?) -> Bool {
+    public static func shouldShowDeleteAction(
+        for song: Song,
+        sourceType: MusicSourceType?,
+        isReadOnly: Bool = false
+    ) -> Bool {
         canDeleteSourceFile(
             of: song,
             sourceType: sourceType,
+            isReadOnly: isReadOnly,
             isCollectionOnly: CollectionOnlySongStore.shared.songIDs.contains(song.id)
         )
+    }
+
+    @MainActor
+    public static func shouldShowDeleteAction(for song: Song, source: MusicSource?) -> Bool {
+        shouldShowDeleteAction(for: song, sourceType: source?.type, isReadOnly: source?.isReadOnly == true)
     }
 
     public static func shouldRemoveLibraryRecord(
@@ -233,21 +267,30 @@ public struct DuplicateCleanupDeletionScope: Hashable, Sendable {
     }
 
     public let sourceTypesByID: [String: MusicSourceType]
+    public let readOnlySourceIDs: Set<String>
     // crash-pattern: allow song-id-collection-property playlist-only song IDs scoped to duplicate groups under inspection
     public let collectionOnlySongIDs: Set<String>
 
     public init(sources: [MusicSource], collectionOnlySongIDs: Set<String> = []) {
         var types: [String: MusicSourceType] = [:]
+        var readOnly: Set<String> = []
         for source in sources where types[source.id] == nil {
             types[source.id] = source.type
+            if source.isReadOnly { readOnly.insert(source.id) }
         }
         self.sourceTypesByID = types
+        self.readOnlySourceIDs = readOnly
         self.collectionOnlySongIDs = collectionOnlySongIDs
     }
 
     /// 能删文件的来源，Mac 上算「可腾出空间」用。
     public var fileDeletingSourceIDs: Set<String> {
-        Set(sourceTypesByID.lazy.filter { $0.value.supportsFileDeletion }.map(\.key))
+        Set(sourceTypesByID.lazy.filter {
+            SourceWriteProtectionPolicy.allowsFileDeletion(
+                sourceType: $0.value,
+                isReadOnly: readOnlySourceIDs.contains($0.key)
+            )
+        }.map(\.key))
     }
 
     /// 这一份副本本身删不删得了，不看同组的其它副本。
@@ -256,6 +299,7 @@ public struct DuplicateCleanupDeletionScope: Hashable, Sendable {
         return SourceFileDeletionPolicy.canDeleteSourceFile(
             of: song,
             sourceType: sourceTypesByID[song.sourceID],
+            isReadOnly: readOnlySourceIDs.contains(song.sourceID),
             isCollectionOnly: collectionOnlySongIDs.contains(song.id)
         )
     }
@@ -286,12 +330,16 @@ public struct DuplicateCleanupDeletionScope: Hashable, Sendable {
 }
 
 /// A failed batch can contain both successful and failed deletions. Confirm
-/// each item before updating its library row, regardless of the aggregate error.
+/// each item before updating its library row unless the aggregate error proves
+/// a source-wide refusal (read-only mount, missing OAuth write scope, server
+/// deletion disabled, or auth failure), in which case individual retries would
+/// repeat the same refusal N times.
 public enum SourceBatchDeletionFailurePolicy {
     public static func shouldRetryIndividually(
         batchCount: Int,
-        aggregateErrorIndicatesMissing: Bool
+        aggregateErrorIndicatesMissing: Bool,
+        aggregateErrorStopsSource: Bool = false
     ) -> Bool {
-        batchCount > 1
+        batchCount > 1 && !aggregateErrorStopsSource
     }
 }

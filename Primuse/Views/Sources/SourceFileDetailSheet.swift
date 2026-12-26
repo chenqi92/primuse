@@ -92,7 +92,7 @@ struct SourceFileDetailSheet: View {
                         requestDelete()
                     } label: {
                         Label("source_file_delete", systemImage: "trash")
-                            .foregroundStyle(source.type.supportsFileDeletion ? Color.red : Color.secondary)
+                            .foregroundStyle(SourceWriteProtectionPolicy.allowsFileDeletion(sourceType: source.type, isReadOnly: source.isReadOnly) ? Color.red : Color.secondary)
                     }
                     .disabled(isWorking)
                 }
@@ -386,8 +386,8 @@ struct SourceFileDetailSheet: View {
     }
 
     private func requestDelete() {
-        guard source.type.supportsFileDeletion else {
-            unavailableReason = String(localized: "source_file_delete_unsupported")
+        guard SourceWriteProtectionPolicy.allowsFileDeletion(sourceType: source.type, isReadOnly: source.isReadOnly) else {
+            unavailableReason = String(localized: source.isReadOnly ? "source_mutation_read_only" : "source_file_delete_unsupported")
             return
         }
         showsDeleteConfirmation = true

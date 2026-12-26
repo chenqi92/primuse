@@ -9,6 +9,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
     let sourceID: String
     nonisolated let supportsSidecarWriting = true   // 刮削歌词/封面写回阿里云盘同目录
     private let helper: CloudDriveHelper
+    private let tokenProvider: (@Sendable () async throws -> String)?
     private var driveId: String?
 
     /// 写 sidecar 到阿里云盘。已有同名文件时沿用原 file_id 覆盖内容；新文件
@@ -127,12 +128,10 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
                 }
                 var putReq = URLRequest(url: put)
                 putReq.httpMethod = "PUT"
-                let (_, pResp) = try await self.helper.sendOnce(putReq) { session, request in
+                let (putData, pResp) = try await self.helper.sendOnce(putReq) { session, request in
                     try await session.upload(for: request, from: data)
                 }
-                guard let ph = pResp as? HTTPURLResponse, (200...299).contains(ph.statusCode) else {
-                    throw CloudDriveError.apiError((pResp as? HTTPURLResponse)?.statusCode ?? 0, "aliyun part PUT")
-                }
+                try Self.validatePartUploadResponse(data: putData, response: pResp, operation: "sidecar part PUT")
                 let completeBody = try SafeJSONSerialization.data(withJSONObject: [
                     "drive_id": driveId,
                     "file_id": newFileID,
@@ -306,16 +305,10 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
                 }
                 var request = URLRequest(url: putURL)
                 request.httpMethod = "PUT"
-                let (_, response) = try await self.helper.sendOnce(request) { session, request in
+                let (putData, response) = try await self.helper.sendOnce(request) { session, request in
                     try await session.upload(for: request, from: data)
                 }
-                guard let http = response as? HTTPURLResponse,
-                      (200...299).contains(http.statusCode) else {
-                    throw CloudDriveError.apiError(
-                        (response as? HTTPURLResponse)?.statusCode ?? 0,
-                        "aliyun lyrics part PUT"
-                    )
-                }
+                try Self.validatePartUploadResponse(data: putData, response: response, operation: "lyrics part PUT")
                 let completeBody = try SafeJSONSerialization.data(withJSONObject: [
                     "drive_id": driveId,
                     "file_id": newFileID,
@@ -446,6 +439,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
                 body: body,
                 accessToken: accessToken,
                 operation: "list sidecars",
+                isWrite: false,
                 helper: helper
             )
             guard let items = response["items"] as? [[String: Any]] else {
@@ -638,14 +632,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
             let (data, response) = try await helper.sendOnce(request) { session, request in
                 try await session.upload(for: request, from: chunk)
             }
-            guard let http = response as? HTTPURLResponse,
-                  (200...299).contains(http.statusCode) else {
-                throw CloudDriveError.apiError(
-                    (response as? HTTPURLResponse)?.statusCode ?? 0,
-                    String(data: data.prefix(4_096), encoding: .utf8)
-                        ?? "Aliyun part upload failed"
-                )
-            }
+            try validatePartUploadResponse(data: data, response: response, operation: "part upload")
         }
 
         let current = try await metadataDetail(
@@ -686,6 +673,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
         body: Data,
         accessToken: String,
         operation: String,
+        isWrite: Bool = true,
         helper: CloudDriveHelper
     ) async throws -> [String: Any] {
         var request = URLRequest(url: url)
@@ -699,6 +687,9 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
             throw CloudDriveError.invalidResponse
         }
         if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
+        if http.statusCode == 403 {
+            throw isWrite ? writeAccessError(status: 403, body: data, operation: operation) : CloudDriveError.permissionDenied(.fileRead)
+        }
         if http.statusCode == 409 || http.statusCode == 412 {
             throw EmbeddedMetadataWritebackSourceError.conflict
         }
@@ -766,9 +757,15 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
     private static let apiBase = "https://openapi.alipan.com"
     private static let oauthBase = "https://openapi.alipan.com/oauth"
 
-    init(sourceID: String) {
+    init(
+        sourceID: String, session: URLSession = .shared,
+        tokenProvider: (@Sendable () async throws -> String)? = nil,
+        initialDriveID: String? = nil, requests: CloudRequestScheduler = .shared
+    ) {
         self.sourceID = sourceID
-        self.helper = CloudDriveHelper(sourceID: sourceID)
+        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
+        self.tokenProvider = tokenProvider
+        self.driveId = initialDriveID
     }
 
     func connect() async throws {
@@ -990,13 +987,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
                 accessToken: tok
             )
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "")
-        }
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        if let code = json["code"] as? String, !code.isEmpty {
-            throw CloudDriveError.apiError(http.statusCode, "\(code): \(json["message"] as? String ?? "")")
-        }
+        try Self.validateDeleteResponse(data: data, http: http)
         downloadURLCache.removeValue(forKey: path)
         plog("🗑️ Aliyun Drive item moved to recycle bin: \(path)")
     }
@@ -1043,9 +1034,8 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
     }
 
     private func getToken() async throws -> String {
-        // proactive 路径: 本地标记过期才刷新, 与 reactive(401)路径共享 CloudTokenManager
-        // 里的同一个 in-flight 去重任务, 避免轮换型 refresh_token 被并发刷新作废。
-        try await helper.tokenManager.refreshDeduped(.ifExpired, refresh: refreshToken).accessToken
+        if let tokenProvider { return try await tokenProvider() }
+        return try await helper.tokenManager.refreshDeduped(.ifExpired, refresh: refreshToken).accessToken
     }
 
     // nonisolated: 只用 helper(Sendable)/静态常量/URLSession, 不碰可变 actor 状态,

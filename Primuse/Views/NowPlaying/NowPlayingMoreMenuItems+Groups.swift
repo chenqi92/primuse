@@ -644,7 +644,7 @@ extension NowPlayingMoreMenuSnapshot.CurrentSong {
             isInLibrary: stored != nil,
             offersCueRemoval: !hidden.contains(.delete) && stored != nil && SourceFileDeletionPolicy.isFileSegment(row),
             canDeleteSourceFile: !hidden.contains(.delete) && SourceFileDeletionPolicy.shouldShowDeleteAction(
-                for: row, sourceType: sourcesStore.source(id: row.sourceID)?.type
+                for: row, source: sourcesStore.source(id: row.sourceID)
             ),
             canDislike: !hidden.contains(.dislike) && player.canDislikeCurrentSong,
             isDisliked: library.isDisliked(songID: playing.id),

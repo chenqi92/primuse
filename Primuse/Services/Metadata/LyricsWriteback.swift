@@ -463,22 +463,21 @@ enum LyricsWriteback {
                 preflight: nil
             )
         }
-        let sourceType = sourcesStore.source(id: song.sourceID)?.type
+        let source = sourcesStore.source(id: song.sourceID)
+        if SourceWriteProtectionPolicy.isBlocked(source) {
+            return makeTarget(SaveLocationPolicy.lyricsPlan(.init(source: .readOnly), requested: requested), preflight: nil)
+        }
+        let sourceType = source?.type
         if await sourceManager.supportsSidecarWriting(for: song) {
             let access = await sourceManager.saveLocationAccess(for: song)
             let canEmbed = sourceType.map {
                 EmbeddedLyricsCopyPolicy.canEmbed(
-                    sourceType: $0,
-                    format: song.fileFormat,
-                    isCueTrack: song.isCueTrack,
-                    isStreamDescriptor: song.isStreamDescriptor
+                    sourceType: $0, format: song.fileFormat,
+                    isCueTrack: song.isCueTrack, isStreamDescriptor: song.isStreamDescriptor
                 )
             } ?? false
             let facts = SaveLocationPolicy.Facts(
-                source: .files,
-                audioFile: access.audioFile,
-                folder: access.folder,
-                canEmbed: canEmbed
+                source: .files, audioFile: access.audioFile, folder: access.folder, canEmbed: canEmbed
             )
             // 旁边的文件写不了时先按设置算一遍:不嵌入就只能存在 Primuse,不必再去列目录。
             if !access.folder.allowsAttempt {

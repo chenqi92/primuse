@@ -96,6 +96,26 @@ public enum GoogleDrivePersonalClientPolicy {
             .contains(readWriteScope)
     }
 
+    /// Whether a Google Drive token is known to be read-only before attempting
+    /// any upload, replacement, or deletion. Personal clients without the
+    /// read-write `drive` scope, or any token explicitly carrying only
+    /// `drive.readonly` (without `drive` or `drive.file`), must fail fast as
+    /// read-only without downloading or uploading audio bytes.
+    public static func isReadOnlyScope(
+        storedAccessMode: GoogleDrivePickerPolicy.AccessMode?,
+        tokenExtra: [String: String]?
+    ) -> Bool {
+        if storedAccessMode == .personalClient {
+            return !grantsWriting(tokenExtra: tokenExtra)
+        }
+        let scopes = GoogleDrivePickerPolicy.scopeTokens(
+            from: tokenExtra?[GoogleDrivePickerPolicy.oauthScopeExtraKey]
+        )
+        return scopes.contains(readOnlyScope)
+            && !scopes.contains(readWriteScope)
+            && !scopes.contains(GoogleDrivePickerPolicy.fileScope)
+    }
+
     private static func isASCIIDigit(_ scalar: Unicode.Scalar) -> Bool {
         ("0"..."9").contains(scalar)
     }

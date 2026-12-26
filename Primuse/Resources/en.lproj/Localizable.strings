@@ -9265,3 +9265,5 @@
 "content_type_reset_overrides_pending_format" = "Will Reset %lld Individual Overrides on Save";
 "content_type_apply_to_overrides_format" = "Also Reset %lld Individual Overrides";
 "content_type_keep_overrides" = "Keep Individual Overrides";
+"source_read_only_mode" = "Read-Only Mode";
+"source_read_only_mode_info" = "When on, Primuse never modifies or deletes files or metadata on this source. Tag, cover, and lyrics edits stay in Primuse, and remote file deletion, rename, and move are disabled.";

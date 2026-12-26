@@ -9943,8 +9943,7 @@ struct NowPlayingView: View {
     private func deleteCurrentSong(_ song: Song) {
         guard player.currentSong?.id == song.id,
               SourceFileDeletionPolicy.shouldShowDeleteAction(
-                  for: song,
-                  sourceType: sourcesStore.source(id: song.sourceID)?.type
+                  for: song, source: sourcesStore.source(id: song.sourceID)
               )
         else { return }
         if SourceFileDeletionPolicy.isFileSegment(song) {

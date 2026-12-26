@@ -9496,3 +9496,5 @@
 "content_type_reset_overrides_pending_format" = "Beim Sichern %lld einzelne Zuordnungen zurücksetzen";
 "content_type_apply_to_overrides_format" = "Auch %lld einzelne Zuordnungen zurücksetzen";
 "content_type_keep_overrides" = "Einzelne Zuordnungen behalten";
+"source_read_only_mode" = "Schreibgeschützter Modus";
+"source_read_only_mode_info" = "Wenn aktiviert, ändert oder löscht Primuse keine Dateien oder Metadaten auf dieser Quelle. Änderungen an Tags, Covern und Liedtexten bleiben in Primuse, und das Löschen, Umbenennen und Verschieben entfernter Dateien ist deaktiviert.";

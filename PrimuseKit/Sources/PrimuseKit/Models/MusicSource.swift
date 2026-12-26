@@ -77,6 +77,8 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
     /// 授权的整盘源。旧版本 App 读得出带这个字段的源,但存回去时会丢掉它,所以合并远端改动时
     /// nil 不覆盖本机的值(`GoogleDrivePickerPolicy.mergedStoredAccessMode`)。
     public var googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode?
+    /// 只读保护模式：开启后禁止一切远端写入、替换、删除、重命名与移动操作，编辑仅保存在 Primuse。
+    public var isReadOnly: Bool
 
     public init(
         id: String = UUID().uuidString,
@@ -113,7 +115,8 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         cloudAccountID: String? = nil,
         plexServerIdentifier: String? = nil,
         excludedServerLibraryIDs: [String] = [],
-        googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode? = nil
+        googleDriveAccessMode: GoogleDrivePickerPolicy.AccessMode? = nil,
+        isReadOnly: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -151,6 +154,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         self.plexServerIdentifier = plexServerIdentifier
         self.excludedServerLibraryIDs = excludedServerLibraryIDs
         self.googleDriveAccessMode = googleDriveAccessMode
+        self.isReadOnly = isReadOnly
     }
 
     public var supportsRangeStreaming: Bool {
@@ -221,6 +225,7 @@ public struct MusicSource: Codable, Identifiable, Hashable, Sendable {
         self.googleDriveAccessMode = (try? c.decodeIfPresent(
             GoogleDrivePickerPolicy.AccessMode.self, forKey: .googleDriveAccessMode
         )) ?? nil
+        self.isReadOnly = try c.decodeIfPresent(Bool.self, forKey: .isReadOnly) ?? false
     }
 }
 

@@ -8,13 +8,20 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
     let sourceID: String
     nonisolated let supportsSidecarWriting = true   // 刮削的歌词/封面写回 OneDrive(上传 sidecar)
     private let helper: CloudDriveHelper
+    private let tokenProvider: (@Sendable () async throws -> String)?
     private static let graphBase = "https://graph.microsoft.com/v1.0"
     private static let authBase = "https://login.microsoftonline.com/common/oauth2/v2.0"
     private static let fallbackRedirectURI = "\(CloudOAuthConfig.callbackScheme)://onedrive/callback"
 
-    init(sourceID: String) {
+    init(
+        sourceID: String,
+        session: URLSession = .shared,
+        tokenProvider: (@Sendable () async throws -> String)? = nil,
+        requests: CloudRequestScheduler = .shared
+    ) {
         self.sourceID = sourceID
-        self.helper = CloudDriveHelper(sourceID: sourceID)
+        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
+        self.tokenProvider = tokenProvider
     }
 
     func connect() async throws { _ = try await getToken() }
@@ -190,6 +197,8 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
                 guard let http = response as? HTTPURLResponse else {
                     throw CloudDriveError.invalidResponse
                 }
+                if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
+                if http.statusCode == 403 { throw uploadAccessError(status: 403, body: data) }
                 if http.statusCode == 409 || http.statusCode == 412 {
                     throw EmbeddedMetadataWritebackSourceError.conflict
                 }
@@ -526,6 +535,10 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
                 method: "DELETE", accessToken: tok
             )
         }
+        if http.statusCode == 403 {
+            let mapped = Self.uploadAccessError(status: 403, body: data)
+            if MetadataWriteFailurePolicy.denial(mapped) != nil { throw mapped }
+        }
         guard http.statusCode == 204 else {
             throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
@@ -841,9 +854,10 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
     }
 
     private func getToken() async throws -> String {
+        if let tokenProvider { return try await tokenProvider() }
         // proactive 路径: 本地标记过期才刷新, 与 reactive(401)路径共享 CloudTokenManager
         // 里的同一个 in-flight 去重任务, 避免轮换型 refresh_token 被并发刷新作废。
-        try await helper.tokenManager.refreshDeduped(.ifExpired, refresh: refreshToken).accessToken
+        return try await helper.tokenManager.refreshDeduped(.ifExpired, refresh: refreshToken).accessToken
     }
 
     // nonisolated: 只用 helper(Sendable)/静态常量/URLSession, 不碰可变 actor 状态,

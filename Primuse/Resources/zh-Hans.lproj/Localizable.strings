@@ -9589,3 +9589,5 @@
 "content_type_reset_overrides_pending_format" = "保存时还原 %lld 项单独归类";
 "content_type_apply_to_overrides_format" = "一并还原 %lld 项单独归类";
 "content_type_keep_overrides" = "保留单独归类";
+"source_read_only_mode" = "只读模式";
+"source_read_only_mode_info" = "开启后，Primuse 不会修改或删除这个音乐源上的文件或元数据。标签、封面和歌词修改仅保存在 Primuse，并禁止删除、重命名或移动远端文件。";

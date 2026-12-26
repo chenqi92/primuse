@@ -50,7 +50,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         requests: CloudRequestScheduler = .shared
     ) {
         self.sourceID = sourceID
-        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests)
+        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
         self.session = session
         self.tokenProvider = tokenProvider
         self.uploadCompletionPollLimit = max(1, uploadCompletionPollLimit)
@@ -223,7 +223,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         ])
         let replacementPath: String
         do {
-            let json = try await authedRequest("/upload/v2/file/create", method: "POST", body: createBody)
+            let json = try await authedRequest("/upload/v2/file/create", method: "POST", body: createBody, permission: .fileWrite)
             guard let data = json["data"] as? [String: Any] else { throw CloudDriveError.invalidResponse }
             if Self.intValue(data["reuse"]) == 1 {
                 replacementPath = try Self.uploadedFileID(data)
@@ -298,7 +298,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
             try Task.checkCancellation()
             attempt += 1
             let complete = try await authedRequest(
-                "/upload/v2/file/upload_complete", method: "POST", body: body
+                "/upload/v2/file/upload_complete", method: "POST", body: body, permission: .fileWrite
             )
             guard let result = complete["data"] as? [String: Any] else {
                 throw CloudDriveError.invalidResponse
@@ -389,6 +389,9 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
             guard let http = response as? HTTPURLResponse else { throw CloudDriveError.invalidResponse }
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             if http.statusCode == 401 || Self.intValue(json?["code"]) == 401 { throw CloudDriveError.tokenExpired }
+            if http.statusCode == 403 || Self.intValue(json?["code"]) == 403 {
+                throw CloudDriveError.permissionDenied(.fileWrite)
+            }
             guard (200...299).contains(http.statusCode), Self.intValue(json?["code"]) == 0 else {
                 throw CloudDriveError.apiError(Self.intValue(json?["code"]) ?? http.statusCode, json?["message"] as? String ?? "")
             }
@@ -430,6 +433,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
                 data: data
             )
         } catch {
+            guard !MetadataWriteFailurePolicy.stopsSourceWrites(error) else { throw error }
             // Upload hosts are assigned dynamically and may be retired before
             // this actor is recreated. Refresh once; duplicate=2 makes retrying
             // the same sidecar idempotent if the first response was lost.
@@ -522,6 +526,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
                 data: data
             )
         } catch {
+            guard !MetadataWriteFailurePolicy.stopsSourceWrites(error) else { throw error }
             cachedUploadDomain = nil
             let refreshedDomain = try await uploadDomain()
             uploadedFileID = try await singleStepUpload(
@@ -601,7 +606,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
             throw CloudDriveError.invalidResponse
         }
         let body = try SafeJSONSerialization.data(withJSONObject: ["fileIDs": ids])
-        _ = try await authedRequest("/api/v1/file/trash", method: "POST", body: body)
+        _ = try await authedRequest("/api/v1/file/trash", method: "POST", body: body, permission: .fileWrite)
         for path in uniquePaths { invalidateDownloadURL(for: path) }
         plog("🗑️ 123 Drive items moved to trash: \(ids.count)")
     }
@@ -613,7 +618,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         if let cachedUploadDomain, cachedUploadDomain.expiresAt > Date() {
             return cachedUploadDomain.value
         }
-        let json = try await authedRequest("/upload/v2/file/domain")
+        let json = try await authedRequest("/upload/v2/file/domain", permission: .fileWrite)
         let arr = json["data"] as? [String] ?? []
         let domain = (arr.first ?? Self.fallbackUploadDomain)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -670,9 +675,11 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
             }
             guard let http = response as? HTTPURLResponse else { throw CloudDriveError.invalidResponse }
             if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
+            if http.statusCode == 403 { throw CloudDriveError.permissionDenied(.fileWrite) }
             let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any] ?? [:]
             let code = Self.intValue(json["code"]) ?? -1
             if code == 401 { throw CloudDriveError.tokenExpired }
+            if code == 403 { throw CloudDriveError.permissionDenied(.fileWrite) }
             guard code == 0 else { throw CloudDriveError.apiError(code, json["message"] as? String ?? "") }
             guard let result = json["data"] as? [String: Any],
                   (result["completed"] as? Bool == true
@@ -754,7 +761,12 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     /// 失败抛 `CloudDriveError.apiError`。HTTP 401 或 body code 401 → withTokenRetry
     /// 强制刷新 token 重试一次。返回顶层 JSON(调用方读 `["data"]`)。
     @discardableResult
-    private func authedRequest(_ pathAndQuery: String, method: String = "GET", body: Data? = nil) async throws -> [String: Any] {
+    private func authedRequest(
+        _ pathAndQuery: String,
+        method: String = "GET",
+        body: Data? = nil,
+        permission: CloudDrivePermission = .fileRead
+    ) async throws -> [String: Any] {
         let token = try await getToken()
         let session = session
         let url = URL(string: Self.apiBase + pathAndQuery)!
@@ -767,6 +779,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
                     guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                           let code = Self.intValue(json["code"]) else { throw CloudDriveError.invalidResponse }
                     if code == 401 { throw CloudDriveError.tokenExpired }
+                    if code == 403 { throw CloudDriveError.permissionDenied(permission) }
                     if code == 429 {
                         throw HTTPResponseFailure(statusCode: http.statusCode, body: data,
                             retryAfter: HTTPResponseFailure.retryDelay(from: http), isRateLimited: true)
@@ -785,7 +798,7 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
                     return req
                 }
             )
-            if http.statusCode == 403 { throw CloudDriveError.permissionDenied(.fileRead) }
+            if http.statusCode == 403 { throw CloudDriveError.permissionDenied(permission) }
             if http.statusCode == 404 { throw CloudDriveError.fileNotFound(pathAndQuery) }
             guard (200...299).contains(http.statusCode) else {
                 throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "")

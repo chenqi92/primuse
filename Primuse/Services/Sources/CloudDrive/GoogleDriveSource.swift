@@ -61,21 +61,32 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
     }
 
     nonisolated static func sidecarUploadError(status: Int, body: Data) -> any Error {
-        // Drive also uses 403 for quotas. Only explicit permission reasons
-        // allow local-only persistence after a rejected upload.
-        if status == 403,
-           let json = try? JSONSerialization.jsonObject(with: body.prefix(16 * 1024)) as? [String: Any],
-           let error = json["error"] as? [String: Any],
-           let errors = error["errors"] as? [[String: Any]], !errors.isEmpty,
-           errors.allSatisfy({ entry in
-               guard let reason = entry["reason"] as? String else { return false }
-               return [
-                   "insufficientFilePermissions",
-                   "insufficientPermissions",
-                   "appNotAuthorizedToFile",
-               ].contains(reason)
-           }) {
-            return SourceFileMutationError.permissionDenied
+        // Drive also uses 403 for quotas. Only explicit permission/scope reasons
+        // allow local-only persistence after a rejected upload or deletion.
+        if status == 403 {
+            if Self.isInsufficientScopeFailure(body) {
+                return CloudDriveError.permissionDenied(.fileWrite)
+            }
+            if let json = try? JSONSerialization.jsonObject(with: body.prefix(16 * 1024)) as? [String: Any],
+               let error = json["error"] as? [String: Any],
+               let errors = error["errors"] as? [[String: Any]], !errors.isEmpty {
+                let reasons = errors.compactMap { $0["reason"] as? String }
+                if reasons.count == errors.count,
+                   reasons.allSatisfy({
+                       [
+                           "insufficientFilePermissions",
+                           "insufficientPermissions",
+                           "appNotAuthorizedToFile",
+                           "cannotModifyInheritedTeamDrivePermission",
+                           "cannotDeleteFile",
+                       ].contains($0)
+                   }) {
+                    if reasons.allSatisfy({ $0 == "insufficientPermissions" }) {
+                        return CloudDriveError.permissionDenied(.fileWrite)
+                    }
+                    return SourceFileMutationError.permissionDenied
+                }
+            }
         }
         return CloudDriveError.apiError(status, "Google Drive upload failed")
     }
@@ -93,6 +104,7 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
         to path: String,
         expectedLyricsTarget: LyricsSidecarTarget?
     ) async throws -> CompletedSidecarWrite {
+        try await requireWriteScope()
         guard !data.isEmpty else {
             throw EmbeddedMetadataWritebackSourceError.remoteVerificationFailed
         }
@@ -640,6 +652,7 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
         with localURL: URL,
         expected: EmbeddedMetadataRemoteFileState
     ) async throws {
+        try await requireWriteScope()
         guard expected.revision?.isEmpty == false,
               expected.replacementToken?.isEmpty == false else {
             throw EmbeddedMetadataWritebackSourceError.missingStrongRevision
@@ -705,6 +718,7 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
     /// Recoverable deletion: mark the Drive file as trashed and require the
     /// updated resource to explicitly confirm `trashed=true`.
     func deleteFile(at path: String) async throws {
+        try await requireWriteScope()
         guard !path.isEmpty else { throw CloudDriveError.invalidResponse }
         let resolvedPath = try await resolvedDownloadPath(for: path)
         let token = try await getToken()
@@ -723,6 +737,10 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
                 url: deleteURL, method: "PATCH", body: body,
                 contentType: "application/json", accessToken: tok
             )
+        }
+        if http.statusCode == 403 {
+            let mapped = Self.sidecarUploadError(status: http.statusCode, body: data)
+            if MetadataWriteFailurePolicy.denial(mapped) != nil { throw mapped }
         }
         guard http.statusCode == 200 else {
             throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "")

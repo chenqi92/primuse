@@ -9402,3 +9402,5 @@
 "content_type_reset_overrides_pending_format" = "จะรีเซ็ตการจัดหมวดหมู่แยก %lld รายการเมื่อบันทึก";
 "content_type_apply_to_overrides_format" = "รีเซ็ตการจัดหมวดหมู่แยก %lld รายการด้วย";
 "content_type_keep_overrides" = "คงการจัดหมวดหมู่แยกไว้";
+"source_read_only_mode" = "โหมดอ่านอย่างเดียว";
+"source_read_only_mode_info" = "เมื่อเปิดใช้งาน Primuse จะไม่แก้ไขหรือลบไฟล์หรือเมตาดาต้าบนแหล่งเพลงนี้ การแก้ไขแท็ก ปก และเนื้อเพลงจะบันทึกไว้ใน Primuse เท่านั้น และปิดการลบ เปลี่ยนชื่อ หรือย้ายไฟล์ระยะไกล";

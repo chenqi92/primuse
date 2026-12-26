@@ -3605,7 +3605,7 @@ extension MusicScraperService {
         var unchanged = false
         var failure: ScrapeWritebackFailureReason?
         var failureDetail: String?
-        var sourceUnavailable = false
+        var sourceUnavailable = false; var writeDenied = false
         /// 这次真的写进文件的歌词文字（文件里原来没有、随事务写进默认字段，或者按字段换掉了正在用的那一份）。
         var writtenLyricsText: String?
         /// 文件里已有歌词、只补缺失没换。
@@ -3698,7 +3698,7 @@ extension MusicScraperService {
             return EmbeddedAssetsOutcome(
                 failure: writebackFailureReason(for: error),
                 failureDetail: error.localizedDescription,
-                sourceUnavailable: isSourceUnavailableSidecarError(error)
+                sourceUnavailable: isSourceUnavailableSidecarError(error), writeDenied: MetadataWriteFailurePolicy.allowsLocalSave(error)
             )
         }
     }
@@ -3776,7 +3776,7 @@ extension MusicScraperService {
             } else {
                 plog("Embedded scrape lyrics field write failed song=\(song.id.prefix(12)): \(error.localizedDescription)")
                 outcome.failure = writebackFailureReason(for: error)
-                outcome.sourceUnavailable = isSourceUnavailableSidecarError(error)
+                outcome.sourceUnavailable = isSourceUnavailableSidecarError(error); outcome.writeDenied = MetadataWriteFailurePolicy.allowsLocalSave(error)
             }
             outcome.failureDetail = error.localizedDescription
             return outcome

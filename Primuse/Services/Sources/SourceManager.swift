@@ -101,6 +101,7 @@ struct SongFileDeletionResult: Sendable {
     var failedPaths: [Failure] = []
     var sidecarWarnings: [Failure] = []
     var audioStatus: SourceAudioDeletionStatus = .failed
+    var stopsSource = false
 
     var hasFailures: Bool { !failedPaths.isEmpty }
     var shouldRemoveLibraryRecord: Bool {
@@ -116,6 +117,7 @@ struct SongFileDeletionResult: Sendable {
         failedPaths.append(contentsOf: other.failedPaths)
         sidecarWarnings.append(contentsOf: other.sidecarWarnings)
         audioStatus = other.audioStatus
+        stopsSource = stopsSource || other.stopsSource
     }
 }
 
@@ -11426,6 +11428,7 @@ extension SourceManager {
                 Self.logDeletionFailures(result, song: song)
                 return result
             }
+            if SourceWriteProtectionPolicy.isBlocked(source) { return Self.readOnlyDeletionResult(for: song) }
             let conn = connector(for: source)
             return await Self.performSourceFileDeletion(
                 for: song,
@@ -11494,7 +11497,14 @@ extension SourceManager {
                 onProgress(completedCount)
                 continue
             }
-
+            if SourceWriteProtectionPolicy.isBlocked(source) {
+                Self.fillRemainingDeletionOutcomes(
+                    sourceSongs[...], with: .init(path: "", error: SourceFileMutationError.readOnly),
+                    into: &outcomeBySongID, completedCount: &completedCount
+                )
+                onProgress(completedCount)
+                continue
+            }
             let conn = connector(for: source)
             do {
                 try await conn.connect()
@@ -11549,9 +11559,11 @@ extension SourceManager {
                         }
                     } catch {
                         let aggregateMissing = Self.isMissingFileError(error)
+                        let stopsSource = Self.isSourceWideDeletionRefusal(error)
                         if SourceBatchDeletionFailurePolicy.shouldRetryIndividually(
                             batchCount: chunk.count,
-                            aggregateErrorIndicatesMissing: aggregateMissing
+                            aggregateErrorIndicatesMissing: aggregateMissing,
+                            aggregateErrorStopsSource: stopsSource
                         ) {
                             plog("⚠️ Batch source deletion incomplete; confirming \(chunk.count) items individually for source \(sourceID)")
                             for song in chunk {
@@ -11571,6 +11583,15 @@ extension SourceManager {
                             }
                             continue
                         }
+                        if stopsSource {
+                            Self.fillRemainingDeletionOutcomes(
+                                sourceSongs[start...], with: .init(path: "", error: error),
+                                into: &outcomeBySongID, completedCount: &completedCount
+                            )
+                            plog("⚠️ Batch source deletion stopped (source-wide refusal) source=\(sourceID) remaining=\(sourceSongs.count - start): \(error.localizedDescription)")
+                            onProgress(completedCount)
+                            break
+                        }
 
                         let message = error.localizedDescription
                         for song in chunk {
@@ -11589,7 +11610,7 @@ extension SourceManager {
                     onProgress(completedCount)
                 }
             } else {
-                for song in sourceSongs {
+                for (index, song) in sourceSongs.enumerated() {
                     if Task.isCancelled { break sourceLoop }
                     let result = await Self.performSourceFileDeletion(
                         for: song,
@@ -11599,6 +11620,15 @@ extension SourceManager {
                     )
                     outcomeBySongID[song.id] = SongFileDeletionOutcome(song: song, result: result)
                     completedCount += 1
+                    if result.stopsSource, let failure = result.failedPaths.first, index + 1 < sourceSongs.count {
+                        Self.fillRemainingDeletionOutcomes(
+                            sourceSongs[(index + 1)...], with: failure,
+                            into: &outcomeBySongID, completedCount: &completedCount
+                        )
+                        plog("⚠️ Source deletion stopped (source-wide refusal) source=\(sourceID) remaining=\(sourceSongs.count - index - 1)")
+                        onProgress(completedCount)
+                        break
+                    }
                     onProgress(completedCount)
                 }
             }
@@ -11646,7 +11676,9 @@ extension SourceManager {
         guard !selectedIDs.isEmpty, let sources = try? await sourcesProvider() else { return }
         let sourcesByID = Dictionary(sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for song in songs where selectedIDs.contains(song.id) {
-            guard let source = sourcesByID[song.sourceID], Self.guessesSidecarPaths(for: source) else { continue }
+            guard let source = sourcesByID[song.sourceID],
+                  !SourceWriteProtectionPolicy.isBlocked(source),
+                  Self.guessesSidecarPaths(for: source) else { continue }
             let connector = connector(for: source)
             do {
                 try await connector.connect()
@@ -11730,6 +11762,7 @@ extension SourceManager {
                     result.audioStatus = .alreadyMissing
                 } else {
                     result.failedPaths.append(.init(path: song.filePath, error: error))
+                    result.stopsSource = Self.isSourceWideDeletionRefusal(error)
                     logDeletionFailures(result, song: song)
                     return result
                 }
@@ -11758,6 +11791,7 @@ extension SourceManager {
             }
         } catch {
             result.failedPaths.append(.init(path: song.filePath, error: error))
+            result.stopsSource = Self.isSourceWideDeletionRefusal(error)
         }
 
         logDeletionFailures(result, song: song)
@@ -16041,6 +16075,7 @@ extension SourceManager {
         guard let source = sources.first(where: { $0.id == song.sourceID }) else {
             throw SourceError.fileNotFound("Source not found for song: \(song.title)")
         }
+        guard !SourceWriteProtectionPolicy.isBlocked(source) else { throw SourceFileMutationError.readOnly }
         let scopeFingerprint = Self.audioCacheScopeSignature(for: source)
         if let existing = sidecarConnectors[source.id] {
             if SourceConnectorScopePolicy.canReuse(
@@ -16718,47 +16753,37 @@ extension SourceManager {
     func supportsSidecarWriting(for song: Song) async -> Bool {
         guard let source = (try? await sourcesProvider())?.first(where: { $0.id == song.sourceID }) else { return false }
         // 只看这类音乐源收不收文件。单独添加的文件旁边写不了，由 `saveLocationAccess` 另外看：歌词照样能写进文件里。
-        return Self.supportsSidecarWriting(sourceType: source.type)
+        return SourceWriteProtectionPolicy.allowsSidecarWriting(sourceType: source.type, isReadOnly: source.isReadOnly)
     }
 
     func tagMetadataPersistenceMode(for song: Song) async -> TagMetadataPersistenceMode {
         guard let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == song.sourceID }) else {
-            return .localOnly
-        }
-        return Self.tagMetadataPersistenceMode(for: song, sourceType: source.type)
+              let source = sources.first(where: { $0.id == song.sourceID }) else { return .localOnly }
+        return Self.tagMetadataPersistenceMode(for: song, sourceType: source.type, isReadOnly: source.isReadOnly)
     }
 
     /// The same answer for many songs, with the sources read once.
     func tagMetadataPersistenceModes(for songs: [Song]) async -> [String: TagMetadataPersistenceMode] {
-        let types = Dictionary(
-            ((try? await sourcesProvider()) ?? []).map { ($0.id, $0.type) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let byID = Dictionary(((try? await sourcesProvider()) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var modes: [String: TagMetadataPersistenceMode] = [:]
         for song in songs {
-            modes[song.id] = types[song.sourceID].map { Self.tagMetadataPersistenceMode(for: song, sourceType: $0) }
-                ?? .localOnly
+            modes[song.id] = byID[song.sourceID].map {
+                Self.tagMetadataPersistenceMode(for: song, sourceType: $0.type, isReadOnly: $0.isReadOnly)
+            } ?? .localOnly
         }
         return modes
     }
 
     nonisolated static func tagMetadataPersistenceMode(
-        for song: Song,
-        sourceType: MusicSourceType
+        for song: Song, sourceType: MusicSourceType, isReadOnly: Bool = false
     ) -> TagMetadataPersistenceMode {
-        switch AudioMetadataWritebackPolicy.capability(
-            sourceType: sourceType,
-            format: song.fileFormat
+        switch SourceWriteProtectionPolicy.effectiveWritebackCapability(
+            sourceType: sourceType, isReadOnly: isReadOnly, format: song.fileFormat
         ) {
-        case .embedded:
-            return song.isCueTrack || song.isStreamDescriptor ? .sidecarOnly : .embedded
-        case .serverAPI:
-            return .serverAPI
-        case .sidecarOnly:
-            return .sidecarOnly
-        case .localOnly:
-            return .localOnly
+        case .embedded: return song.isCueTrack || song.isStreamDescriptor ? .sidecarOnly : .embedded
+        case .serverAPI: return .serverAPI
+        case .sidecarOnly: return .sidecarOnly
+        case .localOnly: return .localOnly
         }
     }
 
@@ -16859,7 +16884,8 @@ extension SourceManager {
         let mode = EmbeddedLyricsCopyPolicy.mode(forSongID: song.id)
         guard mode != .off,
               let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == song.sourceID }) else {
+              let source = sources.first(where: { $0.id == song.sourceID }),
+              !SourceWriteProtectionPolicy.isBlocked(source) else {
             return .off
         }
         let effective = EmbeddedLyricsCopyPolicy.effectiveMode(
@@ -16917,7 +16943,8 @@ extension SourceManager {
         let mode = EmbeddedCoverPolicy.mode()
         guard mode != .off,
               let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == song.sourceID }) else {
+              let source = sources.first(where: { $0.id == song.sourceID }),
+              !SourceWriteProtectionPolicy.isBlocked(source) else {
             return .off
         }
         let effective = EmbeddedCoverPolicy.effectiveMode(
@@ -17088,6 +17115,7 @@ extension SourceManager {
     }
 
     func writeEmbeddedPictures(_ edits: [String: Data], for song: Song) async throws -> Song {
+        if await isReadOnlySource(id: song.sourceID) { throw SourceFileMutationError.readOnly }
         guard await tagMetadataPersistenceMode(for: song) == .embedded else {
             throw EmbeddedMetadataWritebackSourceError.unsupported
         }
@@ -17107,11 +17135,9 @@ extension SourceManager {
     func supportsEmbeddedTagWrite(for song: Song) async -> Bool {
         guard let sources = try? await sourcesProvider(),
               let source = sources.first(where: { $0.id == song.sourceID }) else { return false }
-        return EmbeddedLyricsCopyPolicy.canEmbed(
-            sourceType: source.type,
-            format: song.fileFormat,
-            isCueTrack: song.isCueTrack,
-            isStreamDescriptor: song.isStreamDescriptor
+        return SourceWriteProtectionPolicy.allowsEmbeddedWrite(
+            sourceType: source.type, isReadOnly: source.isReadOnly, format: song.fileFormat,
+            isCueTrack: song.isCueTrack, isStreamDescriptor: song.isStreamDescriptor
         )
     }
 
@@ -17136,6 +17162,7 @@ extension SourceManager {
         policy: EmbeddedAssetWritePolicy?,
         pictureEdits: [String: Data] = [:]
     ) async throws -> (song: Song, unchanged: Bool, lyricsHandling: EmbeddedAssetLyricsHandling) {
+        guard !(await isReadOnlySource(id: song.sourceID)) else { throw SourceFileMutationError.readOnly }
         let connector = try await connectorForSong(song)
         // The file may already have reached the replace stage when a later
         // step fails, so cached bytes are dropped in either outcome.
@@ -17190,65 +17217,11 @@ extension SourceManager {
 
     func supportsMediaServerWriteback(for song: Song) async -> Bool {
         guard let sources = try? await sourcesProvider(),
-              let source = sources.first(where: { $0.id == song.sourceID }) else {
-            return false
-        }
+              let source = sources.first(where: { $0.id == song.sourceID }),
+              !SourceWriteProtectionPolicy.isBlocked(source) else { return false }
         switch source.type {
-        case .jellyfin, .emby, .plex, .fnMusic:
-            return true
-        default:
-            // Keep Airsonic's native web editor on the manual tag-save path.
-            return false
-        }
-    }
-
-    func writeScrapedMetadataToMediaServer(
-        original: Song,
-        updated: Song,
-        coverData: Data?,
-        lyricsLines: [LyricLine]?,
-        lyricsContent: String? = nil
-    ) async -> MediaServerWritebackResult {
-        do {
-            let connector = try await connectorForSong(updated)
-            guard let writer = connector as? any MediaServerWritebackConnector else {
-                return MediaServerWritebackResult(
-                    unsupported: ["This media server connector does not support metadata writeback"]
-                )
-            }
-            let sourceType = (try? await sourcesProvider())?.first(where: { $0.id == updated.sourceID })?.type
-            let changedFields = TagMetadataWritebackField.changedFields(
-                from: original, to: updated, includesCover: coverData?.isEmpty == false
-            )
-            let writesFnMusicFile = sourceType == .fnMusic
-                && !changedFields.intersection(TagMetadataWritebackField.metadataFields.union([.cover])).isEmpty
-            defer {
-                // A lost response can follow a successful server-side tag edit.
-                if writesFnMusicFile { deleteAudioCache(for: original) }
-            }
-            return await writer.writeScrapedMetadata(
-                original: original,
-                updated: updated,
-                coverData: coverData,
-                lyricsLines: lyricsLines,
-                lyricsContent: lyricsContent
-            )
-        } catch {
-            return MediaServerWritebackResult(errors: [error.localizedDescription])
-        }
-    }
-
-    func removeLyricsFromMediaServer(for song: Song) async -> MediaServerWritebackResult {
-        do {
-            let connector = try await connectorForSong(song)
-            guard let writer = connector as? any MediaServerWritebackConnector else {
-                return MediaServerWritebackResult(
-                    unsupported: ["This media server connector does not support lyrics removal"]
-                )
-            }
-            return await writer.removeLyrics(for: song)
-        } catch {
-            return MediaServerWritebackResult(errors: [error.localizedDescription])
+        case .jellyfin, .emby, .plex, .fnMusic: return true
+        default: return false
         }
     }
 

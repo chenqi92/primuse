@@ -178,7 +178,8 @@ extension DuplicateCleanupService {
         let remainingCounts = try library.removeSongsFromThisDevice(
             [current],
             reason: SongLocalRemovalPolicy.reasonWithoutRemoteDeletion(
-                for: scope.sourceTypesByID[current.sourceID]
+                for: scope.sourceTypesByID[current.sourceID],
+                isReadOnly: scope.readOnlySourceIDs.contains(current.sourceID)
             ),
             detailsBySongID: detail.map { [current.id: $0] } ?? [:]
         )

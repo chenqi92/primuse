@@ -62,7 +62,9 @@ enum LibraryInsightWriteback {
 
         for (sourceID, sourceSongs) in Dictionary(grouping: playable(songs), by: \.sourceID)
             .sorted(by: { $0.key < $1.key }) {
-            guard let source = sourcesStore.source(id: sourceID), let first = sourceSongs.first else { continue }
+            guard let source = sourcesStore.source(id: sourceID),
+                  !SourceWriteProtectionPolicy.isBlocked(source),
+                  let first = sourceSongs.first else { continue }
             if writesFiles {
                 if Self.isMediaServer(source.type) {
                     // 删掉简介时不去清服务器上的:那里原本的简介可能是服务器自己抓来的。
@@ -123,7 +125,7 @@ enum LibraryInsightWriteback {
         sourceManager: SourceManager,
         report: inout Report
     ) async {
-        guard let first = songs.first else { return }
+        guard !SourceWriteProtectionPolicy.isBlocked(source), let first = songs.first else { return }
         guard let folder = await folder(for: subject, songs: songs, source: source, library: library) else {
             // 不写的原因写进诊断日志:文件夹判断不了时界面上不提示。
             plog("ℹ️ Library insight: no \(subject.kind.rawValue) folder for nfo source=\(source.type.rawValue) songs=\(songs.count)")
@@ -162,8 +164,12 @@ enum LibraryInsightWriteback {
             let data = Data(document.utf8)
             try await connector.writeFile(data: data, to: destination, priority: .background)
             try await connector.verifySidecarWrite(data: data, at: destination)
+            SourceWriteRefusalMemory.recordWrite(sourceID: source.id)
             report.written.append(fileName)
         } catch {
+            if MetadataWriteFailurePolicy.denial(error) != nil {
+                SourceWriteRefusalMemory.recordRefusal(sourceID: source.id)
+            }
             plog("⚠️ Library insight nfo write failed source=\(source.type.rawValue): \(error.localizedDescription)")
             report.failed.append(fileName)
         }
@@ -177,9 +183,10 @@ enum LibraryInsightWriteback {
         sourceManager: SourceManager,
         report: inout Report
     ) async {
+        guard !SourceWriteProtectionPolicy.isBlocked(source) else { return }
         var written = 0
         var failed = 0
-        for song in songs {
+        for (index, song) in songs.enumerated() {
             guard await sourceManager.supportsEmbeddedTagWrite(for: song) else { continue }
             // 冲突判断按库里记的文件身份做。
             var target = song
@@ -199,9 +206,26 @@ enum LibraryInsightWriteback {
                     latest.revision = updated.revision
                     library.replaceSong(latest)
                 }
+                SourceWriteRefusalMemory.recordWrite(sourceID: source.id)
                 written += 1
             } catch {
                 plog("⚠️ Library insight comment write failed songID=\(song.id): \(error.localizedDescription)")
+                if MetadataWriteFailurePolicy.stopsSourceWrites(error) {
+                    if MetadataWriteFailurePolicy.denial(error) != nil {
+                        SourceWriteRefusalMemory.recordRefusal(sourceID: source.id)
+                    }
+                    let remaining = songs[index...].filter {
+                        SourceWriteProtectionPolicy.allowsEmbeddedWrite(
+                            sourceType: source.type,
+                            isReadOnly: source.isReadOnly,
+                            format: $0.fileFormat,
+                            isCueTrack: $0.isCueTrack,
+                            isStreamDescriptor: $0.isStreamDescriptor
+                        )
+                    }.count
+                    failed += max(1, remaining)
+                    break
+                }
                 failed += 1
             }
         }
@@ -448,6 +472,14 @@ final class LibraryFolderMarksService {
     private var importTasks: [String: Task<Void, Never>] = [:]
     /// 刚从文件读回、在曲库里真的变了的评分键:通知回来时不用再写回同一个文件。
     private var importedReviewKeys: Set<String> = []
+    /// 本次运行里已拒绝写入的音乐源(只读/无权限/未授权)，不再反复重试 album.nfo。
+    private(set) var refusedSourceIDs: Set<String> = []
+
+    private enum WriteOutcome {
+        case done
+        case refused
+        case retryableFailure
+    }
 
     init(
         library: MusicLibrary,
@@ -567,8 +599,16 @@ final class LibraryFolderMarksService {
         }
     }
 
-    /// 写一批改动,返回有没有没写成的(没写成的放回待写记录)。
-    private func flush() async -> Bool {
+    var pendingDirtyCount: Int { dirtySongIDs.count + dirtyAlbumIDs.count }
+
+    func markDirtyForTesting(songIDs: Set<String> = [], albumIDs: Set<String> = []) {
+        dirtySongIDs.formUnion(songIDs)
+        dirtyAlbumIDs.formUnion(albumIDs)
+        savePending()
+    }
+
+    /// 写一批改动,返回有没有需要重试的临时失败(临时失败放回待写记录;只读/无权限拒绝会直接熔断并清理待写条目)。
+    func flush() async -> Bool {
         guard LibraryFolderMarksPolicy.writesMarks(defaults: defaults) else {
             dirtySongIDs = []
             dirtyAlbumIDs = []
@@ -598,8 +638,16 @@ final class LibraryFolderMarksService {
                 wanted[song.sourceID, default: []].insert(albumID)
             }
         }
+        let recentlyRefused = SourceWriteRefusalMemory.recentlyRefused(
+            among: Set(sourcesStore.sources.map(\.id)),
+            defaults: defaults
+        )
         let sourceIDs = Set(sourcesStore.sources.filter {
-            $0.isEnabled && LibraryFolderMarksPolicy.supports($0.type)
+            $0.isEnabled
+                && !SourceWriteProtectionPolicy.isBlocked($0)
+                && !refusedSourceIDs.contains($0.id)
+                && !recentlyRefused.contains($0.id)
+                && LibraryFolderMarksPolicy.supports($0.type)
         }.map(\.id))
         wanted = wanted.filter { sourceIDs.contains($0.key) }
         guard let targets = try? await Task.detached(priority: .utility, operation: { () throws -> [FolderMarkTarget] in
@@ -631,7 +679,7 @@ final class LibraryFolderMarksService {
             dirtyAlbumIDs.formUnion(albumIDs)
             return true
         }
-        // 落不到哪个专辑文件夹上的歌(没有专辑、源不支持、歌已经删了):红心时间也不用留着了。
+        // 落不到哪个专辑文件夹上的歌(没有专辑、源不支持或只读、歌已经删了):红心时间也不用留着了。
         var covered = Set<String>()
         for target in targets {
             for song in target.songs { covered.insert(song.id) }
@@ -639,26 +687,39 @@ final class LibraryFolderMarksService {
         for id in songIDs where !covered.contains(id) { likedChangedAt[id] = nil }
         var failed = false
         for target in targets {
-            guard await !write(target) else { continue }
-            failed = true
-            dirtySongIDs.formUnion(target.songs.lazy.map(\.id).filter { songIDs.contains($0) })
-            if albumIDs.contains(target.albumID) { dirtyAlbumIDs.insert(target.albumID) }
+            if refusedSourceIDs.contains(target.sourceID) {
+                for song in target.songs { likedChangedAt[song.id] = nil }
+                continue
+            }
+            switch await write(target) {
+            case .done:
+                continue
+            case .refused:
+                refusedSourceIDs.insert(target.sourceID)
+                for song in target.songs { likedChangedAt[song.id] = nil }
+            case .retryableFailure:
+                failed = true
+                dirtySongIDs.formUnion(target.songs.lazy.map(\.id).filter { songIDs.contains($0) })
+                if albumIDs.contains(target.albumID) { dirtyAlbumIDs.insert(target.albumID) }
+            }
         }
         return failed
     }
 
-    /// 写一个文件夹。返回 false 是没写成、要重试;写不了也不必再试(源不能写伴随文件、
-    /// album.nfo 是别的软件的格式)时返回 true。
-    private func write(_ target: FolderMarkTarget) async -> Bool {
+    /// 写一个文件夹。返回 `.retryableFailure` 才会重试;源只读、无写权限或不可写时直接收敛，不再反复重试。
+    private func write(_ target: FolderMarkTarget) async -> WriteOutcome {
         guard let first = target.songs.first, let source = sourcesStore.source(id: target.sourceID),
-              !source.isDeleted else { return true }
+              !source.isDeleted, !SourceWriteProtectionPolicy.isBlocked(source),
+              !refusedSourceIDs.contains(target.sourceID) else { return .done }
         let path = LibraryInsightFolderPolicy.filePath(in: target.folder, kind: .album)
         let lockKey = target.sourceID + "|" + path
         await SidecarFileWriteLocks.shared.acquire(lockKey)
         defer { SidecarFileWriteLocks.shared.release(lockKey) }
+        guard !SourceWriteProtectionPolicy.isBlocked(sourcesStore.source(id: target.sourceID) ?? source),
+              !refusedSourceIDs.contains(target.sourceID) else { return .done }
         do {
             let connector = try await sourceManager.sidecarWriteConnector(for: first)
-            guard connector.supportsSidecarWriting else { return true }
+            guard connector.supportsSidecarWriting else { return .done }
             let existing = try await LibraryInsightWriteback.readText(at: path, in: target.folder, using: connector)
             let local = localMarks(for: target)
             let merged = LibraryFolderMarksPolicy.merged(
@@ -666,7 +727,7 @@ final class LibraryFolderMarksService {
                 local: local.marks
             )
             // 没有文件、也没东西可写时不为它新建一份 nfo。
-            guard existing != nil || !merged.isEmpty else { return true }
+            guard existing != nil || !merged.isEmpty else { return .done }
             guard let document = LibraryFolderMarksNFO.updatedDocument(
                 existing: existing?.text,
                 title: first.albumTitle ?? "",
@@ -674,7 +735,7 @@ final class LibraryFolderMarksService {
                 marks: merged
             ) else {
                 plog("ℹ️ Library marks: album.nfo exists but is not an album nfo; left untouched")
-                return true
+                return .done
             }
             if document != existing?.text {
                 // 已有的文件(可能是 Album.nfo)就写回它,不另建一份。
@@ -682,14 +743,23 @@ final class LibraryFolderMarksService {
                 let data = Data(document.utf8)
                 try await connector.writeFile(data: data, to: destination, priority: .background)
                 try await connector.verifySidecarWrite(data: data, at: destination)
+                SourceWriteRefusalMemory.recordWrite(sourceID: target.sourceID, defaults: defaults)
                 plog("📝 Library marks written tracks=\(merged.tracks.count) source=\(source.type.rawValue)")
             }
             // 红心的时间已经在文件里了;写的这一会儿又变过的留着下次写。
             for (id, date) in local.likeDates where likedChangedAt[id] == date { likedChangedAt[id] = nil }
-            return true
+            return .done
         } catch {
+            if MetadataWriteFailurePolicy.stopsSourceWrites(error) {
+                refusedSourceIDs.insert(target.sourceID)
+                if MetadataWriteFailurePolicy.denial(error) != nil {
+                    SourceWriteRefusalMemory.recordRefusal(sourceID: target.sourceID, defaults: defaults)
+                }
+                plog("⚠️ Library marks nfo write stopped (read-only/permission) source=\(source.type.rawValue): \(error.localizedDescription)")
+                return .refused
+            }
             plog("⚠️ Library marks nfo write failed source=\(source.type.rawValue): \(error.localizedDescription)")
-            return false
+            return .retryableFailure
         }
     }
 
