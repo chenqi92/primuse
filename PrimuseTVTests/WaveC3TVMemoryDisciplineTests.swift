@@ -728,6 +728,11 @@ final class WaveC3TVMemoryDisciplineTests: XCTestCase {
         XCTAssertEqual(fallbackRoot.kind, .scanRoot)
         XCTAssertEqual(fallbackRoot.descendantSongCount, 0)
         XCTAssertTrue(unreadableFallback.children(of: fallbackRoot.id).isEmpty)
+        // 页面上已经列出来的那份接着用:文件夹和歌数都还在,也不会从打开的文件夹里退出来。
+        let kept = await store.makeFolderIndex(keeping: readable)
+        XCTAssertEqual(kept.sourceNodes.first?.descendantSongCount, 2)
+        let openFolder = try XCTUnwrap(readable.children(of: readableRoot.id).first)
+        XCTAssertNotNil(kept.node(withID: openFolder.id))
 
         // Catalog becomes readable again: songs return cleanly.
         library.catalogHost?.mirror.holdUnreadableForTesting(false)
@@ -745,6 +750,8 @@ final class WaveC3TVMemoryDisciplineTests: XCTestCase {
         let failedReadFallback = await store.makeFolderIndex()
         XCTAssertEqual(failedReadFallback.sourceNodes.map(\.id.sourceID), [active.id])
         XCTAssertEqual(failedReadFallback.sourceNodes.first?.descendantSongCount, 0)
+        let keptAfterFailure = await store.makeFolderIndex(keeping: recovered)
+        XCTAssertEqual(keptAfterFailure.sourceNodes.first?.descendantSongCount, 2)
     }
 }
 #endif

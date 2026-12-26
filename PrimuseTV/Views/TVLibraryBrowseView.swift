@@ -309,9 +309,9 @@ struct TVFolderBrowser: View {
             }
         }
         .foregroundStyle(TVColor.text)
-        // 索引按目录建时,目录跟上内存(歌入了目录)也要再建一次。
-        .task(id: "\(store.recommendationRevision)-\(store.library.catalogHost?.revisions.membership ?? 0)") {
-            let built = await store.makeFolderIndex()
+        // 索引按目录建时,目录跟上内存(歌入了目录)、刚才读不了现在又能读了,也要再建一次。
+        .task(id: "\(store.recommendationRevision)-\(store.library.catalogHost?.revisions.membership ?? 0)-\(store.library.readableCatalogReader != nil)") {
+            let built = await store.makeFolderIndex(keeping: index)
             guard !Task.isCancelled else { return }
             index = built
             if path.contains(where: { built.node(withID: $0) == nil }) { path = [] }
@@ -514,8 +514,11 @@ struct TVRankingBrowser: View {
     @State private var ranks: [HomeListeningRank] = []
     @State private var historyRevision = 0
 
+    /// 按文件夹排要读曲库:这会儿读不出来就先不排,能读了再排。
+    private var canRank: Bool { category != .folders || store.library.readableCatalogReader != nil }
+
     private var rankingIdentity: String {
-        "\(period.rawValue)#\(category.rawValue)#\(store.recommendationRevision)#\(historyRevision)"
+        "\(period.rawValue)#\(category.rawValue)#\(store.recommendationRevision)#\(historyRevision)#\(canRank)"
             + "#\(PlayHistoryStore.shared.resolutionRevision)#\(store.library.artistNameConfiguration.cacheSignature)"
     }
 
@@ -575,6 +578,7 @@ struct TVRankingBrowser: View {
             onCategoryChange(value)
         }
         .task(id: rankingIdentity) {
+            guard canRank else { return }
             let selectedPeriod = period
             let selectedCategory = category
             let folders = selectedCategory == .folders ? await store.makeFolderIndex() : nil
@@ -623,7 +627,10 @@ struct TVBrowseSongArtwork: View {
 extension TVStore {
     /// 文件夹页和资料库一样不列这台电视上移除的源(源记录还在、别的设备照常用)和电视放不了的类型:
     /// 它们的歌都藏着,列出来只剩一个没有歌、在这里又删不掉的源和扫描根目录。停用、删除的源由描述里的开关排除。
-    func makeFolderIndex() async -> LibraryFolderIndex {
+    ///
+    /// 曲库这会儿读不出来(刚启动、刚从后台回来,或者读失败)时接着用 `shown`,也就是页面上已经列出来的那份;还没有才只列源和扫描根目录。
+    /// 换成没有歌的一份,看着像歌全没了,还会从打开的文件夹里退出来。
+    func makeFolderIndex(keeping shown: LibraryFolderIndex? = nil) async -> LibraryFolderIndex {
         let sources = sourcesStore.allSources
             .filter { !isRemovedOnThisTVOnly($0.id) && StreamResolverRegistry.tvSupportedTypes.contains($0.type) }
             .map { LibraryFolderSourceDescriptor(source: $0) }
@@ -640,13 +647,13 @@ extension TVStore {
                     )
                 }
             } catch is CancellationError {
-                return LibraryFolderIndexBuilder.build(sources: sources, songs: [])
+                return shown ?? LibraryFolderIndexBuilder.build(sources: sources, songs: [])
             } catch {
                 plog("⚠️ TV folder index from catalog failed: \(error)")
             }
         }
         // 目录不可读或读失败时只保留源和扫描根目录骨架，不在主线程物化整库歌曲。
-        return LibraryFolderIndexBuilder.build(sources: sources, songs: [])
+        return shown ?? LibraryFolderIndexBuilder.build(sources: sources, songs: [])
     }
 }
 #endif
