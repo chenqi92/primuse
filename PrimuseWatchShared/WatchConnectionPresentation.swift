@@ -13,36 +13,48 @@ import os
 struct WatchStateDelivery: Sendable {
     typealias Hold = @Sendable (_ body: @escaping @Sendable (_ expired: Bool) -> Void) -> Void
 
-    private let pending = OSAllocatedUnfairLock(initialState: (count: 0, release: DispatchSemaphore?.none))
+    private struct State {
+        var count = 0
+        var releases: [DispatchSemaphore] = []
+        var heldUntilNanos: UInt64 = 0
+    }
+
+    private let pending = OSAllocatedUnfairLock(initialState: State())
     private let hold: Hold
 
     init(hold: @escaping Hold = WatchStateDelivery.expiringActivity) {
         self.hold = hold
     }
 
-    func begin(holdingProcess: Bool = false) {
+    func begin(holdingProcess: Bool = false, timeout: DispatchTimeInterval = .milliseconds(400)) {
+        let deadline = DispatchTime.now() + timeout
         let release: DispatchSemaphore? = pending.withLock { state in
             state.count += 1
-            guard holdingProcess, state.release == nil else { return nil }
-            state.release = DispatchSemaphore(value: 0)
-            return state.release
+            guard holdingProcess else { return nil }
+            guard state.releases.isEmpty || deadline.uptimeNanoseconds > state.heldUntilNanos else { return nil }
+            let semaphore = DispatchSemaphore(value: 0)
+            state.releases.append(semaphore)
+            state.heldUntilNanos = max(state.heldUntilNanos, deadline.uptimeNanoseconds)
+            return semaphore
         }
         guard let release else { return }
-        // A delayed App Group write must not hold a worker until the system watchdog fires.
-        let deadline = DispatchTime.now() + .milliseconds(400)
+        // A delayed App Group write or background RPC must not hold a worker until the system watchdog fires.
         hold { expired in
             if expired { release.signal() } else { _ = release.wait(timeout: deadline) }
         }
     }
 
     func finish() {
-        let release: DispatchSemaphore? = pending.withLock { state in
+        let releases: [DispatchSemaphore] = pending.withLock { state in
+            guard state.count > 0 else { return [] }
             state.count -= 1
-            guard state.count == 0 else { return nil }
-            defer { state.release = nil }
-            return state.release
+            guard state.count == 0 else { return [] }
+            state.heldUntilNanos = 0
+            let active = state.releases
+            state.releases.removeAll()
+            return active
         }
-        release?.signal()
+        for release in releases { release.signal() }
     }
 
     var isIdle: Bool { pending.withLock { $0.count == 0 } }

@@ -30,143 +30,6 @@ enum WidgetRenderDiagnostics {
     }
 }
 
-#if os(macOS)
-@MainActor
-final class MacWidgetLyricsPublisher {
-    struct State {
-        var song: Song?
-        var artist: String
-        var position: TimeInterval
-        var isPlaying: Bool
-        var title: String?
-    }
-
-    private struct Identity: Equatable {
-        let songID: String
-        let lyricsFileName: String?
-        let title: String?
-    }
-
-    private let state: () -> State?
-    private let load: (Song) async -> [LyricLine]
-    private let enabled: () -> Bool
-    private let publish: (LyricsSnapshot?) -> Void
-    private let notificationCenter: NotificationCenter
-    private var observers: [NSObjectProtocol] = []
-    private var task: Task<Void, Never>?
-    private var identity: Identity?
-    private var generation: UInt64 = 0
-    private var hasCleared = false
-    private var lastEnabled: Bool?
-
-    init(
-        state: @escaping () -> State?,
-        load: @escaping (Song) async -> [LyricLine],
-        enabled: @escaping () -> Bool = {
-            WidgetSettings.syncEnabled()
-                && WidgetSettings.widgetEnabled(PrimuseConstants.widgetLyricsEnabledKey)
-                && WidgetSettings.sharedDataScope().includesLyrics
-        },
-        publish: @escaping (LyricsSnapshot?) -> Void = { snapshot in
-            if let snapshot { snapshot.save() } else { LyricsSnapshot.clear() }
-            for kind in ["LyricsWidget", "NowPlayingWidget", "NowPlayingClassicWidget"] {
-                WidgetCenter.shared.reloadTimelines(ofKind: kind)
-            }
-        },
-        notificationCenter: NotificationCenter = .default
-    ) {
-        self.state = state
-        self.load = load
-        self.enabled = enabled
-        self.publish = publish
-        self.notificationCenter = notificationCenter
-        for name in [Notification.Name.primuseLyricsDidChange, .primuseLyricsDidCache] {
-            observers.append(notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let songID = note.object as? String ?? note.userInfo?["songID"] as? String
-                Task { @MainActor [weak self] in
-                    guard let self, let songID, self.state()?.song?.id == songID else { return }
-                    self.refresh(force: true)
-                }
-            })
-        }
-        // 偏好变更在写入线程上同步送达，挂主队列会让后台写偏好等主线程。
-        observers.append(notificationCenter.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.enabled() != self.lastEnabled else { return }
-                self.refresh()
-            }
-        })
-    }
-
-    isolated deinit {
-        task?.cancel()
-        for observer in observers { notificationCenter.removeObserver(observer) }
-    }
-
-    func stop() {
-        task?.cancel()
-        task = nil
-        generation &+= 1
-        for observer in observers { notificationCenter.removeObserver(observer) }
-        observers.removeAll()
-    }
-
-    func refresh(force: Bool = false) {
-        let isEnabled = enabled()
-        lastEnabled = isEnabled
-        guard isEnabled, let current = state(), let song = current.song else {
-            generation &+= 1
-            task?.cancel()
-            task = nil
-            identity = nil
-            if !hasCleared { publish(nil); hasCleared = true }
-            return
-        }
-        let requested = Identity(songID: song.id, lyricsFileName: song.lyricsFileName, title: current.title)
-        guard force || requested != identity else { return }
-        if identity?.songID != requested.songID, !hasCleared {
-            publish(nil)
-            hasCleared = true
-        }
-        identity = requested
-        generation &+= 1
-        let token = generation
-        task?.cancel()
-        task = Task { [weak self, load] in
-            guard !Task.isCancelled else { return }
-            let lines = await load(song)
-            guard let self, !Task.isCancelled, self.generation == token else { return }
-            self.task = nil
-            guard self.enabled(), let latest = self.state(),
-                  latest.song?.id == requested.songID,
-                  latest.song?.lyricsFileName == requested.lyricsFileName else { return }
-            guard !lines.isEmpty else {
-                self.identity = nil
-                if !self.hasCleared { self.publish(nil); self.hasCleared = true }
-                return
-            }
-            let widgetLines = lines.map { WidgetLyricLine(time: $0.timestamp, text: $0.text) }
-            let playback = PlaybackState.load()
-            self.publish(LyricsSnapshot(
-                songID: song.id, title: latest.title ?? song.title, artist: latest.artist,
-                coverImageName: playback?.currentSongID == song.id ? playback?.coverImageName : nil,
-                lines: widgetLines,
-                anchorIndex: WidgetLyricsPresentationPolicy.anchorIndex(for: latest.position, in: widgetLines),
-                playbackPosition: latest.position, isPlaying: latest.isPlaying,
-                writingDirection: LyricWritingDirectionPolicy.resolve(in: lines)
-            ))
-            self.hasCleared = false
-        }
-    }
-
-    func waitForPendingPublication() async {
-        while let task { await task.value }
-    }
-}
-#endif
-
 extension AudioPlayerService {
     // MARK: - Shared Playback State
 
@@ -612,6 +475,18 @@ extension AudioPlayerService {
         #endif
     }
 
+    /// Playback rate reflected in widget snapshots and lyrics timelines across iOS and macOS.
+    var widgetPlaybackClockRate: Double {
+        WidgetPlaybackTimingPolicy.resolvedClockRate(
+            requestedPlaybackRate: Double(requestedPlaybackRate),
+            isLiveRadio: isLiveRadio,
+            isAppleMusicMode: isAppleMusicMode,
+            isCastingMode: isCastingMode,
+            isSystemAudioPlaybackActive: isSystemAudioPlaybackActive,
+            systemAudioUsesNativePodcastStream: systemAudioUsesNativePodcastStream
+        )
+    }
+
     func updatePlaybackState(leavingForeground: Bool = false) {
         PlaybackResourcePriorityController.shared.updateActivePlayback(isPlaying: isPlaying)
         #if os(macOS)
@@ -624,7 +499,9 @@ extension AudioPlayerService {
                         song: self.isLiveRadio ? nil : self.currentSong,
                         artist: self.nowPlayingItemText.subtitle ?? "",
                         position: self.currentTime,
-                        isPlaying: self.isPlaybackActuallyActive, title: self.nowPlayingItemText.title
+                        isPlaying: self.isPlaybackActuallyActive,
+                        title: self.nowPlayingItemText.title,
+                        playbackRate: self.widgetPlaybackClockRate
                     )
                 },
                 load: { song in
@@ -647,7 +524,9 @@ extension AudioPlayerService {
             isLiked: currentSong.map { song in library.map { NowPlayingLibraryActions.isLiked(song, library: $0) } ?? false },
             spokenWord: widgetSpokenWordInfo(),
             listeningSpace: currentSong.map { listeningSpace(of: $0) },
-            sequence: MacWidgetPlaybackPublisher.nextSequence(), names: spokenWordNames
+            sequence: MacWidgetPlaybackPublisher.nextSequence(),
+            names: spokenWordNames,
+            playbackRate: widgetPlaybackClockRate
         )
         Task {
             await MacWidgetPlaybackPublisher.shared.enqueue(request)
@@ -772,7 +651,8 @@ extension AudioPlayerService {
             // 曲库只在主 App 沙盒里，锁屏上的喜欢状态也要随快照发布。
             isLiked: currentSong.map { song in library.map { NowPlayingLibraryActions.isLiked(song, library: $0) } ?? false },
             updatedAt: sampledAt,
-            spokenWord: publishedSpokenWordInfo(scope: scope)
+            spokenWord: publishedSpokenWordInfo(scope: scope),
+            playbackRate: widgetPlaybackClockRate
         )
         guard state.save() else { return }
         #if os(iOS)
@@ -998,6 +878,7 @@ extension AudioPlayerService {
             state.isLiked == true ? "1" : "0",
             String(state.currentTime.rounded().finiteInt()),
             String(state.duration.rounded().finiteInt()),
+            String((state.effectivePlaybackRate * 1000).rounded().finiteInt()),
             Self.spokenWordSignature(state.spokenWord)
         ]
         return fields.joined(separator: "|")

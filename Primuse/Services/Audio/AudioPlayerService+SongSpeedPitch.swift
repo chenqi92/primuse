@@ -240,6 +240,7 @@ extension AudioPlayerService {
         applyPlaybackRate()
         // 系统侧的进度按发布的速度往前推,和改通用值时一样要马上重发。
         updateNowPlayingInfo()
+        updatePlaybackState()
         #if os(iOS)
         publishWidgetLyricsIfNeeded()
         #endif

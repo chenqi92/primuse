@@ -105,6 +105,7 @@ extension AudioPlayerService {
                 // 免得把空快照当成「清掉正在播放」。
                 if self.currentSong != nil {
                     self.updateNowPlayingInfo()
+                    self.updatePlaybackState()
                     #if os(iOS)
                     self.publishWidgetLyricsIfNeeded()
                     #endif

@@ -1223,8 +1223,8 @@ extension AudioPlayerService {
         }
         SpokenWordStore.shared.setPlaybackRate(stored, forBookID: bookID)
         guard currentBookID == bookID else { return }
-        applyPlaybackRate()
-        updateNowPlayingInfo()
+        applyPlaybackRate(); updateNowPlayingInfo()
+        updatePlaybackState()
         #if os(iOS)
         publishWidgetLyricsIfNeeded()
         #endif

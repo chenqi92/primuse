@@ -1770,7 +1770,7 @@ final class AudioPlayerService {
         }
 
         let sampledAt = Date()
-        let rate = systemNowPlayingClockRate
+        let rate = widgetPlaybackClockRate
         let isActivelyPlaying = isPlaybackActuallyActive
         let position = isActivelyPlaying ? interpolatedTime(at: sampledAt, rate: rate) : max(0, currentTime)
         // 有声书整本的文字稿上万行:小组件只看当前这句前后,只写这一段,

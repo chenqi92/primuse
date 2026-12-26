@@ -179,7 +179,7 @@ extension CarPlaySceneDelegate {
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
                     self?.append(song, to: id)
-                    self?.interfaceController?.popTemplate(animated: true, completion: nil)
+                    self?.safePop(label: "AddToPlaylist")
                     completion()
                 }
             }

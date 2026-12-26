@@ -7,12 +7,15 @@ extension CarPlaySceneDelegate {
     /// 行在主线程外读。目录此刻答不了时提示放不了。
     func playPlaylist(_ playlistID: String, title: String) {
         let library = AppServices.shared.musicLibrary
-        Task { @MainActor [weak self] in
-            let songs = await library.playlistSongsOffTheMain(playlistID, order: library.playlistDisplayOrder(playlistID))
-            guard let self else { return }
-            guard let songs else { return self.presentPlayFailureAlert(songTitle: title) }
-            self.playCollection(songs, title: title, donating: .playlist(id: playlistID))
-        }
+        performGuardedPlaybackLookup(
+            lookup: {
+                await library.playlistSongsOffTheMain(playlistID, order: library.playlistDisplayOrder(playlistID))
+            },
+            onResult: { delegate, songs in
+                guard let songs else { return delegate.presentPlayFailureAlert(songTitle: title) }
+                delegate.playCollection(songs, title: title, donating: .playlist(id: playlistID))
+            }
+        )
     }
 
     /// 车机歌单页的列表只读前 `LibraryScale.maxMaterializedRows` 首;「播放全部」读满一批时说明歌单可能更大,
@@ -41,30 +44,55 @@ extension CarPlaySceneDelegate {
 
     /// 开始播放,再等一小会儿看有没有真的放起来:放起来了按设置推「正在播放」,没放起来(远端 401、断网)弹提示。
     func presentPlayback(failureTitle: String, start: @escaping @MainActor (AudioPlayerService) async -> Void) {
-        let player = AppServices.shared.playerService
+        presentPlaybackResult(failureTitle: failureTitle) { player in
+            await start(player)
+            return true
+        }
+    }
+
+    func presentPlaybackResult(
+        failureTitle: String,
+        player: AudioPlayerService = AppServices.shared.playerService,
+        pollTimeout: TimeInterval = 5,
+        isConnectedCheck: (@MainActor (CarPlaySceneDelegate, Int) -> Bool)? = nil,
+        opensNowPlaying: Bool? = nil,
+        onPushNowPlaying: (@MainActor (CarPlaySceneDelegate) -> Void)? = nil,
+        onFailureAlert: (@MainActor (CarPlaySceneDelegate, String) -> Void)? = nil,
+        start: @escaping @MainActor (AudioPlayerService) async -> Bool
+    ) {
+        let generation = connectionGeneration
         let requestID = UUID()
         nowPlayingPresentationTask?.cancel()
         nowPlayingPresentationRequestID = requestID
         nowPlayingPresentationTask = Task { @MainActor [weak self] in
-            await start(player)
-            // play() returns once setup is kicked off, but actual playback
-            // (esp. for cloud sources) may take a few seconds. Poll briefly
-            // for the loading-or-playing state, then either push Now Playing
-            // or surface an alert. Without this, a 401 / network failure
-            // leaves the user staring at a blank Now Playing screen.
-            let deadline = Date().addingTimeInterval(5)
-            while Date() < deadline {
-                guard !Task.isCancelled else { return }
-                if player.isPlaying || player.isLoading { break }
-                try? await Task.sleep(for: .milliseconds(150))
+            let started = await start(player)
+            if started {
+                // play() returns once setup is kicked off, but actual playback
+                // (esp. for cloud sources) may take a few seconds. Poll briefly
+                // for the loading-or-playing state, then either push Now Playing
+                // or surface an alert. Without this, a 401 / network failure
+                // leaves the user staring at a blank Now Playing screen.
+                let deadline = Date().addingTimeInterval(pollTimeout)
+                while Date() < deadline {
+                    guard !Task.isCancelled else { return }
+                    if player.isPlaying || player.isLoading { break }
+                    let step = min(0.15, max(0.01, deadline.timeIntervalSinceNow))
+                    try? await Task.sleep(for: .seconds(step))
+                }
             }
             guard let self,
                   !Task.isCancelled,
+                  (isConnectedCheck?(self, generation) ?? self.isConnected(generation: generation)),
                   self.nowPlayingPresentationRequestID == requestID else { return }
-            if player.isPlaying || player.isLoading {
-                if self.layout.opensNowPlayingAfterSelection { self.pushNowPlayingIfNeeded() }
+            if started, (player.isPlaying || player.isLoading) {
+                let shouldOpen = opensNowPlaying ?? self.layout.opensNowPlayingAfterSelection
+                if shouldOpen {
+                    if let onPushNowPlaying { onPushNowPlaying(self) }
+                    else { self.pushNowPlayingIfNeeded() }
+                }
             } else {
-                self.presentPlayFailureAlert(songTitle: failureTitle)
+                if let onFailureAlert { onFailureAlert(self, failureTitle) }
+                else { self.presentPlayFailureAlert(songTitle: failureTitle) }
             }
             if self.nowPlayingPresentationRequestID == requestID {
                 self.nowPlayingPresentationTask = nil

@@ -37,9 +37,7 @@ extension CarPlaySceneDelegate {
                 self?.browseListeningSpace(space)
             }
         case .shelf(let id, let podcast):
-            nowPlayingPresentationTask = Task { [weak self] in
-                await self?.playShelfEntry(id, podcast: podcast, title: entry.detail ?? space.title)
-            }
+            playShelfEntry(id, podcast: podcast, title: entry.detail ?? space.title)
         case .episode(let episode):
             presentPlayback(failureTitle: episode.title) { await $0.playPodcast(episode) }
         case .station(let station):
@@ -59,21 +57,27 @@ extension CarPlaySceneDelegate {
     }
 
     /// 列表只带书，不带章节。点了才读取这一本，播放前检查用户有没有改选别的内容。
-    func playShelfEntry(_ id: String, podcast: Bool, title: String) async {
-        let player = AppServices.shared.playerService
-        let request = player.queueRequestToken
-        let found = await SpokenWordCatalogShelf.resolveBookSongs(
-            id: id, preferred: podcast ? .localPodcasts : .books, in: AppServices.shared.musicLibrary
+    func playShelfEntry(_ id: String, podcast: Bool, title: String) {
+        let library = AppServices.shared.musicLibrary
+        performGuardedPlaybackLookup(
+            lookup: {
+                await SpokenWordCatalogShelf.resolveBookSongs(
+                    id: id, preferred: podcast ? .localPodcasts : .books, in: library
+                )
+            },
+            onResult: { delegate, found in
+                if let found, podcast {
+                    let queue = LocalPodcastPlayback.queue(
+                        for: found.book, songs: found.songs,
+                        settings: LocalPodcastShowSettingsStore.shared.settings(for: id)
+                    )
+                    if !queue.isEmpty { return delegate.play(queue: queue, startAt: 0) }
+                } else if let found, let index = SpokenWordBookSupport.prepareStart(of: found.book, songs: found.songs, from: nil) {
+                    return delegate.play(queue: found.songs, startAt: index)
+                }
+                delegate.presentPlayFailureAlert(songTitle: title)
+            }
         )
-        guard !Task.isCancelled, request == player.queueRequestToken else { return }
-        if let found, podcast {
-            let queue = LocalPodcastPlayback.queue(for: found.book, songs: found.songs,
-                                                  settings: LocalPodcastShowSettingsStore.shared.settings(for: id))
-            if !queue.isEmpty { return play(queue: queue, startAt: 0) }
-        } else if let found, let index = SpokenWordBookSupport.prepareStart(of: found.book, songs: found.songs, from: nil) {
-            return play(queue: found.songs, startAt: index)
-        }
-        presentPlayFailureAlert(songTitle: title)
     }
 
     func podcastRememberedQueueSections(budget: inout Int) -> [CPListSection] {
@@ -87,8 +91,9 @@ extension CarPlaySceneDelegate {
         )
         item.handler = { [weak self] _, completion in
             Task { @MainActor in
-                let resumed = await AppServices.shared.playerService.resumeRememberedPodcastQueue()
-                if resumed { self?.pushNowPlayingIfNeeded() }
+                self?.presentPlaybackResult(failureTitle: summary.lead.title) { player in
+                    await player.resumeRememberedPodcastQueue()
+                }
                 completion()
             }
         }
