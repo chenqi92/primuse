@@ -11,6 +11,8 @@ enum IncomingDocument {
         }
         #if os(iOS)
         await importAudio(url)
+        #elseif os(macOS)
+        await openMacBatch([url], listeningShare: listeningShare)
         #endif
     }
 }
