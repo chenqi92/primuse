@@ -79,6 +79,7 @@ struct LastFmProvider: ScrobbleProvider {
             "sk": sessionKey
         ]
         if let album = entry.album { params["album"] = album }
+        if let albumArtist = entry.albumArtist, !albumArtist.isEmpty { params["albumArtist"] = albumArtist }
         if let dur = entry.durationSec { params["duration"] = String(dur) }
         if let n = entry.trackNumber { params["trackNumber"] = String(n) }
         try await callSigned(method: "POST", params: params)
@@ -99,6 +100,7 @@ struct LastFmProvider: ScrobbleProvider {
                 params["track[\(i)]"] = e.title
                 params["timestamp[\(i)]"] = String(e.startedAt)
                 if let album = e.album { params["album[\(i)]"] = album }
+                if let albumArtist = e.albumArtist, !albumArtist.isEmpty { params["albumArtist[\(i)]"] = albumArtist }
                 if let dur = e.durationSec { params["duration[\(i)]"] = String(dur) }
                 if let n = e.trackNumber { params["trackNumber[\(i)]"] = String(n) }
             }

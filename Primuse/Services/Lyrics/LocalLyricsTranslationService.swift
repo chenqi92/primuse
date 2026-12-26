@@ -78,6 +78,12 @@ enum LocalLyricsTranslationModel {
         fileprivate let files: [String: URL]
         fileprivate let pack: Pack
 
+        init(manifest: LocalLyricTranslationManifest, files: [String: URL] = [:], pack: Pack) {
+            self.manifest = manifest
+            self.files = files
+            self.pack = pack
+        }
+
         /// The compiled model directory, asked of the pack API as a directory:
         /// only a requested directory is merged whole, and the parent of the
         /// anchor file need not hold the rest of the model. Not on the main
@@ -138,8 +144,23 @@ enum LocalLyricsTranslationModel {
         if let located = locate(modelPack) { return located }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: modelPack.assetPackID, manager: manager, progress: progress)
-            if let located = locate(modelPack) { return located }
+            return try await AppleHostedAssetPackRecovery.downloadOrRecover(
+                locate: { locate(modelPack) },
+                isAvailableLocally: { manager.assetPackIsAvailableLocally(withID: modelPack.assetPackID) },
+                removeLocalPack: {
+                    plog("⚠️ LocalTranslation: removing incomplete local pack \(modelPack.assetPackID) before re-downloading")
+                    try await manager.remove(assetPackWithID: modelPack.assetPackID)
+                },
+                ensureLocalAvailability: { requireLatest in
+                    try await AppleHostedAssetPackResolver.ensureLocalAvailability(
+                        ofAssetPackWithID: modelPack.assetPackID,
+                        manager: manager,
+                        requireLatestVersion: requireLatest,
+                        progress: progress
+                    )
+                },
+                unavailableError: { LocalLyricsTranslationError.modelUnavailable }
+            )
         }
         #endif
         throw LocalLyricsTranslationError.modelUnavailable
@@ -345,12 +366,19 @@ final class LocalLyricsTranslationService {
     @ObservationIgnored private var availabilityRevisions: [Pack: UInt] = [:]
     @ObservationIgnored private var removingPacks: Set<Pack> = []
     @ObservationIgnored private let locatePack: @Sendable (Pack) -> LocalLyricsTranslationModel.Located?
+    @ObservationIgnored private let translateLine: (
+        @Sendable (String, LocalLyricTranslationPolicy.Direction, LocalLyricsTranslationModel.Located) async throws -> String?
+    )?
 
     init(
         isSupported: Bool = LocalLyricsTranslationModel.isSystemSupported,
-        locatePack: @escaping @Sendable (Pack) -> LocalLyricsTranslationModel.Located? = LocalLyricsTranslationModel.locate
+        locatePack: @escaping @Sendable (Pack) -> LocalLyricsTranslationModel.Located? = LocalLyricsTranslationModel.locate,
+        translateLine: (
+            @Sendable (String, LocalLyricTranslationPolicy.Direction, LocalLyricsTranslationModel.Located) async throws -> String?
+        )? = nil
     ) {
         self.locatePack = locatePack
+        self.translateLine = translateLine
         for pack in Pack.allCases {
             states[pack] = isSupported ? .notDownloaded : .unsupportedSystem
         }
@@ -545,25 +573,41 @@ extension LocalLyricsTranslationService {
             guard !pending.isEmpty else { continue }
 
             do {
-                var inputs = pending.map(\.text)
+                var inputs: [String?] = pending.map(\.text)
                 if case .systemThenLocal(let systemSource, _) = route, let systemTranslator {
                     let bridged = try await systemTranslator.translate(
-                        inputs,
+                        pending.map(\.text),
                         from: systemSource,
                         to: LocalLyricTranslationPolicy.englishIdentity
                     )
-                    inputs = zip(inputs, bridged).map { $1 ?? $0 }
+                    inputs = pending.indices.map { index -> String? in
+                        guard index < bridged.count, let pivot = bridged[index],
+                              !pivot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            return nil
+                        }
+                        return pivot
+                    }
                     guard isCurrent(), !Task.isCancelled else { return outcome }
                 }
                 var results: [String?] = []
+                results.reserveCapacity(inputs.count)
                 for input in inputs {
-                    var result: String? = input
+                    guard let initial = input else {
+                        results.append(nil)
+                        continue
+                    }
+                    var result: String? = initial
                     for direction in directions {
                         guard isCurrent(), !Task.isCancelled else { return outcome }
-                        guard let value = result, let located = locatedPacks[Pack.containing(direction)] else {
+                        guard let value = result else { break }
+                        guard let located = locatedPacks[Pack.containing(direction)] else {
                             throw LocalLyricsTranslationError.modelUnavailable
                         }
-                        result = try await runner.translate(value, direction: direction, located: located)
+                        if let translateLine {
+                            result = try await translateLine(value, direction, located)
+                        } else {
+                            result = try await runner.translate(value, direction: direction, located: located)
+                        }
                         if result == nil { break }
                     }
                     results.append(result)
@@ -590,7 +634,10 @@ extension LocalLyricsTranslationService {
                     outcome.translatedCount += 1
                 }
                 cache.bulkSet(pairs, targetLang: targetLanguageCode, provider: provider)
+            } catch is CancellationError {
+                return outcome
             } catch {
+                if Task.isCancelled { return outcome }
                 outcome.failed = true
                 plog("⚠️ LocalTranslation: \(group.sourceLanguageCode ?? "auto") -> \(targetLanguageCode) failed: \(String(describing: error))")
                 await refreshAvailability()

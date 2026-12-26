@@ -745,18 +745,21 @@ extension KaraokeSingAlong {
         guard let live = control.inputRing.latestWindow(window) else { return }
         lastAlignment = now
         let rate = track.sampleRate
-        // 消除单元位于输出缓冲与蓝牙传输延迟上游,输入环末尾对应的时间比听到时刻超前 `outputPresentationLatency`。
-        let renderTime = player.interpolatedTime() + max(0, player.audioEngine.outputPresentationLatency)
-        let predicted = Int(renderTime * rate) - window
-        let radius = Int((control.isStemLocked ? 0.4 : 1.5) * rate)
+        let search = KaraokeStemAligner.searchWindow(
+            playbackTime: player.interpolatedTime(),
+            outputPresentationLatency: player.audioEngine.outputPresentationLatency,
+            sampleRate: rate,
+            windowLength: window,
+            isLocked: control.isStemLocked
+        )
         isAligning = true
         Task { @MainActor [weak self] in
             let result = await KaraokeStemAlignmentResult.compute(
                 track: track,
                 live: live.samples,
                 windowLength: window,
-                predictedIndex: predicted,
-                radius: radius
+                predictedIndex: search.predictedIndex,
+                radius: search.radius
             )
             guard let self else { return }
             self.isAligning = false

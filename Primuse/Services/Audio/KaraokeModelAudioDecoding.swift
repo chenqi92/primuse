@@ -363,7 +363,11 @@ final class KaraokeModelAudioReader: @unchecked Sendable {
 
     convenience init(decoder: SFBAudioEngine.AudioDecoder, remaining: AVAudioFramePosition, exactLength: Bool) throws {
         let source = decoder.processingFormat
-        guard let floats = AVAudioFormat(standardFormatWithSampleRate: source.sampleRate, channels: source.channelCount) else {
+        guard let floats = AVAudioFormat.standardFloatPCM(
+            sampleRate: source.sampleRate,
+            channels: source.channelCount,
+            channelLayout: source.channelLayout
+        ) else {
             throw KaraokeSeparationError.unreadableAudio
         }
         if source == floats {

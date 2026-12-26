@@ -255,4 +255,42 @@ struct KaraokeStemLockPolicyTests {
         #expect(policy.record(delta: 1_401) == 1_401)
         #expect(policy.lockedDelta == 1_401)
     }
+
+    @Test("Search window compensates for output presentation latency and widens radius while unlocked")
+    func latencyCompensatedSearchWindow() {
+        let rate = 48_000.0
+        let window = 8_192
+
+        // Bluetooth / AirPlay output latency (0.8s) shifts the predicted stem index forward.
+        let unlocked = KaraokeStemAligner.searchWindow(
+            playbackTime: 10.0,
+            outputPresentationLatency: 0.8,
+            sampleRate: rate,
+            windowLength: window,
+            isLocked: false
+        )
+        #expect(unlocked.predictedIndex == Int(10.8 * rate) - window)
+        #expect(unlocked.radius == Int(1.5 * rate))
+
+        // Once locked, the search radius narrows while keeping latency compensation.
+        let locked = KaraokeStemAligner.searchWindow(
+            playbackTime: 10.0,
+            outputPresentationLatency: 0.8,
+            sampleRate: rate,
+            windowLength: window,
+            isLocked: true
+        )
+        #expect(locked.predictedIndex == Int(10.8 * rate) - window)
+        #expect(locked.radius == Int(0.4 * rate))
+
+        // Negative or non-finite latencies clamp to 0 instead of pulling the window backward.
+        let clamped = KaraokeStemAligner.searchWindow(
+            playbackTime: 5.0,
+            outputPresentationLatency: -0.5,
+            sampleRate: rate,
+            windowLength: window,
+            isLocked: false
+        )
+        #expect(clamped.predictedIndex == Int(5.0 * rate) - window)
+    }
 }

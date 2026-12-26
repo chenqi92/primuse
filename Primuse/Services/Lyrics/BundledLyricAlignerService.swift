@@ -103,8 +103,23 @@ enum LyricsAlignmentModel {
         if let located = locate() { return located }
         #if canImport(BackgroundAssets)
         if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
-            try await AppleHostedAssetPackResolver.ensureLocalAvailability(ofAssetPackWithID: assetPackID, manager: manager, progress: progress)
-            if let located = locate() { return located }
+            return try await AppleHostedAssetPackRecovery.downloadOrRecover(
+                locate: { locate() },
+                isAvailableLocally: { manager.assetPackIsAvailableLocally(withID: assetPackID) },
+                removeLocalPack: {
+                    plog("⚠️ WordAlign: removing incomplete local pack \(assetPackID) before re-downloading")
+                    try await manager.remove(assetPackWithID: assetPackID)
+                },
+                ensureLocalAvailability: { requireLatest in
+                    try await AppleHostedAssetPackResolver.ensureLocalAvailability(
+                        ofAssetPackWithID: assetPackID,
+                        manager: manager,
+                        requireLatestVersion: requireLatest,
+                        progress: progress
+                    )
+                },
+                unavailableError: { WordLyricsAlignmentError.modelUnavailable }
+            )
         }
         #endif
         throw WordLyricsAlignmentError.modelUnavailable

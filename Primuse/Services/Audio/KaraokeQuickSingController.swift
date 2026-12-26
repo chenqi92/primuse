@@ -129,13 +129,14 @@ extension KaraokeQuickSingController {
         let singAlong = KaraokeSingAlong.shared
         let singingMix = KaraokeQuickSingPolicy.singingMix(from: singAlong.mix)
         player.reconcilePlaybackGraphForSingAlong()
-        if KaraokeSingAlongPolicy.canEnable(model: singAlong.modelStatus) {
-            if !singAlong.isEnabled {
-                singAlong.setEnabled(true)
-            }
+        switch KaraokeQuickSingPolicy.audioControlMode(
+            isSingAlongEnabled: singAlong.isEnabled,
+            supportsKaraokeVocalReduction: player.audioEngine.supportsKaraokeVocalReduction
+        ) {
+        case .singAlongCapture:
             singAlong.setQuickSingCapture(active: true, mixOverride: singingMix)
             ownsDirectFallbackControl = false
-        } else if player.audioEngine.supportsKaraokeVocalReduction {
+        case .directSpectralFallback:
             let control = player.audioEngine.karaokeControl
             control.isActive = true
             control.capturesVocal = true
@@ -143,6 +144,8 @@ extension KaraokeQuickSingController {
             control.reduction = Float(1 - singingMix.vocal)
             control.backingGain = Float(singingMix.backing)
             ownsDirectFallbackControl = true
+        case .none:
+            ownsDirectFallbackControl = false
         }
 
         analyzer = KaraokePitchAnalyzer(
@@ -546,6 +549,7 @@ extension KaraokeQuickSingController {
             if let control = player?.audioEngine.karaokeControl {
                 control.isActive = false
                 control.capturesVocal = false
+                control.reduction = 1
                 control.backingGain = 1
             }
         }

@@ -5,8 +5,38 @@ import SFBAudioEngine
 
 actor ReplayGainAnalysisService {
     static let shared = ReplayGainAnalysisService()
-    private var pending: [String: (UUID, Task<ReplayGainLoudnessMeasurement, Error>)] = [:]
+
+    private struct PendingJob {
+        let id: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<ReplayGainLoudnessMeasurement, Error>] = [:]
+        var cancelledWaiters: Set<UUID> = []
+    }
+
+    private var pending: [String: PendingJob] = [:]
     private var preparations: [UUID: Set<String>] = [:]
+    private let supportsSong: @MainActor @Sendable (Song) -> Bool
+    private let cachedMeasurement: @Sendable (Song, URL?) async -> ReplayGainLoudnessMeasurement?
+    private let storeMeasurement: @Sendable (ReplayGainLoudnessMeasurement, Song, URL) async -> Void
+    private let analyzeFile: @Sendable (URL, Song) async throws -> ReplayGainLoudnessMeasurement
+
+    init(
+        supportsSong: @escaping @MainActor @Sendable (Song) -> Bool = ReplayGainAnalysisService.supports,
+        cachedMeasurement: @escaping @Sendable (Song, URL?) async -> ReplayGainLoudnessMeasurement? = { song, url in
+            await ReplayGainAnalysisCache.shared.measurement(for: song, fileURL: url)
+        },
+        storeMeasurement: @escaping @Sendable (ReplayGainLoudnessMeasurement, Song, URL) async -> Void = { value, song, url in
+            await ReplayGainAnalysisCache.shared.store(value, for: song, fileURL: url)
+        },
+        analyzeFile: @escaping @Sendable (URL, Song) async throws -> ReplayGainLoudnessMeasurement = { url, song in
+            try await ReplayGainFileAnalyzer.analyze(url: url, song: song)
+        }
+    ) {
+        self.supportsSong = supportsSong
+        self.cachedMeasurement = cachedMeasurement
+        self.storeMeasurement = storeMeasurement
+        self.analyzeFile = analyzeFile
+    }
 
     typealias Status = ReplayGainAnalysisStatus
 
@@ -15,11 +45,15 @@ actor ReplayGainAnalysisService {
     }
 
     func status(for song: Song) async -> Status {
-        guard await Self.supports(song) else { return .unavailable }
-        if await ReplayGainAnalysisCache.shared.measurement(for: song) != nil { return .cached }
+        guard await supportsSong(song) else { return .unavailable }
+        if await cachedMeasurement(song, nil) != nil { return .cached }
         let key = ReplayGainAnalysisCache.key(for: song)
         if pending[key] != nil { return .analyzing }
         return preparations.values.contains { $0.contains(key) } ? .queued : .unavailable
+    }
+
+    func pendingWaiterCount(for song: Song) -> Int {
+        pending[ReplayGainAnalysisCache.key(for: song)]?.waiters.count ?? 0
     }
 
     /// Produces cache entries only. Playback takes a snapshot before starting
@@ -55,20 +89,95 @@ actor ReplayGainAnalysisService {
 
     func analyze(_ song: Song, url: URL) async throws -> ReplayGainLoudnessMeasurement {
         try Task.checkCancellation()
-        guard await Self.supports(song) else { throw ReplayGainFileAnalyzer.Failure.unsupportedContent }
-        if let cached = await ReplayGainAnalysisCache.shared.measurement(for: song, fileURL: url) { return cached }
+        guard await supportsSong(song) else { throw ReplayGainFileAnalyzer.Failure.unsupportedContent }
+        if let cached = await cachedMeasurement(song, url) { return cached }
+        try Task.checkCancellation()
         let key = ReplayGainAnalysisCache.key(for: song)
-        if let job = pending[key], !job.1.isCancelled { return try await job.1.value }
-        let id = UUID()
-        let job = Task {
-            let value = try await ReplayGainFileAnalyzer.analyze(url: url, song: song)
-            try Task.checkCancellation()
-            await ReplayGainAnalysisCache.shared.store(value, for: song, fileURL: url)
-            return value
+        let jobID: UUID
+        if let existing = pending[key], !existing.task.isCancelled {
+            jobID = existing.id
+        } else {
+            let newID = UUID()
+            let analyzeFile = self.analyzeFile
+            let storeMeasurement = self.storeMeasurement
+            let task = Task<Void, Never> { [weak self] in
+                let result: Result<ReplayGainLoudnessMeasurement, Error>
+                do {
+                    let value = try await analyzeFile(url, song)
+                    try Task.checkCancellation()
+                    await storeMeasurement(value, song, url)
+                    result = .success(value)
+                } catch {
+                    result = .failure(error)
+                }
+                await self?.finishPendingJob(key: key, jobID: newID, result: result)
+            }
+            pending[key] = PendingJob(id: newID, task: task)
+            jobID = newID
         }
-        pending[key] = (id, job)
-        defer { if pending[key]?.0 == id { pending[key] = nil } }
-        return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+        let waiterID = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                registerWaiter(
+                    key: key,
+                    jobID: jobID,
+                    waiterID: waiterID,
+                    continuation: continuation
+                )
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(key: key, jobID: jobID, waiterID: waiterID) }
+        }
+    }
+
+    private func registerWaiter(
+        key: String,
+        jobID: UUID,
+        waiterID: UUID,
+        continuation: CheckedContinuation<ReplayGainLoudnessMeasurement, Error>
+    ) {
+        guard var job = pending[key], job.id == jobID else {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        if Task.isCancelled || job.cancelledWaiters.remove(waiterID) != nil {
+            pending[key] = job
+            continuation.resume(throwing: CancellationError())
+            cancelPendingJobIfUnwatched(key: key, jobID: jobID)
+            return
+        }
+        job.waiters[waiterID] = continuation
+        pending[key] = job
+    }
+
+    private func cancelWaiter(key: String, jobID: UUID, waiterID: UUID) {
+        guard var job = pending[key], job.id == jobID else { return }
+        if let continuation = job.waiters.removeValue(forKey: waiterID) {
+            pending[key] = job
+            continuation.resume(throwing: CancellationError())
+            cancelPendingJobIfUnwatched(key: key, jobID: jobID)
+        } else {
+            job.cancelledWaiters.insert(waiterID)
+            pending[key] = job
+        }
+    }
+
+    private func cancelPendingJobIfUnwatched(key: String, jobID: UUID) {
+        guard let job = pending[key], job.id == jobID, job.waiters.isEmpty else { return }
+        pending[key] = nil
+        job.task.cancel()
+    }
+
+    private func finishPendingJob(
+        key: String,
+        jobID: UUID,
+        result: Result<ReplayGainLoudnessMeasurement, Error>
+    ) {
+        guard let job = pending[key], job.id == jobID else { return }
+        pending[key] = nil
+        for continuation in job.waiters.values {
+            continuation.resume(with: result)
+        }
     }
 
     static func cachedAdjustment(for song: Song, mode: ReplayGainMode, album: [Song], url: URL? = nil) async -> ReplayGainAdjustment {

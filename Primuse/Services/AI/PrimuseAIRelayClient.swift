@@ -226,13 +226,13 @@ actor PrimuseAIRelayClient {
         #endif
     }
     private static let maximumResponseBytes = 1_048_576
-    private static let requestIdleTimeout: TimeInterval = 60
+    static let requestIdleTimeout: TimeInterval = 60
 
     private let baseURL: URL
     private let session: URLSession
     private let attestor: any PrimuseAppAttesting
     let storeKitEnrollmentProvider: any PrimuseStoreKitEnrollmentProviding
-    private let credentialStore: any PrimuseAIRelayCredentialStoring
+    let credentialStore: any PrimuseAIRelayCredentialStoring
     private let transientRetryDelay: Duration
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -866,7 +866,7 @@ actor PrimuseAIRelayClient {
         if let userAgent = Self.platformUserAgent {
             request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         }
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await session.data(for: request, delegate: PrimuseAIRelayRedirectRefusingDelegate.shared),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
               data.count <= Self.maximumResponseBytes,
@@ -1192,8 +1192,16 @@ actor PrimuseAIRelayClient {
         emit: (FeatureWireEvent<Progress, Output>) -> Void
     ) async throws {
         var receivedProgress = false
+        var usedCredential: PrimuseAIRelayCredential?
         do {
+            let credential = try await ensureEnrollment(
+                canReplaceInvalidKey: true,
+                allowsStoreKitRefresh: false,
+                prefersAppAttestUpgrade: false
+            )
+            usedCredential = credential
             let request = try await streamingFeatureRequest(
+                credential: credential,
                 path: path,
                 purpose: purpose,
                 input: input
@@ -1211,7 +1219,7 @@ actor PrimuseAIRelayClient {
             if receivedProgress { throw error }
             if canRecoverLocalAppAttestCredential,
                Self.isRecoverableAppAttestAssertionFailure(error) || notesAppAttestSystemFailure(error) {
-                try await credentialStore.clear()
+                try await clearCredentialIfMatching(usedCredential)
                 return try await performStreamingFeature(
                     path: path,
                     purpose: purpose,
@@ -1227,7 +1235,7 @@ actor PrimuseAIRelayClient {
             }
             if canRecoverServerCredential,
                Self.shouldReplaceCredential(after: error) {
-                try await credentialStore.clear()
+                try await clearCredentialIfMatching(usedCredential)
                 return try await performStreamingFeature(
                     path: path,
                     purpose: purpose,
@@ -1281,16 +1289,12 @@ actor PrimuseAIRelayClient {
     }
 
     private func streamingFeatureRequest<Input: Encodable & Sendable>(
+        credential: PrimuseAIRelayCredential,
         path: String,
         purpose: String,
         input: Input
     ) async throws -> URLRequest {
         let body = try encoder.encode(input)
-        let credential = try await ensureEnrollment(
-            canReplaceInvalidKey: true,
-            allowsStoreKitRefresh: false,
-            prefersAppAttestUpgrade: false
-        )
         var request = try makeRequest(path: path, body: body)
         if let accessToken = credential.accessToken, !accessToken.isEmpty {
             request.setValue(accessToken, forHTTPHeaderField: "X-Primuse-Installation-Token")
@@ -1337,7 +1341,7 @@ actor PrimuseAIRelayClient {
         progress: Progress.Type,
         emit: (FeatureWireEvent<Progress, Output>) -> Void
     ) async throws {
-        let (bytes, rawResponse) = try await session.bytes(for: request)
+        let (bytes, rawResponse) = try await session.bytes(for: request, delegate: PrimuseAIRelayRedirectRefusingDelegate.shared)
         guard let response = rawResponse as? HTTPURLResponse else {
             throw PrimuseAIRelayError.invalidResponse
         }
@@ -1508,7 +1512,7 @@ actor PrimuseAIRelayClient {
                 guard canRecoverLocalAppAttestCredential,
                       Self.isRecoverableAppAttestAssertionFailure(error) || notesAppAttestSystemFailure(error)
                 else { throw error }
-                try await credentialStore.clear()
+                try await clearCredentialIfMatching(initialCredential)
                 return try await performFeature(
                     path: path,
                     purpose: purpose,
@@ -1539,7 +1543,7 @@ actor PrimuseAIRelayClient {
         } catch {
             if canRecoverServerCredential,
                Self.shouldReplaceCredential(after: error) {
-                try await credentialStore.clear()
+                try await clearCredentialIfMatching(credential)
                 return try await performFeature(
                     path: path,
                     purpose: purpose,
@@ -1885,7 +1889,7 @@ actor PrimuseAIRelayClient {
         _ type: Response.Type,
         request: URLRequest
     ) async throws -> Response {
-        let (data, rawResponse) = try await session.data(for: request)
+        let (data, rawResponse) = try await session.data(for: request, delegate: PrimuseAIRelayRedirectRefusingDelegate.shared)
         guard data.count <= Self.maximumResponseBytes else {
             throw PrimuseAIRelayError.responseTooLarge
         }
@@ -2047,17 +2051,6 @@ actor PrimuseAIRelayClient {
             return fallback
         }
         return normalized
-    }
-
-    private nonisolated static func makeSession() -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = requestIdleTimeout
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
     }
 
     private struct ChallengeInput: Encodable, Sendable {

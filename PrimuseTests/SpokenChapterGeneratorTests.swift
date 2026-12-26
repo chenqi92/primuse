@@ -129,6 +129,7 @@ final class SpokenChapterGeneratorTests: XCTestCase {
         XCTAssertEqual(first.savedJobs.first?.completedRequests, 1_001)
         XCTAssertEqual(first.savedJobs.first?.status, .waitingForQuota)
         let resumed = SpokenChapterGenerator(checkpointURL: checkpoint, usesDefaultStorage: false)
+        await resumed.waitForStorageLoad()
         let job = try XCTUnwrap(resumed.savedJobs.first)
         XCTAssertEqual(job.retryAt, reset)
         var analyzed: [String] = []
@@ -171,6 +172,7 @@ final class SpokenChapterGeneratorTests: XCTestCase {
         await resumed.waitForCompletion()
         XCTAssertEqual(resumedCalls, 2)
         resumed.rename(songID: "one", index: 0, title: "Reviewed title")
+        await resumed.waitForPendingPersistence()
         let reopened = SpokenChapterGenerator(checkpointURL: checkpoint, usesDefaultStorage: false)
         reopened.start(songs: [song()], library: library, loadTranscript: { _ in self.transcript }, resuming: pausedID, request: { _ in
             XCTFail("A finished preview must not spend quota again"); throw G.Failure.invalidResponse

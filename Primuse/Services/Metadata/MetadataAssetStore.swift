@@ -65,8 +65,8 @@ actor MetadataAssetStore {
     var lyricsMutationReservations: [String: UUID] = [:]
     private let lyricsPreferencesDirectory: URL
     private var lyricsPreferenceNames: Set<String>?
-    private var loadedLyricsPreferences: [String: LyricsVersionPreferences] = [:]
-    private var artworkSelections: [String: String] = [:]
+    var loadedLyricsPreferences = BoundedMetadataCache<String, LyricsVersionPreferences>(limit: MetadataAssetStore.maxLoadedLyricsPreferences)
+    var artworkSelections = BoundedMetadataCache<String, String>(limit: MetadataAssetStore.maxArtworkSelectionEntries)
     nonisolated private let artworkRefreshClock = ArtworkRefreshClock()
     nonisolated private let contentMutationLock = NSLock()
     nonisolated private let artworkDisplayRevisions = ArtworkDisplayRevisions()
@@ -588,19 +588,6 @@ actor MetadataAssetStore {
             NotificationCenter.default.post(name: .primuseArtworkDidInvalidate, object: nil,
                                             userInfo: ["sourceID": sourceID])
         }
-    }
-
-    func beginArtworkLoad(songID: String?, sourceID: String?, reference: String) -> ArtworkLoadTicket {
-        let epoch = artworkFreshnessToken(sourceID: sourceID)
-        let identity = "\(sourceID ?? "")|\(reference)|\(epoch)"
-        if let songID { artworkSelections[songID] = identity }
-        return ArtworkLoadTicket(songID: songID, sourceID: sourceID, reference: reference,
-                                 identity: identity, epoch: epoch)
-    }
-
-    func isCurrentArtworkLoad(_ ticket: ArtworkLoadTicket) -> Bool {
-        ticket.epoch == artworkFreshnessToken(sourceID: ticket.sourceID)
-            && ticket.songID.map { artworkSelections[$0] == ticket.identity } != false
     }
 
     /// Source requests may populate their own namespace, but must not publish a
@@ -2095,6 +2082,8 @@ actor MetadataAssetStore {
 
     func clearAll() {
         userChoiceCache.removeAll()
+        artworkSelections.removeAll()
+        loadedLyricsPreferences.removeAll()
         // 注意: artwork/ 下还有 album / artist 子目录, 父目录 contentsOf 会
         // 把它们当文件 entry 一并 removeItem (递归删整棵), 子调用 clear()
         // 时再补建即可。content/ 是 root-level 兄弟目录, 必须显式清。

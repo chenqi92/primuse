@@ -47,7 +47,11 @@ actor LRCLIBScraper: MusicScraper, DirectLyricsLookup {
             lyricCache[externalID] = lyrics
             return ScraperSearchItem(externalId: externalID, source: .lrclib, title: title,
                                      artist: row.artistName, album: row.albumName,
-                                     durationMs: row.duration.flatMap { $0 > 0 && $0.isFinite ? Int($0 * 1000) : nil })
+                                     durationMs: row.duration.flatMap { duration -> Int? in
+                                         guard duration.isFinite, duration > 0 else { return nil }
+                                         let ms = (duration * 1000).finiteInt(or: -1)
+                                         return ms > 0 ? ms : nil
+                                     })
         }
         return ScraperSearchResult(items: items, source: .lrclib)
     }
