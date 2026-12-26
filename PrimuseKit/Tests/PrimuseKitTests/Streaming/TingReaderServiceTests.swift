@@ -236,7 +236,12 @@ struct TingReaderServiceTests {
 
         let stream = try await client.resolvedStream(trackPath: path)
         #expect(stream.url.path == "/ting/api/stream/ch-1")
+        #expect(URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "proxy", value: "true")) == true)
         #expect(stream.headers["Authorization"] == "Bearer token-1")
+
+        let downloaded = try await client.downloadTrack(trackPath: path)
+        defer { try? FileManager.default.removeItem(at: downloaded) }
+        #expect(try Data(contentsOf: downloaded) == Data([0x49, 0x44]))
 
         let requests = await fixture.requests
         let coverRequest = try #require(requests.first { $0.url?.path == "/ting/api/proxy/cover" })
@@ -254,6 +259,71 @@ struct TingReaderServiceTests {
 
         let statsRequest = try #require(requests.first { $0.url?.path == "/ting/api/stats" })
         #expect(statsRequest.value(forHTTPHeaderField: "Authorization") == nil)
+
+        let downloadRequest = try #require(requests.last { $0.url?.path == "/ting/api/stream/ch-1" })
+        let downloadQuery = URLComponents(url: try #require(downloadRequest.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(downloadQuery.contains(URLQueryItem(name: "download", value: "true")))
+    }
+
+    @Test("Online book sources paginate chapters, stop on repeated tail pages, fall back on legacy servers and retry audio via proxy")
+    func onlineBookSourceAndAccessControls() async throws {
+        let fixture = TingReaderFixture(mode: .onlineSourceAndAccessControls)
+        let client = fixture.client()
+        let libraries = try await client.libraries()
+        let sourceLib = try #require(libraries.first { $0.libraryType == "source" })
+        #expect(sourceLib.descriptor.kind == .audiobooks)
+
+        let books = try await client.books()
+        let sourceBook = try #require(books.first { $0.id == "source-book-1" })
+        #expect(sourceBook.isSourceBook)
+        #expect(sourceBook.libraryType == "source")
+
+        // 走查同时涵盖:本地书(无分页)、在线书源(100 章分页 + 末页回退防死循环 + 过滤 ._ 附带文件)、404 与 403 单书跳过。
+        var walkedByBook: [String: [String]] = [:]
+        try await TingReaderCatalogWalk.forEachBook(books, client: client) { catalogBook in
+            walkedByBook[catalogBook.book.id] = catalogBook.chapters.map(\.id)
+        }
+        #expect(walkedByBook["book-1"] == ["ch-1", "ch-2", "ch-3"])
+        #expect(walkedByBook["source-book-1"]?.count == 102)
+        #expect(walkedByBook["source-book-1"]?.first == "src-ch-1")
+        #expect(walkedByBook["source-book-1"]?.last == "src-ch-102")
+        #expect(walkedByBook["gone"] == nil)
+        #expect(walkedByBook["denied-book"] == nil)
+
+        // 单书详情、组合查询与封面遇到 v2.1.0 的 403 访问控制时均按无权跳过,不抛错中断。
+        #expect(try await client.book(id: "denied-book") == nil)
+        #expect(try await client.catalogBook(id: "denied-book") == nil)
+        let deniedCover = TingReaderAPIProtocol.coverReference(bookID: "denied-book", libraryID: "lib-1", coverPath: "/app/storage/secret/cover.jpg")
+        #expect(try await client.coverData(reference: deniedCover, maximumBytes: 1_000) == nil)
+
+        // 旧版服务端忽略分页参数直接返回裸数组时,单次请求即收尾,不会继续翻页。
+        let legacyChapters = try await client.chapters(bookID: "source-legacy")
+        #expect(legacyChapters.map(\.id) == ["leg-1", "leg-2"])
+
+        // 在线书源直连 302 到外部地址失败(如上游 403 / 502)时,自动回退 `?proxy=true` 由服务端代取 Range 与长度。
+        let sourceTrack = TingReaderAPIProtocol.trackPath(bookID: "source-book-1", chapterID: "src-ch-1", fileExtension: "bin")
+        #expect(try await client.fetchRange(trackPath: sourceTrack, offset: 0, length: 2) == Data([0xFF, 0xFB]))
+        #expect(try await client.contentLength(trackPath: sourceTrack) == 2048)
+
+        let requests = await fixture.requests
+        let localChapterRequests = requests.filter { $0.url?.path == "/ting/api/books/book-1/chapters" }
+        #expect(localChapterRequests.count == 1)
+        #expect(localChapterRequests.first?.url?.query == nil)
+
+        let pagedRequests = requests.filter { $0.url?.path == "/ting/api/books/source-book-1/chapters" }
+        #expect(pagedRequests.count == 2)
+        let firstQuery = URLComponents(url: try #require(pagedRequests.first?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(firstQuery.contains(URLQueryItem(name: "offset", value: "0")))
+        #expect(firstQuery.contains(URLQueryItem(name: "limit", value: "100")))
+        #expect(firstQuery.contains(URLQueryItem(name: "chapter_type", value: "all")))
+
+        let legacyRequests = requests.filter { $0.url?.path == "/ting/api/books/source-legacy/chapters" }
+        #expect(legacyRequests.count == 1)
+
+        let streamRequests = requests.filter { $0.url?.path == "/ting/api/stream/src-ch-1" && $0.httpMethod != "HEAD" }
+        #expect(streamRequests.count == 2)
+        #expect(streamRequests.first?.url?.query == nil)
+        #expect(streamRequests.last?.url?.query == "proxy=true")
     }
 
     @Test("Booklists and favorites read and write the account's own lists")
@@ -322,7 +392,7 @@ struct TingReaderServiceTests {
 }
 
 private actor TingReaderFixture {
-    enum Mode { case normal, expireFirstToken, wrongPassword, chaptersTimeOutOnce }
+    enum Mode { case normal, expireFirstToken, wrongPassword, chaptersTimeOutOnce, onlineSourceAndAccessControls }
     let mode: Mode
     var requests: [URLRequest] = []
     private var logins = 0
@@ -370,14 +440,49 @@ private actor TingReaderFixture {
              {"book_id":"book-1","chapter_id":null,"position":42,"updated_at":"invalid"}]
             """#)
         case "/api/libraries":
+            if mode == .onlineSourceAndAccessControls {
+                return response(url, json: #"""
+                [{"id":"lib-1","name":"书库","library_type":"local","url":"/app/storage","root_path":"/"},
+                 {"id":"source-lib-1","name":"在线书架","library_type":"source","url":"plugin://demo","root_path":"/"}]
+                """#)
+            }
             return response(url, json: #"[{"id":"lib-1","name":"书库","library_type":"local","url":"/app/storage","root_path":"/"}]"#)
         case "/api/books":
+            if mode == .onlineSourceAndAccessControls {
+                return response(url, json: #"""
+                [\#(TingReaderServiceTests.bookJSON),
+                 {"id":"gone","library_id":"lib-1","title":"Gone"},
+                 {"id":"denied-book","library_id":"lib-1","title":"Restricted"},
+                 {"id":"source-book-1","library_id":"source-lib-1","library_type":"source","title":"远岸电台","author":"周虚构","path":"ext-1001"}]
+                """#)
+            }
             return response(url, json: "[\(TingReaderServiceTests.bookJSON),{\"id\":\"gone\",\"library_id\":\"lib-1\",\"title\":\"Gone\"}]")
+        case "/api/books/denied-book", "/api/books/denied-book/chapters":
+            return response(url, status: 403, json: #"{"error":"AccessDenied"}"#)
         case "/api/books/book-1/chapters":
             if mode == .chaptersTimeOutOnce, requests.filter({ $0.url == url }).count == 1 { throw URLError(.timedOut) }
             return response(url, json: TingReaderServiceTests.chaptersJSON)
+        case "/api/books/source-book-1/chapters":
+            return sourceChaptersPage(url: url)
+        case "/api/books/source-legacy/chapters":
+            return response(url, json: #"""
+            [{"id":"leg-1","book_id":"source-legacy","title":"引子","path":"ref://1","duration":120,"chapter_index":1,"is_extra":0},
+             {"id":"leg-2","book_id":"source-legacy","title":"尾声","path":"ref://2","duration":150,"chapter_index":2,"is_extra":0}]
+            """#)
         case "/api/books/gone/chapters":
             return response(url, status: 404, json: #"{"error":"NotFound"}"#)
+        case "/api/stream/src-ch-1" where request.httpMethod == "HEAD":
+            let isProxy = url.query?.contains("proxy=true") == true
+            guard isProxy else { return response(url, status: 502, json: #"{"error":"UpstreamRejected"}"#) }
+            return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "audio/mpeg", "Content-Length": "2048",
+            ])!)
+        case "/api/stream/src-ch-1":
+            let isProxy = url.query?.contains("proxy=true") == true
+            guard isProxy else { return response(url, status: 403, json: #"{"error":"CDNForbidden"}"#) }
+            return (Data([0xFF, 0xFB]), HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: [
+                "Content-Type": "audio/mpeg", "Content-Length": "2", "Content-Range": "bytes 0-1/2048",
+            ])!)
         case "/api/stream/ch-1" where request.httpMethod == "HEAD":
             return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
                 "Content-Type": "audio/mpeg", "Content-Length": "1000",
@@ -391,6 +496,10 @@ private actor TingReaderFixture {
                 "Content-Type": "audio/mpeg",
             ])!)
         case "/api/proxy/cover":
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if query.first(where: { $0.name == "book_id" })?.value == "denied-book" {
+                return response(url, status: 403, json: #"{"error":"AccessDenied"}"#)
+            }
             return (Data([0xFF, 0xD8]), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
                 "Content-Type": "image/jpeg",
             ])!)
@@ -409,6 +518,25 @@ private actor TingReaderFixture {
         default:
             throw URLError(.unsupportedURL)
         }
+    }
+
+    private func sourceChaptersPage(url: URL) -> (Data, URLResponse) {
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let requestedOffset = query.first { $0.name == "offset" }?.value.flatMap(Int.init) ?? 0
+        let limit = query.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? 100
+        // 模拟服务端 103 条原始记录(含 1 条 ._ 附带文件)及 `offset >= total` 时回退最后一页的行为。
+        let total = 103
+        let actualOffset = requestedOffset >= total ? ((total - 1) / limit) * limit : requestedOffset
+        let end = min(total, actualOffset + limit)
+        let items: [String] = (actualOffset..<end).map { idx in
+            if idx == 102 {
+                return #"{"id":"src-sidecar","book_id":"source-book-1","title":null,"path":"/cache/._102.mp3","duration":0,"chapter_index":103,"is_extra":0}"#
+            }
+            let n = idx + 1
+            return #"{"id":"src-ch-\#(n)","book_id":"source-book-1","title":"第 \#(n) 章","path":"source://ep/\#(n)","duration":900,"chapter_index":\#(n),"is_extra":0}"#
+        }
+        let body = #"{"chapters":[\#(items.joined(separator: ","))],"total":\#(total),"main_total":\#(total),"extra_total":0,"offset":\#(actualOffset),"limit":\#(limit),"chapter_type":"all","order":"asc"}"#
+        return response(url, json: body)
     }
 
     private func response(_ url: URL, status: Int = 200, json: String) -> (Data, URLResponse) {

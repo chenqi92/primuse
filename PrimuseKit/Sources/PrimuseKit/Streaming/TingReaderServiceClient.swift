@@ -30,11 +30,11 @@ public enum TingReaderServiceError: Error, LocalizedError, Sendable, Equatable {
 
 // MARK: - Models
 
-/// 服务端的一个存储库:本地目录、WebDAV 或 RSS 订阅。里面都是有声内容。
+/// 服务端的一个存储库:本地目录、WebDAV、RSS 订阅或在线书源插件(`local` / `webdav` / `rss` / `source`)。
 public struct TingReaderLibrary: Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
-    /// `local` / `webdav` / `rss`。
+    /// `local` / `webdav` / `rss` / `source`。
     public let libraryType: String
 
     public init(id: String, name: String, libraryType: String) {
@@ -59,6 +59,7 @@ public struct TingReaderLibrary: Sendable, Equatable, Identifiable {
 public struct TingReaderBook: Sendable, Equatable {
     public let id: String
     public let libraryID: String
+    public let libraryType: String?
     public let title: String
     public let author: String?
     public let narrator: String?
@@ -70,11 +71,16 @@ public struct TingReaderBook: Sendable, Equatable {
     /// 在服务端给这本书设的片头 / 片尾秒数(网页端「编辑书籍」里填),每章开头和结尾各跳过这么多。
     public let skip: SpokenWordIntroOutro
 
+    public var isSourceBook: Bool {
+        TingReaderAPIProtocol.isSourceBook(bookID: id, libraryType: libraryType)
+    }
+
     public init(id: String, libraryID: String, title: String, author: String? = nil, narrator: String? = nil,
                 coverPath: String? = nil, genre: String? = nil, year: Int? = nil, createdAt: Date? = nil,
-                skip: SpokenWordIntroOutro = .off) {
+                skip: SpokenWordIntroOutro = .off, libraryType: String? = nil) {
         self.id = id
         self.libraryID = libraryID
+        self.libraryType = libraryType?.lowercased()
         self.title = title
         self.author = author
         self.narrator = narrator
@@ -89,6 +95,7 @@ public struct TingReaderBook: Sendable, Equatable {
         guard let id = trString(json["id"]) else { return nil }
         self.id = id
         self.libraryID = trString(json["library_id"]) ?? ""
+        self.libraryType = trString(json["library_type"])?.lowercased()
         // 还没刮削、书名为空的书,用它所在的文件夹名,不露出 id。
         let folder = trString(json["path"]).map {
             (($0.replacingOccurrences(of: "\\", with: "/")) as NSString).lastPathComponent
@@ -176,77 +183,6 @@ public struct TingReaderChapter: Sendable, Equatable {
     }
 }
 
-/// 服务端一章的进度落到本机的样子。
-public struct TingReaderChapterProgress: Sendable, Equatable {
-    public let position: TimeInterval
-    public let duration: TimeInterval
-    public let isFinished: Bool
-    public let updatedAt: Date
-
-    public init(position: TimeInterval, duration: TimeInterval, isFinished: Bool, updatedAt: Date) {
-        self.position = position
-        self.duration = duration
-        self.isFinished = isFinished
-        self.updatedAt = updatedAt
-    }
-}
-
-/// 服务端按「账号 + 书 + 章」各记一条位置,没有「听完」标记(它算书的进度时按位置占时长的比例)。
-public enum TingReaderProgressPolicy {
-    /// 离结尾不到本机认定听完的那段、又过了一半,就算听完 —— 和本机播放时的判断一致;
-    /// 过半的条件挡住很短的章节,免得刚开头的位置被当成听完。
-    public static func isFinished(position: TimeInterval, duration: TimeInterval) -> Bool {
-        guard position.isFinite, duration.isFinite, duration > 0, position > 0 else { return false }
-        return position >= duration - SpokenWordProgressPolicy.completionTailThreshold
-            && position >= duration / 2
-    }
-
-    public static func progress(for chapter: TingReaderChapter) -> TingReaderChapterProgress? {
-        guard let position = chapter.progressPosition, position.isFinite, position >= 0,
-              let updatedAt = chapter.progressUpdatedAt else { return nil }
-        let finished = isFinished(position: position, duration: chapter.duration)
-        return TingReaderChapterProgress(
-            position: finished ? chapter.duration : min(position, chapter.duration > 0 ? chapter.duration : position),
-            duration: chapter.duration,
-            isFinished: finished,
-            updatedAt: updatedAt
-        )
-    }
-
-    /// 报给服务端的位置。听完就报整章时长,这样它的书进度会算满,读回来也还是听完。
-    public static func reportedPosition(position: TimeInterval, duration: TimeInterval, isFinished: Bool) -> TimeInterval {
-        let safe = position.isFinite ? max(0, position) : 0
-        guard duration.isFinite, duration > 0 else { return safe }
-        return isFinished ? duration : min(safe, duration)
-    }
-}
-
-/// 当前账号的可见收听记录。缺失记录只表示未返回，不能据此清除本机进度。
-public struct TingReaderListeningProgress: Sendable, Equatable {
-    public let bookID: String
-    public let chapterID: String
-    public let progress: TingReaderChapterProgress
-
-    public init?(json: [String: Any]) {
-        guard let bookID = trString(json["book_id"]),
-              let chapterID = trString(json["chapter_id"]),
-              let position = trDouble(json["position"]), position.isFinite, position >= 0,
-              let updatedAt = trDate(json["updated_at"]) else { return nil }
-        let duration = trDouble(json["chapter_duration"]).flatMap { $0 > 0 ? $0 : nil }
-            ?? trDouble(json["duration"]) ?? 0
-        guard duration.isFinite, duration >= 0 else { return nil }
-        self.bookID = bookID
-        self.chapterID = chapterID
-        let finished = TingReaderProgressPolicy.isFinished(position: position, duration: duration)
-        self.progress = TingReaderChapterProgress(
-            position: finished ? duration : min(position, duration > 0 ? duration : position),
-            duration: duration,
-            isFinished: finished,
-            updatedAt: updatedAt
-        )
-    }
-}
-
 /// 一本书和它的章节,扫描与进度换算都用它。
 public struct TingReaderCatalogBook: Sendable, Equatable {
     public let book: TingReaderBook
@@ -310,58 +246,6 @@ public struct TingReaderCatalogBook: Sendable, Equatable {
 
     private static func hash(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-/// 一份书单。服务端已经按书单顺序把书展开好了(系列会展开成系列里的书)。
-public struct TingReaderPlaylist: Sendable, Equatable {
-    public let id: String
-    public let title: String
-    public let bookIDs: [String]
-
-    public init(id: String, title: String, bookIDs: [String]) {
-        self.id = id
-        self.title = title
-        self.bookIDs = bookIDs
-    }
-
-    public init?(json: [String: Any]) {
-        guard let id = trString(json["id"]) else { return nil }
-        self.id = id
-        self.title = trString(json["title"]) ?? ""
-        var seen = Set<String>()
-        let ids = (json["book_ids"] as? [Any])?.compactMap { trString($0) }
-            ?? (json["books"] as? [[String: Any]])?.compactMap { trString($0["id"]) }
-            ?? []
-        self.bookIDs = ids.filter { seen.insert($0).inserted }
-    }
-}
-
-/// 公开的 `/api/stats`:全服务器的书数、章节数、总时长与最近一次扫描时间。
-/// 不分账号,只拿来判断服务器上的内容有没有变。
-public struct TingReaderCatalogStats: Sendable, Equatable {
-    public let totalBooks: Int
-    public let totalChapters: Int
-    public let totalDuration: Int64
-    public let lastScanAt: Date?
-
-    public init(totalBooks: Int, totalChapters: Int, totalDuration: Int64, lastScanAt: Date?) {
-        self.totalBooks = totalBooks
-        self.totalChapters = totalChapters
-        self.totalDuration = totalDuration
-        self.lastScanAt = lastScanAt
-    }
-
-    public init?(json: [String: Any]) {
-        guard let books = trInt(json["total_books"]), let chapters = trInt(json["total_chapters"]) else { return nil }
-        self.totalBooks = books
-        self.totalChapters = chapters
-        self.totalDuration = trInt64(json["total_duration"]) ?? 0
-        self.lastScanAt = trDate(json["last_scan_time"])
-    }
-
-    public var contentRevision: String {
-        "\(totalBooks):\(totalChapters):\(totalDuration)"
     }
 }
 
@@ -478,32 +362,72 @@ public actor TingReaderServiceClient {
             .compactMap(TingReaderBook.init(json:))
     }
 
+    public static func isInaccessibleBookStatus(_ status: Int) -> Bool {
+        status == 404 || status == 403
+    }
+
     public func book(id: String) async throws -> TingReaderBook? {
         do {
             let payload = try await authorizedJSON(path: "/api/books/\(TingReaderAPIProtocol.encodedPathComponent(id))")
             guard let dictionary = payload as? [String: Any] else { return nil }
             return TingReaderBook(json: dictionary)
-        } catch TingReaderServiceError.badServerResponse(404) {
+        } catch TingReaderServiceError.badServerResponse(let status) where Self.isInaccessibleBookStatus(status) {
             return nil
         }
     }
 
-    /// 一本书的全部章节(不带分页参数时服务端回整个数组),附当前账号每章的位置。系统附带文件不算章节。
-    public func chapters(bookID: String) async throws -> [TingReaderChapter] {
-        let payload = try await authorizedJSON(
-            path: "/api/books/\(TingReaderAPIProtocol.encodedPathComponent(bookID))/chapters"
-        )
-        return try Self.list(payload, key: "chapters")
-            .compactMap(TingReaderChapter.init(json:))
-            .filter { !$0.isSystemSidecar }
+    /// 一本书的全部章节(附当前账号每章的位置),系统附带文件不算章节。
+    /// 普通存储库一次取全;在线书源(`library_type == "source"`)在服务端按页懒加载,用 100 章页长拉齐并兼容旧版裸数组响应。
+    public func chapters(bookID: String, libraryType: String? = nil) async throws -> [TingReaderChapter] {
+        let path = "/api/books/\(TingReaderAPIProtocol.encodedPathComponent(bookID))/chapters"
+        guard TingReaderAPIProtocol.isSourceBook(bookID: bookID, libraryType: libraryType) else {
+            return try Self.list(try await authorizedJSON(path: path), key: "chapters")
+                .compactMap(TingReaderChapter.init(json:))
+                .filter { !$0.isSystemSidecar }
+        }
+        return try await pagedChapters(path: path)
     }
 
-    /// 书和章节一起取;书已经不在了是 nil。
+    private func pagedChapters(path: String) async throws -> [TingReaderChapter] {
+        let pageSize = TingReaderAPIProtocol.sourceChapterPageSize
+        var offset = 0
+        var seenIDs = Set<String>()
+        var collected: [TingReaderChapter] = []
+        for _ in 0..<TingReaderAPIProtocol.maxSourceChapterPages {
+            let payload = try await authorizedJSON(
+                path: path,
+                queryItems: TingReaderAPIProtocol.chapterPageQueryItems(offset: offset, limit: pageSize)
+            )
+            guard let page = TingReaderAPIProtocol.parseChapterPage(payload) else {
+                throw TingReaderServiceError.invalidResponse(PMString("error.catalog.responseNotJSON"))
+            }
+            if !page.isPagedObject {
+                return page.rawChapters.compactMap(TingReaderChapter.init(json:)).filter { !$0.isSystemSidecar }
+            }
+            if page.rawChapters.isEmpty { break }
+            if let actualOffset = page.offset, actualOffset < offset { break }
+            var addedNew = false
+            for raw in page.rawChapters {
+                guard let chapter = TingReaderChapter(json: raw) else { continue }
+                if seenIDs.insert(chapter.id).inserted {
+                    addedNew = true
+                    if !chapter.isSystemSidecar { collected.append(chapter) }
+                }
+            }
+            if !addedNew { break }
+            offset += page.rawChapters.count
+            if let total = page.total, offset >= total { break }
+            if page.total == nil, page.rawChapters.count < pageSize { break }
+        }
+        return collected
+    }
+
+    /// 书和章节一起取;书已经不在了或账号无权查看时是 nil。
     public func catalogBook(id: String) async throws -> TingReaderCatalogBook? {
         guard let book = try await book(id: id) else { return nil }
         do {
-            return TingReaderCatalogBook(book: book, chapters: try await chapters(bookID: id))
-        } catch TingReaderServiceError.badServerResponse(404) {
+            return TingReaderCatalogBook(book: book, chapters: try await chapters(bookID: id, libraryType: book.libraryType))
+        } catch TingReaderServiceError.badServerResponse(let status) where Self.isInaccessibleBookStatus(status) {
             return nil
         }
     }
@@ -563,15 +487,23 @@ public actor TingReaderServiceClient {
         if offset < 0 {
             rangeValue = "bytes=-\(length)"
         } else {
-            guard let exclusiveEnd = SafeByteRange.exclusiveEnd(offset: offset, length: length) else {
-                return Data()
-            }
+            guard let exclusiveEnd = SafeByteRange.exclusiveEnd(offset: offset, length: length) else { return Data() }
             rangeValue = "bytes=\(offset)-\(exclusiveEnd - 1)"
         }
         let path = TingReaderAPIProtocol.streamPath(chapterID: reference.chapterID)
+        do {
+            return try await fetchRangeOnce(path: path, rangeValue: rangeValue, offset: offset, length: length, proxy: false)
+        } catch {
+            guard Self.shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
+            return try await fetchRangeOnce(path: path, rangeValue: rangeValue, offset: offset, length: length, proxy: true)
+        }
+    }
+
+    private func fetchRangeOnce(path: String, rangeValue: String, offset: Int64, length: Int64, proxy: Bool) async throws -> Data {
         for attempt in 0...1 {
             let request = try await authenticatedRequest(
                 path: path,
+                queryItems: TingReaderAPIProtocol.streamQueryItems(proxy: proxy),
                 headers: ["Range": rangeValue, "Accept-Encoding": "identity", "Accept": "*/*"]
             )
             let (data, response) = try await transport.data(for: request)
@@ -583,15 +515,11 @@ public actor TingReaderServiceClient {
                 throw TingReaderServiceError.authenticationFailed
             }
             if http.statusCode == 200 { throw TingReaderServiceError.rangeNotSupported }
-            guard http.statusCode == 206 else {
-                throw TingReaderServiceError.badServerResponse(http.statusCode)
-            }
+            guard http.statusCode == 206 else { throw TingReaderServiceError.badServerResponse(http.statusCode) }
             guard HTTPByteRangeResponsePolicy.validatedTotalLength(
                 contentRange: http.value(forHTTPHeaderField: "Content-Range"),
                 contentLength: http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init),
-                bodyLength: data.count,
-                requestedOffset: offset,
-                requestedLength: length
+                bodyLength: data.count, requestedOffset: offset, requestedLength: length
             ) != nil else {
                 throw TingReaderServiceError.invalidResponse(PMString("error.catalog.invalidRangeResponse"))
             }
@@ -600,13 +528,36 @@ public actor TingReaderServiceClient {
         throw TingReaderServiceError.authenticationFailed
     }
 
+    private static func shouldRetryViaServerProxy(after error: Error, bookID: String) -> Bool {
+        if error is CancellationError { return false }
+        if let urlError = error as? URLError { return urlError.code != .cancelled }
+        guard let serviceError = error as? TingReaderServiceError else { return false }
+        switch serviceError {
+        case .badServerResponse(let status):
+            if status == 502 || status == 503 || status == 504 { return true }
+            return status != 404 && TingReaderAPIProtocol.isSourceBook(bookID: bookID, libraryType: nil)
+        default:
+            return false
+        }
+    }
+
     /// 一章音频的字节数。目录里没有,离线下载前用 HEAD 问一次;服务端不报长度时为 nil。
     public func contentLength(trackPath: String) async throws -> Int64? {
         guard let reference = TingReaderAPIProtocol.trackReference(from: trackPath) else { return nil }
         let path = TingReaderAPIProtocol.streamPath(chapterID: reference.chapterID)
+        do {
+            return try await contentLengthOnce(path: path, proxy: false)
+        } catch {
+            guard Self.shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
+            return try await contentLengthOnce(path: path, proxy: true)
+        }
+    }
+
+    private func contentLengthOnce(path: String, proxy: Bool) async throws -> Int64? {
         for attempt in 0...1 {
             var request = try await authenticatedRequest(
                 path: path,
+                queryItems: TingReaderAPIProtocol.streamQueryItems(proxy: proxy),
                 headers: ["Accept-Encoding": "identity", "Accept": "*/*"]
             )
             request.httpMethod = "HEAD"
@@ -618,9 +569,7 @@ public actor TingReaderServiceClient {
                 if attempt == 0, try await recoverSession(after: request) { continue }
                 throw TingReaderServiceError.authenticationFailed
             }
-            guard (200...299).contains(http.statusCode) else {
-                throw TingReaderServiceError.badServerResponse(http.statusCode)
-            }
+            guard (200...299).contains(http.statusCode) else { throw TingReaderServiceError.badServerResponse(http.statusCode) }
             return http.value(forHTTPHeaderField: "Content-Length")
                 .flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
                 .flatMap { $0 > 0 ? $0 : nil }
@@ -634,7 +583,11 @@ public actor TingReaderServiceClient {
         }
         let path = TingReaderAPIProtocol.streamPath(chapterID: reference.chapterID)
         for attempt in 0...1 {
-            let request = try await authenticatedRequest(path: path, headers: ["Accept": "*/*"])
+            let request = try await authenticatedRequest(
+                path: path,
+                queryItems: TingReaderAPIProtocol.streamQueryItems(download: true),
+                headers: ["Accept": "*/*"]
+            )
             let (temporaryURL, response) = try await transport.download(for: request)
             guard let http = response as? HTTPURLResponse else {
                 try? FileManager.default.removeItem(at: temporaryURL)
@@ -655,14 +608,14 @@ public actor TingReaderServiceClient {
     }
 
     /// 给 Apple TV 的直连地址与播放头,先用两字节 Range 探一下这章真的能取。
-    /// 服务端对这章回整份文件时照样能播,只是拖动进度要等它读到那里。
+    /// 播放地址带 `proxy=true`:普通存储库与旧版服务器会忽略它,在线书源则强制由服务端代取,避免 `AVURLAsset` 跨域重定向泄露 Bearer 头。
     public func resolvedStream(trackPath: String) async throws -> ResolvedStream {
         do {
             _ = try await fetchRange(trackPath: trackPath, offset: 0, length: 2)
         } catch TingReaderServiceError.rangeNotSupported {}
         guard let baseURL,
               let reference = TingReaderAPIProtocol.trackReference(from: trackPath),
-              let url = TingReaderAPIProtocol.streamURL(serverBaseURL: baseURL, chapterID: reference.chapterID),
+              let url = TingReaderAPIProtocol.streamURL(serverBaseURL: baseURL, chapterID: reference.chapterID, proxy: true),
               let token else {
             throw TingReaderServiceError.invalidURL
         }
@@ -670,9 +623,7 @@ public actor TingReaderServiceClient {
     }
 
     public func coverData(reference: String, maximumBytes: Int) async throws -> Data? {
-        guard let cover = TingReaderAPIProtocol.coverReference(from: reference), maximumBytes > 0 else {
-            return nil
-        }
+        guard let cover = TingReaderAPIProtocol.coverReference(from: reference), maximumBytes > 0 else { return nil }
         for attempt in 0...1 {
             let request = try await authenticatedRequest(
                 path: "/api/proxy/cover",
@@ -687,8 +638,8 @@ public actor TingReaderServiceClient {
                 if attempt == 0, try await recoverSession(after: request) { continue }
                 throw TingReaderServiceError.authenticationFailed
             }
-            // 封面文件没了、外链失效:当没有封面,交给刮削。
-            if http.statusCode == 404 || http.statusCode == 502 { return nil }
+            // 封面文件没了、无权读取或外链失效:当没有封面,交给刮削。
+            if http.statusCode == 403 || http.statusCode == 404 || http.statusCode == 502 { return nil }
             guard (200...299).contains(http.statusCode) else {
                 throw TingReaderServiceError.badServerResponse(http.statusCode)
             }
@@ -885,7 +836,7 @@ public enum TingReaderCatalogWalk {
     public static let chapterFetchConcurrency = 4
 
     /// 逐本取章节,每本取到就交给 `body`(按完成先后,不保证书目顺序)。
-    /// 走查途中被删掉的书(章节接口 404)跳过。
+    /// 走查途中被删掉或账号无权查看的书(章节接口 404 / 403)跳过。
     public static func forEachBook(
         _ books: [TingReaderBook],
         client: TingReaderServiceClient,
@@ -897,9 +848,12 @@ public enum TingReaderCatalogWalk {
         let fetch: @Sendable (TingReaderBook) async throws -> TingReaderCatalogBook? = { book in
             do {
                 // 一本书一次请求，几百本里断一次就得整轮重来：先隔一会儿再问，次数有限。
-                let chapters = try await ScanRequestRetryPolicy.asking { try await client.chapters(bookID: book.id) }
+                let chapters = try await ScanRequestRetryPolicy.asking {
+                    try await client.chapters(bookID: book.id, libraryType: book.libraryType)
+                }
                 return TingReaderCatalogBook(book: book, chapters: chapters)
-            } catch TingReaderServiceError.badServerResponse(404) {
+            } catch TingReaderServiceError.badServerResponse(let status)
+                where TingReaderServiceClient.isInaccessibleBookStatus(status) {
                 return nil
             }
         }
@@ -918,67 +872,4 @@ public enum TingReaderCatalogWalk {
             }
         }
     }
-}
-
-// MARK: - JSON helpers
-
-private func trString(_ value: Any?) -> String? {
-    if let string = value as? String {
-        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-    if let number = value as? NSNumber { return number.stringValue }
-    return nil
-}
-
-private func trInt(_ value: Any?) -> Int? {
-    if let int = value as? Int { return int }
-    if let number = value as? NSNumber { return number.intValue }
-    if let string = value as? String { return Int(string.trimmingCharacters(in: .whitespaces)) }
-    return nil
-}
-
-private func trInt64(_ value: Any?) -> Int64? {
-    if let int = value as? Int64 { return int }
-    if let number = value as? NSNumber { return number.int64Value }
-    if let string = value as? String { return Int64(string.trimmingCharacters(in: .whitespaces)) }
-    return nil
-}
-
-private func trDouble(_ value: Any?) -> Double? {
-    if let double = value as? Double, double.isFinite { return double }
-    if let number = value as? NSNumber, number.doubleValue.isFinite { return number.doubleValue }
-    if let string = value as? String, let double = Double(string.trimmingCharacters(in: .whitespaces)), double.isFinite {
-        return double
-    }
-    return nil
-}
-
-/// 服务端的时间是 RFC 3339(进度带纳秒,`2026-10-09T12:34:56.123456789+00:00`);
-/// 老数据还有 SQLite 的 `2026-10-09 12:34:56`(UTC)。小数秒截到毫秒再交给 ISO 8601 解析。
-func tingReaderDate(_ text: String) -> Date? {
-    var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard value.count >= 19 else { return nil }
-    if value.count == 19, value[value.index(value.startIndex, offsetBy: 10)] == " " {
-        value.replaceSubrange(value.index(value.startIndex, offsetBy: 10)...value.index(value.startIndex, offsetBy: 10), with: "T")
-        value += "Z"
-    }
-    var hasFraction = false
-    if let timeMarker = value.firstIndex(of: "T"),
-       let dot = value[timeMarker...].firstIndex(of: ".") {
-        let digitsStart = value.index(after: dot)
-        let digitsEnd = value[digitsStart...].firstIndex { !$0.isNumber } ?? value.endIndex
-        let digits = String(value[digitsStart..<digitsEnd].prefix(3))
-        let millis = digits.padding(toLength: 3, withPad: "0", startingAt: 0)
-        value.replaceSubrange(dot..<digitsEnd, with: ".\(millis)")
-        hasFraction = true
-    }
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = hasFraction ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
-    return formatter.date(from: value)
-}
-
-private func trDate(_ value: Any?) -> Date? {
-    guard let text = value as? String else { return nil }
-    return tingReaderDate(text)
 }

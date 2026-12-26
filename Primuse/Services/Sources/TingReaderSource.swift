@@ -415,7 +415,8 @@ extension TingReaderSource: ServerListeningProgressConnector, TingReaderProgress
             } else {
                 do {
                     chapters = try await client.chapters(bookID: bookID)
-                } catch TingReaderServiceError.badServerResponse(404) {
+                } catch TingReaderServiceError.badServerResponse(let status)
+                    where TingReaderServiceClient.isInaccessibleBookStatus(status) {
                     continue
                 }
             }
@@ -445,7 +446,8 @@ extension TingReaderSource: ServerListeningProgressConnector, TingReaderProgress
         let chapters: [TingReaderChapter]
         do {
             chapters = try await client.chapters(bookID: reference.bookID)
-        } catch TingReaderServiceError.badServerResponse(404) {
+        } catch TingReaderServiceError.badServerResponse(let status)
+            where TingReaderServiceClient.isInaccessibleBookStatus(status) {
             return []
         }
         chapterSnapshots[reference.bookID] = (Date(), chapters)
@@ -513,7 +515,8 @@ extension TingReaderSource: ServerPlaylistConnector {
                     } else {
                         do {
                             chapters = try await client.chapters(bookID: bookID)
-                        } catch TingReaderServiceError.badServerResponse(404) {
+                        } catch TingReaderServiceError.badServerResponse(let status)
+                            where TingReaderServiceClient.isInaccessibleBookStatus(status) {
                             chapters = []
                         }
                         chaptersByBook[bookID] = chapters
@@ -590,7 +593,12 @@ extension TingReaderSource: ServerSongPathProvidingConnector {
            Date().timeIntervalSince(snapshot.fetchedAt) < Self.chapterSnapshotLifetime {
             chapters = snapshot.chapters
         } else {
-            chapters = try await client.chapters(bookID: reference.bookID)
+            do {
+                chapters = try await client.chapters(bookID: reference.bookID)
+            } catch TingReaderServiceError.badServerResponse(let status)
+                where TingReaderServiceClient.isInaccessibleBookStatus(status) {
+                return nil
+            }
             chapterSnapshots[reference.bookID] = (Date(), chapters)
         }
         return SongPathPresentationPolicy.providerPath(chapters.first { $0.id == reference.chapterID }?.path)
