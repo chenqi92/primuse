@@ -13,6 +13,7 @@ struct TVLibraryInsightBlock: View {
     let details: () -> LibraryInsightSubject
     /// 摘录用掉所在栏剩下的高度(专辑页左栏);否则固定四行。
     var fillsHeight = false
+    var isOccluded = false
 
     @State private var showsReader = false
     @State private var showsEditor = false
@@ -246,6 +247,7 @@ struct TVLibraryInsightBlock: View {
                 TVInsightScrollingExcerpt(
                     text: insight.summary,
                     maxLines: fillsHeight ? nil : 4,
+                    isPaused: isOccluded || showsReader || showsEditor || builtInConsent != nil,
                     overflows: $summaryOverflows
                 )
             }
@@ -339,9 +341,11 @@ private struct TVInsightScrollingExcerpt: View {
     let text: String
     /// nil:窗口有多高显示多少行。
     let maxLines: Int?
+    var isPaused = false
     @Binding var overflows: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var windowHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
     @State private var offset: CGFloat = 0
@@ -362,7 +366,14 @@ private struct TVInsightScrollingExcerpt: View {
     }
 
     private var overflow: CGFloat { max(0, (fullHeight - windowHeight).rounded()) }
-    private var scrolls: Bool { overflow > 1 && !reduceMotion }
+    private var scrolls: Bool {
+        TVAnimationActivityPolicy.shouldAnimate(
+            isEnabled: overflow > 1,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            isOccluded: isPaused || TVPlayerPresentationCenter.shared.isPresented
+        )
+    }
 
     var body: some View {
         // 限四行的这一份定出窗口大小;要滚时它让位给上面那份全文。

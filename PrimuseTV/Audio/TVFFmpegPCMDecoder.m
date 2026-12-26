@@ -298,12 +298,29 @@ static BOOL TVFFmpegPCMFormatsMatch(AVAudioFormat *lhs, AVAudioFormat *rhs) {
     }
 }
 
++ (nullable AVAudioConverter *)makeConverterFromFormat:(AVAudioFormat *)inputFormat
+                                              toFormat:(AVAudioFormat *)outputFormat
+                                                 error:(NSError **)error {
+    AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:inputFormat toFormat:outputFormat];
+    if (!converter) {
+        if (error) {
+            *error = TVFFmpegPCMDecoderMakeError(TVFFmpegPCMDecoderErrorConversion,
+                                                 @"Unable to convert the decoded audio");
+        }
+        return nil;
+    }
+    if (inputFormat.channelCount > outputFormat.channelCount) {
+        converter.downmix = YES;
+    }
+    return converter;
+}
+
 - (nullable AVAudioPCMBuffer *)convertBuffer:(AVAudioPCMBuffer *)input error:(NSError **)error {
     if (!_converter || ![_converter.inputFormat isEqual:input.format]) {
-        _converter = [[AVAudioConverter alloc] initFromFormat:input.format toFormat:_processingFormat];
+        _converter = [TVFFmpegPCMDecoder makeConverterFromFormat:input.format
+                                                        toFormat:_processingFormat
+                                                           error:error];
         if (!_converter) {
-            if (error) *error = TVFFmpegPCMDecoderMakeError(TVFFmpegPCMDecoderErrorConversion,
-                                                            @"Unable to convert the decoded audio");
             return nil;
         }
     }

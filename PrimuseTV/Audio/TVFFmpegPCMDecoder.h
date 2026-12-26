@@ -15,6 +15,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, nullable) NSString *audioVividLayout;
 @property(nonatomic, readonly) BOOL decodesDTS;
 
+/// Creates an `AVAudioConverter` configured for `inputFormat` → `outputFormat`,
+/// enabling downmix whenever `inputFormat.channelCount > outputFormat.channelCount`.
++ (nullable AVAudioConverter *)makeConverterFromFormat:(AVAudioFormat *)inputFormat
+                                              toFormat:(AVAudioFormat *)outputFormat
+                                                 error:(NSError **)error;
+
 /// Opens `url` (a complete local file) and decodes the first frame, so a file
 /// FFmpeg cannot play fails here rather than inside the player.
 - (nullable instancetype)initWithURL:(NSURL *)url

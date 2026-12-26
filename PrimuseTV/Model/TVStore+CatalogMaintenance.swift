@@ -120,38 +120,123 @@ extension TVStore {
         for entry in retained where outside(entry.song.filePath) { kept.insert(entry.song.id) }
         let stale = retained.contains { !kept.contains($0.song.id) }
         let collectionOnly = tracked.subtracting(kept)
+        let previous = (try? Data(contentsOf: evidenceURL)).flatMap {
+            try? JSONDecoder().decode(ScanDeletionEvidence.self, from: $0)
+        }
+        let matchingPrevious: ScanDeletionEvidence? = previous.flatMap {
+            guard $0.connectionIdentity == connection else { return nil }
+            return folders == nil ? ($0.roots == roots ? $0 : nil) : $0
+        }
+        let carried = matchingPrevious?.missingCounts ?? [:]
         var count = 0
+        var outsideCarried: [String: Int] = [:]
         var missing = Set<String>()
         try catalog.forEachSongIdentity(.source(sourceID)) { _, id, path in
             try Task.checkCancellation()
             if collectionOnly.contains(id) || outside(path) {
                 kept.insert(id)
+                if folders != nil, let prior = carried[id] {
+                    outsideCarried[id] = prior
+                }
             } else {
                 count += 1
                 if !kept.contains(id) { missing.insert(id) }
             }
             return true
         }
-        guard folders == nil else { return (kept, missing.count, stale, [], nil, nil) }
-        let previous = (try? Data(contentsOf: evidenceURL)).flatMap {
-            try? JSONDecoder().decode(ScanDeletionEvidence.self, from: $0)
-        }
-        let carried = previous.flatMap {
-            $0.connectionIdentity == connection && $0.roots == roots ? $0.missingCounts : nil
-        } ?? [:]
+        // Single-folder/incremental rescans against a transiently empty listing require
+        // confirmation before wiping all tracks in that folder (parity with 3a28171a3).
+        let emptyScopedFolderFloor = 4
+        let authority: CatalogDeletionAuthority =
+            (folders != nil && listed.isEmpty && count >= emptyScopedFolderFloor)
+                ? .confirmationRequired
+                : .authoritative
         let plan = ServerCatalogDeletionConfirmationPolicy.plan(
             missing: missing, existingCount: count, previousMissingCounts: carried,
-            previousEvidenceRevision: nil, currentRevision: nil, authority: .authoritative, removalMode: mode
+            previousEvidenceRevision: nil, currentRevision: nil, authority: authority, removalMode: mode
         )
         kept.formUnion(plan.pendingSongIDs)
-        let hold = plan.hasPendingConfirmations ? TVCatalogDeletionHold(
-            songCount: plan.pendingSongIDs.count,
-            remainingScans: ServerCatalogDeletionConfirmationPolicy.remainingMassDisappearanceWitnesses(
-                unresolvedSongIDs: Array(plan.pendingSongIDs), missingCounts: plan.missingCounts
+        let hold: TVCatalogDeletionHold?
+        if plan.hasPendingConfirmations {
+            let witnessBar = ServerCatalogDeletionConfirmationPolicy.requiredWitnesses(
+                for: authority,
+                isMassDisappearance: plan.isMassDisappearance,
+                removalMode: mode
+            ) ?? ServerCatalogDeletionConfirmationPolicy.massDisappearanceWitnessCount
+            let witnessed = plan.pendingSongIDs.compactMap { plan.missingCounts[$0] }.max() ?? 1
+            hold = TVCatalogDeletionHold(
+                songCount: plan.pendingSongIDs.count,
+                remainingScans: max(1, witnessBar - witnessed)
             )
-        ) : nil
-        let evidence = ScanDeletionEvidence(connectionIdentity: connection, roots: roots, missingCounts: plan.missingCounts)
-        return (kept, missing.count - plan.pendingSongIDs.count, stale, collectionOnly, evidence, hold)
+        } else {
+            hold = nil
+        }
+        let pendingMissingCounts = plan.missingCounts.filter { plan.pendingSongIDs.contains($0.key) }
+        let mergedCounts = folders == nil
+            ? pendingMissingCounts
+            : outsideCarried.merging(pendingMissingCounts) { _, updated in updated }
+        let savedRoots: [String] = if folders == nil {
+            roots
+        } else if let previousRoots = matchingPrevious?.roots, !Set(previousRoots).isSubset(of: Set(roots)) {
+            previousRoots
+        } else {
+            roots
+        }
+        let evidence = ScanDeletionEvidence(
+            connectionIdentity: connection,
+            roots: savedRoots,
+            missingCounts: mergedCounts
+        )
+        return (
+            kept,
+            missing.count - plan.pendingSongIDs.count,
+            stale,
+            folders == nil ? collectionOnly : [],
+            evidence,
+            hold
+        )
+    }
+
+    nonisolated static func scanEvidenceRoots(
+        isCompleteListing: Bool,
+        folder: String?,
+        mode: TVScanMode,
+        previousScannedDirectories: [String],
+        scannedDirectories: [String],
+        sourceType: MusicSourceType,
+        normalizedRoots: [String]
+    ) -> [String] {
+        if isCompleteListing { return normalizedRoots }
+        if folder != nil {
+            guard !previousScannedDirectories.isEmpty else { return normalizedRoots }
+            return TVScanPipelinePolicy.normalizedScanRoots(previousScannedDirectories)
+        }
+        let saved = mode.savedDirectories(
+            previous: previousScannedDirectories,
+            scanned: scannedDirectories,
+            sourceType: sourceType
+        )
+        guard !saved.isEmpty else { return normalizedRoots }
+        return TVScanPipelinePolicy.normalizedScanRoots(saved)
+    }
+
+    nonisolated static func shouldApplyScanDeletionHold(
+        folders: [String]?,
+        hold: TVCatalogDeletionHold?,
+        evidence: ScanDeletionEvidence
+    ) -> Bool {
+        folders == nil || hold != nil || evidence.missingCounts.isEmpty
+    }
+
+    /// 源页上给不给「服务端删掉的歌」这个选择:和手机一样,只有删歌走证词模型的服务器源。
+    func supportsCatalogRemovalModeChoice(sourceID: String) -> Bool {
+        sourcesStore.source(id: sourceID)?.type.holdsServerDeletionsForConfirmation == true
+    }
+
+    /// 完整扫描里服务端少了的歌怎么处理。没给选择的源照旧先留着、凑够几次扫描再删。
+    func catalogRemovalMode(for sourceID: String) -> ServerCatalogRemovalMode {
+        guard supportsCatalogRemovalModeChoice(sourceID: sourceID) else { return .confirmFirst }
+        return immediateCatalogRemovalSourceIDs.contains(sourceID) ? .immediate : .confirmFirst
     }
 
     /// 装手机或 iCloud 快照前读电视本机扫过的歌(随新快照留下)。读不全就 nil,这次别装:漏读的歌会随整库替换从目录删掉,

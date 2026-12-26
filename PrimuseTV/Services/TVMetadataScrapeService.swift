@@ -1017,7 +1017,7 @@ extension TVStore {
             duration: nowPlaying.duration
         )
         if let lyrics, !lyrics.isEmpty {
-            let presentation = TVLyricsTranslationController.presentation(lyrics)
+            let presentation = TVLyricsTranslationController.presentation(lyrics, songID: song.id)
             applyLyrics(
                 TVPlaybackCoordinator.toTVLyrics(
                     presentation.lines,
@@ -1026,7 +1026,7 @@ extension TVStore {
                 forSongID: song.id
             )
             TVLyricsTranslationController.shared.lyricsDidLoad(lyrics, forSongID: song.id, store: self, presentation: presentation)
-            TVLyricsRomanizationController.shared.lyricsDidLoad(lyrics, forSongID: song.id)
+            TVLyricsRomanizationController.shared.lyricsDidLoad(presentation.lines, forSongID: song.id)
         }
     }
 }

@@ -34,5 +34,27 @@ enum TVRemoteFailureText {
         }
         return nil
     }
+
+    /// Whether the error represents explicit user refusal of authentication or
+    /// cleartext HTTP consent (`URLError.Code.userAuthenticationRequired` /
+    /// `.userCancelledAuthentication`), unwrapping AVFoundation's underlying error chain.
+    static func isUserAuthenticationRefusal(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain,
+           nsError.code == NSURLErrorUserAuthenticationRequired
+            || nsError.code == NSURLErrorUserCancelledAuthentication {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error,
+           isUserAuthenticationRefusal(underlying) {
+            return true
+        }
+        if let multiple = nsError.userInfo[NSMultipleUnderlyingErrorsKey] as? [Error],
+           multiple.contains(where: isUserAuthenticationRefusal) {
+            return true
+        }
+        return false
+    }
 }
 #endif

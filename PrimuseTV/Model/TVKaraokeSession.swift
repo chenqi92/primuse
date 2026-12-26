@@ -740,6 +740,9 @@ extension TVKaraokeSession {
                                 inOwnLine: KaraokeVocalAssistPolicy.isOwnLine(windows: windows, part: part, at: sungTime),
                                 sung: note, reference: reference)
         }
+        if let last = pitchHistory.last, sungTime < last.time - 0.5 {
+            pitchHistory.removeAll(keepingCapacity: true)
+        }
         pitchHistory.append(PitchPoint(time: sungTime, reference: reference, sung: note))
         let cutoff = sungTime - Self.pitchHistoryDuration
         if let first = pitchHistory.firstIndex(where: { $0.time >= cutoff }), first > 0 {

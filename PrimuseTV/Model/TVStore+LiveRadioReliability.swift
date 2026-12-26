@@ -74,7 +74,9 @@ extension TVStore {
                     for: error,
                     station: station
                 )
-                self.scheduleRadioReconnect()
+                if !TVRemoteFailureText.isUserAuthenticationRefusal(error) {
+                    self.scheduleRadioReconnect()
+                }
             }
         }
         return true

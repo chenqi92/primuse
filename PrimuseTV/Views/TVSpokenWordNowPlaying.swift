@@ -412,6 +412,7 @@ struct TVSpokenWordContentsColumn: View {
 private struct TVSpokenWordChoicePanel<Content: View>: View {
     let title: String
     var footnote: String?
+    var onExit: (() -> Void)? = nil
     @ViewBuilder var content: () -> Content
     @Environment(TVStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -440,7 +441,9 @@ private struct TVSpokenWordChoicePanel<Content: View>: View {
             .frame(width: 720, alignment: .leading)
             .tvPanel(radius: 24)
         }
-        .onExitCommand { dismiss() }
+        .onExitCommand {
+            if let onExit { onExit() } else { dismiss() }
+        }
     }
 }
 
@@ -471,6 +474,7 @@ private struct TVSpokenWordChoiceRow: View {
 struct TVSpokenWordIntroOutroPicker: View {
     let bookID: String
     let song: Song
+    @Environment(\.dismiss) private var dismiss
     @State private var choosingIntro: Bool?
 
     private var preferences: SpokenWordIntroOutroPreferences { .shared }
@@ -482,7 +486,16 @@ struct TVSpokenWordIntroOutroPicker: View {
     }
 
     var body: some View {
-        TVSpokenWordChoicePanel(title: String(localized: "spoken_word_skip_title")) {
+        TVSpokenWordChoicePanel(
+            title: String(localized: "spoken_word_skip_title"),
+            onExit: {
+                if choosingIntro != nil {
+                    choosingIntro = nil
+                } else {
+                    dismiss()
+                }
+            }
+        ) {
             if let intro = choosingIntro {
                 let current = intro ? settings.introSeconds : settings.outroSeconds
                 Text(intro ? "podcast_skip_intro" : "podcast_skip_outro")

@@ -77,6 +77,19 @@ extension TVKaraokeMicServer {
         }
     }
 
+    func restartIfNeeded() {
+        switch state {
+        case .idle, .failed:
+            if listener != nil {
+                listener?.cancel()
+                listener = nil
+            }
+            start()
+        case .listening, .connected:
+            break
+        }
+    }
+
     func stop() {
         disconnectLiveVoice()
         for other in pending + uploads { other.cancel() }
@@ -145,6 +158,8 @@ extension TVKaraokeMicServer {
         switch update {
         case .ready:
             guard let port = listener?.port?.rawValue, let host = TVConfigServer.localIPv4() else {
+                listener?.cancel()
+                listener = nil
                 state = .failed
                 return
             }
@@ -154,6 +169,9 @@ extension TVKaraokeMicServer {
             listener?.cancel()
             listener = nil
             state = .failed
+        case .cancelled:
+            listener = nil
+            if state != .idle { state = .failed }
         default:
             break
         }

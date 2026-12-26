@@ -495,17 +495,25 @@ struct TVAlbumWall: View {
     }
 }
 
-private struct TVPagedAlbumWall: View {
+struct TVPagedAlbumWall: View {
     @Environment(TVStore.self) private var store
     @Environment(\.tvUsesSystemSidebar) private var usesSystemSidebar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
     let wall: TVAlbumWall
     let plan: TVAlbumPagePlan
+    enum PageArrow: Hashable { case previous, next }
+
+    static func upNavigationTargetArrow(page: Int, pageCount: Int, hasSections: Bool) -> PageArrow? {
+        guard !hasSections, pageCount > 1 else { return nil }
+        return page > 0 ? .previous : .next
+    }
+
     @State private var anchor: Int?
     @State private var activeBucket: String?
     @State private var requestedFocus: String?
     @FocusState private var focusedBucket: String?
+    @FocusState private var focusedArrow: PageArrow?
 
     var body: some View {
         let position = anchor ?? wall.rememberedIndex ?? 0
@@ -626,6 +634,12 @@ private struct TVPagedAlbumWall: View {
                 wall.focus.wrappedValue = "album:" + wall.layout.items[index - plan.columns].id
             } else if let bucket = section(at: index) {
                 focusedBucket = bucket
+            } else if let arrow = Self.upNavigationTargetArrow(
+                page: plan.page(containing: index),
+                pageCount: plan.pageCount,
+                hasSections: !wall.layout.sections.isEmpty
+            ) {
+                focusedArrow = arrow
             }
         case .down:
             if offset + plan.columns < plan.capacity, index + plan.columns < plan.count {
@@ -671,6 +685,7 @@ private struct TVPagedAlbumWall: View {
                 arrow(page: page, next: true)
             }
         }
+        .focusSection()
     }
 
     private func arrow(page: Int, next: Bool) -> some View {
@@ -684,6 +699,7 @@ private struct TVPagedAlbumWall: View {
                 .frame(width: 46, height: 42)
                 .background(focused ? TVColor.focusFill : TVColor.surface, in: Capsule())
         }
+        .focused($focusedArrow, equals: next ? .next : .previous)
         .disabled(destination.isEmpty)
         .opacity(destination.isEmpty ? 0.28 : 1)
         .accessibilityIdentifier(next ? "tv.library.nextPage" : "tv.library.previousPage")

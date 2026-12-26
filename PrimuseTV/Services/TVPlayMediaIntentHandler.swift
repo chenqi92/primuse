@@ -2,42 +2,6 @@
 @preconcurrency import Intents
 import PrimuseKit
 
-enum TVSiriAuthorizationRuntime {
-    /// Unsigned simulator builds lack the Siri entitlement, and
-    /// `INPreferences` raises an Objective-C exception without it.
-    static var status: INSiriAuthorizationStatus {
-        #if targetEnvironment(simulator)
-        .restricted
-        #else
-        INPreferences.siriAuthorizationStatus()
-        #endif
-    }
-
-    static var isAuthorized: Bool { status == .authorized }
-
-    static func request(_ completion: @escaping @MainActor (INSiriAuthorizationStatus) -> Void) {
-        #if targetEnvironment(simulator)
-        Task { @MainActor in completion(.restricted) }
-        #else
-        INPreferences.requestSiriAuthorization { status in
-            Task { @MainActor in completion(status) }
-        }
-        #endif
-    }
-
-    /// Station, book and podcast names reach Siri only with permission. Ask
-    /// once, the first time a station is played on this TV; the settings page
-    /// asks on demand.
-    @MainActor
-    static func requestOnceFromPlayback(_ completion: @escaping @MainActor (INSiriAuthorizationStatus) -> Void) {
-        guard status == .notDetermined else { return }
-        let key = "tv.siri.authorizationRequestedFromPlayback"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        request(completion)
-    }
-}
-
 final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSearchForMediaIntentHandling, @unchecked Sendable {
     private let store: TVStore
     private let vocabularyRefresher = TVSiriVocabularyRefresher()
@@ -62,8 +26,9 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
             await store.prepareForSiri(
                 needsLibrary: SiriRequestNeeds.libraryForPlayback(query, identifierGroups: identifierGroups)
             )
-            if query.kind == .podcast {
-                await waitForPodcasts(query: query.mediaName, identifiers: identifierGroups.flatMap { $0 })
+            let allIdentifiers = identifierGroups.flatMap { $0 }
+            if query.kind == .podcast || Self.containsPodcastShowIdentifier(allIdentifiers) {
+                await waitForPodcasts(query: query.mediaName, identifiers: allIdentifiers)
             }
             // "继续播放" names nothing: carry on with what is loaded (restored
             // once the library is ready) instead of shuffling the whole
@@ -623,6 +588,10 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
                    let target = await resolveBook(query: nil, identifiers: group) {
                     return target
                 }
+                if namespace == "podcastshow",
+                   let target = await resolvePodcast(query: nil, identifiers: group) {
+                    return target
+                }
                 if visibleCandidates == nil {
                     visibleCandidates = await SiriLibrarySongs.candidates(
                         for: mediaQuery, identifiers: identifiers, in: .visible, library: store.library
@@ -1056,6 +1025,10 @@ final class TVPlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling, INSea
             return
         }
         completion.value(INPlayMediaMediaItemResolutionResult.successes(with: items))
+    }
+
+    static func containsPodcastShowIdentifier(_ identifiers: [String]) -> Bool {
+        identifiers.contains { SiriMediaIdentifier.namespace(from: $0) == "podcastshow" }
     }
 
     private static func query(for intent: INPlayMediaIntent) -> SiriMediaSearchQuery {
