@@ -8,15 +8,18 @@ import PrimuseKit
 /// 高保真下那个值恒为 1，于是三者一起显示满格，而滑块又是禁用的，
 /// 用户看到的就是一根「永远满格、拖不动」的死条。
 ///
-/// 这里调的自始至终是应用自己的音量，跟系统音量互不影响。
+/// 这里调的是应用自己的音量，跟系统音量互不影响；投放时是音箱自己的音量。
 @MainActor
 private struct PMVolumeControlState {
     let target: PlaybackVolumeControlTarget
     let displayValue: Double
+    /// 投放时还没读到音箱的音量、或者音箱不让调：不知道现在多响，先不让拖。
+    let isWaitingForSpeaker: Bool
     /// 控件不可用时用来挑对应的说明：系统播放器在放 / 本地直通加不了增益。
     let isSystemManagedPlayback: Bool
 
     init(player: AudioPlayerService, engine: AudioEngine) {
+        isWaitingForSpeaker = player.playbackVolume == nil
         isSystemManagedPlayback = player.isAppleMusicMode && !player.isCastingMode
         target = PlaybackVolumeControlPolicy.target(
             isLiveRadio: player.isLiveRadio,
@@ -26,7 +29,7 @@ private struct PMVolumeControlState {
         )
         displayValue = PlaybackVolumeControlPolicy.displayValue(
             target: target,
-            userVolume: Double(engine.userVolume)
+            userVolume: Double(player.playbackVolume ?? 0)
         )
     }
 
@@ -61,7 +64,8 @@ struct PMVolumeSymbol: View {
     }
 
     private var symbol: String {
-        let volume = PMVolumeControlState(player: player, engine: engine).displayValue
+        let state = PMVolumeControlState(player: player, engine: engine), volume = state.displayValue
+        if state.isWaitingForSpeaker { return "speaker.fill" }
         if volume <= 0.001 { return "speaker.slash.fill" }
         if volume < 0.4 { return "speaker.wave.1.fill" }
         if volume < 0.75 { return "speaker.wave.2.fill" }
@@ -74,8 +78,8 @@ struct PMVolumePercentage: View {
     @Environment(AudioEngine.self) private var engine
 
     var body: some View {
-        let value = PMVolumeControlState(player: player, engine: engine).displayValue
-        Text(verbatim: "\(Int((value * 100).rounded()))")
+        let state = PMVolumeControlState(player: player, engine: engine)
+        Text(verbatim: state.isWaitingForSpeaker ? "–" : "\(Int((state.displayValue * 100).rounded()))")
     }
 }
 
@@ -102,7 +106,7 @@ struct PMPlaybackVolumeSlider: View {
                 snapshot: state.displayValue,
                 set: { write($0, target: state.target) }
             ),
-            isEnabled: state.target.isAdjustable,
+            isEnabled: state.target.isAdjustable && !state.isWaitingForSpeaker,
             trackThicknessScale: PlayerTrackThickness.resolved(thicknessRawValue).scale,
             fillColor: tint ?? PMColor.brand,
             accessibilityHelp: state.accessibilityHelp,

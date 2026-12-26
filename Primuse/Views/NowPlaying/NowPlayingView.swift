@@ -6142,7 +6142,7 @@ struct NowPlayingView: View {
             Image(systemName: "speaker.fill")
                 .font(.caption2)
                 .foregroundStyle(appearance.tertiary)
-            #if os(iOS) && !targetEnvironment(simulator)
+            #if os(iOS)
             PlayerOutputVolumeSlider(trackStyle: trackStyle, fillTint: volumeTint, fillGradient: volumeGradient)
                 .frame(maxWidth: .infinity)
                 .frame(height: SystemVolumeSlider.compactHeight)
@@ -6151,16 +6151,6 @@ struct NowPlayingView: View {
             // 硬件音量，其余情况走应用增益。各处各写一份曾让这里在高保真下
             // 读到恒为 1 的值，拖完立刻弹回。
             PMPlaybackVolumeSlider(tint: themedControlAccent)
-            #else
-            VolumeSlider(
-                value: Binding(
-                    get: { Double(player.audioEngine.userVolume) },
-                    set: { player.setPlaybackVolume(Float($0)) }
-                ),
-                trackStyle: trackStyle,
-                fillTint: volumeTint,
-                fillGradient: volumeGradient
-            )
             #endif
             Image(systemName: "speaker.wave.3.fill")
                 .font(.caption2)
@@ -14861,42 +14851,6 @@ private struct ProgressWaveShape: Shape {
 // MARK: - Volume Slider (thin, matching ProgressSlider style)
 
 #if os(iOS)
-/// 播放页音量条:默认是系统音量;打开「应用内音量」后改调 Primuse 自己的音量(#463),
-/// 在系统音量之上再压低。Apple Music 歌曲和投放时这一级管不到,仍是系统音量。
-struct PlayerOutputVolumeSlider: View {
-    @Environment(AudioPlayerService.self) private var player
-    var trackStyle: PlayerVolumeTrackStyle
-    var fillTint: Color?
-    var fillGradient: [Color]
-    /// 拖动中只改音量不落盘,松手存一次。
-    @State private var isEditing = false
-
-    var body: some View {
-        if player.showsApplicationVolume {
-            VolumeSlider(
-                value: Binding(
-                    get: { ApplicationVolumeCurve.position(forGain: player.audioEngine.userVolume) },
-                    set: {
-                        player.setPlaybackVolume(
-                            ApplicationVolumeCurve.gain(forPosition: $0),
-                            persist: !isEditing
-                        )
-                    }
-                ),
-                trackStyle: trackStyle,
-                fillTint: fillTint,
-                fillGradient: fillGradient,
-                onEditingChanged: { editing in
-                    isEditing = editing
-                    if !editing { player.audioEngine.persistVolume() }
-                }
-            )
-        } else {
-            SystemVolumeSlider(trackStyle: trackStyle, fillTint: fillTint, fillGradient: fillGradient)
-        }
-    }
-}
-
 /// 系统滑块负责音量与交互，轨道单独绘制，避免系统切换控件状态时替换轨道图片。
 struct SystemVolumeSlider: UIViewRepresentable {
     static let compactHeight: CGFloat = 24

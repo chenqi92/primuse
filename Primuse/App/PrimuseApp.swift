@@ -704,15 +704,9 @@ final class PrimuseAppDelegate: NSObject, NSApplicationDelegate {
             case .one: services.playerService.repeatMode = .off
             }
         case .volumeUp:
-            services.playerService.setPlaybackVolume(min(
-                1,
-                services.playerService.audioEngine.userVolume + 0.05
-            ))
+            services.playerService.adjustPlaybackVolume(by: 0.05)
         case .volumeDown:
-            services.playerService.setPlaybackVolume(max(
-                0,
-                services.playerService.audioEngine.userVolume - 0.05
-            ))
+            services.playerService.adjustPlaybackVolume(by: -0.05)
         case .toggleMute:
             MacKeyboardShortcutStore.shared.toggleMute(on: services.playerService)
         case .toggleLike:

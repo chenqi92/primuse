@@ -386,6 +386,7 @@ enum IOSKeyboardCommandDispatcher {
         let action: IOSKeyboardCommandAction = delta >= 0 ? .volumeUp : .volumeDown
         guard IOSKeyboardHardwareKeyObserver.shared.shouldPerform(action) else { return }
         let player = AppServices.shared.playerService
+        if player.castingVolume != nil { return player.adjustPlaybackVolume(by: delta) }
         let engine = player.audioEngine
         guard let next = IOSKeyboardCommandPolicy.adjustedVolume(
             current: engine.userVolume,

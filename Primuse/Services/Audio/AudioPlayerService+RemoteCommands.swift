@@ -604,19 +604,19 @@ extension AudioPlayerService {
                 SleepTimerShakeExtender.shared.stop()
                 return
             }
-            let restoreVolume = self.audioEngine.userVolume
+            var fade = SleepVolumeFade(self)
             while true {
                 let remaining = endDate.timeIntervalSinceNow
                 if remaining <= 0 { break }
                 let level = SleepFadePolicy.volume(remaining: remaining)
-                self.setPlaybackVolume(restoreVolume * level, persist: false)
+                fade.apply(level)
                 // 环境音混音跟着同一条曲线渐弱。
                 self.announceSleepTimerFade(level)
                 do {
                     try await Task.sleep(for: .milliseconds(250))
                 } catch {
                     // Cancelled mid-fade: give the listener their level back.
-                    self.setPlaybackVolume(restoreVolume, persist: false)
+                    fade.restore()
                     self.announceSleepTimerFade(1)
                     return
                 }
@@ -626,7 +626,7 @@ extension AudioPlayerService {
             }
             self.pause()
             self.announceSleepTimerRanOut()
-            self.setPlaybackVolume(restoreVolume, persist: false)
+            fade.restoreOncePaused()
             self.sleepTimerEndDate = nil
             self.sleepTimerStartDate = nil
             SleepTimerShakeExtender.shared.stop()

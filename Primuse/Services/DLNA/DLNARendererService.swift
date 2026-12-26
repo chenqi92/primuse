@@ -2461,7 +2461,7 @@ extension DLNARendererService {
 @MainActor
 final class RemoteRendererController {
     var renderer: RemoteRenderer
-    private let session: URLSession
+    let session: URLSession
 
     private static let avTransportNS = "urn:schemas-upnp-org:service:AVTransport:1"
     private static let renderingControlNS = "urn:schemas-upnp-org:service:RenderingControl:1"
@@ -2579,10 +2579,10 @@ final class RemoteRendererController {
 
     // MARK: RenderingControl
 
-    func setVolume(_ percent: Int) async throws {
+    /// 按音箱自己的刻度(`DLNAVolumeRange`)。
+    func setVolume(_ volume: Int) async throws {
         guard let url = renderer.renderingControlControlURL else { throw missingService("RenderingControl") }
-        let clamped = max(0, min(100, percent))
-        let body = "<u:SetVolume xmlns:u=\"\(Self.renderingControlNS)\"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>\(clamped)</DesiredVolume></u:SetVolume>"
+        let body = "<u:SetVolume xmlns:u=\"\(Self.renderingControlNS)\"><InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>\(volume)</DesiredVolume></u:SetVolume>"
         _ = try await postSOAP(controlURL: url, action: "SetVolume", namespace: Self.renderingControlNS, body: body)
     }
 
@@ -2592,11 +2592,11 @@ final class RemoteRendererController {
         _ = try await postSOAP(controlURL: url, action: "SetMute", namespace: Self.renderingControlNS, body: body)
     }
 
-    func getVolume() async throws -> Int {
+    func getVolume() async throws -> Int? {
         guard let url = renderer.renderingControlControlURL else { throw missingService("RenderingControl") }
         let body = "<u:GetVolume xmlns:u=\"\(Self.renderingControlNS)\"><InstanceID>0</InstanceID><Channel>Master</Channel></u:GetVolume>"
         let resp = try await postSOAP(controlURL: url, action: "GetVolume", namespace: Self.renderingControlNS, body: body)
-        return Int(DLNADIDLLiteBuilder.extractTag("CurrentVolume", from: resp) ?? "0") ?? 0
+        return DLNADIDLLiteBuilder.extractTag("CurrentVolume", from: resp).flatMap { Int($0) }
     }
 
     // MARK: Internals
