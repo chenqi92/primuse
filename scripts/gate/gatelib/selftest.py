@@ -389,6 +389,22 @@ def test_debug_only_member(t):
              changes=[core.Change("A", APP + "Other.swift")])
 
 
+def test_storage_key_declared_once(t):
+    rule_id = "storage-key-declared-once"
+    store = "enum Store {\n    private static let recordsKey = \"primuse.records.v1.\"\n}\n"
+    copied = "extension Opener {\n    private static let recordsKeyPrefix: String = \"primuse.records.v1.\"\n}\n"
+    both = {APP + "Store.swift": store, APP + "Opener.swift": copied}
+    t.expect(rule_id, "另一个文件照抄了存储键", both, 1, contains="primuse.records.v1.")
+    t.expect(rule_id, "只在一个文件里", {APP + "Store.swift": store + store.replace("Store", "Other"), APP + "V.swift": "let x = Store.recordsKey\n"}, 0)
+    t.expect(rule_id, "别的模块照抄的不算", {APP + "Store.swift": store, "Kit/Sources/Kit/T.swift": copied}, 0)
+    t.expect(rule_id, "测试里照抄的不算", {APP + "Store.swift": store, "AppTests/T.swift": copied}, 0)
+    t.expect(rule_id, "注释里的、不是键的不算", {APP + "Store.swift": store, APP + "V.swift": "// let recordsKey = \"primuse.records.v1.\"\n"
+                                                                                  "let title = \"primuse.records.v1.\"\n"}, 0)
+    t.expect(rule_id, "改到其中一个文件", both, 1, base={APP + "Store.swift": store}, mode="range", changes=[core.Change("A", APP + "Opener.swift")])
+    t.expect(rule_id, "没碰到的不算在这次头上", dict(both, **{APP + "V.swift": "let a = 1\n"}), 0, base=both, mode="range",
+             changes=[core.Change("A", APP + "V.swift")])
+
+
 def pbxproj(files_by_target):
     """最小的 project.pbxproj：主分组下按目录建分组，每个目标一个 Sources 阶段。"""
     objects = []
@@ -799,7 +815,7 @@ def test_git_trees(t):
 def run(real_config, out):
     config = sample_config(real_config)
     runner = Runner(config, out)
-    for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_mac_window_chrome, test_debug_only_member, test_project_file,
+    for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_mac_window_chrome, test_debug_only_member, test_storage_key_declared_once, test_project_file,
                  test_release_notes, test_localization, test_baseline_integrity, test_commit_message, test_tests_with_code, test_crash_rule_with_fix,
                  test_external,
                  test_plumbing, test_git_trees):

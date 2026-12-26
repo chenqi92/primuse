@@ -75,7 +75,7 @@ final class ThemeColorSettings {
         if defaults.object(forKey: AppThemePreferences.accentHexKey) == nil {
             // 旧版安装迁移原图标对应的回退色；全新安装直接采用三端一致的
             // 默认色。直接读取稳定图标 id，避免两个 shared 初始化互相递归。
-            let iconKey = "primuse.appIconChoice"
+            let iconKey = AppIconService.storageKey
             let hasLegacyPreference = defaults.object(forKey: AppThemePreferences.colorModeKey) != nil
                 || defaults.object(forKey: iconKey) != nil
             let iconID = defaults.string(forKey: iconKey) ?? ""

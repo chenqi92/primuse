@@ -5,16 +5,10 @@ import PrimuseKit
 
 @MainActor
 extension PrimuseAppDelegate {
+    /// SwiftUI 把第一个地址交给窗口的 `onOpenURL`,这里只收到其余的(一次只打开一个时是空的)。
     func application(_ application: NSApplication, open urls: [URL]) {
-        let fileURLs = urls.filter(\.isFileURL)
-        let schemeURLs = urls.filter { !$0.isFileURL }
-        if !fileURLs.isEmpty {
-            openMainWindow()
-            Task { @MainActor in
-                await IncomingDocument.openMacBatch(fileURLs, listeningShare: ListeningShareCoordinator.shared)
-            }
-        }
-        for url in schemeURLs {
+        IncomingDocument.collectMacFiles(urls.filter(\.isFileURL), listeningShare: .shared)
+        for url in urls where !url.isFileURL {
             _ = ListeningSpaceOpenRequest.shared.handle(url)
                 || PinnedWidgetLinkHandler.handle(url)
                 || MacOAuthBridge.shared.handle(url)
@@ -25,22 +19,9 @@ extension PrimuseAppDelegate {
 extension IncomingDocument {
     static let macExternalOpenSourceIDKey = "primuse.macExternalOpenSourceID.v1"
     private static let macToastKey = "macIncomingAudio"
-    private static let localBookmarksV1KeyPrefix = "primuse.localBookmarks.v1."
-    private static let localBookmarkLegacyKeyPrefix = "primuse.localBookmark."
-    private static let externalBookmarkLock = NSLock()
     @MainActor private static var recentMacOpenStamps: [String: ContinuousClock.Instant] = [:]
-
-    /// Matches `LocalBookmarkStore`'s `v1` bookmark payload schema so external
-    /// file references written here are resolved seamlessly by `LocalBookmarkStore`
-    /// and `LocalFileSource` while preserving any sidecar folder grants.
-    private struct ExternalStoredReference: Codable {
-        let virtualPathComponent: String?
-        let bookmarkData: Data
-        let isDirectory: Bool
-        var folderBookmarkData: Data? = nil
-        var fileName: String? = nil
-        var lastKnownPath: String? = nil
-    }
+    @MainActor private static var collectedMacFiles: [URL] = []
+    @MainActor private static var macBatchTask: Task<Void, Never>?
 
     private struct ResolvedSourceRoot {
         let source: MusicSource
@@ -126,18 +107,20 @@ extension IncomingDocument {
         recentMacOpenStamps.removeAll()
     }
 
+    /// 访达一次打开的几个文件分两路过来,前后脚到:凑成一批再开,只放一首。
     @MainActor
-    static func openMacBatch(
-        _ urls: [URL],
-        listeningShare: ListeningShareCoordinator,
-        startPlayback: Bool = true
-    ) async {
-        await openMacBatch(
-            urls,
-            listeningShare: listeningShare,
-            startPlayback: startPlayback,
-            environment: .live
-        )
+    static func collectMacFiles(
+        _ urls: [URL], listeningShare: ListeningShareCoordinator, environment: MacOpenEnvironment? = nil
+    ) {
+        collectedMacFiles += urls
+        guard macBatchTask == nil, !collectedMacFiles.isEmpty else { return }
+        macBatchTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            let batch = collectedMacFiles
+            collectedMacFiles = []
+            macBatchTask = nil
+            await openMacBatch(batch, listeningShare: listeningShare, environment: environment ?? .live)
+        }
     }
 
     @MainActor
@@ -174,7 +157,7 @@ extension IncomingDocument {
     }
 
     nonisolated static func comparableMacPath(_ url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
+        LocalBookmarkStore.comparablePath(url)
     }
 
     nonisolated static func comparableMacPath(forPath path: String) -> String {
@@ -285,68 +268,6 @@ extension IncomingDocument {
             }
         }
         return nil
-    }
-
-    nonisolated static func appendExternalFileReferences(
-        sourceID: String,
-        urls: [URL]
-    ) throws -> [(url: URL, sourcePath: String)] {
-        let key = localBookmarksV1KeyPrefix + sourceID
-        let legacyKey = localBookmarkLegacyKeyPrefix + sourceID
-        return try externalBookmarkLock.withLock {
-            var stored: [ExternalStoredReference] = []
-            if let encoded = UserDefaults.standard.data(forKey: key),
-               let decoded = try? JSONDecoder().decode([ExternalStoredReference].self, from: encoded) {
-                stored = decoded
-            }
-            var used = Set(stored.compactMap { $0.virtualPathComponent?.lowercased() })
-            var results: [(url: URL, sourcePath: String)] = []
-            for url in urls {
-                let target = comparableMacPath(url)
-                if let idx = stored.indices.first(where: { storedComparablePath(stored[$0]) == target }),
-                   let comp = stored[idx].virtualPathComponent {
-                    if let refreshed = try? makeSecurityScopedBookmark(for: url) {
-                        stored[idx] = ExternalStoredReference(
-                            virtualPathComponent: comp,
-                            bookmarkData: refreshed,
-                            isDirectory: false,
-                            folderBookmarkData: stored[idx].folderBookmarkData,
-                            fileName: url.lastPathComponent,
-                            lastKnownPath: target
-                        )
-                    }
-                    results.append((url, "/\(comp)"))
-                    continue
-                }
-                let raw = url.lastPathComponent
-                    .replacingOccurrences(of: "/", with: "_")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let base = raw.isEmpty ? "Track" : raw
-                var comp = base
-                var suffix = 2
-                while !used.insert(comp.lowercased()).inserted {
-                    comp = "\(base) (\(suffix))"
-                    suffix += 1
-                }
-                stored.append(ExternalStoredReference(
-                    virtualPathComponent: comp,
-                    bookmarkData: try makeSecurityScopedBookmark(for: url),
-                    isDirectory: false,
-                    fileName: url.lastPathComponent,
-                    lastKnownPath: target
-                ))
-                results.append((url, "/\(comp)"))
-            }
-            let encoded = try JSONEncoder().encode(stored)
-            UserDefaults.standard.set(encoded, forKey: key)
-            UserDefaults.standard.removeObject(forKey: legacyKey)
-            return results
-        }
-    }
-
-    @MainActor
-    static func openMacURLs(_ urls: [URL], startPlayback: Bool = true) async {
-        await openMacURLs(urls, startPlayback: startPlayback, environment: .live)
     }
 
     @MainActor
@@ -487,7 +408,7 @@ extension IncomingDocument {
                             url.stopAccessingSecurityScopedResource()
                         }
                     }
-                    return try appendExternalFileReferences(sourceID: extSourceID, urls: fileURLs)
+                    return try LocalBookmarkStore.appendOpenedFiles(sourceID: extSourceID, urls: fileURLs)
                 }.value
                 let source = try ensureExternalFilesSource(
                     id: extSourceID,
@@ -567,32 +488,6 @@ extension IncomingDocument {
     private nonisolated static func isStrictDescendant(_ child: String, of parent: String) -> Bool {
         if parent == "/" { return child != "/" && child.hasPrefix("/") }
         return child != parent && child.hasPrefix(parent + "/")
-    }
-
-    private nonisolated static func storedComparablePath(_ reference: ExternalStoredReference) -> String? {
-        var stale = false
-        if let resolved = try? URL(
-            resolvingBookmarkData: reference.bookmarkData,
-            options: LocalBookmarkStore.bookmarkResolutionOptions,
-            relativeTo: nil,
-            bookmarkDataIsStale: &stale
-        ) {
-            return comparableMacPath(resolved)
-        }
-        if let lastKnown = reference.lastKnownPath, !lastKnown.isEmpty {
-            return comparableMacPath(forPath: lastKnown)
-        }
-        return nil
-    }
-
-    private nonisolated static func makeSecurityScopedBookmark(for url: URL) throws -> Data {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        return try url.bookmarkData(
-            options: [.withSecurityScope],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
     }
 
     private static func lookupCatalogSongs(

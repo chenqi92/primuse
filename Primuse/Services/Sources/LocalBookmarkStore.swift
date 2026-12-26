@@ -57,17 +57,7 @@ enum LocalBookmarkStore {
         }
     }
 
-    private struct StoredReference: Codable {
-        let virtualPathComponent: String?
-        let bookmarkData: Data
-        let isDirectory: Bool
-        /// 单独添加的文件所在文件夹的授权,用户在保存歌词时另外给的。旧记录里没有。
-        var folderBookmarkData: Data? = nil
-        /// 授权文件夹时记下的文件名:文件自己的书签解不开时,从文件夹里按名字找回它。
-        var fileName: String? = nil
-    }
-
-    private static let mutationLock = NSLock()
+    static let mutationLock = NSLock()
 
     private static func store(_ data: Data, forKey key: String) {
         mutationLock.withLock { UserDefaults.standard.set(data, forKey: key) }
@@ -116,13 +106,8 @@ enum LocalBookmarkStore {
                       !stored[index].isDirectory
                           && resolve(stored[index].bookmarkData).map { comparablePath($0.url) } == target
                   }) else { return }
-            stored[index] = StoredReference(
-                virtualPathComponent: stored[index].virtualPathComponent,
-                bookmarkData: bookmark,
-                isDirectory: false,
-                folderBookmarkData: stored[index].folderBookmarkData,
-                fileName: fileURL.lastPathComponent
-            )
+            stored[index].bookmarkData = bookmark
+            stored[index].fileName = fileURL.lastPathComponent
             if let data = try? JSONEncoder().encode(stored) {
                 UserDefaults.standard.set(data, forKey: key)
             }
@@ -161,18 +146,18 @@ enum LocalBookmarkStore {
     }
 
     /// 比较两个本机路径用:解开符号链接(`/private/var` 与 `/var`),统一成组合形式的 Unicode。
-    private static func comparablePath(_ url: URL) -> String {
+    static func comparablePath(_ url: URL) -> String {
         url.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
     }
 
     private static let legacyKeyPrefix = "primuse.localBookmark."
     private static let referencesKeyPrefix = "primuse.localBookmarks.v1."
 
-    private static func legacyKey(for sourceID: String) -> String {
+    static func legacyKey(for sourceID: String) -> String {
         legacyKeyPrefix + sourceID
     }
 
-    private static func referencesKey(for sourceID: String) -> String {
+    static func referencesKey(for sourceID: String) -> String {
         referencesKeyPrefix + sourceID
     }
 
@@ -197,14 +182,7 @@ enum LocalBookmarkStore {
                 selectedPaths: urls.map { $0.standardizedFileURL.path }
             ) else { throw StoreError.originalSelectionRequired }
             for (url, index) in zip(urls, indices) {
-                let original = stored[index]
-                stored[index] = StoredReference(
-                    virtualPathComponent: original.virtualPathComponent,
-                    bookmarkData: try makeBookmark(for: url),
-                    isDirectory: original.isDirectory,
-                    folderBookmarkData: original.folderBookmarkData,
-                    fileName: original.fileName
-                )
+                stored[index].bookmarkData = try makeBookmark(for: url)
             }
             store(try JSONEncoder().encode(stored), forKey: referencesKey(for: source.id))
         } else {
@@ -239,7 +217,7 @@ enum LocalBookmarkStore {
         let references = try selection.items.map { item in
             let component = selection.singleDirectory != nil
                 ? nil
-                : uniqueVirtualPathComponent(for: item.url, used: &usedComponents)
+                : uniqueVirtualPathComponent(for: item.url, isDirectory: item.isDirectory, used: &usedComponents)
             return StoredReference(
                 virtualPathComponent: component,
                 bookmarkData: try makeBookmark(for: item.url),
@@ -257,7 +235,8 @@ enum LocalBookmarkStore {
     /// `nil` means this source has no bookmark record. An empty array means a
     /// record exists but at least one reference could not be resolved; callers
     /// must fail the whole source rather than scanning a partial root set and
-    /// pruning songs that are merely temporarily inaccessible.
+    /// pruning songs that are merely temporarily inaccessible. Files opened from
+    /// Finder and deleted since are the exception: they are left out.
     static func resolveReferences(sourceID: String, refreshStaleBookmarks: Bool = true) -> [ResolvedReference]? {
         if let encoded = UserDefaults.standard.data(forKey: referencesKey(for: sourceID)) {
             guard let stored = try? JSONDecoder().decode([StoredReference].self, from: encoded),
@@ -271,7 +250,10 @@ enum LocalBookmarkStore {
                 // 补授权的文件夹解不开(被移走、删了)只是少了旁边写文件的能力,不拖垮整个源。
                 let folder = reference.folderBookmarkData.flatMap { resolve($0) }
                 guard let result = resolve(reference.bookmarkData)
-                        ?? recoveredFileReference(reference, folder: folder?.url) else { return [] }
+                        ?? recoveredFileReference(reference, folder: folder?.url) else {
+                    if reference.isDeletedOpenedFile { continue }
+                    return []
+                }
                 resolved.append(ResolvedReference(
                     virtualPathComponent: reference.virtualPathComponent,
                     url: result.url,
@@ -279,13 +261,8 @@ enum LocalBookmarkStore {
                     folderURL: folder?.url
                 ))
                 if refreshStaleBookmarks, result.isStale, let bookmark = try? makeBookmark(for: result.url) {
-                    refreshed[index] = StoredReference(
-                        virtualPathComponent: reference.virtualPathComponent,
-                        bookmarkData: bookmark,
-                        isDirectory: reference.isDirectory,
-                        folderBookmarkData: refreshed[index].folderBookmarkData,
-                        fileName: refreshed[index].fileName
-                    )
+                    refreshed[index].bookmarkData = bookmark
+                    if reference.openedPath != nil { refreshed[index].openedPath = comparablePath(result.url) }
                     didRefresh = true
                 }
                 if refreshStaleBookmarks, let folder, folder.isStale,
@@ -345,7 +322,7 @@ enum LocalBookmarkStore {
         }
     }
 
-    private static func makeBookmark(for url: URL) throws -> Data {
+    static func makeBookmark(for url: URL) throws -> Data {
         #if os(macOS)
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -384,7 +361,7 @@ enum LocalBookmarkStore {
         return (candidate, true)
     }
 
-    private static func resolve(_ data: Data) -> (url: URL, isStale: Bool)? {
+    static func resolve(_ data: Data) -> (url: URL, isStale: Bool)? {
         var stale = false
         guard let url = try? URL(
             resolvingBookmarkData: data,
@@ -393,23 +370,6 @@ enum LocalBookmarkStore {
             bookmarkDataIsStale: &stale
         ) else { return nil }
         return (url, stale)
-    }
-
-    private static func uniqueVirtualPathComponent(
-        for url: URL,
-        used: inout Set<String>
-    ) -> String {
-        let raw = url.lastPathComponent
-            .replacingOccurrences(of: "/", with: "_")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = raw.isEmpty ? "Local Item" : raw
-        var candidate = base
-        var suffix = 2
-        while !used.insert(candidate.lowercased()).inserted {
-            candidate = "\(base) (\(suffix))"
-            suffix += 1
-        }
-        return candidate
     }
 
     private static var bookmarkCreationOptions: URL.BookmarkCreationOptions {

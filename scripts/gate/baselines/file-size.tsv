@@ -48,7 +48,7 @@ Primuse/Services/Sources/CloudDrive/DrimeSource.swift	1023
 Primuse/Services/Sources/CloudDrive/U115Source.swift	1060
 Primuse/Services/Sources/ConnectorScanner.swift	2354
 Primuse/Services/Sources/FnMusicAPI.swift	1155
-Primuse/Services/Sources/LocalBookmarkStore.swift	1274
+Primuse/Services/Sources/LocalBookmarkStore.swift	1234
 Primuse/Services/Sources/LocalFileSource.swift	2298
 Primuse/Services/Sources/MediaServerSource.swift	6297
 Primuse/Services/Sources/MusicSourceProtocol.swift	2618

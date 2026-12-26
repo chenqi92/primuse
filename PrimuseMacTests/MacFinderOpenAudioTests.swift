@@ -208,7 +208,7 @@ final class MacFinderOpenAudioTests: XCTestCase {
         cleanupSourceIDs.append(extSourceID)
 
         // Wave 1: first file
-        let wave1 = try IncomingDocument.appendExternalFileReferences(sourceID: extSourceID, urls: [fileA])
+        let wave1 = try LocalBookmarkStore.appendOpenedFiles(sourceID: extSourceID, urls: [fileA])
         XCTAssertEqual(wave1.map(\.sourcePath), ["/Nocturne.flac"])
 
         // Grant folder access on dirA so we can verify appending later preserves sidecar folder grants.
@@ -216,13 +216,13 @@ final class MacFinderOpenAudioTests: XCTestCase {
         XCTAssertTrue(LocalBookmarkStore.supportsSidecarWriting(sourceID: extSourceID))
 
         // Wave 2: reopen fileA (must reuse "/Nocturne.flac") + add colliding filename fileB + new fileC
-        let wave2 = try IncomingDocument.appendExternalFileReferences(sourceID: extSourceID, urls: [fileA, fileB, fileC])
-        XCTAssertEqual(wave2.map(\.sourcePath), ["/Nocturne.flac", "/Nocturne.flac (2)", "/Prelude.wav"])
+        let wave2 = try LocalBookmarkStore.appendOpenedFiles(sourceID: extSourceID, urls: [fileA, fileB, fileC])
+        XCTAssertEqual(wave2.map(\.sourcePath), ["/Nocturne.flac", "/Nocturne (2).flac", "/Prelude.wav"])
 
         // LocalBookmarkStore resolves all 3 references and retains dirA's folder grant on fileA.
         let resolved = try XCTUnwrap(LocalBookmarkStore.resolveReferences(sourceID: extSourceID))
         XCTAssertEqual(resolved.count, 3)
-        XCTAssertEqual(resolved.map(\.virtualPathComponent), ["Nocturne.flac", "Nocturne.flac (2)", "Prelude.wav"])
+        XCTAssertEqual(resolved.map(\.virtualPathComponent), ["Nocturne.flac", "Nocturne (2).flac", "Prelude.wav"])
         XCTAssertNotNil(resolved[0].folderURL)
         XCTAssertEqual(
             IncomingDocument.comparableMacPath(try XCTUnwrap(resolved[0].folderURL)),
@@ -232,19 +232,125 @@ final class MacFinderOpenAudioTests: XCTestCase {
         // LocalFileSource lists and resolves every appended external file cleanly.
         let localSource = LocalFileSource(sourceID: extSourceID, basePath: fileA)
         let listed = try await localSource.listFiles(at: "/")
-        XCTAssertEqual(Set(listed.map(\.path)), Set(["/Nocturne.flac", "/Nocturne.flac (2)", "/Prelude.wav"]))
-        let resolvedB = try await localSource.localURL(for: "/Nocturne.flac (2)")
+        XCTAssertEqual(Set(listed.map(\.path)), Set(["/Nocturne.flac", "/Nocturne (2).flac", "/Prelude.wav"]))
+        let resolvedB = try await localSource.localURL(for: "/Nocturne (2).flac")
         XCTAssertEqual(IncomingDocument.comparableMacPath(resolvedB), IncomingDocument.comparableMacPath(fileB))
 
         // Re-classifying already-imported external files matches them directly inside the enabled external source.
         let extMusicSource = MusicSource(id: extSourceID, name: "Reference Files", type: .local, basePath: fileA.path)
         let reclassified = IncomingDocument.classifyMacURLsOffMain([fileA, fileB], enabledLocalSources: [extMusicSource])
         XCTAssertEqual(reclassified.inSourceMatches.count, 2)
-        XCTAssertEqual(reclassified.inSourceMatches.map(\.relativePath), ["/Nocturne.flac", "/Nocturne.flac (2)"])
+        XCTAssertEqual(reclassified.inSourceMatches.map(\.relativePath), ["/Nocturne.flac", "/Nocturne (2).flac"])
         XCTAssertTrue(reclassified.externalFiles.isEmpty)
     }
 
+    /// 打开过的文件删掉一个,其余的照样能放;下次再打开文件时把它清掉。
+    func testADeletedFileDoesNotTakeTheOthersWithIt() async throws {
+        let folder = tempRoot.appendingPathComponent("Inbox", isDirectory: true)
+        let gone = folder.appendingPathComponent("Paper Boats.flac")
+        let kept = folder.appendingPathComponent("Harbour Lights.flac")
+        let later = folder.appendingPathComponent("Night Ferry.flac")
+        for file in [gone, kept, later] { try writeFakeAudio(file) }
+        let sourceID = "finder-deleted-file-\(UUID().uuidString)"
+        cleanupSourceIDs.append(sourceID)
+        _ = try LocalBookmarkStore.appendOpenedFiles(sourceID: sourceID, urls: [gone, kept])
+
+        try FileManager.default.removeItem(at: gone)
+
+        XCTAssertEqual(LocalBookmarkStore.resolveReferences(sourceID: sourceID)?.map(\.virtualPathComponent), ["Harbour Lights.flac"])
+        let source = LocalFileSource(sourceID: sourceID, basePath: gone)
+        let listed = try await source.listFiles(at: "/")
+        XCTAssertEqual(listed.map(\.path), ["/Harbour Lights.flac"])
+        let url = try await source.localURL(for: "/Harbour Lights.flac")
+        XCTAssertEqual(IncomingDocument.comparableMacPath(url), IncomingDocument.comparableMacPath(kept))
+
+        XCTAssertEqual(try LocalBookmarkStore.appendOpenedFiles(sourceID: sourceID, urls: [later]).map(\.sourcePath), ["/Night Ferry.flac"])
+        XCTAssertEqual(try storedReferences(sourceID).map(\.virtualPathComponent), ["Harbour Lights.flac", "Night Ferry.flac"])
+    }
+
+    /// 连文件夹都不在了,多半是外置盘没接上:不能当成删掉了,整个源先等着,记录也留着。
+    func testAFileOnADiskThatIsNotConnectedIsNotForgotten() throws {
+        let disk = tempRoot.appendingPathComponent("Disk", isDirectory: true)
+        let away = disk.appendingPathComponent("Paper Boats.flac")
+        let here = tempRoot.appendingPathComponent("Harbour Lights.flac")
+        for file in [away, here] { try writeFakeAudio(file) }
+        let sourceID = "finder-disk-away-\(UUID().uuidString)"
+        cleanupSourceIDs.append(sourceID)
+        _ = try LocalBookmarkStore.appendOpenedFiles(sourceID: sourceID, urls: [away])
+
+        try FileManager.default.removeItem(at: disk)
+
+        XCTAssertEqual(LocalBookmarkStore.resolveReferences(sourceID: sourceID)?.count, 0)
+        _ = try LocalBookmarkStore.appendOpenedFiles(sourceID: sourceID, urls: [here])
+        XCTAssertEqual(try storedReferences(sourceID).map(\.virtualPathComponent), ["Paper Boats.flac", "Harbour Lights.flac"])
+    }
+
+    func testAMovedFileKeepsItsPlaceInTheSource() throws {
+        let before = tempRoot.appendingPathComponent("Inbox/Paper Boats.flac")
+        let after = tempRoot.appendingPathComponent("Sorted/Paper Boats.flac")
+        try writeFakeAudio(before)
+        try FileManager.default.createDirectory(at: after.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let sourceID = "finder-moved-file-\(UUID().uuidString)"
+        cleanupSourceIDs.append(sourceID)
+        _ = try LocalBookmarkStore.appendOpenedFiles(sourceID: sourceID, urls: [before])
+
+        try FileManager.default.moveItem(at: before, to: after)
+
+        XCTAssertEqual(try LocalBookmarkStore.appendOpenedFiles(sourceID: sourceID, urls: [after]).map(\.sourcePath), ["/Paper Boats.flac"])
+        XCTAssertEqual(try storedReferences(sourceID).map(\.openedPath), [LocalBookmarkStore.comparablePath(after)])
+    }
+
+    /// 记录读不懂时不能当成一份都没有,再写一份盖上去。
+    func testUnreadableRecordsAreNotReplaced() throws {
+        let file = tempRoot.appendingPathComponent("Paper Boats.flac")
+        try writeFakeAudio(file)
+        let sourceID = "finder-unreadable-\(UUID().uuidString)"
+        cleanupSourceIDs.append(sourceID)
+        let damaged = Data("not a list".utf8)
+        UserDefaults.standard.set(damaged, forKey: LocalBookmarkStore.referencesKey(for: sourceID))
+
+        XCTAssertThrowsError(try LocalBookmarkStore.appendOpenedFiles(sourceID: sourceID, urls: [file]))
+        XCTAssertEqual(UserDefaults.standard.data(forKey: LocalBookmarkStore.referencesKey(for: sourceID)), damaged)
+    }
+
+    private func storedReferences(_ sourceID: String) throws -> [LocalBookmarkStore.StoredReference] {
+        let data = try XCTUnwrap(UserDefaults.standard.data(forKey: LocalBookmarkStore.referencesKey(for: sourceID)))
+        return try JSONDecoder().decode([LocalBookmarkStore.StoredReference].self, from: data)
+    }
+
     // MARK: - End-to-End openMacURLs: Catalog Match, Unscanned In-Source, Mixed Batch & Dedup
+
+    /// 访达一次打开三个文件:系统把第一个交给窗口,其余的交给应用代理。只放第一首,三个都加进来。
+    func testFilesArrivingFromTwoSidesOpenAsOneBatch() async throws {
+        let files = ["Paper Boats.flac", "Harbour Lights.flac", "Night Ferry.flac"].map { tempRoot.appendingPathComponent("Inbox/" + $0) }
+        for file in files { try writeFakeAudio(file) }
+        let sourcesStore = SourcesStore(storageDirectoryURL: tempRoot.appendingPathComponent("Sources"))
+        let library = MusicLibrary(storageDirectory: tempRoot.appendingPathComponent("Library"))
+        await library.whenReady()
+        let share = ListeningShareCoordinator()
+        let key = makeDefaultsKey("batch")
+        var played: [String] = []
+        var windows = 0
+        let scanned = expectation(description: "the opened files are scanned")
+        let env = IncomingDocument.MacOpenEnvironment(
+            sourcesStore: sourcesStore, musicLibrary: library,
+            playSong: { played.append($0.filePath) }, playSongFromURL: { song, _ in played.append(song.filePath) },
+            refreshConnector: { _ in }, scanSource: { _ in scanned.fulfill() }, showToast: { _ in },
+            bringMainWindowToFront: { windows += 1 }, externalSourceIDDefaultsKey: key
+        )
+
+        IncomingDocument.collectMacFiles([files[0]], listeningShare: share, environment: env)
+        IncomingDocument.collectMacFiles(Array(files[1...]), listeningShare: share, environment: env)
+        IncomingDocument.collectMacFiles([], listeningShare: share, environment: env)
+        await fulfillment(of: [scanned], timeout: 10)
+        for _ in 0..<100 where played.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+
+        let sourceID = try XCTUnwrap(UserDefaults.standard.string(forKey: key))
+        cleanupSourceIDs.append(sourceID)
+        XCTAssertEqual(played, ["/Paper Boats.flac"])
+        XCTAssertEqual(windows, 1)
+        XCTAssertEqual(try storedReferences(sourceID).map(\.virtualPathComponent), files.map(\.lastPathComponent))
+    }
 
     func testOpenMacURLsMatchesIngestedCatalogSongAndPlaysStoredRecord() async throws {
         let libraryRoot = tempRoot.appendingPathComponent("IngestedRoot", isDirectory: true)
@@ -265,7 +371,7 @@ final class MacFinderOpenAudioTests: XCTestCase {
             id: LocalFileSource.generateID(sourceID: sourceID, path: "/Album/01 - Harbor.flac"),
             title: "Harbor (Remastered)",
             albumTitle: "Coastlines",
-            artistName: "The Mariners",
+            artistName: "Nora Sample",
             duration: 245,
             fileFormat: .flac,
             filePath: "/Album/01 - Harbor.flac",
@@ -296,7 +402,7 @@ final class MacFinderOpenAudioTests: XCTestCase {
 
         XCTAssertEqual(playedStored.map(\.id), [storedSong.id])
         XCTAssertEqual(playedStored.first?.title, "Harbor (Remastered)")
-        XCTAssertEqual(playedStored.first?.artistName, "The Mariners")
+        XCTAssertEqual(playedStored.first?.artistName, "Nora Sample")
         XCTAssertEqual(playedStored.first?.duration, 245)
         XCTAssertTrue(playedDirect.isEmpty)
         XCTAssertTrue(scannedSourceIDs.isEmpty)
@@ -464,7 +570,7 @@ final class MacFinderOpenAudioTests: XCTestCase {
             externalSourceIDDefaultsKey: extKey
         )
 
-        // Two rapid deliveries (AppDelegate.application(_:open:) + SwiftUI .onOpenURL) execute only once.
+        // The same file delivered twice in quick succession opens only once.
         await IncomingDocument.openMacBatch([externalTrack], listeningShare: shareCoordinator, environment: env)
         await IncomingDocument.openMacBatch([externalTrack], listeningShare: shareCoordinator, environment: env)
 

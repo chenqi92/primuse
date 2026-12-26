@@ -523,6 +523,41 @@ def check_debug_only_member(ctx):
 
 
 # ---------------------------------------------------------------------------
+# 5d. 一份存储只有一个主人
+
+_STORAGE_KEY_RE = re.compile(r'^[ \t]*(?:[\w@()]+[ \t]+)*let[ \t]+\w*(?:[Kk]ey|[Pp]refix)\w*[ \t]*(?::[ \t]*String[ \t]*)?=[ \t]*'
+                             r'"(primuse\.[\w.\-]+)"', re.MULTILINE)
+
+
+@rule("storage-key-declared-once", "同一个模块里，一个存储键（`let …Key = \"primuse.…\"`）只在一个文件里声明", "tree")
+def check_storage_key_declared_once(ctx):
+    """照抄别的类型的存储键，就能绕过它的锁和格式直接改它的存储：两边各锁各的，后写的盖掉先写的；格式改了也只改到一边。
+    看不见：直接写在 `forKey:` 里的字面量，拼出来的键，跨模块照抄的（核心包看不到 App 里的类型，有几处是有意的）。"""
+    changed = ctx.changed_paths()
+    if changed is not None and not any(ctx.in_scope(path) for path in changed):
+        raise NotApplicable()
+    modules = None if changed is None else {path.split("/", 1)[0] for path in changed}
+    declared = {}
+    for path in ctx.tree.paths():
+        module = path.split("/", 1)[0]
+        if (modules is not None and module not in modules) or not ctx.in_scope(path) or ctx.config.is_test(path):
+            continue
+        text = ctx.tree.read(path) or ""
+        for match in _STORAGE_KEY_RE.finditer(text):
+            declared.setdefault((module, match.group(1)), {}).setdefault(path, text.count("\n", 0, match.start()) + 1)
+    findings = []
+    for (_, key), places in sorted(declared.items()):
+        paths = sorted(places)
+        if len(paths) > 1 and (changed is None or changed & set(paths)):
+            blamed = next((path for path in reversed(paths) if changed is None or path in changed), paths[-1])
+            others = "、".join("%s 第 %d 行" % (path, places[path]) for path in paths if path != blamed)
+            findings.append(ctx.finding("storage-key-declared-once", blamed, places[blamed],
+                                        "存储键 \"%s\" 在 %s 已经声明过" % (key, others),
+                                        "用原来那个常量；要改那份存储，就在它的主人（同一个类型的扩展）里加方法，用它的锁和格式"))
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # 6. 工程文件
 
 FOLDER_LIKE = (".xcassets", ".framework", ".bundle", ".xcdatamodeld", ".playground", ".lproj", ".docc",

@@ -2,17 +2,19 @@ import Foundation
 import PrimuseKit
 
 enum IncomingDocument {
+    /// 窗口收到系统交来的一个文件。
     @MainActor
-    static func open(_ url: URL, listeningShare: ListeningShareCoordinator) async {
-        guard url.isFileURL else { return }
-        if url.pathExtension.lowercased() == ListeningSharePackage.fileExtension {
-            await listeningShare.open(url)
-            return
+    static func receive(_ url: URL, listeningShare: ListeningShareCoordinator) {
+        #if os(macOS)
+        collectMacFiles([url], listeningShare: listeningShare)
+        #else
+        Task {
+            if url.pathExtension.lowercased() == ListeningSharePackage.fileExtension {
+                await listeningShare.open(url)
+            } else {
+                await importAudio(url)
+            }
         }
-        #if os(iOS)
-        await importAudio(url)
-        #elseif os(macOS)
-        await openMacBatch([url], listeningShare: listeningShare)
         #endif
     }
 }

@@ -48,6 +48,9 @@
     "debug-only-member": {
       "severity": "error"
     },
+    "storage-key-declared-once": {
+      "severity": "error"
+    },
     "project-file": {
       "severity": "error",
       "script": "scripts/check-pbxproj.py",
