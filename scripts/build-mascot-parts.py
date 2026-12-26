@@ -225,14 +225,20 @@ def fitted_size(width, height):
     return max(1, int(round(w))), max(1, int(round(h)))
 
 
-def export_part(source, crop, out_path):
+def encode_heic(png_path, out_path):
+    run(["sips", "-s", "format", "heic", "-s", "formatOptions", "80", png_path, "--out", out_path])
+
+
+def export_part(source, crop, out_path, workdir):
     x0, y0, x1, y1 = crop
     width, height = x1 - x0, y1 - y0
     out_w, out_h = fitted_size(width, height)
     vf = (f"crop={width}:{height}:{x0}:{y0},format=rgba,premultiply=inplace=1,"
           f"scale={out_w}:{out_h}:flags=lanczos,unpremultiply=inplace=1")
+    png_path = os.path.join(workdir, "part.png")
     run(["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", vf, "-frames:v", "1",
-         "-compression_level", "9", out_path])
+         "-compression_level", "9", png_path])
+    encode_heic(png_path, out_path)
     return out_w, out_h
 
 
@@ -258,10 +264,12 @@ def export_temp_part(bounds, inner, defs, attributes, out_path, workdir):
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{out_w}" height="{out_h}" '
            f'viewBox="{x0} {y0} {width} {height}"{attributes}>{defs}{inner}</svg>')
     svg_path = os.path.join(workdir, "part.svg")
+    png_path = os.path.join(workdir, "part.png")
     with open(svg_path, "w", encoding="utf-8") as handle:
         handle.write(svg)
     run(["ffmpeg", "-v", "error", "-y", "-i", svg_path, "-vf", "format=rgba", "-frames:v", "1",
-         "-compression_level", "9", out_path])
+         "-compression_level", "9", png_path])
+    encode_heic(png_path, out_path)
     return out_w, out_h
 
 
@@ -317,8 +325,8 @@ def build_character(character, source_dir, out_dir, workdir):
         bx0, by0, bx1, by1 = layer["bounds_px"]
         crop = (max(0, bx0 - CROP_MARGIN), max(0, by0 - CROP_MARGIN),
                 min(full_w, bx1 + CROP_MARGIN), min(full_h, by1 + CROP_MARGIN))
-        name = f"{character}_{file_stem(part_id)}.png"
-        pixel_w, pixel_h = export_part(source, crop, os.path.join(out_dir, name))
+        name = f"{character}_{file_stem(part_id)}.heic"
+        pixel_w, pixel_h = export_part(source, crop, os.path.join(out_dir, name), workdir)
         parts[part_id] = {
             "file": name,
             "rect": [round(crop[0] * unit, 2), round(crop[1] * unit, 2),
@@ -328,7 +336,7 @@ def build_character(character, source_dir, out_dir, workdir):
         }
     for key, (bounds, inner) in TEMP_PARTS[character].items():
         part_id = "t:" + key
-        name = f"{character}_{file_stem(part_id)}.png"
+        name = f"{character}_{file_stem(part_id)}.heic"
         pixel_w, pixel_h = export_temp_part(bounds, inner, defs, attributes, os.path.join(out_dir, name), workdir)
         x0, y0, x1, y1 = bounds
         parts[part_id] = {
@@ -380,7 +388,7 @@ def main():
     out_dir = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_OUT
     os.makedirs(out_dir, exist_ok=True)
     for name in os.listdir(out_dir):
-        if name.endswith(".png") or name == "manifest.json":
+        if name.endswith((".png", ".heic")) or name == "manifest.json":
             os.remove(os.path.join(out_dir, name))
     manifest = {
         "format": 1,
@@ -396,7 +404,7 @@ def main():
         json.dump(manifest, handle, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     total = sum(os.path.getsize(os.path.join(out_dir, name)) for name in os.listdir(out_dir))
-    count = len([name for name in os.listdir(out_dir) if name.endswith(".png")])
+    count = len([name for name in os.listdir(out_dir) if name.endswith(".heic")])
     print(f"写出 {count} 张部件图和 manifest.json，共 {total / 1024:.0f} KB -> {out_dir}")
 
 

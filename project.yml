@@ -26,7 +26,12 @@ settings:
   configs:
     Release:
       "ARCHS[sdk=macosx*]": arm64
-      "STRINGS_FILE_OUTPUT_ENCODING[sdk=macosx*]": binary
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      "SWIFT_OPTIMIZATION_LEVEL[sdk=appletv*]": -O
+      GCC_OPTIMIZATION_LEVEL: s
+      ASSETCATALOG_COMPILER_OPTIMIZATION: space
+      DEAD_CODE_STRIPPING: YES
+      STRINGS_FILE_OUTPUT_ENCODING: UTF-8
 
 packages:
   # 各目标一律链接 GRDB-dynamic：主程序、PrimuseKit 和扩展都要用它，
@@ -422,6 +427,10 @@ targets:
         SKIP_INSTALL: YES
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         MACOSX_DEPLOYMENT_TARGET: "15.0"
+      configs:
+        Release:
+          # Scanning, catalog queries, and haptics run in PrimuseKit; keep -O.
+          SWIFT_OPTIMIZATION_LEVEL: -O
 
   PrimuseTests:
     type: bundle.unit-test

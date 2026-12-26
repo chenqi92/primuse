@@ -125,7 +125,8 @@ def build_from(work: Path, only_icon: str | None = None) -> None:
             stale.unlink()
         image.save(folder / f"{name}.png", optimize=True)
         contents = {"images": [{"filename": f"{name}.png", "idiom": "universal", "scale": "2x"}],
-                    "info": {"author": "xcode", "version": 1}}
+                    "info": {"author": "xcode", "version": 1},
+                    "properties": {"compression-type": "lossy"}}
         (folder / "Contents.json").write_text(json.dumps(contents, indent=2).replace('": ', '" : ') + "\n")
 
     def save_dataset(name: str, image) -> None:
