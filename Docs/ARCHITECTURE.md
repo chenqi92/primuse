@@ -181,6 +181,7 @@
 | `library-scale` | 第 2 节与线上闪退写法（原样调用 `scripts/check-crash-patterns.py`） | 错误 | `scripts/library-scale-baseline.tsv` |
 | `kit-layout` | 第 7 节规则 1：Kit 按领域分目录，测试与源目录镜像 | 错误 | 配置里的例外名单 |
 | `layering` | 第 1 节：核心包不导入界面框架 | 错误 | `scripts/gate/baselines/layering.tsv`（空） |
+| `debug-only-member` | 只在 `#if DEBUG` 里声明的成员，正式版也会编译的代码不用；调试构建和 CI 都编得过，打包才会失败 | 错误 | 无 |
 | `project-file` | 第 6 节规则 1：工程文件有效，并与 `project.yml` 按目录给各目标的 Swift 文件一一对应 | 错误 | 无 |
 | `localization` | 第 9 节规则 1：16 种语言的键与占位符一致 | 错误 | 无 |
 | `baseline-integrity` | 第 2 节规则 5：基线只许收紧 | 错误 | 无 |

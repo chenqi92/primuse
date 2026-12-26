@@ -4,7 +4,7 @@ import io
 import json
 import os
 
-from . import commits, core, formats, rules, swiftscan
+from . import commits, core, debugonly, formats, rules, swiftscan
 
 APP = "App/"
 KIT_SRC = "Kit/Sources/Kit"
@@ -325,6 +325,68 @@ def test_mac_window_chrome(t):
                                    "gate/mac-window-chrome.tsv": "# h\nApp/V.swift\tnavigationTitle\t1\n"}, 1, contains="基线 1 处，现在 2 处")
     ctx = t.expect(rule_id, "改好之后基线可以收紧", {APP + "V.swift": ios, "gate/mac-window-chrome.tsv": "# h\nApp/V.swift\tnavigationTitle\t1\n"}, 0)
     t.check(rule_id, "收紧提示", ctx.tighten == [(rule_id, ("App/V.swift", "navigationTitle"), 1, 0)], str(ctx.tighten))
+
+
+def test_debug_only_member(t):
+    rule_id = debugonly.RULE_ID
+    declared = "extension Store {\n    #if DEBUG\n    %s\n    #endif\n}\n"
+
+    def store(debug, body, more=""):
+        return {APP + "Store+Debug.swift": declared % debug,
+                APP + "Store.swift": "final class Store {\n%s\n    func run(%s\n    }\n}\n" % (more, body)}
+
+    # 属性挪进了调试版，正式版里只剩同名的方法。
+    t.expect(rule_id, "只剩同名方法", store("var songIDs: [String] { [] }", ") {\n        _ = songIDs.compactMap { $0 }",
+                                            "    func songIDs(in folder: String) -> [String] { [] }"), 1, contains="Store.songIDs 只在调试版里声明")
+    for label, body in (("直接写名字", ") {\n        _ = probe"), ("self.名字", ") {\n        _ = self.probe"),
+                        ("self?.名字", ") {\n        later { [weak self] in _ = self?.probe }"), ("插值里", ") {\n        print(\"n=\\(probe.count)\")"),
+                        ("if let 简写", ") {\n        if let probe { print(probe) }"), ("别的调用里的同名标签不算绑定", ") {\n        consume(probe: 1)\n        _ = probe"),
+                        ("取反", ") {\n        if !probe { return }")):
+        t.expect(rule_id, "用到只在调试版里的属性：" + label, store("var probe: Int { 1 }", body), 1)
+    t.expect(rule_id, "方法", store("func reset(all: Bool) {}", ") {\n        reset(all: true)"), 1)
+    t.expect(rule_id, "紧挨着的调试版存储属性",
+             {APP + "A.swift": "final class A {\n    #if DEBUG\n    var probe = 0\n    #endif\n    func run() { probe += 1 }\n}\n"}, 1)
+    t.expect(rule_id, "DEBUG && 和 #else",
+             {APP + "A.swift": "enum A {\n    #if DEBUG && os(iOS)\n    static let probe = 1\n    #endif\n    #if !DEBUG\n    static let real = 1\n"
+                               "    #else\n    static let other = 1\n    #endif\n}\nlet x = A.probe\nlet y = A.real\nlet z = A.other\n"}, 2)
+    t.expect(rule_id, "类型和文件级的名字", {APP + "A.swift": "#if DEBUG\nstruct Probe {}\n#endif\n", APP + "B.swift": "let probe = Probe()\n"}, 1)
+    hook = "extension Store {\n    #if DEBUG\n    static var databaseForTesting: Int { 0 }\n    #endif\n}\n"
+    t.expect(rule_id, "写明类型", {APP + "S.swift": hook, APP + "B.swift": "let a = Store.databaseForTesting\n"}, 1)
+    t.expect(rule_id, "给测试用的名字经别的变量取用",
+             {APP + "S.swift": hook.replace("static ", ""), APP + "B.swift": "func f(store: Store) { _ = store.databaseForTesting }\n"}, 1)
+
+    t.expect(rule_id, "用法也在调试版里", store("var probe: Int { 1 }", ") {\n        #if DEBUG\n        _ = probe\n        #endif"), 0)
+    t.expect(rule_id, "测试里用", dict(store("var probe: Int { 1 }", ") {"), **{"AppTests/T.swift": "extension Store { func t() { _ = probe } }\n"}), 0)
+    t.expect(rule_id, "#else 里有正式版的一份",
+             {APP + "A.swift": "enum A {\n    #if DEBUG\n    static var probe = 1\n    #else\n    static let probe = 2\n    #endif\n    static func f() { _ = probe }\n}\n"}, 0)
+    t.expect(rule_id, "说不准的条件按会编进正式版算",
+             {APP + "A.swift": "enum A {\n    #if DEBUG || FEATURE\n    static let probe = 1\n    #endif\n    static func f() { _ = probe }\n}\n"}, 0)
+    for label, body in (("参数", "probe: Int) {\n        _ = probe"), ("局部量", ") {\n        let probe = 1\n        _ = probe"),
+                        ("元组里起的名字", ") {\n        let (probe, other) = pair()\n        _ = probe + other"),
+                        ("闭包参数", ") {\n        pairs.forEach { probe, other in _ = probe + other }"),
+                        ("带类型的闭包参数", ") {\n        pairs.forEach { (probe: Int) in _ = probe }"),
+                        ("模式里的绑定", ") {\n        if case let .item(probe) = value { _ = probe }"),
+                        ("实参标签", ") {\n        consume(probe: 1)"), ("注释和字符串", ") {\n        // probe\n        print(\"probe\")"),
+                        ("别的变量的同名成员", ") {\n        _ = other.probe")):
+        t.expect(rule_id, "不算：" + label, store("var probe: Int { 1 }", body), 0)
+    t.expect(rule_id, "参数标签合得上正式版的那个重载", store("func reset(all: Bool) {}", ") {\n        reset()\n        reset(only: 1)",
+                                                 "    func reset(only id: Int = 0) {}"), 0)
+    t.expect(rule_id, "参数标签只合得上调试版的那个重载", store("func reset(all: Bool) {}", ") {\n        reset(all: true)",
+                                                  "    func reset(only id: Int = 0) {}"), 1)
+    t.expect(rule_id, "里面的类型自己有同名成员", store("var title: String { \"\" }", ") {",
+                                         "    struct Row {\n        var title = \"\"\n        func f() { _ = title }\n    }"), 0)
+    t.expect(rule_id, "覆盖父类的，正式版用父类那份", store("override var probe: Int { 1 }", ") {\n        _ = probe"), 0)
+    allowed = ") {\n        // gate: allow debug-only-member 父类里有\n        _ = probe"
+    t.expect(rule_id, "写明理由放行", store("var probe: Int { 1 }", allowed), 0)
+    t.expect(rule_id, "没写理由不放行", store("var probe: Int { 1 }", allowed.replace(" 父类里有", "")), 1)
+
+    files = store("var probe: Int { 1 }", ") {\n        _ = probe")
+    released = dict(files, **{APP + "Store+Debug.swift": "extension Store {\n    var probe: Int { 1 }\n}\n"})
+    t.expect(rule_id, "声明挪进调试版：没改到的文件里的用法也查得到", files, 1, base=released, mode="range",
+             changes=[core.Change("M", APP + "Store+Debug.swift")])
+    t.expect(rule_id, "只看改到的文件的用法", files, 1, base=files, mode="range", changes=[core.Change("M", APP + "Store.swift")])
+    t.expect(rule_id, "没碰到的旧问题不算在这次头上", dict(files, **{APP + "Other.swift": "let a = 1\n"}), 0, base=files, mode="range",
+             changes=[core.Change("A", APP + "Other.swift")])
 
 
 def pbxproj(files_by_target):
@@ -737,7 +799,7 @@ def test_git_trees(t):
 def run(real_config, out):
     config = sample_config(real_config)
     runner = Runner(config, out)
-    for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_mac_window_chrome, test_project_file,
+    for test in (test_file_size, test_observable, test_library_scale, test_library_scale_generic, test_kit_layout, test_layering, test_mac_window_chrome, test_debug_only_member, test_project_file,
                  test_release_notes, test_localization, test_baseline_integrity, test_commit_message, test_tests_with_code, test_crash_rule_with_fix,
                  test_external,
                  test_plumbing, test_git_trees):

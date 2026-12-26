@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import core, formats, swiftscan
+from . import core, debugonly, formats, swiftscan
 from .core import Finding
 
 BASELINE_COLUMNS = {
@@ -492,6 +492,34 @@ def check_mac_window_chrome(ctx):
     ctx.counts["mac-window-chrome"] = current
     ctx.note_tighten("mac-window-chrome", baseline, current)
     return findings
+
+
+# ---------------------------------------------------------------------------
+# 5c. 只在调试版里有的成员，正式版的代码不能用
+
+@rule(debugonly.RULE_ID, "只在 `#if DEBUG` 里声明的属性、方法、类型，正式版也会编译的代码不能用", "tree", modes=("all", "range"))
+def check_debug_only_member(ctx):
+    """平时的调试构建和 CI 都编得过，打包才编译失败，所以在推送前拦下来。规则细节见 debugonly.py。"""
+    changed, previous = None, None
+    if ctx.changes is not None:
+        changed = sorted({path for change in ctx.changes for path in (change.path, change.old_path)
+                          if path and ctx.in_scope(path) and not ctx.config.is_test(path)})
+        if not changed:
+            raise NotApplicable()
+        previous = {path: ctx.base_tree.read(path) for path in changed} if ctx.base_tree is not None else {}
+    texts = {}
+    for path in ctx.tree.paths():
+        if ctx.in_scope(path) and not ctx.config.is_test(path):
+            text = ctx.tree.read(path)
+            if text is not None and not ctx.is_generated(path, text):
+                texts[path] = text
+    return [ctx.finding(debugonly.RULE_ID, use.path, use.line,
+                        "%s 只在调试版里声明（%s 第 %d 行的 #if DEBUG 里），这里正式版也会编译，打包时会编译失败"
+                        % (declaration.name if not declaration.owner else declaration.owner + "." + declaration.name,
+                           declaration.path, declaration.line),
+                        "正式版要用就把声明移到 `#if DEBUG` 外面；只有调试用就把这处用法也围进 `#if DEBUG`；"
+                        "确认正式版里另有同名成员（例如从父类继承）时，在这一行或上一行写 `// gate: allow %s 理由`" % debugonly.RULE_ID)
+            for use, declaration in debugonly.check(texts, changed, previous)]
 
 
 # ---------------------------------------------------------------------------

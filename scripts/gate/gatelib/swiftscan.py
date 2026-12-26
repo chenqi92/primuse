@@ -86,6 +86,23 @@ def _scan_interpolation(src, i):
     return n
 
 
+def interpolations(literal):
+    """字符串字面量里每处插值 `\\(…)` 括号中间的源码；正则字面量没有插值。"""
+    hashes = len(literal) - len(literal.lstrip("#"))
+    if literal[hashes:hashes + 1] != '"':
+        return []
+    escape = "\\" + "#" * hashes
+    found, i = [], literal.find(escape)
+    while i >= 0:
+        start = i + len(escape)
+        end = start + 1
+        if literal[start:end] == "(":
+            end = _scan_interpolation(literal, end)
+            found.append(literal[start + 1:end - 1])
+        i = literal.find(escape, end)
+    return found
+
+
 def _scan_regex(src, i, hashes):
     """扩展正则 `#/…/#`：i 指向 `/`。返回结尾之后的下标；找不到收尾返回 None。"""
     terminator = "/" + "#" * hashes
@@ -867,8 +884,8 @@ def _kleene_or(a, b):
     return False if a is False and b is False else None
 
 
-def condition_on_macos(tokens):
-    """`#if` 条件在原生 macOS 上的值（三值逻辑）：True、False，或 None。读不懂的写法一律是 None。"""
+def condition_value(tokens, atom_value):
+    """`#if` 条件的值（三值逻辑）：True、False，或 None。`atom_value(名字, 参数)` 给出每个原子的值，读不懂的写法一律是 None。"""
     parts = _condition_atoms(tokens)
     position = 0
 
@@ -905,11 +922,60 @@ def condition_on_macos(tokens):
             return value
         position += 1
         if isinstance(part, tuple):
-            return _atom_on_macos(part[1], part[2])
+            return atom_value(part[1], part[2])
         return None
 
     value = parse_or()
     return value if position >= len(parts) else None
+
+
+CONDITIONAL_DIRECTIVES = ("#if", "#elseif", "#else", "#endif")
+
+
+class Branches:
+    """顺着 `#if` / `#elseif` / `#else` / `#endif` 往下走，记着现在这一支会不会被编译。"""
+
+    def __init__(self, atom_value):
+        self.atom_value = atom_value
+        self.frames = []  # 每个 #if 一层：[这一支是不是可能被编译, 有没有一支肯定会被选中]
+
+    def step(self, directive, condition):
+        if directive == "#if":
+            value = condition_value(condition, self.atom_value)
+            self.frames.append([value is not False, value is True])
+        elif directive == "#endif":
+            if self.frames:
+                self.frames.pop()
+        elif self.frames:
+            frame = self.frames[-1]
+            value = True if directive == "#else" else condition_value(condition, self.atom_value)
+            frame[0] = not frame[1] and value is not False
+            frame[1] = frame[1] or value is True
+
+    @property
+    def excluded(self):
+        return not all(frame[0] for frame in self.frames)
+
+
+def compiled_out(tokens, atom_value):
+    """每个记号一项：True 是它所在的那一支肯定不会被编译，False 是可能会，None 是 `#if` 这类指令行本身。"""
+    branches = Branches(atom_value)
+    flags, excluded = [], False
+    i, n = 0, len(tokens)
+    while i < n:
+        token = tokens[i]
+        if token.kind != "pound" or token.text not in CONDITIONAL_DIRECTIVES:
+            flags.append(excluded)
+            i += 1
+            continue
+        k = i + 1
+        while k < n and tokens[k].line == token.line:
+            k += 1
+        branches.step(token.text, tokens[i + 1:k])
+        excluded = branches.excluded
+        flags.extend([None] * (k - i))
+        i = k
+    return flags
 
 
 def mac_chrome_modifiers(text):
@@ -924,35 +990,11 @@ def mac_chrome_modifiers(text):
     if not any(name in text for name in MAC_CHROME_MODIFIERS):
         return []
     tokens = tokenize(text)
+    excluded = compiled_out(tokens, _atom_on_macos)
     hits = []
-    frames = []  # 每个 #if 一层：[(这一支在 macOS 上是否会被编译), 前面有没有一支肯定会被选中]
-    excluded = 0
     n = len(tokens)
     for index, token in enumerate(tokens):
-        if token.kind == "pound" and token.text in ("#if", "#elseif", "#else", "#endif"):
-            condition = []
-            k = index + 1
-            while token.text != "#endif" and k < n and tokens[k].line == token.line:
-                condition.append(tokens[k])
-                k += 1
-            if token.text == "#if":
-                value = condition_on_macos(condition)
-                frames.append([value is not False, value is True])
-                excluded += 0 if value is not False else 1
-            elif frames:
-                frame = frames[-1]
-                if not frame[0]:
-                    excluded -= 1
-                value = True if token.text == "#else" else condition_on_macos(condition)
-                active = (not frame[1]) and value is not False
-                frame[0] = active
-                frame[1] = frame[1] or value is True
-                excluded += 0 if active else 1
-            if token.text == "#endif" and frames:
-                if not frames.pop()[0]:
-                    excluded -= 1
-            continue
-        if excluded or token.kind != "id" or token.text not in MAC_CHROME_MODIFIERS or index == 0 or index + 1 >= n:
+        if token.kind != "id" or token.text not in MAC_CHROME_MODIFIERS or excluded[index] is not False or index == 0 or index + 1 >= n:
             continue
         before, after = tokens[index - 1], tokens[index + 1]
         if before.kind != "op" or not before.text.endswith(".") or before.text.endswith(".."):

@@ -45,6 +45,9 @@
       "exclude": ["Primuse/Resources-iOS/**"],
       "baseline": "scripts/gate/baselines/mac-window-chrome.tsv"
     },
+    "debug-only-member": {
+      "severity": "error"
+    },
     "project-file": {
       "severity": "error",
       "script": "scripts/check-pbxproj.py",
