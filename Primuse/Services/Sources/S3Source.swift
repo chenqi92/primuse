@@ -620,7 +620,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         let requested = Int(clamping: max(length, 0))
         return requested > Int.max - 64 * 1_024
             ? Int.max
-            : max(PlainHTTPClient.defaultMaxBytes, requested + 64 * 1_024)
+            : requested + 64 * 1_024
     }
 
     private func performDownloadRequest(

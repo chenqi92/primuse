@@ -24,14 +24,20 @@ public struct WebDAVPathPolicy: Equatable, Sendable {
     /// says nothing about whether the entry belongs to this source. Scope is
     /// enforced by `sourcePath(forServerPath:)`, which keeps the result inside
     /// the configured root and rejects parent references.
-    public func sourcePath(forHref href: String, baseURL: URL) -> String? {
-        let escapedHref = href.addingPercentEncoding(
-            withAllowedCharacters: CharacterSet(charactersIn: " ").inverted
-        ) ?? href
-        guard let absoluteURL = URL(string: escapedHref, relativeTo: baseURL)?.absoluteURL else {
+    public func sourcePath(
+        forHref href: String,
+        baseURL: URL,
+        requestURL: URL? = nil
+    ) -> String? {
+        let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let rawServerPath = Self.resolveRawServerPath(
+                  href: trimmed,
+                  against: requestURL ?? baseURL
+              ) else {
             return nil
         }
-        return sourcePath(forServerPath: absoluteURL.standardized.path)
+        return sourcePath(forServerPath: rawServerPath)
     }
 
     /// Converts an absolute server href/path to a source-relative path. The
@@ -39,8 +45,9 @@ public struct WebDAVPathPolicy: Equatable, Sendable {
     /// for reverse proxies that expose an upstream WebDAV root such as `/dav`
     /// without rewriting XML response bodies.
     public func sourcePath(forServerPath serverPath: String) -> String? {
-        let decodedPath = serverPath.removingPercentEncoding ?? serverPath
+        let decodedPath = Self.decodePercentEncodedOnce(serverPath)
         guard decodedPath.hasPrefix("/"),
+              !decodedPath.utf8.contains(0),
               !Self.containsParentReference(decodedPath) else {
             return nil
         }
@@ -66,20 +73,106 @@ public struct WebDAVPathPolicy: Equatable, Sendable {
         return nil
     }
 
+    private static func resolveRawServerPath(href: String, against resolutionURL: URL) -> String? {
+        if let schemeSeparator = href.range(of: "://"),
+           isSchemeToken(href[..<schemeSeparator.lowerBound]) {
+            let afterScheme = href[schemeSeparator.upperBound...]
+            guard let slash = afterScheme.firstIndex(of: "/") else {
+                return afterScheme.isEmpty ? nil : "/"
+            }
+            return String(afterScheme[slash...])
+        }
+
+        if href.hasPrefix("//") {
+            let afterSlashes = href.dropFirst(2)
+            guard let slash = afterSlashes.firstIndex(of: "/") else {
+                return afterSlashes.isEmpty ? nil : "/"
+            }
+            return String(afterSlashes[slash...])
+        }
+
+        if let colon = href.firstIndex(of: ":"),
+           isSchemeToken(href[..<colon]),
+           (href.firstIndex(of: "/").map { colon < $0 } ?? true) {
+            return nil
+        }
+
+        if href.hasPrefix("/") {
+            return href
+        }
+
+        let baseEncodedPath = rawEncodedPath(of: resolutionURL)
+        if baseEncodedPath.hasSuffix("/") {
+            return baseEncodedPath + href
+        }
+        if let lastSlash = baseEncodedPath.lastIndex(of: "/") {
+            return String(baseEncodedPath[...lastSlash]) + href
+        }
+        return "/" + href
+    }
+
+    private static func rawEncodedPath(of url: URL) -> String {
+        if let encoded = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath,
+           !encoded.isEmpty {
+            return encoded
+        }
+        let path = url.path
+        return path.isEmpty ? "/" : path
+    }
+
+    private static func isSchemeToken(_ value: Substring) -> Bool {
+        guard let first = value.first, first.isASCII && first.isLetter else { return false }
+        return value.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == ".")
+        }
+    }
+
+    private static func decodePercentEncodedOnce(_ raw: String) -> String {
+        let utf8 = Array(raw.utf8)
+        guard utf8.contains(0x25) else { return raw }
+        var decoded: [UInt8] = []
+        decoded.reserveCapacity(utf8.count)
+        var index = 0
+        while index < utf8.count {
+            if utf8[index] == 0x25,
+               index + 2 < utf8.count,
+               let hi = hexNibble(utf8[index + 1]),
+               let lo = hexNibble(utf8[index + 2]) {
+                decoded.append((hi << 4) | lo)
+                index += 3
+            } else {
+                decoded.append(utf8[index])
+                index += 1
+            }
+        }
+        return String(decoding: decoded, as: UTF8.self)
+    }
+
+    private static func hexNibble(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30...0x39: byte - 0x30
+        case 0x41...0x46: byte - 0x41 + 10
+        case 0x61...0x66: byte - 0x61 + 10
+        default: nil
+        }
+    }
+
     private static func containsParentReference(_ path: String) -> Bool {
         path.split(separator: "/", omittingEmptySubsequences: false)
             .contains { $0 == ".." }
     }
 
     private static func normalizeAbsolutePath(_ path: String) -> String {
-        guard !path.isEmpty else { return "/" }
-        let absolutePath = path.hasPrefix("/") ? path : "/\(path)"
-        var normalized = (absolutePath as NSString).standardizingPath
-        if normalized.isEmpty || normalized == "." { return "/" }
-        if !normalized.hasPrefix("/") { normalized = "/\(normalized)" }
-        while normalized.count > 1 && normalized.hasSuffix("/") {
-            normalized.removeLast()
+        var segments: [Substring] = []
+        for segment in path.split(separator: "/", omittingEmptySubsequences: true) {
+            if segment == "." { continue }
+            if segment == ".." {
+                if !segments.isEmpty { segments.removeLast() }
+                continue
+            }
+            segments.append(segment)
         }
-        return normalized
+        guard !segments.isEmpty else { return "/" }
+        return "/" + segments.joined(separator: "/")
     }
 }

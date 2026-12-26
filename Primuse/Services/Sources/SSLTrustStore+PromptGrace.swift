@@ -6,9 +6,66 @@ import UIKit
 
 extension SSLTrustStore {
     static var insecureHTTPPromptGraceDuration: TimeInterval = InsecureHTTPPromptGracePolicy.defaultGraceDuration
+    static var certificatePromptGraceDuration: TimeInterval = 60
     #if DEBUG
     static var interactiveTrustPromptsOverrideForTesting: Bool?
     #endif
+
+    func cancelCertificatePromptGraceTimer() {
+        certificateGraceTask?.cancel()
+        certificateGraceTask = nil
+    }
+
+    func scheduleCertificatePromptGraceExpiry(
+        for requestID: UUID,
+        after duration: TimeInterval = SSLTrustStore.certificatePromptGraceDuration
+    ) {
+        cancelCertificatePromptGraceTimer()
+        guard duration > 0 else { return }
+        certificateGraceTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(max(1, Int((duration * 1_000).rounded()))))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            guard let active = self.pendingTrustRequest,
+                  active.id == requestID else {
+                return
+            }
+            plog("🔐 Certificate trust prompt timed out domain=\(active.domain); failing closed")
+            self.certificateGraceTask = nil
+            self.resolveTrustRequest(approved: false)
+        }
+    }
+
+    func activateInitialTrustRequest(_ request: TrustRequest) {
+        pendingTrustRequest = request
+        scheduleCertificatePromptGraceExpiry(for: request.id)
+        AppAlertCoordinator.shared.enqueue(.transport(request.id))
+    }
+
+    func advanceTrustRequestQueue(finishing requestID: UUID) {
+        cancelCertificatePromptGraceTimer()
+        let nextRequest = waitingTrustRequests.isEmpty ? nil : waitingTrustRequests.removeFirst()
+        pendingTrustRequest = nextRequest
+        AppAlertCoordinator.shared.finish(.transport(requestID))
+        if let nextRequest {
+            scheduleCertificatePromptGraceExpiry(for: nextRequest.id)
+            AppAlertCoordinator.shared.enqueue(.transport(nextRequest.id))
+        }
+    }
+
+    func advanceTrustRequestQueue(cancelling requestID: UUID) {
+        cancelCertificatePromptGraceTimer()
+        let nextRequest = waitingTrustRequests.isEmpty ? nil : waitingTrustRequests.removeFirst()
+        pendingTrustRequest = nextRequest
+        AppAlertCoordinator.shared.cancel(.transport(requestID))
+        if let nextRequest {
+            scheduleCertificatePromptGraceExpiry(for: nextRequest.id)
+            AppAlertCoordinator.shared.enqueue(.transport(nextRequest.id))
+        }
+    }
 
     func cancelInsecureHTTPGraceTimer() {
         insecureHTTPGraceTask?.cancel()

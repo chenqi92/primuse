@@ -209,7 +209,7 @@ actor UgreenSource: MusicSourceConnector {
         let (data, response) = try await TrustedHTTPTransport.data(
             for: request,
             session: rangeSession,
-            maxBytes: max(PlainHTTPClient.defaultMaxBytes, responseLimit)
+            maxBytes: responseLimit
         )
         guard let http = response as? HTTPURLResponse else {
             throw SourceError.connectionFailed("Invalid Ugreen range response")

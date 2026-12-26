@@ -1,24 +1,22 @@
 import Foundation
-import AuthenticationServices
 import CryptoKit
 import PrimuseKit
 #if os(iOS)
-#if os(iOS)
+import AuthenticationServices
 import UIKit
-#endif
-#else
+#elseif os(macOS)
 import AppKit
 #endif
 
 /// Handles the complete OAuth 2.0 Authorization Code + PKCE flow for cloud drive sources.
-/// Uses ASWebAuthenticationSession for system-level browser authentication.
+/// Uses ASWebAuthenticationSession on iOS and system-browser callback bridging on macOS.
 @MainActor
-final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProviding {
+final class OAuthService: NSObject {
 
     static let shared = OAuthService()
 
+    #if os(iOS)
     private var currentSession: ASWebAuthenticationSession?
-    #if !os(macOS)
     private var currentSessionID: UUID?
     #endif
 
@@ -78,6 +76,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             authURL,
             CloudOAuthAccountSelectionPolicy.prefersEphemeralSession(for: loginIntent)
         )
+        if Task.isCancelled { throw OAuthError.userCancelled }
 
         if config.grant == .implicit {
             return try extractImplicitTokens(from: callbackURL, expectedState: state, config: config)
@@ -103,6 +102,7 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
             config: config,
             codeVerifier: pkce?.verifier
         )
+        if Task.isCancelled { throw OAuthError.userCancelled }
 
         if config.provider == .googleDrive {
             var callbackExtra: [String: String] = [:]
@@ -191,40 +191,12 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         // 不显示/不加载 URL(已确认设 prefersEphemeralWebBrowserSession 也无效)。
         // 改成走系统默认浏览器,通过 primuse:// URL Scheme 把 code 回调进 app。
         // 配合 PrimuseApp.onOpenURL → MacOAuthBridge.handle 完成回调链路。
-        let callbackID = UUID()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                MacOAuthBridge.shared.expectCallback(
-                    id: callbackID,
-                    scheme: callbackScheme,
-                    registeredRedirectURI: registeredRedirectURI
-                ) { @Sendable result in
-                    switch result {
-                    case .success(let url):
-                        continuation.resume(returning: url)
-                    case .failure(let err):
-                        continuation.resume(throwing: err)
-                    }
-                }
-                plog("☁️ OAuth NSWorkspace.open authURL callbackScheme=\(callbackScheme) differentAccountRequested=\(prefersEphemeralSession)")
-                let opened = NSWorkspace.shared.open(url)
-                plog("☁️ OAuth NSWorkspace.open returned \(opened)")
-                if !opened {
-                    MacOAuthBridge.shared.cancel(
-                        id: callbackID,
-                        reason: .failure(OAuthError.authSessionFailed("Failed to open browser"))
-                    )
-                }
-            }
-        } onCancel: {
-            Task { @MainActor in
-                MacOAuthBridge.shared.cancel(id: callbackID, reason: .failure(CancellationError()))
-            }
-        }
+        return try await presentMacAuthSession(
+            url: url,
+            callbackScheme: callbackScheme,
+            registeredRedirectURI: registeredRedirectURI,
+            prefersEphemeralSession: prefersEphemeralSession
+        )
         #else
         let cancellationBox = WebAuthenticationCancellationBox()
         let sessionID = UUID()
@@ -609,40 +581,18 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         if tokenURL.contains("dropboxapi.com") { return "dropbox" }
         return URL(string: tokenURL)?.host ?? "unknown"
     }
+}
 
-    // MARK: - ASWebAuthenticationPresentationContextProviding
-
+#if os(iOS)
+extension OAuthService: ASWebAuthenticationPresentationContextProviding {
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         // ASWebAuthenticationSession calls this on main thread, but we need nonisolated for the protocol
         MainActor.assumeIsolated {
-            #if os(iOS)
-            return WebAuthenticationReply.presentationWindow ?? ASPresentationAnchor()
-            #else
-            // macOS: anchor 选取规则（按优先级）——
-            // 1. 正在挂着 sheet 的非 sheet 窗口（OAuth sheet 实际的父窗口，
-            //    比如 "Manage Sources"），这样 ASWebAuth 的浏览器窗口
-            //    会出现在用户当前看到的窗口上方，不会被遮挡；
-            // 2. 任意可见且非 sheet 的可成为 key 的窗口；
-            // 3. mainWindow / keyWindow / 空 anchor 兜底。
-            let windows = NSApplication.shared.windows
-            plog("☁️ OAuth presentationAnchor: windows=\(windows.map { "[\(type(of: $0))|\($0.title)|sheet=\($0.isSheet)|visible=\($0.isVisible)|key=\($0.canBecomeKey)|attachedSheet=\($0.attachedSheet != nil)]" })")
-            if let host = windows.first(where: { $0.isVisible && !$0.isSheet && $0.attachedSheet != nil }) {
-                plog("☁️ OAuth presentationAnchor → host \(type(of: host)) title=\(host.title)")
-                return host
-            }
-            if let parent = windows.first(where: { $0.isVisible && !$0.isSheet && $0.canBecomeKey }) {
-                plog("☁️ OAuth presentationAnchor → \(type(of: parent)) title=\(parent.title)")
-                return parent
-            }
-            let fallback = NSApplication.shared.mainWindow
-                ?? NSApplication.shared.keyWindow
-                ?? ASPresentationAnchor()
-            plog("☁️ OAuth presentationAnchor fallback → \(type(of: fallback))")
-            return fallback
-            #endif
+            WebAuthenticationReply.presentationWindow ?? ASPresentationAnchor()
         }
     }
 }
+#endif
 
 /// 网页登录会话的一次性回执:完成回调与 `start()` 返回 false 都可能来报结果,后到的丢掉。
 final class WebAuthenticationReply: @unchecked Sendable {
@@ -740,37 +690,99 @@ enum OAuthError: Error, LocalizedError {
 }
 
 #if os(macOS)
+extension OAuthService {
+    func presentMacAuthSession(
+        url: URL,
+        callbackScheme: String,
+        registeredRedirectURI: String,
+        prefersEphemeralSession: Bool,
+        bridge: MacOAuthBridge = .shared,
+        timeout: TimeInterval = MacOAuthBridge.defaultTimeout,
+        openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    ) async throws -> URL {
+        if Task.isCancelled { throw OAuthError.userCancelled }
+        let requestID = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: OAuthError.userCancelled)
+                    return
+                }
+                bridge.expectCallback(
+                    id: requestID,
+                    scheme: callbackScheme,
+                    registeredRedirectURI: registeredRedirectURI,
+                    timeout: timeout
+                ) { @Sendable result in
+                    switch result {
+                    case .success(let callbackURL):
+                        continuation.resume(returning: callbackURL)
+                    case .failure(let err):
+                        continuation.resume(throwing: err)
+                    }
+                }
+                plog("☁️ OAuth NSWorkspace.open authURL callbackScheme=\(callbackScheme) differentAccountRequested=\(prefersEphemeralSession)")
+                let opened = openURL(url)
+                plog("☁️ OAuth NSWorkspace.open returned \(opened)")
+                if !opened {
+                    bridge.cancel(
+                        id: requestID,
+                        reason: .failure(OAuthError.authSessionFailed("Failed to open browser"))
+                    )
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                bridge.cancel(id: requestID)
+            }
+        }
+    }
+}
+
 // MARK: - macOS OAuth callback bridge
 
 /// macOS 上 OAuth 走系统浏览器,callback 通过 `primuse://` URL Scheme 回到 app。
 /// PrimuseApp 的 `.onOpenURL` 会把 URL 转给 `handle(_:)`,这里负责唤醒等着
 /// continuation 的 OAuth 请求。同一时间只支持一个未完成的请求(再次 expect
-/// 会取消上一个)。
+/// 会取消上一个),超过 600 秒未回调则自动超时清理。
 @MainActor
 final class MacOAuthBridge {
     static let shared = MacOAuthBridge()
+    static let defaultTimeout: TimeInterval = 600
 
     private var pending: (@Sendable (Result<URL, Error>) -> Void)?
     private var pendingID: UUID?
     private var expectedScheme: String?
     private var registeredRedirectURI: String?
+    private var timeoutTask: Task<Void, Never>?
 
-    private init() {}
+    init() {}
+
+    var hasPendingCallback: Bool { pending != nil }
 
     @discardableResult
     func expectCallback(
         id: UUID = UUID(),
         scheme: String,
         registeredRedirectURI: String,
+        timeout: TimeInterval = defaultTimeout,
         completion: @escaping @Sendable (Result<URL, Error>) -> Void
     ) -> UUID {
-        if let pending {
-            pending(.failure(OAuthError.userCancelled))
-        }
+        cancel(reason: .failure(OAuthError.userCancelled))
         pendingID = id
         expectedScheme = scheme.lowercased()
         self.registeredRedirectURI = registeredRedirectURI
         pending = completion
+        if timeout > 0 {
+            timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(timeout))
+                guard !Task.isCancelled else { return }
+                self?.cancel(
+                    id: id,
+                    reason: .failure(OAuthError.authSessionFailed("Timed out waiting for the browser"))
+                )
+            }
+        }
         return id
     }
 
@@ -788,23 +800,26 @@ final class MacOAuthBridge {
         else {
             return false
         }
-        let cb = pending
-        pending = nil
-        pendingID = nil
-        self.expectedScheme = nil
-        self.registeredRedirectURI = nil
+        let cb = clearPending()
         cb?(.success(url))
         return true
     }
 
     func cancel(id: UUID? = nil, reason: Result<URL, Error> = .failure(OAuthError.userCancelled)) {
         if let id, pendingID != id { return }
+        let cb = clearPending()
+        cb?(reason)
+    }
+
+    private func clearPending() -> (@Sendable (Result<URL, Error>) -> Void)? {
+        timeoutTask?.cancel()
+        timeoutTask = nil
         let cb = pending
         pending = nil
         pendingID = nil
         expectedScheme = nil
         registeredRedirectURI = nil
-        cb?(reason)
+        return cb
     }
 }
 #endif

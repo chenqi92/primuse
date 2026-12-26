@@ -136,10 +136,10 @@ final class SSLTrustStore {
     private(set) var insecureHTTPDomains: [String] = []
 
     /// 当前正在向用户征询的请求 (UI 的 `.sslTrustAlert` 绑定它)。
-    private var pendingTrustRequest: TrustRequest?
+    var pendingTrustRequest: TrustRequest?
 
     /// 等待中的请求队列,逐个弹出向用户征询。每个不同 domain 一条。
-    private var waitingTrustRequests: [TrustRequest] = []
+    var waitingTrustRequests: [TrustRequest] = []
 
     /// Dynamic routes such as FN Connect can reveal their public HTTP endpoint
     /// only after discovery. They use this global queue so the same explicit
@@ -147,6 +147,7 @@ final class SSLTrustStore {
     var pendingInsecureHTTPTrustRequest: InsecureHTTPTrustRequest?
     var waitingInsecureHTTPTrustRequests: [InsecureHTTPTrustRequest] = []
     @ObservationIgnored var insecureHTTPGraceTask: Task<Void, Never>?
+    @ObservationIgnored var certificateGraceTask: Task<Void, Never>?
 
     private init() {
         loadFromDefaults()
@@ -182,7 +183,7 @@ extension SSLTrustStore {
         let continuation: CheckedContinuation<Bool, Never>
     }
 
-    private struct TrustRequest: Identifiable {
+    struct TrustRequest: Identifiable {
         let id = UUID()
         let domain: String
         let certificateInfo: TrustedCertificateInfo?
@@ -618,8 +619,7 @@ extension SSLTrustStore {
                     waiters: [waiter]
                 )
                 if pendingTrustRequest == nil {
-                    pendingTrustRequest = request
-                    AppAlertCoordinator.shared.enqueue(.transport(request.id))
+                    activateInitialTrustRequest(request)
                 } else {
                     waitingTrustRequests.append(request)
                 }
@@ -638,12 +638,7 @@ extension SSLTrustStore {
         if approved {
             trust(domain: request.domain, certificateInfo: request.certificateInfo)
         }
-        let nextRequest = waitingTrustRequests.isEmpty ? nil : waitingTrustRequests.removeFirst()
-        pendingTrustRequest = nextRequest
-        AppAlertCoordinator.shared.finish(.transport(request.id))
-        if let nextRequest {
-            AppAlertCoordinator.shared.enqueue(.transport(nextRequest.id))
-        }
+        advanceTrustRequestQueue(finishing: request.id)
         for waiter in request.waiters {
             waiter.continuation.resume(returning: approved)
         }
@@ -655,12 +650,7 @@ extension SSLTrustStore {
             let waiter = request.waiters.remove(at: waiterIndex)
             if request.waiters.isEmpty {
                 plog("🔐 Certificate trust prompt dropped domain=\(request.domain) (all requesters cancelled)")
-                let nextRequest = waitingTrustRequests.isEmpty ? nil : waitingTrustRequests.removeFirst()
-                pendingTrustRequest = nextRequest
-                AppAlertCoordinator.shared.cancel(.transport(request.id))
-                if let nextRequest {
-                    AppAlertCoordinator.shared.enqueue(.transport(nextRequest.id))
-                }
+                advanceTrustRequestQueue(cancelling: request.id)
             } else {
                 pendingTrustRequest = request
             }
@@ -1041,11 +1031,9 @@ final class SmartSSLDelegate: NSObject, URLSessionTaskDelegate, Sendable {
            challenge.previousFailureCount == 0,
            let httpUsername,
            let httpPassword,
-           httpCredentialEndpoint == nil || httpCredentialEndpoint == NetworkEndpointIdentity(
-               scheme: challenge.protectionSpace.protocol ?? "http",
-               host: challenge.protectionSpace.host,
-               port: challenge.protectionSpace.port > 0 ? challenge.protectionSpace.port : nil
-           ) {
+           NetworkCredentialPolicy.allowsCredentialChallenge(from: httpCredentialEndpoint,
+               scheme: challenge.protectionSpace.protocol ?? "http", host: challenge.protectionSpace.host,
+               port: challenge.protectionSpace.port > 0 ? challenge.protectionSpace.port : nil) {
             return (
                 .useCredential,
                 URLCredential(
@@ -1160,7 +1148,8 @@ private struct TransportTrustAlertsModifier: ViewModifier {
     @State private var coordinator = AppAlertCoordinator.shared
     @State private var presentedPrompt: SSLTrustStore.TransportPrompt?
     #if os(macOS)
-    @State private var macOSPresentedPromptID: UUID?
+    @State private var macPresenter = MacTransportPromptPresenter()
+    @State private var macRetryTask: Task<Void, Never>?
     #endif
     #if os(iOS) || os(tvOS)
     @State private var iosPresenter = IOSTransportPromptPresenter()
@@ -1203,7 +1192,11 @@ private struct TransportTrustAlertsModifier: ViewModifier {
                    case .transport(let requestID) = coordinator.activeRequest {
                     store.resolveTransportPrompt(id: requestID, approved: false)
                 }
-                #if os(iOS) || os(tvOS)
+                #if os(macOS)
+                macRetryTask?.cancel()
+                macRetryTask = nil
+                macPresenter.dismiss()
+                #elseif os(iOS) || os(tvOS)
                 iosRetryTask?.cancel()
                 iosRetryTask = nil
                 iosPresenter.dismiss()
@@ -1211,43 +1204,17 @@ private struct TransportTrustAlertsModifier: ViewModifier {
                 coordinator.unregisterTransportPresenter(presenterID)
             }
             .alert(item: swiftUIPrompt) { prompt in
-                switch prompt {
-                case .certificate(
-                    let id,
-                    _,
-                    _,
-                    _,
-                    let reason
-                ):
-                    return Alert(
-                        title: Text(
-                            reason == .certificateChanged
-                                ? "ssl_trust_changed_title"
-                                : "ssl_trust_title"
-                        ),
-                        message: Text(verbatim: certificatePromptMessage(prompt)),
-                        primaryButton: .destructive(Text("trust_domain")) {
-                            store.resolveTransportPrompt(id: id, approved: true)
-                        },
-                        secondaryButton: .cancel(Text("dont_trust")) {
-                            store.resolveTransportPrompt(id: id, approved: false)
-                        }
-                    )
-                case .insecureHTTP(let id, let endpoint):
-                    return Alert(
-                        title: Text("insecure_http_warning_title"),
-                        message: Text(String(
-                            format: String(localized: "insecure_http_warning_message %@"),
-                            endpoint
-                        )),
-                        primaryButton: .destructive(Text("insecure_http_continue")) {
-                            store.resolveTransportPrompt(id: id, approved: true)
-                        },
-                        secondaryButton: .cancel(Text("cancel")) {
-                            store.resolveTransportPrompt(id: id, approved: false)
-                        }
-                    )
-                }
+                let texts = promptTexts(prompt)
+                return Alert(
+                    title: Text(verbatim: texts.title),
+                    message: Text(verbatim: texts.message),
+                    primaryButton: .destructive(Text(verbatim: texts.confirm)) {
+                        store.resolveTransportPrompt(id: prompt.id, approved: true)
+                    },
+                    secondaryButton: .cancel(Text(verbatim: texts.cancel)) {
+                        store.resolveTransportPrompt(id: prompt.id, approved: false)
+                    }
+                )
             }
     }
 
@@ -1256,7 +1223,11 @@ private struct TransportTrustAlertsModifier: ViewModifier {
         guard coordinator.activeTransportPresenterID == presenterID,
               case .transport(let requestID) = coordinator.activeRequest else {
             presentedPrompt = nil
-            #if os(iOS) || os(tvOS)
+            #if os(macOS)
+            macRetryTask?.cancel()
+            macRetryTask = nil
+            macPresenter.dismissIfStale(activePromptID: nil)
+            #elseif os(iOS) || os(tvOS)
             iosRetryTask?.cancel()
             iosRetryTask = nil
             iosPresenter.dismissIfStale(activePromptID: nil)
@@ -1265,6 +1236,7 @@ private struct TransportTrustAlertsModifier: ViewModifier {
         }
         presentedPrompt = store.transportPrompt(id: requestID)
         #if os(macOS)
+        macPresenter.dismissIfStale(activePromptID: presentedPrompt?.id)
         if let presentedPrompt {
             presentMacOSPrompt(presentedPrompt)
         }
@@ -1304,17 +1276,11 @@ private struct TransportTrustAlertsModifier: ViewModifier {
     }
     #endif
 
-    private func promptTexts(
-        _ prompt: SSLTrustStore.TransportPrompt
-    ) -> (title: String, message: String, confirm: String, cancel: String) {
+    private func promptTexts(_ prompt: SSLTrustStore.TransportPrompt) -> (title: String, message: String, confirm: String, cancel: String) {
         switch prompt {
         case .certificate(_, _, _, _, let reason):
             return (
-                String(
-                    localized: reason == .certificateChanged
-                        ? "ssl_trust_changed_title"
-                        : "ssl_trust_title"
-                ),
+                String(localized: reason == .certificateChanged ? "ssl_trust_changed_title" : "ssl_trust_title"),
                 certificatePromptMessage(prompt),
                 String(localized: "trust_domain"),
                 String(localized: "dont_trust")
@@ -1322,10 +1288,7 @@ private struct TransportTrustAlertsModifier: ViewModifier {
         case .insecureHTTP(_, let endpoint):
             return (
                 String(localized: "insecure_http_warning_title"),
-                String(
-                    format: String(localized: "insecure_http_warning_message %@"),
-                    endpoint
-                ),
+                String(format: String(localized: "insecure_http_warning_message %@"), endpoint),
                 String(localized: "insecure_http_continue"),
                 String(localized: "cancel")
             )
@@ -1335,97 +1298,38 @@ private struct TransportTrustAlertsModifier: ViewModifier {
     #if os(macOS)
     @MainActor
     private func presentMacOSPrompt(_ prompt: SSLTrustStore.TransportPrompt) {
-        guard macOSPresentedPromptID != prompt.id else { return }
-        macOSPresentedPromptID = prompt.id
-
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        switch prompt {
-        case .certificate(_, _, _, _, let reason):
-            alert.messageText = String(
-                localized: reason == .certificateChanged
-                    ? "ssl_trust_changed_title"
-                    : "ssl_trust_title"
-            )
-            alert.informativeText = certificatePromptMessage(prompt)
-            alert.addButton(withTitle: String(localized: "dont_trust"))
-            alert.addButton(withTitle: String(localized: "trust_domain"))
-        case .insecureHTTP(_, let endpoint):
-            alert.messageText = String(localized: "insecure_http_warning_title")
-            alert.informativeText = String(
-                format: String(localized: "insecure_http_warning_message %@"),
-                endpoint
-            )
-            alert.addButton(withTitle: String(localized: "cancel"))
-            alert.addButton(withTitle: String(localized: "insecure_http_continue"))
-        }
-        if alert.buttons.count > 1 {
-            alert.buttons[1].hasDestructiveAction = true
-        }
-        alert.buttons.first?.keyEquivalent = "\u{1b}"
-
-        let requestID = prompt.id
-        let completion: @Sendable (NSApplication.ModalResponse) -> Void = { response in
-            Task { @MainActor in
-                SSLTrustStore.shared.resolveTransportPrompt(
-                    id: requestID,
-                    approved: response == .alertSecondButtonReturn
-                )
-            }
-        }
-        if let window = NSApp.keyWindow
-            ?? NSApp.mainWindow
-            ?? NSApp.windows.first(where: \.isVisible) {
-            alert.beginSheetModal(for: window, completionHandler: completion)
-        } else {
-            completion(alert.runModal())
+        macRetryTask?.cancel()
+        macRetryTask = nil
+        let texts = promptTexts(prompt)
+        let presented = macPresenter.present(
+            prompt, title: texts.title, message: texts.message,
+            confirmTitle: texts.confirm, cancelTitle: texts.cancel
+        ) { id, approved in store.resolveTransportPrompt(id: id, approved: approved) }
+        guard !presented else { return }
+        macRetryTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            synchronizePrompt()
         }
     }
     #endif
 
-    private func certificatePromptMessage(
-        _ prompt: SSLTrustStore.TransportPrompt
-    ) -> String {
-        guard case .certificate(
-            _,
-            let domain,
-            let certificateInfo,
-            let previousCertificateInfo,
-            let reason
-        ) = prompt else {
+    private func certificatePromptMessage(_ prompt: SSLTrustStore.TransportPrompt) -> String {
+        guard case .certificate(_, let domain, let certificateInfo, let previousCertificateInfo, let reason) = prompt else {
             return ""
         }
-
-        let subject = certificateInfo?.subjectSummary?.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-        let fingerprint = ServerCertificateFingerprint.formatted(
-            certificateInfo?.fingerprintSHA256
-        )
+        let subject = certificateInfo?.subjectSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fingerprint = ServerCertificateFingerprint.formatted(certificateInfo?.fingerprintSHA256)
+        let unknown = String(localized: "ssl_trust_unknown")
         var lines = [
-            String(localized: reason == .certificateChanged
-                ? "ssl_trust_changed_message"
-                : "ssl_trust_initial_message"),
-            String(
-                format: String(localized: "ssl_trust_endpoint %@"),
-                domain
-            ),
-            String(
-                format: String(localized: "ssl_trust_subject %@"),
-                (subject?.isEmpty == false ? subject : nil)
-                    ?? String(localized: "ssl_trust_unknown")
-            ),
-            String(
-                format: String(localized: "ssl_trust_fingerprint %@"),
-                fingerprint ?? String(localized: "ssl_trust_unknown")
-            ),
+            String(localized: reason == .certificateChanged ? "ssl_trust_changed_message" : "ssl_trust_initial_message"),
+            String(format: String(localized: "ssl_trust_endpoint %@"), domain),
+            String(format: String(localized: "ssl_trust_subject %@"), (subject?.isEmpty == false ? subject : nil) ?? unknown),
+            String(format: String(localized: "ssl_trust_fingerprint %@"), fingerprint ?? unknown),
         ]
         if reason == .certificateChanged {
             lines.append(String(
                 format: String(localized: "ssl_trust_previous_fingerprint %@"),
-                ServerCertificateFingerprint.formatted(
-                    previousCertificateInfo?.fingerprintSHA256
-                ) ?? String(localized: "ssl_trust_unknown")
+                ServerCertificateFingerprint.formatted(previousCertificateInfo?.fingerprintSHA256) ?? unknown
             ))
         }
         return lines.joined(separator: "\n")
@@ -1437,3 +1341,71 @@ extension View {
         modifier(TransportTrustAlertsModifier())
     }
 }
+
+#if os(macOS)
+@MainActor
+final class MacTransportPromptPresenter {
+    private(set) var promptID: UUID?
+    private weak var sheetWindow: NSWindow?
+    private weak var hostWindow: NSWindow?
+
+    var isPresentingSheet: Bool { sheetWindow != nil && hostWindow != nil }
+
+    func present(
+        _ prompt: SSLTrustStore.TransportPrompt,
+        title: String,
+        message: String,
+        confirmTitle: String,
+        cancelTitle: String,
+        hostWindow explicitHost: NSWindow? = nil,
+        resolve: @escaping @MainActor @Sendable (UUID, Bool) -> Void
+    ) -> Bool {
+        if promptID == prompt.id, sheetWindow != nil { return true }
+        dismissIfStale(activePromptID: nil)
+        guard let window = explicitHost
+            ?? NSApp.keyWindow
+            ?? NSApp.mainWindow
+            ?? NSApp.windows.first(where: \.isVisible) else { return false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: cancelTitle)
+        alert.addButton(withTitle: confirmTitle)
+        if alert.buttons.count > 1 { alert.buttons[1].hasDestructiveAction = true }
+        alert.buttons.first?.keyEquivalent = "\u{1b}"
+        let requestID = prompt.id
+        let alertWindow = alert.window
+        promptID = requestID
+        sheetWindow = alertWindow
+        hostWindow = window
+        alert.beginSheetModal(for: window) { [weak self] response in
+            Task { @MainActor in
+                if self?.promptID == requestID {
+                    self?.promptID = nil
+                    self?.sheetWindow = nil
+                    self?.hostWindow = nil
+                }
+                resolve(requestID, response == .alertSecondButtonReturn)
+            }
+        }
+        return true
+    }
+
+    func dismissIfStale(activePromptID: UUID?) {
+        guard let promptID, promptID != activePromptID else { return }
+        dismiss()
+    }
+
+    func dismiss() {
+        let sheet = sheetWindow
+        let host = hostWindow
+        promptID = nil
+        sheetWindow = nil
+        hostWindow = nil
+        if let sheet, let host {
+            host.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        }
+    }
+}
+#endif

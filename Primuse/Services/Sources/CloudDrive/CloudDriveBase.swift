@@ -504,8 +504,16 @@ struct CloudDriveHelper: Sendable {
             request.setValue(referer, forHTTPHeaderField: "Referer")
         }
         request.timeoutInterval = timeoutSeconds
+        let bodyPolicy: TrustedHTTPTransport.ResponseBodyPolicy
+        if offset == 0, length > 0 {
+            bodyPolicy = .cloudRangeAllowingWholeResource(maxWholeBodyBytes: Int(clamping: length))
+        } else if offset < 0, offset != Int64.min, length > 0 {
+            bodyPolicy = .cloudRangeAllowingWholeResource(maxWholeBodyBytes: Int(clamping: -offset))
+        } else {
+            bodyPolicy = .cloudRange
+        }
         let (data, response) = try await TrustedHTTPTransport.boundedSessionData(
-            for: request, session: session, maxBytes: Int(clamping: length), policy: .cloudRange
+            for: request, session: session, maxBytes: Int(clamping: length), policy: bodyPolicy
         )
         guard let http = response as? HTTPURLResponse else { throw CloudDriveError.invalidResponse }
         try Self.checkHTTPFailure(data: Data(), response: http)
@@ -513,6 +521,13 @@ struct CloudDriveHelper: Sendable {
         case 206:
             return data
         case 200:
+            let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            if !contentType.contains("application/json"), !contentType.contains("text/html"),
+               HTTPByteRangeResponsePolicy.acceptsWholeResourceResponse(
+                   bodyLength: data.count, requestedOffset: offset, requestedLength: length
+               ) {
+                return offset < 0 && Int64(data.count) > length ? Data(data.suffix(Int(clamping: length))) : data
+            }
             throw CloudDriveError.apiError(200, "Server ignored byte-range request")
         default:
             // Surface the status code so the caller can decide whether

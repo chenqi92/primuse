@@ -99,6 +99,8 @@ struct SourceMetadataStatusView: View {
     #endif
 
     let source: MusicSource
+    /// Inline navigation pushes omit the standalone modal footer so Return stays inside the search field.
+    var showsModalFooter = false
 
     @State private var sourceItems: [MetadataBackfillStatusDisplayItem] = []
     @State private var projectedItems: [MetadataBackfillStatusDisplayItem] = []
@@ -191,7 +193,7 @@ struct SourceMetadataStatusView: View {
         #endif
         #if os(macOS)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            modalFooter
+            if showsModalFooter { modalFooter }
         }
         #endif
     }
@@ -1466,11 +1468,9 @@ struct SourceMetadataStatusView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("done") {
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+                Button("done") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)

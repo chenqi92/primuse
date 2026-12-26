@@ -75,4 +75,26 @@ struct NetworkCredentialPolicyTests {
             now: capturedAt.addingTimeInterval(5)
         ))
     }
+
+    @Test("Credential challenge permits exact match and same-host http:80 to https:443 upgrade only")
+    func allowsCredentialChallengeRestrictsHostAndSchemeUpgrades() {
+        let http80 = NetworkEndpointIdentity(scheme: "http", host: "nas.local", port: 80)
+        let https443 = NetworkEndpointIdentity(scheme: "https", host: "nas.local", port: 443)
+        let https8443 = NetworkEndpointIdentity(scheme: "https", host: "nas.local", port: 8443)
+        let otherHost = NetworkEndpointIdentity(scheme: "https", host: "other.local", port: 443)
+
+        #expect(NetworkCredentialPolicy.allowsCredentialChallenge(from: nil, to: otherHost))
+        #expect(NetworkCredentialPolicy.allowsCredentialChallenge(from: http80, to: http80))
+        #expect(NetworkCredentialPolicy.allowsCredentialChallenge(from: http80, to: https443))
+        #expect(!NetworkCredentialPolicy.allowsCredentialChallenge(from: https443, to: http80))
+        #expect(!NetworkCredentialPolicy.allowsCredentialChallenge(from: http80, to: https8443))
+        #expect(!NetworkCredentialPolicy.allowsCredentialChallenge(from: http80, to: otherHost))
+        #expect(!NetworkCredentialPolicy.allowsCredentialChallenge(from: http80, to: nil))
+        #expect(NetworkCredentialPolicy.allowsCredentialChallenge(
+            from: http80,
+            scheme: "https",
+            host: "nas.local",
+            port: nil
+        ))
+    }
 }

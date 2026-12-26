@@ -228,7 +228,7 @@ actor UPnPSource: SongScanningConnector {
         let requestedBytes = Int(clamping: max(length, 0))
         let responseLimit = requestedBytes > Int.max - 64 * 1_024
             ? Int.max
-            : max(PlainHTTPClient.defaultMaxBytes, requestedBytes + 64 * 1_024)
+            : requestedBytes + 64 * 1_024
         let (data, response) = try await TrustedHTTPTransport.data(
             for: request,
             session: activeMediaSession(),

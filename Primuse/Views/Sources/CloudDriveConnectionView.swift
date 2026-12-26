@@ -32,7 +32,7 @@ struct CloudDriveConnectionView: View {
     @State var googlePersonalClientFlow = GooglePersonalClientFlowState()
     /// 新建时「添加音乐源」弹框放进来的：源还没落库（见 `CloudDriveCreationStage`）。已有源是 nil。
     @Environment(\.cloudDriveCreationStage) var creationStage
-    /// 等浏览器回来的那次授权。新建时弹框一关就取消，浏览器晚回来也不会给丢掉的草稿写钥匙串。
+    /// 等浏览器回来的那次授权。弹框关闭时无条件取消，浏览器晚回来也不会误写钥匙串。
     @State var authorizationTask: Task<Void, Never>? = nil
     @State var setupClientID = ""
     @State var setupClientSecret = ""
@@ -67,7 +67,7 @@ struct CloudDriveConnectionView: View {
         connectionContent
             .onDisappear {
                 pan115AuthTask?.cancel()
-                if creationStage != nil || aliyunLogin.usesToken { authorizationTask?.cancel() }
+                authorizationTask?.cancel()
             }
             .alert(
                 String(localized: "gdrive_migration_confirm_title"),
@@ -663,10 +663,10 @@ struct CloudDriveConnectionView: View {
             } catch let error as CloudDriveError {
                 errorMessage = credentialMessage(for: error)
                 pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch {
+            } catch where !OperationCancellationPolicy.isCancellation(error) {
                 errorMessage = error.localizedDescription
                 pmWithAnimation(.pageSwitch) { step = .failed }
-            }
+            } catch {}
         }
     }
 
@@ -810,10 +810,10 @@ struct CloudDriveConnectionView: View {
             } catch let error as CloudDriveError {
                 errorMessage = credentialMessage(for: error)
                 pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch {
+            } catch where !OperationCancellationPolicy.isCancellation(error) {
                 errorMessage = error.localizedDescription
                 pmWithAnimation(.pageSwitch) { step = .failed }
-            }
+            } catch {}
         }
     }
 
@@ -839,16 +839,14 @@ struct CloudDriveConnectionView: View {
                 let config = oauthConfig(for: source.type, clientId: creds.clientId, clientSecret: creds.clientSecret)
                 plog("☁️ OAuth starting type=\(source.type.rawValue) sourceID=\(source.id) clientId=\(creds.clientId) redirect=\(config.redirectURI) scopes=\(config.scopes) intent=\(String(describing: loginIntent))")
 
-                // Do not write OAuth tokens or connection-stage credentials
-                // until the browser has returned a successful authorization.
-                // Cancelling or failing a different-account attempt therefore
-                // leaves every existing source untouched.
+                // Defer writing tokens/credentials until browser auth succeeds, so cancelling leaves sources untouched.
                 try await CloudOAuthCredentialTransaction.authorizeThenCommit {
                     try await OAuthService.shared.authorize(
                         config: config,
                         loginIntent: loginIntent
                     )
                 } commit: { tokens in
+                    guard !Task.isCancelled else { throw OAuthError.userCancelled }
                     try sourceManager.credentialsWillChange(for: source.id)
                     guard await tokenManager.saveAppCredentials(creds) else {
                         sourceManager.credentialsChangeOutcomeUncertain(for: source.id)
@@ -903,10 +901,10 @@ struct CloudDriveConnectionView: View {
             } catch let error as CloudDriveError {
                 errorMessage = credentialMessage(for: error)
                 pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch {
+            } catch where !OperationCancellationPolicy.isCancellation(error) {
                 errorMessage = error.localizedDescription
                 pmWithAnimation(.pageSwitch) { step = .failed }
-            }
+            } catch {}
         }
     }
 

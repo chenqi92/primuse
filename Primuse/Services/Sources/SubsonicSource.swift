@@ -1578,7 +1578,7 @@ actor SubsonicSource: RefreshingMetadataSongConnector, ServerScrobblingConnector
                 try await TrustedHTTPTransport.dataWithoutRedirects(
                     for: request,
                     session: session,
-                    maxBytes: max(PlainHTTPClient.defaultMaxBytes, responseLimit)
+                    maxBytes: responseLimit
                 )
             },
             discard: { _ in }

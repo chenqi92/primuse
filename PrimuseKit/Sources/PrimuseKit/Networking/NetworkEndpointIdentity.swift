@@ -136,10 +136,16 @@ public enum HTTPMediaRedirectRequestPolicy {
         guard method == "GET" || method == "HEAD" else { return nil }
 
         if HTTPRedirectSecurityPolicy.allows(from: sourceURL, to: rawDestinationURL) {
-            return HTTPRedirectRequestPolicy.redirectedRequest(
+            guard var redirected = HTTPRedirectRequestPolicy.redirectedRequest(
                 from: original,
                 response: response
-            )
+            ) else {
+                return nil
+            }
+            if containsPresignedQueryCredentials(in: rawDestinationURL) {
+                redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+            }
+            return redirected
         }
 
         let destinationURL = upgradedPublicMediaURL(rawDestinationURL)
@@ -173,6 +179,34 @@ public enum HTTPMediaRedirectRequestPolicy {
         components.scheme = "https"
         if components.port == 80 { components.port = nil }
         return components.url ?? url
+    }
+
+    private static let presignedQueryParameterNames: Set<String> = [
+        "x-amz-signature",
+        "x-amz-credential",
+        "awsaccesskeyid",
+        "ossaccesskeyid",
+        "googleaccessid",
+        "x-goog-signature",
+        "x-goog-credential",
+        "q-signature",
+        "q-sign-algorithm",
+        "signature",
+        "sig",
+    ]
+
+    public static func containsPresignedQueryCredentials(in url: URL) -> Bool {
+        if let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+            return items.contains { presignedQueryParameterNames.contains($0.name.lowercased()) }
+        }
+        guard let rawQuery = url.query, !rawQuery.isEmpty else { return false }
+        for pair in rawQuery.split(separator: "&") {
+            let key = pair.split(separator: "=", maxSplits: 1).first.map(String.init) ?? ""
+            if presignedQueryParameterNames.contains(key.lowercased()) {
+                return true
+            }
+        }
+        return false
     }
 }
 

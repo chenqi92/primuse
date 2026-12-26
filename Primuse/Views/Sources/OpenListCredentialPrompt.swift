@@ -71,21 +71,29 @@ struct OpenListCredentialPrompt: Identifiable, Equatable, Sendable {
     /// Mac 选目录页的列目录闭包外面包一层:失败若是要验证码或文件夹密码,弹窗问一次再列;
     /// 用户取消或连问三次还不行就把原来的错误抛出去,由选目录页照常显示。
     @MainActor
-    static func retryingWithPrompts<T>(source: MusicSource, _ operation: () async throws -> T) async throws -> T {
+    static func retryingWithPrompts<T>(
+        source: MusicSource,
+        hostWindow: NSWindow? = nil,
+        _ operation: () async throws -> T
+    ) async throws -> T {
         var asked = 0
         while true {
             do {
                 return try await operation()
             } catch {
                 guard asked < 3, let prompt = Self.request(for: error, source: source),
-                      let value = prompt.askWithAlert(), prompt.submit(value) else { throw error }
+                      let value = await prompt.askWithAlert(for: hostWindow), prompt.submit(value) else { throw error }
                 asked += 1
             }
         }
     }
 
     @MainActor
-    private func askWithAlert() -> String? {
+    func askWithAlert(for explicitHostWindow: NSWindow? = nil) async -> String? {
+        guard let host = explicitHostWindow
+            ?? NSApp.keyWindow
+            ?? NSApp.mainWindow
+            ?? NSApp.windows.first(where: \.isVisible) else { return nil }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -96,8 +104,26 @@ struct OpenListCredentialPrompt: Identifiable, Equatable, Sendable {
         alert.accessoryView = field
         alert.addButton(withTitle: String(localized: "ok"))
         alert.addButton(withTitle: String(localized: "cancel"))
-        alert.window.initialFirstResponder = field
-        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+        alert.layout()
+        let sheetWindow = alert.window
+        sheetWindow.initialFirstResponder = field
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                alert.beginSheetModal(for: host) { response in
+                    MainActor.assumeIsolated {
+                        continuation.resume(returning: response == .alertFirstButtonReturn ? field.stringValue : nil)
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                host.endSheet(sheetWindow, returnCode: .alertSecondButtonReturn)
+            }
+        }
     }
     #endif
 }

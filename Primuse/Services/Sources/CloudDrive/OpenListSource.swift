@@ -181,14 +181,37 @@ actor OpenListSource: MusicSourceConnector {
         try await connect()
         let link = try await mediaLink(for: path)
         do {
-            return try await rangeData(link: link, path: path, rangeHeader: rangeHeader, length: length)
+            return try await rangeData(link: link, path: path, rangeHeader: rangeHeader, offset: offset, length: length)
         } catch where Self.isStaleLinkFailure(error) {
             // 直链过期、签名换了、换了网络出口被网盘拒绝:丢掉记着的,从服务端重新取一次再试。
             plog("🗂️ OpenList link refresh source=\(sourceID.prefix(8)) reason=\(Self.failureTag(error))")
             mediaLinks.removeValue(forKey: path)
             await client.forgetCachedLink(for: path)
             let fresh = try await mediaLink(for: path)
-            return try await rangeData(link: fresh, path: path, rangeHeader: rangeHeader, length: length)
+            return try await rangeData(link: fresh, path: path, rangeHeader: rangeHeader, offset: offset, length: length)
+        }
+    }
+
+    func fetchMetadataRange(
+        path: String,
+        offset: Int64,
+        length: Int64,
+        intent: MetadataRangeReadIntent
+    ) async throws -> Data {
+        guard let rangeHeader = SafeByteRange.httpHeader(offset: offset, length: length) else { return Data() }
+        try await connect()
+        let link = try await mediaLink(for: path)
+        do {
+            return try await metadataRangeData(
+                link: link, path: path, rangeHeader: rangeHeader, offset: offset, length: length, intent: intent
+            )
+        } catch where Self.isStaleLinkFailure(error) {
+            mediaLinks.removeValue(forKey: path)
+            await client.forgetCachedLink(for: path)
+            let fresh = try await mediaLink(for: path)
+            return try await metadataRangeData(
+                link: fresh, path: path, rangeHeader: rangeHeader, offset: offset, length: length, intent: intent
+            )
         }
     }
 
@@ -275,7 +298,13 @@ actor OpenListSource: MusicSourceConnector {
         return next
     }
 
-    private func rangeData(link: MediaLink, path: String, rangeHeader: String, length: Int64) async throws -> Data {
+    private func rangeData(
+        link: MediaLink,
+        path: String,
+        rangeHeader: String,
+        offset: Int64,
+        length: Int64
+    ) async throws -> Data {
         let headers = link.headers
         let limit = Int(clamping: max(0, length)) + 64 * 1_024
         let (data, response): (Data, URLResponse)
@@ -297,12 +326,24 @@ actor OpenListSource: MusicSourceConnector {
         noteResolvedLink(from: link, response: http, path: path)
         switch http.statusCode {
         case 206:
+            try Self.rejectNonMediaResponseIfNeeded(http, data: data, path: path)
             if !loggedFirstRange {
                 loggedFirstRange = true
                 plog("🗂️ OpenList first range source=\(sourceID.prefix(8)) host=\(http.url?.host ?? "?") redirected=\(http.url?.host != link.url.host)")
             }
             return Int64(data.count) > length ? data.prefix(Int(length)) : data
         case 200:
+            try Self.rejectNonMediaResponseIfNeeded(http, data: data, path: path)
+            if HTTPByteRangeResponsePolicy.acceptsWholeResourceResponse(
+                bodyLength: data.count,
+                requestedOffset: offset,
+                requestedLength: length
+            ) {
+                if offset < 0, Int64(data.count) > length {
+                    return Data(data.suffix(Int(clamping: length)))
+                }
+                return data
+            }
             throw CloudDriveError.apiError(200, "Server ignored byte-range request")
         case 416:
             return Data()
@@ -313,6 +354,117 @@ actor OpenListSource: MusicSourceConnector {
             plog("⚠️ OpenList range HTTP \(http.statusCode) host=\(http.url?.host ?? "?")")
             throw CloudDriveError.apiError(http.statusCode, "Range request failed")
         }
+    }
+
+    private func metadataRangeData(
+        link: MediaLink,
+        path: String,
+        rangeHeader: String,
+        offset: Int64,
+        length: Int64,
+        intent: MetadataRangeReadIntent
+    ) async throws -> Data {
+        let headers = link.headers
+        let requestedBytes = Int(clamping: max(0, length))
+        let maxRanged = requestedBytes > Int.max - 64 * 1_024 ? Int.max : requestedBytes + 64 * 1_024
+        let prefixLimit = WholeResourceMetadataRangePolicy.wholeResponsePrefixLimit(
+            requestedOffset: offset,
+            requestedLength: length
+        )
+        let (temporary, response) = try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
+            for: request(for: link, rangeHeader: rangeHeader),
+            session: mediaSession,
+            redirectRequest: { Self.redirected($0, $1, headers: headers) },
+            load: { request, session in
+                try await TrustedHTTPTransport.downloadWithoutRedirects(
+                    for: request,
+                    session: session,
+                    maximumRangedBodyBytes: maxRanged,
+                    wholeResponsePrefixLimit: prefixLimit
+                )
+            },
+            discard: { try? FileManager.default.removeItem(at: $0) }
+        )
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let http = response as? HTTPURLResponse else { throw CloudDriveError.invalidResponse }
+        noteResolvedLink(from: link, response: http, path: path)
+        switch http.statusCode {
+        case 206:
+            let total = Int64((try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            let prefix = try Self.fileSlice(at: temporary, offset: 0, length: min(total, 4 * 1_024), total: total)
+            try Self.rejectNonMediaResponseIfNeeded(http, data: prefix, path: path)
+            return try Self.fileSlice(at: temporary, offset: 0, length: min(total, max(0, length)), total: total)
+        case 200:
+            switch WholeResourceMetadataRangePolicy.responseDisposition(
+                requestedOffset: offset,
+                requestedLength: length,
+                intent: intent
+            ) {
+            case .consumeBoundedPrefix:
+                let total = Int64((try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                let prefix = try Self.fileSlice(at: temporary, offset: 0, length: min(total, 4 * 1_024), total: total)
+                try Self.rejectNonMediaResponseIfNeeded(http, data: prefix, path: path)
+                guard let sliceRange = WholeResourceMetadataRangePolicy.sliceRange(
+                    bodyLength: Int(clamping: total),
+                    requestedOffset: offset,
+                    requestedLength: length
+                ) else {
+                    throw SourceError.connectionFailed("OpenList metadata response was empty")
+                }
+                return try Self.fileSlice(
+                    at: temporary,
+                    offset: Int64(sliceRange.lowerBound),
+                    length: Int64(sliceRange.count),
+                    total: total
+                )
+            case .rejectSuffixWithoutConsuming:
+                throw MetadataRangeReadError.suffixRangeUnsupported
+            case .useCompleteFileFallback:
+                let complete = try await localURL(for: path)
+                let total = Int64((try? complete.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                guard let sliceRange = WholeResourceMetadataRangePolicy.sliceRange(
+                    bodyLength: Int(clamping: total),
+                    requestedOffset: offset,
+                    requestedLength: length
+                ) else {
+                    throw SourceError.connectionFailed("OpenList metadata response was empty")
+                }
+                return try Self.fileSlice(
+                    at: complete,
+                    offset: Int64(sliceRange.lowerBound),
+                    length: Int64(sliceRange.count),
+                    total: total
+                )
+            }
+        case 416:
+            return Data()
+        case 429, 500...599:
+            throw RemoteMediaHTTPError(service: "OpenList", statusCode: http.statusCode,
+                                       retryAfter: RemoteMediaHTTPError.retryDelay(from: http))
+        default:
+            throw CloudDriveError.apiError(http.statusCode, "Range request failed")
+        }
+    }
+
+    private static func rejectNonMediaResponseIfNeeded(_ http: HTTPURLResponse, data: Data, path: String) throws {
+        let ext = (path as NSString).pathExtension.lowercased()
+        let expectsMedia = PrimuseConstants.supportedAudioExtensions.contains(ext)
+            || PrimuseConstants.supportedMusicVideoExtensions.contains(ext)
+        if expectsMedia, httpMediaResponseLooksLikeErrorBody(http, data: data) {
+            throw SourceError.connectionFailed("OpenList returned a non-media response")
+        }
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if contentType.contains("application/json") || contentType.contains("text/html") {
+            throw SourceError.connectionFailed("OpenList returned a non-media response")
+        }
+    }
+
+    private static func fileSlice(at fileURL: URL, offset: Int64, length: Int64, total: Int64) throws -> Data {
+        guard length > 0, offset >= 0, offset < total else { return Data() }
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        return try handle.read(upToCount: Int(clamping: min(length, total - offset))) ?? Data()
     }
 
     /// `/d` 跳到了网盘直链:记下最后那一跳,之后的分块直接打它,十分钟后再从 `/d` 走一遍。

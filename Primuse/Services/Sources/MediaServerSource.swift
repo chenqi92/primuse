@@ -598,10 +598,10 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let (data, response) = try await mediaResponseFollowingRedirects(
             for: request,
             load: { request, session in
-                try await TrustedHTTPTransport.data(
+                try await TrustedHTTPTransport.dataWithoutRedirects(
                     for: request,
                     session: session,
-                    maxBytes: max(PlainHTTPClient.defaultMaxBytes, responseLimit)
+                    maxBytes: responseLimit
                 )
             },
             discard: { _ in }

@@ -9,6 +9,24 @@ struct WebDAVMultistatusEntry: Sendable {
     let isDirectory: Bool
 }
 
+struct WebDAVMultistatusFailedEntry: Sendable {
+    let href: String
+    let statusCodes: [Int]
+
+    var isNonAuthoritativeDirectoryFailure: Bool {
+        guard !statusCodes.isEmpty else { return true }
+        return statusCodes.contains { code in
+            code == 401 || code == 403 || code == 408 || code == 423 || code == 429
+                || (500...599).contains(code)
+        }
+    }
+}
+
+struct WebDAVMultistatusParseResult: Sendable {
+    let entries: [WebDAVMultistatusEntry]
+    let failedEntries: [WebDAVMultistatusFailedEntry]
+}
+
 final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
     private struct Properties {
         var displayName: String?
@@ -29,22 +47,33 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
     private struct ResponseBuilder {
         var href: String?
         var statusCode: Int?
+        var sawStatus = false
+        var sawPropstat = false
+        var hasSuccessfulPropstat = false
+        var failedPropstatStatuses: [Int] = []
         var properties = Properties()
     }
 
     private struct PropstatBuilder {
         var statusCode: Int?
+        var sawStatus = false
         var properties = Properties()
     }
 
     private var response: ResponseBuilder?
+    private var responseDepth: Int?
     private var propstat: PropstatBuilder?
     private var textBuffer = ""
     private var depth = 0
     private var sawMultistatusRoot = false
     private(set) var entries: [WebDAVMultistatusEntry] = []
+    private(set) var failedEntries: [WebDAVMultistatusFailedEntry] = []
 
     static func parse(_ data: Data) throws -> [WebDAVMultistatusEntry] {
+        try parseResult(data).entries
+    }
+
+    static func parseResult(_ data: Data) throws -> WebDAVMultistatusParseResult {
         let delegate = WebDAVMultistatusParser()
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
@@ -57,7 +86,10 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
         guard delegate.sawMultistatusRoot else {
             throw SourceError.connectionFailed("Invalid WebDAV multistatus response")
         }
-        return delegate.entries
+        return WebDAVMultistatusParseResult(
+            entries: delegate.entries,
+            failedEntries: delegate.failedEntries
+        )
     }
 
     func parser(
@@ -76,6 +108,7 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
         switch element {
         case "response":
             response = ResponseBuilder()
+            responseDepth = depth
         case "propstat":
             propstat = PropstatBuilder()
         case "collection":
@@ -100,7 +133,11 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
         let value = textBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         switch element {
         case "href":
-            response?.href = value
+            if propstat == nil,
+               responseDepth.map({ depth == $0 + 1 }) ?? true,
+               response?.href == nil {
+                response?.href = value
+            }
         case "displayname":
             propstat?.properties.displayName = value.isEmpty ? nil : value
         case "getcontentlength":
@@ -112,33 +149,57 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
         case "status":
             let status = Self.statusCode(value)
             if propstat != nil {
+                propstat?.sawStatus = true
                 propstat?.statusCode = status
             } else {
+                response?.sawStatus = true
                 response?.statusCode = status
             }
         case "propstat":
-            if let propstat,
-               propstat.statusCode.map({ (200...299).contains($0) }) != false {
-                response?.properties.merge(propstat.properties)
+            if let propstat {
+                response?.sawPropstat = true
+                let isSuccess = propstat.sawStatus
+                    ? (propstat.statusCode.map { (200...299).contains($0) } == true)
+                    : true
+                if isSuccess {
+                    response?.hasSuccessfulPropstat = true
+                    response?.properties.merge(propstat.properties)
+                } else if let statusCode = propstat.statusCode {
+                    response?.failedPropstatStatuses.append(statusCode)
+                }
             }
             propstat = nil
         case "response":
             if let response,
                let href = response.href,
-               !href.isEmpty,
-               response.statusCode.map({ (200...299).contains($0) }) != false {
-                entries.append(
-                    WebDAVMultistatusEntry(
-                        href: href,
-                        displayName: response.properties.displayName,
-                        contentLength: response.properties.contentLength,
-                        lastModified: response.properties.lastModified,
-                        etag: response.properties.etag,
-                        isDirectory: response.properties.isDirectory
+               !href.isEmpty {
+                let topStatusOK = response.sawStatus
+                    ? (response.statusCode.map { (200...299).contains($0) } == true)
+                    : true
+                let propstatsOK = !response.sawPropstat || response.hasSuccessfulPropstat
+                if topStatusOK && propstatsOK {
+                    entries.append(
+                        WebDAVMultistatusEntry(
+                            href: href,
+                            displayName: response.properties.displayName,
+                            contentLength: response.properties.contentLength,
+                            lastModified: response.properties.lastModified,
+                            etag: response.properties.etag,
+                            isDirectory: response.properties.isDirectory
+                        )
                     )
-                )
+                } else {
+                    var codes = response.failedPropstatStatuses
+                    if let topCode = response.statusCode, !(200...299).contains(topCode) {
+                        codes.append(topCode)
+                    }
+                    failedEntries.append(
+                        WebDAVMultistatusFailedEntry(href: href, statusCodes: codes)
+                    )
+                }
             }
             response = nil
+            responseDepth = nil
         default:
             break
         }

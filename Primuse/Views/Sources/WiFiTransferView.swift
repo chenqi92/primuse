@@ -73,6 +73,9 @@ struct WiFiTransferView: View {
     @State private var closeAfterStopping = false
     @State private var dismissWhenStopped = false
     @State private var showReceiveHistory = false
+    #if os(macOS)
+    @State private var sleepAssertion = WiFiTransferSleepAssertion()
+    #endif
 
     init(initialMode: String = "send") { _mode = State(initialValue: initialMode) }
 
@@ -134,6 +137,8 @@ struct WiFiTransferView: View {
             if active {
                 ScreenWakeLeases.update(owner: Self.screenWakeOwner, holds: true)
             } else { restoreIdleTimer() }
+            #else
+            sleepAssertion.update(holds: active, reason: "Primuse Wi-Fi transfer")
             #endif
         }
     }
@@ -423,6 +428,8 @@ struct WiFiTransferView: View {
         sender.cancel()
         #if os(iOS)
         restoreIdleTimer()
+        #else
+        sleepAssertion.release()
         #endif
     }
 
@@ -547,4 +554,31 @@ struct WiFiTransferView: View {
         }
     }
 }
+
+#if os(macOS)
+/// Holds an `NSProcessInfo` idle-system-sleep activity token while a macOS
+/// Wi-Fi transfer session is actively sending or listening.
+@MainActor
+private final class WiFiTransferSleepAssertion {
+    private var token: NSObjectProtocol?
+
+    func update(holds: Bool, reason: String) {
+        if holds {
+            guard token == nil else { return }
+            token = ProcessInfo.processInfo.beginActivity(
+                options: .idleSystemSleepDisabled,
+                reason: reason
+            )
+        } else {
+            release()
+        }
+    }
+
+    func release() {
+        guard let existing = token else { return }
+        token = nil
+        ProcessInfo.processInfo.endActivity(existing)
+    }
+}
+#endif
 #endif

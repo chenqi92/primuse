@@ -177,4 +177,20 @@ struct WebDAVPathPolicyTests {
         #expect(rootPolicy.sourcePath(forHref: "/", baseURL: rootURL) == "/")
         #expect(rootPolicy.sourcePath(forHref: "http://webdav:8080/", baseURL: rootURL) == "/")
     }
+
+    @Test("Decodes percent escapes once, preserves raw hash/question, resolves requestURL, and rejects NUL or non-HTTP schemes")
+    func hrefSinglePassDecodingAndRequestDirectoryResolution() {
+        let baseURL = URL(string: "https://dav.example.com/dav/")!
+        let dirURL = URL(string: "https://dav.example.com/dav/Albums/Rock/")!
+        let policy = WebDAVPathPolicy(basePath: baseURL.path)
+
+        #expect(policy.sourcePath(forHref: "/dav/50%2550.flac", baseURL: baseURL) == "/50%50.flac")
+        #expect(policy.sourcePath(forHref: "/dav/100%2520Pure.flac", baseURL: baseURL) == "/100%20Pure.flac")
+        #expect(policy.sourcePath(forHref: "/dav/Track #1?Live.flac", baseURL: baseURL) == "/Track #1?Live.flac")
+        #expect(policy.sourcePath(forHref: "//upstream.local/dav/C# Minor.flac", baseURL: baseURL) == "/C# Minor.flac")
+        #expect(policy.sourcePath(forHref: "./", baseURL: baseURL, requestURL: dirURL) == "/Albums/Rock")
+        #expect(policy.sourcePath(forHref: "Song.flac", baseURL: baseURL, requestURL: dirURL) == "/Albums/Rock/Song.flac")
+        #expect(policy.sourcePath(forHref: "/dav/bad%00name.flac", baseURL: baseURL) == nil)
+        #expect(policy.sourcePath(forHref: "mailto:admin@example.com", baseURL: baseURL) == nil)
+    }
 }
