@@ -19,6 +19,8 @@ struct CarPlayPickerCatalogQuery: LibraryListQuery {
     /// 歌的整份标题顺序按目录修订号记在这里(选歌页一份,U12);nil:每次都排。
     var songOrder: CarPlayPickerSongOrder?
 
+    var listsSongs: Bool { kind != .album }
+
     func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows {
         let query = query
         let matches: (String) -> Bool = { $0.localizedStandardContains(query) }

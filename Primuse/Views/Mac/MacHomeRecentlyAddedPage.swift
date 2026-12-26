@@ -15,45 +15,67 @@ struct MacHomeRecentlyAddedPage: View {
     @State private var list: LibraryListModel<MacHomeRecentlyAddedQuery>?
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                MacHomeCollectionHeader(
-                    eyebrow: "library_title",
-                    title: LocalizedStringKey(HomeDiscoveryText.string("recent_albums")),
-                    detail: LibraryCountText.albums(shownTotal),
-                    onBack: onBack
-                )
-
-                if let list, hasRows(list) {
-                    LazyVGrid(
-                        columns: MacCoverGridPolicy.recentlyAdded.gridItems(),
-                        alignment: .leading,
-                        spacing: 24
-                    ) {
-                        ForEach(0..<list.count, id: \.self) { index in
-                            if let album = list.item(at: index) {
-                                MacHomeDetailLink(album: album) {
-                                    MacHomeAlbumCard(album: album)
-                                }
-                                .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
-                            } else {
-                                // 那一页还没取到:与一张卡同样的方块。
-                                Color.clear.aspectRatio(0.78, contentMode: .fit)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, PMSpace.xxxl)
-                } else {
+        GeometryReader { proxy in
+            if let list, hasRows(list) {
+                grid(list, width: proxy.size.width - 2 * PMSpace.xxxl)
+            } else {
+                VStack(spacing: 0) {
+                    header
                     MacHomeCollectionLoading()
                 }
             }
-            .padding(.top, 24)
-            .padding(.bottom, 112)
         }
         .background(PMColor.bg.ignoresSafeArea())
         .navigationBarBackButtonHidden(true)
         .task(id: includingExternalSongs) { start() }
         .onDisappear { list?.deactivate() }
+    }
+
+    private var header: some View {
+        MacHomeCollectionHeader(
+            eyebrow: "library_title",
+            title: LocalizedStringKey(HomeDiscoveryText.string("recent_albums")),
+            detail: LibraryCountText.albums(shownTotal),
+            onBack: onBack
+        )
+        .padding(.top, 24)
+        .padding(.bottom, 18)
+    }
+
+    private func grid(_ list: LibraryListModel<MacHomeRecentlyAddedQuery>, width: CGFloat) -> some View {
+        let tracks = MacCoverGridPolicy.recentlyAdded
+        let columns = tracks.columnCount(width: width), side = tracks.cellWidth(width: width)
+        let count = list.count
+        return MacWindowedRows(
+            rowCount: (count + columns - 1) / columns,
+            rowHeight: side + MacHomeAlbumCard.captionHeight + tracks.spacing,
+            bottomPadding: 112,
+            overscan: 2,
+            onRowsChange: { list.prefetch(visibleRange: $0.lowerBound * columns..<$0.upperBound * columns) }
+        ) {
+            header
+        } row: { row in
+            HStack(alignment: .top, spacing: tracks.spacing) {
+                ForEach(min(row * columns, count)..<min((row + 1) * columns, count), id: \.self) { index in
+                    card(list.item(at: index)).frame(width: side)
+                }
+            }
+            .padding(.horizontal, PMSpace.xxxl)
+        }
+        .scrollIndicators(.never)
+    }
+
+    /// 一张专辑;那一页还没取到时是与封面同样大小的空白。
+    @ViewBuilder
+    private func card(_ album: Album?) -> some View {
+        if let album {
+            MacHomeDetailLink(album: album) {
+                MacHomeAlbumCard(album: album)
+            }
+            .contextMenu { Toggle("home_show_preview_albums", isOn: $showsExternalAlbums) }
+        } else {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+        }
     }
 
     private func hasRows(_ list: LibraryListModel<MacHomeRecentlyAddedQuery>) -> Bool {
@@ -87,6 +109,9 @@ struct MacHomeRecentlyAddedPage: View {
 
 /// 首页「最近添加」的一张专辑卡(首页那一排与「查看全部」共用)。
 struct MacHomeAlbumCard: View {
+    /// 封面下的字有多高:标题、艺人、歌曲数各一行,哪种文字都一样。
+    static let captionHeight: CGFloat = 67
+
     let album: Album
 
     var body: some View {

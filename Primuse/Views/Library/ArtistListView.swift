@@ -659,26 +659,27 @@ struct ArtistListView: View {
     /// 目录那一份已经取到行号(与第一页)。后来有一次没读出来的照旧显示手上这一份,由列表自己再读。
     private var showsCatalogArtistList: Bool {
         guard let model = catalogArtistList, !model.isLoading, model.lastError == nil || model.count > 0 else { return false }
-        return model.count == 0 || model.item(at: 0) != nil
+        return model.count == 0 || model.leadingItem != nil
     }
+
+    /// 不走目录时(给定的一批艺人、目录答不了)左栏列的那些。走目录时是空的:内存那条路在主线程上把整库专辑都取出来数一遍,
+    /// 几千张专辑一次就是几百毫秒,不能拿它垫着等目录(#638)。一次 body 只取一份,往下传。
+    private var listedArtists: [Artist] { macCatalogKey == nil ? filteredArtists : [] }
 
     private func updateCatalogArtistList() {
         guard let key = macDesiredCatalogKey, let host = library.catalogHost else { return macCatalogArtists.reset() }
         macCatalogArtists.update(key, host: host, query: key.query(readingOrder: false))
     }
 
-    private var selectedArtist: Artist? {
+    private func selectedArtist(in listed: [Artist]) -> Artist? {
         if showsCatalogArtistList, let model = catalogArtistList {
             if let id = selectedArtistID, let artist = selectedCatalogArtist, artist.id == id {
                 return artist
             }
-            return model.item(at: 0)
+            return model.leadingItem
         }
-        if let id = selectedArtistID,
-           let match = filteredArtists.first(where: { $0.id == id }) {
-            return match
-        }
-        return filteredArtists.first
+        if let id = selectedArtistID, let match = listed.first(where: { $0.id == id }) { return match }
+        return listed.first
     }
 
     /// 设计稿 LIB-03: 左侧 280pt 艺术家列表 + 右侧选中艺术家的详情, 一体的
@@ -694,8 +695,10 @@ struct ArtistListView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(PMColor.bg.ignoresSafeArea())
         } else {
+            let listed = listedArtists
+            let selected = selectedArtist(in: listed)
             HStack(spacing: 0) {
-                artistListPane
+                artistListPane(listed, selectedID: selected?.id)
                     .frame(width: 280)
                     .accessibilityElement(children: .contain)
 
@@ -706,7 +709,7 @@ struct ArtistListView: View {
                 Group {
                     if macCatalogArtists.hasGivenUp {
                         LibraryReadFailedView { macCatalogArtists.retry() }
-                    } else if let artist = selectedArtist {
+                    } else if let artist = selected {
                         // 只在重建后淡入: 详情页一次 body 要过滤整库专辑,
                         // 不能把它拉进交叉淡入的事务里。
                         ArtistDetailView(artist: artist)
@@ -714,7 +717,7 @@ struct ArtistListView: View {
                             .id(artist.id)
                     } else if !showsCatalogArtistList && (!library.isReady || macCatalogKey != nil || library.catalogHost != nil) {
                         ProgressView()
-                    } else if showsEmptyBrowseList || (showsCatalogArtistList && catalogArtistList?.count == 0) {
+                    } else if showsCatalogArtistList || showsEmptyBrowseList {
                         emptyBrowseList
                     } else {
                         ContentUnavailableView.search(text: searchText)
@@ -727,7 +730,7 @@ struct ArtistListView: View {
         }
     }
 
-    private var artistListPane: some View {
+    private func artistListPane(_ listed: [Artist], selectedID: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("tab_artists")
@@ -766,42 +769,27 @@ struct ArtistListView: View {
                 )
             }
 
-            if showsCatalogArtistList, let model = catalogArtistList {
-                if model.count == 0 {
-                    Spacer(minLength: 0)
-                        .accessibilityHidden(true)
-                } else {
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 1) {
-                            ForEach(0..<model.count, id: \.self) { index in
-                                if let artist = model.item(at: index) {
-                                    artistRow(artist)
-                                } else {
-                                    // 那一页还没取到:与一行同高的空位(36 头像 + 上下 6)。
-                                    Color.clear
-                                        .frame(height: 48)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 24)
-                    }
-                    .scrollIndicators(.visible, axes: .vertical)
-                    .accessibilityIdentifier("artistList.scroll")
-                }
-            } else if showsEmptyBrowseList || filteredArtists.isEmpty {
+            let model = showsCatalogArtistList ? catalogArtistList : nil
+            let count = model?.count ?? listed.count
+            if count == 0 {
                 Spacer(minLength: 0)
                     .accessibilityHidden(true)
             } else {
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 1) {
-                        ForEach(filteredArtists) { artist in
-                            artistRow(artist)
-                        }
+                // 一行 48(36 头像 + 上下 6),行距 1。
+                MacWindowedRows(
+                    rowCount: count, rowHeight: 49, bottomPadding: 24,
+                    onRowsChange: { model?.prefetch(visibleRange: $0) }
+                ) {
+                    EmptyView()
+                } row: { index in
+                    if let artist = model == nil ? listed[index] : model?.item(at: index) {
+                        artistRow(artist, isSelected: artist.id == selectedID)
+                            .padding(.horizontal, 8)
+                    } else {
+                        // 那一页还没取到:空着。
+                        Color.clear
+                            .accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 24)
                 }
                 .scrollIndicators(.visible, axes: .vertical)
                 .accessibilityIdentifier("artistList.scroll")
@@ -859,9 +847,8 @@ struct ArtistListView: View {
         .macControlChrome()
     }
 
-    private func artistRow(_ artist: Artist) -> some View {
-        let isSelected = selectedArtist?.id == artist.id
-        return PMScrollingButton {
+    private func artistRow(_ artist: Artist, isSelected: Bool) -> some View {
+        PMScrollingButton {
             selectedArtistID = artist.id
             selectedCatalogArtist = artist
         } label: {

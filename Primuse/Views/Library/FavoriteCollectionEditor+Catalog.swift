@@ -130,7 +130,7 @@ struct FavoriteCandidateCatalogQuery: LibraryListQuery {
     }
 }
 
-enum FavoriteCandidate: Sendable {
+enum FavoriteCandidate: Sendable, Equatable {
     case album(Album)
     case artist(Artist)
 }

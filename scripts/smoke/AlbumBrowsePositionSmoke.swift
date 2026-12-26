@@ -3,6 +3,13 @@ import SwiftUI
 
 struct Album: Identifiable { let id: String }
 
+/// 页面切换时告诉它一声的那一位(`PMMotion`);这里没有连击要拦。
+@MainActor
+final class MacMultiClickPageMonitor {
+    static let shared = MacMultiClickPageMonitor()
+    func pageDidChange() {}
+}
+
 @MainActor
 final class AlbumBrowseDriver {
     var open: (() -> Void)?
@@ -36,7 +43,8 @@ struct AlbumOverviewFixture: View {
                 Text("Albums").font(.title)
                 ScrollView(.vertical) {
                     if grid {
-                        LazyVGrid(columns: metrics.columns, alignment: .leading, spacing: 24) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(metrics.artworkSize), spacing: 24, alignment: .top),
+                                                 count: metrics.columnCount), alignment: .leading, spacing: 24) {
                             ForEach(0..<180) { index in row(index).frame(height: metrics.artworkSize) }
                         }
                         .padding(.horizontal, PMSpace.xxxl)

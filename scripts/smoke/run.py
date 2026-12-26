@@ -31,7 +31,7 @@ MAC = {
         "AlbumGridNavigationFixture.swift", "PMMotion.swift",
         KIT / "Interface/ScrollingControlSurfacePolicy.swift",
     ), "BROWSE_OUTPUT", use_fixture=True),
-    "album-layout": Probe(fixtures.album_layout, (BUDGET,)),
+    "album-layout": Probe(fixtures.album_layout, (BUDGET, ROOT / "Primuse/Views/Components/MacWindowedRows.swift")),
     "artwork-decode": Probe(fixtures.artwork_decode, (BUDGET,)),
     "artwork-layout": Probe(fixtures.artwork_layout, (
         "CachedArtworkLayoutFixture.swift", "LyricsArtworkFlightFixture.swift",

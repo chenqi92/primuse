@@ -293,8 +293,13 @@ final class LibraryListModelTests: XCTestCase {
         private var changed: Set<Int> = []
         private(set) var songs: [Int: Song] = [:]
         private(set) var reads = 0
+        private let alongside: () -> Void
 
-        init(_ model: LibraryListModel<SlowPageQuery>) { self.model = model }
+        /// `alongside`:画每一行时顺带看的别的东西。
+        init(_ model: LibraryListModel<SlowPageQuery>, alongside: @escaping () -> Void = {}) {
+            self.model = model
+            self.alongside = alongside
+        }
 
         func mount(_ indices: Range<Int>) { for index in indices { read(index) } }
 
@@ -306,7 +311,10 @@ final class LibraryListModelTests: XCTestCase {
 
         private func read(_ index: Int) {
             reads += 1
-            songs[index] = withObservationTracking { model.item(at: index) } onChange: { [weak self] in
+            songs[index] = withObservationTracking {
+                alongside()
+                return model.item(at: index)
+            } onChange: { [weak self] in
                 MainActor.assumeIsolated { _ = self?.changed.insert(index) }
             }
         }
@@ -327,10 +335,12 @@ final class LibraryListModelTests: XCTestCase {
         func isAffected(by change: LibraryCatalogChange) -> Bool { songs.isAffected(by: change) }
     }
 
-    private func mountedList(_ query: SlowPageQuery = SlowPageQuery()) async -> LibraryListModel<SlowPageQuery> {
+    private func mountedList(
+        _ query: SlowPageQuery = SlowPageQuery(), debounce: Duration = .milliseconds(10)
+    ) async -> LibraryListModel<SlowPageQuery> {
         let model = LibraryListModel(
             query: query, reader: host.reader, revisions: host.revisions,
-            pageSize: 5, prefetchDistance: 5, debounce: .milliseconds(10)
+            pageSize: 5, prefetchDistance: 5, debounce: debounce
         )
         await model.reload()
         model.activate(initialReload: false)
@@ -381,6 +391,124 @@ final class LibraryListModelTests: XCTestCase {
         XCTAssertNotNil(rows.songs[52], "nobody would ask for that page again")
     }
 
+    /// 像 Mac 的专辑墙那样从头滚到尾:滚过的行都还挂着,也没有谁来报屏幕上是哪几行。
+    private func scrollThrough(_ model: LibraryListModel<SlowPageQuery>, _ rows: MountedRows) async {
+        for position in stride(from: 0, to: model.count, by: 3) {
+            let screen = position..<min(model.count, position + 3)
+            rows.mount(screen)
+            await waitUntil { rows.frame(); return screen.allSatisfy { rows.songs[$0] != nil } }
+        }
+    }
+
+    /// 读完一页只叫醒等着它的占位行。以前把已经有内容的行也叫醒:它们把窗口拉到自己那里、又去读旁边的页,读完再叫醒下一页的行,
+    /// 来回滚几次以后停不下来,屏幕上的几行一直是占位(#638)。
+    func testRowsThatAlreadyShowTheirSongsDoNotKeepTheListReading() async throws {
+        let model = await mountedList()
+        defer { model.deactivate() }
+        let rows = MountedRows(model)
+        await scrollThrough(model, rows)
+        // 滚回来又滚过去:屏幕上的几行重新建出来。
+        for position in [24, 48, 3, 54, 12] {
+            let screen = position..<(position + 3)
+            rows.mount(screen)
+            await waitUntil { rows.frame(); return screen.allSatisfy { rows.songs[$0] != nil } }
+            await frames(10, rows)
+            let reads = rows.reads, pages = model.materializedGeneration
+            await frames(20, rows)
+            XCTAssertEqual(rows.reads, reads, "rows are still being asked again and again at \(position)")
+            XCTAssertEqual(model.materializedGeneration, pages, "pages are still being read again and again at \(position)")
+            XCTAssertTrue(screen.allSatisfy { rows.songs[$0] != nil }, "the rows on screen show their songs at \(position)")
+        }
+    }
+
+    /// 曲库变了,挂着的行都重新来要一遍:几页先后读完,头一个来取的行把窗口拉过去,别的几页不能在它们的行来取之前先放掉、再读一遍。
+    func testEveryMountedRowGetsItsSongBackAfterTheLibraryChanges() async throws {
+        let model = await mountedList()
+        defer { model.deactivate() }
+        let rows = MountedRows(model)
+        await scrollThrough(model, rows)
+        var changed = try XCTUnwrap(rows.songs[30])
+        changed.genre = "Renamed"
+        let pages = model.materializedGeneration
+        try write([changed])
+        await waitUntil { rows.frame(); return rows.songs[30]?.genre == "Renamed" && (0..<57).allSatisfy { rows.songs[$0] != nil } }
+        XCTAssertEqual(rows.songs[30]?.genre, "Renamed")
+        XCTAssertTrue((0..<57).allSatisfy { rows.songs[$0] != nil })
+        await frames(20, rows)
+        // 12 页,连同改过的那一首先单独重取的一轮,至多各读两三次。
+        XCTAssertLessThanOrEqual(model.materializedGeneration - pages, 36)
+        let settled = model.materializedGeneration
+        await frames(20, rows)
+        XCTAssertEqual(model.materializedGeneration, settled)
+    }
+
+    /// 扫描入库时曲库一直在变,整列要攒一会儿才重查:占位行等着的那一页不等它,马上接着取。
+    func testAPlaceholderIsFilledBeforeTheListIsReadAgain() async throws {
+        let query = SlowPageQuery()
+        let model = await mountedList(query, debounce: .seconds(60))
+        defer { model.deactivate(); query.heldRow.withLock { $0 = nil } }
+        let rows = MountedRows(model)
+        let held = try XCTUnwrap(model.rowid(at: 52))
+        query.heldRow.withLock { $0 = held }
+        rows.mount(50..<53)
+        XCTAssertNil(rows.songs[52])
+        var other = LibraryCatalogMirrorTests.makeSongs(57)[0]
+        other.genre = "Renamed"
+        try write([other])
+        await host.mirror.waitUntilIdle()
+        await settleRevisions()
+        XCTAssertNil(rows.songs[52])
+        query.heldRow.withLock { $0 = nil }
+        await waitUntil { rows.frame(); return rows.songs[52] != nil }
+        XCTAssertNotNil(rows.songs[52])
+    }
+
+    /// 艺人页没点选时右边显示第一行那位,每一行也看它算自己选中没有:问第一行不能把窗口拉回开头,不然滚到几百行以后
+    /// 屏幕上刚读好的几页又被放掉、重读,停不下来,一直空白(#638)。
+    func testAskingForTheFirstRowLeavesTheRowsOnScreenAlone() async throws {
+        let model = await mountedList()
+        defer { model.deactivate() }
+        await waitUntil { model.leadingItem != nil }
+        let first = try XCTUnwrap(model.leadingItem)
+        let rows = MountedRows(model) { XCTAssertEqual(model.leadingItem?.id, first.id) }
+        for position in [15, 30, 50, 20] {
+            let screen = position..<(position + 3)
+            rows.mount(screen)
+            await waitUntil { rows.frame(); return screen.allSatisfy { rows.songs[$0] != nil } }
+            await frames(10, rows)
+            let reads = rows.reads, pages = model.materializedGeneration
+            await frames(20, rows)
+            XCTAssertEqual(rows.reads, reads, "rows are still being asked again and again at \(position)")
+            XCTAssertEqual(model.materializedGeneration, pages, "pages are still being read again and again at \(position)")
+            XCTAssertTrue(screen.allSatisfy { model.cachedItem(at: $0) != nil }, "the rows on screen keep their songs at \(position)")
+        }
+        // 窗口 3 页、修剪预算再加 2 页与第一页,外加一页在途。
+        XCTAssertLessThanOrEqual(model.materializedCount, 35)
+    }
+
+    /// 窗口在几百行以后时曲库变了:第一行跟着换成新的,中间不退回「没有」;曲库空了才没有。
+    func testTheFirstRowFollowsTheLibraryWhileTheListIsScrolledDown() async throws {
+        let model = await mountedList()
+        defer { model.deactivate() }
+        await waitUntil { model.leadingItem != nil }
+        var first = try XCTUnwrap(model.leadingItem)
+        _ = await model.waitForItem(at: 50)
+        first.genre = "Renamed"
+        try write([first])
+        await waitUntil { XCTAssertNotNil(model.leadingItem); return model.leadingItem?.genre == "Renamed" }
+        XCTAssertEqual(model.leadingItem?.genre, "Renamed")
+        try write([], deleting: [first.id])
+        await waitUntil { XCTAssertNotNil(model.leadingItem); return model.leadingItem?.id != first.id }
+        XCTAssertEqual(model.count, 56)
+        XCTAssertEqual(model.leadingItem?.id, model.cachedItem(at: 0)?.id)
+        XCTAssertNotEqual(model.leadingItem?.id, first.id)
+        let screen = await model.waitForItem(at: 50)
+        XCTAssertNotNil(screen)
+        try write([], deleting: Set(LibraryCatalogMirrorTests.makeSongs(57).map(\.id)))
+        await waitUntil { model.count == 0 }
+        XCTAssertNil(model.leadingItem)
+    }
+
     /// 改了标题:屏幕上的行、窗口外还挂着的行都换成新的。
     func testMountedRowsShowAChangedSongEvenOutsideTheWindow() async throws {
         let model = await mountedList()
@@ -399,6 +527,42 @@ final class LibraryListModelTests: XCTestCase {
         await waitUntil { rows.frame(); return rows.songs[2]?.genre == "Renamed" && rows.songs[30]?.genre == "Renamed" }
         XCTAssertEqual(rows.songs[2]?.genre, "Renamed")
         XCTAssertEqual(rows.songs[30]?.genre, "Renamed")
+    }
+
+    /// 曲库变化给的是歌曲行号,专辑列表列的是专辑的键:不能拿行号去放掉碰巧同号的专辑;多了一首歌的那张,歌曲数要跟着变。
+    func testAlbumsStayUpAndCountTheSongThatArrived() async throws {
+        let model = LibraryListModel(
+            query: LibraryAlbumListQuery(), reader: host.reader, revisions: host.revisions,
+            pageSize: 5, prefetchDistance: 5, debounce: .milliseconds(10)
+        )
+        model.activate()
+        defer { model.deactivate() }
+        await waitUntil { !model.isLoading }
+        let first = await model.waitForItem(at: 0)
+        let album = try XCTUnwrap(first)
+        await waitUntil { (0..<5).allSatisfy { model.cachedItem(at: $0) != nil } }
+
+        host.revisions.apply(LibraryCatalogChange(
+            insertedRowids: [], updatedRowids: ContiguousArray(1...57), deletedRowids: [], touchedSourceIDs: ["src-a"],
+            invalidatesEverything: false, catalogRevision: host.revisions.catalogRevision
+        ))
+        XCTAssertEqual((0..<5).filter { model.cachedItem(at: $0) == nil }, [])
+
+        let member = try XCTUnwrap(LibraryCatalogMirrorTests.makeSongs(57).first { $0.albumTitle == album.title })
+        let late = Song(
+            id: "late", title: "Late arrival", albumTitle: member.albumTitle, artistName: member.artistName,
+            albumArtistName: member.albumArtistName, trackNumber: 9, discNumber: 1, duration: 99, fileFormat: .flac,
+            filePath: (member.filePath as NSString).deletingLastPathComponent + "/late.flac", sourceID: member.sourceID,
+            genre: member.genre, year: member.year
+        )
+        try write([late])
+        var shown: [Int?] = []
+        await waitUntil {
+            shown.append(model.item(at: 0)?.songCount)
+            return shown.last == album.songCount + 1
+        }
+        XCTAssertEqual(shown.last, album.songCount + 1)
+        XCTAssertFalse(shown.contains(nil))
     }
 
     func testPlaceholderEndsWhenTheCatalogReturnsAMissingRow() async throws {

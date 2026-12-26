@@ -55,6 +55,7 @@ struct AlbumLayoutFixture: View {
         let hasGivenUp = false
         func retry() {}
         func item(at index: Int) -> Album? { nil }
+        func prefetch(visibleRange: Range<Int>) {}
     }
     let albumViewMode: Mode
     let filteredAlbums = (0..<120).map { Album(id: $0) }
@@ -117,6 +118,14 @@ struct AlbumLayoutFixture: View {
                         try? await Task.sleep(for: .milliseconds(200))
                         if abs(scroll.contentView.bounds.origin.y - 800) > 1 {
                             print("FAIL: \(mode) \(width) content did not reach the requested scroll position"); failures += 1
+                        }
+                        let shown = descendants(host).filter { $0.identifier?.rawValue.hasPrefix("cover-") == true }
+                            .map { $0.convert($0.bounds, to: scroll.contentView) }
+                        // 两行封面之间隔着三行字和行距。
+                        let screen = scroll.contentView.bounds, gap = 70 + MacAlbumGridMetrics.spacing
+                        if !shown.contains(where: { $0.minY <= screen.minY + gap && $0.maxY >= screen.minY })
+                            || !shown.contains(where: { $0.maxY >= screen.maxY - gap && $0.minY <= screen.maxY }) {
+                            print("FAIL: \(mode) \(width) part of the screen has no covers after scrolling"); failures += 1
                         }
                         let headerAfter = header.convert(header.bounds, to: host)
                         if abs(headerAfter.minY - headerBefore.minY) > 1 {

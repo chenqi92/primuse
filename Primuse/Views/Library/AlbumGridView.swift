@@ -450,73 +450,66 @@ struct AlbumGridView: View {
         let preparing = usesCatalog ? catalog == nil : isPreparing
         return GeometryReader { proxy in
             let metrics = MacAlbumGridMetrics(viewportWidth: proxy.size.width)
+            let isGrid = albumViewMode == .grid
+            let columns = isGrid ? metrics.columnCount : 1
             VStack(spacing: 18) {
                 albumsHeader(displayedCount: count)
                     .padding(.top, 28)
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        LibraryInsightBatchStatusCard(
-                            kind: .album,
-                            outerPadding: EdgeInsets(top: 0, leading: PMSpace.xxxl, bottom: 0, trailing: PMSpace.xxxl)
-                        )
-
-                        if catalogList.hasGivenUp {
-                            LibraryReadFailedView { catalogList.retry() }.frame(maxWidth: .infinity, minHeight: 280)
-                        } else if preparing {
-                            ProgressView()
-                                .controlSize(.small)
-                                .frame(maxWidth: .infinity, minHeight: 280)
-                        } else if count == 0 {
-                            ContentUnavailableView.search(text: albumFilter)
-                                .frame(maxWidth: .infinity, minHeight: 280)
-                                .padding(.horizontal, PMSpace.xxxl)
-                        } else if albumViewMode == .grid {
-                            LazyVGrid(
-                                columns: metrics.columns,
-                                alignment: .leading,
-                                spacing: 24
-                            ) {
-                                if usesCatalog {
-                                    ForEach(0..<count, id: \.self) { index in
-                                        if let album = catalog?.item(at: index) {
-                                            macAlbumGridButton(album, artworkSize: metrics.artworkSize)
-                                        } else {
-                                            macAlbumTilePlaceholder(artworkSize: metrics.artworkSize)
-                                        }
-                                    }
+                if catalogList.hasGivenUp || preparing || count == 0 {
+                    ScrollView(.vertical) {
+                        VStack(spacing: 0) {
+                            macAlbumStatusCard
+                            Group {
+                                if catalogList.hasGivenUp {
+                                    LibraryReadFailedView { catalogList.retry() }
+                                } else if preparing {
+                                    ProgressView().controlSize(.small)
                                 } else {
-                                    ForEach(albums) { album in
-                                        macAlbumGridButton(album, artworkSize: metrics.artworkSize)
-                                    }
+                                    ContentUnavailableView.search(text: albumFilter)
                                 }
                             }
-                            .padding(.horizontal, PMSpace.xxxl)
-                            .pmAppearFade()
-                        } else {
-                            LazyVStack(spacing: 1) {
-                                if usesCatalog {
-                                    ForEach(0..<count, id: \.self) { index in
-                                        if let album = catalog?.item(at: index) {
-                                            macAlbumListButton(album)
-                                        } else {
-                                            macAlbumListRowPlaceholder
-                                        }
-                                    }
-                                } else {
-                                    ForEach(albums) { album in
-                                        macAlbumListButton(album)
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, PMSpace.xxxl)
-                            .pmAppearFade()
+                            .frame(maxWidth: .infinity, minHeight: 280)
                         }
+                        .padding(.horizontal, PMSpace.xxxl)
+                        .padding(.bottom, 112)
                     }
-                    .padding(.bottom, 112)
+                } else {
+                    MacWindowedRows(
+                        rowCount: (count + columns - 1) / columns,
+                        rowHeight: isGrid ? metrics.rowHeight : 61,
+                        bottomPadding: 112,
+                        overscan: isGrid ? 2 : 8,
+                        onRowsChange: { catalog?.prefetch(visibleRange: $0.lowerBound * columns..<$0.upperBound * columns) }
+                    ) {
+                        macAlbumStatusCard.padding(.horizontal, PMSpace.xxxl)
+                    } row: { row in
+                        HStack(alignment: .top, spacing: MacAlbumGridMetrics.spacing) {
+                            ForEach(min(row * columns, count)..<min((row + 1) * columns, count), id: \.self) { index in
+                                macAlbumCell(usesCatalog ? catalog?.item(at: index) : albums[index], artworkSize: metrics.artworkSize)
+                            }
+                        }
+                        .padding(.horizontal, PMSpace.xxxl)
+                    }
+                    .pmAppearFade()
                 }
             }
         }
         .background(PMColor.bg.ignoresSafeArea())
+    }
+
+    private var macAlbumStatusCard: some View {
+        LibraryInsightBatchStatusCard(kind: .album, outerPadding: EdgeInsets(top: 0, leading: 0, bottom: 18, trailing: 0))
+    }
+
+    /// 一格或一行;那一页还没取到时是同样大小的占位。
+    @ViewBuilder
+    private func macAlbumCell(_ album: Album?, artworkSize: CGFloat) -> some View {
+        switch (albumViewMode, album) {
+        case (.grid, let album?): macAlbumGridButton(album, artworkSize: artworkSize)
+        case (.grid, nil): macAlbumTilePlaceholder(artworkSize: artworkSize)
+        case (.list, let album?): macAlbumListButton(album)
+        case (.list, nil): macAlbumListRowPlaceholder
+        }
     }
 
     private func macAlbumGridButton(_ album: Album, artworkSize: CGFloat) -> some View {
@@ -1096,17 +1089,16 @@ private struct AlbumGridDisplayMenu: View {
 #if os(macOS)
 /// One measurement per viewport; all cards in a row share an exact square size.
 struct MacAlbumGridMetrics {
+    static let spacing: CGFloat = 24
     let artworkSize: CGFloat, columnCount: Int
-    private let spacing: CGFloat = 24
 
     init(viewportWidth: CGFloat) {
         let available = max(0, viewportWidth - 2 * PMSpace.xxxl)
-        columnCount = max(1, Int((available + 24) / (150 + 24)))
-        artworkSize = max(0, (available - CGFloat(columnCount - 1) * 24) / CGFloat(columnCount))
+        columnCount = max(1, Int((available + Self.spacing) / (150 + Self.spacing)))
+        artworkSize = max(0, (available - CGFloat(columnCount - 1) * Self.spacing) / CGFloat(columnCount))
     }
 
-    var columns: [GridItem] {
-        Array(repeating: GridItem(.fixed(artworkSize), spacing: spacing, alignment: .top), count: columnCount)
-    }
+    /// 一行占多高:封面、封面下的字(`macAlbumTile`:标题总留两行,哪种文字都是 70)和行距。
+    var rowHeight: CGFloat { artworkSize + 70 + Self.spacing }
 }
 #endif

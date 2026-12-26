@@ -40,10 +40,16 @@ extension LibrarySongPlayCounts {
 
 /// 列表模型的数据来源:怎么取整列的行号、怎么按行号物化、哪些变化要重查。
 protocol LibraryListQuery: Sendable {
-    associatedtype Item: Sendable
+    associatedtype Item: Sendable & Equatable
+    /// `LibraryListRows.ids` 是不是歌曲的行号。专辑、艺人列表的是专辑、艺人的键,和曲库变化里给的歌曲行号不是一回事。
+    var listsSongs: Bool { get }
     func fetchRows(_ catalog: LibraryCatalog) throws -> LibraryListRows
     func materialize(_ ids: [Int32], catalog: LibraryCatalog, rowCache: LibraryRowCache) throws -> [Int32: Item]
     func isAffected(by change: LibraryCatalogChange) -> Bool
+}
+
+extension LibraryListQuery {
+    var listsSongs: Bool { Item.self == Song.self }
 }
 
 /// 歌曲列表:排序列表、专辑、艺人、书、文件夹、任意范围。物化经全局行缓存。
@@ -206,13 +212,22 @@ final class LibraryListModel<Query: LibraryListQuery> {
     @ObservationIgnored private var loaded: [Int32: Query.Item] = [:]
     @ObservationIgnored private var requestedPages: Set<Int> = []
     @ObservationIgnored private var missedPages: Set<Int> = []
+    /// 有行还画着占位(或手上的内容旧了)的那几页:读完只叫醒这些。取消、放掉以后占位行还挂着,所以记到真的读完为止。
+    @ObservationIgnored private var waitingPages: Set<Int> = []
+    /// 读完了、等着的行还没来取的那几页,放掉时先留着(见 `finishPage`)。
+    @ObservationIgnored private var landedPages: Set<Int> = []
     /// 曲库改过已经给出去的行,几页还在重新取。
     @ObservationIgnored private var refreshesContent = false
+    /// 有人看着第一行(见 `leadingItem`):第一页不随窗口放掉。
+    @ObservationIgnored private var keepsFirstPage = false
+    @ObservationIgnored private var lastLeadingItem: Query.Item?
     @ObservationIgnored private var focusIndex = 0
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
     @ObservationIgnored private var pageTasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var keptRowsTask: Task<Void, Never>?
+    /// 手上的几页是曲库变之前取的,还没重新取过(见 `refreshKeptRows`)。
+    @ObservationIgnored private var keptRowsAreStale = false
     /// 连着几次没读出整列行号;读出来就归零。
     @ObservationIgnored private var failedReloads = 0
     let pageSize: Int
@@ -262,6 +277,7 @@ extension LibraryListModel {
         listenerID = nil
         reloadTask?.cancel()
         reloadTask = nil
+        if keptRowsTask != nil { keptRowsAreStale = true }
         keptRowsTask?.cancel()
         keptRowsTask = nil
     }
@@ -285,6 +301,7 @@ extension LibraryListModel {
             loaded = loaded.filter { keepIDs.contains($0.key) }
         }
         missedPages.removeAll()
+        landedPages.removeAll()
     }
 
     /// 从休眠槽恢复:目录修订号未变时只挂回监听、不重查 SQLite;变过则在后台静默对账。
@@ -293,7 +310,7 @@ extension LibraryListModel {
             && lastError == nil
             && revisions?.isReadable == true
             && revisions?.catalogRevision == rows.revision
-        if !unchanged, listenerID == nil { refreshKeptRows() }
+        if !unchanged || keptRowsAreStale, listenerID == nil { refreshKeptRows() }
         activate(initialReload: !unchanged)
         // 离开时没读出来的那几页已经退回「没要过」,这里重新取;要过的不会重复取。
         prefetch(around: focusIndex)
@@ -316,18 +333,44 @@ extension LibraryListModel {
     func item(at index: Int) -> Query.Item? {
         _ = listGeneration
         guard rows.ids.indices.contains(index) else { return nil }
+        let page = index / pageSize
         if let item = loaded[rows.ids[index]] {
             // 只看自己那一页:以前任何一页读完所有的行都重来一遍,滚走了的行把窗口拉回去、挤掉屏幕上刚读好的几页,
             // 屏幕上的再要一遍又挤掉它,每帧重读两三百首停不下来,看着就是一直在加载。
             _ = contentGeneration
-            access(keyPath: \.[loadingPage: index / pageSize])
+            access(keyPath: \.[loadingPage: page])
+            landedPages.remove(page)
             if abs(index - focusIndex) > pageSize / 2 { prefetch(around: index) }
             return item
         }
         prefetch(around: index)
-        let page = index / pageSize
+        waitingPages.insert(page)
         if self[loadingPage: page] { missedPages.insert(page) }
         return nil
+    }
+
+    /// 第一行的内容,给「第一页到了没有」「还没点选时显示谁」用。不挪物化窗口:拿 `item(at: 0)` 当这个用的话,每画一行
+    /// 窗口就被拉回开头,滚到几百行以后屏幕上的几页刚读好又被放掉,一直重读、一直空白(#638)。问过之后第一页就一直留着;
+    /// 曲库变了、新的还没读到时先给原来那一位,不退回「没有」。
+    var leadingItem: Query.Item? {
+        _ = listGeneration
+        _ = contentGeneration
+        access(keyPath: \.[loadingPage: 0])
+        guard let first = rows.ids.first else {
+            lastLeadingItem = nil
+            return nil
+        }
+        if let item = loaded[first] {
+            lastLeadingItem = item
+            landedPages.remove(0)
+        } else {
+            waitingPages.insert(0)
+        }
+        if !keepsFirstPage {
+            keepsFirstPage = true
+            if !requestedPages.contains(0) { loadPage(0) }
+        }
+        return lastLeadingItem
     }
 
     // 跳转时旧视口可能取消新页的请求，随后新视口只做预取，已挂载的占位行不会再调用 item。
@@ -340,7 +383,9 @@ extension LibraryListModel {
     /// 在 item(at:) 返回 nil 后区分尚在加载的页和读完后仍不存在的行。
     func isLoadingItem(at index: Int) -> Bool {
         _ = listGeneration
-        return rows.ids.indices.contains(index) && self[loadingPage: index / pageSize] && cachedItem(at: index) == nil
+        guard rows.ids.indices.contains(index), self[loadingPage: index / pageSize], cachedItem(at: index) == nil else { return false }
+        waitingPages.insert(index / pageSize)
+        return true
     }
 
     /// 让 `index` 上下各 `prefetchDistance` 行物化;窗口外的已物化行丢掉。
@@ -350,11 +395,9 @@ extension LibraryListModel {
         let lower = max(0, focusIndex - prefetchDistance)
         let upper = min(rows.ids.count - 1, focusIndex + prefetchDistance)
         let pages = (lower / pageSize)...(upper / pageSize)
-        // 这里不知道哪些行在屏幕上:有占位行等着的那几页接着读完。
-        trimLoaded(keeping: pages, sparing: missedPages.filter { pageTasks[$0] != nil })
-        for page in pages where !requestedPages.contains(page) {
-            loadPage(page)
-        }
+        // 这里不知道哪些行在屏幕上:有占位行等着的那几页接着读完,读完了还没人来取的先留着。
+        trimLoaded(around: pages, sparing: missedPages.filter { pageTasks[$0] != nil }.union(landedPages))
+        requestPages(pages)
     }
 
     /// Drives prefetch directly from the active visible range without marking
@@ -369,11 +412,14 @@ extension LibraryListModel {
         let upper = min(rows.ids.count - 1, clampedUpper + prefetchDistance)
         let pages = (lower / pageSize)...(upper / pageSize)
         // 快速跳页时，已返回的行数可能还没达到修剪阈值，但先前的读请求已经过时。
-        cancelDistantPages(keeping: pages)
-        trimLoaded(keeping: pages)
-        for page in pages where !requestedPages.contains(page) {
-            loadPage(page)
-        }
+        cancelPages(except: keptPages(around: pages))
+        trimLoaded(around: pages)
+        requestPages(pages)
+    }
+
+    private func requestPages(_ pages: ClosedRange<Int>) {
+        for page in pages where !requestedPages.contains(page) { loadPage(page) }
+        if keepsFirstPage, !requestedPages.contains(0) { loadPage(0) }
     }
 
     /// 立即重查(下拉刷新、测试)。
@@ -388,6 +434,7 @@ extension LibraryListModel {
         if let item = item(at: index) { return item }
         let page = index / pageSize
         await pageTasks[page]?.value
+        landedPages.remove(page)
         return rows.ids.indices.contains(index) ? loaded[rows.ids[index]] : nil
     }
 
@@ -400,11 +447,15 @@ extension LibraryListModel {
     // MARK: - Private
 
     private func catalogDidChange(_ change: LibraryCatalogChange) {
-        // 内容变了的行:物化的旧值作废(行缓存已经同步失效)。
-        if !change.updatedRowids.isEmpty || !change.deletedRowids.isEmpty || change.invalidatesEverything {
+        // 内容变了的行:物化的旧值作废(行缓存已经同步失效)。专辑、艺人列表看不出是哪几项变了:手上的先照样摆着,重查时一起
+        // 重新取。以前拿歌曲行号去删专辑,碰巧同号的那几张掉回占位,真变了的歌曲数、年份倒一直是旧的。
+        let dropsRows = query.listsSongs && !(change.updatedRowids.isEmpty && change.deletedRowids.isEmpty)
+        if dropsRows || change.invalidatesEverything {
+            let interrupted = waitingPages.intersection(pageTasks.keys)
             if change.invalidatesEverything {
                 loaded.removeAll()
                 missedPages.formUnion(requestedPages)
+                waitingPages.formUnion(requestedPages)
                 refreshesContent = true
             } else {
                 var invalidatedLoaded = false
@@ -416,16 +467,23 @@ extension LibraryListModel {
                 }
                 if invalidatedLoaded {
                     missedPages.formUnion(requestedPages)
+                    waitingPages.formUnion(requestedPages)
                     refreshesContent = true
                 }
             }
             resetPageRequests()
+            if !change.invalidatesEverything {
+                // 打断的几页和变过的行马上接着取:整列重查要攒一会儿,扫描时还一再往后推,等它的话屏幕上的占位一直空着。
+                interrupted.forEach(loadPage)
+                prefetch(around: focusIndex)
+            }
             if keptRowsTask != nil { refreshKeptRows() }
         }
         guard query.isAffected(by: change) else {
             if requestedPages.isEmpty { prefetch(around: focusIndex) }
             return
         }
+        if !query.listsSongs { keptRowsAreStale = true }
         scheduleReload(after: debounce)
     }
 
@@ -471,6 +529,8 @@ extension LibraryListModel {
             loaded = loaded.filter { present.contains($0.key) }
             resetPageRequests()
             missedPages.removeAll()
+            waitingPages.removeAll()
+            landedPages.removeAll()
             count = next.ids.count
             sections = next.sections
             browseSections = next.browseSections
@@ -478,10 +538,13 @@ extension LibraryListModel {
         }
         isLoading = false
         prefetch(around: focusIndex)
+        if keptRowsAreStale { refreshKeptRows() }
     }
 
-    /// 停着的时候收不到曲库变化:留着的行(至多几页)重新取一遍换上,改过标题、封面的不再显示旧的,也不退回占位。
+    /// 停着的时候收不到曲库变化,专辑、艺人列表收到了也不知道是哪几项变了:手上的行(至多几页)重新取一遍换上,改过标题、
+    /// 封面、歌曲数的不再显示旧的,也不退回占位。
     private func refreshKeptRows() {
+        keptRowsAreStale = false
         keptRowsTask?.cancel()
         keptRowsTask = nil
         let ids = Array(loaded.keys)
@@ -512,7 +575,13 @@ extension LibraryListModel {
 
     private func replaceKeptRows(_ items: [Int32: Query.Item]) {
         keptRowsTask = nil
-        for (rowid, item) in items where loaded[rowid] != nil { loaded[rowid] = item }
+        var changed = false
+        for (rowid, item) in items {
+            guard let current = loaded[rowid], current != item else { continue }
+            loaded[rowid] = item
+            changed = true
+        }
+        guard changed else { return }
         contentGeneration &+= 1
         loadedGeneration &+= 1
     }
@@ -523,8 +592,14 @@ extension LibraryListModel {
         requestedPages.removeAll()
     }
 
-    private func cancelDistantPages(keeping pages: ClosedRange<Int>, sparing awaited: Set<Int> = []) {
-        for (page, task) in pageTasks where (page < pages.lowerBound - 1 || page > pages.upperBound + 1) && !awaited.contains(page) {
+    /// 窗口挪动后留下的几页:窗口里的与紧挨着的,加上 `awaited`;有人看着第一行时第一页也留下(见 `leadingItem`)。
+    private func keptPages(around pages: ClosedRange<Int>, sparing awaited: Set<Int> = []) -> Set<Int> {
+        let kept = awaited.union(max(0, pages.lowerBound - 1)...(pages.upperBound + 1))
+        return keepsFirstPage ? kept.union([0]) : kept
+    }
+
+    private func cancelPages(except kept: Set<Int>) {
+        for (page, task) in pageTasks where !kept.contains(page) {
             task.cancel()
             pageTasks[page] = nil
             requestedPages.remove(page)
@@ -581,7 +656,18 @@ extension LibraryListModel {
             return
         }
         for (rowid, item) in items { loaded[rowid] = item }
-        withMutation(keyPath: \.[loadingPage: page]) {
+        if waitingPages.remove(page) != nil {
+            // 几页先后读完,头一个来取的行把窗口拉过去,别的几页的行还没轮到就被放掉,又变回占位、再读一遍:先留着。
+            // 行已经拆掉的话没人来取,过一会儿照样能放掉。
+            landedPages.insert(page)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.landedPages.remove(page)
+            }
+            withMutation(keyPath: \.[loadingPage: page]) { pageTasks[page] = nil }
+        } else {
+            // 没有行在等(窗口挪过来多读的,或放掉之后重读的):已经有内容的行不用重画。滚走了还没拆掉的行一重画就把窗口
+            // 拉到自己那里、又去读它旁边几页,读完再叫醒别的行,停不下来,屏幕上那几页反而一直空着(#638)。
             pageTasks[page] = nil
         }
         if !items.isEmpty {
@@ -597,17 +683,14 @@ extension LibraryListModel {
         }
     }
 
-    private func trimLoaded(keeping pages: ClosedRange<Int>, sparing awaited: Set<Int> = []) {
-        let budget = (pages.count + 2) * pageSize
-        guard loaded.count > budget else { return }
-        cancelDistantPages(keeping: pages, sparing: awaited)
-        let lower = max(0, (pages.lowerBound - 1) * pageSize)
-        let upper = min(rows.ids.count, (pages.upperBound + 2) * pageSize)
-        let keep = Set(rows.ids[lower..<upper])
-        loaded = loaded.filter { keep.contains($0.key) }
-        let kept = { (page: Int) in awaited.contains(page) || (page >= pages.lowerBound - 1 && page <= pages.upperBound + 1) }
-        requestedPages = requestedPages.filter(kept)
-        missedPages = missedPages.filter(kept)
+    private func trimLoaded(around pages: ClosedRange<Int>, sparing awaited: Set<Int> = []) {
+        guard loaded.count > (pages.count + (keepsFirstPage ? 3 : 2)) * pageSize else { return }
+        let kept = keptPages(around: pages, sparing: awaited)
+        cancelPages(except: kept)
+        let ids = Set(kept.flatMap { rows.ids.dropFirst($0 * pageSize).prefix(pageSize) })
+        loaded = loaded.filter { ids.contains($0.key) }
+        requestedPages.formIntersection(kept)
+        missedPages.formIntersection(kept)
     }
 }
 

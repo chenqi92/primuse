@@ -113,6 +113,8 @@ def album_layout(output):
     fixture = (HERE / 'AlbumLayoutSmoke.swift').read_text()
     fixture = fixture.replace('/* PRODUCTION_OVERVIEW */', block(source, 'private var macAlbumOverview:'))
     fixture = fixture.replace('/* PRODUCTION_BUTTONS */', '\n'.join([
+        block(source, 'private var macAlbumStatusCard:'),
+        '@ViewBuilder\n' + block(source, 'private func macAlbumCell('),
         block(source, 'private func macAlbumGridButton('),
         block(source, 'private func macAlbumListButton('),
         block(source, 'private func macAlbumTilePlaceholder('),
