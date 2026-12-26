@@ -301,7 +301,26 @@ public actor DaoLiYuServiceClient {
     private let password: String?
     private let transport: DaoLiYuRequestTransport
     private let ownedSession: URLSession?
-    private var token: String?
+    private let sessionPersistence: SourceLoginSessionStore.Persistence
+    private var didAttemptPersistenceLoad = false
+    private var token: String? {
+        didSet {
+            guard let account = persistenceAccount else { return }
+            if let token, !token.isEmpty {
+                sessionPersistence.writeRecord(.init(token: token), for: account)
+            } else if oldValue != nil {
+                sessionPersistence.clearRecord(for: account)
+            }
+        }
+    }
+
+    private var persistenceAccount: SourceLoginSessionStore.Account? {
+        guard let password, !password.isEmpty else { return nil }
+        return SourceLoginSessionStore.Account(
+            sourceID: sourceID, username: username, secret: password,
+            qualifiers: ["daoliyu", baseURL?.absoluteString ?? ""]
+        )
+    }
 
     public init(
         source: MusicSource,
@@ -309,23 +328,12 @@ public actor DaoLiYuServiceClient {
         transport: DaoLiYuRequestTransport? = nil
     ) {
         let credential = credential ?? SourceCredential()
-        self.sourceID = source.id
-        self.baseURL = DaoLiYuAPIProtocol.serverBaseURL(
-            host: source.host ?? "",
-            port: source.port,
-            useSSL: source.useSsl,
-            basePath: source.basePath
+        self.init(
+            sourceID: source.id, host: source.host ?? "", port: source.port,
+            useSSL: source.useSsl, basePath: source.basePath,
+            username: credential.username ?? source.username ?? "",
+            password: credential.password ?? "", transport: transport
         )
-        self.username = credential.username ?? source.username ?? ""
-        self.password = credential.password
-        if let transport {
-            self.transport = transport
-            self.ownedSession = nil
-        } else {
-            let session = Self.makeSession()
-            self.transport = .urlSession(session)
-            self.ownedSession = session
-        }
     }
 
     public init(
@@ -350,10 +358,12 @@ public actor DaoLiYuServiceClient {
         if let transport {
             self.transport = transport
             self.ownedSession = nil
+            self.sessionPersistence = .none
         } else {
             let session = Self.makeSession()
             self.transport = .urlSession(session)
             self.ownedSession = session
+            self.sessionPersistence = .localKeychain
         }
     }
 
@@ -709,6 +719,13 @@ public actor DaoLiYuServiceClient {
 
     private func ensureLoggedIn() async throws {
         if token?.isEmpty == false { return }
+        if !didAttemptPersistenceLoad {
+            didAttemptPersistenceLoad = true
+            if let account = persistenceAccount, let saved = sessionPersistence.readRecord(for: account)?.token {
+                token = saved
+                return
+            }
+        }
         guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let password, !password.isEmpty else {
             throw DaoLiYuServiceError.missingCredential

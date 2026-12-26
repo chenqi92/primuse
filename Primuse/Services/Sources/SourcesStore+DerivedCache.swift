@@ -37,6 +37,8 @@ actor SourceCredentialPurgeExecutor {
         CloudDirectoryNameStore.deleteAll(for: source.id)
         if source.type == .openList { OpenListSessionStore.deleteAll(sourceID: source.id) }
         #endif
+        SourceLoginSessionStore.removePersistedSessions(forSourceID: source.id)
+        Task { await SourceLoginSessionStore.shared.forgetSource(source.id) }
         return true
     }
 }

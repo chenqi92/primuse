@@ -201,6 +201,53 @@ struct MediaServerSharedLoginTests {
         #expect(MediaServerStreamResolver.parseUserID(Data(#"{"AccessToken":"token"}"#.utf8)) == nil)
     }
 
+    @Test func persistedSessionSurvivesColdRestartAndInvalidation() async throws {
+        let lan = SourceLoginSessionStore.Route(endpoint: try #require(URL(string: "http://192.168.1.2:8096")))
+        let remote = SourceLoginSessionStore.Route(endpoint: try #require(URL(string: "https://emby.example.com")))
+        let box = InMemoryPersistenceBox()
+        let persistence = box.persistence
+        let counter = LoginCounter()
+        let embyAccount = SourceLoginSessionStore.Account(
+            sourceID: "emby-src", username: "qa", secret: "pw", qualifiers: ["emby"]
+        )
+
+        let firstLaunch = SourceLoginSessionStore(persistence: persistence)
+        let first = try await firstLaunch.session(for: embyAccount, route: lan, holder: UUID()) {
+            SourceLoginSessionStore.Session(token: "tok-\(await counter.increment())", userID: "u-1")
+        }
+        #expect(first == .init(token: "tok-1", userID: "u-1"))
+        #expect(await counter.count == 1)
+
+        let secondLaunch = SourceLoginSessionStore(persistence: persistence)
+        let restored = try await secondLaunch.session(for: embyAccount, route: remote, holder: UUID()) {
+            SourceLoginSessionStore.Session(token: "tok-\(await counter.increment())", userID: "u-1")
+        }
+        #expect(restored == first)
+        #expect(await counter.count == 1)
+
+        let changedPassword = SourceLoginSessionStore.Account(
+            sourceID: "emby-src", username: "qa", secret: "new-pw", qualifiers: ["emby"]
+        )
+        let afterPasswordChange = try await secondLaunch.session(for: changedPassword, route: lan, holder: UUID()) {
+            SourceLoginSessionStore.Session(token: "tok-\(await counter.increment())", userID: "u-1")
+        }
+        #expect(afterPasswordChange.token == "tok-2")
+
+        let thirdLaunch = SourceLoginSessionStore(persistence: persistence)
+        await thirdLaunch.invalidate(changedPassword, ifCurrent: "tok-2")
+        let rotated = try await thirdLaunch.session(for: changedPassword, route: lan, holder: UUID()) {
+            SourceLoginSessionStore.Session(token: "tok-\(await counter.increment())", userID: "u-1")
+        }
+        #expect(rotated.token == "tok-3")
+
+        await thirdLaunch.forgetSource("emby-src")
+        let fourthLaunch = SourceLoginSessionStore(persistence: persistence)
+        let fresh = try await fourthLaunch.session(for: changedPassword, route: lan, holder: UUID()) {
+            SourceLoginSessionStore.Session(token: "tok-\(await counter.increment())", userID: "u-1")
+        }
+        #expect(fresh.token == "tok-4")
+    }
+
     private static func defaults() throws -> (suite: UserDefaults, name: String) {
         let name = "MediaServerDeviceIdentityTests.\(UUID().uuidString)"
         return (try #require(UserDefaults(suiteName: name)), name)
@@ -245,5 +292,22 @@ private actor LoginCounter {
     func increment() -> Int {
         count += 1
         return count
+    }
+}
+
+private final class InMemoryPersistenceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: Data] = [:]
+
+    var persistence: SourceLoginSessionStore.Persistence {
+        SourceLoginSessionStore.Persistence(
+            load: { [self] sourceID in lock.withLock { storage[sourceID] } },
+            save: { [self] data, sourceID in
+                lock.withLock {
+                    if let data { storage[sourceID] = data }
+                    else { storage.removeValue(forKey: sourceID) }
+                }
+            }
+        )
     }
 }

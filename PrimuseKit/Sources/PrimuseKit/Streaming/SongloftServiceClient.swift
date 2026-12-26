@@ -96,11 +96,21 @@ public actor SongloftServiceClient {
     private let password: String?
     private let transport: SongloftRequestTransport
     private let ownedSession: URLSession?
+    private let sessionPersistence: SourceLoginSessionStore.Persistence
+    private var didAttemptPersistenceLoad = false
     private var session: Session?
     private var authTask: (id: UUID, task: Task<Session, Error>)?
     private var sessionGeneration = UUID()
     /// Set by a whole-library `catalog()` walk that saw the library move.
     private var catalogDriftObserved = false
+
+    private var persistenceAccount: SourceLoginSessionStore.Account? {
+        guard let password, !password.isEmpty else { return nil }
+        return SourceLoginSessionStore.Account(
+            sourceID: sourceID, username: username, secret: password,
+            qualifiers: ["songloft", baseURL?.absoluteString ?? ""]
+        )
+    }
 
     /// Whether a whole-library `catalog()` walk since the last call saw the
     /// library move. Such a walk may add and update songs but must not prune.
@@ -119,6 +129,7 @@ public actor SongloftServiceClient {
         if let transport {
             self.transport = transport
             ownedSession = nil
+            sessionPersistence = .none
         } else {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 60
@@ -132,6 +143,7 @@ public actor SongloftServiceClient {
                 download: { try await StreamResolverHTTPTransport.download(for: $0, session: session) }
             )
             ownedSession = session
+            sessionPersistence = .localKeychain
         }
     }
 
@@ -142,6 +154,7 @@ public actor SongloftServiceClient {
         authTask?.task.cancel()
         authTask = nil
         session = nil
+        if let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
     }
 
     public func validateConnection() async throws -> Int {
@@ -541,13 +554,29 @@ public actor SongloftServiceClient {
 
     private func expireRejectedSession(_ request: URLRequest) {
         // A late 401 from an old request must not invalidate another request's refreshed session.
-        if let session, request.value(forHTTPHeaderField: "Authorization") == "Bearer \(session.tokens.accessToken)" {
+        if let current = session, request.value(forHTTPHeaderField: "Authorization") == "Bearer \(current.tokens.accessToken)" {
             self.session?.expiresAt = .distantPast
+            if let account = persistenceAccount {
+                sessionPersistence.writeRecord(
+                    .init(token: current.tokens.accessToken, refreshToken: current.tokens.refreshToken, expiresAt: .distantPast),
+                    for: account
+                )
+            }
         }
     }
 
     private func accessToken() async throws -> String {
         try Task.checkCancellation()
+        if session == nil, !didAttemptPersistenceLoad {
+            didAttemptPersistenceLoad = true
+            if let account = persistenceAccount,
+               let record = sessionPersistence.readRecord(for: account),
+               let refresh = record.refreshToken, !refresh.isEmpty,
+               let expiresAt = record.expiresAt {
+                let remaining = max(0, expiresAt.timeIntervalSinceReferenceDate - Date().timeIntervalSinceReferenceDate)
+                session = Session(tokens: Tokens(accessToken: record.token, refreshToken: refresh, expiresIn: remaining), expiresAt: expiresAt)
+            }
+        }
         if let session, session.expiresAt.timeIntervalSinceNow > 30 { return session.tokens.accessToken }
         let generation = sessionGeneration
         let pending: (id: UUID, task: Task<Session, Error>)
@@ -561,7 +590,16 @@ public actor SongloftServiceClient {
             let value = try await pending.task.value
             // Invalidating a source while login is in flight must never resurrect its session.
             guard generation == sessionGeneration else { throw CancellationError() }
-            if authTask?.id == pending.id { session = value; authTask = nil }
+            if authTask?.id == pending.id {
+                session = value
+                authTask = nil
+                if let account = persistenceAccount {
+                    sessionPersistence.writeRecord(
+                        .init(token: value.tokens.accessToken, refreshToken: value.tokens.refreshToken, expiresAt: value.expiresAt),
+                        for: account
+                    )
+                }
+            }
             guard let session else { throw CancellationError() }
             try Task.checkCancellation()
             return session.tokens.accessToken

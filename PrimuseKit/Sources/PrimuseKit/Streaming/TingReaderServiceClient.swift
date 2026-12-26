@@ -409,53 +409,41 @@ public actor TingReaderServiceClient {
     private let password: String?
     private let transport: TingReaderRequestTransport
     private let ownedSession: URLSession?
+    private let sessionPersistence: SourceLoginSessionStore.Persistence
+    private var didAttemptPersistenceLoad = false
     private var token: String?
     private var authTask: Task<String, Error>?
 
-    public init(
-        source: MusicSource,
-        credential: SourceCredential?,
-        transport: TingReaderRequestTransport? = nil
-    ) {
-        let credential = credential ?? SourceCredential()
-        self.init(
-            sourceID: source.id,
-            host: source.host ?? "",
-            port: source.port,
-            useSSL: source.useSsl,
-            basePath: source.basePath,
-            username: credential.username ?? source.username ?? "",
-            password: credential.password ?? credential.token ?? "",
-            transport: transport
+    private var persistenceAccount: SourceLoginSessionStore.Account? {
+        guard let password, !password.isEmpty else { return nil }
+        return SourceLoginSessionStore.Account(
+            sourceID: sourceID, username: username, secret: password,
+            qualifiers: ["tingreader", baseURL?.absoluteString ?? ""]
         )
     }
 
-    public init(
-        sourceID: String,
-        host: String,
-        port: Int?,
-        useSSL: Bool,
-        basePath: String?,
-        username: String,
-        password: String,
-        transport: TingReaderRequestTransport? = nil
-    ) {
+    public init(source: MusicSource, credential: SourceCredential?, transport: TingReaderRequestTransport? = nil) {
+        let credential = credential ?? SourceCredential()
+        self.init(sourceID: source.id, host: source.host ?? "", port: source.port, useSSL: source.useSsl,
+                  basePath: source.basePath, username: credential.username ?? source.username ?? "",
+                  password: credential.password ?? credential.token ?? "", transport: transport)
+    }
+
+    public init(sourceID: String, host: String, port: Int?, useSSL: Bool, basePath: String?,
+                username: String, password: String, transport: TingReaderRequestTransport? = nil) {
         self.sourceID = sourceID
-        self.baseURL = TingReaderAPIProtocol.serverBaseURL(
-            host: host,
-            port: port,
-            useSSL: useSSL,
-            basePath: basePath
-        )
+        self.baseURL = TingReaderAPIProtocol.serverBaseURL(host: host, port: port, useSSL: useSSL, basePath: basePath)
         self.username = username
         self.password = password
         if let transport {
             self.transport = transport
             self.ownedSession = nil
+            self.sessionPersistence = .none
         } else {
             let session = Self.makeSession()
             self.transport = .urlSession(session)
             self.ownedSession = session
+            self.sessionPersistence = .localKeychain
         }
     }
 
@@ -463,6 +451,7 @@ public actor TingReaderServiceClient {
 
     public func invalidateSession() {
         token = nil
+        if let account = persistenceAccount { sessionPersistence.clearRecord(for: account) }
         authTask?.cancel()
         authTask = nil
     }
@@ -802,6 +791,13 @@ public actor TingReaderServiceClient {
 
     private func currentToken() async throws -> String {
         if let token { return token }
+        if !didAttemptPersistenceLoad {
+            didAttemptPersistenceLoad = true
+            if let account = persistenceAccount, let saved = sessionPersistence.readRecord(for: account)?.token {
+                token = saved
+                return saved
+            }
+        }
         return try await establishSession()
     }
 
@@ -811,20 +807,20 @@ public actor TingReaderServiceClient {
         guard let token else { return true }
         let rejected = request.value(forHTTPHeaderField: "Authorization")
         guard rejected == nil || rejected == "Bearer \(token)" else { return true }
+        if let account = persistenceAccount { sessionPersistence.clearRecord(for: account, matchingToken: token) }
         self.token = nil
         _ = try await establishSession()
         return true
     }
 
     private func establishSession() async throws -> String {
-        if let authTask {
-            return try await authTask.value
-        }
+        if let authTask { return try await authTask.value }
         let task = Task { try await self.login() }
         authTask = task
         defer { authTask = nil }
         let value = try await task.value
         token = value
+        if let account = persistenceAccount { sessionPersistence.writeRecord(.init(token: value), for: account) }
         return value
     }
 
