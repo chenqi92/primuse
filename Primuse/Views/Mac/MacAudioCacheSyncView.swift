@@ -4,6 +4,33 @@ import SwiftUI
 import UIKit
 #else
 import AppKit
+
+/// Holds an `NSProcessInfo` idle-system-sleep activity token while a macOS LAN
+/// cache sync or Wi-Fi transfer session is actively moving bytes or listening.
+@MainActor
+final class MacTransferSleepAssertion {
+    private var token: NSObjectProtocol?
+
+    var isHolding: Bool { token != nil }
+
+    func update(holds: Bool, reason: String) {
+        if holds {
+            guard token == nil else { return }
+            token = ProcessInfo.processInfo.beginActivity(
+                options: .idleSystemSleepDisabled,
+                reason: reason
+            )
+        } else {
+            release()
+        }
+    }
+
+    func release() {
+        guard let existing = token else { return }
+        token = nil
+        ProcessInfo.processInfo.endActivity(existing)
+    }
+}
 #endif
 
 enum AudioCacheSyncDirection: String, CaseIterable {
@@ -11,8 +38,8 @@ enum AudioCacheSyncDirection: String, CaseIterable {
     var title: String { CacheSyncLocalization.text("cache_sync_mode_" + rawValue) }
 }
 
-/// 缓存同步页。iPhone、iPad 与 Mac 共用一份布局, 用「WiFi 传输」的那套
-/// `Transfer*` 外观: 两个局域网功能在同一处入口并排出现, 画风要一致。
+/// 跨平台局域网缓存同步页（`AudioCacheSyncView`）。iPhone、iPad 与 Mac 共用同一份 `Transfer*`
+/// 布局与交互，文件保留在 `Views/Mac/MacAudioCacheSyncView.swift` 以维持工程引用与历史追溯。
 struct AudioCacheSyncView: View {
     /// iOS: 作为弹出页时左上角给「完成」。Mac 一律是弹出页, 关闭键在标题栏。
     var isPresentedAsSheet = true
@@ -26,6 +53,9 @@ struct AudioCacheSyncView: View {
     @State private var copied = false
     @State private var showsCodeEntry = false
     @State private var showsFullSyncConfirmation = false
+    #if os(macOS)
+    @State private var sleepAssertion = MacTransferSleepAssertion()
+    #endif
 
     init(
         isPresentedAsSheet: Bool = true,
@@ -97,6 +127,7 @@ struct AudioCacheSyncView: View {
         }
         .onChange(of: cacheSync.incomingTransferCount) { _, count in
             if count > 0, cacheSync.operation != .transferring { direction = .receive }
+            updateScreenWake(for: cacheSync.operation)
         }
         .onChange(of: cacheSync.peers, initial: true) { _, peers in
             updateSelection(for: peers)
@@ -627,10 +658,6 @@ struct AudioCacheSyncView: View {
                     VStack(alignment: .leading, spacing: 10) { connectionCodeActions(code) }
                 }
                 .padding(.top, 4)
-            } else if cacheSync.isReceiving {
-                Text(verbatim: text("cache_sync_no_local_address"))
-                    .font(.system(size: TransferAppearance.captionSize))
-                    .foregroundStyle(TransferAppearance.muted)
             }
         }
         .modifier(TransferSurface(padding: 22))
@@ -673,7 +700,9 @@ struct AudioCacheSyncView: View {
 
     @ViewBuilder
     private var networkIssueFeedback: some View {
-        if let issue = direction == .send ? cacheSync.discoveryIssue : cacheSync.receiverIssue {
+        if let issue = direction == .send
+            ? (cacheSync.discoveryIssue ?? cacheSync.receiverIssue)
+            : cacheSync.receiverIssue {
             VStack(alignment: .leading, spacing: 10) {
                 TransferFeedback(text: issue.message, isError: true)
                 HStack(spacing: 10) {
@@ -780,15 +809,22 @@ struct AudioCacheSyncView: View {
         cacheSync.setSyncInterfacePresented(false)
         #if os(iOS)
         ScreenWakeLeases.update(owner: "audioCacheSync", holds: false)
+        #else
+        sleepAssertion.release()
         #endif
     }
 
-    /// 传输中、等着接收时不锁屏; 和播放时屏幕常亮各持一份, 互不还原对方的。
+    /// 传输中、等着接收时不锁屏 / 不空闲休眠; 和播放时常亮各持一份, 互不还原对方的。
     private func updateScreenWake(for operation: AudioCacheSyncOperation) {
         #if os(iOS)
         ScreenWakeLeases.update(
             owner: "audioCacheSync",
             holds: operation == .transferring || direction == .receive
+        )
+        #else
+        sleepAssertion.update(
+            holds: operation == .transferring || cacheSync.incomingTransferCount > 0,
+            reason: "Primuse LAN audio cache sync"
         )
         #endif
     }

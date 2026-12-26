@@ -315,7 +315,7 @@ private struct AudioCacheSyncNetworkProgress: Sendable {
     let currentItemID: String?
 }
 
-private enum AudioCacheSyncSocketError: Error {
+enum AudioCacheSyncSocketError: Error {
     case connectionFailed
     case connectionClosed
     case invalidFrame
@@ -349,7 +349,7 @@ final class AudioCacheSyncService {
     @ObservationIgnored private weak var sourcesStore: SourcesStore?
     @ObservationIgnored private weak var library: MusicLibrary?
     @ObservationIgnored private var sourceManager: SourceManager?
-    @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored var listener: NWListener?
     @ObservationIgnored private var hasRegisteredService = false
     @ObservationIgnored private var receivingSessionIDs: Set<String> = []
     @ObservationIgnored private var browser: NWBrowser?
@@ -360,18 +360,26 @@ final class AudioCacheSyncService {
     @ObservationIgnored private var publicKeyByPeerID: [String: Data] = [:]
     @ObservationIgnored private var incomingSessionIDs: [String] = []
     @ObservationIgnored private var incomingSessionIDSet: Set<String> = []
-    @ObservationIgnored private var activeIncomingConnectionCount = 0
-    @ObservationIgnored private var incomingConnections: [ObjectIdentifier: NWConnection] = [:]
-    @ObservationIgnored private var receiverShouldRun = false
-    @ObservationIgnored private var syncInterfacePresented = false
-    @ObservationIgnored private let receiverPrivateKey = Curve25519.KeyAgreement.PrivateKey()
-    @ObservationIgnored private let deviceID: String
+    @ObservationIgnored var activeIncomingConnectionCount = 0
+    @ObservationIgnored var incomingConnections: [ObjectIdentifier: NWConnection] = [:]
+    @ObservationIgnored var receiverShouldRun = false
+    @ObservationIgnored var syncInterfacePresented = false
+    @ObservationIgnored var listenerIncludesPeerToPeer = false
+    @ObservationIgnored var isObservingNetworkPath = false
+    @ObservationIgnored var lastObservedNetworkGeneration: UInt64 = 0
+    @ObservationIgnored let localAddressProvider: @Sendable () -> String?
+    @ObservationIgnored let receiverPrivateKey = Curve25519.KeyAgreement.PrivateKey()
+    @ObservationIgnored let deviceID: String
     @ObservationIgnored private let deviceName: String
-    @ObservationIgnored private let platform: AudioCacheSyncPlatform
+    @ObservationIgnored let platform: AudioCacheSyncPlatform
     @ObservationIgnored private let advertisesBonjour: Bool
 
-    init(advertisesBonjour: Bool = true) {
+    init(
+        advertisesBonjour: Bool = true,
+        localAddressProvider: @escaping @Sendable () -> String? = { AudioCacheSyncService.localAddress() }
+    ) {
         self.advertisesBonjour = advertisesBonjour
+        self.localAddressProvider = localAddressProvider
         // A restored backup or cloned simulator must not share a discovery identity.
         deviceID = UUID().uuidString
 
@@ -410,26 +418,16 @@ extension AudioCacheSyncService {
         #if os(macOS)
         // Mac 关了主窗口、退到后面也要能被别的设备找到并收缓存; 只有点对点(AWDL)跟着同步面板开关。
         receiverShouldRun = true
+        observeNetworkPathChangesIfNeeded()
         startReceiving()
         #else
         receiverShouldRun = active
         if active {
+            observeNetworkPathChangesIfNeeded()
             startReceiving()
-        } else if activeIncomingConnectionCount == 0 {
-            stopReceiving()
-        }
-        #endif
-    }
-
-    /// Enables peer-to-peer AWDL on macOS only while the Cache Sync sheet is
-    /// presented, avoiding 24/7 AWDL radio wakeups during normal idle use.
-    func setSyncInterfacePresented(_ presented: Bool) {
-        #if os(macOS)
-        guard syncInterfacePresented != presented else { return }
-        syncInterfacePresented = presented
-        if !presented, operation != .transferring, activeIncomingConnectionCount == 0, listener != nil {
-            stopReceiving()
-            if receiverShouldRun { startReceiving() }
+        } else {
+            stopObservingNetworkPathChanges()
+            if activeIncomingConnectionCount == 0 { stopReceiving() }
         }
         #endif
     }
@@ -500,6 +498,7 @@ extension AudioCacheSyncService {
         if activeIncomingConnectionCount == 0 {
             stopReceiving()
             receiverShouldRun = true
+            observeNetworkPathChangesIfNeeded()
             receiverIssue = nil
             startReceiving()
         }
@@ -574,11 +573,12 @@ extension AudioCacheSyncService {
                 self.operation = .idle
                 self.activePeerID = nil
                 self.operationTask = nil
+            } catch is CancellationError {
+                guard self.activeOperationID == operationID else { return }
+                self.operation = .idle; self.activePeerID = nil; self.operationTask = nil
             } catch {
                 guard self.activeOperationID == operationID else { return }
-                self.failCurrentOperation(
-                    CacheSyncLocalization.text("cache_sync_error_connection")
-                )
+                self.failCurrentOperation(CacheSyncLocalization.text("cache_sync_error_connection"))
             }
         }
     }
@@ -728,7 +728,10 @@ extension AudioCacheSyncService {
         return types.contains { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == AudioCacheSyncPolicy.serviceType }
     }
 
-    private func startReceiving(advertise requestedAdvertising: Bool = true) {
+    func startReceiving(advertise requestedAdvertising: Bool = true) {
+        if listener != nil, receiverState == .failed, activeIncomingConnectionCount == 0 {
+            stopReceiving()
+        }
         guard receiverShouldRun, listener == nil else { return }
         let advertise = requestedAdvertising && advertisesBonjour && hasBonjourDeclaration
         if requestedAdvertising && advertisesBonjour && !advertise { receiverIssue = .configurationMissing }
@@ -780,10 +783,13 @@ extension AudioCacheSyncService {
                         self.receiverState = advertise
                             ? (self.hasRegisteredService ? .ready : .starting)
                             : .directOnly
-                        self.updateConnectionCode(port: listener?.port)
+                        self.updateConnectionCode(port: currentListener.port)
                         if self.connectionCode == nil {
                             self.receiverState = .failed
                             self.receiverIssue = .networkUnavailable
+                            self.listener = nil
+                            self.listenerIncludesPeerToPeer = false
+                            currentListener.cancel()
                         } else if self.receiverIssue == .networkUnavailable || self.receiverIssue == .permissionDenied {
                             self.receiverIssue = nil
                         }
@@ -792,13 +798,15 @@ extension AudioCacheSyncService {
                         self.receiverState = .failed
                         self.connectionCode = nil
                         if advertise, self.receiverIssue == .bonjourUnavailable {
-                            listener?.cancel()
                             self.listener = nil
+                            self.listenerIncludesPeerToPeer = false
+                            currentListener.cancel()
                             self.startReceiving(advertise: false)
                         }
                     case .failed(let error):
-                        listener?.cancel()
                         self.listener = nil
+                        self.listenerIncludesPeerToPeer = false
+                        currentListener.cancel()
                         self.receiverIssue = AudioCacheSyncNetworkIssue(error)
                         self.receiverState = .failed
                         self.connectionCode = nil
@@ -807,6 +815,8 @@ extension AudioCacheSyncService {
                             self.startReceiving(advertise: false)
                         }
                     case .cancelled:
+                        self.listener = nil
+                        self.listenerIncludesPeerToPeer = false
                         self.receiverState = .stopped
                         self.connectionCode = nil
                     default:
@@ -825,48 +835,38 @@ extension AudioCacheSyncService {
             }
             listener.start(queue: .main)
             self.listener = listener
+            self.listenerIncludesPeerToPeer = parameters.includePeerToPeer
         } catch {
+            listenerIncludesPeerToPeer = false
             receiverState = .failed
             receiverIssue = (error as? NWError).map(AudioCacheSyncNetworkIssue.init)
                 ?? .other(String(describing: error))
         }
     }
 
-    private func updateConnectionCode(port: NWEndpoint.Port?) {
-        guard let port, let host = Self.localAddress() else {
-            connectionCode = nil
-            return
-        }
-        connectionCode = AudioCacheSyncInvitation(
-            version: AudioCacheSyncPolicy.protocolVersion,
-            host: host, port: port.rawValue, id: deviceID, name: localDeviceName,
-            platform: platform, publicKey: receiverPrivateKey.publicKey.rawRepresentation
-        ).code
+    func setConnectionCode(_ code: String?) {
+        connectionCode = code
     }
 
-    private static func localAddress() -> String? {
-        var interfaces: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&interfaces) == 0 else { return nil }
-        defer { freeifaddrs(interfaces) }
-        var cursor = interfaces
-        while let current = cursor {
-            defer { cursor = current.pointee.ifa_next }
-            let entry = current.pointee
-            guard let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
-                  String(cString: entry.ifa_name).hasPrefix("en"),
-                  entry.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                let value = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                if AudioCacheSyncInvitation.isLocalIPv4(value) { return value }
-            }
-        }
-        return nil
+    func setReceiverNetworkState(
+        _ state: AudioCacheSyncReceiverState,
+        issue: AudioCacheSyncNetworkIssue?
+    ) {
+        receiverState = state
+        receiverIssue = issue
     }
 
-    private func stopReceiving() {
-        listener?.cancel()
+    func clearTransientNetworkIssueIfNeeded() {
+        if receiverIssue == .networkUnavailable || receiverIssue == .bonjourUnavailable {
+            receiverIssue = nil
+        }
+    }
+
+    func stopReceiving() {
+        let existing = listener
         listener = nil
+        listenerIncludesPeerToPeer = false
+        existing?.cancel()
         for connection in incomingConnections.values {
             connection.cancel()
         }
@@ -886,11 +886,7 @@ extension AudioCacheSyncService {
         Task.detached(priority: .utility) { [weak self] in
             defer {
                 Task { @MainActor [weak self] in
-                    self?.incomingConnections.removeValue(forKey: connectionID)
-                    self?.activeIncomingConnectionCount = max(
-                        0,
-                        (self?.activeIncomingConnectionCount ?? 1) - 1
-                    )
+                    self?.finishIncomingConnection(connectionID)
                 }
             }
             guard let self else {
@@ -1346,7 +1342,10 @@ extension AudioCacheSyncService {
             try await session.sendJSON(
                 AudioCacheSyncWireRequest(action: action, items: manifest.items)
             )
-            let plan = try await session.receiveJSON(AudioCacheSyncWirePlan.self)
+            let plan = try await session.receiveJSON(
+                AudioCacheSyncWirePlan.self,
+                timeout: AudioCacheSyncPolicy.planFrameTimeout
+            )
             return try validated(plan: plan, manifest: manifest)
         } onCancel: {
             socket.cancel()
@@ -1376,7 +1375,10 @@ extension AudioCacheSyncService {
             try await session.sendJSON(
                 AudioCacheSyncWireRequest(action: .transfer, items: manifest.items)
             )
-            let receivedPlan = try await session.receiveJSON(AudioCacheSyncWirePlan.self)
+            let receivedPlan = try await session.receiveJSON(
+                AudioCacheSyncWirePlan.self,
+                timeout: AudioCacheSyncPolicy.planFrameTimeout
+            )
             let wirePlan = try validated(plan: receivedPlan, manifest: manifest)
             let files = manifest.filesByID
             let totalBytes = wirePlan.missingItemIDs.reduce(Int64(0)) { total, id in
@@ -1618,7 +1620,10 @@ extension AudioCacheSyncService {
                     sessionID: hello.sessionID,
                     role: .server
                 )
-                let request = try await session.receiveJSON(AudioCacheSyncWireRequest.self)
+                let request = try await session.receiveJSON(
+                    AudioCacheSyncWireRequest.self,
+                    timeout: AudioCacheSyncPolicy.planFrameTimeout
+                )
                 let incomingPlan = await service.prepareIncomingPlan(request)
                 try await session.sendJSON(incomingPlan.response)
                 guard request.action == .transfer else { return }
@@ -1629,6 +1634,7 @@ extension AudioCacheSyncService {
                 var failed = 0
                 var transferredBytes: Int64 = 0
                 for itemID in incomingPlan.response.missingItemIDs {
+                    try Task.checkCancellation()
                     let header = try await session.receiveJSON(AudioCacheSyncWireFileHeader.self)
                     guard header.itemID == itemID else {
                         throw AudioCacheSyncSocketError.invalidMessage
@@ -1694,16 +1700,10 @@ extension AudioCacheSyncService {
                             AudioCacheSyncWireFileResult(itemID: itemID, succeeded: true)
                         )
                     } catch {
-                        if !installed {
-                            await service.cancelIncomingImport(reservation)
-                        }
+                        if !installed { await service.cancelIncomingImport(reservation) }
                         failed += 1
-                        try? await session.sendJSON(
-                            AudioCacheSyncWireFileResult(itemID: itemID, succeeded: false)
-                        )
-                        if error is AudioCacheSyncSocketError {
-                            throw error
-                        }
+                        if AudioCacheSyncPolicy.shouldAbortReceiveLoop(for: error) { throw error }
+                        try? await session.sendJSON(AudioCacheSyncWireFileResult(itemID: itemID, succeeded: false))
                     }
                 }
 
@@ -1756,15 +1756,16 @@ private final class AudioCacheSyncSecureSession: @unchecked Sendable {
         try await send(JSONEncoder().encode(value))
     }
 
-    func receiveJSON<T: Decodable>(_ type: T.Type) async throws -> T {
+    func receiveJSON<T: Decodable>(
+        _ type: T.Type,
+        timeout: TimeInterval = AudioCacheSyncPolicy.frameIdleTimeout
+    ) async throws -> T {
         let data = try await receive(
-            maximumPlaintextLength: AudioCacheSyncPolicy.maximumControlFrameByteCount
+            maximumPlaintextLength: AudioCacheSyncPolicy.maximumControlFrameByteCount,
+            timeout: timeout
         )
-        do {
-            return try JSONDecoder().decode(type, from: data)
-        } catch {
-            throw AudioCacheSyncSocketError.invalidMessage
-        }
+        do { return try JSONDecoder().decode(type, from: data) }
+        catch { throw AudioCacheSyncSocketError.invalidMessage }
     }
 
     func send(_ plaintext: Data) async throws {
@@ -1790,9 +1791,13 @@ private final class AudioCacheSyncSecureSession: @unchecked Sendable {
         }
     }
 
-    func receive(maximumPlaintextLength: Int) async throws -> Data {
+    func receive(
+        maximumPlaintextLength: Int,
+        timeout: TimeInterval = AudioCacheSyncPolicy.frameIdleTimeout
+    ) async throws -> Data {
         let combined = try await socket.receiveFrame(
-            maximumLength: maximumPlaintextLength + 64
+            maximumLength: maximumPlaintextLength + 64,
+            timeout: timeout
         )
         let sequence = receiveSequence
         receiveSequence &+= 1
@@ -1880,18 +1885,15 @@ private final class AudioCacheSyncSocket: @unchecked Sendable {
         }
     }
 
-    func receiveFrame(maximumLength: Int) async throws -> Data {
+    func receiveFrame(
+        maximumLength: Int,
+        timeout: TimeInterval = AudioCacheSyncPolicy.frameIdleTimeout
+    ) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            let gate = AudioCacheSyncReceiveGate(
-                connection: connection,
-                continuation: continuation
-            )
+            let gate = AudioCacheSyncReceiveGate(connection: connection, continuation: continuation)
             queue.async { [self] in
                 readFrame(maximumLength: maximumLength, gate: gate)
-                gate.scheduleTimeout(
-                    on: queue,
-                    after: AudioCacheSyncPolicy.frameIdleTimeout
-                )
+                gate.scheduleTimeout(on: queue, after: timeout)
             }
         }
     }
@@ -1944,23 +1946,15 @@ private final class AudioCacheSyncReceiveGate: @unchecked Sendable {
     private var continuation: CheckedContinuation<Data, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
 
-    init(
-        connection: NWConnection,
-        continuation: CheckedContinuation<Data, Error>
-    ) {
+    init(connection: NWConnection, continuation: CheckedContinuation<Data, Error>) {
         self.connection = connection
         self.continuation = continuation
     }
 
     func scheduleTimeout(on queue: DispatchQueue, after seconds: TimeInterval) {
-        let item = DispatchWorkItem { [weak self] in
-            self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed))
-        }
+        let item = DispatchWorkItem { [weak self] in self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed)) }
         lock.lock()
-        guard continuation != nil else {
-            lock.unlock()
-            return
-        }
+        guard continuation != nil else { lock.unlock(); return }
         timeoutWorkItem = item
         lock.unlock()
         queue.asyncAfter(deadline: .now() + seconds, execute: item)
@@ -1968,21 +1962,15 @@ private final class AudioCacheSyncReceiveGate: @unchecked Sendable {
 
     func finish(with result: Result<Data, Error>) {
         lock.lock()
-        guard let continuation else {
-            lock.unlock()
-            return
-        }
+        guard let continuation else { lock.unlock(); return }
         self.continuation = nil
         let timeoutWorkItem = self.timeoutWorkItem
         self.timeoutWorkItem = nil
         lock.unlock()
         timeoutWorkItem?.cancel()
         switch result {
-        case .success(let data):
-            continuation.resume(returning: data)
-        case .failure(let error):
-            connection.cancel()
-            continuation.resume(throwing: error)
+        case .success(let data): continuation.resume(returning: data)
+        case .failure(let error): connection.cancel(); continuation.resume(throwing: error)
         }
     }
 }
@@ -1993,23 +1981,15 @@ private final class AudioCacheSyncConnectionStartGate: @unchecked Sendable {
     private var continuation: CheckedContinuation<Void, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
 
-    init(
-        connection: NWConnection,
-        continuation: CheckedContinuation<Void, Error>
-    ) {
+    init(connection: NWConnection, continuation: CheckedContinuation<Void, Error>) {
         self.connection = connection
         self.continuation = continuation
     }
 
     func scheduleTimeout(on queue: DispatchQueue, after seconds: TimeInterval) {
-        let item = DispatchWorkItem { [weak self] in
-            self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed))
-        }
+        let item = DispatchWorkItem { [weak self] in self?.finish(with: .failure(AudioCacheSyncSocketError.connectionFailed)) }
         lock.lock()
-        guard continuation != nil else {
-            lock.unlock()
-            return
-        }
+        guard continuation != nil else { lock.unlock(); return }
         timeoutWorkItem = item
         lock.unlock()
         queue.asyncAfter(deadline: .now() + seconds, execute: item)
@@ -2017,21 +1997,15 @@ private final class AudioCacheSyncConnectionStartGate: @unchecked Sendable {
 
     func finish(with result: Result<Void, Error>) {
         lock.lock()
-        guard let continuation else {
-            lock.unlock()
-            return
-        }
+        guard let continuation else { lock.unlock(); return }
         self.continuation = nil
         let timeoutWorkItem = self.timeoutWorkItem
         self.timeoutWorkItem = nil
         lock.unlock()
         timeoutWorkItem?.cancel()
         switch result {
-        case .success:
-            continuation.resume()
-        case .failure(let error):
-            connection.cancel()
-            continuation.resume(throwing: error)
+        case .success: continuation.resume()
+        case .failure(let error): connection.cancel(); continuation.resume(throwing: error)
         }
     }
 }
