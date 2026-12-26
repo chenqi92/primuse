@@ -118,22 +118,27 @@ extension SourceOfflineDownloadFlow {
     func request(_ source: MusicSource, services: Services) {
         preparation?.cancel()
         preparingSourceID = source.id
+        let sourceID = source.id
         let library = services.library
         let sourceManager = services.sourceManager
-        let songs = SourceCacheSongs.forSource(source.id, library: library)
+        let sourcesStore = services.sourcesStore
+        let songs = SourceCacheSongs.forSource(sourceID, library: library)
         preparation = Task { @MainActor [weak self] in
             var prepared: (songs: SourceCacheSongs, estimate: SourceManager.OfflineSourceCacheEstimate)?
-            if await Self.confirmsPlainHTTP(for: source) {
+            if await Self.confirmsPlainHTTP(sourceID: sourceID, sourcesStore: sourcesStore) != nil {
                 // 在后台成批探测,结果不往逐首状态表里留(原来为整源每首留一份状态与歌曲副本)。
                 prepared = await songs.prepared(library: library, sourceManager: sourceManager)
             }
-            guard !Task.isCancelled, let self, self.preparingSourceID == source.id else { return }
+            guard !Task.isCancelled, let self, self.preparingSourceID == sourceID else { return }
             self.preparingSourceID = nil
             self.preparation = nil
-            // 没同意走明文连接,或模型不在内存里而目录答不出(nil):不弹确认框,什么都不下。
-            guard let prepared else { return }
+            // 没同意走明文连接、等待期间源被删/停用、或模型不在内存里而目录答不出(nil):不弹确认框,什么都不下。
+            guard let prepared,
+                  let liveSource = SourceLiveActionPolicy.actionableSource(id: sourceID, in: sourcesStore) else {
+                return
+            }
             self.prompt = .confirm(SourceOfflineDownloadRequest(
-                source: source, songs: prepared.songs, estimate: prepared.estimate
+                source: liveSource, songs: prepared.songs, estimate: prepared.estimate
             ))
         }
     }
@@ -202,13 +207,22 @@ extension SourceOfflineDownloadFlow {
         }
     }
 
-    /// 明文 HTTP 的源先问过再连;有几条线路就问几条。
-    private static func confirmsPlainHTTP(for source: MusicSource) async -> Bool {
+    /// 明文 HTTP 的源先问过再连;有几条线路就问几条。每次等待返回后只看仓库里的实时源，
+    /// 源升级到 HTTPS、改地址、停用或删除后不再拿旧拷贝的明文地址继续弹窗。
+    private static func confirmsPlainHTTP(sourceID: String, sourcesStore: SourcesStore) async -> MusicSource? {
         var asked = Set<String>()
-        while let target = source.untrustedPlainHTTPTarget, asked.insert(target).inserted {
-            guard await SSLTrustStore.shared.requestInsecureHTTPTrust(domain: target) else { return false }
+        while true {
+            guard !Task.isCancelled,
+                  let liveSource = SourceLiveActionPolicy.actionableSource(id: sourceID, in: sourcesStore) else {
+                return nil
+            }
+            guard let target = liveSource.untrustedPlainHTTPTarget, asked.insert(target).inserted else {
+                return liveSource
+            }
+            guard await SSLTrustStore.shared.requestInsecureHTTPTrust(domain: target) else {
+                return nil
+            }
         }
-        return true
     }
 }
 

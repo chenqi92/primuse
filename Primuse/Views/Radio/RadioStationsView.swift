@@ -15,6 +15,9 @@ struct RadioStationsView: View {
     @Environment(AudioPlayerService.self) private var player
     /// 系统工具栏竖排到侧边时(iPhone Duo)非 nil:整理菜单并进系统溢出菜单,按钮带标题并分组。
     @Environment(\.pmVerticalBarEdge) private var verticalBarEdge
+    #if os(iOS)
+    @Environment(\.minimalRootPage) private var isMinimalRoot
+    #endif
     @State private var shareSelection: ListeningShareSelection?
     @State private var editingStation: RadioStation?
     @State private var showingNewStation = false
@@ -24,7 +27,7 @@ struct RadioStationsView: View {
     /// 进入即编辑态，没有中间的"看着像可选但没勾选圈"的过渡。
     @State private var isManaging = false
     @State private var selection: Set<String> = []
-    @State private var showDeleteConfirm = false
+    @State private var pendingBatchDelete: RadioBatchDeleteConfirmation?
     @State private var showExporter = false
     @State private var exportDocument = RadioPlaylistDocument()
     @State private var folderScope: RadioStationFilter.FolderScope = .all
@@ -93,7 +96,7 @@ struct RadioStationsView: View {
 
     /// 选中项里能被编辑/导出/删除的那部分。服务器镜像不在其列。
     private var selectedStations: [RadioStation] {
-        visibleStations.filter { selection.contains($0.id) && !$0.isServerMirror }
+        RadioOrganizeSelectionPolicy.editableSelectedStations(in: visibleStations, selection: selection)
     }
 
     /// 选中项的全部 id。归类(文件夹/标签)对服务器镜像同样成立 —— 那是用户
@@ -175,21 +178,38 @@ struct RadioStationsView: View {
             contentType: .m3uPlaylist,
             defaultFilename: "primuse-radio"
         ) { _ in }
-        // 平时挂在工具栏的整理菜单上（见 radioManageMenuItem）；系统竖栏里菜单收进
-        // 系统溢出菜单，没有本页的视图可挂，才由整页弹。
+        // 平时挂在工具栏的整理菜单上（见 radioManageMenuItem）；极简根页挂在页头菜单上；
+        // 系统竖栏里菜单收进系统溢出菜单，没有本页的视图可挂，才由整页弹。三处严格互斥。
         .confirmationDialog(
             String(localized: "radio_manage_delete_confirm_title"),
-            isPresented: Binding(
-                get: { !manageMenuHostsDialogs && showDeleteConfirm },
-                set: { showDeleteConfirm = $0 }
-            ),
-            titleVisibility: .visible
-        ) {
-            deleteSelectedActions
-        } message: {
-            deleteSelectedMessage
+            isPresented: batchDeleteDialogPresented(for: .page),
+            titleVisibility: .visible,
+            presenting: pendingBatchDelete
+        ) { confirmation in
+            deleteSelectedActions(for: confirmation)
+        } message: { confirmation in
+            deleteSelectedMessage(for: confirmation)
         }
-        // 由惰性网格里卡片的菜单发起，逐格挂确认框不划算，用居中的 alert。
+        // 从惰性水平标签条提升到页面层级，避免滑动回收单元格或分屏重排丢失弹窗宿主。
+        .confirmationDialog(
+            String(localized: "radio_tag_delete"),
+            isPresented: Binding(
+                get: { tagToDelete != nil },
+                set: { if !$0 { tagToDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: tagToDelete
+        ) { tagName in
+            Button("delete", role: .destructive) {
+                activeTags.remove(tagName)
+                store.deleteTag(tagName)
+                tagToDelete = nil
+            }
+            Button("cancel", role: .cancel) { tagToDelete = nil }
+        } message: { _ in
+            Text("radio_tag_delete_message")
+        }
+        // 由惰性网格里卡片的菜单或管理列表左滑发起，用居中的 alert 并按 presenting 快照冻结目标。
         .alert(
             String(localized: "radio_manage_delete_confirm_title"),
             isPresented: Binding(
@@ -200,43 +220,54 @@ struct RadioStationsView: View {
         ) { station in
             Button("delete", role: .destructive) {
                 store.remove(id: station.id)
+                selection.remove(station.id)
                 subscribedStationToDelete = nil
             }
             Button("cancel", role: .cancel) { subscribedStationToDelete = nil }
         } message: { _ in
             Text("radio_subscription_delete_note")
         }
-        .alert("insecure_http_warning_title", isPresented: Binding(
-            get: { pendingInsecureStation != nil },
-            set: { if !$0 { pendingInsecureStation = nil } }
-        )) {
+        .alert(
+            "insecure_http_warning_title",
+            isPresented: Binding(
+                get: { pendingInsecureStation != nil },
+                set: { if !$0 { pendingInsecureStation = nil } }
+            ),
+            presenting: pendingInsecureStation
+        ) { station in
             Button("cancel", role: .cancel) {
                 pendingInsecureStation = nil
             }
             Button("insecure_http_continue", role: .destructive) {
-                guard let station = pendingInsecureStation,
-                      let url = station.url,
-                      let trustTarget = TrustedHTTPTransport.trustTarget(for: url) else { return }
+                guard let url = station.url,
+                      let trustTarget = TrustedHTTPTransport.trustTarget(for: url) else {
+                    pendingInsecureStation = nil
+                    return
+                }
                 SSLTrustStore.shared.allowInsecureHTTP(domain: trustTarget)
                 pendingInsecureStation = nil
                 performToggle(station)
             }
-        } message: {
+        } message: { station in
             Text(String(
                 format: String(localized: "insecure_http_warning_message %@"),
-                pendingInsecureStation?.url.flatMap(TrustedHTTPTransport.trustTarget(for:)) ?? ""
+                station.url.flatMap(TrustedHTTPTransport.trustTarget(for:)) ?? ""
             ))
         }
-        .alert(namePrompt?.title ?? "", isPresented: Binding(
-            get: { namePrompt != nil },
-            set: { if !$0 { namePrompt = nil } }
-        )) {
-            TextField(namePrompt?.fieldTitle ?? "", text: $namePromptText)
+        .alert(
+            namePrompt?.title ?? "",
+            isPresented: Binding(
+                get: { namePrompt != nil },
+                set: { if !$0 { namePrompt = nil } }
+            ),
+            presenting: namePrompt
+        ) { prompt in
+            TextField(prompt.fieldTitle, text: $namePromptText)
                 #if os(iOS)
                 .textInputAutocapitalization(.words)
                 #endif
             Button("cancel", role: .cancel) { namePrompt = nil }
-            Button("save") { commitNamePrompt() }
+            Button("save") { commitNamePrompt(prompt) }
         }
         // 文件夹胶囊和网格分段标题的长按菜单都能发起，没有唯一的锚点，用居中的 alert。
         .alert(
@@ -244,10 +275,10 @@ struct RadioStationsView: View {
             isPresented: Binding(
                 get: { folderToDelete != nil },
                 set: { if !$0 { folderToDelete = nil } }
-            )
-        ) {
+            ),
+            presenting: folderToDelete
+        ) { name in
             Button("delete", role: .destructive) {
-                guard let name = folderToDelete else { return }
                 if case .folder(let current) = folderScope,
                    RadioStationOrganization.isSameName(current, name) {
                     folderScope = .all
@@ -256,8 +287,12 @@ struct RadioStationsView: View {
                 folderToDelete = nil
             }
             Button("cancel", role: .cancel) { folderToDelete = nil }
-        } message: {
+        } message: { _ in
             Text("radio_folder_delete_message")
+        }
+        .onChange(of: visibleStationIDs) { _, ids in
+            let reconciled = RadioOrganizeSelectionPolicy.reconcile(selection: selection, visibleIDs: ids)
+            if reconciled != selection { selection = reconciled }
         }
     }
 
@@ -368,24 +403,6 @@ struct RadioStationsView: View {
                                     }
                                 }
                                 .contextMenu { tagChipActions(tag.name) }
-                                // 删除确认挂在长按的这枚胶囊上，从它长出来。
-                                .confirmationDialog(
-                                    String(localized: "radio_tag_delete"),
-                                    isPresented: Binding(
-                                        get: { tagToDelete == tag.name },
-                                        set: { if !$0 { tagToDelete = nil } }
-                                    ),
-                                    titleVisibility: .visible
-                                ) {
-                                    Button("delete", role: .destructive) {
-                                        activeTags.remove(tag.name)
-                                        store.deleteTag(tag.name)
-                                        tagToDelete = nil
-                                    }
-                                    Button("cancel", role: .cancel) { tagToDelete = nil }
-                                } message: {
-                                    Text("radio_tag_delete_message")
-                                }
                             }
                         }
                         .padding(.horizontal, 16)
@@ -448,6 +465,7 @@ struct RadioStationsView: View {
                     pmWithAnimation(.list) {
                         isManaging = false
                         selection = []
+                        pendingBatchDelete = nil
                     }
                 } label: {
                     Text("done")
@@ -472,12 +490,13 @@ struct RadioStationsView: View {
                     }
                     .confirmationDialog(
                         String(localized: "radio_manage_delete_confirm_title"),
-                        isPresented: $showDeleteConfirm,
-                        titleVisibility: .visible
-                    ) {
-                        deleteSelectedActions
-                    } message: {
-                        deleteSelectedMessage
+                        isPresented: batchDeleteDialogPresented(for: .minimalHeader),
+                        titleVisibility: .visible,
+                        presenting: pendingBatchDelete
+                    ) { confirmation in
+                        deleteSelectedActions(for: confirmation)
+                    } message: { confirmation in
+                        deleteSelectedMessage(for: confirmation)
                     }
                 }
             }
@@ -515,32 +534,44 @@ struct RadioStationsView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if isManaging {
+            #if os(iOS)
+            if deleteDialogHost != .minimalHeader {
+                ToolbarItem(placement: .primaryAction) { shareMenu }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("done") {
+                        pmWithAnimation(.list) {
+                            isManaging = false
+                            selection = []
+                            pendingBatchDelete = nil
+                        }
+                    }
+                    .tint(RadioSpacePalette.accent)
+                }
+
+                // 批量操作收进右上角菜单 —— 极简根页下确认框由 minimalHeader 单独宿主，这里不再重复挂载。
+                if verticalBarEdge != nil {
+                    // 系统竖栏(iPhone Duo):批量操作并进系统溢出菜单,不再自己套一层「⋯」。
+                    if #available(iOS 27.0, *) {
+                        ToolbarOverflowMenu {
+                            radioManageMenuItems
+                        }
+                    }
+                } else {
+                    radioManageMenuItem
+                }
+            }
+            #else
             ToolbarItem(placement: .primaryAction) { shareMenu }
             ToolbarItem(placement: .cancellationAction) {
                 Button("done") {
                     pmWithAnimation(.list) {
                         isManaging = false
                         selection = []
+                        pendingBatchDelete = nil
                     }
                 }
                 .tint(RadioSpacePalette.accent)
             }
-
-            // 批量操作收进右上角菜单 —— 这个页面是 push 进 tab 里的，底部已经
-            // 被系统 tab bar 和 mini player accessory 占满，任何自绘的底部条
-            // 都会被盖住(mini player 是 zIndex overlay，不贡献安全区)。
-            #if os(iOS)
-            if verticalBarEdge != nil {
-                // 系统竖栏(iPhone Duo):批量操作并进系统溢出菜单,不再自己套一层「⋯」。
-                if #available(iOS 27.0, *) {
-                    ToolbarOverflowMenu {
-                        radioManageMenuItems
-                    }
-                }
-            } else {
-                radioManageMenuItem
-            }
-            #else
             radioManageMenuItem
             #endif
         } else {
@@ -575,43 +606,49 @@ struct RadioStationsView: View {
             // 菜单里「删除」的确认框挂在这颗菜单上，从按钮长出来。
             .confirmationDialog(
                 String(localized: "radio_manage_delete_confirm_title"),
-                isPresented: $showDeleteConfirm,
-                titleVisibility: .visible
-            ) {
-                deleteSelectedActions
-            } message: {
-                deleteSelectedMessage
+                isPresented: batchDeleteDialogPresented(for: .toolbarMenu),
+                titleVisibility: .visible,
+                presenting: pendingBatchDelete
+            ) { confirmation in
+                deleteSelectedActions(for: confirmation)
+            } message: { confirmation in
+                deleteSelectedMessage(for: confirmation)
             }
         }
     }
 
-    /// 整理菜单是本页工具栏里的视图时确认框挂在它上面;系统竖栏(iPhone Duo)
-    /// 把批量操作收进系统溢出菜单，这时退回整页。
-    private var manageMenuHostsDialogs: Bool {
+    private var deleteDialogHost: RadioDeleteDialogHost {
         #if os(iOS)
-        verticalBarEdge == nil
+        RadioDeleteDialogHost.resolve(isMinimalRoot: isMinimalRoot, hasVerticalBar: verticalBarEdge != nil)
         #else
-        true
+        .toolbarMenu
         #endif
     }
 
-    @ViewBuilder
-    private var deleteSelectedActions: some View {
-        Button(
-            String(
-                format: String(localized: "radio_manage_delete_count %lld"),
-                selectedStations.count
-            ),
-            role: .destructive
-        ) {
-            deleteSelected()
-        }
-        Button("cancel", role: .cancel) {}
+    private func batchDeleteDialogPresented(for host: RadioDeleteDialogHost) -> Binding<Bool> {
+        Binding(
+            get: { deleteDialogHost == host && pendingBatchDelete != nil },
+            set: { if !$0 { pendingBatchDelete = nil } }
+        )
     }
 
     @ViewBuilder
-    private var deleteSelectedMessage: some View {
-        if selectedStations.contains(where: { $0.isSubscribed }) {
+    private func deleteSelectedActions(for confirmation: RadioBatchDeleteConfirmation) -> some View {
+        Button(
+            String(
+                format: String(localized: "radio_manage_delete_count %lld"),
+                confirmation.stations.count
+            ),
+            role: .destructive
+        ) {
+            deleteSelected(confirmation)
+        }
+        Button("cancel", role: .cancel) { pendingBatchDelete = nil }
+    }
+
+    @ViewBuilder
+    private func deleteSelectedMessage(for confirmation: RadioBatchDeleteConfirmation) -> some View {
+        if confirmation.hasSubscribed {
             Text(
                 String(localized: "radio_manage_delete_confirm_message")
                     + "\n" + String(localized: "radio_subscription_delete_note")
@@ -639,13 +676,19 @@ struct RadioStationsView: View {
         // 批量操作里用得最多的三件事排成一行。这三个键在任何选中
         // 状态下都在，只是会变灰，所以这一行不会塌成一个键。
         PMMenuQuickActions {
-            let allSelected = selection == visibleStationIDs
+            let allSelected = RadioOrganizeSelectionPolicy.isAllSelected(
+                selection: selection,
+                visibleIDs: visibleStationIDs
+            )
             PMMenuQuickActionButton(
                 shortKey: allSelected ? "deselect_all_short" : "select_all_short",
                 fullKey: allSelected ? "radio_manage_deselect_all" : "select_all",
                 systemImage: allSelected ? "circle" : "checkmark.circle"
             ) {
-                selection = allSelected ? [] : visibleStationIDs
+                selection = RadioOrganizeSelectionPolicy.toggleSelectAll(
+                    selection: selection,
+                    visibleIDs: visibleStationIDs
+                )
             }
             .disabled(visibleStationIDs.isEmpty)
 
@@ -654,7 +697,10 @@ struct RadioStationsView: View {
                 fullKey: "radio_manage_pin_top",
                 systemImage: "arrow.up.to.line"
             ) {
-                moveToTop(selection)
+                moveToTop(RadioOrganizeSelectionPolicy.pinnableStationIDs(
+                    in: visibleStations,
+                    selection: selection
+                ))
             }
             .disabled(selectedStations.isEmpty)
 
@@ -696,7 +742,9 @@ struct RadioStationsView: View {
 
         Section {
             Button(role: .destructive) {
-                showDeleteConfirm = true
+                let targets = selectedStations
+                guard !targets.isEmpty else { return }
+                pendingBatchDelete = RadioBatchDeleteConfirmation(stations: targets)
             } label: {
                 Label("delete", systemImage: "trash")
             }
@@ -876,9 +924,8 @@ struct RadioStationsView: View {
         namePrompt = prompt
     }
 
-    private func commitNamePrompt() {
+    private func commitNamePrompt(_ prompt: RadioNamePrompt) {
         defer { namePrompt = nil }
-        guard let prompt = namePrompt else { return }
         let text = namePromptText
         switch prompt {
         case .createFolder(let ids):
@@ -1103,8 +1150,20 @@ struct RadioStationsView: View {
                 }
                 .onMove(perform: moveVisible)
                 .onDelete { offsets in
-                    let ordered = visibleStations
-                    store.remove(ids: offsets.filter { ordered.indices.contains($0) }.map { ordered[$0].id })
+                    switch RadioOrganizeSelectionPolicy.swipeDeletePlan(
+                        offsets: offsets,
+                        visibleStations: visibleStations
+                    ) {
+                    case .none:
+                        break
+                    case .deleteImmediately(let ids):
+                        store.remove(ids: ids)
+                        selection.subtract(ids)
+                    case .confirmSubscribed(let station):
+                        subscribedStationToDelete = station
+                    case .confirmBatch(let stations):
+                        pendingBatchDelete = RadioBatchDeleteConfirmation(stations: stations)
+                    }
                 }
             } footer: {
                 Text("radio_manage_footer")
@@ -1161,9 +1220,11 @@ struct RadioStationsView: View {
         showExporter = true
     }
 
-    private func deleteSelected() {
-        store.remove(ids: selectedStations.map(\.id))
-        selection = []
+    private func deleteSelected(_ confirmation: RadioBatchDeleteConfirmation) {
+        let ids = confirmation.ids
+        store.remove(ids: ids)
+        selection.subtract(ids)
+        pendingBatchDelete = nil
     }
 
     private func toggle(_ station: RadioStation) {
@@ -1189,56 +1250,6 @@ struct RadioStationsView: View {
         }
     }
 }
-
-/// 导出选中电台为 `.m3u`。带 `#EXTINF` 名字、`group-title` 和 `tvg-logo`，
-/// 导回来时 `RadioImportParser` 能连文件夹和台标一起还原，别的播放器也认这两个属性。
-struct RadioPlaylistDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.m3uPlaylist, .plainText] }
-
-    var stations: [RadioStation]
-
-    init(stations: [RadioStation] = []) {
-        self.stations = stations
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        stations = []
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        var lines = ["#EXTM3U"]
-        for station in stations {
-            var attributes = ""
-            if let folder = station.assignedFolderName {
-                attributes += " group-title=\"\(Self.attributeValue(folder))\""
-            }
-            if let logo = RadioLogoURLPolicy.normalized(station.remoteLogoURL) {
-                attributes += " tvg-logo=\"\(Self.attributeValue(logo))\""
-            }
-            lines.append("#EXTINF:-1\(attributes),\(Self.attributeValue(station.name))")
-            lines.append(station.streamURL)
-        }
-        let data = Data(lines.joined(separator: "\n").utf8)
-        return FileWrapper(regularFileWithContents: data)
-    }
-
-    /// 属性值里出现引号或换行会让这一行的结构塌掉，直接去掉。
-    private static func attributeValue(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "\"", with: "")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .trimmingCharacters(in: .whitespaces)
-    }
-}
-
-extension UTType {
-    /// 系统没有内建 m3u 的常量；从扩展名解析，解不到就退回纯文本。
-    static var m3uPlaylist: UTType {
-        UTType(filenameExtension: "m3u") ?? .plainText
-    }
-}
-
 
 /// 电台页的一格。播放状态在这里读，而不是在整页的 body 里读：节目标题每更新一次、
 /// 换一次台，只重画相关的一两张卡，整页的筛选、分组不跟着重算。
@@ -1332,7 +1343,7 @@ struct RadioStationCard<Actions: View>: View {
                                     .fill(.red)
                                     .frame(width: 6, height: 6)
                                 Text("live_badge")
-                                    .font(.system(size: 9.5, weight: .bold))
+                                    .font(.caption2.weight(.bold))
                                     .tracking(0.8)
                                     .foregroundStyle(RadioSpacePalette.accent)
                             }
@@ -1364,8 +1375,8 @@ struct RadioStationCard<Actions: View>: View {
                 actions()
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(width: 36, height: 44)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("radio_manage")
@@ -1445,16 +1456,18 @@ private struct RadioStationCoverTile<Actions: View>: View {
                         }
                         if station.isServerMirror {
                             Image(systemName: "server.rack")
-                                .font(.system(size: 8))
+                                .font(.caption2)
+                                .imageScale(.small)
                                 .foregroundStyle(.tertiary)
                         }
                         if station.isSubscribed {
                             Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 8))
+                                .font(.caption2)
+                                .imageScale(.small)
                                 .foregroundStyle(.tertiary)
                         }
                         Text(station.playbackSubtitle)
-                            .font(.system(size: 10))
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -1469,48 +1482,6 @@ private struct RadioStationCoverTile<Actions: View>: View {
         .contextMenu {
             actions()
         }
-    }
-}
-
-struct SendableRadioArtworkCGImage: @unchecked Sendable {
-    let value: CGImage?
-}
-
-/// 把台标缩成一张小位图读像素，交给 `RadioLogoBackdropPolicy` 定衬底颜色。
-///
-/// 电台列表、批量添加候选、两端编辑页都要垫同一块底，取样只写这一份。
-enum RadioLogoBackdropSampler {
-    static func backdrop(for image: CGImage?) -> RadioLogoBackdrop {
-        guard let image else { return RadioLogoBackdropPolicy.light }
-        let side = RadioLogoBackdropPolicy.sampleSide
-        guard side > 0,
-              let context = CGContext(
-                  data: nil,
-                  width: side,
-                  height: side,
-                  bitsPerComponent: 8,
-                  bytesPerRow: side * 4,
-                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else {
-            return RadioLogoBackdropPolicy.light
-        }
-        // 非正方形台标在这里会被拉成正方形，但最外一圈仍旧是原图的边缘，判色不受影响。
-        context.interpolationQuality = .low
-        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-        guard let buffer = context.data else { return RadioLogoBackdropPolicy.light }
-        let pixels = Array(UnsafeBufferPointer(
-            start: buffer.assumingMemoryBound(to: UInt8.self),
-            count: side * side * 4
-        ))
-        return RadioLogoBackdropPolicy.backdrop(pixels: pixels, width: side, height: side)
-    }
-}
-
-extension RadioLogoBackdrop {
-    /// 衬底故意不带平台颜色类型，画之前在这里转一次。
-    var color: Color {
-        Color(.sRGB, red: red, green: green, blue: blue)
     }
 }
 
@@ -1835,6 +1806,11 @@ struct RadioStationEditorView: View {
     @State private var logoData: Data?
     @State private var logoURLString: String
     @State private var pickerItem: PhotosPickerItem?
+    @State private var logoLoadTask: Task<Void, Never>?
+    @State private var isProcessingLogo = false
+    @State private var logoError: String?
+    @State private var testTask: Task<Void, Never>?
+    @State private var testGeneration: UInt64 = 0
     @State private var isTesting = false
     @State private var isSaving = false
     @State private var resultMessage: String?
@@ -1864,6 +1840,7 @@ struct RadioStationEditorView: View {
         RadioStationValidation.isValid(name: name, urlString: urlString)
             && isLogoURLAcceptable
             && !isSaving
+            && !isProcessingLogo
     }
 
     /// 订阅电台的名称和地址归清单所有，编辑页里只读。
@@ -1903,16 +1880,31 @@ struct RadioStationEditorView: View {
                     HStack(spacing: 16) {
                         RadioEditorArtwork(data: logoData, remoteURLString: normalizedLogoURL)
                         VStack(alignment: .leading, spacing: 10) {
-                            PhotosPicker(selection: $pickerItem, matching: .images) {
-                                Label("radio_choose_logo", systemImage: "photo")
+                            HStack(spacing: 8) {
+                                PhotosPicker(selection: $pickerItem, matching: .images) {
+                                    Label("radio_choose_logo", systemImage: "photo")
+                                }
+                                if isProcessingLogo {
+                                    ProgressView().controlSize(.small)
+                                }
                             }
-                            if logoData != nil {
+                            if logoData != nil || isProcessingLogo {
                                 Button("radio_remove_logo", role: .destructive) {
+                                    logoLoadTask?.cancel()
+                                    logoLoadTask = nil
+                                    isProcessingLogo = false
+                                    logoError = nil
                                     pickerItem = nil
                                     logoData = nil
                                 }
                             }
                         }
+                    }
+
+                    if let logoError {
+                        Text(logoError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
                     }
 
                     TextField("radio_logo_url", text: $logoURLString)
@@ -1972,26 +1964,52 @@ struct RadioStationEditorView: View {
                 }
             }
             .onChange(of: pickerItem) { _, item in
-                guard let item else { return }
-                Task {
-                    guard let data = try? await item.loadTransferable(type: Data.self),
-                          let processed = RadioLogoProcessor.process(data) else {
-                        resultMessage = String(localized: "radio_logo_invalid")
-                        return
+                logoLoadTask?.cancel()
+                logoLoadTask = nil
+                logoError = nil
+                guard let item else {
+                    isProcessingLogo = false
+                    return
+                }
+                isProcessingLogo = true
+                logoLoadTask = Task {
+                    let rawData = try? await item.loadTransferable(type: Data.self)
+                    guard !Task.isCancelled else { return }
+                    let processed: Data? = await Task.detached(priority: .userInitiated) {
+                        rawData.flatMap(RadioLogoProcessor.process)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    isProcessingLogo = false
+                    logoLoadTask = nil
+                    if let processed {
+                        logoData = processed
+                        logoError = nil
+                    } else {
+                        logoError = String(localized: "radio_logo_invalid")
                     }
-                    logoData = processed
                 }
             }
-            .alert("insecure_http_warning_title", isPresented: Binding(
-                get: { insecureHTTPHost != nil },
-                set: { if !$0 { insecureHTTPHost = nil; pendingTestAfterTrust = false } }
-            )) {
+            .onChange(of: urlString) { _, _ in
+                cancelSpeedTest(clearingResult: true)
+            }
+            .onDisappear {
+                logoLoadTask?.cancel()
+                logoLoadTask = nil
+                cancelSpeedTest(clearingResult: false)
+            }
+            .alert(
+                "insecure_http_warning_title",
+                isPresented: Binding(
+                    get: { insecureHTTPHost != nil },
+                    set: { if !$0 { insecureHTTPHost = nil; pendingTestAfterTrust = false } }
+                ),
+                presenting: insecureHTTPHost
+            ) { host in
                 Button("cancel", role: .cancel) {
                     insecureHTTPHost = nil
                     pendingTestAfterTrust = false
                 }
                 Button("insecure_http_continue", role: .destructive) {
-                    guard let host = insecureHTTPHost else { return }
                     SSLTrustStore.shared.allowInsecureHTTP(domain: host)
                     insecureHTTPHost = nil
                     if pendingTestAfterTrust {
@@ -1999,8 +2017,8 @@ struct RadioStationEditorView: View {
                         runTest()
                     }
                 }
-            } message: {
-                Text(String(format: String(localized: "insecure_http_warning_message %@"), insecureHTTPHost ?? ""))
+            } message: { host in
+                Text(String(format: String(localized: "insecure_http_warning_message %@"), host))
             }
         }
         #if os(macOS)
@@ -2032,14 +2050,27 @@ struct RadioStationEditorView: View {
         runTest()
     }
 
+    private func cancelSpeedTest(clearingResult: Bool) {
+        testTask?.cancel()
+        testTask = nil
+        testGeneration &+= 1
+        isTesting = false
+        if clearingResult { resultMessage = nil }
+    }
+
     private func runTest() {
         guard let normalized = RadioStationValidation.normalizedURLString(urlString),
               let url = URL(string: normalized) else { return }
+        testTask?.cancel()
+        testGeneration &+= 1
+        let generation = testGeneration
         isTesting = true
         resultMessage = nil
-        Task {
+        testTask = Task {
             let result = await player.testRadioStream(url: url)
+            guard !Task.isCancelled, testGeneration == generation else { return }
             isTesting = false
+            testTask = nil
             switch result {
             case .success:
                 resultMessage = String(localized: "radio_test_success")
@@ -2051,7 +2082,9 @@ struct RadioStationEditorView: View {
 
     private func save() {
         guard let normalizedURL = RadioStationValidation.normalizedURLString(urlString),
-              isLogoURLAcceptable else { return }
+              let streamURL = URL(string: normalizedURL),
+              isLogoURLAcceptable,
+              !isProcessingLogo else { return }
         isSaving = true
         Task {
             let id = station?.id ?? UUID().uuidString
@@ -2080,7 +2113,7 @@ struct RadioStationEditorView: View {
                     forSongID: RadioStationArtworkResolutionPolicy.remoteLogoCacheSongID(for: id)
                 )
             }
-            let stream = RadioStationStreamCharacteristicsPolicy.resolve(streamURL: URL(string: normalizedURL)!, previousStation: station)
+            let stream = RadioStationStreamCharacteristicsPolicy.resolve(streamURL: streamURL, previousStation: station)
             let value = RadioStation(
                 id: id,
                 name: RadioStationValidation.normalizedName(name),
@@ -2102,75 +2135,6 @@ struct RadioStationEditorView: View {
             isSaving = false
             dismiss()
         }
-    }
-}
-
-private struct RadioEditorArtwork: View {
-    let data: Data?
-    var remoteURLString: String?
-
-    var body: some View {
-        Group {
-            if let data, let image = PlatformRadioImage(data: data) {
-                // 别的设备同步过来的 logoData 不保证是不透明的 JPEG,垫一块由台标
-                // 自己定色的底,免得透明台标直接压在弹框背景上。
-                let backdrop = RadioLogoBackdropSampler.backdrop(for: image.platformCGImage)
-                ZStack {
-                    backdrop.color
-                    Image(platformRadioImage: image)
-                        .resizable()
-                        .scaledToFill()
-                }
-                .frame(width: 84, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            } else if let remoteURLString {
-                // 走和列表同一套加载器，矢量台标在这里也能预览；
-                // 加载不出来时它自己会显示默认台标。
-                RadioCandidateLogoView(urlString: remoteURLString, size: 84, cornerRadius: 14)
-            } else {
-                RadioStationPlaceholderArtwork()
-                    .frame(width: 84, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-        }
-    }
-}
-
-private enum RadioLogoProcessor {
-    static func process(_ data: Data) -> Data? {
-        // 矢量图先栅格化再往下走：`logoData` 会进 CloudKit 同步，被电视端、
-        // 小组件和锁屏直接读，那些地方没有矢量解析器。
-        if SVGImageSupport.looksLikeSVG(data) {
-            guard let rasterized = SVGArtworkRasterizer.pngData(
-                from: data,
-                maximumPixelSize: 512
-            ) else { return nil }
-            return process(rasterized)
-        }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat else {
-            return nil
-        }
-        let maxDimension: CGFloat = 512
-        let scale = min(1, maxDimension / max(width, height))
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: Int(max(width, height) * scale),
-            kCGImageSourceCreateThumbnailWithTransform: true
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
-        guard CGImageDestinationFinalize(destination),
-              output.length <= RadioStationValidation.maximumLogoBytes else { return nil }
-        return output as Data
     }
 }
 

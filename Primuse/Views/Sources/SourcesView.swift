@@ -471,6 +471,7 @@ struct SourcesContentView: View {
     /// 删除后底部那条「已删除，撤销」。跟着这一页走，离开页面时和未落地的删除一起清掉。
     @State private var undoToasts = PMToastPresenter()
     @State private var pendingDeleteTasks: [String: Task<Void, Never>] = [:]
+    @State private var scanTrustTasks: [String: Task<Void, Never>] = [:]
     @State private var diagnosingSource: MusicSource?
     @State private var browsingFoldersSource: MusicSource?
     /// 点了卡片:有文件的源进文件页,音乐服务器进概览,Apple Music 进资料库页。
@@ -511,13 +512,14 @@ struct SourcesContentView: View {
             }
             #endif
             .onDisappear {
-                flushPendingDeletes()
                 #if os(iOS)
                 // 导入归 `ExistingLocalImportCoordinator`, 离开这一页照常拷完并扫描。
                 canPresentLocalImportOutcome = openedSource != nil
                 #endif
-                // 点进某个源的详情页时这一页只是被盖住:下载前的准备照常跑完。
+                // 点进某个源的详情页时这一页只是被盖住:撤销倒计时与下载前准备照常继续。
                 guard openedSource == nil else { return }
+                flushPendingDeletes()
+                cancelAllScanTrustTasks()
                 if let id = shownAlert?.id {
                     AppAlertCoordinator.shared.cancel(.sourceOperation(id))
                 }
@@ -871,24 +873,28 @@ struct SourcesContentView: View {
         // 卡片:点进去是什么和现在走的线路、几个数字、一行状态,底下是自动刷新和主按钮。
         // 其余(目录、读取标签、本机移除、隐藏歌单)都在点进去的那一页。
         return VStack(alignment: .leading, spacing: 14) {
-            // 不用 Button 包着:头上那颗线路标签自己能点(换线路),套在按钮里就点不到了。
+            // 不用单个外层 Button 包着:线路标签与离线开关各自可点,单独按钮化标题、箭头与指标条让旁白和触控都可达。
             VStack(alignment: .leading, spacing: 14) {
                 SourceCardHeader(
                     source: source,
                     openHint: sourceCardOpenHint(for: source),
-                    showsAccount: showsAccount
+                    showsAccount: showsAccount,
+                    onOpen: { openedSource = SourceDetailRoute(source: source) }
                 )
-                sourceCardMetrics(source, dirs: dirs)
+                Button {
+                    openedSource = SourceDetailRoute(source: source)
+                } label: {
+                    sourceCardMetrics(source, dirs: dirs)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(Text(sourceCardOpenHint(for: source)))
             }
             .contentShape(Rectangle())
             .onTapGesture {
                 openedSource = SourceDetailRoute(source: source)
             }
             .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                openedSource = SourceDetailRoute(source: source)
-            }
             .accessibilityIdentifier("sources.card.\(source.id)")
 
             if source.type == .googleDrive,
@@ -1751,23 +1757,45 @@ struct SourcesContentView: View {
         _ source: MusicSource,
         mode: SourceSyncMode = .automatic
     ) {
-        if let trustTarget = source.untrustedPlainHTTPTarget {
-            Task { @MainActor in
-                guard await SSLTrustStore.shared.requestInsecureHTTPTrust(domain: trustTarget) else {
+        guard let liveSource = SourceLiveActionPolicy.actionableSource(
+            id: source.id,
+            in: sourceStore,
+            optimisticallyHiddenIDs: optimisticallyHiddenIDs
+        ) else {
+            return
+        }
+        if let trustTarget = liveSource.untrustedPlainHTTPTarget {
+            let sourceID = liveSource.id
+            scanTrustTasks[sourceID]?.cancel()
+            scanTrustTasks[sourceID] = Task { @MainActor in
+                let approved = await SSLTrustStore.shared.requestInsecureHTTPTrust(domain: trustTarget)
+                guard !Task.isCancelled else { return }
+                scanTrustTasks[sourceID] = nil
+                guard approved,
+                      let refreshed = SourceLiveActionPolicy.actionableSource(
+                        id: sourceID,
+                        in: sourceStore,
+                        optimisticallyHiddenIDs: optimisticallyHiddenIDs
+                      ) else {
                     return
                 }
-                startSourceScan(source, mode: mode)
+                startSourceScan(refreshed, mode: mode)
             }
             return
         }
         scanService.scanSource(
-            source,
+            liveSource,
             mode: mode,
             sourceManager: sourceManager,
             library: library,
             sourceStore: sourceStore,
             scraperService: scraperService
         )
+    }
+
+    private func cancelAllScanTrustTasks() {
+        for task in scanTrustTasks.values { task.cancel() }
+        scanTrustTasks.removeAll()
     }
 
     @ViewBuilder
@@ -2061,6 +2089,7 @@ struct SourcesContentView: View {
     }
 
     private func scheduleDelete(_ source: MusicSource) {
+        scanTrustTasks.removeValue(forKey: source.id)?.cancel()
         // 同源若已有未落地删除, 先落地旧的再开新窗口。
         if pendingDeleteTasks[source.id] != nil { commitPendingDelete(source.id) }
         pmWithAnimation(.list) {
@@ -2133,6 +2162,7 @@ struct SourcesContentView: View {
     }
 
     private func stopBackgroundWork(for sourceID: String) {
+        scanTrustTasks.removeValue(forKey: sourceID)?.cancel()
         scanService.cancelScan(for: sourceID)
         scanService.removeCheckpoint(for: sourceID)
     }
@@ -2140,6 +2170,7 @@ struct SourcesContentView: View {
     /// 停用源时暂停它名下的后台工作: 扫描, 以及 SourceManager 里的整源
     /// 离线批量 / 单曲离线下载 / 后台缓存 / MV 下载。
     private func pauseBackgroundWork(for sourceID: String) {
+        scanTrustTasks.removeValue(forKey: sourceID)?.cancel()
         scanService.cancelScan(for: sourceID)
         sourceManager.sourceAvailabilityDidChange(sourceID: sourceID, isEnabled: false)
     }
@@ -2238,32 +2269,6 @@ struct ScanStateScope<Content: View>: View {
     }
 }
 
-/// 音乐源卡片名字旁的两个小标记:这台设备上禁用了它、这台设备关了它的 iCloud 同步。
-/// 两件事都只关于这台设备,标出来免得以为是在所有设备上停用或删除。
-private struct SourceDeviceStateMarks: View {
-    let source: MusicSource
-
-    var body: some View {
-        if !source.isEnabled {
-            Text("source_disabled_on_this_device")
-                .font(.caption2).fontWeight(.medium)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Color.red.opacity(0.12))
-                .foregroundStyle(.red)
-                .clipShape(Capsule())
-                .fixedSize()
-        }
-        if MusicSourceCloudSyncPolicy.isEligible(source),
-           !AppServices.shared.sourcesStore.syncsViaICloud(source.id) {
-            Image(systemName: "icloud.slash")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(Text("source_not_syncing_via_icloud"))
-                .help(Text("source_not_syncing_via_icloud"))
-        }
-    }
-}
-
 // MARK: - 卡片零件
 
 /// 卡片点进去的那一页,连同进去时要不要直接勾选扫描目录。
@@ -2272,123 +2277,4 @@ private struct SourceDetailRoute: Hashable, Identifiable {
     var startsScopeEditing = false
 
     var id: String { source.id }
-}
-
-/// 卡片头:图标、名字、精简地址与线路、右侧单源离线开关与进入箭头。
-private struct SourceCardHeader: View {
-    let source: MusicSource
-    let openHint: LocalizedStringKey
-    let showsAccount: Bool
-
-    @Environment(SourceManager.self) private var sourceManager
-
-    var body: some View {
-        let supportsOffline = OfflineModeState.supportsOfflineMode(for: source.type)
-        let isOffline = supportsOffline && sourceManager.isSourceManuallyOffline(source)
-        let isGlobalOffline = sourceManager.isGlobalOfflineMode
-        return HStack(alignment: .center, spacing: 12) {
-            SourceTypeIcon(type: source.type, size: 44, glyph: .title3.weight(.medium), cornerRadius: 12,
-                           state: !source.isEnabled ? .disabled : (isOffline ? .offline : .normal))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(source.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                    SourceDeviceStateMarks(source: source)
-                }
-                SourceCardConnectionLine(source: source, showsAccount: showsAccount)
-                if source.type.isAwaitingPublicAPI {
-                    Label(source.type.subtitle, systemImage: "clock.badge.exclamationmark")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.orange)
-                }
-            }
-            Spacer(minLength: 6)
-            if supportsOffline {
-                Button {
-                    if !isGlobalOffline {
-                        sourceManager.setSourceManuallyOffline(!isOffline, sourceID: source.id)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "wifi.slash")
-                            .font(.system(size: 11, weight: .semibold))
-                        if isOffline {
-                            Text("offline_mode_short")
-                                .font(.caption2.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, isOffline ? 8 : 7)
-                    .padding(.vertical, 5)
-                    .foregroundStyle(isOffline ? .orange : .secondary)
-                    .background(
-                        isOffline ? Color.orange.opacity(0.16) : Color.primary.opacity(0.06),
-                        in: Capsule()
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(isGlobalOffline)
-                .opacity(isGlobalOffline ? 0.85 : 1)
-                .accessibilityLabel(Text(LocalizedStringKey(isOffline ? "offline_mode_disable_source" : "offline_mode_enable_source")))
-                .accessibilityIdentifier("sources.card.offline.\(source.id)")
-            }
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityLabel(Text(openHint))
-        }
-    }
-}
-
-/// 类型、线路与精简主机地址。切线路时地址同步跟着切，方便直观确认当前连的是哪台主机。
-private struct SourceCardConnectionLine: View {
-    let source: MusicSource
-    let showsAccount: Bool
-
-    @Environment(SourceManager.self) private var sourceManager
-
-    var body: some View {
-        let activeRoute = route
-        let address = SourceCardPresentationPolicy.compactAddress(for: source, displayedRoute: activeRoute)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
-                Text(verbatim: typeAndAccountLabel)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let activeRoute {
-                    SourceRouteChip(source: source, route: activeRoute)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-            if let address {
-                Text(verbatim: address)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-        }
-    }
-
-    private var typeAndAccountLabel: String {
-        if let account {
-            return "\(source.type.displayName) · \(account)"
-        }
-        return source.type.displayName
-    }
-
-    private var route: SourceConnectionCandidate? {
-        LocalRouteRejectionProjection.displayedRoute(for: source, in: sourceManager)
-    }
-
-    private var account: String? {
-        guard showsAccount,
-              let name = source.username?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.isEmpty else { return nil }
-        return name
-    }
 }
