@@ -444,3 +444,38 @@ func trDate(_ value: Any?) -> Date? {
     guard let text = value as? String else { return nil }
     return tingReaderDate(text)
 }
+
+/// 起播时的字节长度探测策略:
+/// - 5 分钟以内且后缀属于常见有损格式的短章直接整章下载,省去服务端向上游多建一次无 Range 连接;
+/// - 超过 5 分钟、时长未知、无损格式或未知后缀(`.bin` 等)先探长度走分段 Range,避开服务端 30 秒整包总超时;
+/// - 探测超时或未拿到有效长度时自动回退整章下载。
+public enum TingReaderPlaybackSizingPolicy {
+    public static let directDownloadMaxDuration: TimeInterval = 300
+    public static let probeTimeoutSeconds: TimeInterval = 4
+
+    private static let shortDownloadLossyExtensions: Set<String> = [
+        "mp3", "m4a", "m4b", "aac", "opus", "ogg",
+    ]
+
+    public static func prefersRangeSizeProbe(
+        fileSize: Int64,
+        duration: TimeInterval,
+        filePath: String,
+        fileFormat: AudioFormat
+    ) -> Bool {
+        if fileSize > 0 { return false }
+        let suffix: String
+        if let reference = TingReaderAPIProtocol.trackReference(from: filePath) {
+            suffix = reference.fileExtension
+        } else {
+            suffix = (filePath as NSString).pathExtension.lowercased()
+        }
+        guard duration.isFinite, duration > 0, duration <= directDownloadMaxDuration else {
+            return true
+        }
+        guard !fileFormat.isLossless, shortDownloadLossyExtensions.contains(suffix) else {
+            return true
+        }
+        return false
+    }
+}

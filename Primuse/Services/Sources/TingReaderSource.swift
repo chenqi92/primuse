@@ -24,6 +24,10 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
     /// 开播时按书现取的片头 / 片尾设置;同一本书连着换章不必每章都问一次。
     private var skipSnapshots: [String: (fetchedAt: Date, skip: SpokenWordIntroOutro)] = [:]
     private static let skipSnapshotLifetime: TimeInterval = 600
+    /// 起播按需探到的章节字节数(有界上限 128 章),让 resolveURL 与 makeStreamingInputSource 共用一次 HEAD。
+    private var probedFileSizes: [String: (uptime: TimeInterval, size: Int64)] = [:]
+    private static let probedFileSizeLifetime: TimeInterval = 600
+    private static let maxProbedFileSizeEntries = 128
 
     init(
         sourceID: String,
@@ -144,6 +148,7 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
         verifiedRouteGeneration = nil
         chapterSnapshots.removeAll()
         skipSnapshots.removeAll()
+        probedFileSizes.removeAll()
         await client.invalidateSession()
     }
 
@@ -303,6 +308,7 @@ actor TingReaderSource: RefreshingMetadataSongConnector, ServerLibraryListingCon
         do {
             return try await client.fetchRange(trackPath: path, offset: offset, length: length)
         } catch TingReaderServiceError.rangeNotSupported {
+            probedFileSizes.removeValue(forKey: path)
             // RSS 源站不给总长时服务端只能回整份;先整章下载到缓存,再从文件里切。
             let local = try await localURL(for: path)
             return try Self.read(from: local, offset: offset, length: length)
@@ -562,9 +568,65 @@ extension TingReaderSource: ServerBookFavoriteConnector {
 
 extension TingReaderSource: RemoteFileSizeProvidingConnector {
     func remoteFileSize(forPath path: String) async throws -> Int64? {
+        try await remoteFileSize(forPath: path, timeoutInterval: nil)
+    }
+
+    func remoteFileSize(forPath path: String, timeoutInterval: TimeInterval?) async throws -> Int64? {
         guard TingReaderAPIProtocol.trackReference(from: path) != nil else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = probedFileSizes[path], now - cached.uptime < Self.probedFileSizeLifetime {
+            return cached.size
+        }
         try await connect()
-        return try await client.contentLength(trackPath: path)
+        let size = try await client.contentLength(trackPath: path, timeoutInterval: timeoutInterval)
+        if let size, size > 0 {
+            probedFileSizes = probedFileSizes.filter { now - $0.value.uptime < Self.probedFileSizeLifetime }
+            if probedFileSizes.count >= Self.maxProbedFileSizeEntries,
+               let oldestKey = probedFileSizes.min(by: { $0.value.uptime < $1.value.uptime })?.key {
+                probedFileSizes.removeValue(forKey: oldestKey)
+            }
+            probedFileSizes[path] = (uptime: now, size: size)
+            return size
+        }
+        probedFileSizes.removeValue(forKey: path)
+        return nil
+    }
+}
+
+extension RemoteFileSizeProvidingConnector {
+    /// 起播前按分层策略探测未知大小的章节字节数;短有损章节留给整章下载,超时或无长度时回退整章下载。
+    func playbackRangeFileSize(for song: Song, sourceType: MusicSourceType) async -> Int64? {
+        if song.fileSize > 0 { return song.fileSize }
+        if sourceType == .tingReader,
+           !TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+               fileSize: song.fileSize,
+               duration: song.duration,
+               filePath: song.filePath,
+               fileFormat: song.fileFormat
+           ) {
+            return nil
+        }
+        let path = song.filePath
+        let timeout = TingReaderPlaybackSizingPolicy.probeTimeoutSeconds
+        return await withTaskGroup(of: Int64?.self) { group in
+            group.addTask {
+                let probed: Int64?
+                if let tingReader = self as? TingReaderSource {
+                    probed = try? await tingReader.remoteFileSize(forPath: path, timeoutInterval: timeout)
+                } else {
+                    probed = try? await self.remoteFileSize(forPath: path)
+                }
+                guard let probed, probed > 0 else { return nil }
+                return probed
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeout))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 }
 

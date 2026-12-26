@@ -5975,14 +5975,19 @@ extension SourceManager {
         // cloud-stream:// scheme 后会调 makeStreamingInputSource 走 sparse cache。
         // 对高延迟 WAN NAS, Priority 3 的 plain HTTP URL 更稳: 播放层会直接
         // 对这个 URL 做 Range, 避免每个 chunk 都回到 connector/API。
-        if shouldUseRangeStreamingForPlayback(source: source, song: song, plan: transcodePlan) {
+        var effectiveRangeSize = song.fileSize
+        if effectiveRangeSize <= 0, let sizer = conn as? any RemoteFileSizeProvidingConnector,
+           shouldUseRangeStreamingForPlayback(source: source, song: song, plan: transcodePlan, effectiveFileSize: 1),
+           let probed = await sizer.playbackRangeFileSize(for: song, sourceType: source.type) {
+            try await ensureCurrentPlaybackResolutionScope(sourceID: source.id, expectedScope: expectedScope, streamEpoch: streamEpoch)
+            effectiveRangeSize = probed
+        }
+        if shouldUseRangeStreamingForPlayback(source: source, song: song, plan: transcodePlan, effectiveFileSize: effectiveRangeSize) {
             var components = URLComponents()
             components.scheme = Self.cloudStreamingScheme
             components.host = song.sourceID
             components.path = song.filePath.hasPrefix("/") ? song.filePath : "/" + song.filePath
-            if let url = components.url {
-                return url
-            }
+            if let url = components.url { return url }
         }
 
         // Complete-file formats and projected LAN endpoints cannot safely
@@ -15086,45 +15091,34 @@ extension SourceManager {
         guard !song.isStreamDescriptor, !song.isDiscImageTrack else { return nil }
         let conn = connector(for: source)
         try await conn.connect()
-        guard song.fileSize > 0,
-              await sourceScopeIsCurrent(
-                sourceID: source.id,
-                expectedScope: expectedScope
-              ),
-              CloudPlaybackSource.isStreamEpochTicketCurrent(
-                sourceID: song.sourceID,
-                ticket: streamEpoch
-              ) else { return nil }
+        let effectiveFileSize: Int64
+        if song.fileSize > 0 {
+            effectiveFileSize = song.fileSize
+        } else if let sizer = conn as? any RemoteFileSizeProvidingConnector,
+                  let probed = await sizer.playbackRangeFileSize(for: song, sourceType: source.type) {
+            effectiveFileSize = probed
+        } else {
+            return nil
+        }
+        guard effectiveFileSize > 0,
+              await sourceScopeIsCurrent(sourceID: source.id, expectedScope: expectedScope),
+              CloudPlaybackSource.isStreamEpochTicketCurrent(sourceID: song.sourceID, ticket: streamEpoch) else { return nil }
         // Reserve both physical and configured-cache capacity before writing
         // a persistent sparse file. A temporary sparse file still needs a
         // physical-only reservation because it shares the same data volume.
         let cacheRelativePath: String?
         var physicalMode: PlaybackAudioCacheReservationMode = .temporaryPhysical
         if persistentCacheAllowed {
-            let retained = await retainAudioCacheLeaseForPlayback(
-                song,
-                reserveBytes: song.fileSize,
-                mode: .persistentCache
-            )
-            if !retained {
+            if !(await retainAudioCacheLeaseForPlayback(song, reserveBytes: effectiveFileSize, mode: .persistentCache)) {
                 persistentCacheAllowed = false
             }
         }
         if !persistentCacheAllowed {
             physicalMode = playbackAudioCacheLeases[song.id]?.mode == .canonicalPhysical
-                || (playbackAudioCacheLeases[song.id]?.mode.usesCanonicalStorage == true
-                    && !cacheEnabled)
-                ? .canonicalPhysical
-                : .temporaryPhysical
-            guard await retainAudioCacheLeaseForPlayback(
-                song,
-                reserveBytes: song.fileSize,
-                mode: physicalMode
-            ) else {
-                throw OfflineTransferValidationError.insufficientCapacity(
-                    required: song.fileSize,
-                    available: 0
-                )
+                || (playbackAudioCacheLeases[song.id]?.mode.usesCanonicalStorage == true && !cacheEnabled)
+                ? .canonicalPhysical : .temporaryPhysical
+            guard await retainAudioCacheLeaseForPlayback(song, reserveBytes: effectiveFileSize, mode: physicalMode) else {
+                throw OfflineTransferValidationError.insufficientCapacity(required: effectiveFileSize, available: 0)
             }
         }
         let cache: URL
@@ -15189,7 +15183,7 @@ extension SourceManager {
 
         let inputSource = CloudPlaybackSource.makeInputSource(
             song: song,
-            totalLength: song.fileSize,
+            totalLength: effectiveFileSize,
             connector: conn,
             cacheURL: cache,
             streamEpoch: streamEpoch,
@@ -15823,11 +15817,9 @@ extension SourceManager {
     }
 
     private func shouldUseRangeStreamingForPlayback(
-        source: MusicSource,
-        song: Song,
-        plan: SourceTranscodePlan? = nil
+        source: MusicSource, song: Song, plan: SourceTranscodePlan? = nil, effectiveFileSize: Int64? = nil
     ) -> Bool {
-        guard source.supportsRangeStreaming, song.fileSize > 0 else { return false }
+        guard source.supportsRangeStreaming, (effectiveFileSize ?? song.fileSize) > 0 else { return false }
         // FFmpeg fallback formats need a seekable complete file. Routing them
         // through the generic SFB range InputSource would fail to open or, for
         // a DTS-CD WAV, risk treating the compressed bitstream as PCM noise.

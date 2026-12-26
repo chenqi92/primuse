@@ -531,29 +531,36 @@ public actor TingReaderServiceClient {
     private static func shouldRetryViaServerProxy(after error: Error, bookID: String) -> Bool {
         if error is CancellationError { return false }
         if let urlError = error as? URLError { return urlError.code != .cancelled }
-        guard let serviceError = error as? TingReaderServiceError else { return false }
+        let isSourceBook = TingReaderAPIProtocol.isSourceBook(bookID: bookID, libraryType: nil)
+        guard let serviceError = error as? TingReaderServiceError else {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return false }
+            return isSourceBook
+        }
         switch serviceError {
         case .badServerResponse(let status):
             if status == 502 || status == 503 || status == 504 { return true }
-            return status != 404 && TingReaderAPIProtocol.isSourceBook(bookID: bookID, libraryType: nil)
+            return status != 404 && isSourceBook
+        case .invalidResponse:
+            return isSourceBook
         default:
             return false
         }
     }
 
-    /// 一章音频的字节数。目录里没有,离线下载前用 HEAD 问一次;服务端不报长度时为 nil。
-    public func contentLength(trackPath: String) async throws -> Int64? {
+    /// 一章音频的字节数。目录里没有,起播分层探测与离线下载前用 HEAD 问一次;服务端不报长度时为 nil。
+    public func contentLength(trackPath: String, timeoutInterval: TimeInterval? = nil) async throws -> Int64? {
         guard let reference = TingReaderAPIProtocol.trackReference(from: trackPath) else { return nil }
         let path = TingReaderAPIProtocol.streamPath(chapterID: reference.chapterID)
         do {
-            return try await contentLengthOnce(path: path, proxy: false)
+            return try await contentLengthOnce(path: path, proxy: false, timeoutInterval: timeoutInterval)
         } catch {
             guard Self.shouldRetryViaServerProxy(after: error, bookID: reference.bookID) else { throw error }
-            return try await contentLengthOnce(path: path, proxy: true)
+            return try await contentLengthOnce(path: path, proxy: true, timeoutInterval: timeoutInterval)
         }
     }
 
-    private func contentLengthOnce(path: String, proxy: Bool) async throws -> Int64? {
+    private func contentLengthOnce(path: String, proxy: Bool, timeoutInterval: TimeInterval?) async throws -> Int64? {
         for attempt in 0...1 {
             var request = try await authenticatedRequest(
                 path: path,
@@ -561,6 +568,9 @@ public actor TingReaderServiceClient {
                 headers: ["Accept-Encoding": "identity", "Accept": "*/*"]
             )
             request.httpMethod = "HEAD"
+            if let timeoutInterval, timeoutInterval > 0 {
+                request.timeoutInterval = timeoutInterval
+            }
             let (_, response) = try await transport.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw TingReaderServiceError.invalidResponse(PMString("error.catalog.missingHTTPResponse"))

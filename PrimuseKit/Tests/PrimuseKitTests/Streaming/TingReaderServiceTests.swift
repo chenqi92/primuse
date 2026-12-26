@@ -300,10 +300,20 @@ struct TingReaderServiceTests {
         let legacyChapters = try await client.chapters(bookID: "source-legacy")
         #expect(legacyChapters.map(\.id) == ["leg-1", "leg-2"])
 
-        // 在线书源直连 302 到外部地址失败(如上游 403 / 502)时,自动回退 `?proxy=true` 由服务端代取 Range 与长度。
+        // 在线书源直连 302 到外部地址失败(如上游 403 / 502,或明文 http 重定向被外层传输层拦下)时,自动回退 `?proxy=true` 由服务端代取。
         let sourceTrack = TingReaderAPIProtocol.trackPath(bookID: "source-book-1", chapterID: "src-ch-1", fileExtension: "bin")
         #expect(try await client.fetchRange(trackPath: sourceTrack, offset: 0, length: 2) == Data([0xFF, 0xFB]))
-        #expect(try await client.contentLength(trackPath: sourceTrack) == 2048)
+        #expect(try await client.contentLength(trackPath: sourceTrack, timeoutInterval: 4) == 2048)
+
+        let cleartextRedirectTrack = TingReaderAPIProtocol.trackPath(bookID: "source-book-1", chapterID: "src-ch-cleartext", fileExtension: "bin")
+        #expect(try await client.fetchRange(trackPath: cleartextRedirectTrack, offset: 0, length: 2) == Data([0x49, 0x44]))
+        #expect(try await client.contentLength(trackPath: cleartextRedirectTrack, timeoutInterval: 4) == 4096)
+
+        // 普通存储库遇到外部明文信任拦截时保持原错误上抛(需由界面询问信任),不静默改写请求。
+        let localBlockedTrack = TingReaderAPIProtocol.trackPath(bookID: "book-1", chapterID: "ch-cleartext", fileExtension: "mp3")
+        await #expect(throws: ExternalCleartextBlockedError.self) {
+            _ = try await client.fetchRange(trackPath: localBlockedTrack, offset: 0, length: 2)
+        }
 
         let requests = await fixture.requests
         let localChapterRequests = requests.filter { $0.url?.path == "/ting/api/books/book-1/chapters" }
@@ -324,6 +334,44 @@ struct TingReaderServiceTests {
         #expect(streamRequests.count == 2)
         #expect(streamRequests.first?.url?.query == nil)
         #expect(streamRequests.last?.url?.query == "proxy=true")
+
+        let headRequests = requests.filter { $0.url?.path == "/ting/api/stream/src-ch-cleartext" && $0.httpMethod == "HEAD" }
+        #expect(headRequests.count == 2)
+        #expect(headRequests.last?.url?.query == "proxy=true")
+        #expect(headRequests.last?.timeoutInterval == 4)
+    }
+
+    @Test("Playback sizing policy keeps short lossy chapters on direct download and probes long, lossless or unknown tracks")
+    func playbackSizingPolicy() {
+        let shortMP3 = TingReaderAPIProtocol.trackPath(bookID: "book-1", chapterID: "ch-1", fileExtension: "mp3")
+        let shortM4B = TingReaderAPIProtocol.trackPath(bookID: "book-1", chapterID: "ch-2", fileExtension: "m4b")
+        let shortFLAC = TingReaderAPIProtocol.trackPath(bookID: "book-1", chapterID: "ch-3", fileExtension: "flac")
+        let shortOpaque = TingReaderAPIProtocol.trackPath(bookID: "source-1", chapterID: "ch-4", fileExtension: "bin")
+
+        #expect(!TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 0, duration: 180, filePath: shortMP3, fileFormat: .mp3
+        ))
+        #expect(!TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 0, duration: 300, filePath: shortM4B, fileFormat: .m4a
+        ))
+        #expect(TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 0, duration: 301, filePath: shortMP3, fileFormat: .mp3
+        ))
+        #expect(TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 0, duration: 2400, filePath: shortM4B, fileFormat: .m4a
+        ))
+        #expect(TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 0, duration: 0, filePath: shortMP3, fileFormat: .mp3
+        ))
+        #expect(TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 0, duration: 120, filePath: shortFLAC, fileFormat: .flac
+        ))
+        #expect(TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 0, duration: 120, filePath: shortOpaque, fileFormat: .mp3
+        ))
+        #expect(!TingReaderPlaybackSizingPolicy.prefersRangeSizeProbe(
+            fileSize: 1_048_576, duration: 2400, filePath: shortMP3, fileFormat: .mp3
+        ))
     }
 
     @Test("Booklists and favorites read and write the account's own lists")
@@ -483,6 +531,18 @@ private actor TingReaderFixture {
             return (Data([0xFF, 0xFB]), HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: [
                 "Content-Type": "audio/mpeg", "Content-Length": "2", "Content-Range": "bytes 0-1/2048",
             ])!)
+        case "/api/stream/src-ch-cleartext" where request.httpMethod == "HEAD":
+            guard url.query?.contains("proxy=true") == true else { throw ExternalCleartextBlockedError() }
+            return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "audio/mpeg", "Content-Length": "4096",
+            ])!)
+        case "/api/stream/src-ch-cleartext":
+            guard url.query?.contains("proxy=true") == true else { throw ExternalCleartextBlockedError() }
+            return (Data([0x49, 0x44]), HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: [
+                "Content-Type": "audio/mpeg", "Content-Length": "2", "Content-Range": "bytes 0-1/4096",
+            ])!)
+        case "/api/stream/ch-cleartext":
+            throw ExternalCleartextBlockedError()
         case "/api/stream/ch-1" where request.httpMethod == "HEAD":
             return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
                 "Content-Type": "audio/mpeg", "Content-Length": "1000",
@@ -543,3 +603,5 @@ private actor TingReaderFixture {
         (Data(json.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!)
     }
 }
+
+private struct ExternalCleartextBlockedError: Error, Equatable {}
