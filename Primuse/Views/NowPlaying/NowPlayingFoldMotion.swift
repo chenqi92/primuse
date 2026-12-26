@@ -131,12 +131,13 @@ struct NowPlayingFoldMotionDriver: View {
             // 换了屏（合上、展开）时不带动画地回到原样，整屏归位独占画面。
             .onChange(of: canvasSize) { motion.reset() }
             .onChange(of: posture, initial: true) { _, posture in onPostureChange(posture) }
-            .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
                 isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
-            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).receive(on: DispatchQueue.main)) { _ in
                 thermalState = ProcessInfo.processInfo.thermalState
             }
+            .onDisappear { motion.setEnabled(false) }
             .modifier(NowPlayingHingeReadings(motion: motion))
             #if DEBUG
             .task { await runDebugSweep() }

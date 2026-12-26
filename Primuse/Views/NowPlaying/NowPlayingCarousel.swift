@@ -256,9 +256,8 @@ final class NowPlayingCarouselState {
     let gestureRegions = NowPlayingCarouselGestureRegions()
     /// 面里的按钮问它这一下算不算点(经环境交给各面)。
     let tapGuard = NowPlayingCarouselTapGuard()
-    /// 相似歌曲按种子歌缓存的结果:来回翻面不再整库重算、也不再问一遍 Last.fm。
-    @ObservationIgnored var similarResults: [String: [MusicDiscoveryResult]] = [:]
-    @ObservationIgnored var lastFmSimilar: [String: [Song]] = [:]
+    /// 相似歌曲按种子歌的 LRU 缓存:来回翻面不再整库重算、也不再问一遍 Last.fm。
+    @ObservationIgnored var similarCache = NowPlayingCarouselSimilarCache()
 
     @ObservationIgnored private var run: NowPlayingCarouselOffsetRun?
     @ObservationIgnored private var link: CADisplayLink?
@@ -282,6 +281,7 @@ extension NowPlayingCarouselState {
         set { position = selection.origin + newValue }
     }
     var isAwayFromPlayer: Bool { settledPage != .player }
+    var hasActiveDisplayLink: Bool { link != nil }
     func progress(slot: Int) -> Double {
         NowPlayingCarouselPagingPolicy.progress(slot: slot, offset: offset, pageCount: pages.count)
     }
@@ -396,7 +396,7 @@ extension NowPlayingCarouselState {
     }
 
     func returnToPlayer(animated: Bool = true) {
-        guard settledPage != .player || isDragging || offset != 0 || departingPage != nil else { return }
+        guard settledPage != .player || isDragging || isSettling || offset != 0 || departingPage != nil || link != nil else { return }
         settle(on: .player, animated: animated)
     }
 
@@ -427,6 +427,7 @@ extension NowPlayingCarouselState {
         fullscreenEffectOverride = nil
         isControlEditing = false
         resetGesture()
+        similarCache.clear()
         returnToPlayer(animated: false)
         if !warmPanels.isEmpty { warmPanels = [] }
     }
@@ -752,6 +753,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isRenderingSceneActive) private var isRenderingSceneActive
     @GestureState private var isGestureActive = false
     @AppStorage(NowPlayingCarouselHintPolicy.shownStorageKey) private var hintShown = false
 
@@ -908,10 +910,11 @@ struct NowPlayingCarouselContainer<Center: View>: View {
             state.canOpenLyricsPage = isActive && minimalLyrics
             if isActive { state.resume(in: pages) }
         }
+        .onChange(of: isRenderingSceneActive) { _, active in if !active { state.haltDisplayMotion() } }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseMemoryPressure)) { _ in state.similarCache.clear() }
         .onDisappear {
             state.canOpenLyricsPage = false
-            // 手指还按着就被整个拿掉(进全屏、收起):手势没有结束回调,停在原处,拖动中开着的显示链接也跟着停。
-            if state.isDragging { state.settle(on: state.settledPage, animated: false) }
+            state.haltDisplayMotion()
         }
         .task(id: WarmUpKey(
             settledPage: state.settledPage, pages: pages,
@@ -1009,9 +1012,9 @@ struct NowPlayingCarouselContainer<Center: View>: View {
 
     // MARK: 首次回弹
 
-    /// 打开转轮后第一次停在露出来的播放器上。
+    /// 打开转轮后第一次停在露出来的播放器上（至少有两页时才提示）。
     private var hintTrigger: Bool {
-        isActive && showsDial && isSurfaceExposed && !hintShown && state.settledPage == .player
+        isActive && showsDial && isSurfaceExposed && !hintShown && state.pages.count > 1 && state.settledPage == .player
     }
 
     private var isLyricsHiddenForHint: Bool {
@@ -1026,11 +1029,11 @@ struct NowPlayingCarouselContainer<Center: View>: View {
         settledIndex: Int
     ) async {
         guard hintTrigger, isLyricsHiddenForHint else { return }
-        do {
-            try await Task.sleep(for: .seconds(1.2))
-        } catch {
-            return
-        }
+        let steps = NowPlayingCarouselHintPolicy.bounceSteps(
+            hasLeading: !visible.leading.isEmpty, hasTrailing: !visible.trailing.isEmpty
+        )
+        guard !steps.isEmpty else { return }
+        do { try await Task.sleep(for: .seconds(1.2)) } catch { return }
         guard hintTrigger, isLyricsHiddenForHint, !state.isDragging else { return }
         guard !reduceMotion else {
             hintShown = true
@@ -1040,15 +1043,7 @@ struct NowPlayingCarouselContainer<Center: View>: View {
         for index in NowPlayingCarouselPagingPolicy.neighborIndices(of: settledIndex, pageCount: pages.count) {
             if let panel = pages[index].panel { state.warm(panel) }
         }
-        do {
-            try await Task.sleep(for: .milliseconds(250))
-        } catch {
-            return
-        }
-        let steps = NowPlayingCarouselHintPolicy.bounceSteps(
-            hasLeading: !visible.leading.isEmpty,
-            hasTrailing: !visible.trailing.isEmpty
-        )
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         var isComplete = true
         for step in steps {
             guard !Task.isCancelled, !state.isDragging, state.settledPage == .player else {
@@ -1058,18 +1053,13 @@ struct NowPlayingCarouselContainer<Center: View>: View {
             // 回弹的几步按手指位移的方向写,偏移和它反号。
             state.nudge(to: -step)
             guard step != 0 else { continue }
-            do {
-                try await Task.sleep(for: .milliseconds(420))
-            } catch {
-                isComplete = false
-                break
-            }
+            do { try await Task.sleep(for: .milliseconds(420)) } catch { isComplete = false; break }
         }
         if isComplete {
             hintShown = true
-        } else if !state.isDragging, state.offset != 0 {
-            // 中途被打断(弹出页盖上之类)也别停在半路。
-            state.nudge(to: 0)
+        } else if !state.isDragging, state.offset != 0 || state.isSettling || state.hasActiveDisplayLink {
+            // 引导被取消、遮挡或切页中断时直接静默归位，不再新启显示链接。
+            state.settle(on: state.settledPage, animated: false)
         }
     }
 }

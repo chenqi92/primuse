@@ -46,12 +46,12 @@ struct MotionCoverHeroOverlay: View {
                 }
                 .onReceive(NotificationCenter.default.publisher(
                     for: Notification.Name.NSProcessInfoPowerStateDidChange
-                )) { _ in
+                ).receive(on: DispatchQueue.main)) { _ in
                     runtimeRevision &+= 1
                 }
                 .onReceive(NotificationCenter.default.publisher(
                     for: ProcessInfo.thermalStateDidChangeNotification
-                )) { _ in
+                ).receive(on: DispatchQueue.main)) { _ in
                     runtimeRevision &+= 1
                 }
             }
@@ -124,12 +124,15 @@ struct MotionCoverEditorView<Preview: View>: View {
     @ViewBuilder let preview: () -> Preview
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
     /// 导入不挂在这一页上: 选好视频后退出编辑页也照样规整完、设上; 再打开看到的是同一份进度。
     private var controller: MotionCoverImportController { .shared(for: owner) }
     @State private var isFileImporterPresented = false
     @State private var photoItem: PhotosPickerItem?
+    @State private var isRenderingVisible = true
+    @State private var runtimeRevision = 0
 
     private var ownAsset: MotionCoverAsset? {
         MotionCoverStore.shared.asset(for: owner)
@@ -258,12 +261,25 @@ struct MotionCoverEditorView<Preview: View>: View {
             String(localized: "motion_cover_failed_title"),
             isPresented: Binding(
                 get: { controller.errorMessage != nil },
-                set: { if !$0 { controller.errorMessage = nil } }
+                set: { if !$0 { controller.clearError() } }
             )
         ) {
             Button("ok", role: .cancel) {}
         } message: {
             Text(controller.errorMessage ?? "")
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name.NSProcessInfoPowerStateDidChange
+        ).receive(on: DispatchQueue.main)) { _ in
+            runtimeRevision &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: ProcessInfo.thermalStateDidChangeNotification
+        ).receive(on: DispatchQueue.main)) { _ in
+            runtimeRevision &+= 1
+        }
+        .onDisappear {
+            MotionCoverImportController.releaseIfIdle(for: owner)
         }
         #if DEBUG
         .task {
@@ -280,13 +296,30 @@ struct MotionCoverEditorView<Preview: View>: View {
         #endif
     }
 
+    private var previewPolicy: ArtworkAnimationPolicy {
+        ArtworkAnimationPolicy(
+            isEnabled: AnimatedArtworkPreferences.shared.animatedArtworkEnabled,
+            presentationRole: .animatedHero,
+            isVisible: isRenderingVisible,
+            isSceneActive: scenePhase == .active,
+            requiresPlayback: false,
+            isPlaying: true,
+            reduceMotion: reduceMotion,
+            playAnimatedImages: playAnimatedImages,
+            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            thermalCondition: MotionCoverDisplay.thermalCondition(ProcessInfo.processInfo.thermalState)
+        )
+    }
+
     private var previewTile: some View {
-        ZStack {
+        let _ = runtimeRevision
+        return ZStack {
             preview()
             if let effectiveAsset, !reduceMotion, playAnimatedImages {
                 MotionArtworkVideoView(
                     url: MotionCoverStore.videoURL(for: effectiveAsset),
-                    shouldAnimate: true
+                    displayMode: previewPolicy.displayMode,
+                    posterURL: MotionCoverStore.posterURL(for: effectiveAsset)
                 ) {
                     Color.clear
                 }
@@ -295,6 +328,7 @@ struct MotionCoverEditorView<Preview: View>: View {
         }
         .frame(width: 96, height: 96)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onRenderingVisibilityChange { isRenderingVisible = $0 }
         .accessibilityHidden(true)
     }
 
@@ -318,22 +352,65 @@ struct MotionCoverEditorView<Preview: View>: View {
 @MainActor
 @Observable
 final class MotionCoverImportController {
-    /// 一首歌或一张专辑一份。用户选好就是要设上，退出编辑页不取消；只有处理卡片上的
-    /// 「取消」会停。导入失败的提示留到下次打开这一页时给。
-    private static var controllers: [MotionCoverOwner: MotionCoverImportController] = [:]
-
-    static func shared(for owner: MotionCoverOwner) -> MotionCoverImportController {
-        if let controller = controllers[owner] { return controller }
-        let controller = MotionCoverImportController()
-        controllers[owner] = controller
-        return controller
-    }
-
     private(set) var isProcessing = false
     private(set) var progress: Double = 0
     var errorMessage: String?
+    @ObservationIgnored let owner: MotionCoverOwner
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+
+    init(owner: MotionCoverOwner) {
+        self.owner = owner
+    }
+}
+
+extension MotionCoverImportController {
+    /// 一首歌或一张专辑一份。用户选好就是要设上，退出编辑页不取消；只有处理卡片上的
+    /// 「取消」会停。导入失败的提示留到下次打开这一页时给，空闲条目及时回收并设上限。
+    private static var controllers: [MotionCoverOwner: MotionCoverImportController] = [:]
+    private static var controllerOrder: [MotionCoverOwner] = []
+    static let maxRetainedIdleControllers = 32
+
+    static var cachedControllerCountForTesting: Int { controllers.count }
+
+    static func shared(for owner: MotionCoverOwner) -> MotionCoverImportController {
+        if let controller = controllers[owner] {
+            touchOrder(owner)
+            return controller
+        }
+        let controller = MotionCoverImportController(owner: owner)
+        controllers[owner] = controller
+        touchOrder(owner)
+        pruneIfNeeded(keeping: owner)
+        return controller
+    }
+
+    static func releaseIfIdle(for owner: MotionCoverOwner) {
+        guard let controller = controllers[owner], !controller.isProcessing, controller.errorMessage == nil else {
+            return
+        }
+        controllers.removeValue(forKey: owner)
+        controllerOrder.removeAll { $0 == owner }
+    }
+
+    private static func touchOrder(_ owner: MotionCoverOwner) {
+        controllerOrder.removeAll { $0 == owner }
+        controllerOrder.append(owner)
+    }
+
+    private static func pruneIfNeeded(keeping activeOwner: MotionCoverOwner) {
+        guard controllers.count > maxRetainedIdleControllers else { return }
+        // 仅超出上限时按 LRU 淘汰空闲实例，避免多窗口同时打开两个编辑页时误删另一窗口正在观察的控制器。
+        while controllers.count > maxRetainedIdleControllers {
+            guard let candidate = controllerOrder.first(where: { key in
+                key != activeOwner && controllers[key]?.isProcessing != true && controllers[key]?.errorMessage == nil
+            }) ?? controllerOrder.first(where: { key in
+                key != activeOwner && controllers[key]?.isProcessing != true
+            }) else { break }
+            controllers.removeValue(forKey: candidate)
+            controllerOrder.removeAll { $0 == candidate }
+        }
+    }
 
     func importPhotosItem(_ item: PhotosPickerItem, for owner: MotionCoverOwner) {
         run(owner: owner) { report in
@@ -361,6 +438,49 @@ final class MotionCoverImportController {
         task?.cancel()
     }
 
+    func clearError() {
+        errorMessage = nil
+        Self.releaseIfIdle(for: owner)
+    }
+
+    /// 供测试和导入路径共用：带代次令牌更新进度，迟到的旧任务进度不会锁死新任务。
+    func applyProgress(_ value: Double, forGeneration reportedGeneration: Int) {
+        guard isProcessing, generation == reportedGeneration else { return }
+        progress = min(1, max(progress, value))
+    }
+
+    @discardableResult
+    func runForTesting(
+        work: @escaping @Sendable (@escaping @Sendable (Double) -> Void) async throws -> MotionCoverAsset?
+    ) -> Int {
+        task?.cancel()
+        generation &+= 1
+        let current = generation
+        isProcessing = true
+        progress = 0
+        errorMessage = nil
+        let report: @Sendable (Double) -> Void = { [weak self] value in
+            Task { @MainActor [weak self] in
+                self?.applyProgress(value, forGeneration: current)
+            }
+        }
+        task = Task { [weak self] in
+            do {
+                if let asset = try await work(report) {
+                    try Task.checkCancellation()
+                    MotionCoverStore.shared.setAsset(asset, for: self?.owner ?? .song(""))
+                } else {
+                    try Task.checkCancellation()
+                }
+                self?.finish(current)
+            } catch {
+                let cancelled = error is CancellationError || Task.isCancelled
+                self?.finish(current, errorMessage: cancelled ? nil : error.localizedDescription)
+            }
+        }
+        return current
+    }
+
     private func run(
         owner: MotionCoverOwner,
         work: @escaping @Sendable (@escaping @Sendable (Double) -> Void) async throws -> MotionCoverAsset
@@ -373,8 +493,7 @@ final class MotionCoverImportController {
         errorMessage = nil
         let report: @Sendable (Double) -> Void = { [weak self] value in
             Task { @MainActor [weak self] in
-                guard let self, self.isProcessing else { return }
-                self.progress = min(1, max(self.progress, value))
+                self?.applyProgress(value, forGeneration: current)
             }
         }
         task = Task { [weak self] in
@@ -386,20 +505,22 @@ final class MotionCoverImportController {
             } catch {
                 // 用户点了取消就不再报错。
                 let cancelled = error is CancellationError || Task.isCancelled
-                self?.finish(current)
-                if !cancelled {
-                    self?.errorMessage = error.localizedDescription
-                }
+                self?.finish(current, errorMessage: cancelled ? nil : error.localizedDescription)
             }
         }
     }
 
     /// 被新一次导入顶替的旧任务收尾时不能把新任务的状态清掉。
-    private func finish(_ finishedGeneration: Int) {
+    private func finish(_ finishedGeneration: Int, errorMessage: String? = nil) {
         guard finishedGeneration == generation else { return }
         isProcessing = false
         progress = 0
         task = nil
+        if let errorMessage {
+            self.errorMessage = errorMessage
+        } else {
+            Self.releaseIfIdle(for: owner)
+        }
     }
 }
 

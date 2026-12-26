@@ -2,6 +2,42 @@ import Foundation
 import PrimuseKit
 import SwiftUI
 
+extension View {
+    /// 按冻结歌曲快照呈现相似歌曲，避免播放页自然切歌时种子与结果列表错位。
+    @ViewBuilder
+    func similarSongsPanel(
+        item: Binding<Song?>,
+        arrowEdge: Edge = .trailing
+    ) -> some View {
+        #if os(macOS)
+        popover(item: item, arrowEdge: arrowEdge) { seed in
+            MacSimilarSongsPopover(seed: seed) { item.wrappedValue = nil }
+        }
+        #else
+        sheet(item: item) { seed in
+            SimilarSongsSheet(seed: seed)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .playerPresentationColorScheme()
+        }
+        #endif
+    }
+}
+
+struct SongRowOfflineFailureAccessibilityAction: ViewModifier {
+    let isFailed: Bool
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isFailed {
+            content.accessibilityAction(named: Text("offline_download_failed"), action)
+        } else {
+            content
+        }
+    }
+}
+
 /// List rows already carry catalog-materialized `Song` values; re-querying
 /// `library.song(id:)` per row would register every row on
 /// `visibleSongCollectionRevision` and hit SQLite on row-cache misses.

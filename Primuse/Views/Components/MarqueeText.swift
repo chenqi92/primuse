@@ -18,6 +18,8 @@ struct MarqueeText: View {
     var isPaused = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isRenderingSceneActive) private var isRenderingSceneActive
+    @State private var isRenderingVisible = true
     @State private var textWidth: CGFloat = 0
     @State private var containerWidth: CGFloat = 0
     @State private var offset: CGFloat = 0
@@ -25,7 +27,8 @@ struct MarqueeText: View {
     /// 这一份已经接上节拍在滚（`scrollLoop` 开始后）。
     @State private var joined = false
 
-    private var scrolls: Bool { !reduceMotion && !isPaused && textWidth > containerWidth + 1 && containerWidth > 0 }
+    private var effectivePaused: Bool { isPaused || !isRenderingSceneActive || !isRenderingVisible }
+    private var scrolls: Bool { !reduceMotion && !effectivePaused && textWidth > containerWidth + 1 && containerWidth > 0 }
     private var fitsMeasuredWidth: Bool { containerWidth > 0 && textWidth > 0 && textWidth <= containerWidth + 1 }
 
     private var clockKey: MarqueeClock.Key { MarqueeClock.Key(text: text, font: font) }
@@ -33,12 +36,17 @@ struct MarqueeText: View {
     /// 长按菜单托起预览时系统会把这一行另建一份，刚建出来还没量到宽度。同一行字正有一份在滚，
     /// 就先照它此刻的位置画，免得先闪一下省略号、再从开头起滚；已经量出放得下就不跟着滚。
     private var borrowed: (offset: CGFloat, isScrolling: Bool)? {
-        guard !joined, !fitsMeasuredWidth, !reduceMotion, !isPaused, let beat = MarqueeClock.activeBeat(clockKey) else {
+        guard !joined, !fitsMeasuredWidth, !reduceMotion, !effectivePaused, let beat = MarqueeClock.activeBeat(clockKey) else {
             return nil
         }
         let phase = MarqueePhase.at(elapsed: MarqueeClock.seconds(since: beat.epoch), pause: MarqueeClock.seconds(pause),
                                     duration: Double(beat.distance / max(speed, 1)))
-        return (-beat.distance * phase.progress, phase.isScrolling)
+        return (Self.scrollOffset(distance: beat.distance, progress: phase.progress), phase.isScrolling)
+    }
+
+    /// SwiftUI 的 `offset(x:)` 本身遵循当前 `layoutDirection`（逻辑前进方向），LTR 与 RTL 下均为负值前移。
+    static func scrollOffset(distance: CGFloat, progress: Double) -> CGFloat {
+        -distance * CGFloat(progress)
     }
 
     private struct ScrollKey: Equatable {
@@ -90,6 +98,7 @@ struct MarqueeText: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .onRenderingVisibilityChange { isRenderingVisible = $0 }
             .task(id: ScrollKey(text: text, distance: textWidth + gap, enabled: scrolls)) {
                 await scrollLoop()
             }
@@ -123,6 +132,7 @@ struct MarqueeText: View {
         let distance = textWidth + gap
         let duration = Double(distance / max(speed, 1))
         let pauseSeconds = MarqueeClock.seconds(pause)
+        let targetOffset = Self.scrollOffset(distance: distance, progress: 1)
         let key = clockKey
         let epoch = MarqueeClock.join(key, distance: distance)
         defer { MarqueeClock.leave(key) }
@@ -131,11 +141,11 @@ struct MarqueeText: View {
             let phase = MarqueePhase.at(elapsed: MarqueeClock.seconds(since: epoch), pause: pauseSeconds, duration: duration)
             if phase.isScrolling {
                 withTransaction(reset) {
-                    offset = -distance * phase.progress
+                    offset = Self.scrollOffset(distance: distance, progress: phase.progress)
                     isScrolling = true
                     joined = true
                 }
-                withAnimation(.linear(duration: phase.remaining)) { offset = -distance }
+                withAnimation(.linear(duration: phase.remaining)) { offset = targetOffset }
                 try? await Task.sleep(for: .seconds(phase.remaining))
                 guard !Task.isCancelled else { return }
                 // 滚完一整段时第二份正好停在开头,无动画地放回去看不出接缝。

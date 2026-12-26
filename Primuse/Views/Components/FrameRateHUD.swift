@@ -8,19 +8,30 @@ import UIKit
 @MainActor
 enum FrameRateHUDWindow {
     private static var window: UIWindow?
-    private static var observer: NSObjectProtocol?
+    private static var observers: [NSObjectProtocol] = []
     static let size = CGSize(width: 188, height: 92)
 
-    /// 启动时叫一次：场景每次进入前台都按设置挂上或摘掉浮层。
+    /// 启动时叫一次：场景每次进入前台都按设置挂上或摘掉浮层，场景断开时及时清理失活窗口。
     static func install() {
-        guard observer == nil else { return }
-        observer = NotificationCenter.default.addObserver(
-            forName: UIScene.didActivateNotification,
-            object: nil,
-            queue: .main
-        ) { _ in
-            MainActor.assumeIsolated { refresh() }
-        }
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(
+                forName: UIScene.didActivateNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { refresh() }
+            },
+            center.addObserver(
+                forName: UIScene.didDisconnectNotification,
+                object: nil,
+                queue: .main
+            ) { notification in
+                let disconnected = notification.object as? UIWindowScene
+                MainActor.assumeIsolated { handleSceneDidDisconnect(disconnected) }
+            },
+        ]
     }
 
     /// 只有 Xcode 构建与 TestFlight 有帧率浮层；正式版里开关就算留着也不挂。
@@ -36,7 +47,19 @@ enum FrameRateHUDWindow {
         if hudEnabled { attach() } else { detach() }
     }
 
+    private static func handleSceneDidDisconnect(_ scene: UIWindowScene?) {
+        guard let window else { return }
+        if scene == nil || window.windowScene === scene || window.windowScene == nil {
+            detach()
+            refresh()
+        }
+    }
+
     private static func attach() {
+        if let existing = window,
+           existing.windowScene == nil || existing.windowScene?.activationState == .unattached {
+            detach()
+        }
         guard window == nil, let scene = activeScene else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert - 1
@@ -61,9 +84,8 @@ enum FrameRateHUDWindow {
         window = nil
     }
 
-    private static var activeScene: UIWindowScene? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    static var activeScene: UIWindowScene? {
+        FrameRateMonitor.activeScene
     }
 
     /// 编译机或模拟器截图：`PRIMUSE_DEBUG_FPS_HUD=1` 这一次启动打开浮层。

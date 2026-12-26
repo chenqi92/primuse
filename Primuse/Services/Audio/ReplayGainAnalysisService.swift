@@ -7,6 +7,8 @@ actor ReplayGainAnalysisService {
     static let shared = ReplayGainAnalysisService()
     private var pending: [String: (UUID, Task<ReplayGainLoudnessMeasurement, Error>)] = [:]
     private var preparations: [UUID: Set<String>] = [:]
+    private var stateRevision: UInt64 = 0
+    private var stateWaiters: [UUID: CheckedContinuation<UInt64, Never>] = [:]
 
     typealias Status = ReplayGainAnalysisStatus
 
@@ -15,11 +17,50 @@ actor ReplayGainAnalysisService {
     }
 
     func status(for song: Song) async -> Status {
-        guard await Self.supports(song) else { return .unavailable }
-        if await ReplayGainAnalysisCache.shared.measurement(for: song) != nil { return .cached }
+        await statusSnapshot(for: song).status
+    }
+
+    func statusSnapshot(for song: Song) async -> (status: Status, revision: UInt64) {
+        let revision = stateRevision
+        guard await Self.supports(song) else { return (.unavailable, revision) }
+        if await ReplayGainAnalysisCache.shared.measurement(for: song) != nil { return (.cached, stateRevision) }
         let key = ReplayGainAnalysisCache.key(for: song)
-        if pending[key] != nil { return .analyzing }
-        return preparations.values.contains { $0.contains(key) } ? .queued : .unavailable
+        if pending[key] != nil { return (.analyzing, stateRevision) }
+        let queued = preparations.values.contains { $0.contains(key) }
+        return (queued ? .queued : .unavailable, stateRevision)
+    }
+
+    /// 挂起等待分析状态发生变更，避免界面侧按固定周期轮询。任务取消时立刻解除等待。
+    func waitForStateChange(after revision: UInt64) async -> UInt64 {
+        if stateRevision != revision || Task.isCancelled { return stateRevision }
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if stateRevision != revision || Task.isCancelled {
+                    continuation.resume(returning: stateRevision)
+                    return
+                }
+                stateWaiters[waiterID] = continuation
+            }
+        } onCancel: {
+            Task { await self.cancelStateWaiter(waiterID) }
+        }
+    }
+
+    private func cancelStateWaiter(_ waiterID: UUID) {
+        if let continuation = stateWaiters.removeValue(forKey: waiterID) {
+            continuation.resume(returning: stateRevision)
+        }
+    }
+
+    private func signalStateChange() {
+        stateRevision &+= 1
+        let revision = stateRevision
+        let waiters = stateWaiters
+        stateWaiters.removeAll(keepingCapacity: true)
+        for continuation in waiters.values {
+            continuation.resume(returning: revision)
+        }
     }
 
     /// Produces cache entries only. Playback takes a snapshot before starting
@@ -32,12 +73,19 @@ actor ReplayGainAnalysisService {
         let songs = await MainActor.run { songs.filter { Self.supports($0) && !$0.isStreamDescriptor } }
         let preparationID = UUID()
         preparations[preparationID] = Set(songs.map { ReplayGainAnalysisCache.key(for: $0) })
-        defer { preparations[preparationID] = nil }
+        signalStateChange()
+        defer {
+            preparations[preparationID] = nil
+            signalStateChange()
+        }
         for song in songs {
             try Task.checkCancellation()
             guard await Self.supports(song) else { continue }
             let key = ReplayGainAnalysisCache.key(for: song)
-            defer { preparations[preparationID]?.remove(key) }
+            defer {
+                preparations[preparationID]?.remove(key)
+                signalStateChange()
+            }
             let local = knownFiles[key]
             if await ReplayGainAnalysisCache.shared.measurement(for: song, fileURL: local) != nil { continue }
             do {
@@ -67,7 +115,13 @@ actor ReplayGainAnalysisService {
             return value
         }
         pending[key] = (id, job)
-        defer { if pending[key]?.0 == id { pending[key] = nil } }
+        signalStateChange()
+        defer {
+            if pending[key]?.0 == id {
+                pending[key] = nil
+                signalStateChange()
+            }
+        }
         return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     }
 

@@ -46,20 +46,29 @@ struct NowPlayingRotationTintedBase: View {
             .onGeometryChange(for: Bool.self) { proxy in
                 proxy.size.width > proxy.size.height
             } action: { landscape in
-                guard scenePhase == .active else { return }
-                defer { isLandscape = landscape }
-                guard let previous = isLandscape, previous != landscape else { return }
+                let previous = isLandscape
+                isLandscape = landscape
+                guard scenePhase == .active, let previous, previous != landscape else { return }
                 // 尺寸是在系统转屏的动画里变的，这时换色会被一起做成整段转屏那么长的渐变，转完才换到位。
                 // 放到下一轮主队列，出了那段动画，一下子换过去。
                 DispatchQueue.main.async { beginRotationFill() }
             }
-            .onDisappear { settleTask?.cancel() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase != .active else { return }
+                resetRotationFill()
+            }
+            .onDisappear { resetRotationFill() }
         #else
         base
         #endif
     }
 
     #if os(iOS)
+    private func resetRotationFill() {
+        settleTask?.cancel()
+        settleTask = nil
+        if showsRotationFill { showsRotationFill = false }
+    }
     private func beginRotationFill() {
         #if DEBUG
         // 取证录屏对照用：`PRIMUSE_DEBUG_ROTATION_FILL=0` 照旧露出中性底色。
@@ -213,11 +222,17 @@ extension NowPlayingView {
         return true
     }
 
-    /// 转回竖屏:收起转横屏时开的卡拉 OK 全屏。全屏效果与全屏歌词由原来那段收;转轮能转了就回到那一面。
+    /// 转回竖屏:收起转横屏时开的卡拉 OK 全屏或专辑页。全屏效果与全屏歌词由原来那段收;转轮能转了就回到那一面。
     func dismissCarouselLandscapeFullscreen() {
         guard let destination = carouselState.landscapeDestination else { return }
         carouselState.landscapeDestination = nil
-        if destination == .karaokeStage { showKaraoke = false }
+        switch destination {
+        case .karaokeStage:
+            showKaraoke = false
+            cancelPendingKaraokePresentation()
+        case .albumPage: presentedAlbum = nil
+        default: break
+        }
     }
 
     /// 从某一面进的原生全屏歌词退出了:收起歌词,转轮就能转回那一面。
@@ -239,11 +254,20 @@ extension NowPlayingView {
     /// (至少 72,且躲开安全区),顶上给胶囊、下面给浮着的控制条让出位置。
     static func wideLyricsInsets(width: CGFloat, safeInsets: EdgeInsets, topSafeArea: CGFloat, expanded: Bool) -> EdgeInsets {
         guard expanded else {
-            return EdgeInsets(top: topSafeArea + 21, leading: width / 2 + 1, bottom: 24, trailing: safeInsets.trailing)
+            return EdgeInsets(
+                top: topSafeArea + 21,
+                leading: width / 2 + 1,
+                bottom: max(24, safeInsets.bottom),
+                trailing: safeInsets.trailing
+            )
         }
         let side = max(72, width * 0.10)
-        return EdgeInsets(top: 56, leading: max(side, safeInsets.leading + 18),
-                          bottom: 88, trailing: max(side, safeInsets.trailing + 18))
+        return EdgeInsets(
+            top: topSafeArea + 56,
+            leading: max(side, safeInsets.leading + 18),
+            bottom: safeInsets.bottom + 88,
+            trailing: max(side, safeInsets.trailing + 18)
+        )
     }
 }
 

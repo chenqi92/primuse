@@ -100,8 +100,9 @@ struct ImmersiveWatercolorTheaterScene<Lyrics: View>: View {
             secondary: ImmersiveTheaterRGB(palette.secondary),
             pixelWidth: Int(min(max(pixels, 640), 1700)),
             amplitude: motion.amplitude,
-            // 暂停后那几秒（摘耳机、打呼）动作慢，按每秒十五帧画就够。
-            interval: isPlaying ? frameRate.minimumInterval(base: base) : 1.0 / 15,
+            // 暂停后那几秒（摘耳机、打呼）动作慢，按每秒十五帧画就够；播放中钳制至最多 60 Hz，
+            // 避免 ProMotion 120 Hz 下主线程逐帧推骨架与异步光栅化过载。
+            interval: Self.resolvedFrameInterval(frameRate: frameRate, base: base, isPlaying: isPlaying),
             running: running,
             isPlaying: isPlaying,
             elapsed: elapsed,
@@ -114,6 +115,17 @@ struct ImmersiveWatercolorTheaterScene<Lyrics: View>: View {
             pokes: pokes,
             acceptsPokes: !isResting
         )
+    }
+
+    /// 水彩小剧场的时间轴间隔上限：暂停尾声固定 15 Hz，播放中即使选择「跟随屏幕」也钳制至 60 Hz。
+    static func resolvedFrameInterval(
+        frameRate: ImmersiveFrameRateMode,
+        base: TimeInterval,
+        isPlaying: Bool
+    ) -> TimeInterval {
+        guard isPlaying else { return 1.0 / 15 }
+        let requested = frameRate.minimumInterval(base: base) ?? (1.0 / 60)
+        return max(requested, 1.0 / 60)
     }
 
     /// 歌词带：舞台给的当前句（逐字照样扫光）和淡一些的下一句；后面垫一条歪歪的水彩。
@@ -251,7 +263,7 @@ private struct ImmersiveTheaterStageLayer: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: inputs.interval, paused: !inputs.running)) { context in
             let frame = advance(to: context.date.timeIntervalSinceReferenceDate)
-            Canvas { canvas, _ in
+            Canvas(rendersAsynchronously: true) { canvas, _ in
                 ImmersiveTheaterRenderer.draw(frame, in: &canvas)
             }
         }

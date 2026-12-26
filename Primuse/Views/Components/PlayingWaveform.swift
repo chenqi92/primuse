@@ -9,6 +9,8 @@ import SwiftUI
 struct SongRowPlayingWaveform: View {
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isRenderingSceneActive) private var isRenderingSceneActive
+    @State private var isRenderingVisible = true
     /// 不传时跟着环境里的 `.tint`(主题色)。Mac 上 `Color.accentColor` 是系统强调色而不是主题色,
     /// 两端共用的地方别传它,传 `PMColor.brand` 或不传。
     var tint: Color?
@@ -18,7 +20,11 @@ struct SongRowPlayingWaveform: View {
         Image(systemName: PlaybackGlyph.nowPlaying)
             .font(font)
             .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
-            .symbolEffect(.variableColor.iterative, isActive: player.isPlaying && !reduceMotion)
+            .symbolEffect(
+                .variableColor.iterative,
+                isActive: player.isPlaying && !reduceMotion && isRenderingSceneActive && isRenderingVisible
+            )
+            .onRenderingVisibilityChange { isRenderingVisible = $0 }
             .accessibilityLabel(Text(player.isPlaying ? "now_playing" : "ambient_mixer_paused"))
     }
 }

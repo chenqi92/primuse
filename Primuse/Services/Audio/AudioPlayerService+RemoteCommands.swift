@@ -401,10 +401,20 @@ extension AudioPlayerService {
     /// 「不喜欢」正在放的这首: 记下来, 并像按下一首一样切走。已经不喜欢时再点只撤销记录,
     /// 不切歌。
     func toggleDislikeForCurrentSong() {
-        guard canDislikeCurrentSong, let songID = currentSong?.id, let library else { return }
-        let dislikes = !library.isDisliked(songID: songID)
-        library.setDisliked(songID: songID, isDisliked: dislikes)
-        guard dislikes else { return }
+        guard let song = currentSong else { return }
+        toggleDislike(for: song)
+    }
+
+    /// 针对打开菜单时快照的歌曲切换「不喜欢」；仅当它仍是当前播放曲目时才切走，避免自然切歌后误跳过下一首。
+    func toggleDislike(for song: Song) {
+        guard !isRadioPlaybackSong(song),
+              !PodcastPlaybackSong.isEpisode(song),
+              !SpokenWordStore.shared.isSpokenWord(song),
+              let library,
+              library.song(id: song.id) != nil else { return }
+        let dislikes = !library.isDisliked(songID: song.id)
+        library.setDisliked(songID: song.id, isDisliked: dislikes)
+        guard dislikes, currentSong?.id == song.id else { return }
         Task { [weak self] in await self?.next() }
     }
 

@@ -181,7 +181,7 @@ public enum NowPlayingInteractionPolicy {
     }
     public static let minimumScrubHitTargetSize: Double = 44
 
-    /// 起手点离播放头不超过半个最小点按尺寸,算按在播放头上。`touchX` 是相对进度条左端的位置。
+    /// 起手点离播放头不超过半个最小点按尺寸,算按在播放头上。`touchX` 是相对进度条起点(LTR 左端, RTL 右端)的位置。
     public static func startsOnPlayhead(
         touchX: Double, trackWidth: Double, value: TimeInterval, duration: TimeInterval
     ) -> Bool {
@@ -189,6 +189,24 @@ public enum NowPlayingInteractionPolicy {
               value.isFinite, duration.isFinite, duration > 0 else { return false }
         let playheadX = min(max(value / duration, 0), 1) * trackWidth
         return abs(touchX - playheadX) <= minimumScrubHitTargetSize / 2
+    }
+
+    /// 将屏幕全局横坐标换算成相对进度条起点(LTR 为左端, RTL 为右端)的逻辑位置。
+    public static func localTrackPosition(
+        globalX: Double, trackMinX: Double, trackMaxX: Double, isRightToLeft: Bool
+    ) -> Double {
+        isRightToLeft ? (trackMaxX - globalX) : (globalX - trackMinX)
+    }
+
+    /// 将屏幕横向拖动位移换算成沿播放方向的逻辑位移(RTL 向左为正)。
+    public static func logicalHorizontalTranslation(_ rawTranslation: Double, isRightToLeft: Bool) -> Double {
+        isRightToLeft ? -rawTranslation : rawTranslation
+    }
+
+    /// 音量百分比读屏文案的安全转换：非有限值按 0 处理，范围钳制到 0…100。
+    public static func clampedVolumePercent(_ value: Double) -> Int {
+        guard value.isFinite else { return 0 }
+        return Int((min(max(value, 0), 1) * 100).rounded())
     }
 
     /// 按住播放头拖:从起手时的时间按位移推,夹在整首以内。

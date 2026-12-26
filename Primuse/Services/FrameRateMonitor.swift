@@ -97,8 +97,10 @@ extension FrameRateMonitor {
         let maximum = Self.maximumFramesPerSecond
         let range = CAFrameRateRange(minimum: Float(min(60, maximum)), maximum: Float(maximum), preferred: Float(maximum))
         let target = FrameRateLinkTarget(monitor: self)
+        let activeAtStart = UIApplication.shared.applicationState == .active
         let link = CADisplayLink(target: target, selector: #selector(FrameRateLinkTarget.tick(_:)))
         link.preferredFrameRateRange = range
+        link.isPaused = !activeAtStart
         link.add(to: .main, forMode: .common)
         self.link = link
         self.target = target
@@ -111,24 +113,24 @@ extension FrameRateMonitor {
             updates.addAction(to: .afterCATransactionCommit) { [weak self] _, info in
                 MainActor.assumeIsolated { self?.updateCommitted(info) }
             }
-            updates.isEnabled = true
+            updates.isEnabled = activeAtStart
             updateLink = updates
         }
         usesDisplayLinkGaps = updateLink == nil
         updatesSeen = 0
-        probe = FrameRateGlassProbe(screenMaximum: maximum)
+        probe = FrameRateGlassProbe(screenMaximum: maximum, initiallyPaused: !activeAtStart)
         startedAt = CACurrentMediaTime()
         restartMeasuring()
         let center = NotificationCenter.default
         observers = [
-            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { FrameRateMonitor.shared.probe?.setPaused(true) }
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.suspendForInactiveScene() }
             },
-            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated {
-                    FrameRateMonitor.shared.probe?.setPaused(false)
-                    FrameRateMonitor.shared.restartMeasuring()
-                }
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.suspendForInactiveScene() }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resumeForActiveScene() }
             },
         ]
         plog("🎞️ frame-rate HUD on, display up to \(maximum)Hz, UI update deadlines \(updateLink == nil ? "unavailable" : "on"), on-glass probe \(probe == nil ? "unavailable" : "on")")
@@ -148,6 +150,27 @@ extension FrameRateMonitor {
         observers = []
         snapshot = .empty
         plog("🎞️ frame-rate HUD off")
+    }
+
+    func suspendForInactiveScene() {
+        link?.isPaused = true
+        updateLink?.isEnabled = false
+        probe?.setPaused(true)
+    }
+
+    func resumeForActiveScene() {
+        guard link != nil else { return }
+        probe?.setPaused(false)
+        link?.isPaused = false
+        updateLink?.isEnabled = true
+        restartMeasuring()
+    }
+
+    var isSamplingPausedForTesting: Bool {
+        let mainPaused = link?.isPaused ?? true
+        let updatePaused = !(updateLink?.isEnabled ?? false)
+        let probePaused = probe?.isDisplayLinkPausedForTesting ?? true
+        return mainPaused && updatePaused && probePaused
     }
 
     private func restartMeasuring() {
@@ -283,13 +306,20 @@ extension FrameRateMonitor {
     }
 
     private static var maximumFramesPerSecond: Int {
-        let screens = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
+        let screens = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role == .windowApplication }
+            .map(\.screen)
         return screens.map(\.maximumFramesPerSecond).max() ?? 60
     }
 
     static var activeScene: UIWindowScene? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role == .windowApplication }
+        return scenes.first { $0.activationState == .foregroundActive && $0.keyWindow != nil }
+            ?? scenes.first { $0.activationState == .foregroundActive }
+            ?? scenes.first
     }
 }
 
@@ -320,16 +350,45 @@ final class MacHitchLogMonitor: NSObject {
     private var frames = 0
     private var hitches = 0
     private var longest: CFTimeInterval = 0
+    private var observers: [NSObjectProtocol] = []
 
     func startIfRequested() {
         guard link == nil, UserDefaults.standard.bool(forKey: "primuse.diagnostics.hitchLog") else { return }
+        installObserversIfNeeded()
         attachDisplayLink(retries: 8)
+    }
+
+    private func installObserversIfNeeded() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let pauseNames: [Notification.Name] = [NSApplication.didResignActiveNotification, NSApplication.didHideNotification]
+        let resumeNames: [Notification.Name] = [NSApplication.didBecomeActiveNotification, NSApplication.didUnhideNotification]
+        observers = pauseNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { MacHitchLogMonitor.shared.setPaused(true) }
+            }
+        } + resumeNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { MacHitchLogMonitor.shared.setPaused(false) }
+            }
+        }
+    }
+
+    private func setPaused(_ paused: Bool) {
+        link?.isPaused = paused
+        let now = CACurrentMediaTime()
+        last = now
+        windowStart = now
+        frames = 0
+        hitches = 0
+        longest = 0
     }
 
     private func attachDisplayLink(retries: Int) {
         guard link == nil else { return }
         let screen = NSApplication.shared.windows.first?.screen ?? NSScreen.main ?? NSScreen.screens.first
         if let dl = screen?.displayLink(target: self, selector: #selector(tick(_:))) {
+            dl.isPaused = !NSApplication.shared.isActive
             dl.add(to: .main, forMode: .common)
             link = dl
             let now = CACurrentMediaTime()

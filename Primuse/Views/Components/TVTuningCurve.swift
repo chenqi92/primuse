@@ -51,6 +51,7 @@ struct TVTuningCurve: View {
                 canvas
                 #endif
             }
+            .environment(\.layoutDirection, .leftToRight)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(PMString("ext.tv.tune.response")))
             .accessibilityValue(Text(verbatim: ticks.map { hz in
@@ -119,9 +120,11 @@ struct TVTuningCurve: View {
 
     #if os(iOS)
     @State private var initialGain = 0.0
+    @State private var initialLimit = 12.0
     private func drag(plot: CGRect, limit: Double, update: @escaping (Int, Double, Double) -> Void) -> some Gesture {
         DragGesture(minimumDistance: 3).onChanged { event in
             if dragging == nil {
+                initialLimit = limit
                 if profile.usesPEQ {
                     let x0 = event.startLocation.x
                     let nearest = profile.filters.indices.filter { (20...upper).contains(profile.filters[$0].frequency) }.min {
@@ -138,7 +141,7 @@ struct TVTuningCurve: View {
             }
             guard let i = dragging, profile.filters.indices.contains(i) else { return }
             let position = min(1, max(0, (event.location.x - plot.minX) / plot.width))
-            let gain = initialGain - event.translation.height * limit * 2 / plot.height
+            let gain = initialGain - event.translation.height * initialLimit * 2 / plot.height
             let hz = min(upper, (20 * pow(upper / 20, position)).rounded())
             update(i, hz, min(12, max(-12, (gain * 10).rounded() / 10)))
         }.onEnded { _ in dragging = nil }

@@ -45,6 +45,22 @@ struct ImmersiveControlsStateTests {
         #expect(!ImmersiveControlsState.presented.showsUnlockControl(keepingVisibleForAccessibility: true))
     }
 
+    @Test("Enabling VoiceOver after auto-hide restores unlocked primary controls")
+    func accessibilityRevealRestoresAutoHiddenUnlockedControls() {
+        let autoHidden = ImmersiveControlsState.presented.applying(.autoHide)
+        #expect(!autoHidden.isVisible)
+        #expect(!autoHidden.isLocked)
+
+        let restored = autoHidden.revealingForAccessibility()
+        #expect(restored == .presented)
+        #expect(restored.showsPrimaryControls)
+
+        // Locked surface stays locked; its unlock button is already kept visible by VoiceOver.
+        let locked = ImmersiveControlsState.presented.applying(.lock)
+        #expect(locked.revealingForAccessibility() == locked)
+        #expect(ImmersiveControlsState.presented.revealingForAccessibility() == .presented)
+    }
+
     @Test("Auto hide preserves the lock and dismiss resets it")
     func automaticHideAndDismiss() {
         let locked = ImmersiveControlsState.presented

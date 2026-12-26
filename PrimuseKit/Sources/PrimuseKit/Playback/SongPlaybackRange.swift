@@ -86,15 +86,28 @@ public enum SongPlaybackRangePolicy {
         songDuration: TimeInterval
     ) -> SongPlaybackRange {
         let duration = songDuration.isFinite ? max(0, songDuration) : 0
-        let target = value.isFinite ? value : 0
+        return moving(edge, of: range, to: value, in: 0...duration)
+    }
+
+    /// Moves one edge to `value`, keeping both inside `bounds` and at least
+    /// `minimumLength` apart. The moved edge gives way, never the other one.
+    public static func moving(
+        _ edge: Edge,
+        of range: SongPlaybackRange,
+        to value: TimeInterval,
+        in bounds: ClosedRange<TimeInterval>
+    ) -> SongPlaybackRange {
+        let lowerLimit = bounds.lowerBound.isFinite ? max(0, bounds.lowerBound) : 0
+        let upperLimit = bounds.upperBound.isFinite ? max(lowerLimit, bounds.upperBound) : lowerLimit
+        let target = value.isFinite ? value : lowerLimit
         var result = range
         switch edge {
         case .start:
-            let upper = max(0, min(range.end, duration) - minimumLength)
-            result.start = min(max(0, target), upper)
+            let upper = max(lowerLimit, min(range.end, upperLimit) - minimumLength)
+            result.start = min(max(lowerLimit, target), upper)
         case .end:
-            let lower = min(duration, max(0, range.start) + minimumLength)
-            result.end = max(min(duration, target), lower)
+            let lower = min(upperLimit, max(lowerLimit, range.start) + minimumLength)
+            result.end = max(min(upperLimit, target), lower)
         }
         return result
     }

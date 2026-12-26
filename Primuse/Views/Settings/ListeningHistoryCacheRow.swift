@@ -163,21 +163,28 @@ private struct StorageRemovalRow<Revision: Equatable>: View {
     let usage: @MainActor () async throws -> StorageUsage
     let remove: @MainActor () async throws -> Void
     @State private var measured: StorageUsage?
+    @State private var isMeasuring = false
     @State private var isClearing = false
     @State private var confirmsClear = false
     @State private var failed = false
     @State private var request = 0
+    @State private var retryNonce = 0
+
+    private struct MeasureKey: Equatable {
+        let revision: Revision
+        let retryNonce: Int
+    }
 
     private var size: String {
-        if isClearing { return "…" }
+        if isClearing || isMeasuring { return "…" }
         if failed { return String(localized: "failed") }
         return measured?.label ?? "…"
     }
 
     var body: some View {
         row
-            .disabled(isClearing || (!failed && measured?.canRemove != true))
-            .task(id: revision) {
+            .disabled(isClearing || isMeasuring || (!failed && measured?.canRemove != true))
+            .task(id: MeasureKey(revision: revision, retryNonce: retryNonce)) {
                 if !isClearing { await measure() }
             }
             .alert(title, isPresented: $confirmsClear) {
@@ -221,7 +228,7 @@ private struct StorageRemovalRow<Revision: Equatable>: View {
 
     #if !os(tvOS)
     @ViewBuilder private var sizeLabel: some View {
-        if isClearing {
+        if isClearing || isMeasuring {
             ProgressView().controlSize(.small)
         } else {
             Text(verbatim: size).foregroundStyle(.secondary).monospacedDigit()
@@ -230,8 +237,9 @@ private struct StorageRemovalRow<Revision: Equatable>: View {
     #endif
 
     private func selected() {
+        guard !isClearing, !isMeasuring else { return }
         if failed {
-            Task { await measure() }
+            retryNonce &+= 1
         } else {
             confirmsClear = true
         }
@@ -240,11 +248,18 @@ private struct StorageRemovalRow<Revision: Equatable>: View {
     private func measure() async {
         request &+= 1
         let current = request
+        isMeasuring = true
+        failed = false
+        defer {
+            if current == request { isMeasuring = false }
+        }
         do {
             let total = try await usage()
             guard current == request, !Task.isCancelled else { return }
             measured = total
             failed = false
+        } catch is CancellationError {
+            return
         } catch {
             guard current == request, !Task.isCancelled else { return }
             failed = true

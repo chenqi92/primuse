@@ -20,9 +20,14 @@ extension AudioPlayerService {
 
     /// 喜欢或取消正在放的这一集(播客自己的喜欢,不进「我喜欢」歌单)。锁屏上的心跟着变。
     func toggleLikeForCurrentPodcastEpisode() {
-        guard let song = currentSong, PodcastPlaybackSong.isEpisode(song) else { return }
+        guard let song = currentSong else { return }
+        toggleLike(forPodcastEpisode: song)
+    }
+
+    func toggleLike(forPodcastEpisode song: Song) {
+        guard PodcastPlaybackSong.isEpisode(song) else { return }
         PodcastStore.shared.toggleLiked(episodeID: song.id)
-        republishNowPlayingSurfaces()
+        if currentSong?.id == song.id { republishNowPlayingSurfaces() }
     }
 
     // MARK: - Starting
@@ -306,9 +311,19 @@ extension AudioPlayerService {
     ///
     /// 记位置会把听完的单集重新打开,所以先让这一集最后记一次(换集或暂停时),再标听完。
     func markCurrentPodcastEpisodePlayed() {
-        guard let song = currentSong, PodcastPlaybackSong.isEpisode(song),
+        guard let song = currentSong else { return }
+        markPodcastEpisodePlayed(for: song)
+    }
+
+    /// 针对打开菜单时快照的播客单集标为已播放；若已自动切集，只标记旧单集而不误跳过新单集。
+    func markPodcastEpisodePlayed(for song: Song) {
+        guard PodcastPlaybackSong.isEpisode(song),
               let found = PodcastStore.shared.episode(id: song.id) else { return }
         let store = PodcastStore.shared
+        guard currentSong?.id == song.id else {
+            store.setPlayed(true, episode: found.episode)
+            return
+        }
         if hasNextBookItem {
             // 换集时起播会先给上一集记一次位置,那会把刚标的「听完」又打开。
             PodcastPlaybackState.shared.positionSaveSuppressedEpisodeID = song.id

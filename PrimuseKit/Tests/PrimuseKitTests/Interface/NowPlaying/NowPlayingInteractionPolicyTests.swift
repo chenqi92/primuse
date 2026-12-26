@@ -290,6 +290,43 @@ struct NowPlayingInteractionPolicyTests {
             incrementing: false
         ) == 0)
     }
+
+    @Test func rtlTrackCoordinatesAndTranslationAdvanceWhenDraggingLeft() {
+        // Track spans physical X = 20...220 (width 200). In RTL, 0:00 sits at maxX (220) and 100% at minX (20).
+        let rightEdgeLocal = NowPlayingInteractionPolicy.localTrackPosition(
+            globalX: 220, trackMinX: 20, trackMaxX: 220, isRightToLeft: true
+        )
+        #expect(rightEdgeLocal == 0)
+        #expect(NowPlayingInteractionPolicy.startsOnPlayhead(
+            touchX: rightEdgeLocal, trackWidth: 200, value: 0, duration: 200
+        ))
+
+        let logicalLeftDrag = NowPlayingInteractionPolicy.logicalHorizontalTranslation(-50, isRightToLeft: true)
+        #expect(logicalLeftDrag == 50)
+
+        var session = ProgressScrubSession(interactionID: "rtl-track", startsAtLeadingEdge: true, playheadAnchor: 0)
+        session.update(
+            horizontalTranslation: logicalLeftDrag,
+            verticalTranslation: 1,
+            location: NowPlayingInteractionPolicy.localTrackPosition(
+                globalX: 170, trackMinX: 20, trackMaxX: 220, isRightToLeft: true
+            ),
+            trackWidth: 200,
+            duration: 200
+        )
+        #expect(session.preview == 50)
+    }
+
+    @Test func volumePercentClampsOutOfRangeAndNonFiniteValues() {
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(0) == 0)
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(0.5) == 50)
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(1) == 100)
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(-0.4) == 0)
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(2.5) == 100)
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(.nan) == 0)
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(.infinity) == 0)
+        #expect(NowPlayingInteractionPolicy.clampedVolumePercent(-.infinity) == 0)
+    }
 }
 
 struct SliderScrubFeedbackPolicyTests {

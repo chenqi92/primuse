@@ -55,6 +55,21 @@ import Testing
         #expect(SongPlaybackRangePolicy.moving(.end, of: range, to: 90, songDuration: 240).isEnabled)
     }
 
+    @Test func movingWithinPlayableBoundsRespectsNonZeroLowerBound() {
+        let bounds: ClosedRange<TimeInterval> = 30...180
+        let range = SongPlaybackRange(start: 40, end: 120, isEnabled: true)
+        let clampedStart = SongPlaybackRangePolicy.moving(.start, of: range, to: 10, in: bounds)
+        #expect(clampedStart.start == 30)
+        #expect(clampedStart.end == 120)
+
+        let clampedEnd = SongPlaybackRangePolicy.moving(.end, of: range, to: 220, in: bounds)
+        #expect(clampedEnd.start == 40)
+        #expect(clampedEnd.end == 180)
+
+        let tightStart = SongPlaybackRangePolicy.moving(.start, of: range, to: 119.5, in: bounds)
+        #expect(tightStart.start == 120 - SongPlaybackRangePolicy.minimumLength)
+    }
+
     @Test func seeksAndRestartsStayInsideTheRange() {
         let applied = AppliedSongPlaybackRange(start: 30, end: 165, songDuration: 240)
         #expect(SongPlaybackRangePolicy.clampedSeekTarget(0, in: applied) == 30)

@@ -10,11 +10,15 @@ final class FrameRateGlassProbe: NSObject, @unchecked Sendable {
     let view: UIView
     private let layer: CAMetalLayer
     private let queue: MTLCommandQueue
+    /// 同步后台暂停屏障与探针线程的 Metal 提交：锁序恒为 `renderLock` 在 `lock` 之外。
+    private let renderLock = NSLock()
     private let lock = NSLock()
     private var cadence = OnGlassCadence()
     private var pending: [FrameDeliveryLedger.Event] = []
     private var paused = false
     private var needsReset = false
+    private var displayLink: CADisplayLink?
+    private var runLoop: CFRunLoop?
     #if DEBUG
     private var debugStats = (reported: 0, dropped: 0, ownSkips: 0, minLatency: Double.infinity, maxLatency: 0.0, gaps: [Int: Int]())
     private var debugLastPresented = 0.0
@@ -24,7 +28,7 @@ final class FrameRateGlassProbe: NSObject, @unchecked Sendable {
     private var lastTickWaitedForDrawable = false
 
     @MainActor
-    init?(screenMaximum: Int) {
+    init?(screenMaximum: Int, initiallyPaused: Bool = false) {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         let view = FrameRateProbeView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
         guard let layer = view.layer as? CAMetalLayer else { return nil }
@@ -40,6 +44,7 @@ final class FrameRateGlassProbe: NSObject, @unchecked Sendable {
         self.view = view
         self.layer = layer
         self.queue = queue
+        self.paused = initiallyPaused
         super.init()
         start(screenMaximum: screenMaximum)
     }
@@ -47,12 +52,24 @@ final class FrameRateGlassProbe: NSObject, @unchecked Sendable {
     private func start(screenMaximum: Int) {
         let target = Target(self)
         let rate = Float(max(screenMaximum, 60))
-        let thread = Thread {
+        let thread = Thread { [weak self] in
+            let currentLoop = CFRunLoopGetCurrent()
             let link = CADisplayLink(target: target, selector: #selector(Target.tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+            let isInitiallyPaused: Bool = self?.lock.withLock {
+                self?.displayLink = link
+                self?.runLoop = currentLoop
+                return self?.paused ?? true
+            } ?? true
+            link.isPaused = isInitiallyPaused
             link.add(to: .current, forMode: .default)
             while !Thread.current.isCancelled {
-                autoreleasepool { _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.25)) }
+                let wait: TimeInterval = self?.lock.withLock { (self?.paused ?? true) ? 60.0 : 0.25 } ?? 0.25
+                autoreleasepool { _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: wait)) }
+            }
+            self?.lock.withLock {
+                if self?.displayLink === link { self?.displayLink = nil }
+                if self?.runLoop === currentLoop { self?.runLoop = nil }
             }
             link.invalidate()
         }
@@ -63,15 +80,40 @@ final class FrameRateGlassProbe: NSObject, @unchecked Sendable {
     }
 
     func stop() {
+        let loop: CFRunLoop? = renderLock.withLock {
+            lock.withLock {
+                self.paused = true
+                self.displayLink?.isPaused = true
+                return self.runLoop
+            }
+        }
         thread?.cancel()
+        if let loop { CFRunLoopStop(loop) }
         thread = nil
     }
 
     func setPaused(_ paused: Bool) {
-        lock.withLock {
-            self.paused = paused
-            if !paused { needsReset = true }
+        if paused {
+            // 同步等待探针线程上已在执行中的 Metal 提交结束，再返回给退后台路径。
+            renderLock.withLock {
+                lock.withLock {
+                    self.paused = true
+                    self.displayLink?.isPaused = true
+                }
+            }
+        } else {
+            let loop: CFRunLoop? = lock.withLock {
+                self.paused = false
+                self.needsReset = true
+                self.displayLink?.isPaused = false
+                return self.runLoop
+            }
+            if let loop { CFRunLoopStop(loop) }
         }
+    }
+
+    var isDisplayLinkPausedForTesting: Bool {
+        lock.withLock { displayLink?.isPaused ?? paused }
     }
 
     func drain() -> (events: [FrameDeliveryLedger.Event], reported: Int, unreported: Int) {
@@ -84,8 +126,13 @@ final class FrameRateGlassProbe: NSObject, @unchecked Sendable {
     fileprivate func tick(_ link: CADisplayLink) {
         let interval = link.targetTimestamp - link.timestamp
         guard interval > 0.001, interval < 0.25 else { return }
+        renderLock.lock()
+        defer { renderLock.unlock() }
         let reset: Bool? = lock.withLock {
-            guard !paused else { return nil }
+            guard !paused else {
+                link.isPaused = true
+                return nil
+            }
             defer { needsReset = false }
             return needsReset
         }

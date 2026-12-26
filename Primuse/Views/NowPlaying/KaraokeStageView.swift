@@ -58,15 +58,8 @@ struct KaraokeStageView: View {
                 Color.clear
             }
         }
-        .onAppear {
-            guard session == nil else { return }
-            let created = KaraokeSession(player: player)
-            session = created
-            created.start()
-        }
-        .onDisappear {
-            session?.stop()
-        }
+        .onAppear { Self.activateSession(&session, player: player) }
+        .onDisappear { Self.deactivateSession(&session) }
         #if os(macOS)
         // 这套尺寸是给弹窗定的;叠在沉浸页上时铺满宿主给的那块。
         .frame(
@@ -85,6 +78,11 @@ struct KaraokeStageView: View {
             stage.preferredColorScheme(.dark)
         }
     }
+
+    static func activateSession(_ session: inout KaraokeSession?, player: AudioPlayerService) {
+        let active = session ?? KaraokeSession(player: player); session = active; active.start()
+    }
+    static func deactivateSession(_ session: inout KaraokeSession?) { session?.stop(); session = nil }
 }
 
 /// 与播放页沉浸歌词同一套视觉：封面取色的氛围底、深色玻璃圆钮、白色歌词扫光。
