@@ -22,7 +22,6 @@ Primuse/Views/Library/SmartPlaylistEditorView.swift	toolbar	1
 Primuse/Views/Library/SongListView.swift	toolbar	1
 Primuse/Views/Library/TagEditorView.swift	navigationTitle	1
 Primuse/Views/Library/TagEditorView.swift	toolbar	1
-Primuse/Views/Mac/MacSourcesView.swift	toolbar	3
 Primuse/Views/NowPlaying/NowPlayingView.swift	navigationTitle	2
 Primuse/Views/NowPlaying/NowPlayingView.swift	toolbar	2
 Primuse/Views/NowPlaying/QueueView.swift	navigationTitle	1

@@ -51,6 +51,7 @@ struct PodcastShowDetailView: View {
             pageBody(loadedShow: loadedShow)
             #endif
         }
+        // 挂在整页上:还在读、读不出来的时候也要退得掉。
         .podcastPushedPageChrome(onBack: onMacInlineBack)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

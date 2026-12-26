@@ -22,6 +22,8 @@ enum RadioBatchImportEntry: String, CaseIterable, Identifiable {
     }
 }
 
+/// 这一批电台归到哪里。`manifestGroups` 是清单自带的 `group-title` / `#EXTGRP:`:一份几百条的清单,
+/// 它自己的分组比任何事后整理都准。
 enum RadioBatchImportDestination: Hashable {
     case ungrouped, manifestGroups, folder(String)
 }
@@ -43,6 +45,8 @@ final class RadioBatchImportModel {
     var playlistURLString = ""
     var isFetchingPlaylist = false
     var insecurePlaylistHost: String?
+    /// 当前结果表是从哪个清单地址取回的。只有「清单链接」这条路有它:粘贴和文件没有可以回头再取的地址,
+    /// 也就没法订阅。
     var fetchedPlaylistURL: String?
     var subscribesToList = false
     var showingManagedSubscription = false
@@ -74,23 +78,27 @@ extension RadioBatchImportModel {
 
     var subscriptionListURL: String? { entry == .url ? fetchedPlaylistURL : nil }
 
+    /// 这个地址已经订阅过了。
     var existingSubscription: RadioSubscription? {
         subscriptionListURL
             .flatMap(RadioSubscriptionIdentity.subscriptionID(listURL:))
             .flatMap { RadioSubscriptionsStore.shared.subscription(id: $0) }
     }
 
+    /// 清单里唯一有效条目的数量,订阅上限按它算。
     var uniqueValidEntryCount: Int {
         Set(candidates.compactMap { $0.status == .invalid ? nil : RadioImportParser.streamIdentityKey($0.urlString) }).count
     }
 
     var showsSubscriptionCard: Bool { subscriptionListURL != nil && uniqueValidEntryCount > 0 }
 
+    /// 这一次是「订阅并添加」而不是一次性导入。
     var isSubscribing: Bool {
         subscribesToList && showsSubscriptionCard && existingSubscription == nil
             && uniqueValidEntryCount <= RadioSubscriptionMergePolicy.maximumEntries
     }
 
+    /// 订阅时一个都不勾也可以:以后清单新增的照样会加进来。
     var canAdd: Bool { !selection.isEmpty || isSubscribing }
 
     var addButtonTitle: String {
@@ -131,6 +139,7 @@ extension RadioBatchImportModel {
         }
     }
 
+    /// 订阅时「重复」的条目不可勾选:它们要么已在电台库,要么是清单里的重复行。
     func isSelectable(_ candidate: RadioImportCandidate) -> Bool {
         switch candidate.status {
         case .invalid: false
@@ -147,9 +156,11 @@ extension RadioBatchImportModel {
         }
     }
 
+    /// 换入口就清空上一批结果,还在读的文件也不要了,免得它的结果落到新入口里。
     func selectEntry(_ next: RadioBatchImportEntry) {
         guard entry != next else { return }
         pasteDebounceTask?.cancel(); pasteDebounceTask = nil
+        fileLoadTask?.cancel(); fileLoadTask = nil
         entry = next; candidates = []; selection = []; fetchedPlaylistURL = nil; subscribesToList = false
     }
 
@@ -215,7 +226,7 @@ extension RadioBatchImportModel {
             let decoded = try await Task.detached(priority: .userInitiated) { try Self.readDecodedPlaylistText(from: url) }.value
             guard !Task.isCancelled else { return }
             guard let text = decoded else { errorMessage = String(localized: "radio_batch_file_unreadable"); return }
-            loadImportText(text, existing: existing, sourceURL: url)
+            loadImportText(text, existing: existing)
             if candidates.isEmpty && !isFetchingPlaylist && !showsPlaylistImport && !showsPodcastImport {
                 errorMessage = String(localized: "radio_batch_file_no_entries")
             }
@@ -226,6 +237,8 @@ extension RadioBatchImportModel {
         }
     }
 
+    /// 歌单、播客清单转到各自的页面去导入。`sourceURL` 只在内容是从这个网址取回来时给:播客那一页拿网址
+    /// 就能重新取;选中的本机文件没有网址可给,转过去的是文件里的文字。
     @discardableResult
     func routeOtherMedia(_ text: String, sourceURL: URL? = nil) -> Bool {
         switch MediaImportText.destination(for: text) {
@@ -247,8 +260,8 @@ extension RadioBatchImportModel {
         applyCandidates(RadioImportParser.parse(text, existing: existing))
     }
 
-    func loadImportText(_ text: String, existing: [RadioStation], sourceURL: URL? = nil) {
-        if routeOtherMedia(text, sourceURL: sourceURL) { return }
+    func loadImportText(_ text: String, existing: [RadioStation]) {
+        if routeOtherMedia(text) { return }
         guard RadioImportParser.containsPlaylistLinks(text) else {
             reparse(text, existing: existing)
             return
@@ -265,6 +278,7 @@ extension RadioBatchImportModel {
     func applyCandidates(_ next: [RadioImportCandidate]) {
         candidates = next
         selection = Set(next.filter(\.isPlayable).map(\.id))
+        // 清单自带分组时默认就按它分;换了一批没有分组的清单再退回不分组,免得标签停在一个空选项上。
         let hasGroups = next.contains { $0.groupTitle != nil }
         switch destination {
         case .ungrouped where hasGroups:
@@ -316,6 +330,7 @@ extension RadioBatchImportModel {
             } catch is CancellationError {
                 return
             } catch let error as TrustedHTTPTransportError {
+                // 明文 http 的清单地址跟电台流一样,得先问过用户再连。
                 guard case .permissionRequired(let host) = error else {
                     self.errorMessage = error.localizedDescription
                     return
@@ -327,6 +342,8 @@ extension RadioBatchImportModel {
         }
     }
 
+    /// 订阅并添加。首轮合并直接用已经取回的这批候选,不再下载一遍;用户没勾的可用条目记成排除,
+    /// 以后清单更新也不会加进来。选了某个文件夹时只放这一批,以后新加入的按订阅设置走。
     func commitSubscription(store: RadioStationsStore) -> [RadioStation]? {
         guard !isAdding, let listURL = subscriptionListURL else { return nil }
         isAdding = true
@@ -374,6 +391,7 @@ extension RadioBatchImportModel {
             store.upsert(station)
             added.append(station)
         }
+        // 清单分组也记进文件夹清单,这样即使用户随后把里面的台都移走,文件夹本身还在。
         for name in Set(added.compactMap(\.folderName)) { store.createFolder(name) }
         return added
     }

@@ -95,15 +95,15 @@ final class MacRadioPodcastAndYearlyReportTests: XCTestCase {
         model.schedulePastedTextParse(model.pastedText, existing: [], debounce: .milliseconds(80))
         model.pastedText = """
         #EXTM3U
-        #EXTINF:-1 group-title="Ambient",Drone Zone
-        https://ice5.somafm.com/dronezone-128-mp3
+        #EXTINF:-1 group-title="Ambient",Harbour Radio
+        https://stream.example.com/harbour.mp3
         """
         model.schedulePastedTextParse(model.pastedText, existing: [], debounce: .milliseconds(40))
         XCTAssertTrue(model.candidates.isEmpty, "Debounced parse must not synchronously populate on keystroke")
 
         try await Task.sleep(for: .milliseconds(110))
         XCTAssertEqual(model.candidates.count, 1)
-        XCTAssertEqual(model.candidates.first?.name, "Drone Zone")
+        XCTAssertEqual(model.candidates.first?.name, "Harbour Radio")
         XCTAssertEqual(model.destination, .manifestGroups)
         XCTAssertEqual(model.manifestGroups, ["Ambient"])
 
@@ -111,10 +111,10 @@ final class MacRadioPodcastAndYearlyReportTests: XCTestCase {
         let m3uFile = directory.appendingPathComponent("stations.m3u8")
         let fileContent = """
         #EXTM3U
-        #EXTINF:-1,Groove Salad
-        https://ice5.somafm.com/groovesalad-128-mp3
-        #EXTINF:-1,Groove Salad Mirror
-        https://ice5.somafm.com/groovesalad-128-mp3
+        #EXTINF:-1,Paper Boats Radio
+        https://stream.example.com/paper-boats.mp3
+        #EXTINF:-1,Paper Boats Radio Mirror
+        https://stream.example.com/paper-boats.mp3
         """
         try Data(fileContent.utf8).write(to: m3uFile)
         model.selectEntry(.file)
@@ -127,12 +127,12 @@ final class MacRadioPodcastAndYearlyReportTests: XCTestCase {
     // MARK: - Radio case-insensitive folder matching & off-main OPML parsing
 
     func testMacRadioStationsCaseInsensitiveFolderMatchAndOffMainOPMLRead() async throws {
-        let s1 = RadioStation(name: "Blue Note FM", streamURL: "https://example.com/1.mp3", folderName: "Jazz")
-        let s2 = RadioStation(name: "Midnight Bebop", streamURL: "https://example.com/2.mp3", folderName: "jazz")
-        let s3 = RadioStation(name: "Ambient Lab", streamURL: "https://example.com/3.mp3", folderName: "Ambient")
+        let s1 = RadioStation(name: "Harbour Radio", streamURL: "https://example.com/1.mp3", folderName: "Jazz")
+        let s2 = RadioStation(name: "Night Ferry FM", streamURL: "https://example.com/2.mp3", folderName: "jazz")
+        let s3 = RadioStation(name: "Quiet Pier", streamURL: "https://example.com/3.mp3", folderName: "Ambient")
 
         let matched = MacRadioStationsView.stationsInFolder(named: "JAZZ", within: [s1, s2, s3])
-        XCTAssertEqual(matched.map(\.name), ["Blue Note FM", "Midnight Bebop"])
+        XCTAssertEqual(matched.map(\.name), ["Harbour Radio", "Night Ferry FM"])
 
         let directory = makeTempDirectory(prefix: "PodcastOPMLOffMain")
         let validOPML = directory.appendingPathComponent("subs.opml")
