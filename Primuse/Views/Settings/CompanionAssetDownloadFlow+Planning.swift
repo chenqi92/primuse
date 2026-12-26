@@ -125,20 +125,6 @@ extension CompanionAssetDownloadFlow {
         }
     }
 
-    /// 离开存储管理页时停掉未完成的统计和待切换的确认框，但不影响已经启动的后台下载。
-    func cancelPlanningIfNeeded() {
-        if let planningTask {
-            planningTask.cancel()
-            self.planningTask = nil
-        }
-        promptTransitionTask?.cancel()
-        promptTransitionTask = nil
-        if promptStage != .none || plan != nil {
-            promptStage = .none
-            plan = nil
-        }
-    }
-
     func statusText(for manager: SourceManager) -> String? {
         if isPlanning { return String(localized: "companion_assets_checking") }
         if manager.companionAssetProgress?.cancelled == true { return String(localized: "local_import_progress_cancelling") }

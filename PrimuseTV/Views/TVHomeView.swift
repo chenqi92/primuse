@@ -761,7 +761,7 @@ struct TVHomeView: View {
     }
 
     private var recommendationRefreshKey: String? {
-        guard isRecommendationClockActive, showsRecommendations, intelligence.shouldShowRemoteRecommendations,
+        guard showsRecommendations, intelligence.shouldShowRemoteRecommendations,
               !recommendationCandidates.isEmpty else { return nil }
         return [
             recommendationSceneRawValue,

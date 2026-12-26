@@ -2527,9 +2527,9 @@ final class TVDeviceRegressionTests: XCTestCase {
         let revision = store.recommendationRevision
         XCTAssertEqual(store.smartPlaylists.first?.count, 0)
         PlayHistoryStore.shared.record(song: song, startedAt: Date(), listenedSec: 35)
-        for _ in 0..<1_000 {
+        for _ in 0..<250 {  // 匹配在后台查库,按时间等
             if store.smartPlaylists.first?.count == 1 { break }
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(store.smartPlaylists.first?.count, 1)
         XCTAssertEqual(store.recommendationRevision, revision)

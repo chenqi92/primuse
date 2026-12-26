@@ -133,7 +133,7 @@ final class ShellSettingsSourcesRadioTests: XCTestCase {
         XCTAssertNil(flow.plan)
     }
 
-    func testCompanionAssetFlowCancelPlanningIfNeededClearsAwaitingTransition() async throws {
+    func testCancellingTheCompanionAssetFlowClearsAwaitingTransition() async throws {
         let flow = CompanionAssetDownloadFlow()
         flow.promptTransitionDelay = .milliseconds(100)
         flow.isExpensiveNetwork = { true }
@@ -150,7 +150,7 @@ final class ShellSettingsSourcesRadioTests: XCTestCase {
         flow.keepLimitAndContinue()
         XCTAssertEqual(flow.promptStage, .awaitingCellular)
 
-        flow.cancelPlanningIfNeeded()
+        flow.cancel()
         XCTAssertEqual(flow.promptStage, .none)
         XCTAssertNil(flow.plan)
 

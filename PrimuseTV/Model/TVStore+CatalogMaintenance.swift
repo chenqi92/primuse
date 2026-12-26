@@ -145,7 +145,7 @@ extension TVStore {
             return true
         }
         // Single-folder/incremental rescans against a transiently empty listing require
-        // confirmation before wiping all tracks in that folder (parity with 3a28171a3).
+        // confirmation before wiping all tracks in that folder.
         let emptyScopedFolderFloor = 4
         let authority: CatalogDeletionAuthority =
             (folders != nil && listed.isEmpty && count >= emptyScopedFolderFloor)

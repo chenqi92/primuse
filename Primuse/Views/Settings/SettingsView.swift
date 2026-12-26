@@ -2569,8 +2569,11 @@ private struct AppleTVPushRow: View {
             }
         }
         .onDisappear {
-            clearResultTask?.cancel()
-            clearResultTask = nil
+            // 计时停了,结果也一起收起来,回来时不留着上一次的「已推送」。
+            guard let clearResultTask else { return }
+            clearResultTask.cancel()
+            self.clearResultTask = nil
+            result = nil
         }
     }
 
@@ -3088,7 +3091,6 @@ struct StorageManagementView: View {
         .onDisappear {
             refreshSizesTask?.cancel()
             refreshSizesTask = nil
-            companionAssetFlow.cancelPlanningIfNeeded()
         }
         .pmToastHost(cacheActionToasts)
     }
@@ -3331,62 +3333,57 @@ struct StorageManagementView: View {
         .padding(.leading, 24)
     }
 
-    private func scheduleRefreshSizes() {
-        _ = startOrderedRefreshSizes()
-    }
-
+    /// 新的一次刷新取代还没量完的那一次。
     @discardableResult
-    private func startOrderedRefreshSizes() -> Task<Void, Never> {
+    private func scheduleRefreshSizes() -> Task<Void, Never> {
         refreshSizesTask?.cancel()
         let generation = refreshSizesGate.begin()
-        let task = Task {
-            await performRefreshSizes(generation: generation)
-        }
+        let task = Task { await performRefreshSizes(generation: generation) }
         refreshSizesTask = task
         return task
     }
 
-    private func refreshSizes() async {
-        let task = startOrderedRefreshSizes()
-        await task.value
-    }
+    private func refreshSizes() async { await scheduleRefreshSizes().value }
 
     private func performRefreshSizes(generation: UInt64) async {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
+        // 量完一项就写那一行,不等最慢的那一项;被新的一次刷新取代以后,后面的都不写。
+        var isCurrent: Bool { !Task.isCancelled && refreshSizesGate.isCurrent(generation) }
 
         let audio = await sourceManager.audioCacheSizeAsync()
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
         let breakdown = await sourceManager.audioCacheBreakdown()
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-        let offline = await sourceManager.catalogOfflineDownloadItems(sourceID: nil) ?? []
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-        let images = (try? await ImageCache.shared.diskCacheSize()) ?? 0
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-        let metadata = await MetadataAssetStore.shared.cacheSize()
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-        let motionCoverBytes = await MotionCoverStore.diskUsage()
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-        let sourceFiles = await sourceManager.sourceFileCacheUsage()
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-        let musicVideos = await sourceManager.musicVideoCacheSize()
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-        let quarantined = await sourceManager.quarantinedAudioCacheSize()
-        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
-
+        guard isCurrent else { return }
         audioBreakdown = breakdown
         // 离线下载在缓存目录里也有入口, 单独列在下面, 这里只算普通缓存。
         audioCacheSize = formatter.string(fromByteCount: max(0, audio - breakdown.pinnedBytes))
+
+        let offline = await sourceManager.catalogOfflineDownloadItems(sourceID: nil) ?? []
+        guard isCurrent else { return }
         offlineDownloadsSummary = OfflineDownloadsView.summaryText(
             songCount: offline.count,
             byteCount: offline.reduce(0) { $0 + $1.byteCount }
         )
+
+        let images = (try? await ImageCache.shared.diskCacheSize()) ?? 0
+        guard isCurrent else { return }
         imageCacheSize = formatter.string(fromByteCount: images)
+        let metadata = await MetadataAssetStore.shared.cacheSize()
+        guard isCurrent else { return }
         metadataSize = formatter.string(fromByteCount: metadata)
-        motionCoverSize = formatter.string(fromByteCount: motionCoverBytes)
+        let motionCovers = await MotionCoverStore.diskUsage()
+        guard isCurrent else { return }
+        motionCoverSize = formatter.string(fromByteCount: motionCovers)
+
+        let sourceFiles = await sourceManager.sourceFileCacheUsage()
+        guard isCurrent else { return }
         sourceFileCache = sourceFiles
         sourceFileCacheSize = formatter.string(fromByteCount: sourceFiles.totalBytes)
+        let musicVideos = await sourceManager.musicVideoCacheSize()
+        guard isCurrent else { return }
         musicVideoCacheSize = formatter.string(fromByteCount: musicVideos)
+        let quarantined = await sourceManager.quarantinedAudioCacheSize()
+        guard isCurrent else { return }
         quarantinedCacheBytes = quarantined
     }
 
