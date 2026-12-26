@@ -96,22 +96,18 @@ struct MacSourcesView: View {
             SourceDiagnosticsView(source: source)
         }
         .sheet(item: $detailSource) { source in
-            NavigationStack {
+            MacSourcesModalSheet(title: Text(source.name), subtitle: Text(verbatim: hostLine(source)),
+                                 onClose: { detailSource = nil }) {
                 SourceDetailPage(source: source, actions: detailActions)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("done") { detailSource = nil }
-                        }
-                    }
             }
             .sourceOfflineDownloadPrompts(downloads)
             .frame(minWidth: 720, idealWidth: 820, minHeight: 560, idealHeight: 680)
         }
         .sheet(item: $nowPlayingSource) { source in
             MacSourceCredentialAccess(source: source) {
-                NavigationStack {
+                MacSourcesModalSheet(title: Text("server_now_playing_title"), subtitle: Text(source.name),
+                                     systemImage: "dot.radiowaves.left.and.right", onClose: { nowPlayingSource = nil }) {
                     ServerNowPlayingPage(source: currentSource(for: source))
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("done") { nowPlayingSource = nil } } }
                 }
             }
             .frame(minWidth: 520, idealWidth: 600, minHeight: 400, idealHeight: 500)
@@ -126,13 +122,9 @@ struct MacSourcesView: View {
             .frame(minWidth: 720, idealWidth: 820, minHeight: 560, idealHeight: 680)
         }
         .sheet(item: $inspectingLocalRemovalsSource) { source in
-            NavigationStack {
+            MacSourcesModalSheet(title: Text("local_removals_title"), subtitle: Text(source.name),
+                                 systemImage: "arrow.uturn.backward.circle", onClose: { inspectingLocalRemovalsSource = nil }) {
                 SourceLocalRemovalsView(source: source)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("done") { inspectingLocalRemovalsSource = nil }
-                        }
-                    }
             }
             .frame(minWidth: 560, idealWidth: 640, minHeight: 420, idealHeight: 520)
         }

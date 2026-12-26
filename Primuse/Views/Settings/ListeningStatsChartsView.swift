@@ -4,6 +4,7 @@ import Charts
 
 struct ListeningStatsChartsView: View {
     @Environment(SourcesStore.self) private var sourcesStore
+    @Environment(ServerListeningStatsService.self) private var serverStats: ServerListeningStatsService?
     @AppStorage(ArtistNameConfiguration.storageKey) private var artistNameConfigurationData: Data?
     var artistNameConfiguration: ArtistNameConfiguration {
         guard let data = artistNameConfigurationData,
@@ -12,9 +13,8 @@ struct ListeningStatsChartsView: View {
         return configuration.normalized()
     }
     @Binding var range: PlayHistoryStore.Range
-    #if os(macOS)
-    @Environment(MusicLibrary.self) private var library: MusicLibrary?
-    #else
+    @Environment(MusicLibrary.self) var library: MusicLibrary?
+    #if !os(macOS)
     @State private var activityChart: MobileActivityChart = .duration
     @Environment(\.pmHeightClass) private var heightClass
     #endif
@@ -22,7 +22,7 @@ struct ListeningStatsChartsView: View {
     @State var heatmapYear: Int?
     @State var merged = MergedListeningStatsModel()
     @State private var rankTab: RankTab = .songs
-    @State private var showClearConfirm = false
+    @State var showClearConfirm = false
 
     #if os(macOS)
     init(
@@ -61,7 +61,27 @@ struct ListeningStatsChartsView: View {
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
                 statsCalendar = ListeningCalendar.current
             }
+            .alert("stats_clear_confirm", isPresented: $showClearConfirm) {
+                Button("delete", role: .destructive) { ListeningStatsView.clearAllHistory() }
+                Button("cancel", role: .cancel) {}
+            } message: {
+                Text("stats_clear_recap_message")
+            }
             .modifier(mergedDriver)
+    }
+
+    func retryStatsLoad() {
+        merged.prepareRetry()
+        guard let library else { return }
+        Task {
+            await merged.update(
+                key: mergedKey,
+                calendar: statsCalendar,
+                sources: serverSources,
+                stats: serverStats,
+                library: library
+            )
+        }
     }
 
     @ViewBuilder
@@ -88,6 +108,10 @@ struct ListeningStatsChartsView: View {
                 } else {
                     emptySection
                 }
+            } else if merged.readFailed {
+                Section {
+                    LibraryReadFailedView { retryStatsLoad() }
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -96,12 +120,6 @@ struct ListeningStatsChartsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .alert("stats_clear_confirm", isPresented: $showClearConfirm) {
-            Button("delete", role: .destructive) { ListeningStatsView.clearAllHistory() }
-            Button("cancel", role: .cancel) {}
-        } message: {
-            Text("stats_clear_recap_message")
-        }
         #endif
     }
 
@@ -135,9 +153,12 @@ struct ListeningStatsChartsView: View {
                         macActivityCharts(timeline: snapshot.timeline)
                         macGenreCard(snapshot: snapshot)
                         macTopCards(snapshot: snapshot)
+                        macClearHistorySection
                     } else {
                         macEmptyState
                     }
+                } else if merged.readFailed {
+                    macReadFailedState
                 } else {
                     macLoadingState
                 }
@@ -181,80 +202,10 @@ struct ListeningStatsChartsView: View {
                 Text(statsRangeSubtitle(days: snapshot.dailyStats))
                     .font(.system(size: 13))
                     .foregroundStyle(PMColor.textMuted)
-            } else {
+            } else if !merged.readFailed {
                 statsSkeletonBlock(width: 220, height: 13)
             }
         }
-    }
-
-    private func statsRangeSubtitle(days: [MacDailyStat]) -> String {
-        let start = days.first?.date ?? Date()
-        let df = DateFormatter()
-        df.dateStyle = .long
-        df.timeStyle = .none
-        return String(
-            format: String(localized: "stats_range_subtitle_format"),
-            df.string(from: start),
-            days.count
-        )
-    }
-
-    private var macEmptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "chart.bar.xaxis")
-                .font(.system(size: 48))
-                .foregroundStyle(PMColor.textFaint)
-            Text("stats_empty_title")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-            Text("stats_empty_desc")
-                .font(.system(size: 12.5))
-                .foregroundStyle(PMColor.textMuted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 520)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 96)
-        .background(PMColor.card.opacity(0.60), in: .rect(cornerRadius: 12))
-    }
-
-    private var macLoadingState: some View {
-        LoadingSkeletonGroup {
-            VStack(alignment: .leading, spacing: 18) {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4),
-                    spacing: 14
-                ) {
-                    ForEach(0..<4, id: \.self) { index in
-                        VStack(alignment: .leading, spacing: 9) {
-                            statsSkeletonBlock(width: 96 + CGFloat(index * 10), height: 28)
-                            statsSkeletonBlock(width: 80, height: 11)
-                            statsSkeletonBlock(width: 118, height: 9)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(18)
-                        .background(PMColor.card.opacity(0.78), in: .rect(cornerRadius: 12))
-                    }
-                }
-
-                statsSkeletonBlock(height: 230, cornerRadius: 12)
-
-                HStack(spacing: 14) {
-                    statsSkeletonBlock(height: 210, cornerRadius: 12)
-                    statsSkeletonBlock(height: 210, cornerRadius: 12)
-                }
-            }
-        }
-    }
-
-    private func statsSkeletonBlock(
-        width: CGFloat? = nil,
-        height: CGFloat,
-        cornerRadius: CGFloat = 5
-    ) -> some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(PMColor.glassBtn)
-            .frame(width: width, height: height)
     }
 
     // MARK: 摘要四卡 (STATS-04)
@@ -603,18 +554,6 @@ struct ListeningStatsChartsView: View {
         }
     }
 
-    // MARK: Top 三栏 (STATS-03)
-
-    private func macTopCards(snapshot: StatsSnapshot) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            macTopCard(title: String(localized: "stats_top_songs"), items: snapshot.topSongs)
-            macTopCard(title: String(localized: "stats_top_artists"), items: snapshot.topArtists)
-            macTopCard(title: String(localized: "stats_top_albums"), items: snapshot.topAlbums)
-        }
-    }
-
-    private typealias MacDailyStat = ListeningActivityTimeline.Day
-
     struct MacHeatmapCell: Identifiable, Sendable {
         let date: Date
         let count: Int
@@ -672,63 +611,6 @@ struct ListeningStatsChartsView: View {
         }
         return MacHeatmapSnapshot(cells: cells, weekdaySymbols: Array(symbols[start...] + symbols[..<start]),
                                   monthLabels: monthLabels)
-    }
-
-    private func macTopCard(title: String, items: [PlayHistoryStore.RankedItem]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(PMColor.text)
-                .padding(.bottom, 10)
-            if items.isEmpty {
-                Text("stats_rank_empty")
-                    .font(.system(size: 12))
-                    .foregroundStyle(PMColor.textFaint)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                    if idx != 0 {
-                        Rectangle().fill(PMColor.divider).frame(height: 0.5)
-                    }
-                    macTopRow(rank: idx + 1, item: item)
-                        .opacity(item.artworkSong(in: library)?.isPlayable == true ? 1 : 0.5)
-                        .padding(.vertical, 5)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(PMColor.card.opacity(0.78), in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PMColor.cardBorder, lineWidth: 0.5)
-        }
-    }
-
-    private func macTopRow(rank: Int, item: PlayHistoryStore.RankedItem) -> some View {
-        HStack(spacing: 10) {
-            Text("\(rank)")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(PMColor.textFaint)
-                .frame(width: 18, alignment: .leading)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(PMColor.text)
-                    .lineLimit(1)
-                if !item.subtitle.isEmpty {
-                    Text(item.subtitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(PMColor.textFaint)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 6)
-            Text("\(item.playCount)")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(PMColor.textMuted)
-        }
     }
     #endif
 

@@ -186,11 +186,15 @@ private struct PodcastNavigationDestinations: ViewModifier {
                 isPresented: $navigation.showsOPMLImporter,
                 allowedContentTypes: PodcastOPMLFile.contentTypes
             ) { result in
-                guard case .success(let url) = result else { return }
-                importing = true
-                Task { @MainActor in
-                    navigation.importMessage = await PodcastOPMLFile.importFile(at: url)
-                    importing = false
+                switch result {
+                case .success(let url):
+                    importing = true
+                    Task { @MainActor in
+                        navigation.importMessage = await PodcastOPMLFile.importFile(at: url)
+                        importing = false
+                    }
+                case .failure(let error):
+                    navigation.importMessage = error.localizedDescription
                 }
             }
             .alert("podcast_opml_import_title", isPresented: Binding(
@@ -281,10 +285,8 @@ struct PodcastMoreMenu: View {
     private var store: PodcastStore { PodcastStore.shared }
 
     var body: some View {
-        Menu { items } label: {
-            Label("more", systemImage: systemImage)
-        }
-        .accessibilityIdentifier("podcast.more")
+        Menu { items } label: { Label("more", systemImage: systemImage) }
+            .accessibilityIdentifier("podcast.more")
     }
 
     @ViewBuilder
@@ -1774,15 +1776,17 @@ enum PodcastOPMLFile {
         [UTType(filenameExtension: "opml"), .xml, .plainText, .data].compactMap { $0 }
     }
 
+    nonisolated static func readEntries(at url: URL) throws -> [PodcastOPML.Entry] {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        return try PodcastOPML.parse(Data(contentsOf: url))
+    }
+
     /// 导入一份 OPML,返回给用户看的结果。
     @MainActor
     static func importFile(at url: URL) async -> String {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url),
-              let entries = try? PodcastOPML.parse(data), !entries.isEmpty else {
-            return String(localized: "podcast_opml_invalid")
-        }
+        let entries = await Task.detached(priority: .userInitiated) { try? readEntries(at: url) }.value
+        guard let entries, !entries.isEmpty else { return String(localized: "podcast_opml_invalid") }
         let result = await PodcastStore.shared.importOPML(entries)
         return String(format: String(localized: "podcast_opml_import_result %lld %lld"), result.added, result.failed)
     }
@@ -1811,11 +1815,7 @@ struct PodcastDebugScreen: View {
 
     var body: some View {
         NavigationStack {
-            if isReady {
-                destination
-            } else {
-                ProgressView()
-            }
+            if isReady { destination } else { ProgressView() }
         }
         .task {
             await seed()

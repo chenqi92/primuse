@@ -80,76 +80,47 @@ struct MacRadioStationsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // 进列表时给还没有台标的电台排一次自动发现，重复进入由服务自己去重。
-        .task {
-            RadioLogoDiscoveryService.shared.discoverIfNeeded(for: stations)
-        }
-        .sheet(isPresented: $showAddStation) {
-            MacRadioStationEditorView(station: nil)
-        }
+        .task { RadioLogoDiscoveryService.shared.discoverIfNeeded(for: stations) }
+        .sheet(isPresented: $showAddStation) { MacRadioStationEditorView(station: nil) }
         .sheet(item: $shareSelection) { ListeningShareExportView(selection: $0) }
         .sheet(item: $editingStation) { station in
-            // 「转为我自己的电台」之后直接接着编辑新建的那个电台。
-            MacRadioStationEditorView(station: station) { own in
-                editingStation = own
-            }
+            MacRadioStationEditorView(station: station) { editingStation = $0 }
         }
-        .sheet(isPresented: $showBatchAdd) {
-            MacRadioBatchAddView()
-        }
-        .sheet(isPresented: $showSubscriptions) {
-            RadioSubscriptionsView(startsAdding: subscriptionsStartAdding)
-        }
-        .sheet(item: $detailStation) { station in
-            RadioStationDetailView(stationID: station.id)
-        }
+        .sheet(isPresented: $showBatchAdd) { MacRadioBatchAddView() }
+        .sheet(isPresented: $showSubscriptions) { RadioSubscriptionsView(startsAdding: subscriptionsStartAdding) }
+        .sheet(item: $detailStation) { RadioStationDetailView(stationID: $0.id) }
         .confirmationDialog(
             Text("radio_manage_delete_confirm_title"),
-            isPresented: Binding(
-                get: { stationToDelete != nil },
-                set: { if !$0 { stationToDelete = nil } }
-            ),
+            isPresented: Binding(get: { stationToDelete != nil }, set: { if !$0 { stationToDelete = nil } }),
             titleVisibility: .visible,
             presenting: stationToDelete
         ) { station in
-            Button(role: .destructive) {
-                store.remove(id: station.id)
-                stationToDelete = nil
-            } label: {
-                Text("delete")
-            }
-            Button(role: .cancel) { stationToDelete = nil } label: { Text("cancel") }
+            Button("delete", role: .destructive) { store.remove(id: station.id); stationToDelete = nil }
+            Button("cancel", role: .cancel) { stationToDelete = nil }
         } message: { station in
             if station.isSubscribed {
-                Text(
-                    String(localized: "radio_manage_delete_confirm_message")
-                        + "\n" + String(localized: "radio_subscription_delete_note")
-                )
+                Text(String(localized: "radio_manage_delete_confirm_message") + "\n" + String(localized: "radio_subscription_delete_note"))
             } else {
                 Text("radio_manage_delete_confirm_message")
             }
         }
         .alert("insecure_http_warning_title", isPresented: Binding(
-            get: { pendingInsecureStation != nil },
-            set: { if !$0 { pendingInsecureStation = nil } }
+            get: { pendingInsecureStation != nil }, set: { if !$0 { pendingInsecureStation = nil } }
         )) {
             Button("cancel", role: .cancel) { pendingInsecureStation = nil }
             Button("insecure_http_continue", role: .destructive) {
-                guard let station = pendingInsecureStation,
-                      let url = station.url,
+                guard let station = pendingInsecureStation, let url = station.url,
                       let trustTarget = TrustedHTTPTransport.trustTarget(for: url) else { return }
                 SSLTrustStore.shared.allowInsecureHTTP(domain: trustTarget)
                 pendingInsecureStation = nil
                 performToggle(station)
             }
         } message: {
-            Text(String(
-                format: String(localized: "insecure_http_warning_message %@"),
-                pendingInsecureStation?.url.flatMap(TrustedHTTPTransport.trustTarget(for:)) ?? ""
-            ))
+            Text(String(format: String(localized: "insecure_http_warning_message %@"),
+                        pendingInsecureStation?.url.flatMap(TrustedHTTPTransport.trustTarget(for:)) ?? ""))
         }
         .alert(namePrompt?.title ?? "", isPresented: Binding(
-            get: { namePrompt != nil },
-            set: { if !$0 { namePrompt = nil } }
+            get: { namePrompt != nil }, set: { if !$0 { namePrompt = nil } }
         )) {
             TextField(namePrompt?.fieldTitle ?? "", text: $namePromptText)
             Button("cancel", role: .cancel) { namePrompt = nil }
@@ -157,47 +128,32 @@ struct MacRadioStationsView: View {
         }
         .confirmationDialog(
             Text("radio_folder_delete"),
-            isPresented: Binding(
-                get: { folderToDelete != nil },
-                set: { if !$0 { folderToDelete = nil } }
-            ),
+            isPresented: Binding(get: { folderToDelete != nil }, set: { if !$0 { folderToDelete = nil } }),
             titleVisibility: .visible
         ) {
-            Button(role: .destructive) {
+            Button("delete", role: .destructive) {
                 guard let name = folderToDelete else { return }
-                if case .folder(let current) = folderScope,
-                   RadioStationOrganization.isSameName(current, name) {
+                if case .folder(let current) = folderScope, RadioStationOrganization.isSameName(current, name) {
                     folderScope = .all
                 }
                 store.deleteFolder(name)
                 folderToDelete = nil
-            } label: {
-                Text("delete")
             }
-            Button(role: .cancel) { folderToDelete = nil } label: { Text("cancel") }
-        } message: {
-            Text("radio_folder_delete_message")
-        }
+            Button("cancel", role: .cancel) { folderToDelete = nil }
+        } message: { Text("radio_folder_delete_message") }
         .confirmationDialog(
             Text("radio_tag_delete"),
-            isPresented: Binding(
-                get: { tagToDelete != nil },
-                set: { if !$0 { tagToDelete = nil } }
-            ),
+            isPresented: Binding(get: { tagToDelete != nil }, set: { if !$0 { tagToDelete = nil } }),
             titleVisibility: .visible
         ) {
-            Button(role: .destructive) {
+            Button("delete", role: .destructive) {
                 guard let name = tagToDelete else { return }
-                activeTags.remove(name)
+                activeTags = activeTags.filter { !RadioStationOrganization.isSameName($0, name) }
                 store.deleteTag(name)
                 tagToDelete = nil
-            } label: {
-                Text("delete")
             }
-            Button(role: .cancel) { tagToDelete = nil } label: { Text("cancel") }
-        } message: {
-            Text("radio_tag_delete_message")
-        }
+            Button("cancel", role: .cancel) { tagToDelete = nil }
+        } message: { Text("radio_tag_delete_message") }
     }
 
     // MARK: - Action bar
@@ -240,20 +196,13 @@ struct MacRadioStationsView: View {
                     .help(ListeningShareText.string("hub"))
                     .accessibilityLabel(Text(ListeningShareText.string("hub")))
                 Menu {
-                    Button("radio_add", systemImage: "plus") {
-                        showAddStation = true
-                    }
-                    Button("radio_batch_add_title", systemImage: "square.and.arrow.down") {
-                        showBatchAdd = true
-                    }
+                    Button("radio_add", systemImage: "plus") { showAddStation = true }
+                    Button("radio_batch_add_title", systemImage: "square.and.arrow.down") { showBatchAdd = true }
                     Button("radio_subscriptions_add", systemImage: "arrow.triangle.2.circlepath") {
-                        subscriptionsStartAdding = true
-                        showSubscriptions = true
+                        subscriptionsStartAdding = true; showSubscriptions = true
                     }
                     Divider()
-                    Button("radio_folder_new", systemImage: "folder.badge.plus") {
-                        beginPrompt(.createFolder(assigning: []))
-                    }
+                    Button("radio_folder_new", systemImage: "folder.badge.plus") { beginPrompt(.createFolder(assigning: [])) }
                 } label: {
                     MacControlMenuLabel("radio_add", systemImage: "plus", style: .prominent)
                 }
@@ -428,15 +377,16 @@ struct MacRadioStationsView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 8) {
                         ForEach(tags) { tag in
+                            let selected = activeTags.contains { RadioStationOrganization.isSameName($0, tag.name) }
                             RadioFilterChip(
                                 title: tag.name,
                                 systemImage: "tag",
                                 count: tag.stationCount,
-                                isSelected: activeTags.contains(tag.name),
+                                isSelected: selected,
                                 tint: RadioTagPalette.color(for: tag.name)
                             ) {
-                                if activeTags.contains(tag.name) {
-                                    activeTags.remove(tag.name)
+                                if selected {
+                                    activeTags = activeTags.filter { !RadioStationOrganization.isSameName($0, tag.name) }
                                 } else {
                                     activeTags.insert(tag.name)
                                 }
@@ -544,6 +494,13 @@ struct MacRadioStationsView: View {
         }
 
         organizeMenu(for: station)
+
+        Button {
+            pmWithAnimation(.list) { store.moveToTop(ids: [station.id]) }
+        } label: {
+            Label("radio_manage_pin_top", systemImage: "arrow.up.to.line")
+        }
+        .disabled(priority <= 1)
 
         Button {
             pmWithAnimation(.list) { store.moveStation(id: station.id, by: -1) }
@@ -670,24 +627,26 @@ struct MacRadioStationsView: View {
     @ViewBuilder
     private func folderActions(_ name: String) -> some View {
         Button(ListeningShareText.string("share"), systemImage: "square.and.arrow.up") {
-            shareSelection = .init(title: name, stations: store.stations.filter { $0.assignedFolderName == name })
+            shareSelection = .init(
+                title: name,
+                stations: Self.stationsInFolder(named: name, within: store.stations)
+            )
         }
-        Button("radio_folder_rename", systemImage: "pencil") {
-            beginPrompt(.renameFolder(name))
-        }
-        Button("radio_folder_delete", systemImage: "trash", role: .destructive) {
-            folderToDelete = name
+        Button("radio_folder_rename", systemImage: "pencil") { beginPrompt(.renameFolder(name)) }
+        Button("radio_folder_delete", systemImage: "trash", role: .destructive) { folderToDelete = name }
+    }
+
+    static func stationsInFolder(named folderName: String, within stations: [RadioStation]) -> [RadioStation] {
+        stations.filter { station in
+            guard let assigned = station.assignedFolderName else { return false }
+            return RadioStationOrganization.isSameName(assigned, folderName)
         }
     }
 
     @ViewBuilder
     private func tagActions(_ name: String) -> some View {
-        Button("radio_tag_rename", systemImage: "pencil") {
-            beginPrompt(.renameTag(name))
-        }
-        Button("radio_tag_delete", systemImage: "trash", role: .destructive) {
-            tagToDelete = name
-        }
+        Button("radio_tag_rename", systemImage: "pencil") { beginPrompt(.renameTag(name)) }
+        Button("radio_tag_delete", systemImage: "trash", role: .destructive) { tagToDelete = name }
     }
 
     private func beginPrompt(_ prompt: RadioNamePrompt) {
@@ -715,7 +674,10 @@ struct MacRadioStationsView: View {
         case .renameTag(let old):
             guard let name = RadioStationOrganization.normalizedTagName(text) else { return }
             store.renameTag(old, to: name)
-            if activeTags.remove(old) != nil { activeTags.insert(name) }
+            if activeTags.contains(where: { RadioStationOrganization.isSameName($0, old) }) {
+                activeTags = activeTags.filter { !RadioStationOrganization.isSameName($0, old) }
+                activeTags.insert(name)
+            }
         }
     }
 

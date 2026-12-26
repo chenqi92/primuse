@@ -1,0 +1,380 @@
+import Foundation
+import Observation
+import PrimuseKit
+import UniformTypeIdentifiers
+
+enum RadioBatchImportEntry: String, CaseIterable, Identifiable {
+    case paste, file, url
+    var id: String { rawValue }
+    var titleKey: String.LocalizationValue {
+        switch self {
+        case .paste: "radio_batch_entry_paste"
+        case .file: "radio_batch_entry_file"
+        case .url: "radio_batch_entry_url"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .paste: "doc.on.clipboard"
+        case .file: "doc.text"
+        case .url: "link"
+        }
+    }
+}
+
+enum RadioBatchImportDestination: Hashable {
+    case ungrouped, manifestGroups, folder(String)
+}
+
+/// 跨 iOS 与 macOS 共用的电台批量导入视图模型：统一粘贴防抖解析、后台文件解码、
+/// 远端清单抓取、订阅/文件夹目标映射与入库逻辑。
+@MainActor
+@Observable
+final class RadioBatchImportModel {
+    var entry: RadioBatchImportEntry = .paste
+    var pastedText = ""
+    var candidates: [RadioImportCandidate] = []
+    var selection: Set<RadioImportCandidate.ID> = []
+    var errorMessage: String?
+    var isAdding = false
+    var destination: RadioBatchImportDestination = .ungrouped
+    var showFolderNamePrompt = false
+    var folderNameDraft = ""
+    var playlistURLString = ""
+    var isFetchingPlaylist = false
+    var insecurePlaylistHost: String?
+    var fetchedPlaylistURL: String?
+    var subscribesToList = false
+    var showingManagedSubscription = false
+    var routedText = ""
+    var showsPlaylistImport = false
+    var showsPodcastImport = false
+
+    @ObservationIgnored var playlistFetchTask: Task<Void, Never>?
+    @ObservationIgnored var pasteDebounceTask: Task<Void, Never>?
+    @ObservationIgnored var fileLoadTask: Task<Void, Never>?
+
+    init() {}
+}
+
+extension RadioBatchImportModel {
+    static let pasteDebounceDuration: Duration = .milliseconds(180)
+
+    static var allowedFileContentTypes: [UTType] {
+        var types: [UTType] = [.text, .plainText, .data]
+        for ext in ["pls", "m3u8", "m3u"] {
+            if let type = UTType(filenameExtension: ext) { types.insert(type, at: 0) }
+        }
+        return types
+    }
+
+    var playableCount: Int { candidates.filter(\.isPlayable).count }
+    var duplicateCount: Int { candidates.filter { $0.status == .duplicate }.count }
+    var invalidCount: Int { candidates.filter { $0.status == .invalid }.count }
+
+    var subscriptionListURL: String? { entry == .url ? fetchedPlaylistURL : nil }
+
+    var existingSubscription: RadioSubscription? {
+        subscriptionListURL
+            .flatMap(RadioSubscriptionIdentity.subscriptionID(listURL:))
+            .flatMap { RadioSubscriptionsStore.shared.subscription(id: $0) }
+    }
+
+    var uniqueValidEntryCount: Int {
+        Set(candidates.compactMap { $0.status == .invalid ? nil : RadioImportParser.streamIdentityKey($0.urlString) }).count
+    }
+
+    var showsSubscriptionCard: Bool { subscriptionListURL != nil && uniqueValidEntryCount > 0 }
+
+    var isSubscribing: Bool {
+        subscribesToList && showsSubscriptionCard && existingSubscription == nil
+            && uniqueValidEntryCount <= RadioSubscriptionMergePolicy.maximumEntries
+    }
+
+    var canAdd: Bool { !selection.isEmpty || isSubscribing }
+
+    var addButtonTitle: String {
+        if isSubscribing {
+            return selection.isEmpty
+                ? String(localized: "radio_subscription_subscribe_only")
+                : String(format: String(localized: "radio_subscription_add_count %lld"), selection.count)
+        }
+        return selection.isEmpty
+            ? String(localized: "radio_batch_add_none")
+            : String(format: String(localized: "radio_batch_add_count %lld"), selection.count)
+    }
+
+    var manifestGroups: [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for candidate in candidates {
+            guard let group = candidate.groupTitle else { continue }
+            guard seen.insert(RadioStationOrganization.comparisonKey(group)).inserted else { continue }
+            result.append(group)
+        }
+        return result
+    }
+
+    func destinationLabel(ungroupedLocalizationKey: String.LocalizationValue) -> String {
+        switch destination {
+        case .ungrouped: String(localized: ungroupedLocalizationKey)
+        case .manifestGroups: String(localized: "radio_batch_import_by_group")
+        case .folder(let name): name
+        }
+    }
+
+    var destinationIcon: String {
+        switch destination {
+        case .ungrouped: "tray"
+        case .manifestGroups: "square.grid.3x1.folder.badge.plus"
+        case .folder: "folder"
+        }
+    }
+
+    func isSelectable(_ candidate: RadioImportCandidate) -> Bool {
+        switch candidate.status {
+        case .invalid: false
+        case .duplicate: !isSubscribing
+        case .playable: true
+        }
+    }
+
+    func folderName(for candidate: RadioImportCandidate) -> String? {
+        switch destination {
+        case .ungrouped: nil
+        case .manifestGroups: candidate.groupTitle
+        case .folder(let name): name
+        }
+    }
+
+    func selectEntry(_ next: RadioBatchImportEntry) {
+        guard entry != next else { return }
+        pasteDebounceTask?.cancel(); pasteDebounceTask = nil
+        entry = next; candidates = []; selection = []; fetchedPlaylistURL = nil; subscribesToList = false
+    }
+
+    func clearPastedText() {
+        pasteDebounceTask?.cancel(); pasteDebounceTask = nil
+        pastedText = ""; candidates = []; selection = []
+    }
+
+    func toggle(_ candidate: RadioImportCandidate) {
+        guard isSelectable(candidate) else { return }
+        if selection.contains(candidate.id) { selection.remove(candidate.id) } else { selection.insert(candidate.id) }
+    }
+
+    func selectAllPlayable() { selection = Set(candidates.filter(\.isPlayable).map(\.id)) }
+
+    func syncSelectionForSubscriptionToggle(_ isOn: Bool) {
+        guard isOn else { return }
+        selection.formIntersection(Set(candidates.filter(isSelectable).map(\.id)))
+    }
+
+    func cancelTasks() {
+        playlistFetchTask?.cancel(); playlistFetchTask = nil
+        pasteDebounceTask?.cancel(); pasteDebounceTask = nil
+        fileLoadTask?.cancel(); fileLoadTask = nil
+    }
+
+    func applyPastedClipboardText(_ text: String, existing: [RadioStation]) {
+        pasteDebounceTask?.cancel(); pasteDebounceTask = nil
+        pastedText = text
+        if entry == .paste { loadImportText(text, existing: existing) }
+    }
+
+    func schedulePastedTextParse(
+        _ text: String, existing: [RadioStation],
+        debounce: Duration = RadioBatchImportModel.pasteDebounceDuration
+    ) {
+        guard entry == .paste else { return }
+        pasteDebounceTask?.cancel(); pasteDebounceTask = nil
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            candidates = []; selection = []; return
+        }
+        pasteDebounceTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: debounce) } catch { return }
+            guard let self, !Task.isCancelled, self.entry == .paste, self.pastedText == text else { return }
+            self.pasteDebounceTask = nil
+            self.loadImportText(text, existing: existing)
+        }
+    }
+
+    nonisolated static func readDecodedPlaylistText(from url: URL) throws -> String? {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        return RadioPlaylistText.decode(try Data(contentsOf: url))
+    }
+
+    func startLoadingFile(at url: URL, existing: [RadioStation]) {
+        fileLoadTask?.cancel()
+        fileLoadTask = Task { @MainActor [weak self] in await self?.loadFile(at: url, existing: existing) }
+    }
+
+    func loadFile(at url: URL, existing: [RadioStation]) async {
+        do {
+            let decoded = try await Task.detached(priority: .userInitiated) { try Self.readDecodedPlaylistText(from: url) }.value
+            guard !Task.isCancelled else { return }
+            guard let text = decoded else { errorMessage = String(localized: "radio_batch_file_unreadable"); return }
+            loadImportText(text, existing: existing, sourceURL: url)
+            if candidates.isEmpty && !isFetchingPlaylist && !showsPlaylistImport && !showsPodcastImport {
+                errorMessage = String(localized: "radio_batch_file_no_entries")
+            }
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func routeOtherMedia(_ text: String, sourceURL: URL? = nil) -> Bool {
+        switch MediaImportText.destination(for: text) {
+        case .playlist:
+            if sourceURL != nil, MediaImportText.fileExtension(for: text) == "m3u" { return false }
+            routedText = text
+            showsPlaylistImport = true
+            return true
+        case .podcast:
+            routedText = sourceURL?.absoluteString ?? text
+            showsPodcastImport = true
+            return true
+        default:
+            return false
+        }
+    }
+
+    func reparse(_ text: String, existing: [RadioStation]) {
+        applyCandidates(RadioImportParser.parse(text, existing: existing))
+    }
+
+    func loadImportText(_ text: String, existing: [RadioStation], sourceURL: URL? = nil) {
+        if routeOtherMedia(text, sourceURL: sourceURL) { return }
+        guard RadioImportParser.containsPlaylistLinks(text) else {
+            reparse(text, existing: existing)
+            return
+        }
+        playlistURLString = RadioImportParser.playlistURL(in: text) ?? text
+        entry = .url
+        candidates = []
+        selection = []
+        fetchedPlaylistURL = nil
+        subscribesToList = false
+        fetchPlaylist(existing: existing)
+    }
+
+    func applyCandidates(_ next: [RadioImportCandidate]) {
+        candidates = next
+        selection = Set(next.filter(\.isPlayable).map(\.id))
+        let hasGroups = next.contains { $0.groupTitle != nil }
+        switch destination {
+        case .ungrouped where hasGroups:
+            destination = .manifestGroups
+        case .manifestGroups where !hasGroups:
+            destination = .ungrouped
+        default:
+            break
+        }
+    }
+
+    func fetchPlaylist(existing: [RadioStation]) {
+        guard !isFetchingPlaylist else { return }
+        let address = playlistURLString
+        if routeOtherMedia(address) { return }
+        isFetchingPlaylist = true
+        playlistFetchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isFetchingPlaylist = false; self.playlistFetchTask = nil }
+            do {
+                let result: RadioPlaylistDownloader.ImportResult
+                if let url = RadioImportParser.playlistURL(in: address) {
+                    let document = try await RadioPlaylistDownloader.fetchDocument(url)
+                    if self.routeOtherMedia(document.text, sourceURL: document.url) { return }
+                    result = .init(
+                        candidates: RadioImportParser.parse(document.text, existing: existing, baseURL: document.url),
+                        subscriptionURL: MediaImportText.isHLS(document.text) ? nil : document.url.absoluteString
+                    )
+                } else if RadioImportParser.containsPlaylistLinks(address) {
+                    result = try await RadioPlaylistDownloader.importCandidates(address, existing: existing)
+                } else if RadioImportParser.detectSource(address) != .plainText || MediaImportText.lines(address).count > 1 {
+                    result = .init(candidates: RadioImportParser.parse(address, existing: existing), subscriptionURL: nil)
+                } else {
+                    let inputURL = MediaImportText.singleURL(in: address).map(MediaImportText.rawContentURL)?.absoluteString ?? address
+                    let document = try await RadioPlaylistDownloader.fetchDocument(inputURL)
+                    if self.routeOtherMedia(document.text, sourceURL: document.url) { return }
+                    result = .init(
+                        candidates: RadioImportParser.parse(document.text, existing: existing, baseURL: document.url),
+                        subscriptionURL: MediaImportText.isHLS(document.text) ? nil : document.url.absoluteString
+                    )
+                }
+                guard self.entry == .url, self.playlistURLString == address else { return }
+                self.applyCandidates(result.candidates)
+                self.fetchedPlaylistURL = result.subscriptionURL
+                self.subscribesToList = false
+                if self.candidates.isEmpty {
+                    self.errorMessage = String(localized: "radio_batch_file_no_entries")
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as TrustedHTTPTransportError {
+                guard case .permissionRequired(let host) = error else {
+                    self.errorMessage = error.localizedDescription
+                    return
+                }
+                self.insecurePlaylistHost = host
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func commitSubscription(store: RadioStationsStore) -> [RadioStation]? {
+        guard !isAdding, let listURL = subscriptionListURL else { return nil }
+        isAdding = true
+        defer { isAdding = false }
+
+        let excludedKeys = Set(candidates.compactMap { candidate -> String? in
+            guard candidate.isPlayable, !selection.contains(candidate.id) else { return nil }
+            return RadioImportParser.streamIdentityKey(candidate.urlString)
+        })
+        guard let result = RadioSubscriptionService.shared.subscribe(
+            listURL: listURL,
+            candidates: candidates,
+            excludedEntryKeys: excludedKeys,
+            usesListGroupsAsFolders: destination == .manifestGroups
+        ) else {
+            errorMessage = String(localized: "radio_subscription_error_empty")
+            return nil
+        }
+        if case .folder(let name) = destination, !result.addedStationIDs.isEmpty {
+            store.setFolder(name, forStationIDs: result.addedStationIDs)
+        }
+        let added = result.addedStationIDs.compactMap { store.station(id: $0) }
+        for name in Set(added.compactMap(\.folderName)) {
+            store.createFolder(name)
+        }
+        return added
+    }
+
+    func commitSelection(store: RadioStationsStore) -> [RadioStation]? {
+        guard !isAdding else { return nil }
+        isAdding = true
+        defer { isAdding = false }
+
+        let chosen = candidates.filter { selection.contains($0.id) }
+        guard !chosen.isEmpty else { return nil }
+
+        var added: [RadioStation] = []
+        for candidate in chosen {
+            let station = RadioStation(
+                name: candidate.name, streamURL: candidate.urlString,
+                streamFormat: URL(string: candidate.urlString).map { RadioStreamFormat.inferred(from: $0) } ?? .automatic,
+                homepageURL: candidate.homepageURLString, remoteLogoURL: candidate.logoURLString,
+                remoteLogoSource: candidate.logoSource, folderName: folderName(for: candidate)
+            )
+            store.upsert(station)
+            added.append(station)
+        }
+        for name in Set(added.compactMap(\.folderName)) { store.createFolder(name) }
+        return added
+    }
+}

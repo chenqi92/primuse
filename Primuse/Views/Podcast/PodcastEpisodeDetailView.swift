@@ -24,13 +24,14 @@ struct PodcastEpisodeDetailView: View {
 
     var body: some View {
         Group {
-            if let found = store.episode(id: episodeID) {
-                content(found.episode, show: found.show)
-            } else if !store.isLoaded {
-                ProgressView()
-            } else {
-                ContentUnavailableView("podcast_episode_missing", systemImage: ListeningSpace.podcast.systemImage)
+            #if os(macOS)
+            VStack(spacing: 0) {
+                macNavigationBar
+                pageBody
             }
+            #else
+            pageBody
+            #endif
         }
         .podcastPushedPageChrome(onBack: onMacInlineBack)
         #if os(iOS)
@@ -41,6 +42,31 @@ struct PodcastEpisodeDetailView: View {
             PodcastShowDetailView(source: .show(id))
         }
     }
+
+    @ViewBuilder
+    private var pageBody: some View {
+        if let found = store.episode(id: episodeID) {
+            content(found.episode, show: found.show)
+        } else if !store.isLoaded {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView("podcast_episode_missing", systemImage: ListeningSpace.podcast.systemImage)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    #if os(macOS)
+    private var macNavigationBar: some View {
+        HStack {
+            PodcastInlineBackButton(action: onMacInlineBack)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+    #endif
 
     private func content(_ episode: PodcastEpisode, show: PodcastShow) -> some View {
         let isCurrent = player.currentSong?.id == episode.id
@@ -53,9 +79,6 @@ struct PodcastEpisodeDetailView: View {
         ).dropFirst())
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                #if os(macOS)
-                PodcastInlineBackButton(action: onMacInlineBack)
-                #endif
                 header(episode, show: show)
                 PodcastEpisodeActions(
                     episode: episode,

@@ -5,132 +5,33 @@ import UniformTypeIdentifiers
 import PrimuseKit
 
 /// macOS 批量添加电台。跟 `MacRadioStationEditorView` 同一套弹框骨架，
-/// 解析和判重复用 `RadioImportParser`，只是把 iOS 那套控件换成 PM token。
+/// 解析、防抖、后台文件解码与入库由 `RadioBatchImportModel` 统一驱动。
 struct MacRadioBatchAddView: View {
     var initialText = ""
     @State private var didReadInitialText = false
-    @State private var routedText = ""
-    @State private var showsPlaylistImport = false
-    @State private var showsPodcastImport = false
+    @State private var model = RadioBatchImportModel()
     @Environment(RadioStationsStore.self) private var store
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.dismiss) private var dismiss
 
-    private enum Entry: String, CaseIterable, Identifiable {
-        case paste, file, url
-
-        var id: String { rawValue }
-
-        var titleKey: String.LocalizationValue {
-            switch self {
-            case .paste: return "radio_batch_entry_paste"
-            case .file: return "radio_batch_entry_file"
-            case .url: return "radio_batch_entry_url"
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .paste: return "doc.on.clipboard"
-            case .file: return "doc.text"
-            case .url: return "link"
-            }
-        }
-    }
-
-    /// 这一批电台归到哪里。`manifestGroups` 是清单自带的 `group-title` /
-    /// `#EXTGRP:` —— 一份几百条的清单，它自己的分组比任何事后整理都准。
-    private enum ImportDestination: Hashable {
-        case ungrouped
-        case manifestGroups
-        case folder(String)
-    }
-
-    @State private var entry: Entry = .paste
-    @State private var pastedText = ""
-    @State private var candidates: [RadioImportCandidate] = []
-    @State private var selection: Set<RadioImportCandidate.ID> = []
-    @State private var errorMessage: String?
-    @State private var isAdding = false
-    /// 这一批导进哪个文件夹。批量导入正是电台数量失控的起点，所以归类要在
-    /// 这一步就能定，而不是导完再一个个挑出来。
-    @State private var destination: ImportDestination = .ungrouped
-    @State private var showFolderNamePrompt = false
-    @State private var folderNameDraft = ""
-    @State private var playlistURLString = ""
-    @State private var isFetchingPlaylist = false
-    @State private var playlistFetchTask: Task<Void, Never>?
-    @State private var insecurePlaylistHost: String?
-    /// 当前结果表是从哪个清单地址取回的。只有「清单链接」这条路有它 ——
-    /// 粘贴和文件没有可以回头再取的地址，也就没法订阅。
-    @State private var fetchedPlaylistURL: String?
-    @State private var subscribesToList = false
-    @State private var showingManagedSubscription = false
-
-    private var playableCount: Int { candidates.filter(\.isPlayable).count }
-    private var duplicateCount: Int { candidates.filter { $0.status == .duplicate }.count }
-    private var invalidCount: Int { candidates.filter { $0.status == .invalid }.count }
-
-    // MARK: - 订阅状态
-
-    private var subscriptionListURL: String? {
-        entry == .url ? fetchedPlaylistURL : nil
-    }
-
-    /// 这个地址已经订阅过了。
-    private var existingSubscription: RadioSubscription? {
-        subscriptionListURL
-            .flatMap(RadioSubscriptionIdentity.subscriptionID(listURL:))
-            .flatMap { RadioSubscriptionsStore.shared.subscription(id: $0) }
-    }
-
-    /// 清单里唯一有效条目的数量，订阅上限按它算。
-    private var uniqueValidEntryCount: Int {
-        Set(candidates.compactMap { candidate in
-            candidate.status == .invalid ? nil : RadioImportParser.streamIdentityKey(candidate.urlString)
-        }).count
-    }
-
-    private var showsSubscriptionCard: Bool {
-        subscriptionListURL != nil && uniqueValidEntryCount > 0
-    }
-
-    /// 这一次是「订阅并添加」而不是一次性导入。
-    private var isSubscribing: Bool {
-        subscribesToList
-            && showsSubscriptionCard
-            && existingSubscription == nil
-            && uniqueValidEntryCount <= RadioSubscriptionMergePolicy.maximumEntries
-    }
-
-    /// 订阅时「重复」的条目不可勾选：它们要么已在电台库，要么是清单里的重复行。
-    private func isSelectable(_ candidate: RadioImportCandidate) -> Bool {
-        switch candidate.status {
-        case .invalid: return false
-        case .duplicate: return !isSubscribing
-        case .playable: return true
-        }
-    }
-
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
             titleBar
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
-
             entryPicker
-
             Rectangle().fill(PMColor.divider).frame(height: 0.5)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PMSpace.m14) {
-                    switch entry {
+                    switch model.entry {
                     case .paste: pasteInput
                     case .file: fileInput
                     case .url: urlInput
                     }
 
-                    if !candidates.isEmpty {
-                        if showsSubscriptionCard {
+                    if !model.candidates.isEmpty {
+                        if model.showsSubscriptionCard {
                             subscriptionCard
                         }
                         resultHeader
@@ -150,38 +51,35 @@ struct MacRadioBatchAddView: View {
         .alert(
             String(localized: "radio_batch_error_title"),
             isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
+                get: { model.errorMessage != nil },
+                set: { if !$0 { model.errorMessage = nil } }
             )
         ) {
             Button("ok", role: .cancel) {}
         } message: {
-            Text(errorMessage ?? "")
+            Text(model.errorMessage ?? "")
         }
-        .sheet(isPresented: $showsPlaylistImport) {
-            PlaylistImportView(initialText: routedText)
+        .sheet(isPresented: $model.showsPlaylistImport) {
+            PlaylistImportView(initialText: model.routedText)
         }
-        .sheet(isPresented: $showsPodcastImport) {
-            NavigationStack { PodcastAddFeedView(initialText: routedText) }
+        .sheet(isPresented: $model.showsPodcastImport) {
+            NavigationStack { PodcastAddFeedView(initialText: model.routedText) }
                 .frame(minWidth: 480, idealWidth: 520, minHeight: 360, idealHeight: 420)
         }
-        .onDisappear { playlistFetchTask?.cancel() }
+        .onDisappear { model.cancelTasks() }
         .task {
             guard !didReadInitialText, !initialText.isEmpty else { return }
             didReadInitialText = true
-            pastedText = initialText
-            loadImportText(initialText)
+            model.pastedText = initialText
+            model.loadImportText(initialText, existing: store.stations)
         }
-        .sheet(isPresented: $showingManagedSubscription) {
-            if let id = existingSubscription?.id {
+        .sheet(isPresented: $model.showingManagedSubscription) {
+            if let id = model.existingSubscription?.id {
                 RadioSubscriptionDetailSheet(subscriptionID: id)
             }
         }
-        .onChange(of: subscribesToList) { _, isOn in
-            // 打开订阅时把不可勾选的「重复」条目从已选里拿掉。
-            guard isOn else { return }
-            let selectable = Set(candidates.filter(isSelectable).map(\.id))
-            selection.formIntersection(selectable)
+        .onChange(of: model.subscribesToList) { _, isOn in
+            model.syncSelectionForSubscriptionToggle(isOn)
         }
     }
 
@@ -217,23 +115,21 @@ struct MacRadioBatchAddView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
-            .disabled(isAdding)
+            .disabled(model.isAdding)
 
             Button {
-                Task {
-                    if isSubscribing {
-                        await subscribeSelected()
-                    } else {
-                        await addSelected()
-                    }
+                if model.isSubscribing {
+                    subscribeSelected()
+                } else {
+                    addSelected()
                 }
             } label: {
                 Group {
-                    if isAdding {
+                    if model.isAdding {
                         ProgressView().controlSize(.small)
                             .pmAppearFade(.control)
                     } else {
-                        Text(addButtonTitle)
+                        Text(model.addButtonTitle)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .pmAppearFade(.control)
@@ -242,46 +138,25 @@ struct MacRadioBatchAddView: View {
                 .frame(height: 26)
                 .padding(.horizontal, 16)
                 .background(
-                    canAdd ? PMColor.brand : PMColor.textFaint.opacity(0.45),
+                    model.canAdd ? PMColor.brand : PMColor.textFaint.opacity(0.45),
                     in: .rect(cornerRadius: PMRadius.s)
                 )
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.defaultAction)
-            .disabled(!canAdd || isAdding)
+            .disabled(!model.canAdd || model.isAdding)
         }
         .padding(.horizontal, PMSpace.l24)
         .padding(.vertical, PMSpace.m)
-    }
-
-    /// 订阅时一个都不勾也可以：以后清单新增的照样会加进来。
-    private var canAdd: Bool {
-        !selection.isEmpty || isSubscribing
-    }
-
-    private var addButtonTitle: String {
-        if isSubscribing {
-            return selection.isEmpty
-                ? String(localized: "radio_subscription_subscribe_only")
-                : String(format: String(localized: "radio_subscription_add_count %lld"), selection.count)
-        }
-        return selection.isEmpty
-            ? String(localized: "radio_batch_add_none")
-            : String(format: String(localized: "radio_batch_add_count %lld"), selection.count)
     }
 
     // MARK: - Entry picker
 
     private var entryPicker: some View {
         HStack(spacing: PMSpace.s) {
-            ForEach(Entry.allCases) { item in
+            ForEach(RadioBatchImportEntry.allCases) { item in
                 Button {
-                    guard entry != item else { return }
-                    entry = item
-                    candidates = []
-                    selection = []
-                    fetchedPlaylistURL = nil
-                    subscribesToList = false
+                    model.selectEntry(item)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: item.icon)
@@ -289,16 +164,16 @@ struct MacRadioBatchAddView: View {
                         Text(String(localized: item.titleKey))
                             .font(PMFont.bodyM)
                     }
-                    .foregroundStyle(entry == item ? .white : PMColor.text)
+                    .foregroundStyle(model.entry == item ? .white : PMColor.text)
                     .frame(height: 26)
                     .padding(.horizontal, 12)
                     .background(
-                        entry == item ? PMColor.brand : PMColor.glassBtn,
+                        model.entry == item ? PMColor.brand : PMColor.glassBtn,
                         in: .rect(cornerRadius: PMRadius.s)
                     )
                     .overlay {
                         RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
-                            .strokeBorder(entry == item ? .clear : PMColor.cardBorder, lineWidth: 0.5)
+                            .strokeBorder(model.entry == item ? .clear : PMColor.cardBorder, lineWidth: 0.5)
                     }
                     .contentShape(.rect)
                 }
@@ -313,12 +188,13 @@ struct MacRadioBatchAddView: View {
     // MARK: - Inputs
 
     private var pasteInput: some View {
-        VStack(alignment: .leading, spacing: PMSpace.s) {
+        @Bindable var model = model
+        return VStack(alignment: .leading, spacing: PMSpace.s) {
             Text("radio_batch_paste_hint")
                 .font(PMFont.caption)
                 .foregroundStyle(PMColor.textMuted)
 
-            TextEditor(text: $pastedText)
+            TextEditor(text: $model.pastedText)
                 .font(PMFont.mono)
                 .foregroundStyle(PMColor.text)
                 .scrollContentBackground(.hidden)
@@ -329,17 +205,17 @@ struct MacRadioBatchAddView: View {
                     RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
                         .strokeBorder(PMColor.dividerStrong, lineWidth: 0.5)
                 }
-                .onChange(of: pastedText) { _, newValue in parsePastedText(newValue) }
+                .onChange(of: model.pastedText) { _, newValue in
+                    model.schedulePastedTextParse(newValue, existing: store.stations)
+                }
 
             HStack(spacing: PMSpace.s) {
                 secondaryButton("radio_batch_paste_from_clipboard", icon: "doc.on.clipboard") {
                     pasteFromClipboard()
                 }
-                if !pastedText.isEmpty {
+                if !model.pastedText.isEmpty {
                     Button {
-                        pastedText = ""
-                        candidates = []
-                        selection = []
+                        model.clearPastedText()
                     } label: {
                         Text("radio_batch_clear")
                             .font(PMFont.bodyM)
@@ -366,14 +242,15 @@ struct MacRadioBatchAddView: View {
     }
 
     private var urlInput: some View {
-        VStack(alignment: .leading, spacing: PMSpace.s10) {
+        @Bindable var model = model
+        return VStack(alignment: .leading, spacing: PMSpace.s10) {
             Text("radio_batch_url_hint")
                 .font(PMFont.caption)
                 .foregroundStyle(PMColor.textMuted)
 
             HStack(spacing: PMSpace.s) {
                 TextField(
-                    text: $playlistURLString,
+                    text: $model.playlistURLString,
                     prompt: Text(verbatim: "https://example.com/radio.m3u")
                 ) {
                     Text("radio_batch_entry_url")
@@ -388,13 +265,13 @@ struct MacRadioBatchAddView: View {
                     RoundedRectangle(cornerRadius: PMRadius.s, style: .continuous)
                         .strokeBorder(PMColor.dividerStrong, lineWidth: 0.5)
                 }
-                .onSubmit { fetchPlaylist() }
+                .onSubmit { model.fetchPlaylist(existing: store.stations) }
 
                 Button {
-                    fetchPlaylist()
+                    model.fetchPlaylist(existing: store.stations)
                 } label: {
                     Group {
-                        if isFetchingPlaylist {
+                        if model.isFetchingPlaylist {
                             ProgressView().controlSize(.small)
                                 .pmAppearFade(.control)
                         } else {
@@ -413,95 +290,49 @@ struct MacRadioBatchAddView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(isFetchingPlaylist || playlistURLString.trimmingCharacters(
+                .disabled(model.isFetchingPlaylist || model.playlistURLString.trimmingCharacters(
                     in: .whitespacesAndNewlines
                 ).isEmpty)
             }
         }
         .alert("insecure_http_warning_title", isPresented: Binding(
-            get: { insecurePlaylistHost != nil },
-            set: { if !$0 { insecurePlaylistHost = nil } }
+            get: { model.insecurePlaylistHost != nil },
+            set: { if !$0 { model.insecurePlaylistHost = nil } }
         )) {
-            Button("cancel", role: .cancel) { insecurePlaylistHost = nil }
+            Button("cancel", role: .cancel) { model.insecurePlaylistHost = nil }
             Button("insecure_http_continue", role: .destructive) {
-                guard let host = insecurePlaylistHost else { return }
+                guard let host = model.insecurePlaylistHost else { return }
                 SSLTrustStore.shared.allowInsecureHTTP(domain: host)
-                insecurePlaylistHost = nil
-                fetchPlaylist()
+                model.insecurePlaylistHost = nil
+                model.fetchPlaylist(existing: store.stations)
             }
         } message: {
             Text(String(
                 format: String(localized: "insecure_http_warning_message %@"),
-                insecurePlaylistHost ?? ""
+                model.insecurePlaylistHost ?? ""
             ))
         }
     }
 
-    private func fetchPlaylist() {
-        guard !isFetchingPlaylist else { return }
-        let address = playlistURLString
-        if routeOtherMedia(address) { return }
-        isFetchingPlaylist = true
-        playlistFetchTask = Task {
-            defer { isFetchingPlaylist = false; playlistFetchTask = nil }
-            do {
-                let result: RadioPlaylistDownloader.ImportResult
-                if let url = RadioImportParser.playlistURL(in: address) {
-                    let document = try await RadioPlaylistDownloader.fetchDocument(url)
-                    if routeOtherMedia(document.text, sourceURL: document.url) { return }
-                    result = .init(candidates: RadioImportParser.parse(document.text, existing: store.stations, baseURL: document.url),
-                                   subscriptionURL: MediaImportText.isHLS(document.text) ? nil : document.url.absoluteString)
-                } else if RadioImportParser.containsPlaylistLinks(address) {
-                    result = try await RadioPlaylistDownloader.importCandidates(address, existing: store.stations)
-                } else if RadioImportParser.detectSource(address) != .plainText || MediaImportText.lines(address).count > 1 {
-                    result = .init(candidates: RadioImportParser.parse(address, existing: store.stations), subscriptionURL: nil)
-                } else {
-                    let inputURL = MediaImportText.singleURL(in: address).map(MediaImportText.rawContentURL)?.absoluteString ?? address
-                    let document = try await RadioPlaylistDownloader.fetchDocument(inputURL)
-                    if routeOtherMedia(document.text, sourceURL: document.url) { return }
-                    result = .init(candidates: RadioImportParser.parse(document.text, existing: store.stations, baseURL: document.url),
-                                   subscriptionURL: MediaImportText.isHLS(document.text) ? nil : document.url.absoluteString)
-                }
-                guard entry == .url, playlistURLString == address else { return }
-                applyCandidates(result.candidates)
-                fetchedPlaylistURL = result.subscriptionURL
-                subscribesToList = false
-                if candidates.isEmpty {
-                    errorMessage = String(localized: "radio_batch_file_no_entries")
-                }
-            } catch is CancellationError {
-                return
-            } catch let error as TrustedHTTPTransportError {
-                // 明文 http 的清单地址跟电台流一样，得先问过用户再连。
-                guard case .permissionRequired(let host) = error else {
-                    errorMessage = error.localizedDescription
-                    return
-                }
-                insecurePlaylistHost = host
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
     private var subscriptionCard: some View {
-        RadioSubscriptionOfferCard(
-            existingSubscription: existingSubscription,
-            entryCount: uniqueValidEntryCount,
-            isOn: $subscribesToList,
-            onManage: { showingManagedSubscription = true }
+        @Bindable var model = model
+        return RadioSubscriptionOfferCard(
+            existingSubscription: model.existingSubscription,
+            entryCount: model.uniqueValidEntryCount,
+            isOn: $model.subscribesToList,
+            onManage: { model.showingManagedSubscription = true }
         )
         .toggleStyle(.switch)
         .padding(.horizontal, PMSpace.s10)
         .padding(.vertical, PMSpace.s10)
         .background(
-            isSubscribing ? PMColor.brand.opacity(0.10) : PMColor.card,
+            model.isSubscribing ? PMColor.brand.opacity(0.10) : PMColor.card,
             in: .rect(cornerRadius: PMRadius.m)
         )
         .overlay {
             RoundedRectangle(cornerRadius: PMRadius.m, style: .continuous)
                 .strokeBorder(
-                    isSubscribing ? PMColor.brand.opacity(0.45) : PMColor.cardBorder,
+                    model.isSubscribing ? PMColor.brand.opacity(0.45) : PMColor.cardBorder,
                     lineWidth: 0.5
                 )
         }
@@ -533,12 +364,12 @@ struct MacRadioBatchAddView: View {
 
     private var resultHeader: some View {
         HStack(spacing: PMSpace.s) {
-            statusPill(playableCount, "radio_batch_status_playable", PMColor.ok)
-            if duplicateCount > 0 {
-                statusPill(duplicateCount, "radio_batch_status_duplicate", PMColor.warn)
+            statusPill(model.playableCount, "radio_batch_status_playable", PMColor.ok)
+            if model.duplicateCount > 0 {
+                statusPill(model.duplicateCount, "radio_batch_status_duplicate", PMColor.warn)
             }
-            if invalidCount > 0 {
-                statusPill(invalidCount, "radio_batch_status_invalid", PMColor.bad)
+            if model.invalidCount > 0 {
+                statusPill(model.invalidCount, "radio_batch_status_invalid", PMColor.bad)
             }
 
             Spacer()
@@ -546,51 +377,24 @@ struct MacRadioBatchAddView: View {
             importFolderPicker
 
             Button {
-                selection = Set(candidates.filter(\.isPlayable).map(\.id))
+                model.selectAllPlayable()
             } label: {
                 Text("radio_batch_select_playable")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(PMColor.brand)
             }
             .buttonStyle(.plain)
-            .disabled(playableCount == 0)
-        }
-    }
-
-    /// 清单自带的分组名，按出现顺序去重。
-    private var manifestGroups: [String] {
-        var seen: Set<String> = []
-        var result: [String] = []
-        for candidate in candidates {
-            guard let group = candidate.groupTitle else { continue }
-            guard seen.insert(RadioStationOrganization.comparisonKey(group)).inserted else { continue }
-            result.append(group)
-        }
-        return result
-    }
-
-    private var destinationLabel: String {
-        switch destination {
-        case .ungrouped: return String(localized: "radio_batch_import_into")
-        case .manifestGroups: return String(localized: "radio_batch_import_by_group")
-        case .folder(let name): return name
-        }
-    }
-
-    private var destinationIcon: String {
-        switch destination {
-        case .ungrouped: return "tray"
-        case .manifestGroups: return "square.grid.3x1.folder.badge.plus"
-        case .folder: return "folder"
+            .disabled(model.playableCount == 0)
         }
     }
 
     private var importFolderPicker: some View {
-        Menu {
-            let groups = manifestGroups
+        @Bindable var model = model
+        return Menu {
+            let groups = model.manifestGroups
             if !groups.isEmpty {
                 Button {
-                    destination = .manifestGroups
+                    model.destination = .manifestGroups
                 } label: {
                     Label(
                         String(
@@ -602,25 +406,25 @@ struct MacRadioBatchAddView: View {
                 }
                 Divider()
             }
-            Button("radio_folder_ungrouped", systemImage: "tray") { destination = .ungrouped }
+            Button("radio_folder_ungrouped", systemImage: "tray") { model.destination = .ungrouped }
             if !store.folders.isEmpty {
                 Divider()
                 ForEach(store.folders) { folder in
                     Button(folder.name, systemImage: "folder") {
-                        destination = .folder(folder.name)
+                        model.destination = .folder(folder.name)
                     }
                 }
             }
             Divider()
             Button("radio_folder_new", systemImage: "folder.badge.plus") {
-                folderNameDraft = ""
-                showFolderNamePrompt = true
+                model.folderNameDraft = ""
+                model.showFolderNamePrompt = true
             }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: destinationIcon)
+                Image(systemName: model.destinationIcon)
                     .font(.system(size: 10.5))
-                Text(destinationLabel)
+                Text(model.destinationLabel(ungroupedLocalizationKey: "radio_batch_import_into"))
                     .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
             }
@@ -633,22 +437,13 @@ struct MacRadioBatchAddView: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .alert("radio_folder_new", isPresented: $showFolderNamePrompt) {
-            TextField("radio_folder_name", text: $folderNameDraft)
+        .alert("radio_folder_new", isPresented: $model.showFolderNamePrompt) {
+            TextField("radio_folder_name", text: $model.folderNameDraft)
             Button("cancel", role: .cancel) {}
             Button("save") {
-                guard let name = store.createFolder(folderNameDraft) else { return }
-                destination = .folder(name)
+                guard let name = store.createFolder(model.folderNameDraft) else { return }
+                model.destination = .folder(name)
             }
-        }
-    }
-
-    /// 一条候选最终进哪个文件夹。
-    private func folderName(for candidate: RadioImportCandidate) -> String? {
-        switch destination {
-        case .ungrouped: return nil
-        case .manifestGroups: return candidate.groupTitle
-        case .folder(let name): return name
         }
     }
 
@@ -662,28 +457,25 @@ struct MacRadioBatchAddView: View {
     }
 
     private var candidateList: some View {
-        // 订阅时要分清「已在电台库」和清单里自己的重复行，库里的判重键算一次就够。
-        let libraryKeys = isSubscribing
+        let libraryKeys = model.isSubscribing
             ? Set(store.stations.compactMap { RadioImportParser.streamIdentityKey($0.streamURL) })
             : []
-        // 一份公开电台清单可能有上千条: 用懒加载, 只建 (和取台标) 滚到的行。
         return LazyVStack(spacing: PMSpace.xs) {
-            ForEach(candidates) { candidate in
+            ForEach(model.candidates) { candidate in
                 candidateRow(candidate, libraryKeys: libraryKeys)
             }
         }
     }
 
     private func candidateRow(_ candidate: RadioImportCandidate, libraryKeys: Set<String>) -> some View {
-        let isSelected = selection.contains(candidate.id)
-        let disabled = !isSelectable(candidate)
-        let inLibrary = isSubscribing
+        let isSelected = model.selection.contains(candidate.id)
+        let disabled = !model.isSelectable(candidate)
+        let inLibrary = model.isSubscribing
             && candidate.status == .duplicate
             && RadioImportParser.streamIdentityKey(candidate.urlString).map { libraryKeys.contains($0) } == true
 
         return Button {
-            guard !disabled else { return }
-            if isSelected { selection.remove(candidate.id) } else { selection.insert(candidate.id) }
+            model.toggle(candidate)
         } label: {
             HStack(spacing: PMSpace.s10) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -755,17 +547,17 @@ struct MacRadioBatchAddView: View {
 
     private func statusKey(_ status: RadioImportCandidate.Status) -> String.LocalizationValue {
         switch status {
-        case .playable: return "radio_batch_status_playable"
-        case .duplicate: return "radio_batch_status_duplicate"
-        case .invalid: return "radio_batch_status_invalid"
+        case .playable: "radio_batch_status_playable"
+        case .duplicate: "radio_batch_status_duplicate"
+        case .invalid: "radio_batch_status_invalid"
         }
     }
 
     private func statusTint(_ status: RadioImportCandidate.Status) -> Color {
         switch status {
-        case .playable: return PMColor.ok
-        case .duplicate: return PMColor.warn
-        case .invalid: return PMColor.bad
+        case .playable: PMColor.ok
+        case .duplicate: PMColor.warn
+        case .invalid: PMColor.bad
         }
     }
 
@@ -773,160 +565,39 @@ struct MacRadioBatchAddView: View {
 
     private func pasteFromClipboard() {
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
-            errorMessage = String(localized: "radio_batch_clipboard_empty")
+            model.errorMessage = String(localized: "radio_batch_clipboard_empty")
             return
         }
-        pastedText = text
-        parsePastedText(text)
+        model.applyPastedClipboardText(text, existing: store.stations)
     }
 
     private func pickFile() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        var types: [UTType] = [.plainText, .text, .data]
-        for ext in ["m3u", "m3u8", "pls"] {
-            if let type = UTType(filenameExtension: ext) { types.insert(type, at: 0) }
-        }
-        panel.allowedContentTypes = types
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            guard let text = RadioPlaylistText.decode(data) else {
-                errorMessage = String(localized: "radio_batch_file_unreadable")
-                return
+        panel.allowedContentTypes = RadioBatchImportModel.allowedFileContentTypes
+        Task { @MainActor in
+            let response: NSApplication.ModalResponse
+            if let host = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) {
+                response = await panel.beginSheetModal(for: host)
+            } else {
+                response = await panel.begin()
             }
-            loadImportText(text)
-            if candidates.isEmpty && !isFetchingPlaylist && !showsPlaylistImport && !showsPodcastImport {
-                errorMessage = String(localized: "radio_batch_file_no_entries")
-            }
-        } catch {
-            errorMessage = error.localizedDescription
+            guard response == .OK, let url = panel.url else { return }
+            model.startLoadingFile(at: url, existing: store.stations)
         }
     }
 
-    private func routeOtherMedia(_ text: String, sourceURL: URL? = nil) -> Bool {
-        switch MediaImportText.destination(for: text) {
-        case .playlist:
-            if sourceURL != nil, MediaImportText.fileExtension(for: text) == "m3u" { return false }
-            routedText = text
-            showsPlaylistImport = true
-            return true
-        case .podcast:
-            routedText = sourceURL?.absoluteString ?? text
-            showsPodcastImport = true
-            return true
-        default: return false
-        }
-    }
-
-    private func reparse(_ text: String) {
-        applyCandidates(RadioImportParser.parse(text, existing: store.stations))
-    }
-
-    private func parsePastedText(_ text: String) {
-        guard entry == .paste else { return }
-        loadImportText(text)
-    }
-
-    private func loadImportText(_ text: String) {
-        if routeOtherMedia(text) { return }
-        guard RadioImportParser.containsPlaylistLinks(text) else {
-            reparse(text)
-            return
-        }
-        playlistURLString = RadioImportParser.playlistURL(in: text) ?? text
-        entry = .url
-        candidates = []
-        selection = []
-        fetchedPlaylistURL = nil
-        subscribesToList = false
-        fetchPlaylist()
-    }
-
-    private func applyCandidates(_ next: [RadioImportCandidate]) {
-        candidates = next
-        selection = Set(next.filter(\.isPlayable).map(\.id))
-
-        // 清单自带分组时默认就按它分；换了一批没有分组的清单再退回不分组，
-        // 免得标签停在一个空选项上。
-        let hasGroups = next.contains { $0.groupTitle != nil }
-        switch destination {
-        case .ungrouped where hasGroups:
-            destination = .manifestGroups
-        case .manifestGroups where !hasGroups:
-            destination = .ungrouped
-        default:
-            break
-        }
-    }
-
-    /// 订阅并添加。首轮合并直接用已经取回的这批候选，不再下载一遍；
-    /// 用户没勾的可用条目记成排除，以后清单更新也不会加进来。
-    private func subscribeSelected() async {
-        guard !isAdding, let listURL = subscriptionListURL else { return }
-        isAdding = true
-        defer { isAdding = false }
-
-        let excludedKeys = Set(candidates.compactMap { candidate -> String? in
-            guard candidate.isPlayable, !selection.contains(candidate.id) else { return nil }
-            return RadioImportParser.streamIdentityKey(candidate.urlString)
-        })
-        guard let result = RadioSubscriptionService.shared.subscribe(
-            listURL: listURL,
-            candidates: candidates,
-            excludedEntryKeys: excludedKeys,
-            usesListGroupsAsFolders: destination == .manifestGroups
-        ) else {
-            errorMessage = String(localized: "radio_subscription_error_empty")
-            return
-        }
-        // 选了某个文件夹时，这一批新加的放进去；以后新加入的按订阅设置走。
-        if case .folder(let name) = destination, !result.addedStationIDs.isEmpty {
-            store.setFolder(name, forStationIDs: result.addedStationIDs)
-        }
-        let added = result.addedStationIDs.compactMap { store.station(id: $0) }
-        for name in Set(added.compactMap(\.folderName)) {
-            store.createFolder(name)
-        }
-
+    private func subscribeSelected() {
+        guard let added = model.commitSubscription(store: store) else { return }
         dismiss()
         Task { await player.probeImportedRadioStations(added) }
     }
 
-    private func addSelected() async {
-        guard !isAdding else { return }
-        isAdding = true
-        defer { isAdding = false }
-
-        let chosen = candidates.filter { selection.contains($0.id) }
-        guard !chosen.isEmpty else { return }
-
-        var added: [RadioStation] = []
-        for candidate in chosen {
-            let station = RadioStation(
-                name: candidate.name,
-                streamURL: candidate.urlString,
-                streamFormat: URL(string: candidate.urlString)
-                    .map { RadioStreamFormat.inferred(from: $0) } ?? .automatic,
-                homepageURL: candidate.homepageURLString,
-                remoteLogoURL: candidate.logoURLString,
-                remoteLogoSource: candidate.logoSource,
-                folderName: folderName(for: candidate)
-            )
-            store.upsert(station)
-            added.append(station)
-        }
-        // 清单分组也记进文件夹清单，这样即使用户随后把里面的台都移走，
-        // 文件夹本身还在。
-        for name in Set(added.compactMap(\.folderName)) {
-            store.createFolder(name)
-        }
-
+    private func addSelected() {
+        guard let added = model.commitSelection(store: store) else { return }
         dismiss()
-        // 清单没给台标的，交给后台自己去找一张。
         RadioLogoDiscoveryService.shared.discoverIfNeeded(for: added)
-        // 探测每个流要几秒，放到关窗之后跑，不让用户干等。
         Task { await player.probeImportedRadioStations(added) }
     }
 }

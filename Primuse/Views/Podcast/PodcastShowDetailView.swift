@@ -40,28 +40,20 @@ struct PodcastShowDetailView: View {
     private var tint: Color { ListeningSpace.podcast.tint }
 
     var body: some View {
+        let loadedShow = showID.flatMap { store.show(id: $0) }
         Group {
-            if let showID, let show = store.show(id: showID) {
-                content(show)
-            } else if let loadError {
-                ContentUnavailableView {
-                    Label("podcast_load_failed", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(loadError)
-                } actions: {
-                    Button("podcast_retry") { Task { await load() } }
-                        .buttonStyle(.bordered)
-                }
-            } else {
-                MascotLoadingView(.page)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if os(macOS)
+            VStack(spacing: 0) {
+                macNavigationBar(showsSearch: loadedShow != nil)
+                pageBody(loadedShow: loadedShow)
             }
+            #else
+            pageBody(loadedShow: loadedShow)
+            #endif
         }
+        .podcastPushedPageChrome(onBack: onMacInlineBack)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #else
-        // 还在读、读不出来的时候这一页上没有返回键, 也要退得掉。
-        .macDetailBack { if let onMacInlineBack { onMacInlineBack() } else { dismiss() } }
         #endif
         .task { await load() }
         // 进来时看到的新单集算看过了;待在页里时刷出来的新集,离开时一并算上。
@@ -74,6 +66,46 @@ struct PodcastShowDetailView: View {
             PodcastEpisodeDetailView(episodeID: id, opensShow: false)
         }
     }
+
+    @ViewBuilder
+    private func pageBody(loadedShow: PodcastShow?) -> some View {
+        if let show = loadedShow {
+            content(show)
+        } else if let loadError {
+            ContentUnavailableView {
+                Label("podcast_load_failed", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(loadError)
+            } actions: {
+                Button("podcast_retry") { Task { await load() } }
+                    .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            MascotLoadingView(.page)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    #if os(macOS)
+    private func macNavigationBar(showsSearch: Bool) -> some View {
+        HStack(spacing: 12) {
+            PodcastInlineBackButton(action: onMacInlineBack)
+            Spacer()
+            if showsSearch {
+                MacSheetSearchField(
+                    text: $searchText,
+                    prompt: Text("podcast_search_episodes_prompt"),
+                    tint: tint
+                )
+                .frame(maxWidth: 260)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+    #endif
 
     private func load() async {
         loadError = nil
@@ -116,19 +148,6 @@ struct PodcastShowDetailView: View {
         let groups = PodcastEpisodeListPolicy.seasonGroups(visible, order: show.effectiveEpisodeOrder)
         return List {
             Section {
-                #if os(macOS)
-                HStack(spacing: 12) {
-                    PodcastInlineBackButton(action: onMacInlineBack)
-                    Spacer()
-                    MacSheetSearchField(
-                        text: $searchText,
-                        prompt: Text("podcast_search_episodes_prompt"),
-                        tint: tint
-                    )
-                    .frame(maxWidth: 260)
-                }
-                .listRowSeparator(.hidden)
-                #endif
                 header(show, episodes: all)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 8, trailing: 16))
@@ -162,7 +181,6 @@ struct PodcastShowDetailView: View {
             }
         }
         .listStyle(.plain)
-        .podcastPushedPageChrome(onBack: onMacInlineBack)
         #if os(iOS)
         .navigationTitle(show.title)
         .searchable(text: $searchText, prompt: Text("podcast_search_episodes_prompt"))

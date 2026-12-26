@@ -84,16 +84,34 @@ struct MacPodcastLibraryView: View {
                 if store.isRefreshingAll {
                     ProgressView().controlSize(.small)
                 }
-                if hasLibraryContent {
-                    pagePicker
+                if navigation.organizer.isSelecting {
+                    let selectedCount = navigation.organizer.selectedShows.count
+                    if selectedCount > 0 {
+                        Text(verbatim: String(format: String(localized: "podcast_manage_selected %lld"), selectedCount))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(PMColor.textMuted)
+                    }
+                    PodcastShowSelectionMenu(organizer: navigation.organizer, systemImage: "ellipsis")
+                        .macControlMenuStyle()
+                    Button {
+                        navigation.organizer.endSelecting()
+                    } label: {
+                        Text("done")
+                            .macControlChrome(.prominent)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    if hasLibraryContent {
+                        pagePicker
+                    }
+                    searchField
+                    // 分享原来是系统的菜单按钮, 比旁边的玻璃键矮一截; 现在同一档 32 高(`MacControlTier.header`)。
+                    PodcastShareMenu(navigation: navigation, macHeaderLabel: true)
+                        .macControlMenuStyle()
+                        .help(ListeningShareText.string("hub"))
+                        .accessibilityLabel(Text(ListeningShareText.string("hub")))
+                    moreMenu
                 }
-                searchField
-                // 分享原来是系统的菜单按钮, 比旁边的玻璃键矮一截; 现在同一档 32 高(`MacControlTier.header`)。
-                PodcastShareMenu(navigation: navigation, macHeaderLabel: true)
-                    .macControlMenuStyle()
-                    .help(ListeningShareText.string("hub"))
-                    .accessibilityLabel(Text(ListeningShareText.string("hub")))
-                moreMenu
             }
 
             Text(verbatim: summary)
@@ -132,6 +150,7 @@ struct MacPodcastLibraryView: View {
         let selected = page == target && !isSearching
         return Button {
             pmWithAnimation(.selection) {
+                if target != .library { navigation.organizer.endSelecting() }
                 page = target
                 search.query = ""
             }
@@ -187,6 +206,14 @@ struct MacPodcastLibraryView: View {
     private var moreMenu: some View {
         Menu {
             if !store.shows.isEmpty {
+                if page == .library, !isSearching {
+                    Button {
+                        navigation.organizer.beginSelecting()
+                    } label: {
+                        Label("batch_select", systemImage: "checkmark.circle")
+                    }
+                    .accessibilityIdentifier("podcast.select")
+                }
                 Button {
                     navigation.showsNewSmartPlaylist = true
                 } label: {
