@@ -1,0 +1,956 @@
+{
+  "version": "1.15.3",
+  "build": "156",
+  "previousBuild": "154",
+  "date": "2026-12-26",
+  "changes": [
+    {
+      "id": "tips",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "可以打赏开发者了",
+          "在「设置 › 关于 › 支持开发者」里。想打赏就打赏，不打赏功能也一样。"
+        ],
+        "en": [
+          "You can leave a tip",
+          "Find it in Settings › About › Support the Developer. Everything works the same without one."
+        ],
+        "zh-Hant": [
+          "可以贊助開發者了",
+          "在「設定 › 關於 › 支持開發者」裡。想贊助就贊助，不贊助功能也一樣。"
+        ],
+        "de": [
+          "Du kannst ein Trinkgeld geben",
+          "Unter „Einstellungen › Über › Entwickler unterstützen“. Ohne Trinkgeld funktioniert alles genauso."
+        ],
+        "fr": [
+          "Vous pouvez laisser un pourboire",
+          "Dans Réglages › À propos › Soutenir le développeur. Sans pourboire, tout fonctionne de la même façon."
+        ],
+        "es-MX": [
+          "Ya puedes dejar una propina",
+          "En Configuración › Acerca de › Apoya al desarrollador. Sin propina, la app funciona igual."
+        ],
+        "pt-BR": [
+          "Agora dá para deixar uma gorjeta",
+          "Em Ajustes › Sobre › Apoiar o desenvolvedor. Sem gorjeta, tudo funciona igual."
+        ],
+        "ja": [
+          "チップで応援できるようになりました",
+          "「設定 › 情報 › 開発者を応援」にあります。チップがなくても機能は同じです。"
+        ],
+        "ko": [
+          "개발자를 후원할 수 있습니다",
+          "설정 › 정보 › 개발자 후원에 있습니다. 후원하지 않아도 기능은 똑같습니다."
+        ],
+        "ar": [
+          "يمكنك الآن ترك إكرامية",
+          "في الإعدادات › نبذة › دعم المطوّر. ومن دونها يبقى كل شيء كما هو."
+        ],
+        "hi": [
+          "अब आप टिप दे सकते हैं",
+          "सेटिंग्स › के बारे में › डेवलपर का समर्थन करें में। टिप न देने पर भी सब कुछ वैसा ही रहेगा।"
+        ],
+        "pl": [
+          "Możesz zostawić napiwek",
+          "W menu Ustawienia › O › Wesprzyj twórcę. Bez napiwku wszystko działa tak samo."
+        ],
+        "ru": [
+          "Теперь можно оставить чаевые",
+          "«Настройки › О нас › Поддержать разработчика». Без чаевых всё работает точно так же."
+        ],
+        "th": [
+          "ให้ทิปนักพัฒนาได้แล้ว",
+          "อยู่ที่ การตั้งค่า › เกี่ยวกับ › สนับสนุนนักพัฒนา ไม่ให้ทิปก็ใช้ได้ครบเหมือนกัน"
+        ],
+        "tr": [
+          "Artık bahşiş bırakabilirsin",
+          "Ayarlar › Hakkında › Geliştiriciyi destekle bölümünde. Bahşiş vermesen de her şey aynı çalışır."
+        ],
+        "uk": [
+          "Тепер можна залишити чайові",
+          "«Параметри › Про › Підтримати розробника». Без чайових усе працює так само."
+        ]
+      }
+    },
+    {
+      "id": "home",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "自定义首页歌单与艺术家人像卡片",
+          "首页「我的歌单」可只放选中的歌单、拖动排序并自定标题；艺术家一栏可换成人像卡片，无头像时显示首字，默认仍为圆形头像。"
+        ],
+        "en": [
+          "Custom home playlists and artist portrait cards",
+          "Pick, reorder and rename the playlists shown in My Playlists on Home, or switch Artists to portrait cards with initial fallbacks while keeping circular avatars by default."
+        ],
+        "zh-Hant": [
+          "自訂首頁歌單與藝人人像卡片",
+          "首頁「我的歌單」可只放選取的歌單、拖曳排序並自訂標題；藝人一欄可換成人像卡片，無頭像時顯示首字，預設仍為圓形頭像。"
+        ],
+        "de": [
+          "Eigene Playlists und Künstler-Porträtkarten auf Start",
+          "Wähle, sortiere und benenne die Playlists unter „Meine Playlists“ auf der Startseite oder wechsle bei Künstlern zu Porträtkarten; runde Bilder bleiben Standard."
+        ],
+        "fr": [
+          "Playlists d’accueil choisies et cartes portrait d’artistes",
+          "Choisissez, réordonnez et renommez les playlists affichées dans Mes playlists sur l’accueil, ou passez les artistes en cartes portrait ; les avatars ronds restent par défaut."
+        ],
+        "es-MX": [
+          "Listas elegidas en Inicio y tarjetas de retrato de artistas",
+          "Elige, ordena y cambia el título de Mis listas en Inicio, o muestra a los artistas como tarjetas verticales; los avatares redondos siguen por omisión."
+        ],
+        "pt-BR": [
+          "Playlists escolhidas no Início e cartões de retrato de artistas",
+          "Escolha, reordene e renomeie as playlists em Minhas Playlists no Início, ou troque os artistas para cartões de retrato; avatares redondos continuam como padrão."
+        ],
+        "ja": [
+          "ホームのプレイリスト選択とアーティストのポートレートカード",
+          "ホームの「マイプレイリスト」に表示するリストを選んで並べ替えやタイトル変更ができ、アーティスト欄もポートレートカードに切り替えられます（既定は丸アイコン）。"
+        ],
+        "ko": [
+          "홈 플레이리스트 선택 및 아티스트 인물 카드",
+          "홈의 ‘내 플레이리스트’에 표시할 목록을 골라 순서를 바꾸고 제목을 정할 수 있으며, 아티스트를 인물 카드로 전환할 수 있습니다(기본값은 원형 프로필)."
+        ],
+        "ar": [
+          "تخصيص قوائم الصفحة الرئيسية وبطاقات الفنانين العمودية",
+          "اختر قوائم التشغيل المعروضة في «قوائمي» ورتّبها وغيّر عنوانها، أو اعرض الفنانين كبطاقات صورة عمودية مع بقاء الصور الدائرية افتراضيًا."
+        ],
+        "hi": [
+          "होम प्लेलिस्ट चयन और कलाकार पोर्ट्रेट कार्ड",
+          "होम पर ‘मेरी प्लेलिस्ट’ में चुनी हुई प्लेलिस्ट दिखाएँ, क्रम बदलें और शीर्षक रखें; कलाकारों को पोर्ट्रेट कार्ड में भी बदल सकते हैं (गोल अवतार डिफ़ॉल्ट हैं)।"
+        ],
+        "pl": [
+          "Własne playlisty na ekranie głównym i karty portretowe artystów",
+          "Wybieraj, układaj i nazywaj sekcję Moje playlisty na ekranie głównym albo przełącz artystów na karty portretowe; okrągłe awatary pozostają domyślne."
+        ],
+        "ru": [
+          "Выбор плейлистов на главной и портретные карточки артистов",
+          "Выбирайте, сортируйте и переименовывайте раздел «Мои плейлисты» на главной или переключайте артистов на портретные карточки; круглые аватары остаются по умолчанию."
+        ],
+        "th": [
+          "เลือกเพลย์ลิสต์หน้าแรกและการ์ดภาพบุคคลของศิลปิน",
+          "เลือก จัดเรียง และตั้งชื่อหัวข้อเพลย์ลิสต์ของฉันในหน้าแรก หรือสลับแถวศิลปินเป็นการ์ดแนวตั้งได้ โดยค่าเริ่มต้นยังเป็นรูปวงกลม"
+        ],
+        "tr": [
+          "Ana ekranda seçili listeler ve dikey sanatçı kartları",
+          "Ana ekrandaki Listelerim bölümünde gösterilecek listeleri seçip sıralayabilir, başlığını değiştirebilir veya sanatçıları dikey kartlara geçirebilirsiniz."
+        ],
+        "uk": [
+          "Вибір плейлистів на головній і портретні картки виконавців",
+          "Обирайте, впорядковуйте й перейменовуйте розділ «Мої плейлисти» на головній або перемикайте виконавців на портретні картки; круглі аватари лишаються типовими."
+        ]
+      }
+    },
+    {
+      "id": "lyrics",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "调整歌词行距与音质标签样式",
+          "歌词设置可调整行距，逐字波浪新增平缓一档；音质标签可选图标加文字、仅图标或仅文字（iPhone 与 iPad 在极简模式的歌曲行中显示）。"
+        ],
+        "en": [
+          "Lyric line spacing and audio quality badge styles",
+          "Adjust line spacing in lyrics settings, pick a gentler word-by-word wave, and show quality badges as icon and text, icon only, or text only (on iPhone and iPad in minimal song rows)."
+        ],
+        "zh-Hant": [
+          "調整歌詞行距與音質標籤樣式",
+          "歌詞設定可調整行距，逐字波浪新增平緩一檔；音質標籤可選圖示加文字、僅圖示或僅文字（iPhone 與 iPad 於極簡模式的歌曲列顯示）。"
+        ],
+        "de": [
+          "Zeilenabstand für Liedtexte und Stil der Qualitätsabzeichen",
+          "Passe den Zeilenabstand in den Liedtexteinstellungen an, wähle eine sanftere Wort-Welle und zeige Qualitätsabzeichen als Symbol, Text oder beides (auf iPhone und iPad im Minimalmodus)."
+        ],
+        "fr": [
+          "Interligne des paroles et style des badges de qualité",
+          "Réglez l’interligne des paroles, choisissez une vague mot à mot plus douce et affichez la qualité en icône, texte ou les deux (en mode minimaliste sur iPhone et iPad)."
+        ],
+        "es-MX": [
+          "Interlineado de letras y estilo de etiquetas de calidad",
+          "Ajusta el espacio entre líneas de la letra, usa una onda por palabra más suave y elige icono, texto o ambos para la calidad de audio (en modo minimalista en iPhone y iPad)."
+        ],
+        "pt-BR": [
+          "Espaçamento das letras e estilo do selo de qualidade",
+          "Ajuste o espaçamento entre linhas das letras, escolha uma onda por palavra mais suave e exiba a qualidade como ícone, texto ou ambos (no modo minimalista no iPhone e iPad)."
+        ],
+        "ja": [
+          "歌詞の行間調整と音質バッジの表示スタイル",
+          "歌詞設定で行間を調整でき、文字ごとのウェーブに穏やかな段階を追加しました。音質バッジはアイコン＋文字・アイコンのみ・文字のみから選べます（iPhone/iPadはミニマル表示の曲行で有効）。"
+        ],
+        "ko": [
+          "가사 줄 간격 조절 및 음질 배지 스타일",
+          "가사 설정에서 줄 간격을 조절하고 더 완만한 글자별 물결 효과를 고를 수 있으며, 음질 배지를 아이콘+텍스트·아이콘·텍스트 중에서 선택할 수 있습니다(iPhone/iPad는 미니멀 모드 곡 행)."
+        ],
+        "ar": [
+          "تباعد أسطر الكلمات ونمط شارة جودة الصوت",
+          "عدّل المسافة بين أسطر الكلمات واختر تموّجًا أهدأ للكلمات، واعرض شارة الجودة كأيقونة أو نص أو كليهما (في الوضع البسيط لقوائم الأغاني على iPhone وiPad)."
+        ],
+        "hi": [
+          "गीत की पंक्तियों का अंतर और ऑडियो गुणवत्ता बैज शैली",
+          "गीत सेटिंग्स में पंक्ति अंतर बदलें, धीमी शब्द-दर-शब्द लहर चुनें और गुणवत्ता बैज को आइकन, टेक्स्ट या दोनों में दिखाएँ (iPhone व iPad पर मिनिमल मोड की गीत पंक्तियों में)।"
+        ],
+        "pl": [
+          "Odstępy wierszy tekstu i styl oznaczeń jakości dźwięku",
+          "Dostosuj odstępy między wierszami tekstu, wybierz łagodniejszą falę słów oraz wyświetlaj jakość jako ikonę, tekst lub oba (na iPhonie i iPadzie w trybie minimalistycznym)."
+        ],
+        "ru": [
+          "Межстрочный интервал текста и стиль значков качества",
+          "Настраивайте интервал между строками текста, выбирайте более плавную пословную волну и вид значка качества: значок, текст или оба (на iPhone и iPad — в минималистичном списке)."
+        ],
+        "th": [
+          "ปรับระยะห่างบรรทัดเนื้อเพลงและรูปแบบป้ายคุณภาพเสียง",
+          "ปรับระยะห่างบรรทัดในตั้งค่าเนื้อเพลง เลือกคลื่นทีละคำแบบนุ่มนวล และเลือกแสดงป้ายคุณภาพเสียงเป็นไอคอน ข้อความ หรือทั้งคู่ (บน iPhone และ iPad แสดงในแถวเพลงโหมดมินิมอล)"
+        ],
+        "tr": [
+          "Şarkı sözü satır aralığı ve ses kalitesi etiketi stili",
+          "Şarkı sözü ayarlarında satır aralığını ayarlayın, daha yumuşak kelime dalgasını seçin ve kalite etiketini simge, metin veya ikisi birden gösterin (iPhone ve iPad’de sade görünümde)."
+        ],
+        "uk": [
+          "Міжрядковий інтервал тексту й стиль позначок якості",
+          "Налаштовуйте відстань між рядками слів, обирайте плавнішу послівну хвилю та вигляд позначки якості: значок, текст або обидва (на iPhone та iPad — у мінімалістичному списку)."
+        ]
+      }
+    },
+    {
+      "id": "speed",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "播放速度和升降调可只用于当前歌曲",
+          "在播放页的速度与升降调面板中开启「只用于这首歌」，切到下一首会自动恢复原来的播放速度与音高。"
+        ],
+        "en": [
+          "Apply speed and pitch to the current song only",
+          "Turn on Only This Song in the player’s speed and pitch controls so the next track automatically returns to your usual speed and pitch."
+        ],
+        "zh-Hant": [
+          "播放速度與升降調可只套用到目前歌曲",
+          "在播放頁的速度與升降調面板開啟「只用於這首歌」，切到下一首會自動恢復原本的播放速度與音高。"
+        ],
+        "de": [
+          "Tempo und Tonhöhe nur für den aktuellen Titel",
+          "Aktiviere im Tempo- und Tonhöhenmenü des Players „Nur für diesen Titel“, damit beim nächsten Lied wieder deine gewohnte Einstellung gilt."
+        ],
+        "fr": [
+          "Vitesse et hauteur limitées au morceau en cours",
+          "Activez « Seulement ce morceau » dans les réglages de vitesse et de tonalité du lecteur pour revenir automatiquement à vos valeurs habituelles au titre suivant."
+        ],
+        "es-MX": [
+          "Velocidad y tono solo para la canción actual",
+          "Activa «Solo esta canción» en el panel de velocidad y tono del reproductor para volver automáticamente a tus valores habituales en la siguiente pista."
+        ],
+        "pt-BR": [
+          "Velocidade e tom apenas para a música atual",
+          "Ative “Só nesta música” nos controles de velocidade e tom do reprodutor para voltar automaticamente ao ajuste normal na próxima faixa."
+        ],
+        "ja": [
+          "再生速度とキー変更を再生中の曲だけに適用",
+          "再生画面の速度・ピッチ設定で「この曲のみ」をオンにすると、次の曲へ移ったときに元の速度とキーへ自動で戻ります。"
+        ],
+        "ko": [
+          "현재 곡에만 재생 속도와 피치 적용",
+          "재생 화면의 속도·피치 메뉴에서 ‘이 곡에만 적용’을 켜면 다음 곡으로 넘어갈 때 원래 속도와 음높이로 자동 복귀합니다."
+        ],
+        "ar": [
+          "تطبيق السرعة وطبقة الصوت على الأغنية الحالية فقط",
+          "فعّل «لهذه الأغنية فقط» في لوحة السرعة وطبقة الصوت بالمشغّل ليعود المسار التالي تلقائيًا إلى إعدادك المعتاد."
+        ],
+        "hi": [
+          "गति और पिच केवल वर्तमान गाने पर लागू करें",
+          "प्लेयर के स्पीड और पिच पैनल में ‘केवल इस गाने के लिए’ चालू करें ताकि अगले ट्रैक पर सामान्य गति और पिच अपने आप लौट आएँ।"
+        ],
+        "pl": [
+          "Prędkość i tonacja tylko dla bieżącego utworu",
+          "Włącz „Tylko ten utwór” w panelu prędkości i tonacji odtwarzacza, aby przy następnej piosence automatycznie wrócić do stałych ustawień."
+        ],
+        "ru": [
+          "Скорость и тон только для текущей песни",
+          "Включите «Только для этой песни» в панели скорости и тона плеера — на следующем треке автоматически вернутся прежние значения."
+        ],
+        "th": [
+          "ใช้ความเร็วและคีย์เสียงเฉพาะเพลงที่กำลังเล่น",
+          "เปิด “เฉพาะเพลงนี้” ในแผงความเร็วและระดับเสียงของหน้าเล่นเพลง เมื่อเปลี่ยนเพลงถัดไปจะกลับสู่ค่าปกติโดยอัตโนมัติ"
+        ],
+        "tr": [
+          "Hız ve tonu yalnızca çalan şarkıya uygulama",
+          "Çalar ekranındaki hız ve ton panelinde “Yalnızca bu şarkı” seçeneğini açtığınızda sonraki parçada önceki ayarlarınıza otomatik dönülür."
+        ],
+        "uk": [
+          "Швидкість і висота тону лише для поточної пісні",
+          "Увімкніть «Лише для цієї пісні» на панелі швидкості й тону плеєра, щоб на наступному треку автоматично повернулися звичні значення."
+        ]
+      }
+    },
+    {
+      "id": "folders",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "整源离线下载与文件夹不入库",
+          "音乐源卡片可直接下载整个源并随时停止；文件夹菜单可将目录标为不放进资料库，原文件保留，恢复后歌单、喜欢和播放记录仍在。"
+        ],
+        "en": [
+          "Download an entire source and exclude folders from Library",
+          "Download all tracks from a source card with progress and stop controls, or mark a folder to stay out of Library while keeping its files, likes, playlists and play history when re-included."
+        ],
+        "zh-Hant": [
+          "整源離線下載與資料夾不入庫",
+          "音樂源卡片可直接下載整個來源並隨時停止；資料夾選單可將目錄標為不放進資料庫，原檔案保留，恢復後歌單、喜歡與播放紀錄仍在。"
+        ],
+        "de": [
+          "Ganze Quelle laden und Ordner aus der Mediathek ausblenden",
+          "Lade eine komplette Musikquelle direkt über ihre Karte herunter oder schließe Ordner aus der Mediathek aus; Dateien sowie Favoriten, Playlists und Verlauf bleiben beim Wiederaufnehmen erhalten."
+        ],
+        "fr": [
+          "Téléchargement d’une source entière et dossiers exclus",
+          "Téléchargez toute une source depuis sa carte avec suivi et arrêt, ou excluez un dossier de la bibliothèque sans toucher aux fichiers ni perdre favoris, playlists et historique."
+        ],
+        "es-MX": [
+          "Descarga completa de una fuente y carpetas fuera de Biblioteca",
+          "Descarga toda una fuente desde su tarjeta con progreso y pausa, o marca carpetas para no incluirlas en Biblioteca conservando archivos, favoritos, listas e historial al restaurarlas."
+        ],
+        "pt-BR": [
+          "Baixar uma fonte inteira e ocultar pastas da Biblioteca",
+          "Baixe toda uma fonte pelo cartão com progresso e parada, ou marque pastas para ficarem fora da Biblioteca mantendo arquivos, favoritos, playlists e histórico ao incluí-las de novo."
+        ],
+        "ja": [
+          "音楽ソース丸ごとのダウンロードとフォルダのライブラリ除外",
+          "ソースのカードから全体をオフライン保存・停止でき、特定のフォルダをファイルを残したままライブラリ対象外にできます。戻せばお気に入りや再生履歴も復元されます。"
+        ],
+        "ko": [
+          "음악 소스 전체 다운로드 및 폴더 라이브러리 제외",
+          "소스 카드에서 전체 곡을 내려받거나 중단할 수 있고, 폴더를 원본 파일은 둔 채 라이브러리에서만 숨길 수 있습니다. 다시 포함하면 좋아요·플레이리스트·재생 기록이 유지됩니다."
+        ],
+        "ar": [
+          "تنزيل مصدر كامل واستبعاد المجلدات من المكتبة",
+          "نزّل كل مسارات المصدر من بطاقته مع إمكانية الإيقاف، أو استبعد مجلدًا من المكتبة مع بقاء ملفاته واستعادة الإعجابات والقوائم والسجل عند إعادته."
+        ],
+        "hi": [
+          "पूरा स्रोत डाउनलोड करें और फ़ोल्डर लाइब्रेरी से बाहर रखें",
+          "स्रोत कार्ड से पूरा संगीत स्रोत प्रगति सहित डाउनलोड या बंद करें, या किसी फ़ोल्डर को फ़ाइलें सुरक्षित रखते हुए लाइब्रेरी से अलग रखें; वापस जोड़ने पर पसंद और प्लेलिस्ट बनी रहती हैं।"
+        ],
+        "pl": [
+          "Pobieranie całego źródła i wykluczanie folderów z Biblioteki",
+          "Pobierz całe źródło z jego karty z podglądem postępu albo oznacz folder jako niewidoczny w Bibliotece — pliki zostają na miejscu, a ulubione, playlisty i historia wracają po przywróceniu."
+        ],
+        "ru": [
+          "Загрузка всего источника и исключение папок из медиатеки",
+          "Скачивайте весь источник с его карточки с отображением прогресса или исключайте папку из медиатеки: файлы остаются на месте, а избранное, плейлисты и история сохраняются при возврате."
+        ],
+        "th": [
+          "ดาวน์โหลดทั้งแหล่งเพลงและซ่อนโฟลเดอร์จากคลัง",
+          "ดาวน์โหลดเพลงทั้งแหล่งจากการ์ดพร้อมดูความคืบหน้าและสั่งหยุดได้ หรือตั้งให้โฟลเดอร์ไม่เข้าคลังโดยไฟล์ยังอยู่ครบ เมื่อนำกลับมา เพลงที่ชอบ เพลย์ลิสต์ และประวัติการฟังจะยังอยู่"
+        ],
+        "tr": [
+          "Tüm kaynağı indirme ve klasörleri Arşiv dışında tutma",
+          "Kaynak kartından tüm müzik kaynağını indirip durdurabilir veya bir klasörü dosyalarına dokunmadan Arşiv dışına alabilirsiniz; geri eklediğinizde beğeniler ve geçmiş korunur."
+        ],
+        "uk": [
+          "Завантаження всього джерела й виключення папок із медіатеки",
+          "Завантажуйте все джерело з його картки з показом поступу або виключайте папку з медіатеки: файли лишаються на місці, а вподобання, плейлисти й історія зберігаються після повернення."
+        ]
+      }
+    },
+    {
+      "id": "playlists",
+      "kind": "feature",
+      "platforms": [
+        "IOS",
+        "MAC_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "往服务器歌单加歌与批量重读标签",
+          "歌单页可往 Navidrome 等服务器歌单加歌并整组选专辑或歌手；支持按源、文件夹或专辑重新读取文件标签与整张专辑刮削，服务器搜索结果可直接点喜欢。"
+        ],
+        "en": [
+          "Add to server playlists and reread file tags in batches",
+          "Add songs, whole albums or artists to Navidrome and other server playlists, reread embedded tags across a source, folder or album, scrape whole albums, and like tracks directly from server search."
+        ],
+        "zh-Hant": [
+          "往伺服器歌單加歌與批次重讀標籤",
+          "歌單頁可往 Navidrome 等伺服器歌單加歌並整組選專輯或演出者；支援依來源、資料夾或專輯重新讀取檔案標籤與整張專輯刮削，伺服器搜尋結果可直接點喜歡。"
+        ],
+        "de": [
+          "Server-Playlists ergänzen und Datei-Tags gesammelt neu lesen",
+          "Füge Songs, ganze Alben oder Künstler zu Navidrome-Playlists hinzu, lies Tags für Quellen, Ordner oder Alben neu ein, lade Albumdaten am Stück und markiere Server-Suchtreffer direkt als Favorit."
+        ],
+        "fr": [
+          "Ajout aux playlists serveur et relecture groupée des tags",
+          "Ajoutez titres, albums ou artistes aux playlists Navidrome et compatibles, relisez les tags d’une source, d’un dossier ou d’un album, récupérez les métadonnées d’un album entier et aimez un titre depuis la recherche serveur."
+        ],
+        "es-MX": [
+          "Agregar a listas del servidor y releer etiquetas por lote",
+          "Añade canciones, álbumes o artistas completos a listas de Navidrome y otros servidores, relee etiquetas por fuente, carpeta o álbum, busca metadatos del álbum entero y marca favoritos desde la búsqueda del servidor."
+        ],
+        "pt-BR": [
+          "Adicionar a playlists do servidor e reler tags em lote",
+          "Adicione músicas, álbuns ou artistas inteiros a playlists do Navidrome e similares, releia tags de uma fonte, pasta ou álbum, busque metadados do álbum completo e curta faixas direto na busca do servidor."
+        ],
+        "ja": [
+          "サーバーのプレイリストへの曲追加とタグの一括再読み込み",
+          "Navidromeなどのサーバー側プレイリストにアルバムやアーティスト単位で曲を追加でき、ソース・フォルダ・アルバム単位でのタグ再読み込みやアルバム一括取得、サーバー検索からの直接「好き」に対応しました。"
+        ],
+        "ko": [
+          "서버 플레이리스트 곡 추가 및 파일 태그 일괄 재읽기",
+          "Navidrome 등 서버 플레이리스트에 앨범·아티스트 단위로 곡을 추가하고, 소스·폴더·앨범 단위 태그 다시 읽기와 앨범 전체 메타데이터 조회, 서버 검색 결과에서의 바로 좋아요를 지원합니다."
+        ],
+        "ar": [
+          "الإضافة إلى قوائم الخادم وإعادة قراءة الوسوم دفعة واحدة",
+          "أضف أغاني أو ألبومات أو فنانين كاملين إلى قوائم Navidrome وغيرها، وأعد قراءة وسوم الملفات لمصدر أو مجلد أو ألبوم، واجلب بيانات الألبوم كاملًا وأعجب بالنتائج مباشرة من بحث الخادم."
+        ],
+        "hi": [
+          "सर्वर प्लेलिस्ट में गाने जोड़ें और फ़ाइल टैग फिर से पढ़ें",
+          "Navidrome जैसी सर्वर प्लेलिस्ट में पूरे एल्बम या कलाकार जोड़ें, स्रोत, फ़ोल्डर या एल्बम के टैग दोबारा पढ़ें, पूरे एल्बम का मेटाडेटा लाएँ और सर्वर खोज से सीधे पसंद करें।"
+        ],
+        "pl": [
+          "Dodawanie do playlist na serwerze i zbiorcze odświeżanie tagów",
+          "Dodawaj utwory, całe albumy lub wykonawców do playlist Navidrome i podobnych serwerów, odczytuj ponownie tagi ze źródła, folderu lub albumu oraz polub utwory prosto z wyszukiwania na serwerze."
+        ],
+        "ru": [
+          "Добавление в серверные плейлисты и пакетное перечитывание тегов",
+          "Добавляйте треки, целые альбомы и артистов в плейлисты Navidrome и других серверов, перечитывайте теги источника, папки или альбома и ставьте «Нравится» прямо в поиске по серверу."
+        ],
+        "th": [
+          "เพิ่มเพลงเข้าเพลย์ลิสต์บนเซิร์ฟเวอร์และอ่านแท็กไฟล์ซ้ำแบบกลุ่ม",
+          "เพิ่มเพลงหรือเลือกทั้งอัลบั้มและศิลปินเข้าเพลย์ลิสต์ Navidrome ได้ อ่านแท็กไฟล์ใหม่ทั้งแหล่งเพลง โฟลเดอร์ หรืออัลบั้ม ดึงข้อมูลทั้งอัลบั้ม และกดถูกใจจากผลค้นหาเซิร์ฟเวอร์ได้ทันที"
+        ],
+        "tr": [
+          "Sunucu listelerine şarkı ekleme ve etiketleri toplu yeniden okuma",
+          "Navidrome gibi sunucu listelerine albüm veya sanatçı grubuyla şarkı ekleyin; kaynak, klasör ya da albüm etiketlerini yeniden okuyun ve sunucu aramasından doğrudan beğenin."
+        ],
+        "uk": [
+          "Додавання до серверних плейлистів і пакетне перечитування тегів",
+          "Додавайте треки, цілі альбоми чи виконавців до плейлистів Navidrome та інших серверів, перечитуйте теги джерела, папки або альбому й вподобуйте пісні просто з пошуку на сервері."
+        ]
+      }
+    },
+    {
+      "id": "login",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "媒体服务器与有声书源打开更快",
+          "Emby、Jellyfin、飞牛音乐与有声书服务器的登录会话保存在本机钥匙串，重新打开 App 先轻量确认有效后直接沿用，失效时再自动重登。"
+        ],
+        "en": [
+          "Faster startup for media and audiobook servers",
+          "Emby, Jellyfin, Feiniu Music and audiobook servers keep login sessions in the local Keychain, verify them quickly on launch, and sign in again automatically only when expired."
+        ],
+        "zh-Hant": [
+          "媒體伺服器與有聲書來源開啟更快",
+          "Emby、Jellyfin、飛牛音樂與有聲書伺服器的登入工作階段保存在本機鑰匙圈，重新打開 App 先輕量確認有效後直接沿用，失效時再自動重新登入。"
+        ],
+        "de": [
+          "Schnellerer Start bei Medien- und Hörbuchservern",
+          "Emby, Jellyfin, Feiniu Music und Hörbuchserver sichern ihre Sitzung im lokalen Schlüsselbund, prüfen sie beim Start kurz und melden sich nur nach Ablauf neu an."
+        ],
+        "fr": [
+          "Ouverture accélérée des serveurs média et livres audio",
+          "Emby, Jellyfin, Feiniu Music et les serveurs de livres audio gardent la session dans le trousseau local, la vérifient au lancement et ne se reconnectent que si elle a expiré."
+        ],
+        "es-MX": [
+          "Inicio más rápido con servidores multimedia y de audiolibros",
+          "Emby, Jellyfin, Feiniu Music y los servidores de audiolibros guardan la sesión en el llavero local, la comprueban al abrir y solo vuelven a iniciar sesión si caducó."
+        ],
+        "pt-BR": [
+          "Abertura mais rápida em servidores de mídia e audiolivros",
+          "Emby, Jellyfin, Feiniu Music e servidores de audiolivros salvam a sessão nas Chaves locais, confirmam-na ao abrir e só fazem novo login quando ela expira."
+        ],
+        "ja": [
+          "メディアサーバーやオーディオブックの起動を高速化",
+          "Emby、Jellyfin、飛牛音楽、オーディオブックサーバーのセッションを端末のキーチェーンに保存し、起動時に有効性を軽く確認して再利用、期限切れのときだけ自動で再ログインします。"
+        ],
+        "ko": [
+          "미디어 및 오디오북 서버 시작 속도 개선",
+          "Emby, Jellyfin, Feiniu Music 및 오디오북 서버 세션을 기기 키체인에 보관하여 앱 실행 시 빠르게 유효성을 확인한 뒤 재사용하고, 만료된 경우에만 자동으로 다시 로그인합니다."
+        ],
+        "ar": [
+          "بدء أسرع لخوادم الوسائط والكتب الصوتية",
+          "تحفظ خوادم Emby وJellyfin وFeiniu Music والكتب الصوتية جلسة الدخول في سلسلة المفاتيح المحلية وتتحقق منها سريعًا عند الفتح، ولا تعيد تسجيل الدخول إلا عند انتهاء صلاحيتها."
+        ],
+        "hi": [
+          "मीडिया और ऑडियोबुक सर्वर अब तेज़ी से खुलते हैं",
+          "Emby, Jellyfin, Feiniu Music और ऑडियोबुक सर्वर लॉगिन सत्र को लोकल कीचेन में रखते हैं, ऐप खुलने पर तुरंत जाँचकर उपयोग करते हैं और केवल समय समाप्त होने पर दोबारा लॉगिन करते हैं।"
+        ],
+        "pl": [
+          "Szybszy start serwerów multimediów i audiobooków",
+          "Emby, Jellyfin, Feiniu Music i serwery audiobooków zapisują sesję w lokalnym pęku kluczy, krótko sprawdzają ją przy starcie i logują się ponownie tylko po wygaśnięciu."
+        ],
+        "ru": [
+          "Быстрый запуск медиасерверов и серверов аудиокниг",
+          "Emby, Jellyfin, Feiniu Music и серверы аудиокниг хранят сессию в локальной связке ключей, быстро проверяют её при запуске и входят заново только при истечении срока."
+        ],
+        "th": [
+          "เชื่อมต่อเซิร์ฟเวอร์สื่อและหนังสือเสียงเร็วขึ้นเมื่อเปิดแอป",
+          "Emby, Jellyfin, Feiniu Music และเซิร์ฟเวอร์หนังสือเสียงจะเก็บเซสชันไว้ในพวงกุญแจบนเครื่อง ตรวจสอบอย่างรวดเร็วเมื่อเปิดแอป และล็อกอินใหม่เฉพาะเมื่อหมดอายุ"
+        ],
+        "tr": [
+          "Medya ve sesli kitap sunucularında daha hızlı açılış",
+          "Emby, Jellyfin, Feiniu Music ve sesli kitap sunucuları oturumu yerel Anahtarlık’ta saklar, açılışta hızla doğrulayıp kullanır ve yalnızca süresi dolduğunda yeniden giriş yapar."
+        ],
+        "uk": [
+          "Швидший запуск медіасерверів і серверів аудіокниг",
+          "Emby, Jellyfin, Feiniu Music і сервери аудіокниг зберігають сесію в локальній в’язці ключів, швидко перевіряють її під час запуску та входять повторно лише після закінчення дії."
+        ]
+      }
+    },
+    {
+      "id": "audiobooks",
+      "kind": "improvement",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "有声书章节标题统一且已下载文件更稳妥",
+          "书名与章节名在播放页、锁屏、小组件、CarPlay、手表和 Apple TV 上保持一致；服务器个别书籍异常时扫描会自动跳过，改书名、换封面或改扫描目录不再误删已下载文件。"
+        ],
+        "en": [
+          "Consistent audiobook chapter titles and safer downloads",
+          "Book and chapter names match across the player, Lock Screen, widgets, CarPlay, Watch and Apple TV; broken server books are skipped during scans, and renaming books or changing scan folders keeps downloaded files."
+        ],
+        "zh-Hant": [
+          "有聲書章節標題統一且已下載檔案更穩妥",
+          "書名與章節名在播放頁、鎖定畫面、小工具、CarPlay、手錶和 Apple TV 上保持一致；伺服器個別書籍異常時掃描會自動略過，改書名、換封面或改掃描目錄不再誤刪已下載檔案。"
+        ],
+        "de": [
+          "Einheitliche Hörbuchkapitel und geschützte Downloads",
+          "Buch- und Kapitelnamen stimmen auf Player, Sperrbildschirm, Widgets, CarPlay, Watch und Apple TV überein; fehlerhafte Serverbücher blockieren den Scan nicht mehr, und Umbenennen oder Ordnerwechsel behält geladene Dateien."
+        ],
+        "fr": [
+          "Titres de chapitres harmonisés et téléchargements préservés",
+          "Les titres de livres et chapitres concordent sur le lecteur, l’écran verrouillé, les widgets, CarPlay, Watch et Apple TV ; les livres illisibles sont ignorés au scan et vos téléchargements restent après un renommage ou changement de dossier."
+        ],
+        "es-MX": [
+          "Títulos de capítulos unificados y descargas conservadas",
+          "El título del libro y del capítulo coinciden en reproductor, pantalla bloqueada, widgets, CarPlay, Watch y Apple TV; el escaneo omite libros dañados del servidor y cambiar nombres o carpetas conserva lo descargado."
+        ],
+        "pt-BR": [
+          "Capítulos de audiolivros consistentes e downloads preservados",
+          "Nome do livro e capítulo ficam iguais no reprodutor, Tela Bloqueada, widgets, CarPlay, Watch e Apple TV; livros com erro no servidor são pulados na varredura e renomear ou trocar pastas mantém os arquivos baixados."
+        ],
+        "ja": [
+          "オーディオブックの章タイトル統一とダウンロード保持",
+          "書名と章タイトルが再生画面・ロック画面・ウィジェット・CarPlay・Watch・Apple TVで一致して更新されます。読み込めない本はスキャン時にスキップし、書名やスキャン先フォルダを変えても保存済みファイルを消しません。"
+        ],
+        "ko": [
+          "오디오북 챕터 제목 통일 및 다운로드 파일 보존",
+          "책과 챕터 이름이 재생 화면, 잠금 화면, 위젯, CarPlay, Watch, Apple TV에서 동일하게 표시되며, 서버의 오류 도서는 스캔 시 건너뛰고 제목이나 스캔 폴더를 바꿔도 받은 파일이 유지됩니다."
+        ],
+        "ar": [
+          "توحيد عناوين فصول الكتب الصوتية والحفاظ على التنزيلات",
+          "تتطابق أسماء الكتب والفصول في المشغّل وشاشة القفل والأدوات وCarPlay والساعة وApple TV، ويتجاوز الفحص الكتب التالفة على الخادم مع الاحتفاظ بالملفات المنزّلة عند تغيير الاسم أو المجلد."
+        ],
+        "hi": [
+          "ऑडियोबुक अध्याय शीर्षकों में एकरूपता और सुरक्षित डाउनलोड",
+          "पुस्तक और अध्याय के नाम प्लेयर, लॉक स्क्रीन, विजेट, CarPlay, Watch और Apple TV पर एक जैसे दिखते हैं; खराब सर्वर पुस्तकें स्कैन नहीं रोकतीं और नाम या फ़ोल्डर बदलने पर डाउनलोड सुरक्षित रहते हैं।"
+        ],
+        "pl": [
+          "Spójne tytuły rozdziałów audiobooków i zachowane pobrane pliki",
+          "Tytuły książek i rozdziałów są zgodne w odtwarzaczu, na ekranie blokady, w widżetach, CarPlay, Watch i Apple TV; uszkodzone pozycje nie blokują skanowania, a zmiana nazwy czy folderu nie usuwa pobranych plików."
+        ],
+        "ru": [
+          "Единые названия глав аудиокниг и сохранность загрузок",
+          "Названия книги и главы совпадают в плеере, на экране блокировки, в виджетах, CarPlay, на часах и Apple TV; проблемные книги на сервере пропускаются при сканировании, а смена названия или папки не удаляет загрузки."
+        ],
+        "th": [
+          "ชื่อบทหนังสือเสียงตรงกันทุกหน้าจอและเก็บไฟล์ที่ดาวน์โหลดไว้ครบ",
+          "ชื่อหนังสือและบทแสดงตรงกันในหน้าเล่นเพลง หน้าจอล็อก วิดเจ็ต CarPlay นาฬิกา และ Apple TV ข้ามเล่มที่มีปัญหาบนเซิร์ฟเวอร์อัตโนมัติ และไม่ลบไฟล์ที่ดาวน์โหลดไว้เมื่อเปลี่ยนชื่อหรือโฟลเดอร์สแกน"
+        ],
+        "tr": [
+          "Sesli kitap bölüm başlıklarında uyum ve korunan indirmeler",
+          "Kitap ve bölüm adları çalar, Kilit Ekranı, araç takımları, CarPlay, Watch ve Apple TV’de aynı görünür; sorunlu sunucu kitapları taramada atlanır, ad veya klasör değişse de indirilenler silinmez."
+        ],
+        "uk": [
+          "Єдині назви розділів аудіокниг і збереження завантажень",
+          "Назви книги й розділу збігаються в плеєрі, на замкненому екрані, у віджетах, CarPlay, на годиннику й Apple TV; проблемні книги пропускаються під час сканування, а зміна назви чи папки не видаляє завантаження."
+        ]
+      }
+    },
+    {
+      "id": "player",
+      "kind": "improvement",
+      "platforms": [
+        "IOS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "音乐触感、唱片架与后台省电优化",
+          "音乐触感在安静段落保持静止、强拍才振动；队列唱片架拨动更跟手，音量条松手平稳收起；iPhone Duo 展开首页多列排布且播放页竖栏图标统一；后台放歌更省电。"
+        ],
+        "en": [
+          "Refined Music Haptics, record rack and background power use",
+          "Music Haptics stay quiet during soft passages and accent strong beats, the queue record rack tracks your finger smoothly, iPhone Duo uses multi-column unfolded layouts, and background playback uses less power."
+        ],
+        "zh-Hant": [
+          "音樂觸感、唱片架與背景省電最佳化",
+          "音樂觸感在安靜段落保持靜止、強拍才振動；佇列唱片架撥動更跟手，音量條放開平穩收起；iPhone Duo 展開首頁多欄排列且播放頁直欄圖示統一；背景放歌更省電。"
+        ],
+        "de": [
+          "Feinere Musikhaptik, Plattenständer und weniger Akkuverbrauch",
+          "Die Musikhaptik ruht in leisen Passagen und betont starke Schläge, der Plattenständer folgt dem Finger geschmeidig, das iPhone Duo nutzt aufgeklappt mehrere Spalten und die Hintergrundwiedergabe spart Strom."
+        ],
+        "fr": [
+          "Haptique musicale, bac à disques et économie d’énergie",
+          "L’haptique musicale reste calme dans les passages doux, le bac à disques de la file suit mieux le doigt, l’iPhone Duo affiche plusieurs colonnes une fois déplié et la lecture en arrière-plan consomme moins."
+        ],
+        "es-MX": [
+          "Háptica musical, estante de discos y menor consumo en segundo plano",
+          "La vibración musical descansa en pasajes suaves y marca golpes fuertes, el estante de discos responde mejor al dedo, el iPhone Duo usa varias columnas al desplegarse y reproducir en segundo plano gasta menos batería."
+        ],
+        "pt-BR": [
+          "Tato musical, estante de discos e economia em segundo plano",
+          "O tato musical fica parado nos trechos suaves e marca batidas fortes, a estante da fila acompanha melhor o dedo, o iPhone Duo aberto organiza o Início em colunas e tocar em segundo plano gasta menos energia."
+        ],
+        "ja": [
+          "ミュージック触覚・レコード棚・バックグラウンド省電力の改善",
+          "静かなパートでは振動を止め強いビートに合わせるようにし、再生キューのレコード棚の追従や音量バーの収まりを滑らかに改善。iPhone Duo展開時の複数列表示とバックグラウンド再生時の省電力化も行いました。"
+        ],
+        "ko": [
+          "음악 햅틱, 레코드 선반 및 백그라운드 절전 개선",
+          "조용한 구간에서는 진동을 멈추고 강한 박자에만 반응하며, 재생 대기열 레코드 선반 조작과 음량 바 복귀가 매끄러워졌습니다. iPhone Duo 펼침 다단 레이아웃과 백그라운드 재생 시 발열·배터리 소모도 개선했습니다."
+        ],
+        "ar": [
+          "تحسين الاهتزاز الموسيقي ورفّ الأسطوانات واستهلاك الطاقة",
+          "يتوقف الاهتزاز الموسيقي في المقاطع الهادئة ويبرز الإيقاعات القوية، ويتبع رفّ قائمة الانتظار حركة الإصبع بسلاسة، ويعرض iPhone Duo أعمدة متعددة عند الفتح مع تقليل استهلاك البطارية في الخلفية."
+        ],
+        "hi": [
+          "म्यूज़िक हैप्टिक्स, रिकॉर्ड रैक और बैकग्राउंड बैटरी की बचत",
+          "शांत हिस्सों में हैप्टिक्स शांत रहता है और तेज़ बीट पर कंपन करता है, कतार का रिकॉर्ड रैक उँगली के साथ सहज चलता है, iPhone Duo खुलने पर कई कॉलम दिखाता है और बैकग्राउंड प्लेबैक कम बैटरी लेता है।"
+        ],
+        "pl": [
+          "Lepsza haptyka muzyczna, stojak płyt i mniejsze zużycie energii",
+          "Haptyka milknie w cichych fragmentach i akcentuje mocne uderzenia, stojak kolejki płynnie podąża za palcem, rozłożony iPhone Duo układa ekran główny w kolumny, a granie w tle zużywa mniej baterii."
+        ],
+        "ru": [
+          "Улучшенная тактильная музыка, стойка пластинок и экономия заряда",
+          "Вибрация затихает на спокойных фрагментах и выделяет сильные доли, стойка очереди плавно следует за пальцем, раскрытый iPhone Duo строит главную в несколько колонок, а фоновое воспроизведение меньше греет телефон."
+        ],
+        "th": [
+          "ปรับปรุงการสั่นตามเพลง ชั้นแผ่นเสียง และประหยัดพลังงานเบื้องหลัง",
+          "การสั่นตามเพลงจะนิ่งในช่วงเบาและเน้นจังหวะหนัก ชั้นแผ่นเสียงในคิวเลื่อนตามนิ้วลื่นขึ้น iPhone Duo เมื่อกางออกจะจัดหน้าแรกหลายคอลัมน์ และเล่นเพลงเบื้องหลังกินไฟน้อยลง"
+        ],
+        "tr": [
+          "Müzik dokunuşu, plak rafı ve arka plan pil tasarrufu",
+          "Müzik dokunuşu sakin bölümlerde durup güçlü vuruşları vurgular, sıradaki plak rafı parmağı akıcı izler, iPhone Duo açıldığında çok sütunlu düzen kullanır ve arka planda çalma daha az güç tüketir."
+        ],
+        "uk": [
+          "Кращий музичний відгук, полиця платівок і менше витрат заряду",
+          "Вібрація стихає в спокійних місцях і підкреслює сильні долі, полиця черги плавно рухається за пальцем, розкладений iPhone Duo будує головну в кілька колонок, а фонове програвання менше гріє пристрій."
+        ]
+      }
+    },
+    {
+      "id": "playback-fix",
+      "kind": "fix",
+      "platforms": [
+        "IOS",
+        "MAC_OS",
+        "TV_OS"
+      ],
+      "affectedBuild": "154",
+      "text": {
+        "zh-Hans": [
+          "修复直链跳转播放、CUE 尾轨与扫描续接问题",
+          "道理鱼跳往网盘直链可正常播放；Apple Music 自动切歌后界面及时跟进；整轨 CUE 重扫不再少最后一轨；扫描超时会自动重试并写明暂停原因，缺失封面从音频文件读回。"
+        ],
+        "en": [
+          "Fixes for redirected streams, CUE last tracks and scan recovery",
+          "DaoLiYu tracks redirecting to cloud links play properly, Apple Music auto-advances update the UI even with duplicate queue songs, CUE sheets keep their final track on rescan, and timed-out scans retry and show why they paused."
+        ],
+        "zh-Hant": [
+          "修正直連跳轉播放、CUE 尾軌與掃描續接問題",
+          "道理魚跳往網盤直連可正常播放；Apple Music 自動切歌後介面即時跟上；整軌 CUE 重掃不再少最後一軌；掃描逾時會自動重試並寫明暫停原因，缺失封面從音訊檔讀回。"
+        ],
+        "de": [
+          "Weitergeleitete Streams, letzter CUE-Titel und Scan-Fortsetzung korrigiert",
+          "Auf Cloud-Links weitergeleitete DaoLiYu-Audios spielen ab, Apple-Music-Titelwechsel aktualisieren die Anzeige sofort, CUE-Alben behalten beim Neuscan den letzten Titel und unterbrochene Scans versuchen es erneut."
+        ],
+        "fr": [
+          "Flux redirigés, dernière piste CUE et reprise d’analyse corrigés",
+          "Les pistes DaoLiYu redirigées vers un lien cloud sont lues correctement, le changement automatique Apple Music met l’écran à jour, les fichiers CUE gardent leur dernière piste au rescan et l’analyse réessaie après expiration."
+        ],
+        "es-MX": [
+          "Correcciones en enlaces redirigidos, última pista CUE y reintento de escaneo",
+          "El audio de DaoLiYu redirigido a enlaces en la nube ya reproduce, Apple Music actualiza letra y widgets al cambiar solo de pista, los CUE conservan la última pista al reescanear y el escaneo reintenta tras tiempos agotados."
+        ],
+        "pt-BR": [
+          "Correções em links redirecionados, última faixa CUE e retomada de varredura",
+          "Áudios do DaoLiYu redirecionados para nuvem tocam normalmente, trocas automáticas do Apple Music atualizam a tela, arquivos CUE mantêm a última faixa ao reescanear e varreduras com tempo esgotado tentam de novo."
+        ],
+        "ja": [
+          "リダイレクト再生・CUE最終トラック・スキャン再開の不具合を修正",
+          "道理魚からクラウド直リンクへ転送される音声の再生、Apple Music自動曲送り時の表示更新、再スキャンでCUEの最終曲が欠ける問題、タイムアウト時の自動再試行と一時停止理由の表示を修正しました。"
+        ],
+        "ko": [
+          "리다이렉트 재생, CUE 마지막 트랙 및 스캔 재시도 오류 수정",
+          "클라우드 직링크로 이동하는 DaoLiYu 오디오 재생, Apple Music 자동 곡 전환 시 화면·위젯 갱신, 재스캔 후 CUE 마지막 트랙 누락 문제를 고쳤으며 시간 초과 시 자동 재시도하고 일시정지 이유를 표시합니다."
+        ],
+        "ar": [
+          "إصلاح الروابط المحوّلة والمسار الأخير في CUE واستئناف الفحص",
+          "تعمل ملفات DaoLiYu المحوّلة لروابط سحابية بشكل سليم، ويتحدث المشغّل فور انتقال Apple Music تلقائيًا، وتحتفظ ملفات CUE بآخر مسار عند إعادة الفحص مع إعادة المحاولة تلقائيًا عند انتهاء المهلة."
+        ],
+        "hi": [
+          "रीडायरेक्ट स्ट्रीम, CUE अंतिम ट्रैक और स्कैन रीट्राई सुधार",
+          "क्लाउड लिंक पर रीडायरेक्ट होने वाले DaoLiYu ऑडियो सही चलते हैं, Apple Music के स्वतः गाना बदलने पर स्क्रीन तुरंत बदलती है, CUE रीस्कैन में आख़िरी ट्रैक नहीं छूटता और टाइमआउट पर स्कैन फिर कोशिश करता है।"
+        ],
+        "pl": [
+          "Poprawki przekierowań strumieni, ostatniej ścieżki CUE i wznawiania skanu",
+          "Nagrania DaoLiYu przekierowane do chmury odtwarzają się poprawnie, zmiana utworu w Apple Music od razu odświeża ekran, arkusze CUE zachowują ostatnią ścieżkę po skanie, a przerwany skan ponawia próbę."
+        ],
+        "ru": [
+          "Исправлены перенаправленные потоки, последний трек CUE и повтор сканирования",
+          "Аудио DaoLiYu с переходом на облачную ссылку воспроизводится корректно, автосмена трека Apple Music вовремя обновляет экран, CUE не теряет последний трек при пересканировании, а прерванный скан повторяет попытку."
+        ],
+        "th": [
+          "แก้ไขการเล่นลิงก์เปลี่ยนเส้นทาง แทร็กสุดท้ายของ CUE และการสแกนต่ออัตโนมัติ",
+          "เล่นเสียงจาก DaoLiYu ที่ส่งต่อไปลิงก์คลาวด์ได้ตามปกติ อัปเดตหน้าจอทันทีเมื่อ Apple Music เปลี่ยนเพลงเอง ไม่ตกหล่นแทร็กสุดท้ายของไฟล์ CUE หลังสแกนซ้ำ และลองสแกนใหม่อัตโนมัติเมื่อหมดเวลา"
+        ],
+        "tr": [
+          "Yönlendirilen akışlar, son CUE parçası ve tarama sürdürme düzeltmeleri",
+          "Bulut bağlantısına yönlenen DaoLiYu sesleri düzgün çalar, Apple Music otomatik şarkı geçişinde ekran güncellenir, CUE dosyaları yeniden taramada son parçayı korur ve zaman aşımında tarama yeniden dener."
+        ],
+        "uk": [
+          "Виправлено переспрямовані потоки, останній трек CUE та відновлення сканування",
+          "Аудіо DaoLiYu з переходом на хмарне посилання відтворюється коректно, автозміна пісні в Apple Music вчасно оновлює екран, CUE не губить останній трек під час повторного сканування, а перерваний скан повторює спробу."
+        ]
+      }
+    },
+    {
+      "id": "ios-nav",
+      "kind": "fix",
+      "platforms": [
+        "IOS"
+      ],
+      "affectedBuild": "154",
+      "text": {
+        "zh-Hans": [
+          "修复 iPad 侧栏跳转、iOS 18 设置标题与菜单回弹",
+          "iPad 点侧栏分类直接打开该类首页，再点一次回到顶部；修复 iOS 18 设置页左上角重叠与搜索进子页变慢；后台忙碌时下滑播放页「更多」或歌曲菜单不再弹回顶部。"
+        ],
+        "en": [
+          "Fixes for iPad sidebar navigation, iOS 18 Settings and menu scrolling",
+          "Tapping an iPad sidebar item opens its root page and tapping again scrolls to top; iOS 18 Settings fixes top-left title overlap and slow search opens; player and song menus no longer jump to top during background work."
+        ],
+        "zh-Hant": [
+          "修正 iPad 側邊欄跳轉、iOS 18 設定標題與選單回彈",
+          "iPad 點側邊欄分類直接打開該類首頁，再點一次回到頂端；修正 iOS 18 設定頁左上角重疊與搜尋進子頁變慢；背景忙碌時下滑播放頁「更多」或歌曲選單不再彈回頂端。"
+        ],
+        "de": [
+          "iPad-Seitenleiste, Einstellungen unter iOS 18 und Menü-Scrollen korrigiert",
+          "Ein Tipp in der iPad-Seitenleiste öffnet die Hauptseite der Rubrik und scrollt beim zweiten Tipp nach oben; unter iOS 18 überlappt der Einstellungstitel nicht mehr, und Menüs springen bei Hintergrundarbeit nicht nach oben."
+        ],
+        "fr": [
+          "Barre latérale iPad, Réglages sous iOS 18 et défilement des menus corrigés",
+          "Toucher une section de la barre latérale iPad ouvre sa page racine puis remonte en haut ; sous iOS 18 le titre Réglages ne chevauche plus le bouton et les menus ne remontent plus tout seuls pendant un scan."
+        ],
+        "es-MX": [
+          "Barra lateral en iPad, Configuración en iOS 18 y desplazamiento de menús",
+          "Tocar una categoría en la barra lateral del iPad abre su página inicial y otro toque sube al inicio; en iOS 18 ya no se enciman título y botón en Configuración, y los menús no saltan arriba durante tareas de fondo."
+        ],
+        "pt-BR": [
+          "Barra lateral no iPad, Ajustes no iOS 18 e rolagem de menus corrigidos",
+          "Tocar em um item da barra lateral do iPad abre sua página inicial e tocar de novo volta ao topo; no iOS 18 o título de Ajustes não sobrepõe o botão e os menus não pulam para cima durante tarefas em segundo plano."
+        ],
+        "ja": [
+          "iPadサイドバー遷移・iOS 18設定画面・メニューのスクロール戻りを修正",
+          "iPadのサイドバーで項目をタップするとその先頭ページを開き、再タップで最上部へ戻ります。iOS 18設定画面左上の重なりや検索遷移の遅さ、バックグラウンド処理中にメニューが先頭へ戻る問題も修正しました。"
+        ],
+        "ko": [
+          "iPad 사이드바 이동, iOS 18 설정 제목 겹침 및 메뉴 스크롤 튕김 수정",
+          "iPad 사이드바 항목을 누르면 해당 분류 첫 화면이 열리고 다시 누르면 맨 위로 올라갑니다. iOS 18 설정 좌측 상단 겹침과 검색 진입 지연을 고쳤고, 백그라운드 작업 중 메뉴가 위로 튀지 않습니다."
+        ],
+        "ar": [
+          "إصلاح الشريط الجانبي في iPad وإعدادات iOS 18 وتمرير القوائم",
+          "يفتح لمس عنصر في الشريط الجانبي لـ iPad صفحته الأولى ويعود للأعلى بلمسة ثانية، وأُصلح تداخل عنوان الإعدادات في iOS 18 وعدم قفز قوائم الأغاني للأعلى أثناء العمل في الخلفية."
+        ],
+        "hi": [
+          "iPad साइडबार, iOS 18 सेटिंग्स शीर्षक और मेनू स्क्रॉल सुधार",
+          "iPad साइडबार श्रेणी छूने पर उसका मुख्य पृष्ठ खुलता है और दोबारा छूने पर ऊपर जाता है; iOS 18 सेटिंग्स में बाएँ कोने का ओवरलैप ठीक हुआ और बैकग्राउंड काम के दौरान मेनू ऊपर नहीं उछलता।"
+        ],
+        "pl": [
+          "Poprawki paska bocznego iPada, Ustawień w iOS 18 i przewijania menu",
+          "Stuknięcie pozycji paska bocznego iPada otwiera jej stronę główną, a kolejne przewija na górę; w iOS 18 tytuł Ustawień nie nachodzi już na przycisk, a menu nie wracają na górę podczas pracy w tle."
+        ],
+        "ru": [
+          "Исправлены боковая панель iPad, «Настройки» в iOS 18 и прокрутка меню",
+          "Нажатие раздела в боковой панели iPad открывает его первую страницу, повторное — прокручивает вверх; в iOS 18 заголовок настроек не наезжает на кнопку, а меню не прыгают вверх во время фоновых задач."
+        ],
+        "th": [
+          "แก้ไขแถบข้าง iPad หัวข้อตั้งค่าบน iOS 18 และเมนูเด้งกลับด้านบน",
+          "แตะหมวดในแถบข้าง iPad เพื่อเปิดหน้าแรกของหมวดนั้นและแตะซ้ำเพื่อเลื่อนขึ้นบนสุด แก้หัวข้อทับปุ่มมุมซ้ายบนใน iOS 18 และเลื่อนเมนูเพลงหรือเมนูเพิ่มเติมได้โดยไม่เด้งกลับขึ้นบนระหว่างงานเบื้องหลัง"
+        ],
+        "tr": [
+          "iPad kenar çubuğu, iOS 18 Ayarlar başlığı ve menü kaydırma düzeltmeleri",
+          "iPad kenar çubuğunda bir bölüme dokunmak ana sayfasını açar, tekrar dokunmak en üste çıkar; iOS 18 Ayarlar sol üst çakışması giderildi ve arka plan işlemleri sırasında menüler başa sıçramaz."
+        ],
+        "uk": [
+          "Виправлено бічну панель iPad, «Параметри» в iOS 18 і прокручування меню",
+          "Торкання розділу бічної панелі iPad відкриває його першу сторінку, повторне — прокручує вгору; в iOS 18 заголовок параметрів не накладається на кнопку, а меню не стрибають угору під час фонових дій."
+        ]
+      }
+    },
+    {
+      "id": "tv-playlists",
+      "kind": "feature",
+      "platforms": [
+        "TV_OS"
+      ],
+      "text": {
+        "zh-Hans": [
+          "歌单页唱片封套卡片与网盘封面修复",
+          "Apple TV 歌单页换用浅色唱片封套卡片，也可切换为碟片或封面拼贴；修复百度等网盘同目录封面读取失败、单个离线音乐源拖慢其他源封面，以及同名文件替换后接着播的问题。"
+        ],
+        "en": [
+          "Record-sleeve playlist cards and cloud artwork fixes on Apple TV",
+          "Playlists on Apple TV now use light record-sleeve cards with disc or collage options, while fixing cloud sibling cover loading, slow covers when one source is offline, and playback after replacing same-named Baidu files."
+        ],
+        "zh-Hant": [
+          "歌單頁唱片封套卡片與網盤封面修正",
+          "Apple TV 歌單頁換用淺色唱片封套卡片，也可切換為碟片或封面拼貼；修正百度等網盤同目錄封面讀取失敗、單個離線音樂源拖慢其他來源封面，以及同名檔案替換後接著播的問題。"
+        ],
+        "de": [
+          "Plattenhüllen für Playlists und Cloud-Cover-Korrekturen auf Apple TV",
+          "Die Playlists-Seite auf Apple TV nutzt helle Plattenhüllen mit Scheiben- oder Collagen-Stil; zudem werden Cloud-Cover im selben Ordner geladen und ein nicht erreichbarer Server bremst andere Cover nicht mehr."
+        ],
+        "fr": [
+          "Pochettes vinyle pour les playlists et correctifs de pochettes cloud sur Apple TV",
+          "Les playlists sur Apple TV adoptent des pochettes claires avec option disque ou mosaïque, et le chargement des pochettes cloud voisines ou lorsqu’une source est hors ligne est corrigé."
+        ],
+        "es-MX": [
+          "Fundas de vinilo en listas y mejoras de portadas en la nube en Apple TV",
+          "Las listas en Apple TV estrenan tarjetas tipo funda clara con opción de disco o collage, además de corregir portadas en carpetas de nube y evitar que una fuente sin conexión frene las demás."
+        ],
+        "pt-BR": [
+          "Capas de vinil nas playlists e correções de capas na nuvem na Apple TV",
+          "As playlists na Apple TV ganham cartões claros estilo capa de disco com opção de vinil ou colagem, corrigindo capas na mesma pasta da nuvem e a lentidão quando uma fonte está offline."
+        ],
+        "ja": [
+          "Apple TVプレイリストのレコードジャケット表示とクラウド表紙の修正",
+          "Apple TVのプレイリスト画面が明るいレコードジャケット風カードになり、ディスクやコラージュ表示にも切り替えられます。クラウド同フォルダのカバー読込やオフラインソースがある時の表紙遅延も修正しました。"
+        ],
+        "ko": [
+          "Apple TV 플레이리스트 레코드 슬리브 카드 및 클라우드 표지 수정",
+          "Apple TV 플레이리스트 화면이 밝은 레코드 슬리브 카드로 바뀌고 디스크·콜라주 스타일 전환을 지원합니다. 클라우드 같은 폴더 표지 읽기와 오프라인 소스로 인한 다른 소스 표지 지연도 해결했습니다."
+        ],
+        "ar": [
+          "بطاقات أغلفة أسطوانات لقوائم Apple TV وإصلاح أغلفة السحابة",
+          "تستخدم قوائم التشغيل على Apple TV بطاقات فاتحة بتصميم غلاف أسطوانة مع خيار القرص أو الملصق المجمّع، مع إصلاح قراءة الأغلفة المجاورة في السحابة وعدم إبطاء المصادر الأخرى عند تعذّر اتصال مصدر."
+        ],
+        "hi": [
+          "Apple TV प्लेलिस्ट के लिए रिकॉर्ड-स्लीव कार्ड और क्लाउड कवर सुधार",
+          "Apple TV पर प्लेलिस्ट पेज में हल्के रिकॉर्ड-स्लीव कार्ड और डिस्क या कोलाज विकल्प आए हैं; साथ ही क्लाउड फ़ोल्डर के कवर लोड न होने और एक ऑफ़लाइन स्रोत से बाकी कवर धीमे होने की समस्या ठीक हुई।"
+        ],
+        "pl": [
+          "Okładki płyt dla playlist i poprawki okładek z chmury na Apple TV",
+          "Strona playlist na Apple TV ma jasne karty w stylu kopert płyt z opcją dysku lub kolażu; naprawiono też wczytywanie okładek z chmury i spowolnienie, gdy jedno źródło jest niedostępne."
+        ],
+        "ru": [
+          "Обложки-конверты для плейлистов и исправление облачных обложек на Apple TV",
+          "Страница плейлистов на Apple TV получила светлые карточки-конверты с режимами диска и коллажа; исправлена загрузка соседних обложек из облака и задержка других обложек из-за недоступного источника."
+        ],
+        "th": [
+          "การ์ดซองแผ่นเสียงในหน้าเพลย์ลิสต์และแก้ปกเพลงบนคลาวด์สำหรับ Apple TV",
+          "หน้าเพลย์ลิสต์บน Apple TV เปลี่ยนเป็นการ์ดซองแผ่นเสียงสีอ่อนสลับเป็นแผ่นดิสก์หรือภาพปะติดได้ พร้อมแก้การอ่านปกในโฟลเดอร์คลาวด์และไม่ให้แหล่งเพลงที่ออฟไลน์ดึงปกแหล่งอื่นช้าลง"
+        ],
+        "tr": [
+          "Apple TV listelerinde plak zarfı kartları ve bulut kapak düzeltmeleri",
+          "Apple TV’de listeler sayfası disk veya kolaj seçenekli açık renk plak zarfı kartlarına geçti; bulut klasörlerindeki kapaklar ve çevrimdışı bir kaynağın diğer kapakları yavaşlatması düzeltildi."
+        ],
+        "uk": [
+          "Конверти платівок для плейлистів і виправлення хмарних обкладинок на Apple TV",
+          "Сторінка плейлистів на Apple TV отримала світлі картки-конверти з варіантами диска чи колажу; виправлено читання сусідніх обкладинок із хмари та затримку через недоступне джерело."
+        ]
+      }
+    }
+  ],
+  "test": {
+    "IOS": {
+      "zh-Hans": "在首页编辑「我的歌单」挑选歌单并切换艺术家人像卡片；播放歌曲时开启速度面板的「只用于这首歌」，切歌后确认速度恢复；在歌词设置调整行距，并在 iPad 点侧栏分类确认能回到该类首页；彻底关闭再重开 App，确认 Emby、Jellyfin 或飞牛音乐无需重复输密码即可播放。若有异常，请反馈机型、iOS 版本和操作步骤。",
+      "en": "On Home, customize My Playlists and switch Artists to portrait cards; turn on Only This Song in speed controls and check that the next track resets; change lyric line spacing, tap iPad sidebar sections to confirm root navigation, and relaunch the app to verify Emby, Jellyfin or Feiniu Music plays without re-authenticating. Report device, iOS version and steps if anything fails.",
+      "zh-Hant": "在首頁編輯「我的歌單」挑選歌單並切換藝人人像卡片；播放歌曲時開啟速度面板的「只用於這首歌」，切歌後確認速度恢復；在歌詞設定調整行距，並在 iPad 點側邊欄分類確認能回到該類首頁；徹底關閉再重開 App，確認 Emby、Jellyfin 或飛牛音樂無須重複登入即可播放。若有異常，請回報機型、iOS 版本與操作步驟。",
+      "de": "Passe auf Start „Meine Playlists“ an und wechsle Künstler auf Porträtkarten; aktiviere „Nur für diesen Titel“ beim Tempo und prüfe das Zurücksetzen beim nächsten Lied; ändere den Zeilenabstand der Liedtexte, prüfe die iPad-Seitenleiste und starte die App neu, um Emby, Jellyfin oder Feiniu ohne Neuanmeldung abzuspielen. Melde Gerät, iOS-Version und Schritte bei Fehlern.",
+      "fr": "Sur l’accueil, choisissez vos playlists et passez les artistes en cartes portrait ; activez « Seulement ce morceau » pour la vitesse et vérifiez le retour au morceau suivant ; modifiez l’interligne des paroles, testez la barre latérale sur iPad et relancez l’app pour vérifier la lecture Emby, Jellyfin ou Feiniu sans reconnexion. Indiquez appareil, version d’iOS et étapes en cas de souci.",
+      "es-MX": "En Inicio personaliza Mis listas y cambia Artistas a tarjetas de retrato; activa «Solo esta canción» en velocidad y comprueba que se restablece al cambiar de pista; ajusta el interlineado de letras, prueba la barra lateral en iPad y reinicia la app para confirmar que Emby, Jellyfin o Feiniu reproducen sin volver a iniciar sesión. Reporta equipo, versión de iOS y pasos si algo falla.",
+      "pt-BR": "No Início personalize Minhas Playlists e mude Artistas para cartões de retrato; ative “Só nesta música” na velocidade e veja se volta ao normal na faixa seguinte; ajuste o espaçamento das letras, teste a barra lateral no iPad e reabra o app para confirmar que Emby, Jellyfin ou Feiniu tocam sem novo login. Informe aparelho, iOS e passos se houver erro.",
+      "ja": "ホームで「マイプレイリスト」の選択とアーティストのポートレート表示を試し、速度設定の「この曲のみ」が次の曲で元に戻るか確認してください。歌詞の行間変更、iPadサイドバーからの先頭画面遷移、アプリ再起動後にEmby・Jellyfin・飛牛音楽が再ログインなしで再生できるかもお試しください。問題があれば機種、iOSバージョン、手順をお知らせください。",
+      "ko": "홈에서 ‘내 플레이리스트’ 선택과 아티스트 인물 카드를 전환해 보고, 속도 패널의 ‘이 곡에만 적용’을 켠 뒤 다음 곡에서 원래 속도로 돌아오는지 확인해 보세요. 가사 줄 간격 조절, iPad 사이드바 첫 화면 이동, 앱 재실행 후 Emby·Jellyfin·Feiniu Music이 재로그인 없이 재생되는지도 확인해 주세요. 문제 발생 시 기기, iOS 버전, 순서를 알려 주세요.",
+      "ar": "خصّص «قوائمي» في الرئيسية وحوّل الفنانين لبطاقات عمودية، وفعّل «لهذه الأغنية فقط» في السرعة وتأكد من عودتها في الأغنية التالية، وعدّل تباعد أسطر الكلمات وجرّب الشريط الجانبي على iPad وأعد فتح التطبيق للتأكد من تشغيل Emby أو Jellyfin أو Feiniu دون تسجيل دخول جديد. أبلغ عن الجهاز وإصدار iOS والخطوات عند أي خلل.",
+      "hi": "होम पर ‘मेरी प्लेलिस्ट’ चुनें और कलाकार पोर्ट्रेट कार्ड आज़माएँ; स्पीड में ‘केवल इस गाने के लिए’ चालू कर अगले गाने पर सामान्य गति लौटना जाँचें; गीत पंक्ति अंतर बदलें, iPad साइडबार टैप करें और ऐप दोबारा खोलकर देखें कि Emby, Jellyfin या Feiniu बिना फिर लॉगिन किए चलते हैं। समस्या पर डिवाइस, iOS संस्करण और चरण बताएँ।",
+      "pl": "Na ekranie głównym wybierz Moje playlisty i przełącz artystów na karty portretowe; włącz „Tylko ten utwór” dla prędkości i sprawdź powrót na kolejnej ścieżce; zmień odstęp wierszy tekstu, sprawdź pasek boczny na iPadzie i uruchom aplikację ponownie, by potwierdzić odtwarzanie z Emby, Jellyfin lub Feiniu bez ponownego logowania. W razie błędu podaj model, iOS i kroki.",
+      "ru": "На главной настройте «Мои плейлисты» и портретные карточки артистов; включите «Только для этой песни» для скорости и проверьте сброс на следующем треке; измените интервал строк текста, проверьте боковую панель на iPad и перезапустите приложение, убедившись, что Emby, Jellyfin или Feiniu играют без повторного входа. Сообщите модель, iOS и шаги при сбое.",
+      "th": "ลองเลือกเพลย์ลิสต์ของฉันและสลับการ์ดศิลปินแนวตั้งในหน้าแรก เปิด “เฉพาะเพลงนี้” ในแผงความเร็วแล้วดูว่าเพลงถัดไปกลับสู่ค่าเดิม ปรับระยะห่างบรรทัดเนื้อเพลง ทดสอบแถบข้างบน iPad และปิดเปิดแอปใหม่เพื่อตรวจว่า Emby, Jellyfin หรือ Feiniu เล่นได้โดยไม่ต้องล็อกอินซ้ำ หากพบปัญหา แจ้งรุ่นเครื่อง เวอร์ชัน iOS และขั้นตอน",
+      "tr": "Ana ekranda Listelerim’i özelleştirip sanatçıları dikey kartlara geçirin; hızda “Yalnızca bu şarkı”yı açıp sonraki parçada sıfırlandığını doğrulayın; şarkı sözü satır aralığını değiştirin, iPad kenar çubuğunu deneyin ve uygulamayı yeniden açarak Emby, Jellyfin veya Feiniu’nun tekrar giriş istemeden çaldığını kontrol edin. Sorunda cihaz, iOS sürümü ve adımları bildirin.",
+      "uk": "На головній налаштуйте «Мої плейлисти» й портретні картки виконавців; увімкніть «Лише для цієї пісні» для швидкості та перевірте скидання на наступному треку; змініть міжрядковий інтервал слів, перевірте бічну панель на iPad і перезапустіть програму, щоб переконатися, що Emby, Jellyfin або Feiniu грають без повторного входу. Повідомте модель, iOS і кроки в разі збою."
+    },
+    "MAC_OS": {
+      "zh-Hans": "在首页自定义「我的歌单」与艺术家人像卡片；测试「只用于这首歌」的速度与升降调在切歌后自动恢复；在设置中切换歌词行距与音质标签样式；尝试按文件夹重读标签或将文件夹标为不入库；退出并重开 App，确认媒体服务器无需重复登录且不弹系统钥匙串密码框。若有异常，请反馈 macOS 版本与操作步骤。",
+      "en": "Customize My Playlists and artist portrait cards on Home, verify Only This Song speed and pitch reset on track change, switch lyric line spacing and quality badge styles, test folder exclusion or batch tag rereading, and relaunch Primuse to confirm media servers reconnect without re-authenticating or showing a macOS Keychain prompt. Report macOS version and steps on any issue.",
+      "zh-Hant": "在首頁自訂「我的歌單」與藝人人像卡片；測試「只用於這首歌」的速度與升降調於切歌後自動恢復；在設定切換歌詞行距與音質標籤樣式；嘗試依資料夾重讀標籤或將資料夾標為不入庫；結束並重開 App，確認媒體伺服器無須重複登入且不彈出系統鑰匙圈密碼視窗。若有異常，請回報 macOS 版本與操作步驟。",
+      "de": "Passe „Meine Playlists“ und Künstler-Porträtkarten auf Start an, prüfe „Nur für diesen Titel“ bei Tempo und Tonhöhe, wechsle Zeilenabstand und Qualitätsabzeichen, teste das Ausblenden eines Ordners und starte die App neu: Medienserver sollten ohne Neuanmeldung und ohne macOS-Schlüsselbundabfrage verbinden. Melde bei Problemen macOS-Version und Schritte.",
+      "fr": "Personnalisez Mes playlists et les cartes portrait d’artistes, vérifiez que la vitesse « Seulement ce morceau » se réinitialise au titre suivant, changez l’interligne des paroles et le style du badge qualité, testez l’exclusion d’un dossier puis relancez l’app : les serveurs média doivent reprendre sans reconnexion ni alerte Trousseau macOS. Indiquez la version de macOS et les étapes en cas d’anomalie.",
+      "es-MX": "Personaliza Mis listas y las tarjetas de artistas en Inicio, comprueba que «Solo esta canción» restablece velocidad y tono al cambiar de pista, cambia el interlineado y la etiqueta de calidad, prueba excluir una carpeta y reinicia la app para confirmar que los servidores reconectan sin pedir contraseña del llavero de macOS. Indica versión de macOS y pasos si falla.",
+      "pt-BR": "Personalize Minhas Playlists e os cartões de retrato no Início, confira se “Só nesta música” restaura velocidade e tom na faixa seguinte, altere espaçamento da letra e selo de qualidade, teste ocultar uma pasta e reabra o app para confirmar reconexão sem pedir senha das Chaves do macOS. Informe versão do macOS e passos se algo falhar.",
+      "ja": "ホームで「マイプレイリスト」とアーティストのポートレート表示を試し、「この曲のみ」の速度・キーが曲送りで戻るか、歌詞の行間や音質バッジの切り替え、フォルダのライブラリ除外を確認してください。アプリ再起動時にキーチェーンの許可ダイアログが出ずサーバーへそのまま繋がるかも試し、問題があればmacOSバージョンと手順をお知らせください。",
+      "ko": "홈에서 ‘내 플레이리스트’와 아티스트 인물 카드를 설정하고, ‘이 곡에만 적용’ 속도·피치가 다음 곡에서 복귀하는지, 가사 줄 간격과 음질 배지 변경, 폴더 라이브러리 제외를 확인해 보세요. 앱을 다시 열 때 macOS 키체인 암호 창 없이 미디어 서버가 바로 연결되는지도 확인하고, 문제가 있으면 macOS 버전과 순서를 알려 주세요.",
+      "ar": "خصّص «قوائمي» وبطاقات الفنانين في الرئيسية، وتحقق من عودة السرعة وطبقة الصوت لـ«لهذه الأغنية فقط» مع المسار التالي، وغيّر تباعد الكلمات ونمط شارة الجودة، وجرّب استبعاد مجلد وأعد فتح التطبيق للتأكد من اتصال الخوادم دون نافذة كلمة مرور سلسلة مفاتيح macOS. أبلغ عن إصدار macOS والخطوات عند أي مشكلة.",
+      "hi": "होम पर ‘मेरी प्लेलिस्ट’ और पोर्ट्रेट कार्ड आज़माएँ, ‘केवल इस गाने के लिए’ गति व पिच का अगले ट्रैक पर लौटना जाँचें, गीत पंक्ति अंतर व गुणवत्ता बैज बदलें, फ़ोल्डर बाहर रखना परखें और ऐप दोबारा खोलकर देखें कि बिना macOS कीचेन पॉपअप के सर्वर जुड़ता है। समस्या पर macOS संस्करण व चरण बताएँ।",
+      "pl": "Dostosuj Moje playlisty i karty artystów, sprawdź reset prędkości „Tylko ten utwór”, zmień odstępy tekstu i styl oznaczenia jakości, przetestuj wykluczanie folderu oraz uruchom aplikację ponownie, by upewnić się, że serwery łączą się bez okna pęku kluczy macOS. W razie problemu podaj wersję macOS i kroki.",
+      "ru": "Настройте «Мои плейлисты» и портретные карточки, проверьте сброс скорости «Только для этой песни», переключите интервал строк и стиль значка качества, попробуйте исключить папку и перезапустите приложение: серверы должны подключаться без запроса пароля связки ключей macOS. При сбое укажите версию macOS и шаги.",
+      "th": "ปรับแต่งเพลย์ลิสต์ของฉันและการ์ดศิลปินในหน้าแรก ทดสอบว่าความเร็ว “เฉพาะเพลงนี้” กลับค่าเดิมเมื่อเปลี่ยนเพลง เปลี่ยนระยะห่างบรรทัดเนื้อเพลงและป้ายคุณภาพเสียง ลองซ่อนโฟลเดอร์จากคลัง แล้วปิดเปิดแอปใหม่เพื่อตรวจว่าเชื่อมต่อเซิร์ฟเวอร์ได้ทันทีโดยไม่เด้งถามรหัสพวงกุญแจ macOS หากพบปัญหา แจ้งเวอร์ชัน macOS และขั้นตอน",
+      "tr": "Ana ekranda Listelerim’i ve sanatçı kartlarını özelleştirin, “Yalnızca bu şarkı” hız ve tonunun sonraki parçada sıfırlandığını doğrulayın, satır aralığı ve kalite etiketini değiştirin, klasör gizlemeyi deneyin ve uygulamayı yeniden açtığınızda macOS Anahtarlık penceresi çıkmadan sunucuların bağlandığını kontrol edin. Sorunda macOS sürümü ve adımları bildirin.",
+      "uk": "Налаштуйте «Мої плейлисти» й портретні картки, перевірте скидання швидкості «Лише для цієї пісні», перемкніть інтервал рядків і стиль позначки якості, спробуйте виключити папку та перезапустіть програму: сервери мають під’єднуватися без запиту пароля в’язки ключів macOS. У разі збою вкажіть версію macOS і кроки."
+    },
+    "TV_OS": {
+      "zh-Hans": "打开歌单页切换唱片封套、碟片与封面拼贴样式并移动遥控器焦点；在播放设置调整歌词行距与音质标签样式；播放网盘或有声书源确认同目录封面与章节标题正常；重启 App 确认 Emby、Jellyfin 或有声书源无需重新登录即可播放。若有异常，请反馈 tvOS 版本、机型和操作步骤。",
+      "en": "Open Playlists to switch between record-sleeve, disc and collage card styles and move focus with the remote; change lyric line spacing and quality badge styles; play cloud or audiobook tracks to verify sibling covers and chapter titles; relaunch the app to confirm Emby, Jellyfin or audiobook servers play without signing in again. Report tvOS version, model and steps on any issue.",
+      "zh-Hant": "打開歌單頁切換唱片封套、碟片與封面拼貼樣式並移動遙控器焦點；在播放設定調整歌詞行距與音質標籤樣式；播放網盤或有聲書來源確認同目錄封面與章節標題正常；重啟 App 確認 Emby、Jellyfin 或有聲書來源無須重新登入即可播放。若有異常，請回報 tvOS 版本、機型與操作步驟。",
+      "de": "Wechsle auf der Playlists-Seite zwischen Plattenhülle, Scheibe und Collage und bewege den Fokus; ändere Zeilenabstand der Liedtexte und Qualitätsabzeichen; prüfe Cloud-Cover und Hörbuchkapitel und starte die App neu, um zu testen, ob Emby, Jellyfin oder Hörbuchserver ohne Neuanmeldung abspielen. Melde bei Fehlern tvOS-Version, Modell und Schritte.",
+      "fr": "Ouvrez Playlists pour alterner entre pochette vinyle, disque et mosaïque et déplacez le focus ; changez l’interligne des paroles et le style du badge qualité ; vérifiez les pochettes cloud et les chapitres de livres audio, puis relancez l’app pour confirmer la lecture sans reconnexion sur Emby, Jellyfin ou serveur audio. Indiquez version de tvOS, modèle et étapes en cas de souci.",
+      "es-MX": "Abre Listas para alternar entre funda de disco, vinilo y collage moviendo el enfoque con el control; cambia el interlineado de letras y el estilo de calidad; reproduce pistas en la nube o audiolibros para revisar portadas y capítulos, y reinicia la app para confirmar que Emby, Jellyfin o audiolibros conectan sin volver a iniciar sesión. Indica tvOS, modelo y pasos si falla.",
+      "pt-BR": "Abra Playlists para alternar entre capa de vinil, disco e colagem movendo o foco com o controle; mude o espaçamento da letra e o selo de qualidade; toque músicas da nuvem ou audiolivros para conferir capas e capítulos, e reabra o app para confirmar reprodução sem novo login no Emby, Jellyfin ou servidor de audiolivros. Informe tvOS, modelo e passos se houver erro.",
+      "ja": "プレイリスト画面でジャケット・ディスク・コラージュ表示を切り替えてフォーカス移動を試し、歌詞の行間と音質バッジを変更してください。クラウド音源の同フォルダ表紙やオーディオブックの章表示、アプリ再起動後にEmby・Jellyfinなどが再ログインなしで再生できるかも確認し、問題があればtvOSバージョン・機種・手順をお知らせください。",
+      "ko": "플레이리스트 화면에서 레코드 슬리브·디스크·콜라주 스타일을 전환하며 리모컨 포커스를 이동해 보고, 가사 줄 간격과 음질 배지를 변경해 보세요. 클라우드 폴더 표지와 오디오북 챕터 표시, 앱 재실행 후 Emby·Jellyfin 등이 재로그인 없이 재생되는지 확인하고, 문제가 있으면 tvOS 버전·모델·순서를 알려 주세요.",
+      "ar": "افتح قوائم التشغيل للتبديل بين غلاف الأسطوانة والقرص والملصق المجمّع وحرّك التركيز بريموت التلفاز، وعدّل تباعد الكلمات ونمط شارة الجودة، وتحقق من أغلفة السحابة وعناوين فصول الكتب الصوتية وأعد فتح التطبيق للتأكد من التشغيل دون تسجيل دخول جديد. أبلغ عن إصدار tvOS والطراز والخطوات عند أي خلل.",
+      "hi": "प्लेलिस्ट पेज खोलकर रिकॉर्ड-स्लीव, डिस्क और कोलाज कार्ड बदलें व रिमोट फ़ोकस घुमाएँ; गीत पंक्ति अंतर और गुणवत्ता बैज बदलें; क्लाउड कवर व ऑडियोबुक अध्याय जाँचें और ऐप दोबारा खोलकर देखें कि Emby, Jellyfin या ऑडियोबुक सर्वर बिना फिर लॉगिन किए चलते हैं। समस्या पर tvOS संस्करण, मॉडल और चरण बताएँ।",
+      "pl": "Otwórz Playlisty, przełącz styl kart między kopertą płyty, dyskiem i kolażem oraz sprawdź ruch fokusu pilotem; zmień odstępy tekstu i styl oznaczenia jakości; sprawdź okładki z chmury i rozdziały audiobooków, a po перезапуску potwierdź granie z Emby lub Jellyfin bez ponownego logowania. W razie błędu podaj wersję tvOS, model i kroki.",
+      "ru": "Откройте «Плейлисты», переключите вид карточек между конвертом, диском и коллажем и проверьте фокус пульта; измените интервал строк текста и значок качества; проверьте облачные обложки и главы аудиокниг и перезапустите приложение, убедившись, что Emby или Jellyfin играют без повторного входа. При сбое укажите tvOS, модель и шаги.",
+      "th": "เปิดหน้าเพลย์ลิสต์เพื่อสลับการ์ดแบบซองแผ่นเสียง แผ่นดิสก์ และภาพปะติดพร้อมเลื่อนโฟกัสรีโมต ปรับระยะห่างบรรทัดเนื้อเพลงและป้ายคุณภาพเสียง ตรวจปกเพลงบนคลาวด์และชื่อบทหนังสือเสียง แล้วปิดเปิดแอปใหม่เพื่อดูว่า Emby, Jellyfin หรือหนังสือเสียงเล่นได้โดยไม่ต้องล็อกอินซ้ำ หากพบปัญหา แจ้งเวอร์ชัน tvOS รุ่นเครื่อง และขั้นตอน",
+      "tr": "Listeler’de plak zarfı, disk ve kolaj stillerini değiştirip kumanda odağını deneyin; şarkı sözü satır aralığı ve kalite etiketini ayarlayın; bulut kapaklarını ve sesli kitap bölümlerini kontrol edin ve uygulamayı yeniden açarak Emby veya Jellyfin’in tekrar giriş istemeden çaldığını doğrulayın. Sorunda tvOS sürümü, model ve adımları bildirin.",
+      "uk": "Відкрийте «Плейлисти», перемкніть стиль карток між конвертом, диском і колажем та перевірте рух фокуса пультом; змініть міжрядковий інтервал слів і позначку якості; перевірте хмарні обкладинки й розділи аудіокниг і перезапустіть програму, щоб переконатися, що Emby чи Jellyfin грають без повторного входу. Повідомте tvOS, модель і кроки в разі збою."
+    }
+  }
+}
