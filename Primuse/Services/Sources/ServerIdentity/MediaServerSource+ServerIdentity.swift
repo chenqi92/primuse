@@ -45,6 +45,24 @@ extension MediaServerSource {
     }
 }
 
+extension MediaServerSource {
+    /// 上次启动存下的登录：在这条线路上读一次媒体库列表，通了、服务器也认才用。令牌和播放地址
+    /// 一样写在查询里，不动连接器手里的状态。连不上就抛，和密码登录连不上一样换下一条线路。
+    func accepts(savedLogin saved: SourceLoginSessionStore.Session) async throws -> Bool {
+        do {
+            _ = try await performRequest(
+                path: saved.userID.map { "/Users/\($0)/Views" } ?? "/System/Info",
+                queryItems: MediaServerStreamResolver.tokenQueryNames(emby: kind == .emby)
+                    .map { URLQueryItem(name: $0, value: saved.token) },
+                requiresAuth: false
+            )
+            return true
+        } catch SourceError.authenticationFailed {
+            return false
+        }
+    }
+}
+
 extension MediaServerSource.Kind {
     var sourceType: MusicSourceType {
         switch self {

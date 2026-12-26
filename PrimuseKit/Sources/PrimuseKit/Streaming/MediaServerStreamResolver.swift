@@ -137,10 +137,12 @@ public actor MediaServerStreamResolver: StreamResolver {
         let session = try await sessionStore.session(
             for: account,
             route: SourceLoginSessionStore.Route(endpoint: base),
-            holder: holder
-        ) { [self] in
-            try await login(base: base, username: username, password: password, deviceID: deviceID, emby: emby)
-        }
+            holder: holder,
+            login: { [self] in
+                try await login(base: base, username: username, password: password, deviceID: deviceID, emby: emby)
+            },
+            verify: { [self] in try await accepts($0, base: base, deviceID: deviceID, emby: emby) }
+        )
         guard sessionGenerations[source.id, default: 0] == generation else { throw CancellationError() }
         sessions[source.id] = CachedSession(account: account, token: session.token, userID: session.userID)
         return session.token
@@ -169,6 +171,27 @@ public actor MediaServerStreamResolver: StreamResolver {
         try Self.checkAuth(response)
         guard let token = Self.parseAccessToken(data) else { throw StreamResolveError.authFailed }
         return SourceLoginSessionStore.Session(token: token, userID: Self.parseUserID(data))
+    }
+
+    /// 上次启动存下的登录：在这条线路上读一次媒体库列表，通了、服务器也认，才拿它拼播放地址。
+    private func accepts(
+        _ saved: SourceLoginSessionStore.Session,
+        base: URL,
+        deviceID: String,
+        emby: Bool
+    ) async throws -> Bool {
+        let path = saved.userID.map { "Users/\($0)/Views" } ?? "System/Info"
+        var req = URLRequest(url: ProxyPrefixedBasePathPolicy.appending(path, to: base))
+        let authValue = Self.mediaBrowserAuth(deviceID: deviceID, token: saved.token)
+        req.setValue(authValue, forHTTPHeaderField: emby ? "X-Emby-Authorization" : "Authorization")
+        req.setValue(saved.token, forHTTPHeaderField: "X-Emby-Token")
+        let (_, response) = try await StreamResolverHTTPTransport.data(for: req, session: session)
+        do {
+            try Self.checkAuth(response)
+            return true
+        } catch StreamResolveError.authFailed {
+            return false
+        }
     }
 
     // MARK: - Plex 元数据 → partKey

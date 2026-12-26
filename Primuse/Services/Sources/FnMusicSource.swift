@@ -910,3 +910,26 @@ extension FnMusicSource: ServerCueWindowResolvingConnector {
         }
     }
 }
+
+extension FnMusicAPI {
+    /// 上次启动存下的登录：先在这条线路上读一条曲目确认线路通、令牌仍有效，
+    /// 被拒就忘掉它重新登录；连不上原样抛出，双地址切换照旧换下一条线路。
+    func accepts(savedToken: String) async throws -> Bool {
+        do {
+            _ = try await requestJSON(
+                method: "GET",
+                path: "/track/list",
+                queryItems: [
+                    URLQueryItem(name: "page", value: "1"),
+                    URLQueryItem(name: "size", value: "1"),
+                    URLQueryItem(name: "sort", value: "createdAt,asc"),
+                ],
+                includeCookie: false,
+                cookieToken: savedToken
+            )
+            return true
+        } catch SourceError.authenticationFailed {
+            return false
+        }
+    }
+}

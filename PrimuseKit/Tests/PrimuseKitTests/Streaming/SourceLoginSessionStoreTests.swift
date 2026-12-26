@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import PrimuseKit
 
@@ -248,6 +249,126 @@ struct MediaServerSharedLoginTests {
         #expect(fresh.token == "tok-4")
     }
 
+    @Test func savedSessionIsVerifiedBeforeReuseAndPreservedAcrossUnreachableRoute() async throws {
+        let lan = SourceLoginSessionStore.Route(endpoint: try #require(URL(string: "http://192.168.1.2:8096")))
+        let wan = SourceLoginSessionStore.Route(endpoint: try #require(URL(string: "https://media.example.com")))
+        let box = InMemoryPersistenceBox()
+        let persistence = box.persistence
+        let account = SourceLoginSessionStore.Account(
+            sourceID: "emby-verify", username: "qa", secret: "pw", qualifiers: ["emby"]
+        )
+        let logins = LoginCounter()
+        let probes = LoginCounter()
+
+        let firstLaunch = SourceLoginSessionStore(persistence: persistence)
+        let initial = try await firstLaunch.session(for: account, route: lan, holder: UUID()) {
+            SourceLoginSessionStore.Session(token: "tok-\(await logins.increment())", userID: "u-1")
+        }
+        #expect(initial.token == "tok-1")
+
+        // 冷启动先试不通的内网：探针抛网络错，不能把存着的令牌清掉，换公网线路后验证通过仍直接复用。
+        let secondLaunch = SourceLoginSessionStore(persistence: persistence)
+        await #expect(throws: URLError.self) {
+            _ = try await secondLaunch.session(
+                for: account, route: lan, holder: UUID(),
+                login: { SourceLoginSessionStore.Session(token: "tok-\(await logins.increment())", userID: "u-1") },
+                verify: { _ in throw URLError(.cannotConnectToHost) }
+            )
+        }
+        let reusedOnWAN = try await secondLaunch.session(
+            for: account, route: wan, holder: UUID(),
+            login: { SourceLoginSessionStore.Session(token: "tok-\(await logins.increment())", userID: "u-1") },
+            verify: { saved in
+                await probes.increment()
+                return saved.token == "tok-1"
+            }
+        )
+        #expect(reusedOnWAN.token == "tok-1")
+        #expect(await logins.count == 1)
+        #expect(await probes.count == 1)
+
+        // 已激活到内存后，同进程后续调用不再重复发探针。
+        let cached = try await secondLaunch.session(
+            for: account, route: lan, holder: UUID(),
+            login: { SourceLoginSessionStore.Session(token: "tok-\(await logins.increment())", userID: "u-1") },
+            verify: { _ in
+                await probes.increment()
+                return true
+            }
+        )
+        #expect(cached.token == "tok-1")
+        #expect(await probes.count == 1)
+
+        // 下次冷启动令牌已在服务端过期：探针返回 false，清掉旧记录并重新登录落盘。
+        let thirdLaunch = SourceLoginSessionStore(persistence: persistence)
+        let refreshed = try await thirdLaunch.session(
+            for: account, route: wan, holder: UUID(),
+            login: { SourceLoginSessionStore.Session(token: "tok-\(await logins.increment())", userID: "u-1") },
+            verify: { _ in
+                await probes.increment()
+                return false
+            }
+        )
+        #expect(refreshed.token == "tok-2")
+        #expect(await logins.count == 2)
+        #expect(persistence.readRecord(for: account)?.token == "tok-2")
+    }
+
+    @Test func mediaServerStreamResolverVerifiesPersistedTokenAndRelogsOnRejection() async throws {
+        let host = "verify-\(UUID().uuidString.lowercased()).jellyfin.local"
+        MediaLoginURLProtocol.register(host: host)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MediaLoginURLProtocol.self]
+        let box = InMemoryPersistenceBox()
+        let persistence = box.persistence
+        let source = MusicSource(
+            id: "jf-verify-\(UUID().uuidString)", name: "JF", type: .jellyfin,
+            host: host, port: 8096, username: "user"
+        )
+        let song = Song(id: "s", title: "T", fileFormat: .flac, filePath: "/items/item-1.flac", sourceID: source.id)
+        let credential = SourceCredential(username: "user", password: "password")
+
+        // 首次启动：密码登录一次并持久化 token-1。
+        let firstResolver = MediaServerStreamResolver(
+            session: URLSession(configuration: cfg),
+            sessionStore: SourceLoginSessionStore(persistence: persistence)
+        )
+        let firstURL = try await firstResolver.streamURL(for: song, source: source, credential: credential)
+        #expect(firstURL.absoluteString.contains("ApiKey=token-1"))
+        #expect(MediaLoginURLProtocol.logins(host: host).count == 1)
+
+        // 第二次冷启动：探针认可 token-1，不再调 AuthenticateByName。
+        MediaLoginURLProtocol.setAcceptedToken("token-1", host: host)
+        let secondResolver = MediaServerStreamResolver(
+            session: URLSession(configuration: cfg),
+            sessionStore: SourceLoginSessionStore(persistence: persistence)
+        )
+        let secondURL = try await secondResolver.streamURL(for: song, source: source, credential: credential)
+        #expect(secondURL.absoluteString.contains("ApiKey=token-1"))
+        #expect(MediaLoginURLProtocol.logins(host: host).count == 1)
+        #expect(MediaLoginURLProtocol.probes(host: host) == 1)
+
+        // 第三次冷启动：服务端已踢掉 token-1（401），探针发现后自动重登换 token-2。
+        MediaLoginURLProtocol.setAcceptedToken("token-2", host: host)
+        let thirdResolver = MediaServerStreamResolver(
+            session: URLSession(configuration: cfg),
+            sessionStore: SourceLoginSessionStore(persistence: persistence)
+        )
+        let thirdURL = try await thirdResolver.streamURL(for: song, source: source, credential: credential)
+        #expect(thirdURL.absoluteString.contains("ApiKey=token-2"))
+        #expect(MediaLoginURLProtocol.logins(host: host).count == 2)
+        #expect(MediaLoginURLProtocol.probes(host: host) == 2)
+    }
+
+    @Test func localKeychainQueryUsesDataProtectionKeychainOnMac() {
+        let item = SourceLoginSessionStore.Persistence.keychainItem(service: "svc", sourceID: "src-1")
+        #expect(item["svce"] as? String == "svc")
+        #expect(item["acct"] as? String == "src-1")
+        #if os(macOS)
+        #expect(item[kSecUseDataProtectionKeychain as String] as? Bool == true)
+        #endif
+    }
+
     private static func defaults() throws -> (suite: UserDefaults, name: String) {
         let name = "MediaServerDeviceIdentityTests.\(UUID().uuidString)"
         return (try #require(UserDefaults(suiteName: name)), name)
@@ -257,16 +378,45 @@ struct MediaServerSharedLoginTests {
 private final class MediaLoginURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var loginRequests: [String: [URLRequest]] = [:]
+    nonisolated(unsafe) private static var acceptedTokens: [String: String] = [:]
+    nonisolated(unsafe) private static var probeCounts: [String: Int] = [:]
 
-    static func register(host: String) { lock.withLock { loginRequests[host] = [] } }
+    static func register(host: String) {
+        lock.withLock {
+            loginRequests[host] = []
+            acceptedTokens.removeValue(forKey: host)
+            probeCounts[host] = 0
+        }
+    }
     static func logins(host: String) -> [URLRequest] { lock.withLock { loginRequests[host] ?? [] } }
+    static func setAcceptedToken(_ token: String?, host: String) { lock.withLock { acceptedTokens[host] = token } }
+    static func probes(host: String) -> Int { lock.withLock { probeCounts[host] ?? 0 } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let url = request.url, let host = url.host,
-              url.path.hasSuffix("/Users/AuthenticateByName") else {
+        guard let url = request.url, let host = url.host else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        if url.path.hasSuffix("/Views") || url.path.hasSuffix("/System/Info") {
+            let token = request.value(forHTTPHeaderField: "X-Emby-Token") ?? ""
+            let accepted = Self.lock.withLock { () -> Bool in
+                Self.probeCounts[host, default: 0] += 1
+                guard let expected = Self.acceptedTokens[host] else { return true }
+                return token == expected
+            }
+            let response = HTTPURLResponse(
+                url: url, statusCode: accepted ? 200 : 401, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"Items":[]}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        guard url.path.hasSuffix("/Users/AuthenticateByName") else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }

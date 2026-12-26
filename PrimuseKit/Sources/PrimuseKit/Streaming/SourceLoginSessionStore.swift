@@ -33,23 +33,15 @@ public actor SourceLoginSessionStore {
         public static func localKeychain(service: String) -> Persistence {
             Persistence(
                 load: { sourceID in
-                    let query: [String: Any] = [
-                        kSecClass as String: kSecClassGenericPassword,
-                        kSecAttrService as String: service,
-                        kSecAttrAccount as String: sourceID,
-                        kSecReturnData as String: true,
-                        kSecMatchLimit as String: kSecMatchLimitOne,
-                    ]
+                    var query = keychainItem(service: service, sourceID: sourceID)
+                    query[kSecReturnData as String] = true
+                    query[kSecMatchLimit as String] = kSecMatchLimitOne
                     var result: AnyObject?
                     let status = SecItemCopyMatching(query as CFDictionary, &result)
                     return status == errSecSuccess ? (result as? Data) : nil
                 },
                 save: { data, sourceID in
-                    let baseQuery: [String: Any] = [
-                        kSecClass as String: kSecClassGenericPassword,
-                        kSecAttrService as String: service,
-                        kSecAttrAccount as String: sourceID,
-                    ]
+                    let baseQuery = keychainItem(service: service, sourceID: sourceID)
                     guard let data else {
                         SecItemDelete(baseQuery as CFDictionary)
                         return
@@ -63,6 +55,19 @@ public actor SourceLoginSessionStore {
                     SecItemAdd(addQuery as CFDictionary, nil)
                 }
             )
+        }
+
+        /// Mac 上放进数据保护钥匙串，和 App 其他凭据一样：默认的登录钥匙串会弹系统授权框。
+        static func keychainItem(service: String, sourceID: String) -> [String: Any] {
+            var item: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: sourceID,
+            ]
+            #if os(macOS)
+            item[kSecUseDataProtectionKeychain as String] = true
+            #endif
+            return item
         }
 
         public func readRecord(for account: Account) -> Session? {
@@ -240,18 +245,24 @@ public actor SourceLoginSessionStore {
         persistence.save(nil, sourceID)
     }
 
-    /// 这套凭据眼下的会话。已有就直接给；本机钥匙串里存着匹配的会话也直接复用；
-    /// 这条线路上正有登录在进行就等它；都没有才调用 `login` 登录一次。
+    /// 这套凭据眼下的会话。已有就直接给；这条线路上正有登录在进行就等它；都没有才调用
+    /// `login` 登录一次。调用方取消只影响自己，等着的调用方全走了才取消那次登录。
+    ///
+    /// 本机钥匙串里存着上次启动的会话时先交给 `verify`：冷启动那次登录还证明了这条线路通、
+    /// 账号有效，省掉密码登录不能把这一步也省了。服务端不认就忘掉它、照常登录；连不上按登录
+    /// 失败算，双地址的源照旧换下一条线路。不传 `verify` 的调用方自己验证，存着的直接拿去用。
     public func session(
         for account: Account,
         route: Route,
         holder: UUID,
-        login: @escaping @Sendable () async throws -> Session
+        login: @escaping @Sendable () async throws -> Session,
+        verify: (@Sendable (Session) async throws -> Bool)? = nil
     ) async throws -> Session {
         var joinedForeignLogin = false
         while true {
             try Task.checkCancellation()
-            if let session = entries[account]?.session ?? restorePersistedSessionIfNeeded(for: account) {
+            if let session = entries[account]?.session
+                ?? (verify == nil ? restorePersistedSessionIfNeeded(for: account) : nil) {
                 entries[account, default: Entry()].holders[holder] = session.token
                 return session
             }
@@ -261,7 +272,7 @@ public actor SourceLoginSessionStore {
                 pending = existing
                 joinedForeignLogin = true
             } else {
-                pending = PendingLogin(id: UUID(), task: Task { try await login() }, waiters: 0)
+                pending = PendingLogin(id: UUID(), task: loginTask(for: account, login: login, verify: verify), waiters: 0)
                 joinedForeignLogin = false
             }
             pending.waiters += 1
@@ -294,19 +305,37 @@ public actor SourceLoginSessionStore {
         for account: Account,
         route: Route,
         holder: UUID,
-        login: @escaping @Sendable () async throws -> String
+        login: @escaping @Sendable () async throws -> String,
+        verify: (@Sendable (String) async throws -> Bool)? = nil
     ) async throws -> String {
-        try await session(for: account, route: route, holder: holder) {
-            Session(token: try await login())
-        }.token
+        let verifySession: (@Sendable (Session) async throws -> Bool)? = verify.map { verify in
+            { @Sendable saved in try await verify(saved.token) }
+        }
+        return try await session(
+            for: account, route: route, holder: holder,
+            login: { Session(token: try await login()) },
+            verify: verifySession
+        ).token
+    }
+
+    private func loginTask(
+        for account: Account,
+        login: @escaping @Sendable () async throws -> Session,
+        verify: (@Sendable (Session) async throws -> Bool)?
+    ) -> Task<Session, Error> {
+        guard let verify, !attemptedPersistenceLoad.contains(account),
+              let saved = persistence.readRecord(for: account) else { return Task { try await login() } }
+        return Task { [persistence] in
+            if try await verify(saved) { return saved }
+            persistence.clearRecord(for: account, matchingToken: saved.token)
+            return try await login()
+        }
     }
 
     /// 用 `token` 的请求被服务端拒绝了。只在它仍是当前 token 时作废：别的实例可能已经
     /// 重新登录过，那份新的要留着。
     public func invalidate(_ account: Account, ifCurrent token: String) {
-        _ = restorePersistedSessionIfNeeded(for: account)
-        guard entries[account]?.session?.token == token else { return }
-        entries[account]?.session = nil
+        if entries[account]?.session?.token == token { entries[account]?.session = nil }
         persistence.clearRecord(for: account, matchingToken: token)
     }
 

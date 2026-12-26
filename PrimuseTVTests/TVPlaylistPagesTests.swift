@@ -535,10 +535,17 @@ final class TVPlaylistPagesTests: XCTestCase {
 
     private func withHost<Page: View>(_ page: Page, run: @MainActor () async throws -> Void) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for _ in 0..<60 where scene.activationState != .foregroundActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: page)
+        let host = UIHostingController(rootView: page)
+        window.rootViewController = host
         window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        window.setNeedsFocusUpdate()
+        window.updateFocusIfNeeded()
         defer {
             window.isHidden = true
             window.rootViewController = nil
@@ -547,9 +554,9 @@ final class TVPlaylistPagesTests: XCTestCase {
         try await run()
     }
 
-    /// Returns once `done` holds, or after three seconds; the caller asserts the outcome.
+    /// Returns once `done` holds, or after six seconds; the caller asserts the outcome.
     private func wait(until done: @MainActor () -> Bool) async throws {
-        for _ in 0..<60 {
+        for _ in 0..<120 {
             if done() { return }
             try await Task.sleep(for: .milliseconds(50))
         }

@@ -337,12 +337,11 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         }
     }
 
-    private func sharedSession(
-        for account: SourceLoginSessionStore.Account
-    ) async throws -> SourceLoginSessionStore.Session {
-        try await sessionStore.session(for: account, route: sessionRoute, holder: sessionHolder) { [self] in
-            try await authenticateByName()
-        }
+    private func sharedSession(for account: SourceLoginSessionStore.Account) async throws -> SourceLoginSessionStore.Session {
+        try await sessionStore.session(
+            for: account, route: sessionRoute, holder: sessionHolder,
+            login: { [self] in try await authenticateByName() }, verify: { [self] in try await accepts(savedLogin: $0) }
+        )
     }
 
     private func authenticateByName() async throws -> SourceLoginSessionStore.Session {

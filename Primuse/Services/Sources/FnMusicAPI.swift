@@ -130,12 +130,10 @@ actor FnMusicAPI {
             await sessionStore.invalidate(account, ifCurrent: rejected)
         }
         let userToken = try await sessionStore.token(
-            for: account,
-            route: sessionRoute,
-            holder: sessionHolder
-        ) { [self] in
-            try await passwordLogin(username: username, password: password)
-        }
+            for: account, route: sessionRoute, holder: sessionHolder,
+            login: { [self] in try await passwordLogin(username: username, password: password) },
+            verify: { [self] in try await accepts(savedToken: $0) }
+        )
         try Task.checkCancellation()
         guard sessionGeneration == generation else { throw CancellationError() }
         token = userToken
@@ -488,7 +486,7 @@ actor FnMusicAPI {
         return data
     }
 
-    private func requestJSON(
+    func requestJSON(
         method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
