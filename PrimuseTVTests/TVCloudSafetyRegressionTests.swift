@@ -226,75 +226,9 @@ final class TVCloudSafetyRegressionTests: XCTestCase {
     // MARK: - 01:P1-2 Cross-Apple-ID OAuth isolation in TVCredentialStore.saveOAuthRefresh
 
     func testSaveOAuthRefreshNeverMergesLocalTransferredTokenIntoSynchronizableItem() throws {
-        struct StoreKey: Hashable {
-            let service: String
-            let account: String
-            let synchronizable: Bool
-        }
-        struct StoreEntry {
-            var data: Data
-            var marker: Data?
-        }
-        final class FakeKeychain: @unchecked Sendable {
-            let lock = NSLock()
-            var items: [StoreKey: StoreEntry] = [:]
-
-            func driver() -> CredentialKeychain.TestDriver {
-                CredentialKeychain.TestDriver(
-                    copy: { [self] query, _ in
-                        lock.lock(); defer { lock.unlock() }
-                        guard let service = query[kSecAttrService as String] as? String,
-                              let account = query[kSecAttrAccount as String] as? String else { return (errSecParam, nil) }
-                        let sync = (query[kSecAttrSynchronizable as String] as? Bool) ?? false
-                        guard let entry = items[StoreKey(service: service, account: account, synchronizable: sync)] else {
-                            return (errSecItemNotFound, nil)
-                        }
-                        if query[kSecReturnAttributes as String] as? Bool == true {
-                            var dict: [String: Any] = [
-                                kSecAttrAccount as String: account,
-                                kSecValueData as String: entry.data,
-                            ]
-                            if let marker = entry.marker { dict[kSecAttrGeneric as String] = marker }
-                            return (errSecSuccess, dict as NSDictionary)
-                        }
-                        return (errSecSuccess, entry.data as NSData)
-                    },
-                    add: { [self] query in
-                        lock.lock(); defer { lock.unlock() }
-                        guard let service = query[kSecAttrService as String] as? String,
-                              let account = query[kSecAttrAccount as String] as? String,
-                              let data = query[kSecValueData as String] as? Data else { return errSecParam }
-                        let sync = (query[kSecAttrSynchronizable as String] as? Bool) ?? false
-                        let key = StoreKey(service: service, account: account, synchronizable: sync)
-                        if items[key] != nil { return errSecDuplicateItem }
-                        items[key] = StoreEntry(data: data, marker: query[kSecAttrGeneric as String] as? Data)
-                        return errSecSuccess
-                    },
-                    update: { [self] query, values in
-                        lock.lock(); defer { lock.unlock() }
-                        guard let service = query[kSecAttrService as String] as? String,
-                              let account = query[kSecAttrAccount as String] as? String else { return errSecParam }
-                        let sync = (query[kSecAttrSynchronizable as String] as? Bool) ?? false
-                        let key = StoreKey(service: service, account: account, synchronizable: sync)
-                        guard var entry = items[key] else { return errSecItemNotFound }
-                        if let data = values[kSecValueData as String] as? Data { entry.data = data }
-                        if let marker = values[kSecAttrGeneric as String] as? Data { entry.marker = marker }
-                        items[key] = entry
-                        return errSecSuccess
-                    },
-                    delete: { [self] query in
-                        lock.lock(); defer { lock.unlock() }
-                        guard let service = query[kSecAttrService as String] as? String,
-                              let account = query[kSecAttrAccount as String] as? String else { return errSecParam }
-                        let sync = (query[kSecAttrSynchronizable as String] as? Bool) ?? false
-                        let key = StoreKey(service: service, account: account, synchronizable: sync)
-                        return items.removeValue(forKey: key) != nil ? errSecSuccess : errSecItemNotFound
-                    }
-                )
-            }
-        }
-
-        let fake = FakeKeychain()
+        typealias StoreKey = InMemoryCredentialKeychainStore.Key
+        typealias StoreEntry = InMemoryCredentialKeychainStore.Entry
+        let fake = InMemoryCredentialKeychainStore()
         let service = CloudTokenManager.serviceName
 
         try CredentialKeychain.withTestDriver(fake.driver()) {

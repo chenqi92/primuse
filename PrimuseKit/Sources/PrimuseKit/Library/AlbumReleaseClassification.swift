@@ -508,7 +508,7 @@ public final class AlbumReleaseCategoryStore {
         }
 
         /// Room left for everything else in the iCloud key-value store (1 MB in all).
-        public static let byteBudget = 256 * 1024
+        public static let byteBudget = 176 * 1024
 
         public static func decode(_ data: Data?) -> SyncDocument? {
             data.flatMap { try? JSONDecoder().decode(SyncDocument.self, from: $0) }
@@ -517,13 +517,29 @@ public final class AlbumReleaseCategoryStore {
         /// JSON for the cloud copy. Past the budget, song keys go first (album keys
         /// still carry every choice), then oldest album entries by `updatedAt`.
         public func encoded(byteBudget: Int = SyncDocument.byteBudget) -> Data? {
+            fitting(byteBudget)?.data
+        }
+
+        /// The cloud copy to write over `remote`, or nil when it would bring nothing new. Past the
+        /// budget the copy always lacks choices this device knows of. Pushing on every difference
+        /// would have a device with many choices and one with few undo each other's copy forever.
+        public func upload(over remote: SyncDocument?, byteBudget: Int = SyncDocument.byteBudget) -> Data? {
+            guard let copy = fitting(byteBudget) else { return nil }
+            let known = remote?.items ?? [:]
+            let bringsNews = copy.document.items.contains { key, item in
+                known[key].map { $0.updatedAt < item.updatedAt } ?? true
+            }
+            return bringsNews ? copy.data : nil
+        }
+
+        private func fitting(_ byteBudget: Int) -> (document: SyncDocument, data: Data)? {
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
             guard let data = try? encoder.encode(self) else { return nil }
-            if data.count <= byteBudget { return data }
+            if data.count <= byteBudget { return (self, data) }
             let albumsOnly = SyncDocument(items: items.filter { $0.key.hasPrefix("album:") })
             if let trimmed = try? encoder.encode(albumsOnly), trimmed.count <= byteBudget {
-                return trimmed
+                return (albumsOnly, trimmed)
             }
             let ordered = albumsOnly.items.sorted {
                 $0.value.updatedAt != $1.value.updatedAt
@@ -532,12 +548,12 @@ public final class AlbumReleaseCategoryStore {
             }
             var low = 0
             var high = ordered.count
-            var best: Data?
+            var best: (document: SyncDocument, data: Data)?
             while low <= high {
                 let mid = (low + high) / 2
                 let slice = SyncDocument(items: Dictionary(uniqueKeysWithValues: ordered.prefix(mid).map { ($0.key, $0.value) }))
                 if let candidate = try? encoder.encode(slice), candidate.count <= byteBudget {
-                    best = candidate
+                    best = (slice, candidate)
                     low = mid + 1
                 } else {
                     high = mid - 1

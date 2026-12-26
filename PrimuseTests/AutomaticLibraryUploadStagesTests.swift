@@ -161,6 +161,49 @@ final class AutomaticLibraryUploadStagesTests: AutomaticLibraryUploadTestCase {
         XCTAssertEqual(followUps.withLock { $0 }, 1)
     }
 
+    // MARK: - 等系统传完
+
+    /// 前台的自动上传不限时,也只等系统到上限:到点让出位置,传完时由系统那边的回调入账,不算失败。
+    func testAnUnlimitedAutomaticUploadStopsWaitingAtTheCap() async throws {
+        let (library, storage) = try makeLaunchedTwin("cap", songs: Self.fixture(prefix: "cap"))
+        let sync = try await prepareSync(for: library, storage: storage)
+        _ = forceStages()
+        let followUps = OSAllocatedUnfairLock(initialState: 0)
+        LibrarySnapshotSync.transferFollowUpForTesting = { _ in followUps.withLock { $0 += 1 } }
+        LibrarySnapshotSync.unlimitedTransferWaitCapForTesting = .milliseconds(200)
+        cloud.systemBehaviour = .hold
+
+        let finished = await sync.uploadAutomaticallyIfNeeded(trigger: "foreground")
+        XCTAssertFalse(finished)
+        XCTAssertEqual(Array(events().suffix(2)), ["handed over", "gave back: transfer"])
+        XCTAssertTrue(cloud.cancelledOperations.isEmpty, "传输还在走")
+        cloud.finishSystemOperation(nil, .success(()))
+        try await waitUntil("the transfer was booked") { followUps.withLock { $0 } == 1 }
+        XCTAssertEqual(events().last, "transfer finished: saved")
+    }
+
+    /// 同一个上限不能用在用户点的「发送」上:它加入了正在传的那次自动上传,就要等到真结果。
+    /// 到点让出去的话,界面报失败,而曲库其实还在往上传。
+    func testAnExplicitUploadThatJoinedWaitsForTheRealResultPastTheCap() async throws {
+        let (library, storage) = try makeLaunchedTwin("join", songs: Self.fixture(prefix: "join"))
+        let sync = try await prepareSync(for: library, storage: storage)
+        _ = forceStages()
+        LibrarySnapshotSync.unlimitedTransferWaitCapForTesting = .milliseconds(1_500)
+        cloud.systemBehaviour = .hold
+
+        let automatic = Task { await sync.uploadAutomaticallyIfNeeded(trigger: "foreground") }
+        try await waitUntil("the transfer was handed over") { self.events().contains("handed over") }
+        let explicit = Task { await sync.base.uploadNowResult(owner: .explicit) }
+        try await Task.sleep(for: .milliseconds(2_500))
+        XCTAssertFalse(events().contains("gave back: transfer"), "过了上限还在等")
+        cloud.finishSystemOperation(nil, .success(()))
+        let result = await explicit.value
+        guard case .success = result else { return XCTFail("the joined upload reported \(result)") }
+        let automaticFinished = await automatic.value
+        XCTAssertTrue(automaticFinished)
+        XCTAssertEqual(cloud.longLivedStarts.count, 1, "还是同一次传输")
+    }
+
     // MARK: - A changed library (song rows)
 
     func testReplacingAnActiveUploadCancelsOnlyTheOldSnapshot() async throws {

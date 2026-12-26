@@ -503,6 +503,7 @@ targets:
       - path: PrimuseTests/WaveF3AIScrobbleMetadataRegressionTests.swift
       - path: PrimuseTests/WaveF4CloudSyncP2Tests.swift
       - path: PrimuseTests/WaveF4VendorAndConnectorsP2Tests.swift
+      - path: PrimuseTests/Support/InMemoryCredentialKeychainStore.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
     dependencies:
@@ -1494,6 +1495,7 @@ targets:
       - path: PrimuseTests/AIRequestQuotaTests.swift
       - path: PrimuseTests/GeminiAudioQuotaTests.swift
       - path: PrimuseTests/BundledLyricAlignerServiceTests.swift
+      - path: PrimuseTests/Support/InMemoryCredentialKeychainStore.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
     dependencies:
       - target: PrimuseTV

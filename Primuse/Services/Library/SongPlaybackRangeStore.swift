@@ -204,7 +204,8 @@ extension SongPlaybackRangeStore {
             didChange(songIDs: nil)
         }
         let upload = SongPlaybackRangeSyncPolicy.uploadState(retained)
-        guard upload != remote, let data = SongPlaybackRangeSyncPolicy.encode(upload) else { return }
+        guard SongPlaybackRangeSyncPolicy.brings(upload, to: remote),
+              let data = SongPlaybackRangeSyncPolicy.encode(upload) else { return }
         UserDefaults.standard.set(data, forKey: Self.cloudStorageKey)
         CloudKVSSync.shared.markChanged(key: Self.cloudStorageKey)
     }

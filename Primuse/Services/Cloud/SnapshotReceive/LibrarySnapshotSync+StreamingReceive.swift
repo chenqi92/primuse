@@ -602,6 +602,26 @@ extension LibrarySnapshotSync {
         return .resolved(resolved)
     }
 
+    typealias DownloadedDeviceLibrary = (entry: LibrarySnapshotDeviceEntry?, library: Data, lyricsGz: Data?)
+
+    /// 各台设备的曲库。记录取到了、里面的曲库却解不开或超限,再等也不会好,要那台设备重新上传:只跳过这一台,
+    /// 为它停下整次同步,别的设备的改动就再也到不了电视。标签每台都记,跳过的也算 —— 对不上的话,云端没变也会每次整份重下。
+    static func readableDeviceLibraries(
+        in records: [(entry: LibrarySnapshotDeviceEntry, record: CKRecord)]
+    ) throws -> (libraries: [DownloadedDeviceLibrary], changeTags: [String: String?]) {
+        var libraries: [DownloadedDeviceLibrary] = []
+        var changeTags: [String: String?] = [:]
+        for (entry, record) in records {
+            changeTags[entry.deviceID] = record.recordChangeTag
+            guard let raw = try libraryData(from: record) else {
+                plog("TV snapshot download: device library unreadable or over limit device=\(entry.deviceID.prefix(8))…")
+                continue
+            }
+            libraries.append((entry, raw, record["lyricsGz"] as? Data))
+        }
+        return (libraries, changeTags)
+    }
+
     /// Checks lightweight CloudKit record headers first when a baseline tag/timestamp exists,
     /// avoiding 60MB+ multi-device snapshot downloads and merges on launches where nothing changed.
     func downloadTVPayloadIfNeeded(
@@ -664,13 +684,14 @@ extension LibrarySnapshotSync {
                 let manifest = LibrarySnapshotDeviceManifestPolicy.decode(
                     record[LibrarySnapshotDeviceManifestPolicy.manifestFieldKey] as? Data
                 )
-                var libraries: [(entry: LibrarySnapshotDeviceEntry?, library: Data, lyricsGz: Data?, changeTag: String?)] = []
+                var libraries: [DownloadedDeviceLibrary] = []
+                var deviceTags: [String: String?] = [:]
                 if manifest.isEmpty {
                     guard let raw = try Self.libraryData(from: record) else {
                         plog("TV snapshot download: singleton record has no readable library")
                         return .unavailable(.unusable)
                     }
-                    libraries.append((nil, raw, record["lyricsGz"] as? Data, nil))
+                    libraries.append((nil, raw, record["lyricsGz"] as? Data))
                 } else {
                     let ordered = LibrarySnapshotDeviceManifestPolicy.mergeOrder(manifest)
                     let ids = ordered.map {
@@ -684,13 +705,7 @@ extension LibrarySnapshotSync {
                     case .unavailable(let failure):
                         return .unavailable(failure)
                     }
-                    for (entry, deviceRecord) in resolvedDevices {
-                        guard let raw = try Self.libraryData(from: deviceRecord) else {
-                            plog("TV snapshot download: device library unreadable or over limit device=\(entry.deviceID.prefix(8))…")
-                            return .unavailable(.unusable)
-                        }
-                        libraries.append((entry, raw, deviceRecord["lyricsGz"] as? Data, deviceRecord.recordChangeTag))
-                    }
+                    (libraries, deviceTags) = try Self.readableDeviceLibraries(in: resolvedDevices)
                     guard !libraries.isEmpty else {
                         plog("TV snapshot download: no readable device library (manifest=\(manifest.count))")
                         return .unavailable(.unusable)
@@ -746,10 +761,6 @@ extension LibrarySnapshotSync {
                     payload.radioStationsGz = Self.gzip(try Data(contentsOf: url))
                 }
                 payload.lyricsGz = Self.mergedLyricsGz(libraries.map(\.lyricsGz))
-                var deviceTags: [String: String?] = [:]
-                for item in libraries {
-                    if let entry = item.entry { deviceTags[entry.deviceID] = item.changeTag }
-                }
                 payload.cloudChangeTag = LibrarySnapshotDeviceManifestPolicy.compositeChangeTag(
                     manifestRecordTag: record.recordChangeTag,
                     deviceRecordTags: deviceTags

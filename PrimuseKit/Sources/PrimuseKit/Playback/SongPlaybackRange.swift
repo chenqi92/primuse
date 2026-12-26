@@ -209,7 +209,7 @@ public enum SongPlaybackRangeSyncPolicy {
     /// Cleared ranges are remembered this long so the clearing propagates.
     public static let tombstoneLifetime: TimeInterval = 120 * 24 * 60 * 60
     /// The key-value store allows 1 MB for everything the app syncs there.
-    public static let uploadByteBudget = 96 * 1024
+    public static let uploadByteBudget = 80 * 1024
     /// Songs whose same-file twin on another device counts as the same song
     /// when their lengths differ by no more than this.
     public static let durationMatchTolerance: TimeInterval = 1.5
@@ -277,6 +277,13 @@ public enum SongPlaybackRangeSyncPolicy {
             return uploadState(trimmed, byteBudget: byteBudget)
         }
         return trimmed
+    }
+
+    /// Whether `upload` brings the cloud copy anything it lacks. Past the budget two
+    /// devices drop slightly different old records; pushing on every difference would
+    /// have them undo each other's copy forever.
+    public static func brings(_ upload: SongPlaybackRangeSyncState, to remote: SongPlaybackRangeSyncState) -> Bool {
+        merge(remote, upload) != remote
     }
 
     public static func encode(_ state: SongPlaybackRangeSyncState) -> Data? {

@@ -19,8 +19,13 @@ enum KeychainService {
     /// Isolated cache for `localOnlyPasswordLookup(for:)` so a synchronizable
     /// secret read via `passwordLookup(for:)` can never leak into local-only reads.
     nonisolated(unsafe) private static var localOnlyMemoryCache: [String: String] = [:]
-    /// Clears cached passwords when the app returns to foreground so iCloud
+    /// Passwords used before the app last returned to foreground. They are read
+    /// again from the keychain on next use, but stand in when that read fails
+    /// (reason 1 above) so a glitch never becomes an empty-password login.
+    nonisolated(unsafe) private static var lastKnownPasswords: [String: String] = [:]
+    /// Has cached passwords read again after the app returns to foreground so iCloud
     /// Keychain rotations synced from other devices take effect without relaunch.
+    /// Local-only secrets cannot change on another device and stay cached.
     nonisolated(unsafe) private static let foregroundCacheInvalidationObserver: NSObjectProtocol = {
         #if os(macOS)
         let name = Notification.Name("NSApplicationDidBecomeActiveNotification")
@@ -28,9 +33,20 @@ enum KeychainService {
         let name = Notification.Name("UIApplicationDidBecomeActiveNotification")
         #endif
         return NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
-            KeychainService.invalidateCache()
+            KeychainService.rereadPasswordsOnNextUse()
         }
     }()
+
+    static func rereadPasswordsOnNextUse() {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        lastKnownPasswords.merge(memoryCache) { _, latest in latest }
+        memoryCache.removeAll()
+    }
+
+    private static func lastKnownPassword(_ account: String) -> String? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        return lastKnownPasswords[account]
+    }
 
     private static func cacheRead(_ account: String, localOnly: Bool = false) -> String? {
         _ = foregroundCacheInvalidationObserver
@@ -44,6 +60,7 @@ enum KeychainService {
         localOnly: Bool? = nil
     ) {
         cacheLock.lock(); defer { cacheLock.unlock() }
+        lastKnownPasswords.removeValue(forKey: account)
         if let password {
             switch localOnly {
             case true:
@@ -69,9 +86,11 @@ enum KeychainService {
         if let account {
             memoryCache.removeValue(forKey: account)
             localOnlyMemoryCache.removeValue(forKey: account)
+            lastKnownPasswords.removeValue(forKey: account)
         } else {
             memoryCache.removeAll()
             localOnlyMemoryCache.removeAll()
+            lastKnownPasswords.removeAll()
         }
     }
 
@@ -382,6 +401,10 @@ enum KeychainService {
         #endif
 
         guard status == errSecSuccess else {
+            if let known = lastKnownPassword(account) {
+                plog("🔑 Keychain getPassword unreadable after foreground status=\(status); keeping this session's value item=\(account.prefix(8))…")
+                return .found(known)
+            }
             plog("🔑 Keychain getPassword MISS status=\(status) item=\(account.prefix(8))…")
             switch status {
             case errSecItemNotFound:
@@ -837,6 +860,8 @@ enum CredentialKeychain {
         testDriverLock.lock(); defer { testDriverLock.unlock() }
         return testDriver
     }
+
+    static var usesTestDriver: Bool { activeTestDriver != nil }
     #endif
 
     static func copy(_ query: Query, _ result: UnsafeMutablePointer<CFTypeRef?>?, deviceOnly: Bool = false) -> OSStatus {

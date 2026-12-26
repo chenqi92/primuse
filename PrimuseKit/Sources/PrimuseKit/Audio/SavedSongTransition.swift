@@ -406,6 +406,12 @@ public enum SavedSongTransitionPolicy {
         return trimmed
     }
 
+    /// 上传的那一份能不能给云端添上它没有的。超出额度时两台设备丢掉的旧记录不完全一样,
+    /// 只要不同就推的话,它们会一直互相覆盖。
+    public static func brings(_ upload: SavedSongTransitionState, to remote: SavedSongTransitionState) -> Bool {
+        merge(remote, upload) != remote
+    }
+
     public static func encode(_ state: SavedSongTransitionState) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

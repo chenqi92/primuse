@@ -133,6 +133,10 @@ extension LibrarySnapshotSync {
     nonisolated(unsafe) static var automaticUploadDefaultsForTesting: UserDefaults?
     /// 测试:假的 CloudKit(私有库在模拟器上拿不到)。
     nonisolated(unsafe) static var uploadDatabaseForTesting: (any LibrarySnapshotUploadDatabase)?
+    /// 假的那份只给测试自己建的实例用:测试宿主启动时 `shared` 也会补传音乐源,不能混进去。
+    var fakeUploadDatabase: (any LibrarySnapshotUploadDatabase)? {
+        self === Self.shared ? nil : Self.uploadDatabaseForTesting
+    }
     #endif
 
     var automaticUploadDefaults: UserDefaults {
@@ -180,7 +184,7 @@ extension LibrarySnapshotSync {
 
     var uploadDatabase: (any LibrarySnapshotUploadDatabase)? {
         #if DEBUG
-        if let fake = Self.uploadDatabaseForTesting { return fake }
+        if let fake = fakeUploadDatabase { return fake }
         #endif
         return database
     }

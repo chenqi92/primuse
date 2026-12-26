@@ -3341,7 +3341,7 @@ extension CloudKitSyncService {
                   LibraryArtworkContentIDPolicy.isValid(contentID),
                   let data = MetadataAssetStore.shared.customArtworkData(contentID: contentID) else {
                 // Never replace a valid remote upload with a metadata-only value after local storage loss.
-                identityLookupWasUnanswered = true
+                identityLookupWasUnanswered = Self.coverFileIsLockedForNow(contentID: value.uploadedContentID)
                 return false
             }
             uploadedData = data
@@ -4572,7 +4572,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
             stateWriter.removeItem(at: stateURL)
             stateWriter.removeItem(at: sharedStateURL)
             clearSystemFieldsCache()
-            resetStateForAccountChange()
+            resetStateForAccountChange(confirmed: disarmsMasterSwitch)
             didCompleteInitialUpload = false
             isParticipantOfShare = false
             Self.familySharingEnabled = false

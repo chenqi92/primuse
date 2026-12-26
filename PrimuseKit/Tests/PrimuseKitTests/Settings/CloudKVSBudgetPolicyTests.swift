@@ -11,8 +11,14 @@ struct CloudKVSBudgetPolicyTests {
         #expect(SpokenWordSyncPolicy.uploadByteBudget <= 200 * 1024)
         #expect(SongPlaybackRangeSyncPolicy.uploadByteBudget <= 96 * 1024)
         #expect(SavedSongTransitionPolicy.uploadByteBudget <= 112 * 1024)
+        #expect(SongSpeedPitchSyncPolicy.uploadByteBudget <= 96 * 1024)
         #expect(PodcastLikeSync.maximumLiked == 5_000)
         #expect(PodcastLikeSync.uploadByteBudget <= 104 * 1024)
+        // Counted once each; a store left out makes the total look smaller than it is.
+        let counted = CloudKVSBudgetPolicy.largeDocumentBudgets
+        #expect(Set(counted.map(\.name)).count == counted.count)
+        #expect(counted.contains { $0.name == "songSpeedPitch" && $0.bytes == SongSpeedPitchSyncPolicy.uploadByteBudget })
+        #expect(counted.contains { $0.name == "podcastSmartPlaylists" && $0.bytes == PodcastSmartPlaylistDocument.cloudByteBudget })
     }
 
     @Test func prunableRetiredKeysDeletesOnlyExplicitRetiredKeysAndPreservesCrossPlatformAndFutureKeys() {

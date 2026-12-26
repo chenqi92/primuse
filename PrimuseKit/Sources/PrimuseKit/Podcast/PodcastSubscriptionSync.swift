@@ -343,11 +343,11 @@ public enum PodcastLikeSync {
     /// 本机最多留这么多喜欢的单集; 键值存储上传时另按 `uploadByteBudget` 裁剪副本, 不动本机。
     public static let maximumLiked = 5_000
     /// 键值存储所有键加起来上限 1 MB; 这一份上传时超过预算只裁上传副本的最旧记录, 本机全留。
-    public static let uploadByteBudget = 104 * 1024
+    public static let uploadByteBudget = 96 * 1024
 
     public struct Outcome: Equatable, Sendable {
         public var document: PodcastLikeDocument
-        /// 合出来的上传副本和云端那份不一样:本机有云端没有的改动,要推回去。
+        /// 上传副本里有云端没有的改动,要推回去。
         public var needsPush: Bool
     }
 
@@ -375,7 +375,17 @@ public enum PodcastLikeSync {
             merged.liked = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
         }
         let upload = uploadDocument(merged, byteBudget: uploadByteBudget)
-        return Outcome(document: merged, needsPush: upload != remote)
+        return Outcome(document: merged, needsPush: brings(upload, to: remote))
+    }
+
+    /// 上传副本能不能给云端添上它没有的。超出额度时两台设备裁掉的旧记录不完全一样,
+    /// 只要不同就推的话,它们会一直互相覆盖。
+    static func brings(_ upload: PodcastLikeDocument, to remote: PodcastLikeDocument) -> Bool {
+        func isNews(_ time: Date, _ id: String) -> Bool {
+            let known = max(remote.liked[id] ?? .distantPast, remote.unliked[id] ?? .distantPast)
+            return time.timeIntervalSinceReferenceDate > known.timeIntervalSinceReferenceDate
+        }
+        return upload.liked.contains { isNews($0.value, $0.key) } || upload.unliked.contains { isNews($0.value, $0.key) }
     }
 
     /// 上传到键值存储的那一份副本:放得下就全传,放不下先裁最旧的取消记录,再裁最旧的喜欢记录,

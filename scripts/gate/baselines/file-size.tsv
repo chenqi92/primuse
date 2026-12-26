@@ -19,15 +19,15 @@ Primuse/Services/Audio/AudioPlayerService.swift	9521
 Primuse/Services/Audio/CloudPlaybackSource.swift	3101
 Primuse/Services/Audio/KaraokeSession.swift	1325
 Primuse/Services/Audio/LockScreenMotionArtworkPublisher.swift	1435
-Primuse/Services/Cloud/CloudKitSyncService.swift	4671
-Primuse/Services/Cloud/LibrarySnapshotSync.swift	1800
+Primuse/Services/Cloud/CloudKitSyncService.swift	4623
+Primuse/Services/Cloud/LibrarySnapshotSync.swift	1753
 Primuse/Services/DLNA/DLNARendererService.swift	3132
 Primuse/Services/FullscreenPlayerEffectSettings.swift	2081
 Primuse/Services/Library/LocalImportService.swift	1382
 Primuse/Services/Library/MetadataBackfillService.swift	8901
 Primuse/Services/Library/MusicLibrary.swift	15711
 Primuse/Services/Library/ScanService.swift	6705
-Primuse/Services/Library/SpokenWordStore.swift	1273
+Primuse/Services/Library/SpokenWordStore.swift	1239
 Primuse/Services/Library/SpotlightIndexService.swift	1864
 Primuse/Services/Metadata/BatchTagEditService.swift	1203
 Primuse/Services/Metadata/FileMetadataReader.swift	2870
@@ -141,7 +141,7 @@ Primuse/Views/Sources/SourceTypeSelectionView.swift	1331
 Primuse/Views/Sources/SourcesView.swift	2887
 Primuse/Views/Sources/WiFiTransferSendView.swift	1024
 PrimuseKit/Sources/PrimuseKit/AI/AIIntelligenceModels.swift	1789
-PrimuseKit/Sources/PrimuseKit/AI/AIRemoteProviderConfiguration.swift	1438
+PrimuseKit/Sources/PrimuseKit/AI/AIRemoteProviderConfiguration.swift	1419
 PrimuseKit/Sources/PrimuseKit/Integrations/SiriMediaSearchResolver.swift	1156
 PrimuseKit/Sources/PrimuseKit/Interface/HomeSectionLayout.swift	1004
 PrimuseKit/Sources/PrimuseKit/Interface/Immersive/ImmersiveKineticDirectionPolicy.swift	1082

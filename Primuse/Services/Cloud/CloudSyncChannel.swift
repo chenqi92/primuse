@@ -47,7 +47,12 @@ enum CloudSyncChannel: String, CaseIterable, Sendable {
     static func usesSynchronizableKeychain(defaults: UserDefaults = .standard) -> Bool {
         guard isEnabled(.credentials, defaults: defaults) else { return false }
 #if targetEnvironment(simulator)
+#if DEBUG
+        // 测试装上内存里的钥匙串时,按真机的两条项走。
+        return CredentialKeychain.usesTestDriver
+#else
         return false
+#endif
 #else
         return true
 #endif

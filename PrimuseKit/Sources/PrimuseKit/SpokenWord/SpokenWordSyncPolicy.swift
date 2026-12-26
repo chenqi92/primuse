@@ -313,7 +313,7 @@ public enum SpokenWordSyncPolicy {
 
     /// Upper bound for the uploaded document. The key-value store allows 1 MB
     /// for everything the app syncs there; this leaves the settings their room.
-    public static let uploadByteBudget = 200 * 1024
+    public static let uploadByteBudget = 168 * 1024
 
     public static let maximumPositions = SpokenWordProgressPolicy.maximumRememberedItems
     public static let maximumFinished = SpokenWordProgressPolicy.maximumRememberedItems * 4
@@ -596,6 +596,13 @@ public enum SpokenWordSyncPolicy {
             index += chunk
         }
         return result
+    }
+
+    /// Whether `upload` brings the cloud copy anything it lacks. Past the budget two
+    /// devices drop slightly different old entries; pushing on every difference would
+    /// have them undo each other's copy forever.
+    public static func brings(_ upload: SpokenWordSyncState, to remote: SpokenWordSyncState) -> Bool {
+        merge(remote, upload) != merge(remote, remote)
     }
 
     public static func encode(_ state: SpokenWordSyncState) -> Data? {

@@ -25,7 +25,6 @@ actor SourceCredentialPurgeExecutor {
                 for: PlexAccountAPI.accountTokenKeychainAccount(sourceID: source.id)
             )
         let cloudCredentialsDeleted = !requiredStores.contains(.cloudCredentials)
-            || SourceCloudSyncOptOutRegistry.isOptedOut(account: source.id)
             || CloudTokenManager.deleteStoredCredentials(for: source.id)
         guard SourcePermanentDeletionPolicy.canRemoveTombstone(
             requiredStores: requiredStores,

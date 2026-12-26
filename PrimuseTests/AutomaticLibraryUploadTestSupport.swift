@@ -33,6 +33,7 @@ class AutomaticLibraryUploadTestCase: LibraryReleasedTwinTestCase {
         LibrarySnapshotSync.keptStageMinimumBytesForTesting = nil
         LibrarySnapshotSync.longLivedTransferMinimumBytesForTesting = nil
         LibrarySnapshotSync.transferFollowUpForTesting = nil
+        LibrarySnapshotSync.unlimitedTransferWaitCapForTesting = nil
         LibrarySnapshotSync.isAppInBackgroundForTesting = nil
         LibrarySnapshotSync.preparationRestsForTesting = nil
         PortableSnapshotPreparationTesting.pageDidDecode = nil

@@ -40,6 +40,7 @@ extension LibrarySnapshotSync {
             } catch is CancellationError {
                 return .failure(.cancelled)
             } catch {
+                // crash-pattern: allow cloud-record-invented-after-failed-read 这条记录只有本机写,下面整份重写它的每个字段,没有别的设备的内容可丢
                 deviceRecord = CKRecord(recordType: recordType, recordID: deviceRecordID)
             }
             guard !Task.isCancelled else { return .failure(.cancelled) }

@@ -22,7 +22,7 @@ enum TVCredentialStore {
         var extra: [String: String]?
     }
 
-    private struct OAuthAppCredentials: Codable {
+    private struct OAuthAppCredentials: Codable, Equatable {
         var clientId: String
         var clientSecret: String?
     }
@@ -173,7 +173,7 @@ enum TVCredentialStore {
     /// 返回 false 避免把刷新后的令牌提升进当前 Apple ID 的 iCloud 钥匙串。
     static func hasSynchronizableOAuthCredential(sourceID: String) -> Bool {
         let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
-        if isTransferredLocalCloudItem(account: account) { return false }
+        if CloudTokenManager.isTransferredLocalItem(key: account) { return false }
         guard case .found(let data) = lookupCloudKeychain(
             account: account,
             synchronizable: true
@@ -198,8 +198,11 @@ enum TVCredentialStore {
         guard !accessToken.isEmpty || hasIncomingRefresh else { return false }
         let account = CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID)
         let keepTransferredLocal = transferred
-            || (isTransferredLocalCloudItem(account: account) && !allowReplacingTransferredLocal)
-        let effectiveSynchronizable = synchronizable && !keepTransferredLocal
+            || (CloudTokenManager.isTransferredLocalItem(key: account) && !allowReplacingTransferredLocal)
+        // 刷新换来的一对跟着原来那份走,和扫描那边同一个规则;凭据包带来的(allowReplacing…)由调用方定。
+        let staysLocal = keepTransferredLocal || (!allowReplacingTransferredLocal
+            && CloudTokenManager.writesOnlyLocalItem(key: account, sourceID: sourceID, renewing: true))
+        let effectiveSynchronizable = synchronizable && !staysLocal
         // 写同步项时只从同步项补字段，写本机项时只从本机项补字段，绝不把另一 Apple ID
         // 的局域网直传本机项合并进可同步 iCloud 钥匙串。
         let existing: OAuthTokens? = {
@@ -250,7 +253,14 @@ enum TVCredentialStore {
         let token = entry.token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let refreshToken = entry.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var savedAny = false
-        if !token.isEmpty || !refreshToken.isEmpty {
+        if transferred, synchronizableItemHolds(token: token, refreshToken: refreshToken, sourceID: sourceID) {
+            // 手机和电视用的是同一个 Apple ID,iCloud 钥匙串里就是这份登录。再存一份只留在电视上的,
+            // 两边各刷新各的,先刷新的那边会让另一边的刷新令牌作废。
+            savedAny = deleteCloudKeychain(
+                account: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID),
+                synchronizable: false
+            )
+        } else if !token.isEmpty || !refreshToken.isEmpty {
             let credential = SourceCredential(
                 token: token.isEmpty ? nil : token,
                 refreshToken: refreshToken.isEmpty ? nil : refreshToken,
@@ -274,6 +284,20 @@ enum TVCredentialStore {
             savedAny = true
         }
         return savedAny
+    }
+
+    /// iCloud 钥匙串里已经是同一份登录:刷新令牌相同;两边都没有刷新令牌时看访问令牌。
+    private static func synchronizableItemHolds(token: String, refreshToken: String, sourceID: String) -> Bool {
+        guard !token.isEmpty || !refreshToken.isEmpty,
+              case .found(let data) = lookupCloudKeychain(
+                account: CloudCredentialStorageKeyPolicy.tokenKey(sourceID: sourceID),
+                synchronizable: true
+              ),
+              let stored = try? JSONDecoder().decode(OAuthTokens.self, from: data) else { return false }
+        let storedRefreshToken = stored.refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return refreshToken.isEmpty && storedRefreshToken.isEmpty
+            ? stored.accessToken == token
+            : storedRefreshToken == refreshToken
     }
 
     @discardableResult
@@ -304,6 +328,12 @@ enum TVCredentialStore {
         guard let credentials,
               let data = try? JSONEncoder().encode(credentials) else { return false }
         let account = CloudCredentialStorageKeyPolicy.appCredentialsKey(sourceID: sourceID)
+        if transferred,
+           case .found(let stored) = lookupCloudKeychain(account: account, synchronizable: true),
+           let shared = try? JSONDecoder().decode(OAuthAppCredentials.self, from: stored),
+           shared == credentials {
+            return deleteCloudKeychain(account: account, synchronizable: false)
+        }
         let effectiveSynchronizable = synchronizable && !transferred
         if effectiveSynchronizable,
            upsertCloudKeychain(data: data, account: account, synchronizable: true) {
@@ -355,43 +385,10 @@ enum TVCredentialStore {
         )
     }
 
-    /// 本机项优先于同步项(与 `KeychainService.passwordLookupResult` 对齐):
-    /// 局域网扫码直传或关闭 `.credentials` 时只写本机项、不动另一 Apple ID 的同步项,
-    /// 先查本机项才能让新令牌立刻生效;云端同步写入同步项成功后会删掉过期的本机副本。
+    /// 和扫描用的 `CloudTokenManager` 读同一条钥匙串项(规则见 `CloudTokenManager.storedItem`)。
     private static func cloudKeychainData(account: String) -> Data? {
-        switch lookupCloudKeychain(account: account, synchronizable: false) {
-        case .found(let data):
-            return data
-        case .temporarilyUnavailable:
-            return nil
-        case .failed(let status) where status != errSecMissingEntitlement:
-            return nil
-        case .notFound, .failed:
-            break
-        }
-        guard case .found(let data) = lookupCloudKeychain(
-            account: account,
-            synchronizable: true
-        ) else { return nil }
-        return data
-    }
-
-    private static func isTransferredLocalCloudItem(account: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: cloudCredentialService,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-            kSecReturnAttributes as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
-        guard CredentialKeychain.copy(query, &result) == errSecSuccess,
-              let attrs = result as? [String: Any],
-              let marker = attrs[kSecAttrGeneric as String] as? Data else {
-            return false
-        }
-        return marker == KeychainService.transferredSecretMarker
+        guard let sourceID = CloudTokenManager.sourceID(fromCloudKey: account) else { return nil }
+        return CloudTokenManager.storedItem(key: account, sourceID: sourceID).value?.data
     }
 
     private static func lookupCloudKeychain(
@@ -433,23 +430,18 @@ enum TVCredentialStore {
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: (synchronizable ? kCFBooleanTrue : kCFBooleanFalse) as Any,
         ]
-        var updates: [String: Any] = [kSecValueData as String: data]
-        if let marker {
-            updates[kSecAttrGeneric as String] = marker
-            updates[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        }
+        // 标记和可访问性每次都写:换成别的登录时,旧的「局域网带来的」标记留在项上会一直把它当成只归这台电视。
+        let updates: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrGeneric as String: marker ?? CloudTokenManager.ordinaryItemMarker,
+            kSecAttrAccessible as String: marker != nil
+                ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                : kSecAttrAccessibleAfterFirstUnlock,
+        ]
         let update = CredentialKeychain.update(query, updates)
         if update == errSecSuccess { return true }
         guard update == errSecItemNotFound else { return false }
-        var add = query
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = marker != nil
-            ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            : kSecAttrAccessibleAfterFirstUnlock
-        if let marker {
-            add[kSecAttrGeneric as String] = marker
-        }
-        let inserted = CredentialKeychain.add(add)
+        let inserted = CredentialKeychain.add(query.merging(updates) { _, new in new })
         if inserted == errSecSuccess { return true }
         if inserted == errSecDuplicateItem {
             return CredentialKeychain.update(query, updates) == errSecSuccess

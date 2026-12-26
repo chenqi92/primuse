@@ -240,7 +240,8 @@ extension SavedSongTransitionStore {
             scheduleSave()
         }
         let upload = SavedSongTransitionPolicy.uploadState(kept)
-        guard upload != remote, let data = SavedSongTransitionPolicy.encode(upload) else { return }
+        guard SavedSongTransitionPolicy.brings(upload, to: remote),
+              let data = SavedSongTransitionPolicy.encode(upload) else { return }
         UserDefaults.standard.set(data, forKey: Self.cloudStorageKey)
         CloudKVSSync.shared.markChanged(key: Self.cloudStorageKey)
     }

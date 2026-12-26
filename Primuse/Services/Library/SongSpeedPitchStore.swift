@@ -253,7 +253,8 @@ extension SongSpeedPitchStore {
             scheduleSave()
         }
         let upload = SongSpeedPitchSyncPolicy.uploadState(kept)
-        guard upload != remote, let data = SongSpeedPitchSyncPolicy.encode(upload) else { return }
+        guard SongSpeedPitchSyncPolicy.brings(upload, to: remote),
+              let data = SongSpeedPitchSyncPolicy.encode(upload) else { return }
         UserDefaults.standard.set(data, forKey: Self.cloudStorageKey)
         CloudKVSSync.shared.markChanged(key: Self.cloudStorageKey)
     }

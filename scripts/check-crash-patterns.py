@@ -1536,6 +1536,48 @@ def sqlite_step_result_ignored(lines):
             yield number
 
 
+@rule("cloud-record-invented-after-failed-read",
+      "读云端记录失败就拿一条空的 `CKRecord` 顶上去存:断网、限流、服务暂不可用都算成「云端没有」,别的设备写在那条记录里的内容会被盖掉。"
+      "只有 `CKError.unknownItem` 才是真的没有,别的错误这次不传(曲库那条走 `fetchSingletonRecordForUpload`)。"
+      "记录只有本机写、每个字段都会重写的,写明理由",
+      "#682:改音乐源或电台时云端没读到,就拿空记录去存,别的设备改过的音乐源会被盖掉,合并时读代码查出",
+      paths=product_code, hints=("CKRecord(",))
+def cloud_record_invented_after_failed_read(lines):
+    text = code_text(lines)
+    created = re.compile(r"\bCKRecord\s*\(\s*recordType\b")
+    for clause in re.finditer(r"\bcatch\b([^{}]*)\{", text):
+        if "unknownItem" in clause.group(1):
+            continue
+        opening = clause.end() - 1
+        body = text[opening:closing(lines, opening)]
+        for match in created.finditer(body):
+            if "unknownItem" not in body[:match.start()]:
+                yield line_of(text, opening + match.start())
+    for match in re.finditer(r"\btry\?(?:[^;{}\n]|\n\s*(?=\?\?|\.|\)))*?\?\?\s*CKRecord\s*\(", text):
+        yield line_of(text, match.start())
+
+
+CLOUD_KVS_BUDGETS = "PrimuseKit/Sources/PrimuseKit/Settings/CloudKVSBudgetPolicy.swift"
+
+
+@rule("cloud-kvs-budget-not-counted",
+      "iCloud 设置存储里又多了一份自己定上限的文档,却没有算进总数:这块存储所有内容加起来只有 1 MB,"
+      "超过以后所有设置都停止同步。在 `CloudKVSBudgetPolicy.largeDocumentBudgets` 里加上它,总数超了就调小各份的上限",
+      "#682:列总数时漏了倍速和播客智能歌单两份,实际能到 1 MB 以上,合并时读代码查出",
+      paths=lambda path: path.startswith(("PrimuseKit/Sources/", "<self-test>")) and path != CLOUD_KVS_BUDGETS,
+      hints=("ByteBudget", "byteBudget"))
+def cloud_kvs_budget_not_counted(lines):
+    text = code_text(lines)
+    with open(os.path.join(ROOT, CLOUD_KVS_BUDGETS), encoding="utf-8") as file:
+        counted = file.read()
+    for match in re.finditer(r"\bstatic\s+let\s+(uploadByteBudget|cloudByteBudget|byteBudget)\b", text):
+        owner = next((name for name in (
+            re.search(r"\b(?:enum|struct|class|actor|extension)\s+([\w.]+)[^{}]*$", text[:start])
+            for start, _ in enclosing(lines, match.start())) if name), None)
+        if not owner or not re.search(r"\b" + re.escape(owner.group(1)) + r"\." + match.group(1) + r"\b", counted):
+            yield line_of(text, match.start())
+
+
 @rule("all-ratings-walked-in-a-view",
       "界面代码把全部评分的账本(`libraryReviewsBySubject`)走一遍:整页每次重绘、表格每一格都来一遍,评过几千首时滚动就掉帧。"
       "一首歌的问 `libraryReview(for:)`,表格里用按评分修订号记着的那一份(`MacSongRatingLookup`)",
@@ -3101,6 +3143,14 @@ SELF_TEST = [
     ("sqlite-step-result-ignored", "guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,\n      sqlite3_step(stmt) == SQLITE_ROW else { return nil }", False),
     ("sqlite-step-result-ignored", "guard sqlite3_step(stmt) == SQLITE_DONE else { throw failure(handle) }", False),
     ("sqlite-step-result-ignored", "while true {\n    switch sqlite3_step(stmt) {\n    case SQLITE_ROW: body()\n    case SQLITE_DONE: return\n    default: throw failure(handle)\n    }\n}", False),
+    ("cloud-record-invented-after-failed-read", "do {\n    record = try await database.record(for: recordID)\n} catch {\n    record = CKRecord(recordType: recordType, recordID: recordID)\n}", True),
+    ("cloud-record-invented-after-failed-read", "let record = (try? await database.record(for: recordID))\n    ?? CKRecord(recordType: recordType, recordID: recordID)", True),
+    ("cloud-record-invented-after-failed-read", "do {\n    return .success(try await database.fetchUploadRecord(recordID))\n} catch let error as CKError where error.code == .unknownItem {\n    return .success(CKRecord(recordType: recordType, recordID: recordID))\n} catch {\n    return .failure(.cloudUploadFailed)\n}", False),
+    ("cloud-record-invented-after-failed-read", "do {\n    record = try await database.record(for: recordID)\n} catch {\n    guard (error as? CKError)?.code == .unknownItem else { return false }\n    record = CKRecord(recordType: recordType, recordID: recordID)\n}", False),
+    ("cloud-record-invented-after-failed-read", "let data = try? Data(contentsOf: url)\nlet record = cachedRecord(for: recordID)\n    ?? CKRecord(recordType: recordType, recordID: recordID)", False),
+    ("cloud-kvs-budget-not-counted", "public enum HarbourSyncPolicy {\n    public static let uploadByteBudget = 96 * 1024\n}", True),
+    ("cloud-kvs-budget-not-counted", "extension HarbourStore {\n    public struct SyncDocument: Codable {\n        public static let byteBudget = 96 * 1024\n    }\n}", False),
+    ("cloud-kvs-budget-not-counted", "public enum SpokenWordSyncPolicy {\n    /// 传上去的那份最大多少。\n    public static let uploadByteBudget = 168 * 1024\n}", False),
     ("all-ratings-walked-in-a-view", "for review in library.libraryReviewsBySubject.values where review.subject.kind == .song {\n}", True),
     ("all-ratings-walked-in-a-view", "for (key, review) in library.libraryReviewsBySubject {\n}", True),
     ("all-ratings-walked-in-a-view", "let own = library.libraryReviewsBySubject[subject.storageKey]", False),

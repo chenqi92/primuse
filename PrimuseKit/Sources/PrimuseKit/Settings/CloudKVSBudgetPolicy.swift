@@ -39,15 +39,18 @@ public enum CloudKVSBudgetPolicy {
     }
 
     /// Authoritative list of large KVS documents whose combined budget must stay
-    /// strictly beneath `safeAggregateByteBudget` so normal usage cannot trigger
-    /// `NSUbiquitousKeyValueStoreQuotaViolationChange`.
+    /// within `safeAggregateByteBudget` so normal usage cannot trigger
+    /// `NSUbiquitousKeyValueStoreQuotaViolationChange`. Every document with its own
+    /// byte budget belongs here; one left out makes the total look smaller than it is.
     public static var largeDocumentBudgets: [StoreBudget] {
         [
             StoreBudget(name: "releaseCategories", bytes: AlbumReleaseCategoryStore.SyncDocument.byteBudget),
             StoreBudget(name: "spokenWord", bytes: SpokenWordSyncPolicy.uploadByteBudget),
             StoreBudget(name: "savedSongTransitions", bytes: SavedSongTransitionPolicy.uploadByteBudget),
             StoreBudget(name: "songPlaybackRanges", bytes: SongPlaybackRangeSyncPolicy.uploadByteBudget),
+            StoreBudget(name: "songSpeedPitch", bytes: SongSpeedPitchSyncPolicy.uploadByteBudget),
             StoreBudget(name: "podcastLikedEpisodes", bytes: PodcastLikeSync.uploadByteBudget),
+            StoreBudget(name: "podcastSmartPlaylists", bytes: PodcastSmartPlaylistDocument.cloudByteBudget),
         ]
     }
 

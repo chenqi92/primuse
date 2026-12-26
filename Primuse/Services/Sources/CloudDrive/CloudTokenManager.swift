@@ -157,9 +157,9 @@ actor CloudTokenManager {
         }
     }
 
-    private func writeTokens(_ tokens: Tokens) -> Bool {
+    private func writeTokens(_ tokens: Tokens, renewing: Bool = false) -> Bool {
         guard let data = try? JSONEncoder().encode(tokens) else { return false }
-        let primary = keychainWrite(key: tokenKey, data: data)
+        let primary = keychainWrite(key: tokenKey, data: data, renewing: renewing)
         plog("☁️ Keychain saveTokens sourceID=\(sourceID.prefix(8))… ok=\(primary.safe)")
         let persisted: Bool
         if primary.safe {
@@ -211,7 +211,7 @@ actor CloudTokenManager {
                 }
                 throw CancellationError()
             }
-            let saved = writeTokens(tokens)
+            let saved = writeTokens(tokens, renewing: true)
             volatileTokens = nil
             session.finishRotation(tokens, persisted: saved)
             guard saved else { throw CloudDriveError.tokenPersistenceFailed }
@@ -583,96 +583,13 @@ actor CloudTokenManager {
         Self.supportsSynchronizableKeychainAttributes && CloudCredentialOwnership.ownsChain(sourceID: sourceID)
     }
 
-    private var isOptedOutOfICloudSync: Bool {
-        SourceCloudSyncOptOutRegistry.isOptedOut(account: sourceID)
-    }
-
+    /// 用哪一条钥匙串项见 `storedItem(key:sourceID:)`。
     private func keychainRead(key: String) -> LookupResult<Data> {
-        guard Self.supportsSynchronizableKeychainAttributes else {
-            return keychainRead(key: key, synchronizable: false)
-        }
-        if isOptedOutOfICloudSync || Self.isTransferredLocalItem(key: key) || (key == tokenKey && usesDeviceOwnedTokenItem) {
-            return keychainRead(key: key, synchronizable: false)
-        }
-
-        #if os(tvOS)
-        // Prefer local-only (LAN-transferred or local fallback) over synchronizable
-        // on tvOS so a stale item from another Apple ID never shadows a local write;
-        // synchronizable writes delete the local item once persisted.
-        let preferredSynchronizable = false
-        #else
-        let preferredSynchronizable = CloudSyncChannel.usesSynchronizableKeychain()
-        #endif
-        let preferred: LookupResult<Data>
-        #if os(macOS)
-        if preferredSynchronizable {
-            switch Self.readKeychainRecord(key: key, synchronizable: true) {
-            case .found(let sync):
-                if MacCredentialKeychain.shared.localTokenIsNewer(account: key, than: sync.modifiedAt) {
-                    let local = Self.readKeychainRecord(key: key, synchronizable: false)
-                    switch local {
-                    case .found(let record) where CloudCredentialVariantPolicy.shouldReplaceSynchronizableValue(
-                        localModifiedAt: record.modifiedAt, synchronizableModifiedAt: sync.modifiedAt
-                    ): return .found(record.data)
-                    case .temporarilyUnavailable(let status): return .temporarilyUnavailable(status)
-                    case .failed(let status): return .failed(status)
-                    default: break
-                    }
-                }
-                return .found(sync.data)
-            case .notFound: preferred = .notFound
-            case .temporarilyUnavailable(let status): preferred = .temporarilyUnavailable(status)
-            case .failed(let status): preferred = .failed(status)
-            }
-        } else {
-            preferred = keychainRead(key: key, synchronizable: false)
-        }
-        #else
-        preferred = keychainRead(key: key, synchronizable: preferredSynchronizable)
-        #endif
-        switch preferred {
-        case .found:
-            return preferred
-        case .temporarilyUnavailable:
-            // A fallback variant may be an obsolete refresh token left behind
-            // by a failed cleanup. Do not use it while the authoritative
-            // variant is merely locked/unavailable.
-            return preferred
-        case .failed(let status)
-            where status != errSecMissingEntitlement || !preferredSynchronizable:
-            return preferred
-        case .failed, .notFound:
-            break
-        }
-
-        return keychainRead(key: key, synchronizable: !preferredSynchronizable)
-    }
-
-    private func keychainRead(key: String, synchronizable: Bool) -> LookupResult<Data> {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrAccount as String: key,
-            kSecAttrService as String: Self.serviceName,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        if Self.supportsSynchronizableKeychainAttributes {
-            query[kSecAttrSynchronizable as String] = synchronizable
-                ? kCFBooleanTrue as Any
-                : kCFBooleanFalse as Any
-        }
-        var result: AnyObject?
-        let status = CredentialKeychain.copy(query, &result)
-        switch status {
-        case errSecSuccess:
-            guard let data = result as? Data else { return .failed(errSecDecode) }
-            return .found(data)
-        case errSecItemNotFound:
-            return .notFound
-        case errSecInteractionNotAllowed, errSecNotAvailable:
-            return .temporarilyUnavailable(status)
-        default:
-            return .failed(status)
+        switch Self.storedItem(key: key, sourceID: sourceID) {
+        case .found(let item): return .found(item.data)
+        case .notFound: return .notFound
+        case .temporarilyUnavailable(let status): return .temporarilyUnavailable(status)
+        case .failed(let status): return .failed(status)
         }
     }
 
@@ -681,9 +598,10 @@ actor CloudTokenManager {
         let safe: Bool
     }
 
-    private func keychainWrite(key: String, data: Data) -> KeychainWriteOutcome {
+    /// `renewing`:写的是刷新换来的新一对,不是重新登录(见 `writesOnlyLocalItem`)。
+    private func keychainWrite(key: String, data: Data, renewing: Bool = false) -> KeychainWriteOutcome {
         let transferredLocal = Self.isTransferredLocalItem(key: key)
-        if isOptedOutOfICloudSync || transferredLocal || (key == tokenKey && usesDeviceOwnedTokenItem) {
+        if transferredLocal || Self.writesOnlyLocalItem(key: key, sourceID: sourceID, renewing: renewing) {
             // 不删也不改可同步项:在开着 iCloud 钥匙串的设备上删它会连别的设备那份一起删。
             let stored = Self.upsertKeychainItem(
                 key: key,
@@ -839,7 +757,7 @@ actor CloudTokenManager {
                 : kSecAttrAccessibleAfterFirstUnlock,
         ]
         #if os(macOS)
-        updates[kSecAttrGeneric as String] = marker ?? Data("primuse.cloud-token".utf8)
+        updates[kSecAttrGeneric as String] = marker ?? Self.ordinaryItemMarker
         #else
         if let marker { updates[kSecAttrGeneric as String] = marker }
         #endif
@@ -857,12 +775,12 @@ actor CloudTokenManager {
         return false
     }
 
-    private struct KeychainRecord: Sendable {
+    struct KeychainRecord: Sendable {
         let data: Data
         let modifiedAt: Date?
     }
 
-    private nonisolated static func readKeychainRecord(
+    nonisolated static func readKeychainRecord(
         key: String,
         synchronizable: Bool
     ) -> LookupResult<KeychainRecord> {

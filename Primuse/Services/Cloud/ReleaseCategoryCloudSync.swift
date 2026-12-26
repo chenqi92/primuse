@@ -45,7 +45,8 @@ final class ReleaseCategoryCloudSync {
         }
     }
 
-    /// 云端那份有几千项时解码要几百毫秒(启动时真机 358 ms):在主线程外解;合并与推送照旧在主线程上,上一次做完再做下一次。
+    /// 云端那份有几千项时解码要几百毫秒(启动时真机 358 ms):在主线程外解,要推的那份也在主线程外编码
+    /// (超出额度时得边编码边裁);合并照旧在主线程上,上一次做完再做下一次。
     private func settle() {
         guard CloudSyncChannel.isEnabled(.settings, defaults: defaults) else { return }
         let previous = settleTask
@@ -58,8 +59,11 @@ final class ReleaseCategoryCloudSync {
             if result.changed {
                 plog("☁️ Album categories merged from iCloud entries=\(remote?.items.count ?? 0)")
             }
-            guard !isAwaitingCloudRead, result.needsPush,
-                  let data = store.syncDocument.encoded() else { return }
+            guard !isAwaitingCloudRead, result.needsPush else { return }
+            let document = store.syncDocument
+            let upload = await Task.detached(priority: .utility) { document.upload(over: remote) }.value
+            // 编码这一会儿云端又来了新的一份:排在后面的那次合并会接着处理,别拿这一份盖掉它。
+            guard let data = upload, defaults.data(forKey: CloudKVSKey.releaseCategories) == stored else { return }
             defaults.set(data, forKey: CloudKVSKey.releaseCategories)
             cloud.markChanged(key: CloudKVSKey.releaseCategories)
         }

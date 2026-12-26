@@ -2,12 +2,6 @@
 import Foundation
 import PrimuseKit
 
-/// 「最近删除」的清除。两类音乐源分开处理,都只动这台电视:
-/// - 别的设备删掉、同步过来的:删掉它在这台电视上的歌、本机登录信息、凭据包副本里那一项和钥匙串令牌;
-/// - 只在这台电视上移除、别的设备还在用的:同样删这台电视上的歌和本机登录信息,但可同步的钥匙串项不动,
-///   它继续藏着、不再扫描。
-/// 两类都不往云端写任何删除、不改 iCloud 凭据包、不上传音乐源快照;那一行还在快照和删除账本里,
-/// 装快照时会回来,所以用一条本机记录(`ClearedSourceMark`)让它不再出现在列表里。
 /// Coordinates in-flight recently-deleted clearances per `TVStore` instance
 /// without modifying `TVStore.swift`.
 @MainActor
@@ -39,6 +33,12 @@ private enum TVRecentlyDeletedClearTestHooksSlot {
 }
 #endif
 
+/// 「最近删除」的清除。两类音乐源分开处理,都只动这台电视:
+/// - 别的设备删掉、同步过来的:删掉它在这台电视上的歌、本机登录信息、凭据包副本里那一项和钥匙串令牌;
+/// - 只在这台电视上移除、别的设备还在用的:同样删这台电视上的歌和本机登录信息,但可同步的钥匙串项不动,
+///   它继续藏着、不再扫描。
+/// 两类都不往云端写任何删除、不改 iCloud 凭据包、不上传音乐源快照;那一行还在快照和删除账本里,
+/// 装快照时会回来,所以用一条本机记录(`ClearedSourceMark`)让它不再出现在列表里。
 extension TVStore {
     private static let clearedMarksKey = "tv.recentlyDeletedClearedSources"
 

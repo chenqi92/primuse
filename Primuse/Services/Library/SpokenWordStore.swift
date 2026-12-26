@@ -1211,7 +1211,7 @@ extension SpokenWordStore {
 
     private nonisolated static func uploadData(_ merged: SpokenWordSyncState, over remote: SpokenWordSyncState, now: Date) -> Data? {
         let upload = SpokenWordSyncPolicy.uploadState(SpokenWordSyncPolicy.pruned(merged, now: now))
-        return upload == remote ? nil : SpokenWordSyncPolicy.encode(upload)
+        return SpokenWordSyncPolicy.brings(upload, to: remote) ? SpokenWordSyncPolicy.encode(upload) : nil
     }
 
     private func publish(_ data: Data) {

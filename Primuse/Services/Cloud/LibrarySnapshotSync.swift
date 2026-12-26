@@ -390,7 +390,7 @@ final class LibrarySnapshotSync: Sendable {
     }
 
     private func performUploadSourcesOnly(includingTombstones tombstones: [MusicSource]) async -> Bool {
-        guard let database else {
+        guard let database = uploadDatabase else {
             plog("LibrarySnapshotSync: CloudKit unavailable in this build, skip sources upload")
             return false
         }
@@ -402,13 +402,12 @@ final class LibrarySnapshotSync: Sendable {
             return false
         }
         // 取服务器现有记录(带 change-tag),在其之上只改 sources —— library 字段维持服务器原值,
-        // 不会被本机旧副本覆盖。记录不存在时新建一条(此时只有 sources,等手机下次整库上传补全)。
+        // 不会被本机旧副本覆盖。记录确实不存在时新建一条(此时只有 sources,等手机下次整库上传补全);
+        // 只是没读到就不传、下次再来:拿空记录去存,别的设备改过的音乐源会被这台的盖掉。
         let record: CKRecord
-        do {
-            record = try await database.record(for: recordID)
-        } catch {
-            plog("LibrarySnapshotSync: no existing snapshot for sources-only — creating sources-only record (\(error))")
-            record = CKRecord(recordType: recordType, recordID: recordID)
+        switch await fetchSingletonRecordForUpload(in: database) {
+        case .success(let fetched): record = fetched
+        case .failure: return false
         }
         var stagingURLs: [URL] = []
         defer { for url in stagingURLs { try? fm.removeItem(at: url) } }
@@ -442,13 +441,12 @@ final class LibrarySnapshotSync: Sendable {
     @discardableResult
     func uploadRadioStationsOnly() async -> Bool {
         await withCloudMutationLock { [self] in
-            guard let database,
+            guard let database = uploadDatabase,
                   let data = validRadioStationsData(at: radioStationsURL) else { return false }
             let record: CKRecord
-            do {
-                record = try await database.record(for: recordID)
-            } catch {
-                record = CKRecord(recordType: recordType, recordID: recordID)
+            switch await fetchSingletonRecordForUpload(in: database) {
+            case .success(let fetched): record = fetched
+            case .failure: return false
             }
             record["radioStationsGz"] = nil
             record["radioStations"] = nil

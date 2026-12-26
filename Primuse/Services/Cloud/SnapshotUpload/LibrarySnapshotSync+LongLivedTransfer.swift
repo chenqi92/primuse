@@ -286,8 +286,10 @@ final class AutomaticTransferWatch: Sendable {
     }
 
     /// 占着位等结果,最多等 `timeout`(nil:一直等直到任务取消)。到点或取消就让出位置
-    /// (之后的结果由 `automaticTransferDidFinish` 处理),返回 nil。
-    func wait(_ operationID: String, timeout: Duration?) async -> LongLivedUploadSaveOutcome? {
+    /// (之后的结果由 `automaticTransferDidFinish` 处理),返回 nil。到点时 `keepsWaiting` 答 true 就不让,接着等。
+    func wait(
+        _ operationID: String, timeout: Duration?, keepsWaiting: @escaping @Sendable () -> Bool = { false }
+    ) async -> LongLivedUploadSaveOutcome? {
         if Task.isCancelled {
             release(operationID)
             return nil
@@ -304,6 +306,7 @@ final class AutomaticTransferWatch: Sendable {
         let timer = timeout.map { timeout in
             Task { [weak self] in
                 try? await Task.sleep(for: timeout)
+                guard !Task.isCancelled, !keepsWaiting() else { return }
                 self?.release(operationID)
             }
         }
@@ -363,7 +366,7 @@ extension LibrarySnapshotSync {
 
     var longLivedUploadDatabase: (any LibrarySnapshotLongLivedUploadDatabase)? {
         #if DEBUG
-        if let fake = Self.uploadDatabaseForTesting { return fake as? any LibrarySnapshotLongLivedUploadDatabase }
+        if let fake = fakeUploadDatabase { return fake as? any LibrarySnapshotLongLivedUploadDatabase }
         #endif
         return CloudKitRuntime.makeContainer().map(CloudKitLongLivedUploadDatabase.init)
     }
@@ -424,6 +427,7 @@ extension LibrarySnapshotSync {
         } catch is CancellationError {
             return .failure(.cancelled)
         } catch {
+            // crash-pattern: allow cloud-record-invented-after-failed-read 只有本机写这条记录,而且服务器上那份没变过才存得进去
             deviceRecord = CKRecord(recordType: recordType, recordID: deviceRecordID)
         }
         for key in libraryKeys { deviceRecord[key] = nil }
@@ -495,13 +499,12 @@ extension LibrarySnapshotSync {
         return defaultUnlimitedTransferWaitCap
     }
 
-    /// 剩下的后台时间里等结果最多等多久:不限时也设有限上限(超时交给 `automaticTransferDidFinish`);
-    /// 估得完(或者没量过,试一次)等到截止前一秒;估不完不等。
+    /// 剩下的后台时间里等结果最多等多久:用户加入了这一次就一直等(他等着真结果);不限时的自动上传也只等到上限
+    /// (到点交给 `automaticTransferDidFinish`);估得完(或者没量过,试一次)等到截止前一秒;估不完不等。
     private func transferWaitTimeout(bytes: Int) -> Duration? {
         let attempt = automaticAttempt.withLock { $0 }
-        guard !attempt.joinedByExplicit, let left = attempt.budget.leftMilliseconds() else {
-            return Self.effectiveUnlimitedTransferWaitCap
-        }
+        guard !attempt.joinedByExplicit else { return nil }
+        guard let left = attempt.budget.leftMilliseconds() else { return Self.effectiveUnlimitedTransferWaitCap }
         let estimate = automaticUploadTimings.transferEstimate(bytes: bytes).map { $0 + 2_000 }
         switch AutomaticUploadTimeBudget.verdict(estimate: estimate, left: left) {
         case .go:
@@ -533,12 +536,15 @@ extension LibrarySnapshotSync {
         return await waitForTheSystem(record.operationID, bytes: record.bytes)
     }
 
-    /// 等系统那边答(期间不算「要 App 醒着」:再进后台时不为它要时间)。
+    /// 等系统那边答(期间不算「要 App 醒着」:再进后台时不为它要时间)。等着的时候用户点了发送,到点也不让出位置:
+    /// 传输其实还在走,那时结束会让发送界面报失败。
     private func waitForTheSystem(_ operationID: String, bytes: Int) async -> LongLivedUploadSaveOutcome? {
         let timeout = transferWaitTimeout(bytes: bytes)
         automaticAttempt.withLock { $0.waitingForTheSystem = true }
         defer { automaticAttempt.withLock { $0.waitingForTheSystem = false } }
-        return await AutomaticTransferWatch.shared.wait(operationID, timeout: timeout)
+        return await AutomaticTransferWatch.shared.wait(operationID, timeout: timeout) { [automaticAttempt] in
+            automaticAttempt.withLock { $0.joinedByExplicit }
+        }
     }
 
     /// 系统那边已经没有这个操作了:服务器上的记录是这一次存的(`modifiedAt` 对得上)就算收下了,否则下次重新交出去。
