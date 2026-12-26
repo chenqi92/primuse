@@ -98,15 +98,20 @@ extension AudioCacheSyncService {
     func finishIncomingConnection(_ connectionID: ObjectIdentifier) {
         incomingConnections.removeValue(forKey: connectionID)
         activeIncomingConnectionCount = max(0, activeIncomingConnectionCount - 1)
+        guard activeIncomingConnectionCount == 0 else { return }
+        guard receiverShouldRun else {
+            stopReceiving()
+            return
+        }
         #if os(macOS)
         restartListenerWithoutPeerToPeerIfNeeded()
-        #else
-        if !receiverShouldRun, activeIncomingConnectionCount == 0 {
-            stopReceiving()
-        }
         #endif
+        // 收着的时候换过网络,监听当时没有动;收完了再补上。
+        if listener == nil || receiverState == .failed { handleNetworkPathChange() }
     }
 
+    /// 挂上的观察拆不掉,只能等下一次变化时自己停:`isObservingNetworkPath` 说的是「还挂着一个」。
+    /// 退到后台不清它,不然每切换一次前后台就多挂一个。
     func observeNetworkPathChangesIfNeeded() {
         guard receiverShouldRun else { return }
         lastObservedNetworkGeneration = NetworkMonitor.shared.pathGeneration
@@ -115,20 +120,12 @@ extension AudioCacheSyncService {
         trackNextNetworkPathChange()
     }
 
-    func stopObservingNetworkPathChanges() {
-        isObservingNetworkPath = false
-    }
-
     private func trackNextNetworkPathChange() {
-        guard isObservingNetworkPath, receiverShouldRun else {
-            isObservingNetworkPath = false
-            return
-        }
         withObservationTracking {
             _ = NetworkMonitor.shared.pathGeneration
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.isObservingNetworkPath else { return }
+                guard let self else { return }
                 guard self.receiverShouldRun else {
                     self.isObservingNetworkPath = false
                     return
@@ -147,7 +144,7 @@ extension AudioCacheSyncService {
     func handleNetworkPathChange() {
         guard receiverShouldRun else { return }
         if listener == nil || receiverState == .failed || receiverState == .stopped {
-            guard activeIncomingConnectionCount == 0, operation != .transferring else { return }
+            guard activeIncomingConnectionCount == 0 else { return }
             if listener != nil {
                 stopReceiving()
             }
@@ -160,15 +157,20 @@ extension AudioCacheSyncService {
         updateConnectionCode(port: port)
         if connectionCode == nil {
             setReceiverNetworkState(.failed, issue: .networkUnavailable)
-            if activeIncomingConnectionCount == 0 {
-                let stale = listener
-                listener = nil
-                listenerIncludesPeerToPeer = false
-                stale?.cancel()
-            }
+            closeListenerNobodyCanReach()
         } else {
             clearTransientNetworkIssueIfNeeded()
         }
+    }
+
+    /// 没有局域网地址就给不出连接码。没在广播的监听这时谁也连不进来,关掉等网络回来再开;用 Bonjour
+    /// 广播着的留着:附近的设备走点对点(AWDL)不需要局域网地址,照样找得到它。
+    func closeListenerNobodyCanReach() {
+        guard connectionCode == nil, activeIncomingConnectionCount == 0,
+              let unreachable = listener, unreachable.service == nil else { return }
+        listener = nil
+        listenerIncludesPeerToPeer = false
+        unreachable.cancel()
     }
 
     func updateConnectionCode(port: NWEndpoint.Port?) {
@@ -238,7 +240,6 @@ extension AudioCacheSyncService {
 
     func shutdownForTesting() {
         receiverShouldRun = false
-        stopObservingNetworkPathChanges()
         stopDiscovery()
         stopReceiving()
     }

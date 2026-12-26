@@ -111,6 +111,45 @@ final class AudioCacheSyncNetworkTests: XCTestCase {
         XCTAssertNil(service.connectionCode)
     }
 
+    /// 收着缓存时换了网络:传着的时候不动监听,收完要马上给出新的连接码,不用等下一次换网络。
+    func testAudioCacheSyncRecoversOnceTheTransferThatOutlivedTheNetworkChangeEnds() async throws {
+        let address = OSAllocatedUnfairLock<String?>(initialState: "192.168.50.12")
+        let service = AudioCacheSyncService(advertisesBonjour: false, localAddressProvider: { address.withLock { $0 } })
+        defer { service.shutdownForTesting() }
+        service.setApplicationActive(true)
+        try await waitUntil { service.connectionCode != nil }
+        let connection = service.simulateIncomingConnectionStartForTesting()
+
+        address.withLock { $0 = nil }
+        NetworkMonitor.shared.simulatePathGenerationBumpForTesting()
+        try await waitUntil { service.receiverState == .failed }
+        XCTAssertNotNil(service.listener, "a transfer is still running over it")
+        address.withLock { $0 = "10.0.4.77" }
+        NetworkMonitor.shared.simulatePathGenerationBumpForTesting()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(service.connectionCode)
+
+        service.finishIncomingConnection(connection)
+
+        try await waitUntil { service.connectionCode.flatMap(AudioCacheSyncInvitation.parse)?.host == "10.0.4.77" }
+        XCTAssertNil(service.receiverIssue)
+    }
+
+    /// 没有局域网地址时,用 Bonjour 广播着的监听要留着:附近的设备走点对点还能找到这台。
+    func testAnAdvertisedListenerStaysWithoutALocalAddress() throws {
+        let service = AudioCacheSyncService(advertisesBonjour: false, localAddressProvider: { nil })
+        defer { service.shutdownForTesting() }
+        let advertised = try NWListener(using: .tcp)
+        advertised.service = .init(name: "Primuse Test", type: AudioCacheSyncPolicy.serviceType)
+        service.listener = advertised
+        service.closeListenerNobodyCanReach()
+        XCTAssertTrue(service.listener === advertised)
+
+        service.listener = try NWListener(using: .tcp)
+        service.closeListenerNobodyCanReach()
+        XCTAssertNil(service.listener)
+    }
+
     func testAudioCacheSyncDisablesAWDLWhenIncomingConnectionsFinishAfterSheetCloses() async throws {
         let service = AudioCacheSyncService(
             advertisesBonjour: false,

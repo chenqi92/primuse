@@ -425,9 +425,8 @@ extension AudioCacheSyncService {
         if active {
             observeNetworkPathChangesIfNeeded()
             startReceiving()
-        } else {
-            stopObservingNetworkPathChanges()
-            if activeIncomingConnectionCount == 0 { stopReceiving() }
+        } else if activeIncomingConnectionCount == 0 {
+            stopReceiving()
         }
         #endif
     }
@@ -787,9 +786,7 @@ extension AudioCacheSyncService {
                         if self.connectionCode == nil {
                             self.receiverState = .failed
                             self.receiverIssue = .networkUnavailable
-                            self.listener = nil
-                            self.listenerIncludesPeerToPeer = false
-                            currentListener.cancel()
+                            self.closeListenerNobodyCanReach()
                         } else if self.receiverIssue == .networkUnavailable || self.receiverIssue == .permissionDenied {
                             self.receiverIssue = nil
                         }
