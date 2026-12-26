@@ -8,8 +8,6 @@ public enum MacNowPlayingControlsPolicy {
         public let showsCoverTransport: Bool
         /// 右上角是否展示曲库搜索按钮（仅全屏无标题栏时需要，窗口态标题栏本身常驻搜索框）。
         public let showsFloatingSearch: Bool
-        /// 右上角是否展示与收起键重复的歌词气泡开关。
-        public let showsFloatingLyricsToggle: Bool
         /// 右上角最右侧是否展示收起播放页按钮。
         public let showsFloatingClose: Bool
         /// 右上角是否补齐待播队列面板开关。
@@ -26,7 +24,6 @@ public enum MacNowPlayingControlsPolicy {
         public init(
             showsCoverTransport: Bool,
             showsFloatingSearch: Bool,
-            showsFloatingLyricsToggle: Bool,
             showsFloatingClose: Bool,
             showsFloatingQueue: Bool,
             showsFloatingCast: Bool,
@@ -36,7 +33,6 @@ public enum MacNowPlayingControlsPolicy {
         ) {
             self.showsCoverTransport = showsCoverTransport
             self.showsFloatingSearch = showsFloatingSearch
-            self.showsFloatingLyricsToggle = showsFloatingLyricsToggle
             self.showsFloatingClose = showsFloatingClose
             self.showsFloatingQueue = showsFloatingQueue
             self.showsFloatingCast = showsFloatingCast
@@ -57,7 +53,6 @@ public enum MacNowPlayingControlsPolicy {
         return Visibility(
             showsCoverTransport: !isLiveRadio && lacksWindowBottomBar,
             showsFloatingSearch: !isLiveRadio && isWindowFullScreen,
-            showsFloatingLyricsToggle: false,
             showsFloatingClose: !isWindowFullScreen,
             showsFloatingQueue: !isLiveRadio && lacksWindowBottomBar,
             showsFloatingCast: !isLiveRadio && lacksWindowBottomBar && isCasting,
@@ -68,7 +63,8 @@ public enum MacNowPlayingControlsPolicy {
     }
 
     /// 左栏封面的正方形边长。默认窗口高度（820pt）下保持 380pt 不变；
-    /// 窗口拉矮且左栏挂着内联进度与传输控制时按剩余高度收缩封面，避免将底部传输按钮挤出可视区。
+    /// 窗口拉矮或 13"/14" 全屏双栏且左栏挂着内联进度与传输控制时按真实垂直开销收缩封面，
+    /// 避免将封面顶部或底部传输按钮挤出可视区。
     public static func coverSide(
         surfaceHeight: CGFloat,
         isWindowFullScreen: Bool,
@@ -76,7 +72,8 @@ public enum MacNowPlayingControlsPolicy {
     ) -> CGFloat {
         if isWindowFullScreen {
             guard surfaceHeight > 0 else { return 520 }
-            return min(520, max(280, (surfaceHeight - 360).rounded(.down)))
+            let reservedHeight: CGFloat = showsCoverTransport ? 540 : 440
+            return min(520, max(240, (surfaceHeight - reservedHeight).rounded(.down)))
         }
         guard surfaceHeight > 0 else { return 380 }
         let reservedHeight: CGFloat = showsCoverTransport ? 372 : 270

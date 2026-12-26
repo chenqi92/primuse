@@ -699,6 +699,20 @@ struct ImmersiveKineticSceneBackdrop: View {
             : frameRate.minimumInterval(base: 1.0 / 30, televisionFloor: 1.0 / 30)) ?? (1.0 / 60)
         return max(Int((1 / max(interval, 1.0 / 120)).rounded()), 1)
     }
+
+    #if os(macOS)
+    @MainActor
+    static func verifyMacDismantleTeardown() -> (isPaused: Bool, hasDelegate: Bool, hasRendererView: Bool) {
+        let renderer = ImmersiveKineticRenderer()
+        let coordinator = ImmersiveKineticViewDelegate(renderer: renderer)
+        let view = ImmersiveKineticMTKView(frame: .zero, device: ImmersiveKineticRenderer.device)
+        view.isPaused = false
+        view.delegate = coordinator
+        renderer.view = view
+        ImmersiveKineticMetalView.dismantleNSView(view, coordinator: coordinator)
+        return (view.isPaused, view.delegate != nil, renderer.view != nil)
+    }
+    #endif
 }
 
 #if os(macOS)

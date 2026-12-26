@@ -24,29 +24,51 @@ struct LyricInterludeDots: View {
         LyricPlaybackPositionPolicy.InterludeTiming.standard.anticipation
     }
 
+    var effectiveSceneActive: Bool {
+        isSceneActiveProvider?() ?? isSceneActive
+    }
+
+    static func shouldAnimate(
+        isActive: Bool,
+        sceneActive: Bool,
+        isPlaying: Bool,
+        reduceMotion: Bool
+    ) -> Bool {
+        isActive && sceneActive && isPlaying && !reduceMotion
+    }
+
     var body: some View {
-        let sceneActive = isSceneActiveProvider?() ?? isSceneActive
+        let sceneActive = effectiveSceneActive
         let interval: TimeInterval = reduceMotion || !isPlaying ? 0.5 : 1.0 / 20
         TimelineView(.animation(minimumInterval: interval, paused: !isActive || !isPlaying || !sceneActive)) { context in
             let current = isActive ? phase() : .idle
-            if isActive, sceneActive, isPlaying, !reduceMotion,
+            if Self.shouldAnimate(isActive: isActive, sceneActive: sceneActive, isPlaying: isPlaying, reduceMotion: reduceMotion),
                current.secondsUntilNextLine <= anticipationWindow + 0.45 {
                 // 开唱前那不到一秒的心跳按屏幕刷新率画,脉冲才不会一格一格地跳。
                 TimelineView(.animation) { beat in
-                    dots(phase: phase(), date: beat.date)
+                    dots(phase: phase(), date: beat.date, sceneActive: sceneActive)
                 }
             } else {
-                dots(phase: current, date: context.date)
+                dots(phase: current, date: context.date, sceneActive: sceneActive)
             }
         }
         .accessibilityHidden(true)
     }
 
-    private func dots(phase: LyricPlaybackPositionPolicy.InterludePhase, date: Date) -> some View {
+    private func dots(
+        phase: LyricPlaybackPositionPolicy.InterludePhase,
+        date: Date,
+        sceneActive: Bool
+    ) -> some View {
         let levels = isActive
             ? LyricPlaybackPositionPolicy.interludeDotLevels(progress: phase.progress)
             : [0, 0, 0]
-        let animates = isActive && isSceneActive && isPlaying && !reduceMotion
+        let animates = Self.shouldAnimate(
+            isActive: isActive,
+            sceneActive: sceneActive,
+            isPlaying: isPlaying,
+            reduceMotion: reduceMotion
+        )
         // 呼吸在心跳前 0.4 秒内收掉,两种起伏不叠在一起,换过去也不跳一下。
         let breathAmplitude = animates
             ? 0.06 * min(max((phase.secondsUntilNextLine - anticipationWindow) / 0.4, 0), 1)

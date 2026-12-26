@@ -97,9 +97,9 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
 
     private var fieldSpacing: CGFloat {
         #if os(tvOS)
-        18
+        return 18
         #else
-        24
+        return 24
         #endif
     }
 
@@ -130,21 +130,25 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
         .task(id: draft.selected) { await fetchSelectedDetails() }
         .task(id: lyricsLookupKey) { await refreshLyricsForSelection() }
         .sheet(isPresented: Binding(get: { fullLyrics != nil }, set: { if !$0 { fullLyrics = nil } })) {
+            #if os(macOS)
+            VStack(spacing: 0) {
+                MacSheetHeader(Text("scrape_lyrics_preview"), systemImage: "quote.bubble", onClose: { fullLyrics = nil })
+                ScrollView { if let fullLyrics { ScrapeReviewLyricLines(lyrics: fullLyrics, expanded: true).padding() } }
+            }
+            .frame(minWidth: 480, idealWidth: 580, minHeight: 420, idealHeight: 540)
+            .background(PMColor.bg)
+            #else
             NavigationStack {
-                ScrollView {
-                    if let fullLyrics { ScrapeReviewLyricLines(lyrics: fullLyrics, expanded: true).padding() }
-                }
+                ScrollView { if let fullLyrics { ScrapeReviewLyricLines(lyrics: fullLyrics, expanded: true).padding() } }
                 #if os(tvOS)
-                // 只有文字的全文，要让焦点能停上去，遥控器才滑得动。
-                .tvReadOnlyScrollFocus()
+                .tvReadOnlyScrollFocus() // 只有文字的全文，要让焦点能停上去，遥控器才滑得动。
                 #endif
                 .navigationTitle("scrape_lyrics_preview")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("done") { fullLyrics = nil } } }
             }
-            #if os(macOS)
-            .frame(minWidth: 480, idealWidth: 580, minHeight: 420, idealHeight: 540)
-            #elseif os(tvOS)
+            #if os(tvOS)
             .onExitCommand { fullLyrics = nil }
+            #endif
             #endif
         }
     }
@@ -248,16 +252,10 @@ struct ScrapeFieldReviewView<OriginalCover: View>: View {
     #if os(macOS)
     /// 左右方向键翻最近点过的那一项的候选，没点过时翻第一项。
     private func stepActiveField(_ press: KeyPress) -> KeyPress.Result {
-        let delta: Int
-        switch press.key {
-        case .leftArrow: delta = -1
-        case .rightArrow: delta = 1
-        default: return .ignored
-        }
-        guard let field = activeField ?? draft.fields.first else { return .ignored }
+        let delta: Int = switch press.key { case .leftArrow: -1; case .rightArrow: 1; default: 0 }
+        guard delta != 0, let field = activeField ?? draft.fields.first else { return .ignored }
         let ids: [String?] = [nil] + draft.choices(for: field).map { Optional($0.id) }
-        let current = ids.firstIndex(of: draft.selected[field]) ?? 0
-        let next = current + delta
+        let next = (ids.firstIndex(of: draft.selected[field]) ?? 0) + delta
         guard ids.indices.contains(next) else { return .handled }
         draft.select(ids[next], for: field)
         activeField = field
@@ -1130,8 +1128,6 @@ private func scrapeLyricsCarouselEffect(
     step: CGFloat
 ) -> some VisualEffect {
     let distance: CGFloat = step > 0 ? min(abs(offsetFromCenter) / step, 1) : 0
-    return content
-        .scaleEffect(1 - 0.06 * distance)
-        .opacity(1 - 0.35 * Double(distance))
+    return content.scaleEffect(1 - 0.06 * distance).opacity(1 - 0.35 * Double(distance))
 }
 #endif

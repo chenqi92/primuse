@@ -569,7 +569,7 @@ struct SpokenWordActionTiles: View {
         }
         #else
         .popover(isPresented: $showsAudioEffects, arrowEdge: .top) {
-            SpokenWordAudioEffectsSheet()
+            SpokenWordAudioEffectsSheet(onClose: { showsAudioEffects = false })
                 .frame(width: 340)
         }
         #endif
@@ -1669,17 +1669,8 @@ struct SpokenWordTranscriptReader: View {
             // 亮错一段再等下一拍纠正。
             updatePlaybackPosition()
         }
-        .task(id: player.isPlaying) {
-            updatePlaybackPosition()
-            guard player.isPlaying else { return }
-            // 和歌词页、普通文稿页同一个节奏:每 100 毫秒看一次,锁了屏、切到别处就停着。只有下标变了才写状态,不会多重画。
-            while await AppBackgroundFlag.flag.waitUntilCleared() {
-                updatePlaybackPosition()
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
-        .onChange(of: player.currentTime) { _, _ in
-            if !player.isPlaying {
+        .background {
+            SpokenWordTranscriptTimeObserver(player: player) {
                 updatePlaybackPosition()
             }
         }

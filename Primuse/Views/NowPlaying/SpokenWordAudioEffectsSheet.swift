@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import PrimuseKit
 import SwiftUI
 
@@ -24,6 +27,7 @@ struct SpokenWordAudioEffectsSheet: View {
     var targetBookID: String? = nil
     var isPodcastContext: Bool? = nil
     var introOutroSong: Song? = nil
+    var onClose: (() -> Void)? = nil
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -124,27 +128,58 @@ struct SpokenWordAudioEffectsSheet: View {
         return player.currentSmartSpeedEffectiveRate
     }
 
+    #if os(macOS)
+    static func macPopoverMaxHeight(visibleScreenHeight: CGFloat) -> CGFloat {
+        min(540, max(320, visibleScreenHeight - 120))
+    }
+
+    private var macBoundedMaxHeight: CGFloat {
+        let screenHeight = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? 820
+        return Self.macPopoverMaxHeight(visibleScreenHeight: screenHeight)
+    }
+    #endif
+
+    private func closeSheet() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
+    }
+
     var body: some View {
+        #if os(macOS)
+        PlayerMoreMenuBoundedScroll(maxHeight: macBoundedMaxHeight) {
+            sheetContent
+        }
+        .frame(width: 340)
+        .focusEffectDisabled()
+        #else
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                headerRow
-                if activeScopeID != nil { scopeRow }
-                speedSection
-                if supportsLocalDSP {
-                    smartSpeedSection
-                    voiceBoostSection
-                }
-                SpokenWordGainSection(gainDB: displayedGainDB, availability: gainAvailability, apply: applyGain)
-                if let song = introOutroSong ?? (isEditingCurrentPlayingItem && player.currentItemIsAudiobook ? player.currentSong : nil),
-                   let scopeID = activeScopeID {
-                    introOutroSection(bookID: scopeID, song: song)
-                }
-            }
-            .padding(20)
+            sheetContent
         }
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: displayedRate)
         #endif
+        #endif
+    }
+
+    private var sheetContent: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            headerRow
+            if activeScopeID != nil { scopeRow }
+            speedSection
+            if supportsLocalDSP {
+                smartSpeedSection
+                voiceBoostSection
+            }
+            SpokenWordGainSection(gainDB: displayedGainDB, availability: gainAvailability, apply: applyGain)
+            if let song = introOutroSong ?? (isEditingCurrentPlayingItem && player.currentItemIsAudiobook ? player.currentSong : nil),
+               let scopeID = activeScopeID {
+                introOutroSection(bookID: scopeID, song: song)
+            }
+        }
+        .padding(20)
     }
 
     private var headerRow: some View {
@@ -160,8 +195,10 @@ struct SpokenWordAudioEffectsSheet: View {
                 .buttonStyle(.borderless)
             }
             #if os(iOS)
-            Button("done") { dismiss() }
+            Button("done") { closeSheet() }
                 .font(.subheadline.weight(.semibold))
+            #elseif os(macOS)
+            MacSheetCloseButton(action: closeSheet)
             #endif
         }
     }

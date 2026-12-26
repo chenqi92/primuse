@@ -49,9 +49,11 @@ struct SpokenTranscriptImportSheet: View {
             }
             #if os(macOS)
             .macFormSheet(title: Text("transcript_import_title"), systemImage: "square.and.arrow.down.on.square") {
-                Button("cancel") { dismiss() }
-                    .buttonStyle(.macSheet)
-                    .keyboardShortcut(.cancelAction)
+                if !phase.hidesCancelButton {
+                    Button("cancel") { dismiss() }
+                        .buttonStyle(.macSheet)
+                        .keyboardShortcut(.cancelAction)
+                }
                 confirmButton
                     .buttonStyle(.macSheetPrimary)
             }
@@ -61,8 +63,10 @@ struct SpokenTranscriptImportSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("cancel") { dismiss() }
+                if !phase.hidesCancelButton {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("cancel") { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     confirmButton
@@ -94,6 +98,9 @@ struct SpokenTranscriptImportSheet: View {
             .disabled(plan.rows.isEmpty)
         case .done:
             Button("done") { dismiss() }
+                #if os(macOS)
+                .keyboardShortcut(.cancelAction)
+                #endif
         case .choosing, .reading, .importing:
             EmptyView()
         }
@@ -164,6 +171,11 @@ enum SpokenTranscriptImportPhase {
     case review(SpokenTranscriptImportPlan)
     case importing
     case done(Int)
+
+    var hidesCancelButton: Bool {
+        if case .done = self { return true }
+        return false
+    }
 }
 
 struct SpokenTranscriptImportPlan {

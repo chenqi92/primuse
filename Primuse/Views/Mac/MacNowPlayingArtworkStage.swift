@@ -8,6 +8,8 @@ struct MacNowPlayingMusicArtworkStage: View {
     let coverSize: CGFloat
     let coverRadius: CGFloat
     let showsImmersiveStage: Bool
+    /// 播放页真的画在屏幕上(窗口没最小化、没被整个挡住):看不见时唱盘和封面动画都停下。
+    let isRenderingVisible: Bool
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.scenePhase) private var scenePhase
@@ -17,7 +19,7 @@ struct MacNowPlayingMusicArtworkStage: View {
     private var artworkStyleRawValue = NowPlayingArtworkStyle.card.rawValue
 
     private var isAwake: Bool {
-        !showsImmersiveStage && scenePhase == .active && controlActiveState != .inactive
+        !showsImmersiveStage && isRenderingVisible && scenePhase == .active && controlActiveState != .inactive
     }
 
     var body: some View {

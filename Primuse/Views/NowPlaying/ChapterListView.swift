@@ -50,6 +50,19 @@ struct SpokenWordContentsView: View {
 
     private var isSheet: Bool { palette == nil }
 
+    static func showsManageChaptersButton(tab: Tab, currentSong: Song?) -> Bool {
+        guard tab == .contents, let song = currentSong else { return false }
+        return !PodcastPlaybackSong.isEpisode(song)
+    }
+
+    static func listScrollContentBackgroundVisibility(isSheet: Bool) -> Visibility {
+        #if os(macOS)
+        .hidden
+        #else
+        isSheet ? .automatic : .hidden
+        #endif
+    }
+
     var body: some View {
         Group {
             if isSheet {
@@ -140,11 +153,14 @@ struct SpokenWordContentsView: View {
                 .frame(height: 0.5)
                 .padding(.leading, Self.tabLeadingInset)
 
-            if let song = player.currentSong {
+            if Self.showsManageChaptersButton(tab: tab, currentSong: player.currentSong),
+               let song = player.currentSong {
                 HStack {
                     Spacer()
                     Button { chapterSong = song } label: {
                         Label("spoken_chapters_manage", systemImage: "list.bullet.rectangle")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(palette?.secondary ?? .secondary)
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 16)
@@ -369,7 +385,7 @@ struct SpokenWordContentsView: View {
             }
         }
         .listStyle(.plain)
-        .scrollContentBackground(isSheet ? .automatic : .hidden)
+        .scrollContentBackground(Self.listScrollContentBackgroundVisibility(isSheet: isSheet))
     }
 
     private var addBookmarkButton: some View {
@@ -459,7 +475,7 @@ private struct SpokenWordContentsList: View, Equatable {
                     }
                 }
                 .listStyle(.plain)
-                .scrollContentBackground(isSheet ? .automatic : .hidden)
+                .scrollContentBackground(SpokenWordContentsView.listScrollContentBackgroundVisibility(isSheet: isSheet))
                 .onAppear {
                     guard let initial, rows.indices.contains(initial) else { return }
                     proxy.scrollTo(rows[initial].id, anchor: .center)

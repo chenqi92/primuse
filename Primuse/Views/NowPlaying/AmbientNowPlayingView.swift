@@ -80,7 +80,12 @@ struct AmbientNowPlayingLayout<Volume: View>: View {
         return ZStack {
             ImmersiveBreathingHalo(
                 palette: ImmersiveArtworkPalette(primary: motifTint, secondary: accent),
-                isAnimating: player.isPlaying && !reduceMotion && isVisibleAndActive,
+                isAnimating: AmbientNowPlayingSidePane.shouldAnimateHalo(
+                    isPlaying: player.isPlaying,
+                    reduceMotion: reduceMotion,
+                    isRenderingVisible: isRenderingVisible && surfaceIsAwake,
+                    isSceneActive: isRenderingSceneActive
+                ),
                 diameter: side
             )
             CachedArtworkView(
@@ -236,13 +241,24 @@ struct AmbientNowPlayingSidePane: View {
     let primary: Color
     let secondary: Color
     let accent: Color
+    var isRenderingVisible: Bool = true
 
     @Environment(AudioPlayerService.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isRenderingSceneActive) private var isRenderingSceneActive
-    @State private var isRenderingVisible = true
+    @State private var isSelfRenderingVisible = true
 
-    private var isVisibleAndActive: Bool { isRenderingVisible && isRenderingSceneActive }
+    static func shouldAnimateHalo(
+        isPlaying: Bool,
+        reduceMotion: Bool,
+        isRenderingVisible: Bool,
+        isSceneActive: Bool
+    ) -> Bool {
+        isPlaying && !reduceMotion && isRenderingVisible && isSceneActive
+    }
+
+    private var isSurfaceVisible: Bool { isRenderingVisible && isSelfRenderingVisible }
+    private var isVisibleAndActive: Bool { isSurfaceVisible && isRenderingSceneActive }
 
     var body: some View {
         let loops = player.repeatMode == .one
@@ -250,7 +266,12 @@ struct AmbientNowPlayingSidePane: View {
             ZStack {
                 ImmersiveBreathingHalo(
                     palette: ImmersiveArtworkPalette(primary: accent, secondary: ListeningSpace.ambient.tint),
-                    isAnimating: player.isPlaying && !reduceMotion && isVisibleAndActive,
+                    isAnimating: Self.shouldAnimateHalo(
+                        isPlaying: player.isPlaying,
+                        reduceMotion: reduceMotion,
+                        isRenderingVisible: isSurfaceVisible,
+                        isSceneActive: isRenderingSceneActive
+                    ),
                     diameter: 170
                 )
                 Image(systemName: ListeningSpace.ambient.systemImage)
@@ -301,6 +322,6 @@ struct AmbientNowPlayingSidePane: View {
                 .frame(maxWidth: 320)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onRenderingVisibilityChange { isRenderingVisible = $0 }
+        .onRenderingVisibilityChange { isSelfRenderingVisible = $0 }
     }
 }
