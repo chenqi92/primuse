@@ -17,7 +17,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     static let revisionFoldsSidecarFingerprints = true
 
     let sourceID: String
-    nonisolated let supportsSidecarWriting: Bool
+    nonisolated var supportsSidecarWriting: Bool {
+        #if os(iOS) || os(macOS)
+        LocalBookmarkStore.supportsSidecarWriting(sourceID: sourceID)
+        #else
+        true
+        #endif
+    }
     /// 能改目录结构(改名、移动、删文件夹):只有选的都是文件夹时。单独添加的文件补授权了所在
     /// 文件夹,能写的也只是它旁边的歌词、封面文件,不是这个开关。
     nonisolated let supportsDirectoryMutation: Bool
@@ -51,17 +57,11 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         /// 单独添加的文件另外授权过的所在文件夹;没有时只能改这个文件本身。
         var folderURL: URL? = nil
         var folderUsesSecurityScope = false
+        var scopeLease: LocalSecurityScopeLease? = nil
     }
 
-    /// Maps files back to source paths with the roots canonicalised once.
-    ///
-    /// Canonicalising a path costs an existence check plus a symlink walk over
-    /// every component, and the mapping used to repeat that for the entry and
-    /// for each root it was compared with — four walks per directory entry.
-    /// Listing a folder of 1,200 songs spent nine tenths of its time there,
-    /// and every track change (sidecar lyric lookup) and launch reconciliation
-    /// lists that folder. An entry listed from a canonical directory is
-    /// already canonical unless it is itself a symlink, so only symlinks walk.
+    /// Maps files back to source paths with the roots canonicalised once; listed
+    /// entries from a canonical directory only walk symlinks when `isSymbolicLink != false`.
     struct PathResolver: Sendable {
         struct Root: Sendable {
             let virtualPathComponent: String?
@@ -108,6 +108,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             return suffix.isEmpty ? "/" : (suffix.hasPrefix("/") ? String(suffix) : "/" + suffix)
         }
 
+        func isInsideAuthorizedRoots(_ canonicalTargetPath: String) -> Bool {
+            if !roots.isEmpty {
+                return roots.contains { Self.isPath(canonicalTargetPath, inside: $0.canonicalPath) }
+            }
+            return Self.isPath(canonicalTargetPath, inside: canonicalBasePath)
+        }
+
         private static func isPath(_ path: String, inside rootPath: String) -> Bool {
             if path == rootPath { return true }
             let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
@@ -119,10 +126,8 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         self.sourceID = sourceID
         var resolvedBasePath = basePath
         #if os(iOS) || os(macOS)
-        self.supportsSidecarWriting = LocalBookmarkStore.supportsSidecarWriting(sourceID: sourceID)
         self.supportsDirectoryMutation = LocalBookmarkStore.referencesAreAllDirectories(sourceID: sourceID)
         #else
-        self.supportsSidecarWriting = true
         self.supportsDirectoryMutation = true
         #endif
         #if os(iOS)
@@ -151,11 +156,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     deinit {
-        for root in referenceRoots where root.usesSecurityScope {
-            root.url.stopAccessingSecurityScopedResource()
-        }
-        for root in referenceRoots where root.folderUsesSecurityScope {
-            root.folderURL?.stopAccessingSecurityScopedResource()
+        for root in referenceRoots where root.scopeLease == nil {
+            if root.usesSecurityScope {
+                root.url.stopAccessingSecurityScopedResource()
+            }
+            if root.folderUsesSecurityScope {
+                root.folderURL?.stopAccessingSecurityScopedResource()
+            }
         }
     }
 
@@ -214,12 +221,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let source = try renameURL(for: from)
         let destination = try renameURL(for: to)
         guard expected.matches(try await renameFileState(at: from)) else { throw EmbeddedMetadataWritebackSourceError.conflict }
-        let status = source.path.withCString { fromPath in
-            destination.path.withCString { toPath in
-                renameatx_np(AT_FDCWD, fromPath, AT_FDCWD, toPath, UInt32(RENAME_EXCL))
-            }
-        }
-        guard status == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try Self.exclusiveRename(from: source, to: destination)
         // 改名是 Primuse 自己做的：新路径上的变动通知不再重读标签。
         noteOwnWrite(at: destination, path: to)
     }
@@ -244,34 +246,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             return (roots + siblings).sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }
         let directoryURL = try resolvedURL(for: path, allowRoot: true)
-        return try await Self.listDirectory(directoryURL, paths: pathResolver())
-    }
-
-    /// Runs off the actor: playback resolves every track through `connect()`
-    /// and `localURL(for:)`, and must not queue behind a directory listing.
-    @concurrent
-    private nonisolated static func listDirectory(
-        _ directoryURL: URL,
-        paths: PathResolver
-    ) async throws -> [RemoteFileItem] {
-        let contents = try FileManager.default.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: [
-                .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey,
-            ]
-        )
-        let parentIsCanonical = isCanonical(directoryURL)
-        return try contents.map { url in
-            let isSymbolicLink = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink
-            return try remoteFileItem(
-                for: url,
-                path: paths.relativePath(
-                    forListedEntry: url,
-                    parentIsCanonical: parentIsCanonical,
-                    isSymbolicLink: isSymbolicLink
-                )
-            )
-        }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        return try await Self.listDirectorySafe(directoryURL, parentSourcePath: path, paths: pathResolver())
     }
 
     func localURL(for path: String) async throws -> URL {
@@ -648,15 +623,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         guard (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
             throw SourceError.fileNotFound(path)
         }
-        let status = source.path.withCString { fromPath in
-            destination.path.withCString { toPath in
-                renameatx_np(AT_FDCWD, fromPath, AT_FDCWD, toPath, UInt32(RENAME_EXCL))
-            }
-        }
-        guard status == 0 else {
-            if errno == EEXIST { throw SourceFolderMutationError.destinationExists }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try Self.exclusiveRenameMappingConflict(from: source, to: destination, isDirectory: true)
     }
 
     func moveItem(at path: String, to newPath: String, isDirectory: Bool) async throws {
@@ -667,15 +634,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let source = try resolvedURL(for: path, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         let destination = try resolvedURL(for: newPath, allowRoot: false, checkReachability: true, forceRetryUnavailable: true)
         guard !isIndividuallyReferencedFile(source) else { throw SourceFolderMutationError.unsupported }
-        let status = source.path.withCString { fromPath in
-            destination.path.withCString { toPath in
-                renameatx_np(AT_FDCWD, fromPath, AT_FDCWD, toPath, UInt32(RENAME_EXCL))
-            }
-        }
-        guard status == 0 else {
-            if errno == EEXIST { throw SourceFolderMutationError.destinationExists }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try Self.exclusiveRenameMappingConflict(from: source, to: destination, isDirectory: isDirectory)
     }
 
     func copyFileWithoutReplacing(at path: String, to newPath: String) async throws {
@@ -685,11 +644,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".primuse-copy-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: staging) }
         try FileManager.default.copyItem(at: source, to: staging)
-        let status = renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_EXCL))
-        guard status == 0 else {
-            if errno == EEXIST { throw SourceFolderMutationError.destinationExists }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        try Self.exclusiveRenameMappingConflict(from: staging, to: destination)
     }
 
     func deleteDirectory(at path: String) async throws {
@@ -713,16 +668,16 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
         let fileURL = try await localURL(for: path)
+        let activeLeases = referenceRoots.compactMap(\.scopeLease)
         return AsyncThrowingStream { continuation in
-            // Detached: an inherited actor context would read the whole file
-            // while every other call on this connector waits.
-            Task.detached {
+            let worker = Task.detached {
+                defer { _ = activeLeases }
                 do {
                     let handle = try FileHandle(forReadingFrom: fileURL)
                     defer { try? handle.close() }
-
-                    let chunkSize = 64 * 1024 // 64 KB
+                    let chunkSize = 64 * 1024
                     while true {
+                        try Task.checkCancellation()
                         let data = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
                         if data.isEmpty { break }
                         continuation.yield(data)
@@ -732,12 +687,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { @Sendable _ in worker.cancel() }
         }
     }
 
     func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
-        let inventory = try await Self.buildScanInventory(
-            sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
+        let inventory = try await Self.buildScanInventorySafe(
+            sourceID: sourceID, startURLs: try scanStartURLs(for: path), paths: pathResolver()
         )
         return AsyncThrowingStream { continuation in
             Task {
@@ -792,10 +748,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         cueTracksAtPath: @escaping @Sendable (String) -> [Song]
     ) async throws -> AsyncThrowingStream<ConnectorScannedSong, Error> {
         let dateAdded = ServerSongCatalogMergePolicy.normalizedAddedDate(scanStartedAt)
-        let inventory = try await Self.buildScanInventory(
-            sourceID: sourceID, startURLs: scanStartURLs(for: path), paths: pathResolver()
+        let inventory = try await Self.buildScanInventorySafe(
+            sourceID: sourceID, startURLs: try scanStartURLs(for: path), paths: pathResolver()
         )
-        let (cueTracksByAudioPath, unreadSheets) = try await loadCueTracks(from: inventory.cueURLs)
+        let (cueTracksByAudioPath, unreadSheets) = try await loadCueTracks(
+            from: inventory.cueURLs,
+            preloadedSiblings: inventory.siblingNamesByDirPath
+        )
         var cueImageCountByDirectory: [String: Int] = [:]
         for audioPath in cueTracksByAudioPath.keys {
             cueImageCountByDirectory[(audioPath as NSString).deletingLastPathComponent, default: 0] += 1
@@ -849,31 +808,35 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                         if let tracks = cueTracksByAudioPath[item.path], !tracks.isEmpty {
                             let descriptors = CueSheet.distinctTracks(forImage: CueSheet.tracks(tracks, notCutBy: kept))
                             let directory = (item.path as NSString).deletingLastPathComponent
-                            let trackLyrics = Self.cueTrackLyrics(for: item, descriptors: descriptors, index: inventory.cueDirectoryIndexes[directory],
-                                                                  cueImageCount: cueImageCountByDirectory[directory] ?? 1)
-                            let expectedRevision = Self.cueRevision(audioRevision: item.revision, cueRevisions:
-                                descriptors.map(\.cueRevision) + trackLyrics.values.flatMap(\.values).compactMap(\.revision))
+                            let trackLyrics = Self.cueTrackLyrics(
+                                for: item, descriptors: descriptors, index: inventory.cueDirectoryIndexes[directory],
+                                cueImageCount: cueImageCountByDirectory[directory] ?? 1
+                            )
+                            let expectedRevision = Self.cueRevision(
+                                audioRevision: item.revision,
+                                cueRevisions: descriptors.map(\.cueRevision) + trackLyrics.values.flatMap(\.values).compactMap(\.revision)
+                            )
                             let existingTracks = cueTracksAtPath(item.path).filter { track in !kept.contains { $0.id == track.id } }
-                            if ext != "iso", existingTracks.count == descriptors.count,
+                            if ext != "iso",
                                existingTracks.allSatisfy({ $0.revision == expectedRevision }),
-                               Set(existingTracks.map(\.id)) == Set(descriptors.map { $0.songID(sourceID: self.sourceID, audioPath: item.path) }) {
-                                let descriptorsByID = Dictionary(descriptors.map { ($0.songID(sourceID: self.sourceID, audioPath: item.path), $0) },
-                                                                 uniquingKeysWith: { first, _ in first })
+                               let matchedDescriptors = Self.matchExistingCueTracks(
+                                   descriptors: descriptors,
+                                   existingTracks: existingTracks,
+                                   sourceID: self.sourceID,
+                                   audioPath: item.path
+                               ) {
                                 for var track in existingTracks {
-                                    if let descriptor = descriptorsByID[track.id] { track.applyReplayGain(from: descriptor.track) }
+                                    if let descriptor = matchedDescriptors[track.id] { track.applyReplayGain(from: descriptor.track) }
                                     continuation.yield(ConnectorScannedSong(song: track, displayName: track.title, titleMetadataInspected: false))
                                 }
                                 continue
                             }
-                            let tracks = try await self.buildCueSongs(from: item, descriptors: descriptors, trackLyrics: trackLyrics, combinedRevision: expectedRevision, dateAdded: dateAdded)
-                            let priorByID = Dictionary(existingTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                            for track in tracks {
-                                var song = track.song
-                                if let existing = priorByID[song.id] {
-                                    song = SongUserMetadataPolicy.preservingUserEdits(from: existing, in: song)
-                                    song.dateAdded = existing.dateAdded
-                                }
-                                continuation.yield(ConnectorScannedSong(song: song, displayName: song.title, titleMetadataInspected: track.titleMetadataInspected))
+                            let builtTracks = try await self.buildCueSongs(
+                                from: item, descriptors: descriptors, trackLyrics: trackLyrics,
+                                combinedRevision: expectedRevision, dateAdded: dateAdded
+                            )
+                            for reconciled in Self.reconcileCueTrackIdentities(built: builtTracks, existingTracks: existingTracks) {
+                                continuation.yield(reconciled)
                             }
                             continue
                         }
@@ -923,7 +886,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         }
     }
 
-    private struct LocalScanInventory: Sendable {
+    struct LocalScanInventory: Sendable {
         var items: [RemoteFileItem]
         var cueURLs: [URL]
         /// Sibling indexes of the directories that hold a CUE sheet, keyed by
@@ -931,6 +894,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
         /// 没进去的文件夹(系统文件夹、没有读权限的、扫描中途被删的),源里的路径:它下面以前扫进来的歌照旧交回去。
         var skippedDirectories: [String] = []
+        var siblingNamesByDirPath: [String: [String]] = [:]
     }
 
     private func scanStartURLs(for path: String) throws -> [URL] {
@@ -939,108 +903,19 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
             : [try resolvedURL(for: path, allowRoot: true)]
     }
 
-    /// One filesystem enumeration gathers audio, STRM, CUE, covers, lyrics and
-    /// MV candidates. Directory-local sibling decoration is applied afterward,
-    /// so no second recursive walk is needed. Runs off the actor: a launch
-    /// reconciliation walks the whole tree while the person is already
-    /// changing tracks, and playback resolves each one through this actor.
-    @concurrent
-    private nonisolated static func buildScanInventory(
+    nonisolated static func finalizeScanInventory(
         sourceID: String,
-        startURLs: [URL],
-        paths: PathResolver
-    ) async throws -> LocalScanInventory {
-        let keys: Set<URLResourceKey> = [
-            .isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
-            .isSymbolicLinkKey, .attributeModificationDateKey,
-        ]
-        var filesByParent: [String: [RemoteFileItem]] = [:]
-        var attributeDates: [String: Date] = [:]
-        var cueURLsByPath: [String: URL] = [:]
-        var skippedDirectories: [String] = []
-        // Directories whose listed path is already canonical. The walk starts
-        // at a canonical root and reaches a directory before its contents, so
-        // a non-symlink directory inside a member is one too.
-        var canonicalDirectories: Set<String> = []
-
-        func recordFile(_ url: URL, values: URLResourceValues?) throws {
-            try Task.checkCancellation()
-            guard let values, values.isRegularFile == true else { return }
-            let size = Int64(values.fileSize ?? 0)
-            let parentPath = url.deletingLastPathComponent().standardizedFileURL.path
-            let item = RemoteFileItem(
-                name: url.lastPathComponent,
-                path: paths.relativePath(
-                    forListedEntry: url,
-                    parentIsCanonical: canonicalDirectories.contains(parentPath),
-                    isSymbolicLink: values.isSymbolicLink
-                ),
-                isDirectory: false,
-                size: size,
-                modifiedDate: values.contentModificationDate,
-                revision: Self.localRevision(size: size, modifiedDate: values.contentModificationDate)
-            )
-            filesByParent[parentPath, default: []].append(item)
-            attributeDates[item.path] = values.attributeModificationDate
-            if PrimuseConstants.supportedVirtualTrackExtensions.contains(url.pathExtension.lowercased()) {
-                cueURLsByPath[item.path] = url
-            }
-        }
-
-        for startURL in startURLs {
-            try Task.checkCancellation()
-            let values = try startURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
-            if values.isRegularFile == true {
-                try recordFile(startURL, values: try? startURL.resourceValues(forKeys: keys))
-                continue
-            }
-            guard values.isDirectory == true else {
-                throw SourceError.connectionFailed(
-                    "Local source root is not a readable file or folder: \(startURL.path)"
-                )
-            }
-            let enumerationRoot = canonicalURL(startURL)
-            canonicalDirectories.insert(enumerationRoot.path)
-            var enumerationError: Error?
-            guard let enumerator = FileManager.default.enumerator(
-                at: enumerationRoot,
-                includingPropertiesForKeys: Array(keys),
-                options: [.skipsHiddenFiles],
-                errorHandler: { url, error in
-                    // 根下的文件夹没有读权限、扫描中途被删:跳过它接着往下走(根本身读不了照旧失败)。
-                    let skips = url.standardizedFileURL.path != enumerationRoot.standardizedFileURL.path
-                        && RemoteLocationUnreadableError.listingFailure(error, path: url.path) != nil
-                    if skips { skippedDirectories.append(paths.relativePath(for: url)) } else { enumerationError = error }
-                    return skips
-                }
-            ) else {
-                throw SourceError.connectionFailed(
-                    "Unable to enumerate local source root: \(startURL.path)"
-                )
-            }
-            while let url = enumerator.nextObject() as? URL {
-                let entryValues = try? url.resourceValues(forKeys: keys)
-                if entryValues?.isDirectory == true, ScanSystemFolderPolicy.skips(folderName: url.lastPathComponent) {
-                    enumerator.skipDescendants()
-                    skippedDirectories.append(paths.relativePath(for: url))
-                    continue
-                }
-                if entryValues?.isDirectory == true,
-                   entryValues?.isSymbolicLink == false,
-                   canonicalDirectories.contains(
-                       url.deletingLastPathComponent().standardizedFileURL.path
-                   ) {
-                    canonicalDirectories.insert(url.standardizedFileURL.path)
-                }
-                try recordFile(url, values: entryValues)
-            }
-            if let enumerationError { throw enumerationError }
-        }
-
+        filesByParent: [String: [RemoteFileItem]],
+        attributeDates: [String: Date],
+        cueURLsByPath: [String: URL],
+        skippedDirectories: [String]
+    ) throws -> LocalScanInventory {
         let classification = SpokenWordStore.currentClassificationSnapshot
         var scannable: [RemoteFileItem] = []
         var cueDirectoryIndexes: [String: SidecarHintResolver.DirectoryIndex] = [:]
+        var siblingNamesByDirPath: [String: [String]] = [:]
         for (parentPath, siblings) in filesByParent {
+            try Task.checkCancellation()
             let byPath = Dictionary(siblings.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             let sidecarIndex = SidecarHintResolver.DirectoryIndex(siblings)
                 .inheriting(folderCover: Self.albumFolderCover(aboveDiscFolder: parentPath, in: filesByParent))
@@ -1050,6 +925,12 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                    PrimuseConstants.supportedVirtualTrackExtensions.contains(($0.name as NSString).pathExtension.lowercased())
                }) {
                 cueDirectoryIndexes[(first.path as NSString).deletingLastPathComponent] = sidecarIndex
+                let names = siblings.map(\.name)
+                for sibling in siblings {
+                    if let cueURL = cueURLsByPath[sibling.path] {
+                        siblingNamesByDirPath[cueURL.deletingLastPathComponent().standardizedFileURL.path] = names
+                    }
+                }
             }
             for item in siblings {
                 guard var decorated = SidecarHintResolver.scannableItem(item, index: sidecarIndex) else { continue }
@@ -1066,12 +947,14 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 ))
             }
         }
+        try Task.checkCancellation()
         scannable.sort { $0.path.localizedCompare($1.path) == .orderedAscending }
         return LocalScanInventory(
             items: scannable,
             cueURLs: cueURLsByPath.values.sorted { $0.path < $1.path },
             cueDirectoryIndexes: cueDirectoryIndexes,
-            skippedDirectories: skippedDirectories
+            skippedDirectories: skippedDirectories,
+            siblingNamesByDirPath: siblingNamesByDirPath
         )
     }
 
@@ -1126,11 +1009,13 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
 
     private func buildSTRMSong(from item: RemoteFileItem, songID: String, dateAdded: Date) async throws -> ConnectorScannedSong? {
         let descriptorURL = try await localURL(for: item.path)
-        guard item.size <= Int64(STRMDescriptorParser.maximumByteCount) else {
+        let actualSize = Int64((try? descriptorURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(item.size))
+        guard item.size <= Int64(STRMDescriptorParser.maximumByteCount),
+              actualSize <= Int64(STRMDescriptorParser.maximumByteCount) else {
             plog("⚠️ Local STRM descriptor is too large: \(item.name)")
             return nil
         }
-        let data = try Data(contentsOf: descriptorURL, options: .mappedIfSafe)
+        let data = try Data(contentsOf: descriptorURL)
         let descriptor: STRMDescriptor
         do {
             descriptor = try STRMDescriptorParser.parse(data)
@@ -1155,7 +1040,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return ConnectorScannedSong(song: song, displayName: item.name, titleMetadataInspected: false)
     }
 
-    private struct CueTrackDescriptor: Sendable, ScannedCueTrack {
+    struct CueTrackDescriptor: Sendable, ScannedCueTrack {
         let cuePath: String
         let cueName: String
         let usedFallback: Bool
@@ -1173,7 +1058,10 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     /// 先读分轨表，避免把已有分轨的整轨文件另算成一首歌。读不出来、解析不了的 .cue 一并交回去。
-    private func loadCueTracks(from cueURLs: [URL]) async throws -> (tracks: [String: [CueTrackDescriptor]], unreadSheets: Set<String>) {
+    private func loadCueTracks(
+        from cueURLs: [URL],
+        preloadedSiblings: [String: [String]] = [:]
+    ) async throws -> (tracks: [String: [CueTrackDescriptor]], unreadSheets: Set<String>) {
         var result: [String: [CueTrackDescriptor]] = [:]
         var unreadSheets: Set<String> = []
         var externalSheets: [URL: [ISOAlbumMetadataPolicy.Sidecar]] = [:]
@@ -1191,7 +1079,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 )
             } else {
                 guard (values.fileSize ?? 0) <= 1024 * 1024,
-                      let data = try? Data(contentsOf: cueURL, options: .mappedIfSafe),
+                      let data = try? Data(contentsOf: cueURL),
                       let parsed = CueSheetParser.parse(data: data) else { unreadSheets.insert(relativePath(for: cueURL)); continue }
                 cue = parsed
                 externalSheets[cueURL.deletingLastPathComponent(), default: []]
@@ -1203,13 +1091,15 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                 var usedFallback = false
                 var candidate = dirURL.appendingPathComponent(cueFile.name.replacingOccurrences(of: "\\", with: "/")).standardizedFileURL
                 if !isAccessibleReference(candidate, relativeTo: cueURL) || !FileManager.default.fileExists(atPath: candidate.path) {
-                    let siblingNames = siblingNamesByDir[dirURL] ?? {
-                        let urls = (try? FileManager.default.contentsOfDirectory(
-                            at: dirURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
-                        )) ?? []
-                        let names = urls.compactMap { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0.lastPathComponent : nil }
-                        siblingNamesByDir[dirURL] = names; return names
-                    }()
+                    let siblingNames = siblingNamesByDir[dirURL]
+                        ?? preloadedSiblings[dirURL.standardizedFileURL.path]
+                        ?? {
+                            let urls = (try? FileManager.default.contentsOfDirectory(
+                                at: dirURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]
+                            )) ?? []
+                            let names = urls.compactMap { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0.lastPathComponent : nil }
+                            siblingNamesByDir[dirURL] = names; return names
+                        }()
                     guard let match = cue.resolveAudioFileName(
                         for: cueFile, sheetFileName: cueURL.lastPathComponent, siblingFileNames: siblingNames
                     ) else { plog("⚠️ CUE: '\(cueURL.lastPathComponent)' references missing file '\(cueFile.name)'"); continue }
@@ -1383,7 +1273,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return (parentDir as NSString).appendingPathComponent(sidecarName)
     }
 
-    private nonisolated static func remoteFileItem(for url: URL, path: String) throws -> RemoteFileItem {
+    nonisolated static func remoteFileItem(for url: URL, path: String) throws -> RemoteFileItem {
         let values = try url.resourceValues(forKeys: [
             .isDirectoryKey, .fileSizeKey, .contentModificationDateKey,
         ])
@@ -1636,8 +1526,10 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
                       $0.virtualPathComponent == referenceRoots[index].virtualPathComponent
                   }),
                   let folderURL = match.folderURL else { continue }
+            let folderUsesScope = folderURL.startAccessingSecurityScopedResource()
             referenceRoots[index].folderURL = folderURL
-            referenceRoots[index].folderUsesSecurityScope = folderURL.startAccessingSecurityScopedResource()
+            referenceRoots[index].folderUsesSecurityScope = folderUsesScope
+            referenceRoots[index].scopeLease?.attachFolder(folderURL, usesScope: folderUsesScope)
             added += 1
         }
         if added > 0 {
@@ -1747,8 +1639,33 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     @concurrent
-    nonisolated static func restorePendingRewrites(sourceID: String) async {
-        InPlaceFileRewrite.restorePending(sourceID: sourceID)
+    nonisolated static func restorePendingRewrites(
+        sourceID: String,
+        candidateRoots: [(url: URL, isDirectory: Bool)] = []
+    ) async {
+        InPlaceFileRewrite.restorePending(sourceID: sourceID) { recordedPath in
+            guard !candidateRoots.isEmpty else { return nil }
+            let components = (recordedPath as NSString).pathComponents.filter { $0 != "/" }
+            guard let fileName = components.last else { return nil }
+            for root in candidateRoots {
+                if !root.isDirectory {
+                    if root.url.lastPathComponent == fileName, FileManager.default.fileExists(atPath: root.url.path) {
+                        return root.url
+                    }
+                    continue
+                }
+                let rootName = root.url.lastPathComponent
+                if let idx = components.lastIndex(of: rootName), idx + 1 < components.count {
+                    let candidate = root.url.appendingPathComponent(components[(idx + 1)...].joined(separator: "/"))
+                    if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+                }
+                if components.count >= 3, components[0] == "Volumes" {
+                    let candidate = root.url.appendingPathComponent(components.dropFirst(2).joined(separator: "/"))
+                    if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+                }
+            }
+            return nil
+        }
     }
 
     private func relativePath(for url: URL) -> String {
@@ -1776,7 +1693,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
         return resolver
     }
 
-    private nonisolated static func isCanonical(_ url: URL) -> Bool {
+    nonisolated static func isCanonical(_ url: URL) -> Bool {
         canonicalURL(url).path == url.standardizedFileURL.path
     }
 
@@ -1801,7 +1718,7 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     /// the nearest existing ancestor first so a new sidecar has the same root
     /// identity as its audio file; directory symlinks still participate in the
     /// boundary check, including when the final child does not exist yet.
-    private nonisolated static func canonicalURL(_ url: URL) -> URL {
+    nonisolated static func canonicalURL(_ url: URL) -> URL {
         var ancestor = url.standardizedFileURL
         var missingComponents: [String] = []
         while ancestor.path != "/",
@@ -1841,12 +1758,12 @@ actor LocalFileSource: ExistingSongAwareScanningConnector, EmbeddedMetadataWrite
     }
 
     nonisolated static func generateID(sourceID: String, path: String) -> String {
-        let input = "\(sourceID):\(path)"
+        let input = "\(sourceID):\(path.precomposedStringWithCanonicalMapping)"
         let hash = SHA256.hash(data: Data(input.utf8))
         return hash.map { String(format: "%02x", $0) }.joined()
     }
 
-    private nonisolated static func localRevision(size: Int64, modifiedDate: Date?) -> String {
+    nonisolated static func localRevision(size: Int64, modifiedDate: Date?) -> String {
         let milliseconds = modifiedDate.map { Int64($0.timeIntervalSince1970 * 1_000) } ?? -1
         return "local:\(size):\(milliseconds)"
     }
@@ -1961,336 +1878,5 @@ extension LocalFileSource: LyricsSidecarTargetResolving {
             exists: true, existingPath: item.path, existingSize: item.size, songBaseName: songBase,
             separateWritePath: base.targetPath, separateWriteFileName: "\(songBase).lrc", documents: [doc]
         )
-    }
-}
-
-/// 只拿到文件本身的权限(单独添加的文件),或者文件夹里不让新建文件时,改写音频文件的做法:
-/// 协调写入,从头覆盖,最后截断到新长度并落盘,不先把文件截成 0。
-///
-/// 任何一步出错都不丢用户的原文件:
-/// - 写之前先看空间,新内容和备份都放得下才动手,不够就报错,文件不动。
-/// - 备份放在 Application Support 下的专用目录(不是临时目录、不是缓存),写完并回读核对通过才删。
-/// - 写入或核对失败就从备份放回,放回后再核对一次。
-/// - 放回也失败:备份留着,记一笔待恢复(文件书签、备份、原来的大小与修改时间),报错说清楚;
-///   下次用到这个音乐源时自动放回。
-enum InPlaceFileRewrite {
-    /// 测试用:模拟写到一半出错、放回也出错、空间不够。
-    struct FaultInjection: Sendable {
-        var failWriteAfterBytes: Int64?
-        var failRestore: Bool
-        var availableCapacity: Int64?
-
-        init(failWriteAfterBytes: Int64? = nil, failRestore: Bool = false, availableCapacity: Int64? = nil) {
-            self.failWriteAfterBytes = failWriteAfterBytes
-            self.failRestore = failRestore
-            self.availableCapacity = availableCapacity
-        }
-    }
-
-    enum Failure: LocalizedError, Equatable {
-        /// 空间不够,文件没动。
-        case insufficientSpace(needed: Int64, available: Int64)
-        /// 写的时候出错,原文件已经放回并核对过。
-        case restored(detail: String)
-        /// 写的时候出错,放回也没成;备份留着,下次自动放回。
-        case backupKept(detail: String)
-
-        var errorDescription: String? {
-            switch self {
-            case .insufficientSpace(let needed, let available):
-                return String(
-                    format: String(localized: "save_location_rewrite_no_space_format"),
-                    ByteCountFormatter.string(fromByteCount: needed, countStyle: .file),
-                    ByteCountFormatter.string(fromByteCount: max(0, available), countStyle: .file)
-                )
-            case .restored:
-                return String(localized: "save_location_rewrite_restored")
-            case .backupKept:
-                return String(localized: "save_location_rewrite_backup_kept")
-            }
-        }
-    }
-
-    /// 放回失败时记下的一笔。
-    struct PendingRestore: Codable, Sendable, Equatable {
-        let id: String
-        let sourceID: String
-        let filePath: String
-        let fileBookmark: Data?
-        let backupFileName: String
-        let originalSize: Int64
-        let originalModified: Date?
-        let originalSHA256: String
-        /// 出错之后文件的样子:之后又变了,说明别处已经放上了新的完整版本,不去覆盖。
-        let damagedSize: Int64?
-        let damagedModified: Date?
-        let createdAt: Date
-    }
-
-    static var defaultBackupDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("WritebackBackups", isDirectory: true)
-    }
-
-    private static let lock = NSLock()
-
-    static func rewrite(
-        _ destination: URL,
-        with source: URL,
-        sourceID: String,
-        backupDirectory: URL = defaultBackupDirectory,
-        faults: FaultInjection = FaultInjection()
-    ) throws {
-        let newSize = Int64(try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-        plog("Rewrite in place: begin name=\(destination.lastPathComponent) bytes=\(newSize)")
-        try FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
-        var coordinationError: NSError?
-        var outcome: Result<Void, any Error> = .success(())
-        NSFileCoordinator(filePresenter: nil).coordinate(
-            writingItemAt: destination,
-            options: [],
-            error: &coordinationError
-        ) { url in
-            outcome = Result {
-                try rewriteCoordinated(
-                    url,
-                    with: source,
-                    newSize: newSize,
-                    sourceID: sourceID,
-                    backupDirectory: backupDirectory,
-                    faults: faults
-                )
-            }
-        }
-        if let coordinationError {
-            plog("⚠️ Rewrite in place: coordination failed, file untouched: \(coordinationError.localizedDescription)")
-            throw coordinationError
-        }
-        try outcome.get()
-    }
-
-    private static func rewriteCoordinated(
-        _ url: URL,
-        with source: URL,
-        newSize: Int64,
-        sourceID: String,
-        backupDirectory: URL,
-        faults: FaultInjection
-    ) throws {
-        let fileManager = FileManager.default
-        let original = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        let originalSize = Int64(original.fileSize ?? 0)
-        if let free = faults.availableCapacity ?? availableCapacity(at: url.deletingLastPathComponent()),
-           free < newSize {
-            plog("⚠️ Rewrite in place: not enough space beside the file need=\(newSize) free=\(free), file untouched")
-            throw Failure.insufficientSpace(needed: newSize, available: free)
-        }
-        if let free = faults.availableCapacity ?? availableCapacity(at: backupDirectory), free < originalSize {
-            plog("⚠️ Rewrite in place: not enough space for the backup need=\(originalSize) free=\(free), file untouched")
-            throw Failure.insufficientSpace(needed: originalSize, available: free)
-        }
-        let backupName = UUID().uuidString + "." + (url.pathExtension.isEmpty ? "bak" : url.pathExtension)
-        let backup = backupDirectory.appendingPathComponent(backupName)
-        try fileManager.copyItem(at: url, to: backup)
-        let originalSHA = try SHA256FileDigest.hexDigest(at: backup)
-        let expectedSHA = try SHA256FileDigest.hexDigest(at: source)
-        plog("Rewrite in place: backup made bytes=\(originalSize)")
-        do {
-            try overwrite(url, with: source, length: newSize, failAfterBytes: faults.failWriteAfterBytes)
-            guard try SHA256FileDigest.hexDigest(at: url) == expectedSHA else {
-                throw EmbeddedMetadataWritebackSourceError.remoteVerificationFailed
-            }
-            try? fileManager.removeItem(at: backup)
-            plog("Rewrite in place: written and read back, backup removed")
-        } catch {
-            plog("⚠️ Rewrite in place: write failed, putting the original back: \(error.localizedDescription)")
-            do {
-                if faults.failRestore { throw CocoaError(.fileWriteUnknown) }
-                try overwrite(url, with: backup, length: originalSize, failAfterBytes: nil)
-                guard try SHA256FileDigest.hexDigest(at: url) == originalSHA else {
-                    throw EmbeddedMetadataWritebackSourceError.remoteVerificationFailed
-                }
-                try? fileManager.removeItem(at: backup)
-                plog("Rewrite in place: original put back and read back")
-            } catch let restoreError {
-                let damaged = try? URL(fileURLWithPath: url.path)
-                    .resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                record(PendingRestore(
-                    id: UUID().uuidString,
-                    sourceID: sourceID,
-                    filePath: url.path,
-                    fileBookmark: fileBookmark(for: url),
-                    backupFileName: backupName,
-                    originalSize: originalSize,
-                    originalModified: original.contentModificationDate,
-                    originalSHA256: originalSHA,
-                    damagedSize: damaged?.fileSize.map(Int64.init),
-                    damagedModified: damaged?.contentModificationDate,
-                    createdAt: Date()
-                ), in: backupDirectory)
-                plog("⚠️ Rewrite in place: putting the original back failed (\(restoreError.localizedDescription)); "
-                    + "backup kept name=\(backupName), will restore on next access")
-                throw Failure.backupKept(detail: restoreError.localizedDescription)
-            }
-            throw Failure.restored(detail: error.localizedDescription)
-        }
-    }
-
-    /// 从头覆盖,写完截断到新长度,再落盘。
-    private static func overwrite(_ url: URL, with source: URL, length: Int64, failAfterBytes: Int64?) throws {
-        let input = try FileHandle(forReadingFrom: source)
-        defer { try? input.close() }
-        let output = try FileHandle(forWritingTo: url)
-        defer { try? output.close() }
-        try output.seek(toOffset: 0)
-        var written: Int64 = 0
-        try input.forEachChunk { chunk in
-            if let limit = failAfterBytes, written + Int64(chunk.count) > limit {
-                let room = Int(max(0, limit - written))
-                if room > 0 { try output.write(contentsOf: chunk.prefix(room)) }
-                throw CocoaError(.fileWriteOutOfSpace)
-            }
-            try output.write(contentsOf: chunk)
-            written += Int64(chunk.count)
-        }
-        try output.truncate(atOffset: UInt64(max(0, length)))
-        try output.synchronize()
-    }
-
-    private static func availableCapacity(at url: URL) -> Int64? {
-        guard let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [
-            .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
-        ]) else { return nil }
-        if let important = values.volumeAvailableCapacityForImportantUsage, important > 0 { return important }
-        return values.volumeAvailableCapacity.map(Int64.init)
-    }
-
-    private static func fileBookmark(for url: URL) -> Data? {
-        #if os(macOS)
-        try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
-        #else
-        try? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
-        #endif
-    }
-
-    // MARK: 待恢复记录
-
-    private static func pendingURL(in directory: URL) -> URL {
-        directory.appendingPathComponent("pending-restores.json")
-    }
-
-    static func pendingRestores(in directory: URL = defaultBackupDirectory) -> [PendingRestore] {
-        lock.withLock { load(directory) }
-    }
-
-    private static func load(_ directory: URL) -> [PendingRestore] {
-        guard let data = try? Data(contentsOf: pendingURL(in: directory)) else { return [] }
-        return (try? JSONDecoder().decode([PendingRestore].self, from: data)) ?? []
-    }
-
-    private static func save(_ entries: [PendingRestore], in directory: URL) {
-        if entries.isEmpty {
-            try? FileManager.default.removeItem(at: pendingURL(in: directory))
-        } else if let data = try? JSONEncoder().encode(entries) {
-            try? data.write(to: pendingURL(in: directory), options: .atomic)
-        }
-    }
-
-    private static func record(_ entry: PendingRestore, in directory: URL) {
-        lock.withLock {
-            var entries = load(directory)
-            entries.append(entry)
-            save(entries, in: directory)
-        }
-    }
-
-    /// 放回上次没放回的原文件。文件在那之后又被别处换过,说明已经有了新的完整版本:不覆盖它,备份删掉。
-    /// 找不到文件(卷没挂上、权限还没恢复)就留着下次再试。返回放回了几个。
-    @discardableResult
-    static func restorePending(sourceID: String, backupDirectory: URL = defaultBackupDirectory) -> Int {
-        let entries = pendingRestores(in: backupDirectory).filter { $0.sourceID == sourceID }
-        guard !entries.isEmpty else { return 0 }
-        var finished: Set<String> = []
-        var restored = 0
-        for entry in entries {
-            let backup = backupDirectory.appendingPathComponent(entry.backupFileName)
-            guard FileManager.default.fileExists(atPath: backup.path) else {
-                finished.insert(entry.id)
-                continue
-            }
-            let url = resolvedURL(entry)
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                plog("Rewrite restore: file not reachable yet, keeping the backup name=\(entry.backupFileName)")
-                continue
-            }
-            let current = try? URL(fileURLWithPath: url.path)
-                .resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            let unchangedSinceFailure = current?.fileSize.map(Int64.init) == entry.damagedSize
-                && sameDate(current?.contentModificationDate, entry.damagedModified)
-            guard unchangedSinceFailure else {
-                plog("Rewrite restore: file changed since the failure, keeping it and dropping the backup")
-                try? FileManager.default.removeItem(at: backup)
-                finished.insert(entry.id)
-                continue
-            }
-            var restoreError: (any Error)?
-            var coordinationError: NSError?
-            NSFileCoordinator(filePresenter: nil).coordinate(
-                writingItemAt: url,
-                options: [],
-                error: &coordinationError
-            ) { target in
-                do {
-                    try overwrite(target, with: backup, length: entry.originalSize, failAfterBytes: nil)
-                    guard try SHA256FileDigest.hexDigest(at: target) == entry.originalSHA256 else {
-                        throw EmbeddedMetadataWritebackSourceError.remoteVerificationFailed
-                    }
-                } catch {
-                    restoreError = error
-                }
-            }
-            if let coordinationError {
-                plog("⚠️ Rewrite restore: coordination failed, will retry: \(coordinationError.localizedDescription)")
-                continue
-            }
-            if let restoreError {
-                plog("⚠️ Rewrite restore: putting the original back failed, will retry: \(restoreError.localizedDescription)")
-                continue
-            }
-            try? FileManager.default.removeItem(at: backup)
-            finished.insert(entry.id)
-            restored += 1
-            plog("Rewrite restore: original put back name=\(url.lastPathComponent)")
-        }
-        if !finished.isEmpty {
-            lock.withLock {
-                save(load(backupDirectory).filter { !finished.contains($0.id) }, in: backupDirectory)
-            }
-        }
-        return restored
-    }
-
-    private static func resolvedURL(_ entry: PendingRestore) -> URL {
-        if let data = entry.fileBookmark {
-            var stale = false
-            if let url = try? URL(
-                resolvingBookmarkData: data,
-                options: LocalBookmarkStore.bookmarkResolutionOptions,
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale
-            ) {
-                return url
-            }
-        }
-        return URL(fileURLWithPath: entry.filePath)
-    }
-
-    private static func sameDate(_ lhs: Date?, _ rhs: Date?) -> Bool {
-        switch (lhs, rhs) {
-        case (nil, nil): return true
-        case let (lhs?, rhs?): return abs(lhs.timeIntervalSince(rhs)) < 0.001
-        default: return false
-        }
     }
 }

@@ -22,12 +22,14 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
     /// `localURL(for:)` can answer playback resolution without reopening
     /// the whole library every time.
     private var locationCache: [String: AppleMusicLocalAsset] = [:]
+    private var externalVolumeLeases: [LocalSecurityScopeLease] = []
 
     init(sourceID: String) {
         self.sourceID = sourceID
     }
 
     func connect() async throws {
+        acquireAuthorizedExternalVolumeScopesIfNeeded()
         if library != nil { return }
         do {
             library = try ITLibrary(apiVersion: "1.1", options: .lazyLoadData)
@@ -44,6 +46,61 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
     func disconnect() async {
         library = nil
         locationCache.removeAll()
+        for lease in externalVolumeLeases {
+            lease.revokeImmediately()
+        }
+        externalVolumeLeases.removeAll()
+    }
+
+    private func acquireAuthorizedExternalVolumeScopesIfNeeded() {
+        var seenPaths = Set(externalVolumeLeases.map { $0.url.standardizedFileURL.path })
+        let candidateSourceIDs = LocalBookmarkStore.storedSourceIDs.union([sourceID])
+        for candidateID in candidateSourceIDs {
+            guard let refs = LocalBookmarkStore.resolveReferences(sourceID: candidateID, refreshStaleBookmarks: false) else {
+                continue
+            }
+            for ref in refs {
+                let candidates = [ref.isDirectory ? ref.url : nil, ref.folderURL].compactMap { $0 }
+                for folderURL in candidates {
+                    let stdPath = folderURL.standardizedFileURL.path
+                    guard !LocalVolumeEventLog.shared.isVolumeUnmounting(forRootPaths: [stdPath]),
+                          seenPaths.insert(stdPath).inserted else { continue }
+                    let started = folderURL.startAccessingSecurityScopedResource()
+                    let lease = LocalSecurityScopeLease(
+                        sourceID: sourceID,
+                        url: folderURL,
+                        usesPrimaryScope: started
+                    )
+                    LocalFileSourceVolumeRegistry.shared.registerLease(lease)
+                    externalVolumeLeases.append(lease)
+                }
+            }
+        }
+    }
+
+    private func cacheValidatedLocations(_ validated: [String: AppleMusicLocalAsset]) {
+        for (key, asset) in validated {
+            locationCache[key] = asset
+        }
+    }
+
+    private struct SnapshotMediaItem: Sendable {
+        let pidKey: String
+        let asset: AppleMusicLocalAsset
+        let title: String
+        let albumTitle: String?
+        let artistName: String?
+        let albumArtist: String?
+        let trackNumber: Int
+        let discNumber: Int
+        let totalTimeMilliseconds: Int
+        let fileSize: UInt64
+        let bitrate: Int
+        let sampleRate: Int
+        let genre: String
+        let year: Int
+        let modifiedDate: Date?
+        let addedDate: Date?
     }
 
     // MARK: - SongScanningConnector
@@ -91,81 +148,111 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
         // A retained ITLibrary snapshot otherwise keeps importing files that
         // Music.app has removed or replaced since the previous scan.
         guard library.reloadData() else { throw AppleMusicLocalAssetError.libraryUnavailable }
-        let items = library.allMediaItems
+        let snapshots: [SnapshotMediaItem] = library.allMediaItems.compactMap { item in
+            guard item.mediaKind == .kindSong else { return nil }
+            return SnapshotMediaItem(
+                pidKey: persistentKey(item.persistentID),
+                asset: Self.localAsset(for: item),
+                title: item.title,
+                albumTitle: item.album.title,
+                artistName: item.artist?.name,
+                albumArtist: item.album.albumArtist,
+                trackNumber: item.trackNumber,
+                discNumber: item.album.discNumber,
+                totalTimeMilliseconds: item.totalTime,
+                fileSize: item.fileSize,
+                bitrate: item.bitrate,
+                sampleRate: item.sampleRate,
+                genre: item.genre,
+                year: item.year,
+                modifiedDate: item.modifiedDate,
+                addedDate: item.addedDate
+            )
+        }
         let sourceID = self.sourceID
+        let activeLeases = self.externalVolumeLeases
         locationCache.removeAll(keepingCapacity: true)
 
         return AsyncThrowingStream { continuation in
-            Task {
+            let worker = Task.detached(priority: .utility) { [self] in
+                defer { _ = activeLeases }
                 var skipped: [AppleMusicLocalAssetError: Int] = [:]
                 var retainedUnavailableCount = 0
-                for item in items {
-                    // Songs only — skip podcasts, audiobooks, video, voice memos, …
-                    guard item.mediaKind == .kindSong else { continue }
-                    let pidKey = persistentKey(item.persistentID)
-                    let asset = Self.localAsset(for: item)
-                    let url: URL
-                    do {
-                        url = try asset.validatedURL()
-                    } catch let reason as AppleMusicLocalAssetError {
-                        skipped[reason, default: 0] += 1
-                        // An unmounted disk or a revoked permission must not
-                        // erase an existing song's library and playlist identity.
-                        if reason == .unavailable || reason == .unreadable,
-                           let existing = existingByPath(pidKey) {
-                            retainedUnavailableCount += 1
-                            continuation.yield(ConnectorScannedSong(
-                                song: existing,
-                                displayName: existing.title,
-                                titleMetadataInspected: false
-                            ))
+                var externalUnreadableRoots = Set<String>()
+                var validatedAssets: [String: AppleMusicLocalAsset] = [:]
+                do {
+                    for (offset, item) in snapshots.enumerated() {
+                        if offset.isMultiple(of: 128) { try Task.checkCancellation() }
+                        let url: URL
+                        do {
+                            url = try autoreleasepool { try item.asset.validatedURL() }
+                        } catch let reason as AppleMusicLocalAssetError {
+                            skipped[reason, default: 0] += 1
+                            if reason == .unreadable, let rawPath = item.asset.url?.path, rawPath.hasPrefix("/Volumes/") {
+                                let parts = rawPath.split(separator: "/", maxSplits: 3)
+                                if parts.count >= 2 { externalUnreadableRoots.insert("/\(parts[0])/\(parts[1])") }
+                            }
+                            // An unmounted disk or a revoked permission must not
+                            // erase an existing song's library and playlist identity.
+                            if reason == .unavailable || reason == .unreadable,
+                               let existing = existingByPath(item.pidKey) {
+                                retainedUnavailableCount += 1
+                                continuation.yield(ConnectorScannedSong(
+                                    song: existing,
+                                    displayName: existing.title,
+                                    titleMetadataInspected: false
+                                ))
+                            }
+                            continue
+                        } catch {
+                            continue
                         }
-                        continue
-                    } catch {
-                        continue
+
+                        validatedAssets[item.pidKey] = item.asset
+                        let format = AudioFormat.from(fileExtension: url.pathExtension) ?? .m4a
+                        let displayName = item.title.isEmpty ? url.lastPathComponent : item.title
+                        let song = Song(
+                            id: self.songID(sourceID: sourceID, path: item.pidKey),
+                            title: displayName,
+                            albumTitle: item.albumTitle,
+                            artistName: item.artistName ?? item.albumArtist,
+                            albumArtistName: AlbumGroupingPolicy.resolvedAlbumArtistName(
+                                albumArtistName: item.albumArtist,
+                                trackArtistName: item.artistName
+                            ),
+                            trackNumber: item.trackNumber > 0 ? item.trackNumber : nil,
+                            discNumber: item.discNumber > 0 ? item.discNumber : nil,
+                            duration: TimeInterval(item.totalTimeMilliseconds) / 1000.0,
+                            fileFormat: format,
+                            filePath: item.pidKey,
+                            sourceID: sourceID,
+                            fileSize: Int64(item.fileSize),
+                            bitRate: item.bitrate > 0 ? item.bitrate : nil,
+                            sampleRate: item.sampleRate > 0 ? item.sampleRate : nil,
+                            genre: item.genre.isEmpty ? nil : item.genre,
+                            year: item.year > 0 ? item.year : nil,
+                            lastModified: item.modifiedDate,
+                            dateAdded: item.addedDate ?? Date()
+                        )
+                        continuation.yield(ConnectorScannedSong(
+                            song: song,
+                            displayName: displayName,
+                            titleMetadataInspected: false
+                        ))
                     }
-
-                    self.locationCache[pidKey] = asset
-
-                    let format = AudioFormat.from(fileExtension: url.pathExtension) ?? .m4a
-                    let displayName = item.title.isEmpty ? url.lastPathComponent : item.title
-
-                    let song = Song(
-                        id: songID(sourceID: sourceID, path: pidKey),
-                        title: displayName,
-                        albumTitle: item.album.title,
-                        artistName: item.artist?.name ?? item.album.albumArtist,
-                        albumArtistName: AlbumGroupingPolicy.resolvedAlbumArtistName(
-                            albumArtistName: item.album.albumArtist,
-                            trackArtistName: item.artist?.name
-                        ),
-                        trackNumber: item.trackNumber > 0 ? item.trackNumber : nil,
-                        discNumber: item.album.discNumber > 0 ? item.album.discNumber : nil,
-                        duration: TimeInterval(item.totalTime) / 1000.0,
-                        fileFormat: format,
-                        filePath: pidKey,
-                        sourceID: sourceID,
-                        fileSize: Int64(item.fileSize),
-                        bitRate: item.bitrate > 0 ? item.bitrate : nil,
-                        sampleRate: item.sampleRate > 0 ? item.sampleRate : nil,
-                        genre: item.genre.isEmpty ? nil : item.genre,
-                        year: item.year > 0 ? item.year : nil,
-                        lastModified: item.modifiedDate,
-                        dateAdded: item.addedDate ?? Date()
-                    )
-                    continuation.yield(ConnectorScannedSong(
-                        song: song,
-                        displayName: displayName,
-                        titleMetadataInspected: false
-                    ))
+                    await self.cacheValidatedLocations(validatedAssets)
+                    if !skipped.isEmpty {
+                        let summary = skipped.sorted { $0.key.rawValue < $1.key.rawValue }
+                            .map { "\($0.key.rawValue)=\($0.value)" }.joined(separator: " ")
+                        let extInfo = externalUnreadableRoots.isEmpty ? "" : " externalVolumes=\(externalUnreadableRoots.sorted())"
+                        plog("Apple Music local asset validation: \(summary) retainedUnavailable=\(retainedUnavailableCount)\(extInfo)")
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
-                if !skipped.isEmpty {
-                    let summary = skipped.sorted { $0.key.rawValue < $1.key.rawValue }
-                        .map { "\($0.key.rawValue)=\($0.value)" }.joined(separator: " ")
-                    plog("Apple Music local asset validation: \(summary) retainedUnavailable=\(retainedUnavailableCount)")
-                }
-                continuation.finish()
             }
+            continuation.onTermination = { @Sendable _ in worker.cancel() }
         }
     }
 
@@ -174,9 +261,10 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
     func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
         let stream = try await scanSongs(from: path)
         return AsyncThrowingStream { continuation in
-            Task {
+            let worker = Task.detached(priority: .utility) {
                 do {
                     for try await scanned in stream {
+                        try Task.checkCancellation()
                         continuation.yield(
                             RemoteFileItem(
                                 name: scanned.displayName,
@@ -192,23 +280,20 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { @Sendable _ in worker.cancel() }
         }
     }
 
     func listFiles(at path: String) async throws -> [RemoteFileItem] {
-        // ITLibrary has no folder hierarchy — the user-facing browser uses
-        // the indexed library tables directly. Listing returns empty so
-        // generic browsers (ConnectorDirectoryBrowserView) degrade gracefully.
         return []
     }
 
     func localURL(for path: String) async throws -> URL {
+        acquireAuthorizedExternalVolumeScopesIfNeeded()
         if let cached = locationCache[path] {
             if let url = try? cached.validatedURL() { return url }
             locationCache.removeValue(forKey: path)
         }
-        // Cache miss (e.g. first play after relaunch, before a fresh scan).
-        // Reopen the library and look up by persistent ID once.
         try await connect()
         guard let library else {
             throw AppleMusicLocalAssetError.libraryUnavailable
@@ -225,13 +310,16 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
         let url = try await localURL(for: path)
+        let activeLeases = externalVolumeLeases
         return AsyncThrowingStream { continuation in
-            Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                defer { _ = activeLeases }
                 do {
                     let handle = try FileHandle(forReadingFrom: url)
                     defer { try? handle.close() }
                     let chunkSize = 64 * 1024
                     while true {
+                        try Task.checkCancellation()
                         let data = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
                         if data.isEmpty { break }
                         continuation.yield(data)
@@ -241,6 +329,7 @@ actor AppleMusicLibrarySource: ExistingSongAwareScanningConnector {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { @Sendable _ in worker.cancel() }
         }
     }
 

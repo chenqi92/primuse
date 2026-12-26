@@ -84,6 +84,7 @@ struct AddSourceView: View {
     /// 这个答案在表单打开期间不会变,而 `canSave` 是被 body 反复求值的。
     @State private var editingSourceHasStoredSecret = false
     @State private var showCredentialSaveError = false
+    @State private var credentialSaveErrorMessage: String?
     @State private var showCloudReauthorization = false
     @State private var isResolvingInfiniCloud = false
     @State private var infiniCloudError: String?
@@ -122,9 +123,7 @@ struct AddSourceView: View {
     @State private var pendingGatewayTwoFactor: PendingFnConnectGatewayTwoFactor?
     @State private var pendingSaveGatewayPayload: PreparedFnConnectGatewaySave?
     #if os(macOS)
-    /// Captures the URL chosen via NSOpenPanel so we can persist a
-    /// security-scoped bookmark once the source has an ID.
-    @State private var pendingLocalFolderURL: URL?
+    @State private var localEditDraft = MacLocalSourceEditDraft()
     #endif
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
@@ -369,10 +368,9 @@ struct AddSourceView: View {
             Text(verbatim: addressSaveWarning ?? "")
         }
         .alert(String(localized: "credential_save_failed_title"), isPresented: $showCredentialSaveError) {
-            Button("ok", role: .cancel) {}
-        } message: {
-            Text("credential_save_failed_message")
-        }
+            Button("ok", role: .cancel) { credentialSaveErrorMessage = nil }
+        } message: { Text(credentialSaveErrorMessage ?? String(localized: "credential_save_failed_message")) }
+        .onChange(of: showCredentialSaveError) { _, shown in if !shown { credentialSaveErrorMessage = nil } }
         .sheet(item: $credentialValidationSource, onDismiss: finishCredentialValidation) { source in
             SynologyCredentialRecoveryView(source: source, initialPassword: password) { updated in
                 validatedCredentialSource = updated
@@ -870,18 +868,12 @@ struct AddSourceView: View {
             }
         case .local:
             macSection("local_folder") {
-                HStack(spacing: 12) {
-                    Text(basePath.isEmpty ? String(localized: "no_folder_selected") : basePath)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(basePath.isEmpty ? PMColor.textFaint : PMColor.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button("choose_folder") { pickLocalFolder() }
-                        .font(.system(size: 12))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                MacLocalSourceEditSection(
+                    editingSourceID: editingSource?.id,
+                    basePath: $basePath,
+                    name: $name,
+                    draft: $localEditDraft
+                )
             }
         case .appleMusicLibrary:
             macSection(nil) {
@@ -1475,14 +1467,12 @@ struct AddSourceView: View {
         case .local:
             #if os(macOS)
             Section("local_folder") {
-                HStack {
-                    Text(basePath.isEmpty ? String(localized: "no_folder_selected") : basePath)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(basePath.isEmpty ? .secondary : .primary)
-                    Spacer()
-                    Button("choose_folder") { pickLocalFolder() }
-                }
+                MacLocalSourceEditSection(
+                    editingSourceID: editingSource?.id,
+                    basePath: $basePath,
+                    name: $name,
+                    draft: $localEditDraft
+                )
             }
             #else
             EmptyView()
@@ -2706,8 +2696,21 @@ struct AddSourceView: View {
         }
 
         #if os(macOS)
-        if sourceType == .local, let pickedURL = pendingLocalFolderURL {
-            try? LocalBookmarkStore.save(sourceID: source.id, url: pickedURL)
+        if sourceType == .local, !localEditDraft.pickedURLs.isEmpty {
+            let draftSnapshot = localEditDraft
+            Task { @MainActor in
+                do {
+                    var updated = source
+                    if let updatedBase = try await MacLocalSourceEditHelper.persistBookmarksOffMain(
+                        sourceID: source.id, draft: draftSnapshot
+                    ) { updated.basePath = updatedBase }
+                    completeSave(updated)
+                } catch {
+                    plog("⚠️ Local bookmark save failed source=\(source.id.prefix(8))…: \(error.localizedDescription)")
+                    credentialSaveErrorMessage = error.localizedDescription; showCredentialSaveError = true
+                }
+            }
+            return
         }
         #endif
 
@@ -2725,18 +2728,12 @@ struct AddSourceView: View {
     private func completeSave(_ source: MusicSource) {
         contentType.apply(sourceID: source.id)
         onSave(source)
-        // 重新打开放在保存之后:刚存下的这份就是本机最新的,合并时按较新的为准传上去。
         if let editingSource, showsICloudSyncToggle, syncsViaICloud {
             AppServices.shared.sourcesStore.setSyncsViaICloud(true, for: editingSource.id)
         }
         if isEditing { contentType.rescanIfLibraryStampsAreNeeded(source) }
-        // The main Sources flow keeps this sheet alive and replaces the form
-        // with the existing connection / OTP / directory UI. Sources whose
-        // creation is transactional decide there whether to commit or roll
-        // back the credentials written for this temporary source ID.
-        if !continuesToConnectionAfterSave {
-            dismiss()
-        }
+        // Keeps the sheet alive when transitioning to connection / OTP / directory UI.
+        if !continuesToConnectionAfterSave { dismiss() }
     }
 
     private func finishCredentialValidation() {
@@ -2745,21 +2742,6 @@ struct AddSourceView: View {
         password = ""
         completeSave(source)
     }
-
-    #if os(macOS)
-    private func pickLocalFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "choose_folder")
-        if panel.runModal() == .OK, let url = panel.url {
-            pendingLocalFolderURL = url
-            basePath = url.path
-            if name.isEmpty { name = url.lastPathComponent }
-        }
-    }
-    #endif
 }
 
 // MARK: - Unfinished form

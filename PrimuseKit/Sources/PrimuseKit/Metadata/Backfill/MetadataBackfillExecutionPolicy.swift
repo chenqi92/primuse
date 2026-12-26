@@ -246,6 +246,11 @@ public enum MetadataBackfillExecutionPolicy {
         case .critical:
             workers = 0
         }
+        workers = perSourceWorkerLimit(
+            baseWorkerCount: workers,
+            sourceType: environment.sourceType,
+            isActivelyScanningSource: environment.activeSourceScanInProgress
+        )
         return MetadataBackfillExecutionLimits(
             workerCount: workers,
             snapshotLimit: snapshot,
@@ -254,6 +259,27 @@ public enum MetadataBackfillExecutionPolicy {
             flushBatchSize: flushBatch,
             snapshotPassLimit: nil
         )
+    }
+
+    public static let openListMaximumWorkers = 2
+
+    /// Caps per-source backfill concurrency for `.openList` to 2 and halves
+    /// per-source backfill concurrency (floor 1 when positive) while `ScanService`
+    /// is actively walking directories on that same source (`WDV-P1-8`).
+    public static func perSourceWorkerLimit(
+        baseWorkerCount: Int,
+        sourceType: MusicSourceType?,
+        isActivelyScanningSource: Bool
+    ) -> Int {
+        guard baseWorkerCount > 0 else { return 0 }
+        var limit = baseWorkerCount
+        if sourceType == .openList {
+            limit = min(limit, openListMaximumWorkers)
+        }
+        if isActivelyScanningSource {
+            limit = max(1, limit / 2)
+        }
+        return limit
     }
 
     /// 两次资料库发布之间的最小间隔。
@@ -285,4 +311,71 @@ public enum MetadataBackfillExecutionPolicy {
     /// 体感上限, 按档位调低它只会让慢档位反而发布得更频繁 —— 原先按快照边界
     /// 收尾就是这个错误的极端形式。
     public static let publishBatchSize = 64
+}
+
+/// Enforces per-source concurrent metadata backfill ceilings across mixed-source
+/// snapshots (such as capping `.openList` to 2 workers and halving per-source
+/// concurrency while a scan is walking that source).
+@MainActor
+public final class MetadataPerSourceConcurrencyGate {
+    private var inFlightBySourceID: [String: Int] = [:]
+    private var waitersBySourceID: [String: [(id: UUID, continuation: CheckedContinuation<Void, Never>)]] = [:]
+
+    public init() {}
+
+    public func withPermit<T: Sendable>(
+        sourceID: String,
+        limitProvider: @MainActor () -> Int,
+        operation: @MainActor () async -> T
+    ) async -> T {
+        await acquire(sourceID: sourceID, limit: max(1, limitProvider()))
+        defer { release(sourceID: sourceID, limit: max(1, limitProvider())) }
+        return await operation()
+    }
+
+    private func acquire(sourceID: String, limit: Int) async {
+        let current = inFlightBySourceID[sourceID, default: 0]
+        if current < limit {
+            inFlightBySourceID[sourceID] = current + 1
+            return
+        }
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                if Task.isCancelled {
+                    inFlightBySourceID[sourceID, default: 0] += 1
+                    continuation.resume()
+                    return
+                }
+                waitersBySourceID[sourceID, default: []].append((waiterID, continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelWaiter(id: waiterID, sourceID: sourceID)
+            }
+        }
+    }
+
+    private func cancelWaiter(id: UUID, sourceID: String) {
+        guard var list = waitersBySourceID[sourceID],
+              let idx = list.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        let waiter = list.remove(at: idx)
+        waitersBySourceID[sourceID] = list.isEmpty ? nil : list
+        inFlightBySourceID[sourceID, default: 0] += 1
+        waiter.continuation.resume()
+    }
+
+    private func release(sourceID: String, limit: Int) {
+        let remaining = max(0, (inFlightBySourceID[sourceID] ?? 1) - 1)
+        if var list = waitersBySourceID[sourceID], !list.isEmpty, remaining < limit {
+            let next = list.removeFirst()
+            waitersBySourceID[sourceID] = list.isEmpty ? nil : list
+            inFlightBySourceID[sourceID] = remaining + 1
+            next.continuation.resume()
+        } else {
+            inFlightBySourceID[sourceID] = remaining > 0 ? remaining : nil
+        }
+    }
 }

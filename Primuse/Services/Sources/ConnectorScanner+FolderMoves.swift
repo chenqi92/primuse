@@ -320,9 +320,40 @@ extension ConnectorScanner {
         let followsPath = !(connector is any StableProviderSongIdentityConnector)
         var taken = Set(rows.compactMap { $0?.id })
         for (index, row) in rows.enumerated() {
-            if let row {
-                incoming[index].id = row.id
-                incoming[index].dateAdded = row.dateAdded
+            var matched = row
+            if matched == nil, followsPath, let cuePath = incoming[index].cueSheetPath {
+                let song = incoming[index]
+                let legacyKey: String?
+                if let iso = song.isoAudioTrack {
+                    legacyKey = iso.key
+                } else if let num = song.sacdTrackNumber ?? song.trackNumber {
+                    let frames = Int(((song.cueStartTime ?? 0) * 75.0).rounded())
+                    legacyKey = "\(num)@\(frames)"
+                } else {
+                    legacyKey = nil
+                }
+                if let legacyKey {
+                    let candidates = Self.canonicalCueSongIDCandidates(
+                        sourceID: sourceID,
+                        itemIdentity: song.filePath,
+                        cuePath: cuePath,
+                        trackIdentityKey: legacyKey,
+                        hash: hash
+                    )
+                    for legacyID in [candidates.nfcID] + candidates.legacyFallbackIDs where !taken.contains(legacyID) {
+                        if let legacy = existing[legacyID],
+                           legacy.isCueTrack,
+                           existing.originalFilePath(forID: legacyID) == song.filePath {
+                            matched = legacy
+                            break
+                        }
+                    }
+                }
+            }
+            if let matched {
+                incoming[index].id = matched.id
+                incoming[index].dateAdded = matched.dateAdded
+                taken.insert(matched.id)
                 continue
             }
             // 旧位置重新放入一张盘时，移动过的分轨仍占用按旧路径生成的 ID；这张镜像里别的轨接走的 ID 也不能再给。

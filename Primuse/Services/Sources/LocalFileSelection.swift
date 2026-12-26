@@ -45,9 +45,17 @@ struct LocalFileSelection: Sendable {
             readingItemAt: url, options: .immediatelyAvailableMetadataOnly, error: &failure
         ) { coordinated in
             result = Result {
-                let values = try coordinated.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                let values = try coordinated.resourceValues(forKeys: [
+                    .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
+                ])
                 if values.isDirectory == true { return true }
                 if values.isRegularFile == true { return false }
+                if values.isSymbolicLink == true {
+                    let resolved = coordinated.resolvingSymlinksInPath()
+                    let targetValues = try resolved.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                    if targetValues.isDirectory == true { return true }
+                    if targetValues.isRegularFile == true { return false }
+                }
                 throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: url])
             }
         }

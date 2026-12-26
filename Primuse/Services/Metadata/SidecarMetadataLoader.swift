@@ -56,24 +56,35 @@ enum SidecarMetadataLoader {
         let baseName = audioURL.deletingPathExtension().lastPathComponent
 
         for ext in PrimuseConstants.readableLyricsExtensions {
-            let lyricsURL = directory.appendingPathComponent("\(baseName).\(ext)")
-            if FileManager.default.fileExists(atPath: lyricsURL.path) {
-                return lyricsURL
+            for candidateExt in [ext, ext.uppercased()] {
+                let lyricsURL = directory.appendingPathComponent("\(baseName).\(candidateExt)")
+                if FileManager.default.fileExists(atPath: lyricsURL.path) {
+                    return lyricsURL
+                }
             }
         }
 
-        // 有声书/播客目录下额外支持带语言后缀或按集数/章节序号对应的同目录字幕文件。
-        if SpokenTranscriptImportMatcher.directoryNamesSpokenWord(
-            path: audioURL.path,
-            fileNames: [audioURL.lastPathComponent]
-        ), let cached = directoryLyricsIndex(in: directory) {
-            if let tagged = cached.index.bestMatch(baseName: baseName) {
-                let candidate = directory.appendingPathComponent(tagged)
-                if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        if let cached = directoryLyricsIndex(in: directory) {
+            if let canonicalMatch = canonicalCaseInsensitiveMatch(
+                baseName: baseName,
+                orderedExtensions: PrimuseConstants.readableLyricsExtensions,
+                in: cached.fileNames
+            ) {
+                return directory.appendingPathComponent(canonicalMatch)
             }
-            if let matched = cached.spokenWordMatches[audioURL.lastPathComponent] {
-                let candidate = directory.appendingPathComponent(matched)
-                if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            // 有声书/播客目录下额外支持带语言后缀或按集数/章节序号对应的同目录字幕文件。
+            if SpokenTranscriptImportMatcher.directoryNamesSpokenWord(
+                path: audioURL.path,
+                fileNames: [audioURL.lastPathComponent]
+            ) {
+                if let tagged = cached.index.bestMatch(baseName: baseName) {
+                    let candidate = directory.appendingPathComponent(tagged)
+                    if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+                }
+                if let matched = cached.spokenWordMatches[audioURL.lastPathComponent] {
+                    let candidate = directory.appendingPathComponent(matched)
+                    if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+                }
             }
         }
 
@@ -106,13 +117,54 @@ enum SidecarMetadataLoader {
         let baseName = audioURL.deletingPathExtension().lastPathComponent
 
         for ext in PrimuseConstants.supportedMusicVideoExtensions {
-            let videoURL = directory.appendingPathComponent("\(baseName).\(ext)")
-            if videoURL != audioURL, !EmbeddedMediaTrackInventory.isStemFileName(videoURL.lastPathComponent),
-               FileManager.default.fileExists(atPath: videoURL.path) {
-                return videoURL
+            for candidateExt in [ext, ext.uppercased()] {
+                let videoURL = directory.appendingPathComponent("\(baseName).\(candidateExt)")
+                if videoURL != audioURL, !EmbeddedMediaTrackInventory.isStemFileName(videoURL.lastPathComponent),
+                   FileManager.default.fileExists(atPath: videoURL.path) {
+                    return videoURL
+                }
             }
         }
 
+        if let cached = directoryLyricsIndex(in: directory),
+           let match = canonicalCaseInsensitiveMatch(
+               baseName: baseName,
+               orderedExtensions: PrimuseConstants.supportedMusicVideoExtensions,
+               in: cached.fileNames,
+               excludingFileName: audioURL.lastPathComponent,
+               rejectStems: true
+           ) {
+            return directory.appendingPathComponent(match)
+        }
+
+        return nil
+    }
+
+    private static func canonicalCaseInsensitiveMatch(
+        baseName: String,
+        orderedExtensions: [String],
+        in fileNames: [String],
+        excludingFileName: String? = nil,
+        rejectStems: Bool = false
+    ) -> String? {
+        let normalizedStem = baseName.precomposedStringWithCanonicalMapping
+        var byExt: [String: String] = [:]
+        for fileName in fileNames {
+            if let excludingFileName,
+               fileName.precomposedStringWithCanonicalMapping == excludingFileName.precomposedStringWithCanonicalMapping {
+                continue
+            }
+            if rejectStems, EmbeddedMediaTrackInventory.isStemFileName(fileName) { continue }
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            guard !ext.isEmpty, byExt[ext] == nil else { continue }
+            let stem = (fileName as NSString).deletingPathExtension.precomposedStringWithCanonicalMapping
+            if stem.caseInsensitiveCompare(normalizedStem) == .orderedSame {
+                byExt[ext] = fileName
+            }
+        }
+        for ext in orderedExtensions {
+            if let found = byExt[ext] { return found }
+        }
         return nil
     }
 
@@ -131,6 +183,7 @@ enum SidecarMetadataLoader {
     private struct DirectoryLyricsIndex {
         let directory: URL
         let modified: Date?
+        let fileNames: [String]
         let index: LanguageTaggedLyricsIndex
         let spokenWordMatches: [String: String]
     }
@@ -146,6 +199,7 @@ enum SidecarMetadataLoader {
         let entry = DirectoryLyricsIndex(
             directory: directory,
             modified: modified,
+            fileNames: names,
             index: LanguageTaggedLyricsIndex(fileNames: names),
             spokenWordMatches: SpokenTranscriptImportMatcher.directorySidecarMatches(fileNames: names)
         )

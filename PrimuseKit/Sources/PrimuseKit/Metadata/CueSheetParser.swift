@@ -336,7 +336,7 @@ public enum CueSheetParser {
     public static func parse(contentsOf url: URL) -> CueSheet? {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size > 0, size <= CueSheetScanCache.maximumSheetBytes,
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+              let data = try? Data(contentsOf: url) else { return nil }
         return parse(data: data)
     }
 

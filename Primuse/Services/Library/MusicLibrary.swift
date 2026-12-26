@@ -3309,6 +3309,7 @@ final class MusicLibrary {
     var deviceLocalSourceIDsProvider: (() -> Set<String>)?
     @ObservationIgnored weak var searchSources: SourcesStore?
     var deviceLocalFilePresenceProbe: ((_ candidates: [Song]) -> Set<String>)?
+    @ObservationIgnored var offMainDeviceLocalFilePresenceProbe: (@Sendable (_ candidates: [Song]) async -> Set<String>)?
     var playbackQueueSongIDsProvider: (() -> Set<String>)?
     var deviceExclusionsYieldToReplacedFiles = false
     private var artworkSongIDResolutions: [String: LibraryArtworkSongResolutionCachePolicy.Entry] = [:]
@@ -4966,35 +4967,13 @@ extension MusicLibrary {
         let derived: [Song]
         let artistNameConfiguration: ArtistNameConfiguration
         let automaticArtworkCatalogRevision: UInt64
+        // crash-pattern: allow song-id-collection-property 单次入库批次中已离主线程探测存在的墓碑候选子集
+        var precomputedDeviceLocalPresentSongIDs: Set<String>? = nil
+        var precomputedTombstonesRevision: UInt64? = nil
     }
 
     func prepareIncomingSongsOffMain(_ incoming: [Song]) async -> PreparedIncomingSongs {
-        let configuration = artistNameConfiguration
-        let catalogs = automaticArtistArtworkCatalogsBySource
-        let revision = automaticArtistArtworkCatalogRevision
-        let derived = await Task.detached(priority: .utility) {
-            let memo = DerivedIDMemo()
-            var artworkMemo = AutomaticArtistArtworkMemo()
-            var derived: [Song] = []
-            derived.reserveCapacity(incoming.count)
-            for var song in incoming {
-                Self.fillDerivedIDs(&song, configuration: configuration, memo: memo)
-                Self.applyAutomaticArtistArtwork(
-                    to: &song,
-                    catalogsBySource: catalogs,
-                    artistNameConfiguration: configuration,
-                    memo: &artworkMemo
-                )
-                derived.append(song)
-            }
-            return derived
-        }.value
-        return PreparedIncomingSongs(
-            original: incoming,
-            derived: derived,
-            artistNameConfiguration: configuration,
-            automaticArtworkCatalogRevision: revision
-        )
+        await prepareIncomingSongsWithDeviceLocalProbe(incoming)
     }
 
     /// 准备期间名字规则或自动歌手图变了、资料库还在装载, 或者要和服务端已有的行合并
@@ -5012,16 +4991,24 @@ extension MusicLibrary {
             && !mergeServerCatalogRows
             && prepared.artistNameConfiguration == artistNameConfiguration
             && prepared.automaticArtworkCatalogRevision == automaticArtistArtworkCatalogRevision
-        addSongs(
-            derivationIsCurrent ? prepared.derived : prepared.original,
+        let batch = IncomingSongBatch(
+            rows: derivationIsCurrent ? prepared.derived : prepared.original,
             affectedSourceIDs: affectedSourceIDs,
             notifyRemovals: notifyRemovals,
             pruneMissingSongs: pruneMissingSongs,
             authoritativeIncomingIDs: authoritativeIncomingIDs,
             mergeServerCatalogRows: mergeServerCatalogRows,
             indexMaintenance: indexMaintenance,
-            derivedFieldsArePrepared: derivationIsCurrent
+            derivedFieldsArePrepared: derivationIsCurrent,
+            precomputedDeviceLocalPresentSongIDs: prepared.precomputedDeviceLocalPresentSongIDs,
+            precomputedTombstonesRevision: prepared.precomputedTombstonesRevision
         )
+        if applyingIncomingSongsWithoutTheModel(batch) { return }
+        if deferringUntilReady({ [weak self] in self?.addSongs(batch) }) { return }
+        if let catalogHost, hasAuthoritativeCatalog {
+            _ = catalogHost.flushAuthoritativeWritesSync()
+            _ = applyingIncomingSongsWithoutTheModel(batch)
+        }
     }
 
     /// Add songs from a scan result and rebuild albums/artists.

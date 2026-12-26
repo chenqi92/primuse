@@ -30,6 +30,9 @@ extension MusicLibrary {
         let mergeServerCatalogRows: Bool
         let indexMaintenance: LibraryMaintenanceDisposition
         let derivedFieldsArePrepared: Bool
+        // crash-pattern: allow song-id-collection-property 单次入库批次离主线程探测存在的墓碑候选子集
+        var precomputedDeviceLocalPresentSongIDs: Set<String>? = nil
+        var precomputedTombstonesRevision: UInt64? = nil
     }
 
     func addSongs(_ batch: IncomingSongBatch) {
@@ -168,7 +171,9 @@ extension MusicLibrary {
                 rows: derivationIsCurrent ? prepared.derived : prepared.original, affectedSourceIDs: affectedSourceIDs,
                 notifyRemovals: notifyRemovals, pruneMissingSongs: pruneMissingSongs, authoritativeIncomingIDs: authoritativeIncomingIDs,
                 mergeServerCatalogRows: mergeServerCatalogRows, indexMaintenance: indexMaintenance,
-                derivedFieldsArePrepared: derivationIsCurrent
+                derivedFieldsArePrepared: derivationIsCurrent,
+                precomputedDeviceLocalPresentSongIDs: prepared.precomputedDeviceLocalPresentSongIDs,
+                precomputedTombstonesRevision: prepared.precomputedTombstonesRevision
             )
             if let why = await unchangedIncomingCheckRefusalAfterSettling() {
                 noteIncomingRowsRefusal("preparation: \(why)", batch)
@@ -323,7 +328,9 @@ extension MusicLibrary {
         }
         var tombstonedCandidates: [Song] = []
         var tombstoneKeyBySongID: [String: String] = [:]
-        let canRevokeTombstones = deviceLocalFilePresenceProbe != nil || !deletedSongIdentityDetails.isEmpty
+        let canRevokeTombstones = offMainDeviceLocalFilePresenceProbe != nil
+            || deviceLocalFilePresenceProbe != nil
+            || !deletedSongIdentityDetails.isEmpty
         func keep(_ song: Song) {
             guard batch.pruneMissingSongs else { return }
             if batch.authoritativeIncomingIDs == nil { admission.incomingIDs.insert(song.id) }
@@ -358,7 +365,13 @@ extension MusicLibrary {
         }
         if !tombstonedCandidates.isEmpty {
             admission.hadTombstonedCandidates = true
-            let presentSongIDs = deviceLocalFilePresenceProbe?(tombstonedCandidates) ?? []
+            let presentSongIDs: Set<String>
+            if let precomputed = batch.precomputedDeviceLocalPresentSongIDs,
+               batch.precomputedTombstonesRevision == deletedSongIdentitiesRevision {
+                presentSongIDs = precomputed
+            } else {
+                presentSongIDs = deviceLocalFilePresenceProbe?(tombstonedCandidates) ?? []
+            }
             for song in tombstonedCandidates {
                 guard let recordedKey = tombstoneKeyBySongID[song.id],
                       let key = LibrarySongAdmissionPolicy.revocableTombstoneKey(

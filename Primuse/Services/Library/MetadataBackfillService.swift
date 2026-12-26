@@ -407,6 +407,8 @@ final class MetadataBackfillService {
     let directFileSourceIDs: () -> Set<String>
     let manuallyReadableSourceIDs: () -> Set<String>
     var catalogProvidesOriginalMedia: (String) -> Bool = { _ in false }
+    @ObservationIgnored var sourceTypeProvider: (String) -> MusicSourceType? = { _ in nil }
+    @ObservationIgnored var sourceScanIsActiveProvider: (String) -> Bool = { _ in false }
     /// 标签读取走 URLSession 每主机连接池的源。只有一轮里的源全在这个集合里,
     /// 读取位才放宽 —— 见 `MusicSourceType.supportsParallelMetadataRangeReads`。
     private let pooledHTTPRangeSourceIDs: () -> Set<String>
@@ -1194,18 +1196,19 @@ extension MetadataBackfillService {
 
     private func readingEnvironment(sourceID: String? = nil) -> MetadataReadingEnvironment {
         let sourceIDs = sourceID.map { Set([$0]) } ?? activeSourceIDs
-        // 读取预算沿用原来的两个集合。directFileSourceIDs 只回答「能不能白读
-        // 一次完整文件」, 不该顺带把文件夹书签源提升成免网络策略的沙盒副本。
         let localIDs = offlineReadableSourceIDs().union(localFileSourceIDs())
         let offline = !sourceIDs.isEmpty && sourceIDs.isSubset(of: localIDs)
+        let singleID = sourceID ?? (sourceIDs.count == 1 ? sourceIDs.first : nil)
+        let sourceType = singleID.flatMap(sourceTypeProvider)
+        let scanActive = singleID.map(sourceScanIsActiveProvider) ?? false
         return MetadataReadingEnvironment.current(
             playbackActive: playbackIsActive(),
             offlineSource: offline,
-            // 多开读取位只对连接池型的源有意义, 而且要这一轮的源全都是 ——
-            // 混进一个 SMB, 多出来的位会一起堵在它那条串行会话上。
             pooledHTTPRemoteSource: !offline
                 && !sourceIDs.isEmpty
-                && sourceIDs.isSubset(of: pooledHTTPRangeSourceIDs())
+                && sourceIDs.isSubset(of: pooledHTTPRangeSourceIDs()),
+            sourceType: sourceType,
+            activeSourceScanInProgress: scanActive
         )
     }
 
@@ -4759,17 +4762,13 @@ extension MetadataBackfillService {
         return snapshot.reduce(0) { $0 + (spokenWordSongIDs.contains($1.id) ? 1 : 0) }
     }
 
-    /// Process a fixed list of songs with the active bounded concurrency.
-    /// Publication is owned by `publishPendingFlushIfDue` and deliberately
-    /// outlives this snapshot. Each song in the snapshot is touched exactly once.
+    /// Processes a fixed song snapshot with bounded concurrency; flush cadence outlives the snapshot.
     private func processSnapshot(_ snapshot: [Song], spokenWordCount: Int) async {
         let environment = readingEnvironment()
         let limits = executionLimits
         plog("📥 processSnapshot: starting with \(snapshot.count) songs (music=\(snapshot.count - spokenWordCount) spokenWord=\(spokenWordCount)) workers=\(limits.workerCount) delay=\(limits.interRequestDelay) thermal=\(environment.thermalState) speed=\(readingMode.rawValue) continued=\(hasContinuedProcessingTime)")
 
-        // 预热阶段: 按 source 分组, 给每个 source 调一次 batch prefetchMetadata
-        // (百度网盘会一次拿 100 个 dlink, 其他 connector 默认 noop)。后续每首
-        // 的 fetchRange 走 dlink cache 命中, 省掉 1w 次 filemetas API 配额。
+        // 按 source 分组预热 batch prefetchMetadata，减少云盘逐文件元数据请求。
         let songsBySource: [String: [Song]] = Dictionary(grouping: snapshot) { $0.sourceID }
         for (_, sourceSongs) in songsBySource {
             guard !Task.isCancelled else { return }
@@ -4783,6 +4782,7 @@ extension MetadataBackfillService {
         }
 
         let scheduler = MetadataReadScheduler<Song, BackfillOutcome>()
+        let perSourceGate = MetadataPerSourceConcurrencyGate()
         scheduler.slotReleased = { [weak self] in self?.wakeReaders() }
         activeScheduler = scheduler
         defer {
@@ -4804,9 +4804,20 @@ extension MetadataBackfillService {
             },
             priority: executionMode == .backgroundDuringPlayback && !hasContinuedProcessingTime ? .background : .utility,
             read: { [self] song in
-                await yieldWhilePlaybackLoads(from: song.sourceID)
-                await LibraryPasses.restInBackground()
-                return await processOne(song)
+                await perSourceGate.withPermit(
+                    sourceID: song.sourceID,
+                    limitProvider: { [self] in
+                        MetadataBackfillExecutionPolicy.perSourceWorkerLimit(
+                            baseWorkerCount: max(1, executionLimits.workerCount),
+                            sourceType: sourceTypeProvider(song.sourceID),
+                            isActivelyScanningSource: sourceScanIsActiveProvider(song.sourceID)
+                        )
+                    }
+                ) { [self] in
+                    await yieldWhilePlaybackLoads(from: song.sourceID)
+                    await LibraryPasses.restInBackground()
+                    return await processOne(song)
+                }
             }
         ) { [self] song, outcome in
                 let result = (song: song, outcome: outcome)
@@ -6843,8 +6854,6 @@ extension MetadataBackfillService {
     private nonisolated static func loadCompleteFileMetadata(for song: Song, request: TagReadRequest) async throws -> MetadataService.SongMetadata {
         let startedAt = Date()
         let url = try await request.sourceManager.resolveFullDownloadSourceURL(for: song)
-        // 只为读这一次标签整首下载的那份读完就删。留在连接器缓存里既不计入
-        // 音频缓存上限也不参与淘汰, 批量重读一个缺封面的源能悄悄占掉几个 GB。
         defer { SourceManager.discardOneOffSourceDownload(url, sourceID: song.sourceID, downloadedSince: startedAt) }
         guard url.isFileURL else {
             throw SourceError.connectionFailed("Complete metadata read did not resolve a local file")
@@ -6854,8 +6863,9 @@ extension MetadataBackfillService {
             for: url, cacheKey: song.id, allowOnlineFetch: false, fallbackTitle: fallbackTitle,
             storesLyrics: Self.cachesEmbeddedLyrics(for: song)
         )
-        if !song.isCueTrack, metadata.detectedFileSignature != .flac, let mapped = try? Data(contentsOf: url, options: .mappedIfSafe) {
-            applyExtendedTags(head: mapped, tail: nil, ext: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension, to: &metadata)
+        if !song.isCueTrack, metadata.detectedFileSignature != .flac,
+           let slices = BoundedLocalTagSliceReader.readSlices(from: url) {
+            applyExtendedTags(head: slices.head, tail: slices.tail, ext: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension, to: &metadata)
         }
         await Self.storeEmbeddedFallbackLyrics(from: metadata, for: song)
         if song.fileFormat.requiresFFmpeg || metadata.duration <= 0,
@@ -6885,20 +6895,7 @@ extension MetadataBackfillService {
     }
 
     private nonisolated static func metadataLooksMissing(_ m: MetadataService.SongMetadata) -> Bool {
-        // Duration is the load-bearing field — without it the player
-        // can't draw a progress bar and SFB streaming may decide the
-        // song is shorter than it actually is. We treat duration alone
-        // as the signal for "head fetch was insufficient, try tail".
-        //
-        // Why ignore artist/album: M4A/MP4/M4B commonly put `udta`
-        // (artist/album tags) in the head but `moov` (which carries
-        // duration via `mvhd`/`mdhd`) at the tail. The old rule only
-        // fired tail-fetch when ALL of artist/album/duration were
-        // missing — so these files passed with duration=0 and got
-        // marked failed downstream. Failing on missing duration alone
-        // costs one extra Range request for the small minority of
-        // files that don't expose duration in head, and recovers the
-        // common case where tail has it.
+        // Duration alone signals whether head fetch was insufficient (M4A/M4B often keep `moov` at EOF).
         !m.duration.isFinite || m.duration <= 0
     }
 

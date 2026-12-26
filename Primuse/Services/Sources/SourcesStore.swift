@@ -40,11 +40,7 @@ final class SourcesStore {
     /// are currently being removed away from the main actor.
     private(set) var permanentDeletionInProgressIDs: Set<String> = []
 
-    /// CloudAccount entities owning OAuth-typed mounts. Persisted to a
-    /// sibling JSON file (`cloudAccounts.json`). Stage 2 keeps this
-    /// internal — UI doesn't read from it yet; stage 4 will wire OAuth
-    /// to consult this list before minting a new mount, eliminating
-    /// duplicate-account-from-reconnect.
+    /// CloudAccount entities owning OAuth-typed mounts (`cloudAccounts.json`).
     private(set) var allAccounts: [CloudAccount]
 
     /// 每个源在这台设备上的设置:同步配置里的启用值、是否经 iCloud 同步、关着期间收到的
@@ -182,9 +178,7 @@ extension SourcesStore {
 
     /// Soft-deleted sources, newest deletion first.
     var recentlyDeletedSources: [MusicSource] {
-        allSources
-            .filter { $0.isDeleted }
-            .sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
+        allSources.filter(\.isDeleted).sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
     }
 
     /// Live (non-deleted) accounts.
@@ -1172,37 +1166,41 @@ extension SourcesStore {
         return changedSourceIDs
     }
 
-    /// Removes rows that older CloudKit builds copied from another device.
-    /// This is intentionally a silent local migration: creating a tombstone or
-    /// posting a sync notification could delete the real source on its owner.
-    private func pruneForeignDeviceLocalSources() {
-        #if os(iOS)
+    /// Removes rows that older CloudKit builds copied from another device without
+    /// creating tombstones that would delete the real source on its owner.
+    func pruneForeignDeviceLocalSources() {
+        #if os(iOS) || os(macOS)
         var ownedSourceIDs = LocalBookmarkStore.storedSourceIDs
-        if let copiedSourceID = LocalImportService.existingSourceID {
-            ownedSourceIDs.insert(copiedSourceID)
+        if let copiedSourceID = LocalImportService.existingSourceID { ownedSourceIDs.insert(copiedSourceID) }
+        #if os(macOS)
+        for s in allSources where s.type == .local && !Self.isForeignIOSContainerPath(s.basePath) { ownedSourceIDs.insert(s.id) }
+        for r in sourceDeletionRecords where r.tombstone?.type == .local && !Self.isForeignIOSContainerPath(r.tombstone?.basePath) {
+            ownedSourceIDs.insert(r.id)
         }
-        let foreignSourceIDs = MusicSourceCloudSyncPolicy.foreignDeviceLocalSourceIDs(
-            in: allSources,
-            ownedSourceIDs: ownedSourceIDs
-        )
+        #endif
+        let foreignSourceIDs = MusicSourceCloudSyncPolicy.foreignDeviceLocalSourceIDs(in: allSources, ownedSourceIDs: ownedSourceIDs)
         let foreignDeletionIDs: Set<String> = Set(sourceDeletionRecords.lazy.compactMap { record -> String? in
-            guard let tombstone = record.tombstone,
-                  MusicSourceCloudSyncPolicy.isDeviceLocal(tombstone),
+            guard let tombstone = record.tombstone, MusicSourceCloudSyncPolicy.isDeviceLocal(tombstone),
                   !ownedSourceIDs.contains(record.id) else { return nil }
             return record.id
         })
         let removedIDs = foreignSourceIDs.union(foreignDeletionIDs)
         guard !removedIDs.isEmpty else { return }
-
         allSources.removeAll { foreignSourceIDs.contains($0.id) }
         sourceDeletionRecords.removeAll { foreignDeletionIDs.contains($0.id) }
         persist()
-        if !foreignDeletionIDs.isEmpty {
-            _ = persistSourceDeletions()
-        }
+        if !foreignDeletionIDs.isEmpty { _ = persistSourceDeletions() }
         plog("SourcesStore: pruned \(removedIDs.count) foreign device-local source(s)")
         #endif
     }
+
+    #if os(macOS)
+    nonisolated static func isForeignIOSContainerPath(_ path: String?) -> Bool {
+        guard let path else { return false }
+        return path.hasPrefix("/var/mobile/") || path.hasPrefix("/private/var/mobile/")
+            || path == "/var/mobile" || path == "/private/var/mobile"
+    }
+    #endif
 
     @discardableResult
     private func noteCreatedOnThisDevice(_ sourceID: String) {
@@ -1247,8 +1245,7 @@ extension SourcesStore {
     }
 
     private func load() {
-        // File-not-present is the normal first-launch case — start empty and
-        // let the first add/upsert write a fresh sources.json.
+        // First launch starts empty until the first add/upsert writes sources.json.
         guard let data = try? Data(contentsOf: storeURL) else {
             hasCompleteSnapshot = !FileManager.default.fileExists(atPath: storeURL.path)
             isStoreUnread = !hasCompleteSnapshot
@@ -1261,13 +1258,7 @@ extension SourcesStore {
             allSources = decoded.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
             hasCompleteSnapshot = true
         } catch {
-            // The file exists but is undecodable as a whole (corruption, an
-            // incompatible future schema after a downgrade, a single malformed
-            // row, …). Don't blindly empty the list — the very next persist()
-            // would atomically overwrite the user's entire source config and
-            // make the loss permanent. Try a per-element tolerant decode first
-            // so one bad row only drops that row, and back up the original
-            // bytes before anything else can clobber them.
+            // Back up corrupt bytes and decode per-element rather than clobbering sources.json.
             SourcesFileRescue.backUpCorruptFile(at: storeURL, data: data, error: error)
             hasCompleteSnapshot = false
             allSources = SourcesFileRescue.readableRows(MusicSource.self, from: data, decoder: decoder)

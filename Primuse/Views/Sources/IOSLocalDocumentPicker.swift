@@ -85,13 +85,16 @@ enum LocalImportPickerMode: Identifiable {
         }
     }
 
-    private static var fileTypes: [UTType] {
+    static var fileTypes: [UTType] {
         var set: Set<UTType> = [.audio, .mp3, .wav, .aiff, .mpeg4Audio]
         for ext in PrimuseConstants.supportedAudioExtensions {
             if let type = UTType(filenameExtension: ext) { set.insert(type) }
         }
         for ext in PrimuseConstants.supportedStreamDescriptorExtensions {
             set.insert(UTType(filenameExtension: ext) ?? UTType(exportedAs: "com.welape.primuse.\(ext)", conformingTo: .plainText))
+        }
+        for ext in PrimuseConstants.supportedCueSheetExtensions {
+            set.insert(UTType(filenameExtension: ext) ?? .plainText)
         }
         return Array(set)
     }
@@ -153,7 +156,7 @@ struct LocalMediaPicker: ViewModifier {
                 if onReference != nil && !referenceFailed {
                     Button(referenceTitle(selection)) { reference(selection) }
                 }
-                Button("local_import_copy_title") { onCopy(selection.urls) }
+                Button("local_import_copy_title") { onCopy(Self.copyableURLs(from: selection)) }
                 Button("cancel", role: .cancel) {}
             } message: { selection in
                 Text(verbatim: selection.items.count == 1
@@ -178,21 +181,43 @@ struct LocalMediaPicker: ViewModifier {
         return selection.items.allSatisfy(\.isDirectory) ? "local_import_folder_title" : "local_add_reference"
     }
 
+    nonisolated static func isEligiblePickedItem(_ item: LocalFileSelection.Item) -> Bool {
+        if item.isDirectory { return true }
+        if LocalImportService.isImportableMediaDescriptor(item.url) { return true }
+        return PrimuseConstants.supportedCueSheetExtensions.contains(item.url.pathExtension.lowercased())
+    }
+
+    nonisolated static func copyableURLs(from selection: LocalFileSelection) -> [URL] {
+        let primary = selection.items.filter {
+            $0.isDirectory || LocalImportService.isImportableMediaDescriptor($0.url)
+        }.map(\.url)
+        return primary.isEmpty ? selection.urls : primary
+    }
+
     private func inspect(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         work = Task {
             defer { if !Task.isCancelled { work = nil } }
             do {
                 let selection = try await Task.detached(priority: .userInitiated) {
-                    try LocalFileSelection(urls)
+                    let raw = try LocalFileSelection(urls)
+                    let eligible = raw.items.filter(Self.isEligiblePickedItem).map(\.url)
+                    return eligible.count == raw.items.count ? raw : try LocalFileSelection(eligible)
                 }.value
-                guard !Task.isCancelled, !selection.items.isEmpty else { return }
-                guard selection.items.allSatisfy({ $0.isDirectory || LocalImportService.isImportableMediaDescriptor($0.url) }) else {
+                guard !Task.isCancelled else { return }
+                guard !selection.items.isEmpty,
+                      selection.items.contains(where: { $0.isDirectory || LocalImportService.isImportableMediaDescriptor($0.url) })
+                        || (onReference != nil && selection.items.contains(where: Self.isEligiblePickedItem)) else {
                     errorMessage = String(localized: "local_import_none_added")
                     return
                 }
                 if onReference == nil && !selection.containsDirectory {
-                    onCopy(selection.urls)
+                    let copyURLs = Self.copyableURLs(from: selection)
+                    guard copyURLs.contains(where: { LocalImportService.isImportableMediaDescriptor($0) }) else {
+                        errorMessage = String(localized: "local_import_none_added")
+                        return
+                    }
+                    onCopy(copyURLs)
                 } else {
                     referenceFailed = false
                     choice = selection

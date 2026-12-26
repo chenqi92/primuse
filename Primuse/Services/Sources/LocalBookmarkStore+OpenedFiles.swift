@@ -10,6 +10,8 @@ extension LocalBookmarkStore {
         var folderBookmarkData: Data? = nil
         /// 授权文件夹时记下的文件名:文件自己的书签解不开时,从文件夹里按名字找回它。
         var fileName: String? = nil
+        /// 最近一次保存或解开书签时它在哪里(见 `comparablePath`):书签解不开时靠它认出是哪一个。旧记录里没有。
+        var lastKnownPath: String? = nil
         /// 从访达打开的文件当时在哪里;别的办法加进来的没有。
         var openedPath: String? = nil
 
@@ -41,7 +43,7 @@ extension LocalBookmarkStore {
                 let component = uniqueVirtualPathComponent(for: file.url, isDirectory: false, used: &used)
                 stored.append(StoredReference(
                     virtualPathComponent: component, bookmarkData: file.bookmark, isDirectory: false,
-                    fileName: file.url.lastPathComponent, openedPath: file.path
+                    fileName: file.url.lastPathComponent, lastKnownPath: file.path, openedPath: file.path
                 ))
                 return (file.url, "/" + component)
             }
@@ -56,7 +58,9 @@ extension LocalBookmarkStore {
         guard let path = reference.openedPath, !FileManager.default.fileExists(atPath: path) else { return reference }
         guard let found = resolve(reference.bookmarkData)?.url else { return reference.isDeletedOpenedFile ? nil : reference }
         var moved = reference
-        moved.openedPath = comparablePath(found)
+        let nowAt = comparablePath(found)
+        moved.openedPath = nowAt
+        moved.lastKnownPath = nowAt
         return moved
     }
 

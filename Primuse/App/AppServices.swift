@@ -9,34 +9,48 @@ import UIKit
 #endif
 
 #if os(iOS) || os(macOS)
-/// 本机文件源的"这个路径此刻在不在磁盘上"判定, 供资料库在删除墓碑命中时
-/// 反查。只 stat, 不打开文件, 也不写任何东西。
-///
-/// 路径解析刻意与 `LocalFileSource` 同形: 有安全域书签就按虚拟路径分量落到
-/// 对应的根, 没有书签就用源记录里的 basePath(iOS 上重装会换掉数据容器 UUID,
-/// 所以再走一次沙箱重定位)。这里不能直接借用连接器 —— 它是 actor, 而准入
-/// 判定跑在主 actor 的同步路径上。两边一旦走岔, 结果只会是"探针答 false、
-/// 墓碑继续拦着", 不会放错歌进来。
 private enum DeviceLocalSongFilePresence {
     struct Root {
         let virtualPathComponent: String?
         let url: URL
     }
 
-    /// nil = 这个源解析不出可用的磁盘根, 整批都不放行。
-    static func roots(for source: MusicSource) -> [Root]? {
-        if let references = LocalBookmarkStore.resolveReferences(sourceID: source.id) {
-            // 空数组 = 有书签记录但至少一份解析不出来(权限被收回)。此时磁盘上
-            // 有没有文件无从判断, 宁可继续拦着。
-            guard !references.isEmpty else { return nil }
-            return references.map {
-                Root(virtualPathComponent: $0.virtualPathComponent, url: $0.url)
+    static func presentSongIDs(
+        among candidates: [Song],
+        sources: [String: MusicSource],
+        allowBlockingVolumeStat: Bool
+    ) -> Set<String> {
+        guard !candidates.isEmpty else { return [] }
+        let mountedVolumes = allowBlockingVolumeStat ? nil : DeviceLocalMountPathSafety.currentMountedVolumePaths()
+        var present: Set<String> = []
+        for (sourceID, songs) in Dictionary(grouping: candidates, by: \.sourceID) {
+            guard let source = sources[sourceID],
+                  source.type == .local,
+                  source.isEnabled,
+                  !source.isDeleted,
+                  let roots = roots(for: source, mountedVolumes: mountedVolumes) else { continue }
+            for song in songs where fileExists(song.filePath, in: roots, mountedVolumes: mountedVolumes) {
+                present.insert(song.id)
             }
+        }
+        return present
+    }
+
+    static func roots(for source: MusicSource, mountedVolumes: Set<String>? = nil) -> [Root]? {
+        if let references = LocalBookmarkStore.resolveReferences(
+            sourceID: source.id,
+            refreshStaleBookmarks: false
+        ) {
+            guard !references.isEmpty else { return nil }
+            let mapped = references.map { Root(virtualPathComponent: $0.virtualPathComponent, url: $0.url) }
+            if let mountedVolumes,
+               mapped.contains(where: { DeviceLocalMountPathSafety.isUnmountedExternalVolumePath($0.url.path, mountedVolumePaths: mountedVolumes) }) {
+                return nil
+            }
+            return mapped
         }
         guard let basePath = source.basePath, !basePath.isEmpty else { return nil }
         #if os(iOS)
-        // 「Wi-Fi 传输 / 拷进 App 文件夹」这类托管导入源固定在当前沙箱的
-        // Documents/LocalMusic 下, 存下来的绝对路径可能还指向旧容器。
         let isManagedLocalImport = source.id == LocalImportService.existingSourceID
             && (URL(fileURLWithPath: basePath).lastPathComponent == "LocalMusic"
                 || basePath.contains("/Documents/LocalMusic"))
@@ -46,44 +60,45 @@ private enum DeviceLocalSongFilePresence {
         let base = PrimuseSandboxPathResolver.existingURL(forStoredAbsolutePath: basePath)
             ?? URL(fileURLWithPath: basePath)
         #else
+        if let mountedVolumes,
+           DeviceLocalMountPathSafety.isUnmountedExternalVolumePath(basePath, mountedVolumePaths: mountedVolumes) {
+            return nil
+        }
         let base = URL(fileURLWithPath: basePath)
         #endif
         return [Root(virtualPathComponent: nil, url: base)]
     }
 
-    static func fileExists(_ filePath: String, in roots: [Root]) -> Bool {
+    static func fileExists(_ filePath: String, in roots: [Root], mountedVolumes: Set<String>? = nil) -> Bool {
         let relativePath = filePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !relativePath.isEmpty else { return false }
         for root in roots {
             let candidate: URL
             if let component = root.virtualPathComponent {
                 if relativePath == component {
-                    // 单独选中的一个文件: 虚拟路径分量本身就是它。
                     candidate = root.url
                 } else {
                     let prefix = component + "/"
                     guard relativePath.hasPrefix(prefix) else { continue }
-                    candidate = root.url.appendingPathComponent(
-                        String(relativePath.dropFirst(prefix.count))
-                    )
+                    candidate = root.url.appendingPathComponent(String(relativePath.dropFirst(prefix.count)))
                 }
             } else {
                 candidate = root.url.appendingPathComponent(relativePath)
             }
-            if isExistingRegularFile(candidate, inside: root.url) { return true }
+            if isExistingRegularFile(candidate, inside: root.url, mountedVolumes: mountedVolumes) { return true }
         }
         return false
     }
 
-    private static func isExistingRegularFile(_ candidate: URL, inside root: URL) -> Bool {
+    private static func isExistingRegularFile(_ candidate: URL, inside root: URL, mountedVolumes: Set<String>?) -> Bool {
         let rootPath = root.standardizedFileURL.path
         let candidatePath = candidate.standardizedFileURL.path
+        if let mountedVolumes,
+           DeviceLocalMountPathSafety.isUnmountedExternalVolumePath(candidatePath, mountedVolumePaths: mountedVolumes) {
+            return false
+        }
         let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        // `..` 一路拼出去的路径不算这个源的文件。相等是允许的 —— 用户单独
-        // 选中一个文件时, 那个文件本身就是根。
         guard candidatePath == rootPath || candidatePath.hasPrefix(rootPrefix) else { return false }
-        // 连接器活着的时候安全域已经开着, 但复活判定也可能在它之前跑到;
-        // 自己开一次并配对关掉, 不会动到连接器持有的那一份。
         let accessed = root.startAccessingSecurityScopedResource()
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
         var isDirectory: ObjCBool = false
@@ -1432,6 +1447,8 @@ final class AppServices {
             guard let source = store?.source(id: sourceID), source.isEnabled, !source.isDeleted else { return false }
             return EmbeddedMediaTrackInventory.supportsCatalogOriginal(source.type)
         }
+        metadataBackfill.sourceTypeProvider = { [weak store] in store?.source(id: $0)?.type }
+        metadataBackfill.sourceScanIsActiveProvider = { [weak scanService] in scanService?.scanStates[$0]?.isScanning == true }
         player.configurePlaybackMetadataBackfill(metadataBackfill) { sourceID in
             store.source(id: sourceID)?.type
         }
@@ -1849,30 +1866,21 @@ final class AppServices {
             Set(player?.queue.map(\.id) ?? [])
         }
         #if os(iOS) || os(macOS)
-        // 只在准入判定命中删除墓碑时才被调用, 所以常态一次都不跑。回答的是
-        // "这首歌属于本机文件源, 而且它的文件此刻确实在磁盘上" —— 本机源的
-        // 文件就躺在沙箱/用户选中的目录里, 磁盘就是事实; 文件又在了就说明是
-        // 用户自己把它放回来的, 墓碑该让路(见 MusicLibrary.addSongs)。
-        // 按源分组后每个源只解析一次根目录, 一批候选共用。
         library.deviceLocalFilePresenceProbe = { [weak store] candidates in
             guard let store else { return [] }
-            var present: Set<String> = []
-            for (sourceID, songs) in Dictionary(grouping: candidates, by: \.sourceID) {
-                guard let source = store.allSources.first(where: { $0.id == sourceID }),
-                      // 平台媒体库(.appleMusicLibrary)也归 .local 这一类, 但它的
-                      // filePath 解析不出磁盘位置, 所以只认 .local。
-                      source.type == .local,
-                      source.isEnabled,
-                      !source.isDeleted,
-                      let roots = DeviceLocalSongFilePresence.roots(for: source) else { continue }
-                for song in songs where DeviceLocalSongFilePresence.fileExists(
-                    song.filePath,
-                    in: roots
-                ) {
-                    present.insert(song.id)
-                }
+            let byID = Dictionary(store.allSources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return DeviceLocalSongFilePresence.presentSongIDs(
+                among: candidates, sources: byID, allowBlockingVolumeStat: false
+            )
+        }
+        library.offMainDeviceLocalFilePresenceProbe = { [weak store] candidates in
+            let sources = await MainActor.run { () -> [String: MusicSource] in
+                guard let store else { return [:] }
+                return Dictionary(store.allSources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             }
-            return present
+            return DeviceLocalSongFilePresence.presentSongIDs(
+                among: candidates, sources: sources, allowBlockingVolumeStat: true
+            )
         }
         #endif
 
@@ -2363,10 +2371,12 @@ final class AppServices {
                 }
                 source = sourcesStore.source(id: sourceID) ?? current
             } catch { return }
-        } else if LocalImportService.hasRecoverableCompleteFiles || hasPendingCheckpoint {
-            let recovered = LocalImportService.makeSource(
-                name: String(localized: "local_import_source_name")
-            )
+        } else {
+            let hasRecoverable = hasPendingCheckpoint ? true : await Task.detached(priority: .utility) {
+                LocalImportService.hasRecoverableCompleteFiles
+            }.value
+            guard hasRecoverable, !Task.isCancelled, sourcesStore.source(id: sourceID) == nil else { return }
+            let recovered = LocalImportService.makeSource(name: String(localized: "local_import_source_name"))
             do {
                 try sourcesStore.addDurably(recovered)
                 source = recovered
@@ -2374,8 +2384,6 @@ final class AppServices {
                 plog("⛔ LocalImport: cold-start source recovery failed — \(error.localizedDescription)")
                 return
             }
-        } else {
-            return
         }
         guard musicLibrary.isUsable, !Task.isCancelled,
               scanService.scanStates[source.id]?.isScanning != true else { return }
@@ -3118,16 +3126,7 @@ final class AppServices {
         Task { @MainActor [weak self] in await self?.finishSourceCleanup(sourceIDs) }
     }
 
-    /// 回收 iOS「本地音乐」源在沙箱 Documents/LocalMusic 的原始拷贝。三道闸:
-    /// ① id 必须等于本设备的 `LocalImportService.sourceID` —— macOS 用户文件夹源
-    ///    的 id 是随机 UUID, 永不命中, 故对其 basePath(沙箱外用户目录)恒 no-op;
-    ///    CloudKit 把他设备本地源记录 echo 过来时其 id 也 ≠ 本机 sourceID(每设备
-    ///    独立), 同样不命中 —— 安全严格依赖「sourceID 每设备独立」这一前提。
-    /// ② 当前不存在活跃(未软删)的同 id 记录 —— 防「软删 → 再次导入复用同 id →
-    ///    对回收站旧记录彻底删除」时误删刚导入的活跃音频。
-    /// ③ 目标用运行时常量 musicDirectory(不用可被 CloudKit 改写的 source.basePath),
-    ///    且必须落在沙箱 Documents 子树内、目录名恰为 LocalMusic。
-    /// 删大目录放后台, 避免卡主线程。
+    /// Reclaims iOS `Documents/LocalMusic` copies only when `sourceID == LocalImportService.existingSourceID` and no active row remains.
     private func removeImportedLocalFilesIfNeeded(sourceID: String) {
         guard sourceID == LocalImportService.existingSourceID else { return }
         guard !sourcesStore.allSources.contains(where: { $0.id == sourceID && !$0.isDeleted }) else { return }

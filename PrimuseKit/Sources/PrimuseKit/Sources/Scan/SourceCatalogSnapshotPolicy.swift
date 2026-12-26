@@ -106,15 +106,87 @@ public enum MusicSourceScopeFingerprint {
     /// WebDAV path prefix really does change which files a song identifier
     /// resolves to. For server-API sources the prefix is only part of the URL.
     public static func credentialScope(for source: MusicSource) -> String {
-        let components: [String] = [
+        credentialScope(for: source, explicitContentRoot: contentRoot(for: source))
+    }
+
+    /// Preserves `credentialScope` when editing routes on a multi-endpoint source
+    /// as long as at least one configured route retains the previous `pathPrefix`.
+    public static func credentialScope(
+        for source: MusicSource,
+        preservingPrevious previous: MusicSource?
+    ) -> String {
+        guard let previous,
+              sharesAccountCredentialComponents(previous: previous, current: source) else {
+            return credentialScope(for: source)
+        }
+        let currentRoots = configuredContentRoots(for: source)
+        let previousPrimary = contentRoot(for: previous)
+        if currentRoots.contains(previousPrimary) {
+            return credentialScope(for: source, explicitContentRoot: previousPrimary)
+        }
+        if let shared = configuredContentRoots(for: previous)
+            .intersection(currentRoots)
+            .sorted()
+            .first {
+            return credentialScope(for: source, explicitContentRoot: shared)
+        }
+        return credentialScope(for: source)
+    }
+
+    public static func sharesCredentialScope(
+        previous: MusicSource,
+        current: MusicSource
+    ) -> Bool {
+        guard sharesAccountCredentialComponents(previous: previous, current: current) else {
+            return false
+        }
+        return !configuredContentRoots(for: previous)
+            .isDisjoint(with: configuredContentRoots(for: current))
+    }
+
+    public static func configuredContentRoots(for source: MusicSource) -> Set<String> {
+        guard source.type.supportsEndpointSpecificPath else {
+            return [source.basePath ?? ""]
+        }
+        guard source.type.endpointPathPrefixSelectsContent else {
+            return [""]
+        }
+        guard let configuration = source.effectiveConnectionConfiguration else {
+            return [source.basePath ?? ""]
+        }
+        var roots = Set<String>()
+        for endpoint in [configuration.localEndpoint, configuration.publicEndpoint].compactMap({ $0 }) {
+            roots.insert(endpoint.normalized.pathPrefix ?? "")
+        }
+        for route in configuration.additionalEndpoints {
+            roots.insert(route.endpoint.normalized.pathPrefix ?? "")
+        }
+        return roots.isEmpty ? [source.basePath ?? ""] : roots
+    }
+
+    private static func sharesAccountCredentialComponents(
+        previous: MusicSource,
+        current: MusicSource
+    ) -> Bool {
+        accountCredentialComponents(for: previous) == accountCredentialComponents(for: current)
+    }
+
+    private static func accountCredentialComponents(for source: MusicSource) -> [String] {
+        [
             source.id,
             source.type.rawValue,
             source.cloudAccountID ?? "",
             source.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
             source.shareName ?? "",
             source.exportPath ?? "",
-            contentRoot(for: source),
         ]
+    }
+
+    private static func credentialScope(
+        for source: MusicSource,
+        explicitContentRoot: String
+    ) -> String {
+        let components = accountCredentialComponents(for: source) + [explicitContentRoot]
         let digest = SHA256.hash(
             data: Data(components.joined(separator: "\u{1E}").utf8)
         )
@@ -153,8 +225,7 @@ public enum SourceScanContentScopePolicy {
         guard previous.id == current.id,
               !previous.isDeleted,
               !current.isDeleted,
-              MusicSourceScopeFingerprint.credentialScope(for: previous)
-                == MusicSourceScopeFingerprint.credentialScope(for: current) else {
+              MusicSourceScopeFingerprint.sharesCredentialScope(previous: previous, current: current) else {
             return false
         }
         return contentFields(of: previous) == contentFields(of: current)

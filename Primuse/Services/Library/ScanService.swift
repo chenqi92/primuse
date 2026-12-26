@@ -5263,9 +5263,10 @@ extension ScanService {
         var listed: Set<String> = []
         var frontier = roots
         var changedCount = 0
+        var suppressedLocalMassPrune = false
         if let local {
             // 本地整源扫描使用组合版本和本地 CUE/ISO 分轨 ID，子目录沿用同一个读取器。
-            (upserts, removedIDs, index) = try await Self.scanLocalSubtree(
+            (upserts, removedIDs, index, suppressedLocalMassPrune) = try await Self.scanLocalSubtreeSafely(
                 local, roots: roots, existingCatalog: existingCatalog, state: state, epoch: nextScanEpoch, scanStartedAt: startedAt
             )
             frontier = []
@@ -5324,6 +5325,9 @@ extension ScanService {
         candidateState.index = index
         candidateState.scanEpoch = nextScanEpoch
         candidateState.lastSuccessfulSyncAt = Date()
+        if suppressedLocalMassPrune {
+            candidateState.requiresDeepScan = true
+        }
         let start = existingCatalog.start
         let (scannedCount, addedCount, rereadIDs) = await Task.detached(priority: .utility) { [upserts, index] in
             let addedCount = upserts.reduce(0) { $0 + (start.contains($1.id) ? 0 : 1) }
@@ -5359,61 +5363,6 @@ extension ScanService {
             source: source
         )
         if local == nil { await foldIntoPausedScan(index, listed: listed, roots: roots, epoch: nextScanEpoch, source: source) }
-    }
-
-    @concurrent
-    private nonisolated static func scanLocalSubtree(
-        _ local: LocalFileSource, roots: Set<String>, existingCatalog: ScanExistingSongsFromCatalog, state: SourceSyncState, epoch: Int64, scanStartedAt: Date
-    ) async throws -> (upserts: [Song], removedIDs: Set<String>, index: SourceSyncIndex) {
-        func isInScope(_ path: String) -> Bool {
-            roots.contains { SourceDirectorySelectionPolicy.covers($0, path, for: .local) }
-        }
-        try await local.connect()
-        var priorScopedIDs: Set<String> = []
-        for pos in existingCatalog.start.ids.indices where existingCatalog.start.isLibraryRow(at: pos) {
-            if isInScope(existingCatalog.start.paths[pos]) {
-                priorScopedIDs.insert(existingCatalog.start.ids[pos])
-            }
-        }
-        var visited: [Song] = []
-        var visitedIDs: Set<String> = []
-        var upserts: [Song] = []
-        for root in roots.sorted() {
-            let stream = try await local.scanSongs(from: root, existingCatalog: existingCatalog, scanStartedAt: scanStartedAt)
-            for try await row in stream {
-                try Task.checkCancellation()
-                var song = row.song
-                guard isInScope(song.filePath) else { continue }
-                if row.titleMetadataInspected, !song.isCueTrack, song.fileFormat != .flac,
-                   let url = try? await local.localURL(for: song.filePath),
-                   let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-                   let parsed = EmbeddedTagMetadataParser.parse(head: data, fileExtension: url.pathExtension.isEmpty ? song.fileFormat.rawValue : url.pathExtension) {
-                    song.comment = song.comment ?? parsed.comment; song.mood = song.mood ?? parsed.mood
-                    song.language = song.language ?? parsed.language; song.composer = song.composer ?? parsed.composer
-                    song.bpm = song.bpm ?? parsed.bpm
-                }
-                let old = priorScopedIDs.contains(song.id) ? existingCatalog.startSong(song.id) : nil
-                if let old {
-                    song.contentMetadata = SongContentMetadata.merging(previous: old.contentMetadata, incoming: song.contentMetadata)
-                    song = SongUserMetadataPolicy.preservingUserEdits(from: old, in: song)
-                    song.dateAdded = old.dateAdded
-                }
-                visited.append(song); visitedIDs.insert(song.id)
-                if old != song { upserts.append(song) }
-            }
-        }
-        try existingCatalog.checkFailure()
-        var rebuilt = state
-        for entry in state.index.values where isInScope(entry.path) && !(entry.isDirectory && roots.contains(entry.path)) {
-            rebuilt.index[entry.stableKey] = nil
-        }
-        rebuilt.scanEpoch = epoch
-        let index = restoringLegacyPathIndex(
-            base: rebuilt, sourceID: state.sourceID, scopeFingerprint: state.scopeFingerprint,
-            identityScopeFingerprint: state.identityScopeFingerprint ?? state.scopeFingerprint,
-            songs: visited, directories: Array(roots)
-        )
-        return (upserts, priorScopedIDs.subtracting(visitedIDs), index?.index ?? rebuilt.index)
     }
 
     private func performQuickSync(
