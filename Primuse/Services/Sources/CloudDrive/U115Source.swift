@@ -12,7 +12,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     let sourceID: String
     nonisolated let preferredDeleteBatchSize = 100
     nonisolated let supportsSidecarWriting = true
-    private var parentByPickCode: [String: String] = [:]
+    private var parentByPickCode = CloudDriveBoundedCache<String, String>(capacity: 4_096)
     let helper: CloudDriveHelper
     private let tokenSession: URLSession
     let rangeSession: URLSession
@@ -21,10 +21,10 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     /// The playback identity is 115's pick_code, while recycle-bin deletion
     /// requires the numeric file id. Listing/downurl responses contain both;
     /// retain that relation for real deletion without changing stored song ids.
-    private var fileIDByPickCode: [String: String] = [:]
+    private var fileIDByPickCode = CloudDriveBoundedCache<String, String>(capacity: 4_096)
 
     /// pickCode → (downloadURL, expiry)。115 直链有时效,缓存 20 分钟省去重复换链。
-    private var downloadURLCache: [String: (url: URL, expiresAt: Date)] = [:]
+    private var downloadURLCache = CloudDriveBoundedCache<String, (url: URL, expiresAt: Date)>(capacity: 256)
     /// 正在换的直链:起播、预读、拖动同时要同一首时共用一次 downurl。
     private var downloadURLTasks: [String: (id: UUID, task: Task<URL, Error>)] = [:]
     private static let downloadURLTTL: TimeInterval = 20 * 60

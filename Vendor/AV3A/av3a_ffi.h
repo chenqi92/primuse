@@ -73,6 +73,9 @@ typedef struct {
 /// Reads one transport header without allocating a decoder. Does not validate payload integrity.
 bool ve_av3a_probe_aatf(const uint8_t *data, size_t size, VEAV3AFrameInfo *info);
 
+/// Reads one AASF raw stream header without allocating a decoder.
+bool ve_av3a_probe_aasf(const uint8_t *data, size_t size, VEAV3AFrameInfo *info);
+
 /// True only for a complete, CRC-valid frame carrying static metadata.
 bool ve_av3a_static_anchor(const uint8_t *data, size_t size);
 

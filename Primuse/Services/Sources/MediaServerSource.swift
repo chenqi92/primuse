@@ -736,24 +736,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
     }
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
-        let localURL = try await localURL(for: path)
-        return AsyncThrowingStream { continuation in
-            Task {
-                do {
-                    let handle = try FileHandle(forReadingFrom: localURL)
-                    defer { try? handle.close() }
-                    let chunkSize = 64 * 1024
-                    while true {
-                        let data = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
-                        if data.isEmpty { break }
-                        continuation.yield(data)
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-        }
+        streamLocalFileChunks(at: try await localURL(for: path))
     }
 
     /// Delete through the media server instead of only removing Primuse's
@@ -901,9 +884,10 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let stream = try await scanSongs(from: path)
 
         return AsyncThrowingStream { continuation in
-            Task {
+            let producer = Task {
                 do {
                     for try await scannedSong in stream {
+                        try Task.checkCancellation()
                         continuation.yield(
                             RemoteFileItem(
                                 name: scannedSong.displayName,
@@ -915,10 +899,13 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                         )
                     }
                     continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
                 }
             }
+            continuation.onTermination = { @Sendable _ in producer.cancel() }
         }
     }
 
@@ -1749,10 +1736,11 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         let stragglers = needed.subtracting(changedItemIDs)
         if !stragglers.isEmpty {
             let ordered = Array(stragglers)
+            let stragglerBatchSize = Self.maximumStragglerIDBatchSize
             for segment in layout.segments {
-                for start in stride(from: 0, to: ordered.count, by: 200) {
+                for start in stride(from: 0, to: ordered.count, by: stragglerBatchSize) {
                     try Task.checkCancellation()
-                    let batch = Array(ordered[start..<min(start + 200, ordered.count)])
+                    let batch = Array(ordered[start..<min(start + stragglerBatchSize, ordered.count)])
                     let items = try await fetchAudioItems(
                         parentID: segment.library.id,
                         itemIDs: batch
@@ -3485,7 +3473,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 maximumResponseBytes: maximumResponseBytes
             )
         }
-        try validate(response)
+        try validate(response, data: data, accept: accept)
         guard data.count <= maximumResponseBytes else {
             throw SourceError.connectionFailed("Response exceeds \(maximumResponseBytes) bytes")
         }
@@ -4035,7 +4023,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         return FormSafeQueryURLBuilder.url(from: components) ?? url
     }
 
-    private func validate(_ response: URLResponse) throws {
+    private func validate(_ response: URLResponse, data: Data = Data(), accept: String = "") throws {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw SourceError.connectionFailed("Invalid server response")
         }
@@ -4045,6 +4033,11 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
                 throw SourceError.authenticationFailed
             }
             throw SourceError.connectionFailed("HTTP \(httpResponse.statusCode)")
+        }
+
+        if kind != .plex, accept.lowercased().contains("application/json"), !data.isEmpty,
+           Self.looksLikeUnexpectedHTMLPayload(httpResponse, data: data) {
+            throw SourceError.connectionFailed("Media server returned an HTML error page instead of JSON")
         }
     }
 
@@ -4601,7 +4594,7 @@ actor MediaServerSource: RefreshingMetadataSongConnector, MediaServerWritebackCo
         if [401, 403, 404, 405, 501].contains(http.statusCode) {
             return nil
         }
-        try validate(response)
+        try validate(response, data: data, accept: "application/json")
         guard data.count <= PlainHTTPClient.defaultMaxBytes else {
             throw ServerListeningStatsConnectorError.invalidSnapshot
         }

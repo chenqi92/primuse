@@ -5,4 +5,5 @@
 #import "Services/Audio/FFmpegDecoderBridge.h"
 #import "Services/Audio/FFmpegMusicVideoConverter.h"
 #import "Services/Audio/AudioPlayerNodeClockReader.h"
+#import "Services/Audio/AV3ARenderer.h"
 #import "Services/Radio/RadioFLACDecoderBridge.h"

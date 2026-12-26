@@ -118,6 +118,44 @@ final class MacCredentialKeychainTests: XCTestCase {
         }
     }
 
+    func testDeleteRemovesModernAndSyncedItemsEvenWhenLegacyLoginKeychainIsLocked() {
+        withStore { bridge, store in
+            store.local = store.secret
+            store.sync = store.secret
+            store.requiresPermission = true
+
+            var deleteAllVariants = query
+            deleteAllVariants[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
+            let status = bridge.delete(deleteAllVariants)
+
+            XCTAssertEqual(status, errSecSuccess)
+            XCTAssertNil(store.local, "Data Protection local item must be deleted despite locked legacy keychain")
+            XCTAssertNil(store.sync, "iCloud Keychain item must be deleted despite locked legacy keychain")
+            XCTAssertNotNil(store.login, "Locked legacy login keychain item stays untouched")
+
+            // Once unlocked later, the retired marker prevents the leftover legacy login copy from resurrecting.
+            store.requiresPermission = false
+            XCTAssertEqual(bridge.copy(query).0, errSecItemNotFound)
+        }
+    }
+
+    func testDeleteRemovesBothModernAndLegacyItemsWhenLegacyKeychainIsUnlocked() {
+        withStore { bridge, store in
+            store.local = store.secret
+            store.sync = store.secret
+            store.allowIdentityLegacyDelete = true
+
+            var deleteAllVariants = query
+            deleteAllVariants[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
+            let status = bridge.delete(deleteAllVariants)
+
+            XCTAssertEqual(status, errSecSuccess)
+            XCTAssertNil(store.local)
+            XCTAssertNil(store.sync)
+            XCTAssertNil(store.login)
+        }
+    }
+
     private final class Store {
         let secret = Data("test-secret".utf8)
         let originalDate = Date(timeIntervalSince1970: 12345)
@@ -132,6 +170,7 @@ final class MacCredentialKeychainTests: XCTestCase {
         var loginReads: [Bool] = []
         var added: [String: Any]?
         var deletedExactLoginItem = false
+        var allowIdentityLegacyDelete = false
 
         func perform(_ op: MacCredentialKeychain.Operation, _ q: [String: Any]) -> MacCredentialKeychain.Match {
             let modern = q[kSecUseDataProtectionKeychain as String] as? Bool == true
@@ -169,11 +208,20 @@ final class MacCredentialKeychainTests: XCTestCase {
                 XCTAssertEqual(SecKeychainGetUserInteractionAllowed(&allowed), errSecSuccess)
                 XCTAssertFalse(allowed.boolValue, "Cleanup must never request a second authorization")
                 if requiresPermission { return (errSecInteractionNotAllowed, nil) }
-                XCTAssertEqual(q[kSecValuePersistentRef as String] as? Data, Data([1]))
+                if !allowIdentityLegacyDelete {
+                    XCTAssertEqual(q[kSecValuePersistentRef as String] as? Data, Data([1]))
+                }
                 deletedExactLoginItem = true
                 login = nil
                 return (errSecSuccess, nil)
             case .delete:
+                if let any = q[kSecAttrSynchronizable as String] as? String,
+                   any == (kSecAttrSynchronizableAny as String) {
+                    let hadItem = local != nil || sync != nil
+                    local = nil
+                    sync = nil
+                    return (hadItem ? errSecSuccess : errSecItemNotFound, nil)
+                }
                 if synced { sync = nil } else { local = nil }
                 return (errSecSuccess, nil)
             case .update:

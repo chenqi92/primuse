@@ -491,6 +491,8 @@ targets:
       - path: PrimuseTests/PrimuseSMBKitSourceTests.swift
       - path: PrimuseTests/PrimuseNFSAndSFTPKitTests.swift
       - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
+      - path: PrimuseTests/WaveF4CloudSyncP2Tests.swift
+      - path: PrimuseTests/WaveF4VendorAndConnectorsP2Tests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
     dependencies:
@@ -1004,6 +1006,7 @@ targets:
       - path: Primuse/Services/Cloud/CloudKitSyncService+ConflictMerges.swift
       # 「不喜欢」那张歌单的 iCloud 记录带的成员元数据快照,`CloudKitSyncService.swift` 用到。
       - path: Primuse/Services/Cloud/CloudKitSyncService+PlaylistMemberSnapshots.swift
+      - path: Primuse/Services/Cloud/CloudKitSyncService+PlaylistHygiene.swift
       - path: Primuse/Services/Cloud/CloudKitSyncService+UserLyrics.swift
       - path: Primuse/Services/Cloud/UserLyricsSyncStore.swift
       - path: Primuse/Services/Radio/RadioStationsStore.swift
@@ -1048,6 +1051,7 @@ targets:
       - path: Primuse/Services/Sources/SFTPSource.swift
       # UPnP/DLNA:SSDP 发现 + ContentDirectory 浏览,与 iOS / macOS 同一份实现。
       - path: Primuse/Services/Sources/UPnPSource.swift
+      - path: Primuse/Services/Sources/LocalFileChunkStream.swift
       # 云盘连接器全家桶(纯 Foundation + PrimuseKit)。电视端不走浏览器授权,
       # 所以不含 OAuthService.swift —— 授权改由 PrimuseKit 的扫码/设备码流程完成,
       # token 仍写进同一套 CloudTokenManager 钥匙串,列目录、播放与手机端同码。

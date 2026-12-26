@@ -230,6 +230,21 @@ extension LibrarySnapshotSync {
         var isBackgroundGrantFeasible: Bool
         /// 留着一段对得上的(同 `hasMatchingKeptStage()`)。
         var hasKeptStage: Bool
+        /// 仅内存里有待落盘的小状态变更(盘上指纹尚未变、`isOwed == false`)时，普通退后台时间是否仍可行。
+        var allowsBackgroundGrantForPendingSmallState: Bool
+
+        init(
+            isOwed: Bool,
+            isBackgroundGrantFeasible: Bool,
+            hasKeptStage: Bool,
+            allowsBackgroundGrantForPendingSmallState: Bool? = nil
+        ) {
+            self.isOwed = isOwed
+            self.isBackgroundGrantFeasible = isBackgroundGrantFeasible
+            self.hasKeptStage = hasKeptStage
+            self.allowsBackgroundGrantForPendingSmallState =
+                allowsBackgroundGrantForPendingSmallState ?? (!isOwed || isBackgroundGrantFeasible)
+        }
     }
 
     /// 读盘、开曲库目录:不在主线程上调,协调者用 `automaticUploadOutlookOffTheMain`。
@@ -239,14 +254,24 @@ extension LibrarySnapshotSync {
         if hasAutomaticUploadInFlight {
             // 正在做的那次只在等系统那边的长时操作时,App 醒着也帮不上忙:不为它要时间(DL7)。
             let needsTime = hasAutomaticUploadNeedingBackgroundTime
-            return AutomaticUploadOutlook(isOwed: needsTime, isBackgroundGrantFeasible: needsTime, hasKeptStage: hasKeptStage)
+            return AutomaticUploadOutlook(
+                isOwed: needsTime,
+                isBackgroundGrantFeasible: needsTime,
+                hasKeptStage: hasKeptStage,
+                allowsBackgroundGrantForPendingSmallState: needsTime
+            )
         }
         var anyTime = facts
         anyTime.state.backgroundInfeasibleReason = nil
         let unrestricted = automaticUploadDecision(anyTime, now: now)
         let isOwed = Self.attempts(unrestricted)
         guard forBackgroundGrant else {
-            return AutomaticUploadOutlook(isOwed: isOwed, isBackgroundGrantFeasible: isOwed, hasKeptStage: hasKeptStage)
+            return AutomaticUploadOutlook(
+                isOwed: isOwed,
+                isBackgroundGrantFeasible: isOwed,
+                hasKeptStage: hasKeptStage,
+                allowsBackgroundGrantForPendingSmallState: true
+            )
         }
         let decision = facts.state.backgroundInfeasibleReason == nil
             ? unrestricted : AutomaticLibraryUploadPolicy.decide(facts.state, now: now)
@@ -254,7 +279,10 @@ extension LibrarySnapshotSync {
             noteAutomaticUploadInfeasibleOnce(reason: reason, fingerprint: facts.fingerprint, trigger: "background")
         }
         return AutomaticUploadOutlook(
-            isOwed: isOwed, isBackgroundGrantFeasible: Self.attempts(decision), hasKeptStage: hasKeptStage
+            isOwed: isOwed,
+            isBackgroundGrantFeasible: Self.attempts(decision),
+            hasKeptStage: hasKeptStage,
+            allowsBackgroundGrantForPendingSmallState: facts.state.backgroundInfeasibleReason == nil
         )
     }
 

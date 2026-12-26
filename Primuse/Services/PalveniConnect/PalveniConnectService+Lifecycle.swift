@@ -63,8 +63,9 @@ extension PalveniConnectService {
         let endpoints = endpoints
         // 在外面用过隧道的网络里,先把最近用过的隧道建好(还没登录好时等登录)。
         Task { await endpoints.setActive(true) }
-        // 在后台期间网络可能换过:让开着的隧道重新找路。
+        // 在后台期间网络可能换过:让开着的隧道重新找路,并重试断网启动时未完成的家庭证书刷新。
         guard client != nil else { return }
+        refreshCertificatesIfNeeded()
         Task { await endpoints.networkChanged() }
     }
 

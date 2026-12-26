@@ -3241,7 +3241,7 @@ final class MusicLibrary {
     @ObservationIgnored private var shuffleLinkMembers: (next: Set<String>, previous: Set<String>) = ([], [])
     @ObservationIgnored private var shuffleLinkGraphCache: ShuffleLinkGraph?
     // crash-pattern: allow song-id-collection-property CloudKit 歌单三方合并基准成员
-    private var playlistSyncBaseSongIDs: [String: [String]] = [:]
+    private(set) var playlistSyncBaseSongIDs: [String: [String]] = [:]
     var playlistCollectionRevision: Int = 0
     // crash-pattern: allow song-id-collection-property 最近播放历史 id 列表(上限 100)
     var recentPlaybackSongIDs: [String] = []
@@ -10001,8 +10001,7 @@ extension MusicLibrary {
 
     /// 本机的歌单记录保存成功: 服务器上现在就是这份曲目表, 记成下次合并的基线。
     func markPlaylistSynced(id: String, songIDs: [String]) {
-        guard !MirrorPlaylistIdentity.isMirrorPlaylist(id),
-              LibraryArtworkOwner.fromCloudRecordID(id) == nil,
+        guard CloudKitSyncService.isRealUserPlaylistRecordID(id),
               playlistSyncBaseSongIDs[id] != songIDs else { return }
         playlistSyncBaseSongIDs[id] = songIDs
         // 基线丢了只是退化成并集合并, 不值得为它立刻整库落盘。

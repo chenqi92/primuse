@@ -35,9 +35,14 @@ final class MotionCoverCloudVideoTransfer {
     private var missingAttempts: [String: Int] = [:]
     /// 刚取到、还在后台校验安装的视频，别在这期间重复下载。
     private var recentDownloads: [String: Date] = [:]
+    /// 已标记 `inCloud == true` 的本机视频上次向云端复核存在性的时刻，防止别的设备误删后永久失联。
+    private var verifiedInCloudAt: [String: Date] = [:]
     private var activationObserver: NSObjectProtocol?
 
     private static let pendingDeletesKey = "primuse.motionCover.pendingCloudVideoDeletes"
+    private static let pendingDeleteTimestampsKey = "primuse.motionCover.pendingCloudVideoDeleteTimestamps"
+    nonisolated static let deleteGraceInterval: TimeInterval = 24 * 60 * 60
+    nonisolated static let presenceVerificationInterval: TimeInterval = 6 * 60 * 60
     private static let missingRetryDelays: [Duration] = [.seconds(60), .seconds(300), .seconds(1_800)]
     private static let recentDownloadWindow: TimeInterval = 10 * 60
 
@@ -58,10 +63,12 @@ final class MotionCoverCloudVideoTransfer {
 
     /// 本机设了、换了、移除了：`uploads` 是现在用到的视频，`deleted` 是没有设置再用、要从云端删的。
     func videosChanged(uploads: [String], deleted: [String]) {
-        var pending = Self.pendingDeletes
-        pending.formUnion(deleted)
-        pending.subtract(uploads)
-        Self.pendingDeletes = pending
+        Self.pendingDeleteTimestamps = Self.updatedPendingDeletes(
+            existing: Self.pendingDeleteTimestamps,
+            uploads: uploads,
+            deleted: deleted,
+            now: Date()
+        )
         schedulePass()
     }
 
@@ -128,10 +135,20 @@ final class MotionCoverCloudVideoTransfer {
     /// 返回 false：网络、账号这类整趟都做不下去的错误，这趟停下。
     private func deletePending(in database: CKDatabase) async -> Bool {
         let store = MotionCoverStore.shared
-        // 删之前本机又用上了的，不删。
-        let ids = Self.pendingDeletes.filter { store.uploadableVideoURL(contentID: $0) == nil }
+        let now = Date()
+        let pending = Self.pendingDeleteTimestamps
+        let referenced = Set(pending.keys.filter {
+            store.isContentReferenced($0) || store.uploadableVideoURL(contentID: $0) != nil
+        })
+        let plan = Self.evaluatePendingDeletes(
+            pending: pending,
+            referencedIDs: referenced,
+            now: now,
+            graceInterval: Self.deleteGraceInterval
+        )
+        let ids = plan.readyToDelete
         guard !ids.isEmpty else {
-            Self.pendingDeletes = []
+            Self.pendingDeleteTimestamps = plan.deferred
             return true
         }
         do {
@@ -141,32 +158,74 @@ final class MotionCoverCloudVideoTransfer {
                 savePolicy: .ifServerRecordUnchanged,
                 atomically: false
             )
-            var remaining = Set(ids)
+            var deletedIDs = Set<String>()
             for (recordID, result) in results.deleteResults {
                 guard let contentID = Self.contentID(of: recordID) else { continue }
                 switch result {
                 case .success:
-                    remaining.remove(contentID)
+                    deletedIDs.insert(contentID)
                 case .failure(let error):
                     if Self.meansAbsent(error) {
-                        remaining.remove(contentID)
+                        deletedIDs.insert(contentID)
                     } else {
                         plog("☁️ MotionCover video: delete \(contentID.prefix(8)) failed: \(error.localizedDescription)")
                     }
                 }
             }
-            for contentID in Set(ids).subtracting(remaining) { store.markVideoInCloud(contentID, false) }
-            Self.pendingDeletes = remaining
+            var updated = Self.pendingDeleteTimestamps
+            for contentID in deletedIDs where updated[contentID] == pending[contentID] {
+                updated.removeValue(forKey: contentID)
+            }
+            for contentID in referenced where updated[contentID] == pending[contentID] {
+                updated.removeValue(forKey: contentID)
+            }
+            for contentID in deletedIDs {
+                store.markVideoInCloud(contentID, false)
+                verifiedInCloudAt.removeValue(forKey: contentID)
+            }
+            Self.pendingDeleteTimestamps = updated
             return true
         } catch {
             return handleBatchError(error, step: "delete")
         }
     }
 
+    /// 跨设备删除保护：周期性用无附件查询复核本机仍在引用且记为 `inCloud` 的视频，
+    /// 若被另一台尚未收到绑定的设备删掉则清除 `inCloud` 标记以便下一句 `uploadPending` 自动补传。
+    private func verifyReferencedCloudVideos(in database: CKDatabase, owners: [MotionCoverOwner]) async -> Bool {
+        let store = MotionCoverStore.shared
+        let now = Date()
+        for contentID in store.uploadedVideosReferenced(by: owners) {
+            guard !Task.isCancelled, CloudKitSyncService.isMotionCoverSyncEnabled else { return false }
+            if let checkedAt = verifiedInCloudAt[contentID],
+               now.timeIntervalSince(checkedAt) < Self.presenceVerificationInterval {
+                continue
+            }
+            guard Self.networkAllowsTransfer else {
+                waitForNetwork()
+                return false
+            }
+            switch await cloudPresence(contentID: contentID, in: database) {
+            case .present:
+                verifiedInCloudAt[contentID] = now
+            case .absent:
+                plog("☁️ MotionCover video: \(contentID.prefix(8)) missing in CloudKit while still referenced — scheduling re-upload")
+                store.markVideoInCloud(contentID, false)
+                verifiedInCloudAt.removeValue(forKey: contentID)
+            case .indeterminate:
+                continue
+            case .stopPass:
+                return false
+            }
+        }
+        return true
+    }
+
     /// 本机设置在用、云端还没有的视频，一段一段传。
     private func uploadPending(in database: CKDatabase) async -> Bool {
         let store = MotionCoverStore.shared
         let owners = store.syncOwners.filter(isSyncable)
+        guard await verifyReferencedCloudVideos(in: database, owners: owners) else { return false }
         for contentID in store.videosNeedingUpload(usedBy: owners) {
             guard !Task.isCancelled, CloudKitSyncService.isMotionCoverSyncEnabled else { return false }
             guard Self.networkAllowsTransfer else {
@@ -178,13 +237,14 @@ final class MotionCoverCloudVideoTransfer {
                   let summary = try? JSONEncoder().encode(asset) else { continue }
             // 先问一下云端有没有（不取附件）：内容哈希相同就是同一段，别的设备传过、或者记账被清掉
             // （整份重传）时，不必把整段视频再传一遍才被「记录已存在」拒掉。
-            switch await existsInCloud(contentID: contentID, in: database) {
-            case .some(true):
+            switch await cloudPresence(contentID: contentID, in: database) {
+            case .present:
                 store.markVideoInCloud(contentID, true)
+                verifiedInCloudAt[contentID] = Date()
                 continue
-            case .some(false):
+            case .absent, .indeterminate:
                 break
-            case nil:
+            case .stopPass:
                 return false
             }
             let record = CKRecord(
@@ -205,12 +265,14 @@ final class MotionCoverCloudVideoTransfer {
                 switch results.saveResults[record.recordID] {
                 case .success:
                     store.markVideoInCloud(contentID, true)
+                    verifiedInCloudAt[contentID] = Date()
                     plog("☁️ MotionCover video: uploaded \(contentID.prefix(8))")
                 case .failure(let error):
                     let code = (error as? CKError)?.code
                     if code == .serverRecordChanged {
                         // 同一段视频（内容哈希相同）别的设备已经传过了。
                         store.markVideoInCloud(contentID, true)
+                        verifiedInCloudAt[contentID] = Date()
                     } else if code == .zoneNotFound || code == .userDeletedZone {
                         zoneReady = false
                         rerunRequested = true
@@ -228,22 +290,29 @@ final class MotionCoverCloudVideoTransfer {
         return true
     }
 
-    /// 云端有没有这段视频。nil：网络、账号这类问题，这趟先停。
-    private func existsInCloud(contentID: String, in database: CKDatabase) async -> Bool? {
+    private enum CloudVideoPresence {
+        case present
+        case absent
+        case indeterminate
+        case stopPass
+    }
+
+    /// 云端有没有这段视频。
+    private func cloudPresence(contentID: String, in database: CKDatabase) async -> CloudVideoPresence {
         let recordID = Self.recordID(contentID: contentID)
         do {
             let results = try await database.records(for: [recordID], desiredKeys: [])
             switch results[recordID] {
             case .success:
-                return true
+                return .present
             case .failure(let error):
-                if Self.meansAbsent(error) { return false }
-                return handleBatchError(error, step: "lookup") ? false : nil
+                if Self.meansAbsent(error) { return .absent }
+                return handleBatchError(error, step: "lookup") ? .indeterminate : .stopPass
             case nil:
-                return false
+                return .absent
             }
         } catch {
-            return handleBatchError(error, step: "lookup") ? false : nil
+            return handleBatchError(error, step: "lookup") ? .indeterminate : .stopPass
         }
     }
 
@@ -378,13 +447,62 @@ final class MotionCoverCloudVideoTransfer {
         return MotionCoverCloudRecordID.videoContentID(String(recordID.recordName.dropFirst(prefix.count)))
     }
 
-    private static var pendingDeletes: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: pendingDeletesKey) ?? []) }
-        set {
-            if newValue.isEmpty {
-                UserDefaults.standard.removeObject(forKey: pendingDeletesKey)
+    nonisolated static func updatedPendingDeletes(
+        existing: [String: TimeInterval],
+        uploads: [String],
+        deleted: [String],
+        now: Date
+    ) -> [String: TimeInterval] {
+        var next = existing
+        let timestamp = now.timeIntervalSince1970
+        for id in deleted where next[id] == nil {
+            next[id] = timestamp
+        }
+        for id in uploads {
+            next.removeValue(forKey: id)
+        }
+        return next
+    }
+
+    nonisolated static func evaluatePendingDeletes(
+        pending: [String: TimeInterval],
+        referencedIDs: Set<String>,
+        now: Date,
+        graceInterval: TimeInterval = deleteGraceInterval
+    ) -> (readyToDelete: [String], deferred: [String: TimeInterval]) {
+        let cutoff = now.timeIntervalSince1970 - max(0, graceInterval)
+        var ready: [String] = []
+        var deferred: [String: TimeInterval] = [:]
+        for (contentID, requestedAt) in pending {
+            guard !referencedIDs.contains(contentID) else { continue }
+            if requestedAt <= cutoff {
+                ready.append(contentID)
             } else {
-                UserDefaults.standard.set(newValue.sorted(), forKey: pendingDeletesKey)
+                deferred[contentID] = requestedAt
+            }
+        }
+        return (ready.sorted(), deferred)
+    }
+
+    private static var pendingDeleteTimestamps: [String: TimeInterval] {
+        get {
+            let defaults = UserDefaults.standard
+            var stored = (defaults.dictionary(forKey: pendingDeleteTimestampsKey) as? [String: TimeInterval]) ?? [:]
+            if let legacy = defaults.stringArray(forKey: pendingDeletesKey), !legacy.isEmpty {
+                let now = Date().timeIntervalSince1970
+                for id in legacy where stored[id] == nil { stored[id] = now }
+                defaults.removeObject(forKey: pendingDeletesKey)
+                if !stored.isEmpty { defaults.set(stored, forKey: pendingDeleteTimestampsKey) }
+            }
+            return stored
+        }
+        set {
+            let defaults = UserDefaults.standard
+            defaults.removeObject(forKey: pendingDeletesKey)
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: pendingDeleteTimestampsKey)
+            } else {
+                defaults.set(newValue, forKey: pendingDeleteTimestampsKey)
             }
         }
     }

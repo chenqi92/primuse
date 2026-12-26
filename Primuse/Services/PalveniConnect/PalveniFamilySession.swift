@@ -17,8 +17,11 @@ struct PalveniFamilySession: Sendable {
     }
 
     /// Called for a restored session too, so a guest can reconnect without reopening Settings.
-    func refreshCertificates() async {
-        _ = try? await snapshot()
+    /// Returns true only when certificates were actually fetched and applied, so callers can retry
+    /// after an offline launch once connectivity returns.
+    @discardableResult
+    func refreshCertificates() async -> Bool {
+        (try? await snapshot()) != nil
     }
 
     func snapshot() async throws -> PalveniFamilyAPI.Snapshot {

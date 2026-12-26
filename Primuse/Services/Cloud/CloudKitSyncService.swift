@@ -71,7 +71,7 @@ final class CloudKitSyncService {
     /// account check. Main-actor isolation alone does not prevent reentrancy at
     /// that suspension point.
     private var startAttemptID: UUID?
-    private let stateURL: URL
+    let stateURL: URL
     private let systemFieldsURL: URL
     /// system fields 缓存的追加日志, 见 `KeyedDataJournal`。
     private let systemFieldsJournalURL: URL
@@ -97,7 +97,7 @@ final class CloudKitSyncService {
     /// 每批都要写一次几千条的缓存, 放在主线程上界面每批都卡一下; 串行队列保证游标
     /// 永远排在它之前那批 system fields 之后落盘。同步读、判断存在、删除这三份文件
     /// 之前都要经过它(`drain()` 或 `removeItem`), 免得被还在排队的旧写盖回来。
-    private let stateWriter = OrderedFileWriter(label: "com.welape.yuanyin.cloudkit-state")
+    let stateWriter = OrderedFileWriter(label: "com.welape.yuanyin.cloudkit-state")
     /// 每次整份清空 system-fields 缓存都会 +1(退出登录/切换账号、云端 zone 被
     /// 删除后的重新播种)。缓存存的是「服务器已经接受的那份 etag」,清空之后
     /// 再被一台早已摘掉的 engine 用旧账号的 etag 填回去,下次登录就会拿别人的
@@ -198,7 +198,7 @@ final class CloudKitSyncService {
 
     /// Participant 端的第二个 sync engine, 监听 .sharedCloudDatabase。
     /// owner 端不需要 (owner 写自己的 privateDB + family zone, 走 privateEngine)。
-    private(set) var sharedEngine: CKSyncEngine?
+    var sharedEngine: CKSyncEngine?
     /// 这一次拼记录时有歌的身份答不出来(歌曲模型不在内存里、目录也答不了)。见 `buildRecordForSending`。
     @ObservationIgnored private var identityLookupWasUnanswered = false
 
@@ -341,7 +341,7 @@ extension CloudKitSyncService {
     #endif
 
     /// 身份信封内联进记录的上限。记录还带着 songIDs 数组和几个小字段, 留够余量。
-    private nonisolated static let playlistEnvelopeInlineLimit = 700_000
+    nonisolated static let playlistEnvelopeInlineLimit = 700_000
     /// 超大歌单的信封附件字段。新字段: 发布前要把 Playlist 的 schema 部署到生产环境。
     nonisolated static let songIdentitiesAssetField = "songIdentitiesAsset"
 
@@ -582,7 +582,7 @@ extension CloudKitSyncService {
     }
 
     var isAvailableInCurrentBuild: Bool { CloudKitRuntime.canCreateContainer }
-    private var didCompleteInitialUpload: Bool {
+    var didCompleteInitialUpload: Bool {
         get { UserDefaults.standard.bool(forKey: Self.initialUploadDoneKey) }
         set { UserDefaults.standard.set(newValue, forKey: Self.initialUploadDoneKey) }
     }
@@ -707,7 +707,7 @@ extension CloudKitSyncService {
     /// 但 owner 不需要 sharedEngine, 走 privateEngine 就行。
     /// 用 UserDefaults 持久 ── CKContainer 没暴露简便的 "我接受过哪些 share"。
     @MainActor
-    private var isParticipantOfShare: Bool {
+    var isParticipantOfShare: Bool {
         get { UserDefaults.standard.bool(forKey: "primuse.familySharing.isParticipant") }
         set { UserDefaults.standard.set(newValue, forKey: "primuse.familySharing.isParticipant") }
     }
@@ -717,7 +717,7 @@ extension CloudKitSyncService {
     /// sharedCloudDatabase), 而不是自己私有库里同名的 zone —— 以前就是写错了地方,
     /// 所有者永远看不到参与者的改动。
     @MainActor
-    private static var participantSharedZoneID: CKRecordZone.ID? {
+    static var participantSharedZoneID: CKRecordZone.ID? {
         get {
             guard let name = UserDefaults.standard.string(forKey: "primuse.familySharing.sharedZoneName"),
                   let owner = UserDefaults.standard.string(forKey: "primuse.familySharing.sharedZoneOwner") else {
@@ -832,6 +832,7 @@ extension CloudKitSyncService {
         isParticipantOfShare = false
         Self.participantSharedZoneID = nil
         sharedEngine = nil
+        stateWriter.removeItem(at: sharedStateURL)
         plog("☁️ Family sharing disabled")
     }
 
@@ -2180,7 +2181,7 @@ extension CloudKitSyncService {
     /// On first start, push everything we have locally. Source tombstones are
     /// saved as durable payloads; CloudAccount keeps its legacy deleteRecord
     /// behavior because account IDs are deterministic and not user-facing.
-    private func scheduleInitialUpload() {
+    func scheduleInitialUpload() {
         // 整份重传会让其它设备把这些记录再逐条收一遍, 记下规模供写盘量诊断。
         plog(
             "☁️ CloudKitSync: initial upload re-seeding playlists=\(library.allPlaylists.count) "
@@ -2291,7 +2292,7 @@ extension CloudKitSyncService {
     }
 
     /// Shared engine 的 state 文件单独存, 跟 private engine 的 fetch cursor 不冲突。
-    private var sharedStateURL: URL {
+    var sharedStateURL: URL {
         stateURL.deletingLastPathComponent().appendingPathComponent("cloudkit-shared-engine-state.bin")
     }
 
@@ -2731,7 +2732,7 @@ extension CloudKitSyncService {
         addCoalescedRecordZoneChanges(changes, to: syncEngine)
     }
 
-    private func clearSystemFieldsCache() {
+    func clearSystemFieldsCache() {
         resetListeningHistorySync()
         pendingLyricCommentMerges.removeAll()
         // 服务器那边的状态不再可信(退出登录/换账号/zone 被删), 墓碑确认记录一并作废,
@@ -3213,7 +3214,7 @@ extension CloudKitSyncService {
         }
     }
 
-    private func parseLocalID(from recordID: CKRecord.ID, recordType: String) -> String? {
+    func parseLocalID(from recordID: CKRecord.ID, recordType: String) -> String? {
         let prefix = "\(recordType)/"
         guard recordID.recordName.hasPrefix(prefix) else { return nil }
         return String(recordID.recordName.dropFirst(prefix.count))
@@ -3250,7 +3251,6 @@ extension CloudKitSyncService {
         record["updatedAt"] = playlist.updatedAt
         if let cover = playlist.coverArtPath { record["coverArtPath"] = cover }
         let songIDs = library.rawSongIDs(forPlaylist: playlistID)
-        record["songIDs"] = songIDs
         // Stable cross-device identities — receivers fall back through
         // (cloudAccountID, filePath) and fuzzy match when the originating
         // Song.id doesn't line up with the local mount's hash.
@@ -3258,41 +3258,13 @@ extension CloudKitSyncService {
             makeIdentities(forSongIDs: songIDs),
             pending: library.pendingSongIdentities(forPlaylist: playlistID)
         )
-        if let data = try? JSONEncoder().encode(PlaylistCloudSyncEnvelope(
-            playlist: playlist, songIdentities: identities, memberSnapshots: memberSnapshotsForSync(playlistID, songIDs)
-        )) {
-            if data.count > Self.playlistEnvelopeInlineLimit {
-                // 两千首以上的歌单, 身份信封本身就超过一条记录 1MB 的字段上限,
-                // 以前这条记录永远保存不了。超额的信封改走附件; 旧版本读不到
-                // 附件时仍有 songIDs 可用。
-                guard let assetURL = stagePlaylistEnvelopeAsset(data, playlistID: playlistID) else {
-                    return false
-                }
-                record[Self.songIdentitiesField] = nil
-                record[Self.songIdentitiesAssetField] = CKAsset(fileURL: assetURL)
-            } else {
-                record[Self.songIdentitiesField] = data
-                record[Self.songIdentitiesAssetField] = nil
-            }
-        }
-        return true
-    }
-
-    /// 附件文件要活到引擎真正上传完为止, 所以按歌单 id 放在固定路径、每次构建
-    /// 记录时整份覆盖, 不用临时目录。
-    private func stagePlaylistEnvelopeAsset(_ data: Data, playlistID: String) -> URL? {
-        let directory = stateURL.deletingLastPathComponent()
-            .appendingPathComponent("cloudkit-playlist-envelopes", isDirectory: true)
-        let fileName = playlistID.replacingOccurrences(of: "/", with: "_") + ".json"
-        let url = directory.appendingPathComponent(fileName, isDirectory: false)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-            return url
-        } catch {
-            plog("CloudKitSync: staging playlist envelope asset failed id=\(playlistID.prefix(8))…: \(error.localizedDescription)")
-            return nil
-        }
+        return populatePlaylistMembershipFields(
+            record: record,
+            playlist: playlist,
+            songIDs: songIDs,
+            identities: identities,
+            memberSnapshots: memberSnapshotsForSync(playlistID, songIDs)
+        )
     }
 
     @discardableResult
@@ -3321,7 +3293,7 @@ extension CloudKitSyncService {
         guard let payload = decodePlaylistPayload(record) else { return false }
         let id = payload.playlist.id
         guard !MirrorPlaylistIdentity.isMirrorPlaylist(id) else { return false }
-        let songIDs = (record["songIDs"] as? [String]) ?? []
+        let songIDs = resolvedPlaylistSongIDs(from: record)
         // Hand the raw payload to the library; it owns the 3-tier resolver
         // and stashes anything that doesn't match yet as pending so a later
         // scan can fill it in.
@@ -4007,30 +3979,10 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                 )
             }
         case .fetchedDatabaseChanges(let event):
-            // Zone-level changes from another device. Most often: zone deletion
-            // (user wiped CloudKit data on another device, or container reset).
-            // We re-create our zone if it's gone and force a re-seed on next
-            // start so the local data ends up back in CloudKit.
             guard isCurrentEngine else { return }
-            // 所有者停止共享(或撤掉本机的参与资格): 共享 zone 从共享库里消失。本机
-            // 退回只同步自己的私有库, 免得共享类型的记录继续往一个不存在的 zone 排队。
+            let deletedZoneIDs = event.deletions.map(\.zoneID)
             await MainActor.run {
-                guard let shared = Self.participantSharedZoneID,
-                      event.deletions.contains(where: { $0.zoneID == shared }) else { return }
-                plog("CloudKitSync: shared family zone was removed by its owner — leaving the share")
-                self.isParticipantOfShare = false
-                Self.participantSharedZoneID = nil
-                Self.familySharingEnabled = false
-                self.sharedEngine = nil
-                self.stateWriter.removeItem(at: self.sharedStateURL)
-            }
-            for deletion in event.deletions where deletion.zoneID == Self.zoneID {
-                plog("CloudKitSync: PrimuseSync zone was deleted remotely — recreating + re-seeding")
-                await MainActor.run {
-                    syncEngine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
-                    self.clearSystemFieldsCache()
-                    self.didCompleteInitialUpload = false
-                }
+                self.handleFetchedDatabaseZoneDeletions(deletedZoneIDs, syncEngine: syncEngine)
             }
         case .sentRecordZoneChanges(let event):
             // 记 system fields、确认上传不要整库数组;只有保存失败要拿服务器副本合并、而那一类此刻答不了时才占用(S7c:歌单与播放记录的冲突合并先从目录读好身份候选)。
@@ -4060,6 +4012,9 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
                     }
                     self.acknowledgeSavedSourceTombstone(saved)
                     self.acknowledgeSavedPlaylist(saved)
+                }
+                for deletedID in event.deletedRecordIDs {
+                    self.removeStagedPlaylistEnvelopeAsset(forDeletedRecordID: deletedID)
                 }
                 for failed in event.failedRecordSaves {
                     self.library.resolvingRemoteIdentities(plan.resolution) { self.handleFailedSave(failed, syncEngine: syncEngine) }
@@ -4121,9 +4076,7 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
     /// 歌单记录保存成功: 服务器上的曲目表就是刚推上去的这份, 交给资料库记成
     /// 三方合并的基线。
     private func acknowledgeSavedPlaylist(_ record: CKRecord) {
-        guard record.recordType == RecordType.playlist,
-              let id = parseLocalID(from: record.recordID, recordType: RecordType.playlist) else { return }
-        library.markPlaylistSynced(id: id, songIDs: (record["songIDs"] as? [String]) ?? [])
+        acknowledgeSavedPlaylistRecord(record)
     }
 
     private func acknowledgeSavedSourceTombstone(_ record: CKRecord) {
@@ -4449,8 +4402,8 @@ extension CloudKitSyncService: CKSyncEngineDelegate {
             return
         }
 
-        let localIDs = (local["songIDs"] as? [String]) ?? []
-        let serverIDs = (server["songIDs"] as? [String]) ?? []
+        let localIDs = resolvedPlaylistSongIDs(from: local)
+        let serverIDs = resolvedPlaylistSongIDs(from: server)
         guard let localPayload = decodePlaylistPayload(local),
               let serverPayload = decodePlaylistPayload(server) else { return }
         let localWins = PlaylistReconciliationPolicy.winner(

@@ -2329,7 +2329,7 @@ struct PrimuseApp: App {
                         }
                         // 有要传的整库快照时当场要一段后台时间,撑过场景收尾和上传(DL6)。
                         LifecycleSnapshotUploadCoordinator.shared.sceneWillSettleInBackground(
-                            syncEnabled: iCloudSyncEnabled, isPlaybackActive: playerService.isPlaybackActive
+                            syncEnabled: iCloudSyncEnabled, isPlaybackActive: playerService.isPlaybackActive, hasPendingSmallState: musicLibrary.hasPendingPortableSnapshotChanges
                         )
                         BackgroundLibraryMaintenanceCoordinator.shared.scheduleSceneSettle {
                             musicLibrary.endSceneTransitionQuiescence()

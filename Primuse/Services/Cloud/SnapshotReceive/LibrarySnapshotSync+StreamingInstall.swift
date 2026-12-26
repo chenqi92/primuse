@@ -204,8 +204,14 @@ extension LibrarySnapshotSync {
                 localSourceData = nil
             }
             let keepsExistingSources = !fromCloud && payload.keepsExistingSources == true
-            guard let libraryGz = payload.libraryGz,
-                  let incomingRaw = Self.gunzipToMappedData(libraryGz, maxOutputBytes: Self.maxLibraryRawBytes) else {
+            let incomingRaw: Data
+            if let rawLibraryData = payload.rawLibraryData {
+                guard rawLibraryData.count <= Self.maxLibraryRawBytes else { return nil }
+                incomingRaw = rawLibraryData
+            } else if let libraryGz = payload.libraryGz,
+                      let decompressed = Self.gunzipToMappedData(libraryGz, maxOutputBytes: Self.maxLibraryRawBytes) {
+                incomingRaw = decompressed
+            } else {
                 return nil
             }
             let mergedSourcesData: Data?
@@ -254,8 +260,9 @@ extension LibrarySnapshotSync {
                 ownSourceIDs: ownSourceIDs
             )
 
-            var allIncomingIDs = Set<String>()
-            var keptIncomingIDs = Set<String>()
+            // 只跟踪与本机保留曲目相交的 ID,不再为整库建三份全量 Set<String>。
+            var preservedInIncoming = Set<String>()
+            var preservedKeptIncoming = Set<String>()
             var droppedIncoming = false
             var pages = incomingReader.pages(maximumCount: effectivePageSize)
             while true {
@@ -264,9 +271,10 @@ extension LibrarySnapshotSync {
                     guard let pageData = try pages.next() else { return .done }
                     let decoded = try decoder.decode([Song].self, from: pageData)
                     for song in decoded {
-                        allIncomingIDs.insert(song.id)
+                        let isPreserved = preservedIDs.contains(song.id)
+                        if isPreserved { preservedInIncoming.insert(song.id) }
                         if admittedSourceIDs.contains(song.sourceID) {
-                            keptIncomingIDs.insert(song.id)
+                            if isPreserved { preservedKeptIncoming.insert(song.id) }
                             matcher.note(song) { preservedIDs.contains($0) }
                         } else if !fromCloud, !keepsExistingSources, !excludedSourceIDs.contains(song.sourceID) {
                             return .rejected
@@ -285,13 +293,13 @@ extension LibrarySnapshotSync {
             }
 
             var hasRetainedToAppend = preservingSongs.contains {
-                !keptIncomingIDs.contains($0.id) && admittedSourceIDs.contains($0.sourceID)
+                !preservedKeptIncoming.contains($0.id) && admittedSourceIDs.contains($0.sourceID)
             }
             if matcher.awaitsFiles { for song in preservingSongs { matcher.match(own: song) } }
             if let catalogForPreserved {
                 for sourceID in preservingSourceIDs.sorted() {
                     try catalogForPreserved.forEachSongIdentity(.source(sourceID)) { _, songID, _ in
-                        if !keptIncomingIDs.contains(songID), admittedSourceIDs.contains(sourceID) {
+                        if !preservedKeptIncoming.contains(songID), admittedSourceIDs.contains(sourceID) {
                             hasRetainedToAppend = true
                         }
                         return !hasRetainedToAppend
@@ -316,7 +324,7 @@ extension LibrarySnapshotSync {
                 Self.mergingSnapshotHeadUserState(
                     local: existingHead,
                     into: &incomingHead,
-                    locallyRetainedSongIDs: preservedIDs.subtracting(allIncomingIDs).subtracting(replacedSongIDs.values)
+                    locallyRetainedSongIDs: preservedIDs.subtracting(preservedInIncoming).subtracting(replacedSongIDs.values)
                 )
             }
 
@@ -325,7 +333,9 @@ extension LibrarySnapshotSync {
                 // 小状态已经定了,前半、歌、后半一遍写成;不先攒一份歌再整份抄一遍。
                 let envelope = try Self.snapshotEnvelope(head: incomingHead, encoder: encoder)
                 let songOutput = LibraryCatalogExportOutput(head: envelope.prefix)
-                var appendedIDs = keptIncomingIDs
+                let replacementTargets = Set(replacedSongIDs.values)
+                var writtenReplacementTargets = Set<String>()
+                var appendedRetainedIDs = preservedKeptIncoming
                 var hasWrittenSong = false
                 var rewritePages = incomingReader.pages(maximumCount: effectivePageSize)
                 while true {
@@ -334,12 +344,17 @@ extension LibrarySnapshotSync {
                         let decoded = try decoder.decode([Song].self, from: pageData)
                         let kept = decoded.compactMap { song -> Song? in
                             guard admittedSourceIDs.contains(song.sourceID) else { return nil }
-                            guard let id = replacedSongIDs[song.id] else { return song }
-                            // 本机扫到的那一行随后接上;来的这份不再写一遍。
-                            guard !preservedIDs.contains(id), appendedIDs.insert(id).inserted else { return nil }
-                            var renamed = song
-                            renamed.id = id
-                            return renamed
+                            if let id = replacedSongIDs[song.id] {
+                                // 本机扫到的那一行随后接上;来的这份不再写一遍。
+                                guard !preservedIDs.contains(id), writtenReplacementTargets.insert(id).inserted else { return nil }
+                                var renamed = song
+                                renamed.id = id
+                                return renamed
+                            }
+                            if replacementTargets.contains(song.id) {
+                                guard writtenReplacementTargets.insert(song.id).inserted else { return nil }
+                            }
+                            return song
                         }
                         try Self.appendEncodedSongPage(
                             kept,
@@ -358,7 +373,7 @@ extension LibrarySnapshotSync {
                         let end = min(preservingSongs.count, start + effectivePageSize)
                         try autoreleasepool {
                             let retainedSlice = preservingSongs[start..<end].filter {
-                                admittedSourceIDs.contains($0.sourceID) && appendedIDs.insert($0.id).inserted
+                                admittedSourceIDs.contains($0.sourceID) && appendedRetainedIDs.insert($0.id).inserted
                             }
                             try Self.appendEncodedSongPage(
                                 retainedSlice,
@@ -374,7 +389,7 @@ extension LibrarySnapshotSync {
                     for sourceID in preservingSourceIDs.sorted() where admittedSourceIDs.contains(sourceID) {
                         try catalogForPreserved.forEachSongBatchInSource(sourceID, batchSize: effectivePageSize) { batch in
                             try autoreleasepool {
-                                let retainedBatch = batch.filter { appendedIDs.insert($0.id).inserted }
+                                let retainedBatch = batch.filter { appendedRetainedIDs.insert($0.id).inserted }
                                 try Self.appendEncodedSongPage(
                                     retainedBatch,
                                     to: songOutput,

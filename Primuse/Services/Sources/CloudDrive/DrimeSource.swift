@@ -13,10 +13,11 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
 
     let helper: CloudDriveHelper
     private let session: URLSession
+    let mediaSession: URLSession?
     private let tokenProvider: (@Sendable () async throws -> String)?
     let parentLookup: ParentLookup?
     var entriesByID = DrimeEntryCache()
-    private var sidecarContextsBySourceID: [String: SidecarContext] = [:]
+    private var sidecarContextsBySourceID = CloudDriveBoundedCache<String, SidecarContext>(capacity: 512)
     private var validatedToken: String?
     private var accountID: String?
 
@@ -26,11 +27,13 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
     }
 
     init(sourceID: String, session: URLSession = .shared,
+         mediaSession: URLSession? = nil,
          parentLookup: ParentLookup? = nil,
          tokenProvider: (@Sendable () async throws -> String)? = nil) {
         self.sourceID = sourceID
         self.helper = CloudDriveHelper(sourceID: sourceID)
         self.session = session
+        self.mediaSession = mediaSession
         self.parentLookup = parentLookup
         self.tokenProvider = tokenProvider
     }
@@ -85,17 +88,7 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
     }
 
     func localURL(for path: String) async throws -> URL {
-        if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
-        let token = try await accessToken()
-        let url = try await mediaURL(for: path, token: token)
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 300
-        do {
-            return try await helper.downloadToCache(request: request, for: path)
-        } catch {
-            throw Self.remapTransportError(error, permission: .fileRead)
-        }
+        try await downloadLocalURLWithStaleURLRetry(for: path)
     }
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
@@ -447,18 +440,7 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
     }
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
-        let token = try await accessToken()
-        let url = try await mediaURL(for: path, token: token)
-        do {
-            return try await helper.rangeRequest(
-                url: url,
-                offset: offset,
-                length: length,
-                accessToken: token
-            )
-        } catch {
-            throw Self.remapTransportError(error, permission: .fileRead)
-        }
+        try await fetchRangeWithStaleURLRetry(path: path, offset: offset, length: length)
     }
 
     func displayName(for path: String) async throws -> String? {
@@ -855,7 +837,7 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
         )
     }
 
-    private func accessToken() async throws -> String {
+    func accessToken() async throws -> String {
         if let tokenProvider { return try await tokenProvider() }
         let tokens = try await helper.tokenManager.sharedTokens()
         let token = tokens.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -882,7 +864,7 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
         }
     }
 
-    private func resolvedFileEntry(for path: String, token: String) async throws -> DrimeFileEntry {
+    func resolvedFileEntry(for path: String, token: String) async throws -> DrimeFileEntry {
         if DrimeAPIProtocol.normalizedEntryID(path) != nil {
             return try await fileEntry(for: path, token: token)
         }
@@ -893,14 +875,6 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
             throw CloudDriveError.fileNotFound(path)
         }
         return entry
-    }
-
-    private func mediaURL(for path: String, token: String) async throws -> URL {
-        let entry = try await resolvedFileEntry(for: path, token: token)
-        guard let url = DrimeAPIProtocol.mediaURL(reference: entry.url) else {
-            throw CloudDriveError.fileNotFound(path)
-        }
-        return url
     }
 
     private nonisolated static func appendFormField(
@@ -968,7 +942,7 @@ actor DrimeSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayName
         }
     }
 
-    private nonisolated static func remapTransportError(
+    nonisolated static func remapTransportError(
         _ error: Error,
         permission: CloudDrivePermission
     ) -> Error {

@@ -4,7 +4,7 @@ import PrimuseKit
 // MARK: - Navidrome 管理员(#148)
 
 extension SubsonicSource {
-    /// 先用缓存的会话,令牌过期(401)就重新登录一次再做。
+    /// 先用缓存的会话,令牌过期(401)就重新登录一次再做;并发冷启动时合并成同一次 `/auth/login`。
     func withNavidromeAdmin<T>(
         _ body: (inout NavidromeAdmin.Session, URL, NavidromeAdmin.RequestDataLoader) async throws -> T
     ) async throws -> T {
@@ -19,19 +19,47 @@ extension SubsonicSource {
             if attempt == 0, let cached = navidromeAdminSession {
                 current = cached
             } else {
-                current = try await NavidromeAdmin.login(
-                    baseURL: baseURL, username: username, password: secret, load: load
-                )
+                current = try await deduplicatedNavidromeAdminLogin(load: load)
             }
+            let usedToken = current.token
             do {
                 let result = try await body(&current, baseURL, load)
                 navidromeAdminSession = current
                 return result
             } catch NavidromeAdmin.Failure.authenticationFailed where attempt == 0 && hadCachedSession {
-                navidromeAdminSession = nil
+                if navidromeAdminSession?.token == usedToken {
+                    navidromeAdminSession = nil
+                }
             }
         }
         throw NavidromeAdmin.Failure.authenticationFailed
+    }
+
+    private func deduplicatedNavidromeAdminLogin(
+        load: @escaping NavidromeAdmin.RequestDataLoader
+    ) async throws -> NavidromeAdmin.Session {
+        if let existing = navidromeAdminLoginTask {
+            return try await existing.value
+        }
+        let baseURL = self.baseURL
+        let username = self.username
+        let secret = self.secret
+        let task = Task {
+            try await NavidromeAdmin.login(
+                baseURL: baseURL, username: username, password: secret, load: load
+            )
+        }
+        navidromeAdminLoginTask = task
+        defer {
+            if navidromeAdminLoginTask == task {
+                navidromeAdminLoginTask = nil
+            }
+        }
+        let session = try await task.value
+        if navidromeAdminLoginTask == task {
+            navidromeAdminSession = session
+        }
+        return session
     }
 }
 

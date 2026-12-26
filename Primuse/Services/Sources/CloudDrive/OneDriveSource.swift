@@ -725,9 +725,12 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
         }
 
         // Wrap the content PUT so a server-side early token revocation (401)
-        // triggers one force-refresh + retry of the mutation.
+        // triggers one force-refresh + retry of the mutation. Re-read the latest
+        // stored token first because the metadata/listing step above may have
+        // already refreshed an expired access token.
+        let uploadToken = try await getToken()
         let (sidecarID, remoteSize): (String, Int64) = try await helper.withTokenRetry(
-            initialToken: token,
+            initialToken: uploadToken,
             refresh: refreshToken
         ) { @Sendable tok in
             let uploadURL: URL

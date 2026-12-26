@@ -330,6 +330,7 @@ static bool av3a_parse_aasf_header(const uint8_t *data, size_t size, AV3AFrameHe
             out_hdr->object_count = (int32_t)av3a_br_read(&br, 7) + 1;
             int obj_br_idx = (int)av3a_br_read(&br, 4);
             out_hdr->obj_bitrate_per_ch_bps = av3a_table_obj_bitrate_bps(obj_br_idx);
+            if (out_hdr->obj_bitrate_per_ch_bps <= 0) return false;
             out_hdr->total_bitrate_bps = out_hdr->obj_bitrate_per_ch_bps * (int64_t)out_hdr->object_count;
         } else if (out_hdr->sound_bed_type == 1) {
             out_hdr->channel_number_index = (int)av3a_br_read(&br, 7);
@@ -338,6 +339,7 @@ static bool av3a_parse_aasf_header(const uint8_t *data, size_t size, AV3AFrameHe
             int obj_br_idx = (int)av3a_br_read(&br, 4);
             out_hdr->bed_bitrate_bps = av3a_table_bed_bitrate_bps(out_hdr->channel_number_index, bed_br_idx);
             out_hdr->obj_bitrate_per_ch_bps = av3a_table_obj_bitrate_bps(obj_br_idx);
+            if (out_hdr->bed_bitrate_bps <= 0 || out_hdr->obj_bitrate_per_ch_bps <= 0) return false;
             out_hdr->total_bitrate_bps =
                 out_hdr->bed_bitrate_bps + out_hdr->obj_bitrate_per_ch_bps * (int64_t)out_hdr->object_count;
         } else {
@@ -352,14 +354,17 @@ static bool av3a_parse_aasf_header(const uint8_t *data, size_t size, AV3AFrameHe
     out_hdr->sample_rate_idx = (int)av3a_br_read(&br, 4);
     if (out_hdr->sample_rate_idx < 0 || out_hdr->sample_rate_idx >= 16) return false;
     out_hdr->sample_rate = g_av3a_sample_rates[out_hdr->sample_rate_idx];
+    if (out_hdr->sample_rate <= 0) return false;
 
     if (out_hdr->coding_profile != 1) {
         int br_idx = (int)av3a_br_read(&br, 4);
         if (out_hdr->coding_profile == 0) {
             out_hdr->bed_bitrate_bps = av3a_table_bed_bitrate_bps(out_hdr->channel_number_index, br_idx);
+            if (out_hdr->bed_bitrate_bps <= 0) return false;
             out_hdr->total_bitrate_bps = out_hdr->bed_bitrate_bps;
         } else if (out_hdr->coding_profile == 2) {
             out_hdr->total_bitrate_bps = av3a_table_hoa_bitrate_bps(out_hdr->hoa_order, br_idx);
+            if (out_hdr->total_bitrate_bps <= 0) return false;
         }
     }
     av3a_br_align_byte(&br);
@@ -369,6 +374,20 @@ static bool av3a_parse_aasf_header(const uint8_t *data, size_t size, AV3AFrameHe
     size_t consumed = (hdr_size_field >= parsed_bytes && hdr_size_field <= size) ? (size_t)hdr_size_field : parsed_bytes;
     if (!av3a_finalize_frame_header(out_hdr, 0)) return false;
     if (out_consumed_bytes) *out_consumed_bytes = consumed;
+    return true;
+}
+
+bool ve_av3a_probe_aasf(const uint8_t *data, size_t size, VEAV3AFrameInfo *info) {
+    AV3AFrameHeader h;
+    size_t consumed = 0;
+    if (!info || !av3a_parse_aasf_header(data, size, &h, &consumed)) return false;
+    *info = (VEAV3AFrameInfo){
+        .sample_rate = h.sample_rate, .bit_depth = h.bit_depth, .channel_count = h.output_channels,
+        .channel_number_index = h.channel_number_index, .bed_channels = h.bed_channels,
+        .object_count = h.object_count, .hoa_order = h.hoa_order,
+        .bitrate_kbps = (int32_t)(h.total_bitrate_bps / 1000),
+        .header_bytes = consumed, .frame_bytes = h.total_frame_bytes
+    };
     return true;
 }
 

@@ -11,6 +11,7 @@ import PrimuseKit
 enum OpenListSessionStore {
     private final class State: @unchecked Sendable {
         let lock = NSLock()
+        let folderPasswordLock = NSLock()
         var oneTimeCodes: [String: (code: String, expiresAt: Date)] = [:]
         var sourcesNeedingCode: Set<String> = []
         var folderPasswords: [String: [String: String]] = [:]
@@ -104,41 +105,47 @@ enum OpenListSessionStore {
     }
 
     /// 存下用户为某个文件夹输入的密码。空串表示删掉这一级的密码。
+    /// 整个「读缓存/钥匙串 → 修改 → 写钥匙串 → 更新缓存」在 `folderPasswordLock` 内串行执行,
+    /// 避免同一源下两个文件夹同时保存密码时互相覆盖。
     @discardableResult
     static func saveFolderPassword(_ password: String, for path: String, sourceID: String) -> Bool {
         guard let key = OpenListAPIProtocol.normalizedPath(path) else { return false }
-        var passwords = folderPasswords(sourceID: sourceID)
-        if password.isEmpty { passwords.removeValue(forKey: key) } else { passwords[key] = password }
-        let account = folderPasswordAccount(sourceID: sourceID)
-        let saved: Bool
-        if passwords.isEmpty {
-            saved = KeychainService.deletePassword(for: account)
-        } else {
-            guard let data = try? JSONEncoder().encode(passwords), let text = String(data: data, encoding: .utf8) else {
-                return false
+        return state.folderPasswordLock.withLock {
+            var passwords = loadFolderPasswordsLocked(sourceID: sourceID)
+            if password.isEmpty { passwords.removeValue(forKey: key) } else { passwords[key] = password }
+            let account = folderPasswordAccount(sourceID: sourceID)
+            let saved: Bool
+            if passwords.isEmpty {
+                saved = KeychainService.deletePassword(for: account)
+            } else {
+                guard let data = try? JSONEncoder().encode(passwords), let text = String(data: data, encoding: .utf8) else {
+                    return false
+                }
+                saved = KeychainService.setPassword(text, for: account)
             }
-            saved = KeychainService.setPassword(text, for: account)
+            guard saved else { return false }
+            state.lock.withLock { state.folderPasswords[sourceID] = passwords }
+            return true
         }
-        guard saved else { return false }
-        state.lock.lock()
-        state.folderPasswords[sourceID] = passwords
-        state.lock.unlock()
-        return true
     }
 
     private static func folderPasswords(sourceID: String) -> [String: String] {
-        state.lock.lock()
-        if let cached = state.folderPasswords[sourceID] {
-            state.lock.unlock()
+        if let cached = state.lock.withLock({ state.folderPasswords[sourceID] }) {
             return cached
         }
-        state.lock.unlock()
+        return state.folderPasswordLock.withLock {
+            loadFolderPasswordsLocked(sourceID: sourceID)
+        }
+    }
+
+    private static func loadFolderPasswordsLocked(sourceID: String) -> [String: String] {
+        if let cached = state.lock.withLock({ state.folderPasswords[sourceID] }) {
+            return cached
+        }
         let decoded = KeychainService.getPassword(for: folderPasswordAccount(sourceID: sourceID))
             .flatMap { $0.data(using: .utf8) }
             .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-        state.lock.lock()
-        state.folderPasswords[sourceID] = decoded
-        state.lock.unlock()
+        state.lock.withLock { state.folderPasswords[sourceID] = decoded }
         return decoded
     }
 
@@ -147,13 +154,15 @@ enum OpenListSessionStore {
     /// 源被彻底删除时清掉它在本机留下的令牌与文件夹密码。
     @discardableResult
     static func deleteAll(sourceID: String) -> Bool {
-        state.lock.lock()
-        state.oneTimeCodes.removeValue(forKey: sourceID)
-        state.sourcesNeedingCode.remove(sourceID)
-        state.folderPasswords.removeValue(forKey: sourceID)
-        state.lock.unlock()
-        let tokenDeleted = KeychainService.deletePassword(for: tokenAccount(sourceID: sourceID))
-        let passwordsDeleted = KeychainService.deletePassword(for: folderPasswordAccount(sourceID: sourceID))
-        return tokenDeleted && passwordsDeleted
+        state.folderPasswordLock.withLock {
+            state.lock.withLock {
+                state.oneTimeCodes.removeValue(forKey: sourceID)
+                state.sourcesNeedingCode.remove(sourceID)
+                state.folderPasswords.removeValue(forKey: sourceID)
+            }
+            let tokenDeleted = KeychainService.deletePassword(for: tokenAccount(sourceID: sourceID))
+            let passwordsDeleted = KeychainService.deletePassword(for: folderPasswordAccount(sourceID: sourceID))
+            return tokenDeleted && passwordsDeleted
+        }
     }
 }

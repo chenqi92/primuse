@@ -680,16 +680,17 @@ extension LibrarySnapshotSync {
                     plog("TV snapshot download: sources missing from snapshot record")
                     return .unavailable(.unusable)
                 }
-                guard let libraryGz = Self.gzip(rawLibrary),
-                      let sourcesGz = Self.gzip(sourceData) else {
-                    plog("TV snapshot download: gzip failed")
+                guard let sourcesGz = Self.gzip(sourceData) else {
+                    plog("TV snapshot download: sources gzip failed")
                     return .unavailable(.unusable)
                 }
                 let credentialSnapshot = await downloadCredentialSnapshot()
                 let latest = try await database.record(for: recordID)
                 guard latest.recordChangeTag == record.recordChangeTag else { continue }
-                var payload = LANSyncPayload(libraryGz: libraryGz, sourcesGz: sourcesGz,
-                                             credentials: credentialSnapshot?.bundle)
+                // `rawLibrary` 已经是文件映射承载的解压字节,直接交给流式安装,不再在内存里压缩成 libraryGz 又立刻解压。
+                var payload = LANSyncPayload(libraryGz: nil, sourcesGz: sourcesGz,
+                                             credentials: credentialSnapshot?.bundle,
+                                             rawLibraryData: rawLibrary)
                 payload.cloudCredentialsChangeTag = credentialSnapshot?.changeTag
                 payload.cloudCredentialsModifiedAt = credentialSnapshot?.modifiedAt
                 if let gz = record["radioStationsGz"] as? Data {

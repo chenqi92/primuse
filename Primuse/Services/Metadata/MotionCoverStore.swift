@@ -265,6 +265,17 @@ extension MotionCoverStore {
         return used.filter { !isVideoInCloud($0) && uploadableVideoURL(contentID: $0) != nil }.sorted()
     }
 
+    /// 已有本地文件、且记账认为云端存在的同步视频，用于跨设备删除后的定期复核与自愈。
+    func uploadedVideosReferenced(by owners: [MotionCoverOwner]) -> [String] {
+        let used = Set(owners.compactMap { index.asset(for: $0)?.contentID })
+        return used.filter { isVideoInCloud($0) && uploadableVideoURL(contentID: $0) != nil }.sorted()
+    }
+
+    /// 任意本地或远端同步绑定仍在引用该视频内容哈希。
+    func isContentReferenced(_ contentID: String) -> Bool {
+        MotionCoverAsset.isValidContentID(contentID) && index.referencedContentIDs.contains(contentID)
+    }
+
     /// 上传用的本机文件。按内容哈希命名，上传期间不会被改写；没有设置在用的不传。
     func uploadableVideoURL(contentID: String) -> URL? {
         guard MotionCoverAsset.isValidContentID(contentID),

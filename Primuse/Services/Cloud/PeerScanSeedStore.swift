@@ -34,10 +34,8 @@ actor PeerScanSeedStore {
         var peerDeviceCount: Int = 0
     }
 
-    /// 别的设备快照里这里用得到的两样。其余字段(歌单、封面图片等)解码时跳过。
-    private struct PeerSnapshotPayload: Decodable {
-        // crash-pattern: allow library-array-property 单台对端设备快照解码的瞬时局部载荷(最大 64MB,按源拆写落盘后即释放)
-        var songs: [Song]?
+    /// 别的设备快照里只需先读出的封面哈希表。歌曲数组逐页流式解码，不整库物化 `[Song]`。
+    private struct PeerSnapshotHeadPayload: Decodable {
         // crash-pattern: allow song-id-collection-property 单台对端设备快照中按封面哈希分组的瞬时局部字典,写盘后即释放
         var coverContentSongIDs: [String: [String]]?
     }
@@ -201,11 +199,12 @@ actor PeerScanSeedStore {
                 plog("🧩 peer seeds: device \(entry.deviceID.prefix(8))… fetch failed — \(error.localizedDescription)")
                 continue
             }
-            let written = installDevice(
+            let written = Self.installDevice(
                 entry,
                 libraryData: data,
                 scope: scope,
-                previous: state.devices[entry.deviceID]
+                previous: state.devices[entry.deviceID],
+                in: directory
             )
             guard let written else { continue }
             updatedSourceIDs.formUnion(written.sourceIDs)
@@ -217,51 +216,158 @@ actor PeerScanSeedStore {
         return RefreshResult(updatedSourceIDs: updatedSourceIDs, peerDeviceCount: manifest.count)
     }
 
-    /// 解出一台设备的歌曲行,按源写进本机。快照最大 64MB,解码只建歌曲和封面表两样。
-    private func installDevice(
+    /// 逐页解出一台设备的歌曲行,按源分批流式写盘。不整库物化 `[Song]`,也不在内存里攒整库 `[String: [PeerScanSeed]]`。
+    private nonisolated static func installDevice(
         _ entry: LibrarySnapshotDeviceEntry,
         libraryData: Data,
         scope: PeerScanSeedScope,
-        previous: DeviceState?
+        previous: DeviceState?,
+        in directory: URL,
+        pageSize: Int = 1_000
     ) -> DeviceState? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let payload = try? decoder.decode(PeerSnapshotPayload.self, from: libraryData) else {
+        guard let reader = try? TopLevelJSONArrayReader(data: libraryData, key: "songs"),
+              let head = try? decoder.decode(PeerSnapshotHeadPayload.self, from: reader.objectWithEmptyArray()) else {
             plog("🧩 peer seeds: device \(entry.deviceID.prefix(8))… snapshot does not decode")
             return nil
         }
-        let coverKeys = PeerScanSeedPolicy.coverContentKeys(bySongIDFrom: payload.coverContentSongIDs)
-        var bySource: [String: [PeerScanSeed]] = [:]
-        var usable = 0
-        for song in payload.songs ?? [] where !scope.excluded.contains(song.sourceID) {
-            guard PeerScanSeedPolicy.isUsableSeed(song) else { continue }
-            bySource[song.sourceID, default: []].append(
-                PeerScanSeed(song: song, coverContentKey: coverKeys[song.id])
-            )
-            usable += 1
-        }
-
+        let coverKeys = PeerScanSeedPolicy.coverContentKeys(bySongIDFrom: head.coverContentSongIDs)
         let deviceDirectory = Self.deviceDirectory(entry.deviceID, in: directory)
-        try? FileManager.default.createDirectory(at: deviceDirectory, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: deviceDirectory, withIntermediateDirectories: true)
+
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
+        let runToken = UUID().uuidString
+        var stagedFiles: [String: URL] = [:]
+        var failedSources: Set<String> = []
+        var totalRows = 0
+        var usable = 0
+        let effectivePageSize = max(1, pageSize)
+
+        defer {
+            for url in stagedFiles.values { try? fm.removeItem(at: url) }
+        }
+
+        var pages = reader.pages(maximumCount: effectivePageSize)
+        var decodeFailed = false
+        while true {
+            let pageResult: (rows: Int, usable: Int, bySource: [String: [PeerScanSeed]])? = autoreleasepool {
+                do {
+                    guard let pageData = try pages.next() else { return nil }
+                    let pageSongs = try decoder.decode([Song].self, from: pageData)
+                    var pageBySource: [String: [PeerScanSeed]] = [:]
+                    var pageUsable = 0
+                    for song in pageSongs where !scope.excluded.contains(song.sourceID) {
+                        guard PeerScanSeedPolicy.isUsableSeed(song) else { continue }
+                        pageBySource[song.sourceID, default: []].append(
+                            PeerScanSeed(song: song, coverContentKey: coverKeys[song.id])
+                        )
+                        pageUsable += 1
+                    }
+                    return (pageSongs.count, pageUsable, pageBySource)
+                } catch {
+                    decodeFailed = true
+                    return nil
+                }
+            }
+            guard let pageResult else { break }
+            totalRows += pageResult.rows
+            usable += pageResult.usable
+            for (sourceID, seeds) in pageResult.bySource {
+                guard !seeds.isEmpty, !failedSources.contains(sourceID) else { continue }
+                guard let encoded = try? encoder.encode(seeds), encoded.count >= 2 else {
+                    failedSources.insert(sourceID)
+                    continue
+                }
+                let inner = encoded.dropFirst().dropLast()
+                guard !inner.isEmpty else { continue }
+                do {
+                    if let existingURL = stagedFiles[sourceID] {
+                        let handle = try FileHandle(forWritingTo: existingURL)
+                        defer { try? handle.close() }
+                        _ = try handle.seekToEnd()
+                        try handle.write(contentsOf: Data([UInt8(ascii: ",")]))
+                        try handle.write(contentsOf: inner)
+                    } else {
+                        let stageURL = deviceDirectory.appendingPathComponent(
+                            ".stage-\(runToken)-\(CacheFileNamePolicy.make(path: "source:" + sourceID, preferredExtension: "json"))"
+                        )
+                        var initial = Data([UInt8(ascii: "[")])
+                        initial.append(contentsOf: inner)
+                        try initial.write(to: stageURL, options: .atomic)
+                        stagedFiles[sourceID] = stageURL
+                    }
+                } catch {
+                    failedSources.insert(sourceID)
+                    if let url = stagedFiles.removeValue(forKey: sourceID) { try? fm.removeItem(at: url) }
+                }
+            }
+        }
+        guard !decodeFailed else {
+            plog("🧩 peer seeds: device \(entry.deviceID.prefix(8))… snapshot does not decode")
+            return nil
+        }
+
         var written: [String] = []
-        for (sourceID, seeds) in bySource {
-            let url = Self.sourceFileURL(sourceID, in: deviceDirectory)
-            guard let data = try? encoder.encode(seeds),
-                  (try? data.write(to: url, options: .atomic)) != nil else { continue }
-            written.append(sourceID)
+        var writtenSet: Set<String> = []
+        for (sourceID, stageURL) in stagedFiles where !failedSources.contains(sourceID) {
+            do {
+                let handle = try FileHandle(forWritingTo: stageURL)
+                _ = try handle.seekToEnd()
+                try handle.write(contentsOf: Data([UInt8(ascii: "]")]))
+                try handle.close()
+                let destination = Self.sourceFileURL(sourceID, in: deviceDirectory)
+                if fm.fileExists(atPath: destination.path) {
+                    _ = try fm.replaceItemAt(destination, withItemAt: stageURL)
+                } else {
+                    try fm.moveItem(at: stageURL, to: destination)
+                }
+                stagedFiles.removeValue(forKey: sourceID)
+                written.append(sourceID)
+                writtenSet.insert(sourceID)
+            } catch {
+                continue
+            }
         }
-        for sourceID in previous?.sourceIDs ?? [] where bySource[sourceID] == nil {
-            try? FileManager.default.removeItem(at: Self.sourceFileURL(sourceID, in: deviceDirectory))
+        for sourceID in previous?.sourceIDs ?? [] where !writtenSet.contains(sourceID) {
+            try? fm.removeItem(at: Self.sourceFileURL(sourceID, in: deviceDirectory))
         }
-        plog("🧩 peer seeds: device \(entry.deviceName) rows=\(payload.songs?.count ?? 0) usable=\(usable) sources=\(written.count) coverKeys=\(coverKeys.count)")
+        plog("🧩 peer seeds: device \(entry.deviceName) rows=\(totalRows) usable=\(usable) sources=\(written.count) coverKeys=\(coverKeys.count)")
         return DeviceState(
             modifiedAt: entry.modifiedAt,
             deviceName: entry.deviceName,
             sourceIDs: written.sorted(),
             excludedSourceIDs: scope.excluded.sorted()
         )
+    }
+
+    func installDeviceForTesting(
+        _ entry: LibrarySnapshotDeviceEntry,
+        libraryData: Data,
+        scope: PeerScanSeedScope,
+        previousSourceIDs: [String] = [],
+        pageSize: Int = 1_000
+    ) -> [String]? {
+        let previous = previousSourceIDs.isEmpty ? nil : DeviceState(
+            modifiedAt: entry.modifiedAt,
+            deviceName: entry.deviceName,
+            sourceIDs: previousSourceIDs,
+            excludedSourceIDs: nil
+        )
+        guard let state = Self.installDevice(
+            entry,
+            libraryData: libraryData,
+            scope: scope,
+            previous: previous,
+            in: directory,
+            pageSize: pageSize
+        ) else { return nil }
+        var persisted = loadState()
+        persisted.devices[entry.deviceID] = state
+        saveState(persisted)
+        return state.sourceIDs
     }
 
     private func removeDevice(_ deviceID: String) {

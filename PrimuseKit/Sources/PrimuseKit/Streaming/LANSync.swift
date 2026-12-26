@@ -168,11 +168,20 @@ public struct LANSyncPayload: Codable, Sendable {
     /// 扫码直传随音乐源一起带的设置,只发给二维码声明能收设置的 Apple TV
     /// (`LANPairLink.supportsSettingsTransfer`);CloudKit 快照不带。旧版 TV 解码时忽略这个键。
     public var settings: LANSettingsBundle?
+    /// 进程内直传的已解压曲库快照(通常由文件映射承载):CloudKit 下载到 Apple TV 后直接交给流式安装,
+    /// 免去在内存里再压一次 gzip 又立刻解压。不参与 JSON 编解码,局域网协议保持不变。
+    public var rawLibraryData: Data?
+
+    private enum CodingKeys: String, CodingKey {
+        case version, libraryGz, sourcesGz, radioStationsGz, lyricsGz, credentials
+        case cloudChangeTag, cloudModifiedAt, cloudCredentialsChangeTag, cloudCredentialsModifiedAt
+        case keepsExistingSources, settings
+    }
 
     public init(version: Int = 2, libraryGz: Data? = nil, sourcesGz: Data? = nil,
                 radioStationsGz: Data? = nil, lyricsGz: Data? = nil,
                 credentials: CredentialBundle? = nil, settings: LANSettingsBundle? = nil,
-                keepsExistingSources: Bool? = nil) {
+                keepsExistingSources: Bool? = nil, rawLibraryData: Data? = nil) {
         self.version = version
         self.libraryGz = libraryGz
         self.sourcesGz = sourcesGz
@@ -181,6 +190,7 @@ public struct LANSyncPayload: Codable, Sendable {
         self.credentials = credentials
         self.settings = settings
         self.keepsExistingSources = keepsExistingSources
+        self.rawLibraryData = rawLibraryData
     }
 
     public func jsonData() throws -> Data { try JSONEncoder().encode(self) }

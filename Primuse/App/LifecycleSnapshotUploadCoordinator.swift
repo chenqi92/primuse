@@ -177,7 +177,9 @@ extension LifecycleSnapshotUploadCoordinator {
         scheduledTask = Task(priority: .utility) { [weak self] in
             let answer = await outlook(trigger == "background")
             guard let self, !Task.isCancelled, self.scheduleGeneration == generation else { return }
-            let feasible = trigger != "background" || answer.isBackgroundGrantFeasible
+            let feasible = trigger != "background"
+                || answer.isBackgroundGrantFeasible
+                || (hasPendingSmallState && answer.allowsBackgroundGrantForPendingSmallState)
             guard feasible, hasPendingSmallState || answer.isOwed else {
                 await noteSkipped(trigger)
                 self.scheduledRunDidFinish(generation)
@@ -251,7 +253,11 @@ extension LifecycleSnapshotUploadCoordinator {
     /// `.background` 当场(场景收尾之前):有要传的、也不在放歌(放歌时进程本来就醒着,收尾也不排上传)才拿着后台时间。
     /// 以前没有这一步:不放歌、后台也没别的活时进程在 `.background` 之后约 1.5 秒就挂起,连 2 秒后的场景收尾都等不到。
     /// DL9:有没有要传的在主线程外算;算的这一会儿先拿着后台时间(免得没算完进程就被挂起),算出不传就当场还回去。
-    func sceneWillSettleInBackground(syncEnabled: Bool, isPlaybackActive: Bool) {
+    func sceneWillSettleInBackground(
+        syncEnabled: Bool,
+        isPlaybackActive: Bool,
+        hasPendingSmallState: Bool = false
+    ) {
         settleWatch?.cancel()
         settleWatch = nil
         endBackgroundTime()
@@ -265,7 +271,9 @@ extension LifecycleSnapshotUploadCoordinator {
             let answer = await outlook(true)
             // 收尾已经排上(它接着拿这段时间)、回到前台或者时间到期(都已经还了):这里不再管。
             guard let self, !Task.isCancelled else { return }
-            guard answer.isOwed, answer.isBackgroundGrantFeasible else {
+            let shouldHold = answer.isBackgroundGrantFeasible
+                || (hasPendingSmallState && answer.allowsBackgroundGrantForPendingSmallState)
+            guard shouldHold else {
                 self.endBackgroundTime()
                 return
             }

@@ -351,18 +351,36 @@ final class MacCredentialKeychain: @unchecked Sendable {
 
     func delete(_ query: Query) -> OSStatus {
         guard query[kSecAttrAccount as String] is String else { return errSecParam }
+        let protectedStatus = perform(.delete, protected(query)).0
         if Self.modernMigration || query[kSecAttrSynchronizable as String] as? Bool == true {
-            return perform(.delete, protected(query)).0
+            return protectedStatus
         }
-        return withLegacyAccess {
+        let legacyStatus = withLegacyAccess {
             guard let old = legacyIdentity(query) else { return (errSecNotAvailable, nil) }
-            let legacyStatus = perform(.delete, old).0
-            guard legacyStatus == errSecSuccess || legacyStatus == errSecItemNotFound else { return (legacyStatus, nil) }
-            let status = perform(.delete, protected(query)).0
-            if status == errSecSuccess || status == errSecItemNotFound, let retired = retirementKey(query) { defaults.removeObject(forKey: retired) }
-            if isLocal(query), status == errSecMissingEntitlement { return (legacyStatus, nil) }
-            return (status, nil)
+            return perform(.delete, old)
         }.0
+        if isLocal(query), protectedStatus == errSecMissingEntitlement {
+            return legacyStatus
+        }
+        guard protectedStatus == errSecSuccess || protectedStatus == errSecItemNotFound else {
+            return protectedStatus
+        }
+        if legacyStatus == errSecSuccess || legacyStatus == errSecItemNotFound {
+            if let retired = retirementKey(query) { defaults.removeObject(forKey: retired) }
+            return (protectedStatus == errSecSuccess || legacyStatus == errSecSuccess)
+                ? errSecSuccess
+                : errSecItemNotFound
+        }
+        // Modern Data Protection / iCloud Keychain deletion already succeeded.
+        // If the legacy login keychain is locked or unavailable, retire the identity
+        // so the unreachable legacy item cannot shadow or resurrect later.
+        if let retired = retirementKey(query) { defaults.set(true, forKey: retired) }
+        switch legacyStatus {
+        case errSecInteractionNotAllowed, errSecNotAvailable, errSecAuthFailed, errSecUserCanceled:
+            return protectedStatus
+        default:
+            return legacyStatus
+        }
     }
 }
 #endif

@@ -50,14 +50,16 @@ extension SubsonicSource: IncrementalSongCatalogConnector, AlbumLedgerSignatureP
         }.value
         let targets = hinted.union(missingAlbums.values)
         var result: LedgerDelta?
-        // 更新日期是文件时间，旧文件新入库可能不在变化窗口内。没有线索或总数不能校验时必须比对专辑。
+        // 更新日期是文件时间，旧文件新入库可能不在变化窗口内。没有线索或总数不能校验时必须比对专辑；
+        // 同一轮里既有修改/新增线索又有删除时，总数净变化可能互相抵消（净变 0），也退回全专辑签名比对。
         if base.countComparable, let serverCount, libraryScope?.soleLibraryID != nil,
            excludedLibraryIDs.isEmpty, !targets.isEmpty, targets.count <= Self.maxDeltaAlbums {
             let candidate = try await ledgerDelta(
                 ledger: ledger, base: base, affected: targets.sorted(), missing: missing,
                 listing: nil, progress: progress
             )
-            if candidate.outcome.songCount == serverCount {
+            let mixedAddAndDelete = !hinted.isEmpty && !candidate.outcome.removedSongIDs.isEmpty
+            if candidate.outcome.songCount == serverCount, !mixedAddAndDelete {
                 result = candidate
             }
         }

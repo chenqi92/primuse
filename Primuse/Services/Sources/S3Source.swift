@@ -100,6 +100,11 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
         self.cacheDirectory = cacheDir
     }
 
+    deinit {
+        _directorySession?.invalidateAndCancel()
+        _rangeSession?.invalidateAndCancel()
+    }
+
     func connect() async throws {
         // Test connection by listing root
         _ = try await listFiles(at: "")
@@ -453,23 +458,7 @@ actor S3Source: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
     }
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
-        let localURL = try await localURL(for: path)
-        return AsyncThrowingStream { continuation in
-            Task {
-                do {
-                    let handle = try FileHandle(forReadingFrom: localURL)
-                    defer { try? handle.close() }
-                    while true {
-                        let data = try autoreleasepool { try handle.read(upToCount: 64 * 1024) } ?? Data()
-                        if data.isEmpty { break }
-                        continuation.yield(data)
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-        }
+        streamLocalFileChunks(at: try await localURL(for: path))
     }
 
     func scanAudioFiles(from path: String) async throws -> AsyncThrowingStream<RemoteFileItem, Error> {
