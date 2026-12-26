@@ -19,30 +19,77 @@ final class TVSiriVocabularyRefresher {
         let stationNames: [String]
     }
 
-    private struct Lists: Sendable {
+    private struct StandaloneShowInputs: Equatable {
+        let subscriptionIDs: [String]
+        let stationNames: [String]
+    }
+
+    struct Lists: Sendable {
         let books: [String]
         let shows: [String]
     }
 
+    typealias Publisher = @MainActor (_ shows: [String], _ books: [String]?) -> Void
+    typealias CatalogReader = @Sendable (
+        LibraryCatalogReader,
+        [String: SpokenWordBookProgressIndex.Progress],
+        [PodcastShow]
+    ) async -> Lists?
+
     /// 启动、就绪、回到前台挨得很近,等这一会儿合成一次读;也让开刚到前台最忙的那几秒。
-    private static let settleDelay: Duration = .seconds(3)
+    private nonisolated static let defaultSettleDelay: Duration = .seconds(3)
     private nonisolated static let titleLimit = 50
 
+    private let settleDelay: Duration
+    private let isAuthorized: @MainActor () -> Bool
+    private let catalogReaderProvider: @MainActor (TVStore) -> LibraryCatalogReader?
+    private let readCatalog: CatalogReader
+    private let publish: Publisher
+
     private var applied: Inputs?
+    private var appliedStandaloneShows: StandaloneShowInputs?
     private var pending: Inputs?
     private var task: Task<Void, Never>?
 
-    nonisolated init() {}
+    nonisolated init() {
+        self.settleDelay = Self.defaultSettleDelay
+        self.isAuthorized = { TVSiriAuthorizationRuntime.isAuthorized }
+        self.catalogReaderProvider = { $0.readableCatalogReader }
+        self.readCatalog = Self.read
+        self.publish = Self.defaultPublish
+    }
 
-    func refresh(store: TVStore) {
-        guard TVSiriAuthorizationRuntime.isAuthorized else { return }
+    init(
+        settleDelay: Duration = TVSiriVocabularyRefresher.defaultSettleDelay,
+        isAuthorized: @escaping @MainActor () -> Bool = { TVSiriAuthorizationRuntime.isAuthorized },
+        catalogReaderProvider: @escaping @MainActor (TVStore) -> LibraryCatalogReader? = { $0.readableCatalogReader },
+        readCatalog: @escaping CatalogReader = TVSiriVocabularyRefresher.read,
+        publish: @escaping Publisher = TVSiriVocabularyRefresher.defaultPublish
+    ) {
+        self.settleDelay = settleDelay
+        self.isAuthorized = isAuthorized
+        self.catalogReaderProvider = catalogReaderProvider
+        self.readCatalog = readCatalog
+        self.publish = publish
+    }
+
+    private nonisolated static func defaultPublish(shows: [String], books: [String]?) {
+        let vocabulary = INVocabulary.shared()
+        vocabulary.setVocabularyStrings(NSOrderedSet(array: shows), of: .mediaShowTitle)
+        if let books {
+            vocabulary.setVocabularyStrings(NSOrderedSet(array: books), of: .mediaAudiobookTitle)
+        }
+    }
+
+    func refresh(store: TVStore, subscriptions overrideSubscriptions: [PodcastShow]? = nil) {
+        guard isAuthorized() else { return }
         let library = store.library
         let progressStore = SpokenWordStore.shared
         let stations = SiriRadioStationCatalog.appShortcutStations(
             from: store.radioStations,
             enabledSourceIDs: Set(store.sourcesStore.sources.lazy.filter(\.isEnabled).map(\.id))
         ).map(\.name)
-        let subscriptions = PodcastStore.shared.shows
+        let subscriptions = overrideSubscriptions ?? PodcastStore.shared.shows
         let inputs = Inputs(
             spokenWordRevision: library.spokenWordContentRevision,
             localPodcastRevision: library.localPodcastContentRevision,
@@ -54,26 +101,47 @@ final class TVSiriVocabularyRefresher {
         task?.cancel()
         pending = inputs
         let progress = Self.progress(positions: progressStore.positions, finishedAt: progressStore.finishedAt)
+        let delay = settleDelay
         task = Task { [weak self] in
-            try? await Task.sleep(for: Self.settleDelay)
-            guard !Task.isCancelled else { return }
-            let started = ContinuousClock.now
-            let lists: Lists? = if let reader = store.readableCatalogReader {
-                await Self.read(reader: reader, progress: progress, subscriptions: subscriptions)
-            } else {
-                nil
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled, let self else { return }
-            self.task = nil
-            self.pending = nil
-            // 目录这会儿答不了:下一次请求(资料库就绪、回到前台)再读。
-            guard let lists else { return }
-            self.applied = inputs
-            // 每次调用整类替换:播客节目和电台同属 `.mediaShowTitle`,一起交。
-            let vocabulary = INVocabulary.shared()
-            vocabulary.setVocabularyStrings(NSOrderedSet(array: lists.shows + stations), of: .mediaShowTitle)
-            vocabulary.setVocabularyStrings(NSOrderedSet(array: lists.books), of: .mediaAudiobookTitle)
-            pdiag("🎙️ TV Siri vocabulary books=\(lists.books.count) shows=\(lists.shows.count) stations=\(stations.count) read=\(started.duration(to: .now))")
+            let started = ContinuousClock.now
+            if let reader = self.catalogReaderProvider(store) {
+                let lists = await self.readCatalog(reader, progress, subscriptions)
+                guard !Task.isCancelled else { return }
+                self.task = nil
+                self.pending = nil
+                if let lists {
+                    self.applied = inputs
+                    self.appliedStandaloneShows = nil
+                    // 每次调用整类替换:播客节目和电台同属 `.mediaShowTitle`,一起交。
+                    self.publish(lists.shows + stations, lists.books)
+                    pdiag("🎙️ TV Siri vocabulary books=\(lists.books.count) shows=\(lists.shows.count) stations=\(stations.count) read=\(started.duration(to: .now))")
+                    return
+                }
+                // 目录短暂读取失败:若已经登记过曲库词表,保留已有条目,不用仅含 RSS 的列表覆盖掉本机播客节目。
+                guard self.applied == nil else { return }
+            } else {
+                self.task = nil
+                self.pending = nil
+            }
+            // 目录暂不可用（如仅听电台/RSS 播客）: 先登记不依赖曲库的订阅播客和电台，
+            // 保留 `applied == nil` 以便目录就绪后补登记有声书与本机播客。
+            let standalone = StandaloneShowInputs(
+                subscriptionIDs: inputs.subscriptionIDs,
+                stationNames: stations
+            )
+            guard standalone != self.appliedStandaloneShows else { return }
+            self.appliedStandaloneShows = standalone
+            let rssShows = SiriPodcastShow.catalog(
+                subscriptions: subscriptions,
+                libraryShows: [TVSpokenWordShelfItem](),
+                limit: Self.titleLimit
+            ).map(\.title)
+            self.publish(rssShows + stations, nil)
+            pdiag("🎙️ TV Siri vocabulary (no catalog) shows=\(rssShows.count) stations=\(stations.count)")
         }
     }
 

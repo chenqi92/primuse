@@ -50,25 +50,12 @@ struct TVSourcesView: View {
 
     private var activePresentationCount: Int {
         [
-            pendingDelete != nil,
-            credentialEditor != nil,
-            signInAgainSource != nil,
-            hiddenPlaylistSource != nil,
-            localRemovalsSource != nil,
-            testResult != nil,
-            typePicker,
-            sourceForm != nil,
-            pendingSourceForm != nil,
-            pendingScanAfterSave != nil,
-            recycleBin,
-            showTransfer,
-            showsMetadata,
-            showsPalveniConnect,
-            otpSource != nil,
-            scanSource != nil,
-            incrementalScanSource != nil,
-            rereadSource != nil,
-            showsGoogleDriveAccessChange,
+            pendingDelete != nil, credentialEditor != nil, signInAgainSource != nil,
+            hiddenPlaylistSource != nil, localRemovalsSource != nil, catalogRemovalModeSource != nil,
+            testResult != nil, typePicker, sourceForm != nil, pendingSourceForm != nil,
+            pendingScanAfterSave != nil, recycleBin, showTransfer, showsMetadata,
+            showsPalveniConnect, otpSource != nil, scanSource != nil,
+            incrementalScanSource != nil, rereadSource != nil, showsGoogleDriveAccessChange,
         ].filter { $0 }.count
     }
 
@@ -222,6 +209,11 @@ struct TVSourcesView: View {
         }
         .onChange(of: activePresentationCount) { _, count in
             onModalActivityChanged(count > 0)
+        }
+        .onDisappear {
+            if let next = TVAnimationActivityPolicy.modalActivityOnDisappear(activePresentationCount: activePresentationCount) {
+                onModalActivityChanged(next)
+            }
         }
         .alert(PMString("ext.tv.sources.removeTitle"), isPresented: Binding(
             get: { pendingDelete != nil },

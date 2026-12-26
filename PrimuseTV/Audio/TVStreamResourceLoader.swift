@@ -229,7 +229,21 @@ final class TVStreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URL
             // loader 已析构也要给出 TLS 处置,否则握手挂起;沿用同一信任策略。
             await TVServerTrust.disposition(for: challenge)
         }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            didReceive challenge: URLAuthenticationChallenge
+        ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            await TVServerTrust.disposition(for: challenge)
+        }
     }
+
+    #if DEBUG
+    func makeSessionDelegateForTesting() -> any URLSessionTaskDelegate {
+        SessionDelegateProxy(self)
+    }
+    #endif
 
     init(
         realURL: URL,

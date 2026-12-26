@@ -17,7 +17,7 @@ final class TVLyricsRomanizationController {
     /// App 启动时设置；选了「智能功能」生成时要用它。
     @ObservationIgnored weak var intelligence: MusicIntelligenceService?
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var lastLoaded: (songID: String, lines: [LyricLine])?
+    @ObservationIgnored var lastLoaded: (songID: String, lines: [LyricLine])?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     private init() {
@@ -86,6 +86,12 @@ final class TVLyricsRomanizationController {
         }
     }
 }
+
+#if DEBUG
+extension TVLyricsRomanizationController {
+    var lastLoadedLinesForTesting: [LyricLine]? { lastLoaded?.lines }
+}
+#endif
 
 extension TVLyricLine {
     /// 按罗马音设置换过的这一行（和声行一并处理）。没有要改的时候原样返回。

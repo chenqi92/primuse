@@ -377,7 +377,7 @@ actor TVArtworkLoader {
     }
 
     private var inFlight: [String: InFlightEntry] = [:]
-    private var negativeUntil: [String: Date] = [:]
+    var negativeUntil: [String: Date] = [:]
     private var animationDescriptors: [String: CachedAnimationDescriptor] = [:]
     private var animationDescriptorLRU: [String] = []
     static let negativeCacheTTL: TimeInterval = 5 * 60
@@ -894,8 +894,8 @@ actor TVArtworkLoader {
         return false
     }
 
-    private func markTemporarilyNegative(_ key: String, for interval: TimeInterval = TVArtworkLoader.negativeCacheTTL) {
-        negativeUntil[key] = Date().addingTimeInterval(interval)
+    func markTemporarilyNegative(_ key: String, for interval: TimeInterval = TVArtworkLoader.negativeCacheTTL) {
+        recordTemporarilyNegative(key, for: interval)
     }
 
     /// 界面里显示成「未知艺术家」之类的占位名,拿去搜索前当作没有。
@@ -1128,8 +1128,8 @@ actor TVArtworkLoader {
 final class TVArtworkRefresh {
     static let shared = TVArtworkRefresh()
 
-    private(set) var revision = 0
-    @ObservationIgnored private var counts: [String: Int] = [:]
+    var revision = 0
+    @ObservationIgnored var counts: [String: Int] = [:]
 
     func count(for id: String?) -> Int {
         _ = revision
@@ -1143,7 +1143,7 @@ final class TVArtworkRefresh {
             counts[id, default: 0] &+= 1
             touched = true
         }
-        if touched { revision &+= 1 }
+        if touched { pruneCountsIfNeeded(); revision &+= 1 }
     }
 }
 

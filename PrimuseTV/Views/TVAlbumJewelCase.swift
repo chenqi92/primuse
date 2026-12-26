@@ -43,10 +43,12 @@ struct TVCompactDisc: View {
     let album: TVAlbum
     let size: CGFloat
     var spinning = false
+    var isOccluded = false
     /// 专辑文件夹里的盘面图(`TVAlbumDiscArtwork`)。
     var faceImage: CGImage?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     /// 停着时的角度;转起来以后从这里接着转,停下就停在当时的角度,不跳回原位。
     @State private var restingAngle: Double = 0
     @State private var spinStart: Date?
@@ -55,7 +57,14 @@ struct TVCompactDisc: View {
     private static let printRatio: CGFloat = 0.38
     private static let holeRatio: CGFloat = 0.125
 
-    private var spins: Bool { spinning && !reduceMotion }
+    private var spins: Bool {
+        TVAnimationActivityPolicy.shouldAnimate(
+            isEnabled: spinning,
+            reduceMotion: reduceMotion,
+            scenePhase: scenePhase,
+            isOccluded: isOccluded || TVPlayerPresentationCenter.shared.isPresented
+        )
+    }
 
     var body: some View {
         // 印刷面在时间线外面建好,每一帧只改转角,封面视图不跟着重算。
@@ -193,6 +202,7 @@ struct TVAlbumCaseArtwork<Cover: View>: View {
     let album: TVAlbum
     let size: CGFloat
     var spinning = false
+    var isOccluded = false
     var discFace: CGImage?
     @ViewBuilder var cover: () -> Cover
 
@@ -205,7 +215,7 @@ struct TVAlbumCaseArtwork<Cover: View>: View {
     var body: some View {
         let disc = size * 0.92
         ZStack(alignment: .leading) {
-            TVCompactDisc(album: album, size: disc, spinning: spinning && discOut, faceImage: discFace)
+            TVCompactDisc(album: album, size: disc, spinning: spinning && discOut, isOccluded: isOccluded, faceImage: discFace)
                 .offset(x: (size - disc) / 2 + (discOut ? size * Self.peekRatio : 0))
             cover()
         }

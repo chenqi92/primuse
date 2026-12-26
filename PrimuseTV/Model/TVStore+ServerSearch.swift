@@ -68,14 +68,22 @@ extension TVStore {
     }
 
     func playServerSearchAlbumHit(_ hit: ServerSearchAlbumHit) async -> Bool {
-        guard !hasPendingSnapshotRecovery,
-              let source = sourcesStore.source(id: hit.sourceID) else { return false }
+        guard !Task.isCancelled, !hasPendingSnapshotRecovery,
+              let source = sourcesStore.source(id: hit.sourceID),
+              source.isEnabled, !source.isDeleted,
+              !locallyRemovedSourceIDs.contains(source.id) else { return false }
+        let connection = Self.connectionIdentity(source)
         let credential = TVCredentialStore.credential(for: source, bundle: credentialBundle)
         guard let album = try? await scanner.fetchServerAlbumSongs(
             source: source,
             credential: credential,
             albumID: hit.albumID
         ), !album.songs.isEmpty else { return false }
+        guard !Task.isCancelled, !hasPendingSnapshotRecovery,
+              let currentSource = sourcesStore.source(id: hit.sourceID),
+              currentSource.isEnabled, !currentSource.isDeleted,
+              !locallyRemovedSourceIDs.contains(currentSource.id),
+              Self.connectionIdentity(currentSource) == connection else { return false }
         library.searchFavorites.register(album.songs, sources: sourcesStore, likedOnServer: album.likedOnServer)
         let hits = album.songs.map { ServerSearchHit(song: $0, sourceName: hit.sourceName, sourceType: hit.sourceType) }
         playServerSearchHit(hits[0], in: hits)

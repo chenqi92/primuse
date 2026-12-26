@@ -19,6 +19,15 @@ enum TVScanProgressPresentationPolicy {
             return .scanning
         }
     }
+
+    enum ExitAction: Equatable, Sendable {
+        case stepUp
+        case dismiss
+    }
+
+    static func exitAction(started: Bool, hasParentPaths: Bool) -> ExitAction {
+        (!started && hasParentPaths) ? .stepUp : .dismiss
+    }
 }
 
 /// 添加新源后(或长按源菜单)的扫描流程。目录型源选择目录，飞牛音乐直接扫描服务端曲库。
@@ -125,6 +134,12 @@ struct TVScanFlowView: View {
         }
         .onDisappear {
             loadTask?.cancel()
+        }
+        .onExitCommand {
+            switch TVScanProgressPresentationPolicy.exitAction(started: started, hasParentPaths: !parentPaths.isEmpty) {
+            case .stepUp: goUp()
+            case .dismiss: dismiss()
+            }
         }
         .onAppear {
             if store.activeScanSourceID == source.id {

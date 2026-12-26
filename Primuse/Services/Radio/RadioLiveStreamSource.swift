@@ -73,6 +73,7 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
     private let url: URL
     private let headers: [String: String]
     private let allowsAnyFormat: Bool
+    private let requiresCleartextConsent: Bool
     private let metadataHandler: MetadataHandler?
     private let condition = NSCondition()
 
@@ -99,16 +100,21 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var plainHTTPTransport: RadioPlainHTTPStreamTransport?
+    #if os(tvOS)
+    private var cleartextTrustTask: Task<Void, Never>?
+    #endif
 
     init(
         url: URL,
         headers: [String: String] = [:],
         allowsAnyFormat: Bool = false,
+        requiresCleartextConsent: Bool = false,
         metadataHandler: MetadataHandler? = nil
     ) {
         self.url = url
         self.headers = headers
         self.allowsAnyFormat = allowsAnyFormat
+        self.requiresCleartextConsent = requiresCleartextConsent
         self.metadataHandler = metadataHandler
         super.init()
     }
@@ -145,7 +151,14 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
         let task = task
         let session = session
         let plainHTTPTransport = plainHTTPTransport
+        #if os(tvOS)
+        let cleartextTrustTask = cleartextTrustTask
+        self.cleartextTrustTask = nil
+        #endif
         condition.unlock()
+        #if os(tvOS)
+        cleartextTrustTask?.cancel()
+        #endif
         task?.cancel()
         session?.invalidateAndCancel()
         plainHTTPTransport?.cancel()
@@ -205,30 +218,91 @@ final class RadioLiveStreamSource: NSObject, URLSessionDataDelegate, @unchecked 
         task.resume()
     }
 
+    #if os(tvOS)
+    private static let sensitiveAuthHeaderNames: Set<String> = [
+        "authorization", "proxy-authorization", "cookie", "x-emby-token", "x-emby-authorization",
+        "x-mediabrowser-token", "x-plex-token", "x-auth-token", "x-api-key",
+        FnMusicAPIProtocol.authxHeaderField.lowercased(),
+    ]
+
+    private static let sensitiveAuthQueryNames: Set<String> = [
+        "access_token", "refresh_token", "api_key", "api-key", "apikey", "auth", "auth_token",
+        "auth-token", "authorization", "bearer", "client_secret", "cookie", "credential", "key",
+        "pass", "passwd", "password", "pwd", "secret", "session_id", "sid", "_sid", "sig",
+        "signature", "token", "x-amz-credential", "x-amz-security-token", "x-amz-signature",
+        "x-auth-token", "x-emby-token", "x-mediabrowser-token", "x-plex-token",
+    ]
+
+    static func requiresTVOSCleartextConsent(
+        url: URL, requiresCleartextConsent: Bool, headers: [String: String]
+    ) -> Bool {
+        guard InsecureHTTPHostPolicy.requiresExplicitTrust(for: url) else { return false }
+        if requiresCleartextConsent || url.user != nil || url.password != nil
+            || headers.keys.contains(where: { sensitiveAuthHeaderNames.contains($0.lowercased()) }) {
+            return true
+        }
+        guard let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              !queryItems.isEmpty else { return false }
+        let names = Set(queryItems.map { $0.name.lowercased() })
+        if !names.isDisjoint(with: sensitiveAuthQueryNames) { return true }
+        return names.contains("u") && (names.contains("p") || (names.contains("t") && names.contains("s")))
+    }
+    #endif
+
     private func startPlainHTTPRequest(_ request: URLRequest, redirectCount: Int) {
         guard let requestURL = request.url else {
-            let completion = finish(with: .failure(StreamError.invalidResponse))
-            resume(completion)
+            resume(finish(with: .failure(StreamError.invalidResponse)))
             return
         }
         #if !os(tvOS)
         guard let trustTarget = TrustedHTTPTransport.trustTarget(for: requestURL),
               SSLTrustStore.allowsInsecureHTTPHostSync(domain: trustTarget) else {
-            let completion = finish(with: .failure(
-                TrustedHTTPTransportError.permissionRequired(
-                    host: TrustedHTTPTransport.trustTarget(for: requestURL) ?? requestURL.host ?? ""
-                )
-            ))
-            resume(completion)
+            let host = TrustedHTTPTransport.trustTarget(for: requestURL) ?? requestURL.host ?? ""
+            resume(finish(with: .failure(TrustedHTTPTransportError.permissionRequired(host: host))))
             return
         }
         Task { @MainActor in
-            SSLTrustStore.shared.migrateLegacyInsecureHTTPTrustIfNeeded(
-                to: trustTarget
-            )
+            SSLTrustStore.shared.migrateLegacyInsecureHTTPTrustIfNeeded(to: trustTarget)
+        }
+        #else
+        if Self.requiresTVOSCleartextConsent(
+            url: requestURL, requiresCleartextConsent: requiresCleartextConsent,
+            headers: request.allHTTPHeaderFields ?? headers
+        ) {
+            guard let endpoint = NetworkEndpointIdentity(url: requestURL)?.key else {
+                resume(finish(with: .failure(StreamError.invalidResponse)))
+                return
+            }
+            if !TVServerCertificateTrustStore.isInsecureHTTPTrustedSync(endpoint: endpoint) {
+                let trustTask = Task { [weak self] in
+                    let approved = await TVServerCertificateTrustStore.shared
+                        .requestInsecureHTTPTrust(endpoint: endpoint, purpose: .server)
+                    self?.completeCleartextTrust(approved: approved && !Task.isCancelled,
+                                                 request: request, requestURL: requestURL, redirectCount: redirectCount)
+                }
+                condition.lock()
+                if cancelled { condition.unlock(); trustTask.cancel(); return }
+                cleartextTrustTask = trustTask
+                condition.unlock()
+                return
+            }
         }
         #endif
+        openPlainHTTPTransport(request, requestURL: requestURL, redirectCount: redirectCount)
+    }
 
+    #if os(tvOS)
+    private func completeCleartextTrust(
+        approved: Bool, request: URLRequest, requestURL: URL, redirectCount: Int
+    ) {
+        condition.lock(); cleartextTrustTask = nil; let isCancelled = cancelled; condition.unlock()
+        guard !isCancelled else { return }
+        guard approved else { resume(finish(with: .failure(URLError(.userAuthenticationRequired)))); return }
+        openPlainHTTPTransport(request, requestURL: requestURL, redirectCount: redirectCount)
+    }
+    #endif
+
+    private func openPlainHTTPTransport(_ request: URLRequest, requestURL: URL, redirectCount: Int) {
         do {
             let transport = try RadioPlainHTTPStreamTransport(
                 url: requestURL,

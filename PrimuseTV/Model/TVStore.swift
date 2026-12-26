@@ -703,7 +703,7 @@ final class TVStore {
     private(set) var medleyPrefersPlaybackRange = false
     @ObservationIgnored private var medleyPlayback: TVMedleyPlayback?
     // crash-pattern: allow library-array-property 仅在串烧播放期间保存当前激活选集的高潮切片，endMedley() 立即清空
-    @ObservationIgnored private var medleySlices: [String: Song] = [:]
+    @ObservationIgnored var medleySlices: [String: Song] = [:]
     // crash-pattern: allow library-array-property 仅在串烧播放期间保存当前激活选集的原始曲目供完整续播，endMedley() 立即清空
     @ObservationIgnored private var medleyOriginals: [String: Song] = [:]
     /// 本次串烧里播自己时间段的歌(不换成找到的高潮),和已经找过高潮的歌。
@@ -834,6 +834,9 @@ final class TVStore {
             guard let self, self.isLiveRadio else { return }
             self.radioMetadataTitle = title
             self.nowPlaying.artist = title
+        }
+        engine.onMediaServicesReset = { [weak self] shouldResume, position in
+            self?.handleMediaServicesReset(shouldResume: shouldResume, position: position)
         }
         engine.onRemotePlay = { [weak self] in self?.resumePlayback() }
         engine.onRemotePause = { [weak self] in self?.pausePlayback() }
@@ -1110,7 +1113,7 @@ final class TVStore {
     @ObservationIgnored private var playbackMediaInspection: (song: Song, task: Task<Void, Never>)?
     // crash-pattern: allow song-id-collection-property 仅记录本会话文件头探测失败的曲目(连错 5 首即熔断停止)
     @ObservationIgnored private var containerCodecUnreadableSongIDs: Set<String> = []
-    private var isApplyingSnapshot = false
+    var isApplyingSnapshot = false
     /// 每次进入 `installSnapshot` 自增。安装的纯计算挪到主 actor 之外后,回到主
     /// actor 的那一段要靠它确认自己仍然是当前这次安装。
     private var installGeneration = 0
@@ -1124,7 +1127,7 @@ final class TVStore {
     @ObservationIgnored var cloudSnapshotRetrySceneActive = false
     /// 曲库是空的、而且确定云端还没有快照:首页和设置页请用户先在 iPhone / Mac 上传。
     var cloudSnapshotNeedsUpload = false
-    private var locallyRemovedSourceIDs: Set<String>
+    var locallyRemovedSourceIDs: Set<String>
     var locallyScannedSourceIDs: Set<String>
     /// 「服务端删掉的歌」选了「立即移除」的源。和手机、Mac 一样按源记在本机。
     private(set) var immediateCatalogRemovalSourceIDs: Set<String> = []
@@ -2070,6 +2073,10 @@ extension TVStore {
     /// 从这台 Apple TV 的曲库里移除这些歌,网盘、服务器上的文件不动。网盘上已经删掉、扫描又没
     /// 清掉的失效条目靠它清;记在本机排除表里,之后的扫描和手机同步过来的曲库都不会再加回来。
     func removeSongsFromThisDevice(_ songIDs: [String]) {
+        guard canMutateLibrary else {
+            playbackIssue = .failed(PMString("ext.tv.persistence.failed"))
+            return
+        }
         let songs = songIDs.compactMap { library.song(id: $0) }
         guard !songs.isEmpty else { return }
         if let current = currentSongID, songs.contains(where: { $0.id == current }) {
@@ -3448,6 +3455,7 @@ extension TVStore {
         // installed external snapshot may replace it from the portable JSON.
         if reloadLibrary, activeScanSourceID == nil, !isApplyingSnapshot, !hasPendingSnapshotImport {
             library.reloadFromDisk(preferExternalSnapshot: false)
+            TVArtworkRefresh.shared.clear()
         }
         if migrateLegacyIDs { migrateLegacySongIDs() }
         sourcesStore.reloadFromDisk()
@@ -4702,7 +4710,7 @@ extension TVStore {
         }
     }
 
-    private static func connectionIdentity(_ source: MusicSource) -> String {
+    static func connectionIdentity(_ source: MusicSource) -> String {
         [source.type.rawValue, source.host ?? "", String(source.port ?? 0),
          source.basePath ?? "", source.shareName ?? "", String(source.useSsl)].joined(separator: "\u{0}")
     }
@@ -5223,10 +5231,15 @@ extension TVStore {
                 plog("⏸ TV scan \(source.name): picked-files source, merging without removals")
             } else if result.canPrune, isCompleteListing || folder != nil ||
                         (mode == .incremental && TVFolderRescanPolicy.supports(source.type)) {
+                let evidenceRoots = Self.scanEvidenceRoots(
+                    isCompleteListing: isCompleteListing, folder: folder, mode: mode,
+                    previousScannedDirectories: currentSource.scannedDirectories,
+                    scannedDirectories: dirs, sourceType: currentSource.type, normalizedRoots: roots
+                )
                 pruningRecovery = try await reconcileScanListing(
                     result.songs, source: source, generation: generation,
                     folders: isCompleteListing ? nil : folder.map { [$0] } ?? roots,
-                    connection: connection, roots: roots,
+                    connection: connection, roots: evidenceRoots,
                     evidenceURL: checkpointURL.deletingLastPathComponent()
                         .appendingPathComponent(TVScanPipelinePolicy.hash32(source.id) + "-missing.json")
                 )
@@ -5336,26 +5349,17 @@ extension TVStore {
                 }
             }
             if let evidence = plan.evidence {
-                if plan.collectionOnly != tracked {
+                if folders == nil, plan.collectionOnly != tracked {
                     CollectionOnlySongStore.shared.replace(plan.collectionOnly, forSourceID: id)
                 }
-                scanCatalogDeletionHold = (id, plan.hold)
+                if Self.shouldApplyScanDeletionHold(folders: folders, hold: plan.hold, evidence: evidence) {
+                    scanCatalogDeletionHold = (id, plan.hold)
+                }
                 await Task.detached(priority: .utility) { evidence.save(to: evidenceURL) }.value
             }
             return recovery
         }
         throw LibraryCatalogReaderError.unavailable
-    }
-
-    /// 源页上给不给「服务端删掉的歌」这个选择:和手机一样,只有删歌走证词模型的服务器源。
-    func supportsCatalogRemovalModeChoice(sourceID: String) -> Bool {
-        sourcesStore.source(id: sourceID)?.type.holdsServerDeletionsForConfirmation == true
-    }
-
-    /// 完整扫描里服务端少了的歌怎么处理。没给选择的源照旧先留着、凑够几次扫描再删。
-    func catalogRemovalMode(for sourceID: String) -> ServerCatalogRemovalMode {
-        guard supportsCatalogRemovalModeChoice(sourceID: sourceID) else { return .confirmFirst }
-        return immediateCatalogRemovalSourceIDs.contains(sourceID) ? .immediate : .confirmFirst
     }
 
     /// 改成「立即移除」时,源上正挂着「先保留」的说明就马上完整扫一次把那些歌清掉,
@@ -7109,46 +7113,6 @@ extension TVStore {
         return playResolvedQueue(songIDs: queue.map(\.id), shuffled: false)
     }
 
-    /// 在电视上新建一个歌单(看板 PRIM-35),经 iCloud 同步到其他设备。名字去掉首尾空白后为空时不建,
-    /// 取消也不会留下空歌单。
-    @discardableResult
-    func createPlaylist(named rawName: String) -> Bool {
-        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return false }
-        _ = library.createPlaylist(name: name)
-        return true
-    }
-
-    /// 电视上能往里加歌的歌单:自己建的那些(和能改名的是同一批)。镜像歌单、文件夹歌单归各自的来源管。
-    var playlistsAcceptingSongs: [TVPlaylist] {
-        normalPlaylists.filter(canRename)
-    }
-
-    /// 把歌加进一张自己建的歌单;已经在里面的不重复加。经 iCloud 同步到其他设备。
-    func addSongs(_ songIDs: [String], toPlaylist playlistID: String) {
-        guard !songIDs.isEmpty else { return }
-        library.add(songIDs: songIDs, toPlaylist: playlistID)
-    }
-
-    /// 新建一张歌单并把歌放进去。
-    func createPlaylist(named rawName: String, adding songIDs: [String]) {
-        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !songIDs.isEmpty else { return }
-        let playlist = library.createPlaylist(name: name)
-        library.add(songIDs: songIDs, toPlaylist: playlist.id)
-    }
-
-    /// 自己建的歌单才能改名;镜像歌单、文件夹歌单、「我喜欢」不行(`MusicLibrary.allowsRename`)。
-    func canRename(_ playlist: TVPlaylist) -> Bool {
-        guard playlist.kind == .normal, let stored = library.playlist(id: playlist.id) else { return false }
-        return MusicLibrary.allowsRename(stored)
-    }
-
-    @discardableResult
-    func renamePlaylist(id: String, to name: String) -> Bool {
-        library.renamePlaylist(id: id, to: name)
-    }
-
     func canEditPlaylistDescription(_ playlist: TVPlaylist) -> Bool {
         guard let stored = library.playlist(id: playlist.id), !stored.isDeleted else { return false }
         if !MirrorPlaylistIdentity.isMirrorPlaylist(stored.id) { return MusicLibrary.allowsRename(stored) }
@@ -8052,8 +8016,8 @@ extension TVStore {
     }
 
     /// 设置展示元数据 + 触发真实解析播放。
-    private func startPlaying(_ song: TVSong, resumeTime: Double = 0, autoPlay: Bool = true,
-                              isRecovery: Bool = false, prepareWhenPaused: Bool = true) {
+    func startPlaying(_ song: TVSong, resumeTime: Double = 0, autoPlay: Bool = true,
+                      isRecovery: Bool = false, prepareWhenPaused: Bool = true) {
         if embeddedKaraokeFile?.songID != song.id { embeddedKaraokeFile = nil }
         appleMusicSelection = nil
         if isMedleyActive, let slice = medleySlices[song.id] {
@@ -8296,7 +8260,7 @@ extension TVStore {
     }
 
     /// 同一集换管线(放画面 ⇄ 只放声音):不动队列与播放页,从 `time` 重开这一集。
-    private func reloadCurrentPodcastEpisode(at time: Double, autoPlay: Bool) {
+    func reloadCurrentPodcastEpisode(at time: Double, autoPlay: Bool) {
         guard let id = currentPodcastEpisodeID, let found = podcastStore.episode(id: id) else { return }
         rememberSpokenWordPosition(force: true)
         playbackTask?.cancel()
@@ -8594,7 +8558,7 @@ extension TVStore {
     private func handlePlaybackFailure(_ message: String) {
         playbackIssue = .failed(message)
         if isLiveRadio {
-            scheduleRadioReconnect()
+            if !engine.lastFailureWasUserRefusal { scheduleRadioReconnect() }
             return
         }
         finishListeningSession()
@@ -9230,7 +9194,7 @@ extension TVStore {
         return true
     }
 
-    private func startMedleySelection(_ slice: Song, at time: Double = 0, autoPlay: Bool = true) {
+    func startMedleySelection(_ slice: Song, at time: Double = 0, autoPlay: Bool = true) {
         medleyPlayback?.stop()
         medleyPlayback = nil
         coordinator.cancelAuxiliaryTasks()

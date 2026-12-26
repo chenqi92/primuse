@@ -44,6 +44,7 @@ struct TVHomeView: View {
     @Environment(MusicIntelligenceService.self) private var intelligence
     @Environment(\.tvListeningHistory) private var listeningHistory
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.tvHomeCanRotate) private var canRotate
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(AppThemePreferences.accentHexKey)
     private var accentHex = AppThemePreferences.defaultAccentHex
@@ -63,6 +64,7 @@ struct TVHomeView: View {
     @State private var recommendationCandidates: [Song]
     @State private var recommendationHistoryRevision = 0
     @State private var recommendationClockRevision = 0
+    @State private var lastRecommendationClockTickAt = Date()
     @State private var chartsStatsRevision = 0
     @State private var spotlightTint: Color?
     @State private var spotlightTint2: Color?
@@ -108,6 +110,7 @@ struct TVHomeView: View {
     /// 首页电台那一排最多放几个台。台多的时候(音乐源镜像动辄上千个)整排一次性构造
     /// 会很卡,其余的去「电台」页看,那里是懒加载的网格。
     static let homeRadioLimit = 20
+    static let recommendationClockInterval: TimeInterval = 15 * 60
     /// 封面故事的大封面:比原来大一号,圆角收小一点,像杂志上印的照片。
     static let heroArtworkSize: CGFloat = 420
 
@@ -296,11 +299,32 @@ struct TVHomeView: View {
                 configuration: store.library.artistNameConfiguration
             )
         }
-        .onReceive(
-            Timer.publish(every: 15 * 60, on: .main, in: .common).autoconnect()
-        ) { _ in
-            recommendationClockRevision &+= 1
+        .task(id: isRecommendationClockActive) {
+            guard isRecommendationClockActive else { return }
+            while !Task.isCancelled {
+                let remaining = TVAnimationActivityPolicy.remainingInterval(
+                    interval: Self.recommendationClockInterval,
+                    elapsed: Date().timeIntervalSince(lastRecommendationClockTickAt)
+                )
+                if remaining > 0 {
+                    try? await Task.sleep(for: .seconds(remaining))
+                }
+                guard !Task.isCancelled else { return }
+                lastRecommendationClockTickAt = Date()
+                recommendationClockRevision &+= 1
+            }
         }
+    }
+
+    private var isRecommendationClockActive: Bool {
+        TVAnimationActivityPolicy.isHomeRecommendationClockActive(
+            scenePhase: scenePhase,
+            canRotate: canRotate,
+            isPlayerPresented: TVPlayerPresentationCenter.shared.isPresented,
+            activeHomePageID: homePage?.id,
+            recommendationsPageID: TVHomePage.recommendations.id,
+            hasBlockingModal: selectedAlbum != nil || showsRadioAdd || radioDeleteRequest != nil
+        )
     }
 
     private var homeSections: TVHomeSectionConfiguration { .decode(homeSectionsRawValue) }
@@ -737,7 +761,7 @@ struct TVHomeView: View {
     }
 
     private var recommendationRefreshKey: String? {
-        guard showsRecommendations, intelligence.shouldShowRemoteRecommendations,
+        guard isRecommendationClockActive, showsRecommendations, intelligence.shouldShowRemoteRecommendations,
               !recommendationCandidates.isEmpty else { return nil }
         return [
             recommendationSceneRawValue,

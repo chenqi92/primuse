@@ -23,10 +23,13 @@ struct TVKaraokeStageView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
-            guard session == nil else { return }
-            let created = TVKaraokeSession(store: store)
-            session = created
-            created.start()
+            if let existing = session {
+                existing.start()
+            } else {
+                let created = TVKaraokeSession(store: store)
+                session = created
+                created.start()
+            }
         }
         .onDisappear { session?.stop() }
         .onExitCommand { dismiss() }
@@ -93,6 +96,7 @@ struct TVKaraokeStageContent: View {
             }
             .padding(70)
             .frame(maxWidth: 850)
+            .onAppear { if session.isActive { session.micServer.restartIfNeeded() } }
             .onExitCommand { showsMicrophone = false }
         }
         .overlay {
@@ -102,7 +106,11 @@ struct TVKaraokeStageContent: View {
         }
         .focusScope(stageFocus)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { session.micServer.setLiveVoiceEnabled(false) }
+            if phase == .background {
+                session.micServer.setLiveVoiceEnabled(false)
+            } else if phase == .active, session.isActive {
+                session.micServer.restartIfNeeded()
+            }
         }
         .task {
             // 叠在沉浸播放页上时,按下的那颗键随即不可用,系统接着把焦点放到哪颗说不准;
@@ -512,8 +520,31 @@ struct TVKaraokeStageContent: View {
                 }
                 .accessibilityIdentifier("karaoke.tv.liveVoice")
             }
-        case .idle, .failed:
-            EmptyView()
+        case .idle:
+            HStack(spacing: 20) {
+                ProgressView()
+                Text(String(localized: "karaoke_tv_scan_title"))
+                    .tvFont(.body)
+                    .foregroundStyle(TVColor.text)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 22)
+            .tvPanel(radius: 20)
+        case .failed:
+            VStack(spacing: 20) {
+                Label(
+                    String(localized: "karaoke_remote_failed"),
+                    systemImage: "wifi.exclamationmark"
+                )
+                .tvFont(.body)
+                .foregroundStyle(TVColor.text)
+                .multilineTextAlignment(.center)
+                actionButton("retry", symbol: "arrow.clockwise") {
+                    session.micServer.restartIfNeeded()
+                }
+            }
+            .padding(28)
+            .tvPanel(radius: 24)
         }
     }
 }

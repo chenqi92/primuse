@@ -2,6 +2,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import os.lock
 import PrimuseKit
 
 @MainActor @Observable
@@ -22,26 +23,50 @@ final class TVReplayGainSettings {
 
 /// A separate programme gain keeps the medley deck's fade independent. The
 /// audio tap can amplify PCM; AVPlayer.volume itself is limited to 0...1.
-final class TVReplayGainControl: @unchecked Sendable {
-    private let lock = NSLock()
-    private var target: Float = 1
+final class TVReplayGainControl: Sendable {
+    private let state = OSAllocatedUnfairLock<Float>(initialState: 1)
 
     func setGain(_ gain: Float) {
-        lock.lock()
-        target = gain.isFinite ? min(ReplayGainPolicy.maximumLinearGain, max(0, gain)) : 1
-        lock.unlock()
+        let clamped: Float = gain.isFinite ? min(ReplayGainPolicy.maximumLinearGain, max(0, gain)) : 1
+        state.withLock { $0 = clamped }
     }
 
     var gain: Float {
-        lock.lock()
-        defer { lock.unlock() }
-        return target
+        state.withLock { $0 }
     }
+
+    /// Real-time audio thread non-blocking read; returns `nil` under contention so the
+    /// render callback reuses its cached gain instead of blocking on a mutex.
+    func tryReadGain() -> Float? {
+        state.withLockIfAvailable { $0 }
+    }
+
+    #if DEBUG
+    func withHeldLockForTesting(_ body: () -> Void) {
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.state.withLock { _ in
+                entered.signal()
+                release.wait()
+            }
+            finished.signal()
+        }
+        entered.wait()
+        defer {
+            release.signal()
+            finished.wait()
+        }
+        body()
+    }
+    #endif
 }
 
 final class TVReplayGainRenderer: @unchecked Sendable {
     private let control: TVReplayGainControl
     private var current: Float = 1
+    private var cachedTarget: Float = 1
     private var format = AudioStreamBasicDescription()
 
     init(control: TVReplayGainControl = TVReplayGainControl()) { self.control = control }
@@ -50,20 +75,33 @@ final class TVReplayGainRenderer: @unchecked Sendable {
 
     func configure(_ format: AudioStreamBasicDescription) {
         self.format = format
-        current = control.gain
+        let initial = control.gain
+        cachedTarget = initial
+        current = initial
     }
 
     func process(_ buffers: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
-        let gain = control.gain
+        if let latest = control.tryReadGain() {
+            cachedTarget = latest
+        }
+        let gain = cachedTarget
         guard frames > 0, format.mFormatID == kAudioFormatLinearPCM else { return }
+        let bytesPerSample = Int(format.mBitsPerChannel) / 8
+        guard bytesPerSample > 0 else { return }
         let list = UnsafeMutableAudioBufferListPointer(buffers)
         let initial = current
         let step = (gain - initial) / Float(max(frames, Int(format.mSampleRate * 0.05)))
         let floating = format.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        var processedFrames = 0
         for buffer in list {
             guard let data = buffer.mData else { continue }
             let channels = Int(buffer.mNumberChannels)
-            for frame in 0..<frames {
+            guard channels > 0 else { continue }
+            let frameStride = channels * bytesPerSample
+            let safeFrames = min(frames, Int(buffer.mDataByteSize) / frameStride)
+            guard safeFrames > 0 else { continue }
+            processedFrames = max(processedFrames, safeFrames)
+            for frame in 0..<safeFrames {
                 let multiplier = initial + step * Float(frame + 1)
                 for channel in 0..<channels {
                     let index = frame * channels + channel
@@ -81,7 +119,9 @@ final class TVReplayGainRenderer: @unchecked Sendable {
                 }
             }
         }
-        current = initial + step * Float(frames)
+        if processedFrames > 0 {
+            current = initial + step * Float(processedFrames)
+        }
     }
 }
 #endif

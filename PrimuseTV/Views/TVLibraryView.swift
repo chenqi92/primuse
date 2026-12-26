@@ -1238,45 +1238,6 @@ struct TVAlbumDetailPresenter: ViewModifier {
     }
 }
 
-/// 专辑页大封面的缓慢浮动:六七秒一个来回地上浮几点、略微放大,投影跟着变远变淡,像离开了
-/// 页面;左右再按另一个节奏挪一点,两个节奏错开就不显得机械。只动封面这一层(动画限定在
-/// 修饰器里,页面推入的位移不会被带着循环),「减弱动态效果」打开时静止。
-private struct TVArtworkGentleFloat: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lifted = false
-    @State private var drifted = false
-
-    func body(content: Content) -> some View {
-        content
-            .animation(reduceMotion ? nil : .easeInOut(duration: 6.5).repeatForever(autoreverses: true)) {
-                $0
-                    .shadow(
-                        color: TVColor.focusShadow.opacity(lifted ? 0.75 : 0.55),
-                        radius: lifted ? 34 : 20,
-                        x: 0,
-                        y: lifted ? 26 : 12
-                    )
-                    .scaleEffect(lifted ? 1.02 : 1)
-                    .offset(y: lifted ? -7 : 0)
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 9.5).repeatForever(autoreverses: true)) {
-                $0.offset(x: drifted ? 4 : 0)
-            }
-            .task(id: reduceMotion) {
-                guard !reduceMotion else {
-                    lifted = false
-                    drifted = false
-                    return
-                }
-                // 等页面推入的动画走完再开始,封面先稳稳落位。
-                try? await Task.sleep(for: .milliseconds(600))
-                guard !Task.isCancelled else { return }
-                lifted = true
-                drifted = true
-            }
-    }
-}
-
 /// 专辑页:按下专辑封面先看到整张专辑的曲目,从哪一首点下去就从哪一首播,整张专辑仍是队列。
 /// 像打开的 CD 盒:左栏是封面(后面探出半张盘)、艺人、全部播放 / 随机播放和专辑简介
 /// (长了自己慢慢滚,按下看全文);右栏是曲目;专辑文件夹里有封底图时铺成整页背景。
@@ -1506,12 +1467,17 @@ struct TVAlbumDetailView: View {
         .accessibilityIdentifier("tv.album.detail")
     }
 
+    private var isDetailOccluded: Bool {
+        showsAlbumScrape || showsCoverPicker || showsRestoreConfirmation
+            || pendingRemoval != nil || pendingPlaylistAdd != nil || pendingMedleyIDs != nil
+    }
+
     /// 左栏:封面(后面探出半张盘)、专辑名、艺人、年份 · 首数 · 时长、一排按钮,剩下的高度都给简介。
     private func leftColumn(album: TVAlbum, songs: [TVSong], songIDs: [String], hasEditedSongs: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            TVAlbumCaseArtwork(album: album, size: Self.coverSize, spinning: isPlayingThisAlbum, discFace: discFace) {
+            TVAlbumCaseArtwork(album: album, size: Self.coverSize, spinning: isPlayingThisAlbum, isOccluded: isDetailOccluded, discFace: discFace) {
                 TVArtworkView(album: album, size: Self.coverSize, radius: 14, presentationRole: .animatedHero)
-                    .modifier(TVArtworkGentleFloat())
+                    .modifier(TVArtworkGentleFloat(isPaused: isDetailOccluded))
             }
             Text(album.displayTitle)
                 .tvFont(.pageTitle)
@@ -1564,7 +1530,8 @@ struct TVAlbumDetailView: View {
             TVLibraryInsightBlock(
                 subject: Self.insightSubject(album: album, songs: []),
                 details: { Self.insightSubject(album: album, songs: songs, library: store.library) },
-                fillsHeight: true
+                fillsHeight: true,
+                isOccluded: isDetailOccluded
             )
             .padding(.top, 28)
             .layoutPriority(-1)

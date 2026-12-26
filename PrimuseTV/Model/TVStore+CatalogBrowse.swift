@@ -783,6 +783,7 @@ extension TVStore {
         return result
     }
 
+    #if DEBUG
     func searchHits(_ query: String) -> (top: TVArtist?, songs: [TVSearchHit]) {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty, let catalog = caughtUpCatalog else { return (nil, []) }
@@ -840,6 +841,7 @@ extension TVStore {
         let supplement = composition.intelligentSupplementIDs.compactMap { candidatesByID[$0] }
         return (primary.top, primary.songs + supplement)
     }
+    #endif
 
     nonisolated private static func computeCatalogSearch(
         query: String,

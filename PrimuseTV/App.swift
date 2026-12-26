@@ -181,6 +181,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
         store.library.releaseRebuildableCaches()
         store.releaseSearchCache()
         store.clearArtworkPalettes()
+        TVArtworkRefresh.shared.clear()
         TVDecodedArtworkCache.shared.clear()
         // 上限不变(前台仍是前台那一档),只清空。
         applyDecodedImageBudget(inBackground: isDecodedImageBudgetLowered, purge: true)
@@ -243,6 +244,7 @@ final class PrimuseTVAppDelegate: NSObject, UIApplicationDelegate {
             MemoryResidencyLog.noteNow("entered background", library: self.store.library)
             self.applyDecodedImageBudget(inBackground: true, purge: true)
             TVDecodedArtworkCache.shared.clear()
+            TVArtworkRefresh.shared.clear()
             URLCache.shared.removeAllCachedResponses()
             await TVArtworkLoader.shared.clearMemoryCaches()
             await TVArtworkPaletteLoader.shared.clearMemoryCache()

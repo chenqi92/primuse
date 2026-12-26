@@ -315,14 +315,12 @@ actor TVS3Lister: TVDirectoryLister {
     private let accessKey: String
     private let secretKey: String
     private let bucket: String
-    private let session: URLSession
+    let session: URLSession
     private var clockOffset: TimeInterval
 
-    init?(source: MusicSource, credential: SourceCredential?) {
+    init?(source: MusicSource, credential: SourceCredential?, session: URLSession? = nil) {
         let accessKey = credential?.username ?? source.username ?? ""
-        guard let secretKey = credential?.password, !secretKey.isEmpty, !accessKey.isEmpty else {
-            return nil
-        }
+        guard let secretKey = credential?.password, !secretKey.isEmpty, !accessKey.isEmpty else { return nil }
         let bucket = (source.basePath ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -332,16 +330,7 @@ actor TVS3Lister: TVDirectoryLister {
         self.secretKey = secretKey
         self.bucket = bucket
         self.clockOffset = S3ClockSkewPolicy.storedOffset(for: source.id)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 600
-        configuration.urlCache = nil
-        configuration.urlCredentialStorage = nil
-        self.session = URLSession(
-            configuration: configuration,
-            delegate: TVInsecureTLSDelegate(),
-            delegateQueue: nil
-        )
+        self.session = session ?? Self.makeDefaultSession()
     }
 
     deinit { session.invalidateAndCancel() }
@@ -427,7 +416,7 @@ actor TVS3Lister: TVDirectoryLister {
             ) else {
                 throw TVScanError.connectFailed
             }
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await fetchSignedPageData(from: url)
             guard let http = response as? HTTPURLResponse else { throw TVScanError.connectFailed }
             if attempt == 0,
                let offset = S3ClockSkewPolicy.learnedOffset(

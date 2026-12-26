@@ -194,6 +194,7 @@ private struct TVImmersiveStylePickerContent: View {
         TVImmersiveStyleChip.visible(
             previewed: preview.previewed,
             focused: focusedEffect,
+            focusedChip: focusedChip,
             rotation: rotationMode,
             screenIdle: screenIdleMode
         )
@@ -609,7 +610,15 @@ private struct TVImmersiveStylePickerContent: View {
             .defaultFocus($focusedEffect, preview.previewed, priority: .userInitiated)
             // 设置栏在屏幕最上面，中间隔着不可选的预览窗，系统按位置找不到它(真机上按上不动):按上直接交给设置栏。
             .onMoveCommand { direction in
-                guard direction == .up, focusedEffect != nil else { return }
+                guard direction == .up, let effect = focusedEffect else { return }
+                if effect == .kineticLyrics, preview.previewed != .kineticLyrics {
+                    let duration = reduceMotion
+                        ? TVImmersiveStylePreviewSchedule.reducedTransitionDuration
+                        : TVImmersiveStylePreviewSchedule.transitionDuration
+                    withAnimation(.easeInOut(duration: duration)) {
+                        preview.commit(.kineticLyrics, at: ProcessInfo.processInfo.systemUptime)
+                    }
+                }
                 focusedChip = visibleChips.first
             }
             .onAppear {
@@ -700,12 +709,13 @@ enum TVImmersiveStyleChip: String, CaseIterable, Identifiable, Sendable {
     static func visible(
         previewed: FullscreenPlayerEffect,
         focused: FullscreenPlayerEffect?,
+        focusedChip: TVImmersiveStyleChip? = nil,
         rotation: ImmersiveEffectRotationMode,
         screenIdle: ScreenIdleHoldMode
     ) -> [TVImmersiveStyleChip] {
         allCases.filter { chip in
             switch chip {
-            case .kineticScene: previewed == .kineticLyrics || focused == .kineticLyrics
+            case .kineticScene: previewed == .kineticLyrics || focused == .kineticLyrics || focusedChip == .kineticScene
             case .rotationScope: rotation.isEnabled
             case .screenIdleOutsideImmersive: screenIdle.holdsWhilePlaying
             case .frameRate, .motionIntensity, .rotation, .lyricsMotion, .screenIdle: true

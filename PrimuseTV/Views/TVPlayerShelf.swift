@@ -638,7 +638,7 @@ struct TVPlayerShelf: View, @MainActor Equatable {
     }
 
     private var nowPlayingBadge: some View {
-        TVNowPlayingBars(isPlaying: store.isPlaying, color: TVColor.onBrand, barWidth: 4, height: 20)
+        TVNowPlayingBars(isPlaying: store.isPlaying, color: TVColor.onBrand, barWidth: 4, height: 20, pausesWhenPlayerPresented: false)
             .frame(width: 48, height: 48)
             .background(TVColor.brand, in: Circle())
             .padding(10)

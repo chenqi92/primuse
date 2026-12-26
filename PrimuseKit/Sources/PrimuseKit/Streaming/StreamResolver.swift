@@ -195,7 +195,7 @@ public final class TVServerCertificateTrustStore {
         storedPins()[endpoint] == fingerprint
     }
 
-    nonisolated static func isInsecureHTTPTrustedSync(endpoint: String) -> Bool {
+    public nonisolated static func isInsecureHTTPTrustedSync(endpoint: String) -> Bool {
         storedInsecureHTTPEndpoints().contains(endpoint)
     }
 
