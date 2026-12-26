@@ -100,12 +100,19 @@ private struct SongBatchRemovalFeedbackModifier: ViewModifier {
                 outcome.skipped
             ))
         }
+        let removedNothing = outcome.removed == 0 && outcome.failed > 0
+        var message = parts.joined(separator: " · ")
+        // 只删一首又没删掉:带上源端的原话,不然看不出是没有权限、断了网还是文件正被占用。
+        if removedNothing, outcome.failed == 1, let reason = outcome.failureMessage {
+            message += "\n" + LogRedactionPolicy.redact(reason)
+        }
         PMToastPresenter.shared.dismiss(key: Self.progressKey)
         PMToastPresenter.shared.show(PMToastItem(
             key: Self.outcomeKey,
-            message: parts.joined(separator: " · "),
-            systemImage: "checkmark.circle.fill",
-            duration: 3.5
+            message: message,
+            systemImage: removedNothing ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+            tone: removedNothing ? .error : .standard,
+            duration: removedNothing ? 6 : 3.5
         ))
         if outcome.offersLocalRemoval {
             localRemovalOffer = LocalRemovalOffer(

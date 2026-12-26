@@ -176,7 +176,8 @@ final class NowPlayingWideLyricsTests: XCTestCase {
         let safe = EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 102)
         let column = NowPlayingView.wideLyricsInsets(width: 1_000, safeInsets: safe, topSafeArea: 24, expanded: false)
         XCTAssertEqual(column, EdgeInsets(top: 45, leading: 501, bottom: 24, trailing: 102))
+        // 胶囊和控制条本来就让开了安全区，歌词要从它们的外沿算起，不然顶上几行会钻到胶囊下面。
         let expanded = NowPlayingView.wideLyricsInsets(width: 1_000, safeInsets: safe, topSafeArea: 24, expanded: true)
-        XCTAssertEqual(expanded, EdgeInsets(top: 56, leading: 100, bottom: 88, trailing: 120))
+        XCTAssertEqual(expanded, EdgeInsets(top: 24 + 56, leading: 100, bottom: 20 + 88, trailing: 120))
     }
 }

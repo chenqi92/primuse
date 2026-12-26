@@ -2613,8 +2613,6 @@ struct NowPlayingView: View {
         lyricsPresentation.dormantSubject = currentLyricTaskSubject
         immersiveControlsAutoHideTask?.cancel()
         compactLandscapeUnlockAutoHideTask?.cancel()
-        lyricsResolutionTimeoutTask?.cancel()
-        lyricsResolutionTimeoutTask = nil
         cancelPendingTransientTasks()
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -5200,7 +5198,7 @@ struct NowPlayingView: View {
         .sheet(item: $savedTransitionRequest) { SavedTransitionEditor(request: $0).playerPresentationColorScheme() }
         .sheet(item: $tagEditorTargetSong) { song in
             TagEditorView(song: song) { updated in
-                guard player.currentSong?.id == updated.id else { return }
+                guard tagEditorSong?.id == updated.id else { return }
                 Task { await loadLyrics() }
             }
             .presentationDetents([.large])

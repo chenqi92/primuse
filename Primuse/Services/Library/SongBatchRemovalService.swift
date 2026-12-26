@@ -75,6 +75,8 @@ extension SongBatchRemovalService {
         var locallyRemovableSongs: [Song] = []
         /// 上面这些歌对应的服务端报错原文。
         var locallyRemovableDetails: [String: String] = [:]
+        /// 源端没删掉时报的第一条原文。只删一首又没删掉时，结果提示里带上它。
+        var failureMessage: String?
 
         var offersLocalRemoval: Bool { !locallyRemovableSongs.isEmpty }
     }
@@ -208,6 +210,7 @@ extension SongBatchRemovalService {
         var failed: [Song] = []
         var locallyRemovable: [Song] = []
         var locallyRemovableDetails: [String: String] = [:]
+        var failureMessage: String?
         for outcome in outcomes {
             let key = FileKey(outcome.song)
             if outcome.result.shouldRemoveLibraryRecord {
@@ -216,11 +219,13 @@ extension SongBatchRemovalService {
             }
             let selectedTracks = selected[key] ?? [outcome.song]
             failed.append(contentsOf: selectedTracks)
+            let message = outcome.result.failedPaths.first?.message ?? ""
+            if failureMessage == nil, !message.isEmpty { failureMessage = message }
             guard SongLocalRemovalPolicy.canResolveLocally(
                 failureReasons: Set(outcome.result.failedPaths.map(\.reason))
             ) else { continue }
             locallyRemovable.append(contentsOf: selectedTracks)
-            if let message = outcome.result.failedPaths.first?.message, !message.isEmpty {
+            if !message.isEmpty {
                 for track in selectedTracks { locallyRemovableDetails[track.id] = message }
             }
         }
@@ -245,7 +250,8 @@ extension SongBatchRemovalService {
             mode: .sourceFiles,
             skipped: skipped,
             locallyRemovableSongs: locallyRemovable,
-            locallyRemovableDetails: locallyRemovableDetails
+            locallyRemovableDetails: locallyRemovableDetails,
+            failureMessage: failureMessage
         )
     }
 
@@ -287,7 +293,8 @@ extension SongBatchRemovalService {
         mode: Mode,
         skipped: Int,
         locallyRemovableSongs: [Song] = [],
-        locallyRemovableDetails: [String: String] = [:]
+        locallyRemovableDetails: [String: String] = [:],
+        failureMessage: String? = nil
     ) {
         var removedCount = removable.count
         if !removable.isEmpty {
@@ -316,7 +323,8 @@ extension SongBatchRemovalService {
             failed: failed.count + removable.count - removedCount,
             skipped: skipped,
             locallyRemovableSongs: locallyRemovableSongs,
-            locallyRemovableDetails: locallyRemovableDetails
+            locallyRemovableDetails: locallyRemovableDetails,
+            failureMessage: failureMessage
         )
         completionRevision &+= 1
     }

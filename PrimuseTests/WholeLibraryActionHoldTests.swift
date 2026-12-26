@@ -11,12 +11,14 @@ final class WholeLibraryActionHoldTests: LibraryReleasedTwinTestCase {
         var removed: Int
         var failed: Int
         var remaining: [String]
+        var failureMessage: String?
     }
 
     private func deleteSourceFiles(
         in library: MusicLibrary,
         selected: [Song],
         _ name: String,
+        refusing refused: Set<String> = [],
         timeout: Duration = .seconds(60)
     ) async throws -> Deletion {
         let suite = "WholeLibraryActionHold-\(name)-\(UUID())"
@@ -27,7 +29,7 @@ final class WholeLibraryActionHoldTests: LibraryReleasedTwinTestCase {
         let store = SourcesStore(storageDirectoryURL: root.appendingPathComponent("Sources"))
         store.add(source)
         let paths = Self.fixture(prefix: "ua").filter { $0.sourceID == Self.sourceA }.map(\.filePath)
-        let connector = ActionHoldConnector(sourceID: Self.sourceA, files: Set(paths))
+        let connector = ActionHoldConnector(sourceID: Self.sourceA, files: Set(paths), refused: refused)
         let manager = SourceManager(sourcesProvider: { [source] }, connectorFactory: { _ in connector })
         let settings = PlaybackSettingsStore(
             defaults: defaults, cloudSync: CloudKVSSync(store: nil, defaults: defaults, observing: nil)
@@ -45,7 +47,8 @@ final class WholeLibraryActionHoldTests: LibraryReleasedTwinTestCase {
         let outcome = try XCTUnwrap(service.lastOutcome)
         let attempts = await connector.deletionAttempts
         let remaining = library.isUsable ? library.songs.map(\.id).sorted() : []
-        return Deletion(attempts: attempts.sorted(), removed: outcome.removed, failed: outcome.failed, remaining: remaining)
+        return Deletion(attempts: attempts.sorted(), removed: outcome.removed, failed: outcome.failed,
+                        remaining: remaining, failureMessage: outcome.failureMessage)
     }
 
     func testBatchSourceDeletionDecidesSharedSidecarsAndRowsFromCatalog() async throws {
@@ -70,6 +73,16 @@ final class WholeLibraryActionHoldTests: LibraryReleasedTwinTestCase {
         }
         let afterLaunch = try await deleteSourceFiles(in: reopened, selected: reopenedSelected, "unloaded")
         XCTAssertEqual(afterLaunch, expected)
+    }
+
+    func testRefusedDeletionKeepsTheSongAndReportsWhatTheSourceSaid() async throws {
+        let (library, _) = try makeLaunchedTwin("ua-refused", songs: Self.fixture(prefix: "ua"))
+        let song = try XCTUnwrap(library.storedSong(id: "ua-loose"))
+        let result = try await deleteSourceFiles(in: library, selected: [song], "refused", refusing: [song.filePath])
+        XCTAssertEqual(result.removed, 0)
+        XCTAssertEqual(result.failed, 1)
+        XCTAssertTrue(result.remaining.contains("ua-loose"))
+        XCTAssertEqual(result.failureMessage, SourceError.timeout.localizedDescription)
     }
 
     func testBatchSourceDeletionWhenLibraryIsNotUsableDeletesNothing() async throws {
@@ -130,15 +143,18 @@ final class WholeLibraryActionHoldTests: LibraryReleasedTwinTestCase {
 private actor ActionHoldConnector: MusicSourceConnector {
     let sourceID: String
     private(set) var files: Set<String>
+    private let refused: Set<String>
     private(set) var deletionAttempts: [String] = []
 
-    init(sourceID: String, files: Set<String>) {
+    init(sourceID: String, files: Set<String>, refused: Set<String> = []) {
         self.sourceID = sourceID
         self.files = files
+        self.refused = refused
     }
 
     func deleteFile(at path: String) async throws {
         deletionAttempts.append(path)
+        if refused.contains(path) { throw SourceError.timeout }
         guard files.remove(path) != nil else { throw SourceError.fileNotFound(path) }
     }
 

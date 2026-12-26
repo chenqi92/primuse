@@ -981,7 +981,7 @@ struct SongRowView: View {
                     Label(isSegment ? String(localized: "batch_delete_source_files") : String(localized: "delete_song"),
                           systemImage: "trash")
                 }
-                .disabled(isSegment && batchRemoval.isBusy)
+                .disabled(batchRemoval.isBusy)
             }
             if !isSegment { localRemovalMenuButton }
         }
