@@ -151,18 +151,15 @@ enum ReplayGainFileAnalyzer {
                     continuation.resume(with: Result {
                         try cancellation.check()
                         cancellation.beginWork()
+                        let cueStart = max(0, song.cueStartTime.flatMap { $0.isFinite ? $0 : nil } ?? 0)
                         var accumulator = Accumulator(song: song)
                         do {
-                            let bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
-                            cancellation.install(bridge)
-                            defer { cancellation.install(nil) }
-                            while true {
-                                try cancellation.check()
-                                guard let buffer = try bridge.readNextBuffer().buffer, buffer.frameLength > 0 else { break }
-                                let finished = try accumulator.append(buffer)
-                                try cancellation.pace()
-                                if finished { break }
-                            }
+                            try analyzeWithFFmpeg(
+                                url: url,
+                                cueStart: cueStart,
+                                cancellation: cancellation,
+                                accumulator: &accumulator
+                            )
                         } catch {
                             try cancellation.check()
                             // SFB also handles tracker modules and formats
@@ -176,16 +173,27 @@ enum ReplayGainFileAnalyzer {
                             }
                             try decoder.open()
                             defer { try? decoder.close() }
+                            if cueStart > 0.05, decoder.supportsSeeking {
+                                let rate = decoder.processingFormat.sampleRate
+                                if rate.isFinite, rate > 0 {
+                                    let targetFrame = AVAudioFramePosition((cueStart * rate).rounded(.down))
+                                    if targetFrame > 0, (try? decoder.seek(to: targetFrame)) != nil {
+                                        accumulator.anchor(at: Double(targetFrame) / rate)
+                                    }
+                                }
+                            }
                             guard let buffer = AVAudioPCMBuffer(pcmFormat: decoder.processingFormat, frameCapacity: 8192) else {
                                 throw Failure.unreadable
                             }
                             while true {
                                 try cancellation.check()
-                                try decoder.decode(into: buffer, length: 8192)
-                                if buffer.frameLength == 0 { break }
-                                let finished = try accumulator.append(buffer)
-                                try cancellation.pace()
+                                let finished = try autoreleasepool { () -> Bool in
+                                    try decoder.decode(into: buffer, length: 8192)
+                                    if buffer.frameLength == 0 { return true }
+                                    return try accumulator.append(buffer)
+                                }
                                 if finished { break }
+                                try cancellation.pace()
                             }
                         }
                         try cancellation.check()
@@ -197,6 +205,69 @@ enum ReplayGainFileAnalyzer {
         } onCancel: { cancellation.cancel() }
     }
 
+    private enum FFmpegReadOutcome {
+        case continueReading
+        case finished
+        case retryFromBeginning
+    }
+
+    private static func analyzeWithFFmpeg(
+        url: URL,
+        cueStart: Double,
+        cancellation: ReplayGainAnalysisBudget,
+        accumulator: inout Accumulator
+    ) throws {
+        var bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
+        cancellation.install(bridge)
+        defer { cancellation.install(nil) }
+        var soughtToStart = false
+        if cueStart > 0.05 {
+            do {
+                try bridge.seek(toTime: cueStart)
+                soughtToStart = true
+            } catch {
+                try cancellation.check()
+                // seekToTime may close the decoder if packet-scan reopen fails; reopen from 0.
+                bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
+                cancellation.install(bridge)
+            }
+        }
+        var anchored = false
+        while true {
+            try cancellation.check()
+            let outcome: FFmpegReadOutcome = try autoreleasepool {
+                let result = try bridge.readNextBuffer()
+                guard let buffer = result.buffer, buffer.frameLength > 0 else { return .finished }
+                if !anchored {
+                    anchored = true
+                    if soughtToStart {
+                        if result.hasPresentationTime, result.presentationTime.isFinite {
+                            if result.presentationTime > cueStart + 0.05 {
+                                return .retryFromBeginning
+                            }
+                            accumulator.anchor(at: result.presentationTime)
+                        } else {
+                            accumulator.anchor(at: cueStart)
+                        }
+                    }
+                }
+                return try accumulator.append(buffer) ? .finished : .continueReading
+            }
+            switch outcome {
+            case .continueReading:
+                try cancellation.pace()
+            case .finished:
+                return
+            case .retryFromBeginning:
+                accumulator = Accumulator(song: accumulator.song)
+                bridge = try FFmpegDecoderBridge(url: url, ioTimeout: 10)
+                cancellation.install(bridge)
+                soughtToStart = false
+                anchored = true
+            }
+        }
+    }
+
     private struct Accumulator {
         let song: Song
         var analyzer: ReplayGainLoudnessAnalyzer?
@@ -204,6 +275,10 @@ enum ReplayGainFileAnalyzer {
         private var sampleRate: Double?
 
         init(song: Song) { self.song = song }
+
+        mutating func anchor(at seconds: Double) {
+            elapsed = max(0, seconds)
+        }
 
         mutating func append(_ buffer: AVAudioPCMBuffer) throws -> Bool {
             let format = buffer.format

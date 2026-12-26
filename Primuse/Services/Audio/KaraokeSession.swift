@@ -657,7 +657,7 @@ extension KaraokeSession {
             return
         }
         let graphRate = engine.outputFormat?.sampleRate ?? 0
-        if stemSongID == wanted.id, stemTrack.map({ abs($0.sampleRate - graphRate) < 0.5 }) ?? true {
+        if stemSongID == wanted.id, stemTrack.map({ $0.matches(graphSampleRate: graphRate) }) ?? true {
             return
         }
         if stemSongID != wanted.id || stemTrack != nil {
@@ -679,7 +679,10 @@ extension KaraokeSession {
                 self.engine.karaokeControl.installStem(track)
                 self.isStemActive = true
                 plog("🎤 Karaoke: AI stem loaded frames=\(track.frames) rate=\(Int(track.sampleRate))")
-                self.lockPolicy.reset()
+                let tolerance = abs(track.graphSampleRate - track.sampleRate) < 0.5
+                    ? 0
+                    : max(2, Int(ceil(track.graphSampleRate / track.sampleRate)) * 2)
+                self.lockPolicy = KaraokeStemLockPolicy(tolerance: tolerance)
             }
         case .idle:
             if let sourceManager = player.sourceManager {
@@ -752,18 +755,23 @@ extension KaraokeSession {
             lockPolicyEpoch = epoch
         }
         isStemLocked = control.isStemLocked
-        let window = 8_192
-        guard let live = control.inputRing.latestWindow(window) else { return }
+        let targetWindow = 8_192
+        let graphRate = track.graphSampleRate
+        let liveWindow = abs(graphRate - track.sampleRate) < 0.5
+            ? targetWindow
+            : min(control.inputRing.capacity / 2, max(targetWindow, Int((Double(targetWindow) * graphRate / track.sampleRate).rounded())))
+        guard let live = control.inputRing.latestWindow(liveWindow) else { return }
         let rate = track.sampleRate
         // The window ends at what was just rendered, roughly the song time.
-        let predicted = Int(player.interpolatedTime() * rate) - window
+        let predicted = Int(player.interpolatedTime() * rate) - targetWindow
         let radius = Int(0.3 * rate)
         isAligning = true
         Task { @MainActor [weak self] in
             let result = await KaraokeStemAlignmentResult.compute(
                 track: track,
                 live: live.samples,
-                windowLength: window,
+                liveSampleRate: graphRate,
+                windowLength: targetWindow,
                 predictedIndex: predicted,
                 radius: radius
             )
@@ -774,7 +782,10 @@ extension KaraokeSession {
                   let result,
                   result.match.confidence >= KaraokeStemAligner.lockConfidence else { return }
             let match = result.match
-            let delta = match.stemIndex - (live.endIndex - window)
+            let matchedGraphIndex = abs(graphRate - rate) < 0.5
+                ? match.stemIndex
+                : Int((Double(match.stemIndex) * graphRate / rate).rounded())
+            let delta = matchedGraphIndex - (live.endIndex - liveWindow)
             if let adopted = self.lockPolicy.record(delta: delta) {
                 control.publishLock(delta: adopted, epoch: epoch)
                 plog("🎤 Karaoke: stem locked delta=\(adopted) confidence=\(String(format: "%.2f", match.confidence))")
@@ -1273,53 +1284,5 @@ extension KaraokeSession {
         if completedPerformance?.recordingURL == url {
             completedPerformance?.recordingURL = nil
         }
-    }
-}
-
-// MARK: - 对齐(卡拉OK舞台与伴唱共用)
-
-/// 一次对齐的结果:人声轨在哪儿,以及播放信号里含了多少倍的它(`KaraokeStemAligner.gain`)。
-struct KaraokeStemAlignmentResult: Sendable {
-    let match: KaraokeStemAligner.Match
-    let gain: Double?
-
-    /// 在主线程外算:互相关要做几次长 FFT。
-    static func compute(
-        track: KaraokeStemTrack,
-        live: [Float],
-        windowLength: Int,
-        predictedIndex: Int,
-        radius: Int
-    ) async -> KaraokeStemAlignmentResult? {
-        await Task.detached(priority: .utility) { () -> KaraokeStemAlignmentResult? in
-            guard let range = KaraokeStemAligner.searchRange(
-                stemLength: track.frames,
-                windowLength: windowLength,
-                predictedIndex: predictedIndex - track.firstFrame,
-                radius: radius
-            ) else { return nil }
-            let excerpt = track.monoExcerpt(range)
-            guard var match = KaraokeStemAligner.match(
-                live: live,
-                excerpt: excerpt,
-                excerptStart: range.lowerBound
-            ) else { return nil }
-            let gain = KaraokeStemAligner.gain(
-                live: live,
-                excerpt: excerpt,
-                excerptStart: range.lowerBound,
-                stemIndex: match.stemIndex
-            )
-            match.stemIndex += track.firstFrame
-            return KaraokeStemAlignmentResult(match: match, gain: gain)
-        }.value
-    }
-}
-
-extension KaraokeStemGainEstimator {
-    /// 舞台与伴唱共用,取法见 `scale(replayGainEnabled:exactGain:)`。
-    @MainActor
-    func scale(appliesTo player: AudioPlayerService) -> Double {
-        scale(replayGainEnabled: player.playbackSettings.replayGainEnabled, exactGain: player.karaokeStemProgramGain)
     }
 }
