@@ -2,7 +2,7 @@
 Primuse/App/AppServices.swift	3257
 Primuse/App/CarPlaySceneDelegate.swift	2874
 Primuse/App/PlayMediaIntentHandler.swift	1543
-Primuse/App/PrimuseApp.swift	3614
+Primuse/App/PrimuseApp.swift	3547
 Primuse/Services/AI/MusicIntelligenceService.swift	4919
 Primuse/Services/AI/OpenAICompatibleProvider.swift	2481
 Primuse/Services/AI/PrimuseAIRelayClient.swift	2687
@@ -98,7 +98,7 @@ Primuse/Views/Mac/MacHomeView.swift	2167
 Primuse/Views/Mac/MacImmersivePlayerView.swift	2345
 Primuse/Views/Mac/MacMiniPlayerView.swift	1244
 Primuse/Views/Mac/MacNowPlayingView.swift	2931
-Primuse/Views/Mac/MacSettingsView.swift	10040
+Primuse/Views/Mac/MacSettingsView.swift	9471
 Primuse/Views/Mac/MacSourcesView.swift	1381
 Primuse/Views/Mac/PlayerMoreMenu.swift	2275
 Primuse/Views/Mac/Theme/PrimuseTheme.swift	2387
@@ -128,7 +128,7 @@ Primuse/Views/Settings/NowPlayingControlsEditorView.swift	2447
 Primuse/Views/Settings/NowPlayingStylePreview.swift	1219
 Primuse/Views/Settings/NowPlayingStylePreviewScreens.swift	1207
 Primuse/Views/Settings/PlaylistImportView.swift	3818
-Primuse/Views/Settings/ScrobbleSettingsView.swift	1161
+Primuse/Views/Settings/ScrobbleSettingsView.swift	1032
 Primuse/Views/Settings/SettingsView.swift	4042
 Primuse/Views/Settings/ThemeColorSettingsView.swift	1074
 Primuse/Views/Sharing/LyricPoster/LyricPosterShareSheet.swift	1188
@@ -243,4 +243,4 @@ PrimuseTests/ServerListeningStatsConnectorTests.swift	1922
 PrimuseTests/SharedScraperRequestTests.swift	2902
 PrimuseTests/SubsonicFavoriteWritebackTests.swift	1349
 PrimuseTests/SubsonicRatingTests.swift	1389
-PrimuseWidgetExtension/NowPlayingWidget.swift	1988
+PrimuseWidgetExtension/NowPlayingWidget.swift	1741

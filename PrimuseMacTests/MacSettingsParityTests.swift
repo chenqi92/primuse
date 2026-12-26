@@ -427,7 +427,7 @@ final class MacSettingsParityTests: XCTestCase {
 
     // MARK: - SET-P1-8: Onboarding source persistence & initial scan policy
 
-    func testOnboardingSourceCreationPolicyUsesDurablePersistenceAndTriggersScan() {
+    func testOnboardingScansWholeLibrarySourcesAndLeavesTheOthersToTheirFolderChoice() {
         let localSource = MusicSource(name: "Music Folder", type: .local, basePath: "/tmp/music")
         let jellyfin = MusicSource(name: "Jellyfin", type: .jellyfin, host: "jf.local")
         let emby = MusicSource(name: "Emby", type: .emby, host: "emby.local")
@@ -446,16 +446,20 @@ final class MacSettingsParityTests: XCTestCase {
         XCTAssertFalse(OnboardingSourceCreationPolicy.requiresDurablePersistence(for: smb))
         XCTAssertFalse(OnboardingSourceCreationPolicy.requiresDurablePersistence(for: navidrome))
 
-        // Immediate scan covers local folders, network file protocols, and media servers,
-        // while letting cloud drives and Apple Music run their own post-auth sync pipelines.
-        for source in [localSource, jellyfin, emby, navidrome, smb, webdav, plex, synology] {
+        // Local folders and media servers cover their whole source, so they scan right after saving.
+        for source in [localSource, jellyfin, emby, navidrome, plex] {
             XCTAssertTrue(
                 OnboardingSourceCreationPolicy.shouldScanImmediatelyAfterAdd(for: source),
                 "Expected immediate scan for \(source.type.rawValue)"
             )
         }
-        XCTAssertFalse(OnboardingSourceCreationPolicy.shouldScanImmediatelyAfterAdd(for: baiduPan))
-        XCTAssertFalse(OnboardingSourceCreationPolicy.shouldScanImmediatelyAfterAdd(for: appleMusic))
+        // File servers and cloud drives scan once folders are picked; Apple Music has its own sync.
+        for source in [smb, webdav, synology, baiduPan, appleMusic] {
+            XCTAssertFalse(
+                OnboardingSourceCreationPolicy.shouldScanImmediatelyAfterAdd(for: source),
+                "Unexpected scan without folders for \(source.type.rawValue)"
+            )
+        }
     }
 }
 #endif

@@ -9,6 +9,7 @@ import PrimuseKit
 /// - `perform()` 受「小组件可点击交互」开关门控，避免旧快照上的按钮在关掉开关后仍触发播放操作。
 /// - 控制中心 (`PrimuseControlWidgets.swift`) 与快捷指令继续使用不带小组件门控的共享 intent。
 
+/// 带着要变成的状态, 不是「切换」: 小组件画的是上一次的快照, 旧快照上的「播放」不能变成暂停。
 struct PrimuseWidgetSetPlayingIntent: AudioPlaybackIntent, SetValueIntent {
     static let title: LocalizedStringResource = "Set Playing"
     static let description = IntentDescription("Start or pause Primuse playback.")

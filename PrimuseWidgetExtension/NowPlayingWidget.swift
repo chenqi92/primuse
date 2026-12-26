@@ -507,13 +507,13 @@ private struct NowPlayingControls: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let spokenWord = state.spokenWord, state.isSpokenWord {
-            spokenWordControls(spokenWord)
-        } else {
-            musicControls
+        Group {
+            if let spokenWord = state.spokenWord, state.isSpokenWord { spokenWordControls(spokenWord) } else { musicControls }
         }
+        .accessibilityHidden(!isInteractive)
     }
 
+    /// 关掉小组件交互后这一排只是图案: 点哪里都是打开 App, 读屏也不念成能按的键。
     private var isInteractive: Bool { WidgetSettings.clickableInteractionEnabled() }
 
     /// 听书: 后退、播放 / 暂停、前进; 随机、循环、喜欢对一本书没有意义。
@@ -587,9 +587,7 @@ private struct NowPlayingControls: View {
             Toggle(isOn: isLiked, intent: PrimuseWidgetSetLikedIntent(value: !isLiked)) { icon }
                 .toggleStyle(.button).buttonStyle(.plain)
                 .accessibilityLabel(PMString(isLiked ? "ext.widget.unlike" : "ext.widget.like"))
-        } else {
-            icon.accessibilityLabel(PMString(isLiked ? "ext.widget.unlike" : "ext.widget.like"))
-        }
+        } else { icon }
     }
 
     private var nextRepeatMode: PrimuseIntentRepeatMode {
@@ -867,7 +865,7 @@ private struct AccessoryLikeToggle: View {
                 .toggleStyle(.button).buttonStyle(.plain).widgetAccentable()
                 .accessibilityLabel(PMString(isLiked ? "ext.widget.unlike" : "ext.widget.like"))
         } else {
-            icon.widgetAccentable().accessibilityLabel(PMString(isLiked ? "ext.widget.unlike" : "ext.widget.like"))
+            icon.widgetAccentable().accessibilityHidden(true)
         }
     }
 }
@@ -1146,7 +1144,7 @@ private struct CoverPlayerControls: View {
                 .buttonStyle(.plain).invalidatableContent()
                 .accessibilityLabel(PlaybackGlyph.Action(isPlaying: state.isPlaying, isLive: state.isLiveStream).widgetLabel)
         } else {
-            key.accessibilityLabel(PlaybackGlyph.Action(isPlaying: state.isPlaying, isLive: state.isLiveStream).widgetLabel)
+            key.accessibilityHidden(true)
         }
     }
 
@@ -1160,7 +1158,7 @@ private struct CoverPlayerControls: View {
         if WidgetSettings.clickableInteractionEnabled() {
             Button(intent: intent) { icon }.buttonStyle(.plain).accessibilityLabel(label)
         } else {
-            icon.accessibilityLabel(label)
+            icon.accessibilityHidden(true)
         }
     }
 }

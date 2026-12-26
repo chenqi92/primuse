@@ -1400,6 +1400,25 @@ def selection_state_not_held(lines):
             yield line_of(text, match.start())
 
 
+WIDGET_BUTTON_RE = re.compile(r"(?<![\w.])(?:Button|Toggle)\s*\([^(){};]*?\bintent:")
+WIDGET_CLICK_SWITCH_RE = re.compile(r"(?<!!)\b(?:clickableInteractionEnabled|isInteractive)\b")
+
+
+@rule("widget-button-ignores-click-switch",
+      "小组件里的 `Button(intent:)`、`Toggle(…intent:)` 没看「允许点击交互」:用户在 Mac 设置里关掉以后这颗键照样能点。"
+      "外面套上 `if WidgetSettings.clickableInteractionEnabled() { … } else { 只画图案 }`,图案加 `.accessibilityHidden(true)`",
+      "#673:正在播放、播放台、锁屏听书这几个小组件关了开关仍能点",
+      paths=lambda path: path.startswith(("PrimuseWidgetExtension/", "<self-test>")),
+      hints=("intent:",))
+def widget_button_ignores_click_switch(lines):
+    """认外面任一层 `if` 里有没有这个开关;开关存进别的名字(不叫 isInteractive)的认不出。"""
+    text = code_text(lines)
+    for match in WIDGET_BUTTON_RE.finditer(text):
+        heads = (statement_head(lines, start) for start, _ in enclosing(lines, match.start()) if text[start] == "{")
+        if not any(re.match(r"\}?\s*(?:else\s+)?if\b", head) and WIDGET_CLICK_SWITCH_RE.search(head) for head in heads):
+            yield line_of(text, match.start())
+
+
 UNIQUE_BY_ID_RE = re.compile(
     r"\buniqueKeysWithValues:\s*[^{};]*?\.(?:map|compactMap)\s*\{\s*"
     r"(?:(?:\$0\.id|\(\s*\$0\.id)\s*,|(\w+)\s+in\s*(?:return\s+)?\(\s*\1\.id\s*,)")
@@ -2920,6 +2939,13 @@ SELF_TEST = [
     ("selection-state-not-held", "var body: some View {\n  let state = isActive ? selection.membership(for: id) : nil\n"
                                  "  CheckedRow(song: song, membership: state)\n}", False),
     ("selection-state-not-held", "CheckedRow(\n  song: song,\n  membership: selection.isActive ? selection.membership(for: song.id) : nil,\n  onTap: tap\n)", False),
+    ("widget-button-ignores-click-switch", "var body: some View {\n  HStack {\n    Button(intent: PrimuseWidgetNextIntent()) { icon }\n  }\n}", True),
+    ("widget-button-ignores-click-switch", "if state.isPlaying {\n  Toggle(isOn: isLiked, intent: PrimuseWidgetSetLikedIntent(value: !isLiked)) { icon }\n}", True),
+    ("widget-button-ignores-click-switch", "if WidgetSettings.clickableInteractionEnabled() {\n  icon\n} else {\n  Button(intent: intent) { icon }\n}", True),
+    ("widget-button-ignores-click-switch", "if WidgetSettings.clickableInteractionEnabled() {\n  Button(intent: intent) { icon }.buttonStyle(.plain)\n} else { icon }", False),
+    ("widget-button-ignores-click-switch", "if let action = tile.action, WidgetSettings.clickableInteractionEnabled() {\n  Group {\n    switch action {\n    case .book(let id):\n      Button(intent: PrimuseResumeSpokenWordBookIntent(bookID: id)) { label }\n    }\n  }\n}", False),
+    ("widget-button-ignores-click-switch", "if isInteractive {\n  Toggle(isOn: isLiked, intent: PrimuseWidgetSetLikedIntent(value: !isLiked)) { icon }\n}", False),
+    ("widget-button-ignores-click-switch", "AppIntentConfiguration(kind: kind, intent: PrimuseListeningDeskConfigurationIntent.self, provider: provider) { entry in\n  DeskView(entry: entry)\n}", False),
     ("unique-keys-by-element-id", "let byID = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })", True),
     ("unique-keys-by-element-id", "let names = Dictionary(uniqueKeysWithValues: store.sources.map {\n    ($0.id, $0.name)\n})", True),
     ("unique-keys-by-element-id", "let byID = Dictionary(uniqueKeysWithValues: rows.map { row in (row.id, row) })", True),

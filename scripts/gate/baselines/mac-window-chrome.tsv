@@ -55,14 +55,11 @@ Primuse/Views/Settings/LyricsAPIServersView.swift	navigationTitle	2
 Primuse/Views/Settings/LyricsAPIServersView.swift	toolbar	1
 Primuse/Views/Settings/LyricsRomanizationSettingsView.swift	navigationTitle	1
 Primuse/Views/Settings/LyricsTranslationSettingsView.swift	navigationTitle	3
-Primuse/Views/Settings/LyricsTranslationSettingsView.swift	toolbar	1
 Primuse/Views/Settings/OfflineDownloadsView.swift	navigationTitle	1
 Primuse/Views/Settings/OfflineDownloadsView.swift	toolbar	1
 Primuse/Views/Settings/PlaylistImportView.swift	navigationTitle	1
 Primuse/Views/Settings/PlaylistImportView.swift	toolbar	1
 Primuse/Views/Settings/RecentlyDeletedView.swift	toolbar	1
-Primuse/Views/Settings/ScrapeRulesEditor.swift	navigationTitle	2
-Primuse/Views/Settings/ScrapeRulesEditor.swift	toolbar	1
 Primuse/Views/Settings/ScrobbleSettingsView.swift	navigationTitle	1
 Primuse/Views/Settings/SettingsView.swift	navigationTitle	11
 Primuse/Views/Settings/SettingsView.swift	searchable	1

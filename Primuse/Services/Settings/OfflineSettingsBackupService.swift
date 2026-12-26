@@ -6,6 +6,12 @@ import PrimuseKit
 
 @MainActor
 enum OfflineSettingsBackupService {
+    #if os(iOS)
+    static let platform = "iOS"
+    #else
+    static let platform = "macOS"
+    #endif
+
     static func snapshot(defaults: UserDefaults, sharedDefaults: UserDefaults?) throws -> OfflineSettingsBackup {
         func collect(_ defaults: UserDefaults?, keys: Set<String>) throws -> OfflineSettingsBackup.Preferences {
             var values: [String: Data] = [:]
@@ -18,11 +24,6 @@ enum OfflineSettingsBackupService {
             }
             return .init(keys: keys.sorted(), values: values)
         }
-        #if os(iOS)
-        let platform = "iOS"
-        #else
-        let platform = "macOS"
-        #endif
         return try OfflineSettingsBackup(
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
             platform: platform,
@@ -132,6 +133,8 @@ enum OfflineSettingsBackupService {
             }
         }
         cloud.applyOfflineSnapshot(values: values, restoringKeys: Set(backup.standard.keys))
+        // 小组件这组开关只有 Mac 的设置里有：带到 iPhone 上没有地方改回来，iPhone 的备份又会把 Mac 的清成默认。
+        guard backup.platform == platform else { return }
         for key in backup.shared.keys {
             if let data = backup.shared.values[key], let value = LANSettingsBundle.decodeValue(data) {
                 sharedDefaults?.set(value, forKey: key)

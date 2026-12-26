@@ -658,7 +658,6 @@ private extension View {
     }
 }
 
-
 enum OnboardingSourceCreationPolicy {
     static func requiresDurablePersistence(for source: MusicSource) -> Bool {
         if MediaServerSourceCreationPolicy.requiresPreflight(for: source.type, isEditing: false) {
@@ -667,11 +666,12 @@ enum OnboardingSourceCreationPolicy {
         return source.type == .local
     }
 
-    /// 网盘源由 `SourceCreationDefaultConnectionContent.scanAfterCreation` 在选完目录后触发扫描，
-    /// Apple Music 由 `SourceTypeSelectionView.addAppleMusicSource` 触发同步；
-    /// 其余所有类型在引导页保存完成后立即触发首次扫描，避免新用户落入空曲库。
+    /// 本地文件夹和媒体服务器的范围就是整个来源，保存完马上扫，新用户不会落进空曲库。
+    /// SMB、WebDAV 这类要先选目录，引导页没有这一步（没选目录时 `scanSource` 什么也不做），到来源页选完再扫；
+    /// 网盘由 `SourceCreationDefaultConnectionContent.scanAfterCreation` 在选完目录后开扫，
+    /// Apple Music 由 `SourceTypeSelectionView.addAppleMusicSource` 触发同步。
     static func shouldScanImmediatelyAfterAdd(for source: MusicSource) -> Bool {
-        !CloudDriveSourceFlowPolicy.usesConnectionPage(for: source.type) && source.type != .appleMusic
+        source.type.scansEntireLibrary && source.type != .appleMusicLibrary
     }
 }
 
