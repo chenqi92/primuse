@@ -18,6 +18,9 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
     static let shared = OAuthService()
 
     private var currentSession: ASWebAuthenticationSession?
+    #if !os(macOS)
+    private var currentSessionID: UUID?
+    #endif
 
     private let tokenSession: URLSession
     private let tokenRequests: OAuthTokenRequests
@@ -188,69 +191,122 @@ final class OAuthService: NSObject, ASWebAuthenticationPresentationContextProvid
         // 不显示/不加载 URL(已确认设 prefersEphemeralWebBrowserSession 也无效)。
         // 改成走系统默认浏览器,通过 primuse:// URL Scheme 把 code 回调进 app。
         // 配合 PrimuseApp.onOpenURL → MacOAuthBridge.handle 完成回调链路。
-        return try await withCheckedThrowingContinuation { continuation in
-            MacOAuthBridge.shared.expectCallback(
-                scheme: callbackScheme,
-                registeredRedirectURI: registeredRedirectURI
-            ) { @Sendable result in
-                switch result {
-                case .success(let url):
-                    continuation.resume(returning: url)
-                case .failure(let err):
-                    continuation.resume(throwing: err)
+        let callbackID = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                MacOAuthBridge.shared.expectCallback(
+                    id: callbackID,
+                    scheme: callbackScheme,
+                    registeredRedirectURI: registeredRedirectURI
+                ) { @Sendable result in
+                    switch result {
+                    case .success(let url):
+                        continuation.resume(returning: url)
+                    case .failure(let err):
+                        continuation.resume(throwing: err)
+                    }
+                }
+                plog("☁️ OAuth NSWorkspace.open authURL callbackScheme=\(callbackScheme) differentAccountRequested=\(prefersEphemeralSession)")
+                let opened = NSWorkspace.shared.open(url)
+                plog("☁️ OAuth NSWorkspace.open returned \(opened)")
+                if !opened {
+                    MacOAuthBridge.shared.cancel(
+                        id: callbackID,
+                        reason: .failure(OAuthError.authSessionFailed("Failed to open browser"))
+                    )
                 }
             }
-            plog("☁️ OAuth NSWorkspace.open authURL callbackScheme=\(callbackScheme) differentAccountRequested=\(prefersEphemeralSession)")
-            let opened = NSWorkspace.shared.open(url)
-            plog("☁️ OAuth NSWorkspace.open returned \(opened)")
-            if !opened {
-                MacOAuthBridge.shared.cancel(reason: .failure(OAuthError.authSessionFailed("Failed to open browser")))
+        } onCancel: {
+            Task { @MainActor in
+                MacOAuthBridge.shared.cancel(id: callbackID, reason: .failure(CancellationError()))
             }
         }
         #else
-        return try await withCheckedThrowingContinuation { continuation in
-            // 会话起不来时(没有能挂的窗口等),系统可能既调完成回调、又让 `start()` 返回 false:只认先到的那一个。
-            let reply = WebAuthenticationReply(continuation)
-            // The completion closure must NOT inherit `@MainActor` from this
-            // type — ASWebAuthenticationSession invokes it on its XPC reply
-            // queue (`com.apple.NSXPCConnection.m-user.com.apple.SafariLaunchAgent`),
-            // and Swift 6 / iOS 26 enforces that a main-actor-isolated
-            // closure is actually running on main. Without `@Sendable`,
-            // the runtime trips `_swift_task_checkIsolatedSwift` and the
-            // process crashes (SIGTRAP) before the continuation resumes.
-            // `reply.finish` is itself nonisolated, so running this
-            // closure on a non-main queue is safe.
-            let session = ASWebAuthenticationSession(
-                url: url,
-                callbackURLScheme: callbackScheme
-            ) { @Sendable callbackURL, error in
-                if let error {
-                    if (error as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-                        reply.finish(.failure(OAuthError.userCancelled))
-                    } else {
-                        reply.finish(.failure(OAuthError.authSessionFailed(error.localizedDescription)))
-                    }
-                    return
+        let cancellationBox = WebAuthenticationCancellationBox()
+        let sessionID = UUID()
+        var completedNormally = false
+        defer {
+            if currentSessionID == sessionID {
+                if !completedNormally {
+                    currentSession?.cancel()
                 }
-
-                guard let callbackURL else {
-                    reply.finish(.failure(OAuthError.noCallbackURL))
-                    return
-                }
-
-                reply.finish(.success(callbackURL))
-            }
-
-            session.presentationContextProvider = self
-            session.prefersEphemeralWebBrowserSession = prefersEphemeralSession
-            self.currentSession = session
-
-            if !session.start() {
-                reply.finish(.failure(OAuthError.authSessionFailed("Failed to start auth session")))
+                currentSession = nil
+                currentSessionID = nil
             }
         }
+        let callbackURL = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                // 会话起不来时(没有能挂的窗口等),系统可能既调完成回调、又让 `start()` 返回 false:只认先到的那一个。
+                let reply = WebAuthenticationReply(continuation)
+                // The completion closure must NOT inherit `@MainActor` from this
+                // type — ASWebAuthenticationSession invokes it on its XPC reply
+                // queue (`com.apple.NSXPCConnection.m-user.com.apple.SafariLaunchAgent`),
+                // and Swift 6 / iOS 26 enforces that a main-actor-isolated
+                // closure is actually running on main. Without `@Sendable`,
+                // the runtime trips `_swift_task_checkIsolatedSwift` and the
+                // process crashes (SIGTRAP) before the continuation resumes.
+                // `reply.finish` is itself nonisolated, so running this
+                // closure on a non-main queue is safe.
+                let session = ASWebAuthenticationSession(
+                    url: url,
+                    callbackURLScheme: callbackScheme
+                ) { @Sendable callbackURL, error in
+                    if let error {
+                        if (error as NSError).code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                            reply.finish(.failure(OAuthError.userCancelled))
+                        } else {
+                            reply.finish(.failure(OAuthError.authSessionFailed(error.localizedDescription)))
+                        }
+                        return
+                    }
+
+                    guard let callbackURL else {
+                        reply.finish(.failure(OAuthError.noCallbackURL))
+                        return
+                    }
+
+                    reply.finish(.success(callbackURL))
+                }
+
+                session.presentationContextProvider = self
+                session.prefersEphemeralWebBrowserSession = prefersEphemeralSession
+                self.currentSession = session
+                self.currentSessionID = sessionID
+                let started = cancellationBox.install(reply: reply) { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.cancelCurrentSessionIfMatching(sessionID)
+                    }
+                }
+                guard started else {
+                    self.cancelCurrentSessionIfMatching(sessionID)
+                    reply.finish(.failure(CancellationError()))
+                    return
+                }
+
+                if !session.start() {
+                    reply.finish(.failure(OAuthError.authSessionFailed("Failed to start auth session")))
+                }
+            }
+        } onCancel: {
+            cancellationBox.cancel()
+        }
+        completedNormally = true
+        return callbackURL
         #endif
     }
+
+    #if !os(macOS)
+    private func cancelCurrentSessionIfMatching(_ sessionID: UUID) {
+        guard currentSessionID == sessionID else { return }
+        currentSession?.cancel()
+        currentSession = nil
+        currentSessionID = nil
+    }
+    #endif
 
     // MARK: - Step 3: Extract Code
 
@@ -614,6 +670,36 @@ final class WebAuthenticationReply: @unchecked Sendable {
     #endif
 }
 
+/// 协调任务取消与 `ASWebAuthenticationSession` 启动的竞态:无论取消先到还是后到,
+/// 都能关闭系统认证会话并立刻以 `CancellationError` 结束等待。
+final class WebAuthenticationCancellationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var reply: WebAuthenticationReply?
+    private var cancelSession: (@Sendable () -> Void)?
+
+    func install(reply: WebAuthenticationReply, cancelSession: @escaping @Sendable () -> Void) -> Bool {
+        lock.withLock {
+            if cancelled { return false }
+            self.reply = reply
+            self.cancelSession = cancelSession
+            return true
+        }
+    }
+
+    func cancel() {
+        let action: (WebAuthenticationReply?, (@Sendable () -> Void)?) = lock.withLock {
+            cancelled = true
+            let pair = (reply, cancelSession)
+            reply = nil
+            cancelSession = nil
+            return pair
+        }
+        action.1?()
+        action.0?.finish(.failure(CancellationError()))
+    }
+}
+
 // MARK: - Errors
 
 enum OAuthError: Error, LocalizedError {
@@ -665,22 +751,27 @@ final class MacOAuthBridge {
     static let shared = MacOAuthBridge()
 
     private var pending: (@Sendable (Result<URL, Error>) -> Void)?
+    private var pendingID: UUID?
     private var expectedScheme: String?
     private var registeredRedirectURI: String?
 
     private init() {}
 
+    @discardableResult
     func expectCallback(
+        id: UUID = UUID(),
         scheme: String,
         registeredRedirectURI: String,
         completion: @escaping @Sendable (Result<URL, Error>) -> Void
-    ) {
+    ) -> UUID {
         if let pending {
             pending(.failure(OAuthError.userCancelled))
         }
+        pendingID = id
         expectedScheme = scheme.lowercased()
         self.registeredRedirectURI = registeredRedirectURI
         pending = completion
+        return id
     }
 
     /// 由 `PrimuseApp.onOpenURL` 调用。返回 true 表示已消费这个 URL。
@@ -699,15 +790,18 @@ final class MacOAuthBridge {
         }
         let cb = pending
         pending = nil
+        pendingID = nil
         self.expectedScheme = nil
         self.registeredRedirectURI = nil
         cb?(.success(url))
         return true
     }
 
-    func cancel(reason: Result<URL, Error> = .failure(OAuthError.userCancelled)) {
+    func cancel(id: UUID? = nil, reason: Result<URL, Error> = .failure(OAuthError.userCancelled)) {
+        if let id, pendingID != id { return }
         let cb = pending
         pending = nil
+        pendingID = nil
         expectedScheme = nil
         registeredRedirectURI = nil
         cb?(reason)

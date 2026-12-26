@@ -198,11 +198,11 @@ actor OpenListSource: MusicSourceConnector {
         let link = try await mediaLink(for: path)
         let temporary: URL
         do {
-            temporary = try await download(link: link)
+            temporary = try await download(link: link, path: path)
         } catch where Self.isStaleLinkFailure(error) {
             mediaLinks.removeValue(forKey: path)
             await client.forgetCachedLink(for: path)
-            temporary = try await download(link: try await mediaLink(for: path))
+            temporary = try await download(link: try await mediaLink(for: path), path: path)
         }
         let destination = helper.cachedURL(for: path)
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -327,7 +327,7 @@ actor OpenListSource: MusicSourceConnector {
                  for: path)
     }
 
-    private func download(link: MediaLink) async throws -> URL {
+    private func download(link: MediaLink, path: String) async throws -> URL {
         let headers = link.headers
         let (temporary, response) = try await TrustedHTTPTransport.mediaResponseFollowingRedirects(
             for: request(for: link, rangeHeader: nil),
@@ -343,7 +343,30 @@ actor OpenListSource: MusicSourceConnector {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             throw CloudDriveError.apiError(status, "Download failed")
         }
+        do {
+            try Self.rejectNonMediaDownloadIfNeeded(http, fileURL: temporary, path: path)
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            throw error
+        }
         return temporary
+    }
+
+    private static func rejectNonMediaDownloadIfNeeded(
+        _ http: HTTPURLResponse,
+        fileURL: URL,
+        path: String
+    ) throws {
+        let ext = (path as NSString).pathExtension.lowercased()
+        let expectsMedia = PrimuseConstants.supportedAudioExtensions.contains(ext)
+            || PrimuseConstants.supportedMusicVideoExtensions.contains(ext)
+        guard expectsMedia else { return }
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        let prefix = try handle.read(upToCount: 4 * 1_024) ?? Data()
+        guard !prefix.isEmpty, !httpMediaResponseLooksLikeErrorBody(http, data: prefix) else {
+            throw CloudDriveError.apiError(http.statusCode, "OpenList returned a non-media response")
+        }
     }
 
     private static func isStaleLinkFailure(_ error: Error) -> Bool {

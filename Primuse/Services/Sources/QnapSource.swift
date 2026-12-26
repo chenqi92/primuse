@@ -38,13 +38,15 @@ actor QnapSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
 
     init(sourceID: String, host: String, port: Int, useSsl: Bool,
          username: String, password: String,
-         alternateTLSValidationHostname: String? = nil) {
+         alternateTLSValidationHostname: String? = nil,
+         session: URLSession? = nil) {
         self.sourceID = sourceID
         self.api = QnapAPI(
             host: host,
             port: port,
             useSsl: useSsl,
-            alternateTLSValidationHostname: alternateTLSValidationHostname
+            alternateTLSValidationHostname: alternateTLSValidationHostname,
+            session: session
         )
         self.username = username; self.password = password
         self.alternateTLSValidationHostname = alternateTLSValidationHostname
@@ -229,11 +231,20 @@ actor QnapSource: MusicSourceConnector, EmbeddedMetadataWritebackAdapter {
             )
             try await waitForMoveCompletion(fileName: name, stagingPath: stagingPath)
         } catch {
-            try? await api.deleteTemporaryItem(path: stagingPath)
+            await cleanupTemporaryStaging(path: stagingPath)
             throw error
         }
-        try? await api.deleteTemporaryItem(path: stagingPath)
+        await cleanupTemporaryStaging(path: stagingPath)
         await invalidateMetadataWritebackCache(for: path)
+    }
+
+    /// 取消写入时不能在已取消的 Task 上直接删暂存目录,否则底层网络请求立刻抛 CancellationError,
+    /// 留下整首音频的 `.primuse-writeback-<UUID>` 孤儿目录。改在未取消的后台 Task 中完成清理。
+    private func cleanupTemporaryStaging(path: String) async {
+        let api = self.api
+        await Task(priority: .utility) {
+            try? await api.deleteTemporaryItem(path: path)
+        }.value
     }
 
     func invalidateMetadataWritebackCache(for path: String) async {

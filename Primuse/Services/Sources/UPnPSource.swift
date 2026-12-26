@@ -5,6 +5,7 @@ import PrimuseKit
 
 actor UPnPSource: SongScanningConnector {
     private static let maximumCatalogNodes = 10_000_000
+    private static let maximumSingleCatalogPageNodes = 10_000
 
     let sourceID: String
 
@@ -36,6 +37,11 @@ actor UPnPSource: SongScanningConnector {
             .appendingPathComponent(MusicSourceSecurityRevision.cacheNamespace(for: sourceID))
         try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         self.cacheDirectory = cacheDirectory
+    }
+
+    deinit {
+        mediaSession?.invalidateAndCancel()
+        catalogSession?.invalidateAndCancel()
     }
 
     func connect() async throws {
@@ -267,27 +273,7 @@ actor UPnPSource: SongScanningConnector {
     }
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
-        let localURL = try await localURL(for: path)
-        return AsyncThrowingStream { continuation in
-            Task {
-                do {
-                    let handle = try FileHandle(forReadingFrom: localURL)
-                    defer { try? handle.close() }
-
-                    while true {
-                        let data = try autoreleasepool { try handle.read(upToCount: 64 * 1024) } ?? Data()
-                        if data.isEmpty {
-                            break
-                        }
-                        continuation.yield(data)
-                    }
-
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-        }
+        streamLocalFileChunks(at: try await localURL(for: path))
     }
 
     private func playbackURL(for path: String) throws -> URL {
@@ -614,9 +600,10 @@ actor UPnPSource: SongScanningConnector {
         expectedTotal: inout Int?,
         seenPages: inout Set<String>
     ) throws -> Bool {
-        guard page.nodes.count <= pageSize,
+        let singlePageLimit = max(pageSize, Self.maximumSingleCatalogPageNodes)
+        guard page.nodes.count <= singlePageLimit,
               page.numberReturned >= 0,
-              page.numberReturned <= pageSize,
+              page.numberReturned <= singlePageLimit,
               page.totalMatches >= 0 else {
             throw SourceError.connectionFailed(PMString("error.catalog.invalidPageCount"))
         }

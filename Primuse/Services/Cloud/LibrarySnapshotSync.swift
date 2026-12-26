@@ -282,6 +282,11 @@ final class LibrarySnapshotSync: Sendable {
             plog("LibrarySnapshotSync: CloudKit unavailable in this build, skip upload")
             return .failure(.cloudUnavailable)
         }
+        // 目录损坏重建后尚未重新扫描补齐(或打不开/读失败):禁止自动或显式上传覆盖/删掉云端设备曲库记录。
+        guard !LibraryCatalog.startedEmptyAndNotYetRefilled(atCatalogPath: catalogURL.path) else {
+            plog("LibrarySnapshotSync: upload refused because catalog is empty/unreadable after rebuild")
+            return .failure(.snapshotPreparationFailed)
+        }
         // 导出、整理(自动上传留着一份整理好的、曲库也没变时直接用它),见 `preparedLibraryUpload(owner:)`。
         let upload: PreparedLibraryUpload
         switch await preparedLibraryUpload(owner: owner) {
@@ -327,6 +332,7 @@ final class LibrarySnapshotSync: Sendable {
         }
         var inlineBudget = Self.inlineRecordBudget
         var srcInfo = "sources=skip"
+        var sourcesAttachment: SnapshotAttachment?
         if let sourcesData = localSourcesData(including: []).flatMap({
             cloudOutgoingSourcesData($0, carryingRemote: remoteSourcesData)
         }) {
@@ -337,6 +343,7 @@ final class LibrarySnapshotSync: Sendable {
                 assetKey: "sources",
                 inlineLimit: inlineBudget
             )
+            sourcesAttachment = attached
             srcInfo = attached.info
             inlineBudget -= attached.inlineBytes
         }
@@ -353,9 +360,8 @@ final class LibrarySnapshotSync: Sendable {
             inlineBudget -= radioAttachment?.inlineBytes ?? 0
         }
         defer {
-            if let stagingURL = radioAttachment?.stagingURL {
-                try? fm.removeItem(at: stagingURL)
-            }
+            if let stagingURL = sourcesAttachment?.stagingURL { try? fm.removeItem(at: stagingURL) }
+            if let stagingURL = radioAttachment?.stagingURL { try? fm.removeItem(at: stagingURL) }
         }
         let manifestEntry = LibrarySnapshotDeviceEntry(
             deviceID: deviceID,
@@ -452,14 +458,19 @@ final class LibrarySnapshotSync: Sendable {
             plog("LibrarySnapshotSync: no existing snapshot for sources-only — creating sources-only record (\(error))")
             record = CKRecord(recordType: recordType, recordID: recordID)
         }
-        var srcInfo = prepareSourcesRecord(record, fm: fm, tombstones: tombstones)
+        var stagingURLs: [URL] = []
+        defer { for url in stagingURLs { try? fm.removeItem(at: url) } }
+        var attached = prepareSourcesRecord(record, fm: fm, tombstones: tombstones)
+        if let url = attached.stagingURL { stagingURLs.append(url) }
         var outcome = await saveChangedRecord(record, in: database)
         if case .conflict(let serverRecord) = outcome {
             // Re-merge against the actual winner before retrying; simply
             // reusing our first payload would discard the concurrent edit.
-            srcInfo = prepareSourcesRecord(serverRecord, fm: fm, tombstones: tombstones)
+            attached = prepareSourcesRecord(serverRecord, fm: fm, tombstones: tombstones)
+            if let url = attached.stagingURL { stagingURLs.append(url) }
             outcome = await saveChangedRecord(serverRecord, in: database)
         }
+        let srcInfo = attached.info
         switch outcome {
         case .success:
             plog("LibrarySnapshotSync: uploaded sources-only [\(srcInfo)]")
@@ -522,13 +533,13 @@ final class LibrarySnapshotSync: Sendable {
         _ record: CKRecord,
         fm: FileManager,
         tombstones: [MusicSource]
-    ) -> String {
+    ) -> SnapshotAttachment {
         // Merge the server fields with the latest local file every time this is
         // called, including conflict retry. 本机这一侧先换成往外写的那份:启用状态用
         // 同步值,这台设备关了同步的源不写,合并时服务器上那行原样留着。
         guard let localData = localSourcesData(including: tombstones)
             .flatMap({ cloudOutgoingSourcesData($0) }) else {
-            return "sourcesGz=no-file"
+            return SnapshotAttachment(info: "sourcesGz=no-file", stagingURL: nil)
         }
         let payload: Data
         if let incoming = sourcesSnapshotData(from: record, fm: fm),
@@ -555,7 +566,7 @@ final class LibrarySnapshotSync: Sendable {
             assetKey: "sources"
         )
         record["modifiedAt"] = Date() as CKRecordValue
-        return attached.info
+        return attached
     }
 
     /// Combines the live local file with durable tombstones captured before a
@@ -715,7 +726,7 @@ final class LibrarySnapshotSync: Sendable {
     // MARK: 快照字段编解码(内联 gzip 优先,CKAsset 回退)
 
     /// 内联阈值:压缩后小于此值就内联进 CKRecord(单字段/整记录上限 1MB,留余量)。
-    private static let inlineGzLimit = 800_000
+    static let inlineGzLimit = 800_000
     static let maxLibraryRawBytes = 64 * 1024 * 1024
     static let maxSourcesRawBytes = 8 * 1024 * 1024
     static let maxRadioStationsRawBytes = 16 * 1024 * 1024
@@ -1007,44 +1018,6 @@ final class LibrarySnapshotSync: Sendable {
             try? FileManager.default.removeItem(at: stagingURL)
             plog("LibrarySnapshotSync: staging snapshot asset failed — \(error)")
             return nil
-        }
-    }
-
-    /// Sources contain a Synology trusted-device token used to skip TOTP on
-    /// this device. Keep that token in the local sources.json, but never put it
-    /// into the cross-device snapshot payload.
-    private func attachSourcesSnapshot(
-        _ record: CKRecord,
-        rawData: Data? = nil,
-        gzKey: String,
-        assetKey: String,
-        inlineLimit: Int = LibrarySnapshotSync.inlineGzLimit
-    ) -> SnapshotAttachment {
-        guard let raw = rawData ?? (try? Data(contentsOf: sourcesURL)),
-              raw.count <= Self.maxSourcesRawBytes,
-              let sanitized = Self.sanitizedSourcesData(
-                  raw,
-                  includeDeviceLocalSources: false
-              ) else {
-            return SnapshotAttachment(info: "\(gzKey)=no-file", stagingURL: nil)
-        }
-        if let gz = try? (sanitized as NSData).compressed(using: .zlib) as Data,
-           gz.count < min(inlineLimit, Self.inlineGzLimit) {
-            record[gzKey] = gz as CKRecordValue
-            return SnapshotAttachment(
-                info: "\(gzKey)=inline \(gz.count)B",
-                stagingURL: nil,
-                inlineBytes: gz.count
-            )
-        }
-
-        let assetURL = directory.appendingPathComponent("sources-sync.json")
-        do {
-            try sanitized.write(to: assetURL, options: .atomic)
-            record[assetKey] = CKAsset(fileURL: assetURL)
-            return SnapshotAttachment(info: "\(assetKey)=asset", stagingURL: nil)
-        } catch {
-            return SnapshotAttachment(info: "\(assetKey)=write-failed", stagingURL: nil)
         }
     }
 

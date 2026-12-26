@@ -21,8 +21,10 @@ actor UgreenAPI {
 
     /// v2 三步下载得到的 dl_url 短期缓存(path → (url, 取得时刻))。dl_url 内嵌
     /// 一次性下载令牌, 播放时 fetchRange 高频取 URL, 不缓存会每个分片都重跑两次
-    /// 网络请求(detectionPermissions + getDownloadToken)。TTL 取保守 60s。
+    /// 网络请求(detectionPermissions + getDownloadToken)。TTL 取保守 60s, 容量封顶防内存增长。
     private var v2DownloadCache: [String: (url: URL, time: Date)] = [:]
+    static let v2DownloadCacheTTL: TimeInterval = 60
+    static let v2DownloadCacheCapacity = 128
 
     /// 本会话级 v2 探测禁用位: 有 v2 凭证却发现此固件不支持 / 响应结构不符时置位,
     /// 避免之后每个目录、每个播放分片都白跑一遍 v2 再退回 v1。invalidateSession
@@ -385,58 +387,119 @@ actor UgreenAPI {
         return dataDict
     }
 
+    private enum V2DownloadResolution {
+        case url(URL)
+        /// 固件明确不支持 v2 下载端点(如 404/405/501 或缺少接口),本会话内不再重复探测。
+        case unsupported
+        /// 临时网络错误、取消或服务端 5xx/429:本次退回 v1,但不能永久禁用整个会话的 v2 下载。
+        case transientFailure
+    }
+
     /// pewee 下载三步: detectionPermissions(权限) → getDownloadToken(取 dl_url) →
     /// 返回拼好的绝对 dl_url(内嵌一次性令牌)。任一步失败返回 nil → 退回 v1 直链。
     private func resolveDownloadURLV2(path: String) async -> URL? {
         guard !v2DownloadDisabled, let headers = v2AuthHeaders() else { return nil }
-        if let cached = v2DownloadCache[path], Date().timeIntervalSince(cached.time) < 60 {
+        let now = Date()
+        if let cached = v2DownloadCache[path], now.timeIntervalSince(cached.time) < Self.v2DownloadCacheTTL {
             return cached.url
         }
-        if let url = await fetchDownloadURLV2(path: path, headers: headers) {
-            v2DownloadCache[path] = (url, Date())
+        v2DownloadCache.removeValue(forKey: path)
+        switch await fetchDownloadURLV2(path: path, headers: headers) {
+        case .url(let url):
+            storeV2DownloadURL(url, for: path, now: now)
             return url
+        case .unsupported:
+            // 仅在确认固件不支持 v2 接口时停用本会话探测;瞬时网络/服务故障不锁死退回。
+            v2DownloadDisabled = true
+            return nil
+        case .transientFailure:
+            return nil
         }
-        // 有 v2 凭证却三步失败 → 本会话停用 v2 下载, 避免每个分片都白跑两次请求,
-        // 退回 v1 直链。
-        v2DownloadDisabled = true
-        return nil
+    }
+
+    private func storeV2DownloadURL(_ url: URL, for path: String, now: Date) {
+        v2DownloadCache = v2DownloadCache.filter { now.timeIntervalSince($0.value.time) < Self.v2DownloadCacheTTL }
+        if v2DownloadCache[path] == nil, v2DownloadCache.count >= Self.v2DownloadCacheCapacity {
+            if let oldestKey = v2DownloadCache.min(by: { $0.value.time < $1.value.time })?.key {
+                v2DownloadCache.removeValue(forKey: oldestKey)
+            }
+        }
+        v2DownloadCache[path] = (url, now)
+    }
+
+    nonisolated static func resolveAbsoluteDownloadURL(dlUrl: String, baseURLString: String) -> URL? {
+        let trimmed = dlUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            return URL(string: trimmed)
+        }
+        let normalizedBase = baseURLString.hasSuffix("/") ? String(baseURLString.dropLast()) : baseURLString
+        let normalizedPath = trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)"
+        return URL(string: "\(normalizedBase)\(normalizedPath)")
+    }
+
+    nonisolated static func isUnsupportedV2HTTPStatus(_ statusCode: Int) -> Bool {
+        statusCode == 404 || statusCode == 405 || statusCode == 501
     }
 
     /// pewee 下载三步实现: detectionPermissions → getDownloadToken → 拼绝对 dl_url。
-    private func fetchDownloadURLV2(path: String, headers: [String: String]) async -> URL? {
+    private func fetchDownloadURLV2(path: String, headers: [String: String]) async -> V2DownloadResolution {
+        guard !Task.isCancelled else { return .transientFailure }
         // 1) 权限校验
-        guard let detURL = URL(string: "\(baseURLString)/ugreen/v1/filemgr/detectionPermissions") else { return nil }
-        guard let (dData, _) = try? await postJSONResponse(
-            url: detURL,
-            body: ["paths": [path], "type": 4, "intranet_share_id": 0],
-            extraHeaders: headers) else { return nil }
-        let dJson = (try? JSONSerialization.jsonObject(with: dData)) as? [String: Any] ?? [:]
-        guard intValue(dJson["code"]) == 200 else { return nil }
+        guard let detURL = URL(string: "\(baseURLString)/ugreen/v1/filemgr/detectionPermissions") else {
+            return .transientFailure
+        }
+        let dData: Data
+        do {
+            var detReq = URLRequest(url: detURL)
+            detReq.httpMethod = "POST"
+            detReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            detReq.setValue("application/json", forHTTPHeaderField: "Accept")
+            for (key, value) in headers { detReq.setValue(value, forHTTPHeaderField: key) }
+            detReq.httpBody = try SafeJSONSerialization.data(
+                withJSONObject: ["paths": [path], "type": 4, "intranet_share_id": 0]
+            )
+            detReq.timeoutInterval = 15
+            let (data, resp) = try await TrustedHTTPTransport.data(for: detReq, session: session())
+            guard let http = resp as? HTTPURLResponse else { return .transientFailure }
+            if Self.isUnsupportedV2HTTPStatus(http.statusCode) { return .unsupported }
+            guard (200..<300).contains(http.statusCode) else { return .transientFailure }
+            dData = data
+        } catch {
+            return .transientFailure
+        }
+        guard let dJson = (try? JSONSerialization.jsonObject(with: dData)) as? [String: Any] else {
+            return .transientFailure
+        }
+        guard intValue(dJson["code"]) == 200 else { return .transientFailure }
         // 2) 取下载令牌 (GET, paths 用表单编码, 头鉴权)
         let enc = Self.formEncode(path)
         guard let tokURL = URL(string: "\(baseURLString)/ugreen/v2/filemgr/getDownloadToken?paths=\(enc)&intranet_share_id=0&coding=true") else {
-            return nil
+            return .transientFailure
         }
         var req = URLRequest(url: tokURL)
         req.httpMethod = "GET"
         for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
         req.timeoutInterval = 15
-        guard let (tData, tResp) = try? await TrustedHTTPTransport.data(
-            for: req,
-            session: session()
-        ),
-              let http = tResp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            return nil
+        let tData: Data
+        do {
+            let (data, tResp) = try await TrustedHTTPTransport.data(for: req, session: session())
+            guard let http = tResp as? HTTPURLResponse else { return .transientFailure }
+            if Self.isUnsupportedV2HTTPStatus(http.statusCode) { return .unsupported }
+            guard (200..<300).contains(http.statusCode) else { return .transientFailure }
+            tData = data
+        } catch {
+            return .transientFailure
         }
-        let tJson = (try? JSONSerialization.jsonObject(with: tData)) as? [String: Any] ?? [:]
-        guard intValue(tJson["code"]) == 200,
+        guard let tJson = (try? JSONSerialization.jsonObject(with: tData)) as? [String: Any],
+              intValue(tJson["code"]) == 200,
               let data = tJson["data"] as? [String: Any],
-              let dlUrl = data["dl_url"] as? String, dlUrl.isEmpty == false else {
-            return nil
+              let dlUrl = data["dl_url"] as? String,
+              let resolved = Self.resolveAbsoluteDownloadURL(dlUrl: dlUrl, baseURLString: baseURLString) else {
+            return .transientFailure
         }
-        // 3) dl_url 为相对路径, 拼绝对 URL; 内嵌一次性令牌, 一般可直接 GET。
-        let absolute = dlUrl.hasPrefix("http") ? dlUrl : "\(baseURLString)\(dlUrl)"
-        return URL(string: absolute)
+        return .url(resolved)
     }
 
     /// application/x-www-form-urlencoded 风格编码(对齐 pewee 的 Java URLEncoder):

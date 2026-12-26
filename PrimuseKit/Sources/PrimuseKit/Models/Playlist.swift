@@ -502,16 +502,21 @@ public struct PlaylistCloudSyncEnvelope: Codable, Sendable, Equatable {
     /// 只有「不喜欢」那张记录歌单带:成员标记时的元数据快照,按发出这份记录的设备上的歌曲 id 存
     /// (就是 `songIdentities` 里的 `songID`)。可选字段:旧记录没有它照常解码,旧版本读到它也只是忽略。
     public var memberSnapshots: [String: DislikedSongSnapshot]?
+    /// 超大歌单(内联 `songIDs` 超过上限改走 CKAsset 时)保留完整曲目 id 顺序,供确认与冲突合并使用。
+    // crash-pattern: allow song-id-collection-property 单条超大歌单 CKAsset 信封的瞬时序列化载荷，仅在单次上传或合并期间存活
+    public var songIDs: [String]?
 
     public init(
         playlist: Playlist,
         songIdentities: [SongIdentity],
-        memberSnapshots: [String: DislikedSongSnapshot]? = nil
+        memberSnapshots: [String: DislikedSongSnapshot]? = nil,
+        songIDs: [String]? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.playlist = playlist
         self.songIdentities = songIdentities
         self.memberSnapshots = memberSnapshots
+        self.songIDs = songIDs
     }
 }
 

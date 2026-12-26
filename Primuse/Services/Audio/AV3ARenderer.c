@@ -132,7 +132,7 @@ static void pan(Direction d, int channels, bool headphones, float *gain, float *
 bool AV3ARender(AV3ARenderer *s, const VEAV3ADecodedFrame *f, int channels,
                 bool headphones, float *const *out) {
     if (!s || !f || !f->pcm_interleaved || !out || f->frame_count < 1 ||
-        f->channel_count < 1 || f->channel_count > 32 ||
+        f->sample_rate < 1 || f->channel_count < 1 || f->channel_count > 32 ||
         (channels != 2 && channels != 6 && channels != 8)) return false;
     bool hoa = f->hoa_order > 0;
     if (hoa ? (f->hoa_order > 3 || f->channel_count != (f->hoa_order+1)*(f->hoa_order+1))
@@ -166,11 +166,13 @@ bool AV3ARender(AV3ARenderer *s, const VEAV3ADecodedFrame *f, int channels,
                 float sample = x;
                 if (binaural) {
                     float lag = s->delay[i][c] + t * (delay[i][c] - s->delay[i][c]);
+                    if (!(lag >= 0.0f)) lag = 0.0f;
+                    else if (lag > 126.0f) lag = 126.0f;
                     unsigned whole = (unsigned)lag;
                     float a = s->history[i][(cursor - whole) & 127];
                     float b = s->history[i][(cursor - whole - 1) & 127];
                     sample = a + (lag-whole) * (b-a);
-                    float shadow = fminf(0.8f, lag / (0.0008f * f->sample_rate));
+                    float shadow = fminf(0.8f, lag / (0.0008f * (float)f->sample_rate));
                     sample += shadow * (s->shadow[i][c] - sample);
                     s->shadow[i][c] = sample;
                 }

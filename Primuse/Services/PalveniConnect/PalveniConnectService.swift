@@ -50,6 +50,10 @@ final class PalveniConnectService {
     @ObservationIgnored var backgroundedAt: Date?
     @ObservationIgnored var idleCloseTask: Task<Void, Never>?
     @ObservationIgnored var idleCloseAssertion: BackgroundTimeAssertion?
+    @ObservationIgnored var certificatesRefreshedAt: Date?
+    @ObservationIgnored var certificateRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var certificateRefreshToken: UInt64 = 0
+    @ObservationIgnored var certificateRefresher: (@MainActor (ConnectClient, DeviceKeychain) async -> Bool)?
 
     init(
         defaults: UserDefaults = .standard,
@@ -219,6 +223,7 @@ extension PalveniConnectService {
         do {
             let user = try await client.me()
             remember(user)
+            refreshCertificatesIfNeeded()
             await refreshIdentities()
             await refreshNodes()
         } catch ConnectError.Unauthorized {
@@ -483,10 +488,37 @@ extension PalveniConnectService {
         return PalveniFamilySession(client: client, keychain: keychain)
     }
 
+    static let certificateRefreshInterval: TimeInterval = 6 * 60 * 60
+
+    func refreshCertificatesIfNeeded(force: Bool = false, now: Date = Date()) {
+        guard let client, certificateRefreshTask == nil else { return }
+        if !force, let refreshedAt = certificatesRefreshedAt,
+           now.timeIntervalSince(refreshedAt) < Self.certificateRefreshInterval {
+            return
+        }
+        let keychain = keychain
+        let refresher = certificateRefresher ?? { client, keychain in
+            await PalveniFamilySession(client: client, keychain: keychain).refreshCertificates()
+        }
+        certificateRefreshToken &+= 1
+        let token = certificateRefreshToken
+        certificateRefreshTask = Task { @MainActor [weak self] in
+            let succeeded = await refresher(client, keychain)
+            guard let self, self.certificateRefreshToken == token else { return }
+            self.certificateRefreshTask = nil
+            if succeeded, self.client === client {
+                self.certificatesRefreshedAt = Date()
+            }
+        }
+    }
+
     func adopt(_ client: ConnectClient, user: ConnectUser?) async {
+        certificateRefreshToken &+= 1
+        certificateRefreshTask?.cancel()
+        certificateRefreshTask = nil
+        certificatesRefreshedAt = nil
         self.client = client
-        let access = PalveniFamilySession(client: client, keychain: keychain)
-        Task { await access.refreshCertificates() }
+        refreshCertificatesIfNeeded(force: true)
         if let user { remember(user) }
         await endpoints.attach(client: client, controlURL: controlURL) { [weak self] in
             Task { @MainActor in await self?.sessionExpired() }
@@ -495,6 +527,10 @@ extension PalveniConnectService {
     }
 
     private func detachClient() async {
+        certificateRefreshToken &+= 1
+        certificateRefreshTask?.cancel()
+        certificateRefreshTask = nil
+        certificatesRefreshedAt = nil
         client = nil
         await endpoints.attach(client: nil, controlURL: nil, onUnauthorized: nil)
     }
