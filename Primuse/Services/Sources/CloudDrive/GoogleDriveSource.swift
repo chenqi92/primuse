@@ -8,6 +8,7 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
     let sourceID: String
     nonisolated let supportsSidecarWriting = true   // 刮削歌词/封面写回 Google Drive 同目录
     let helper: CloudDriveHelper
+    private let downloadSession: URLSession
     let tokenProvider: (@Sendable () async throws -> String)?
     /// 源上存的访问方式(授权时写入,见 `GoogleDrivePickerPolicy`)。它是构造参数,变了连接器会重建
     /// (`SourceManager.connectorConstructionSignature`)。
@@ -465,11 +466,13 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
     }
 
     init(sourceID: String, session: URLSession = .shared,
+         downloadSession: URLSession = CloudDriveHelper.downloadSession,
          tokenProvider: (@Sendable () async throws -> String)? = nil,
          requests: CloudRequestScheduler = .shared,
          storedAccessMode: GoogleDrivePickerPolicy.AccessMode? = nil,
          tokenExtraProvider: (@Sendable () async throws -> [String: String]?)? = nil) {
         self.sourceID = sourceID
+        self.downloadSession = downloadSession
         self.tokenProvider = tokenProvider
         self.storedAccessMode = storedAccessMode
         self.tokenExtraProvider = tokenExtraProvider
@@ -622,17 +625,19 @@ actor GoogleDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDispl
 
     func localURL(for path: String) async throws -> URL {
         if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
+        let resolvedPath = try await resolvedDownloadPath(for: path)
         let token = try await getToken()
-        var components = URLComponents(string: "\(Self.apiBase)/files/\(path)")!
+        var components = URLComponents(string: "\(Self.apiBase)/files/\(resolvedPath)")!
         components.queryItems = [
             .init(name: "alt", value: "media"),
+            .init(name: "acknowledgeAbuse", value: "true"),
             .init(name: "supportsAllDrives", value: "true"),
         ]
         let mediaURL = components.url!
         return try await helper.withTokenRetry(initialToken: token, refresh: refreshToken) { @Sendable tok in
             var request = URLRequest(url: mediaURL)
             request.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-            return try await self.helper.downloadToCache(request: request, for: path)
+            return try await self.helper.downloadToCache(request: request, for: path, session: self.downloadSession)
         }
     }
 

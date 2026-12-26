@@ -560,9 +560,7 @@ enum LyricsDocumentCatalog {
     ) async throws -> Content {
         let connector = try await sourceManager.auxiliaryConnector(for: song)
         let target = try await LyricsLoader.lyricsSidecarTarget(
-            for: song,
-            connector: connector,
-            request: .named(fileName)
+            for: song, connector: connector, request: .named(fileName), bypassCache: true
         )
         guard target.exists,
               target.fileName.caseInsensitiveCompare(fileName) == .orderedSame,
@@ -925,7 +923,7 @@ enum LyricsDocumentCatalog {
 
     private static func removeSidecar(_ entry: Entry, expecting bytes: Data, for song: Song, sourceManager: SourceManager) async throws {
         let connector = try await sourceManager.sidecarWriteConnector(for: song)
-        let target = try await LyricsLoader.lyricsSidecarTarget(for: song, connector: connector, request: .named(entry.name))
+        let target = try await LyricsLoader.lyricsSidecarTarget(for: song, connector: connector, request: .named(entry.name), bypassCache: true)
         guard target.canModifyCurrentDocument, target.fileName == entry.name, target.existingPath == entry.document.path,
               target.existingSize == nil || target.existingSize == entry.document.size else { throw changed(entry) }
         let files = try await connector.listFiles(at: target.containerPath)
@@ -936,6 +934,7 @@ enum LyricsDocumentCatalog {
         guard try await connector.fetchRange(path: item.path, offset: 0, length: Int64(bytes.count),
                                              priority: .background) == bytes else { throw changed(entry) }
         try await connector.deleteFile(at: item.path)
+        await LyricsSidecarDirectoryCache.shared.invalidate(sourceID: song.sourceID, containerPath: target.containerPath)
         await sourceManager.invalidateReadCachesAfterSidecarWrite(for: song, paths: [item.path])
         for delay in [0, 250, 750, 1_500, 3_000] {
             if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }

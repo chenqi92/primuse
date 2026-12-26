@@ -618,13 +618,42 @@ public enum SourceArtworkPolicy {
 
     public static let maximumAge: TimeInterval = 24 * 60 * 60
 
-    /// 服务端源自己编的封面引用（不带「/」、也不是网址）。认不出来的会被当成本机封面文件名：
-    /// 没有缓存键、按文件名去读、服务器换了封面也不认，每次都重新联网取。
+    /// Known local artwork file extensions used by app-owned and legacy bare
+    /// cover filenames (`legacy.jpg`, `cover.jpg`, `selected-<sha256>.jpg`, `<32-hex>.jpg`).
+    private static let legacyLocalCoverExtensions: Set<String> = Set(
+        PrimuseConstants.supportedCoverExtensions + ["heic", "heif", "bmp", "tif", "tiff"]
+    )
+
+    /// 服务端源或按文件 ID 寻址的云盘给出的封面引用（不带「/」、也不是网址）。
+    /// 认不出来的会被当成本机封面文件名：没有缓存键、按文件名去读（每次落空）、
+    /// 同专辑曲目无法共享，还会被误判成用户本地自选封面而锁死后续更新。
     public static func isOpaqueCoverReference(_ reference: String) -> Bool {
-        TingReaderAPIProtocol.coverReference(from: reference) != nil
+        guard !reference.isEmpty else { return false }
+        if TingReaderAPIProtocol.coverReference(from: reference) != nil
             || AudiobookshelfAPIProtocol.coverItemID(fromReference: reference) != nil
             || SongloftAPIProtocol.coverEndpoint(reference: reference) != nil
-            || SynologyAudioStationCoverReference(rawValue: reference) != nil
+            || SynologyAudioStationCoverReference(rawValue: reference) != nil {
+            return true
+        }
+        guard !reference.contains("/"),
+              !reference.contains("\\"),
+              !reference.contains("://") else {
+            return false
+        }
+        if StoredArtworkOrigin.isLocalFileName(reference) {
+            return false
+        }
+        let ext = (reference as NSString).pathExtension.lowercased()
+        if !ext.isEmpty, legacyLocalCoverExtensions.contains(ext) {
+            return false
+        }
+        guard !reference.unicodeScalars.contains(where: {
+            CharacterSet.whitespacesAndNewlines.contains($0)
+                || CharacterSet.controlCharacters.contains($0)
+        }) else {
+            return false
+        }
+        return true
     }
 
     /// 能不能拿这个引用去向音乐源要图。封面库自己起的文件名不能:源里没有这个文件,问多少次都落空,

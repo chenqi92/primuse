@@ -711,30 +711,49 @@ struct CloudDriveHelper: Sendable {
         try? FileManager.default.removeItem(at: cachedURL(for: path))
     }
 
+    private static let downloadCoalescer = InFlightTaskCoalescer<String, URL>()
+
+    /// Expired pre-signed download link errors surfaced by `rangeRequest` (401/403/410)
+    /// or `downloadToCache` (`tokenExpired` for 401, `apiError` for 403/410).
+    nonisolated static func isExpiredDownloadLinkError(_ error: Error) -> Bool {
+        switch error {
+        case CloudDriveError.apiError(let code, _):
+            return code == 401 || code == 403 || code == 410
+        case CloudDriveError.tokenExpired:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Streams a complete remote file to URLSession's temporary file and only
-    /// publishes the cache entry after a successful HTTP response.
+    /// publishes the cache entry after a successful HTTP response. Concurrent
+    /// calls targeting the same cache path share one download.
     func downloadToCache(request: URLRequest, for path: String, session: URLSession = Self.downloadSession) async throws -> URL {
         let destination = cachedURL(for: path)
         if FileManager.default.fileExists(atPath: destination.path) { return destination }
 
         guard let url = request.url else { throw CloudDriveError.invalidResponse }
         let executor = requests.executor(sourceID: sourceID, url: url)
-        // Keep streaming to a temporary file; never buffer a full download in Data.
-        return try await executor.execute(operation: {
-            let (temporaryURL, response) = try await session.download(for: request)
-            defer { try? FileManager.default.removeItem(at: temporaryURL) }
-            try Task.checkCancellation()
-            guard let http = response as? HTTPURLResponse else { throw CloudDriveError.invalidResponse }
-            try Self.checkHTTPFailure(data: Data(), response: http)
-            guard (200...299).contains(http.statusCode) else {
-                if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
-                throw CloudDriveError.apiError(http.statusCode, "Download failed")
-            }
-            if !FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.moveItem(at: temporaryURL, to: destination)
-            }
-            return destination
-        })
+        return try await Self.downloadCoalescer.run(forKey: destination.path) {
+            if FileManager.default.fileExists(atPath: destination.path) { return destination }
+            // Keep streaming to a temporary file; never buffer a full download in Data.
+            return try await executor.execute(operation: {
+                let (temporaryURL, response) = try await session.download(for: request)
+                defer { try? FileManager.default.removeItem(at: temporaryURL) }
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse else { throw CloudDriveError.invalidResponse }
+                try Self.checkHTTPFailure(data: Data(), response: http)
+                guard (200...299).contains(http.statusCode) else {
+                    if http.statusCode == 401 { throw CloudDriveError.tokenExpired }
+                    throw CloudDriveError.apiError(http.statusCode, "Download failed")
+                }
+                if !FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.moveItem(at: temporaryURL, to: destination)
+                }
+                return destination
+            })
+        }
     }
 
     // MARK: - Scan

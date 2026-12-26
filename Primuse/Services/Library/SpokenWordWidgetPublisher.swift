@@ -395,7 +395,7 @@ nonisolated struct WidgetPlaybackCoverCache: Sendable {
         guard !Task.isCancelled, WidgetSettings.syncEnabled(),
               WidgetSettings.widgetEnabled(PrimuseConstants.widgetNowPlayingEnabledKey),
               WidgetSettings.sharedDataScope().includesCover,
-              let data = MetadataAssetStore.shared.displayCoverData(songID: song.id, reference: song.coverArtFileName),
+              let data = MetadataAssetStore.shared.displayCoverData(songID: song.id, reference: song.coverArtFileName, sourceID: song.sourceID),
               data.count <= 4 * 1024 * 1024, !Task.isCancelled,
               !ArtworkImageCompatibility.hasRedundantJPEGSampling(data) else { return }
         _ = jpeg(from: data, pixelSize: pixelSize, keepsWholeCover: false)
@@ -416,7 +416,7 @@ enum WidgetBookCoverRenderer {
     /// 这首歌眼下那张封面是哪一份，只读文件头、不解码。和写小组件封面时同一个找法：
     /// 先按歌曲 id，再按它的封面引用。
     nonisolated static func coverContent(for song: Song) -> String? {
-        MetadataAssetStore.shared.displayCoverIdentity(songID: song.id, reference: song.coverArtFileName)
+        MetadataAssetStore.shared.displayCoverIdentity(songID: song.id, reference: song.coverArtFileName, sourceID: song.sourceID)
     }
 
     /// 解码 `data` 并画成 `pixelSize` 见方的 JPEG。`keepsWholeCover` 为 false 时就是居中裁切铺满。

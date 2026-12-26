@@ -346,7 +346,7 @@ actor MacWidgetPlaybackPublisher {
         ) else { return false }
 
         let store = MetadataAssetStore.shared
-        let coverData = store.displayCoverData(songID: song.id, reference: song.coverArtFileName) ?? fallbackData
+        let coverData = store.displayCoverData(songID: song.id, reference: song.coverArtFileName, sourceID: song.sourceID) ?? fallbackData
         guard let coverData,
               let jpeg = squareJPEG(from: coverData, size: size, keepsWholeCover: keepsWholeCover) else {
             return false

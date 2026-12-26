@@ -22,18 +22,21 @@ import PrimuseKit
 /// 当前连接器使用开放平台的读取接口。OpenAPI v1.3 增加了需单独开通的上传能力,
 /// 但尚无已落盘文件的覆盖 / 删除契约，不能据此替换原音频或更新已有 sidecar。
 /// 封面、歌词和标签编辑因此仍保存在 Primuse 本地。
-actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
+actor GuangYaSource: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetResolving {
     let sourceID: String
     private let helper: CloudDriveHelper
     private let session: URLSession
+    private let rangeSession: URLSession
+    private let downloadSession: URLSession
     private let tokenProvider: (@Sendable () async throws -> String)?
     private let configuration: GuangYaAPIProtocol.AppConfig?
 
     static let redirectURI = "\(CloudOAuthConfig.callbackScheme)://oauth/guangya/callback"
 
-    /// fileId → (直链, 本地过期时间)。直链自带有效期(`urlDuration`,实测 6 小时),
+    /// fileId → 直链（有界 LRU + 过期）。直链自带有效期(`urlDuration`,实测 6 小时),
     /// 官方明确要求不要长期缓存,这里按服务端给的时长打折缓存。
-    private var downloadURLCache: [String: (url: URL, expiresAt: Date)] = [:]
+    private var downloadURLCache = BoundedExpiringCache<String, URL>(capacity: 256)
+    private let downloadURLCoalescer = InFlightTaskCoalescer<String, URL>()
     private static let maximumDownloadURLTTL: TimeInterval = 20 * 60
     /// 直链到期前这么久就当它已经过期,避免正在播的一段 Range 打到刚失效的链接。
     private static let downloadURLSafetyMargin: TimeInterval = 60
@@ -41,12 +44,16 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
     private var recentAppConfig: (config: GuangYaAPIProtocol.AppConfig, readAt: ContinuousClock.Instant)?
 
     init(sourceID: String, session: URLSession = .shared,
+         rangeSession: URLSession = CloudDriveHelper.rangeSession,
+         downloadSession: URLSession = CloudDriveHelper.downloadSession,
          tokenProvider: (@Sendable () async throws -> String)? = nil,
          configuration: GuangYaAPIProtocol.AppConfig? = nil,
          requests: CloudRequestScheduler = .shared) {
         self.sourceID = sourceID
         self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests)
         self.session = session
+        self.rangeSession = rangeSession
+        self.downloadSession = downloadSession
         self.tokenProvider = tokenProvider
         self.configuration = configuration
     }
@@ -126,7 +133,13 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
     func localURL(for path: String) async throws -> URL {
         if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
         let url = try await getDownloadURL(for: path)
-        return try await helper.downloadToCache(request: URLRequest(url: url), for: path)
+        do {
+            return try await helper.downloadToCache(request: URLRequest(url: url), for: path, session: downloadSession)
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
+            await invalidateDownloadURL(for: path)
+            let refreshed = try await getDownloadURL(for: path)
+            return try await helper.downloadToCache(request: URLRequest(url: refreshed), for: path, session: downloadSession)
+        }
     }
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
@@ -143,20 +156,55 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         let url = try await getDownloadURL(for: path)
         do {
-            return try await helper.rangeRequest(url: url, offset: offset, length: length)
-        } catch CloudDriveError.apiError(let status, _) where [401, 403, 410].contains(status) {
+            return try await helper.rangeRequest(url: url, offset: offset, length: length, session: rangeSession)
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
             // 直链在有效期内也可能被服务端提前作废(换 IP / 会话失效)。
             // 丢掉缓存重新换一条再试一次,而不是把这次播放判死。
-            invalidateDownloadURL(for: path)
+            await invalidateDownloadURL(for: path)
             let refreshed = try await getDownloadURL(for: path)
-            return try await helper.rangeRequest(url: refreshed, offset: offset, length: length)
+            return try await helper.rangeRequest(url: refreshed, offset: offset, length: length, session: rangeSession)
         }
+    }
+
+    func lyricsSidecarTarget(
+        for song: Song,
+        request: LyricsDocumentRequest
+    ) async throws -> LyricsSidecarTarget {
+        guard let detailURL = GuangYaAPIProtocol.fileDetailURL(fileID: song.filePath) else {
+            throw CloudDriveError.invalidResponse
+        }
+        let data = try await authedGET(detailURL, notFoundPath: song.filePath)
+        guard let entry = GuangYaAPIProtocol.parseFileDetail(data) else {
+            throw CloudDriveError.fileNotFound(song.filePath)
+        }
+        let baseName = (entry.fileName as NSString).deletingPathExtension
+        let containerPath = entry.parentID.flatMap {
+            GuangYaAPIProtocol.isRootIdentifier($0) ? nil : $0
+        } ?? "/"
+        let siblings = try await listFiles(at: containerPath)
+        return try await LyricsSidecarTargetPolicy.resolveListing(
+            for: song,
+            songBase: baseName,
+            containerPath: containerPath,
+            items: siblings,
+            using: self,
+            request: request,
+            address: { song.filePath + "." + ($0 as NSString).pathExtension.lowercased() }
+        )
     }
 
     // MARK: - 直链
 
     private func getDownloadURL(for fileID: String) async throws -> URL {
-        if let cached = downloadURLCache[fileID], cached.expiresAt > Date() { return cached.url }
+        if let cached = downloadURLCache.value(forKey: fileID) { return cached }
+        let resolved = try await downloadURLCoalescer.run(forKey: fileID) { [self] in
+            try await self.requestDownloadURL(for: fileID)
+        }
+        return resolved
+    }
+
+    private func requestDownloadURL(for fileID: String) async throws -> URL {
+        if let cached = downloadURLCache.value(forKey: fileID) { return cached }
         guard let endpoint = GuangYaAPIProtocol.downloadURL(fileID: fileID) else {
             throw CloudDriveError.invalidResponse
         }
@@ -168,12 +216,13 @@ actor GuangYaSource: MusicSourceConnector, OAuthCloudSource {
         let ttl = serverTTL > 0
             ? min(serverTTL, Self.maximumDownloadURLTTL)
             : Self.maximumDownloadURLTTL
-        downloadURLCache[fileID] = (ticket.url, Date().addingTimeInterval(ttl))
+        downloadURLCache.insert(ticket.url, forKey: fileID, ttl: ttl)
         return ticket.url
     }
 
-    private func invalidateDownloadURL(for fileID: String) {
+    private func invalidateDownloadURL(for fileID: String) async {
         downloadURLCache.removeValue(forKey: fileID)
+        await downloadURLCoalescer.invalidate(forKey: fileID)
     }
 
     // MARK: - 鉴权请求

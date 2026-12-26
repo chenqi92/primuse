@@ -888,12 +888,12 @@ final class CloudPlaybackSourceConcurrencyTests: XCTestCase {
             SourceError.authenticationFailed, SourceError.credentialUnavailable("Unavailable"),
             CloudDriveError.notAuthenticated, CloudDriveError.tokenExpired,
             CloudDriveError.permissionDenied(.accountAccess),
-            CloudDriveError.rateLimited, CloudDriveError.apiError(429, "Retry later"),
             CloudDriveError.apiError(401, "Authentication required"),
+            HTTPResponseFailure(statusCode: 429, retryAfter: 3600),
         ]
-        for error in errors {
-            XCTAssertTrue(MetadataBackfillService.isSourceUnavailableBackfillError(error))
-        }
+        for error in errors { XCTAssertTrue(MetadataBackfillService.isSourceUnavailableBackfillError(error)) }
+        XCTAssertFalse(MetadataBackfillService.isSourceUnavailableBackfillError(CloudDriveError.rateLimited))
+        XCTAssertFalse(MetadataBackfillService.isSourceUnavailableBackfillError(CloudDriveError.apiError(429, "Retry later")))
     }
 
     func testWebDAVLateReadsAfterDisconnectReturnCancellation() async throws {

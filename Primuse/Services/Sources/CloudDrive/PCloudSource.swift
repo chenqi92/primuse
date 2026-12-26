@@ -28,8 +28,9 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
 
     static let redirectURI = "\(CloudOAuthConfig.callbackScheme)://oauth/pcloud/callback"
 
-    /// fileID → (直链, 本地过期时间)。直链自带有效期,这里按服务端给的时长打折缓存。
-    private var fileLinkCache: [String: (url: URL, expiresAt: Date)] = [:]
+    /// fileID → 直链（有界 LRU + 过期）。直链自带有效期,这里按服务端给的时长打折缓存。
+    private var fileLinkCache = BoundedExpiringCache<String, URL>(capacity: 256)
+    private let fileLinkCoalescer = InFlightTaskCoalescer<String, URL>()
     private static let maximumFileLinkTTL: TimeInterval = 30 * 60
     /// 直链到期前这么久就当它已经过期,避免正在播的一段 Range 打到刚失效的链接。
     private static let fileLinkSafetyMargin: TimeInterval = 60
@@ -124,8 +125,15 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
 
     func localURL(for path: String) async throws -> URL {
         if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
+        let downloadSession = session ?? CloudDriveHelper.downloadSession
         let url = try await fileLink(for: path)
-        return try await helper.downloadToCache(request: URLRequest(url: url), for: path)
+        do {
+            return try await helper.downloadToCache(request: URLRequest(url: url), for: path, session: downloadSession)
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
+            await invalidateFileLink(for: path)
+            let refreshed = try await fileLink(for: path)
+            return try await helper.downloadToCache(request: URLRequest(url: refreshed), for: path, session: downloadSession)
+        }
     }
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
@@ -144,10 +152,10 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
         do {
             return try await helper.rangeRequest(url: url, offset: offset, length: length,
                                                  session: session ?? CloudDriveHelper.rangeSession)
-        } catch CloudDriveError.apiError(let status, _) where [401, 403, 410].contains(status) {
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
             // 直链在有效期内也可能失效(比如换了网络出口)。换一条再试一次,
             // 而不是把这次播放判死。
-            fileLinkCache.removeValue(forKey: path)
+            await invalidateFileLink(for: path)
             let refreshed = try await fileLink(for: path)
             return try await helper.rangeRequest(url: refreshed, offset: offset, length: length,
                                                  session: session ?? CloudDriveHelper.rangeSession)
@@ -166,14 +174,21 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
         guard PCloudAPIProtocol.confirmsDeletion(data) else {
             throw CloudDriveError.apiError(200, "pCloud did not confirm deletion")
         }
-        fileLinkCache.removeValue(forKey: path)
+        await invalidateFileLink(for: path)
         plog("🗑️ pCloud file moved to trash: \(path)")
     }
 
     // MARK: - 直链
 
     private func fileLink(for path: String) async throws -> URL {
-        if let cached = fileLinkCache[path], cached.expiresAt > Date() { return cached.url }
+        if let cached = fileLinkCache.value(forKey: path) { return cached }
+        return try await fileLinkCoalescer.run(forKey: path) { [self] in
+            try await self.requestFileLink(for: path)
+        }
+    }
+
+    private func requestFileLink(for path: String) async throws -> URL {
+        if let cached = fileLinkCache.value(forKey: path) { return cached }
         guard let fileID = PCloudAPIProtocol.fileID(from: path) else {
             throw CloudDriveError.fileNotFound(path)
         }
@@ -185,8 +200,13 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
         }
         let serverTTL = (link.expiresAt?.timeIntervalSinceNow ?? 0) - Self.fileLinkSafetyMargin
         let ttl = serverTTL > 0 ? min(serverTTL, Self.maximumFileLinkTTL) : Self.maximumFileLinkTTL
-        fileLinkCache[path] = (link.url, Date().addingTimeInterval(ttl))
+        fileLinkCache.insert(link.url, forKey: path, ttl: ttl)
         return link.url
+    }
+
+    private func invalidateFileLink(for path: String) async {
+        fileLinkCache.removeValue(forKey: path)
+        await fileLinkCoalescer.invalidate(forKey: path)
     }
 
     // MARK: - 文件写回
@@ -210,7 +230,7 @@ actor PCloudSource: MusicSourceConnector, OAuthCloudSource, EmbeddedMetadataWrit
     }
 
     func invalidateMetadataWritebackCache(for path: String) async {
-        fileLinkCache.removeValue(forKey: path)
+        await invalidateFileLink(for: path)
         helper.invalidateCachedFile(path: path)
     }
 

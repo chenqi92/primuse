@@ -49,6 +49,53 @@ extension DrimeSource {
         return results
     }
 
+    /// Warms `entriesByID` for a batch of file IDs by grouping them by their
+    /// indexed parent folder (`parentLookup`) and listing each unique folder once.
+    /// Avoids per-song listings and never triggers a full-drive BFS on cache miss.
+    func prefetchMetadata(paths: [String]) async {
+        guard let parentLookup else { return }
+        let uncachedIDs = paths.compactMap { path -> String? in
+            guard let id = DrimeAPIProtocol.normalizedEntryID(path),
+                  entriesByID[id] == nil else { return nil }
+            return id
+        }
+        guard !uncachedIDs.isEmpty else { return }
+
+        var uniqueParents: [String] = []
+        var seenParents = Set<String>()
+        for id in uncachedIDs {
+            guard !Task.isCancelled else { return }
+            if let parent = await parentLookup(sourceID, id),
+               seenParents.insert(parent).inserted {
+                uniqueParents.append(parent)
+            }
+        }
+        guard !uniqueParents.isEmpty else { return }
+
+        let token: String
+        do {
+            token = try await accessToken()
+        } catch {
+            return
+        }
+
+        for parent in uniqueParents {
+            guard !Task.isCancelled else { return }
+            do {
+                _ = try await fileEntries(in: parent, token: token)
+            } catch let failure as HTTPResponseFailure where failure.isRateLimited || failure.statusCode == 429 {
+                plog("⚠️ Drime prefetchMetadata rate-limited; stopping prefetch")
+                return
+            } catch CloudDriveError.rateLimited {
+                plog("⚠️ Drime prefetchMetadata rate-limited; stopping prefetch")
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                plog("⚠️ Drime prefetchMetadata failed for folder \(parent): \(error.localizedDescription)")
+            }
+        }
+    }
+
     func fileEntry(
         for path: String,
         token: String,
@@ -187,9 +234,9 @@ extension DrimeSource {
     }
 }
 
-/// Keep a few nearby listing pages for subsequent ranges and adjacent tracks.
+/// Keep nearby listing pages for subsequent ranges, backfill batches, and adjacent tracks.
 struct DrimeEntryCache {
-    static let capacity = 3 * DrimeAPIProtocol.defaultPageSize
+    static let capacity = 1_024
     private var entries: [String: DrimeFileEntry] = [:]
     private var slots: [String] = []
     private var next = 0

@@ -24,6 +24,8 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     nonisolated let preferredDeleteBatchSize = 100
     private let helper: CloudDriveHelper
     private let session: URLSession
+    private let rangeSession: URLSession
+    private let downloadSession: URLSession
     private let tokenProvider: (@Sendable () async throws -> String)?
 
     private static let apiBase = "https://open-api.123pan.com"
@@ -33,7 +35,8 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     private static let fallbackUploadDomain = "https://openapi-upload.123pan.com"
     static let redirectURI = "\(CloudOAuthConfig.callbackScheme)://oauth/123pan/callback"
 
-    private var downloadURLCache: [String: (url: URL, expiresAt: Date)] = [:]
+    private var downloadURLCache = BoundedExpiringCache<String, URL>(capacity: 256)
+    private let downloadURLCoalescer = InFlightTaskCoalescer<String, URL>()
     private static let downloadURLTTL: TimeInterval = 20 * 60
     private var cachedUploadDomain: (value: String, expiresAt: Date)?
     private static let uploadDomainTTL: TimeInterval = 30 * 60
@@ -44,6 +47,8 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     init(
         sourceID: String,
         session: URLSession = .shared,
+        rangeSession: URLSession = CloudDriveHelper.rangeSession,
+        downloadSession: URLSession = CloudDriveHelper.downloadSession,
         tokenProvider: (@Sendable () async throws -> String)? = nil,
         uploadCompletionPollLimit: Int = 60,
         uploadCompletionPollInterval: Duration = .seconds(1),
@@ -52,6 +57,8 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
         self.sourceID = sourceID
         self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
         self.session = session
+        self.rangeSession = rangeSession
+        self.downloadSession = downloadSession
         self.tokenProvider = tokenProvider
         self.uploadCompletionPollLimit = max(1, uploadCompletionPollLimit)
         self.uploadCompletionPollInterval = uploadCompletionPollInterval
@@ -121,7 +128,13 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     func localURL(for path: String) async throws -> URL {
         if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
         let url = try await getDownloadURL(for: path)
-        return try await helper.downloadToCache(request: URLRequest(url: url), for: path)
+        do {
+            return try await helper.downloadToCache(request: URLRequest(url: url), for: path, session: downloadSession)
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
+            await invalidateDownloadURLAndInFlight(for: path)
+            let fresh = try await getDownloadURL(for: path)
+            return try await helper.downloadToCache(request: URLRequest(url: fresh), for: path, session: downloadSession)
+        }
     }
 
     func streamData(for path: String) async throws -> AsyncThrowingStream<Data, Error> {
@@ -135,7 +148,13 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
 
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         let url = try await getDownloadURL(for: path)
-        return try await helper.rangeRequest(url: url, offset: offset, length: length)
+        do {
+            return try await helper.rangeRequest(url: url, offset: offset, length: length, session: rangeSession)
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
+            await invalidateDownloadURLAndInFlight(for: path)
+            let fresh = try await getDownloadURL(for: path)
+            return try await helper.rangeRequest(url: fresh, offset: offset, length: length, session: rangeSession)
+        }
     }
 
     // MARK: - Embedded metadata replacement
@@ -682,9 +701,16 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
     private static let downloadQuotaExceededCode = 5113
 
     private func getDownloadURL(for fileId: String) async throws -> URL {
-        if let cached = downloadURLCache[fileId], cached.expiresAt > Date() { return cached.url }
+        if let cached = downloadURLCache.value(forKey: fileId) { return cached }
+        return try await downloadURLCoalescer.run(forKey: fileId) { [self] in
+            try await self.fetchAndCacheDownloadURL(for: fileId)
+        }
+    }
+
+    private func fetchAndCacheDownloadURL(for fileId: String) async throws -> URL {
+        if let cached = downloadURLCache.value(forKey: fileId) { return cached }
         let url = try await requestDownloadURL(for: fileId)
-        downloadURLCache[fileId] = (url, Date().addingTimeInterval(Self.downloadURLTTL))
+        downloadURLCache.insert(url, forKey: fileId, ttl: Self.downloadURLTTL)
         return url
     }
 
@@ -734,6 +760,12 @@ actor Pan123Source: MusicSourceConnector, OAuthCloudSource, LyricsSidecarTargetR
 
     private func invalidateDownloadURL(for fileId: String) {
         downloadURLCache.removeValue(forKey: fileId)
+        Task { await downloadURLCoalescer.invalidate(forKey: fileId) }
+    }
+
+    private func invalidateDownloadURLAndInFlight(for fileId: String) async {
+        downloadURLCache.removeValue(forKey: fileId)
+        await downloadURLCoalescer.invalidate(forKey: fileId)
     }
 
     // MARK: - 鉴权请求(Platform 头 + code==0 校验 + 401 刷新重试)

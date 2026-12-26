@@ -718,7 +718,7 @@ enum CarPlayHomeContent {
 
     static func songArtwork(_ song: Song, pixelSize: Int, sourceManager: SourceManager = AppServices.shared.sourceManager) async -> UIImage? {
         if let image = await CarPlayArtworkDecoder.shared.thumbnail(forSongID: song.id,
-            coverRef: song.coverArtFileName, maximumPixelSize: pixelSize) { return image }
+            coverRef: song.coverArtFileName, sourceID: song.sourceID, maximumPixelSize: pixelSize) { return image }
         if song.sourceID == AppleMusicLibraryIdentity.sourceID {
             return await AppleMusicSongArtwork.image(for: song, pixelSize: pixelSize)
         }
@@ -904,13 +904,13 @@ actor CarPlayArtworkDecoder {
         thumbnails.removeAllObjects()
     }
 
-    func thumbnail(forSongID songID: String, coverRef: String?, maximumPixelSize: Int = 88) async -> UIImage? {
-        let content = MetadataAssetStore.shared.displayCoverIdentity(songID: songID, reference: coverRef) ?? ""
+    func thumbnail(forSongID songID: String, coverRef: String?, sourceID: String? = nil, maximumPixelSize: Int = 88) async -> UIImage? {
+        let content = MetadataAssetStore.shared.displayCoverIdentity(songID: songID, reference: coverRef, sourceID: sourceID) ?? ""
         let cacheKey = "\(songID):\(coverRef ?? ""):\(content):\(maximumPixelSize)" as NSString
         if let cached = thumbnails.object(forKey: cacheKey) {
             return cached
         }
-        guard var data = MetadataAssetStore.shared.displayCoverData(songID: songID, reference: coverRef) else {
+        guard var data = MetadataAssetStore.shared.displayCoverData(songID: songID, reference: coverRef, sourceID: sourceID) else {
             return nil
         }
         if ArtworkImageCompatibility.hasRedundantJPEGSampling(data) {

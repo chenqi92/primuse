@@ -1114,16 +1114,12 @@ enum LyricsLoader {
     static func lyricsSidecarTarget(
         for song: Song,
         connector: any MusicSourceConnector,
-        request: LyricsDocumentRequest? = nil
+        request: LyricsDocumentRequest? = nil,
+        bypassCache: Bool = false
     ) async throws -> LyricsSidecarTarget {
         let request = request ?? .current(for: song)
-        if let resolver = connector as? any LyricsSidecarTargetResolving {
-            return try await resolver.lyricsSidecarTarget(for: song, request: request)
-        }
-        return try await LyricsSidecarTargetPolicy.resolve(
-            for: song,
-            using: connector,
-            request: request
+        return try await resolveCachedLyricsSidecarTarget(
+            for: song, connector: connector, request: request, bypassCache: bypassCache
         )
     }
 

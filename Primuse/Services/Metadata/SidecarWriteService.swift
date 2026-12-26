@@ -251,6 +251,10 @@ actor SidecarWriteService {
                     target: target,
                     priority: .background
                 )
+                await LyricsSidecarDirectoryCache.shared.invalidate(
+                    sourceID: song.sourceID,
+                    containerPath: target.containerPath
+                )
                 if receipt.writtenPath != target.targetPath {
                     result.touchedRemotePaths.append(receipt.writtenPath)
                 }
@@ -486,6 +490,10 @@ actor SidecarWriteService {
             data: data,
             target: target,
             priority: .background
+        )
+        await LyricsSidecarDirectoryCache.shared.invalidate(
+            sourceID: connector.sourceID,
+            containerPath: target.containerPath
         )
         guard receipt.requestedTargetPath == target.targetPath,
               receipt.fileName.caseInsensitiveCompare(target.fileName) == .orderedSame,

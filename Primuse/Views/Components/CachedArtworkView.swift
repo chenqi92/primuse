@@ -1872,7 +1872,7 @@ struct CachedArtworkView: View {
         }
         let data = store.cachedSourceCover(sourceID: sourceID, reference: ref,
             maximumPixels: 480, allowsStale: true)
-            ?? store.displayCoverData(songID: songID, reference: ref, allowsStale: true)
+            ?? store.displayCoverData(songID: songID, reference: ref, sourceID: sourceID, allowsStale: true)
             ?? ref.flatMap { store.localCopy(ofMissingCover: $0, songID: songID)?.data }
         return data.flatMap { decode($0, bucket: bucket) }
     }
@@ -1927,7 +1927,7 @@ struct CachedArtworkView: View {
                 sourceID: sourceID, reference: ref, maximumPixels: smallestSourceBucket, allowsStale: true
             )
         }
-        return store.displayCoverData(songID: ignoresFolderCover ? nil : songID, reference: ref, allowsStale: true)
+        return store.displayCoverData(songID: ignoresFolderCover ? nil : songID, reference: ref, sourceID: sourceID, allowsStale: true)
     }
 
     /// 按某个显示尺寸把一首歌的封面先解码进内存缓存，键与同尺寸的 `CachedArtworkView` 完全一致。
@@ -2271,7 +2271,7 @@ struct CachedArtworkView: View {
                 sourceID: sourceID, reference: ref, maximumPixels: maximumPixels, checksAge: false
             )
         }
-        return MetadataAssetStore.shared.displayCoverData(songID: songID, reference: ref, allowsStale: false)
+        return MetadataAssetStore.shared.displayCoverData(songID: songID, reference: ref, sourceID: sourceID, allowsStale: false)
     }
 
     @discardableResult

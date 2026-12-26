@@ -26,8 +26,9 @@ actor OpenListSource: MusicSourceConnector {
     private let helper: CloudDriveHelper
     private var connected = false
     private var verifiedRouteGeneration: UInt64?
-    /// 最近播过的几首的直链。上限 `maximumMediaLinks` 首,只给播放和读标签用。
-    private var mediaLinks: [String: MediaLink] = [:]  // library-scale: bounded to 32 recently played paths; playback link cache
+    /// 最近播过的几首的直链（有界 LRU 淘汰）。上限 `maximumMediaLinks` 首,只给播放和读标签用。
+    private var mediaLinks = BoundedExpiringCache<String, MediaLink>(capacity: maximumMediaLinks)
+    private let mediaLinkCoalescer = InFlightTaskCoalescer<String, MediaLink>()
     private var loggedFirstRange = false
 
     private static let maximumMediaLinks = 32
@@ -133,6 +134,7 @@ actor OpenListSource: MusicSourceConnector {
         connected = false
         verifiedRouteGeneration = nil
         mediaLinks.removeAll()
+        await mediaLinkCoalescer.invalidateAll()
         await client.invalidateSession()
     }
 
@@ -186,6 +188,7 @@ actor OpenListSource: MusicSourceConnector {
             // 直链过期、签名换了、换了网络出口被网盘拒绝:丢掉记着的,从服务端重新取一次再试。
             plog("🗂️ OpenList link refresh source=\(sourceID.prefix(8)) reason=\(Self.failureTag(error))")
             mediaLinks.removeValue(forKey: path)
+            await mediaLinkCoalescer.invalidate(forKey: path)
             await client.forgetCachedLink(for: path)
             let fresh = try await mediaLink(for: path)
             return try await rangeData(link: fresh, path: path, rangeHeader: rangeHeader, offset: offset, length: length)
@@ -224,6 +227,7 @@ actor OpenListSource: MusicSourceConnector {
             temporary = try await download(link: link, path: path)
         } catch where Self.isStaleLinkFailure(error) {
             mediaLinks.removeValue(forKey: path)
+            await mediaLinkCoalescer.invalidate(forKey: path)
             await client.forgetCachedLink(for: path)
             temporary = try await download(link: try await mediaLink(for: path), path: path)
         }
@@ -250,6 +254,7 @@ actor OpenListSource: MusicSourceConnector {
             throw mapped
         }
         mediaLinks.removeValue(forKey: path)
+        await mediaLinkCoalescer.invalidate(forKey: path)
         helper.invalidateCachedFile(path: path)
         plog("🗑️ OpenList file removed source=\(sourceID.prefix(8))")
     }
@@ -257,7 +262,14 @@ actor OpenListSource: MusicSourceConnector {
     // MARK: - 直链
 
     private func mediaLink(for path: String) async throws -> MediaLink {
-        if let cached = mediaLinks[path], cached.expiresAt.map({ $0 > Date() }) ?? true { return cached }
+        if let cached = mediaLinks.value(forKey: path) { return cached }
+        return try await mediaLinkCoalescer.run(forKey: path) { [self] in
+            try await self.requestMediaLink(for: path)
+        }
+    }
+
+    private func requestMediaLink(for path: String) async throws -> MediaLink {
+        if let cached = mediaLinks.value(forKey: path) { return cached }
         let link: OpenListPlaybackLink
         do {
             link = try await client.playbackLink(for: path)
@@ -271,10 +283,7 @@ actor OpenListSource: MusicSourceConnector {
     }
 
     private func remember(_ link: MediaLink, for path: String) {
-        if mediaLinks[path] == nil, mediaLinks.count >= Self.maximumMediaLinks {
-            mediaLinks.removeAll(keepingCapacity: true)
-        }
-        mediaLinks[path] = link
+        mediaLinks.insert(link, forKey: path, expiresAt: link.expiresAt)
     }
 
     private func request(for link: MediaLink, rangeHeader: String?) -> URLRequest {

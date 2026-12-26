@@ -12927,8 +12927,8 @@ extension SourceManager {
         let parents = Array(Set(
             Self.perSourceCacheDirs(sourceID: "_").map { $0.deletingLastPathComponent() }
         ))
-        // 上次没删完的是用户已经删掉的源,接着按默认的 `.utility` 还空间。
-        SourceCacheReclamationQueue.enqueue {
+        SourceCacheReclamationQueue.enqueue { // 上次没删完的是用户已经删掉的源,接着按默认的 `.utility` 还空间。
+            _ = Self.removeAbandonedSourceCacheNamespaces()
             let fileManager = FileManager.default
             var staged: [URL] = []
             for parent in parents {

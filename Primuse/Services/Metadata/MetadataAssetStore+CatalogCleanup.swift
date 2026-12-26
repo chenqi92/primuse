@@ -64,17 +64,34 @@ extension MetadataAssetStore {
             }
 
             let checkIDs = allCandidateIDs
-            let checkCovers = candidateCovers
+            var checkCovers = candidateCovers
+            for refs in sourceReferences.values {
+                checkCovers.formUnion(refs)
+            }
+            let queryCovers = checkCovers
             let checkLyrics = candidateLyrics
             let matches = try await reader.readCancellable(qos: .utility) { catalog, cancellation in
                 try cancellation.check()
                 return try catalog.retainedAssetMatches(
                     checkingSongIDs: checkIDs,
-                    coverNames: checkCovers,
+                    coverNames: queryCovers,
                     lyricsNames: checkLyrics
                 )
             }
             var protectedCovers = matches.protectedCoverNames
+            for (sourceID, refs) in sourceReferences {
+                for reference in refs where matches.protectedCoverNames.contains(reference) {
+                    for pixels in [480, 1536] {
+                        if let key = SourceArtworkPolicy.cacheID(
+                            sourceID: sourceID,
+                            reference: reference,
+                            maximumPixels: pixels
+                        ) {
+                            protectedCovers.insert(expectedCoverFileName(for: key))
+                        }
+                    }
+                }
+            }
             var protectedLyrics = matches.protectedLyricsNames
             for retainedID in matches.retainedSongIDs {
                 let base = hashedBaseName(for: retainedID)

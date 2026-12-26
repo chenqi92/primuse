@@ -133,10 +133,10 @@ actor PrimuseSongEntityCache {
 
     init(capacity: Int = 1_024,
          coverIdentity: @escaping @Sendable (Song) -> String? = {
-             MetadataAssetStore.shared.readableDisplayCoverIdentity(songID: $0.id, reference: $0.coverArtFileName)
+             MetadataAssetStore.shared.readableDisplayCoverIdentity(songID: $0.id, reference: $0.coverArtFileName, sourceID: $0.sourceID)
          },
          coverData: @escaping @Sendable (Song) -> Data? = {
-             MetadataAssetStore.shared.displayCoverData(songID: $0.id, reference: $0.coverArtFileName)
+             MetadataAssetStore.shared.displayCoverData(songID: $0.id, reference: $0.coverArtFileName, sourceID: $0.sourceID)
          }) {
         self.capacity = max(1, capacity)
         self.coverIdentity = coverIdentity

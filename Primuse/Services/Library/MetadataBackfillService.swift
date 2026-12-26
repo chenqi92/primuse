@@ -321,6 +321,8 @@ final class MetadataBackfillService {
     @ObservationIgnored private var gatewayBackoff = RemoteGatewayBackoffState()
     /// 退让期内正占着读取位的源。同一个源同时只放一个读取在飞。
     @ObservationIgnored private var gatewaySerializedSourceIDs: Set<String> = []
+    @ObservationIgnored var rateLimitBackoff = MetadataBackfillRateLimitState()
+    @ObservationIgnored var rateLimitProbeSourceIDs: Set<String> = []
 
     /// Songs parked until another usable network path is observed. Every real
     /// transient failure parks immediately instead of being retried five times
@@ -4671,6 +4673,7 @@ extension MetadataBackfillService {
         var completedSnapshotPasses = 0
         var processedSongCount = 0
         var previousSnapshotWasAllMusic = false
+        var consecutiveRateLimitedSnapshots = 0
         while !Task.isCancelled {
             if userInitiatedSourceID == nil, !automaticWorkIsAllowed() {
                 do { try await Task.sleep(for: AppBackgroundFlag.pollInterval) } catch { break }
@@ -4739,8 +4742,15 @@ extension MetadataBackfillService {
             previousSnapshotWasAllMusic = spokenWordCount == 0
 
             activeSourceIDs = Set(snapshot.map(\.sourceID))
-            await processSnapshot(snapshot, spokenWordCount: spokenWordCount)
-            lastProcessedSnapshotIDs = snapIDs
+            let snapshotRateLimited = await processSnapshot(snapshot, spokenWordCount: spokenWordCount)
+            if snapshotRateLimited, consecutiveRateLimitedSnapshots < MetadataBackfillRateLimitState.maximumConsecutiveRateLimitedSnapshots {
+                consecutiveRateLimitedSnapshots += 1
+                lastSnapshotIDs = []
+                lastProcessedSnapshotIDs = []
+            } else {
+                consecutiveRateLimitedSnapshots = 0
+                lastProcessedSnapshotIDs = snapIDs
+            }
             completedSnapshotPasses += 1
             processedSongCount += snapshot.count
         }
@@ -4769,17 +4779,17 @@ extension MetadataBackfillService {
     /// Process a fixed list of songs with the active bounded concurrency.
     /// Publication is owned by `publishPendingFlushIfDue` and deliberately
     /// outlives this snapshot. Each song in the snapshot is touched exactly once.
-    private func processSnapshot(_ snapshot: [Song], spokenWordCount: Int) async {
+    private func processSnapshot(_ snapshot: [Song], spokenWordCount: Int) async -> Bool {
         let environment = readingEnvironment()
         let limits = executionLimits
         plog("📥 processSnapshot: starting with \(snapshot.count) songs (music=\(snapshot.count - spokenWordCount) spokenWord=\(spokenWordCount)) workers=\(limits.workerCount) delay=\(limits.interRequestDelay) thermal=\(environment.thermalState) speed=\(readingMode.rawValue) continued=\(hasContinuedProcessingTime)")
 
         // 预热阶段: 按 source 分组, 给每个 source 调一次 batch prefetchMetadata
-        // (百度网盘会一次拿 100 个 dlink, 其他 connector 默认 noop)。后续每首
-        // 的 fetchRange 走 dlink cache 命中, 省掉 1w 次 filemetas API 配额。
+        // (百度网盘一次拿 100 个 dlink, OneDrive、Drime 也成批换; 其他 connector 默认 noop)。
+        // 后续每首的 fetchRange 命中链接缓存, 省掉 1w 次 filemetas API 配额。
         let songsBySource: [String: [Song]] = Dictionary(grouping: snapshot) { $0.sourceID }
         for (_, sourceSongs) in songsBySource {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             guard executionLimits.workerCount > 0 else { break }
             guard let representative = sourceSongs.first else { continue }
             guard isStillEligible(representative), canDispatchUnderCurrentNetworkPolicy(representative) else { continue }
@@ -4788,6 +4798,8 @@ extension MetadataBackfillService {
                 await connector.prefetchMetadata(paths: paths)
             }
         }
+        var snapshotRateLimitedCount = 0
+        var snapshotCompletedCount = 0
 
         let scheduler = MetadataReadScheduler<Song, BackfillOutcome>()
         let perSourceGate = MetadataPerSourceConcurrencyGate()
@@ -4829,7 +4841,11 @@ extension MetadataBackfillService {
             }
         ) { [self] song, outcome in
                 let result = (song: song, outcome: outcome)
-                if !outcome.cancelled {
+                if outcome.rateLimited { snapshotRateLimitedCount += 1 }
+                else if outcome.song != nil || outcome.markFailed || outcome.detailsIncomplete || outcome.sourceIssue {
+                    snapshotCompletedCount += 1
+                }
+                if !outcome.cancelled && !outcome.rateLimited {
                     recordReadCompletion(sourceID: song.sourceID)
                     #if os(iOS)
                     continuedProcessingSession?.advance()
@@ -5019,6 +5035,7 @@ extension MetadataBackfillService {
         // 重试计数仍要对账, 但走节流而不是强制 —— 强制一次就是一次整库扫描,
         // 而后台播放档位的快照只有 8 行。
         await refreshRemainingCountsOffMain()
+        return snapshotRateLimitedCount > 0 && snapshotCompletedCount == 0
     }
 
     /// 发布攒下的结果。`isFinal` 只在 worker 收尾时为真 —— 那一批必须落地,
@@ -5389,35 +5406,6 @@ extension MetadataBackfillService {
         }
     }
 
-    /// Only explicit account-wide failures park a source immediately. A failed
-    /// file request needs independent endpoint evidence before doing so.
-    static func isSourceUnavailableBackfillError(_ error: Error) -> Bool {
-        if let failure = error as? HTTPResponseFailure {
-            return failure.isRateLimited || failure.statusCode == 401 || failure.statusCode == 429
-                || (failure.retryAfter ?? 0) > 0
-        }
-        if error is SourceConnectionTerminalError {
-            return true
-        }
-        switch error {
-        case SourceError.authenticationFailed, SourceError.credentialUnavailable,
-             CloudDriveError.notAuthenticated,
-             CloudDriveError.credentialTemporarilyUnavailable,
-             CloudDriveError.credentialReadFailed,
-             CloudDriveError.tokenExpired,
-             CloudDriveError.tokenRefreshFailed,
-             CloudDriveError.tokenPersistenceFailed,
-             CloudDriveError.permissionDenied(.accountAccess),
-             CloudDriveError.rateLimited,
-             CloudDriveError.downloadQuotaExceeded:
-            return true
-        case CloudDriveError.apiError(let code, _):
-            return code == 401 || code == 429
-        default:
-            return false
-        }
-    }
-
     static func needsSourceEndpointProbe(_ error: Error) -> Bool {
         // 服务器把状态码回出来了, 端点显然是通的 —— 再探一次只是白花一个请求。
         if error is RemoteMetadataHTTPStatusError || error is RemoteDirectoryHTTPStatusError {
@@ -5476,6 +5464,7 @@ extension MetadataBackfillService {
         /// 文件还没在这台设备上（iCloud 云盘里没下载、放在网络卷上），而网络策略眼下不让读。
         /// 不算失败、不耗重试次数，先停到能用的网络回来。
         var awaitingNetwork: Bool = false
+        var rateLimited: Bool = false
     }
 
     struct BackfillRangeExpansionError: LocalizedError, Sendable {
@@ -5579,22 +5568,22 @@ extension MetadataBackfillService {
         if !isExplicitReread, await localFileAwaitsNetwork(song) {
             return BackfillOutcome(song: nil, markFailed: false, awaitingNetwork: true)
         }
-        // 刚连着回 5xx 的源先退让再读 —— 理由见 RemoteGatewayBackoffPolicy。
-        // 用户点下去的重读不排队也不退让: 那是一次有限的、他自己发起的操作,
-        // 让它当场就走。
-        let gatewayClearance: GatewayReadClearance
-        if isExplicitReread {
-            gatewayClearance = .proceed
-        } else {
-            gatewayClearance = await awaitGatewayBackoffClearance(forSource: song.sourceID)
+        let rateLimitClearance: RateLimitReadClearance = isExplicitReread
+            ? .proceed : await awaitRateLimitCooldownClearance(forSource: song.sourceID)
+        guard rateLimitClearance != .skip else {
+            return BackfillOutcome(song: nil, markFailed: false, cancelled: Task.isCancelled)
         }
+        let holdsRateLimitProbeSlot = rateLimitClearance == .proceedHoldingProbeSlot
+        defer { if holdsRateLimitProbeSlot { rateLimitProbeSourceIDs.remove(song.sourceID) } }
+        // 刚连着回 5xx 的源也先退让再读 —— 理由见 RemoteGatewayBackoffPolicy。用户点下去的重读
+        // 不排队也不退让: 那是一次有限的、他自己发起的操作, 让它当场就走。
+        let gatewayClearance: GatewayReadClearance = isExplicitReread
+            ? .proceed : await awaitGatewayBackoffClearance(forSource: song.sourceID)
         guard gatewayClearance != .skip else {
             return BackfillOutcome(song: nil, markFailed: false, cancelled: Task.isCancelled)
         }
         let holdsGatewayReadSlot = gatewayClearance == .proceedHoldingSlot
-        defer {
-            if holdsGatewayReadSlot { gatewaySerializedSourceIDs.remove(song.sourceID) }
-        }
+        defer { if holdsGatewayReadSlot { gatewaySerializedSourceIDs.remove(song.sourceID) } }
         let started = Date()
         do {
             let timeout = isExplicitReread
@@ -5634,6 +5623,7 @@ extension MetadataBackfillService {
             } else {
                 outcome = BackfillOutcome(song: nil, markFailed: false)
             }
+            clearRateLimitCooldown(forSource: song.sourceID)
             notePeerSeedRead(song, outcome: outcome)
             return outcome
         } catch {
@@ -5672,11 +5662,13 @@ extension MetadataBackfillService {
                     artworkAwaitsPlayback: true
                 )
             }
-            // 只有「确定性永久」的错误(文件已不存在 / 4xx)才标记 failed —— 那种
-            // 重试也没用,标记后不再浪费配额。连接/鉴权/超时/限流/网络这类是瞬时的
-            // (常见于刚启动、源还没连上 / token 还没就绪),绝不能钉成永久失败,否则
-            // 会一直卡在「无法读取歌曲详情」;不标记 → 下一轮回填自动重试。
+            if !isExplicitReread, recordRateLimitFailureIfNeeded(error, sourceID: song.sourceID) != nil {
+                return BackfillOutcome(song: nil, markFailed: false, failureReason: error.localizedDescription, rateLimited: true)
+            }
             recordGatewayFailureIfNeeded(error, sourceID: song.sourceID)
+            // 只有「确定性永久」的错误(文件已不存在 / 4xx)才标记 failed —— 那种重试也没用,标记后不再
+            // 浪费配额。连接/鉴权/超时/限流/网络这类是瞬时的(常见于刚启动、源还没连上 / token 还没就绪),
+            // 绝不能钉成永久失败,否则会一直卡在「无法读取歌曲详情」;不标记 → 下一轮回填自动重试。
             let transient = Self.isTransientBackfillError(error)
             if !transient {
                 releasePeerCoverRepresentative(song.id)

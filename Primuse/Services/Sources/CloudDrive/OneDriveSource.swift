@@ -7,20 +7,28 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
     EmbeddedMetadataWritebackAdapter {
     let sourceID: String
     nonisolated let supportsSidecarWriting = true   // 刮削的歌词/封面写回 OneDrive(上传 sidecar)
-    private let helper: CloudDriveHelper
+    let helper: CloudDriveHelper
+    let session: URLSession?
+    private let rangeSession: URLSession
+    private let downloadSession: URLSession
     private let tokenProvider: (@Sendable () async throws -> String)?
-    private static let graphBase = "https://graph.microsoft.com/v1.0"
+    static let graphBase = "https://graph.microsoft.com/v1.0"
     private static let authBase = "https://login.microsoftonline.com/common/oauth2/v2.0"
     private static let fallbackRedirectURI = "\(CloudOAuthConfig.callbackScheme)://onedrive/callback"
 
     init(
         sourceID: String,
-        session: URLSession = .shared,
+        session: URLSession? = nil,
+        rangeSession: URLSession = CloudDriveHelper.rangeSession,
+        downloadSession: URLSession = CloudDriveHelper.downloadSession,
         tokenProvider: (@Sendable () async throws -> String)? = nil,
         requests: CloudRequestScheduler = .shared
     ) {
         self.sourceID = sourceID
-        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
+        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session ?? .shared)
+        self.session = session
+        self.rangeSession = rangeSession
+        self.downloadSession = downloadSession
         self.tokenProvider = tokenProvider
     }
 
@@ -464,14 +472,14 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
 
     func localURL(for path: String) async throws -> URL {
         if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
-        let token = try await getToken()
-        let (data, http) = try await helper.withTokenRetry(initialToken: token, refresh: refreshToken) { @Sendable tok in
-            try await self.helper.makeAuthorizedRequest(url: URL(string: "\(Self.graphBase)/me/drive/items/\(path)")!, accessToken: tok)
+        let fileURL = try await getDownloadURL(for: path)
+        do {
+            return try await helper.downloadToCache(request: URLRequest(url: fileURL), for: path, session: downloadSession)
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
+            await invalidateDownloadURLAndInFlight(for: path)
+            let fresh = try await getDownloadURL(for: path)
+            return try await helper.downloadToCache(request: URLRequest(url: fresh), for: path, session: downloadSession)
         }
-        guard http.statusCode == 200 else { throw CloudDriveError.apiError(http.statusCode, "Item not found") }
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        guard let downloadUrl = json["@microsoft.graph.downloadUrl"] as? String, let fileURL = URL(string: downloadUrl) else { throw CloudDriveError.fileNotFound(path) }
-        return try await helper.downloadToCache(request: URLRequest(url: fileURL), for: path)
     }
 
     func metadataWritebackState(for path: String) async throws -> EmbeddedMetadataRemoteFileState {
@@ -551,18 +559,33 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
     /// 跨 302 保留自定义 header, 所以重定向到 *.microsoftpersonalcontent.com CDN 后仍生效。
     private static let rangeUserAgent = "NONISV|Welape|Primuse/1.6.0"
 
+    /// iOS URLSession negotiates slow HTTP/3 (QUIC) against OneDrive CDN, so iOS
+    /// forces TCP HTTP/1.1 via `TCPRangeFetcher`. macOS and tvOS use HTTP/2
+    /// multiplexed `URLSession` directly without serializing onto TCP sockets.
+    #if os(iOS)
+    static let usesTCPRangeTransport = true
+    #else
+    static let usesTCPRangeTransport = false
+    #endif
+
     func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
         // OneDrive returns a short-lived pre-authenticated downloadUrl per
         // item. Range requests against that URL don't need our Bearer token.
         // Cache it for ~50min (Microsoft documents 1h validity, leave margin).
         let fileURL = try await getDownloadURL(for: path)
         do {
-            return try await helper.rangeRequest(url: fileURL, offset: offset, length: length, userAgent: Self.rangeUserAgent, forceTCP: true)
-        } catch CloudDriveError.apiError(let code, _) where code == 401 || code == 403 || code == 410 {
+            return try await helper.rangeRequest(
+                url: fileURL, offset: offset, length: length,
+                userAgent: Self.rangeUserAgent, forceTCP: Self.usesTCPRangeTransport, session: rangeSession
+            )
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
             // URL expired between cache and use — invalidate and retry once.
-            invalidateDownloadURL(for: path)
+            await invalidateDownloadURLAndInFlight(for: path)
             let fresh = try await getDownloadURL(for: path)
-            return try await helper.rangeRequest(url: fresh, offset: offset, length: length, userAgent: Self.rangeUserAgent, forceTCP: true)
+            return try await helper.rangeRequest(
+                url: fresh, offset: offset, length: length,
+                userAgent: Self.rangeUserAgent, forceTCP: Self.usesTCPRangeTransport, session: rangeSession
+            )
         }
     }
 
@@ -826,18 +849,30 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
         // `writeFile` reads the returned driveItem id back byte-for-byte.
     }
 
-    private var downloadURLCache: [String: (url: URL, expiresAt: Date)] = [:]
+    var downloadURLCache = BoundedExpiringCache<String, URL>(capacity: 256)
+    private let downloadURLCoalescer = InFlightTaskCoalescer<String, URL>()
     /// Microsoft documents `@microsoft.graph.downloadUrl` as valid for ~1
     /// hour. Use 50min to leave a safety margin against clock skew.
-    private static let downloadURLTTL: TimeInterval = 50 * 60
+    static let downloadURLTTL: TimeInterval = 50 * 60
 
-    private func getDownloadURL(for path: String) async throws -> URL {
-        if let cached = downloadURLCache[path], cached.expiresAt > Date() {
-            return cached.url
+    func getDownloadURL(for path: String) async throws -> URL {
+        if let cached = downloadURLCache.value(forKey: path) {
+            return cached
         }
+        return try await downloadURLCoalescer.run(forKey: path) { [self] in
+            try await self.requestDownloadURL(for: path)
+        }
+    }
+
+    private func requestDownloadURL(for path: String) async throws -> URL {
+        if let cached = downloadURLCache.value(forKey: path) { return cached }
         let token = try await getToken()
         let (data, http) = try await helper.withTokenRetry(initialToken: token, refresh: refreshToken) { @Sendable tok in
-            try await self.helper.makeAuthorizedRequest(url: URL(string: "\(Self.graphBase)/me/drive/items/\(path)")!, accessToken: tok)
+            try await self.helper.makeAuthorizedRequest(
+                url: URL(string: "\(Self.graphBase)/me/drive/items/\(path)")!,
+                accessToken: tok,
+                session: self.session
+            )
         }
         guard http.statusCode == 200 else { throw CloudDriveError.apiError(http.statusCode, "Item not found") }
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
@@ -845,15 +880,21 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
               let fileURL = URL(string: downloadUrl) else {
             throw CloudDriveError.fileNotFound(path)
         }
-        downloadURLCache[path] = (fileURL, Date().addingTimeInterval(Self.downloadURLTTL))
+        downloadURLCache.insert(fileURL, forKey: path, ttl: Self.downloadURLTTL)
         return fileURL
     }
 
     private func invalidateDownloadURL(for path: String) {
         downloadURLCache.removeValue(forKey: path)
+        Task { await downloadURLCoalescer.invalidate(forKey: path) }
     }
 
-    private func getToken() async throws -> String {
+    private func invalidateDownloadURLAndInFlight(for path: String) async {
+        downloadURLCache.removeValue(forKey: path)
+        await downloadURLCoalescer.invalidate(forKey: path)
+    }
+
+    func getToken() async throws -> String {
         if let tokenProvider { return try await tokenProvider() }
         // proactive 路径: 本地标记过期才刷新, 与 reactive(401)路径共享 CloudTokenManager
         // 里的同一个 in-flight 去重任务, 避免轮换型 refresh_token 被并发刷新作废。
@@ -862,7 +903,7 @@ actor OneDriveSource: MusicSourceConnector, OAuthCloudSource, RemoteFileDisplayN
 
     // nonisolated: 只用 helper(Sendable)/静态常量/URLSession, 不碰可变 actor 状态,
     // 这样能作为 @Sendable 闭包传给 tokenManager.refreshDeduped / withTokenRetry。
-    private nonisolated func refreshToken(_ tokens: CloudTokenManager.Tokens) async throws -> CloudTokenManager.Tokens {
+    nonisolated func refreshToken(_ tokens: CloudTokenManager.Tokens) async throws -> CloudTokenManager.Tokens {
         guard let rt = tokens.refreshToken else { throw CloudDriveError.tokenRefreshFailed("No refresh token") }
         let creds = try await helper.tokenManager.requireAppCredentials()
         guard !creds.clientId.isEmpty else { throw CloudDriveError.tokenRefreshFailed("No client ID") }

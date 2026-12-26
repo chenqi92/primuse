@@ -120,6 +120,11 @@ struct LyricsSidecarWriteReceipt: Sendable, Equatable {
 }
 
 enum LyricsSidecarTargetPolicy {
+    /// Optional task-local observer bound by read-only lyrics resolution to
+    /// capture `(sourceID, containerPath, items)` without affecting write paths.
+    @TaskLocal
+    static var listingObserver: (@Sendable (_ sourceID: String, _ containerPath: String, _ items: [RemoteFileItem]) -> Void)?
+
     /// 写回、编辑器打开原文的上限。
     static let maximumContentByteCount = 4 * 1_024 * 1_024
     /// 有声书、播客的文字稿只读来显示时的上限:一本几十小时的书,TTML 文字稿
@@ -283,6 +288,7 @@ enum LyricsSidecarTargetPolicy {
         using connector: any MusicSourceConnector, request: LyricsDocumentRequest,
         defaultPath: String? = nil, address: (@Sendable (String) -> String)? = nil
     ) async throws -> LyricsSidecarTarget {
+        listingObserver?(song.sourceID, containerPath, items)
         var target: LyricsSidecarTarget
         if song.isCueTrack, let assigned = try await cueTrackTarget(
             for: song, songBase: songBase,

@@ -131,7 +131,7 @@ actor IOSWidgetCoverPublisher {
             forSecurityApplicationGroupIdentifier: PrimuseConstants.appGroupIdentifier
         ),
         readCoverData: (Song) -> Data? = { song in
-            MetadataAssetStore.shared.displayCoverData(songID: song.id, reference: song.coverArtFileName)
+            MetadataAssetStore.shared.displayCoverData(songID: song.id, reference: song.coverArtFileName, sourceID: song.sourceID)
         },
         readCoverIdentity: (Song) -> String? = { song in
             WidgetBookCoverRenderer.coverContent(for: song)

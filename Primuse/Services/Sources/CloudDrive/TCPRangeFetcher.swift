@@ -97,7 +97,8 @@ enum TCPRangeFetcher {
     /// - 206：响应体即该 slice，直接返回。
     /// - 200：服务端忽略 Range，收到头后立即中止，交由上层流式回退。
     ///
-    /// 内部按 host 复用一条 keep-alive 长连接；同一 host 的请求串行执行。
+    /// 每个 host 最多 `TCPHostEndpoint.defaultMaxConnections` 条 keep-alive 长连接；一条连接同时只服务一个
+    /// 请求，多出来的排队。
     static func fetch(
         url: URL,
         offset: Int64,
@@ -116,7 +117,7 @@ enum TCPRangeFetcher {
     }
 }
 
-/// 全局连接池：每个 `host:port` 对应一个 `TCPHostEndpoint`(各自持有一条长连接)。
+/// 全局连接池：每个 `host:port` 对应一个 `TCPHostEndpoint`(各自持有几条长连接)。
 private actor TCPConnectionPool {
     static let shared = TCPConnectionPool()
     private var endpoints: [String: TCPHostEndpoint] = [:]
@@ -130,36 +131,38 @@ private actor TCPConnectionPool {
     }
 }
 
-/// 一个 host 的串行长连接管理者。
+/// Bounded keep-alive connection slot pool per host.
 ///
-/// actor 只保证**单步**互斥，在每个 `await` 处会被重入；HTTP/1.1 keep-alive 不支持
-/// pipelining，必须保证「发请求 → 收完整响应」整段在一条连接上串行、不交错，所以这里
-/// 用显式的异步互斥锁(`acquire`/`release`)把整个 `fetch` 串起来，而不是只靠 actor 隔离。
-private actor TCPHostEndpoint {
-    private let host: String
-    private let port: NWEndpoint.Port
+/// Allows up to `maxConnections` concurrent HTTP/1.1 requests in flight (each on
+/// its own exclusive keep-alive connection so request/response framing never
+/// interleaves) while queuing additional callers and reusing warm connections LIFO.
+actor TCPBoundedConnectionPool<Connection: Sendable> {
+    let maxConnections: Int
+    private var idleConnections: [Connection] = []
+    private var activeCount = 0
+    private var waiters: [(UUID, CheckedContinuation<Connection?, Error>)] = []
 
-    /// 当前复用的连接；nil 表示尚未建立或已被丢弃。
-    private var conn: PooledConnection?
-
-    // 异步互斥锁：保证同一 host 同时只有一个 fetch 在跑。
-    private var locked = false
-    private var waiters: [(UUID, CheckedContinuation<Void, Error>)] = []
-
-    init(host: String, port: NWEndpoint.Port) {
-        self.host = host
-        self.port = port
+    init(maxConnections: Int) {
+        self.maxConnections = max(1, maxConnections)
     }
 
-    private func acquire() async throws {
+    var currentActiveCount: Int { activeCount }
+    var currentIdleCount: Int { idleConnections.count }
+
+    func acquire(isAlive: @Sendable (Connection) -> Bool) async throws -> Connection? {
+        try Task.checkCancellation()
+        if let warm = popLiveIdle(isAlive: isAlive) {
+            activeCount += 1
+            return warm
+        }
+        if activeCount < maxConnections {
+            activeCount += 1
+            return nil
+        }
         let id = UUID()
-        try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            if !locked {
-                locked = true
-                return
-            }
-            try await withCheckedThrowingContinuation { continuation in
+            return try await withCheckedThrowingContinuation { continuation in
                 waiters.append((id, continuation))
             }
         } onCancel: {
@@ -167,18 +170,46 @@ private actor TCPHostEndpoint {
         }
     }
 
+    func release(_ connection: Connection?, isAlive: @Sendable (Connection) -> Bool) {
+        let reusable = connection.flatMap { isAlive($0) ? $0 : nil }
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.1.resume(returning: reusable)
+            return
+        }
+        activeCount = max(0, activeCount - 1)
+        if let reusable, idleConnections.count < maxConnections {
+            idleConnections.append(reusable)
+        }
+    }
+
+    private func popLiveIdle(isAlive: (Connection) -> Bool) -> Connection? {
+        while let candidate = idleConnections.popLast() {
+            if isAlive(candidate) { return candidate }
+        }
+        return nil
+    }
+
     private func cancelWaiter(_ id: UUID) {
         guard let index = waiters.firstIndex(where: { $0.0 == id }) else { return }
         waiters.remove(at: index).1.resume(throwing: CancellationError())
     }
+}
 
-    private func release() {
-        if waiters.isEmpty {
-            locked = false
-        } else {
-            let next = waiters.removeFirst()
-            next.1.resume()
-        }
+/// 一个 host 的有界长连接池管理者（默认最多 3 条并发 keep-alive 连接，避免播放与后台
+/// 回填在单条 TCP 套接字上队头阻塞）。每条连接在被借出期间只服务一个完整请求/响应，
+/// 不做 HTTP/1.1 pipelining，借还经 `TCPBoundedConnectionPool` 保证安全。
+private actor TCPHostEndpoint {
+    static let defaultMaxConnections = 3
+
+    private let host: String
+    private let port: NWEndpoint.Port
+    private let pool: TCPBoundedConnectionPool<PooledConnection>
+
+    init(host: String, port: NWEndpoint.Port, maxConnections: Int = defaultMaxConnections) {
+        self.host = host
+        self.port = port
+        self.pool = TCPBoundedConnectionPool(maxConnections: maxConnections)
     }
 
     func fetch(
@@ -188,53 +219,66 @@ private actor TCPHostEndpoint {
         userAgent: String?,
         timeoutSeconds: TimeInterval
     ) async throws -> Data {
-        try await acquire()
-        defer { release() }
-        try Task.checkCancellation()
+        let leased = try await pool.acquire { !$0.isDead }
+        var released = false
+        func finish(_ reusable: PooledConnection?) async {
+            guard !released else { return }
+            released = true
+            await pool.release(reusable) { !$0.isDead }
+        }
 
         // 优先复用既有活连接。复用失败(连接级错误，含 keep-alive 空闲被服务端关闭)→
         // 丢弃后用新连接重试一次，对上层透明。HTTP 状态错误在头部解析后直接上抛、不重试。
-        if let existing = conn, !existing.isDead {
+        if let existing = leased, !existing.isDead {
             do {
-                return try await runRequest(
+                let data = try await runRequest(
                     on: existing, connectFirst: false,
                     url: url, offset: offset, length: length,
                     userAgent: userAgent, timeoutSeconds: timeoutSeconds
                 )
+                await finish(existing)
+                return data
             } catch let e as TCPRangeFetcher.FetchError where e.isHTTPStatus {
+                existing.cancel()
+                await finish(nil)
                 throw e
             } catch {
-                drop(existing)
+                existing.cancel()
                 // 任务被取消(如 seek 时上层放弃该 chunk):不重试,直接上抛。
-                if Task.isCancelled { throw error }
+                if Task.isCancelled {
+                    await finish(nil)
+                    throw error
+                }
                 plog("🔌 TCP reused conn broken(\(error.localizedDescription)) → rebuild host=\(host)")
-                // 落到下面用新连接重试。
+                // 落到下面用新连接重试，沿用当前借出的槽位。
             }
         }
 
-        try Task.checkCancellation()   // 取消时别再建新连接
+        do {
+            try Task.checkCancellation()
+        } catch {
+            await finish(nil)
+            throw error
+        }
 
         let fresh = PooledConnection(host: host, port: port)
-        conn = fresh
         do {
-            return try await runRequest(
+            let data = try await runRequest(
                 on: fresh, connectFirst: true,
                 url: url, offset: offset, length: length,
                 userAgent: userAgent, timeoutSeconds: timeoutSeconds
             )
+            await finish(fresh)
+            return data
         } catch let e as TCPRangeFetcher.FetchError where e.isHTTPStatus {
-            // Error/ignored-Range headers already closed the connection. The
-            // next caller rebuilds it; this response must not be replayed.
+            fresh.cancel()
+            await finish(nil)
             throw e
         } catch {
-            drop(fresh)
+            fresh.cancel()
+            await finish(nil)
             throw error
         }
-    }
-
-    private func drop(_ pooled: PooledConnection) {
-        if conn === pooled { conn = nil }
-        pooled.cancel()
     }
 
     /// 在一条连接上跑「(按需握手)→发请求→收完整响应」，整段带超时。

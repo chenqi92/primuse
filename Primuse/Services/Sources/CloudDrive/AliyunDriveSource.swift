@@ -8,9 +8,12 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
     EmbeddedMetadataWritebackAdapter {
     let sourceID: String
     nonisolated let supportsSidecarWriting = true   // 刮削歌词/封面写回阿里云盘同目录
-    private let helper: CloudDriveHelper
-    private let tokenProvider: (@Sendable () async throws -> String)?
-    private var driveId: String?
+    let helper: CloudDriveHelper
+    let session: URLSession?
+    let rangeSession: URLSession
+    let downloadSession: URLSession
+    let tokenProvider: (@Sendable () async throws -> String)?
+    var driveId: String?
 
     /// 写 sidecar 到阿里云盘。已有同名文件时沿用原 file_id 覆盖内容；新文件
     /// 才走 create。两条路径都校验最终 size/SHA-1，不能把 `exist=true` 当成
@@ -747,23 +750,29 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
     private static func int64(_ value: Any?) -> Int64 {
         optionalInt64(value) ?? 0
     }
-    /// path → (downloadURL, expiry). Aliyun signed URLs are good for ~4
-    /// hours; we cache for 30min to skip the getDownloadUrl round-trip on
-    /// every range fetch within a single play session.
-    private var downloadURLCache: [String: (url: URL, expiresAt: Date)] = [:]
-    private static let downloadURLTTL: TimeInterval = 30 * 60
-    private static let apiBase = "https://openapi.alipan.com"
+    /// path → 直链。阿里给的签名地址约 4 小时有效,留 30 分钟:一次播放里的每段 Range 不用各换一次。
+    var downloadURLCache = BoundedExpiringCache<String, URL>(capacity: 256)
+    let downloadURLCoalescer = InFlightTaskCoalescer<String, URL>()
+    static let downloadURLTTL: TimeInterval = 30 * 60
+    static let apiBase = "https://openapi.alipan.com"
     private static let oauthBase = "https://openapi.alipan.com/oauth"
 
     init(
-        sourceID: String, session: URLSession = .shared,
+        sourceID: String,
+        session: URLSession? = nil,
+        rangeSession: URLSession = CloudDriveHelper.rangeSession,
+        downloadSession: URLSession = CloudDriveHelper.downloadSession,
         tokenProvider: (@Sendable () async throws -> String)? = nil,
-        initialDriveID: String? = nil, requests: CloudRequestScheduler = .shared
+        initialDriveID: String? = nil,
+        requests: CloudRequestScheduler = .shared
     ) {
         self.sourceID = sourceID
-        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
-        self.tokenProvider = tokenProvider
         self.driveId = initialDriveID
+        self.session = session
+        self.rangeSession = rangeSession
+        self.downloadSession = downloadSession
+        self.tokenProvider = tokenProvider
+        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session ?? .shared)
     }
 
     func connect() async throws {
@@ -864,12 +873,6 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
         return all
     }
 
-    func localURL(for path: String) async throws -> URL {
-        if helper.hasCached(path: path) { return helper.cachedURL(for: path) }
-        let url = try await getDownloadURL(for: path)
-        return try await helper.downloadToCache(request: URLRequest(url: url), for: path)
-    }
-
     func metadataWritebackState(for path: String) async throws -> EmbeddedMetadataRemoteFileState {
         guard let driveId else { throw CloudDriveError.notAuthenticated }
         let token = try await getToken()
@@ -924,7 +927,7 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
     }
 
     func invalidateMetadataWritebackCache(for path: String) async {
-        downloadURLCache.removeValue(forKey: path)
+        await invalidateDownloadURL(for: path)
         helper.invalidateCachedFile(path: path)
     }
 
@@ -986,33 +989,8 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
             )
         }
         try Self.validateDeleteResponse(data: data, http: http)
-        downloadURLCache.removeValue(forKey: path)
+        await invalidateDownloadURL(for: path)
         plog("🗑️ Aliyun Drive item moved to recycle bin: \(path)")
-    }
-
-    func fetchRange(path: String, offset: Int64, length: Int64) async throws -> Data {
-        let url = try await getDownloadURL(for: path)
-        return try await helper.rangeRequest(url: url, offset: offset, length: length)
-    }
-
-    private func getDownloadURL(for path: String) async throws -> URL {
-        if let cached = downloadURLCache[path], cached.expiresAt > Date() {
-            return cached.url
-        }
-        guard let driveId else { throw CloudDriveError.notAuthenticated }
-        let token = try await getToken()
-        let body: [String: Any] = ["drive_id": driveId, "file_id": path]
-        let bodyData = try SafeJSONSerialization.data(withJSONObject: body)
-        let (data, http) = try await helper.withTokenRetry(initialToken: token, refresh: refreshToken) { @Sendable tok in
-            try await self.helper.makeAuthorizedRequest(url: URL(string: "\(Self.apiBase)/adrive/v1.0/openFile/getDownloadUrl")!, method: "POST", body: bodyData, contentType: "application/json", accessToken: tok)
-        }
-        guard http.statusCode == 200 else { throw CloudDriveError.apiError(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        guard let downloadUrl = json["url"] as? String, let fileURL = URL(string: downloadUrl) else {
-            throw CloudDriveError.fileNotFound(path)
-        }
-        downloadURLCache[path] = (fileURL, Date().addingTimeInterval(Self.downloadURLTTL))
-        return fileURL
     }
 
     private func fetchDriveId() async throws -> String {
@@ -1031,14 +1009,16 @@ actor AliyunDriveSource: MusicSourceConnector, OAuthCloudSource,
         return id
     }
 
-    private func getToken() async throws -> String {
+    func getToken() async throws -> String {
         if let tokenProvider { return try await tokenProvider() }
+        // proactive 路径: 本地标记过期才刷新, 与 reactive(401)路径共享 CloudTokenManager
+        // 里的同一个 in-flight 去重任务, 避免轮换型 refresh_token 被并发刷新作废。
         return try await helper.tokenManager.refreshDeduped(.ifExpired, refresh: refreshToken).accessToken
     }
 
     // nonisolated: 只用 helper(Sendable)/静态常量/URLSession, 不碰可变 actor 状态,
     // 这样能作为 @Sendable 闭包传给 tokenManager.refreshDeduped / withTokenRetry。
-    private nonisolated func refreshToken(_ tokens: CloudTokenManager.Tokens) async throws -> CloudTokenManager.Tokens {
+    nonisolated func refreshToken(_ tokens: CloudTokenManager.Tokens) async throws -> CloudTokenManager.Tokens {
         guard let rt = tokens.refreshToken else { throw CloudDriveError.tokenRefreshFailed("No refresh token") }
         let creds = try await helper.tokenManager.requireAppCredentials()
         guard let input = AliyunRefreshRequest(clientID: creds.clientId, clientSecret: creds.clientSecret, refreshToken: rt)

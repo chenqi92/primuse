@@ -12,19 +12,12 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     let sourceID: String
     nonisolated let preferredDeleteBatchSize = 100
     nonisolated let supportsSidecarWriting = true
-    private var parentByPickCode = CloudDriveBoundedCache<String, String>(capacity: 4_096)
+    var pickCodeCache: U115PickCodeCache
     let helper: CloudDriveHelper
     private let tokenSession: URLSession
     let rangeSession: URLSession
     let sleep: @Sendable (TimeInterval) async throws -> Void
 
-    /// The playback identity is 115's pick_code, while recycle-bin deletion
-    /// requires the numeric file id. Listing/downurl responses contain both;
-    /// retain that relation for real deletion without changing stored song ids.
-    private var fileIDByPickCode = CloudDriveBoundedCache<String, String>(capacity: 4_096)
-
-    /// pickCode → (downloadURL, expiry)。115 直链有时效,缓存 20 分钟省去重复换链。
-    private var downloadURLCache = CloudDriveBoundedCache<String, (url: URL, expiresAt: Date)>(capacity: 256)
     /// 正在换的直链:起播、预读、拖动同时要同一首时共用一次 downurl。
     private var downloadURLTasks: [String: (id: UUID, task: Task<URL, Error>)] = [:]
     private static let downloadURLTTL: TimeInterval = 20 * 60
@@ -39,12 +32,14 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         session: URLSession = .shared,
         rangeSession: URLSession = CloudDriveHelper.rangeSession,
         requests: CloudRequestScheduler = .shared,
+        lookupCacheCapacity: Int = U115PickCodeCache.defaultLookupCapacity,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { interval in
             guard interval > 0 else { return }
             try await Task.sleep(for: .seconds(interval))
         }
     ) {
         self.sourceID = sourceID
+        self.pickCodeCache = U115PickCodeCache(lookupCapacity: lookupCacheCapacity)
         self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session,
                                       validateResponse: Self.checkForBlockedRequest)
         self.tokenSession = session
@@ -133,8 +128,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
                     guard let pc = item["pc"] as? String, !pc.isEmpty, listedPaths.insert(pc).inserted else { continue }
                     let fileID = Self.stringValue(item["fid"] ?? item["file_id"])
                     if let fileID, !fileID.isEmpty {
-                        fileIDByPickCode[pc] = fileID
-                        parentByPickCode[pc] = cid
+                        rememberListedPickCode(pc, fileID: fileID, parentID: cid)
                     }
                     all.append(RemoteFileItem(
                         name: name,
@@ -232,9 +226,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
             missingPath: uniquePickCodes.joined(separator: ",")
         )
         for pickCode in uniquePickCodes {
-            downloadURLCache.removeValue(forKey: pickCode)
-            fileIDByPickCode.removeValue(forKey: pickCode)
-            parentByPickCode.removeValue(forKey: pickCode)
+            forgetDeletedPickCode(pickCode)
         }
         plog("🗑️ 115 items moved to recycle bin: \(fileIDs.count)")
     }
@@ -309,8 +301,8 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
 
     /// path 是文件的 pick_code;调 downurl 换直链。同一个 pick_code 并发要直链时共用一次请求。
     func getDownloadURL(for pickCode: String) async throws -> URL {
-        if let cached = downloadURLCache[pickCode], cached.expiresAt > Date() {
-            return cached.url
+        if let cached = pickCodeCache.downloadURL(for: pickCode) {
+            return cached
         }
         if let inFlight = downloadURLTasks[pickCode] {
             let resolved = try await inFlight.task.value
@@ -342,20 +334,20 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
         )
         switch Pan115APIProtocol.downloadLink(in: json) {
         case .link(let fileID, let fileURL):
-            fileIDByPickCode[pickCode] = fileID
-            downloadURLCache[pickCode] = (fileURL, Date().addingTimeInterval(Self.downloadURLTTL))
+            pickCodeCache.setFileID(fileID, for: pickCode)
+            pickCodeCache.setDownloadURL(fileURL, for: pickCode, ttl: Self.downloadURLTTL)
             return fileURL
         case .missingFile:
             // state 正常、data 里却没有这个文件:pick_code 已经对不上文件了。
             throw CloudDriveError.fileNotFound(pickCode)
         case .unavailable(let fileID):
-            fileIDByPickCode[pickCode] = fileID
+            pickCodeCache.setFileID(fileID, for: pickCode)
             throw CloudDriveError.apiError(0, "115 returned no download address")
         }
     }
 
     func dropDownloadURL(for pickCode: String, ifStill url: URL) {
-        if downloadURLCache[pickCode]?.url == url { downloadURLCache.removeValue(forKey: pickCode) }
+        pickCodeCache.removeDownloadURL(for: pickCode, ifStill: url)
     }
 
     /// 直链被 CDN 拒(过期、签名对不上):Range 读报 401/403/410,整文件下载的 401 报成 tokenExpired。
@@ -377,9 +369,9 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
     }
 
     private func resolveFileID(for pickCode: String) async throws -> String {
-        if let fileID = fileIDByPickCode[pickCode], !fileID.isEmpty { return fileID }
+        if let fileID = pickCodeCache.fileID(for: pickCode), !fileID.isEmpty { return fileID }
         _ = try await getDownloadURL(for: pickCode)
-        guard let fileID = fileIDByPickCode[pickCode], !fileID.isEmpty else {
+        guard let fileID = pickCodeCache.fileID(for: pickCode), !fileID.isEmpty else {
             throw CloudDriveError.fileNotFound(pickCode)
         }
         return fileID
@@ -478,7 +470,7 @@ actor U115Source: MusicSourceConnector, OAuthCloudSource, DestructiveDirectoryLi
 extension U115Source {
     private func fileContext(_ path: String) async throws -> (file: RemoteFileItem, parent: String, siblings: [RemoteFileItem]) {
         let id = try await resolveFileID(for: path)
-        if let parent = parentByPickCode[path] {
+        if let parent = pickCodeCache.parent(for: path) {
             let items = try await listFiles(at: parent)
             if let file = items.first(where: { !$0.isDirectory && $0.path == path && $0.providerID == id }) {
                 return (file, parent, items)
@@ -491,6 +483,7 @@ extension U115Source {
         guard let detail, Self.stringValue(detail["file_id"]) == id else { throw CloudDriveError.invalidResponse }
         let ancestors = (detail["paths"] as? [[String: Any]])?.compactMap { Self.stringValue($0["file_id"]) }
         let parent = Self.stringValue(detail["parent_id"]) ?? ancestors?.last(where: { $0 != id }) ?? "0"
+        pickCodeCache.setParent(parent, for: path)
         let items = try await listFiles(at: parent)
         guard let file = items.first(where: { !$0.isDirectory && $0.path == path && $0.providerID == id }) else {
             throw EmbeddedMetadataWritebackSourceError.conflict
@@ -522,7 +515,7 @@ extension U115Source {
     }
 
     func invalidateMetadataWritebackCache(for path: String) async {
-        downloadURLCache[path] = nil
+        pickCodeCache.removeDownloadURL(for: path)
         helper.invalidateCachedFile(path: path)
     }
 
@@ -641,7 +634,7 @@ extension U115Source {
     }
 
     func replacementIndexKeys(from oldPath: String, to newPath: String) -> (old: String, new: String)? {
-        guard let old = fileIDByPickCode[oldPath], let new = fileIDByPickCode[newPath] else { return nil }
+        guard let old = pickCodeCache.fileID(for: oldPath), let new = pickCodeCache.fileID(for: newPath) else { return nil }
         return (old, new)
     }
 
@@ -680,7 +673,7 @@ extension U115Source {
                                  replay: .never, missingPath: item.path)
         await invalidateMetadataWritebackCache(for: item.path)
         // Preserve the immutable pick-code/file-ID pair until the library migrates its scan index.
-        parentByPickCode[item.path] = nil
+        pickCodeCache.removeParent(for: item.path)
     }
 
     private func recycleLeftoverStages(

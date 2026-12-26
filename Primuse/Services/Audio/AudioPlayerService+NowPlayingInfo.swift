@@ -733,7 +733,7 @@ extension AudioPlayerService {
             // 本地封面补读、同名替换不会改变引用。让下层解码缓存跟随实际内容，
             // 否则清掉系统封面缓存后仍会取回替换前的图片。
             let contentID = MetadataAssetStore.shared.displayCoverIdentity(
-                songID: songID, reference: coverRef
+                songID: songID, reference: coverRef, sourceID: sourceID
             ) ?? ""
             return await CachedArtworkView.resolveImage(
                 coverRef: coverRef, songID: songID, size: 256,
@@ -741,7 +741,7 @@ extension AudioPlayerService {
                 sourceManager: sourceManager, cacheDiscriminator: contentID
             )
         }
-        guard let data = MetadataAssetStore.shared.displayCoverData(songID: songID, reference: coverRef) else { return nil }
+        guard let data = MetadataAssetStore.shared.displayCoverData(songID: songID, reference: coverRef, sourceID: sourceID) else { return nil }
         return decodeArtworkImage(from: data)
     }
 

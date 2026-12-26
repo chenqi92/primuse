@@ -10,18 +10,23 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
     let sourceID: String
     nonisolated let supportsSidecarWriting = true   // 刮削歌词/封面写回 Dropbox 同目录
     private let helper: CloudDriveHelper
+    private let session: URLSession?
+    private let rangeSession: URLSession
     private let tokenProvider: (@Sendable () async throws -> String)?
     private static let apiBase = "https://api.dropboxapi.com/2"
     private static let contentBase = "https://content.dropboxapi.com/2"
 
     init(
         sourceID: String,
-        session: URLSession = .shared,
+        session: URLSession? = nil,
+        rangeSession: URLSession = CloudDriveHelper.rangeSession,
         tokenProvider: (@Sendable () async throws -> String)? = nil,
         requests: CloudRequestScheduler = .shared
     ) {
         self.sourceID = sourceID
-        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session)
+        self.helper = CloudDriveHelper(sourceID: sourceID, requests: requests, session: session ?? .shared)
+        self.session = session
+        self.rangeSession = rangeSession
         self.tokenProvider = tokenProvider
     }
 
@@ -665,23 +670,31 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
         // what alist's official driver does.
         let url = try await getTemporaryLink(for: path)
         do {
-            return try await helper.rangeRequest(url: url, offset: offset, length: length)
-        } catch CloudDriveError.apiError(let code, _) where code == 401 || code == 403 || code == 410 {
-            invalidateTemporaryLink(for: path)
+            return try await helper.rangeRequest(url: url, offset: offset, length: length, session: rangeSession)
+        } catch where CloudDriveHelper.isExpiredDownloadLinkError(error) {
+            await invalidateTemporaryLinkAndInFlight(for: path)
             let fresh = try await getTemporaryLink(for: path)
-            return try await helper.rangeRequest(url: fresh, offset: offset, length: length)
+            return try await helper.rangeRequest(url: fresh, offset: offset, length: length, session: rangeSession)
         }
     }
 
-    private var temporaryLinkCache: [String: (url: URL, expiresAt: Date)] = [:]
+    private var temporaryLinkCache = BoundedExpiringCache<String, URL>(capacity: 256)
+    private let temporaryLinkCoalescer = InFlightTaskCoalescer<String, URL>()
     /// Dropbox's temp links are valid for 4 hours; cache 50 min for
     /// margin. Renews per-path on demand.
     private static let temporaryLinkTTL: TimeInterval = 50 * 60
 
     private func getTemporaryLink(for path: String) async throws -> URL {
-        if let cached = temporaryLinkCache[path], cached.expiresAt > Date() {
-            return cached.url
+        if let cached = temporaryLinkCache.value(forKey: path) {
+            return cached
         }
+        return try await temporaryLinkCoalescer.run(forKey: path) { [self] in
+            try await self.requestTemporaryLink(for: path)
+        }
+    }
+
+    private func requestTemporaryLink(for path: String) async throws -> URL {
+        if let cached = temporaryLinkCache.value(forKey: path) { return cached }
         let token = try await getToken()
         let body = try SafeJSONSerialization.data(withJSONObject: ["path": path])
         let (data, http) = try await helper.withTokenRetry(initialToken: token, refresh: refreshToken) { @Sendable tok in
@@ -690,7 +703,8 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
                 method: "POST",
                 body: body,
                 contentType: "application/json",
-                accessToken: tok
+                accessToken: tok,
+                session: self.session
             )
         }
         guard http.statusCode == 200 else {
@@ -700,12 +714,18 @@ actor DropboxSource: MusicSourceConnector, OAuthCloudSource, IncrementalMusicSou
         guard let link = json["link"] as? String, let url = URL(string: link) else {
             throw CloudDriveError.fileNotFound(path)
         }
-        temporaryLinkCache[path] = (url, Date().addingTimeInterval(Self.temporaryLinkTTL))
+        temporaryLinkCache.insert(url, forKey: path, ttl: Self.temporaryLinkTTL)
         return url
     }
 
     private func invalidateTemporaryLink(for path: String) {
         temporaryLinkCache.removeValue(forKey: path)
+        Task { await temporaryLinkCoalescer.invalidate(forKey: path) }
+    }
+
+    private func invalidateTemporaryLinkAndInFlight(for path: String) async {
+        temporaryLinkCache.removeValue(forKey: path)
+        await temporaryLinkCoalescer.invalidate(forKey: path)
     }
 
     private func getToken() async throws -> String {
