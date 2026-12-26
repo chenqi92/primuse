@@ -35,6 +35,7 @@ struct SongPlaybackRangeEditor: View {
     @State private var highlightNotice: String?
     @AppStorage("primuse.clipExport.appliesFades") private var appliesClipFades = true
     @State private var exportTask: Task<Void, Never>?
+    @State private var exportGeneration = 0
     @State private var exportPhase: AudioClipExporter.Phase?
     @State private var exportError: String?
     @State private var exportedClip: ExportedClip?
@@ -123,8 +124,8 @@ struct SongPlaybackRangeEditor: View {
         // 打开时还不知道多长、量出来或放起来才知道的:两页的选段这时才补上。
         .onChange(of: songDuration > 0) { _, known in if known { fillDraftsOnceLengthIsKnown() } }
         .onDisappear {
-            highlightTask?.cancel()
-            exportTask?.cancel()
+            cancelHighlight()
+            cancelExport()
         }
         #if DEBUG
         .task { await runDebugClipActions() }
@@ -643,6 +644,8 @@ struct SongPlaybackRangeEditor: View {
 
     private func startExport(_ exportPurpose: AudioClipExportPolicy.Purpose) {
         exportTask?.cancel()
+        exportGeneration &+= 1
+        let generation = exportGeneration
         exportError = nil
         #if os(macOS)
         savedClipName = nil
@@ -655,7 +658,10 @@ struct SongPlaybackRangeEditor: View {
         let fades = appliesClipFades
         exportTask = Task {
             defer {
-                if !Task.isCancelled { exportPhase = nil }
+                if exportGeneration == generation {
+                    exportPhase = nil
+                    exportTask = nil
+                }
             }
             do {
                 let url = try await AudioClipExporter.export(
@@ -665,14 +671,17 @@ struct SongPlaybackRangeEditor: View {
                     purpose: exportPurpose,
                     appliesFades: fades,
                     sourceManager: AppServices.shared.sourceManager,
-                    onPhase: { phase in exportPhase = phase }
+                    onPhase: { phase in
+                        guard exportGeneration == generation, !Task.isCancelled else { return }
+                        exportPhase = phase
+                    }
                 )
-                guard !Task.isCancelled else { return }
+                guard exportGeneration == generation, !Task.isCancelled else { return }
                 deliver(url)
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled else { return }
+                guard exportGeneration == generation, !Task.isCancelled else { return }
                 exportError = (error as? LocalizedError)?.errorDescription
                     ?? String(localized: "clip_export_error_unreadable")
             }
@@ -680,6 +689,7 @@ struct SongPlaybackRangeEditor: View {
     }
 
     private func cancelExport() {
+        exportGeneration &+= 1
         exportTask?.cancel()
         exportTask = nil
         exportPhase = nil
@@ -762,168 +772,6 @@ private struct RangeEditorCardBackground: ViewModifier {
     }
 }
 
-/// 整首歌的时间轴,两个把手框出播放时间段;正在播这首时画出播放头。
-/// 拖动按整秒吸附,松手才存;读屏可以用上下滑逐秒调整。
-struct SongPlaybackRangeTrack: View {
-    @Binding var range: SongPlaybackRange
-    let songDuration: TimeInterval
-    let playhead: TimeInterval?
-    let onCommit: () -> Void
-
-    private let handleSize: CGFloat = 22
-    private let hitSize: CGFloat = 44
-
-    var body: some View {
-        GeometryReader { geometry in
-            let usable = max(1, geometry.size.width - handleSize)
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.14))
-                    .frame(width: usable, height: 6)
-                    .offset(x: handleSize / 2)
-                Capsule()
-                    .fill(range.isEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.secondary.opacity(0.6)))
-                    .frame(width: max(0, position(range.end, usable) - position(range.start, usable)), height: 6)
-                    .offset(x: position(range.start, usable))
-                if let playhead, playhead.isFinite {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.75))
-                        .frame(width: 2, height: 18)
-                        .offset(x: position(min(max(0, playhead), songDuration), usable) - 1)
-                        .accessibilityHidden(true)
-                }
-                handle(.start, usable: usable)
-                handle(.end, usable: usable)
-            }
-            .frame(height: hitSize)
-            .coordinateSpace(name: Self.coordinateSpace)
-        }
-        .frame(height: hitSize)
-    }
-
-    private static let coordinateSpace = "playbackRangeTrack"
-
-    private func position(_ time: TimeInterval, _ usable: CGFloat) -> CGFloat {
-        guard songDuration > 0 else { return handleSize / 2 }
-        return handleSize / 2 + CGFloat(time / songDuration) * usable
-    }
-
-    private func handle(_ edge: SongPlaybackRangePolicy.Edge, usable: CGFloat) -> some View {
-        let value = edge == .start ? range.start : range.end
-        let title = edge == .start
-            ? String(localized: "playback_range_start")
-            : String(localized: "playback_range_end")
-        return Circle()
-            .fill(Color.white)
-            .overlay(Circle().strokeBorder(range.isEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.secondary), lineWidth: 2))
-            .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
-            .frame(width: handleSize, height: handleSize)
-            .frame(width: hitSize, height: hitSize)
-            .contentShape(Rectangle())
-            .offset(x: position(value, usable) - hitSize / 2)
-            .pmGesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.coordinateSpace))
-                    .onChanged { drag in
-                        let fraction = Double((drag.location.x - handleSize / 2) / usable)
-                        let raw = fraction * songDuration
-                        let step = SongPlaybackRangePolicy.dragStep
-                        range = SongPlaybackRangePolicy.moving(
-                            edge,
-                            of: range,
-                            to: (raw / step).rounded() * step,
-                            songDuration: songDuration
-                        )
-                    }
-                    .onEnded { _ in onCommit() },
-                // 被系统接走时没有结束回调:界面上已经挪到的位置照松手存下来,免得看到的和存的不一样。
-                onCancel: { onCommit() }
-            )
-            .accessibilityElement()
-            .accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(Text(verbatim: SongPlaybackRangePolicy.timeLabel(value, showsTenths: true)))
-            .accessibilityAdjustableAction { direction in
-                let step = SongPlaybackRangePolicy.nudgeStep
-                switch direction {
-                case .increment:
-                    range = SongPlaybackRangePolicy.moving(edge, of: range, to: value + step, songDuration: songDuration)
-                case .decrement:
-                    range = SongPlaybackRangePolicy.moving(edge, of: range, to: value - step, songDuration: songDuration)
-                @unknown default:
-                    return
-                }
-                onCommit()
-            }
-    }
-}
-
-/// 播放页进度条上的一道刻度:这首歌开着播放时间段时,标出时间段从哪里开始。
-/// 进度条仍是整首歌的时间,开头那一截不会播到。画法与有声书书签刻度一致。
-struct SongPlaybackRangeStartTick: View {
-    let color: Color
-    @Environment(AudioPlayerService.self) private var player
-
-    var body: some View {
-        if let applied = player.currentSong?.appliedPlaybackRange,
-           applied.start > 0, player.duration > 0 {
-            let fraction = min(1, applied.start / player.duration)
-            GeometryReader { proxy in
-                Capsule()
-                    .fill(color)
-                    .frame(width: 2, height: 9)
-                    .position(x: proxy.size.width * fraction, y: proxy.size.height / 2 - 5)
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-
-/// 播放页进度条上的 A-B 循环:设了 A 时一道刻度;循环中把 A 到 B 那一段铺亮,两头各一道刻度。
-struct ABRepeatProgressMarks: View {
-    let color: Color
-    @Environment(AudioPlayerService.self) private var player
-
-    var body: some View {
-        let state = player.abRepeat
-        let total = player.duration
-        if state.isActive, total.isFinite, total > 0 {
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                let midY = proxy.size.height / 2
-                switch state {
-                case .pointA(let start):
-                    tick(at: position(start, width: width, total: total), midY: midY)
-                case .looping(let loop):
-                    let startX = position(loop.start, width: width, total: total)
-                    let endX = position(loop.end, width: width, total: total)
-                    Capsule()
-                        .fill(color.opacity(0.22))
-                        .frame(width: max(2, endX - startX), height: 12)
-                        .position(x: (startX + endX) / 2, y: midY)
-                    tick(at: startX, midY: midY)
-                    tick(at: endX, midY: midY)
-                case .off:
-                    EmptyView()
-                }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-
-    private func position(_ time: TimeInterval, width: CGFloat, total: TimeInterval) -> CGFloat {
-        width * CGFloat(min(1, max(0, time / total)))
-    }
-
-    private func tick(at x: CGFloat, midY: CGFloat) -> some View {
-        Capsule()
-            .fill(color)
-            .frame(width: 2, height: 14)
-            .position(x: x, y: midY)
-    }
-}
-
 /// A-B 循环的区间:两个把手框出一段,A、B 各自能微调、能设到播放头。打开时还没有区间就从播放头
 /// (或已经设好的 A)起框一段,马上开始循环,边听边调。
 struct ABRepeatEditor: View {
@@ -952,6 +800,7 @@ struct ABRepeatEditor: View {
                         SongPlaybackRangeTrack(
                             range: $draft,
                             songDuration: player.abRepeatPlayableRange.upperBound,
+                            playableBounds: player.abRepeatPlayableRange,
                             playhead: player.currentTime,
                             onCommit: { commit() }
                         )

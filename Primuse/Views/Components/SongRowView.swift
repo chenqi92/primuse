@@ -102,9 +102,7 @@ struct SongRowView: View {
     /// 标签编辑器翻页到的那一首。nil 表示还停在本行这首歌上。
     @State private var tagEditorSongID: String?
     @State private var showSimilarSongs = false
-    @State private var deleteErrorMessage: String?
-    /// 源端明确拒绝且重试不会有别的结果时，失败弹窗要给出「仅从本机移除」。
-    @State private var deleteFailureIsLocallyResolvable = false
+    @State private var showsOfflineFailureAlert = false
     @State private var showLocalRemovalConfirm = false
     @State private var localRemovalErrorMessage: String?
     @State private var sourceCheckMessage: String?
@@ -216,7 +214,7 @@ struct SongRowView: View {
         showScrapeOptions || showNoScraperSourceAlert || showAddToPlaylist
             || showSongInfo || playbackRangeEditorRequest != nil || deletionTarget != nil || showBareAlert || showTagEditor
             || serverDeletionRequest != nil
-            || showLyricsEditor || showSimilarSongs || deleteErrorMessage != nil
+            || showLyricsEditor || showSimilarSongs || showsOfflineFailureAlert
             || cueRemovalTarget != nil || showLocalRemovalConfirm || localRemovalErrorMessage != nil
             || sourceCheckMessage != nil || tagReadMessage != nil || presentedShareSong != nil
             || unreachableSourceNoticeTitle != nil || appleMusicNotice != nil
@@ -287,25 +285,14 @@ struct SongRowView: View {
         .songFileDeletionConfirmation($deletionTarget, using: batchRemoval, perform: confirmDeleteSong)
         .serverSongDeletionConfirmation($serverDeletionRequest)
         .alert(
-            String(localized: "delete_song_failed_title"),
-            isPresented: Binding(
-                get: { deleteErrorMessage != nil },
-                set: {
-                    if !$0 {
-                        deleteErrorMessage = nil
-                        deleteFailureIsLocallyResolvable = false
-                    }
-                }
-            )
+            String(localized: "offline_download_failed"),
+            isPresented: $showsOfflineFailureAlert
         ) {
-            if deleteFailureIsLocallyResolvable {
-                Button(String(localized: "song_remove_from_device"), role: .destructive) {
-                    removeSongFromThisDevice(reason: .remoteDeletionDenied)
-                }
-            }
             Button(String(localized: "done"), role: .cancel) {}
         } message: {
-            Text(deleteErrorMessage ?? "")
+            let reason = sourceManager.offlineAudioSnapshotEntry(for: song).snapshot.errorMessage?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            Text(verbatim: reason.isEmpty ? String(localized: "offline_download_failed") : LogRedactionPolicy.redact(reason))
         }
         .alert(
             String(localized: "song_remove_from_device"),
@@ -691,6 +678,9 @@ struct SongRowView: View {
                 .compactMap { $0 }
                 .joined(separator: " — ")
         ))
+        .modifier(SongRowOfflineFailureAccessibilityAction(isFailed: offlineSnapshot.state == .failed) {
+            showsOfflineFailureAlert = true
+        })
         // Only songs with nothing to play (no path and no duration) intercept
         // taps with a hint; metadata-pending cloud songs stay tappable and
         // play — the player resolves their duration on the fly.
@@ -1130,33 +1120,8 @@ struct SongRowView: View {
         guard SourceFileDeletionPolicy.shouldShowDeleteAction(
             for: song, sourceType: sourcesStore.source(id: song.sourceID)?.type
         ) else { return }
-        if SourceFileDeletionPolicy.isFileSegment(song) {
-            batchRemoval.remove([song], mode: .sourceFiles)
-            return
-        }
-        Task {
-            // Stop if currently playing
-            if player.currentSong?.id == song.id {
-                await player.next()
-            }
-            let deleteSidecars = await CatalogSidecarDeletion.shouldDeleteSidecars(for: song, in: library)
-            let result = await sourceManager.deleteSourceFilesAndCaches(
-                for: song,
-                deleteSidecars: deleteSidecars
-            )
-            guard result.shouldRemoveLibraryRecord else {
-                deleteFailureIsLocallyResolvable = SongLocalRemovalPolicy.canResolveLocally(
-                    failureReasons: Set(result.failedPaths.map(\.reason))
-                )
-                deleteErrorMessage = deletionFailureMessage(result)
-                return
-            }
-            // Remove from library and keep the source badge in sync.
-            // 源文件已经确认删掉了 —— 日后同一路径上出现的另一个文件是用户
-            // 重新放回来的, 墓碑该让路。
-            let remaining = library.deleteSong(song, sourceFileDeleted: true)
-            sourcesStore.updateLocal(song.sourceID) { $0.songCount = remaining }
-        }
+        // 统一交由根级 SongBatchRemovalService 执行并反馈，避免懒加载行滚出视口后丢失远程删歌失败提示与本机移除出口。
+        batchRemoval.remove([song], mode: .sourceFiles)
     }
 
     /// 点下去这一行就从列表里消失，也就是承载菜单的子树在菜单收起过程中被拆掉。
@@ -1197,10 +1162,8 @@ struct SongRowView: View {
                 let remainingCounts = try library.removeSongsFromThisDevice(
                     [song],
                     reason: reason,
-                    detailsBySongID: deleteErrorMessage.map { [song.id: $0] } ?? [:]
+                    detailsBySongID: [:]
                 )
-                deleteErrorMessage = nil
-                deleteFailureIsLocallyResolvable = false
                 for (sourceID, remaining) in remainingCounts {
                     sourcesStore.updateLocal(sourceID) { $0.songCount = remaining }
                 }
@@ -1208,12 +1171,6 @@ struct SongRowView: View {
                 localRemovalErrorMessage = error.localizedDescription
             }
         }
-    }
-
-    private func deletionFailureMessage(_ result: SongFileDeletionResult) -> String {
-        let summary = String(localized: "delete_song_failed_message")
-        guard let detail = result.failedPaths.first?.message, !detail.isEmpty else { return summary }
-        return "\(summary)\n\(detail)"
     }
 
     private func formatDuration(_ duration: TimeInterval) -> String {
@@ -1897,6 +1854,12 @@ struct SimilarSongsSheet: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if let lastFmError {
+                        Section(header: Text("similar_section_lastfm")) {
+                            Text(verbatim: lastFmError)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -1907,8 +1870,8 @@ struct SimilarSongsSheet: View {
                     Button(String(localized: "done")) { dismiss() }
                 }
             }
-            .task { await loadLocalResults() }
-            .task { await loadLastFmSimilar() }
+            .task(id: seed.id) { await loadLocalResults() }
+            .task(id: seed.id) { await loadLastFmSimilar() }
         }
     }
 
@@ -1916,32 +1879,47 @@ struct SimilarSongsSheet: View {
     /// 绑定的全库扫描, 没法真正搬到后台线程; 这里先 yield 让 sheet 上屏再跑同步
     /// 计算, 避免打开瞬间卡住转场动画。
     private func loadLocalResults() async {
-        guard !resultsLoaded else { return }
+        results = []
+        resultsLoaded = false
         await Task.yield()
+        guard !Task.isCancelled else { return }
         // 歌曲模型放掉了:在曲库目录建的特征表上算(R1);目录答不了才占用、装回来再算;等不到时不算成「没有相似的歌」。
-        guard let found = await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .hold(.userAction))
+        guard let found = await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .hold(.userAction)),
+              !Task.isCancelled
         else { return }
         results = found
         resultsLoaded = true
     }
 
     private func loadLastFmSimilar() async {
+        lastFmCandidates = []
+        lastFmError = nil
+        isLoadingLastFm = true
         guard !LastFmCredentialsStore.effectiveAPIKey().isEmpty else {
             isLoadingLastFm = false
             return
         }
         let service = AppServices.shared.similarTracks
         // 对回库里的歌:放掉了在曲库目录里流式对(R1);目录答不了才装回来,等不到就不对。
-        guard let pool = await SimilarTrackLibrary.answering(library, fallback: .hold(.userAction)) else { isLoadingLastFm = false; return }
+        guard let pool = await SimilarTrackLibrary.answering(library, fallback: .hold(.userAction)),
+              !Task.isCancelled else {
+            if !Task.isCancelled { isLoadingLastFm = false }
+            return
+        }
         do {
-            lastFmCandidates = try await service.fetchSimilar(
+            let fetched = try await service.fetchSimilar(
                 to: seed,
                 limit: 30,
                 in: pool,
                 excluding: library.dislikedSongIDs,
                 includeUnmatched: false
             )
+            guard !Task.isCancelled else { return }
+            lastFmCandidates = fetched
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             lastFmError = error.localizedDescription
         }
         isLoadingLastFm = false

@@ -32,6 +32,13 @@ public struct ImmersiveControlsState: Equatable, Sendable {
         isLocked && (isVisible || keepingVisibleForAccessibility)
     }
 
+    /// Enabling VoiceOver while unlocked controls are auto-hidden restores the
+    /// primary chrome so screen-reader focus is never trapped without an exit.
+    public func revealingForAccessibility() -> Self {
+        guard !isLocked, !isVisible else { return self }
+        return .presented
+    }
+
     public func applying(_ action: ImmersiveControlsAction) -> Self {
         switch action {
         case .present:

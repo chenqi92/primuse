@@ -2748,14 +2748,10 @@ private struct OptionalAnimatedArtworkTasks: ViewModifier {
                     .task(id: expiryIdentity) {
                         await onExpire(expiryIdentity)
                     }
-                    .onReceive(NotificationCenter.default.publisher(
-                        for: Notification.Name.NSProcessInfoPowerStateDidChange
-                    )) { _ in
+                    .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
                         onPolicySignal()
                     }
-                    .onReceive(NotificationCenter.default.publisher(
-                        for: ProcessInfo.thermalStateDidChangeNotification
-                    )) { _ in
+                    .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).receive(on: DispatchQueue.main)) { _ in
                         onPolicySignal()
                     }
             } else {

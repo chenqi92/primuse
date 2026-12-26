@@ -319,6 +319,10 @@ extension PlayerOverlayMorphStageView {
             #endif
         }
         guard wantsRecession, let host = recessionHost else {
+            if recessionHost != nil || bottomTabBar != nil {
+                releaseRecession()
+                recessionHostAttempted = false
+            }
             if !recessionView.isHidden { recessionView.isHidden = true }
             return
         }

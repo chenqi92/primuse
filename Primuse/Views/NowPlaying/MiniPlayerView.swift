@@ -189,6 +189,7 @@ struct MiniPlayerSwipeContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.playerCoversContent) private var playerCoversContent
     /// 拖动时每一帧都在变的位移与方向提示放在引用模型里,只由位移修饰符和提示图标读:
     /// 每帧只刷新那两处,封面、标题、副标题、读屏标签和长按菜单不跟着重算。
     @State private var ownSwipeFeedback = MiniPlayerSwipeFeedback()
@@ -259,7 +260,7 @@ struct MiniPlayerSwipeContent: View {
                     MarqueeText(
                         text: isSpokenWord ? SpokenWordPlayerText.bookTitle(player) : (player.currentSong?.title ?? ""),
                         font: titleFont.weight(.semibold),
-                        isPaused: scenePhase != .active
+                        isPaused: scenePhase != .active || playerCoversContent
                     )
                     .foregroundStyle(.primary)
                     .contentTransition(.opacity)
@@ -301,7 +302,7 @@ struct MiniPlayerSwipeContent: View {
                                 .contentTransition(.opacity)
                                 .accessibilityIdentifier("miniPlayerLyricLine")
                         } else if !artist.isEmpty {
-                            MarqueeText(text: artist, font: .caption2, isPaused: scenePhase != .active)
+                            MarqueeText(text: artist, font: .caption2, isPaused: scenePhase != .active || playerCoversContent)
                                 .foregroundStyle(.secondary)
                                 .contentTransition(.opacity)
                                 .allowsHitTesting(false)

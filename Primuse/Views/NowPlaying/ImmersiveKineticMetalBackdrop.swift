@@ -247,6 +247,55 @@ struct ImmersiveKineticUniforms {
 // MARK: - 渲染器
 
 /// 着色器整份源码只编一次（整个进程共用），每个场景的管线第一次用到时再建；都在后台做，没好之前画专辑色。
+/// 按请求方身份去重异步编译回调，并保留预热途中抵达的暂停态重绘回调，避免预热吞掉回调导致黑屏。
+@MainActor
+struct ImmersiveKineticPipelineWaiters<Scene: Hashable> {
+    private var libraryWaiters: [ObjectIdentifier: (scene: Scene, ready: @MainActor @Sendable () -> Void)] = [:]
+    private var pipelineWaiters: [Scene: [ObjectIdentifier: @MainActor @Sendable () -> Void]] = [:]
+
+    var hasPendingLibraryWork: Bool { !libraryWaiters.isEmpty }
+
+    mutating func registerLibraryWaiter(
+        requesterID: ObjectIdentifier,
+        scene: Scene,
+        ready: @escaping @MainActor @Sendable () -> Void
+    ) {
+        libraryWaiters[requesterID] = (scene, ready)
+    }
+
+    mutating func drainLibraryWaiters() -> [(requesterID: ObjectIdentifier, scene: Scene, ready: @MainActor @Sendable () -> Void)] {
+        let items = libraryWaiters.map { (requesterID: $0.key, scene: $0.value.scene, ready: $0.value.ready) }
+        libraryWaiters.removeAll()
+        return items
+    }
+
+    mutating func clearLibraryWaiters() {
+        libraryWaiters.removeAll()
+    }
+
+    /// 返回 `true` 表示需要为此场景启动新的异步管线编译；返回 `false` 表示已在编译中，只登记了回调。
+    mutating func registerPipelineWaiter(
+        for scene: Scene,
+        requesterID: ObjectIdentifier?,
+        ready: (@MainActor @Sendable () -> Void)?
+    ) -> Bool {
+        if var existing = pipelineWaiters[scene] {
+            if let requesterID, let ready { existing[requesterID] = ready }
+            pipelineWaiters[scene] = existing
+            return false
+        }
+        var waiters: [ObjectIdentifier: @MainActor @Sendable () -> Void] = [:]
+        if let requesterID, let ready { waiters[requesterID] = ready }
+        pipelineWaiters[scene] = waiters
+        return true
+    }
+
+    mutating func drainPipelineWaiters(for scene: Scene) -> [@MainActor @Sendable () -> Void] {
+        guard let waiters = pipelineWaiters.removeValue(forKey: scene) else { return [] }
+        return Array(waiters.values)
+    }
+}
+
 @MainActor
 final class ImmersiveKineticRenderer: NSObject {
     static let device: MTLDevice? = MTLCreateSystemDefaultDevice()
@@ -256,8 +305,7 @@ final class ImmersiveKineticRenderer: NSObject {
     private static var libraryLoading = false
     private static var libraryFailed = false
     private static var pipelines: [ImmersiveKineticScene: MTLRenderPipelineState] = [:]
-    private static var pipelinesLoading: Set<ImmersiveKineticScene> = []
-    private static var readyCallbacks: [() -> Void] = []
+    private static var waiters = ImmersiveKineticPipelineWaiters<ImmersiveKineticScene>()
 
     private let queue: MTLCommandQueue?
     var scene: ImmersiveKineticScene = .rainGlass
@@ -332,7 +380,7 @@ final class ImmersiveKineticRenderer: NSObject {
 
     private func pipeline(for scene: ImmersiveKineticScene) -> MTLRenderPipelineState? {
         if let ready = Self.pipelines[scene] { return ready }
-        Self.prepare(scene) { [weak self] in self?.redraw() }
+        Self.prepare(scene, requesterID: ObjectIdentifier(self)) { [weak self] in self?.redraw() }
         return nil
     }
 
@@ -346,10 +394,16 @@ final class ImmersiveKineticRenderer: NSObject {
     }
 
     /// 编源码、建这个场景的管线，都在后台；好了以后在主线程回调。
-    private static func prepare(_ scene: ImmersiveKineticScene, ready: @escaping @MainActor @Sendable () -> Void) {
+    private static func prepare(
+        _ scene: ImmersiveKineticScene,
+        requesterID: ObjectIdentifier?,
+        ready: (@MainActor @Sendable () -> Void)?
+    ) {
         guard let device, !libraryFailed else { return }
         guard let library else {
-            readyCallbacks.append { prepare(scene, ready: ready) }
+            if let requesterID, let ready {
+                waiters.registerLibraryWaiter(requesterID: requesterID, scene: scene, ready: ready)
+            }
             guard !libraryLoading else { return }
             libraryLoading = true
             device.makeLibrary(source: ImmersiveKineticShaderSource.source, options: nil) { compiled, error in
@@ -360,23 +414,27 @@ final class ImmersiveKineticRenderer: NSObject {
                     guard let compiled = box.value else {
                         plog("⚠️ Kinetic shaders failed to compile: \(message ?? "unknown")")
                         Self.libraryFailed = true
-                        Self.readyCallbacks.removeAll()
+                        Self.waiters.clearLibraryWaiters()
                         return
                     }
                     Self.library = compiled
-                    let callbacks = Self.readyCallbacks
-                    Self.readyCallbacks.removeAll()
-                    callbacks.forEach { $0() }
+                    let pending = Self.waiters.drainLibraryWaiters()
+                    for item in pending {
+                        prepare(item.scene, requesterID: item.requesterID, ready: item.ready)
+                    }
                     // 其余场景的管线也趁空建好：换歌换场景时不必等，画面不会先空一下。
                     for other in ImmersiveKineticScene.allCases {
-                        prepare(other) {}
+                        prepare(other, requesterID: nil, ready: nil)
                     }
                 }
             }
             return
         }
-        guard pipelines[scene] == nil, !pipelinesLoading.contains(scene) else { return }
-        pipelinesLoading.insert(scene)
+        if pipelines[scene] != nil {
+            ready?()
+            return
+        }
+        guard waiters.registerPipelineWaiter(for: scene, requesterID: requesterID, ready: ready) else { return }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: ImmersiveKineticShaderSource.vertexFunction)
         descriptor.fragmentFunction = library.makeFunction(name: ImmersiveKineticShaderSource.fragmentFunction(for: scene))
@@ -385,13 +443,13 @@ final class ImmersiveKineticRenderer: NSObject {
             let box = ImmersiveKineticUncheckedBox(pipeline)
             let message = error.map { "\($0)" }
             Task { @MainActor in
-                Self.pipelinesLoading.remove(scene)
+                let callbacks = Self.waiters.drainPipelineWaiters(for: scene)
                 guard let pipeline = box.value else {
                     plog("⚠️ Kinetic pipeline \(scene.rawValue) failed: \(message ?? "unknown")")
                     return
                 }
                 Self.pipelines[scene] = pipeline
-                ready()
+                for callback in callbacks { callback() }
             }
         }
     }

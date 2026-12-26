@@ -58,9 +58,49 @@ struct TrackWaveform: View {
     }
 }
 
+/// 缓存单份频谱位图，点击频谱更新游标 `selected` 时不再在主线程反复拷贝频谱字节并重建 `CGImage`。
+@MainActor
+final class TrackSpectrogramImageCache {
+    struct Key: Equatable {
+        let width: Int
+        let height: Int
+        let sampleRate: Double
+        let duration: Double
+        let spectrumHash: Int
+    }
+
+    private var key: Key?
+    private var image: CGImage?
+    private(set) var buildCount = 0
+
+    func image(for result: TrackInspection, builder: (TrackInspection) -> CGImage?) -> CGImage? {
+        let width = result.waveform.count
+        let height = width > 0 ? result.spectrum.count / width : 0
+        var hasher = Hasher()
+        hasher.combine(result.spectrum.count)
+        if let first = result.spectrum.first { hasher.combine(first) }
+        if result.spectrum.count > 2 { hasher.combine(result.spectrum[result.spectrum.count / 2]) }
+        if let last = result.spectrum.last { hasher.combine(last) }
+        let nextKey = Key(
+            width: width,
+            height: height,
+            sampleRate: result.sampleRate,
+            duration: result.duration,
+            spectrumHash: hasher.finalize()
+        )
+        if key == nextKey { return image }
+        let created = builder(result)
+        key = nextKey
+        image = created
+        buildCount += 1
+        return created
+    }
+}
+
 struct TrackSpectrogram: View {
     let result: TrackInspection
     let selected: Double?
+    @State private var imageCache = TrackSpectrogramImageCache()
 
     private static let colors: [[UInt8]] = [
         [11, 17, 31], [33, 33, 79], [64, 63, 160], [31, 151, 191],
@@ -81,12 +121,14 @@ struct TrackSpectrogram: View {
         return CGColorSpace(indexedBaseSpace: CGColorSpaceCreateDeviceRGB(), last: 255, colorTable: table)
     }()
 
-    private var image: CGImage? {
+    static func makeImage(for result: TrackInspection) -> CGImage? {
         let width = result.waveform.count
-        guard let space = Self.space, width > 0, let provider = CGDataProvider(data: Data(result.spectrum) as CFData) else {
+        let height = width > 0 ? result.spectrum.count / width : 0
+        guard let space = Self.space, width > 0, height > 0,
+              let provider = CGDataProvider(data: Data(result.spectrum) as CFData) else {
             return nil
         }
-        return CGImage(width: width, height: result.spectrum.count / width,
+        return CGImage(width: width, height: height,
                        bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: space,
                        bitmapInfo: [], provider: provider, decode: nil, shouldInterpolate: false,
                        intent: .defaultIntent)
@@ -107,6 +149,7 @@ struct TrackSpectrogram: View {
     }
 
     var body: some View {
+        let image = imageCache.image(for: result, builder: Self.makeImage(for:))
         ZStack {
             if let image {
                 Image(decorative: image, scale: 1).resizable().interpolation(.none)

@@ -38,6 +38,24 @@ struct PlayerActivityStatusView: View {
     let status: PlayerActivityStatus
 
     var body: some View {
+        #if os(tvOS)
+        HStack(spacing: 8) {
+            if status.isRunning {
+                ProgressView()
+                    .frame(width: 24, height: 24)
+            }
+            Text(status.title)
+                .lineLimit(1)
+            if let progress = status.progress {
+                Text(progress, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit()
+            }
+        }
+        .tvFont(.meta)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("playerActivityStatus")
+        .allowsHitTesting(false)
+        #else
         HStack(spacing: 3) {
             if status.isRunning {
                 ProgressView()
@@ -56,6 +74,7 @@ struct PlayerActivityStatusView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("playerActivityStatus")
         .allowsHitTesting(false)
+        #endif
     }
 }
 

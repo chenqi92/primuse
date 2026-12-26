@@ -122,10 +122,16 @@ extension ProgressScrubSession {
     /// (歌刚开始时播放头就在那里)；别处起手照旧落到手指那里，从左边沿起手的一划整下不拖进度。
     static func starting(
         interactionID: String?, edgeSwipeZone: NowPlayingEdgeSwipeZone?, startGlobalX: CGFloat,
-        trackFrame: CGRect, value: TimeInterval, duration: TimeInterval
+        trackFrame: CGRect, value: TimeInterval, duration: TimeInterval, isRightToLeft: Bool = false
     ) -> ProgressScrubSession {
+        let touchX = NowPlayingInteractionPolicy.localTrackPosition(
+            globalX: Double(startGlobalX),
+            trackMinX: Double(trackFrame.minX),
+            trackMaxX: Double(trackFrame.maxX),
+            isRightToLeft: isRightToLeft
+        )
         let onPlayhead = NowPlayingInteractionPolicy.startsOnPlayhead(
-            touchX: Double(startGlobalX - trackFrame.minX), trackWidth: Double(trackFrame.width),
+            touchX: touchX, trackWidth: Double(trackFrame.width),
             value: value, duration: duration
         )
         return ProgressScrubSession(

@@ -118,21 +118,31 @@ private struct MascotLaunchDrivers: ViewModifier {
 }
 
 @MainActor
-private final class MascotLaunchDisplay: NSObject {
+final class MascotLaunchDisplay: NSObject {
     private var clock = MascotLaunchClock()
-    private var link: CADisplayLink?
+    nonisolated(unsafe) private var link: CADisplayLink?
     private var render: ((TimeInterval) -> Void)?
+
+    var isRunningForTesting: Bool { link != nil }
+
+    deinit {
+        link?.invalidate()
+    }
 
     func start(sequence: Binding<MascotLaunchSequence?>, elapsed: Binding<TimeInterval>) {
         guard link == nil, sequence.wrappedValue != nil else { return }
-        render = { now in
-            guard var current = sequence.wrappedValue else { return }
+        render = { [weak self] now in
+            guard var current = sequence.wrappedValue else {
+                self?.stop()
+                return
+            }
             if now != elapsed.wrappedValue { elapsed.wrappedValue = now }
             let phase = current.phase
             current.advance(to: now)
             if current.phase != phase { sequence.wrappedValue = current }
         }
-        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        let target = Target(self)
+        let link = CADisplayLink(target: target, selector: #selector(Target.tick(_:)))
         self.link = link
         link.add(to: .main, forMode: .common)
     }
@@ -144,8 +154,25 @@ private final class MascotLaunchDisplay: NSObject {
         clock.tick(at: 0, isActive: false)
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
+    func stepForTesting(at timestamp: CFTimeInterval) {
+        render?(clock.tick(at: timestamp, isActive: true))
+    }
+
+    private func tick(_ link: CADisplayLink) {
         render?(clock.tick(at: link.targetTimestamp, isActive: true))
+    }
+
+    @MainActor
+    private final class Target: NSObject {
+        weak var owner: MascotLaunchDisplay?
+
+        init(_ owner: MascotLaunchDisplay) {
+            self.owner = owner
+        }
+
+        @objc func tick(_ link: CADisplayLink) {
+            owner?.tick(link)
+        }
     }
 }
 

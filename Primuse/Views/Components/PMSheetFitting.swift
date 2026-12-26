@@ -19,7 +19,68 @@ extension View {
     }
 }
 
+/// 面板自适应高度的状态机：最多连调 4 次，但在屏幕旋转、iPad 分屏调宽或动态字号变更后重置计数，
+/// 避免耗尽配额后永久拒绝重算导致内容裁切。
+struct PMSheetFittingState: Equatable {
+    static let maxAdjustments = 4
+
+    var fittedHeight: CGFloat?
+    var fillsHeight = false
+    var selection: PresentationDetent = .medium
+    private(set) var adjustments = 0
+    private(set) var lastFullSheetHeight: CGFloat?
+
+    mutating func resetBudget() {
+        adjustments = 0
+    }
+
+    @discardableResult
+    mutating func fit(
+        requiredHeight: CGFloat,
+        visibleHeight: CGFloat,
+        bottomSafeArea: CGFloat,
+        fullSheetHeight: CGFloat
+    ) -> Bool {
+        guard visibleHeight > 0, requiredHeight > 1, fullSheetHeight > 0 else { return false }
+        if let previous = lastFullSheetHeight, abs(previous - fullSheetHeight) > 1 {
+            adjustments = 0
+        }
+        lastFullSheetHeight = fullSheetHeight
+        guard adjustments < Self.maxAdjustments else { return false }
+        let overflow = requiredHeight - visibleHeight
+        if fillsHeight {
+            guard requiredHeight < fullSheetHeight - 1 else { return false }
+            adjustments += 1
+            settle(at: max((requiredHeight - bottomSafeArea).rounded(.up), 1), limit: fullSheetHeight, bottomSafeArea: bottomSafeArea)
+            return true
+        } else if let currentFitted = fittedHeight {
+            guard selection == .height(currentFitted), abs(overflow) > 1 else { return false }
+            adjustments += 1
+            settle(at: max(currentFitted + overflow.rounded(.up), 1), limit: fullSheetHeight, bottomSafeArea: bottomSafeArea)
+            return true
+        } else {
+            guard selection == .medium, overflow > 1 else { return false }
+            adjustments += 1
+            settle(at: max((requiredHeight - bottomSafeArea).rounded(.up), 1), limit: fullSheetHeight, bottomSafeArea: bottomSafeArea)
+            return true
+        }
+    }
+
+    private mutating func settle(at height: CGFloat, limit: CGFloat, bottomSafeArea: CGFloat) {
+        if height + bottomSafeArea >= limit {
+            fittedHeight = nil
+            fillsHeight = true
+            selection = .large
+        } else {
+            fillsHeight = false
+            fittedHeight = height
+            selection = .height(height)
+        }
+    }
+}
+
 private struct PMContentFittingSheetDetents: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// 滚动内容完整显示要多高（内容本身 + 滚动视图上下让出的那几段：导航栏、底部按钮区）。
     /// 用滚动视图报上来的内容高度算，不用它的容器高度：列表在面板改变高度时不一定跟着报新的容器尺寸。
     @State private var requiredHeight: CGFloat = 0
@@ -27,17 +88,7 @@ private struct PMContentFittingSheetDetents: ViewModifier {
     @State private var visibleHeight: CGFloat = 0
     /// 面板底部的安全区(home 指示条)。`.height` 这一档量的是它之上的高度。
     @State private var bottomSafeArea: CGFloat = 0
-    /// 改停的高度。nil 时还是原来的半屏 / 全屏两档。
-    @State private var fittedHeight: CGFloat?
-    /// 内容比整屏还高，直接用系统的全屏档。`.height` 要一个超过上限的高度时会被压成和 `.large` 一样高，
-    /// 量到的差值却一直补不上，于是接连改档，面板停在两个重合的档位之间。
-    @State private var fillsHeight = false
-    /// 面板此刻停在哪一档。只在停在最矮那一档时才按量出来的差值调整：拉到全屏时量到的空白
-    /// 与改停的高度无关。
-    @State private var selection: PresentationDetent = .medium
-    /// 最多调几次：`.height` 量的高度含不含底部安全区因系统版本而异，第一次按差值加上去，
-    /// 还差的那一点下一次补齐；再往后内容自己变化（比如按钮排法变了）也只再跟几次，不会来回抖。
-    @State private var adjustments = 0
+    @State private var fitting = PMSheetFittingState()
     /// 面板自己所在的那扇窗。iPad 多窗口下前台不止一扇，不能按场景去全局里找。
     @State private var localWindow = PMSheetLocalWindow()
 
@@ -66,46 +117,25 @@ private struct PMContentFittingSheetDetents: ViewModifier {
             .onChange(of: visibleHeight) { _, _ in
                 fit()
             }
-            .environment(\.pmSheetContentOverflowed, fillsHeight || fittedHeight != nil)
+            .onChange(of: dynamicTypeSize) { _, _ in
+                fitting.resetBudget()
+                fit()
+            }
+            .environment(\.pmSheetContentOverflowed, fitting.fillsHeight || fitting.fittedHeight != nil)
             .presentationDetents(
-                fillsHeight ? [.large] : fittedHeight.map { [.height($0), .large] } ?? [.medium, .large],
-                selection: $selection
+                fitting.fillsHeight ? [.large] : fitting.fittedHeight.map { [.height($0), .large] } ?? [.medium, .large],
+                selection: $fitting.selection
             )
     }
 
     private func fit() {
-        // 内容还没量出来（第一帧是 0）、面板还没进窗口时不动；进了窗口探针会再叫一次。
-        guard visibleHeight > 0, requiredHeight > 1, adjustments < 4,
-              let limit = localWindow.fullSheetHeight else { return }
-        let overflow = requiredHeight - visibleHeight
-        if fillsHeight {
-            // 内容变矮，或转屏后装得下了，才离开全屏档。
-            guard requiredHeight < limit - 1 else { return }
-            adjustments += 1
-            settle(at: max((requiredHeight - bottomSafeArea).rounded(.up), 1), limit: limit)
-        } else if let fittedHeight {
-            // 已经改停过、此刻也停在这一档：还差就补，多出来的空白也收回。
-            guard selection == .height(fittedHeight), abs(overflow) > 1 else { return }
-            adjustments += 1
-            settle(at: max(fittedHeight + overflow.rounded(.up), 1), limit: limit)
-        } else {
-            // 还停在半屏：只有真的装不下才改停。
-            guard selection == .medium, overflow > 1 else { return }
-            adjustments += 1
-            settle(at: max((requiredHeight - bottomSafeArea).rounded(.up), 1), limit: limit)
-        }
-    }
-
-    private func settle(at height: CGFloat, limit: CGFloat) {
-        if height + bottomSafeArea >= limit {
-            fittedHeight = nil
-            fillsHeight = true
-            selection = .large
-        } else {
-            fillsHeight = false
-            fittedHeight = height
-            selection = .height(height)
-        }
+        guard let limit = localWindow.fullSheetHeight else { return }
+        fitting.fit(
+            requiredHeight: requiredHeight,
+            visibleHeight: visibleHeight,
+            bottomSafeArea: bottomSafeArea,
+            fullSheetHeight: limit
+        )
     }
 }
 
@@ -141,12 +171,25 @@ private struct PMSheetWindowProbe: UIViewRepresentable {
 
     final class ProbeView: UIView {
         var onAttach: (() -> Void)?
+        private var lastWindowHeight: CGFloat?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil else { return }
+            guard let window else { return }
+            lastWindowHeight = window.bounds.height
             // 可能落在 SwiftUI 的更新过程里，推到下一拍再改状态。
             Task { @MainActor [weak self] in self?.onAttach?() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let height = window?.bounds.height else { return }
+            if let previous = lastWindowHeight, abs(previous - height) > 1 {
+                lastWindowHeight = height
+                Task { @MainActor [weak self] in self?.onAttach?() }
+            } else {
+                lastWindowHeight = height
+            }
         }
     }
 }

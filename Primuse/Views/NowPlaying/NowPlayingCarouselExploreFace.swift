@@ -667,20 +667,20 @@ private struct NowPlayingCarouselSimilarCard: View {
             localResults = []
             return
         }
-        if let cached = state.similarResults[seed.id] {
+        if let cached = state.similarCache.localResults(for: seed.id) {
             localResults = cached
             return
         }
         guard isSettled, await NowPlayingCarouselExploreFace.canStartLookup() else { return }
         guard let computed = await MusicDiscoveryEngine.similarSongsAnswer(to: seed, in: library, limit: 30, fallback: .unanswered),
               !Task.isCancelled else { return }
-        state.similarResults[seed.id] = computed
+        state.similarCache.storeLocalResults(computed, for: seed.id)
         localResults = computed
     }
 
     private func loadLastFm() async {
         guard let seed else { return }
-        if let cached = state.lastFmSimilar[seed.id] {
+        if let cached = state.similarCache.lastFmSongs(for: seed.id) {
             lastFmSongs = cached
             return
         }
@@ -699,7 +699,7 @@ private struct NowPlayingCarouselSimilarCard: View {
         )
         guard !Task.isCancelled else { return }
         let songs = (candidates ?? []).compactMap(\.librarySong)
-        state.lastFmSimilar[seed.id] = songs
+        state.similarCache.storeLastFmSongs(songs, for: seed.id)
         lastFmSongs = songs
     }
 

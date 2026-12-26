@@ -15,7 +15,9 @@ struct CoverFlowBackdrop: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.playerCoversContent) private var playerCoversContent
     @Environment(SourceManager.self) private var sourceManager
+    @State private var isRenderingVisible = true
     @State private var elapsed: TimeInterval = 0
     @State private var started: TimeInterval?
     @State private var loaded: CoverFlowArtworkSet?
@@ -29,7 +31,7 @@ struct CoverFlowBackdrop: View {
             : CoverFlowArtwork.cachedLayers(for: artworkSongs)
         let colors = Self.meshColors(palettes)
         let base = palettes.first?.secondary ?? Color(white: 0.16)
-        let moving = isAnimating && !reduceMotion && scenePhase == .active
+        let moving = isAnimating && !reduceMotion && scenePhase == .active && isRenderingVisible && !playerCoversContent
         // 取色变了多半是封面换了或刚读到:重新对一遍,封面没变时都是内存里现成的。
         let loadKey: String = signature + "#" + colors.map(\.description).joined(separator: ",")
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
@@ -72,6 +74,7 @@ struct CoverFlowBackdrop: View {
             let next = CoverFlowArtworkSet(signature: signature, layers: result)
             if loaded != next { loaded = next }
         }
+        .onRenderingVisibilityChange { isRenderingVisible = $0 }
         .accessibilityHidden(true)
     }
 
@@ -275,6 +278,7 @@ enum CoverFlowArtwork {
 /// 模糊好的封面按歌放在内存里,连同模糊时用的那张小封面:下次取到的还是同一张就不再模糊。
 final class CoverFlowArtworkCache: @unchecked Sendable {
     nonisolated static let shared = CoverFlowArtworkCache()
+    nonisolated static let totalByteBudget = 24 * 1024 * 1024
 
     private final class Box {
         let source: CGImage
@@ -289,8 +293,35 @@ final class CoverFlowArtworkCache: @unchecked Sendable {
     private let cache: NSCache<NSString, Box> = {
         let cache = NSCache<NSString, Box>()
         cache.countLimit = 96
+        cache.totalCostLimit = totalByteBudget
         return cache
     }()
+    private var purgeObservers: [NSObjectProtocol] = []
+
+    init() {
+        var names: [Notification.Name] = [.primuseMemoryPressure]
+        #if os(iOS) || os(tvOS)
+        names.append(UIApplication.didEnterBackgroundNotification)
+        #endif
+        let cache = self.cache
+        purgeObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                cache.removeAllObjects()
+            }
+        }
+    }
+
+    deinit {
+        for observer in purgeObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    nonisolated var totalCostLimit: Int { cache.totalCostLimit }
+
+    nonisolated static func byteCost(image: CGImage, source: CGImage) -> Int {
+        max(1, image.bytesPerRow * image.height + source.bytesPerRow * source.height)
+    }
 
     nonisolated func image(forKey key: String) -> CGImage? {
         cache.object(forKey: key as NSString)?.image
@@ -302,6 +333,11 @@ final class CoverFlowArtworkCache: @unchecked Sendable {
     }
 
     nonisolated func insert(_ image: CGImage, source: CGImage, forKey key: String) {
-        cache.setObject(Box(source: source, image: image), forKey: key as NSString)
+        let cost = Self.byteCost(image: image, source: source)
+        cache.setObject(Box(source: source, image: image), forKey: key as NSString, cost: cost)
+    }
+
+    nonisolated func removeAll() {
+        cache.removeAllObjects()
     }
 }

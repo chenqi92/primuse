@@ -9,31 +9,34 @@ struct TrackInspectionButton: View {
     @State private var inspection: TrackInspectionRequest?
 
     var body: some View {
-        if let player, player.currentSong?.id == song.id, player.currentSong?.sourceID == song.sourceID,
-           !player.currentItemIsSpokenWord, !player.isLiveRadio, !player.isMusicVideoPlaybackActive,
-           TrackInspectionRequest.supports(song) {
-            Button {
-                guard let current = player.currentSong, current.id == song.id, current.sourceID == song.sourceID else { return }
-                let request = TrackInspectionRequest(song: current)
-                #if os(macOS)
-                MacTrackInspectionPanel.open(request, player: player)
-                present?(request)
-                #else
-                if let present { present(request) }
-                else { inspection = request }
-                #endif
-            } label: {
-                Label("inspection_title", systemImage: "waveform.badge.magnifyingglass")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+        Group {
+            if let player, player.currentSong?.id == song.id, player.currentSong?.sourceID == song.sourceID,
+               !player.currentItemIsSpokenWord, !player.isLiveRadio, !player.isMusicVideoPlaybackActive,
+               TrackInspectionRequest.supports(song) {
+                Button {
+                    guard let current = player.currentSong, current.id == song.id, current.sourceID == song.sourceID else { return }
+                    let request = TrackInspectionRequest(song: current)
+                    #if os(macOS)
+                    MacTrackInspectionPanel.open(request, player: player)
+                    present?(request)
+                    #else
+                    if let present { present(request) }
+                    else { inspection = request }
+                    #endif
+                } label: {
+                    Label("inspection_title", systemImage: "waveform.badge.magnifyingglass")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("nowPlaying.inspectTrack")
             }
-            .accessibilityIdentifier("nowPlaying.inspectTrack")
-            #if os(iOS)
-            .sheet(item: $inspection) { item in
-                TrackInspectionScreen(request: item) { inspection = nil }
-            }
-            #endif
         }
+        #if os(iOS)
+        // 弹窗宿主挂在无条件外层，避免自然切歌时按钮消失连带撕毁正在查看的分析面板。
+        .sheet(item: $inspection) { item in
+            TrackInspectionScreen(request: item) { inspection = nil }
+        }
+        #endif
     }
 }
 

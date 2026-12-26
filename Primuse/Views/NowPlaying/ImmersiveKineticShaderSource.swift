@@ -543,7 +543,7 @@ fragment float4 kinetic_starTrails(KineticVertexOut in [[stage_in]], constant Ki
         float2 rel = q - head;
         float along = dot(rel, -dir);
         float across = abs(rel.x * dir.y - rel.y * dir.x);
-        float streak = smoothstep(0.25, 0.0, along) * step(0.0, along) * exp(-across * 900.0);
+        float streak = below(0.0, 0.25, along) * step(0.0, along) * exp(-across * 900.0);
         color += float3(1.0, 0.95, 0.9) * streak * (1.0 - age / 0.8) * 1.2;
     }
     // 前景一道山脊剪影。
@@ -703,7 +703,7 @@ fragment float4 kinetic_neonDrive(KineticVertexOut in [[stage_in]], constant Kin
     } else {
         // 路面：透视网格往脸上冲。
         float ground = uv.y - horizon;
-        float depth = 0.12 / ground;
+        float depth = 0.12 / max(ground, 0.004);
         float2 world = float2((uv.x - 0.5) * aspect * depth, depth + travel);
         // 横线每半个单位一道，竖线是车道。线宽按屏幕像素算（fwidth），远近都是一两个像素，网格才会往消失点收拢。
         // 冲得快时一帧（按 30 帧算）横线能挪掉小半格：按挪的距离把线拉成一道光、稍稍变暗，不然近处的
@@ -898,17 +898,17 @@ fragment float4 kinetic_marbleDrop(KineticVertexOut in [[stage_in]], constant Ki
     }
     color += ballTint * trail * 0.35;
     // 球：左上一点高光，球面上一道浅色的带跟着自转转，滚坡时看得出在滚。
-    float d = length(q - ball.xy);
-    float hit = exp(-ballInfo.x * 7.0);
-    float body = below(r * 0.88, r, d);
-    float2 local = (q - ball.xy) / r;
-    float shade = 0.5 + 0.5 * clamp(1.0 - length(local - float2(-0.35, -0.45)) * 0.8, 0.0, 1.0);
-    float2 spun = rotate2(local, -ball.w);
-    float band = smoothstep(0.55, 0.0, abs(spun.x)) * 0.18;
-    float3 surface = ballTint * shade * (0.95 + 0.6 * hit) + band + float3(0.2) * hit;
-    surface += float3(1.0) * below(0.0, 0.3, length(local - float2(-0.38, -0.42))) * 0.5;
-    color = mix(color, surface, body);
-    color += ballTint * exp(-max(d - r, 0.0) / (r * (1.1 + 1.4 * hit))) * (0.16 + 0.34 * hit) * (1.0 - body);
+    if (r > 1e-4) {
+        float d = length(q - ball.xy), hit = exp(-ballInfo.x * 7.0), body = below(r * 0.88, r, d);
+        float2 local = (q - ball.xy) / max(r, 0.001);
+        float shade = 0.5 + 0.5 * clamp(1.0 - length(local - float2(-0.35, -0.45)) * 0.8, 0.0, 1.0);
+        float2 spun = rotate2(local, -ball.w);
+        float band = below(0.0, 0.55, abs(spun.x)) * 0.18;
+        float3 surface = ballTint * shade * (0.95 + 0.6 * hit) + band + float3(0.2) * hit;
+        surface += float3(1.0) * below(0.0, 0.3, length(local - float2(-0.38, -0.42))) * 0.5;
+        color = mix(color, surface, body);
+        color += ballTint * exp(-max(d - r, 0.0) / (max(r, 0.001) * (1.1 + 1.4 * hit))) * (0.16 + 0.34 * hit) * (1.0 - body);
+    }
     color *= vignette(uv, 0.5);
     return float4(kineticFinish(color, uv, u), 1.0);
 }
@@ -1009,7 +1009,7 @@ fragment float4 kinetic_noteHighway(KineticVertexOut in [[stage_in]], constant K
                 if (z >= zHead - 0.05 && z <= zTail + 0.05 && dx < 0.2) {
                     float held = tth <= 0.0 ? 1.0 : 0.0;
                     float appear = smoothstep(0.0, 0.25, m.w);
-                    float edgeFade = smoothstep(zTail + 0.05, zTail - 0.1, z);
+                    float edgeFade = below(zTail - 0.1, zTail + 0.05, z);
                     float barFill = below(0.11, 0.13, dx) * edgeFade;
                     float barEdge = exp(-abs(dx - 0.12) * 60.0) * edgeFade;
                     // 按住时光条里有一道道往判定线流的亮纹。
@@ -1277,7 +1277,7 @@ fragment float4 kinetic_saberSlash(KineticVertexOut in [[stage_in]], constant Ki
             float sideFill = below(0.0, 0.0015, sideBox);
             float faceFill = below(0.0, 0.0015, face);
             color = mix(color, tint * 0.35, sideFill * appear);
-            float3 faceColor = mix(tint * 0.55, tint * 1.05, smoothstep(cubeHalf, -cubeHalf, local.y + local.x * 0.3));
+            float3 faceColor = mix(tint * 0.55, tint * 1.05, below(-cubeHalf, cubeHalf, local.y + local.x * 0.3));
             color = mix(color, faceColor, faceFill * appear);
             color += mix(tint, float3(1.0), 0.4) * exp(-abs(face) / max(cubeHalf * 0.08, 0.0008)) * 0.6 * appear;
             // 面上的箭头（歌词的字头是一个点：哪个方向劈都行）。

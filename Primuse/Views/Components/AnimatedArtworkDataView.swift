@@ -781,12 +781,12 @@ struct AnimatedArtworkDataView<Fallback: View>: View {
         }
         .onReceive(NotificationCenter.default.publisher(
             for: Notification.Name.NSProcessInfoPowerStateDidChange
-        )) { _ in
+        ).receive(on: DispatchQueue.main)) { _ in
             runtimeRevision &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(
             for: ProcessInfo.thermalStateDidChangeNotification
-        )) { _ in
+        ).receive(on: DispatchQueue.main)) { _ in
             runtimeRevision &+= 1
         }
         .onDisappear {
