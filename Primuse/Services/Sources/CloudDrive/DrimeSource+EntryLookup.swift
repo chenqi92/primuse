@@ -7,6 +7,10 @@ extension DrimeSource {
     /// 缓存和同步索引都未命中时的兜底 BFS 上限：避免单次播放/元数据读触发整盘全目录爬行。
     static let defaultMaxLookupVisitedFolders = 64
     static let defaultMaxLookupPages = 128
+    /// 本机没有这首歌的目录索引（Apple TV、曲库从别的设备同步来、还没在这台上扫描过）时，翻目录是唯一找得到文件的办法，
+    /// 上限放宽到一般曲库翻得完；照上面那个上限，文件夹稍多的曲库就只会得到「找不到文件」。
+    static let unindexedMaxLookupVisitedFolders = 2_000
+    static let unindexedMaxLookupPages = 4_000
 
     nonisolated static func indexedParent(of id: String, in index: SourceSyncIndex?) -> String? {
         guard let entry = index?[id] ?? index?["path:\(id)"], entry.path == id, !entry.isDirectory else { return nil }
@@ -48,15 +52,16 @@ extension DrimeSource {
     func fileEntry(
         for path: String,
         token: String,
-        maxVisitedFolders: Int = DrimeSource.defaultMaxLookupVisitedFolders,
-        maxPages: Int = DrimeSource.defaultMaxLookupPages
+        maxVisitedFolders: Int? = nil,
+        maxPages: Int? = nil
     ) async throws -> DrimeFileEntry {
         guard let id = DrimeAPIProtocol.normalizedEntryID(path) else { throw CloudDriveError.fileNotFound(path) }
         if let entry = entriesByID[id] { return entry }
 
         // An index hit only narrows the search. Names, URLs and revisions must come from a live listing.
         var match: DrimeFileEntry?
-        if let parent = await parentLookup?(sourceID, id) {
+        let indexedParent = await parentLookup?(sourceID, id)
+        if let parent = indexedParent {
             do {
                 var unlimited: Int? = nil
                 try await walkPages(in: parent, token: token, remainingPages: &unlimited) { page in
@@ -74,8 +79,11 @@ extension DrimeSource {
 
         // Drime may return the entire media body from /file-entries/{id}. Search listings only,
         // bounded to a finite folder/page budget so cold misses never crawl an entire drive.
-        let folderLimit = max(1, maxVisitedFolders)
-        var remainingPages: Int? = max(1, maxPages)
+        let isIndexed = indexedParent != nil
+        let folderLimit = max(1, maxVisitedFolders
+            ?? (isIndexed ? Self.defaultMaxLookupVisitedFolders : Self.unindexedMaxLookupVisitedFolders))
+        var remainingPages: Int? = max(1, maxPages
+            ?? (isIndexed ? Self.defaultMaxLookupPages : Self.unindexedMaxLookupPages))
         var pendingFolderIDs: [String?] = [nil]
         var queuedFolderIDs: Set<String> = []
         var visitedFolderIDs: Set<String> = []

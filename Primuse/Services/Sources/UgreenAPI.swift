@@ -24,6 +24,9 @@ actor UgreenAPI {
     /// 网络请求(detectionPermissions + getDownloadToken)。TTL 取保守 60s, 容量封顶防内存增长。
     private var v2DownloadCache: [String: (url: URL, time: Date)] = [:]
     static let v2DownloadCacheTTL: TimeInterval = 60
+    /// 最近一次应答了却没给地址是什么时候,见 `V2DownloadResolution.refused`。
+    private var v2DownloadRefusedAt: Date?
+    static let v2DownloadRefusalPause: TimeInterval = 60
     static let v2DownloadCacheCapacity = 128
 
     /// 本会话级 v2 探测禁用位: 有 v2 凭证却发现此固件不支持 / 响应结构不符时置位,
@@ -135,6 +138,7 @@ actor UgreenAPI {
         v2DownloadCache.removeAll()
         v2ListDisabled = false
         v2DownloadDisabled = false
+        v2DownloadRefusedAt = nil
     }
 
     struct FileItem: Sendable {
@@ -391,6 +395,9 @@ actor UgreenAPI {
         case url(URL)
         /// 固件明确不支持 v2 下载端点(如 404/405/501 或缺少接口),本会话内不再重复探测。
         case unsupported
+        /// 服务端正常应答、却没给下载地址(这个文件没权限、响应结构不符):先停一会儿再问。取地址是每个播放分片都要做的,
+        /// 马上再问只会让每个分片都多跑一趟。
+        case refused
         /// 临时网络错误、取消或服务端 5xx/429:本次退回 v1,但不能永久禁用整个会话的 v2 下载。
         case transientFailure
     }
@@ -404,6 +411,7 @@ actor UgreenAPI {
             return cached.url
         }
         v2DownloadCache.removeValue(forKey: path)
+        if let refusedAt = v2DownloadRefusedAt, now.timeIntervalSince(refusedAt) < Self.v2DownloadRefusalPause { return nil }
         switch await fetchDownloadURLV2(path: path, headers: headers) {
         case .url(let url):
             storeV2DownloadURL(url, for: path, now: now)
@@ -411,6 +419,9 @@ actor UgreenAPI {
         case .unsupported:
             // 仅在确认固件不支持 v2 接口时停用本会话探测;瞬时网络/服务故障不锁死退回。
             v2DownloadDisabled = true
+            return nil
+        case .refused:
+            v2DownloadRefusedAt = now
             return nil
         case .transientFailure:
             return nil
@@ -469,10 +480,8 @@ actor UgreenAPI {
         } catch {
             return .transientFailure
         }
-        guard let dJson = (try? JSONSerialization.jsonObject(with: dData)) as? [String: Any] else {
-            return .transientFailure
-        }
-        guard intValue(dJson["code"]) == 200 else { return .transientFailure }
+        guard let dJson = (try? JSONSerialization.jsonObject(with: dData)) as? [String: Any],
+              intValue(dJson["code"]) == 200 else { return .refused }
         // 2) 取下载令牌 (GET, paths 用表单编码, 头鉴权)
         let enc = Self.formEncode(path)
         guard let tokURL = URL(string: "\(baseURLString)/ugreen/v2/filemgr/getDownloadToken?paths=\(enc)&intranet_share_id=0&coding=true") else {
@@ -497,7 +506,7 @@ actor UgreenAPI {
               let data = tJson["data"] as? [String: Any],
               let dlUrl = data["dl_url"] as? String,
               let resolved = Self.resolveAbsoluteDownloadURL(dlUrl: dlUrl, baseURLString: baseURLString) else {
-            return .transientFailure
+            return .refused
         }
         return .url(resolved)
     }

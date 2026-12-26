@@ -434,6 +434,54 @@ final class WaveF4VendorAndConnectorsP2Tests: XCTestCase {
         XCTAssertFalse(DrimeSource.isStaleMediaURLError(CloudDriveError.apiError(500, "Server Error")))
     }
 
+    /// 没有目录索引的设备(Apple TV、曲库从别的设备同步来的)只能翻目录找文件:文件夹多也要找得到。
+    /// 索引知道它原来在哪、却已经不在那里的,翻一小段就停。
+    func testDrimeFindsFilesWithoutAnIndexAndStopsEarlyWithOne() async throws {
+        let host = "app.drime.cloud"
+        let listedFolders = LockedArray<String>()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [WaveF4MockHTTPProtocol.self]
+        let session = URLSession(configuration: config)
+        defer {
+            session.invalidateAndCancel()
+            WaveF4MockHTTPProtocol.remove(host: host)
+        }
+        // 根目录下 150 个文件夹,歌在最后一个里。
+        WaveF4MockHTTPProtocol.install(host: host) { request in
+            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems
+            let parentID = query?.first { $0.name == "parentIds" }?.value ?? "root"
+            listedFolders.append(parentID)
+            let rows: String
+            switch parentID {
+            case "root":
+                rows = (1...150).map { #"{"id": \#(1_000 + $0), "name": "Folder \#($0)", "type": "folder", "parent_id": null}"# }
+                    .joined(separator: ",")
+            case "1150":
+                rows = #"{"id": 4242, "name": "song.flac", "type": "audio", "file_size": 8, "parent_id": 1150}"#
+            default:
+                rows = ""
+            }
+            let json = #"{"current_page": 1, "last_page": 1, "data": [\#(rows)]}"#
+            return (200, ["Content-Type": "application/json"], Data(json.utf8))
+        }
+
+        let unindexed = DrimeSource(sourceID: "drime-\(UUID().uuidString)", session: session, tokenProvider: { "tok" })
+        let found = try await unindexed.fileEntry(for: "4242", token: "tok")
+        XCTAssertEqual(found.name, "song.flac")
+        XCTAssertGreaterThan(listedFolders.count, DrimeSource.defaultMaxLookupVisitedFolders)
+
+        let before = listedFolders.count
+        let indexed = DrimeSource(
+            sourceID: "drime-\(UUID().uuidString)", session: session, parentLookup: { _, _ in "1001" }, tokenProvider: { "tok" }
+        )
+        do {
+            _ = try await indexed.fileEntry(for: "4242", token: "tok")
+            XCTFail("a file missing from its indexed folder must not trigger a walk through the whole drive")
+        } catch CloudDriveError.fileNotFound {
+            XCTAssertLessThanOrEqual(listedFolders.count - before, DrimeSource.defaultMaxLookupVisitedFolders + 1)
+        }
+    }
+
     // MARK: - PV-32 Subsonic rated-album ignored-offset, Airsonic SockJS heartbeat, Navidrome concurrent login
 
     func testSubsonicFetchRatedAlbumsStopsCleanlyWhenServerIgnoresOffset() async throws {
@@ -677,6 +725,9 @@ final class WaveF4VendorAndConnectorsP2Tests: XCTestCase {
                 if n == 1 {
                     return (500, ["Content-Type": "application/json"], Data(#"{"code":500}"#.utf8))
                 }
+                if n > 2 {
+                    return (200, ["Content-Type": "application/json"], Data(#"{"code":403}"#.utf8))
+                }
                 return (200, ["Content-Type": "application/json"], Data(#"{"code":200}"#.utf8))
             }
             if path.hasSuffix("/getDownloadToken") {
@@ -701,6 +752,13 @@ final class WaveF4VendorAndConnectorsP2Tests: XCTestCase {
         // Attempt 2 must STILL try v2 (not permanently disabled!) and normalize relative dl_url.
         let second = await api.downloadURL(path: "/Music/a.flac")
         XCTAssertEqual(second?.absoluteString, "https://\(host):443/ugreen/v2/download/once?token=abc")
+
+        // 3. 应答了却不给地址:这次退回 v1,紧接着的播放分片不再每个都去问一遍。
+        for _ in 0..<3 {
+            let refused = await api.downloadURL(path: "/Music/b.flac")
+            XCTAssertTrue(refused?.path.contains("/ugreen/v1/file/download") == true)
+        }
+        XCTAssertEqual(detCalls.value, 3)
     }
 
     func testMediaServerStragglerBatchCapAndHTTP200HTMLValidation() async throws {
