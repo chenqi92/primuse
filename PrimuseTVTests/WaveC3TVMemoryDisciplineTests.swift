@@ -677,5 +677,74 @@ final class WaveC3TVMemoryDisciplineTests: XCTestCase {
         XCTAssertNil(TopShelfPublisher.downsampledTopShelfJPEG(Data()))
         XCTAssertNil(TopShelfPublisher.radioLogoCover(Data("corrupt-logo-bytes".utf8)))
     }
+
+    // MARK: - Folder index fallback without whole-library materialization
+
+    func testMakeFolderIndexFallsBackToSourceSkeletonWhenCatalogIsUnreadableOrFails() async throws {
+        var active = MusicSource(id: "tv-folder-active", name: "Active NAS", type: .smb, host: "nas.invalid")
+        active.extraConfig = MusicSource.encodeScannedDirectories(["/Music"], into: nil, type: .smb)
+        var removedHere = MusicSource(id: "tv-folder-removed", name: "Removed NAS", type: .smb, host: "nas2.invalid")
+        removedHere.extraConfig = MusicSource.encodeScannedDirectories(["/Hidden"], into: nil, type: .smb)
+        let unsupported = MusicSource(id: "tv-folder-unsupported", name: "Apple Music Library", type: .appleMusicLibrary)
+        defaults.set([removedHere.id], forKey: "tv.removedSourceIDs")
+
+        let songs = [
+            Song(
+                id: "tv-folder-1", title: "Track 1", albumTitle: "Alb", artistName: "Art",
+                trackNumber: 1, duration: 180, fileFormat: .flac,
+                filePath: "/Music/Album/01.flac", sourceID: active.id
+            ),
+            Song(
+                id: "tv-folder-2", title: "Track 2", albumTitle: "Alb", artistName: "Art",
+                trackNumber: 2, duration: 180, fileFormat: .flac,
+                filePath: "/Music/Album/02.flac", sourceID: active.id
+            ),
+        ]
+        let (_, library, store) = try await makeFixture(songs: songs, sources: [active, removedHere, unsupported])
+        defer {
+            library.catalogHost?.mirror.holdUnreadableForTesting(false)
+            Task { await library.stopCatalogMirror() }
+        }
+
+        let readable = await store.makeFolderIndex()
+        XCTAssertEqual(readable.sourceNodes.map(\.id.sourceID), [active.id])
+        let readableSource = try XCTUnwrap(readable.sourceNodes.first)
+        XCTAssertEqual(readableSource.descendantSongCount, 2)
+        let readableRoot = try XCTUnwrap(readable.children(of: readableSource.id).first)
+        XCTAssertEqual(readable.children(of: readableRoot.id).map(\.displayName), ["Album"])
+
+        // Catalog unreadable: falls back to source + scan-root skeleton with zero songs.
+        library.catalogHost?.mirror.holdUnreadableForTesting(true)
+        for _ in 0..<200 where library.readableCatalogReader != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(library.readableCatalogReader)
+
+        let unreadableFallback = await store.makeFolderIndex()
+        XCTAssertEqual(unreadableFallback.sourceNodes.map(\.id.sourceID), [active.id])
+        let fallbackSource = try XCTUnwrap(unreadableFallback.sourceNodes.first)
+        XCTAssertEqual(fallbackSource.descendantSongCount, 0)
+        let fallbackRoot = try XCTUnwrap(unreadableFallback.children(of: fallbackSource.id).first)
+        XCTAssertEqual(fallbackRoot.kind, .scanRoot)
+        XCTAssertEqual(fallbackRoot.descendantSongCount, 0)
+        XCTAssertTrue(unreadableFallback.children(of: fallbackRoot.id).isEmpty)
+
+        // Catalog becomes readable again: songs return cleanly.
+        library.catalogHost?.mirror.holdUnreadableForTesting(false)
+        for _ in 0..<200 where library.readableCatalogReader == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(library.readableCatalogReader)
+
+        let recovered = await store.makeFolderIndex()
+        XCTAssertEqual(recovered.sourceNodes.first?.descendantSongCount, 2)
+
+        // Catalog reader present, but SQLite read fails: catches and returns source skeleton.
+        let catalog = try XCTUnwrap(store.caughtUpCatalog)
+        try execute("DROP TABLE song", at: catalog.path)
+        let failedReadFallback = await store.makeFolderIndex()
+        XCTAssertEqual(failedReadFallback.sourceNodes.map(\.id.sourceID), [active.id])
+        XCTAssertEqual(failedReadFallback.sourceNodes.first?.descendantSongCount, 0)
+    }
 }
 #endif

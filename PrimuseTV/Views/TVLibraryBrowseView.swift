@@ -639,15 +639,14 @@ extension TVStore {
                         isCancelled: isCancelled
                     )
                 }
+            } catch is CancellationError {
+                return LibraryFolderIndexBuilder.build(sources: sources, songs: [])
             } catch {
-                plog("⚠️ TV folder index from catalog failed, using memory: \(error)")
+                plog("⚠️ TV folder index from catalog failed: \(error)")
             }
         }
-        let visible = songIDs.compactMap { library.song(id: $0) }
-        let spokenWordSongIDs = library.spokenWordSongIDs
-        return await Task.detached(priority: .userInitiated) {
-            LibraryFolderIndexBuilder.build(sources: sources, songs: visible, spokenWordSongIDs: spokenWordSongIDs)
-        }.value
+        // 目录不可读或读失败时只保留源和扫描根目录骨架，不在主线程物化整库歌曲。
+        return LibraryFolderIndexBuilder.build(sources: sources, songs: [])
     }
 }
 #endif
