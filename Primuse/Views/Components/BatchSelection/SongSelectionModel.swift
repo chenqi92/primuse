@@ -245,7 +245,7 @@ final class SongSelectionModel {
     @ObservationIgnored private var selectedIDsStorage: Set<String> = []
     @ObservationIgnored private let maxRetainedMemberships: Int
     @ObservationIgnored private let maxRetainedGroupMemberships: Int
-    /// Weak table lets mounted rows retaining a membership share one instance while
+    /// Weak table lets mounted rows retaining a membership (`holdsSelectionState`) share one instance while
     /// offscreen rows are automatically reclaimed by ARC instead of growing to library scale.
     @ObservationIgnored private let weakMembershipsByID = NSMapTable<NSString, SongSelectionMembership>.strongToWeakObjects()
     /// Bounded recent ring keeps transiently-read onscreen rows alive for Observation updates.
@@ -293,6 +293,11 @@ extension SongSelectionModel {
     var retainedMembershipCount: Int { recentMemberships.count }
     var retainedGroupMembershipCount: Int { recentGroupMemberships.count }
     var registeredFolderGroupCount: Int { groupSelectionIndex.registeredGroupCount }
+
+    /// 这首歌的勾选状态还有没有人留着。
+    func keepsMembership(for songID: String) -> Bool {
+        weakMembershipsByID.object(forKey: songID as NSString) != nil
+    }
 
     func contains(_ songID: String) -> Bool {
         selectedIDsStorage.contains(songID)

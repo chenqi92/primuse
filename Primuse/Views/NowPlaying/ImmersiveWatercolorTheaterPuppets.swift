@@ -343,9 +343,9 @@ enum ImmersiveTheaterPuppetLibrary {
         loaded[character]
     }
 
+    /// 正在读的让它读完，交给等着它的舞台（见 `load`），只是不再留在这里。
     static func purge() {
         generation &+= 1
-        for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
         loaded.removeAll()
     }
@@ -360,19 +360,17 @@ enum ImmersiveTheaterPuppetLibrary {
             task = running
         } else {
             task = Task.detached(priority: .userInitiated) {
-                guard !Task.isCancelled,
-                      let manifest = ImmersiveTheaterManifest.bundled,
+                guard let manifest = ImmersiveTheaterManifest.bundled,
                       let entry = manifest.characters[character.rawValue] else { return nil }
                 return ImmersiveTheaterPuppet(character: character, manifest: entry)
             }
             inFlight[character] = task
         }
         let puppet = await task.value
-        if gen == generation {
-            inFlight[character] = nil
-            if let puppet { loaded[character] = puppet }
-            return loaded[character] ?? puppet
-        }
-        return nil
+        // 读的途中清过缓存（退到后台、内存警告）：不留下，但要给出去，不然这个角色到下一首才出场。
+        guard gen == generation else { return puppet }
+        inFlight[character] = nil
+        if let puppet { loaded[character] = puppet }
+        return loaded[character] ?? puppet
     }
 }

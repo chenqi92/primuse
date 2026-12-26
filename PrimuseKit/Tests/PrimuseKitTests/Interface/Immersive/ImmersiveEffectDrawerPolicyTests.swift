@@ -306,34 +306,60 @@ struct ImmersiveEffectDrawerPolicyTests {
         }
     }
 
-    @Test("三遍的缩略卡从停着的那格往两边排，替身那格的中间同一张紧跟着排")
-    func wheelLoopPreviewSequenceLoadsTheHomeTwinRightAfter() {
-        let loop = ImmersiveEffectWheelLoop(itemCount: 4)
-        // 停在第一种（格子 4）：往前一格是上一遍的最后一张（格子 3），它在中间那遍的同一张（格子 7）紧跟着排。
-        #expect(loop.previewSequence(centerItem: 0) == [8, 6, 5, 2, 0, 1, 4, 3, 7, 9, 10, 11])
-        // 停在最后一种（格子 7）：往后一格是下一遍的第一张（格子 8），紧跟着是中间那遍的第一张（格子 4）。
-        #expect(loop.previewSequence(centerItem: 3) == [11, 10, 9, 8, 2, 5, 3, 0, 1, 4, 6, 7])
-        #expect(loop.previewSequence(centerItem: 1) == [10, 8, 6, 4, 2, 0, 1, 3, 5, 7, 9, 11])
-        // 越界的中心按最近的一种算。
-        #expect(loop.previewSequence(centerItem: 9) == loop.previewSequence(centerItem: 3))
-        #expect(ImmersiveEffectWheelLoop(itemCount: 1).previewSequence(centerItem: 0) == [0])
-        #expect(ImmersiveEffectWheelLoop(itemCount: 0).previewSequence(centerItem: 0).isEmpty)
+    @Test("真实画面只挂停着那格附近的，替身在中间那遍的同一张紧跟着排")
+    func previewSlotsStayAroundTheRestingCard() {
+        let loop = ImmersiveEffectWheelLoop(itemCount: 15)
+        // 停在中间那遍的中段：一边露得出一张、再多备两张，一共七份，不是四十五份。
+        #expect(loop.previewSlots(resting: 22, visible: 1) == [22, 23, 21, 24, 20, 25, 19])
+        #expect(loop.previewSlots(resting: 22, visible: 0, lead: 0) == [22])
+        // 停在最后一种（格子 29）：下一遍的前三张（30、31、32）备着，换回中间那遍后露得出来的 14 到 17 也备着。
+        #expect(loop.previewSlots(resting: 29, visible: 1) == [29, 14, 30, 15, 28, 31, 16, 27, 32, 17, 26])
+        // 停在第一种（格子 15）：往前也一样。
+        #expect(loop.previewSlots(resting: 15, visible: 1) == [15, 30, 16, 14, 29, 17, 13, 28, 18, 12, 27])
+        #expect(ImmersiveEffectWheelLoop(itemCount: 1).previewSlots(resting: 0, visible: 2) == [0])
+        #expect(loop.previewSlots(resting: 45, visible: 1).isEmpty)
+        #expect(ImmersiveEffectWheelLoop(itemCount: 0).previewSlots(resting: 0, visible: 1).isEmpty)
     }
 
-    @Test("三遍的每一格都排到、名次不重复，换回去的那张不晚于替身")
-    func wheelLoopPreviewSequenceIsAPermutation() {
-        for count in 1...14 {
+    @Test("滑到备着的卡片，换回中间那遍以后露得出来的几张也都画好了")
+    func previewSlotsSurviveTheJumpBackToTheHomeCopy() {
+        for count in 1...16 {
             let loop = ImmersiveEffectWheelLoop(itemCount: count)
-            for center in 0..<count {
-                let ranks = loop.previewSequence(centerItem: center)
-                #expect(ranks.sorted() == Array(0..<loop.slotCount))
-                #expect(ranks[loop.homeSlot(forItem: center)!] == 0)
-                for slot in 0..<loop.slotCount {
-                    guard let home = loop.recenteredSlot(for: slot) else { continue }
-                    #expect(ranks[home] <= ranks[slot] + 1)
+            for resting in 0..<loop.slotCount where loop.isHomeSlot(resting) {
+                for visible in 0...3 {
+                    let slots = loop.previewSlots(resting: resting, visible: visible)
+                    let reach = visible + 2
+                    #expect(slots.first == resting)
+                    #expect(Set(slots).count == slots.count)
+                    #expect(slots.allSatisfy { loop.itemIndex(forSlot: $0) != nil })
+                    #expect(slots.count <= 2 * reach + 1 + 2 * (reach + visible))
+                    // 往后、往前滑到窗口里的任何一格停下。
+                    for stopped in max(0, resting - reach)...min(loop.slotCount - 1, resting + reach) {
+                        #expect(slots.contains(stopped))
+                        guard let home = loop.recenteredSlot(for: stopped) else { continue }
+                        for offset in -visible...visible where abs(stopped + offset - resting) <= reach {
+                            guard loop.itemIndex(forSlot: stopped + offset) != nil,
+                                  loop.itemIndex(forSlot: home + offset) != nil else { continue }
+                            #expect(slots.contains(home + offset), "count \(count) resting \(resting) stopped \(stopped)")
+                        }
+                    }
                 }
             }
         }
+    }
+
+    @Test("每边露得出几张按转轮的长度算")
+    func neighborsInViewFollowTheWheelLength() {
+        for (width, height) in [(402.0, 874.0), (874, 402), (834, 1194), (1194, 834), (1024, 1366), (1366, 1024), (320, 568), (568, 320), (1720, 1100)] {
+            let layout = ImmersiveEffectDrawerPolicy.layout(viewportWidth: width, viewportHeight: height)
+            let cell = layout.wheelLength - 2 * layout.wheelMargin
+            let pitch = cell + ImmersiveEffectDrawerPolicy.cardSpacing
+            // 第 n 张靠里的那条边离正中多远。
+            func nearEdge(_ neighbor: Int) -> CGFloat { cell / 2 + ImmersiveEffectDrawerPolicy.cardSpacing + CGFloat(neighbor - 1) * pitch }
+            #expect(nearEdge(layout.neighborsInView) < layout.wheelLength / 2, "\(width)x\(height)")
+            #expect(nearEdge(layout.neighborsInView + 1) >= layout.wheelLength / 2 - 1, "\(width)x\(height)")
+        }
+        #expect(ImmersiveEffectDrawerPolicy.layout(viewportWidth: 402, viewportHeight: 874).neighborsInView == 1)
     }
 
     // MARK: - 是否应用
@@ -436,32 +462,5 @@ struct ImmersiveEffectDrawerPolicyTests {
             secondsSinceCenterChange: 9
         )
         #expect(!blank)
-    }
-
-    @Test("效果抽屉只为居中窗口内且前台活跃的槽位挂载实时预览")
-    func previewWindowCapsMountedStages() {
-        let loop = ImmersiveEffectWheelLoop(itemCount: 15)
-        #expect(loop.slotCount == 45)
-        let center = loop.homeSlot(forItem: 7)!
-
-        let activeMounted = (0..<loop.slotCount).filter { slot in
-            ImmersiveEffectDrawerPolicy.shouldMountPreview(
-                slot: slot,
-                centeredSlot: center,
-                isSceneActive: true
-            )
-        }
-        #expect(activeMounted.count == ImmersiveEffectDrawerPolicy.previewWindowRadius * 2 + 1)
-        #expect(activeMounted == Array((center - 2)...(center + 2)))
-
-        let backgroundMounted = (0..<loop.slotCount).filter { slot in
-            ImmersiveEffectDrawerPolicy.shouldMountPreview(
-                slot: slot,
-                centeredSlot: center,
-                isSceneActive: false
-            )
-        }
-        #expect(backgroundMounted.isEmpty)
-        #expect(!ImmersiveEffectDrawerPolicy.shouldMountPreview(slot: center, centeredSlot: nil, isSceneActive: true))
     }
 }

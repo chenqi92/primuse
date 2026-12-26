@@ -567,6 +567,8 @@ extension AudioPlayerService {
 
         var coverName: String?
         var recentAlbumsChanged = false
+        // 新封面还在后台写。这时就让小组件重画会先闪一下占位图，欠到写完再画（`handleIOSWidgetCoverResult`）。
+        var isWritingCover = false
         let recentAlbumsEnabled = scope.includesCover
             && WidgetSettings.widgetEnabled(PrimuseConstants.widgetRecentAlbumsEnabledKey)
 
@@ -592,6 +594,9 @@ extension AudioPlayerService {
             if coverKey == lastWidgetCoverKey {
                 coverName = sharedCoverName
             } else {
+                // 共用的那张图马上要换成这一首的：写完之前又切回上一首，也得重写，不能当成还是它的。
+                lastWidgetCoverKey = nil
+                isWritingCover = true
                 let albumEntry = recentAlbumsEnabled ? makeRecentAlbumEntry(for: song) : nil
                 let previousAlbumContent = albumEntry.flatMap { widgetAlbumCoverContents[$0.id] }
                 let job = IOSWidgetCoverJob(
@@ -644,14 +649,17 @@ extension AudioPlayerService {
         guard state.save() else { return }
         #if os(iOS)
         reloadPlayPauseControlIfNeeded(isPlaying: state.isPlaying, isLive: state.isLiveStream)
-        publishWidgetLyricsIfNeeded(coverImageName: coverName)
+        if !isWritingCover { publishWidgetLyricsIfNeeded(coverImageName: coverName) }
         #endif
 
         let timelineSignature = Self.widgetTimelineSignature(for: state)
         if recentAlbumsChanged || artworkStyleChanged || timelineSignature != lastWidgetTimelineSignature {
-            lastWidgetTimelineSignature = timelineSignature
-            WidgetCenter.shared.reloadAllTimelines()
-            pdiag("[WidgetCover] reload song=\(state.currentSongID ?? "-") cover=\(coverName ?? "-") playing=\(state.isPlaying)")
+            // 留空表示还欠一次重画。
+            lastWidgetTimelineSignature = isWritingCover ? nil : timelineSignature
+            if !isWritingCover {
+                WidgetCenter.shared.reloadAllTimelines()
+                pdiag("[WidgetCover] reload song=\(state.currentSongID ?? "-") cover=\(coverName ?? "-") playing=\(state.isPlaying)")
+            }
         }
         WidgetRenderDiagnostics.logReceipts()
         #endif
@@ -754,8 +762,12 @@ extension AudioPlayerService {
         } else {
             lastWidgetCoverKey = nil
             requestAppleMusicWidgetArtwork(for: song, pixelSize: pixelSize)
-            if result.recentAlbumsChanged {
+            publishWidgetLyricsIfNeeded()
+            // 这首没有封面：欠着的那次重画现在补上。
+            if result.recentAlbumsChanged || lastWidgetTimelineSignature == nil {
+                lastWidgetTimelineSignature = PlaybackState.load().map(Self.widgetTimelineSignature(for:))
                 WidgetCenter.shared.reloadAllTimelines()
+                pdiag("[WidgetCover] reload song=\(result.songID) cover=-")
             }
         }
     }

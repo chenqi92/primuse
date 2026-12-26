@@ -567,9 +567,9 @@ enum ImmersiveTheaterBackdropCache {
         return entries.first { $0.key == key }
     }
 
+    /// 正在画的让它画完，交给等着它的舞台（见 `paint`），只是不再留在这里。
     static func purge() {
         generation &+= 1
-        for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
         entries.removeAll()
     }
@@ -591,7 +591,8 @@ enum ImmersiveTheaterBackdropCache {
             inFlight[key] = task
         }
         let value = await task.value
-        guard gen == generation else { return nil }
+        // 画的途中清过缓存（退到后台、内存警告）：不留下，但要给出去，不然这一镜一直没有背景。
+        guard gen == generation else { return value }
         inFlight[key] = nil
         if let hit = cached(spec) { return hit }
         if let value {

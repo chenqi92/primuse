@@ -54,6 +54,20 @@ struct SongSelectionLeadingSlot: View {
     }
 }
 
+extension View {
+    /// 行画着的时候攥住自己的勾选状态（`membership(for:)`、`groupMembership(for:)` 给的那个）。模型只留最近几百个，
+    /// 读一下就放手的话，滚过去的行再「全选」时收不到通知，勾选圈一直是旧的。`selection-state-not-held` 会查。
+    func holdsSelectionState(_ state: AnyObject?) -> some View {
+        modifier(SongSelectionStateHolder(state: state))
+    }
+}
+
+private struct SongSelectionStateHolder: ViewModifier {
+    let state: AnyObject?
+
+    func body(content: Content) -> some View { content }
+}
+
 private struct SongSelectableModifier: ViewModifier {
     let songID: String
     let selection: SongSelectionModel
@@ -66,23 +80,25 @@ private struct SongSelectableModifier: ViewModifier {
         let isActive = selection.isActive
 
         #if os(iOS)
-        let isSelected = isActive ? selection.membership(for: songID).isSelected : false
+        let membership = isActive ? selection.membership(for: songID) : nil
         // Keep the row and its context-menu host alive while a menu action
         // enters selection; replacing the subtree races menu dismissal.
-        iosContent(content, isActive: isActive, isSelected: isSelected)
+        iosContent(content, isActive: isActive, isSelected: membership?.isSelected == true)
+            .holdsSelectionState(membership)
         #else
         // Mac 上单击选中的那一首不进多选(`selectQuietly`),也要画选中底色。
-        let isSelected = isActive || selection.hasSelection
-            ? selection.membership(for: songID).isSelected
-            : false
+        let membership = isActive || selection.hasSelection ? selection.membership(for: songID) : nil
+        let isSelected = membership?.isSelected == true
         let drag = MacSongRowDragSource(songID: songID, selection: selection, orderedIDs: orderedIDs)
         if isActive {
             activeContent(content, isSelected: isSelected)
                 .modifier(drag)
+                .holdsSelectionState(membership)
         } else {
             inactiveContent(content)
                 .modifier(MacSongSelectionHighlight(isSelected: isSelected))
                 .modifier(drag)
+                .holdsSelectionState(membership)
         }
         #endif
     }

@@ -1339,6 +1339,67 @@ def scroll_target_behavior(lines):
             yield number
 
 
+# 把第几格摆到正中:`proxy.center(move.slot, of:)`、`proxy.scrollTo(move.slot, anchor: .center)`,以及包好的 selectsCentered。
+CENTERED_REST_RE = re.compile(r"\.selectsCentered\s*\(|\.center\(\s*\$?\w+\.slot\b|\.scrollTo\(\s*\$?\w+\.slot\s*,\s*anchor:\s*\.center\b")
+LAZY_LAYOUT_RE = re.compile(r"(?<![\w.])Lazy[VH](?:Stack|Grid)\b")
+TYPE_BODY_RE = re.compile(r"\b(?:struct|extension|class|enum|actor)\s+(?!func\b|var\b|let\b)[\w.]+[^{};]*\{")
+
+
+@rule("lazy-stack-in-centered-rest",
+      "把某一格摆到正中的滚动区(settlesOnSlots 里 `.center`、selectsCentered)用了懒加载容器(LazyHStack 这些):还没建的格子位置是估的,"
+      "跳到中间以后会认错停在第几格;格子滑到才建,那一帧还会顿一下。这种转轮只有几十格,用 HStack、VStack 一次排好,"
+      "重的内容按离正中的远近另外换上",
+      "PM-HXZE1E 改掉系统吸附时一起换成一次排好的(fce835dd2);效果抽屉更早就因为边滑边建会顿改过(6206da5f1),"
+      "#683 为省内存又写回 LazyVStack、LazyHStack,合并时查出",
+      paths=product_code, hints=("settlesOnSlots", "selectsCentered"))
+def lazy_stack_in_centered_rest(lines):
+    """按类型认:同一个类型里既把格子摆到正中、又有懒加载容器。贴边停的(settlesOnCards、首页横排)不算;容器写在另一个类型或文件里的认不出。"""
+    text = code_text(lines)
+    owners = [(match.start(), closing(lines, match.end() - 1)) for match in TYPE_BODY_RE.finditer(text)]
+
+    def owner(position):
+        inside = [span for span in owners if span[0] <= position <= span[1]]
+        return max(inside) if inside else None
+
+    centered = {owner(match.start()) for match in CENTERED_REST_RE.finditer(text)}
+    for match in LAZY_LAYOUT_RE.finditer(text):
+        if owner(match.start()) in centered:
+            yield line_of(text, match.start())
+
+
+SELECTION_STATE_RE = re.compile(r"\.(?:membership|groupMembership)(\()\s*for:")
+SELECTION_STATE_NAME_RE = re.compile(r"\blet\s+(\w+)\s*(?::[^=\n]+)?=[^=]")
+
+
+@rule("selection-state-not-held",
+      "多选的行读了自己的勾选状态(`membership(for:)`、`groupMembership(for:)`)就放手:SongSelectionModel 只弱引用着,外加最近几百个,"
+      "滚过的行一多,前面还画着的行再「全选」时收不到通知,勾选圈一直是旧的。取出来的对象要攥在行上"
+      "(`.holdsSelectionState(membership)`),或者整个交给画勾选圈的子视图",
+      "#683 把勾选状态改成只留最近几百个以后,歌曲行和文件夹行都只读不留,合并时读代码查出,没有上线",
+      paths=lambda path: product_code(path) and not path.endswith("/SongSelectionModel.swift"),
+      hints=("embership(",))
+def selection_state_not_held(lines):
+    """先存进 `let` 的,看同一层后面有没有 `holdsSelectionState(它)` 或整个当参数传走;存进属性里再读的认不出。"""
+    text = code_text(lines)
+    for match in SELECTION_STATE_RE.finditer(text):
+        end = closing(lines, match.start(1)) + 1
+        if re.match(r"\s*\??\.\w", text[end:end + 40]):
+            yield line_of(text, match.start())
+            continue
+        scope = next(((start, stop) for start, stop in enclosing(lines, match.start()) if text[start] in "{("), None)
+        if scope is None or text[scope[0]] == "(":
+            continue
+        named = None
+        for named in SELECTION_STATE_NAME_RE.finditer(text, scope[0], match.start()):
+            pass
+        # 换行以后不是接着写的(`? a : b`、`|| c`),就是另一条语句了。
+        if named is None or re.search(r"\n\s*(?![?:|&.\s])", text[named.end():match.start()]):
+            continue
+        name = re.escape(named.group(1))
+        if not re.search(r"\bholdsSelectionState\(\s*%s\s*\)|\w:\s*%s\s*[,)\n]" % (name, name), text[end:scope[1]]):
+            yield line_of(text, match.start())
+
+
 UNIQUE_BY_ID_RE = re.compile(
     r"\buniqueKeysWithValues:\s*[^{};]*?\.(?:map|compactMap)\s*\{\s*"
     r"(?:(?:\$0\.id|\(\s*\$0\.id)\s*,|(\w+)\s+in\s*(?:return\s+)?\(\s*\1\.id\s*,)")
@@ -2835,6 +2896,30 @@ SELF_TEST = [
     ("scroll-target-behavior", "// 代替 scrollTargetBehavior,见 ScrollSettler\nlet name = \"scrollTargetBehavior\"", False),
     ("scroll-target-behavior", "// crash-pattern: allow scroll-target-behavior 只在测试里复现这次闪退\n"
                                ".scrollTargetBehavior(.paging)", False),
+    ("lazy-stack-in-centered-rest", "struct Drawer: View {\n  var wheel: some View {\n    scroller { LazyHStack { cards } }\n  }\n"
+                                    "  func scroller() -> some View {\n    ScrollView(.horizontal) { stack }\n"
+                                    "      .settlesOnSlots(settler, grid) { move in\n        proxy.scrollTo(move.slot, anchor: .center)\n      }\n  }\n}", True),
+    ("lazy-stack-in-centered-rest", "struct Strip: View {\n  var body: some View {\n    ScrollView(.horizontal) { LazyHStack { covers } }\n"
+                                    "      .settlesOnSlots(settler, grid) { proxy.center($0.slot, of: ids) }\n  }\n}", True),
+    ("lazy-stack-in-centered-rest", "struct Flow: View {\n  var body: some View {\n    ScrollView(.horizontal) { LazyHGrid(rows: rows) { cards } }\n"
+                                    "      .selectsCentered($page, of: pages, pitch: step, width: width, kind: .scrapeReview)\n  }\n}", True),
+    ("lazy-stack-in-centered-rest", "struct Flow: View {\n  var body: some View {\n    ScrollView(.horizontal) { HStack { cards } }\n"
+                                    "      .selectsCentered($page, of: pages, pitch: step, width: width, kind: .scrapeReview)\n  }\n}", False),
+    ("lazy-stack-in-centered-rest", "struct Chips: View {\n  var body: some View {\n    ScrollView(.horizontal) { LazyHStack { chips } }\n"
+                                    "      .settlesOnSlots(settler, grid) { proxy.scrollTo(ids[$0.slot], anchor: .leadingEdge(direction)) }\n  }\n}", False),
+    ("lazy-stack-in-centered-rest", "struct Strip: View {\n  var body: some View {\n    ScrollView { HStack { covers } }\n"
+                                    "      .settlesOnSlots(settler, grid) { proxy.center($0.slot, of: ids) }\n  }\n}\n"
+                                    "struct Gallery: View {\n  var body: some View {\n    ScrollView(.horizontal) { LazyHStack { covers } }\n  }\n}", False),
+    ("selection-state-not-held", "let isSelected = isActive ? selection.membership(for: songID).isSelected : false", True),
+    ("selection-state-not-held", "var body: some View {\n  let state = selection.groupMembership(\n    for: node.id,\n    songIDs: ids\n  )\n"
+                                 "  let snapshot = state.snapshot\n  Label(snapshot.title)\n}", True),
+    ("selection-state-not-held", "var body: some View {\n  let state = isActive ? selection.membership(for: id) : nil\n"
+                                 "  row(isSelected: state?.isSelected == true)\n}", True),
+    ("selection-state-not-held", "var body: some View {\n  let state = isActive ? selection.membership(for: id) : nil\n"
+                                 "  row(isSelected: state?.isSelected == true)\n    .holdsSelectionState(state)\n}", False),
+    ("selection-state-not-held", "var body: some View {\n  let state = isActive ? selection.membership(for: id) : nil\n"
+                                 "  CheckedRow(song: song, membership: state)\n}", False),
+    ("selection-state-not-held", "CheckedRow(\n  song: song,\n  membership: selection.isActive ? selection.membership(for: song.id) : nil,\n  onTap: tap\n)", False),
     ("unique-keys-by-element-id", "let byID = Dictionary(uniqueKeysWithValues: fetched.map { ($0.id, $0) })", True),
     ("unique-keys-by-element-id", "let names = Dictionary(uniqueKeysWithValues: store.sources.map {\n    ($0.id, $0.name)\n})", True),
     ("unique-keys-by-element-id", "let byID = Dictionary(uniqueKeysWithValues: rows.map { row in (row.id, row) })", True),

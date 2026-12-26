@@ -5408,6 +5408,7 @@ private struct LibraryFolderSelectionButton: View {
         .buttonStyle(.plain)
         .disabled(snapshot.songCount == 0)
         .accessibilityAddTraits(snapshot.state == .all ? .isSelected : [])
+        .holdsSelectionState(membership)
     }
 }
 
@@ -6841,9 +6842,7 @@ private struct IOSSongListRow: View {
 
     var body: some View {
         let song = model.song
-        let membership = selection.isActive
-            ? selection.membership(for: song.id)
-            : nil
+        let membership = selection.isActive ? selection.membership(for: song.id) : nil
         let isSelected = membership?.isSelected == true
         Group {
             if let membership {
@@ -6893,6 +6892,7 @@ private struct IOSSongListRow: View {
                 )
             }
         }
+        .holdsSelectionState(membership)
         .songLocationRow(song.id, assignsScrollID: false, appearance: appearance)
         .task(id: scenePhase == .active && sourcesStore.source(id: song.sourceID)?.type == .local ? song.id : nil) {
             guard scenePhase == .active, sourcesStore.source(id: song.sourceID)?.type == .local else { return }

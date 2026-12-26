@@ -779,6 +779,21 @@ final class MediaRemoteCommandTests: XCTestCase {
         return shared
     }
 
+    /// 换歌以后封面还在后台写：等写完（或确认没有封面）再让小组件重画一次，不先闪一下占位图。
+    func testWidgetRedrawWaitsForTheNewCover() async throws {
+        _ = try prepareSharedWidgetSettings()
+        let (player, _) = try makePlayer()
+        player.lastWidgetCoverKey = "cover-of-the-previous-song"
+        player.currentSong = makeSong("harbor-lights")
+        player.updatePlaybackState()
+        XCTAssertEqual(PlaybackState.load()?.currentSongID, "harbor-lights")
+        XCTAssertNil(player.lastWidgetTimelineSignature, "One redraw is still owed")
+        XCTAssertNil(player.lastWidgetCoverKey, "Going back to the previous song must write its cover again")
+
+        for _ in 0..<250 where player.lastWidgetTimelineSignature == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(player.lastWidgetTimelineSignature, PlaybackState.load().map(AudioPlayerService.widgetTimelineSignature(for:)))
+    }
+
     /// 从在放的歌换到在放的电台，开关一直开着，图标却要从暂停换成停止。
     func testPlayPauseControlRefreshesWhenAPlayingSongGivesWayToAStation() throws {
         _ = try prepareSharedWidgetSettings()

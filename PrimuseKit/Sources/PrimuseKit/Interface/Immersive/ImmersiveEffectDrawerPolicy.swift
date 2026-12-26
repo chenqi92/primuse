@@ -43,6 +43,8 @@ public struct ImmersiveEffectDrawerLayout: Sendable, Equatable {
     public let wheelLength: CGFloat
     /// 两端留白，首尾项也要能停在转轮正中。
     public let wheelMargin: CGFloat
+    /// 停稳时正中那张的每一边最多露得出几张（露一条边也算）。
+    public let neighborsInView: Int
 }
 
 /// 全屏效果抽屉的纯几何与判定。
@@ -51,19 +53,8 @@ public enum ImmersiveEffectDrawerPolicy {
     /// 居中项稳定多久才算"选定"。滚动中途路过的效果不应用。
     public static let settleDelay: TimeInterval = 0.25
 
-    /// 效果抽屉里只挂载居中格附近 ±`previewWindowRadius` 格的真实预览舞台，
-    /// 避免 3× 循环同时实例化 45 套 `960×540` Metal/模拟舞台。
-    public static let previewWindowRadius = 2
-
-    public static func shouldMountPreview(
-        slot: Int,
-        centeredSlot: Int?,
-        isSceneActive: Bool,
-        radius: Int = previewWindowRadius
-    ) -> Bool {
-        guard isSceneActive, let centeredSlot else { return false }
-        return abs(slot - centeredSlot) <= max(0, radius)
-    }
+    /// 转轮里两张卡之间的空。
+    public static let cardSpacing: CGFloat = 12
 
     // MARK: - 贴边与尺寸
 
@@ -137,6 +128,7 @@ public enum ImmersiveEffectDrawerPolicy {
         let cardHeight = max(min(widthBoundHeight, cellBoundHeight), minimumCardHeight).rounded()
         let cardWidth = (cardHeight * aspectWidth / aspectHeight).rounded()
         let cellExtent = cardHeight + cardNameHeight + cardNameSpacing
+        let wheelMargin = max((wheelLength - cellExtent) / 2, 0).rounded()
 
         return ImmersiveEffectDrawerLayout(
             placement: .trailing,
@@ -149,7 +141,8 @@ public enum ImmersiveEffectDrawerPolicy {
             cardWidth: cardWidth,
             cardHeight: cardHeight,
             wheelLength: wheelLength,
-            wheelMargin: max((wheelLength - cellExtent) / 2, 0).rounded()
+            wheelMargin: wheelMargin,
+            neighborsInView: neighborsInView(margin: wheelMargin, cell: cellExtent)
         )
     }
 
@@ -175,6 +168,7 @@ public enum ImmersiveEffectDrawerPolicy {
         let lengthBoundHeight = wheelLength * cellFraction * aspectHeight / aspectWidth
         let cardHeight = max(min(crossBoundHeight, lengthBoundHeight), minimumCardHeight).rounded()
         let cardWidth = (cardHeight * aspectWidth / aspectHeight).rounded()
+        let wheelMargin = max((wheelLength - cardWidth) / 2, 0).rounded()
 
         return ImmersiveEffectDrawerLayout(
             placement: .bottom,
@@ -187,8 +181,14 @@ public enum ImmersiveEffectDrawerPolicy {
             cardWidth: cardWidth,
             cardHeight: cardHeight,
             wheelLength: wheelLength,
-            wheelMargin: max((wheelLength - cardWidth) / 2, 0).rounded()
+            wheelMargin: wheelMargin,
+            neighborsInView: neighborsInView(margin: wheelMargin, cell: cardWidth)
         )
+    }
+
+    private static func neighborsInView(margin: CGFloat, cell: CGFloat) -> Int {
+        guard margin > cardSpacing else { return 0 }
+        return Int(((margin - cardSpacing) / (cell + cardSpacing)).rounded(.up))
     }
 
     // MARK: - 选中与应用
@@ -351,31 +351,30 @@ public struct ImmersiveEffectWheelLoop: Sendable, Equatable {
         return home
     }
 
-    /// 三遍里每一格排第几个换上真实画面，按格子给出名次。
+    /// 停在 `resting` 时哪几格挂真实画面，按换上的先后排；其余的只放占位。
     ///
-    /// 从打开时停着的那一格（中间那遍里的 `centerItem`）往两边一格一格排，后面那格先于前面那格，
-    /// 和 `ImmersiveEffectDrawerPolicy.previewSequence` 一样。多出来的一条：排到前后两遍里的某一格时，
-    /// 它在中间那遍里的同一张紧跟着排 —— 滚停后换回中间那遍时，换上的那张已经画好，不会从真实画面
-    /// 退回占位。
-    public func previewSequence(centerItem: Int) -> [Int] {
-        guard itemCount > 0 else { return [] }
-        let center = homeCopy * itemCount + min(max(centerItem, 0), itemCount - 1)
-        var ranks = Array(repeating: -1, count: slotCount)
-        var rank = 0
-
-        for distance in 0..<slotCount {
-            let candidates = distance == 0 ? [center] : [center + distance, center - distance]
-            for slot in candidates {
-                guard slot >= 0, slot < slotCount, ranks[slot] < 0 else { continue }
-                ranks[slot] = rank
-                rank += 1
-                if let home = recenteredSlot(for: slot), ranks[home] < 0 {
-                    ranks[home] = rank
-                    rank += 1
-                }
-            }
-            if rank >= slotCount { break }
+    /// 一份真实画面是一整套舞台，三遍全挂上要多占近 200 MB。只挂停着的那格和每边露得出来的 `visible` 张，
+    /// 两头各多备 `lead` 张，滑一两张过去还是画好的。从停着的那格往两边一格一格排，后面那格先于前面那格。
+    ///
+    /// 备着的伸进前后两遍里时，中间那遍的同一张紧跟着排：滚停在前后两遍里会马上换回中间那遍，
+    /// 换过去露出来的几张得已经画好，不能从真实画面退回占位。
+    public func previewSlots(resting: Int, visible: Int, lead: Int = 2) -> [Int] {
+        guard itemIndex(forSlot: resting) != nil else { return [] }
+        let visible = max(visible, 0)
+        var window = [resting]
+        for distance in stride(from: 1, through: visible + max(lead, 0), by: 1) {
+            window += [resting + distance, resting - distance].filter { itemIndex(forSlot: $0) != nil }
         }
-        return ranks
+
+        var slots: [Int] = []
+        for slot in window {
+            if !slots.contains(slot) { slots.append(slot) }
+            for outer in window where abs(slot - outer) <= visible {
+                guard let home = recenteredSlot(for: outer) else { continue }
+                let twin = slot + home - outer
+                if itemIndex(forSlot: twin) != nil, !slots.contains(twin) { slots.append(twin) }
+            }
+        }
+        return slots
     }
 }
