@@ -86,15 +86,29 @@ actor BaiduTranslateClient {
     }
 
     private var lastRequestAt: ContinuousClock.Instant?
-    private let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 30
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        return URLSession(configuration: configuration)
-    }()
+    private let minimumRequestInterval: Duration
+    private let credentialsLoader: @Sendable () -> BaiduTranslateAPI.Credentials?
+    private let session: URLSession
+
+    init(
+        session: URLSession? = nil,
+        minimumRequestInterval: Duration = .milliseconds(Int(BaiduTranslateAPI.minimumRequestInterval * 1_000)),
+        credentialsLoader: @escaping @Sendable () -> BaiduTranslateAPI.Credentials? = BaiduTranslateCredentialStore.load
+    ) {
+        self.minimumRequestInterval = minimumRequestInterval
+        self.credentialsLoader = credentialsLoader
+        if let session {
+            self.session = session
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 15
+            configuration.timeoutIntervalForResource = 30
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            configuration.urlCache = nil
+            configuration.httpCookieStorage = nil
+            self.session = URLSession(configuration: configuration)
+        }
+    }
 
     /// 一批（已经按 `BaiduTranslateAPI.batches` 切好的）同一源语言的行，按顺序给出译文。
     /// 出错时抛 `BaiduTranslateError`，被取消时抛 `CancellationError`。
@@ -103,7 +117,7 @@ actor BaiduTranslateClient {
         sourceLanguageCode: String?,
         targetLanguageCode: String
     ) async throws -> [String?] {
-        guard let credentials = BaiduTranslateCredentialStore.load() else {
+        guard let credentials = credentialsLoader() else {
             throw BaiduTranslateError.notConfigured
         }
         guard let target = BaiduTranslateAPI.languageCode(for: targetLanguageCode) else {
@@ -164,14 +178,20 @@ actor BaiduTranslateClient {
         }
     }
 
-    /// 标准版每秒只收 1 次，离上一次不到间隔就等一等。
+    /// 标准版每秒只收 1 次：先占位再休眠，避免 actor 重入让并发请求同时醒来。
     private func waitForTurn() async throws {
-        let interval = Duration.milliseconds(Int(BaiduTranslateAPI.minimumRequestInterval * 1_000))
+        let now = ContinuousClock.now
+        let scheduled: ContinuousClock.Instant
         if let lastRequestAt {
-            let elapsed = ContinuousClock.now - lastRequestAt
-            if elapsed < interval { try await Task.sleep(for: interval - elapsed) }
+            let earliest = lastRequestAt.advanced(by: minimumRequestInterval)
+            scheduled = earliest > now ? earliest : now
+        } else {
+            scheduled = now
         }
-        lastRequestAt = .now
+        lastRequestAt = scheduled
+        if scheduled > now {
+            try await Task.sleep(until: scheduled, clock: .continuous)
+        }
     }
 
     private func send(

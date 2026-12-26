@@ -59,6 +59,24 @@ public enum KaraokeQuickSingPolicy {
     public static func shouldSettleTake(duration: TimeInterval) -> Bool {
         duration.isFinite && duration >= minimumTakeDuration
     }
+
+    public enum AudioControlMode: Equatable, Sendable {
+        /// Sing-Along is already enabled by the user: temporarily override its mix and capture vocal.
+        case singAlongCapture
+        /// Sing-Along is off: apply transient direct spectral vocal reduction without persisting
+        /// `singAlongEnabled` or starting an unconfirmed AI model download.
+        case directSpectralFallback
+        /// Neither Sing-Along nor direct karaoke vocal reduction is available.
+        case none
+    }
+
+    public static func audioControlMode(
+        isSingAlongEnabled: Bool,
+        supportsKaraokeVocalReduction: Bool
+    ) -> AudioControlMode {
+        if isSingAlongEnabled { return .singAlongCapture }
+        return supportsKaraokeVocalReduction ? .directSpectralFallback : .none
+    }
 }
 
 /// Scores a Now Playing quick-sing take: uses line-by-line `KaraokeScorer` when lyric windows

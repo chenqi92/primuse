@@ -73,6 +73,7 @@ final class LocalLyricsTranslationDirection: @unchecked Sendable {
         sourceIDs.withUnsafeMutableBufferPointer(ofType: Int32.self) { buffer, _ in
             for (index, id) in pieces.enumerated() { buffer[index] = Int32(id) }
         }
+        try Task.checkCancellation()
         let encoded = try encoder.prediction(from: MLDictionaryFeatureProvider(dictionary: [
             "input_ids": MLFeatureValue(multiArray: sourceIDs)
         ]))
@@ -94,6 +95,7 @@ final class LocalLyricsTranslationDirection: @unchecked Sendable {
         // Same length limit as Marian's default max-length-factor.
         let limit = min(3 * pieces.count, 256)
         for step in 0..<limit {
+            try Task.checkCancellation()
             token[0] = NSNumber(value: next)
             position[0] = NSNumber(value: Int32(step))
             var features = [
@@ -144,9 +146,17 @@ final class LocalLyricsTranslationDirection: @unchecked Sendable {
         }
     }
 
-    private static func argmax(_ logits: MLMultiArray) -> Int {
+    static func argmax(_ logits: MLMultiArray) -> Int {
         var bestIndex = 0
         switch logits.dataType {
+        case .float32:
+            logits.withUnsafeBufferPointer(ofType: Float.self) { buffer in
+                var best = -Float.infinity
+                for index in buffer.indices where buffer[index] > best {
+                    best = buffer[index]
+                    bestIndex = index
+                }
+            }
         case .float16:
             #if arch(arm64)
             logits.withUnsafeBufferPointer(ofType: Float16.self) { buffer in
@@ -156,12 +166,22 @@ final class LocalLyricsTranslationDirection: @unchecked Sendable {
                     bestIndex = index
                 }
             }
+            #else
+            var best = -Float.infinity
+            for index in 0..<logits.count {
+                let value = logits[index].floatValue
+                if value > best {
+                    best = value
+                    bestIndex = index
+                }
+            }
             #endif
         default:
-            logits.withUnsafeBufferPointer(ofType: Float.self) { buffer in
-                var best = -Float.infinity
-                for index in buffer.indices where buffer[index] > best {
-                    best = buffer[index]
+            var best = -Double.infinity
+            for index in 0..<logits.count {
+                let value = logits[index].doubleValue
+                if value > best {
+                    best = value
                     bestIndex = index
                 }
             }

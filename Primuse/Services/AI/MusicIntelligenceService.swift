@@ -588,6 +588,7 @@ final class MusicIntelligenceService {
     private let engine: MusicIntelligenceEngine
     /// 诊断报告上传也走它:同一台设备只该有一份注册凭据,两个客户端各自注册会互相覆盖。
     let primuseRelayClient: PrimuseAIRelayClient
+    @ObservationIgnored let isBuiltInRelaySupported: Bool
     private let primuseRelayRecommendationCoordinator: PrimuseRelayRecommendationCoordinator
     @ObservationIgnored private var semanticPlanCache: [SemanticPlanCacheKey: SemanticPlanCacheEntry] = [:]
     @ObservationIgnored private var recommendationCache: [
@@ -606,9 +607,12 @@ final class MusicIntelligenceService {
         lyricsTranscriptionSettingsStore: LyricsTranscriptionSettingsStore? = nil,
         regionAvailability: AIRegionAvailabilityService = AIRegionAvailabilityService(),
         credentialStore: any AICredentialStoring = AICredentialStore(),
-        recommendationReuseDefaults: UserDefaults = .standard
+        recommendationReuseDefaults: UserDefaults = .standard,
+        primuseRelayClient relayClientOverride: PrimuseAIRelayClient? = nil,
+        isBuiltInRelaySupported: Bool = PrimuseAIRelayClient.isSupportedOnCurrentDevice
     ) {
         self.settingsStore = settingsStore
+        self.isBuiltInRelaySupported = isBuiltInRelaySupported
         recommendationReuseStore = AIRecommendationReuseStore(defaults: recommendationReuseDefaults)
         self.lyricsTranscriptionSettingsStore = lyricsTranscriptionSettingsStore
             ?? LyricsTranscriptionSettingsStore(legacySettingsStore: settingsStore)
@@ -623,7 +627,7 @@ final class MusicIntelligenceService {
         })
         let builtInQuota = BuiltInAIQuotaModel()
         self.builtInQuota = builtInQuota
-        let primuseRelayClient = PrimuseAIRelayClient(onQuota: { quota in
+        let primuseRelayClient = relayClientOverride ?? PrimuseAIRelayClient(onQuota: { quota in
             Task { @MainActor in builtInQuota.record(quota) }
         })
         self.primuseRelayClient = primuseRelayClient
@@ -656,20 +660,12 @@ extension MusicIntelligenceService {
 extension MusicIntelligenceService {
     func refreshLyricAlignmentOffer() async {
         guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent,
-              PrimuseAIRelayClient.isSupportedOnCurrentDevice,
+              isBuiltInRelaySupported,
               AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: regionAvailability.context).isAllowed else {
             builtInLyricAlignmentOffered = false
             return
         }
         builtInLyricAlignmentOffered = await primuseRelayClient.isLyricAlignmentOffered() ?? false
-    }
-
-    func canAlignLyrics(of song: Song) -> Bool {
-        builtInLyricAlignmentOffered && settingsStore.primuseAIEnabled && settingsStore.hasBuiltInAIConsent
-            && PrimuseAIRelayClient.isSupportedOnCurrentDevice
-            && AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: regionAvailability.context).isAllowed
-            && song.sourceID != AppleMusicLibraryIdentity.sourceID && song.cueSheetPath == nil
-            && song.duration > 0 && song.duration <= 600
     }
 
     func alignLyrics(at audioFileURL: URL, song: Song, document: LyricsEditorDocument,
@@ -762,7 +758,7 @@ extension MusicIntelligenceService {
     /// App Store/TestFlight;内置 AI 关着或还没同意时不发。
     private func sendPrimuseRelayStoreProofIfNeeded() async {
         guard settingsStore.prefersPrimuseAI, settingsStore.hasBuiltInAIConsent,
-              PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return }
+              isBuiltInRelaySupported else { return }
         await primuseRelayClient.sendStoreProofIfNeeded()
     }
 
@@ -772,7 +768,7 @@ extension MusicIntelligenceService {
     /// 查不到套餐就只看后台开没开。
     func refreshBuiltInTranscriptionOffer(force: Bool = false) async {
         guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent,
-              PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return }
+              isBuiltInRelaySupported else { return }
         if !force, let checkedAt = builtInTranscriptionCheckedAt,
            Date().timeIntervalSince(checkedAt) < 30 * 60 {
             return
@@ -794,7 +790,7 @@ extension MusicIntelligenceService {
         BuiltInAIQuotaAccess(
             isEnabled: settingsStore.primuseAIEnabled,
             hasConsent: settingsStore.hasBuiltInAIConsent,
-            isSupported: PrimuseAIRelayClient.isSupportedOnCurrentDevice
+            isSupported: isBuiltInRelaySupported
         )
     }
 
@@ -834,22 +830,11 @@ extension MusicIntelligenceService {
         builtInRedeemOffered = offered
     }
 
-    /// 兑换 AI 额度兑换码。码先在本机规范一遍,格式不对直接报,不占中转的输错次数;
-    /// 成功后重读额度和听歌识词、文稿生成的开放情况(新套餐可能多给了功能)。
-    func redeemBuiltInAICode(_ raw: String) async throws -> AIRedeemCode.Redemption {
-        guard let body = AIRedeemCode.normalized(raw) else { throw AIRedeemCode.Failure.malformed }
-        guard canRefreshBuiltInQuota else { throw AIRedeemCode.Failure.unavailable }
-        let redemption = try await primuseRelayClient.redeemCode(body: body)
-        await refreshBuiltInQuota(force: true)
-        await refreshBuiltInTranscriptionOffer(force: true)
-        return redemption
-    }
-
     /// 内置 AI 这条路现在能不能用(不看用户选没选它)。
     var isBuiltInTranscriptionReady: Bool {
         settingsStore.primuseAIEnabled
             && settingsStore.hasBuiltInAIConsent
-            && PrimuseAIRelayClient.isSupportedOnCurrentDevice
+            && isBuiltInRelaySupported
             && AIAvailabilityPolicy.decision(
                 for: .bundledRemote,
                 regionContext: regionAvailability.context
@@ -889,7 +874,7 @@ extension MusicIntelligenceService {
     private func isPrimuseRelaySelected(for feature: AIFeature) -> Bool {
         let decision = AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: regionAvailability.context)
         return asksBuiltInFirst(feature)
-            && PrimuseAIRelayClient.isSupportedOnCurrentDevice
+            && isBuiltInRelaySupported
             && decision.isAllowed
     }
 
@@ -972,9 +957,13 @@ extension MusicIntelligenceService {
         settingsStore.withdrawBuiltInAIConsent()
         primuseRelaySemanticPlanCache.removeAll(keepingCapacity: true)
         primuseRelayRecommendationCache.removeAll(keepingCapacity: true)
+        builtInLyricAlignmentOffered = false
         builtInTranscriptionOffered = false
         builtInTranscriptionNotInPlan = false
         builtInTranscriptionCheckedAt = nil
+        builtInTranscriptGenerationOffered = false
+        builtInTranscriptGenerationNotInPlan = false
+        builtInTranscriptGenerationCheckedAt = nil
         builtInRedeemOffered = false
         builtInRedeemCheckedAt = nil
     }
@@ -999,7 +988,7 @@ extension MusicIntelligenceService {
         guard captured == latest,
               hasPrimuseConsent(for: feature),
               asksBuiltInFirst(feature),
-              PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return false }
+              isBuiltInRelaySupported else { return false }
         return AIAvailabilityPolicy.decision(for: .bundledRemote, regionContext: latest.context).isAllowed
     }
 
@@ -1011,7 +1000,7 @@ extension MusicIntelligenceService {
         guard hasPrimuseConsent(for: feature), asksBuiltInFirst(feature) else {
             return .unavailable
         }
-        guard PrimuseAIRelayClient.isSupportedOnCurrentDevice else {
+        guard isBuiltInRelaySupported else {
             return .deviceRegistration
         }
         guard captured == latest,
@@ -2159,7 +2148,7 @@ extension MusicIntelligenceService {
     ) async -> AIRecommendationOutcome {
         let regionSnapshot = regionAvailability.snapshot
         guard isPersonalizedRecommendationsConfigured,
-              !request.candidates.isEmpty else { return .unavailable }
+              !request.candidates.isEmpty || !request.albumCandidates.isEmpty else { return .unavailable }
         if !forceRefresh,
            let cached = cachedRecommendationOutcome(
                for: request,
@@ -2638,7 +2627,7 @@ extension MusicIntelligenceService {
     ) -> AIRecommendationOutcome? {
         let regionSnapshot = regionAvailability.snapshot
         guard isPersonalizedRecommendationsConfigured,
-              !request.candidates.isEmpty else { return nil }
+              !request.candidates.isEmpty || !request.albumCandidates.isEmpty else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
         var customFallbackOffset = 0
         if isPrimuseRelayAvailable(for: .recommendations) {
@@ -2932,7 +2921,7 @@ extension MusicIntelligenceService {
     /// 问一次内置 AI 有没有开放文稿生成、当前套餐有没有;半小时内问过就不再问(`force` 除外)。
     func refreshBuiltInTranscriptGenerationOffer(force: Bool = false) async {
         guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent,
-              PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return }
+              isBuiltInRelaySupported else { return }
         if !force, let checkedAt = builtInTranscriptGenerationCheckedAt,
            Date().timeIntervalSince(checkedAt) < 30 * 60 {
             return
@@ -2945,17 +2934,6 @@ extension MusicIntelligenceService {
         builtInTranscriptGenerationCheckedAt = Date()
         builtInTranscriptGenerationOffered = offered && inPlan
         builtInTranscriptGenerationNotInPlan = offered && !inPlan
-    }
-
-    var builtInTranscriptGenerationState: TranscriptGenerationCloudState {
-        guard settingsStore.primuseAIEnabled, settingsStore.hasBuiltInAIConsent else { return .builtInAIOff }
-        guard PrimuseAIRelayClient.isSupportedOnCurrentDevice else { return .deviceUnsupported }
-        guard AIAvailabilityPolicy.decision(
-            for: .bundledRemote,
-            regionContext: regionAvailability.context
-        ).isAllowed else { return .regionRestricted }
-        if builtInTranscriptGenerationNotInPlan { return .notInPlan }
-        return builtInTranscriptGenerationOffered ? .ready : .notOffered
     }
 
     /// 自己的 Google 密钥:用「听歌识词」里设好的密钥与转写模型,不看听歌识词开没开。

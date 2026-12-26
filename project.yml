@@ -499,6 +499,8 @@ targets:
       - path: PrimuseTests/PrimuseSMBKitSourceTests.swift
       - path: PrimuseTests/PrimuseNFSAndSFTPKitTests.swift
       - path: PrimuseTests/SpokenWordAudioEffectsTests.swift
+      - path: PrimuseTests/WaveF3KaraokeLyricsRegressionTests.swift
+      - path: PrimuseTests/WaveF3AIScrobbleMetadataRegressionTests.swift
       - path: PrimuseTests/Support/MusicLibrary+CatalogTestInspection.swift
       - path: PrimuseTests/Support/LegacyIncrementalSongStoreTestWriter.swift
     dependencies:
@@ -1117,6 +1119,7 @@ targets:
       - path: Primuse/Services/Sources/CloudBackedLocalSourceRegistry.swift
       - path: Primuse/Services/Sources/MusicSourceSecurityRevision.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore.swift
+      - path: Primuse/Services/Metadata/MetadataAssetStore+BoundedCaches.swift
       - path: Primuse/Services/Metadata/MetadataAssetStore+UserLyricsSync.swift
       - path: Primuse/Services/Metadata/FileMetadataReader.swift
       - path: Primuse/Services/Metadata/FileMetadataReader+Containers.swift
@@ -1148,9 +1151,11 @@ targets:
       - path: Primuse/Services/AI/AISettingsStore.swift
       - path: Primuse/Services/AI/AICredentialStore.swift
       - path: Primuse/Services/AI/MusicIntelligenceService.swift
+      - path: Primuse/Services/AI/MusicIntelligenceService+BuiltInOffers.swift
       - path: Primuse/Services/AI/OpenAICompatibleProvider.swift
       - path: Primuse/Services/AI/AppleIntelligenceProvider.swift
       - path: Primuse/Services/AI/PrimuseAIRelayClient.swift
+      - path: Primuse/Services/AI/PrimuseAIRelayClient+CredentialRecovery.swift
       - path: Primuse/Services/AI/PrimuseAIRelayDiagnostic.swift
       # Palveni Connect 一键登录要的 primuse-ai 票据。
       - path: Primuse/Services/AI/PrimuseAIRelayClient+ConnectTicket.swift
@@ -1191,6 +1196,7 @@ targets:
       - path: Primuse/Services/Audio/KaraokeSeparationService.swift
       - path: Primuse/Services/Audio/KaraokeSeparationService+ModelUpdates.swift
       - path: Primuse/Services/Audio/KaraokeSeparationService+StemLoading.swift
+      - path: Primuse/Services/Audio/AVAudioFormat+StandardMultichannel.swift
       # 分离前把歌解码成模型输入:与 iOS / macOS 同一份(FFmpeg 兜底只编进 iOS / macOS)。
       - path: Primuse/Services/Audio/KaraokeModelAudioDecoding.swift
       # 串烧找高潮:结果缓存与读整首做分析,手机、Mac、电视同一份。

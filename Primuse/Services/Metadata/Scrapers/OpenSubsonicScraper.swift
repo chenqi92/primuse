@@ -19,7 +19,12 @@ actor OpenSubsonicScraper: MusicScraper {
     private var isOpenSubsonicByTargetID: [String: Bool] = [:]
     private var serverTypeByTargetID: [String: String] = [:]
     private var didPingTargetIDs = Set<String>()
-    private var coverArtIDByExternalID: [String: String] = [:]
+    private var coverArtIDByExternalID = BoundedMetadataCache<String, String>(
+        limit: OpenSubsonicScraper.maxCoverArtCacheEntries
+    )
+
+    static let maxCoverArtCacheEntries = 500
+    var cachedCoverArtCount: Int { coverArtIDByExternalID.count }
 
     init(
         targets: [OpenSubsonicScraperTarget]? = nil,

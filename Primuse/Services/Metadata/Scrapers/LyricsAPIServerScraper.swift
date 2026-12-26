@@ -110,6 +110,8 @@ actor LyricsAPIServerScraper: MusicScraper, DirectLyricsLookup {
         case draft
     }
 
+    static let maxResponseBytes = 2 * 1024 * 1024
+
     static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 10
@@ -145,7 +147,11 @@ actor LyricsAPIServerScraper: MusicScraper, DirectLyricsLookup {
         do {
             let executor = await requestPool.executor(for: ScraperRequestPool.lyricsKey(server.address))
             let (data, http) = try await executor.execute { [request] in
-                try await session.data(for: request)
+                try await TrustedHTTPTransport.boundedSessionData(
+                    for: request,
+                    session: session,
+                    maxBytes: Self.maxResponseBytes
+                )
             }
             let classification = LyricsAPIServerPolicy.classifyResponse(
                 statusCode: http.statusCode,

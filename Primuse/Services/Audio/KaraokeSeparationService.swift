@@ -56,7 +56,7 @@ enum KaraokeVocalModel {
         return model.stemCacheVersion(installedPackVersion: installedPackVersion(for: model.assetPackID))
     }
 
-    private static func versionDefaultsKey(for packID: String) -> String {
+    static func versionDefaultsKey(for packID: String) -> String {
         "karaokeAssetPackVersion.\(packID)"
     }
 
@@ -330,6 +330,7 @@ final class KaraokeSeparationService {
     /// separation does not stop the detached load, and two loads would
     /// compile the same model into Core ML's cache at the same time.
     @ObservationIgnored var separatorLoad: Task<KaraokeVocalSeparator, Error>?
+    @ObservationIgnored var drainingSeparatorLoad: Task<KaraokeVocalSeparator, Error>?
     /// The pack on this device is missing part of the model: the next
     /// download removes it first instead of finding it "already there".
     @ObservationIgnored var replacesModelOnDownload = false
@@ -443,35 +444,7 @@ extension KaraokeSeparationService {
     // MARK: Model
 
     func downloadModel() {
-        guard !isRemovingModel, modelState == .notDownloaded || modelState == .failed, downloadTask == nil else { return }
-        modelState = .downloading(0)
-        modelFailureReason = nil
-        // The service lives for the whole process, so strong captures are fine.
-        downloadTask = Task { @MainActor in
-            do {
-                if self.replacesModelOnDownload {
-                    self.separator = nil
-                    self.separatorLoad = nil
-                    try await KaraokeVocalModel.remove()
-                    self.replacesModelOnDownload = false
-                }
-                try await KaraokeVocalModel.download { fraction in
-                    Task { @MainActor in
-                        guard case .downloading = self.modelState else { return }
-                        self.modelState = .downloading(fraction)
-                    }
-                }
-                self.hasModelUpdate = false
-                self.modelState = .ready
-            } catch {
-                let nsError = error as NSError
-                let channel = Bundle.main.distributionChannel
-                plog("⚠️ Karaoke: vocal model download failed channel=\(channel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
-                self.modelFailureReason = AssetPackDownloadFailureText.reason(for: error)
-                self.modelState = .failed
-            }
-            self.downloadTask = nil
-        }
+        startModelDownload()
     }
 
     // MARK: Songs

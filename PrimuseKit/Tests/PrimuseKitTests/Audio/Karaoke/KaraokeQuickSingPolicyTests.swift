@@ -69,4 +69,26 @@ struct KaraokeQuickSingPolicyTests {
         #expect(!result.isPitchJudged)
         #expect(result.score >= 75)
     }
+
+    @Test("Quick-sing uses transient spectral fallback when Sing-Along is disabled")
+    func audioControlModeSelection() {
+        #expect(
+            KaraokeQuickSingPolicy.audioControlMode(
+                isSingAlongEnabled: false,
+                supportsKaraokeVocalReduction: true
+            ) == .directSpectralFallback
+        )
+        #expect(
+            KaraokeQuickSingPolicy.audioControlMode(
+                isSingAlongEnabled: true,
+                supportsKaraokeVocalReduction: false
+            ) == .singAlongCapture
+        )
+        #expect(
+            KaraokeQuickSingPolicy.audioControlMode(
+                isSingAlongEnabled: false,
+                supportsKaraokeVocalReduction: false
+            ) == .none
+        )
+    }
 }

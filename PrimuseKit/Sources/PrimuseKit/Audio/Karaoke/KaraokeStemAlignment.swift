@@ -18,6 +18,25 @@ public enum KaraokeStemAligner {
     /// Minimum confidence to lock onto a match.
     public static let lockConfidence = 0.35
 
+    /// Computes the latency-compensated stem search window shared by Karaoke Stage and Sing-Along.
+    ///
+    /// The vocal-removal tap sits upstream of output buffering and Bluetooth/AirPlay presentation
+    /// latency, so the newest rendered sample leads the heard playback time by `outputPresentationLatency`.
+    public static func searchWindow(
+        playbackTime: TimeInterval,
+        outputPresentationLatency: TimeInterval,
+        sampleRate: Double,
+        windowLength: Int,
+        isLocked: Bool
+    ) -> (predictedIndex: Int, radius: Int) {
+        let latency = outputPresentationLatency.isFinite ? max(0, outputPresentationLatency) : 0
+        let safePlaybackTime = playbackTime.isFinite ? playbackTime : 0
+        let renderTime = safePlaybackTime + latency
+        let predictedIndex = Int(renderTime * sampleRate) - windowLength
+        let radius = Int((isLocked ? 0.4 : 1.5) * sampleRate)
+        return (predictedIndex, radius)
+    }
+
     /// - Parameters:
     ///   - live: recent mono playback samples.
     ///   - stem: the whole mono vocal stem at the same sample rate.

@@ -435,7 +435,7 @@ extension KaraokeSession {
             hasSong: song != nil,
             isAppleMusic: player.isAppleMusicMode,
             isCasting: player.isCastingMode,
-            isHighFidelityOutput: player.playbackSettings.outputMode == .highFidelity
+            isHighFidelityOutput: player.outputMode(for: song) == .highFidelity
         )
         if song?.id != songID {
             songDidChange(to: song)
@@ -470,7 +470,7 @@ extension KaraokeSession {
 
     private func applyRenderSettings() {
         let control = engine.karaokeControl
-        let processes = isActive && availability == .available && engine.supportsKaraokeVocalReduction
+        let processes = isActive && playbackPassesThroughKaraokeGraph
         let reduces = processes && !bypassesVocalReduction
         // With an AI stem loaded the graph subtracts it instead.
         control.isActive = reduces && !isStemActive
@@ -648,8 +648,7 @@ extension KaraokeSession {
         let wanted = aiSeparationEnabled
             && embeddedAudio.selected == nil
             && separation.modelState == .ready
-            && availability == .available
-            && engine.supportsKaraokeVocalReduction
+            && playbackPassesThroughKaraokeGraph
             && !bypassesVocalReduction
             ? song : nil
         guard let wanted else {
@@ -747,7 +746,7 @@ extension KaraokeSession {
     /// Correlates the newest playback with the stem off the main actor and
     /// publishes the offset once two matches agree.
     private func alignStemIfIdle() {
-        guard !isAligning, let track = stemTrack, player.isPlaying else { return }
+        guard !isAligning, playbackPassesThroughKaraokeGraph, let track = stemTrack, player.isPlaying else { return }
         let control = engine.karaokeControl
         let epoch = control.currentEpoch
         if epoch != lockPolicyEpoch {
@@ -762,9 +761,13 @@ extension KaraokeSession {
             : min(control.inputRing.capacity / 2, max(targetWindow, Int((Double(targetWindow) * graphRate / track.sampleRate).rounded())))
         guard let live = control.inputRing.latestWindow(liveWindow) else { return }
         let rate = track.sampleRate
-        // The window ends at what was just rendered, roughly the song time.
-        let predicted = Int(player.interpolatedTime() * rate) - targetWindow
-        let radius = Int(0.3 * rate)
+        let search = KaraokeStemAligner.searchWindow(
+            playbackTime: player.interpolatedTime(),
+            outputPresentationLatency: engine.outputPresentationLatency,
+            sampleRate: rate,
+            windowLength: targetWindow,
+            isLocked: control.isStemLocked
+        )
         isAligning = true
         Task { @MainActor [weak self] in
             let result = await KaraokeStemAlignmentResult.compute(
@@ -772,8 +775,8 @@ extension KaraokeSession {
                 live: live.samples,
                 liveSampleRate: graphRate,
                 windowLength: targetWindow,
-                predictedIndex: predicted,
-                radius: radius
+                predictedIndex: search.predictedIndex,
+                radius: search.radius
             )
             guard let self else { return }
             self.isAligning = false
@@ -978,7 +981,7 @@ extension KaraokeSession {
     private func record(_ reading: KaraokePitchAnalyzer.Reading, at time: TimeInterval, microphoneLag: TimeInterval) {
         // The reference comes from before the key change; the singer follows
         // the shifted key — the global one next to the speed included.
-        let shift = Double(availability == .available ? heardKeyShift : 0)
+        let shift = Double(playbackPassesThroughKaraokeGraph ? heardKeyShift : 0)
         referenceTrack.append(time: time, midiNote: reading.reference.map { $0 + shift })
         // The voice heard now answers audio rendered `lag` earlier.
         let sungTime = time - microphoneLag
@@ -1102,7 +1105,7 @@ extension KaraokeSession {
     // MARK: - Recording
 
     var canRecord: Bool {
-        microphoneState == .on && availability == .available && engine.karaokeRecordingTapNode != nil
+        microphoneState == .on && playbackPassesThroughKaraokeGraph && engine.karaokeRecordingTapNode != nil
             && !isPracticing
     }
 
@@ -1212,6 +1215,7 @@ extension KaraokeSession {
         } catch {
             plog("⚠️ Karaoke: recording failed to start: \(error.localizedDescription)")
             _ = microphone.finishTake()
+            Self.removeTemporaryRecordingFiles(accompanimentURL: accompanimentURL, voiceURL: voiceURL)
             recordingFailed = true
         }
     }
@@ -1226,6 +1230,7 @@ extension KaraokeSession {
         accompanimentWriter = nil
         let voice = microphone.finishTake()
         guard let accompanimentURL, let accompanimentFirst, let voice else {
+            Self.removeTemporaryRecordingFiles(accompanimentURL: accompanimentURL, voiceURL: voice?.url)
             plog("⚠️ Karaoke: recording missing take accompaniment=\(accompanimentFirst != nil) voice=\(voice != nil)")
             recordingFailed = true
             return
@@ -1238,9 +1243,11 @@ extension KaraokeSession {
         let inputLatency = microphone.inputLatency
         isMixingRecording = true
         Task { @MainActor [weak self] in
-            let result: URL?
-            do {
-                result = try await KaraokeMixdown.mix(
+            let result = await Self.mixAndCleanUpRecording(
+                accompanimentURL: accompanimentURL,
+                voiceURL: voice.url
+            ) {
+                try await KaraokeMixdown.mix(
                     accompaniment: .init(url: accompanimentURL, firstHostSeconds: accompanimentFirst),
                     voice: .init(url: voice.url, firstHostSeconds: voice.firstHostSeconds),
                     outputLatency: outputLatency,
@@ -1248,13 +1255,6 @@ extension KaraokeSession {
                     voiceGain: 1,
                     destination: destination
                 )
-            } catch {
-                plog("⚠️ Karaoke: mixdown failed: \(error.localizedDescription)")
-                result = nil
-            }
-            if result != nil {
-                try? FileManager.default.removeItem(at: accompanimentURL)
-                try? FileManager.default.removeItem(at: voice.url)
             }
             guard let self else { return }
             self.isMixingRecording = false

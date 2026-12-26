@@ -51,6 +51,16 @@ extension KaraokeVocalModel {
             if hasInstalledPack { throw failure ?? KaraokeSeparationError.modelUnavailable }
         }
 
+        func remove(packID: String, forgetVersion: (String) -> Void) async throws {
+            var failure: Error?
+            if isInstalled(packID) {
+                do { try await remove(packID) }
+                catch { failure = error }
+            }
+            if !isInstalled(packID) { forgetVersion(packID) }
+            if isInstalled(packID) { throw failure ?? KaraokeSeparationError.modelUnavailable }
+        }
+
         static var current: Self? {
             #if canImport(BackgroundAssets)
             if #available(iOS 26.4, macOS 26.4, tvOS 26.4, *), let manager = BackgroundAssetsPrerequisites.manager {
@@ -114,6 +124,17 @@ extension KaraokeVocalModel {
         #endif
         return false
     }
+
+    static func removeSelected() async throws {
+        try await remove(packID: selectedModel.assetPackID)
+    }
+
+    static func remove(packID: String) async throws {
+        guard let packs = LocalPacks.current else { throw KaraokeSeparationError.modelUnavailable }
+        try await packs.remove(packID: packID) { id in
+            UserDefaults.standard.removeObject(forKey: versionDefaultsKey(for: id))
+        }
+    }
 }
 
 extension KaraokeSeparationService {
@@ -141,7 +162,11 @@ extension KaraokeSeparationService {
         // 正在分的歌写的是旧模型的缓存键,停下来,下一拍按新模型重新开始。
         cancelSeparations()
         separator = nil
-        separatorLoad = nil
+        if let activeLoad = separatorLoad {
+            activeLoad.cancel()
+            drainingSeparatorLoad = activeLoad
+            separatorLoad = nil
+        }
         replacesModelOnDownload = false
         modelFailureReason = nil
         plog("Karaoke: keeps harmonies \(keeps ? "on" : "off"), vocal model \(KaraokeVocalModel.selectedModel.assetPackID)")
@@ -174,6 +199,68 @@ extension KaraokeSeparationService {
         hasModelUpdate = false
     }
 
+    /// Awaits any in-flight Core ML model load before mutating or removing the pack directory on disk.
+    func drainSeparatorLoad() async {
+        separator = nil
+        let activeLoad = separatorLoad
+        separatorLoad = nil
+        let retiredLoad = drainingSeparatorLoad
+        drainingSeparatorLoad = nil
+        if let activeLoad {
+            activeLoad.cancel()
+            _ = try? await activeLoad.value
+        }
+        if let retiredLoad {
+            retiredLoad.cancel()
+            _ = try? await retiredLoad.value
+        }
+    }
+
+    func startModelDownload(
+        removeSelectedPack: @escaping @Sendable () async throws -> Void = { try await KaraokeVocalModel.removeSelected() },
+        download: @escaping @Sendable (@escaping @Sendable (Double) -> Void) async throws -> Void = { progress in
+            try await KaraokeVocalModel.download(progress: progress)
+        }
+    ) {
+        guard !isRemovingModel, modelState == .notDownloaded || modelState == .failed, downloadTask == nil else { return }
+        let needsReplacement = replacesModelOnDownload
+        if needsReplacement {
+            cancelSeparations()
+        }
+        modelState = .downloading(0)
+        modelFailureReason = nil
+        // The service lives for the whole process, so strong captures are fine.
+        downloadTask = Task { @MainActor in
+            do {
+                if needsReplacement {
+                    let gateID = UUID()
+                    try await self.preparationGate.acquire(gateID)
+                    defer { self.preparationGate.release(gateID) }
+                    await self.drainSeparatorLoad()
+                    if self.replacesModelOnDownload {
+                        try await removeSelectedPack()
+                        self.replacesModelOnDownload = false
+                    }
+                }
+                try await download { fraction in
+                    Task { @MainActor in
+                        guard case .downloading = self.modelState else { return }
+                        self.modelState = .downloading(fraction)
+                    }
+                }
+                self.hasModelUpdate = false
+                self.modelState = .ready
+            } catch {
+                let nsError = error as NSError
+                let channel = Bundle.main.distributionChannel
+                plog("⚠️ Karaoke: vocal model download failed channel=\(channel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
+                self.modelFailureReason = AssetPackDownloadFailureText.reason(for: error)
+                self.modelState = .failed
+            }
+            self.downloadTask = nil
+        }
+    }
+
     func removeModel() async throws {
         guard !isRemovingModel, downloadTask == nil else { throw KaraokeSeparationError.modelUnavailable }
         isRemovingModel = true
@@ -183,8 +270,7 @@ extension KaraokeSeparationService {
         let id = UUID()
         try await preparationGate.acquire(id)
         defer { preparationGate.release(id) }
-        separator = nil
-        separatorLoad = nil
+        await drainSeparatorLoad()
         do {
             try await KaraokeVocalModel.remove()
         } catch {
@@ -248,24 +334,38 @@ extension KaraokeSeparationService {
     /// an older model is already `.ready` on disk, hot-swapping the separator upon completion
     /// while preserving the existing local model if the network drops mid-update.
     func updateModel() {
+        startModelUpdate()
+    }
+
+    func startModelUpdate(
+        cacheVersion: @escaping @MainActor () -> String = { KaraokeVocalModel.cacheVersion },
+        isAvailableLocally: @escaping @MainActor () -> Bool = { KaraokeVocalModel.isAvailableLocally() },
+        download: @escaping @Sendable (@escaping @Sendable (Double) -> Void) async throws -> Void = { progress in
+            try await KaraokeVocalModel.download(forceUpdate: true, progress: progress)
+        }
+    ) {
         guard !isRemovingModel, downloadTask == nil, modelState == .ready else { return }
-        let previousCacheVersion = KaraokeVocalModel.cacheVersion
-        let hadLocalModelBefore = KaraokeVocalModel.isAvailableLocally()
+        cancelModelUpdateCheck()
+        cancelSeparations()
+        let previousCacheVersion = cacheVersion()
+        let hadLocalModelBefore = isAvailableLocally()
         modelState = .downloading(0)
         modelFailureReason = nil
-        separator = nil
-        separatorLoad = nil
 
         downloadTask = Task { @MainActor in
             do {
-                try await KaraokeVocalModel.download(forceUpdate: true) { fraction in
+                let gateID = UUID()
+                try await self.preparationGate.acquire(gateID)
+                defer { self.preparationGate.release(gateID) }
+                await self.drainSeparatorLoad()
+                try await download { fraction in
                     Task { @MainActor in
                         guard case .downloading = self.modelState else { return }
                         self.modelState = .downloading(fraction)
                     }
                 }
                 self.hasModelUpdate = false
-                if KaraokeVocalModel.cacheVersion != previousCacheVersion {
+                if cacheVersion() != previousCacheVersion {
                     // New model build/version changes `stemURL(for:)`, so clear in-memory ready states
                     // to let subsequent or active tracks re-separate with the updated model.
                     self.forgetSeparatedSongs()
@@ -276,7 +376,7 @@ extension KaraokeSeparationService {
                 let channel = Bundle.main.distributionChannel
                 plog("⚠️ Karaoke: model update failed channel=\(channel.rawValue) domain=\(nsError.domain) code=\(nsError.code): \(String(describing: error))")
                 self.modelFailureReason = AssetPackDownloadFailureText.reason(for: error)
-                if hadLocalModelBefore && KaraokeVocalModel.isAvailableLocally() {
+                if hadLocalModelBefore && isAvailableLocally() {
                     self.hasModelUpdate = true
                     self.modelState = .ready
                 } else {
