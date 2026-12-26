@@ -291,6 +291,35 @@ final class TVWebDAVDirectoryQuotaTests: XCTestCase {
         catch SourceError.authenticationFailed { }
     }
 
+    /// 里面某一项没读出来不连累别的:子文件夹仍是文件夹,扫描接着单独列它,真不让读就跳过、里面的歌留着;
+    /// 列的这个文件夹自己没读出来才报错,不当成空文件夹。
+    func testFailedChildEntriesKeepTheListingWhileAFailedFolderEntryThrows() async throws {
+        let fixture = TVDirectoryQuotaFixture { request in
+            if request.url!.path.contains("Private") {
+                return (207, [:], Data("""
+                <D:multistatus xmlns:D="DAV:"><D:response><D:href>/Music/Private/</D:href>
+                <D:status>HTTP/1.1 403 Forbidden</D:status></D:response></D:multistatus>
+                """.utf8))
+            }
+            let listing = TVDirectoryQuotaFixture.listing(request)
+            let children = """
+            <D:response><D:href>Private/</D:href><D:status>HTTP/1.1 403 Forbidden</D:status></D:response>
+            <D:response><D:href>Busy/</D:href><D:propstat><D:prop><D:resourcetype/></D:prop>
+            <D:status>HTTP/1.1 503 Service Unavailable</D:status></D:propstat></D:response>
+            <D:response><D:href>Gone/</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>
+            """
+            return (207, listing.1, Data(String(decoding: listing.2, as: UTF8.self)
+                .replacingOccurrences(of: "</D:multistatus>", with: children + "</D:multistatus>").utf8))
+        }
+        defer { fixture.close() }
+        let lister = try makeLister(fixture)
+        let entries = try await lister.list("/")
+        XCTAssertEqual(Set(entries.map(\.path)), ["/Private", "/Busy"])
+        XCTAssertTrue(entries.allSatisfy(\.isDir))
+        do { _ = try await lister.list("/Private"); XCTFail("A folder that failed is not an empty folder") }
+        catch let error as RemoteLocationUnreadableError { XCTAssertEqual(error.reason, .accessDenied) }
+    }
+
     func testListingRetainsUnicodeRootPropertiesVisibilityAndCredentials() async throws {
         let fixture = TVDirectoryQuotaFixture { request in
             let listing = TVDirectoryQuotaFixture.listing(request)

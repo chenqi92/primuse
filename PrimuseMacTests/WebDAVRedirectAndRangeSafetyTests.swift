@@ -27,66 +27,57 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
         </D:multistatus>
         """.utf8)
 
-        let result = try WebDAVMultistatusParser.parseResult(xml)
+        let result = try WebDAVMultistatusParser.parse(xml)
         XCTAssertEqual(result.entries.map(\.href), ["/dav/Rock/"])
         XCTAssertTrue(result.entries.first?.isDirectory == true)
         XCTAssertEqual(result.failedEntries.map(\.href), ["/dav/Rock/Locked.flac", "/dav/Rock/Vanished.flac"])
-        XCTAssertTrue(result.failedEntries[0].isNonAuthoritativeDirectoryFailure)
-        XCTAssertFalse(result.failedEntries[1].isNonAuthoritativeDirectoryFailure)
+        XCTAssertEqual(result.failedEntries.map(\.isGone), [false, true])
     }
 
-    func testWebDAVTargetDirectory503AndChild403PropstatThrowInsteadOfReturningEmptyList() async throws {
+    /// 文件夹自己那一条没读出来:报出原因,不当成空文件夹(那样里面的歌会全被当成删掉)。
+    func testFolderWhoseOwnEntryFailedThrowsTheReasonInsteadOfAnEmptyListing() async throws {
         let host = "propstat-\(UUID().uuidString.lowercased()).test"
-        let rootOK = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/</D:href>
-        <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
-        <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>
-        """
-        let target503 = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/Mount/</D:href>
-        <D:propstat><D:prop><D:resourcetype/></D:prop>
-        <D:status>HTTP/1.1 503 Service Unavailable</D:status></D:propstat></D:response></D:multistatus>
-        """
-        let child403 = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <D:multistatus xmlns:D="DAV:">
-          <D:response><D:href>./</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
-          <D:response><D:href>Secret.flac</D:href><D:propstat><D:prop><D:getcontentlength/></D:prop><D:status>HTTP/1.1 403 Forbidden</D:status></D:propstat></D:response>
-        </D:multistatus>
-        """
-        let relativeOK = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <D:multistatus xmlns:D="DAV:">
-          <D:response><D:href>./</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
-          <D:response><D:href>50%2550.flac</D:href><D:propstat><D:prop><D:getcontentlength>128</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
-        </D:multistatus>
-        """
+        let statuses = ["/dav/Mount": 503, "/dav/Private": 403, "/dav/Moved": 404]
         Wave5WebDAVURLProtocol.register(host: host) { req in
-            switch req.url?.path {
-            case "/dav/Mount/", "/dav/Mount": return (207, ["Content-Type": "application/xml"], Data(target503.utf8))
-            case "/dav/Partial/", "/dav/Partial": return (207, ["Content-Type": "application/xml"], Data(child403.utf8))
-            case "/dav/Rock/", "/dav/Rock": return (207, ["Content-Type": "application/xml"], Data(relativeOK.utf8))
-            default: return (207, ["Content-Type": "application/xml"], Data(rootOK.utf8))
-            }
+            let path = (req.url?.path ?? "").trimmingSuffix("/")
+            guard let status = statuses[path] else { return Self.multistatus(Self.folder("/dav/")) }
+            return Self.multistatus(Self.failedPropstat("\(path)/", status: status))
         }
         let source = makeMockWebDAVSource(host: host)
         defer { Task { await source.disconnect() } }
         try await source.connect()
 
-        do {
-            _ = try await source.listFiles(at: "/Mount")
-            XCTFail("503 propstat on directory must throw")
-        } catch SourceError.connectionFailed {}
+        do { _ = try await source.listFiles(at: "/Mount"); XCTFail("A folder that failed is not an empty folder") }
+        catch SourceError.connectionFailed {}
+        do { _ = try await source.listFiles(at: "/Private"); XCTFail("A folder that failed is not an empty folder") }
+        catch let error as RemoteLocationUnreadableError { XCTAssertEqual(error.reason, .accessDenied) }
+        do { _ = try await source.listFiles(at: "/Moved"); XCTFail("A folder that failed is not an empty folder") }
+        catch SourceError.pathNotFound(let path) { XCTAssertEqual(path, "/Moved") }
+    }
 
-        do {
-            _ = try await source.listFiles(at: "/Partial")
-            XCTFail("403 child propstat must mark listing non-authoritative")
-        } catch SourceError.connectionFailed {}
+    /// 里面某一项没读出来:其余的照样列出来。没读出来的子文件夹仍是文件夹,扫描接着单独列它、真不让读就跳过并留着里面的歌;
+    /// 要是整个文件夹都算没列到,有一个不让读的子文件夹就永远扫不完。
+    func testChildEntriesThatFailedDoNotFailTheWholeListing() async throws {
+        let host = "children-\(UUID().uuidString.lowercased()).test"
+        let children = Self.folder("./") + Self.file("50%2550.flac", length: 128)
+            + Self.failedPropstat("Closed/", status: 403) + Self.failedResponse("Refused/", status: 403)
+            + Self.failedPropstat("Busy/", status: 503)
+            + Self.failedResponse("Locked.flac", status: 423) + Self.failedPropstat("Hidden.flac", status: 403)
+            + Self.failedResponse("Refused.flac", status: 403) + Self.failedResponse("Gone.flac", status: 404)
+        Wave5WebDAVURLProtocol.register(host: host) { req in
+            (req.url?.path ?? "").trimmingSuffix("/") == "/dav/Rock"
+                ? Self.multistatus(children) : Self.multistatus(Self.folder("/dav/"))
+        }
+        let source = makeMockWebDAVSource(host: host)
+        defer { Task { await source.disconnect() } }
+        try await source.connect()
 
-        let rockItems = try await source.listFiles(at: "/Rock")
-        XCTAssertEqual(rockItems.map(\.path), ["/Rock/50%50.flac"])
+        let items = try await source.listFiles(at: "/Rock")
+        XCTAssertEqual(Set(items.filter(\.isDirectory).map(\.path)), ["/Rock/Closed", "/Rock/Refused", "/Rock/Busy"])
+        XCTAssertEqual(Set(items.filter { !$0.isDirectory }.map(\.path)),
+                       ["/Rock/50%50.flac", "/Rock/Locked.flac", "/Rock/Hidden.flac"])
+        XCTAssertEqual(items.first { $0.path == "/Rock/50%50.flac" }?.size, 128)
+        XCTAssertEqual(items.first { $0.path == "/Rock/Locked.flac" }?.size, -1)
     }
 
     func testWebDAVPathPolicyPreservesLiteralPercentRawHashQuestionAndRequestDirectory() throws {
@@ -117,6 +108,8 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
             switch req.url?.path {
             case "/dav/html.flac": return (200, ["Content-Type": "application/octet-stream"], Data("<html>Login</html>".utf8))
             case "/dav/text.flac", "/d/text": return (200, ["Content-Type": "audio/flac"], Data("Unauthorized token expired".utf8))
+            // 认不出开头标识、类型也标错了的音频:内容不是文字,照样能放。
+            case "/dav/old.mod", "/d/unknown": return (200, ["Content-Type": "text/plain"], Data("harbour lights".utf8) + Data(count: 1_100))
             case "/dav/valid.flac", "/d/valid": return (200, ["Content-Type": "audio/flac"], Data("fLaC\u{00}\u{00}\u{00}\u{22}valid-stream".utf8))
             default: return (207, ["Content-Type": "application/xml"], Data(rootOK.utf8))
             }
@@ -140,6 +133,10 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
         XCTAssertTrue(try Data(contentsOf: validURL).starts(with: Data("fLaC".utf8)))
         let validSTRM = try await source.localOpenListSTRMURL(for: "/d/valid")
         XCTAssertTrue(try Data(contentsOf: validSTRM).starts(with: Data("fLaC".utf8)))
+        let unrecognised = try await source.localURL(for: "/old.mod")
+        XCTAssertEqual(try Data(contentsOf: unrecognised).count, 1_114)
+        let unrecognisedSTRM = try await source.localOpenListSTRMURL(for: "/d/unknown")
+        XCTAssertEqual(try Data(contentsOf: unrecognisedSTRM).count, 1_114)
     }
 
     // MARK: - WDV-P1-2, WDV-P1-3, WDV-P2-2: Same-origin presigned auth strip, idle timeout & gate
@@ -239,7 +236,8 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
         catch MetadataRangeReadError.suffixRangeUnsupported {}
     }
 
-    func testWebDAVMetadataRange200MemoizesRangeUnsupportedAndSkipsRepeatedRestreams() async throws {
+    /// 不认 Range 的服务器:16 MB 以内的补读照样给得出来(大封面、长标签都要读第二段);只有文件尾和更远的读取记下来不再问。
+    func testServerIgnoringRangeStillAnswersFurtherReadsAndIsAskedForTheFileEndOnce() async throws {
         let host = "meta200-\(UUID().uuidString.lowercased()).test"
         let rootOK = """
         <?xml version="1.0" encoding="utf-8"?>
@@ -247,7 +245,7 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
         <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>
         <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>
         """
-        let fullAudio = Data("fLaC".utf8) + Data(repeating: 0x33, count: 512)
+        let fullAudio = Data("fLaC".utf8) + Data((0..<512).map { UInt8(truncatingIfNeeded: $0) })
         nonisolated(unsafe) var getCount = 0
         Wave5WebDAVURLProtocol.register(host: host) { req in
             if req.httpMethod == "GET" {
@@ -264,15 +262,19 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
         XCTAssertEqual(head, fullAudio.prefix(32))
         XCTAssertEqual(getCount, 1)
 
-        do {
-            _ = try await source.fetchMetadataRange(path: "/a.flac", offset: 32, length: 64, intent: .bulkBounded)
-            XCTFail("Expansion offset > 0 on range-ignoring endpoint must stop immediately")
-        } catch MetadataRangeReadError.suffixRangeUnsupported {}
-        do {
-            _ = try await source.fetchMetadataRange(path: "/a.flac", offset: -32, length: 32, intent: .bulkBounded)
-            XCTFail("Suffix probe on range-ignoring endpoint must stop immediately")
-        } catch MetadataRangeReadError.suffixRangeUnsupported {}
-        XCTAssertEqual(getCount, 1, "Must not issue redundant GETs after first 200 OK")
+        let block = try await source.fetchMetadataRange(path: "/a.flac", offset: 32, length: 64, intent: .bulkBounded)
+        XCTAssertEqual(block, fullAudio.subdata(in: 32..<96))
+        XCTAssertEqual(getCount, 2)
+
+        for offset: Int64 in [-32, 64 * 1024 * 1024, -32] {
+            do {
+                _ = try await source.fetchMetadataRange(path: "/a.flac", offset: offset, length: 32, intent: .bulkBounded)
+                XCTFail("A server that ignores Range cannot answer a read at \(offset)")
+            } catch MetadataRangeReadError.suffixRangeUnsupported {}
+        }
+        XCTAssertEqual(getCount, 3, "Only the first read at the end of a file asks the server")
+        let later = try await source.fetchMetadataRange(path: "/a.flac", offset: 96, length: 16, intent: .bulkBounded)
+        XCTAssertEqual(later, fullAudio.subdata(in: 96..<112), "Knowing that must not stop the reads near the start")
     }
 
     // MARK: - WDV-P1-9, DEC-NEW-P1-6 & WDV-P2-5: Digest auth, 80->443 upgrade & SSL grace expiry
@@ -308,7 +310,7 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
                 return (401, ["WWW-Authenticate": "Digest realm=\"NAS\", nonce=\"nonce-1\", qop=\"auth\", algorithm=SHA-256"], Data())
             }
             if req.httpMethod == "GET" {
-                return (200, ["Content-Type": "audio/flac"], Data("fLaC-digest-authenticated-audio!".utf8))
+                return (200, ["Content-Type": "audio/flac"], Data("fLaC".utf8) + Data([0x00, 0x00, 0x00, 0x22]) + Data(repeating: 0x5A, count: 24))
             }
             return (207, ["Content-Type": "application/xml"], Data(rootOK.utf8))
         }
@@ -326,22 +328,72 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
         XCTAssertTrue(authHeaders.dropFirst().allSatisfy { $0.hasPrefix("Digest ") }, "Subsequent requests must omit Basic")
     }
 
+    /// 证书提示:一直没能显示出来的,到时限按不信任处理;已经在屏幕上的等人点,核对指纹花多久都行。
     @MainActor
-    func testSSLTrustStoreCertificatePromptGraceTimerFailsClosedWithoutHanging() async throws {
+    func testCertificatePromptOnlyExpiresWhileNobodyCanSeeIt() async throws {
         let store = SSLTrustStore.shared
+        let coordinator = AppAlertCoordinator.shared
         let previousOverride = SSLTrustStore.interactiveTrustPromptsOverrideForTesting
         let previousGrace = SSLTrustStore.certificatePromptGraceDuration
+        // 这里替界面接管提示,测试用的 App 窗口就不会真把它弹出来。
+        let presenter = UUID()
+        coordinator.registerTransportPresenter(presenter)
         SSLTrustStore.interactiveTrustPromptsOverrideForTesting = true
-        SSLTrustStore.certificatePromptGraceDuration = 0.05
+        SSLTrustStore.certificatePromptGraceDuration = 0.2
         defer {
             SSLTrustStore.interactiveTrustPromptsOverrideForTesting = previousOverride
             SSLTrustStore.certificatePromptGraceDuration = previousGrace
+            coordinator.unregisterTransportPresenter(presenter)
         }
 
-        let domain = "https://headless-\(UUID().uuidString.lowercased()).local:8443"
-        let approved = await store.requestTrustForChangedCertificate(domain: domain, certificateInfo: nil)
-        XCTAssertFalse(approved)
+        let hidden = "https://hidden-\(UUID().uuidString.lowercased()).local:8443"
+        let refused = await store.requestTrustForChangedCertificate(domain: hidden, certificateInfo: nil)
+        XCTAssertFalse(refused)
         XCTAssertFalse(store.isAwaitingTransportDecision)
+
+        // 上一个提示收起来以后要隔一小会儿才轮到下一个。
+        try await Task.sleep(for: .milliseconds(500))
+        let domain = "https://visible-\(UUID().uuidString.lowercased()).local:8443"
+        defer { store.untrust(domain: domain) }
+        let decision = Task { await store.requestTrustForChangedCertificate(domain: domain, certificateInfo: nil) }
+        var promptID: UUID?
+        for _ in 0..<200 where promptID == nil {
+            if case .transport(let id) = coordinator.activeRequest, store.transportPrompt(id: id) != nil { promptID = id }
+            else { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        let shown = try XCTUnwrap(promptID)
+        store.transportPromptDidAppear(id: shown)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(store.isAwaitingTransportDecision, "A prompt someone is reading must not answer itself")
+        store.resolveTransportPrompt(id: shown, approved: true)
+        let approved = await decision.value
+        XCTAssertTrue(approved)
+    }
+
+    private static func multistatus(_ responses: String) -> (Int, [String: String], Data) {
+        (207, ["Content-Type": "application/xml"],
+         Data("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">\(responses)</D:multistatus>".utf8))
+    }
+
+    private static func folder(_ href: String) -> String {
+        "<D:response><D:href>\(href)</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>"
+            + "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+    }
+
+    private static func file(_ href: String, length: Int) -> String {
+        "<D:response><D:href>\(href)</D:href><D:propstat><D:prop><D:getcontentlength>\(length)</D:getcontentlength></D:prop>"
+            + "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
+    }
+
+    /// 服务器知道这一项,属性却全没读出来。
+    private static func failedPropstat(_ href: String, status: Int) -> String {
+        "<D:response><D:href>\(href)</D:href><D:propstat><D:prop><D:resourcetype/></D:prop>"
+            + "<D:status>HTTP/1.1 \(status) Failed</D:status></D:propstat></D:response>"
+    }
+
+    /// 整项失败,没有属性。
+    private static func failedResponse(_ href: String, status: Int) -> String {
+        "<D:response><D:href>\(href)</D:href><D:status>HTTP/1.1 \(status) Failed</D:status></D:response>"
     }
 
     private func makeMockWebDAVSource(host: String, username: String = "user", password: String = "pass") -> WebDAVSource {
@@ -355,6 +407,10 @@ final class WebDAVRedirectAndRangeSafetyTests: XCTestCase {
             }
         )
     }
+}
+
+private extension String {
+    func trimmingSuffix(_ suffix: String) -> String { hasSuffix(suffix) ? String(dropLast(suffix.count)) : self }
 }
 
 private final class Wave5WebDAVURLProtocol: URLProtocol, @unchecked Sendable {

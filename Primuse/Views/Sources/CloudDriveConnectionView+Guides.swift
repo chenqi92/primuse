@@ -554,6 +554,18 @@ extension CloudDriveConnectionView {
         return (outside: result.outside as Int?, total: result.total as Int?)
     }
 
+    /// 授权没走完:写明原因,停在能重试的页面。只有弹框关掉、这次授权自己被取消了才不用写;别处重建连接时也会让正在做的请求
+    /// 抛出取消错误,这时弹框还开着,不能什么都不做、留着它一直转圈。
+    func showAuthorizationFailure(_ error: any Error) {
+        guard !Task.isCancelled else { return }
+        if case OAuthError.userCancelled = error {
+            pmWithAnimation(.pageSwitch) { step = .readyToAuth }
+        } else {
+            errorMessage = (error as? CloudDriveError).map(credentialMessage) ?? error.localizedDescription
+            pmWithAnimation(.pageSwitch) { step = .failed }
+        }
+    }
+
     func credentialMessage(for error: CloudDriveError) -> String {
         switch error {
         case .credentialTemporarilyUnavailable:

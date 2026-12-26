@@ -660,13 +660,9 @@ struct CloudDriveConnectionView: View {
                     // No credentials at all — need manual setup
                     pmWithAnimation(.pageSwitch) { step = .needsSetup }
                 }
-            } catch let error as CloudDriveError {
-                errorMessage = credentialMessage(for: error)
-                pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch where !OperationCancellationPolicy.isCancellation(error) {
-                errorMessage = error.localizedDescription
-                pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch {}
+            } catch {
+                showAuthorizationFailure(error)
+            }
         }
     }
 
@@ -807,13 +803,9 @@ struct CloudDriveConnectionView: View {
                 await linkMountToCloudAccount()
                 directAccessToken = ""
                 try await finishAuthorization()
-            } catch let error as CloudDriveError {
-                errorMessage = credentialMessage(for: error)
-                pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch where !OperationCancellationPolicy.isCancellation(error) {
-                errorMessage = error.localizedDescription
-                pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch {}
+            } catch {
+                showAuthorizationFailure(error)
+            }
         }
     }
 
@@ -891,20 +883,9 @@ struct CloudDriveConnectionView: View {
                 await linkMountToCloudAccount()
 
                 try await finishAuthorization()
-            } catch let error as OAuthError {
-                if case .userCancelled = error {
-                    pmWithAnimation(.pageSwitch) { step = .readyToAuth }
-                } else {
-                    errorMessage = error.localizedDescription
-                    pmWithAnimation(.pageSwitch) { step = .failed }
-                }
-            } catch let error as CloudDriveError {
-                errorMessage = credentialMessage(for: error)
-                pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch where !OperationCancellationPolicy.isCancellation(error) {
-                errorMessage = error.localizedDescription
-                pmWithAnimation(.pageSwitch) { step = .failed }
-            } catch {}
+            } catch {
+                showAuthorizationFailure(error)
+            }
         }
     }
 
@@ -990,17 +971,11 @@ struct CloudDriveConnectionView: View {
     }
 
     func showGoogleDriveAuthorizationError(_ error: Error) {
-        if case OAuthError.userCancelled = error {
-            pmWithAnimation(.pageSwitch) { step = .readyToAuth }
-        } else if case OAuthError.noFilesChosen = error {
+        if case OAuthError.noFilesChosen = error {
             errorMessage = error.localizedDescription
             pmWithAnimation(.pageSwitch) { step = .readyToAuth }
-        } else if let error = error as? CloudDriveError {
-            errorMessage = credentialMessage(for: error)
-            pmWithAnimation(.pageSwitch) { step = .failed }
-        } else if !OperationCancellationPolicy.isCancellation(error) {
-            errorMessage = error.localizedDescription
-            pmWithAnimation(.pageSwitch) { step = .failed }
+        } else {
+            showAuthorizationFailure(error)
         }
     }
 

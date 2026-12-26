@@ -300,23 +300,6 @@ final class CloudDriveOAuthAndSSLTrustTests: XCTestCase {
         XCTAssertNil(host.attachedSheet)
     }
 
-    // MARK: - SourceMetadataStatusView inline footer policy
-
-    func testSourceMetadataStatusViewDefaultsInlineShowsModalFooterFalse() {
-        let publicWebDAV = MusicSource(
-            id: "pub-webdav",
-            name: "Public WebDAV",
-            type: .webdav,
-            host: "music.example.com",
-            port: 8080,
-            useSsl: false
-        )
-        let inlineMetadata = SourceMetadataStatusView(source: publicWebDAV)
-        XCTAssertFalse(inlineMetadata.showsModalFooter)
-        let modalMetadata = SourceMetadataStatusView(source: publicWebDAV, showsModalFooter: true)
-        XCTAssertTrue(modalMetadata.showsModalFooter)
-    }
-
     // MARK: - SendToTVSheet source creation policy alignment
 
     func testSendToTVSheetCommitsPreflightAndLocalSourcesDurably() throws {

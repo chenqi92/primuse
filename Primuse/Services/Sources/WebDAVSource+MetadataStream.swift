@@ -20,11 +20,14 @@ extension WebDAVSource {
             )
         }
 
+        // 离开头超过 16 MB 的读取(几 GB 的 mdat 之后的 moov 等):服务器不认 Range 回 200 时,得先流过整段前缀才拿得到
+        // 这几个字节;端点已知不认 Range 就不再发请求。16 MB 以内的补读(ID3、FLAC 块、开头的 moov)照旧从响应开头切:
+        // 标签和封面常常要读第二段,拒掉的话这种服务器上的歌就读不到标签。
         let consumesPrefix = WholeResourceMetadataRangePolicy.consumesWholeResponsePrefix(
             requestedOffset: offset,
             requestedLength: length
         )
-        if !consumesPrefix || offset > 0 {
+        if !consumesPrefix {
             if intent == .explicitSingleFileCompleteFallback,
                let cachedURL = cachedCompleteMetadataFallbackURL(for: path) {
                 return try boundedMetadataSlice(cachedURL, offset: offset, length: length)
@@ -81,11 +84,12 @@ extension WebDAVSource {
             }
             return try boundedMetadataSlice(temporaryURL, offset: 0, length: length)
         case 200:
-            rememberUnsupportedMetadataSuffixRange(
-                requestedURL: request.url,
-                responseURL: response.url
-            )
             guard consumesPrefix else {
+                // 前缀限额是 0, 响应体没读。读开头时回 200 不算数:要的那段已经是整个文件时,有的服务器也这么答。
+                rememberUnsupportedMetadataSuffixRange(
+                    requestedURL: request.url,
+                    responseURL: response.url
+                )
                 return try await farMetadataRangeWithoutRangeSupport(
                     request: request,
                     mediaPath: path,
@@ -112,47 +116,18 @@ extension WebDAVSource {
         }
     }
 
-    func validateDownloadedMediaPayload(
-        at fileURL: URL,
-        response http: HTTPURLResponse,
-        path: String,
-        isOpenListSTRM: Bool = false
-    ) throws {
+    /// 整个下载回来的不是音乐、而是一段文字(登录页、JSON 错误、「token 过期」)时报错,不存进缓存。
+    /// 只看内容:认不出开头标识的音频(`.dtshd`、老的 `.mod`、前面有一大段杂音的 mp3)照样能放,服务器把音频标成 `text/plain` 也不要紧。
+    func validateDownloadedMediaPayload(at fileURL: URL, path: String, isOpenListSTRM: Bool = false) throws {
         let fileExtension = (path as NSString).pathExtension.lowercased()
-        let isAudio = PrimuseConstants.supportedAudioExtensions.contains(fileExtension)
-        let isVideo = PrimuseConstants.supportedMusicVideoExtensions.contains(fileExtension)
-        guard isOpenListSTRM || isAudio || isVideo else { return }
-
-        let bodyLength = try temporaryResponseBodyLength(at: fileURL)
-        guard bodyLength > 0 else {
+        guard isOpenListSTRM
+                || PrimuseConstants.supportedAudioExtensions.contains(fileExtension)
+                || PrimuseConstants.supportedMusicVideoExtensions.contains(fileExtension) else { return }
+        guard try temporaryResponseBodyLength(at: fileURL) > 0 else {
             throw SourceError.connectionFailed("WebDAV returned an empty media response")
         }
-        let sniffLength = min(bodyLength, 64 * 1024)
-        let prefix = try boundedMetadataSlice(fileURL, offset: 0, length: sniffLength)
-
-        if httpMediaResponseLooksLikeErrorBody(http, data: prefix) {
+        if leadingPlainText(of: try boundedMetadataSlice(fileURL, offset: 0, length: 1024)) != nil {
             throw SourceError.connectionFailed("WebDAV returned a non-media response")
-        }
-
-        let requiresAudioSignature = (isOpenListSTRM && !isVideo)
-            || (isAudio && fileExtension != "iso" && fileExtension != "av3a")
-        guard requiresAudioSignature else { return }
-
-        var signature = AudioFileSignaturePolicy.inspect(prefix)
-        if signature == .unknown,
-           let id3ByteCount = EmbeddedTagMetadataParser.id3TagByteCount(in: prefix),
-           id3ByteCount >= prefix.count,
-           Int64(id3ByteCount) < bodyLength {
-            let postID3Length = min(bodyLength - Int64(id3ByteCount), 64 * 1024)
-            let postID3 = try boundedMetadataSlice(
-                fileURL,
-                offset: Int64(id3ByteCount),
-                length: postID3Length
-            )
-            signature = AudioFileSignaturePolicy.inspect(postID3)
-        }
-        guard signature != .unknown else {
-            throw SourceError.connectionFailed("WebDAV returned an unrecognized audio payload")
         }
     }
 

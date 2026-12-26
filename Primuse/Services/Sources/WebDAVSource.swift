@@ -401,7 +401,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                     "WebDAV download failed: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"
                 )
             }
-            try validateDownloadedMediaPayload(at: downloadedURL, response: http, path: path)
+            try validateDownloadedMediaPayload(at: downloadedURL, path: path)
             try FileManager.default.moveItem(at: downloadedURL, to: tempPath)
             if FileManager.default.fileExists(atPath: localPath.path) {
                 try? FileManager.default.removeItem(at: tempPath)
@@ -1436,44 +1436,17 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
         try Task.checkCancellation()
         guard connectionGeneration == generation else { throw CancellationError() }
         directoryCredentialsAccepted = generation
-        let parseResult = try WebDAVMultistatusParser.parseResult(data)
         guard let currentSourcePath = RemotePathScopePolicy(rootPath: "/")
             .resolvedPath(forStoredPath: path) else {
             throw SourceError.connectionFailed("Invalid WebDAV directory path")
         }
 
-        for failed in parseResult.failedEntries {
-            guard let failedPath = sourcePath(
-                forWebDAVHref: failed.href, baseURL: baseURL, requestURL: directoryURL
-            ) else { continue }
-            if failedPath == currentSourcePath {
-                throw SourceError.connectionFailed("WebDAV directory propstat failed")
-            }
-            let inCurrentScope = currentSourcePath == "/"
-                ? failedPath.hasPrefix("/")
-                : failedPath.hasPrefix(currentSourcePath + "/")
-            if inCurrentScope, failed.isNonAuthoritativeDirectoryFailure {
-                throw SourceError.connectionFailed("WebDAV directory listing had non-authoritative child failure")
-            }
+        let entries = try WebDAVMultistatusParser.parse(data).listedEntries(in: path) { href in
+            sourcePath(forWebDAVHref: href, baseURL: baseURL, requestURL: directoryURL) == currentSourcePath
         }
-
-        let resolvedEntries = parseResult.entries.compactMap { entry -> (WebDAVMultistatusEntry, String)? in
-            guard let sourcePath = sourcePath(
-                forWebDAVHref: entry.href, baseURL: baseURL, requestURL: directoryURL
-            ) else {
-                return nil
-            }
-            return (entry, sourcePath)
-        }
-        guard resolvedEntries.contains(where: { $0.1 == currentSourcePath }) else {
-            throw SourceError.connectionFailed(
-                "WebDAV directory response did not describe the requested resource"
-            )
-        }
-
-        let items = resolvedEntries.compactMap { resolved -> RemoteFileItem? in
-            let (entry, sourcePath) = resolved
-            guard sourcePath != currentSourcePath,
+        let items = entries.compactMap { entry -> RemoteFileItem? in
+            guard let sourcePath = sourcePath(forWebDAVHref: entry.href, baseURL: baseURL, requestURL: directoryURL),
+                  sourcePath != currentSourcePath,
                   WebDAVDirectoryVisibilityPolicy.includes(path: sourcePath, isDirectory: entry.isDirectory)
             else { return nil }
             let fallbackName = (sourcePath as NSString).lastPathComponent
@@ -1627,13 +1600,11 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
             .resolvedPath(forStoredPath: path) else {
             throw EmbeddedMetadataWritebackSourceError.invalidResponse
         }
-        let parseResult = try WebDAVMultistatusParser.parseResult(data)
+        let parseResult = try WebDAVMultistatusParser.parse(data)
         if let failed = parseResult.failedEntries.first(where: {
             sourcePath(forWebDAVHref: $0.href, baseURL: baseURL, requestURL: resourceURL) == target
         }) {
-            if !failed.statusCodes.isEmpty, failed.statusCodes.allSatisfy({ $0 == 404 || $0 == 410 }) {
-                return nil
-            }
+            if failed.isGone { return nil }
             if failed.statusCodes.contains(401) || failed.statusCodes.contains(403) {
                 throw SourceError.authenticationFailed
             }
@@ -1792,7 +1763,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
     /// 拿它做校验只会把整页条目连同目录自身那条一起丢掉。越界与 `..` 由
     /// `WebDAVPathPolicy` 按路径拦。
     private func sourcePath(forWebDAVHref href: String, baseURL: URL, requestURL: URL? = nil) -> String? {
-        WebDAVPathPolicy(basePath: basePath ?? baseURL.path)
+        WebDAVPathPolicy(basePath: baseURL.path)
             .sourcePath(forHref: href, baseURL: baseURL, requestURL: requestURL ?? baseURL)
     }
 
@@ -1894,12 +1865,7 @@ actor WebDAVSource: MusicSourceConnector, OpenListSTRMResolvingConnector, PathFi
                     "OpenList STRM download failed: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)"
                 )
             }
-            try validateDownloadedMediaPayload(
-                at: downloadedURL,
-                response: http,
-                path: remoteURL.path.isEmpty ? reference : remoteURL.path,
-                isOpenListSTRM: true
-            )
+            try validateDownloadedMediaPayload(at: downloadedURL, path: remoteURL.path, isOpenListSTRM: true)
             try FileManager.default.moveItem(at: downloadedURL, to: temporaryTarget)
             if FileManager.default.fileExists(atPath: localURL.path) {
                 try? FileManager.default.removeItem(at: temporaryTarget)

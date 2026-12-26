@@ -1263,7 +1263,7 @@ private struct TransportTrustAlertsModifier: ViewModifier {
         ) { id, approved in
             store.resolveTransportPrompt(id: id, approved: approved)
         }
-        guard !presented else { return }
+        guard !presented else { return store.transportPromptDidAppear(id: prompt.id) }
         // 顶层控制器正在转场或窗口尚未就绪: 稍后重试, 期间 SwiftUI 弹窗作为兜底。
         iosRetryTask = Task { @MainActor in
             do {
@@ -1305,7 +1305,7 @@ private struct TransportTrustAlertsModifier: ViewModifier {
             prompt, title: texts.title, message: texts.message,
             confirmTitle: texts.confirm, cancelTitle: texts.cancel
         ) { id, approved in store.resolveTransportPrompt(id: id, approved: approved) }
-        guard !presented else { return }
+        guard !presented else { return store.transportPromptDidAppear(id: prompt.id) }
         macRetryTask = Task { @MainActor in
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             synchronizePrompt()

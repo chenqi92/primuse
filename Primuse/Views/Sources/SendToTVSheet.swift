@@ -31,8 +31,9 @@ struct SendToTVSheet: View {
     @State private var selection = LANTransferSelection()
     /// 曲库超出整库发送的上限、只发了音乐源时的曲库歌曲数;Apple TV 会自己扫描音乐源。
     @State private var sourcesOnlySongCount: Int?
-    @State private var sendTask: Task<Void, Never>?
     @State private var autoDismissTask: Task<Void, Never>?
+    /// 弹框已经关了,发送还在继续。发完就不用再去关它:这时打开着的可能是下一次的弹框。
+    @State private var isClosed = false
 
     /// 局域网直传不依赖 iCloud;仅旧的 iCloud 上传模式才需要开关开启。
     private var blocked: Bool { lanTarget == nil && !iCloudSyncEnabled }
@@ -59,18 +60,17 @@ struct SendToTVSheet: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("done") { dismiss() }
-                                .disabled(sending)
                         }
                     }
             }
             #endif
         }
+        // 发送中不会被随手划掉,「完成」照样能点;关掉以后接着发完,大曲库要发很久。
         .interactiveDismissDisabled(sending)
+        .onAppear { isClosed = false }
         .onDisappear {
-            sendTask?.cancel()
-            sendTask = nil
+            isClosed = true
             autoDismissTask?.cancel()
-            autoDismissTask = nil
         }
     }
 
@@ -390,7 +390,6 @@ struct SendToTVSheet: View {
     private var macHeader: some View {
         MacSheetHeader(Text("send_to_tv_title"), systemImage: "appletv") {
             MacSheetCloseButton { dismiss() }
-                .disabled(sending)
                 .accessibilityIdentifier("sendToTVDone")
         }
     }
@@ -398,7 +397,6 @@ struct SendToTVSheet: View {
 
     private func send() {
         guard canSend else { return }
-        sendTask?.cancel()
         autoDismissTask?.cancel()
         sending = true
         result = nil
@@ -413,15 +411,13 @@ struct SendToTVSheet: View {
         let needsSnapshot = lanTarget.map { chosenSelection.requiresLibrarySnapshot(for: $0) } ?? true
         failedStage = nil
         transferProgress = nil
-        sendTask = Task {
-            defer { sendTask = nil }
+        Task {
             if needsSnapshot {
                 // 等待原子落盘完成，避免首次安装/重装后的发送读取不到快照。
                 switch await musicLibrary.persistNowAndWait() {
                 case .success:
                     break
                 case .failure(let persistenceFailure):
-                    guard !Task.isCancelled else { return }
                     sending = false
                     result = false
                     failure = persistenceFailure
@@ -429,11 +425,8 @@ struct SendToTVSheet: View {
                     return
                 }
             }
-            guard !Task.isCancelled else { return }
             guard let target = lanTarget else {
-                let outcome = await LibrarySnapshotSync.shared.uploadNowResult()
-                guard !Task.isCancelled else { return }
-                finish(outcome, failedAt: nil)
+                finish(await LibrarySnapshotSync.shared.uploadNowResult(), failedAt: nil)
                 return
             }
             let (updates, continuation) = AsyncStream.makeStream(
@@ -443,7 +436,6 @@ struct SendToTVSheet: View {
             let observer = Task {
                 for await update in updates { transferProgress = update }
             }
-            defer { observer.cancel() }
             if target.supportsStagedTransfer {
                 let outcome = await LibrarySnapshotSync.shared.sendToTVOverLANStaged(
                     target,
@@ -452,7 +444,6 @@ struct SendToTVSheet: View {
                 ) { continuation.yield($0) }
                 continuation.finish()
                 await observer.value
-                guard !Task.isCancelled else { return }
                 switch outcome {
                 case .success(.sent):
                     finish(.success(()), failedAt: nil)
@@ -471,7 +462,6 @@ struct SendToTVSheet: View {
                 }
                 continuation.finish()
                 await observer.value
-                guard !Task.isCancelled else { return }
                 finish(outcome, failedAt: .library)
             }
         }
@@ -484,7 +474,7 @@ struct SendToTVSheet: View {
         case .success:
             result = true
             // 只发了音乐源时留着说明,让用户看清曲库没有发送、Apple TV 在自己扫描。
-            guard sourcesOnlySongCount == nil else { return }
+            guard sourcesOnlySongCount == nil, !isClosed else { return }
             autoDismissTask = Task {
                 try? await Task.sleep(for: .seconds(1.2))
                 guard !Task.isCancelled else { return }

@@ -6,6 +6,7 @@ import UIKit
 
 extension SSLTrustStore {
     static var insecureHTTPPromptGraceDuration: TimeInterval = InsecureHTTPPromptGracePolicy.defaultGraceDuration
+    /// 证书提示这么久都没能显示出来(没有窗口、别的弹窗一直占着)就当作不信任,免得连接一直挂着。
     static var certificatePromptGraceDuration: TimeInterval = 60
     #if DEBUG
     static var interactiveTrustPromptsOverrideForTesting: Bool?
@@ -14,6 +15,12 @@ extension SSLTrustStore {
     func cancelCertificatePromptGraceTimer() {
         certificateGraceTask?.cancel()
         certificateGraceTask = nil
+    }
+
+    /// 提示已经在屏幕上:从这时起等到有人点为止。核对证书指纹可能要好几分钟,不能替他拒绝。
+    func transportPromptDidAppear(id: UUID) {
+        guard pendingTrustRequest?.id == id else { return }
+        cancelCertificatePromptGraceTimer()
     }
 
     func scheduleCertificatePromptGraceExpiry(
@@ -33,7 +40,7 @@ extension SSLTrustStore {
                   active.id == requestID else {
                 return
             }
-            plog("🔐 Certificate trust prompt timed out domain=\(active.domain); failing closed")
+            plog("🔐 Certificate trust prompt could not be shown in time domain=\(active.domain); failing closed")
             self.certificateGraceTask = nil
             self.resolveTrustRequest(approved: false)
         }

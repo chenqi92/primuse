@@ -117,7 +117,7 @@ struct MacSourcesView: View {
         }
         .sheet(item: $inspectingMetadataSource) { source in
             NavigationStack {
-                SourceMetadataStatusView(source: source).sourceMetadataStatusPage(sourceID: source.id) // 待补列表从目录算,答不了时那一次占用(U12)
+                SourceMetadataStatusView(source: source, showsModalFooter: true).sourceMetadataStatusPage(sourceID: source.id) // 待补列表从目录算,答不了时那一次占用(U12)
             }
             .frame(minWidth: 720, idealWidth: 820, minHeight: 560, idealHeight: 680)
         }

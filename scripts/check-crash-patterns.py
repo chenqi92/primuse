@@ -1557,6 +1557,36 @@ def cloud_record_invented_after_failed_read(lines):
         yield line_of(text, match.start())
 
 
+@rule("unrecognised-file-start-rejected",
+      "认不出文件开头的标识就当成坏文件报错:`.dtshd`、`.669`、老的 `.mod`、前面有一大段杂音的 mp3 都认不出来,却能放。"
+      "要挡的是登录页、错误文字,看开头是不是一段文字(`leadingPlainText`)",
+      "#709:从 WebDAV 整个下载时,认不出标识的歌都会报错、放不了,合并时读代码查出",
+      paths=product_code, hints=("ignature",))
+def unrecognised_file_start_rejected(lines):
+    text = code_text(lines)
+    for match in re.finditer(r"\bguard\b([^{}]*)\belse\s*\{|\bif\b([^{}]*)\{", text):
+        unknown = r"!=\s*\.unknown\b" if match.group(1) is not None else r"==\s*\.unknown\b"
+        condition = match.group(1) if match.group(1) is not None else match.group(2)
+        if not re.search(r"(?:\w*[sS]ignature|AudioFileSignaturePolicy\.inspect\([^()]*\))\s*" + unknown, condition):
+            continue
+        body = text[match.end():closing(lines, match.end() - 1)]
+        if re.match(r"\s*(?:plog\([^\n]*\)\s*)?throw\b", body):
+            yield line_of(text, match.start())
+
+
+@rule("cancelled-request-says-nothing",
+      "取消错误一概不管(`catch where !…isCancellation(error)` 之后跟一个空的 `catch {}`):连接在别处重建时,正在做的请求也会抛出取消错误,"
+      "这时界面还开着,就一直转圈。看自己这个任务是不是被取消了(`Task.isCancelled`),不是就照样停下来写明原因",
+      "#709:网盘授权页改成取消错误不处理以后,登录中途连接被重建就停在转圈上,合并时读代码查出",
+      paths=product_code, hints=("isCancellation(",))
+def cancelled_request_says_nothing(lines):
+    text = code_text(lines)
+    for match in re.finditer(r"\bcatch\s+where\s+!\s*(?:OperationCancellationPolicy\.)?isCancellation\([^()]*\)\s*\{", text):
+        after = closing(lines, match.end() - 1) + 1
+        if re.compile(r"\s*catch\s*\{\s*\}").match(text, after):
+            yield line_of(text, match.start())
+
+
 CLOUD_KVS_BUDGETS = "PrimuseKit/Sources/PrimuseKit/Settings/CloudKVSBudgetPolicy.swift"
 
 
@@ -3148,6 +3178,13 @@ SELF_TEST = [
     ("cloud-record-invented-after-failed-read", "do {\n    return .success(try await database.fetchUploadRecord(recordID))\n} catch let error as CKError where error.code == .unknownItem {\n    return .success(CKRecord(recordType: recordType, recordID: recordID))\n} catch {\n    return .failure(.cloudUploadFailed)\n}", False),
     ("cloud-record-invented-after-failed-read", "do {\n    record = try await database.record(for: recordID)\n} catch {\n    guard (error as? CKError)?.code == .unknownItem else { return false }\n    record = CKRecord(recordType: recordType, recordID: recordID)\n}", False),
     ("cloud-record-invented-after-failed-read", "let data = try? Data(contentsOf: url)\nlet record = cachedRecord(for: recordID)\n    ?? CKRecord(recordType: recordType, recordID: recordID)", False),
+    ("unrecognised-file-start-rejected", "guard signature != .unknown else {\n    throw SourceError.connectionFailed(\"unrecognized audio payload\")\n}", True),
+    ("unrecognised-file-start-rejected", "if AudioFileSignaturePolicy.inspect(prefix) == .unknown { throw DownloadError.notAudio }", True),
+    ("unrecognised-file-start-rejected", "if leadingPlainText(of: prefix) != nil {\n    throw SourceError.connectionFailed(\"non-media response\")\n}", False),
+    ("unrecognised-file-start-rejected", "if signature == .unknown, let count = id3TagByteCount(in: prefix) {\n    signature = AudioFileSignaturePolicy.inspect(rest)\n}", False),
+    ("cancelled-request-says-nothing", "do { try await connect() } catch where !OperationCancellationPolicy.isCancellation(error) {\n    step = .failed\n} catch {}", True),
+    ("cancelled-request-says-nothing", "do { try await connect() } catch {\n    guard !Task.isCancelled else { return }\n    step = .failed\n}", False),
+    ("cancelled-request-says-nothing", "do { try await connect() } catch where !OperationCancellationPolicy.isCancellation(error) {\n    step = .failed\n} catch {\n    step = .ready\n}", False),
     ("cloud-kvs-budget-not-counted", "public enum HarbourSyncPolicy {\n    public static let uploadByteBudget = 96 * 1024\n}", True),
     ("cloud-kvs-budget-not-counted", "extension HarbourStore {\n    public struct SyncDocument: Codable {\n        public static let byteBudget = 96 * 1024\n    }\n}", False),
     ("cloud-kvs-budget-not-counted", "public enum SpokenWordSyncPolicy {\n    /// 传上去的那份最大多少。\n    public static let uploadByteBudget = 168 * 1024\n}", False),

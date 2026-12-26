@@ -457,7 +457,7 @@ struct SourceOverviewPage: View {
         .pmToastHost(toasts)
         // 元数据状态页的待补列表:模型不在内存里时从目录算,答不了的那一次才占用(U12;U10 是整页占用)。
         .navigationDestination(isPresented: $showsMetadata) {
-            SourceMetadataStatusView(source: source).sourceMetadataStatusPage(sourceID: source.id)
+            SourceMetadataStatusView(source: source, showsModalFooter: false).sourceMetadataStatusPage(sourceID: source.id)
         }
         .navigationDestination(isPresented: $showsLocalRemovals) { SourceLocalRemovalsView(source: source) }
         .navigationDestination(isPresented: $showsUsers) {

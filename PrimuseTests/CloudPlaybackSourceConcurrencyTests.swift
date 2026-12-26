@@ -4288,7 +4288,7 @@ private final class WebDAVLifecycleHTTPServer: @unchecked Sendable {
         let authorization: String?
     }
 
-    static let audio = Data("fLaC-webdav-lifecycle-fixture".utf8)
+    static let audio = Data("fLaC\0\0\0\"webdav-lifecycle-fixture".utf8)
     private let listener: NWListener
     private let queue = DispatchQueue(label: "WebDAVLifecycleHTTPServer")
     private let lock = NSLock()

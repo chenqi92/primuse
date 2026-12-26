@@ -260,7 +260,7 @@ struct SourceFolderPage: View {
         .navigationDestination(item: $openedFolder) { child in
             SourceFolderPage(source: current, location: child, model: model, actions: actions)
         }
-        .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: current).sourceMetadataStatusPage(sourceID: current.id) }
+        .navigationDestination(isPresented: $showsMetadata) { SourceMetadataStatusView(source: current, showsModalFooter: false).sourceMetadataStatusPage(sourceID: current.id) }
         .navigationDestination(isPresented: $showsLocalRemovals) { SourceLocalRemovalsView(source: current) }
         .sheet(isPresented: $showsHiddenPlaylists) { SourceHiddenPlaylistsView(source: current) }
         .sheet(item: $openedFile) { selection in

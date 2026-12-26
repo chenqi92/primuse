@@ -99,8 +99,8 @@ struct SourceMetadataStatusView: View {
     #endif
 
     let source: MusicSource
-    /// Inline navigation pushes omit the standalone modal footer so Return stays inside the search field.
-    var showsModalFooter = false
+    /// Mac 上单独弹出来时底部要有「完成」,不然关不掉;在导航里打开的不要,免得回车落到它上面而不是搜索框里。没有默认值:每个入口都得写明。
+    let showsModalFooter: Bool
 
     @State private var sourceItems: [MetadataBackfillStatusDisplayItem] = []
     @State private var projectedItems: [MetadataBackfillStatusDisplayItem] = []

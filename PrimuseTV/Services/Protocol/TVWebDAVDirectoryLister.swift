@@ -77,15 +77,12 @@ actor TVWebDAVDirectoryLister: TVDirectoryLister {
         let data = try await admittedDirectoryData(for: request, path: path)
         try Task.checkCancellation()
         let policy = WebDAVPathPolicy(basePath: baseURL.path)
-        let entries = try WebDAVMultistatusParser.parse(data).compactMap { entry -> (WebDAVMultistatusEntry, String)? in
-            guard let path = policy.sourcePath(forHref: entry.href, baseURL: baseURL) else { return nil }
-            return (entry, path)
+        let entries = try WebDAVMultistatusParser.parse(data).listedEntries(in: path) { href in
+            policy.sourcePath(forHref: href, baseURL: baseURL, requestURL: url) == relative
         }
-        guard entries.contains(where: { $0.1 == relative }) else {
-            throw SourceError.connectionFailed("WebDAV directory response did not describe the requested resource")
-        }
-        return entries.compactMap { entry, path -> TVDirEntry? in
-            guard path != relative else { return nil }
+        return entries.compactMap { entry -> TVDirEntry? in
+            guard let path = policy.sourcePath(forHref: entry.href, baseURL: baseURL, requestURL: url),
+                  path != relative else { return nil }
             let fallback = (path as NSString).lastPathComponent
             let name = entry.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedName = name?.isEmpty == false ? name! : fallback

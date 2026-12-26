@@ -9,22 +9,56 @@ struct WebDAVMultistatusEntry: Sendable {
     let isDirectory: Bool
 }
 
+/// 服务器提到了这一项,却没给出它的属性。
 struct WebDAVMultistatusFailedEntry: Sendable {
     let href: String
     let statusCodes: [Int]
+    /// 整项都被拒绝(没有权限),不是某些属性读不出来。
+    let isRefused: Bool
 
-    var isNonAuthoritativeDirectoryFailure: Bool {
-        guard !statusCodes.isEmpty else { return true }
-        return statusCodes.contains { code in
-            code == 401 || code == 403 || code == 408 || code == 423 || code == 429
-                || (500...599).contains(code)
-        }
-    }
+    /// 服务器说没有这一项。别的状态(没有权限、上了锁、一时出错)都说明它还在,只是这一次没读出来。
+    var isGone: Bool { statusCodes.allSatisfy(Self.saysGone) }
+
+    /// 说明原因的那个状态码:别的属性「没有」不算原因。
+    fileprivate var reason: Int? { statusCodes.first { !Self.saysGone($0) } ?? statusCodes.first }
+
+    private static func saysGone(_ code: Int) -> Bool { code == 404 || code == 410 }
 }
 
 struct WebDAVMultistatusParseResult: Sendable {
     let entries: [WebDAVMultistatusEntry]
     let failedEntries: [WebDAVMultistatusFailedEntry]
+
+    /// 列 `path` 这个文件夹得到的条目,含它自己那一条。
+    ///
+    /// 它自己那一条没读出来就报错,和整个请求回同一个状态码时一样;当成空文件夹的话,里面的歌会全被当成删掉了。
+    /// 里面某一项没读出来不让整个文件夹算没列到:有的服务器上一直有不让读的子文件夹,那样永远扫不完。这样的子文件夹
+    /// (地址以 `/` 结尾)照样列出来,扫描接着单独列它,真不让读就跳过它、里面的歌留着;文件当成大小未知,整项被拒绝的不列。
+    func listedEntries(in path: String, isDirectory: (_ href: String) -> Bool) throws -> [WebDAVMultistatusEntry] {
+        guard entries.contains(where: { isDirectory($0.href) }) else {
+            throw Self.failure(ofDirectory: path, reason: failedEntries.first { isDirectory($0.href) }?.reason)
+        }
+        return entries + failedEntries.compactMap { failed in
+            let isFolder = failed.href.hasSuffix("/")
+            guard !failed.isGone, isFolder || !failed.isRefused else { return nil }
+            return WebDAVMultistatusEntry(href: failed.href, displayName: nil, contentLength: nil,
+                                          lastModified: nil, etag: nil, isDirectory: isFolder)
+        }
+    }
+
+    private static func failure(ofDirectory path: String, reason: Int?) -> any Error {
+        switch reason {
+        case nil:
+            return SourceError.connectionFailed("WebDAV directory response did not describe the requested resource")
+        case 401, 403:
+            let isRoot = path.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")).isEmpty
+            return isRoot ? SourceError.authenticationFailed as any Error : RemoteLocationUnreadableError.accessDenied(path)
+        case 404, 410:
+            return SourceError.pathNotFound(path)
+        case let code?:
+            return RemoteDirectoryHTTPStatusError(service: "WebDAV", statusCode: code)
+        }
+    }
 }
 
 final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
@@ -47,7 +81,6 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
     private struct ResponseBuilder {
         var href: String?
         var statusCode: Int?
-        var sawStatus = false
         var sawPropstat = false
         var hasSuccessfulPropstat = false
         var failedPropstatStatuses: [Int] = []
@@ -56,7 +89,6 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
 
     private struct PropstatBuilder {
         var statusCode: Int?
-        var sawStatus = false
         var properties = Properties()
     }
 
@@ -69,11 +101,7 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
     private(set) var entries: [WebDAVMultistatusEntry] = []
     private(set) var failedEntries: [WebDAVMultistatusFailedEntry] = []
 
-    static func parse(_ data: Data) throws -> [WebDAVMultistatusEntry] {
-        try parseResult(data).entries
-    }
-
-    static func parseResult(_ data: Data) throws -> WebDAVMultistatusParseResult {
+    static func parse(_ data: Data) throws -> WebDAVMultistatusParseResult {
         let delegate = WebDAVMultistatusParser()
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
@@ -149,18 +177,15 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
         case "status":
             let status = Self.statusCode(value)
             if propstat != nil {
-                propstat?.sawStatus = true
                 propstat?.statusCode = status
             } else {
-                response?.sawStatus = true
                 response?.statusCode = status
             }
         case "propstat":
             if let propstat {
                 response?.sawPropstat = true
-                let isSuccess = propstat.sawStatus
-                    ? (propstat.statusCode.map { (200...299).contains($0) } == true)
-                    : true
+                // 状态行读不懂不算失败,属性照收。
+                let isSuccess = propstat.statusCode.map { (200...299).contains($0) } ?? true
                 if isSuccess {
                     response?.hasSuccessfulPropstat = true
                     response?.properties.merge(propstat.properties)
@@ -173,9 +198,7 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
             if let response,
                let href = response.href,
                !href.isEmpty {
-                let topStatusOK = response.sawStatus
-                    ? (response.statusCode.map { (200...299).contains($0) } == true)
-                    : true
+                let topStatusOK = response.statusCode.map { (200...299).contains($0) } ?? true
                 let propstatsOK = !response.sawPropstat || response.hasSuccessfulPropstat
                 if topStatusOK && propstatsOK {
                     entries.append(
@@ -190,12 +213,10 @@ final class WebDAVMultistatusParser: NSObject, XMLParserDelegate {
                     )
                 } else {
                     var codes = response.failedPropstatStatuses
-                    if let topCode = response.statusCode, !(200...299).contains(topCode) {
-                        codes.append(topCode)
-                    }
-                    failedEntries.append(
-                        WebDAVMultistatusFailedEntry(href: href, statusCodes: codes)
-                    )
+                    if let topCode = response.statusCode, !topStatusOK { codes.append(topCode) }
+                    failedEntries.append(WebDAVMultistatusFailedEntry(
+                        href: href, statusCodes: codes, isRefused: response.statusCode == 401 || response.statusCode == 403
+                    ))
                 }
             }
             response = nil
