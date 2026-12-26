@@ -5905,6 +5905,8 @@
 "stats_spoken_word_time" = "오디오북 청취 시간";
 "directory_tag_menu_title" = "이 폴더의 콘텐츠";
 "directory_tag_hint" = "선택한 폴더 옆의 태그를 탭하고 오디오북을 선택하면 그 안의 콘텐츠가 음악이 아닌 오디오북 서가로 들어갑니다. 하위 폴더는 상위 폴더를 따르며 따로 바꿀 수도 있습니다. ‘보관함에서 제외’를 선택하면 폴더가 보관함에 표시되지 않고 파일은 그대로 남습니다.";
+"directory_tag_folder_only" = "기타";
+"directory_tag_folder_only_caption" = "폴더에만 표시되고 노래 목록과 셔플에는 나오지 않습니다";
 "directory_tag_excluded" = "보관함에서 제외";
 "directory_tag_excluded_caption" = "보관함에 표시되지 않으며 파일은 삭제되지 않습니다";
 "directory_tag_excluded_drive_caption" = "스캔이 끝나면 보관함에 표시되지 않으며 파일은 삭제되지 않습니다";

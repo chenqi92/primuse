@@ -160,6 +160,7 @@ extension SpokenWordStore {
         // crash-pattern: allow song-id-collection-property explicit user overrides marking individual tracks as ambient sound
         var ambientSongIDs: [String]?
         var excludedFolderTags: [String]?
+        var folderOnlyTags: [String]?
         var ledger: SpokenWordSyncLedger?
         var remoteListeningAt: [String: Date]?
     }
@@ -670,9 +671,9 @@ extension SpokenWordStore {
     }
 
     /// Applies an explicit kind to whole selections (a song, an album, a
-    /// folder). Passing nil returns those songs to inference. 「不放进资料库」只标在文件夹上;单曲用「从资料库移除」。
+    /// folder). Passing nil returns those songs to inference. 「其他」「不放进资料库」只标在文件夹上;单曲用「从资料库移除」。
     func setKind(_ kind: ListeningContentKind?, forSongIDs songIDs: [String]) {
-        guard !songIDs.isEmpty, kind != .excluded else { return }
+        guard !songIDs.isEmpty, kind?.isPlacementOnly != true else { return }
         var changed = false
         let now = Date()
         for songID in songIDs where overrides[songID] != kind {
@@ -1032,9 +1033,8 @@ extension SpokenWordStore {
               let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return }
         overrides = SpokenWordOverrideStorage.overrides(
             from: payload.overrides,
-            podcastSongIDs: Set(payload.podcastSongIDs ?? []),
-            ambientSongIDs: Set(payload.ambientSongIDs ?? []),
-            excludedFolderTags: Set(payload.excludedFolderTags ?? [])
+            podcastSongIDs: Set(payload.podcastSongIDs ?? []), ambientSongIDs: Set(payload.ambientSongIDs ?? []),
+            excludedFolderTags: Set(payload.excludedFolderTags ?? []), folderOnlyTags: Set(payload.folderOnlyTags ?? [])
         )
         positions = payload.positions
         bookmarks = payload.bookmarks ?? [:]
@@ -1071,6 +1071,7 @@ extension SpokenWordStore {
                     podcastSongIDs: SpokenWordOverrideStorage.podcastIDs(overrides).sorted(),
                     ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides).sorted(),
                     excludedFolderTags: SpokenWordOverrideStorage.excludedFolderTags(overrides).sorted(),
+                    folderOnlyTags: SpokenWordOverrideStorage.folderOnlyTags(overrides).sorted(),
                     ledger: ledger, remoteListeningAt: confirmed
                 ))
             }
@@ -1097,7 +1098,8 @@ extension SpokenWordStore {
                 finishedAt: finishedAt, bookmarks: bookmarks, overrides: SpokenWordOverrideStorage.storedValues(overrides),
                 bookRates: bookRates, archivedAt: archivedAt, podcastSongIDs: SpokenWordOverrideStorage.podcastIDs(overrides),
                 ambientSongIDs: SpokenWordOverrideStorage.ambientIDs(overrides),
-                excludedFolderTags: SpokenWordOverrideStorage.excludedFolderTags(overrides), ledger: ledger
+                excludedFolderTags: SpokenWordOverrideStorage.excludedFolderTags(overrides),
+                folderOnlyTags: SpokenWordOverrideStorage.folderOnlyTags(overrides), ledger: ledger
             )
         }
     }
@@ -1175,10 +1177,8 @@ extension SpokenWordStore {
             StoredPosition(position: $0.position, duration: $0.duration, updatedAt: $0.updatedAt)
         }
         let nextOverrides = SpokenWordOverrideStorage.overrides(
-            from: records.overrides,
-            podcastSongIDs: records.podcastSongIDs,
-            ambientSongIDs: records.ambientSongIDs,
-            excludedFolderTags: records.excludedFolderTags
+            from: records.overrides, podcastSongIDs: records.podcastSongIDs, ambientSongIDs: records.ambientSongIDs,
+            excludedFolderTags: records.excludedFolderTags, folderOnlyTags: records.folderOnlyTags
         )
         let overridesChanged = nextOverrides != overrides || records.ledger.podcastMarkChangedAt != ledger.podcastMarkChangedAt
         let contentChanged = nextPositions != positions

@@ -339,7 +339,7 @@ extension LibraryCatalog {
     /// 外部条目不算时间,只有外部条目的专辑不列(首页「显示外部专辑」关着时)。
     /// 歌曲只读专辑 id、两个加入时间、标记位与 extra(覆盖值、服务端专辑加入时间),不整首解码。
     public func recentlyAddedAlbumBrowseKeys(
-        scope: LibrarySongScope = .visible,
+        scope: LibrarySongScope = .gathered,
         includingExternalSongs: Bool = true,
         dateRule: LibraryRecentlyAddedDateRule = .policy,
         visibleOnly: Bool = true

@@ -354,7 +354,7 @@ struct LibraryCatalogExclusionTests {
         defer { traced.close() }
         try traced.forEachSongMaintenance(traced.everythingListed()) { _, _, _ in true }
         try traced.forEachSongMaintenance(traced.everythingListed(sourceID: "nas")) { _, _, _ in true }
-        let walks = statements.withLock { $0 }.filter { $0.contains("JOIN songMaintenance") && $0.contains("kind IN (0,1,2,3,4)") }
+        let walks = statements.withLock { $0 }.filter { $0.contains("JOIN songMaintenance") && $0.contains("kind IN (0,1,2,3,4,6)") }
         #expect(walks.count >= 2)
         for sql in walks {
             let plan = try traced.pool.read { db in

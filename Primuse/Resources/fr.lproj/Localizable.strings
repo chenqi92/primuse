@@ -5905,6 +5905,8 @@
 "stats_spoken_word_time" = "Temps de livres audio";
 "directory_tag_menu_title" = "Contenu de ce dossier";
 "directory_tag_hint" = "Touchez l’étiquette à côté d’un dossier sélectionné et choisissez Livres audio pour ranger son contenu dans l’étagère des livres audio plutôt qu’avec la musique. Les sous-dossiers suivent le dossier parent et peuvent être modifiés séparément. Choisissez Exclu pour garder un dossier hors de la bibliothèque, ses fichiers restent à leur place.";
+"directory_tag_folder_only" = "Divers";
+"directory_tag_folder_only_caption" = "Visible seulement dans les dossiers, ni dans les morceaux ni en aléatoire";
 "directory_tag_excluded" = "Exclu";
 "directory_tag_excluded_caption" = "Absent de la bibliothèque, fichiers conservés";
 "directory_tag_excluded_drive_caption" = "Absent de la bibliothèque une fois l’analyse terminée, fichiers conservés";

@@ -130,8 +130,8 @@ extension HomeView {
             typealias Leg = LibraryCatalogWalk<WalkedHighlights>.Leg
             var legs = [Leg(.visibleMusic) { _, song in self.consider(song) }]
             if key.tracksAlbums {
-                // 非音乐的可见内容(有声、播客、环境音、只在歌单里的)也算专辑的加入时间,同内存路径用 `visibleSongs`。
-                let otherKinds = LibraryCatalogContentKind.libraryKinds.subtracting([.music])
+                // 非音乐的可见内容(有声、播客、环境音、只在歌单里的)也算专辑的加入时间;标成「其他」的不在专辑页里,不算。
+                let otherKinds = LibraryCatalogContentKind.libraryKinds.subtracting(LibraryCatalogContentKind.folderKinds)
                 legs.append(Leg(LibrarySongScope(kinds: otherKinds)) { _, song in self.noteAlbumDate(song) })
             }
             return LibraryCatalogWalk(legs) { _ in

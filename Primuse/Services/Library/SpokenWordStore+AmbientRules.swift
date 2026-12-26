@@ -2,7 +2,7 @@ import Foundation
 import PrimuseKit
 
 /// 播放器多次读取当前曲目的收听空间。只复用流派的文本判定，曲目更正、目录和规则每次照常匹配。
-/// 问的是怎么听(`listeningKind`):「不放进资料库」的文件夹里的歌照它本来是什么算。
+/// 问的是怎么听(`listeningKind`):「其他」「不放进资料库」的文件夹里的歌照它本来是什么算。
 struct RecentListeningGenres {
     private var verdicts: [String: ListeningContentKind] = [:]
     private var separatesAmbient = true
@@ -15,7 +15,7 @@ struct RecentListeningGenres {
             separatesAmbient = inputs.separatesAmbient
         }
         let kind = inputs.kind(of: song, genreVerdicts: &verdicts)
-        return kind == .excluded ? inputs.listeningKind(of: song) : kind
+        return kind.isPlacementOnly ? inputs.listeningKind(of: song) : kind
     }
 }
 

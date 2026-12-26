@@ -5811,6 +5811,8 @@
 "stats_spoken_word_time" = "Tempo de audiolivros";
 "directory_tag_menu_title" = "Conteúdo desta pasta";
 "directory_tag_hint" = "Toque na etiqueta ao lado de uma pasta selecionada e escolha Audiolivros para que o conteúdo vá para a estante de audiolivros em vez da sua música. As subpastas seguem a pasta acima e podem ser alteradas separadamente. Escolha Fora da biblioteca para que a pasta não apareça nela; os arquivos ficam onde estão.";
+"directory_tag_folder_only" = "Diversos";
+"directory_tag_folder_only_caption" = "Só aparece em pastas, não em músicas nem no aleatório";
 "directory_tag_excluded" = "Fora da biblioteca";
 "directory_tag_excluded_caption" = "Não aparece na biblioteca; os arquivos não são apagados";
 "directory_tag_excluded_drive_caption" = "Sai da biblioteca quando o escaneamento termina; os arquivos não são apagados";

@@ -5811,6 +5811,8 @@
 "stats_spoken_word_time" = "Tiempo de audiolibros";
 "directory_tag_menu_title" = "Contenido de esta carpeta";
 "directory_tag_hint" = "Toca la etiqueta junto a una carpeta seleccionada y elige Audiolibros para que su contenido vaya al estante de audiolibros y no a tu música. Las subcarpetas siguen a la carpeta superior y puedes cambiarlas por separado. Elige Excluida para dejar una carpeta fuera de la biblioteca; sus archivos se quedan donde están.";
+"directory_tag_folder_only" = "Varios";
+"directory_tag_folder_only_caption" = "Solo se ve en carpetas, no en canciones ni en aleatorio";
 "directory_tag_excluded" = "Excluida";
 "directory_tag_excluded_caption" = "No aparece en tu biblioteca; los archivos no se borran";
 "directory_tag_excluded_drive_caption" = "Sale de tu biblioteca al terminar el escaneo; los archivos no se borran";

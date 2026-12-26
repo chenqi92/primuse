@@ -5906,6 +5906,8 @@
 "stats_spoken_word_time" = "オーディオブック再生時間";
 "directory_tag_menu_title" = "このフォルダの内容";
 "directory_tag_hint" = "選択したフォルダの横のタグをタップして「オーディオブック」を選ぶと、中身がミュージックではなくオーディオブックの棚に入ります。サブフォルダは上のフォルダに従い、個別に変更することもできます。「ライブラリに入れない」を選ぶと、中の曲はライブラリに表示されず、ファイルは元の場所に残ります。";
+"directory_tag_folder_only" = "その他";
+"directory_tag_folder_only_caption" = "フォルダにだけ表示され、曲の一覧やシャッフルには出ません";
 "directory_tag_excluded" = "ライブラリに入れない";
 "directory_tag_excluded_caption" = "曲はライブラリに表示されず、ファイルは残ります";
 "directory_tag_excluded_drive_caption" = "スキャンが終わると曲はライブラリに表示されなくなり、ファイルは残ります";

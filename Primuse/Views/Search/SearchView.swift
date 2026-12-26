@@ -5065,7 +5065,7 @@ struct SearchView: View {
                             try LibraryFolderIndexBuilder.build(
                                 sources: resolved,
                                 catalog: LibraryFolderCatalogInput(
-                                    catalog: catalog, kinds: [.music], ordersSpokenWordLikeShelf: false
+                                    catalog: catalog, kinds: LibraryCatalogContentKind.folderKinds, ordersSpokenWordLikeShelf: false
                                 ),
                                 isCancelled: isCancelled
                             )

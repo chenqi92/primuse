@@ -5811,6 +5811,8 @@
 "stats_spoken_word_time" = "Czas audiobooków";
 "directory_tag_menu_title" = "Zawartość tego folderu";
 "directory_tag_hint" = "Stuknij etykietę obok wybranego folderu i wybierz Audiobooki, aby jego zawartość trafiła na półkę z audiobookami zamiast do muzyki. Podfoldery dziedziczą etykietę folderu nadrzędnego i można je zmienić osobno. Wybierz Wykluczony, aby folder był poza biblioteką; jego pliki zostają na swoim miejscu.";
+"directory_tag_folder_only" = "Różne";
+"directory_tag_folder_only_caption" = "Widać tylko w folderach, nie w utworach ani w losowaniu";
 "directory_tag_excluded" = "Wykluczony";
 "directory_tag_excluded_caption" = "Nie widać go w bibliotece, pliki zostają";
 "directory_tag_excluded_drive_caption" = "Po zakończeniu skanowania nie widać go w bibliotece, pliki zostają";

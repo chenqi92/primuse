@@ -48,7 +48,7 @@ extension LibraryCatalog {
         }
     }
 
-    /// 按键物化专辑,保持顺序。`visibleCounts` 时歌曲数与时长只算已启用源的歌(所有类别)。
+    /// 按键物化专辑,保持顺序。`visibleCounts` 时歌曲数与时长只算专辑页列的那些歌(`collectedStatTerm`)。
     public func albums(keys: some Collection<Int32>, visibleCounts: Bool = true) throws -> [Album] {
         let admitted = Array(keys.prefix(LibraryScaleGuard.admitMaterialization(count: keys.count)))
         return try reader.read { db in
@@ -117,9 +117,9 @@ extension LibraryCatalog {
                 SELECT a.key, a.id, a.title, a.artistID, a.artistName, a.year, a.genre, a.songCount, a.duration,
                        a.sourceID, a.sourceArtistNames,
                        (SELECT total(songCount) FROM albumSourceStat st
-                           WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL))),
+                           WHERE st.albumKey = a.key AND \(collectedStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL))),
                        (SELECT total(duration) FROM albumSourceStat st
-                           WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL))), a.version
+                           WHERE st.albumKey = a.key AND \(collectedStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL))), a.version
                 FROM album a WHERE a.key IN (\(Self.placeholders(chunk.count)))
                 """, arguments: StatementArguments(chunk.map(Int64.init)))
             for row in rows {
@@ -139,7 +139,7 @@ extension LibraryCatalog {
         return admitted.compactMap { byKey[$0] }
     }
 
-    /// 专辑的可见歌曲,按碟号、曲号、标题(`AlbumTrackOrder`)。
+    /// 专辑的可见歌曲(标成「其他」的不列),按碟号、曲号、标题(`AlbumTrackOrder`)。
     public func albumSongRowList(albumID: String) throws -> LibraryRowList {
         try albumSongRowList(albumID: albumID, musicOnly: false)
     }
@@ -148,7 +148,7 @@ extension LibraryCatalog {
         try rowList(orderBy: "s.discKey, s.trackKey, s.title COLLATE \(LibraryCatalogSchema.localizedStandardCollation), s.id") { _ in
             ("""
              s.effectiveAlbumRef = (SELECT key FROM album WHERE id = ?)
-             AND \(musicOnly ? "s.kind = 0" : Self.shownSongTerm)
+             AND \(musicOnly ? "s.kind = 0" : Self.collectedSongTerm)
              AND s.sourceKey IN (\(Self.enabledSourcesSQL))
              """, [albumID])
         }
@@ -432,7 +432,7 @@ extension LibraryCatalog {
                    (SELECT max(st.releaseFlags & 1) | max(st.releaseFlags & 2) | max(st.releaseFlags & 4)
                       FROM albumSourceStat st WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(enabledSourcesSQL))),
                    (SELECT total(st.songCount) FROM albumSourceStat st
-                      WHERE st.albumKey = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(enabledSourcesSQL)))
+                      WHERE st.albumKey = a.key AND \(collectedStatTerm) AND st.sourceKey IN (\(enabledSourcesSQL)))
             FROM album a
             """
         func visit(_ rows: RowCursor) throws {
@@ -494,7 +494,7 @@ extension LibraryCatalog {
             let rows = try Row.fetchAll(db, sql: """
                 SELECT a.key, a.id, a.name, a.albumCount, a.songCount, a.thumbnailPath,
                        (SELECT total(songCount) FROM artistSourceStat st
-                           WHERE st.artistRef = a.key AND \(shownStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
+                           WHERE st.artistRef = a.key AND \(collectedStatTerm) AND st.sourceKey IN (\(Self.enabledSourcesSQL)))
                 FROM artist a WHERE a.key IN (\(Self.placeholders(chunk.count)))
                 """, arguments: StatementArguments(chunk.map(Int64.init)))
             for row in rows {
@@ -508,7 +508,7 @@ extension LibraryCatalog {
         return admitted.compactMap { byKey[$0] }
     }
 
-    /// 艺人的可见歌曲(按查找 id,与艺人页一致),库内顺序。
+    /// 艺人的可见歌曲(按查找 id,与艺人页一致;标成「其他」的不列),库内顺序。
     public func artistSongRowList(artistID: String) throws -> LibraryRowList {
         try artistSongRowList(artistID: artistID, musicOnly: false)
     }
@@ -529,7 +529,7 @@ extension LibraryCatalog {
             ("""
              s.rowid IN (SELECT songRowid FROM songArtistLookup
                  WHERE artistRef = (SELECT ref FROM artistRef WHERE id = ?))
-             AND \(musicOnly ? "s.kind = 0" : Self.shownSongTerm)
+             AND \(musicOnly ? "s.kind = 0" : Self.collectedSongTerm)
              AND s.sourceKey IN (\(Self.enabledSourcesSQL))
              """, [artistID])
         }

@@ -198,13 +198,13 @@ extension PlayHistoryStore {
             let recorded: ListeningSpace? = content.map { $0.kind == .ambient && !inputs.separatesAmbient ? .music : $0.kind }
             if let song = librarySong(id: entry.songID) {
                 let kind = inputs.kind(of: song)
-                // 文件夹后来标成了「不放进资料库」:听过的照旧算记录里的那一类,没记的照它本来是什么算。
-                return kind == .excluded ? recorded ?? space(inputs.listeningKind(of: song)) : space(kind)
+                // 文件夹后来标成了「其他」「不放进资料库」:听过的照旧算记录里的那一类,没记的照它本来是什么算。
+                return kind.isPlacementOnly ? recorded ?? space(inputs.listeningKind(of: song)) : space(kind)
             }
             if let kind = inputs.overrides[entry.songID] { return space(kind) }
             if let kind = inputs.folderRules.kind(sourceID: content?.sourceID ?? entry.sourceID,
                                                   filePath: content?.filePath ?? "",
-                                                  serverLibraryID: content?.serverLibraryID), kind != .excluded {
+                                                  serverLibraryID: content?.serverLibraryID), !kind.isPlacementOnly {
                 return space(kind)
             }
             if let recorded { return recorded }

@@ -590,6 +590,16 @@ extension MusicLibrary {
         return xorAcc &+ (UInt64(ids.count) &<< 32)
     }
 
+    /// 不是音乐的那几份 id 表(有声与播客、环境音、「其他」)按目录里的类别填好。
+    func loadKindSets(from catalog: LibraryCatalog) {
+        if let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
+           spokenWordSongIDs != spoken { spokenWordSongIDs = spoken }
+        if let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
+           ambientSongIDs != ambient { ambientSongIDs = ambient }
+        if let folderOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.folderOnly])),
+           folderOnlySongIDs != folderOnly { folderOnlySongIDs = folderOnly }
+    }
+
     func applyLaunchCountsFromTheCatalog() {
         guard let catalog = catalogHost?.mirror.readableCatalog else { return }
         let isSmall = ((try? catalog.songCount(.everything)) ?? .max) <= LibraryScale.maxMaterializedRows
@@ -599,17 +609,12 @@ extension MusicLibrary {
             if spokenWordSongCount != spokenWord { spokenWordSongCount = spokenWord }
         }
         if isSmall {
-            if let spokenAll = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])) {
-                if spokenWordSongIDs != spokenAll { spokenWordSongIDs = spokenAll }
-            }
+            loadKindSets(from: catalog)
             if let spokenOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord])) {
                 lastCatalogSpokenDigest = Self.songIDSetDigest(spokenOnly)
             }
             if let podcastOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.podcast])) {
                 lastCatalogPodcastDigest = Self.songIDSetDigest(podcastOnly)
-            }
-            if let ambientIDs = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])) {
-                if ambientSongIDs != ambientIDs { ambientSongIDs = ambientIDs }
             }
             if let totals = try? catalog.spokenWordTotals() {
                 if cachedSpokenWordBookCount != totals.books { cachedSpokenWordBookCount = totals.books }
@@ -711,13 +716,15 @@ extension MusicLibrary {
               let spokenOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord])),
               let podcastOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.podcast])),
               let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
+              let folderOnly = try? catalog.songIDSet(LibrarySongScope(kinds: [.folderOnly])),
               let totals = try? catalog.spokenWordTotals(),
               let shows = try? catalog.podcastShowCount(),
               let musicVideos = try? catalog.musicVideoSongCount() else { return }
         let spokenDigest = Self.songIDSetDigest(spokenOnly)
         let podcastDigest = Self.songIDSetDigest(podcastOnly)
         let spokenCount = spokenOnly.count
-        let classificationSetsChanged = spokenWordSongIDs != spokenAll || ambientSongIDs != ambient
+        let classificationSetsChanged = spokenWordSongIDs != spokenAll || ambientSongIDs != ambient || folderOnlySongIDs != folderOnly
+        if folderOnlySongIDs != folderOnly { folderOnlySongIDs = folderOnly }
 
         if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
         if spokenWordSongIDs != spokenAll { spokenWordSongIDs = spokenAll }
@@ -759,6 +766,8 @@ extension MusicLibrary {
         var spokenAll: Set<String>
         // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
         var ambient: Set<String>
+        // crash-pattern: allow song-id-collection-property 后台目录分类刷新临时集合(标成「其他」的文件夹里的歌)
+        var folderOnly: Set<String>
         var spokenDigest: UInt64
         var podcastDigest: UInt64
         var spokenCount: Int
@@ -774,6 +783,7 @@ extension MusicLibrary {
         return FollowedState(
             spokenAll: snap.spokenOnlyIDs.union(snap.podcastOnlyIDs),
             ambient: snap.ambientIDs,
+            folderOnly: snap.folderOnlyIDs,
             spokenDigest: Self.songIDSetDigest(snap.spokenOnlyIDs),
             podcastDigest: Self.songIDSetDigest(snap.podcastOnlyIDs),
             spokenCount: snap.spokenOnlyIDs.count,
@@ -798,6 +808,8 @@ extension MusicLibrary {
 
     func applyCatalogClassification(_ state: FollowedState) {
         let classificationSetsChanged = spokenWordSongIDs != state.spokenAll || ambientSongIDs != state.ambient
+            || folderOnlySongIDs != state.folderOnly
+        if folderOnlySongIDs != state.folderOnly { folderOnlySongIDs = state.folderOnly }
         if !hasCountedCatalogSpokenWord { hasCountedCatalogSpokenWord = true }
         if spokenWordSongIDs != state.spokenAll { spokenWordSongIDs = state.spokenAll }
         if lastCatalogSpokenDigest != state.spokenDigest

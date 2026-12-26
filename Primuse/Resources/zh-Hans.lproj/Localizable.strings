@@ -5998,6 +5998,8 @@
 "stats_spoken_word_time" = "听书时长";
 "directory_tag_menu_title" = "目录里的内容";
 "directory_tag_hint" = "点一下已选目录旁的标签改成「有声书」，里面的内容会放进有声书架，不和音乐混在一起。子目录跟着上级走，也能单独改。选「不放进资料库」，里面的歌就不出现在资料库里，文件还在原处。";
+"directory_tag_folder_only" = "其他";
+"directory_tag_folder_only_caption" = "只在目录里显示，不进歌曲列表和随机播放";
 "directory_tag_excluded" = "不放进资料库";
 "directory_tag_excluded_caption" = "里面的歌不出现在资料库，文件不删";
 "directory_tag_excluded_drive_caption" = "扫描完成后，里面的歌不出现在资料库，文件不删";

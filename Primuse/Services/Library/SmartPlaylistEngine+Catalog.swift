@@ -50,7 +50,7 @@ extension SmartPlaylistEngine {
     ) throws -> [MatchedSongKey] {
         try catalogMatchKeys(plan: plan, excludedSourceID: nil) { consume in
             try catalog.forEachSmartPlaylistCandidate(
-                .visible,
+                .gathered,
                 excludedSourceID: excludedSourceID,
                 requiredDirectoryRules: plan.filter.requiredDirectoryRules,
                 sqlPrefilters: plan.filter.sqlPrefilters

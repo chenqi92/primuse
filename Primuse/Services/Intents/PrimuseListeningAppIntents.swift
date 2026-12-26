@@ -356,7 +356,7 @@ extension AppServices {
         case .podcast: return library.catalogLocalPodcastSongs()
         case .ambient: return library.catalogAmbientSongs()
         case .music: return library.catalogScopedSongs(.visibleMusic)
-        case .collectionOnly, .excluded: return []
+        case .collectionOnly, .folderOnly, .excluded: return []
         }
     }
 

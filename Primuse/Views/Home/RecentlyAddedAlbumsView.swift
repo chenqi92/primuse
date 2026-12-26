@@ -102,7 +102,7 @@ struct RecentlyAddedAlbumsView: View {
         guard let reader = PlaybackCatalogAccess.reader(for: library) else { return nil }
         return try? await reader.read { catalog -> [Album] in
             let keys = try catalog.recentlyAddedAlbumBrowseKeys(
-                scope: .visible, includingExternalSongs: includesExternal
+                scope: .gathered, includingExternalSongs: includesExternal
             ).keys
             return try catalog.albums(keys: keys.prefix(LibraryScale.maxMaterializedRows), visibleCounts: true)
         }

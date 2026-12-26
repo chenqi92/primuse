@@ -5882,6 +5882,8 @@
 "stats_spoken_word_time" = "聽書時長";
 "directory_tag_menu_title" = "資料夾裡的內容";
 "directory_tag_hint" = "點一下已選資料夾旁的標籤改成「有聲書」，裡面的內容會放進有聲書架，不和音樂混在一起。子資料夾跟著上層走，也能單獨改。選「不放進資料庫」，裡面的歌就不出現在資料庫裡，檔案還在原處。";
+"directory_tag_folder_only" = "其他";
+"directory_tag_folder_only_caption" = "只在資料夾裡顯示，不進歌曲列表和隨機播放";
 "directory_tag_excluded" = "不放進資料庫";
 "directory_tag_excluded_caption" = "裡面的歌不出現在資料庫，檔案不刪";
 "directory_tag_excluded_drive_caption" = "掃描完成後，裡面的歌不出現在資料庫，檔案不刪";

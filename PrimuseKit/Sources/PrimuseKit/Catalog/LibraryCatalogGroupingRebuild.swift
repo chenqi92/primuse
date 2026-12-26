@@ -399,7 +399,7 @@ extension LibraryCatalog {
                         )
                     }
                     isCredited = code == SQLITE_ROW
-                    if isCredited, row.kind != LibraryCatalogContentKind.excluded.rawValue { creditedAlbums.insert(albumKey) }
+                    if isCredited, LibraryCatalogContentKind.isListedInCollections(row.kind) { creditedAlbums.insert(albumKey) }
                 }
                 let validatedSourceAlbumArtists = AlbumArtistCreditPolicy.validatedSourceArtistNames(
                     songAlbumArtistName: row.albumArtistName,

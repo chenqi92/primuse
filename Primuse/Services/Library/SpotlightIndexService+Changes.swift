@@ -316,7 +316,7 @@ extension SpotlightIndexService {
                 for start in stride(from: 0, to: ids.count, by: 500) {
                     try cancellation.check()
                     try autoreleasepool {
-                        for song in try catalog.songs(ids: Array(ids[start..<min(ids.count, start + 500)]), scope: .visible) {
+                        for song in try catalog.songs(ids: Array(ids[start..<min(ids.count, start + 500)]), scope: .gathered) {
                             let entry = songEntry(song, content: content, availableFileNames: coverFileNames, identities: &coverIdentities)
                             want(entry.record, entry.payload)
                         }

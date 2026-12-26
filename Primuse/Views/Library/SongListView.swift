@@ -3376,7 +3376,8 @@ struct SongListView: View {
 
     /// 列表排好以前，定位也按当前页面的来源和内容范围判断。
     private func pageScopeContains(_ songID: String) -> Bool {
-        guard scope.showsAudiobookshelfContents(in: sourcesStore) || !library.nonMusicSongIDs.contains(songID),
+        guard scope.showsAudiobookshelfContents(in: sourcesStore) || !library.nonMusicSongIDs.contains(songID)
+                || (showsFolderBrowser && library.folderOnlySongIDs.contains(songID)),
               let song = library.unobservedVisibleSong(id: songID) else { return false }
         switch scope {
         case .library: return true
@@ -3922,7 +3923,7 @@ struct SongListView: View {
                   songListVersion.collectionRevision == collectionRevision,
                   library.playlistCollectionRevision == playlistRevision
             else { return }
-            folderCache.publish(prepared)
+            folderCache.publish(prepared, folderOnlySongIDs: library.folderOnlySongIDs)
             #if os(iOS) && DEBUG
             LibrarySectionSwitchTrace.mark("folder index built")
             #endif
@@ -3952,17 +3953,15 @@ struct SongListView: View {
         )
     }
 
-    /// 按目录建文件夹索引时的范围,与 `Scope.songs(in:sources:)` 同一口径:整库是音乐
-    /// (`musicSongs`),按源看是这个源的可见歌去掉有声与环境音(有声书服务器的源全要)。
+    /// 按目录建文件夹索引时的范围:`Scope.songs(in:sources:)` 那些(整库是音乐,按源看去掉有声与环境音,有声书服务器的源
+    /// 全要),再加上标成「其他」的文件夹里的歌,它们只在这里列出来。
     private var folderCatalogScope: SongListFolderCatalogScope {
         switch scope {
         case .library:
-            return SongListFolderCatalogScope(kinds: [.music], sourceID: nil)
+            return SongListFolderCatalogScope(kinds: LibraryCatalogContentKind.folderKinds, sourceID: nil)
         case .source(let sourceID):
-            return SongListFolderCatalogScope(
-                kinds: scope.showsAudiobookshelfContents(in: sourcesStore) ? nil : [.music, .collectionOnly],
-                sourceID: sourceID
-            )
+            let kinds = scope.showsAudiobookshelfContents(in: sourcesStore) ? nil : LibraryCatalogContentKind.folderKinds.union([.collectionOnly])
+            return SongListFolderCatalogScope(kinds: kinds, sourceID: sourceID)
         }
     }
 
@@ -3975,7 +3974,7 @@ struct SongListView: View {
         guard browseMode == .folder, !folderCache.hasIndex,
               let key = folderIndexReuseKey,
               let index = LibraryFolderIndexReuseCache.shared.index(for: key) else { return false }
-        folderCache.publish(index)
+        folderCache.publish(index, folderOnlySongIDs: library.folderOnlySongIDs)
         #if os(iOS) && DEBUG
         LibrarySectionSwitchTrace.mark("folder index reused")
         #endif

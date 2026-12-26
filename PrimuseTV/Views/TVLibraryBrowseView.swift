@@ -247,7 +247,7 @@ struct TVFolderBrowser: View {
                             focusBinding: focusBinding, focusID: Self.playAllFocusID
                         ) {
                             let ids = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-                                in: current.id, scope: .descendants, index: index, isVisible: store.isVisibleMusicSong
+                                in: current.id, scope: .descendants, index: index, isVisible: store.isVisibleFolderSong
                             )
                             if store.playResolvedQueue(songIDs: ids, shuffled: false) { openPlayer() }
                         }
@@ -294,7 +294,7 @@ struct TVFolderBrowser: View {
                 .id(path)
                 if let current {
                     let ids = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-                        in: current.id, scope: .direct, index: index, isVisible: store.isVisibleMusicSong
+                        in: current.id, scope: .direct, index: index, isVisible: store.isVisibleFolderSong
                     )
                     TVPagedSongIDList(
                         songIDs: ids, alignment: .leading, spacing: 22, action: openPlayer,
@@ -391,7 +391,7 @@ struct TVFolderBrowser: View {
         if let first = nodes.first { return Self.nodeFocusID(first.id) }
         guard let current else { return nil }
         let songIDs = LibraryFolderBrowsePolicy.trackOrderedSongIDs(
-            in: current.id, scope: .direct, index: index, isVisible: store.isVisibleMusicSong
+            in: current.id, scope: .direct, index: index, isVisible: store.isVisibleFolderSong
         )
         return songIDs.first.map { Self.songFocusPrefix + $0 } ?? Self.playAllFocusID
     }
@@ -628,12 +628,14 @@ extension TVStore {
             .filter { !isRemovedOnThisTVOnly($0.id) && StreamResolverRegistry.tvSupportedTypes.contains($0.type) }
             .map { LibraryFolderSourceDescriptor(source: $0) }
         if let reader = library.readableCatalogReader {
-            // 目录可读:按目录建(音乐,与 `songIDs` 同一口径),索引里每首歌只留行号,也不先按 id 物化整库。
+            // 目录可读:按目录建(音乐,加上标成「其他」的文件夹里的),索引里每首歌只留行号,也不先按 id 物化整库。
             do {
                 return try await reader.folderIndex { catalog, isCancelled in
                     try LibraryFolderIndexBuilder.build(
                         sources: sources,
-                        catalog: LibraryFolderCatalogInput(catalog: catalog, kinds: [.music], ordersSpokenWordLikeShelf: false),
+                        catalog: LibraryFolderCatalogInput(
+                            catalog: catalog, kinds: LibraryCatalogContentKind.folderKinds, ordersSpokenWordLikeShelf: false
+                        ),
                         isCancelled: isCancelled
                     )
                 }

@@ -11,7 +11,7 @@ struct AlbumMember {
     /// `durationKey`:非有限值记 0、负数记 0,与参照实现的 `groupingSanitizedDuration` 一致。
     let duration: Double
     let dateAdded: Double
-    /// 这首歌的署名里有专辑艺人(参照实现里这张专辑才算进专辑艺人的专辑数)。标成「不放进资料库」的不作数。
+    /// 这首歌的署名里有专辑艺人(参照实现里这张专辑才算进专辑艺人的专辑数)。标成「不放进资料库」「其他」的不作数。
     let credited: Bool
     /// 已校验过未被推断覆盖的原生多专辑艺人列表。
     let sourceAlbumArtistNames: [String]?
@@ -60,7 +60,7 @@ struct AlbumAggregate {
             }
             count += 1
             duration += member.duration
-            if member.credited, member.kind != LibraryCatalogContentKind.excluded.rawValue { credited = true }
+            if member.credited, LibraryCatalogContentKind.isListedInCollections(member.kind) { credited = true }
             let key = StatKey(sourceKey: member.sourceKey, kind: member.kind)
             var stat = stats[key] ?? {
                 order.append(key)

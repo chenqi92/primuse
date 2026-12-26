@@ -102,6 +102,11 @@ public enum SpokenWordFolderTag {
     }
 }
 
+extension ListeningContentKind {
+    /// 只说放在哪儿、不说怎么听的两种文件夹标签:「其他」(只在目录里列出来)和「不放进资料库」。
+    public var isPlacementOnly: Bool { self == .folderOnly || self == .excluded }
+}
+
 /// 选目录页上一行目录的标签。标签按最近一级生效(`SpokenWordFolderRules`、
 /// `SpokenWordFolderTopology.fileKinds`):没自己打标签的子目录跟着最近一级打了标签的上级走。
 public struct SpokenWordFolderTagState: Equatable, Sendable {
@@ -126,10 +131,10 @@ public struct SpokenWordFolderTagState: Equatable, Sendable {
 
     /// 有明确上级标签且选择相同时继续继承;没有上级标签时,选音乐也保存为明确选择。
     ///
-    /// 「不放进资料库」改回音乐、上级又没有标签时只去掉标签:标之前多半什么都没标,里面的有声书、播客靠文件自己认出来,
-    /// 存成明确的音乐,它们回来就成了歌。这时再选一次音乐照旧存下来。
+    /// 「其他」「不放进资料库」改回音乐、上级又没有标签时只去掉标签:标之前多半什么都没标,里面的有声书、播客靠文件自己
+    /// 认出来,存成明确的音乐,它们回来就成了歌。这时再选一次音乐照旧存下来。
     public func storedTag(choosing kind: ListeningContentKind) -> ListeningContentKind? {
-        if own == .excluded, kind == .music, inheritedFrom == nil { return nil }
+        if let own, own.isPlacementOnly, kind == .music, inheritedFrom == nil { return nil }
         return inheritedFrom != nil && kind == inherited ? nil : kind
     }
 
@@ -343,7 +348,7 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
     }
     let libraryKinds: [String: [String: LibraryTag]]
     let taggedFileKinds: [String: [String: ListeningContentKind]]
-    /// 有「不放进资料库」标签的源去掉这种标签之后剩下的那一份:里面的歌怎么播照再往外一级的标签(`listeningKind`)。
+    /// 有「其他」「不放进资料库」标签的源去掉这两种标签之后剩下的那一份:里面的歌怎么播照再往外一级的标签(`listeningKind`)。
     private let listeningPolicies: [String: LibraryFolderPathPolicy]
     /// 各个文件夹比过的答案(`taggedKind`),与各源名字里带点的标签文件夹(`LibraryFolderPathPolicy.folderPart`)。
     private let answers = SpokenWordFolderAnswers()
@@ -383,7 +388,7 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
                 policies[source.sourceID] = LibraryFolderPathPolicy(
                     scanRoots: paths, semantics: source.pathSemantics, encoding: source.pathEncoding
                 )
-                let heard = paths.filter { tags[$0] != .excluded }
+                let heard = paths.filter { tags[$0]?.isPlacementOnly != true }
                 if heard.count < paths.count, !heard.isEmpty {
                     listeningPolicies[source.sourceID] = LibraryFolderPathPolicy(
                         scanRoots: heard, semantics: source.pathSemantics, encoding: source.pathEncoding
@@ -553,13 +558,13 @@ public struct SpokenWordFolderRules: Equatable, Sendable {
         return kind(sourceID: sourceID, filePath: file) == .excluded
     }
 
-    /// 「不放进资料库」的文件夹里的歌按再往外一级的标签算什么;外面没有标签时 nil(交回文件自己推断)。
+    /// 「其他」「不放进资料库」的文件夹里的歌按再往外一级的标签算什么;外面没有标签时 nil(交回文件自己推断)。
     func listeningKind(sourceID: String, filePath: String) -> ListeningContentKind? {
         if let placement = listeningPolicies[sourceID]?.placement(for: filePath), placement.category == .folder,
            let root = placement.scanRoot {
             return rootKinds[sourceID]?[root.identityPath]
         }
-        guard let whole = wholeSources[sourceID], whole != .excluded else { return nil }
+        guard let whole = wholeSources[sourceID], !whole.isPlacementOnly else { return nil }
         return whole
     }
 }
@@ -635,11 +640,11 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
         return fileKind(filePath: song.filePath, genre: song.genre, genreVerdicts: &genreVerdicts)
     }
 
-    /// 怎么播、算哪一类收听:同 `kind(of:)`,只是「不放进资料库」的文件夹里的歌照它本来是什么算(单曲更正 → 外面那一级的
-    /// 标签 → 环境音规则 → 文件)。那个标签只管资料库里有没有它;从文件页放的、还在播放队列里的照旧按歌或按书播、按它统计。
+    /// 怎么播、算哪一类收听:同 `kind(of:)`,只是「其他」「不放进资料库」的文件夹里的歌照它本来是什么算(单曲更正 → 外面
+    /// 那一级的标签 → 环境音规则 → 文件)。那两个标签只管资料库里列不列它;从目录、文件页放的照旧按歌或按书播、按它统计。
     public func listeningKind(of song: Song) -> ListeningContentKind {
         let kind = kind(of: song)
-        guard kind == .excluded else { return kind }
+        guard kind.isPlacementOnly else { return kind }
         return heardKind(songID: song.id, sourceID: song.sourceID, filePath: song.filePath)
             ?? (matchesAmbientRules(song) ? .ambient : fileKind(filePath: song.filePath, genre: song.genre))
     }
@@ -649,12 +654,12 @@ public struct SpokenWordClassificationInputs: Equatable, Sendable {
         songID: String, sourceID: String, filePath: String, genre: String?, serverLibraryID: String? = nil
     ) -> ListeningContentKind {
         let kind = kind(songID: songID, sourceID: sourceID, filePath: filePath, genre: genre, serverLibraryID: serverLibraryID)
-        guard kind == .excluded else { return kind }
+        guard kind.isPlacementOnly else { return kind }
         return heardKind(songID: songID, sourceID: sourceID, filePath: filePath) ?? fileKind(filePath: filePath, genre: genre)
     }
 
     private func heardKind(songID: String, sourceID: String, filePath: String) -> ListeningContentKind? {
-        if let override = overrides[songID], override != .excluded { return applyingAmbientSwitch(override) }
+        if let override = overrides[songID], !override.isPlacementOnly { return applyingAmbientSwitch(override) }
         guard let kind = folderRules.listeningKind(sourceID: sourceID, filePath: filePath),
               kind != .ambient || separatesAmbient else { return nil }
         return kind

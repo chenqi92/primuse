@@ -463,6 +463,8 @@ public struct LibraryCatalogNonMusicClassificationSnapshot: Sendable {
     public let podcastOnlyIDs: Set<String>
     // crash-pattern: allow song-id-collection-property 后台目录环境音刷新临时集合
     public let ambientIDs: Set<String>
+    // crash-pattern: allow song-id-collection-property 后台刷新临时集合(标成「其他」的文件夹里的歌)
+    public let folderOnlyIDs: Set<String>
     public let musicVideoCount: Int
     public let spokenWordBookCount: Int
     public let spokenWordChapterCount: Int
@@ -679,10 +681,11 @@ extension LibraryCatalog {
     /// 单条读连接内单趟扫描非音乐可见条目与分类统计,供 `MusicLibrary.refreshClassificationAndCountsFromTheCatalog` 使用。
     public func nonMusicClassificationSnapshot() throws -> LibraryCatalogNonMusicClassificationSnapshot {
         try reader.read { db in
-            let (sql, args) = try LibrarySongScope(kinds: [.spokenWord, .podcast, .ambient]).whereClause(in: db)
+            let (sql, args) = try LibrarySongScope(kinds: [.spokenWord, .podcast, .ambient, .folderOnly]).whereClause(in: db)
             var spokenOnly = Set<String>()
             var podcastOnly = Set<String>()
             var ambient = Set<String>()
+            var folderOnly = Set<String>()
             let cursor = try Row.fetchCursor(db, sql: "SELECT s.kind, s.id FROM song s WHERE \(sql)", arguments: args)
             while let row = try cursor.next() {
                 let kindRaw: Int = row[0]
@@ -691,6 +694,7 @@ extension LibraryCatalog {
                 case .spokenWord: spokenOnly.insert(id)
                 case .podcast: podcastOnly.insert(id)
                 case .ambient: ambient.insert(id)
+                case .folderOnly: folderOnly.insert(id)
                 default: break
                 }
             }
@@ -699,6 +703,7 @@ extension LibraryCatalog {
                 spokenOnlyIDs: spokenOnly,
                 podcastOnlyIDs: podcastOnly,
                 ambientIDs: ambient,
+                folderOnlyIDs: folderOnly,
                 musicVideoCount: try Self.musicVideoSongCount(in: db),
                 spokenWordBookCount: totals.books,
                 spokenWordChapterCount: totals.chapters,

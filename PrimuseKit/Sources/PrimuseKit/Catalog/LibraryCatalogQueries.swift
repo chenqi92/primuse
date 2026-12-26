@@ -12,6 +12,8 @@ public struct LibrarySongScope: Sendable, Hashable {
     /// 不限类别时,连标成「不放进资料库」的文件夹里的歌一起给:音乐源的文件页、绑在文件夹上的歌单要它们。
     /// 含停用源的范围(扫描、同步、备份、按 id 找歌)本来就一首不少,不看这一项。
     public var includesExcluded: Bool
+    /// 不限类别时,去掉标成「其他」的文件夹里的歌:它们只在目录里列出来,智能歌单、系统搜索自己收歌时不拿。
+    public var leavesOutFolderOnly: Bool
 
     public init(
         kinds: Set<LibraryCatalogContentKind>? = nil,
@@ -19,7 +21,8 @@ public struct LibrarySongScope: Sendable, Hashable {
         includesDisabledSources: Bool = false,
         playableOnly: Bool = false,
         downloadedOnly: Bool = false,
-        includesExcluded: Bool = false
+        includesExcluded: Bool = false,
+        leavesOutFolderOnly: Bool = false
     ) {
         self.kinds = kinds
         self.sourceID = sourceID
@@ -27,12 +30,15 @@ public struct LibrarySongScope: Sendable, Hashable {
         self.playableOnly = playableOnly
         self.downloadedOnly = downloadedOnly
         self.includesExcluded = includesExcluded
+        self.leavesOutFolderOnly = leavesOutFolderOnly
     }
 
     /// 整库,含停用源与标成「不放进资料库」的(历史记录按 id 找歌用)。
     public static let everything = LibrarySongScope(includesDisabledSources: true)
     /// 资料库里看得见的全部歌曲:已启用源里的,去掉标成「不放进资料库」的。
     public static let visible = LibrarySongScope()
+    /// 自动收歌的范围(智能歌单、系统搜索):`visible` 去掉标成「其他」的文件夹里的。
+    public static let gathered = LibrarySongScope(leavesOutFolderOnly: true)
     /// 已启用源里的音乐(歌曲列表的默认范围)。
     public static let visibleMusic = LibrarySongScope(kinds: [.music])
 
@@ -71,6 +77,9 @@ public struct LibrarySongScope: Sendable, Hashable {
         }
         if kinds == nil, !includesDisabledSources, !includesExcluded, try LibraryCatalog.hasExcludedSongs(in: db) {
             terms.append(LibraryCatalog.shownSongTerm)
+        }
+        if kinds == nil, leavesOutFolderOnly, try LibraryCatalog.hasFolderOnlySongs(in: db) {
+            terms.append(LibraryCatalog.gatheredSongTerm)
         }
         if playableOnly {
             terms.append("(s.flags & \(LibraryCatalogSongFlags.playable)) != 0")

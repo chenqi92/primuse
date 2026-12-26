@@ -646,6 +646,10 @@ extension MusicLibrary {
         var ambientInserted: Set<String> = []
         // crash-pattern: allow song-id-collection-property 单批写入同步环境音移除集
         var ambientRemoved: Set<String> = []
+        // crash-pattern: allow song-id-collection-property 单批写入同步「其他」文件夹增量集
+        var folderOnlyInserted: Set<String> = []
+        // crash-pattern: allow song-id-collection-property 单批写入同步「其他」文件夹移除集
+        var folderOnlyRemoved: Set<String> = []
         var structuralSources: Set<String> = []
         var broadcastAllSources = false
         // crash-pattern: allow song-id-collection-property 单批按源就地替换通知 id 集
@@ -722,6 +726,7 @@ extension MusicLibrary {
                     delta.musicVideoChanged = true
                 }
             }
+            delta.folderOnlyRemoved = folderOnlySongIDs.intersection(deletingIDs)
             for id in deletingIDs {
                 if spokenWordSongIDs.contains(id) { delta.spokenRemoved.insert(id) }
                 if ambientSongIDs.contains(id) {
@@ -748,6 +753,10 @@ extension MusicLibrary {
                 if ambientSongIDs.contains(oldID) {
                     delta.ambientRemoved.insert(oldID)
                     delta.ambientInserted.insert(newID)
+                }
+                if folderOnlySongIDs.contains(oldID) {
+                    delta.folderOnlyRemoved.insert(oldID)
+                    delta.folderOnlyInserted.insert(newID)
                 }
             }
         }
@@ -794,6 +803,12 @@ extension MusicLibrary {
             } else if oldKind == .ambient && newKind != .ambient {
                 delta.ambientChanged = true
                 delta.ambientRemoved.insert(song.id)
+            }
+
+            if newKind == .folderOnly {
+                delta.folderOnlyInserted.insert(song.id)
+            } else if oldKind == .folderOnly {
+                delta.folderOnlyRemoved.insert(song.id)
             }
 
             let oldMV = prevVisible && prev?.referencedMusicVideoPath != nil
@@ -906,6 +921,10 @@ extension MusicLibrary {
                 classificationSetsChanged = true
             }
             if hasAmbientContent != !next.isEmpty { hasAmbientContent = !next.isEmpty }
+        }
+        if !delta.folderOnlyInserted.isEmpty || !delta.folderOnlyRemoved.isEmpty {
+            let next = folderOnlySongIDs.subtracting(delta.folderOnlyRemoved).union(delta.folderOnlyInserted)
+            if next != folderOnlySongIDs { (folderOnlySongIDs, classificationSetsChanged) = (next, true) }
         }
         if delta.spokenDelta != 0 {
             let nextCount = max(0, spokenWordSongCount + delta.spokenDelta)

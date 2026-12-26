@@ -5675,6 +5675,8 @@
 "stats_spoken_word_time" = "Audiobook Time";
 "directory_tag_menu_title" = "What’s in This Folder";
 "directory_tag_hint" = "Tap the tag next to a selected folder and choose Audiobooks to put its contents on the audiobook shelf instead of in your music. Subfolders follow the folder above them and can be changed on their own. Choose Excluded to keep a folder out of the library; its files stay where they are.";
+"directory_tag_folder_only" = "Miscellaneous";
+"directory_tag_folder_only_caption" = "Only shown in folders, not in songs or shuffle";
 "directory_tag_excluded" = "Excluded";
 "directory_tag_excluded_caption" = "Stays out of your library; files aren’t deleted";
 "directory_tag_excluded_drive_caption" = "Hidden from your library once scanning finishes; files aren’t deleted";

@@ -411,6 +411,7 @@ struct GroupingMaintenance {
         case .spokenWord: return LibraryCatalogContentKind.spokenWord.rawValue
         case .podcast: return LibraryCatalogContentKind.podcast.rawValue
         case .ambient: return LibraryCatalogContentKind.ambient.rawValue
+        case .folderOnly: return LibraryCatalogContentKind.folderOnly.rawValue
         case .excluded: return LibraryCatalogContentKind.excluded.rawValue
         }
     }

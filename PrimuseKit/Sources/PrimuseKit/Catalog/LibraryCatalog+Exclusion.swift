@@ -10,8 +10,25 @@ extension LibraryCatalog {
     /// 不限类别的查询里把它们去掉的那一条(歌曲表别名 `s`)。一元加号不让优化器拿它去挑类别索引(见 `filterOnly`)。
     static let shownSongTerm: String = "+s.kind != \(LibraryCatalogContentKind.excluded.rawValue)"
 
+    /// 同上,去掉标成「其他」的文件夹里的歌(`LibrarySongScope.leavesOutFolderOnly`)。
+    static let gatheredSongTerm: String = "+s.kind != \(LibraryCatalogContentKind.folderOnly.rawValue)"
+
+    /// 目录里此刻有没有「其他」文件夹里的歌,同 `hasExcludedSongs(in:)`。
+    static func hasFolderOnlySongs(in db: Database) throws -> Bool {
+        try Bool.fetchOne(db.cachedStatement(sql: """
+            SELECT EXISTS (SELECT 1 FROM song WHERE kind = \(LibraryCatalogContentKind.folderOnly.rawValue))
+            """)) ?? false
+    }
+
     /// 按类别记的统计(`albumSourceStat`、`artistSourceStat`)里去掉它们的那一条(别名 `st`)。
     static let shownStatTerm: String = "st.kind != \(LibraryCatalogContentKind.excluded.rawValue)"
+
+    /// 专辑页、艺人页列的歌(`isListedInCollections`):标成「其他」的也去掉,它们只在目录里列出来。
+    static let collectedSongTerm: String = "+s.kind NOT IN (\(uncollectedKinds))"
+    /// 同上,专辑、艺人的首数与时长。
+    static let collectedStatTerm: String = "st.kind NOT IN (\(uncollectedKinds))"
+    private static let uncollectedKinds: String = LibraryCatalogContentKind.allCases
+        .filter { !$0.isListedInCollections }.map { String($0.rawValue) }.joined(separator: ", ")
 
     /// 目录里此刻有没有这样的歌:走类别打头的索引,一步就答完。没有时各处的语句与没有这个功能时逐字相同。
     static func hasExcludedSongs(in db: Database) throws -> Bool {

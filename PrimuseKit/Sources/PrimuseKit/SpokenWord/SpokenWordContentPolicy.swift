@@ -4,16 +4,16 @@ import Foundation
 /// thing you come back to. A podcast plays the same way but lives with the podcasts, not on the book shelf.
 /// 环境音(白噪音、雨声、海浪、自然声、助眠声)不是「一首歌」:不进音乐的各个列表、统计与推荐,
 /// 但播放方式更像音乐 —— 不记收听位置、没有快进快退键、不用有声的单独倍速,放的时候默认无缝单曲循环。
-/// `excluded` 只用作文件夹标签:里面的文件不进资料库、留在原处。怎么播看 `SpokenWordClassificationInputs.listeningKind`。
+/// `folderOnly`、`excluded` 只用作文件夹标签,不是听法(`isPlacementOnly`):前者只在目录里列出来,后者哪儿都不列、文件留在原处。
 public enum ListeningContentKind: String, Codable, Sendable, CaseIterable {
     case music
     case spokenWord
     case podcast
     case ambient
+    case folderOnly
     case excluded
 
-    /// Played the spoken-word way: per-item position, skip buttons, own speed.
-    /// 只有有声书与播客;环境音照音乐的方式播。
+    /// Played the spoken-word way (有声书与播客): per-item position, skip buttons, own speed.
     public var isSpokenWordListening: Bool { self == .spokenWord || self == .podcast }
 
     /// 不进音乐的整库集合(歌曲、专辑、艺人、流派列表,随机、推荐、统计)。

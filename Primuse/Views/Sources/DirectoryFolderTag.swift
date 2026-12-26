@@ -4,10 +4,10 @@ import SwiftUI
 // MARK: - Folder tags
 
 extension ListeningContentKind {
-    /// 用哪一类收听的名字、图标和颜色。「不放进资料库」不是一种听法,它的样子看 `DirectoryFolderTagStyle`。
+    /// 用哪一类收听的名字、图标和颜色。「其他」「不放进资料库」不是听法,它们的样子看 `DirectoryFolderTagStyle`。
     var directorySpace: ListeningSpace {
         switch self {
-        case .music, .excluded: .music
+        case .music, .folderOnly, .excluded: .music
         case .spokenWord: .spokenWord
         case .podcast: .podcast
         case .ambient: .ambient
@@ -26,19 +26,25 @@ struct DirectoryFolderTagStyle {
 
     /// `hidesAfterScan` 见 `DirectoryFolderTag`,只影响「不放进资料库」的那一行说明。
     init(_ kind: ListeningContentKind, hidesAfterScan: Bool = false) {
-        guard kind != .excluded else {
+        switch kind {
+        case .excluded:
             title = String(localized: "directory_tag_excluded")
             systemImage = "eye.slash"
             tint = .secondary
             caption = hidesAfterScan
                 ? String(localized: "directory_tag_excluded_drive_caption") : String(localized: "directory_tag_excluded_caption")
-            return
+        case .folderOnly:
+            title = String(localized: "directory_tag_folder_only")
+            systemImage = "folder"
+            tint = .secondary
+            caption = String(localized: "directory_tag_folder_only_caption")
+        case .music, .spokenWord, .podcast, .ambient:
+            let space = kind.directorySpace
+            title = space.title
+            systemImage = space.systemImage
+            tint = space.tint
+            caption = nil
         }
-        let space = kind.directorySpace
-        title = space.title
-        systemImage = space.systemImage
-        tint = space.tint
-        caption = nil
     }
 }
 
@@ -66,6 +72,8 @@ struct DirectoryFolderTag {
             switch option {
             case .music, .spokenWord, .podcast: true
             case .ambient: separatesAmbient || kind == .ambient
+            // 整个源都只在目录里列出来是说得通的(一个只放采样、音效的共享文件夹)。
+            case .folderOnly: true
             case .excluded: !isWholeSource || kind == .excluded
             }
         }

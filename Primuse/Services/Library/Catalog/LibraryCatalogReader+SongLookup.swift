@@ -334,7 +334,7 @@ extension LibraryCatalogReader {
     /// 目录里收进系统搜索的那些内容（可见的歌、专辑、艺人）此刻是哪一份：歌的增删改名、标题、专辑、艺人、加入时间，
     /// 或者停用、启用了源，它才变；另给可见歌曲总数。nil：目录读不了、在导入，或者分组重建做到一半。
     func spotlightContentKey() async -> (key: String, songCount: Int)? {
-        guard let (key, songs) = try? await read({ (try $0.discoveryTableKey(), try $0.songCount(.visible)) }),
+        guard let (key, songs) = try? await read({ (try $0.discoveryTableKey(), try $0.songCount(.gathered)) }),
               key.rebuildProgress == nil, let identity = key.identity else { return nil }
         return ("\(identity)|\(key.revision)", songs)
     }
@@ -348,7 +348,7 @@ extension LibraryCatalogReader {
             for start in stride(from: 0, to: selection.songs.count, by: LibraryScale.importBatchSize) {
                 try cancellation.check()
                 let page = selection.songs[start..<min(selection.songs.count, start + LibraryScale.importBatchSize)]
-                songs += try catalog.songs(ids: page.map(\.id), scope: .visible)
+                songs += try catalog.songs(ids: page.map(\.id), scope: .gathered)
             }
             return LibraryCatalogSpotlightSelection(
                 songs: songs, priorityCount: min(selection.priorityCount, songs.count), visibleCount: selection.visibleCount

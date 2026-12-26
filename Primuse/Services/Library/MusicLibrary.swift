@@ -3347,10 +3347,11 @@ final class MusicLibrary {
     var hasAmbientContent = false
     // crash-pattern: allow song-id-collection-property 环境音分类结果缓存
     @ObservationIgnored var ambientSongIDs: Set<String> = [] {
-        didSet {
-            nonMusicSongIDsCache = nil
-            shuffleLinkGraphCache = nil
-        }
+        didSet { (nonMusicSongIDsCache, shuffleLinkGraphCache) = (nil, nil) }
+    }
+    // crash-pattern: allow song-id-collection-property 标成「其他」的文件夹里的歌,只在目录里列出来
+    @ObservationIgnored var folderOnlySongIDs: Set<String> = [] {
+        didSet { (nonMusicSongIDsCache, shuffleLinkGraphCache) = (nil, nil) }
     }
     // crash-pattern: allow song-id-collection-property 非音乐分类并集惰性缓存
     @ObservationIgnored private var nonMusicSongIDsCache: Set<String>?
@@ -3885,7 +3886,7 @@ extension MusicLibrary {
 
     var nonMusicSongIDs: Set<String> {
         if let cached = nonMusicSongIDsCache { return cached }
-        let ids = ambientSongIDs.isEmpty ? spokenWordSongIDs : spokenWordSongIDs.union(ambientSongIDs)
+        let ids = spokenWordSongIDs.union(ambientSongIDs).union(folderOnlySongIDs)
         nonMusicSongIDsCache = ids
         return ids
     }
@@ -11748,10 +11749,7 @@ extension MusicLibrary {
         ) else { return }
         catalogHost?.flushAuthoritativeWritesSync()
         if let catalog = catalogHost?.mirror.caughtUpCatalog {
-            if let spoken = try? catalog.songIDSet(LibrarySongScope(kinds: [.spokenWord, .podcast])),
-               spokenWordSongIDs != spoken { spokenWordSongIDs = spoken }
-            if let ambient = try? catalog.songIDSet(LibrarySongScope(kinds: [.ambient])),
-               ambientSongIDs != ambient { ambientSongIDs = ambient }
+            loadKindSets(from: catalog)
             if let artists = try? catalog.firstArtistsByName(limit: Self.boundedCollectionSongLimit), !artists.isEmpty {
                 migrateLegacyArtistIdentities(artists: artists)
             }

@@ -600,7 +600,7 @@ enum SmartPlaylistEngine {
 
     private static func candidateSongs(in library: MusicLibrary) -> [Song] {
         waitBrieflyForQueuedWrites(in: library)
-        let bounded = library.catalogScopedSongs(.visible)
+        let bounded = library.catalogScopedSongs(.gathered)
         #if os(tvOS)
         return bounded
         #else

@@ -46,10 +46,10 @@ public enum ListeningHistorySpacePolicy {
         return ambientSongIDs.contains(songID) ? .ambient : .music
     }
 
-    /// 曲库分类结果对应的那一类。`excluded` 不是一种听法(要问怎么听,拿 `listeningKind` 来问),真问到这里按音乐算。
+    /// 曲库分类结果对应的那一类。`folderOnly`、`excluded` 不是听法(要问怎么听,拿 `listeningKind` 来问),真问到这里按音乐算。
     public static func space(of kind: ListeningContentKind) -> ListeningSpace {
         switch kind {
-        case .music, .excluded: .music
+        case .music, .folderOnly, .excluded: .music
         case .spokenWord: .spokenWord
         case .podcast: .podcast
         case .ambient: .ambient

@@ -79,13 +79,18 @@ struct LibraryGroupingDifferentialTests {
         let configuration = model.configuration
         // 标成「不放进资料库」的:行还在,哪儿都不列。
         func isExcluded(_ song: Song) -> Bool { configuration.classification.kind(of: song) == .excluded }
+        // 标成「其他」的:看得见,只是不进音乐的列表,专辑、艺人的首数里也没有。
+        func isFolderOnly(_ song: Song) -> Bool {
+            !configuration.classification.collectionOnlySongIDs.contains(song.id)
+                && configuration.classification.kind(of: song) == .folderOnly
+        }
         let folders = AlbumArtistFolderIndex(parentsBySource: model.folderParents)
         let inferred = LibraryGroupingReference.inferredAlbumArtists(
             for: model.songs, folders: folders, configuration: configuration.artistNames
         )
         let derived = LibraryGroupingReference.computeAlbumsAndArtists(
             songs: model.songs, configuration: configuration.artistNames, folders: folders,
-            inferredAlbumArtists: inferred, isExcluded: isExcluded, unknownArtist: unknownArtist
+            inferredAlbumArtists: inferred, isExcluded: { isExcluded($0) || isFolderOnly($0) }, unknownArtist: unknownArtist
         )
         // App:整库派生后把每首的 albumID 纠正到分组结果。
         let corrected = model.songs.map { song -> Song in
@@ -100,12 +105,15 @@ struct LibraryGroupingDifferentialTests {
             songs: visibleSongs, artistNameConfiguration: configuration.artistNames,
             spokenWordClassification: configuration.classification, unknownArtist: unknownArtist
         )
-        let separate = lookups.spokenWordSongIDs.union(lookups.collectionOnlySongIDs).union(lookups.ambientSongIDs)
+        let folderOnlyIDs = Set(visibleSongs.filter(isFolderOnly).map(\.id))
+        let separate = lookups.spokenWordSongIDs.union(lookups.collectionOnlySongIDs).union(lookups.ambientSongIDs).union(folderOnlyIDs)
         let musicSongs = visibleSongs.filter { !separate.contains($0.id) }
         let visible = LibraryGroupingReference.visibleAlbumsAndArtists(
-            albums: derived.albums, artists: derived.artists, visibleCandidates: visibleSongs, musicCandidates: musicSongs,
+            albums: derived.albums, artists: derived.artists,
+            visibleCandidates: visibleSongs.filter { !folderOnlyIDs.contains($0.id) }, musicCandidates: musicSongs,
             disabledSourceIDs: model.disabled, splitsMusic: !separate.isEmpty || visibleSongs.count != enabledSongs.count,
-            musicArtistIDs: lookups.musicArtistIDs, songIDsByArtistID: lookups.songIDsByArtistID
+            musicArtistIDs: lookups.musicArtistIDs,
+            songIDsByArtistID: lookups.songIDsByArtistID.mapValues { $0.filter { !folderOnlyIDs.contains($0) } }
         )
         let albumArtistIndex = AlbumArtistIndexBuilder.build(
             albums: visible.albums, trackArtists: visible.artists, trackArtistsByID: visible.artistByID,
@@ -120,6 +128,7 @@ struct LibraryGroupingDifferentialTests {
             else if lookups.podcastSongIDs.contains(song.id) { kinds[song.id] = 2 }
             else if lookups.spokenWordSongIDs.contains(song.id) { kinds[song.id] = 1 }
             else if lookups.ambientSongIDs.contains(song.id) { kinds[song.id] = 3 }
+            else if folderOnlyIDs.contains(song.id) { kinds[song.id] = 6 }
             else { kinds[song.id] = 0 }
         }
         for song in enabledSongs where isExcluded(song) { kinds[song.id] = 5 }

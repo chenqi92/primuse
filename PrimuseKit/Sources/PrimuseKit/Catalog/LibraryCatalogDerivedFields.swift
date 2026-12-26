@@ -247,7 +247,15 @@ public enum LibraryCatalogContentKind: Int, Sendable, CaseIterable {
     case collectionOnly = 4
     /// 在标成「不放进资料库」的文件夹里:行照旧留着,哪儿都不列(见 `LibraryCatalog+Exclusion.swift`)。
     case excluded = 5
+    /// 在标成「其他」的文件夹里:只在目录里列出来(`folderKinds`),不进音乐的各个列表,自动挑歌时也不拿。
+    case folderOnly = 6
 
     /// 资料库里看得见的各类。「所有类别」一律写它,不写 `allCases`。
     public static let libraryKinds = Set(allCases).subtracting([.excluded])
+    /// 按目录浏览音乐时列出来的几类。
+    public static let folderKinds: Set<LibraryCatalogContentKind> = [.music, .folderOnly]
+
+    /// 专辑页、艺人页列不列、算不算进首数:标成「不放进资料库」的、标成「其他」的不算。
+    var isListedInCollections: Bool { self != .excluded && self != .folderOnly }
+    static func isListedInCollections(_ rawValue: Int) -> Bool { Self(rawValue: rawValue)?.isListedInCollections ?? true }
 }

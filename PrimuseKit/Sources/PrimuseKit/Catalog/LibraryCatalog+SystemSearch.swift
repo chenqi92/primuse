@@ -44,7 +44,7 @@ extension LibraryCatalog {
     func searchSelection(
         prioritySongIDs: [String], limit cap: Int, spareTies: Int, check: () throws -> Void = {}
     ) throws -> LibraryCatalogSearchSelection {
-        let visibleCount = try songCount(.visible)
+        let visibleCount = try songCount(.gathered)
         let limit = min(visibleCount, cap)
         var chosen: [LibraryCatalogSearchSong] = []
         chosen.reserveCapacity(limit)
@@ -62,7 +62,7 @@ extension LibraryCatalog {
             return LibraryCatalogSearchSelection(songs: chosen, priorityCount: priorityCount, visibleCount: visibleCount)
         }
         // 够数后把同一时刻的都收进来，再按 id 定先后。
-        let rowids = try songRowList(order: .dateAdded, scope: .visible).rowids
+        let rowids = try songRowList(order: .dateAdded, scope: .gathered).rowids
         var newest: [LibraryCatalogSearchSong] = []
         newest.reserveCapacity(needed)
         func settleTies() {
@@ -94,7 +94,7 @@ extension LibraryCatalog {
 
     private func searchSongs(ids: some Collection<String>) throws -> [String: LibraryCatalogSearchSong] {
         try reader.read { db in
-            let (scope, arguments) = try LibrarySongScope.visible.whereClause(in: db, filterOnly: true)
+            let (scope, arguments) = try LibrarySongScope.gathered.whereClause(in: db, filterOnly: true)
             var found: [String: LibraryCatalogSearchSong] = [:]
             let rows = try Row.fetchCursor(db, sql: """
                 SELECT \(Self.searchSongColumns) FROM song s
@@ -154,7 +154,7 @@ extension LibraryCatalogVersionRead {
         guard album.countsHiddenSongs, album.songCount != 1 else { return album.songCount }
         let count = try Double.fetchOne(db.cachedStatement(sql: """
             SELECT total(songCount) FROM albumSourceStat st
-            WHERE albumKey = ? AND \(LibraryCatalog.shownStatTerm) AND sourceKey IN (\(LibraryCatalog.enabledSourcesSQL))
+            WHERE albumKey = ? AND \(LibraryCatalog.collectedStatTerm) AND sourceKey IN (\(LibraryCatalog.enabledSourcesSQL))
             """), arguments: [album.key])
         return Int(count ?? 0)
     }

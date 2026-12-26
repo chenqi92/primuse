@@ -417,7 +417,7 @@ extension AudioPlayerService {
         case .podcast: return .podcast
         case .spokenWord: return .spokenWord
         case .ambient: return .ambient
-        case .music, .excluded: return .music
+        case .music, .folderOnly, .excluded: return .music
         }
     }
 

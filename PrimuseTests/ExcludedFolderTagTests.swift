@@ -42,8 +42,8 @@ final class ExcludedFolderTagTests: XCTestCase {
     func testTheMenuOffersItForFoldersOnly() throws {
         let store = makeStore()
         let folder = try XCTUnwrap(DirectoryFolderTag.forFolder(path: "/Samples", of: source, store: store))
-        XCTAssertEqual(folder.options(separatesAmbient: true), [.music, .spokenWord, .podcast, .ambient, .excluded])
-        XCTAssertEqual(folder.options(separatesAmbient: false), [.music, .spokenWord, .podcast, .excluded])
+        XCTAssertEqual(folder.options(separatesAmbient: true), [.music, .spokenWord, .podcast, .ambient, .folderOnly, .excluded])
+        XCTAssertEqual(folder.options(separatesAmbient: false), [.music, .spokenWord, .podcast, .folderOnly, .excluded])
         let whole = try XCTUnwrap(DirectoryFolderTag.forFolder(path: "/", of: source, store: store))
         XCTAssertFalse(whole.options(separatesAmbient: true).contains(.excluded), "a whole source is turned off instead")
         XCTAssertFalse(ListeningKindMoveButtons.targets(from: .music).contains(.excluded), "single songs are removed instead")

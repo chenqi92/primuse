@@ -190,6 +190,10 @@ struct SourceWholeContentPicker: View {
             if SpokenWordStore.shared.separatesAmbient || model.wholeChoice == .ambient {
                 Text("listening_space_ambient").tag(ListeningContentKind?.some(.ambient))
             }
+            // 在选目录页把整个源标成「其他」以后,这里也显示它、改得掉。
+            if model.wholeChoice == .folderOnly {
+                Text("directory_tag_folder_only").tag(ListeningContentKind?.some(.folderOnly))
+            }
         }
         .pickerStyle(.menu)
     }
