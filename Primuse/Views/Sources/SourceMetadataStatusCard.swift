@@ -63,7 +63,7 @@ struct SourceMetadataStatusCard<IdleContent: View>: View {
                         Spacer(minLength: 8)
                         Text("metadata_status_open")
                             .font(.caption2.weight(.semibold))
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.forward")
                             .font(.caption2.weight(.semibold))
                     }
                     Text(String(format: String(localized: "metadata_status_health_summary_format"),

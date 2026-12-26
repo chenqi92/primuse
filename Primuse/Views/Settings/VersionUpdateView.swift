@@ -57,6 +57,7 @@ struct VersionUpdateView: View {
     #endif
     @State private var iconEasterEgg = AppIconEasterEggTrigger()
     @Environment(AppUpdateChecker.self) private var checker
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expanded = false
     @State private var showDetails = false
 
@@ -88,7 +89,10 @@ struct VersionUpdateView: View {
             contents
             #else
             ScrollView {
-                contents.padding(16).frame(maxWidth: 660)
+                contents
+                    .padding(16)
+                    .frame(maxWidth: 660)
+                    .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .sheet(isPresented: $showsHiddenAppIcons) { HiddenAppIconSettingsView() }
@@ -153,14 +157,18 @@ struct VersionUpdateView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 13) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 13))
+        return layout {
             VersionAppIcon(size: 54)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: "Primuse \(update?.version ?? installed?.displayVersion ?? checker.installedVersion)")
                     .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
                 status.font(.subheadline)
             }
-            Spacer(minLength: 0)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             #if os(macOS)
             if update != nil { updateButton }
             #endif
@@ -248,7 +256,7 @@ struct VersionUpdateView: View {
                     Divider()
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 15) {
-                            ForEach(release.entries(), id: \.title) { entry in
+                            ForEach(Array(release.entries().enumerated()), id: \.offset) { _, entry in
                                 entryRow(entry, condensed: false)
                             }
                         }
@@ -283,24 +291,22 @@ struct VersionUpdateView: View {
     }
 
     private var currentBuild: some View {
-        Button {
-            guard iconEasterEgg.recordTap() else { return }
-            #if os(macOS)
-            openHiddenIcons()
-            #else
-            showsHiddenAppIcons = true
+        Text(verbatim: String(format: String(localized: "about_current_version"),
+                              "\(checker.installedVersion) (\(Bundle.main.appBuildNumber))"))
+            .foregroundStyle(.secondary)
+            #if os(iOS)
+            .frame(minHeight: 44)
             #endif
-        } label: {
-            Text(verbatim: String(format: String(localized: "about_current_version"),
-                                  "\(checker.installedVersion) (\(Bundle.main.appBuildNumber))"))
-                .foregroundStyle(.secondary)
-                #if os(iOS)
-                .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard iconEasterEgg.recordTap() else { return }
+                #if os(macOS)
+                openHiddenIcons()
+                #else
+                showsHiddenAppIcons = true
                 #endif
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("settings.about.version")
+            }
+            .accessibilityIdentifier("settings.about.version")
     }
 
     private var updateButton: some View {

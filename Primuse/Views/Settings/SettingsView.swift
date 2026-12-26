@@ -1301,8 +1301,10 @@ struct MetadataScrapingView: View {
     @State private var showsImportFilePicker = false
     /// 刚从文件读进输入框的内容：它已经直接生成了预览，填进输入框不算用户改了文字。
     @State private var importFileText: String?
+    @State private var importTask: Task<Void, Never>?
     @State private var editingConfigSource: ScraperSourceConfig?
     @State private var editingConfigJSON = ""
+    @State private var editConfigError: String?
     @State private var isReordering = false
     @AppStorage(EmbeddedLyricsCopyPolicy.modeDefaultsKey) private var lyricsEmbeddingModeRaw = ""
     @State private var pendingLyricsEmbeddingMode: LyricsEmbeddingMode?
@@ -1319,6 +1321,7 @@ struct MetadataScrapingView: View {
     @State private var showOpenSubsonicServers = false
     @State private var lyricsServerStore = LyricsAPIServerStore.shared
     @State private var libraryTidySongs: BatchSongSelection?
+    @State private var libraryTidyTask: Task<Void, Never>?
     @State private var showsMotionArtworkSourceEditor = false
     @State private var showsScrapeRules = false
 
@@ -1384,6 +1387,7 @@ struct MetadataScrapingView: View {
                                     .foregroundStyle(scraperSettings.hasCookie(for: source.id) ? Color.green : Color.secondary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(Text(verbatim: "\(source.type.displayName) · \(String(localized: "cookie_config"))"))
                         }
 
                         if source.type == .lyricsServer || source.type == .openSubsonic {
@@ -1422,6 +1426,7 @@ struct MetadataScrapingView: View {
                                     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                                     if let data = try? encoder.encode(config),
                                        let json = String(data: data, encoding: .utf8) {
+                                        editConfigError = nil
                                         editingConfigJSON = json
                                         editingConfigSource = source
                                     }
@@ -1584,10 +1589,20 @@ struct MetadataScrapingView: View {
             Section {
                 HStack(spacing: 6) {
                     Button {
-                        Task { libraryTidySongs = await .wholeLibraryForTidy(library) }
+                        guard libraryTidyTask == nil else { return }
+                        libraryTidyTask = Task {
+                            let batch = await BatchSongSelection.wholeLibraryForTidy(library)
+                            guard !Task.isCancelled else { return }
+                            libraryTidyTask = nil
+                            libraryTidySongs = batch
+                        }
                     } label: {
-                        Label("tag_tidy_library_action", systemImage: "wand.and.sparkles")
+                        HStack(spacing: 8) {
+                            Label("tag_tidy_library_action", systemImage: "wand.and.sparkles")
+                            if libraryTidyTask != nil { ProgressView().controlSize(.small) }
+                        }
                     }
+                    .disabled(libraryTidyTask != nil)
                     SettingsInfoButton {
                         Text("tag_tidy_library_footer")
                     }
@@ -1663,7 +1678,9 @@ struct MetadataScrapingView: View {
         } message: {
             Text("cookie_config_message")
         }
-        .sheet(isPresented: $showImportSheet) {
+        .sheet(isPresented: $showImportSheet, onDismiss: {
+            resetImportState()
+        }) {
             importScraperSheet
         }
         .sheet(item: $editingConfigSource) { source in
@@ -1704,6 +1721,12 @@ struct MetadataScrapingView: View {
             Button("enable") { insightCommentEnabled = true }
         } message: {
             Text("library_insight_writeback_comment_confirm_message")
+        }
+        .onDisappear {
+            libraryTidyTask?.cancel()
+            libraryTidyTask = nil
+            importTask?.cancel()
+            importTask = nil
         }
     }
 
@@ -1844,8 +1867,12 @@ struct MetadataScrapingView: View {
                         Button {
                             showsImportFilePicker = true
                         } label: {
-                            Label("scraper_import_file_button", systemImage: "folder")
+                            HStack(spacing: 8) {
+                                Label("scraper_import_file_button", systemImage: "folder")
+                                if importTask != nil { ProgressView().controlSize(.small) }
+                            }
                         }
+                        .disabled(importTask != nil)
                     } header: {
                         SettingsInfoHeader("import_scraper_source") {
                             Text("scraper_import_auto_footer")
@@ -1885,7 +1912,7 @@ struct MetadataScrapingView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("cancel") {
                         plog("📥 Import cancelled (preview discarded)")
-                        importPreview = nil
+                        resetImportState()
                         showImportSheet = false
                     }
                 }
@@ -1895,7 +1922,7 @@ struct MetadataScrapingView: View {
                            : String(localized: "scraper_confirm_import")) {
                         performImport()
                     }
-                    .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(importTask != nil || importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .fileImporter(
@@ -1907,6 +1934,8 @@ struct MetadataScrapingView: View {
         .presentationDetents([.medium, .large])
         .onChange(of: importText) { _, newValue in
             guard newValue != importFileText else { return }
+            importTask?.cancel()
+            importTask = nil
             importFileText = nil
             importPreview = nil
             importAutomaticallyUpdates = false
@@ -1914,7 +1943,17 @@ struct MetadataScrapingView: View {
         }
     }
 
-    /// 「从文件导入」：读选中的 .json / 纯文本文件，内容放进输入框，并直接生成导入预览。
+    private func resetImportState() {
+        importTask?.cancel()
+        importTask = nil
+        importText = ""
+        importFileText = nil
+        importPreview = nil
+        importAutomaticallyUpdates = false
+        importError = nil
+    }
+
+    /// 「从文件导入」：在后台线程读选中的 .json / 纯文本文件，内容放进输入框，并直接生成导入预览。
     private func loadImportFile(_ result: Result<URL, any Error>) {
         let url: URL
         switch result {
@@ -1925,30 +1964,49 @@ struct MetadataScrapingView: View {
             importError = error.localizedDescription
             return
         }
-        let text: String
-        do {
-            text = try ScraperConfigStore.shared.readImportFile(at: url)
-        } catch {
-            plog("📥 Import file read failed: \(error.localizedDescription)")
-            importError = error.localizedDescription
-            return
-        }
-        plog("📥 Import: file textLen=\(text.count)")
-        importFileText = text
-        importText = text
-        do {
-            importPreview = try ScraperConfigStore.shared.previewImportFromJSON(text, fileName: url.lastPathComponent)
-            importError = nil
-        } catch {
-            plog("📥 Import failed: \(error.localizedDescription)")
-            importPreview = nil
-            importError = error.localizedDescription
+        importTask?.cancel()
+        importError = nil
+        importPreview = nil
+        importTask = Task {
+            let text: String
+            do {
+                text = try await Task.detached(priority: .userInitiated) {
+                    try ScraperConfigStore.shared.readImportFile(at: url)
+                }.value
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                importTask = nil
+                plog("📥 Import file read failed: \(error.localizedDescription)")
+                importError = error.localizedDescription
+                return
+            }
+            guard !Task.isCancelled else { return }
+            importTask = nil
+            plog("📥 Import: file textLen=\(text.count)")
+            importFileText = text
+            importText = text
+            do {
+                importPreview = try ScraperConfigStore.shared.previewImportFromJSON(text, fileName: url.lastPathComponent)
+                importError = nil
+            } catch {
+                plog("📥 Import failed: \(error.localizedDescription)")
+                importPreview = nil
+                importError = error.localizedDescription
+            }
         }
     }
 
     private func editConfigSheet(source: ScraperSourceConfig) -> some View {
-        NavigationStack {
+        let originalConfigID: String? = if case .custom(let id) = source.type { id } else { nil }
+        return NavigationStack {
             Form {
+                if let editConfigError {
+                    Section {
+                        Text(editConfigError).foregroundStyle(.red).font(.caption)
+                    }
+                }
                 Section {
                     TextEditor(text: $editingConfigJSON)
                         .font(.system(.caption, design: .monospaced))
@@ -1957,33 +2015,39 @@ struct MetadataScrapingView: View {
             }
             .navigationTitle(source.type.displayName)
             #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("cancel") { editingConfigSource = nil }
+                    Button("cancel") { editConfigError = nil; editingConfigSource = nil }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("save") {
                         do {
-                            let configs = try ScraperConfigStore.shared.importFromJSON(editingConfigJSON)
-                            guard configs.count == 1, let config = configs.first else {
-                                plog("Config save error: edit accepts a single source only, got \(configs.count)")
-                                return
+                            let result = try ScraperEditValidationPolicy.validateAndImport(
+                                json: editingConfigJSON,
+                                originalConfigID: originalConfigID
+                            )
+                            scraperSettings.addCustomSource(result.savedConfig)
+                            if result.replacedConfigID != nil {
+                                scraperSettings.removeCustomSource(id: source.id)
                             }
-                            scraperSettings.addCustomSource(config)
+                            editConfigError = nil
                             editingConfigSource = nil
                         } catch {
                             plog("Config save error: \(error.localizedDescription)")
+                            editConfigError = error.localizedDescription
                         }
                     }
                 }
             }
         }
         .presentationDetents([.large])
+        .onChange(of: editingConfigJSON) { _, _ in editConfigError = nil }
     }
 
     private func performImport() {
+        guard importTask == nil else { return }
         importError = nil
         let text = importText.trimmingCharacters(in: .whitespacesAndNewlines)
         plog("📥 Import: auto-detect textLen=\(text.count)")
@@ -1993,7 +2057,7 @@ struct MetadataScrapingView: View {
                 let configs = try ScraperConfigStore.shared.confirmImport(preview, automaticallyUpdates: importAutomaticallyUpdates)
                 plog("📥 Import confirmed: count=\(configs.count) ids=\(configs.map(\.id))")
                 for config in configs { scraperSettings.addCustomSource(config) }
-                importPreview = nil
+                resetImportState()
                 showImportSheet = false
             } catch {
                 importError = error.localizedDescription
@@ -2012,18 +2076,21 @@ struct MetadataScrapingView: View {
         switch input {
         case .remoteURL(let url):
             let requestedText = text
-            Task {
+            importTask?.cancel()
+            importTask = Task {
                 do {
                     let preview = try await ScraperConfigStore.shared.previewImportFromURL(url)
-                    await MainActor.run {
-                        guard importText.trimmingCharacters(in: .whitespacesAndNewlines) == requestedText else { return }
-                        importPreview = preview
-                    }
+                    guard !Task.isCancelled else { return }
+                    importTask = nil
+                    guard importText.trimmingCharacters(in: .whitespacesAndNewlines) == requestedText else { return }
+                    importPreview = preview
+                } catch is CancellationError {
+                    return
                 } catch {
-                    await MainActor.run {
-                        guard importText.trimmingCharacters(in: .whitespacesAndNewlines) == requestedText else { return }
-                        importError = error.localizedDescription
-                    }
+                    guard !Task.isCancelled else { return }
+                    importTask = nil
+                    guard importText.trimmingCharacters(in: .whitespacesAndNewlines) == requestedText else { return }
+                    importError = error.localizedDescription
                 }
             }
         case .json(let json):
@@ -2036,108 +2103,6 @@ struct MetadataScrapingView: View {
         }
     }
 }
-
-struct ScraperImportSummaryView: View {
-    let summary: ScraperImportSummary
-
-    var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                row(String(localized: "scraper_review_source"), summary.sourceDescription)
-                row(String(localized: "scraper_review_configs"), summary.configs.map { "\($0.name) (\($0.id))" }.joined(separator: ", "))
-                row(String(localized: "scraper_review_capabilities"), summary.capabilities.isEmpty ? String(localized: "scraper_review_unknown") : summary.capabilities.joined(separator: ", "))
-                row(String(localized: "scraper_review_requests"), String(format: String(localized: "scraper_review_endpoints_fmt"), summary.endpointCount, summary.methods.joined(separator: ", ")))
-
-                if !summary.domains.isEmpty {
-                    tagGroup(title: String(localized: "scraper_review_network_domains"), values: summary.domains)
-                }
-                if !summary.sslTrustDomains.isEmpty {
-                    tagGroup(title: String(localized: "scraper_review_tls_trust_domains"), values: summary.sslTrustDomains)
-                }
-
-                HStack(spacing: 8) {
-                    permissionBadge(String(localized: "scraper_review_headers"), enabled: summary.includesHeaders)
-                    permissionBadge(String(localized: "scraper_review_cookie"), enabled: summary.includesCookie)
-                    permissionBadge(String(localized: "scraper_review_secrets"), enabled: summary.includesSecrets)
-                    permissionBadge(String(localized: "scraper_review_javascript"), enabled: summary.ruleCount > 0)
-                }
-                .font(.caption)
-
-                ForEach(summary.warnings, id: \.self) { warning in
-                    Label {
-                        Text(verbatim: warning)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                }
-            }
-            .padding(.vertical, 4)
-        } header: {
-            Text("scraper_review_header")
-        } footer: {
-            Text("scraper_review_footer")
-        }
-    }
-
-    private func row(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(verbatim: value)
-                .font(.subheadline)
-                .textSelection(.enabled)
-        }
-    }
-
-    private func tagGroup(title: String, values: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(values.chunked(maxItems: 3), id: \.self) { row in
-                    HStack(spacing: 6) {
-                        ForEach(row, id: \.self) { value in
-                            Text(verbatim: value)
-                                .font(.caption.monospaced())
-                                .lineLimit(1)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func permissionBadge(_ label: String, enabled: Bool) -> some View {
-        Label {
-            Text(verbatim: label)
-        } icon: {
-            Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-        }
-        .foregroundStyle(enabled ? .primary : .secondary)
-    }
-}
-
-private extension Array {
-    func chunked(maxItems: Int) -> [[Element]] {
-        guard maxItems > 0 else { return [self] }
-        var result: [[Element]] = []
-        var index = startIndex
-        while index < endIndex {
-            let next = self.index(index, offsetBy: maxItems, limitedBy: endIndex) ?? endIndex
-            result.append(Array(self[index..<next]))
-            index = next
-        }
-        return result
-    }
-}
-
 
 struct PlaybackSettingsView: View {
     @AppStorage(PlaybackSessionRestoreLifecycle.launchAutoplayKey) private var autoplayOnLaunch = false
@@ -2535,10 +2500,16 @@ private struct AppleTVPushRow: View {
     @State private var pushing = false
     @State private var result: Bool?   // nil=空闲, true=已推送, false=失败
     @State private var transferFailure: AppleTVTransferFailure?
+    @State private var clearResultTask: Task<Void, Never>?
+    @State private var resultGeneration: UInt64 = 0
 
     var body: some View {
         Button {
             guard !pushing else { return }
+            clearResultTask?.cancel()
+            clearResultTask = nil
+            resultGeneration &+= 1
+            let generation = resultGeneration
             pushing = true; result = nil
             transferFailure = nil
             Task {
@@ -2549,6 +2520,7 @@ private struct AppleTVPushRow: View {
                     pushing = false
                     result = false
                     transferFailure = persistenceFailure
+                    scheduleResultClear(for: generation)
                     return
                 }
                 let transfer = await LibrarySnapshotSync.shared.uploadNowResult()
@@ -2560,8 +2532,7 @@ private struct AppleTVPushRow: View {
                     result = false
                     transferFailure = failure
                 }
-                try? await Task.sleep(for: .seconds(4))
-                result = nil
+                scheduleResultClear(for: generation)
             }
         } label: {
             HStack {
@@ -2597,6 +2568,21 @@ private struct AppleTVPushRow: View {
                 Text("\(transferFailure.userFacingMessage)\n\(transferFailure.diagnosticCode)")
             }
         }
+        .onDisappear {
+            clearResultTask?.cancel()
+            clearResultTask = nil
+        }
+    }
+
+    private func scheduleResultClear(for generation: UInt64) {
+        clearResultTask?.cancel()
+        clearResultTask = Task {
+            do { try await Task.sleep(for: .seconds(4)) }
+            catch { return }
+            guard !Task.isCancelled, resultGeneration == generation else { return }
+            result = nil
+            clearResultTask = nil
+        }
     }
 }
 
@@ -2615,6 +2601,7 @@ struct RelaySettingsView: View {
     @AppStorage(PhoneRelayServer.enabledKey) private var enabled: Bool = false
     @AppStorage("primuse.iCloudSyncEnabled") private var iCloudSyncEnabled: Bool = true
     @State private var endpoint: RelayEndpoint?
+    @State private var credentialUploadTask: Task<Void, Never>?
 
     var body: some View {
         Form {
@@ -2683,9 +2670,12 @@ struct RelaySettingsView: View {
     /// 把凭据包(含中继端点)覆盖上传到 iCloud。开启时监听端口要等几十毫秒才
     /// ready,先等 endpoint 就绪再传,确保端点进包;关闭时立即传,让 TV 端失效。
     private func pushCredentialsToTV(relayOn: Bool) {
+        credentialUploadTask?.cancel()
+        credentialUploadTask = nil
         guard iCloudSyncEnabled else { return }   // iCloud 同步关闭时不上传(中继端点也无从下发)
-        Task {
+        credentialUploadTask = Task {
             if relayOn { _ = await waitForEndpoint() }
+            guard !Task.isCancelled else { return }
             // 这里推的是凭据包,不是用户主动要推曲库:必须按「自动」归属走,
             // 空曲库护栏与场景切换取消才继续生效,否则刚装好还没扫描的设备
             // 翻一下中继开关就能把账号快照覆盖成空曲库。
@@ -2696,10 +2686,15 @@ struct RelaySettingsView: View {
     /// 轮询直到监听端口绑定好(或 ~1.8s 超时)。未连 Wi-Fi 时始终 nil。
     private func waitForEndpoint() async -> RelayEndpoint? {
         for _ in 0..<12 {
+            guard !Task.isCancelled else { return nil }
             if let ep = PhoneRelayServer.shared.endpoint() { return ep }
-            try? await Task.sleep(for: .milliseconds(150))
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+            } catch {
+                return nil
+            }
         }
-        return PhoneRelayServer.shared.endpoint()
+        return Task.isCancelled ? nil : PhoneRelayServer.shared.endpoint()
     }
 }
 
@@ -2726,6 +2721,9 @@ private struct MotionCoverICloudSyncToggle: View {
 struct StorageManagementView: View {
     var opensCacheSync = false
     @State private var showsCacheSync = false
+    @State private var didConsumeOpensCacheSync = false
+    @State private var refreshSizesGate = OrderedRefreshGate()
+    @State private var refreshSizesTask: Task<Void, Never>?
     @Environment(SourceManager.self) private var sourceManager
     @Environment(MusicLibrary.self) private var library
     @Environment(PlaybackSettingsStore.self) private var playbackSettings
@@ -3055,7 +3053,7 @@ struct StorageManagementView: View {
         .modifier(CompanionAssetDownloadAlerts(flow: companionAssetFlow))
         .onChange(of: sourceManager.companionAssetProgress == nil) { _, finished in
             // 下完了,封面与歌词那一行的大小跟着变。
-            if finished { Task { await refreshSizes() } }
+            if finished { scheduleRefreshSizes() }
         }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -3075,14 +3073,22 @@ struct StorageManagementView: View {
                 .presentationDragIndicator(.visible)
         }
         .onAppear {
-            if opensCacheSync { showsCacheSync = true }
+            if opensCacheSync, !didConsumeOpensCacheSync {
+                didConsumeOpensCacheSync = true
+                showsCacheSync = true
+            }
         }
         #endif
         .task { await refreshSizes() }
         .onAppear {
             // 从「离线下载」列表移除后返回时更新两边的大小。
             guard offlineDownloadsSummary != "..." else { return }
-            Task { await refreshSizes() }
+            scheduleRefreshSizes()
+        }
+        .onDisappear {
+            refreshSizesTask?.cancel()
+            refreshSizesTask = nil
+            companionAssetFlow.cancelPlanningIfNeeded()
         }
         .pmToastHost(cacheActionToasts)
     }
@@ -3135,6 +3141,7 @@ struct StorageManagementView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(isClearing)
+            .accessibilityLabel(Text("\(Text("clear")) \(Text(title))"))
         }
     }
 
@@ -3286,6 +3293,7 @@ struct StorageManagementView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
                     .disabled(isClearingPartials)
+                    .accessibilityLabel(Text("\(Text("clear")) \(Text("cache_partial"))"))
                 }
             }
 
@@ -3316,40 +3324,70 @@ struct StorageManagementView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
                     .disabled(isClearingOrphans)
+                    .accessibilityLabel(Text("\(Text("clear")) \(Text("cache_orphaned"))"))
                 }
             }
         }
         .padding(.leading, 24)
     }
 
+    private func scheduleRefreshSizes() {
+        _ = startOrderedRefreshSizes()
+    }
+
+    @discardableResult
+    private func startOrderedRefreshSizes() -> Task<Void, Never> {
+        refreshSizesTask?.cancel()
+        let generation = refreshSizesGate.begin()
+        let task = Task {
+            await performRefreshSizes(generation: generation)
+        }
+        refreshSizesTask = task
+        return task
+    }
+
     private func refreshSizes() async {
+        let task = startOrderedRefreshSizes()
+        await task.value
+    }
+
+    private func performRefreshSizes(generation: UInt64) async {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
 
         let audio = await sourceManager.audioCacheSizeAsync()
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
         let breakdown = await sourceManager.audioCacheBreakdown()
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+        let offline = await sourceManager.catalogOfflineDownloadItems(sourceID: nil) ?? []
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+        let images = (try? await ImageCache.shared.diskCacheSize()) ?? 0
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+        let metadata = await MetadataAssetStore.shared.cacheSize()
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+        let motionCoverBytes = await MotionCoverStore.diskUsage()
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+        let sourceFiles = await sourceManager.sourceFileCacheUsage()
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+        let musicVideos = await sourceManager.musicVideoCacheSize()
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+        let quarantined = await sourceManager.quarantinedAudioCacheSize()
+        guard !Task.isCancelled, refreshSizesGate.isCurrent(generation) else { return }
+
         audioBreakdown = breakdown
         // 离线下载在缓存目录里也有入口, 单独列在下面, 这里只算普通缓存。
         audioCacheSize = formatter.string(fromByteCount: max(0, audio - breakdown.pinnedBytes))
-        let offline = await sourceManager.catalogOfflineDownloadItems(sourceID: nil) ?? []
         offlineDownloadsSummary = OfflineDownloadsView.summaryText(
             songCount: offline.count,
             byteCount: offline.reduce(0) { $0 + $1.byteCount }
         )
-
-        let images = (try? await ImageCache.shared.diskCacheSize()) ?? 0
         imageCacheSize = formatter.string(fromByteCount: images)
-
-        let metadata = await MetadataAssetStore.shared.cacheSize()
         metadataSize = formatter.string(fromByteCount: metadata)
-        motionCoverSize = formatter.string(fromByteCount: await MotionCoverStore.diskUsage())
-
-        let sourceFiles = await sourceManager.sourceFileCacheUsage()
+        motionCoverSize = formatter.string(fromByteCount: motionCoverBytes)
         sourceFileCache = sourceFiles
         sourceFileCacheSize = formatter.string(fromByteCount: sourceFiles.totalBytes)
-        let musicVideos = await sourceManager.musicVideoCacheSize()
         musicVideoCacheSize = formatter.string(fromByteCount: musicVideos)
-        quarantinedCacheBytes = await sourceManager.quarantinedAudioCacheSize()
+        quarantinedCacheBytes = quarantined
     }
 
     /// 「音乐源文件缓存」按源分开列出来, 用户能看出是哪个源占的。
@@ -3427,9 +3465,8 @@ struct TrustedDomainsView: View {
                     .textSelection(.enabled)
                 }
                 .onDelete { indexSet in
-                    let domains = SSLTrustStore.shared.trustedDomains
-                    for index in indexSet {
-                        SSLTrustStore.shared.untrust(domain: domains[index])
+                    for domain in TrustedDomainDeletionPolicy.domains(in: SSLTrustStore.shared.trustedDomains, at: indexSet) {
+                        SSLTrustStore.shared.untrust(domain: domain)
                     }
                 }
 
@@ -3455,9 +3492,8 @@ struct TrustedDomainsView: View {
                     }
                 }
                 .onDelete { indexSet in
-                    let domains = SSLTrustStore.shared.insecureHTTPDomains
-                    for index in indexSet {
-                        SSLTrustStore.shared.disallowInsecureHTTP(domain: domains[index])
+                    for domain in TrustedDomainDeletionPolicy.domains(in: SSLTrustStore.shared.insecureHTTPDomains, at: indexSet) {
+                        SSLTrustStore.shared.disallowInsecureHTTP(domain: domain)
                     }
                 }
 
@@ -3492,6 +3528,7 @@ struct TrustedDomainsView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
+                .accessibilityLabel(Text("\(Text("add")) \(Text("trusted_domains"))"))
             }
         }
         .alert("add_trusted_domain", isPresented: $showAddSSLAlert) {
@@ -3617,42 +3654,6 @@ extension View {
     }
 }
 
-// MARK: - Share Sheet
-
-#if os(iOS)
-/// SwiftUI 包装的 `UIActivityViewController`，让任意 view 通过 `.sheet`
-/// 弹出系统分享面板（AirDrop / 微信 / 邮件 / 文件 / 等）。
-struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
-}
-#else
-/// macOS 等价物 ── 调用 NSSharingServicePicker。SwiftUI sheet 里用 onAppear
-/// 在第一次显示时拉起系统分享面板, 然后立即 dismiss 自身。
-struct ShareSheet: View {
-    let items: [Any]
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        Color.clear
-            .frame(width: 1, height: 1)
-            .onAppear {
-                let picker = NSSharingServicePicker(items: items)
-                if let window = NSApp.keyWindow,
-                   let view = window.contentView {
-                    picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
-                }
-                dismiss()
-            }
-    }
-}
-#endif
-
 // MARK: - Family Sharing Settings
 
 /// 家庭共享设置入口。
@@ -3663,9 +3664,8 @@ struct ShareSheet: View {
 struct FamilySharingSettingsView: View {
     @Environment(CloudKitSyncService.self) private var sync
     @State private var familyEnabled = CloudKitSyncService.familySharingEnabled
-    @State private var pendingShare: CKShare?
-    @State private var pendingContainer: CKContainer?
-    @State private var showSharingController = false
+    @State private var sharingSession: FamilySharingSession?
+    @State private var openShareTask: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var isBusy = false
 
@@ -3684,7 +3684,7 @@ struct FamilySharingSettingsView: View {
                     }
                     .pmAppearFade(.control)
                     Button {
-                        Task { await openExistingShare() }
+                        startOpenTask { await openExistingShare() }
                     } label: {
                         Label("family_sharing_manage", systemImage: "person.crop.circle.badge.checkmark")
                     }
@@ -3692,7 +3692,7 @@ struct FamilySharingSettingsView: View {
                     .pmAppearFade(.control)
                 } else {
                     Button {
-                        Task { await enable() }
+                        startOpenTask { await enable() }
                     } label: {
                         Label("family_sharing_create", systemImage: "person.2.badge.plus")
                     }
@@ -3749,13 +3749,36 @@ struct FamilySharingSettingsView: View {
         }
         .navigationTitle("family_sharing_title")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showSharingController) {
-            if let share = pendingShare, let container = pendingContainer {
-                CloudSharingControllerView(share: share, container: container) {
-                    showSharingController = false
-                    familyEnabled = CloudKitSyncService.familySharingEnabled
+        .sheet(item: $sharingSession, onDismiss: {
+            guard !isBusy else { return }
+            familyEnabled = CloudKitSyncService.familySharingEnabled
+        }) { session in
+            CloudSharingControllerView(
+                share: session.share,
+                container: session.container,
+                onStopSharing: {
+                    isBusy = true
+                    sharingSession = nil
+                    openShareTask?.cancel()
+                    openShareTask = nil
+                    Task { await disable() }
+                },
+                onDismiss: {
+                    sharingSession = nil
                 }
-            }
+            )
+        }
+        .onDisappear {
+            openShareTask?.cancel()
+            openShareTask = nil
+        }
+    }
+
+    private func startOpenTask(_ work: @escaping @MainActor () async -> Void) {
+        openShareTask?.cancel()
+        openShareTask = Task {
+            await work()
+            openShareTask = nil
         }
     }
 
@@ -3789,15 +3812,17 @@ struct FamilySharingSettingsView: View {
         defer { isBusy = false }
         do {
             let share = try await sync.enableFamilySharing()
+            guard !Task.isCancelled else { return }
             guard let container = sync.containerForSharingController() else {
                 throw NSError(domain: "Primuse.Cloud", code: -1,
                               userInfo: [NSLocalizedDescriptionKey: String(localized: "cloudkit_unavailable")])
             }
-            pendingShare = share
-            pendingContainer = container
             familyEnabled = true
-            showSharingController = true
+            sharingSession = FamilySharingSession(share: share, container: container)
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -3805,19 +3830,22 @@ struct FamilySharingSettingsView: View {
     @MainActor
     private func openExistingShare() async {
         isBusy = true
+        errorMessage = nil
         defer { isBusy = false }
         // 重新启用一次拿到当前 share, 让用户能看到成员 / 重新发邀请。
         // enableFamilySharing 是幂等的 ── zone / holder 已在时只追加邀请逻辑。
         do {
             let share = try await sync.enableFamilySharing()
+            guard !Task.isCancelled else { return }
             guard let container = sync.containerForSharingController() else {
                 throw NSError(domain: "Primuse.Cloud", code: -1,
                               userInfo: [NSLocalizedDescriptionKey: String(localized: "cloudkit_unavailable")])
             }
-            pendingShare = share
-            pendingContainer = container
-            showSharingController = true
+            sharingSession = FamilySharingSession(share: share, container: container)
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -3825,61 +3853,12 @@ struct FamilySharingSettingsView: View {
     @MainActor
     private func disable() async {
         isBusy = true
+        errorMessage = nil
         defer { isBusy = false }
         await sync.disableFamilySharing()
         familyEnabled = false
     }
 }
-
-#if os(iOS)
-/// SwiftUI 包 UICloudSharingController ── Apple 提供的 share 邀请 UI, 自带
-/// iMessage / 邮件 / 复制链接发送、成员列表、权限调整、移除成员等全套功能。
-/// macOS 没有 UICloudSharingController, 用 NSSharingService 走另一套实现。
-struct CloudSharingControllerView: UIViewControllerRepresentable {
-    let share: CKShare
-    let container: CKContainer
-    let onDismiss: () -> Void
-
-    func makeUIViewController(context: Context) -> UICloudSharingController {
-        let vc = UICloudSharingController(share: share, container: container)
-        vc.delegate = context.coordinator
-        vc.availablePermissions = [.allowReadWrite, .allowPrivate]
-        return vc
-    }
-
-    func updateUIViewController(_ vc: UICloudSharingController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(onDismiss: onDismiss) }
-
-    final class Coordinator: NSObject, UICloudSharingControllerDelegate {
-        let onDismiss: () -> Void
-        init(onDismiss: @escaping () -> Void) { self.onDismiss = onDismiss }
-
-        func cloudSharingControllerDidStopSharing(_ csc: UICloudSharingController) {
-            onDismiss()
-        }
-        func cloudSharingControllerDidSaveShare(_ csc: UICloudSharingController) {}
-        func cloudSharingController(_ csc: UICloudSharingController, failedToSaveShareWithError error: Error) {
-            plog("⚠️ UICloudSharingController save failed: \(error.localizedDescription)")
-        }
-        func itemTitle(for csc: UICloudSharingController) -> String? {
-            "Primuse Family"
-        }
-    }
-}
-#else
-/// macOS 端 ── 用 NSSharingServicePicker 弹邀请 panel (iCloud sharing 走系统
-/// 内置的 sharing service)。stub 占位先编过, 完整 UI 在分析阶段做。
-struct CloudSharingControllerView: View {
-    let share: CKShare
-    let container: CKContainer
-    let onDismiss: () -> Void
-
-    var body: some View {
-        Color.clear.frame(width: 1, height: 1).onAppear { onDismiss() }
-    }
-}
-#endif
 
 // MARK: - 下载全部封面和歌词
 
@@ -3889,146 +3868,16 @@ struct CloudSharingControllerView: View {
 @Observable
 final class CompanionAssetDownloadFlow {
     var planningTask: Task<Void, Never>?
-    var isPlanning: Bool { planningTask != nil }
     var cancelledPlanning = false
     /// 数完发现封面和歌词都已经在本机了。
     var foundNothingToDownload = false
-    var showsLimitPrompt = false
-    var showsCellularPrompt = false
+    var promptStage: CompanionAssetPromptStage = .none
     var plan: SourceManager.CompanionAssetPlan?
     var suggestedLimit: Int64 = ArtworkStoreLimitPolicy.unlimitedBytes
     @ObservationIgnored weak var sourceManager: SourceManager?
+    @ObservationIgnored var promptTransitionTask: Task<Void, Never>?
+    @ObservationIgnored var promptTransitionDelay: Duration = .milliseconds(350)
+    @ObservationIgnored var isExpensiveNetwork: @MainActor () -> Bool = { NetworkMonitor.shared.isExpensive }
 
-    func cancel() {
-        if let planningTask {
-            planningTask.cancel()
-            self.planningTask = nil
-            cancelledPlanning = true
-        } else {
-            sourceManager?.cancelCompanionAssetDownload()
-        }
-    }
-
-    func statusText(for manager: SourceManager) -> String? {
-        if isPlanning { return String(localized: "companion_assets_checking") }
-        if manager.companionAssetProgress?.cancelled == true { return String(localized: "local_import_progress_cancelling") }
-        if cancelledPlanning { return String(localized: "source_address_probe_cancelled") }
-        return Self.statusText(progress: manager.companionAssetProgress, lastResult: manager.lastCompanionAssetResult,
-                               foundNothing: foundNothingToDownload)
-    }
-
-    func raiseLimitAndContinue() {
-        UserDefaults.standard.set(Int(suggestedLimit), forKey: ArtworkStoreLimitSetting.key)
-        confirmNetworkThenStart()
-    }
-
-    func keepLimitAndContinue() {
-        confirmNetworkThenStart()
-    }
-
-    func start() {
-        guard let plan, let sourceManager else { return }
-        self.plan = nil
-        sourceManager.startCompanionAssetDownload(plan)
-    }
-
-    func dismiss() {
-        plan = nil
-    }
-
-    func confirmNetworkThenStart() {
-        if NetworkMonitor.shared.isExpensive {
-            showsCellularPrompt = true
-        } else {
-            start()
-        }
-    }
-
-    /// 空间上限一档的写法:「不限」或按二进制单位的大小,和音频缓存上限一样。
-    static func limitLabel(_ bytes: Int64) -> String {
-        guard bytes != ArtworkStoreLimitPolicy.unlimitedBytes else {
-            return String(localized: "smart_limit_placeholder")
-        }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        return formatter.string(fromByteCount: bytes)
-    }
-
-    /// 进行中的进度、上一轮的结果,或者「都已经在本机了」。没有可说的返回 nil。
-    static func statusText(
-        progress: SourceManager.CompanionAssetProgress?,
-        lastResult: SourceManager.CompanionAssetProgress?,
-        foundNothing: Bool
-    ) -> String? {
-        if let progress {
-            return String(
-                format: String(localized: "companion_assets_download_progress_format"),
-                progress.completed,
-                progress.total
-            )
-        }
-        if foundNothing { return String(localized: "companion_assets_download_nothing") }
-        guard let lastResult else { return nil }
-        let result = String(
-            format: String(localized: "companion_assets_download_result_format"),
-            lastResult.coversSaved,
-            lastResult.lyricsSaved
-        )
-        if lastResult.cancelled {
-            return result + " " + String(localized: "source_address_probe_cancelled")
-        }
-        if lastResult.failed > 0 {
-            return result + " " + String(format: String(localized: "companion_assets_download_failed_format"), lastResult.failed)
-        }
-        return result
-    }
-}
-
-/// 「下载全部封面和歌词」的两个确认框:超出空间上限、在用蜂窝网络。
-struct CompanionAssetDownloadAlerts: ViewModifier {
-    @Bindable var flow: CompanionAssetDownloadFlow
-
-    func body(content: Content) -> some View {
-        content
-            .alert(
-                Text("companion_assets_limit_title"),
-                isPresented: $flow.showsLimitPrompt,
-                presenting: flow.plan
-            ) { _ in
-                Button(raiseTitle) { flow.raiseLimitAndContinue() }
-                Button("companion_assets_keep_limit") { flow.keepLimitAndContinue() }
-                Button("cancel", role: .cancel) { flow.dismiss() }
-            } message: { plan in
-                Text(verbatim: String(
-                    format: String(localized: "companion_assets_limit_message_format"),
-                    plan.coverCount.formatted(),
-                    ByteCountFormatter.string(fromByteCount: plan.projectedCoverBytes, countStyle: .binary),
-                    CompanionAssetDownloadFlow.limitLabel(ArtworkStoreLimitSetting.currentBytes),
-                    CompanionAssetDownloadFlow.limitLabel(flow.suggestedLimit)
-                ))
-            }
-            .alert(
-                Text("companion_assets_cellular_title"),
-                isPresented: $flow.showsCellularPrompt,
-                presenting: flow.plan
-            ) { _ in
-                Button("companion_assets_download_start") { flow.start() }
-                Button("cancel", role: .cancel) { flow.dismiss() }
-            } message: { plan in
-                Text(verbatim: String(
-                    format: String(localized: "companion_assets_cellular_message_format"),
-                    plan.coverCount.formatted(),
-                    plan.lyricsSongs.count.formatted()
-                ))
-            }
-    }
-
-    private var raiseTitle: String {
-        flow.suggestedLimit == ArtworkStoreLimitPolicy.unlimitedBytes
-            ? String(localized: "companion_assets_unlimited_and_download")
-            : String(
-                format: String(localized: "companion_assets_raise_limit_format"),
-                CompanionAssetDownloadFlow.limitLabel(flow.suggestedLimit)
-            )
-    }
+    init() {}
 }

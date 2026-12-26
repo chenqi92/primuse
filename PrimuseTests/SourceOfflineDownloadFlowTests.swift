@@ -146,11 +146,49 @@ final class SourceOfflineDownloadFlowTests: LibraryReadyCatalogFixture {
         let source = MusicSource(id: setup.source.id, name: "Attic Server", type: .navidrome, host: "music.example.com", useSsl: false)
         XCTAssertNotNil(source.untrustedPlainHTTPTarget)
         XCTAssertNil(setup.source.untrustedPlainHTTPTarget, "HTTPS needs no extra consent")
+        setup.services.sourcesStore.upsert(source)
         let share = MusicSource(id: "cellar", name: "Cellar NAS", type: .smb, host: "music.example.com")
         XCTAssertNil(share.untrustedPlainHTTPTarget, "a file share does not use HTTP")
         setup.flow.request(source, services: setup.services)
         XCTAssertEqual(setup.flow.preparingSourceID, source.id)
         try await waitUntil("declined") { setup.flow.preparingSourceID == nil }
+        XCTAssertNil(setup.flow.prompt)
+    }
+
+    /// 传入旧拷贝的明文 HTTP 源时，仓库里已升级到 HTTPS 不应再拿旧明文地址弹窗，且确认请求携带实时源；
+    /// 源被停用或删除时直接中止估算、不弹确认框。
+    func testRequestUsesLiveStoreSourceOverStalePlainHTTPAndAbortsWhenRemovedOrDisabled() async throws {
+        let setup = try await setup("flow-http-live")
+        let stalePlainHTTP = MusicSource(
+            id: setup.source.id,
+            name: "Stale HTTP Copy",
+            type: .navidrome,
+            host: "stale-http.example.com",
+            useSsl: false
+        )
+        XCTAssertNotNil(stalePlainHTTP.untrustedPlainHTTPTarget)
+        // 仓库里的实时源仍是 HTTPS（setup.source.useSsl == true）：不应回退拿 stalePlainHTTP 弹明文询问。
+        setup.flow.request(stalePlainHTTP, services: setup.services)
+        try await waitUntil("confirmed with live HTTPS source") { setup.flow.preparingSourceID == nil }
+        guard case .confirm(let request)? = setup.flow.prompt else {
+            XCTFail("expected confirm prompt using live HTTPS source, got \(String(describing: setup.flow.prompt))")
+            return
+        }
+        XCTAssertEqual(request.source.host, setup.source.host)
+        XCTAssertTrue(request.source.useSsl)
+        setup.flow.promptDidClose(id: SourceOfflineDownloadPrompt.confirm(request).id)
+
+        // 源停用后不应弹窗。
+        setup.services.sourcesStore.setEnabledOnThisDevice(setup.source.id, false)
+        setup.flow.request(setup.source, services: setup.services)
+        try await waitUntil("aborted disabled source") { setup.flow.preparingSourceID == nil }
+        XCTAssertNil(setup.flow.prompt)
+
+        // 源重新启用后删除，同样不应弹窗。
+        setup.services.sourcesStore.setEnabledOnThisDevice(setup.source.id, true)
+        setup.services.sourcesStore.remove(id: setup.source.id)
+        setup.flow.request(setup.source, services: setup.services)
+        try await waitUntil("aborted deleted source") { setup.flow.preparingSourceID == nil }
         XCTAssertNil(setup.flow.prompt)
     }
 

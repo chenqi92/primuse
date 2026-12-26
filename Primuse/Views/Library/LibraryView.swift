@@ -2288,7 +2288,7 @@ struct LibraryView: View {
         case .playlist(let playlist): appendMinimalSectionBeneathDetail(.playlists, to: &path); path.append(playlist)
         case .song(let songID):
             songLocationRequest = SongLibraryLocationRequest(songID: songID)
-            persistedPageID = "section:\(LibrarySection.songs.rawValue)"; path.append(LibrarySection.songs)
+            persistedPageID = "section:\(LibrarySection.songs.rawValue)"; path.append(LibrarySection.songs); onActiveSectionChange(.songs)
         }
         return path
     }

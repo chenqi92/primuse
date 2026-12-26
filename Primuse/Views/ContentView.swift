@@ -309,16 +309,6 @@ private struct MinimalNavigationDetailScopeEnvironmentKey: EnvironmentKey {
     static let defaultValue: MinimalNavigationDetailScope? = nil
 }
 
-private struct MinimalNavigationBars {
-    let top: AnyView
-    let bottom: AnyView
-    let isBottomVisible: Bool
-}
-
-private struct MinimalNavigationBarsEnvironmentKey: EnvironmentKey {
-    static var defaultValue: MinimalNavigationBars? { nil }
-}
-
 private struct MinimalNavigationDetailTransitionHandlerEnvironmentKey: EnvironmentKey {
     static let defaultValue: (@MainActor (UUID, MinimalNavigationDetailScope, MinimalNavigationDetailTransitionEvent) -> Void)? = nil
 }
@@ -347,11 +337,6 @@ extension EnvironmentValues {
     fileprivate var supplementaryTabDismissAction: (@MainActor () -> Void)? {
         get { self[SupplementaryTabDismissActionKey.self] }
         set { self[SupplementaryTabDismissActionKey.self] = newValue }
-    }
-
-    fileprivate var minimalNavigationBars: MinimalNavigationBars? {
-        get { self[MinimalNavigationBarsEnvironmentKey.self] }
-        set { self[MinimalNavigationBarsEnvironmentKey.self] = newValue }
     }
 
     var appNavigationMode: AppNavigationMode {
@@ -580,14 +565,20 @@ private struct MinimalNavigationRootModifier: ViewModifier {
                     }
                 }
                 .toolbar(.hidden, for: .navigationBar)
-                .minimalSafeAreaBar(edge: .top) { bars?.top }
-                .minimalSafeAreaBar(edge: .bottom) { bars?.bottom }
-                .pmAnimation(.panel, value: bars?.isBottomVisible ?? false)
+                .minimalSafeAreaBar(edge: .top) {
+                    if let bars { MinimalNavigationTopChromeHost(bars: bars) }
+                }
+                .minimalSafeAreaBar(edge: .bottom) {
+                    if let bars { MinimalNavigationBottomChromeHost(bars: bars) }
+                }
+                .pmAnimation(.panel, value: bars?.state.isBottomVisible ?? false)
         } else if appNavigationMode == .minimal {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .minimalSafeAreaBar(edge: .bottom) { bars?.bottom }
-                .pmAnimation(.panel, value: bars?.isBottomVisible ?? false)
+                .minimalSafeAreaBar(edge: .bottom) {
+                    if let bars { MinimalNavigationBottomChromeHost(bars: bars) }
+                }
+                .pmAnimation(.panel, value: bars?.state.isBottomVisible ?? false)
         } else {
             content
                 .toolbar {
@@ -670,8 +661,10 @@ private struct MinimalNavigationDetailModifier: ViewModifier {
                 }
                 .toolbar(.visible, for: .navigationBar)
                 .navigationBarBackButtonHidden(false)
-                .minimalSafeAreaBar(edge: .bottom) { bars?.bottom }
-                .pmAnimation(.panel, value: bars?.isBottomVisible ?? false)
+                .minimalSafeAreaBar(edge: .bottom) {
+                    if let bars { MinimalNavigationBottomChromeHost(bars: bars) }
+                }
+                .pmAnimation(.panel, value: bars?.state.isBottomVisible ?? false)
         } else {
             content
         }
@@ -1652,14 +1645,30 @@ struct ContentView: View {
     @ViewBuilder
     private var minimalRoot: some View {
         tabRoot
-            .environment(
-                \.minimalNavigationBars,
-                MinimalNavigationBars(
-                    top: AnyView(minimalTopChrome),
-                    bottom: AnyView(minimalBottomChrome),
-                    isBottomVisible: miniPlayerVisible
-                )
-            )
+            .modifier(MinimalNavigationBarsScope(
+                topSnapshot: MinimalNavigationTopSnapshot(
+                    page: currentMinimalPage,
+                    topTabs: minimalTopTabs,
+                    musicSections: minimalMusicSections,
+                    isTopHidden: minimalTopNavigationHidden,
+                    isBatchSelectionActive: batchSelectionActive,
+                    searchContext: searchContext
+                ),
+                isBottomVisible: miniPlayerVisible,
+                configureActions: { actions in
+                    actions.searchText = $searchText
+                    actions.searchScope = $searchScope
+                    actions.searchFieldActivationRequested = $searchFieldActivationRequested
+                    actions.searchLayoutEditorRequested = $searchLayoutEditorRequested
+                    actions.onSelectTab = selectMinimalTopTab
+                    actions.onSelectSection = { animateMinimalSelection(to: .librarySection($0)) }
+                    actions.onSearch = { openSearch() }
+                    actions.onSettings = { selectMinimalPage(.settings) }
+                    actions.onCancelSearch = cancelMinimalSearch
+                    actions.onPresentNowPlaying = presentNowPlaying
+                    actions.onShowQueue = { showsMinimalQueue = true }
+                }
+            ))
             .environment(\.minimalSpokenSections, minimalSpokenSections)
             .environment(\.minimalSelectSection) { section in
                 animateMinimalSelection(to: .librarySection(section))
@@ -1671,81 +1680,6 @@ struct ContentView: View {
                 QueueView(player: player)
                     .queueSheetPresentation()
             }
-    }
-
-    private var minimalBottomChrome: some View {
-        // 外层用 ZStack 不用 Group：Group 上的修饰符会分给每个子视图，没在播时就没有子视图，
-        // 收起键盘那层得一直挂着。
-        ZStack {
-            if miniPlayerVisible {
-                Group {
-                    // regular 宽度单独判不出 iPad:大屏机型横屏也是 regular 宽,套上
-                    // iPad 那块圆角板会在 440pt 高的视口里显得又厚又空。
-                    if sizeClass == .regular && !heightClass.isCompact {
-                        PadNowPlayingAccessory(onTap: presentNowPlaying)
-                    } else {
-                        MinimalNowPlayingAccessory(onTap: presentNowPlaying, onShowQueue: { showsMinimalQueue = true })
-                    }
-                }
-                // miniPlayerVisible 是派生量, 翻转由播放状态决定, 调用点包不住动画
-                // 事务, 曲线只能附在过渡本身上。
-                .transition(
-                    reduceMotion
-                        ? .opacity.animation(.easeInOut(duration: 0.15))
-                        : .asymmetric(
-                            insertion: .move(edge: .bottom).combined(with: .opacity).animation(PMMotion.panel.animation),
-                            removal: .move(edge: .bottom).combined(with: .opacity).animation(PMMotion.panel.animation)
-                        )
-                )
-            }
-        }
-        .pmAnimation(.panel, value: miniPlayerVisible)
-        // 停靠条挂在各页的安全区边上，停靠键盘一弹就会被顶到键盘上面压住列表(搜索页、
-        // 设置的搜索框)。键盘停靠期间收起，与标准模式里被键盘盖住的迷你条看着一样。
-        .collapsesWhileKeyboardDocked()
-    }
-
-    private var minimalTopChrome: some View {
-        let page = currentMinimalPage
-        return MinimalNavigationChromeLayout(
-            visibility: minimalTopNavigationHidden ? 0 : 1
-        ) {
-            Group {
-                if page == .search {
-                    MinimalSearchBar(
-                        text: $searchText,
-                        scope: $searchScope,
-                        context: searchContext,
-                        activationRequested: $searchFieldActivationRequested,
-                        onSubmit: { SearchHistoryStore.record(searchText) },
-                        onEditLayout: { searchLayoutEditorRequested = true },
-                        onCancel: cancelMinimalSearch
-                    )
-                } else {
-                    MinimalTopTabBar(
-                        tabs: minimalTopTabs,
-                        selectedTab: page.topTab,
-                        musicSections: minimalMusicSections,
-                        selectedSection: {
-                            if case .librarySection(let section) = page { return section }
-                            return nil
-                        }(),
-                        onSelectTab: selectMinimalTopTab,
-                        onSelectSection: { section in
-                            animateMinimalSelection(to: .librarySection(section))
-                        },
-                        onSearch: { openSearch() },
-                        onSettings: { selectMinimalPage(.settings) }
-                    )
-                }
-            }
-            .opacity(minimalTopNavigationHidden ? 0 : (batchSelectionActive ? 0.42 : 1))
-            .scaleEffect(x: 1, y: minimalTopNavigationHidden ? 0.985 : 1, anchor: .top)
-        }
-        .clipped()
-        .allowsHitTesting(!minimalTopNavigationHidden && !batchSelectionActive)
-        .accessibilityHidden(minimalTopNavigationHidden || batchSelectionActive)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.26, extraBounce: 0), value: minimalTopNavigationHidden)
     }
 
     /// 设置页左上角回到进设置之前那一页。
@@ -1896,14 +1830,16 @@ struct ContentView: View {
     private func padDetail(for item: SidebarItem) -> some View {
         switch item {
         case .home:
-            HomeView(
+            HomeTabPage(
+                model: homeModel,
+                isPlayerCovering: $isPlayerCoveringContent,
                 switchToSettingsTab: {
                     sidebarSelection = .settings
                     tabSelection.select(3, stored: $storedTab)
                 },
-                model: homeModel,
                 openLibrarySongs: { openLibraryDeepLink(.section(.songs)) }
             )
+            .equatable()
         case .library:
             LibraryView(deepLink: $libraryDeepLink)
         case .libraryRecommendations:
@@ -1943,7 +1879,7 @@ struct ContentView: View {
                        activatesSearchField: $searchFieldActivationRequested,
                        contextualScope: searchContext, onShowInLibrary: showSongInLibrary)
         case .settings:
-            SettingsView(scraperSettingsRoute: $scraperSettingsRoute)
+            SettingsView(scraperSettingsRoute: $scraperSettingsRoute, search: settingsSearch)
         }
     }
 
@@ -2339,16 +2275,19 @@ struct ContentView: View {
     /// 关掉了，就去顶栏上排在最前的那一格。
     private func activateMinimalLandingPageIfNeeded() {
         guard navigationMode == .minimal else { return }
-        let tab = AppTabSelectionPolicy.resolve(selectedTab)
-        let topTabs = minimalTopTabs
-        if tab == 0, topTabs.contains(.home) { synchronizeSidebarForCurrentSelection(); return }
-        if tab == 1, let section = minimalLibrarySection, minimalSectionIsAvailable(section),
-           mountedLibrarySection == section { synchronizeSidebarForCurrentSelection(); return }
-        if tab == 2 || tab == 3 { synchronizeSidebarForCurrentSelection(); return }
-        let stored = LibrarySection(rawValue: minimalStoredSectionRaw)
-        if tab == 1, let stored, minimalSectionIsAvailable(stored),
-           topTabs.contains(MinimalTopTab.tab(for: stored)) { selectMinimalPage(.librarySection(stored)) }
-        else { selectMinimalPage(minimalLandingPage) }
+        switch MinimalLandingPagePolicy.resolve(
+            selectedTab: selectedTab,
+            hasPendingLibraryDeepLink: libraryDeepLink != nil,
+            topTabs: minimalTopTabs,
+            minimalLibrarySection: minimalLibrarySection,
+            mountedLibrarySection: mountedLibrarySection,
+            storedSection: LibrarySection(rawValue: minimalStoredSectionRaw),
+            isSectionAvailable: minimalSectionIsAvailable
+        ) {
+        case .preserveCurrent: synchronizeSidebarForCurrentSelection()
+        case .selectStored(let stored): selectMinimalPage(.librarySection(stored))
+        case .selectLandingFallback: selectMinimalPage(minimalLandingPage)
+        }
     }
 
     /// 这个分类还有页可落：音乐的分类要在资料库里开着（全收起时还有歌曲页），电台要资料库里开着，
@@ -2644,55 +2583,6 @@ struct ContentView: View {
         // 免得根视图白白重算一遍。
         guard ledger != minimalDetailLedger else { return }
         minimalDetailLedger = ledger
-    }
-}
-
-/// Keeps the top chrome mounted while its occupied height animates. Removing
-/// the view outright makes a completed navigation pop push the root page down
-/// in a separate layout pass.
-private struct MinimalNavigationChromeLayout: Layout {
-    var visibility: CGFloat
-
-    var animatableData: CGFloat {
-        get { visibility }
-        set { visibility = newValue }
-    }
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        guard let subview = subviews.first else { return .zero }
-        let fullSize = subview.sizeThatFits(proposal)
-        return CGSize(
-            width: proposal.width ?? fullSize.width,
-            height: fullSize.height * clampedVisibility
-        )
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        guard let subview = subviews.first else { return }
-        let contentProposal = ProposedViewSize(width: bounds.width, height: nil)
-        let fullSize = subview.sizeThatFits(contentProposal)
-        let travel = min(14, fullSize.height * 0.16)
-        subview.place(
-            at: CGPoint(
-                x: bounds.minX,
-                y: bounds.minY - travel * (1 - clampedVisibility)
-            ),
-            anchor: .topLeading,
-            proposal: contentProposal
-        )
-    }
-
-    private var clampedVisibility: CGFloat {
-        min(max(visibility, 0), 1)
     }
 }
 
