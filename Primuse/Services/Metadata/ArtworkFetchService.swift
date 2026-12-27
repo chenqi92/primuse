@@ -377,6 +377,10 @@ actor ArtworkFetchService {
         artistPhotoOrder.removeAll(keepingCapacity: false)
     }
 
+    func hasCachedArtistImage(forArtistID artistID: String) -> Bool {
+        artistPhotos[ArtistArtworkResolutionPolicy.appleMusicCacheID(artistID: artistID)] != nil
+    }
+
     // MARK: - Online Search
 
     nonisolated static let literalMetadataPlaceholders: Set<String> = [

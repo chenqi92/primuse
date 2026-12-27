@@ -1,3 +1,4 @@
+import MusicKit
 import PrimuseKit
 import SwiftUI
 
@@ -5,7 +6,7 @@ import SwiftUI
 ///
 /// 默认首页（iPhone、iPad）和自由排版用的是这一张；Mac 首页的字号不一样，只用里面那块画面（`HomeArtistCardFace`）。
 struct HomeArtistPortraitCard: View {
-    let artist: Artist
+    let artist: PrimuseKit.Artist
     /// 横着排时的固定边长。不给就跟着所在格子的宽度（铺成网格时）。
     var side: CGFloat? = nil
     let detail: String
@@ -35,7 +36,7 @@ struct HomeArtistPortraitCard: View {
 
 /// 人像卡片那一块方形画面，不带文字。
 struct HomeArtistCardFace: View {
-    let artist: Artist
+    let artist: PrimuseKit.Artist
     var side: CGFloat? = nil
     let cornerRadius: CGFloat
 
@@ -69,14 +70,21 @@ struct HomeArtistCardFace: View {
 /// 照片和圆形头像走同一条路（`ArtistArtworkView`）：用户自己选的图、歌手照片、借来的专辑封面，依次往下退，
 /// 不多发请求。三样都没有时底下写着名字的第一个字，颜色按名字定，不会露出一张空卡片。
 private struct HomeArtistCardPicture: View {
-    let artist: Artist
+    let artist: PrimuseKit.Artist
     let side: CGFloat
 
+    @Environment(MusicLibrary.self) private var library: MusicLibrary?
+    @Environment(SourceManager.self) private var sourceManager: SourceManager?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     /// 这张卡片现在的样子。还没有时用 `HomeArtistCardSamples` 里记着的，重建出来的卡片第一帧就是原来的样子。
     @State private var sample: HomeArtistCardSample?
     @State private var presence = HomeArtistCardPresence()
+    @State private var resolvedDiscography: [HomeArtistDiscographyCover]?
+    @State private var resolvedDiscographyKey: String?
+    @State private var borrowedMusicKitItemID: String?
+    @State private var discographyReload = 0
+    @State private var discographyInvalidation = 0
 
     private var known: HomeArtistCardSample? {
         sample ?? HomeArtistCardSamples.shared.sample(for: artist.id)
@@ -84,13 +92,39 @@ private struct HomeArtistCardPicture: View {
 
     var body: some View {
         let layout = HomeArtistCardLayout(side: Double(side))
+        let stack = layout.discographyStack
+        let tileSide = CGFloat(stack.coverSide)
         let known = known
         let tone = HomeArtistCardTone.tone(for: known?.source ?? .pending, isDark: colorScheme == .dark)
         let picture = layout.pictureFrame(aspectRatio: known?.aspectRatio)
         let pictureSide = HomeArtistCardLayout.pictureSide(cardSide: Double(side), displayScale: Double(displayScale))
+        let cacheKey = HomeArtistDiscographyMemo.cacheKey(artistID: artist.id, tileSide: tileSide)
+        let seededCovers = (library != nil && stack.coverSide > 0)
+            ? HomeArtistDiscographyMemo.shared.seededCovers(artistID: artist.id, tileSide: tileSide, library: library!)
+            : []
+        let covers = stack.coverSide > 0
+            ? ((resolvedDiscographyKey == cacheKey ? resolvedDiscography : nil) ?? seededCovers)
+            : []
+        let discographyRevision = discographyRevisionToken(
+            library: library,
+            hasPicture: known?.hasPicture == true,
+            stackEnabled: stack.coverSide > 0
+        )
+        let discographyTaskKey = "\(cacheKey)#\(discographyRevision)#\(discographyReload)"
+
         VStack(spacing: 0) {
             tone.band.swiftUIColor
                 .frame(height: CGFloat(layout.bandHeight))
+                .overlay(alignment: .trailing) {
+                    if !covers.isEmpty, stack.coverSide > 0 {
+                        HomeArtistDiscographyStack(
+                            covers: covers,
+                            stack: stack,
+                            bandColor: tone.band.swiftUIColor
+                        )
+                        .padding(.trailing, CGFloat(stack.trailingInset))
+                    }
+                }
                 .pmAnimation(.ambient, value: tone)
 
             ZStack(alignment: .top) {
@@ -124,6 +158,63 @@ private struct HomeArtistCardPicture: View {
         } left: {
             presence.isOnScreen = false
         }
+        .task(id: discographyTaskKey) {
+            guard let library, stack.coverSide > 0 else {
+                if resolvedDiscography != nil { resolvedDiscography = nil }
+                if resolvedDiscographyKey != nil { resolvedDiscographyKey = nil }
+                return
+            }
+            if discographyInvalidation == 0,
+               let exact = HomeArtistDiscographyMemo.shared.exactEntry(
+                artistID: artist.id, tileSide: tileSide, revision: discographyRevision, library: library
+               ) {
+                if resolvedDiscographyKey != cacheKey { resolvedDiscographyKey = cacheKey }
+                if resolvedDiscography != exact.covers { resolvedDiscography = exact.covers }
+                return
+            }
+            let discriminator = discographyInvalidation > 0 ? String(discographyInvalidation) : ""
+            guard let entry = await HomeArtistDiscographyMemo.shared.resolve(
+                artist: artist,
+                tileSide: tileSide,
+                pictureSide: CGFloat(pictureSide),
+                borrowedMusicKitItemID: borrowedMusicKitItemID,
+                revision: discographyRevision,
+                invalidationDiscriminator: discriminator,
+                library: library,
+                sourceManager: sourceManager
+            ), !Task.isCancelled else { return }
+            if resolvedDiscographyKey != cacheKey { resolvedDiscographyKey = cacheKey }
+            if resolvedDiscography != entry.covers { resolvedDiscography = entry.covers }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidCache)) { note in
+            guard presence.isOnScreen, let library, stack.coverSide > 0 else { return }
+            if HomeArtistDiscographyMemo.shared.retryAfterArtworkCachedIfNeeded(
+                artistID: artist.id, tileSide: tileSide, notification: note, library: library
+            ) {
+                discographyReload &+= 1
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .primuseArtworkDidInvalidate)) { note in
+            guard presence.isOnScreen, let library, stack.coverSide > 0 else { return }
+            if HomeArtistDiscographyMemo.shared.invalidateIfAffected(
+                artistID: artist.id, tileSide: tileSide, notification: note, library: library
+            ) {
+                discographyInvalidation &+= 1
+                discographyReload &+= 1
+            }
+        }
+    }
+
+    private func discographyRevisionToken(
+        library: MusicLibrary?,
+        hasPicture: Bool,
+        stackEnabled: Bool
+    ) -> String {
+        guard let library, stackEnabled else { return "off" }
+        let lookupRevision = library.artworkLookupToken(for: .artist(artist.id)).revision
+        let readable = library.artworkCatalogIsReadable ? 1 : 0
+        let pictureFlag = hasPicture ? 1 : 0
+        return "\(lookupRevision)#\(library.artworkOverrideRevision)#\(readable)#\(pictureFlag)#\(borrowedMusicKitItemID ?? "")"
     }
 
     /// 来了一张图，或者图没了（nil）。
@@ -137,6 +228,8 @@ private struct HomeArtistCardPicture: View {
             return
         }
         presence.hasPicture = true
+        let amID = picture.musicKit?.itemID
+        if amID != borrowedMusicKitItemID { borrowedMusicKitItemID = amID }
         // 图一到就按它的形状摆，等颜色量好再摆，照片会当着人的面挪一下。颜色先留着原来的。
         let arrived = HomeArtistCardSample(source: known?.source ?? .pending, aspectRatio: aspectRatio)
         if arrived != sample { sample = arrived }
@@ -209,5 +302,53 @@ private struct HomeArtistCardGround: View {
                 .opacity(showsLetter ? 1 : 0)
             }
             .pmAnimation(.ambient, value: tone)
+    }
+}
+
+/// 顶栏右上角叠放的代表专辑微缩封面：左边第一张完整在前，后面的依次往右露出边沿，相邻处以顶栏同色描边切开。
+private struct HomeArtistDiscographyStack: View {
+    let covers: [HomeArtistDiscographyCover]
+    let stack: HomeArtistCardLayout.DiscographyStack
+    let bandColor: Color
+
+    var body: some View {
+        let shown = Array(covers.prefix(HomeArtistCardLayout.maximumDiscographyCovers))
+        let coverSide = CGFloat(stack.coverSide)
+        let radius = CGFloat(stack.cornerRadius)
+        let rim = CGFloat(stack.rimWidth)
+
+        ZStack(alignment: .leading) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { index, cover in
+                coverContent(cover, side: coverSide)
+                    .frame(width: coverSide, height: coverSide)
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                    }
+                    .background {
+                        RoundedRectangle(cornerRadius: radius + rim, style: .continuous)
+                            .fill(bandColor)
+                            .padding(-rim)
+                    }
+                    .offset(x: CGFloat(Double(index) * stack.step))
+                    .zIndex(Double(shown.count - index))
+            }
+        }
+        .frame(width: CGFloat(stack.totalWidth(count: shown.count)), height: coverSide, alignment: .leading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func coverContent(_ cover: HomeArtistDiscographyCover, side: CGFloat) -> some View {
+        switch cover {
+        case .image(let image):
+            Image(platformImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+        case .musicKit(_, let artwork):
+            ArtworkImage(artwork, width: side, height: side)
+        }
     }
 }

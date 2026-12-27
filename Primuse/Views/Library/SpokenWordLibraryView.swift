@@ -1622,116 +1622,250 @@ struct SpokenWordBookDetailView: View {
     }
 
     private func header(
-        _ book: SpokenWordBook,
-        songs: [Song],
-        headerInfo: SpokenWordBookHeaderPresentation,
-        metadata: SpokenWordBookMetadata?
+        _ book: SpokenWordBook, songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation, metadata: SpokenWordBookMetadata?
     ) -> some View {
-        Group {
+        let isKeepOfflineEnabled = AppServices.shared.alwaysDownload.isEnabled(forBook: book.id)
+        return Group {
             #if os(macOS)
             macHeader(book, songs: songs, headerInfo: headerInfo, metadata: metadata)
             #else
             phoneHeader(book, songs: songs, headerInfo: headerInfo, metadata: metadata)
             #endif
         }
-        // 语速键、「始终保持离线」开关这类系统控件也跟有声书的颜色,不落回 App 主题色(#313)。
+        // 语速键、「自动下载」菜单这类系统控件也跟有声书的颜色,不落回 App 主题色(#313)。
         .tint(ListeningSpace.spokenWord.tint)
+        .alert(
+            "spoken_word_keep_offline_unavailable_title",
+            isPresented: Binding(get: { autoDownloadUnavailable != nil }, set: { if !$0 { autoDownloadUnavailable = nil } })
+        ) {
+            Button("ok", role: .cancel) {}
+        } message: {
+            Text(autoDownloadUnavailable == .alreadyOnDevice
+                 ? "spoken_word_keep_offline_on_device_message" : "spoken_word_keep_offline_unsupported_message")
+        }
+        .confirmationDialog("spoken_word_auto_download_remove_all_title", isPresented: $confirmsCacheRemoval, titleVisibility: .visible) {
+            Button("spoken_word_auto_download_remove_all", role: .destructive) {
+                SpokenWordBookSupport.removeAllCaches(
+                    book, songs: songs, sourceManager: sourceManager, coordinator: AppServices.shared.alwaysDownload
+                )
+            }
+            Button("cancel", role: .cancel) {}
+        } message: {
+            Text(isKeepOfflineEnabled
+                 ? "spoken_word_auto_download_remove_all_message_enabled" : "spoken_word_auto_download_remove_all_message")
+        }
+    }
+
+    /// 本机下载的播客节目不在「自动下载」的范围里,只给书。
+    @ViewBuilder
+    private func withOfflineStatus<Content: View>(
+        _ book: SpokenWordBook, songs: [Song],
+        @ViewBuilder content: @escaping (SpokenWordBookOfflineStatus?) -> Content
+    ) -> some View {
+        if collection == .books {
+            SpokenWordBookOfflineTracker(book: book, songs: songs) { content($0) }
+        } else {
+            content(nil)
+        }
+    }
+
+    @ViewBuilder
+    private func autoDownloadMenuActions(
+        _ book: SpokenWordBook, songs: [Song], offline: SpokenWordBookOfflineStatus
+    ) -> some View {
+        Button {
+            AppServices.shared.alwaysDownload.setEnabled(
+                !offline.isEnabled, forBook: book.id,
+                title: SpokenWordBookSupport.title(of: book), songIDs: songs.map(\.id)
+            )
+        } label: {
+            Label(
+                LocalizedStringKey(offline.isEnabled ? "spoken_word_auto_download_turn_off" : "spoken_word_auto_download_turn_on"),
+                systemImage: offline.isEnabled ? "xmark.circle" : "arrow.down.circle"
+            )
+        }
+        if !songs.isEmpty {
+            Button(role: .destructive) { confirmsCacheRemoval = true } label: {
+                Label("spoken_word_auto_download_remove_all", systemImage: "trash")
+            }
+        }
     }
 
     #if os(macOS)
-    /// 和专辑、歌单详情页同一个排法: 封面在左, 标题、作者、进度与操作贴底排在右边, 返回在右上。
+    /// 封面顶边对齐类别与书名、底边对齐单排操作栏, 返回在右上; 常驻离线收进操作栏的「自动下载」菜单键。
     private func macHeader(
-        _ book: SpokenWordBook,
-        songs: [Song],
-        headerInfo: SpokenWordBookHeaderPresentation,
-        metadata: SpokenWordBookMetadata?
+        _ book: SpokenWordBook, songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation, metadata: SpokenWordBookMetadata?
+    ) -> some View {
+        withOfflineStatus(book, songs: songs) { offline in
+            macHeaderContent(book, songs: songs, headerInfo: headerInfo, metadata: metadata, offline: offline)
+        }
+    }
+
+    private func macHeaderContent(
+        _ book: SpokenWordBook, songs: [Song],
+        headerInfo: SpokenWordBookHeaderPresentation, metadata: SpokenWordBookMetadata?,
+        offline: SpokenWordBookOfflineStatus?
     ) -> some View {
         let tint = ListeningSpace.spokenWord.tint
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .bottom, spacing: PMSpace.l24) {
-                SpokenWordBookCover(song: songs.first, width: 132, cornerRadius: PMRadius.m10)
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-                    .spokenWordBookIntroOnTap(book, songs: songs, isEnabled: collection == .books)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("tab_spoken_word")
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.8)
-                        .textCase(.uppercase)
-                        .foregroundStyle(PMColor.textMuted)
-                    Text(verbatim: headerInfo.displayTitle)
-                        .font(.system(size: 28, weight: .bold))
-                        .tracking(-0.4)
-                        .foregroundStyle(PMColor.text)
-                        .lineLimit(2)
-                    if let subtitle = headerInfo.subtitle {
-                        Text(verbatim: subtitle)
-                            .font(.system(size: 13))
+            SpokenWordHeaderRowLayout(spacing: PMSpace.l24, preferredSide: 164, maximumSide: 204) {
+                SpokenWordHeaderArtworkSlot { side in
+                    SpokenWordBookCover(song: songs.first, width: side, cornerRadius: PMRadius.m10, decodeSize: 204)
+                        .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                        .spokenWordBookIntroOnTap(book, songs: songs, isEnabled: collection == .books)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("tab_spoken_word")
+                            .font(.system(size: 11, weight: .semibold)).tracking(0.8).textCase(.uppercase)
                             .foregroundStyle(PMColor.textMuted)
-                            .lineLimit(2)
+                        Text(verbatim: headerInfo.displayTitle)
+                            .font(.system(size: 28, weight: .bold)).tracking(-0.4)
+                            .foregroundStyle(PMColor.text).lineLimit(2)
+                        if let subtitle = headerInfo.subtitle {
+                            Text(verbatim: subtitle).font(.system(size: 13)).foregroundStyle(PMColor.textMuted).lineLimit(2)
+                        }
+                        if let creditLine = headerInfo.creditLine {
+                            Text(verbatim: creditLine).font(.system(size: 13)).foregroundStyle(PMColor.textMuted).lineLimit(1)
+                        }
+                        Text(verbatim: headerInfo.factLine(bookSummary: SpokenWordBookSupport.summary(book)))
+                            .font(.system(size: 12).monospacedDigit()).foregroundStyle(PMColor.textFaint)
                     }
-                    if let creditLine = headerInfo.creditLine {
-                        Text(verbatim: creditLine)
-                            .font(.system(size: 13))
-                            .foregroundStyle(PMColor.textMuted)
-                            .lineLimit(1)
-                    }
-                    Text(verbatim: headerInfo.factLine(bookSummary: SpokenWordBookSupport.summary(book)))
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(PMColor.textFaint)
+                    .padding(.trailing, 88)
                     if book.lastListenedAt != nil {
                         SpokenWordProgressBar(value: book.fractionComplete, tint: tint)
-                            .frame(maxWidth: 320)
+                            .frame(maxWidth: 320).padding(.top, 2)
                     }
-                    HStack(spacing: 8) {
-                        let isPlayingBook = isPlaying(songs)
-                        Button {
-                            continueOrPause(book, songs: songs)
-                        } label: {
-                            Label(
-                                continueTitle(book, isPlayingBook: isPlayingBook),
-                                systemImage: isPlayingBook ? "pause.fill" : "play.fill"
-                            )
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 18)
-                            .frame(height: 32)
-                            .background(tint, in: .rect(cornerRadius: PMRadius.m))
-                            .fixedSize()
-                        }
-                        .buttonStyle(.pmPressable)
-                        .pmHoverLift()
-
-                        SpokenWordBookSpeedMenu(bookID: book.id)
-                        MacControlIconButton(systemImage: "square.and.arrow.up", help: Text(ListeningShareText.string("share"))) {
-                            shareSelection = .init(title: book.title, bookSongs: songs)
-                        }
-                        .disabled(songs.isEmpty)
-                        .accessibilityIdentifier("spokenWord.book.share")
-                        SpokenWordChapterOrderMenu(book: book, songs: songs, reorder: $chapterReorder, macControlLabel: true)
-                    }
-                    .padding(.top, 6)
-                    if collection == .books {
-                        if let song = songs.first {
-                            SpokenWordIntroOutroMenu(bookID: book.id, song: song, macControlLabel: true)
-                                .macControlMenuStyle()
-                                .macControlTier(.toolbar)
-                        }
-                        SpokenWordBookOfflineRow(book: book, songs: songs)
-                            .frame(maxWidth: 380, alignment: .leading)
-                            .padding(.top, 4)
+                    Spacer(minLength: 10)
+                    ViewThatFits(in: .horizontal) {
+                        macActionRow(book, songs: songs, offline: offline, titlesAutoDownload: true)
+                        macActionRow(book, songs: songs, offline: offline, titlesAutoDownload: false)
+                        macSplitActionRows(book, songs: songs, offline: offline)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            if let offline, offline.isInProgress {
+                Text(verbatim: offline.statusText)
+                    .font(.system(size: 12).monospacedDigit()).foregroundStyle(PMColor.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if collection == .books {
                 SpokenWordBookIntroTeaser(book: book, songs: songs, intro: metadata?.intro)
             }
+            Rectangle().fill(PMColor.divider).frame(height: 0.5).padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topTrailing) { macBackButton }
         .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.bottom, -8)
+    }
+
+    private func macActionRow(
+        _ book: SpokenWordBook, songs: [Song],
+        offline: SpokenWordBookOfflineStatus?, titlesAutoDownload: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            macContinueButton(book, songs: songs)
+            SpokenWordBookSpeedMenu(bookID: book.id)
+            if let offline { macAutoDownloadControl(book, songs: songs, offline: offline, titled: titlesAutoDownload) }
+            if collection == .books, let song = songs.first {
+                SpokenWordIntroOutroMenu(bookID: book.id, song: song, macControlLabel: true).macControlMenuStyle()
+            }
+            macSecondaryIconButtons(book, songs: songs)
+        }
+    }
+
+    private func macSplitActionRows(
+        _ book: SpokenWordBook, songs: [Song], offline: SpokenWordBookOfflineStatus?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                macContinueButton(book, songs: songs)
+                SpokenWordBookSpeedMenu(bookID: book.id)
+                if let offline { macAutoDownloadControl(book, songs: songs, offline: offline, titled: false) }
+                macSecondaryIconButtons(book, songs: songs)
+            }
+            if collection == .books, let song = songs.first {
+                SpokenWordIntroOutroMenu(bookID: book.id, song: song, macControlLabel: true).macControlMenuStyle()
+            }
+        }
+    }
+
+    private func macContinueButton(_ book: SpokenWordBook, songs: [Song]) -> some View {
+        let isPlayingBook = isPlaying(songs)
+        return Button { continueOrPause(book, songs: songs) } label: {
+            Label(continueTitle(book, isPlayingBook: isPlayingBook), systemImage: isPlayingBook ? "pause.fill" : "play.fill")
+                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 18).frame(height: 32)
+                .background(ListeningSpace.spokenWord.tint, in: .rect(cornerRadius: PMRadius.m)).fixedSize()
+        }
+        .buttonStyle(.pmPressable).pmHoverLift()
+    }
+
+    @ViewBuilder
+    private func macSecondaryIconButtons(_ book: SpokenWordBook, songs: [Song]) -> some View {
+        MacControlIconButton(systemImage: "square.and.arrow.up", help: Text(ListeningShareText.string("share"))) {
+            shareSelection = .init(title: book.title, bookSongs: songs)
+        }
+        .disabled(songs.isEmpty)
+        .accessibilityIdentifier("spokenWord.book.share")
+        SpokenWordChapterOrderMenu(book: book, songs: songs, reorder: $chapterReorder, macControlLabel: true)
+    }
+
+    @ViewBuilder
+    private func macAutoDownloadControl(
+        _ book: SpokenWordBook, songs: [Song], offline: SpokenWordBookOfflineStatus, titled: Bool
+    ) -> some View {
+        let tint = ListeningSpace.spokenWord.tint
+        let style: MacControlStyle = offline.isEnabled ? .selected : .glass
+        let symbol = offline.isEnabled
+            ? (offline.progress?.isComplete == true ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+            : "arrow.down.circle"
+        let hasState = offline.isEnabled || (offline.progress?.downloaded ?? 0) > 0
+        let helpText = (hasState || offline.availability != .available)
+            ? offline.statusText : String(localized: "spoken_word_auto_download")
+        if offline.availability == .available {
+            Menu {
+                if hasState {
+                    Section { autoDownloadMenuActions(book, songs: songs, offline: offline) } header: {
+                        Text(verbatim: offline.statusText)
+                    }
+                } else {
+                    autoDownloadMenuActions(book, songs: songs, offline: offline)
+                }
+            } label: {
+                if titled {
+                    MacControlMenuLabel("spoken_word_auto_download", systemImage: symbol, style: style, tint: tint)
+                } else {
+                    Image(systemName: symbol).macControlChrome(style, iconOnly: true, tint: tint)
+                }
+            }
+            .macControlMenuStyle()
+            .help(Text(verbatim: helpText))
+            .accessibilityLabel(Text("spoken_word_auto_download"))
+            .accessibilityValue(Text(verbatim: offline.statusText))
+            .accessibilityIdentifier("spokenWord.book.autoDownload")
+        } else {
+            Button { autoDownloadUnavailable = offline.availability } label: {
+                if titled {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down.circle").imageScale(.small)
+                        Text("spoken_word_auto_download")
+                    }
+                    .macControlChrome(.glass).opacity(0.55)
+                } else {
+                    Image(systemName: "arrow.down.circle").macControlChrome(.glass, iconOnly: true).opacity(0.55)
+                }
+            }
+            .buttonStyle(.plain)
+            .help(Text(verbatim: helpText))
+            .accessibilityLabel(Text("spoken_word_auto_download"))
+            .accessibilityValue(Text(verbatim: offline.statusText))
+            .accessibilityIdentifier("spokenWord.book.autoDownload")
+        }
     }
     #endif
 
@@ -1792,13 +1926,8 @@ struct SpokenWordBookDetailView: View {
                 SpokenWordBookCover(song: songs.first, width: side, cornerRadius: 10, decodeSize: 170)
                     .spokenWordBookIntroOnTap(book, songs: songs, isEnabled: collection == .books)
             }
-            // 本机下载的播客节目不在「自动下载」的范围里,只给书。
-            if collection == .books {
-                SpokenWordBookOfflineTracker(book: book, songs: songs) { offline in
-                    phoneHeaderColumn(book, songs: songs, headerInfo: headerInfo, offline: offline)
-                }
-            } else {
-                phoneHeaderColumn(book, songs: songs, headerInfo: headerInfo, offline: nil)
+            withOfflineStatus(book, songs: songs) { offline in
+                phoneHeaderColumn(book, songs: songs, headerInfo: headerInfo, offline: offline)
             }
         }
     }
@@ -1868,36 +1997,6 @@ struct SpokenWordBookDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .alert(
-            "spoken_word_keep_offline_unavailable_title",
-            isPresented: Binding(
-                get: { autoDownloadUnavailable != nil },
-                set: { if !$0 { autoDownloadUnavailable = nil } }
-            )
-        ) {
-            Button("ok", role: .cancel) {}
-        } message: {
-            Text(autoDownloadUnavailable == .alreadyOnDevice
-                 ? "spoken_word_keep_offline_on_device_message"
-                 : "spoken_word_keep_offline_unsupported_message")
-        }
-        .confirmationDialog(
-            "spoken_word_auto_download_remove_all_title",
-            isPresented: $confirmsCacheRemoval,
-            titleVisibility: .visible
-        ) {
-            Button("spoken_word_auto_download_remove_all", role: .destructive) {
-                SpokenWordBookSupport.removeAllCaches(
-                    book, songs: songs,
-                    sourceManager: sourceManager, coordinator: AppServices.shared.alwaysDownload
-                )
-            }
-            Button("cancel", role: .cancel) {}
-        } message: {
-            Text(offline?.isEnabled == true
-                 ? "spoken_word_auto_download_remove_all_message_enabled"
-                 : "spoken_word_auto_download_remove_all_message")
-        }
     }
 
     /// 「始终保持离线」收成语速右边的一颗键(#336,照 Apple 播客的「自动下载」):
@@ -1913,37 +2012,14 @@ struct SpokenWordBookDetailView: View {
         let label = HStack(spacing: 6) {
             Image(systemName: offline.isEnabled ? "checkmark.circle" : "arrow.down.circle")
                 .contentTransition(.symbolEffect(.replace))
-            if titled {
-                Text("spoken_word_auto_download")
-            }
+            if titled { Text("spoken_word_auto_download") }
         }
         .font(.subheadline.weight(.semibold))
         .lineLimit(1)
         if offline.availability == .available {
             Menu {
                 Section {
-                    Button {
-                        AppServices.shared.alwaysDownload.setEnabled(
-                            !offline.isEnabled,
-                            forBook: book.id,
-                            title: SpokenWordBookSupport.title(of: book),
-                            songIDs: songs.map(\.id)
-                        )
-                    } label: {
-                        Label(
-                            LocalizedStringKey(offline.isEnabled
-                                ? "spoken_word_auto_download_turn_off"
-                                : "spoken_word_auto_download_turn_on"),
-                            systemImage: offline.isEnabled ? "xmark.circle" : "arrow.down.circle"
-                        )
-                    }
-                    if !songs.isEmpty {
-                        Button(role: .destructive) {
-                            confirmsCacheRemoval = true
-                        } label: {
-                            Label("spoken_word_auto_download_remove_all", systemImage: "trash")
-                        }
-                    }
+                    autoDownloadMenuActions(book, songs: songs, offline: offline)
                 } header: {
                     Text(verbatim: offline.statusText)
                 }
@@ -1954,9 +2030,7 @@ struct SpokenWordBookDetailView: View {
             .accessibilityLabel(Text("spoken_word_auto_download"))
             .accessibilityValue(Text(verbatim: offline.statusText))
         } else {
-            Button {
-                autoDownloadUnavailable = offline.availability
-            } label: {
+            Button { autoDownloadUnavailable = offline.availability } label: {
                 label.foregroundStyle(.secondary)
             }
             .buttonStyle(.bordered)
@@ -2013,8 +2087,7 @@ struct SpokenWordBookDetailView: View {
 
 // MARK: - Keep offline
 
-/// 一本书常驻下载此刻的状况。手机书详情页那颗「自动下载」键、下面那行进度,
-/// 和 Mac 上那一行「始终保持离线」(#283)读的是同一份。
+/// 一本书常驻下载此刻的状况。手机与 Mac 书详情页头部的「自动下载」键及下载进度行读的是同一份。
 struct SpokenWordBookOfflineStatus {
     let availability: AudiobookOfflinePolicy.Availability
     let isEnabled: Bool
@@ -2170,88 +2243,6 @@ struct SpokenWordBookOfflineTracker<Content: View>: View {
                 waitingReason = coordinator.waitingReason(expectedDownloadBytes: nextChapterBytes)
                 try? await Task.sleep(for: .seconds(15))
             }
-        }
-    }
-}
-
-/// Mac 书籍详情页里那一行「始终保持离线」(#283):整本书下到本机,之后新加的章节也自动下,
-/// 和歌单的同名开关同一套常驻下载(只在 Wi-Fi 等条件允许时下)。下面一行写已下载几章。
-/// 整本书都不能下(Apple Music、本机文件夹里的原文件)时开关换成说明,点了讲原因。
-/// 手机上这一行收成了头部的「自动下载」键(#336)。
-struct SpokenWordBookOfflineRow: View {
-    let book: SpokenWordBook
-    let songs: [Song] // crash-pattern: allow library-array-property bounded chapters of the single displayed audiobook
-
-    @State private var showsUnavailableReason = false
-
-    private var coordinator: AlwaysDownloadCoordinator { AppServices.shared.alwaysDownload }
-
-    var body: some View {
-        SpokenWordBookOfflineTracker(book: book, songs: songs) { status in
-            row(status)
-        }
-    }
-
-    private func row(_ status: SpokenWordBookOfflineStatus) -> some View {
-        let availability = status.availability
-        return HStack(alignment: .center, spacing: 12) {
-            Image(systemName: status.progress?.isComplete == true ? "arrow.down.circle.fill" : "arrow.down.circle")
-                .font(.title3)
-                .foregroundStyle(availability == .available ? ListeningSpace.spokenWord.tint : Color.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("playlist_always_download")
-                    .font(.subheadline.weight(.semibold))
-                Text(status.statusText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            if availability == .available {
-                Toggle("", isOn: Binding(
-                    snapshot: coordinator.isEnabled(forBook: book.id),
-                    set: { enabled in
-                        coordinator.setEnabled(
-                            enabled,
-                            forBook: book.id,
-                            title: SpokenWordBookSupport.title(of: book),
-                            songIDs: songs.map(\.id)
-                        )
-                    }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                #if os(macOS)
-                .controlSize(.small)
-                #endif
-                .accessibilityLabel(Text("playlist_always_download"))
-                .accessibilityHint(Text("spoken_word_keep_offline_hint"))
-            } else {
-                Button {
-                    showsUnavailableReason = true
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("spoken_word_keep_offline_unavailable_title"))
-            }
-        }
-        .padding(12)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(Rectangle())
-        // 不能开的时候整行都可点,点了讲为什么(看得出不能开,但不是点了没反应)。
-        .onTapGesture {
-            if availability != .available { showsUnavailableReason = true }
-        }
-        .alert("spoken_word_keep_offline_unavailable_title", isPresented: $showsUnavailableReason) {
-            Button("ok", role: .cancel) {}
-        } message: {
-            Text(availability == .alreadyOnDevice
-                 ? "spoken_word_keep_offline_on_device_message"
-                 : "spoken_word_keep_offline_unsupported_message")
         }
     }
 }

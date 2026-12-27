@@ -67,7 +67,56 @@ final class HomeArtistCardTests: XCTestCase {
             self.distance($0.color(60, 20), tone.band) < 0.06 && self.distance($0.color(60, 80), green) < 0.06
         }
         XCTAssertLessThan(distance(card.color(60, 20), tone.band), 0.06)
+        XCTAssertLessThan(distance(card.color(100, 20), tone.band), 0.06, "Single borrowed album cover must not stack on top of itself")
         for y in [43, 80, 116] { XCTAssertLessThan(distance(card.color(60, y), green), 0.06, "y=\(y)") }
+    }
+
+    func testTheBandStacksDistinctAlbumCoversFromTheLibrary() async throws {
+        let library = makeLibrary()
+        self.library = library
+        let name = "Discography Stack \(UUID().uuidString)"
+        let songA = Song(id: UUID().uuidString, title: "Track A", albumID: "alb-a", albumTitle: "Red Record",
+                         artistName: name, fileFormat: .mp3, filePath: "/red/01.mp3", sourceID: name)
+        let songB = Song(id: UUID().uuidString, title: "Track B", albumID: "alb-b", albumTitle: "Amber Record",
+                         artistName: name, fileFormat: .mp3, filePath: "/amber/01.mp3", sourceID: name)
+        library.addSongs([songA, songB])
+        await library.waitForPendingIndex()
+        let artist = try XCTUnwrap(library.visibleArtists.first { $0.name == name })
+
+        let blue = LiquidBackdropColor(red: 0.12, green: 0.28, blue: 0.86)
+        let red = LiquidBackdropColor(red: 0.88, green: 0.12, blue: 0.18)
+        let amber = LiquidBackdropColor(red: 0.92, green: 0.62, blue: 0.08)
+
+        let portrait = picture(size: CGSize(width: 300, height: 300), color: blue)
+        let storedPortrait = await MetadataAssetStore.shared.storeArtistImage(try XCTUnwrap(portrait.pngData()), forArtistID: artist.id)
+        files.append(MetadataAssetStore.shared.artworkDirectoryURL.appendingPathComponent("artist")
+            .appendingPathComponent(try XCTUnwrap(storedPortrait)))
+
+        for (song, color) in [(songA, red), (songB, amber)] {
+            let data = try XCTUnwrap(picture(size: CGSize(width: 240, height: 240), color: color).pngData())
+            await MetadataAssetStore.shared.cacheCover(data, forSongID: song.id)
+            files.append(MetadataAssetStore.shared.artworkDirectoryURL
+                .appendingPathComponent(MetadataAssetStore.shared.expectedCoverFileName(for: song.id)))
+        }
+
+        let tone = HomeArtistCardTone.tone(for: .picture(blue), isDark: false)
+        let view = try host(HomeArtistPortraitCard(artist: artist, side: 120, detail: "2"), size: CGSize(width: 120, height: 168))
+        func stackPixels(_ rendered: RenderedPixels, matching target: LiquidBackdropColor) -> Int {
+            var count = 0
+            for y in 10..<30 {
+                for x in 68..<114 where distance(rendered.color(x, y), target) < 0.10 { count += 1 }
+            }
+            return count
+        }
+        let card = try await settle(view) {
+            self.distance($0.color(30, 20), tone.band) < 0.06
+                && self.distance($0.color(60, 80), blue) < 0.06
+                && stackPixels($0, matching: red) > 30
+                && stackPixels($0, matching: amber) > 30
+        }
+        XCTAssertLessThan(distance(card.color(30, 20), tone.band), 0.06, "The leading half of the band stays clean")
+        XCTAssertGreaterThan(stackPixels(card, matching: red), 30, "First album cover appears in the top-right stack")
+        XCTAssertGreaterThan(stackPixels(card, matching: amber), 30, "Second album cover peeks out in the top-right stack")
     }
 
     func testAnArtistWithoutAnyPictureGetsAnInitialInsteadOfAnEmptyCard() async throws {

@@ -135,12 +135,42 @@ private struct HomeArtistCardDrawing: View {
     let figure: Color
 
     var body: some View {
+        let layout = HomeArtistCardLayout(side: Double(side))
+        let stack = layout.discographyStack
         VStack(spacing: 0) {
-            band.frame(height: CGFloat(HomeArtistCardLayout(side: Double(side)).bandHeight))
+            band.frame(height: CGFloat(layout.bandHeight))
+                .overlay(alignment: .trailing) {
+                    if stack.coverSide > 0 {
+                        miniDiscography(stack)
+                            .padding(.trailing, CGFloat(stack.trailingInset))
+                    }
+                }
             HomeArtistFigure(ground: ground, figure: figure)
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    private func miniDiscography(_ stack: HomeArtistCardLayout.DiscographyStack) -> some View {
+        let tileSide = CGFloat(stack.coverSide)
+        let radius = CGFloat(stack.cornerRadius)
+        let rim = CGFloat(stack.rimWidth)
+        let fills = [figure.opacity(0.68), ground]
+        return ZStack(alignment: .leading) {
+            ForEach(0..<fills.count, id: \.self) { index in
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(fills[index])
+                    .frame(width: tileSide, height: tileSide)
+                    .background {
+                        RoundedRectangle(cornerRadius: radius + rim, style: .continuous)
+                            .fill(band)
+                            .padding(-rim)
+                    }
+                    .offset(x: CGFloat(Double(index) * stack.step))
+                    .zIndex(Double(fills.count - index))
+            }
+        }
+        .frame(width: CGFloat(stack.totalWidth(count: fills.count)), height: tileSide, alignment: .leading)
     }
 }
 

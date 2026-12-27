@@ -41,7 +41,24 @@ public struct HomeArtistCardLayout: Equatable, Sendable {
     public static let topTrimShare = 0.05
     /// 封面视图读到这么多像素为止都和圆形头像一样，用服务器给的缩略图；再大一档它就要另外下载一张大图。
     public static let maximumPicturePixels = 384.0
+    /// 顶栏右上角最多叠放几张代表专辑封面。
+    public static let maximumDiscographyCovers = 3
     public static let gridSpacing = 16.0
+
+    /// 顶栏右上角代表专辑微缩叠片的几何尺寸。
+    public struct DiscographyStack: Equatable, Sendable {
+        public let coverSide: Double
+        public let step: Double
+        public let trailingInset: Double
+        public let cornerRadius: Double
+        public let rimWidth: Double
+
+        public func totalWidth(count: Int) -> Double {
+            let clamped = min(max(0, count), HomeArtistCardLayout.maximumDiscographyCovers)
+            guard clamped > 0, coverSide > 0 else { return 0 }
+            return coverSide + Double(clamped - 1) * step
+        }
+    }
 
     /// 卡片的边长。
     public let side: Double
@@ -55,6 +72,25 @@ public struct HomeArtistCardLayout: Equatable, Sendable {
 
     /// 颜色下面留给照片的高度，宽度就是卡片的边长。
     public var pictureHeight: Double { side - bandHeight }
+
+    /// 顶栏够高时才在右上角摆微缩专辑叠片；自由排版样式选择器里的 15 点小图标不画叠片，免得糊成一团。
+    public var discographyStack: DiscographyStack {
+        guard bandHeight >= 8 else {
+            return DiscographyStack(coverSide: 0, step: 0, trailingInset: 0, cornerRadius: 0, rimWidth: 0)
+        }
+        let coverSide = max(4, (bandHeight * 0.56).rounded())
+        let step = max(2, (coverSide * 0.58).rounded())
+        let trailingInset = max(2, (bandHeight * 0.22).rounded())
+        let cornerRadius = max(1.5, (coverSide * 0.22).rounded())
+        let rimWidth = bandHeight >= 24 ? 1.25 : 0.75
+        return DiscographyStack(
+            coverSide: coverSide,
+            step: step,
+            trailingInset: trailingInset,
+            cornerRadius: cornerRadius,
+            rimWidth: rimWidth
+        )
+    }
 
     /// 照片放多大、往上挪多少（负数是往上）。
     public struct PictureFrame: Equatable, Sendable {
@@ -145,6 +181,142 @@ public struct HomeArtistCardTone: Equatable, Sendable {
     /// 没有照片时写在卡片上的字：名字里第一个字母、数字或汉字，前面的引号、空格跳过。一个都没有时是 nil。
     public static func monogram(for name: String) -> String? {
         name.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() }
+    }
+}
+
+/// 从一位艺人的可见歌曲里挑出代表不同专辑的封面候选，供人像卡片顶栏叠片使用。
+public enum HomeArtistDiscographyPolicy {
+    public struct Candidate: Equatable, Sendable, Identifiable {
+        public let albumBucketKey: String
+        public let albumID: String?
+        public let coverKey: String?
+        public let song: Song
+        public let isNamedAlbum: Bool
+
+        public var id: String { albumBucketKey }
+    }
+
+    public static func albumBucketKey(for song: Song) -> String {
+        if let albumID = cleaned(song.albumID) {
+            return "albumID:" + albumID
+        }
+        if let albumTitle = cleaned(song.albumTitle) {
+            return "albumTitle:" + albumTitle.lowercased()
+        }
+        if let cover = coverKey(for: song) {
+            return "cover:" + cover
+        }
+        return "folder:" + song.sourceID + "\u{0}" + parentDirectory(of: song.filePath)
+    }
+
+    public static func coverKey(for song: Song) -> String? {
+        if let ref = cleaned(song.coverArtFileName) {
+            return song.sourceID + "\u{0}" + ref
+        }
+        if song.sourceID == AppleMusicLibraryIdentity.sourceID, let amID = cleaned(song.filePath) {
+            return "am:\u{0}" + amID
+        }
+        return nil
+    }
+
+    public static func candidates(
+        artistID: String,
+        songs: [Song],
+        borrowedSong: Song? = nil,
+        borrowedMusicKitItemID: String? = nil
+    ) -> [Candidate] {
+        var excludedBuckets = Set<String>()
+        var excludedCovers = Set<String>()
+        var excludedSongIDs = Set<String>()
+
+        func exclude(_ song: Song) {
+            excludedBuckets.insert(albumBucketKey(for: song))
+            if let cover = coverKey(for: song) { excludedCovers.insert(cover) }
+            if !song.id.isEmpty { excludedSongIDs.insert(song.id) }
+        }
+
+        if let borrowedSong { exclude(borrowedSong) }
+        if let amID = cleaned(borrowedMusicKitItemID) {
+            excludedCovers.insert("am:\u{0}" + amID)
+            for song in songs where song.sourceID == AppleMusicLibraryIdentity.sourceID && cleaned(song.filePath) == amID {
+                exclude(song)
+            }
+        }
+
+        var representatives: [String: Song] = [:]
+        var seenSongIDs = Set<String>()
+        for song in songs {
+            guard !song.id.isEmpty, seenSongIDs.insert(song.id).inserted else { continue }
+            let bucketKey = albumBucketKey(for: song)
+            if let current = representatives[bucketKey] {
+                if songPrecedes(song, current) {
+                    representatives[bucketKey] = song
+                }
+            } else {
+                representatives[bucketKey] = song
+            }
+        }
+
+        let ranked = representatives.compactMap { bucketKey, song -> (candidate: Candidate, rank: UInt64)? in
+            let cover = coverKey(for: song)
+            guard !excludedBuckets.contains(bucketKey),
+                  !excludedSongIDs.contains(song.id),
+                  cover.map({ !excludedCovers.contains($0) }) ?? true else {
+                return nil
+            }
+            let albumID = cleaned(song.albumID)
+            let isNamed = albumID != nil || cleaned(song.albumTitle) != nil
+            let candidate = Candidate(
+                albumBucketKey: bucketKey,
+                albumID: albumID,
+                coverKey: cover,
+                song: song,
+                isNamedAlbum: isNamed
+            )
+            let rank = StableFNV1a64.hash(artistID + "\u{0}" + bucketKey)
+            return (candidate, rank)
+        }.sorted { lhs, rhs in
+            if lhs.candidate.isNamedAlbum != rhs.candidate.isNamedAlbum {
+                return lhs.candidate.isNamedAlbum && !rhs.candidate.isNamedAlbum
+            }
+            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+            return lhs.candidate.albumBucketKey < rhs.candidate.albumBucketKey
+        }
+
+        var seenCovers = Set<String>()
+        var result: [Candidate] = []
+        result.reserveCapacity(ranked.count)
+        for item in ranked {
+            if let cover = item.candidate.coverKey, !seenCovers.insert(cover).inserted {
+                continue
+            }
+            result.append(item.candidate)
+        }
+        return result
+    }
+
+    private static func songPrecedes(_ lhs: Song, _ rhs: Song) -> Bool {
+        let lhsHasCover = cleaned(lhs.coverArtFileName) != nil
+        let rhsHasCover = cleaned(rhs.coverArtFileName) != nil
+        if lhsHasCover != rhsHasCover { return lhsHasCover && !rhsHasCover }
+        let lhsDisc = (lhs.discNumber ?? 1) > 0 ? (lhs.discNumber ?? 1) : 1
+        let rhsDisc = (rhs.discNumber ?? 1) > 0 ? (rhs.discNumber ?? 1) : 1
+        if lhsDisc != rhsDisc { return lhsDisc < rhsDisc }
+        let lhsTrack = (lhs.trackNumber ?? Int.max) > 0 ? (lhs.trackNumber ?? Int.max) : Int.max
+        let rhsTrack = (rhs.trackNumber ?? Int.max) > 0 ? (rhs.trackNumber ?? Int.max) : Int.max
+        if lhsTrack != rhsTrack { return lhsTrack < rhsTrack }
+        return lhs.id < rhs.id
+    }
+
+    private static func cleaned(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func parentDirectory(of path: String) -> String {
+        guard let slash = path.lastIndex(of: "/") else { return "" }
+        return slash == path.startIndex ? "/" : String(path[..<slash])
     }
 }
 

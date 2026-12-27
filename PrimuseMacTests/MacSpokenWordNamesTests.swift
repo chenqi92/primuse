@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import MediaPlayer
 import PrimuseKit
+import SwiftUI
 import XCTest
 @testable import Primuse
 
@@ -114,5 +116,70 @@ final class MacSpokenWordNamesTests: XCTestCase {
         publisher.refresh()
         await publisher.waitForPendingPublication()
         XCTAssertEqual(titles, ["第一章 来信", "第二章 灯塔"])
+    }
+
+    func testMacBookHeaderAlignsCoverTopAndBottomAndSuppressesIdleOfflineProse() {
+        var coverFrame: CGRect = .zero
+        var titleFrame: CGRect = .zero
+        var actionsFrame: CGRect = .zero
+        let host = NSHostingView(
+            rootView: SpokenWordHeaderRowLayout(spacing: PMSpace.l24, preferredSide: 164, maximumSide: 204) {
+                SpokenWordHeaderArtworkSlot { side in
+                    Color.black
+                        .frame(width: side, height: side)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("headerRow")) } action: { coverFrame = $0 }
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: "鬼吹灯I-1-精绝古城")
+                        .font(.system(size: 28, weight: .bold))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("headerRow")) } action: { titleFrame = $0 }
+                    Text(verbatim: "周建龙").font(.system(size: 13))
+                    Text(verbatim: "已听完 1/50 · 16:45:35").font(.system(size: 12))
+                    Spacer(minLength: 10)
+                    Color.green
+                        .frame(width: 320, height: 32)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("headerRow")) } action: { actionsFrame = $0 }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .coordinateSpace(name: "headerRow")
+            .frame(width: 960)
+        )
+        host.frame = CGRect(x: 0, y: 0, width: 960, height: 260)
+        host.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(coverFrame.width, 164, accuracy: 0.5)
+        XCTAssertEqual(coverFrame.height, 164, accuracy: 0.5)
+        XCTAssertEqual(coverFrame.minY, titleFrame.minY, accuracy: 0.5)
+        XCTAssertEqual(coverFrame.maxY, actionsFrame.maxY, accuracy: 0.5)
+
+        let idleStatus = SpokenWordBookOfflineStatus(
+            availability: .available,
+            isEnabled: false,
+            progress: .init(downloaded: 0, total: 50),
+            waitingReason: nil,
+            downloadedSongs: []
+        )
+        XCTAssertFalse(idleStatus.isInProgress)
+
+        let activeStatus = SpokenWordBookOfflineStatus(
+            availability: .available,
+            isEnabled: true,
+            progress: .init(downloaded: 3, total: 50),
+            waitingReason: .expensiveNetwork,
+            downloadedSongs: []
+        )
+        XCTAssertTrue(activeStatus.isInProgress)
+        XCTAssertTrue(activeStatus.statusText.contains("3"))
+        XCTAssertTrue(activeStatus.statusText.contains("50"))
+
+        let completedStatus = SpokenWordBookOfflineStatus(
+            availability: .available,
+            isEnabled: true,
+            progress: .init(downloaded: 50, total: 50),
+            waitingReason: nil,
+            downloadedSongs: []
+        )
+        XCTAssertFalse(completedStatus.isInProgress)
     }
 }
